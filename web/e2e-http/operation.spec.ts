@@ -931,7 +931,7 @@ test('후보 지정 검토는 시험 사진으로 바로 평가하고 모델 비
   expect(after.items.find((i) => i.id === candidate.id)!.metrics.test?.total).toBe(testCount);
   expect(after.activeModelId).toBeNull();
   await open.click();
-  await expect(dialog.getByRole('heading')).toHaveText('운영 모델 지정');
+  await expect(dialog.getByRole('button', { name: '운영 모델로 지정', exact: true })).toBeVisible();
   await expect(dialog).not.toContainText('이 모델을 평가하기 위해 따로 둔');
   await cancel.click();
 

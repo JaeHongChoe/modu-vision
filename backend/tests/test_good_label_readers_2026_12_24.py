@@ -18,6 +18,7 @@ CALLERS = {
         api/v2/missed_evidence.py:mistake_kinds
         api/v2/missed_evidence.py:shows_defect
         api/v2/missed_evidence.py:trainable
+        api/v2/model_use.py:evaluation_sample
         api/v2/routes.py:_reevaluate
         api/v2/routes.py:_rename_label
         api/v2/routes.py:_training_request

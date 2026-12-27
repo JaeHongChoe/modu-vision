@@ -200,11 +200,16 @@ class EvaluationSample(BaseModel):
 
 def evaluation_sample(project, state):
     """Preview the regular training split on copies. A box or mask is evidence for one photo."""
-    from . import anomaly, detection, routes, store, verdict
+    from . import anomaly, detection, missed_evidence, routes, store, verdict
     from .errors import ApiV2Error
 
     task = project["task"]
     if task not in ("classification", "anomaly", "detection", "segmentation"):
+        return None
+    # Training retains unresolved misses and the labels from before a pending correction.
+    try:
+        state = missed_evidence.trainable(project, missed_evidence.overlay(project, state))
+    except ApiV2Error:
         return None
     photos = {pid: dict(p) for pid, p in state["photos"].items()}
     if not photos or any(p.get("inputIssue") for p in photos.values()):

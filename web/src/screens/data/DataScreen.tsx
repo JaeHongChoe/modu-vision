@@ -533,10 +533,9 @@ function GenericDataScreen() {
           !ds.inputIssues &&
           training.operate &&
           !training.active &&
-          (task === 'goodbad' ||
-            task === 'location' ||
-            task === 'segmentation' ||
-            task === 'anomaly') && <PhotoEvaluationNote projectId={projectId} />}
+          (task === 'goodbad' || task === 'anomaly') && (
+            <PhotoEvaluationNote projectId={projectId} />
+          )}
       </div>
       {ds.inputIssues && (
         <FormatNotice

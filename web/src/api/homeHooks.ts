@@ -32,6 +32,22 @@ export interface ReviewEntry {
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
 export type NextAction = HomeProject['nextAction'];
 
+function heldReason(item: HomeProject) {
+  const rule = item.passCriterion;
+  if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
+    return null;
+  if (rule.reason) return rule.reason;
+  if (rule.regionHold) return overview.passCriterion.differentArea;
+  const facts = rule.facts;
+  if (!facts) return overview.passCriterion.unmeasured;
+  if (facts.missed) return overview.passCriterion.measured(facts.defects, facts.missed);
+  if (facts.missedLocations)
+    return `위치를 찾지 못한 불량 사진 ${facts.missedLocations.toLocaleString('ko-KR')}장`;
+  if (facts.defects < rule.minimumDefects && Number.isSafeInteger(rule.minimumDefects))
+    return `저장 평가의 불량 사진 ${facts.defects.toLocaleString('ko-KR')}장 · 기준 ${rule.minimumDefects.toLocaleString('ko-KR')}장 이상`;
+  return null;
+}
+
 /**
  * 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). null은 평가 중이라 아직 모르는 상태다.
  * 근거가 없는 프로젝트와 이전 서버의 프로젝트는 없다.
@@ -211,9 +227,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           ? overview.passCriterion[item.passCriterion.rule]
           : null,
         item.passReason ? `사유 ${item.passReason}` : null,
-        item.automaticPassHeld && item.passCriterion?.rule === 'held'
-          ? item.passCriterion.reason
-          : null,
+        heldReason(item),
       ]
         .filter(Boolean)
         .join(' · ');

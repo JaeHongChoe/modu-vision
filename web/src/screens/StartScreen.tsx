@@ -536,8 +536,8 @@ function PassLines({
       </h2>
       {visible.length > 0 && list(visible)}
       {holds.length > 0 && (
-        <details className="card">
-          <summary>{H.pass.holds(holds.length)}</summary>
+        <details className="pass-holds">
+          <summary className="card">{H.pass.holds(holds.length)}</summary>
           {list(holds)}
         </details>
       )}

@@ -414,11 +414,12 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
           expect(expectedHeld).toBe(true);
           expect(card.automaticPassHeld).toBe(expectedHeld);
           await page.goto('/');
-          // 담당자 첫 화면은 보류를 맨 위 자동 합격 줄에서 한 번만 말하고, 이어하기 줄은 되풀이하지 않는다
+          // 담당자 첫 화면은 보류를 자동 합격 목록에서 한 번만 말하고, 이어하기 줄은 되풀이하지 않는다
           await expect(page.locator('.recent-open').first()).toBeVisible();
           // 단일 모드의 사용자는 모든 프로젝트의 담당자이므로 자동 합격 줄이 반드시 뜬다
           const line = page.locator('.pass-line').filter({ hasText: project.name });
-          await expect(line.locator('.pass-flag.held')).toContainText('보류');
+          await page.locator('summary', { hasText: '자동 합격 보류 · 프로젝트' }).click();
+          await expect(line.locator('.pass-flag.held')).toBeVisible();
           await expect(
             page.locator('.recent-open').filter({ hasText: project.name }),
           ).not.toContainText('자동 합격 보류');

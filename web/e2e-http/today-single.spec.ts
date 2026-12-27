@@ -235,7 +235,9 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     await retry.click();
     await expect(retry).toHaveCount(0);
     await expect(resume).toHaveAttribute('aria-busy', 'false');
-    await expect(pass.filter({ hasText: /재검 (?:[2-9]|\d{2,})장/ })).toHaveCount(0);
+    if (!(await row.isVisible()))
+      await queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ }).click();
+    await expect(row).toContainText('1장');
   });
 
   await test.step('프로젝트 한 곳을 늦게 읽거나 읽지 못하면 일부만 읽은 사실과 다시 시도를 알린다', async () => {

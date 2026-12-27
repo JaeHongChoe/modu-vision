@@ -196,8 +196,11 @@ def model_action(project, state, model_id, designated, latest):
     if should_retrain(project, model_id, approval_missing=required):
         return "retrain_model"
     if project.get("models_dir") and job.get("manifestDigest"):
-        entry = store.job_entry(project, model_id)
-        use = listed_use.read(project, Path(project["models_dir"]) / model_id, entry, required, None)
+        try:
+            entry = store.job_entry(project, model_id)
+            use = listed_use.read(project, Path(project["models_dir"]) / model_id, entry, required, None)
+        except (ApiV2Error, OSError, TypeError, ValueError):
+            use = None  # An unreadable cache identity says nothing about the evaluation.
         if use and use["code"] == "not_usable":
             return "retrain_model"
     if latest and latest != designated:

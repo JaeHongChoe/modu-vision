@@ -1376,8 +1376,8 @@ for (const role of ['admin', 'manager'] as const)
       });
 
 /**
- * 확인을 바로 여는 단추가 있는 두 화면. 첫 화면에서는 담당자의 자동 합격 줄에 있다. 예시 서버는 첫 화면 요약을 주는
- * 장면(학습 장치 없음)에서만 이 줄을 보인다. 맡을 사진을 나누어 주는 목록의 단추는 정한 사진 한 장을 연다.
+ * 확인을 바로 여는 단추가 있는 두 화면. 첫 화면은 맡을 사진을 나누지 않는 설치의 재검 목록이다.
+ * 사진을 나누는 설치의 단추는 이미 정한 사진 한 장을 연다.
  */
 const ENTRIES = {
   '첫 화면': ['admin', ',gpu-off'],
@@ -1394,7 +1394,12 @@ async function leaveEnding(page: Page, from: keyof typeof ENTRIES) {
   await expect(page.getByRole('button', { name: '확인 시작', exact: true })).toBeEnabled();
   const path = await page.evaluate(() => location.pathname);
   if (from !== '첫 화면') await page.getByRole('link', { name: '현황', exact: true }).click();
-  else await page.locator('header a[href="/"]').first().click();
+  else {
+    await page.evaluate(() => {
+      delete window.runFaults.api.projectAccess;
+    });
+    await page.locator('header a[href="/"]').first().click();
+  }
   const open = page.getByRole('button', { name: /재검 \d+장 확인 시작$/ });
   await expect(open).toBeVisible();
   return {

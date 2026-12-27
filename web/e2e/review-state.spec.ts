@@ -184,9 +184,7 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   await expect(page.getByText(/이전 판정을 이어받지 못해/)).toHaveCount(0);
   // 머리 문장은 이어받은 판정이 아니라 사람이 판정했던 사진을 다시 판정해야 한다고 말한다
   await expect(
-    page.getByText(
-      /이 중 4장은 앞선 판정이 있어 다시 판정합니다|이전 검사에서 사람이 판정한 사진 4장은/,
-    ),
+    page.getByText(/\d+장을 확인해야 합니다\. 이 중 4장은 앞선 판정이 있어 다시 판정합니다\./),
   ).toBeVisible();
   // 재검토가 필요한 사진이 있으면 복사할 수 없다
   await expect(page.getByText(/재검토가 필요한 사진 4장을 다시 판정하기 전에는/)).toBeVisible();

@@ -2,7 +2,13 @@ from copy import deepcopy
 
 import pytest
 
-from backend.api.v2 import model_use
+from backend.api.v2 import missed_evidence, model_use
+
+
+@pytest.fixture(autouse=True)
+def in_memory_records(monkeypatch):
+    # The synthetic rows already carry the marks the catalogue would supply.
+    monkeypatch.setattr(missed_evidence, "overlay", lambda project, state: state)
 
 
 @pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
@@ -29,3 +35,13 @@ def test_evaluation_sample_counts_photos(task, n):
 def test_sorting_has_no_defect_sample():
     state = dict(photos={"a": dict(label="OK")}, variant="kinds")
     assert model_use.evaluation_sample(dict(task="classification"), state) is None
+
+
+def test_unsettled_miss_does_not_count_as_a_good_example():
+    state = dict(photos={
+        "a": dict(label="OK", split="test"),
+        "b": dict(label="NG", split="test"),
+        "c": {"label": "OK", "split": "test", missed_evidence.FLAG: {"carried": True}},
+    }, normal_label="OK")
+    sample = model_use.evaluation_sample(dict(task="classification"), state)
+    assert (sample["good"], sample["defects"]) == (1, 1)
