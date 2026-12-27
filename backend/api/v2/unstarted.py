@@ -246,12 +246,14 @@ def forget(app):
 
 def failed(directory, project, exc):
     """What the start of this project raised: it is in the log once, and no pass of the project stands from here on."""
-    from . import live_copies
+    from . import ledger_mark, live_copies
 
     directory = Path(directory)
     project = dict(project or dict(id=directory.name.rsplit("-", 1)[-1], task=None), project_dir=str(directory))
     key, said = _key(project), f"{type(exc).__name__}: {exc}"
     with _guard:
+        if isinstance(exc, ledger_mark.EmptyLedger):
+            _ledgers.setdefault(key, dict(rounds=ROUNDS, stamp=None, damaged=True))
         before = _starts.get(key)
         _starts[key] = dict(project=project, at=before["at"] if before else _now(), error=said, listed=bool(before and before["listed"]))
     if not before or before["error"] != said:
@@ -386,12 +388,15 @@ def look_at_ledger(directory):
     and read as a whole where something met damage (``suspect``)? A project whose ledger cannot is not started, whatever it
     was doing, and starts again as soon as it can. A ledger that is not there is another case: it is made again
     (``decision_records.exchanged``)."""
-    from . import decision_records
+    from . import decision_records, ledger_mark
 
     key, file = str(directory), directory / decision_records.FILE
     if not os.path.lexists(file):
         with _guard:
             _ledgers.pop(key, None)
+        if (directory / ledger_mark.FILE).is_file():
+            from . import carried
+            carried.ledger_exchanged(directory)
         return
     with _guard:
         kept, at = _ledgers.get(key), _suspects.get(key)
@@ -405,7 +410,8 @@ def look_at_ledger(directory):
         if not (os.access(file, os.R_OK | os.W_OK) and os.access(directory, os.W_OK | os.X_OK)):
             raise sqlite3.OperationalError("attempt to write a readonly database")
         with closing(sqlite3.connect(file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            db.execute("select count(*) from sqlite_master").fetchone()
+            table = db.execute("select 1 from sqlite_master where type='table' limit 1").fetchone()
+            ledger_mark.require_tables(directory, table)
             if whole and (found := db.execute("pragma quick_check(1)").fetchone()[0]) != "ok":
                 raise sqlite3.DatabaseError(found)
     except sqlite3.Error as exc:

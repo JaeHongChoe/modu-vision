@@ -197,11 +197,14 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
                 image = ImageOps.exif_transpose(image).convert("RGB")
                 image.thumbnail((EDGE, EDGE))
                 out = io.BytesIO()
-                image.save(out, format="JPEG", quality=90)
+                image.save(out, format="JPEG", quality=90, subsampling=0)
+                # References from earlier releases were stored with chroma subsampling.
+                previous = io.BytesIO()
+                image.save(previous, format="JPEG", quality=90, subsampling=2)
                 size = image.size
         except (OSError, ValueError, Image.DecompressionBombError):
             raise ApiV2Error(422, "unreadable", "사진을 열 수 없습니다.") from None
-        if _opposite_example(project, refs, body.kind, out.getvalue()):
+        if any(_opposite_example(project, refs, body.kind, copy.getvalue()) for copy in (out, previous)):
             raise ApiV2Error(409, "contradictory_reference",
                              "같은 사진이 이 종류의 반대 예로 등록되어 있습니다. 기준 사진을 확인하거나 다른 사진을 선택하십시오.")
         ref = secrets.token_hex(16)

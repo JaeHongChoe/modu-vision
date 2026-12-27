@@ -345,13 +345,13 @@ async def _admitted_lifespan(app: FastAPI):
         recover_local_jobs(training_job_manager)
         from backend.api.v2 import prelabel, search_jobs
         app.state.search_shutdown = False
-        search_jobs.recover(app)
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
             from backend.api.v2 import designation, inspection_retention, line_originals
-            # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
+            # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
+            search_jobs.recover(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
             line_originals.start(app)

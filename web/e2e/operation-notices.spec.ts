@@ -45,6 +45,42 @@ for (const [width, height] of [
   test.describe(`운영 알림 ${width}`, () => {
     test.use({ viewport: { width, height } });
 
+    test('판정 기록 유실과 통보 중단을 오늘과 운영 현황에서 알리고 확인한 뒤 지운다', async ({
+      page,
+    }) => {
+      await page.goto('/?fake=fast&record=lost-ledger-address&role=manager');
+      const note = page.locator('.held-note').filter({ hasText: '판정 기록 유실' });
+      await expect(note).toContainText('통보 주소를 다시 입력');
+      await capture(page, 'loss-home');
+      await note.getByRole('link', { name: '운영 현황 보기' }).click();
+      await expect(group(page)).toContainText('라인 판정 기록과 통보 주소가 유실되었습니다');
+      await expect(group(page).getByRole('link', { name: '통보 주소 설정' })).toHaveAttribute(
+        'href',
+        '/p/recent-screw/settings#webhook-title',
+      );
+      await capture(page, 'loss-address');
+      await group(page).getByRole('button', { name: '판정 기록 유실을 확인했습니다' }).click();
+      await expect(group(page)).toBeHidden();
+      await page.goBack();
+      await expect(page.getByRole('heading', { name: '오늘', exact: true })).toBeVisible();
+      await expect(note).toBeHidden();
+    });
+
+    test('통보 주소를 쓰지 않던 프로젝트는 판정 기록 유실만 알린다', async ({ page }) => {
+      await open(page, 'lost-ledger');
+      await expect(group(page)).toContainText('라인 판정 기록이 유실되었습니다');
+      await expect(group(page)).not.toContainText('통보 주소');
+      await capture(page, 'loss-only');
+    });
+
+    test('통보 주소가 없던 판정 기록 유실보다 긴급 알림이 먼저 나온다', async ({ page }) => {
+      await open(page, 'lost-ledger,many-rejects,field-recount');
+      await expect(lines(page)).toHaveCount(3);
+      await expect(lines(page).first()).toContainText('97건');
+      await expect(lines(page).nth(1)).toContainText('라인 판정 기록이 유실되었습니다');
+      await capture(page, 'loss-order');
+    });
+
     test('없을 때와 조회 실패, 한두 종류는 본문까지 표시', async ({ page }) => {
       await open(page, '');
       await firstAction(page);

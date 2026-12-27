@@ -772,6 +772,10 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
         event = _undecided(event, stored)
     proposed = event["decision"]
     part = _part(d)
+    if run == "line" and not part and any((event.get("act") or {}).get("sampleUnreadable")
+                                          for event in d.get("overrideHistory") or []):
+        raise ApiV2Error(409, "part_unnumbered",
+                         "부품 번호를 확인할 수 없어 같은 부품의 다른 사진이 고정 평가에 있는지 알 수 없습니다. 이름표 후보로 보낼 수 없습니다.")
     pixels = _picture(file)
     looked_up = _looked_up(project, {d["photoHash"]})
     with store.project_lock(project):

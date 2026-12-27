@@ -28,6 +28,7 @@ export type HoldReason =
   | 'no_training_pass_cutoff'
   | 'trained_from_nothing'
   | 'model_without_pass_cutoff'
+  | 'label_added_after_training'
   | 'more_than_two_labels'
   | 'redesignation_confirmation_required'
   | (string & {});

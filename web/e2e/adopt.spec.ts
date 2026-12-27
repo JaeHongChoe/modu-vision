@@ -502,10 +502,15 @@ test.describe('실험용 패치 모델', () => {
 
     // 찾은 영역(후보) 표시를 끄면 서버가 겹침 없이 그린 원본 사진 그대로 보인다
     const image = review.locator('.review-image img').first();
-    const withOverlay = await image.getAttribute('src');
+    const bare = await image.getAttribute('src');
+    await expect(review.locator('.zs-paint')).toHaveCount(0);
+    const paint = review.getByRole('checkbox', { name: '기준 이상 영역에 색 표시' });
+    await paint.check();
+    await expect(review.locator('.zs-paint')).toBeVisible();
+    await paint.uncheck();
     await review.getByRole('checkbox', { name: '찾은 영역 표시' }).uncheck();
-    await expect(review.getByText(/원본 사진 그대로 보입니다/)).toBeVisible();
-    await expect.poll(async () => image.getAttribute('src')).not.toBe(withOverlay);
+    await expect(review.locator('.zs-paint, .zs-outlines')).toHaveCount(0);
+    expect(await image.getAttribute('src')).toBe(bare);
     await expect(
       review.getByRole('link', { name: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)', exact: true }),
     ).toBeVisible();

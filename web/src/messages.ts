@@ -3025,6 +3025,8 @@ export const inspection = {
     trained_from_nothing:
       '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
     model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',
+    label_added_after_training:
+      '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.',
     more_than_two_labels:
       '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.',
     field_confirmation: '현장 확인을 위해 사람이 판정합니다.',
@@ -3068,7 +3070,6 @@ export const inspection = {
   sortingOrder: '재검 사진부터 번호 순으로 확인합니다. 사진의 종류를 선택하여 확정하십시오.',
   sortingPrediction: (label: string, score: string | null) =>
     `모델 예측 · ${label}${score ? ` (확신도 ${score})` : ''}`,
-  sortingOverlay: '모델이 참고한 영역 표시',
   sortingPolicy:
     '검사 접수 시점에 기록된 기준입니다. 종류 분류에는 자동 합격 기준을 적용하지 않습니다.',
   sortingTrial: '비운영 검사 기록입니다. 현장 판정이나 출하 근거로 사용하지 마십시오.',
@@ -3076,19 +3077,21 @@ export const inspection = {
   reviewPrev: '이전',
   reviewNext: '다음',
   reviewKeys:
-    '← → 이전·다음 · P 합격으로 확정 · F 불합격으로 확정 · Z 방금 확정 되돌리기 · O 찾은 영역 표시 · Esc 목록',
+    '← → 이전·다음 · P 합격으로 확정 · F 불합격으로 확정 · Z 방금 확정 되돌리기 · O 모델 표시 숨기기·복원 · Esc 목록',
   reviewKeysSorting: (digits: string | null, overlay: boolean) =>
     [
       '← → 또는 [ ] 이전·다음',
       digits && `${digits} 종류로 확정`,
       'Z 방금 확정 되돌리기',
-      overlay && 'O 모델이 참고한 영역 표시',
+      overlay && 'O 모델 표시 숨기기·복원',
       'Esc 닫기',
     ]
       .filter(Boolean)
       .join(' · '),
-  overlayOn: '찾은 영역 표시',
-  overlayOff: '표시를 끄면 원본 사진 그대로 보입니다. 원본은 언제든 같은 크기로 볼 수 있습니다.',
+  overlayOn: '찾은 영역 표시(테두리)',
+  paintOn: '기준 이상 영역에 색 표시',
+  paintEmpty: '기준 이상 영역 없음',
+  paintFailed: '색 표시를 불러오지 못했습니다. 껐다가 다시 켜십시오.',
   openPreview: '새 창에서 사진 보기 (긴 변 최대 2,560픽셀)',
   checkSource: '원본 파일을 확인하십시오. 손상된 사진은 다시 촬영하여 새 검사에서 확인하십시오.',
   candidateTitle: '검사할 위치 후보',

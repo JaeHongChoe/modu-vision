@@ -18,6 +18,8 @@ export interface SeenSource {
   smallest: number | null;
   /** 사진 위에 박스·영역이나 모델이 본 곳이 겹쳐 있다 */
   overlay: boolean;
+  /** 색을 요청한 순간부터 그림이 아직 오지 않았어도 켜진 것으로 본다. */
+  clearPaint?: () => void;
 }
 
 interface Asked {
@@ -87,13 +89,15 @@ export function useSeenPass(
     (pass: boolean, judgement: boolean): { ask: boolean; seen?: SeenRecord } => {
       if (!pass) return { ask: false, seen: record(false) };
       const view = look();
-      const reasons = passReasons({ view, judgement });
+      const clear = latest.current.source?.clearPaint;
+      const reasons = passReasons({ view, judgement, cover: !!clear });
       // 물은 뒤 아직 살피지 못한 사이에 움직였으면 처음 누른 것이고, 말하지 않은 사유가 생겼으면 그 말을 먼저 한다.
       const told =
         armed && first.current?.moves === moves()
           ? reasons.every((reason) => shown.current?.reasons.includes(reason))
           : !reasons.length;
-      if (told) return { ask: false, seen: record(true) };
+      if (told && !clear) return { ask: false, seen: record(true) };
+      clear?.();
       first.current = {
         judgement,
         moves: moves(),
@@ -110,8 +114,8 @@ export function useSeenPass(
   );
 
   useLayoutEffect(() => {
-    if (armed && ended) latest.current.disarm();
-  }, [armed, ended]);
+    if (armed && (ended || source?.clearPaint)) latest.current.disarm();
+  }, [armed, ended, source?.clearPaint]);
 
   useEffect(() => {
     if (!armed) return;
@@ -120,7 +124,12 @@ export function useSeenPass(
       const old = shown.current;
       if (!start || !old) return;
       const view = look();
-      const reasons = passReasons({ view, judgement: start.judgement });
+      // 이미 벗긴 색에 대한 안내는 두 번째 누름까지 남긴다.
+      const reasons = passReasons({
+        view,
+        judgement: start.judgement,
+        cover: old.reasons.includes('cover'),
+      });
       if (start.moves !== moves() || !reasons.length) return latest.current.disarm();
       const original = view?.originalNotSeen ?? null;
       if (old.reasons.join() === reasons.join() && old.original === original) return;
@@ -133,7 +142,10 @@ export function useSeenPass(
 
   const round = armed && asked ? asked.round : 0;
   // 기다리는 동안 새 사유가 더해지면 그 문장도 읽을 시간을 준다.
-  const ready = usePendingPass(round > 0 ? round : null);
+  const read = usePendingPass(round > 0 ? round : null);
+  // 색을 직접 껐을 때도, 합격을 눌러 자동으로 껐을 때도 바탕만 보인 때부터 다시 잰다.
+  const bare = usePendingPass(source?.clearPaint ? null : 0);
+  const ready = read && bare;
   /** 안내 하나. judgement는 판정의 사유 문장 (그 사유가 없으면 쓰지 않는다) */
   const notice = (judgement: string | null, button: PassButton) =>
     passNotice(

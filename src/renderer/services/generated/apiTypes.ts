@@ -1128,6 +1128,8 @@ export type DecisionReason = {
 };
 
 export type DecisionRecord = {
+  rebuiltAt?: string | null;
+  verdictTimeUnknown?: boolean | null;
   decisionId: string;
   fieldAssignment?: { [key: string]: unknown } | null;
   time: string;
@@ -2419,6 +2421,7 @@ export type HomeProject = {
   awaitingReviewCount: number;
   trialReviewCount?: number;
   waitsToStore?: boolean | null;
+  ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
 };
 
@@ -3024,6 +3027,12 @@ export type LeaseRequest = {
   ttl_seconds?: number;
 };
 
+export type LedgerLoss = {
+  foundAt: string;
+  hadAddress: boolean;
+  missingSince?: string | null;
+};
+
 export type LegacyHistoryHeld = {
   photos: number;
   lines: number;
@@ -3603,6 +3612,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
   watches: Array<InputSource>;
   lineKeys: Array<InputSource>;
@@ -4933,7 +4943,7 @@ export type RoutedCounts = {
 export type RoutingForecast = {
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "label_added_after_training" | null;
   remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
@@ -6255,6 +6265,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/models/{model_id}/photos/{photo_id}/transcript/accept": Accept;
   "POST /api/v2/projects/{project_id}/ocr/readers": Reader;
   "PUT /api/v2/projects/{project_id}/ocr/region-draft": RegionDraftUpdate;
+  "POST /api/v2/projects/{project_id}/operations-status/ledger-loss/acknowledge": LedgerLoss;
   "POST /api/v2/projects/{project_id}/operations-status/pass-copies/acknowledge": PassCopyAcknowledgement;
   "PUT /api/v2/projects/{project_id}/operations-status/pass-criterion": ReviewedCriterionChange;
   "POST /api/v2/projects/{project_id}/operations-status/upgrade-notices/acknowledge": ShownNotices;
@@ -6671,6 +6682,7 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/operation-trends": OperationTrends;
   "GET /api/v2/projects/{project_id}/operations-status": OperationsStatus;
   "POST /api/v2/projects/{project_id}/operations-status/alerts/{delivery_id}/retry": DeliveryQueued;
+  "POST /api/v2/projects/{project_id}/operations-status/ledger-loss/acknowledge": UpgradeNoticesAcknowledged;
   "POST /api/v2/projects/{project_id}/operations-status/pass-copies/acknowledge": PassCopyAcknowledged;
   "PUT /api/v2/projects/{project_id}/operations-status/pass-criterion": PassCriterion;
   "POST /api/v2/projects/{project_id}/operations-status/upgrade-notices/acknowledge": UpgradeNoticesAcknowledged;

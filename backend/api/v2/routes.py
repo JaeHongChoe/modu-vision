@@ -1441,10 +1441,10 @@ def photo_thumbnail(project_id: str, photo_id: str, request: Request, size: int 
 @router.get("/projects/{project_id}/photos/{photo_id}/preview", response_class=Response,
             responses={200: {"content": {"image/jpeg": {}}}}, openapi_extra=policy("read"))
 def photo_preview(project_id: str, photo_id: str, request: Request, size: int = 2048):
-    return _preview(request, photo_id, max(32, min(size, 2560)))
+    return _preview(request, photo_id, max(32, min(size, 2560)), full_colour=True)
 
 
-def _preview(request, photo_id, size):
+def _preview(request, photo_id, size, *, full_colour=False):
     project = _project(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         row = db.execute("SELECT body FROM photos WHERE id=?",(photo_id,)).fetchone()
@@ -1452,7 +1452,8 @@ def _preview(request, photo_id, size):
             raise not_found("사진")
         photo = json.loads(row[0])
         legacy_inputs.require_readable(photo)
-        etag = f'"{photo["sha256"]}-{size}"'
+        version = "photo-v3" if full_colour else "photo-v2"
+        etag = f'"{photo["sha256"]}-{size}{"-444" if full_colour else ""}"'
         headers = {"ETag":etag,"Cache-Control":"private, max-age=3600"}
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304,headers=headers)
@@ -1461,18 +1462,18 @@ def _preview(request, photo_id, size):
             path = model_manifests.preserve(project, photo)
         except FileNotFoundError:
             raise ApiV2Error(409, "photo_integrity", "원본 사진을 찾을 수 없습니다.") from None
-        return Response(cached(f"photo-v2:{photo['sha256']}:{size}", lambda: _cached_jpeg(path,photo["sha256"],size)),media_type="image/jpeg",headers=headers)
+        return Response(cached(f"{version}:{photo['sha256']}:{size}", lambda: _cached_jpeg(path,photo["sha256"],size,full_colour)),media_type="image/jpeg",headers=headers)
 
 
 @lru_cache(maxsize=8)
-def _cached_jpeg(path, digest, size):
+def _cached_jpeg(path, digest, size, full_colour=False):
     from PIL import Image, ImageOps
     try:
         with Image.open(path) as image:
             image = ImageOps.exif_transpose(image).convert("RGB")
             image.thumbnail((size,size))
             out = io.BytesIO()
-            image.save(out,format="JPEG",quality=85)
+            image.save(out, format="JPEG", quality=85, subsampling=0 if full_colour else 2)
             return out.getvalue()
     except (OSError,ValueError):
         raise ApiV2Error(422,"unreadable","사진을 열 수 없습니다.") from None
@@ -3539,11 +3540,13 @@ def _predict_from(request, project, model_id, data, name, *, policy_state, runti
         threshold = policy["effectiveThreshold" if prediction in normal else "effectiveDefectThreshold"]
     decision = rule.verdict(prediction, confidence, normal, threshold)
     held = decision == "OK" and (not own or not policy or policy["reviewAllNormal"])
+    reason = "normal_label_changed" if prediction in normal and not own else None
     if held:
         decision = "REVIEW"
+        if (policy or {}).get("reason") == "label_added_after_training":
+            reason = policy["reason"]
     return {"modelId": model_id, "name": name, "prediction": prediction, "confidence": confidence,
-            "verdict": decision, "heldModelGood": held,
-            **({"reason": "normal_label_changed"} if prediction in normal and not own else {})}
+            "verdict": decision, "heldModelGood": held, **({"reason": reason} if reason else {})}
 
 
 @router.put("/projects/{project_id}/photos/{photo_id}/annotation", responses=output.json_response(output.PhotoChanged), openapi_extra=policy('write', detection.Annotation))
@@ -3605,7 +3608,7 @@ def model_photo(project_id: str, model_id: str, photo_id: str, rendition: Litera
             if issue := legacy_inputs.source_issue(project, photo):
                 raise ApiV2Error(422, issue, INPUT_GUIDANCE[issue])
             edge = max(32, min(size or (256 if rendition == "thumbnail" else 2048), 2560))
-            return Response(_cached_jpeg(path, photo["sha256"], edge), media_type="image/jpeg")
+            return Response(_cached_jpeg(path, photo["sha256"], edge, rendition == "preview"), media_type="image/jpeg")
         with Image.open(path) as image:
             require_original(image)
             out = io.BytesIO()

@@ -2666,6 +2666,8 @@ def _records(project, db, root, state, again=()):
                     and (None in (body.get("pixels"), record.get("pixels")) or body["pixels"] == record["pixels"])
                     and len(body.get("overrideHistory") or []) == len(record["overrideHistory"])):
                 continue
+            if found is None:
+                decision_records.rebuilt(record, db, pid, body, spec.get("createdAt"))
             decision_records.save(db, record, field_state=state if record.get("fieldAssignment") else None)
             written += 1
     finally:
@@ -2678,11 +2680,9 @@ def _place(db, project, identifier, key):
     still know: a new record would be counted as a photo that arrived now."""
     known = db.execute(f"select {','.join(record_recovery.FACT)} from mes.trend_facts where id=?", (identifier,)).fetchone()
     fact = dict(zip(record_recovery.FACT, known)) if known else None
-    if fact is None:
-        said = db.execute("""select json_extract(result,'$.receivedAt') from main.photos where id=?""", (key[1],)).fetchone()[0]
-        if isinstance(said, (int, float)) and said > 0:
-            fact = dict(at=datetime.fromtimestamp(said, timezone.utc).isoformat())
     item = record_recovery.placeholder(db, identifier, None, fact, key, project["id"])
+    if not (fact or {}).get("at"):
+        item["verdictTimeUnknown"] = True
     db.execute("insert into mes.decisions values(?,?,?)", (identifier, item["time"], json.dumps(item, ensure_ascii=False)))
 
 
@@ -2890,9 +2890,10 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
     roots = [root for root in (sorted(folder.iterdir()) if folder.is_dir() and not folder.is_symlink() else ())
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
+    from . import ledger_mark
     with _guard:
         _empty.discard(str(directory))
-        if not roots and not (directory / decision_records.FILE).is_file():
+        if not roots and not (directory / decision_records.FILE).is_file() and not (directory / ledger_mark.FILE).exists():
             _empty.add(str(directory))
             return   # nothing to compare and nothing to store: no ledger is made
     with decision_records.connection(directory) as db:

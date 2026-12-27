@@ -254,6 +254,7 @@ def submit(request, project, candidates, budget, *, automatic=False, confirmatio
                 for k in ("normal_label", "review_threshold", "autoOkOverride", "inspectionRegion")
             }
             roles = store.without_photos(meta, counts)
+            entry["policy"]["normalRevision"] = meta.get("normalRevision", 0)
             entry["policy"]["normal_aliases"] = label_names.good_aliases(roles)
             if others := label_names.of_others(roles):
                 entry["policy"]["namesOfOthers"] = sorted(others)
@@ -585,6 +586,20 @@ def recover(app):
             resume(app, project, jid, index)
 
 
+def _role_changed(project, policy):
+    """Older searches carry the original name only. A rename leaves the role in force."""
+    if "normal_label" not in policy:
+        return False
+    from .verdict import project_normal_classes
+    state = store.without_photos(*store.metadata(project))
+    if policy.get("normalRevision", state.get("normalRevision", 0)) != state.get("normalRevision", 0):
+        return True
+    old = policy["normal_label"]
+    if not old or not state.get("normal_label"):
+        return old != state.get("normal_label")
+    return old not in project_normal_classes([old], state)
+
+
 def recover_project(directory, *, resume=False):
     """Settle each unfinished search of one project after a restart.
 
@@ -651,6 +666,12 @@ def recover_project(directory, *, resume=False):
                     entry["last_state"] = "stopping"
                     job_ledger().request_cancel(child, "local", RESTARTED if not resume else "stop requested")
                     stop_child(None, child)
+            if resume and not stopping and _role_changed(project, entry.get("policy") or {}):
+                # The running child, if any, was checked against this project's ledger above.
+                save(project, jid, entry)
+                abandon(project, jid, "탐색을 시작한 뒤 양품 이름표가 바뀌어 같은 기준으로 후보를 비교할 수 없습니다. "
+                        "양품 이름표를 확인한 뒤 탐색을 다시 시작하십시오.")
+                continue
             if resume:
                 index = next((i for i, row in enumerate(entry["candidates"])
                               if row["state"] in ("queued", "training")), None)

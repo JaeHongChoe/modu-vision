@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { confirmKey } from './confirm';
+import { openFaultApp } from './fault-app';
 
 // 한 장씩 확인과 두 사람 확인의 합격은 사진을 어떻게 보았는지 묻는다 (src/domain/passReasons.ts). 가짜 어댑터의 사진은
 // 320×240이라 맞춤이 100%보다 크다: 여는 안내는 없고, 확대하면 일부만 본 것이 된다. 원본 조각을 받지 못한 때와
@@ -7,8 +8,14 @@ import { confirmKey } from './confirm';
 
 const PART = '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.';
 
-async function openReview(page: Page, photos = 24) {
-  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+async function openReview(page: Page, photos = 24, holdMap = false) {
+  const url = '/p/recent-screw/operate/inspect?fake=fast';
+  if (holdMap) {
+    await openFaultApp(page, url);
+    await page.evaluate(() => {
+      window.runFaults.api.explanation = () => new Promise(() => {});
+    });
+  } else await page.goto(url);
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: '사진 선택', exact: true }).click(),
@@ -376,4 +383,26 @@ test('프로젝트 설정에서 찾아야 하는 가장 작은 불량 크기를 
   await card.getByRole('button', { name: '저장' }).click();
   await expect(card.getByRole('status')).toHaveText('저장했습니다.');
   await expect(field).toHaveValue('4');
+});
+
+test('모델이 본 곳을 요청한 즉시 합격을 누르면 색을 끄고 한 번 더 묻는다', async ({ page }) => {
+  await openReview(page, 24, true);
+  await toModelGood(page);
+  const toggle = page.getByRole('checkbox', { name: '모델이 본 곳 표시' });
+  const pass = page.getByRole('button', { name: '합격으로 확정', exact: true });
+  await expect(pass).toBeEnabled();
+  const first = await number(page).innerText();
+  const place = await pass.boundingBox();
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(page.getByText('모델이 본 곳을 계산하는 중입니다.')).toBeVisible();
+  await expect(page.locator('.explanation-layer')).toHaveCount(0);
+  await page.keyboard.press('p');
+  await expect(armed(page)).toContainText('색 표시를 껐습니다');
+  await expect(toggle).not.toBeChecked();
+  await expect(pass).toBeDisabled();
+  await expect(pass).toBeEnabled();
+  expect(await pass.boundingBox()).toEqual(place);
+  await page.keyboard.press('p');
+  await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
 });

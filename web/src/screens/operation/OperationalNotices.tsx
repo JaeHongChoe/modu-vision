@@ -1,3 +1,4 @@
+import { LedgerLossNotice } from './LedgerLossNotice';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { useRejectSafetyNotice } from './RejectSafetyNotice';
 import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
@@ -95,6 +96,7 @@ export function OperationalNotices({
   const previous = current?.upgradedPassCopies;
   const line = current?.upgradedLinePasses;
   const legacy = current?.legacyHistoryHeld;
+  const loss = current?.ledgerLoss;
   const heldNotices = status.data?.heldNotices;
   const inspect = operatePath(project.id, 'inspect');
 
@@ -102,6 +104,20 @@ export function OperationalNotices({
   const entries: (Notice | false | null | undefined | 0)[] = [
     safety?.render && { key: 'safety', urgent: true, ...safety },
     files && { key: 'files', urgent: true, ...files },
+    loss && {
+      key: 'ledgerLoss',
+      urgent: loss.hadAddress,
+      title: M.ledgerLoss.title(loss.hadAddress),
+      count: 1,
+      render: (compact) => (
+        <LedgerLossNotice
+          project={project}
+          loss={loss}
+          compact={compact}
+          onChanged={() => status.refetch()}
+        />
+      ),
+    },
     current?.unlinkedRejects && {
       key: 'unlinked',
       urgent: true,
@@ -397,7 +413,9 @@ export function OperationalNotices({
       )}
 
       <NoticeGroup
-        notices={entries.filter((item): item is Notice => !!item)}
+        notices={entries
+          .filter((item): item is Notice => !!item)
+          .sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent))}
         settled={!status.isLoading && !safety?.loading && !mail.loading && !originalsLoading}
         acknowledgement={
           <UpgradeAcknowledgement

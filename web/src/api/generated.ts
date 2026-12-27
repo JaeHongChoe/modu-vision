@@ -1017,6 +1017,8 @@ export type DecisionReason = {
 };
 
 export type DecisionRecord = {
+  rebuiltAt?: string | null;
+  verdictTimeUnknown?: boolean | null;
   decisionId: string;
   fieldAssignment?: { [key: string]: unknown } | null;
   time: string;
@@ -2082,6 +2084,7 @@ export type HomeProject = {
   awaitingReviewCount: number;
   trialReviewCount?: number;
   waitsToStore?: boolean | null;
+  ledgerLoss?: LedgerLoss | null;
   copyFolderHold?: "unconfirmed" | "missing" | "other" | null;
 };
 
@@ -2916,6 +2919,12 @@ export type LastTraining = {
   requestedSettings?: Advanced | null;
 };
 
+export type LedgerLoss = {
+  foundAt: string;
+  hadAddress: boolean;
+  missingSince?: string | null;
+};
+
 export type LegacyHistoryHeld = {
   photos: number;
   lines: number;
@@ -3655,6 +3664,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
   watches: Array<InputSource>;
   lineKeys: Array<InputSource>;
@@ -5264,7 +5274,7 @@ export type RoutedCounts = {
 export type RoutingForecast = {
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "label_added_after_training" | null;
   remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
@@ -7411,6 +7421,7 @@ export interface Operations {
       overlay?: boolean;
       size?: number;
       modelInput?: boolean;
+      paint?: boolean;
     };
     responses: {
       "200": Blob;
@@ -8606,6 +8617,16 @@ export interface Operations {
     };
     responses: {
       "202": DeliveryQueued;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/operations-status/ledger-loss/acknowledge": {
+    path: {
+      project_id: string;
+    };
+    body: LedgerLoss;
+    responses: {
+      "200": UpgradeNoticesAcknowledged;
       "422": HTTPValidationError;
     };
   };

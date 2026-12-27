@@ -363,7 +363,11 @@ def crossed_pass_rule(state, recipe):
 
 
 def watch_policy_changed(state, recipe):
-    return (crossed_designation(state, recipe) or crossed_normal_role(state, recipe)
+    frozen = recipe.get("policyState") or {}
+    labels_changed = (recipe.get("task") == "classification" and recipe.get("mode") != "sorting" and
+                      (state.get("photoLabels") != frozen.get("photoLabels")
+                       or state.get("labelRenames", []) != frozen.get("labelRenames", [])))
+    return (labels_changed or crossed_designation(state, recipe) or crossed_normal_role(state, recipe)
             or crossed_good_classes(state, recipe) or crossed_pass_rule(state, recipe) or inspection_region.moved(recipe, state))
 
 
@@ -1510,6 +1514,8 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         passRuleRevision=state.get("passRuleRevision", 0),
         explicit_roles=store.explicit_roles(state),
     )
+    if project["task"] == "classification":
+        frozen.update(photoLabels=store.photo_labels(counts), labelRenames=state.get("labelRenames", []))
     if state.get("normalLabelRequired"):
         frozen["normalLabelRequired"] = True
     if others := label_names.of_others(store.without_photos(state, counts)):  # Only there if there are any: evidence is bound to this policy.
@@ -2108,6 +2114,8 @@ def policy_view(project, model_id, state):
     if facts and facts.get("fieldConfig") and not spec:
         field_policy = dict(fieldConfig=dict(facts["fieldConfig"]), fieldReason=facts.get("reason"),
                             verified=facts.get("verified"), reentryEvidence=facts.get("reentryEvidence"))
+    elif (facts or {}).get("reason") == "label_added_after_training":
+        field_policy["fieldReason"] = facts["reason"]
     elif designation.reentry_at(current_state, model_id) is not None:
         suspended = True
         field_policy["fieldReason"] = REENTRY_REASON
@@ -3108,7 +3116,7 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
 )
 def inspection_image(
     project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
-    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False
+    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False, paint: bool = True
 ):
     root = context(request, jid)
     from .photo_tiles import display_item
@@ -3125,14 +3133,37 @@ def inspection_image(
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
     from .image_cache import cached
-    variant = inspection_region.digest_of(region) if region else int(overlay)
-    key = f"inspection-v2/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
+    # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
+    variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
+    key = f"inspection-v3/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
     return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
-                                cached(key, lambda: render_image(root, item, size, overlay, region=region)),
+                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint)),
                                 counts=size >= shown.MIN_SIDE and not region)
 
 
-def render_image(root, item, size, overlay, *, region=None):
+def review_mask(mask, item, width, height):
+    """Filter only the inspection copy. The saved PNG also serves the model results."""
+    from PIL import ImageChops
+
+    alpha = mask.getchannel("A")
+    if not item.get("overlayUrl"):
+        # patchcore_runtime.render encodes high scores as (255, green, 0) and the rest as (0, green, 255).
+        alpha = ImageChops.multiply(alpha, mask.getchannel("R"))
+    elif item.get("threshold") is not None:
+        # The segmentation PNG has class colours but no scores. A reduced mask can no longer
+        # separate touching components. Omit ambiguous overlap with a low-scoring region.
+        for box in item.get("regions") or []:
+            if box.get("confidence", 0) >= item["threshold"]:
+                continue
+            x, y = box["x"], box["y"]
+            alpha.paste(0, (round(x * mask.width / width), round(y * mask.height / height),
+                            round((x + box["w"]) * mask.width / width),
+                            round((y + box["h"]) * mask.height / height)))
+    mask.putalpha(alpha)
+    return mask
+
+
+def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True):
     try:
         with Image.open(root / str(item["id"])) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
@@ -3143,7 +3174,7 @@ def render_image(root, item, size, overlay, *, region=None):
     width, height = image.size
     image.thumbnail((size, size))
     sx, sy = image.width / width, image.height / height
-    if overlay:
+    if overlay and paint:
         overlay_url = item.get("overlayUrl") or item.get("heatmapUrl") or ""
         if "candidates" not in item and overlay_url.startswith("/api/v2/") and re.fullmatch("[a-f0-9]{64}", overlay_url.rsplit("/", 1)[-1]):
             from .image_cache import mask_path, read_intact
@@ -3155,18 +3186,23 @@ def render_image(root, item, size, overlay, *, region=None):
                 if stored is None:
                     raise ApiV2Error(409, "map_changed", "저장한 표시 그림이 바뀌어 보여 줄 수 없습니다. 원본 사진으로 확인하십시오.")
                 with Image.open(io.BytesIO(stored)) as mask:
-                    layer = mask.resize(image.size, Image.Resampling.NEAREST)
+                    layer = review_mask(mask, item, width, height).resize(image.size, Image.Resampling.NEAREST)
                     image.paste(layer, mask=layer)
-        if dense:=item.get("denseScoreMap"):
+        threshold = item.get("threshold")
+        if threshold is not None and (dense := item.get("denseScoreMap")):
             import base64
             from backend.engine.dense_patch import tint
             with Image.open(io.BytesIO(base64.b64decode(dense["png"]))) as grid:
-                tint(image, grid, width, height, dense["cellSize"])
-        elif item.get("scoreMap"):
+                # Stored grid values are rounded to bytes. Do not tint a bin straddling the cutoff.
+                above = grid.point(lambda v: v if (v - 0.5) / 255 >= threshold else 0)
+                tint(image, above, width, height, dense["cellSize"])
+        elif threshold is not None and item.get("scoreMap"):
             from backend.engine.patch_inspection import tint_heatmap
-            tint_heatmap(image, item["scoreMap"], width, height)
+            tint_heatmap(image, [tile for tile in item["scoreMap"] if tile[4] >= threshold], width, height)
+    if overlay and outlines:
         draw = ImageDraw.Draw(image)
-        for box in item.get("boxes", []) + item.get("regions", []):
+        candidates = [dict(c, w=c["width"], h=c["height"]) for c in item.get("candidates") or []]
+        for box in item.get("boxes", []) + item.get("regions", []) + candidates:
             if box.get("rotated"):
                 from backend.engine.oriented_geometry import RotatedBox
                 points = RotatedBox(**box["rotated"]).corners()
@@ -3175,7 +3211,7 @@ def render_image(root, item, size, overlay, *, region=None):
             x, y = box["x"], box["y"]
             draw.rectangle((x*sx, y*sy, (x + box["w"])*sx, (y + box["h"])*sy), outline="red", width=3)
     output = io.BytesIO()
-    image.save(output, "JPEG", quality=92)
+    image.save(output, "JPEG", quality=92, subsampling=0 if overlay or size >= shown.MIN_SIDE else 2)
     return output.getvalue()
 
 

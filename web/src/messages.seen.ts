@@ -8,11 +8,15 @@ import type { PassReason } from './domain/passReasons';
 import { reviewFlow as RF } from './messages.review';
 
 const reasonText = (reason: Exclude<PassReason, 'judgement'>, original: OriginalNotSeen): string =>
-  reason === 'part'
-    ? '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.'
-    : original === 'preview-only'
-      ? '이 화면은 미리 보기만 제공하므로 원본은 보지 못했습니다.'
-      : '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
+  reason === 'cover'
+    ? '색 표시를 껐습니다. 가려졌던 부분을 확인하십시오.'
+    : reason === 'part'
+      ? '사진의 일부만 보았습니다. N으로 다음 부분을 보거나 0으로 전체 사진을 보십시오.'
+      : original === 'loading'
+        ? '원본을 받는 중입니다. 원본이 모두 보이면 다시 확인하십시오.'
+        : original === 'preview-only'
+          ? '이 화면은 미리 보기만 제공하므로 원본은 보지 못했습니다.'
+          : '원본을 보지 못했습니다. ‘다시 받기’를 누르면 원본을 다시 받습니다.';
 
 /**
  * 합격 앞의 안내 하나. judgement는 판정의 사유 문장으로, 한 번 더 누르라는 말로 끝난다.

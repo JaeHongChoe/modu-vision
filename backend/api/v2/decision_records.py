@@ -27,7 +27,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
 from . import (
-    alert_retries, field_evidence, field_reviews, history_entries, leaving, notice_body, record_recovery, review_claims,
+    alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, record_recovery, review_claims,
     routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
@@ -65,6 +65,18 @@ ROUND_SECONDS = 1
 # The ledgers whose tables this process has made sure of: which file it was, and SQLite's own count of the changes of its
 # tables. Another file in its place, or a table that another process added or took away, is seen by them.
 _sure = {}
+_pending_mark = {}  # keep detecting exchanges while the receipt cannot be saved
+
+
+def _remember(db, directory, seen):
+    with ledger_mark.lock(directory):
+        path = str(directory / FILE)
+        if ledger_mark.address(directory, bool(db.execute("select 1 from mes.hook").fetchone())):
+            _sure[path] = seen
+            _pending_mark.pop(path, None)
+        else:
+            _pending_mark[path] = seen
+            _sure.pop(path, None)
 
 
 def attach(db, directory):
@@ -72,11 +84,18 @@ def attach(db, directory):
         return
     path = directory / FILE
     record_recovery.as_text(db, directory)
+    created = False
+    if not os.path.lexists(path):
+        with ledger_mark.lock(directory):
+            if not os.path.lexists(path):
+                created = ledger_mark.create(path, _schema)
     db.execute("attach database ? as mes", (str(path),))
     seen = _shape(db, path)
-    if _sure.get(str(path)) == seen:
-        return   # nothing but this one reading: most openings only look
-    known = _sure.get(str(path))
+    known = _sure.get(str(path)) or _pending_mark.get(str(path))
+    if (created and seen[3]) or known == seen:
+        if created or (not db.in_transaction and not ledger_mark.current(directory)):
+            _remember(db, directory, seen)
+        return
     if known and not (known[:2] == seen[:2] and seen[2] > known[2] and known[3] < seen[3]):
         # Another file is there now, or the content of another one was written into it (a restore does that): it does not
         # know what the inspections hold. Only a table or an index that was added to all the known ones is no exchange.
@@ -86,7 +105,8 @@ def attach(db, directory):
     # tables and indexes is its own disk commit, and the first project list after new projects appeared paid
     # that for every one of them (over half a second per project on a busy disk). An existing store keeps the
     # statement-by-statement path: there the statements only add what a newer version introduced.
-    fresh = db.execute("select 1 from mes.sqlite_master limit 1").fetchone() is None
+    fresh = db.execute("select 1 from mes.sqlite_master where type='table' limit 1").fetchone() is None
+    ledger_mark.require_tables(directory, not fresh)
     from . import carried
     if fresh:
         db.execute("begin immediate")
@@ -101,13 +121,13 @@ def attach(db, directory):
     if fresh:
         db.execute("commit")
     if not db.in_transaction:   # what is not committed yet can still be taken back
-        _sure[str(path)] = _shape(db, path)
+        _remember(db, directory, _shape(db, path))
 
 
 def _shape(db, path):
     count = db.execute("pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
     file = path.stat()
-    known = _sure.get(str(path))
+    known = _sure.get(str(path)) or _pending_mark.get(str(path))
     if known and known[:3] == (file.st_dev, file.st_ino, count):
         return known
     return file.st_dev, file.st_ino, count, frozenset(row[0] for row in db.execute("select name from mes.sqlite_master"))
@@ -116,18 +136,19 @@ def _shape(db, path):
 def exchanged(directory):
     """Is the file this process made sure of gone, or another file in its place? Asked without opening it."""
     path = directory / FILE
-    known = _sure.get(str(path))
+    known = _sure.get(str(path)) or _pending_mark.get(str(path))
     if known is None:
         return False
     try:
         file = path.stat()
     except OSError:
         return True
-    return (file.st_dev, file.st_ino) != known[:2]
+    return not file.st_size or (file.st_dev, file.st_ino) != known[:2]
 
 
 def forget(directory):
     _sure.pop(str(directory / FILE), None)
+    _pending_mark.pop(str(directory / FILE), None)
 
 
 # Index only the page candidates. The full record and its history are still
@@ -544,6 +565,9 @@ def derive(db, root, project_id, spec, pid, data=None):
                                        reviewer=item.get("reviewer"), reviewedAt=item.get("reviewedAt"))
                   if details.get("sourceRun") and item.get("decision") else None,publication=options["publication"] if options else None,
                   discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
+    for field in ("rebuiltAt", "verdictTimeUnknown"):
+        if field in previous:
+            record[field] = previous[field]
     if checked := part_check(history, item):
         record["partCheck"] = checked
     if answers:
@@ -571,6 +595,25 @@ def derive(db, root, project_id, spec, pid, data=None):
     if spec.get("mode") == "sorting":
         sorting_result(record)
     return record
+
+
+def rebuilt(record, db, pid, placeholder, started):
+    """A missing record. Keep the verdict time where known. Receipt of the photo says nothing about it.
+    The index requires a time even on older inspections that kept none. Identify that fallback explicitly."""
+    at = datetime.now(timezone.utc).isoformat()
+    reviewed = db.execute("select reviewedAt from main.photos where id=?", (pid,)).fetchone()[0]
+    previous = (placeholder or {}).get("time") if not record.pop("verdictTimeUnknown", False) else None
+    times = [reviewed, *(entry.get("at") for entry in reversed(record["overrideHistory"])), previous]
+    known = next((value for value in times if history_entries.timed(value)), None)
+    # Keep unconfirmed photos on their original day where possible. Do not claim an exact verdict time.
+    fallback = started if history_entries.timed(started) else at
+    received = record.get("receivedAt")
+    if not known and type(received) in (float, int) and received > 0:
+        try:
+            fallback = datetime.fromtimestamp(received, timezone.utc).isoformat()
+        except (ValueError, OverflowError, OSError):
+            pass
+    record.update(time=known or fallback, rebuiltAt=at, verdictTimeUnknown=known is None)
 
 
 class CarriedDecision(BaseModel):
@@ -661,6 +704,8 @@ def as_sent(record):
 
 
 class DecisionRecord(BaseModel):
+    rebuiltAt: str | None = None
+    verdictTimeUnknown: bool | None = None
     decisionId: str
     fieldAssignment: dict | None = None
     time: str
@@ -1971,7 +2016,7 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
             webhook_transport.destination(str(body.url))
         except webhook_transport.DestinationError as exc:
             raise ApiV2Error(422, exc.code, str(exc)) from None
-    with connection(directory) as db:
+    with ledger_mark.lock(directory), connection(directory) as db:
         # An assistant replacement preserves the existing signing key, and
         # binds the change to the destination shown in the approval.
         db.execute("begin immediate")
@@ -2012,6 +2057,12 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         if body.url:
             token = prior_key or secrets.token_urlsafe(32)
             db.execute("insert into mes.hook values(1,?,?)",(str(body.url),token))
+        db.commit()
+        if not ledger_mark.address(directory, bool(body.url)):
+            path = str(directory / FILE)
+            if seen := _sure.pop(path, None):
+                _pending_mark[path] = seen
+        if body.url:
             return dict(enabled=True) if expected_url is not None else dict(enabled=True,secret=token)
     return dict(enabled=False)
 

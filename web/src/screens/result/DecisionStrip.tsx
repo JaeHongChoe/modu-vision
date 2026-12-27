@@ -19,6 +19,7 @@ import { operation } from '../../messages.operation';
 import { ReviewFigure } from './RoutingForecast';
 import { result2 as M } from '../../messages.result2';
 
+import { routingHold } from '../../messages.evidence';
 import { labelChanged, labelRequired } from '../../messages.evalcharts';
 
 const D = M.decision;
@@ -93,7 +94,9 @@ export function DecisionStrip({
       ? labelRequired
       : reason === 'normal_label_changed'
         ? labelChanged
-        : null;
+        : reason === 'label_added_after_training'
+          ? routingHold(reason)
+          : null;
   const checking = query.isFetching || query.isError;
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;

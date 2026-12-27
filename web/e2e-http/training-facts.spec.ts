@@ -344,3 +344,32 @@ test('처음부터 학습한 모델의 결과 화면은 보류의 까닭으로 �
   });
   await heldBy(page, id, model, 'trained_from_nothing');
 });
+
+test('학습 뒤 새 불량 사진이 생기면 결과 화면에서 다시 학습을 안내한다', async ({ page }) => {
+  test.setTimeout(1_200_000);
+  const id = await project('학습 뒤 새 불량', ['양품', '긁힘']);
+  const model = await train(id, {
+    advanced: {
+      model: 'efficientnet_b0',
+      pretrained: false,
+      inputSize: 128,
+      batchSize: 4,
+      learningRate: 0.01,
+      epochs: 30,
+      patience: 30,
+      seed: 7,
+    },
+  });
+  await upload(id, [
+    { name: 'new.png', path: '찍힘/new.png', buffer: png(64, () => [40, 90, 160]) },
+  ]);
+  const forecast = await api<RoutingForecast>(`/projects/${id}/models/${model}/routing-forecast`);
+  expect(forecast.holdReason).toBe('label_added_after_training');
+  await page.goto(`/p/${id}/result`);
+  const block = page.getByRole('region', { name: evidence.title });
+  await expect(block).toContainText(evidence.summary.held.label_added_after_training!, {
+    timeout: 120_000,
+  });
+  await expect(block.getByRole('link', { name: evidence.retrain })).toBeVisible();
+  await atBothSizes(page, 'added-defect', block);
+});

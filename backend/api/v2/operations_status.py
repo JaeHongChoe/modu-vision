@@ -15,7 +15,7 @@ from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
     alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
-    line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
+    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
 from . import server_certificate, stored_values, watch
@@ -376,7 +376,14 @@ class HeldNotices(BaseModel):
     message: str
 
 
+class LedgerLoss(BaseModel):
+    foundAt: str
+    hadAddress: bool
+    missingSince: str | None = None
+
+
 class OperationsStatus(BaseModel):
+    ledgerLoss: LedgerLoss | None = None
     activeModelId: str | None
     watches: list[InputSource]
     lineKeys: list[InputSource]
@@ -598,6 +605,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
+    result["ledgerLoss"] = ledger_mark.read(store.v2_dir(project)).get("loss")
     model = result["activeModelId"]
     criterion, result["passCriterionRevision"] = designation.reviewed_criterion(project, state, model)
     minimum = criterion["minimumDefects"]
@@ -725,6 +733,27 @@ def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAck
                                      **(dict(finding=finding) if finding else {})) for run, pid, copy, finding in items],
                          **(dict(removedCopies=cleared) if cleared else {}))
     return PassCopyAcknowledged(acknowledged=len(items), at=at)
+
+
+@router.post("/operations-status/ledger-loss/acknowledge", openapi_extra=policy("direct", LedgerLoss))
+def acknowledge_ledger_loss(project_id: str, request: Request, body: LedgerLoss) -> UpgradeNoticesAcknowledged:
+    """Acknowledge only the incident the manager saw. Commit the audit before removing the warning."""
+    from . import access
+
+    project = routes._project(request)
+    directory = store.v2_dir(project)
+    with store.project_lock(project), ledger_mark.lock(directory):
+        mark = ledger_mark.read(directory)
+        loss = mark.get("loss")
+        if not loss or loss != body.model_dump(exclude_none=True):
+            raise ApiV2Error(409, "ledger_loss_changed", "판정 기록 유실 알림이 바뀌었습니다. 운영 현황을 다시 확인하십시오.")
+        with store.transaction(project) as state:
+            if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
+                raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
+            access.audit(state, request, "ledger_loss_acknowledged", **loss)
+        del mark["loss"]
+        ledger_mark.save(directory, mark)
+    return UpgradeNoticesAcknowledged(acknowledged=1)
 
 
 UPGRADE_NOTICES = ("exceptionWithdrawal", "missTargetReset", "minimumReset")

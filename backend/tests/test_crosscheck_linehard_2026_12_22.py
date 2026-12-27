@@ -223,7 +223,6 @@ def test_fast_device_return(sender, monkeypatch):
     check((row.get("notDelivered") or {}).get("reason") == "deadline_passed", row.get("notDelivered"))
 
 
-@unreleased("L9")
 def test_server_limit_includes_intake(sender):
     import asyncio
     from fastapi.testclient import TestClient
@@ -251,7 +250,8 @@ def test_server_limit_includes_intake(sender):
     finally:
         client.close()
     shown = view(api, base, project, reply)
-    check(reply["verdict"] == "재검" and shown == ("재검",) * 4 + (0,), (reply["verdict"], shown))
+    check(reply["verdict"] == "재검" and reply["reasons"] == ["timeout"] and shown == ("재검",) * 4 + (0,),
+          (reply["verdict"], reply["reasons"], shown))
 
 
 @unreleased("L10")

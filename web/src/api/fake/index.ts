@@ -579,6 +579,12 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
   };
   /** 담당자가 읽었다고 기록한 업데이트 알림 (프로젝트) */
   let noticeRead = 0;
+  const ledgerLost = scene.has('lost-ledger') || scene.has('lost-ledger-address');
+  const readLoss = new Set<string>();
+  const ledgerLoss = (id: string) =>
+    ledgerLost && id === 'recent-screw' && !readLoss.has(id)
+      ? { foundAt: '2026-12-27T01:12:00Z', hadAddress: scene.has('lost-ledger-address') }
+      : null;
   const acknowledgedNotices = new Set<string>();
   /** 현장 근거 장면 (record=field-evidence) */
   const fieldScene = scene.has('field-evidence');
@@ -2400,6 +2406,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         throw new ApiError('not_found', '전송 실패 알림을 찾을 수 없습니다.');
       retriedAlerts.add(projectId);
     },
+    async acknowledgeLedgerLoss(projectId, loss) {
+      if (!access.actions.includes('manage') || ledgerLoss(projectId)?.foundAt !== loss.foundAt)
+        throw new ApiError('forbidden', '운영 현황을 다시 확인하십시오.');
+      readLoss.add(projectId);
+    },
     async acknowledgeUpgradeNotices(projectId) {
       if (!access.actions.includes('manage'))
         throw new ApiError(
@@ -2506,6 +2517,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             },
           }),
         }),
+        ledgerLoss: ledgerLoss(projectId),
         activeModelId: training.designations(projectId).activeModelId,
         ...(training.filesChangedAt(projectId)
           ? {
@@ -3212,7 +3224,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     }),
     scene,
   );
-  if (fieldScene || opts.gpuOff || passScene || scene.has('copy-folder-held')) {
+  if (ledgerLost || fieldScene || opts.gpuOff || passScene || scene.has('copy-folder-held')) {
     // 서버의 첫 화면 요약 흉내 (현장 근거·GPU 없음·복사 폴더 확인 전 장면만): 단계·다음 할 일·남은 재검·자동 합격 보류 여부·마지막 현장 알림
     site.getHome = async () => ({
       trainingDevice: opts.gpuOff ? FAKE_DEVICE_OFF : null,
@@ -3269,6 +3281,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
               : evidence
                 ? evidenceState(evidence) === 'held' || training.filesChangedAt(summary.id) !== null
                 : null,
+          ledgerLoss: access.actions.includes('manage') ? ledgerLoss(summary.id) : null,
           copyFolderHold:
             scene.has('copy-folder-held') &&
             summary.id === 'recent-screw' &&

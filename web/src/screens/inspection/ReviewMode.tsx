@@ -97,6 +97,7 @@ import { ReviewWaits } from './ReviewWaits';
 import { reviewLeft as RL } from '../../messages.reviewleft';
 import { lowWindow as LW } from '../../messages.lowwindow';
 import { photoKey, type ConfirmToken } from './confirmGate';
+import { useReviewMarks } from './useReviewMarks';
 import { useSeenPass } from './useSeenPass';
 import { useReviewSight, type StageSight } from './ReviewSight';
 import { PlaceNote } from './PlaceNote';
@@ -295,12 +296,7 @@ export function ReviewMode({
   const pendingPass = usePendingPass(armed);
   const urls = useInspectionUrls(project.id, run.id, '');
   const ask = usePhotoAsk();
-  const [overlay, setOverlay] = useState(true);
   const [highlight, setHighlight] = useState<{ rowId: number; index: number } | null>(null);
-  const toggleOverlay = useCallback(() => {
-    setHighlight(null);
-    setOverlay((v) => !v);
-  }, []);
   const [index, setIndex] = useState(() =>
     Math.max(
       0,
@@ -526,8 +522,7 @@ export function ReviewMode({
     const count = tiled ? Math.max(6, lookahead) : 2;
     rows.slice(at + 1, at + 1 + count).forEach((r, index) => {
       if (unsupportedPhoto(r)) return;
-      const showOverlay = overlay && !isAuditSample(r) && r.reason !== 'legacy_model_inputs';
-      const src = tiled ? viewUrl(r.id, 'base', showOverlay) : shown(r, showOverlay, urls, ask);
+      const src = tiled ? viewUrl(r.id, 'base', false) : shown(r, false, urls, ask);
       if (index < 2) prepare(src);
       if (tiled)
         void prefetchView(r.id).then((info) => {
@@ -538,7 +533,7 @@ export function ReviewMode({
     return () => {
       active = false;
     };
-  }, [rows, at, urls, ask, overlay, tiled, viewUrl, prefetchView, lookahead]);
+  }, [rows, at, urls, ask, tiled, viewUrl, prefetchView, lookahead]);
 
   const sorting = run.mode === 'sorting';
   // 사진 칸은 남은 화면 높이를 채운다 (1366×768에서도 사진과 확정 단추가 한 화면에 들어온다)
@@ -565,18 +560,23 @@ export function ReviewMode({
       : row?.needsReview && !blind && !independent && !check
         ? previousDecisionLine(row, 'row', sorting)
         : null;
-  const showOverlay = overlay && !blind && !independent;
-  // 모델이 본 곳 (분류): 크게 보는 사진이므로 처음에 켜 둔다. 사진 준비·확정과 따로 겹치는 표시일 뿐이다.
-  const [mapOn, setMapOn] = useState(true);
+  const [mapOn, setMapOn] = useState(false);
   const [mapOpacity, setMapOpacity] = useState(60);
   const mapShown = !check && !blind && !independent && Boolean(row?.explanationUrl);
+  const marks = useReviewMarks(blind || independent ? undefined : row, mapShown, mapOn, setMapOn);
+  const { available: hasOverlay, outlines: showOverlay, painted, toggle, clearPaint } = marks;
+  const toggleOverlay = useCallback(() => {
+    setHighlight(null);
+    toggle();
+  }, [toggle]);
   const map = useExplanation(row?.explanationUrl, mapShown && mapOn);
   const mapUrl = mapShown && mapOn && map.data?.available ? (map.data.mapUrl ?? null) : null;
+  // 원본 크기를 받지 못하면 화면이 테두리를 겹칠 수 없으므로, 서버가 테두리를 그린 사진을 받는다.
   const imageSrc = !row
     ? ''
     : view || (view === undefined && tiled)
-      ? viewUrl(row.id, 'base', showOverlay)
-      : shown(row, showOverlay, urls, ask);
+      ? viewUrl(row.id, 'base', false)
+      : shown(row, view === null && showOverlay ? 'lines' : false, urls, ask);
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
@@ -650,17 +650,6 @@ export function ReviewMode({
     askedOn.current = null;
     setClosureReason(draft ?? '');
   }, [locked, row?.id, row?.decisionRevision, run.policyRevision, draft]);
-  const hasOverlay =
-    !blind &&
-    !independent &&
-    Boolean(
-      row &&
-      (row.boxes?.length ||
-        row.regions?.length ||
-        row.candidates?.length ||
-        row.heatmapUrl ||
-        row.overlayUrl),
-    );
   const stage = useRef<StageHandle>(null);
   const sight = useReviewSight({
     projectId: project.id,
@@ -674,10 +663,15 @@ export function ReviewMode({
     continues: check ? `check/${project.id}` : undefined,
     retry: photoView.isFetching ? null : () => void photoView.refetch(),
   });
-  const covered = (showOverlay && hasOverlay) || mapUrl !== null;
+  const covered = showOverlay || painted;
   const seenFrom = useMemo(
-    () => ({ stage, smallest: sight.smallest, overlay: covered }),
-    [sight.smallest, covered],
+    () => ({
+      stage,
+      smallest: sight.smallest,
+      overlay: covered,
+      clearPaint: painted ? clearPaint : undefined,
+    }),
+    [sight.smallest, covered, painted, clearPaint],
   );
   const disarm = useCallback(() => setArmed(null), []);
   const {
@@ -776,7 +770,8 @@ export function ReviewMode({
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (
-        t instanceof HTMLInputElement ||
+        (t instanceof HTMLInputElement &&
+          !(t.type === 'checkbox' && t.closest('.review-info') && /^[opf]$/i.test(e.key))) ||
         t instanceof HTMLSelectElement ||
         t instanceof HTMLTextAreaElement ||
         e.altKey
@@ -1093,6 +1088,9 @@ export function ReviewMode({
         <div
           ref={confirmGate.viewport}
           className="review-image"
+          onErrorCapture={(event) => {
+            if ((event.target as Element).classList.contains('zs-paint')) marks.onError();
+          }}
           aria-busy={!imageReady && !imageFailed}
         >
           {unsupported ? (
@@ -1123,6 +1121,13 @@ export function ReviewMode({
               row={row}
               sight={sight.stageProps}
               overlay={showOverlay}
+              paint={
+                painted && !mapShown
+                  ? view
+                    ? viewUrl(row.id, 'base', true)
+                    : shown(row, true, urls, ask)
+                  : undefined
+              }
               highlightedRegion={highlightedRegion}
               view={view}
               tiled={tiled === true}
@@ -1161,6 +1166,16 @@ export function ReviewMode({
                 <Suspicion score={rank(row)} />
               )}
             </div>
+            {marks.controls}
+            {mapShown && (
+              <ExplanationControls
+                on={mapOn}
+                onChange={setMapOn}
+                opacity={mapOpacity}
+                onOpacity={setMapOpacity}
+                state={map}
+              />
+            )}
             <RecordedVerdict row={row} reason={!rejectOnly} />
             {rejectOnly && row.decision !== 'NG' && (
               <p className="small" role="note">
@@ -1241,24 +1256,6 @@ export function ReviewMode({
               </p>
             )}
             {row.readings && <Readings readings={row.readings} />}
-            {hasOverlay && (
-              <div className="stack">
-                <label className="check small">
-                  <input type="checkbox" checked={overlay} onChange={toggleOverlay} />
-                  {sorting ? M.sortingOverlay : M.overlayOn}
-                </label>
-                {!overlay && <p className="small muted">{M.overlayOff}</p>}
-              </div>
-            )}
-            {mapShown && (
-              <ExplanationControls
-                on={mapOn}
-                onChange={setMapOn}
-                opacity={mapOpacity}
-                onOpacity={setMapOpacity}
-                state={map}
-              />
-            )}
             {imageReady && (
               <PhotoWindowLink href={urls.image(row.id, false, 2560)} name={row.name}>
                 {M.openPreview}
@@ -1639,15 +1636,18 @@ export function ReviewMode({
   );
 }
 
-/** 서버가 그린 사진 주소. 표시를 끄면 겹침 없는 사진(원본 그대로, 긴 변 2048 px)이다. */
+/** 서버가 그린 사진 주소. 표시를 끄면 겹침 없는 사진(원본 그대로, 긴 변 2048 px)이다. lines는 색 없이 테두리만 그린다. */
 function shown(
   row: InspectionRow,
-  overlay: boolean,
+  overlay: boolean | 'lines',
   urls: { image: (rowId: number, overlay: boolean, size?: number) => string },
   ask: string,
 ): string {
-  const url = (overlay ? row.overlayPreviewUrl : row.previewUrl) ?? urls.image(row.id, overlay);
-  return photoToCheck(url, ask);
+  const url = (overlay ? row.overlayPreviewUrl : row.previewUrl) ?? urls.image(row.id, !!overlay);
+  return photoToCheck(
+    overlay === 'lines' ? url.replace('overlay=true', 'overlay=true&paint=false') : url,
+    ask,
+  );
 }
 
 function CandidateList({ row }: { row: InspectionRow }) {
@@ -1686,6 +1686,7 @@ function CandidateList({ row }: { row: InspectionRow }) {
 export function ReviewImage({
   row,
   overlay,
+  paint,
   highlightedRegion = null,
   view,
   src,
@@ -1699,6 +1700,7 @@ export function ReviewImage({
   row: InspectionRow;
   sight?: StageSight;
   overlay: boolean;
+  paint?: string;
   /** 사진 위에 겹치는 그림 (모델이 본 곳). 사진을 불러오는 것과 따로 그린다. */
   layer?: ReactNode;
   highlightedRegion?: number | null;
@@ -1725,10 +1727,10 @@ export function ReviewImage({
               tileSize: view.tileSize,
               maxLevel: view.maxLevel,
             },
-            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, overlay),
+            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, false),
           }
         : null,
-    [view, viewUrl, row.id, overlay],
+    [view, viewUrl, row.id],
   );
   if (view === undefined && !tiled) return <div className="review-image-wait" aria-busy="true" />;
   if (!view)
@@ -1738,6 +1740,7 @@ export function ReviewImage({
         {...sight}
         image={null}
         src={src}
+        paintSrc={paint}
         alt={row.name}
         name={row.name}
         resetKey={`${row.id}`}
@@ -1756,6 +1759,10 @@ export function ReviewImage({
       {...sight}
       image={size}
       src={src}
+      paintSrc={paint}
+      paintTile={
+        paint ? (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, true) : undefined
+      }
       baseLongSide={view.baseLongSide}
       tiles={tiles}
       pixels={pixelsFor(viewUrl(row.id, 'base', false), size, {

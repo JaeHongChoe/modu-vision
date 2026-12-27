@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
-from . import store
+from . import label_names, store
 from .verdict import NO_CUTOFF_FAMILY, validation_counts, verdict
 
 
@@ -77,6 +77,16 @@ def cutoff_remedy(reason, state):
     return None
 
 
+def unlearned_defect(state, classes):
+    """Compare current names, respecting exact ownership of old names even after a rename or deletion."""
+    used = state.get("photoLabels")
+    if not used or not classes or (store.explicit_roles(state) and not state.get("normal_label")):
+        return False
+    current = dict(state, photos={}, labels=list(dict.fromkeys([*state.get("labels", []), *used])))
+    known = {label_names.present(current, name, current["labels"]) for name in classes}
+    return bool(set(used) - known - {store.normal_label(current)})
+
+
 def policy(rows, normal, meta, groups, state, model_id):
     gate = meta["passGate"]
     target = store.miss_rate_target(state)
@@ -116,6 +126,8 @@ def policy(rows, normal, meta, groups, state, model_id):
         reason = missing  # whichever label is the good one now
     elif not same_role:
         reason = "normal_label_changed"
+    elif unlearned_defect(state, meta.get("classes")):
+        reason = "label_added_after_training"
     elif missing:
         reason = missing
     else:
@@ -143,6 +155,6 @@ def policy(rows, normal, meta, groups, state, model_id):
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, missRateUpper95=bound,
-                additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid else None,
+                additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid and reason != "label_added_after_training" else None,
                 validationRanking=capture, validationReviewRanking=ranked_capture(review_rows), autoOkOverride=record if override else None,
                 limitation="학습과 독립인 불량 묶음의 미검률에 대한 단측 95% 상한입니다. 추가 필요량은 이후 미검이 0건일 때의 값입니다. 같은 부품의 사진은 한 묶음으로 셉니다.")

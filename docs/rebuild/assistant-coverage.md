@@ -206,6 +206,7 @@
 | `GET /api/v2/projects/{project_id}/operation-trends` | `operation_trends` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/operations-status` | `operations_status` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/operations-status/alerts/{delivery_id}/retry` | 직접 사용 | direct | — | 구성원 | admin | 등록된 수신 주소에 실패한 운영 알림을 다시 보냅니다. |
+| `POST /api/v2/projects/{project_id}/operations-status/ledger-loss/acknowledge` | 직접 사용 | direct | — | 구성원 | manage | 담당자가 판정 기록 유실과 통보 중단 안내를 화면에서 직접 확인합니다. |
 | `GET /api/v2/projects/{project_id}/operations-status/pass-copies` | `list_pass_copies` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/operations-status/pass-copies/acknowledge` | 직접 사용 | direct | — | 구성원 | manage | 합격 폴더에 없던 사본은 담당자가 해당 부품을 확인한 뒤 화면에서 직접 확인 내용을 기록합니다. |
 | `PUT /api/v2/projects/{project_id}/operations-status/pass-criterion` | 직접 사용 | direct | — | 구성원 | operate | 운영 현황에서 담당자가 자동 합격 기준을 대조하고 사유를 직접 입력합니다. |
@@ -335,5 +336,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 330개 중 도구 182개.
+전체 331개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

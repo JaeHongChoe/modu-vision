@@ -35,3 +35,27 @@
 .smallest-defect .input {
   width: 8em;
 }
+
+/* 지도 설명은 켜고 끄는 칸 바로 아래에 둔다. */
+.review-info .heatmap-controls > .muted {
+  flex-basis: 100%;
+}
+.review-info .heatmap-controls .range-field {
+  order: 1;
+}
+
+/* 원본 조각은 단계에 따라 10까지 쓴다. 테두리는 그 위에 그린다. */
+.review-image .zs-overlay {
+  z-index: 11;
+}
+
+/* 긴 합격 안내가 떠도 사진 이름을 볼 수 있도록 단축키 설명과 영역 목록의 자리를 줄인다. */
+.review .review-side:has(> .carry-panel):has(.decide-armed) > .review-key-help {
+  display: none;
+}
+.review .review-side:has(> .review-decide:not(.review-check) .decide-armed) > .carry-panel {
+  max-height: 26%;
+}
+.zs-paint {
+  pointer-events: none;
+}

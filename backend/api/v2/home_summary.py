@@ -72,6 +72,7 @@ class HomeProject(BaseModel):
     awaitingReviewCount: int
     trialReviewCount: int = 0
     waitsToStore: bool | None = Field(None, description="an inspection of it cannot store its results for now and goes on by itself")
+    ledgerLoss: operations_status.LedgerLoss | None = None
     copyFolderHold: Literal["unconfirmed", "missing", "other"] | None = Field(
         None, description="for whoever manages the project: copies wait because the output folder they are for is not "
                           "confirmed as the registered one")
@@ -280,12 +281,13 @@ def summarize(project, actor=None):
     input_notice = operations_status.notice(project, *stopped[0], now) if stopped else None
     if input_notice and (not notice or notice.get("type") == "good_only_default_held"):
         notice = input_notice
-    hold = None
+    hold = loss = None
     if access.role(state, actor) in ("admin", "manager"):
-        from . import live_copies
+        from . import ledger_mark, live_copies
+        loss = ledger_mark.read(store.v2_dir(project)).get("loss")
         why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
         hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
-    return dict(copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+    return dict(ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,

@@ -11,7 +11,7 @@ describe('합격을 한 번 더 누르게 하는 사유', () => {
     const view = { ...whole, partNeverSeenAtThisScale: true };
     expect(passReasons({ view, judgement: false })).toEqual(['part']);
   });
-  it.each(['not-loaded', 'size-unknown', 'preview-only'] as const)(
+  it.each(['loading', 'not-loaded', 'size-unknown', 'preview-only'] as const)(
     '원본을 보지 못했으면(%s) 묻는다',
     (originalNotSeen) => {
       expect(passReasons({ view: { ...whole, originalNotSeen }, judgement: false })).toEqual([
@@ -30,4 +30,11 @@ describe('합격을 한 번 더 누르게 하는 사유', () => {
   it('있어야 할 값을 읽지 못하면 조용히 지나치지 않는다', () => {
     expect(passReasons({ view: null, judgement: false })).toEqual(['original']);
   });
+});
+
+it('색 표시를 요청한 순간부터 확인하고 나머지 사유를 함께 알린다', () => {
+  expect(passReasons({ view: whole, judgement: false, cover: true })).toEqual(['cover']);
+  expect(
+    passReasons({ view: { ...whole, originalNotSeen: 'loading' }, judgement: true, cover: true }),
+  ).toEqual(['cover', 'original', 'judgement']);
 });

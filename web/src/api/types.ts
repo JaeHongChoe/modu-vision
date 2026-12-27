@@ -1154,6 +1154,10 @@ export interface Api {
   /** 운영 현황의 사본 목록에서 offset부터 다음 쪽 */
   listPassCopies(projectId: string, offset: number): Promise<PassCopyIssues | null>;
   /** 업데이트가 끄거나 되돌린 자동 합격 설정의 알림을 담당자가 읽었다고 기록한다. 기록하면 운영 현황에서 빠진다. */
+  acknowledgeLedgerLoss(
+    projectId: string,
+    loss: NonNullable<OperationsStatus['ledgerLoss']>,
+  ): Promise<void>;
   acknowledgeUpgradeNotices(projectId: string, items: ShownNotice[]): Promise<void>;
   /** 운영 모델 지정 이력 (최근 것부터) */
   listDesignations(projectId: string): Promise<DesignationHistory>;

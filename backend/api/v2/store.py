@@ -105,14 +105,16 @@ def preview_state(project: dict) -> dict:
     from .photo_pages import preview_connection, metadata, records
 
     with project_lock(project), preview_connection(project) as db:
-        state, _ = metadata(db)
+        state, counts = metadata(db)
+        state["photoLabels"] = photo_labels(counts)
         return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
-        state, _ = metadata(db)
+        state, counts = metadata(db)
+        state["photoLabels"] = photo_labels(counts)
         from .approval_revision import previewing
         if not previewing.get():
             finish_partitions(db,project,state)
@@ -163,10 +165,17 @@ def photo_folder(photo):
     return photo.get("storageFolder") or photo["label"]
 
 
+def photo_labels(counts):
+    """Labels with at least one photo, from the same catalogue snapshot as the settings."""
+    labels = counts.get("labels") or {}
+    return sorted(name for name, count in labels.items() if count) if isinstance(labels, dict) else []
+
+
 def without_photos(settings: dict, counts: dict) -> dict:
     """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
     from .model_description import catalogue_labels
-    return dict(settings, photos={}, labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
+    return dict(settings, photos={}, photoLabels=photo_labels(counts),
+                labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
 
 
 def all_labels(state: dict) -> List[str]:

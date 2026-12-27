@@ -341,6 +341,21 @@ const evidenceRate = new Intl.NumberFormat('ko-KR', {
 const lastPhoto = (time: string) => `마지막 사진 · ${time}`;
 
 export const overview = {
+  ledgerLoss: {
+    title: (address: boolean) =>
+      address ? '라인 판정 기록과 통보 주소가 유실되었습니다' : '라인 판정 기록이 유실되었습니다',
+    body: (at: string) =>
+      `${at}에 판정 기록 파일이 없어진 것을 확인했습니다. 검사에 남은 판정은 다시 기록했습니다. 라인 판정과 전송 대기 중이던 통보는 복구할 수 없습니다. 라인 담당자와 누락된 판정을 대조하십시오.`,
+    address: (at: string) =>
+      `수신처에 ${at}부터 주소를 다시 등록할 때까지 통보를 보내지 못했다고 알리십시오. 통보 주소를 다시 입력하고 새 서명 암호를 수신처에 등록한 뒤 시험 전송으로 확인하십시오.`,
+    settings: '통보 주소 설정',
+    acknowledge: '판정 기록 유실을 확인했습니다',
+    tag: '판정 기록 유실',
+    home: (address: boolean) =>
+      address
+        ? '라인 판정을 대조하고 통보 주소를 다시 입력하십시오.'
+        : '라인 담당자와 누락된 판정을 대조하십시오.',
+  },
   omittedTitle: '상태를 계산하지 못해 목록에서 제외한 검사가 있습니다',
   noticeKinds: (count: number) => `운영 알림 ${num(count)}종`,
   noticeCount: (count: number) => `${num(count)}건`,

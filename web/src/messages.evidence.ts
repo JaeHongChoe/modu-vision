@@ -58,6 +58,8 @@ export const evidence = {
         '사전 학습 파일 없이 만든 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       model_without_pass_cutoff:
         '합격 기준을 정하지 않는 종류의 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+      label_added_after_training:
+        '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.',
       more_than_two_labels:
         '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않아 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
@@ -148,6 +150,7 @@ export const evidence = {
     independent_defect_missed: '따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.',
     calibration_defect_missed: '판정 기준을 정한 사진에서 합격으로 빠져나간 불량이 있습니다.',
     no_independent_defect_check: '학습과 따로 확인한 불량 사진이 없습니다.',
+    label_added_after_training: '새 불량 사진을 포함해 다시 학습하십시오.',
     normal_label_required: labelRequired,
     normal_label_changed:
       '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
@@ -553,6 +556,8 @@ export function fieldLimit(reason: string | null | undefined) {
     case 'trained_from_nothing':
     case 'model_without_pass_cutoff':
       return '이 운영 모델은 합격 기준을 정하지 않아 현장 근거를 모아도 자동 합격할 수 없습니다. 이름표가 2개이면 ‘빠른 분류’로 다시 학습하십시오.';
+    case 'label_added_after_training':
+      return '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.';
     case 'more_than_two_labels':
       return '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않습니다. 이 버전에서는 합격 후보를 모두 사람이 확인합니다.';
     default:

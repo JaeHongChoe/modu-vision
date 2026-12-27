@@ -102,6 +102,7 @@ describe('보류의 주 행동은 원인을 따른다', () => {
     // 합격 기준을 정하지 못하는 모델은 불량 사진을 더해도 같다 (R161).
     expect(holdAction('trained_from_nothing')).toBe('none');
     expect(holdAction('model_without_pass_cutoff')).toBe('none');
+    expect(holdAction('label_added_after_training')).toBe('retrain');
     expect(holdAction('more_than_two_labels')).toBe('none');
     expect(holdAction('something_new')).toBe('none');
     expect(holdAction(null)).toBe('none');

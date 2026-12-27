@@ -206,6 +206,14 @@ export function StartScreen() {
           <Link to={operatePath(projectId)}>{calibration.statusLink}</Link>
         </p>
       ))}
+      {queue.losses.map(({ projectId, name, ledgerLoss }) => (
+        <p className="held-note" key={projectId} role="status">
+          <Pill tone="warn">{overview.ledgerLoss.tag}</Pill>
+          <strong className="note-line">{name}</strong>
+          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress)}
+          <Link to={`${operatePath(projectId)}#op-notices`}>{copyHold.openStatus}</Link>
+        </p>
+      ))}
       {queue.copyHolds.map(({ projectId, name, reason }) => (
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{copyHold.tag}</Pill>

@@ -731,6 +731,8 @@ for (const task of ['detection', 'segmentation'] as const) {
     await expect(page.locator('.strip .flag')).toHaveCount(0);
     await expect(page.locator('.strip [aria-pressed="true"]')).toHaveCount(1);
     await expect(next).toHaveCount(0);
+    const shown = task === 'detection' ? page.locator('.stage') : mask(page);
+    await expect(shown).toHaveAttribute('aria-busy', 'false');
     await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await page.getByRole('button', { name: /^불량 없음/ }).click();
     await expect(page.getByText('확인하지 않은 사진이 없습니다.')).toBeVisible();

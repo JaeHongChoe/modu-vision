@@ -157,7 +157,9 @@ test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 �
   await expect(heading).toContainText('No.');
   const shownAt = await heading.innerText();
   const toggle = review.getByRole('checkbox', { name: '모델이 본 곳 표시' });
-  await expect(toggle).toBeChecked();
+  await expect(toggle).not.toBeChecked();
+  await expect(review.locator('.explanation-layer')).toHaveCount(0);
+  await toggle.check();
   await expect(review.getByText(NOTE)).toBeVisible();
   const layer = review.locator('.review-image img.explanation-layer');
   const shown = await mapOrReason(review, layer);

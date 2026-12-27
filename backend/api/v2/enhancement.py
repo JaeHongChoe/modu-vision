@@ -181,7 +181,7 @@ def data_url(image, *, derived=False):
         preview.save(result, "PNG", pnginfo=info)
         media = "image/png"
     else:
-        preview.save(result, "JPEG", quality=90)
+        preview.save(result, "JPEG", quality=90, subsampling=0)
         media = "image/jpeg"
     return f"data:{media};base64," + base64.b64encode(result.getvalue()).decode("ascii")
 
