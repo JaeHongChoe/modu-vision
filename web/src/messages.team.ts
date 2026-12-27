@@ -166,6 +166,9 @@ export const userList = {
   reload: '목록 새로 고침',
   changeSpace:
     '서버 저장 공간이 부족해 계정 변경 결과를 확인할 수 없습니다. 직접 정리할 수 없으면 설치 관리자에게 공간 확보를 요청하십시오. 공간을 확보한 뒤 ‘목록 새로 고침’으로 계정 상태를 확인하십시오.',
+  serverAction: '서버 자동 처리',
+  browsers: 'Windows Server 2025의 Edge와 Chrome에서 접속을 확인했습니다.',
+  identityFailed: '로그인한 계정을 확인할 수 없어 변경 요청을 보내지 않았으니 다시 시도하십시오.',
   unknown: '계정 변경 결과를 확인하지 못했습니다. ‘목록 새로 고침’으로 계정 상태를 확인하십시오.',
   target: (name: string) => `대상은 ‘${name}’ 계정입니다.`,
   resetTitle: '본인 계정의 비밀번호를 재설정하시겠습니까?',

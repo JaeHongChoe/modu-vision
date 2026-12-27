@@ -126,6 +126,11 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
       password_login: false,
     });
     expect(Boolean(signedIn.body.administrator)).toBe(false);
+    const tab = await guest.context().newPage();
+    await tab.goto('/admin/users');
+    await expect(tab.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
+    await expect(tab).toHaveURL('/');
+    await tab.close();
     // 비밀번호가 없는 계정: 비밀번호 바꾸기와 연결 해제가 메뉴에 없다. 연결된 사내 계정 이름은 보인다
     await guest.getByLabel(/계정 메뉴/).click();
     await expect(guest.getByText('사내 계정 연결됨')).toBeVisible();

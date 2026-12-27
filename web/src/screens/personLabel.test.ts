@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { personLabel } from './TeamSession';
 
 describe('personLabel', () => {
+  it('서버의 자동 처리는 계정명으로 표시하지 않는다', () => {
+    expect(personLabel('server', undefined)).toBe('서버 자동 처리');
+  });
   it('단일 사용자 구성의 내부 이름을 화면 용어로 바꾼다', () => {
     expect(personLabel('process-token', undefined)).toBe('현장 사용자');
     expect(personLabel('process-token', { 'process-token': 'x' })).toBe('현장 사용자');

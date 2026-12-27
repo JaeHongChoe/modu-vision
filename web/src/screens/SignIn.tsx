@@ -163,6 +163,8 @@ export function SsoMenu({
           if (code === 'invalid_current_password' || code === 'rate_limited') {
             setProblem({ text: accountError(err), invalid: code === 'invalid_current_password' });
             if (field instanceof HTMLInputElement) field.select();
+          } else if (err instanceof SessionError && code === 'sso_main_address') {
+            setProblem({ text: S.linkElsewhere(String(err.details.address ?? '')) });
           } else setProblem({ text: S.linkFailed, storage: !!storageWarning(err) });
           setPending(false);
         }

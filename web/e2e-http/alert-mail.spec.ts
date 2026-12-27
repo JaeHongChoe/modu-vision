@@ -350,6 +350,9 @@ test('웹훅 전송 번호마다 시험·결정·중지 알림을 구별하고 �
     'low_disk_space',
     'designation_removed',
     'drift_alert',
+    'model_files_changed',
+    'passes_changed',
+    'certificate_ending',
     null,
     undefined,
     'constructor',
@@ -364,6 +367,9 @@ test('웹훅 전송 번호마다 시험·결정·중지 알림을 구별하고 �
     '저장 공간 부족',
     '운영 모델 지정 해제',
     '현장 판정 변화 감지',
+    '운영 모델 파일 변경',
+    '여러 기록의 합격 변경',
+    '서버 인증서 만료',
     '종류 미확인',
     '종류 미확인',
     '종류 미확인',
@@ -685,7 +691,7 @@ test('메일 알림: 받을 주소를 저장하고 시험 메일이 STARTTLS로 
   await page.goto('/admin/line-keys');
   await page.getByRole('combobox').selectOption(id);
   const mail = page.locator('[aria-labelledby="alert-mail-title"]');
-  await expect(mail.getByRole('heading', { name: '메일 알림' })).toBeVisible();
+  await expect(mail.getByRole('heading', { name: '통보(메일)' })).toBeVisible();
   await expect(mail).toContainText('STARTTLS (인증서 확인)');
   await expect(mail).toContainText('자동 불합격 중지');
   await expect(mail.getByRole('definition').first()).toHaveText(/^localhost:\d+$/);
