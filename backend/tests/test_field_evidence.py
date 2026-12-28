@@ -944,7 +944,8 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         assert not recounts
         cfg["reentryAt"] = other["fieldAssignment"]["assignedAt"]
         add(30, "000f", rejected=True)
-        assert recounts   # what is kept was counted for another date
+        assert evidence.read(db, cfg["key"])["reentryEvidence"]["since"] == cfg["reentryAt"]
+        assert not recounts  # the first receipt of each unit also answers for the new date
 
 
 def test_matching_keeps_exact_then_visual_priority_and_scope_after_index_upgrade(tmp_path):
