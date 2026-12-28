@@ -46,7 +46,9 @@ for (const [width, height] of [
         );
         const warning = dialog.locator('.dd-verdict');
         await expect(warning).toContainText(use.sentence);
-        expect((await warning.innerText()).match(/지정하려면 사유를 적으십시오\./g)).toHaveLength(1);
+        expect((await warning.innerText()).match(/지정하려면 사유를 적으십시오\./g)).toHaveLength(
+          1,
+        );
         await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toBeVisible();
         await expect(dialog.getByRole('button', { name: '운영 모델로 지정' })).toBeDisabled();
       }

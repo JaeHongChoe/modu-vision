@@ -13,6 +13,7 @@ import pytest
 import httpx
 from fastapi.testclient import TestClient
 
+from backend.engine import model_files
 from backend.tests.evaluation_record import measured_files
 from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, field_evidence, inspection, model_manifests, routes, store, verdict
@@ -83,9 +84,9 @@ class Site:
         (root / "validation_scores.json").write_text(json.dumps([(*pair, .99) for pair in pairs]), encoding="utf-8")
         (root / "validation-scores-upright.json").write_text(json.dumps(dict(
             sha256=hashlib.sha256((root / "validation_scores.json").read_bytes()).hexdigest())), encoding="utf-8")
+        result.update(readUpright=True, modelFiles=model_files.fingerprint(root))
         with store.transaction(self.project) as state:
-            store.add_job(state, MODEL, "training", last_state="done", evaluation=dict(result, readUpright=True),
-                          **measured_files(root),
+            store.add_job(state, MODEL, "training", last_state="done", evaluation=result, **measured_files(root),
                           splitCounts=dict(train=0, val=0, test=len(order)),
                           manifestDigest=model_manifests.freeze(self.project, state, {}))
             state["activeModelId"] = MODEL

@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from backend.api.v2 import designation, missed_evidence, store
+from backend.tests.evaluation_record import measured_files
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import photos, server  # noqa: F401
 from backend.tests.test_crosscheck_labelask_2026_12_22 import evaluate  # noqa: F401
 from backend.tests.test_label_requests import missed  # noqa: F401
@@ -22,8 +24,7 @@ def judged(missed, evaluate):  # noqa: F811
     bad = [photo["id"] for photo in photos(client, pid)["items"] if photo["label"] == "NG"]
     root = Path(project["models_dir"]) / MODEL
     root.mkdir()
-    (root / "classifier.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps(dict(classes=["NG", "OK"])), encoding="utf-8")
+    write_model(root, classes=["NG", "OK"])
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
         state["activeModelId"] = MODEL
@@ -63,8 +64,9 @@ def write(project, bad, damage=None, *, misses=True):
     listed = [dict(photoId=pid, name=f"{pid}.png", truth=t, prediction=p, confidence=.99) for pid, t, p in calls]
     wrong = [dict(row, photo=dict(id=row["photoId"])) for row in listed if row["truth"] != row["prediction"]]
     cells = [[MANY, 0], [2, 2] if misses else [0, 4]]
-    result = dict(split="test", total=len(listed), confusion=dict(labels=["OK", "NG"], cells=cells), mistakes=wrong)
+    result = dict(split="test", readUpright=True, total=len(listed), confusion=dict(labels=["OK", "NG"], cells=cells), mistakes=wrong)
     with store.edit_job(project, MODEL) as entry:
+        entry.update(measured_files(Path(project["models_dir"]) / MODEL))
         entry.update(evaluation=dict(result, predictionRows=listed), frozenResults=dict(result, modelId=MODEL, correct=len(listed) - len(wrong)))
         if damage:
             damage(entry, bad[:2])
