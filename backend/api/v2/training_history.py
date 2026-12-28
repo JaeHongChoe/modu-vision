@@ -10,7 +10,6 @@ in Korean with the next step; the original text is kept as ``detail`` (server pa
 from __future__ import annotations
 
 import calendar
-import logging
 import re
 import time
 
@@ -23,7 +22,6 @@ from . import store
 from .model_kind import job_model_kind, project_model_kind
 from .response_models import TrainingHistory, TrainingRun  # noqa: F401 (response shapes)
 
-LOG = logging.getLogger(__name__)
 router = APIRouter()
 
 ACTIVE = ("queued", "running", "stopping")
@@ -51,6 +49,8 @@ def failure_code(error: str | None, cause: str | None = None, code: str | None =
         return "disk_full"
     if cause == "out_of_memory" or code in ("insufficient_gpu_memory",) or ENGINE_OOM.search(text) or _MEMORY.search(text):
         return "out_of_memory"
+    if "누락된 모듈: " in text:
+        return "training_package_missing"
     if _GPU.search(text):
         return "gpu_unavailable"
     if _PRETRAINED.search(text) and _MISSING.search(text):
@@ -249,11 +249,6 @@ def latest(project: dict, state: dict) -> dict | None:
     return row(first[0], first[1], state["jobs"]) if first else None
 
 
-def needs_refresh(project: dict, state: dict) -> bool:
-    first = next(iter(top_level(project, state)), None)
-    return bool(first and first[1].get("kind") == "training" and first[1].get("last_state") in ACTIVE)
-
-
 def _history_state(project):
     from . import photo_pages
     with photo_pages.connection(project) as db:
@@ -273,32 +268,12 @@ def _scoped(request: Request, project: dict) -> Request:
                         state=dict(request.scope.get("state") or {}, scoped_project=project, project_context=context)))
 
 
-def refresh_latest(request: Request, project: dict) -> dict | None:
-    """Bring the newest run's recorded state up to date when it still looks active.
-
-    A training job's catalogue state is otherwise written only when someone polls the job, so a worker that was
-    killed while nobody watched would keep the project showing "training" (searches update themselves).
-    Return the job snapshot only if a refresh could not have changed it."""
-    from . import routes
-    try:
-        with store.project_lock(project):
-            state = _history_state(project)
-            if not needs_refresh(project, state):
-                return state
-            first = top_level(project, state)[0]
-            routes._job_view(_scoped(request, project), project, first[0], store.job_entry(project, first[0]))
-    except Exception:  # a project page must still load when the engine cannot be asked
-        LOG.warning("Could not refresh the latest training of %s", project.get("id"), exc_info=True)
-
-
 @router.get("/projects/{project_id}/trainings", openapi_extra=policy("read"))
 def training_history(project_id: str, request: Request, limit: int = 50, before: str | None = None) -> TrainingHistory:
     """Every run a person started in this project, newest first: time, kind, result, duration and who."""
     from . import routes
     project = routes._project(request)
-    state = refresh_latest(request, project)
-    if state is None:
-        with store.project_lock(project):
-            state = _history_state(project)
+    with store.project_lock(project):
+        state = _history_state(project)
     return {"items": runs(project, state, max(1, min(limit, 200)), getattr(request.state, "team_actor", None),
                           before=before)}

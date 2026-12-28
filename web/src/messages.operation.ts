@@ -1182,6 +1182,10 @@ export const overview = {
         ...(counts.waiting ? [`${num(counts.waiting)}장은 아직 옮기지 못했습니다.`] : []),
       ].join(' '),
   },
+  inspectionFallback: {
+    title: '검사 판정 장치 변경',
+    body: (since: string, message: string) => `${since}부터 ${message}`,
+  },
   backupSchedule: {
     title: '백업 예약의 자동 실행 설정을 확인하지 못했습니다.',
     body: '시범 운영을 시작하기 전에 서버 관리자에게 예약 설정과 다음 백업 시각 확인을 요청하십시오.',
@@ -1231,6 +1235,7 @@ export const overview = {
       backup_overdue: '백업 기한 초과',
       low_disk_space: '저장 공간 부족',
       daily_rejections: '오늘 검사 불합격 비율 높음',
+      inspection_on_cpu: '검사 판정 장치 변경',
       certificate_ending: '서버 인증서 만료',
       drift_alert: '현장 판정 변화 감지',
       drift_watch: '사진 변화 감지',

@@ -72,11 +72,8 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
 test('불량 위치를 찾지 못한 모델은 결과와 현황 어디에서도 폴더 검사를 권하지 않는다', async ({
   page,
 }) => {
-  const ids = JSON.parse(await fixture('evaluation_fixture', 'segmentation')) as Record<
-    string,
-    string
-  >;
-  await page.goto(`/p/${ids.missed}/result`);
+  const id = (await fixture('evaluation_fixture', 'no-location')).trim();
+  await page.goto(`/p/${id}/result`);
   await expect(usebar(page)).toContainText('놓친 불량 1장');
   await expect(page.getByRole('button', { name: /검사 시작/ })).toHaveCount(0);
   await expect(
@@ -88,9 +85,9 @@ test('불량 위치를 찾지 못한 모델은 결과와 현황 어디에서도 
   await capture(page, '1-result-forbidden');
 
   const results = page.waitForResponse(
-    (r) => r.url().includes(ids.missed!) && /\/results(\?|$)/.test(r.url()),
+    (r) => r.url().includes(id) && /\/results(\?|$)/.test(r.url()),
   );
-  await page.goto(`/p/${ids.missed}/operate`);
+  await page.goto(`/p/${id}/operate`);
   await results;
   await expect(page.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
   await expect(page.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);

@@ -68,7 +68,7 @@ def test_the_pass_criterion_with_a_hold_never_allows_what_it_would_not_allow_wit
     rng = random.Random(7)
     for _ in range(3000):
         model = rng.choice(["a", "b", None])
-        state = dict(activeModelId=rng.choice(["a", "b", None]), normalLabelRequired=rng.random() < .1,
+        state = dict(photoLabels=[], activeModelId=rng.choice(["a", "b", None]), normalLabelRequired=rng.random() < .1,
                      autoPassMinimumDefects=rng.choice([30, 40, 60]))
         facts = rng.choice([None, dict(defects=rng.randint(0, 80), missed=rng.choice([0, 0, 1]))])
         free = designation.pass_criterion(state, model, facts)

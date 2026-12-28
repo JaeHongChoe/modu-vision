@@ -147,3 +147,39 @@ def test_a_long_run_of_blanks_costs_no_more_than_its_length():
             project_creation.require_access_request("set_access", access, said)
     assert time.thread_time() - started < .1
     assert comparison_preview.requests_validation(["검증" + " " * 3900 + "사진만 비교하십시오."])
+
+
+def test_unwatched_training_can_be_compared_and_described(product_session):  # noqa: F811
+    from backend.tests.test_crosscheck_paths import until
+    from backend.tests.test_operating_model import _project
+
+    app, client = product_session
+    pid = client.post(API, json={"name": "학습 기록 확인", "task": "classification", "normalLabel": "OK"}).json()["id"]
+    imported_learnable(client, pid)
+    project = _project(app.state.core, pid)
+    models = []
+    # Use the same holdout for two distinct training recipes. Nobody opens a job or model page.
+    for augmentation in ("none", "standard"):
+        started = client.post(f"{API}/{pid}/training", json={
+            "speed": "fast", "advanced": dict(SMALL_RECIPE, augmentation=augmentation)})
+        started.raise_for_status()
+        mid = started.json()["id"]
+        until(lambda mid=mid: store.job_entry(project, mid)["last_state"] in ("done", "failed"), 420)
+        assert store.job_entry(project, mid)["last_state"] == "done"
+        models.append(mid)
+    assert preview_comparison(project, {"administrator": True}, models)["comparisonSplit"] == "test"
+
+    args = dict(project_id=pid, model_id=mid, body=dict(name="점검한 모델"))
+    rid, _ = start_journey(product_session, "두 번째 모델의 이름을 점검한 모델로 바꾸십시오.", [
+        (PROVIDER_NAMES.get("describe_model", "describe_model"), args),
+        ("final", {"text": "모델 이름을 바꾸었습니다."}),
+    ], project=pid)
+    card = wait(client, rid, "approval", "failed")["events"][-1]
+    assert card["type"] == "approval", card
+    before = store.job_entry(project, mid)
+    client.get(f"{API}/{pid}/jobs/{mid}").raise_for_status()
+    assert store.job_entry(project, mid) == before
+    respond(client, rid, "approval", card, approve=True)
+    final = wait(client, rid, "done", "failed")
+    assert final["state"] == "done", final["events"][-1]
+    assert store.job_entry(project, mid)["displayName"] == "점검한 모델"

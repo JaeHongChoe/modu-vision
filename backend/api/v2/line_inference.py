@@ -559,8 +559,9 @@ def automatic_pass_held(project, state, record, ledger):
         gate = field_evidence.permission(config, field_evidence.read(ledger, config["key"]))
         if gate["reviewAllNormal"]:
             return gate["reason"] if gate["reason"] in field_evidence.AUTHORITY_REASONS else "pass_candidate_held"
-    if designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] == "held":
-        return "pass_candidate_held"
+    criterion = designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))
+    if reason := designation.held_reason(criterion):
+        return reason
     return inspection_region.CHANGED_REASON if inspection_region.held(project, model, state) else None
 
 
@@ -788,7 +789,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                 item["fieldAssignment"]["automaticPass"] = False
         if item["verdict"] == "합격" and not item.get("decisionSourceRun"):
             facts = designation.stored_pass_facts(project, state, item["modelId"])
-            criterion = designation.pass_criterion(state, item["modelId"], facts)
+            criterion = designation.model_criterion(project, state, item["modelId"], facts)
             # A change between inference and the decision commit can supersede even a verified score.
             policy = item.get("policy") or {}
             frozen = (policy.get("inspectionRegion") or {}).get("digest", inspection_region.digest_of(None))
@@ -802,7 +803,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                     policy["automaticPassSuspended"] = True
                 item["policyVersion"] = inspection.carry.digest(policy)
             if criterion["rule"] == "held" or region_held:
-                reason = "pass_candidate_held" if criterion["rule"] == "held" else inspection_region.CHANGED_REASON
+                reason = designation.held_reason(criterion) or inspection_region.CHANGED_REASON
                 item.update(verdict="재검", reasons=[reason])
                 if "fieldAssignment" in item:
                     item["fieldAssignment"]["automaticPass"] = False
@@ -933,7 +934,16 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
             _release(request)
             raise
     # Commissioning is a trial apart from production.
-    return decision_records.for_line(answer if commissioningRun is not None else handed_out(answer))
+    answer = answer if commissioningRun is not None else handed_out(answer)
+    if answer["verdict"] == "합격" and getattr(request.state, "line_hand_over", False):
+        request.state.line_answer = answer["decisionId"], deadline
+
+        def timeout():
+            late = request.state.late_line_answer()
+            return LineAnswer.model_validate(decision_records.for_line(late)).model_dump(mode="json")
+
+        request.state.line_timeout = timeout
+    return decision_records.for_line(answer)
 
 
 def _release(request):
@@ -1072,9 +1082,17 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
                     return replay
                 if replay["verdict"] == "합격" and line_answers.PASS_RELEASED:  # when not, ``handed_out`` answers
                     stopped = _pass_refused(project, replay, data=data, name=name, deadline=deadline)
+                    if stopped == "label_added_after_training":
+                        # A temporary hold on the model, cleared when its labels match again.
+                        return _resend_not_passed(replay, stopped)
                     if stopped:
                         kept = line_answers.keep_refusal(project, replay["decisionId"], stopped, data=data)
                         return _resend_not_passed(replay, stopped, kept)
+                    def late_resend():
+                        kept = line_answers.keep_refusal(project, replay["decisionId"], "timeout", data=data)
+                        return _resend_not_passed(replay, "timeout", kept)
+
+                    request.state.late_line_answer = late_resend
                 return replay
             reserved, request.state.line_request = True, (project, idempotency_key)
             item["decisionId"] = taken.decision_id
@@ -1189,6 +1207,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
         return item
     if commissioning is not None:
         stopped = STOP_UNCONFIRMED if line_stops.waiting(project) else "timeout" if _too_late(deadline) else None
+        request.state.late_line_answer = lambda: _never_answered(project, item, "timeout", commissioning=commissioning)
         return _never_answered(project, item, stopped, commissioning=commissioning) if stopped else item
     # Between the record's commit and this answer a person may have decided the record or the same picture, and what holds
     # automatic pass may have changed. The first answer is derived exactly as a resend would be: the record as it stands,
@@ -1211,7 +1230,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
     if answer["verdict"] != "합격":
         line_answers.withhold(item["decisionId"], None)
     elif getattr(request.state, "line_hand_over", False):
-        request.state.line_answer = item["decisionId"], deadline  # ``line_photo.LineRoute`` sends it and confirms
+        request.state.late_line_answer = lambda: _never_answered(project, dict(answer), "timeout")
     else:
         line_answers.finish(item["decisionId"], True)  # called without the HTTP route: returning is the hand-over
     return answer

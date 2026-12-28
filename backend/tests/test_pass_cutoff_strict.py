@@ -56,7 +56,7 @@ def test_the_stored_record_tells_the_rule_and_claims_no_allowance(count):
     def stored(gate):
         meta = dict(classes=["bad", "ok"], passGate=dict(gate, normalClass="ok"))
         rows = [("bad", "bad", .9)] * 60
-        return classification_gate.policy(rows, {"ok"}, meta, range(60), {}, "m")["trainingCutoff"]
+        return classification_gate.policy(rows, {"ok"}, meta, range(60), {"photoLabels": []}, "m")["trainingCutoff"]
     now, former = line(defects), former_line(defects)
     for new, old in ((now, former), (stored(now), stored(former))):
         assert new["cutoffMethod"] == "above_every_training_defect" != old["cutoffMethod"]

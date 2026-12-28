@@ -52,8 +52,8 @@ def record_files(project, model):
 
 def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
-    misses = int(cohort in ("missed", "legacy"))
-    if method in ("detection", "segmentation") and misses:
+    misses = int(cohort in ("missed", "legacy", "forbidden"))
+    if method in ("detection", "segmentation") and misses and cohort != "forbidden":
         # One miss in four: a model that locates a defect in fewer than 70 % of the defect photos is not designated.
         defects = 4
     total = max(2, defects + 1)
@@ -89,14 +89,14 @@ def evaluation(method, cohort, model=MODEL):
                 independentParts=dict(dict.fromkeys(counts, 0), missRateUpper95=None), reason=None, autoOkOverride=None)
 
 
-def seed(project_dir, method, second=False):
+def seed(project_dir, method, second=False, *, cohorts=("missed", "zero", "unmeasured", "legacy")):
     # The saved evaluation replaces training, so the optional anomaly engine is not needed to make the project.
     task_availability.anomaly_installed = lambda: True
     app = create_app(project_dir=project_dir)
     task = "classification" if method in ("binary", "classes") else method
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     ids = {}
-    for cohort in ("missed", "zero", "unmeasured", "legacy"):
+    for cohort in cohorts:
         variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
         # The running server may open the new project first: a project's lock holds inside one process, so one of the two
         # is answered 409 project_changed, and a creation can be asked for again.
@@ -268,6 +268,8 @@ def seed_unread_detector(project_dir, damage):
 if __name__ == "__main__":
     if sys.argv[2] == "normal-roles":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
+    elif sys.argv[2] == "no-location":
+        print(seed(sys.argv[1], "segmentation", cohorts=("forbidden",))["forbidden"])
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
     elif sys.argv[2] == "unread-detector":

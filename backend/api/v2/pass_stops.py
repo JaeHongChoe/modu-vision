@@ -661,7 +661,7 @@ def _being_written(stops, given):
 def _stored_evaluation(stops, given):
     def held():
         facts = stops.evidence(given.model, "evaluation", lambda: designation.stored_pass_facts(stops.project, stops.state, given.model))
-        return "pass_candidate_held" if designation.pass_criterion(stops.state, given.model, facts)["rule"] == "held" else None
+        return designation.held_reason(designation.model_criterion(stops.project, stops.state, given.model, facts))
 
     return stops.once(("evaluation", given.model), held)
 
@@ -769,7 +769,7 @@ REASONS = {
         inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
         field_evidence.DRIFT_HOLD, field_evidence.REENTRY_REASON,
         model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
-        "pass_candidate_held",                                                 # its stored evaluation
+        "pass_candidate_held", "label_added_after_training",                    # evaluation and labels
         *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since
         record_recovery.UNLINKED), EVERY),
     **dict.fromkeys((record_recovery.UNAVAILABLE, record_recovery.BEHIND), INSPECTION),
@@ -781,7 +781,7 @@ REASONS = {
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
-        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "label_added_after_training",
+        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run",
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",

@@ -1783,14 +1783,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -2239,6 +2239,11 @@ export type InspectionDevice = {
   fix?: string | null;
   gpuName?: string | null;
   checkedAt?: string | null;
+};
+
+export type InspectionFallback = {
+  since: string;
+  message: string;
 };
 
 export type InspectionFolders = {
@@ -3782,6 +3787,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
@@ -4652,6 +4658,7 @@ export type ProjectJob = {
 
 export type ProjectListResponse = {
   items: Array<ProjectResponse>;
+  stoppedProjects?: Array<StoppedProject>;
 };
 
 export type ProjectResponse = {
@@ -5234,7 +5241,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5330,6 +5337,7 @@ export type ReviewPacePage = {
   start: string;
   end: string;
   items: Array<ReviewPace>;
+  unreadableRecords?: number;
 };
 
 export type ReviewQueueView = {
@@ -6033,7 +6041,7 @@ export type TrainingEstimateResponse = {
 };
 
 export type TrainingFailure = {
-  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "unknown";
+  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "training_package_missing" | "unknown";
   detail?: string | null;
 };
 
@@ -6193,7 +6201,7 @@ export type UnnumberedPartsChange = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | null;
   decisionId?: string | null;
   foundAt: string;
 };

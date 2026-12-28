@@ -521,7 +521,7 @@ def test_field_confirmation_and_approval_belong_to_the_scored_area():
 
     policy = dict(missRateUpper95=None, threshold=.92, normalLabel="good")
     exempt = dict(modelId="active", enabled=True, reason="서면 승인", writtenReason="서면 승인")
-    original = dict(activeModelId="active", autoPassException=exempt)
+    original = dict(photoLabels=[], activeModelId="active", autoPassException=exempt)
     area = dict(include=[LEFT_HALF], outside="mask", revision=1)
     changed = dict(original, inspectionRegion=area)
     renamed = dict(changed, inspectionRegion=dict(area, revision=2, outsideReason="고정 지그"))
@@ -535,13 +535,13 @@ def test_field_confirmation_and_approval_belong_to_the_scored_area():
     # A stored exception is never read, scoped to the area or not.
     assert designation.pass_criterion(original, "active", None)["rule"] == "held"
     for key_name in ("autoPassException", "autoOkOverride"):
-        stale = dict(activeModelId="active", inspectionRegion=area, **{key_name: exempt})
+        stale = dict(photoLabels=[], activeModelId="active", inspectionRegion=area, **{key_name: exempt})
         assert designation.pass_criterion(stale, "active", None)["rule"] == "held"
         config = field_evidence.configuration("active", policy, stale)
         assert "managerException" not in config and not config.get("override")
     assert designation.pass_criterion(dict(changed, autoPassException=dict(
         exempt, regionDigest=geometry.digest(area))), "active", None)["rule"] == "held"
-    legacy = dict(inspectionRegion=area, activeModelId="active", legacyUnverifiedPass="active",
+    legacy = dict(photoLabels=[], inspectionRegion=area, activeModelId="active", legacyUnverifiedPass="active",
                   goodOnlyStartingMode="pass_while_unverified")
     assert designation.pass_criterion(legacy, "active", None)["rule"] == "held"
 

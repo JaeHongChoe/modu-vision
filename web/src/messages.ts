@@ -972,6 +972,8 @@ const unreadResults = {
 } as const;
 
 export const result = {
+  temperatureAtBound:
+    '이 모델의 점수는 다른 학습의 점수와 비교할 수 없습니다. 점수 보정값이 허용 범위의 한계에 도달했습니다.',
   filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',

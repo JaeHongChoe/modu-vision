@@ -6,17 +6,21 @@ taken into the model's record. The evaluation itself names its files where the e
 """
 import hashlib
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import designation, model_binding, routes, store
+from backend.api.v2 import designation, evaluation_orientation, inspection, model_binding, routes, store
 from backend.api.v2.errors import ApiV2Error
 from backend.engine import model_files
 from backend.tests.evaluation_record import with_measured_files
-from backend.tests.test_api_v2 import create, server  # noqa: F401
+from backend.tests.test_api_v2 import create, imported, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import project_of
+from backend.tests.test_getitune_journey import ENGINE, live_daemon
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
+from backend.tests.test_model_identity_after_a_move_2026_12_24 import opened
 from backend.tests.test_evaluation_orientation_2026_12_22 import model_from_before, prepared  # noqa: F401
 from backend.tests.test_v2_evaluation_charts import MODEL, seeded  # noqa: F401
 
@@ -36,7 +40,7 @@ def folder(project, task, content=b"weights"):
 
 @pytest.fixture
 def trained(server, monkeypatch):  # noqa: F811
-    """A training that ended and that nobody has looked at yet: ``finish()`` is the first look."""
+    """A worker ready to publish its terminal state. No page has to look at the job."""
     app, api = server
 
     def make(task):
@@ -50,7 +54,7 @@ def trained(server, monkeypatch):  # noqa: F811
             createdAt=FINISHED, startedAt=FINISHED, finishedAt=FINISHED, elapsedSeconds=None))
 
         def finish():
-            api.get(f"/api/v2/projects/{pid}/jobs/{NAME}").raise_for_status()
+            assert routes.record_training(inspection.project_request(app, project), project, NAME)
             return store.job_entry(project, NAME)
         return project, finish
     return make
@@ -60,8 +64,58 @@ def answer(project, entry=None):
     return model_binding.evaluation_files(project, NAME, entry or store.job_entry(project, NAME))
 
 
+def test_reading_progress_does_not_note_the_files(trained, server):  # noqa: F811
+    project, finish = trained("classification")
+    root = folder(project, "classification")
+    server[1].get(f"/api/v2/projects/{project['id']}/jobs/{NAME}").raise_for_status()
+    assert model_binding.NOTED not in store.job_entry(project, NAME)
+    (root / WEIGHTS["classification"]).write_bytes(b"final weights")
+    assert finish()[model_binding.NOTED]["files"] == model_files.digests(root)
+
+
+def finished_without_a_page(project, job):
+    deadline = time.monotonic() + 600
+    while (entry := store.job_entry(project, job)).get("last_state") not in ("done", "failed", "stopped"):
+        assert time.monotonic() < deadline
+        time.sleep(.1)
+    assert entry["last_state"] == "done"
+    return entry
+
+
+def test_earlier_engine_publishes_its_evaluation_without_a_page(server):  # noqa: F811
+    app, api = server
+    pid = create(api)
+    imported(api, pid, per_label=6)
+    project = project_of(app, pid)
+    job = api.post(f"/api/v2/projects/{pid}/training", json={"speed": "fast"}).raise_for_status().json()["id"]
+    entry = finished_without_a_page(project, job)
+    root = Path(project["models_dir"]) / job
+    assert entry[model_binding.NOTED]["files"] == model_files.digests(root)
+    assert entry["evaluation"][evaluation_orientation.READ] is True
+    assert model_binding.evaluation_files(project, job, entry).same is True
+
+
+@pytest.mark.skipif(not ENGINE or not Path(ENGINE).is_file(), reason="isolated product engine required")
+def test_training_publishes_all_evidence_without_a_progress_or_results_page(tmp_path):
+    from backend.engine.getitune_runtime import Classifier
+
+    with live_daemon(tmp_path) as start:
+        api, _ = start()
+        pid = create(api)
+        imported_learnable(api, pid)
+        project = opened(tmp_path, pid)
+        job = api.post(f"/api/v2/projects/{pid}/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
+        entry = finished_without_a_page(project, job)
+        root = Path(project["models_dir"]) / job
+        assert (root / "validation_scores.json").is_file() and Classifier.scores_read_upright(root)
+        assert entry[model_binding.NOTED]["files"] == model_files.digests(root)
+        assert entry["evaluation"][evaluation_orientation.READ] is True
+        measured = entry["evaluation"][model_binding.EVALUATED]
+        assert measured and measured == model_files.fingerprint(root)
+
+
 @pytest.mark.parametrize("task", WEIGHTS)
-def test_the_first_look_at_a_finished_training_notes_its_files(trained, task):
+def test_the_worker_notes_the_files_at_completion(trained, task):
     project, finish = trained(task)
     root = folder(project, task)
     noted = finish()[model_binding.NOTED]
@@ -70,7 +124,7 @@ def test_the_first_look_at_a_finished_training_notes_its_files(trained, task):
     assert answer(project) == (True, "training", noted["at"])
     (root / WEIGHTS[task]).write_bytes(b"other bytes, same name")
     assert answer(project).same is False
-    # A later look never writes over the record, also when the job is read as running again in between.
+    # A second delivery of the completion event never writes over the record.
     with store.edit_job(project, NAME) as entry:
         entry["last_state"] = "running"
     assert finish()[model_binding.NOTED] == noted

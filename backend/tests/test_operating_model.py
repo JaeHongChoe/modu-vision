@@ -939,7 +939,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
 ])
 def test_stored_automatic_pass_criterion(defects, missed, rule):
     facts = None if defects is None else {"defects": defects, "missed": missed}
-    state = {"activeModelId": "current"}
+    state = {"photoLabels": [], "activeModelId": "current"}
     assert designation.pass_criterion(state, "current", facts)["rule"] == rule
     assert designation.pass_criterion(state, "former", facts)["rule"] == "held"
 

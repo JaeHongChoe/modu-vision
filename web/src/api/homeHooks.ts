@@ -120,6 +120,17 @@ export function useFieldNotice(projectId: string): FieldNotice | null {
   return item ? fieldNotice(item.latestFieldNotice) : null;
 }
 
+export function summaryProjectCount(current: {
+  items: { projectId: string }[];
+  uncounted?: { projectId: string }[];
+  stoppedProjects?: { projectId: string | null }[];
+}) {
+  const ids = new Set(current.items.map((item) => item.projectId));
+  for (const item of current.uncounted ?? []) ids.add(item.projectId);
+  for (const item of current.stoppedProjects ?? []) if (item.projectId) ids.add(item.projectId);
+  return ids.size;
+}
+
 // 오늘 요약은 15초마다 오지만 프로젝트 목록은 모든 사진의 상태를 읽으므로 매번 다시 받지 않는다.
 // 요약의 프로젝트·이름·역할·단계가 달라졌거나 진행 중인 학습을 표시할 때만 함께 갱신한다.
 function useProjectChanges(current: HomeOverview | undefined, updatedAt: number) {
@@ -134,7 +145,7 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
     const changed =
-      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
+      summaryProjectCount(current) !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;

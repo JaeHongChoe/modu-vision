@@ -376,6 +376,8 @@ class TrainingJobManager:
         self.local_execution = local_execution
         self._lock = threading.Lock()
         self._jobs: Dict[str, JobRecord] = {}
+        self._observers = {}
+        self._publishing = {}  # job -> another notification arrived during publication
         self._active_job_id: Optional[str] = None
         # Local jobs waiting for the device: their launch arguments, in arrival order (the ledger holds the queue).
         self._local_waiting: Dict[str, Dict[str, Any]] = {}
@@ -385,6 +387,38 @@ class TrainingJobManager:
         # Set by a normal quit: waiting jobs stay queued in the ledger for the next start instead of being claimed now.
         self._shutdown = threading.Event()
         self._maintenance: Optional[threading.Thread] = None
+
+    def observe_training(self, job_id, callback):
+        """Bind the project after handoff. Read once as well, in case the worker already ended."""
+        with self._lock:
+            self._observers[job_id] = callback
+        self._notify_project(job_id)
+
+    def _notify_project(self, job_id):
+        # Coalesce notifications for this job. Never wait on a project or its evaluation
+        # under the manager lock, and never lose a finish that races the initial read.
+        with self._lock:
+            if job_id in self._publishing:
+                self._publishing[job_id] = True
+                return
+            callback = self._observers.get(job_id)
+            if callback is None:
+                return
+            self._publishing[job_id] = False
+        while True:
+            try:
+                ended = callback()
+            except Exception:
+                logger.exception("Could not update the project training record for %s", job_id)
+                ended = False
+            with self._lock:
+                if ended and self._observers.get(job_id) is callback:
+                    del self._observers[job_id]
+                callback = self._observers.get(job_id)
+                if callback is None or not self._publishing[job_id]:
+                    del self._publishing[job_id]
+                    return
+                self._publishing[job_id] = False
 
     def _heartbeat(self, record):
         stop = threading.Event()
@@ -482,6 +516,7 @@ class TrainingJobManager:
                     _release_reservation(leases, record.job_id, record.status, record.ledger)
                 if record.ledger is not None:
                     record.ledger.finished(record.status, record.error)
+                self._notify_project(record.job_id)
         record.thread = threading.Thread(target=monitor, daemon=True, name=f'LocalReconnect-{record.job_id}')
         record.thread.start()
 
@@ -721,6 +756,7 @@ class TrainingJobManager:
                         _release_reservation(self._leases, job_id, record.status, record.ledger)
                     if record.ledger is not None:
                         record.ledger.finished(record.status, record.error)
+                    self._notify_project(job_id)
                     logger.info("Background training thread finished for job %s", job_id)
                     self._dispatch_local_queue()
 
@@ -812,6 +848,7 @@ class TrainingJobManager:
                 self._jobs[lease.job_id] = waiting_record
             _release_reservation(self._leases, lease.job_id, "failed", link)
             link.finished("failed", waiting_record.error)
+        self._notify_project(lease.job_id)
 
     def abort_job(self, job_id: str) -> bool:
         queued_record = None
@@ -840,8 +877,10 @@ class TrainingJobManager:
 
         if queued_record is not None:
             _write_job_receipt(queued_record)
+            self._notify_project(job_id)
             return True
 
+        self._notify_project(job_id)
         logger.info("Aborting job %s...", job_id)
         return True
 
@@ -974,6 +1013,12 @@ def _ledger_maintenance_tick(manager: TrainingJobManager, store: JobStore) -> bo
             recover_local_jobs(manager)  # observe its workers first, then reconcile and sweep
         else:
             JobScheduler(store, manager._leases).sweep_orphaned_reservations()
+            if getattr(manager, "_observers", None):
+                with manager._lock:
+                    retry = [jid for jid in manager._observers if (record := manager._jobs.get(jid)) is None
+                             or record.status not in (*manager.ACTIVE_STATES, "queued")]
+                for jid in retry:
+                    manager._notify_project(jid)
     except _LEDGER_ERRORS as exc:
         logger.warning("Job ledger maintenance failed: %s", exc)
     return True

@@ -20,7 +20,11 @@ export function serverSentence(detail: string | null | undefined): string | null
 }
 
 /** 실패 까닭 한 줄: 분류하지 못한 실패는 서버가 쓴 문장이 있으면 그 문장, 아니면 까닭별 문장 */
-export function failureReason(failure: TrainingFailure | null | undefined): string {
+export function failureReason(failure: TrainingFailure | null | undefined, admin = false): string {
+  if (admin && failure?.code === 'training_package_missing') {
+    const module = failure.detail?.match(/누락된 모듈: ([\w.]+)/)?.[1];
+    if (module) return `${S.causes.training_package_missing.reason} (${module})`;
+  }
   const own = failure?.code === 'unknown' ? serverSentence(failure.detail) : null;
   return own ?? S.causes[failure?.code ?? 'unknown'].reason;
 }
@@ -45,5 +49,7 @@ export function failureSentence(
   failure: TrainingFailure | null | undefined,
   admin: boolean,
 ): string {
-  return [failureReason(failure), learnedNothingNext(failure, admin)].filter(Boolean).join(' ');
+  return [failureReason(failure, admin), learnedNothingNext(failure, admin)]
+    .filter(Boolean)
+    .join(' ');
 }

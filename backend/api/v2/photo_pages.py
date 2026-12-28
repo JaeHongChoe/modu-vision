@@ -34,9 +34,10 @@ CREATE TRIGGER IF NOT EXISTS meta_stale BEFORE UPDATE OF body ON meta
 WHEN coalesce(json_extract(NEW.body,'$.{REVISION}'),0) NOT IN
      (coalesce(json_extract(OLD.body,'$.{REVISION}'),0), coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
 BEGIN SELECT RAISE(ABORT,'{STALE}'); END;
-CREATE TRIGGER IF NOT EXISTS meta_revision AFTER UPDATE OF body ON meta
+DROP TRIGGER IF EXISTS meta_revision;
+CREATE TRIGGER meta_revision AFTER UPDATE OF body ON meta
 WHEN coalesce(json_extract(NEW.body,'$.{REVISION}'),0) = coalesce(json_extract(OLD.body,'$.{REVISION}'),0)
-BEGIN UPDATE meta SET body=json_set(body,'$.{REVISION}',coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
+BEGIN UPDATE meta SET body=json_set(json_remove(body,'$.photoLabels'),'$.{REVISION}',coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
       WHERE id=NEW.id; END;
 """
 
@@ -104,7 +105,7 @@ def create(db, project):
     is never replaced.
     """
     def done():
-        return complete(db) and db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision'").fetchone()
+        return complete(db) and db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision' AND instr(sql,'photoLabels')").fetchone()
 
     def fill():
         replace(db, project, store.read_legacy(project), first=True)
@@ -293,7 +294,10 @@ def metadata(db):
         state["reviewResults"] = review_claims.Answers(state["reviewResults"])
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
-    return state, json.loads(counts)
+    counts = json.loads(counts)
+    # Derived on every read. The revision trigger drops it on settings-only writes.
+    state["photoLabels"] = store.photo_labels(counts)
+    return state, counts
 
 
 def view_counts(db, project, counts):
@@ -552,7 +556,7 @@ def append(db, project, state, counts):
     insert_jobs(db, jobs)
     _stamp_labels(db, state, counts)
     db.execute(
-        "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
+        "UPDATE meta SET body=?,counts=?", (json.dumps({k: v for k, v in state.items() if k != "photoLabels"}), json.dumps(counts))
     )
 
 
@@ -580,7 +584,7 @@ def finish_partitions(db, project, state):
         counts.update(anomaly.readiness_counts(counts["total"], train, held, defects))
         next_revision(db, state)
         db.execute(
-            "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
+            "UPDATE meta SET body=?,counts=?", (json.dumps({k: v for k, v in state.items() if k != "photoLabels"}), json.dumps(counts))
         )
 
 

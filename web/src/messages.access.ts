@@ -251,6 +251,8 @@ export const settings = {
     unmeasured: '측정 안 됨',
     count: (n: number) => n.toLocaleString('ko-KR'),
     empty: '이 기간에 기록된 사람의 판정이 없습니다.',
+    unreadable: (n: number) =>
+      `전체 판정 기록 중 ${n.toLocaleString('ko-KR')}건을 읽지 못했습니다. 이 기간의 판정 수가 실제보다 적을 수 있습니다.`,
     readError: (reason: string) => `검토 속도 기록을 읽지 못했습니다. ${reason}`,
   },
 

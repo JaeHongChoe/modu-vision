@@ -612,7 +612,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   expect(wideRow!.verdict).toBe(unsure ? 'REVIEW' : null);
   if (unsure) expect(reason).toBe('low_confidence');
   await expect(verdict).toHaveText(unsure ? '재검' : `분류 · ${prediction}`);
-  const otherPrediction = prediction === '갑' ? '을' : '갑';
+  await expect(review).toContainText(`모델 예측 · 분류 · ${prediction}`);
   await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toContainText('분류 · 갑');
   await expect(review.getByText(/1–2 종류로 확정/)).toBeVisible();
   await expect(review.getByText(/100%여도 틀릴 수 있습니다/)).toBeVisible();
@@ -677,23 +677,28 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.locator('summary').filter({ hasText: '종류별 결과' }).click();
   await expect(page.locator('.drift-categories')).toContainText('갑');
 
-  // 넓은 사진에서 실제로 나온 예측의 반대쪽도 확인한다. 앞서 검사한 한 장의 표시용 예측만
-  // 바꾼다. 확신도가 낮아 재검인 때에도 종류가 보이게 한다. 예측이 갑이든 을이든 1을 한 번 누르면 서버에 갑으로 기록되어야 한다.
-  await page.route(`**/inspections/${started.body.id}/photos?*`, async (route) => {
-    const response = await route.fetch();
-    const rows: InspectionPage = await response.json();
-    for (const item of rows.items) {
-      if (item.name === '운영0.png')
-        Object.assign(item, { prediction: otherPrediction, verdict: null });
-    }
-    await route.fulfill({ response, json: rows });
-  });
+  // 다른 종류로 예측한 실제 사진을 연다. 재검 여부와 예측 이름은 따로 확인한다.
+  const photosPath = `/projects/${id}/inspections/${started.body.id}/photos?limit=10`;
+  const otherPrediction = prediction === '갑' ? '을' : '갑';
+  const rows = await api<InspectionPage>(photosPath);
+  const other = rows.items.find((row) => row.prediction === otherPrediction);
+  expect(other, JSON.stringify(rows.items.map((row) => row.prediction))).toBeDefined();
+  expect(other!.decision).toBeNull();
   await page.goto(`/p/${id}/operate/inspect/${started.body.id}`);
-  await page.getByText('운영0.png', { exact: true }).click();
-  await expect(verdict).toHaveText(`분류 · ${otherPrediction}`);
+  await page.getByText(other!.name, { exact: true }).click();
+  await expect(review).toContainText(`모델 예측 · 분류 · ${otherPrediction}`);
+  await expect(verdict).toHaveText(
+    other!.verdict === 'REVIEW' ? '재검' : `분류 · ${otherPrediction}`,
+  );
   await confirmKey(page, '1');
   await expect(review.locator('.decide-saved')).toContainText('분류 · 갑');
   await expect(verdict).toHaveText('분류 · 갑');
+  const saved = (await api<InspectionPage>(photosPath)).items.find((row) => row.id === other!.id);
+  expect(saved).toMatchObject({
+    decision: '갑',
+    decisionRevision: other!.decisionRevision + 1,
+    prediction: otherPrediction,
+  });
   expect(errors).toEqual([]);
 });
 

@@ -8,6 +8,7 @@ from .access import EffectiveAccess
 from .designation import InspectionRefusal, PassCriterion, ValidationFacts
 from .evaluation_orientation import EvaluationOrientation
 from .model_binding import EvaluationFilesNotice
+from .unstarted import StoppedProject
 from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
@@ -32,7 +33,7 @@ class Extensible(BaseModel):
 
 FailureCode = Literal["gpu_unavailable", "out_of_memory", "disk_full", "worker_stopped", "server_restarted",
                       "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor",
-                      "nothing_learned", "unknown"]
+                      "nothing_learned", "training_package_missing", "unknown"]
 RunKind = Literal["quick", "advanced", "automatic", "search", "unrecorded"]
 
 
@@ -128,6 +129,7 @@ class ProjectResponse(Extensible):
 
 class ProjectListResponse(BaseModel):
     items: list[ProjectResponse]
+    stoppedProjects: list[StoppedProject] = []
 
 
 class ProjectDeleted(BaseModel):

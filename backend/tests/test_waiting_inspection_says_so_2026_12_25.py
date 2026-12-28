@@ -202,3 +202,46 @@ def test_one_photo_is_read_without_the_others(begun):  # noqa: F811
     assert {pid: scan[0] for pid, scan in found.items()} == {pid: [row for row in every[0] if row[1] == pid] for pid in found}
     over_all = [sql for sql in asked if "distinct pid" in sql.lower() or "left join main.evidence" in sql.lower()]
     assert not over_all, over_all
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_catalogue_upgrade_waits_without_repeating_a_photo(older, live, monkeypatch):
+    from contextlib import closing
+    from backend.api.v2 import photo_pages
+    from backend.api.v2.errors import record_in_use
+
+    monkeypatch.setattr(photo_pages, "WAIT_SECONDS", 1)
+    monkeypatch.setattr(inspection, "STOP_RETRY_SECONDS", .1)
+    name = "three.png" if live else "two.png"
+    if live:
+        older.live(admitted=False)
+    older.model.stand_at(name)
+    if live:
+        older.drop(name, 150)
+    else:
+        older.upload()
+    until(lambda: name in older.model.judged, 30)
+    project = older.part.project
+    with closing(sqlite3.connect(store.v2_dir(project) / "catalog.sqlite")) as db:
+        with store.project_lock(project):
+            db.execute("drop index photo_input_issues")
+            db.execute("begin immediate")
+            db.execute("""create index photo_input_issues on photos(added,id)
+                          where json_extract(body,'$.inputIssue') is not null""")
+        try:
+            older.model.go.set()
+            until(lambda: unstarted.waits(project, older.name), 30)
+            response = older.client.get(older.part.base + "/photos")
+            assert response.status_code == 503 and response.headers["retry-after"] == "5"
+            assert response.json()["code"] == "record_file_in_use"
+            assert response.json()["message"] == record_in_use().message
+            assert older.state() == "running"
+        finally:
+            db.commit()
+    if live:
+        until(lambda: len(older.rows()) == 3 and older.rows()[2][2] == "OK", 30)
+        assert older.record(3)["name"] == name
+        assert older.state() == "running"
+    else:
+        whole(older)
+    assert older.model.judged.count(name) == 1

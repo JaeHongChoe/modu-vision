@@ -266,7 +266,7 @@ def completed_epochs(project, model, entry):
         return entry.get("epoch")
 
 
-def status(project, model):
+def recover(project, model):
     from . import training_preparation
     with store.project_lock(project):
         entry = store.job_entry(project, model)
@@ -274,6 +274,11 @@ def status(project, model):
                 and not (entry["last_state"] == "stopping" and entry.get("cancelOwner") == training_preparation.INSTANCE)):
             with store.edit_job(project,model) as entry:
                 entry.update(last_state="failed", error="학습 서버가 중단되었습니다.", finished_ns=time.time_ns())
+
+
+def status(project, model):
+    with store.project_lock(project):
+        entry = store.job_entry(project, model)
     state = entry["last_state"]
     epoch = completed_epochs(project, model, entry)
     epochs = entry.get("epochs")
@@ -336,7 +341,7 @@ def train_worker(project, model, rows, opts, python, stop):
                     snapshot.append(copy)
                 inputs.write_text(json.dumps(dict(options=settings, pairs=snapshot), ensure_ascii=False),
                                   encoding="utf-8")
-                with (root / "worker.log").open("wb") as log, subprocess.Popen(
+                with (root / "worker.log").open("w+b") as log, subprocess.Popen(
                     [python, "-m", "backend.engine.enhancement_train", str(inputs), "cpu", "--owned"],
                     cwd=Path(__file__).resolve().parents[3], env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
                     stdin=subprocess.PIPE, stdout=log, stderr=log, **session_isolation(),
@@ -346,6 +351,9 @@ def train_worker(project, model, rows, opts, python, stop):
                             if stop.wait(.2):
                                 raise InterruptedError
                         if proc.returncode:
+                            from backend.engine.training_exit import missing_from_log
+                            if proc.returncode == 1 and (message := missing_from_log(log)):
+                                raise ApiV2Error(409, "training_package_missing", message)
                             raise RuntimeError(f"enhancement worker exited {proc.returncode}")
                     finally:
                         if proc.poll() is None:
@@ -361,7 +369,7 @@ def train_worker(project, model, rows, opts, python, stop):
                 raise InterruptedError
             entry.update(last_state="done", epoch=opts.epochs, finished_ns=time.time_ns())
         ready = True
-    except Exception:
+    except Exception as exc:
         if stop.is_set():
             with store.edit_job(project, model) as entry:
                 entry["epoch"] = completed_epochs(project, model, entry)
@@ -371,7 +379,8 @@ def train_worker(project, model, rows, opts, python, stop):
             entry.update(last_state="failed",
                                         epoch=completed_epochs(project, model, entry),
                                         finished_ns=time.time_ns(),
-                                        error="사진 쌍 복원 학습에 실패했습니다.")
+                                        error=exc.message if isinstance(exc, ApiV2Error) and exc.code == "training_package_missing"
+                                        else "사진 쌍 복원 학습에 실패했습니다.")
     finally:
         if created and not ready:
             shutil.rmtree(root, ignore_errors=True)

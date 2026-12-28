@@ -375,7 +375,7 @@ def model_rows(request, project, model_id, *, recorded_result=None):
             policy["trainingNotice"] = "승인된 사전 학습 파일을 확인하고 다시 학습하십시오."
         policy["automaticPassSuspended"] = True
     if current.get("activeModelId") == model_id:
-        criterion = designation.pass_criterion(current, model_id, designation.stored_pass_facts(project, current, model_id))
+        criterion = designation.model_criterion(project, current, model_id, designation.stored_pass_facts(project, current, model_id))
         policy["passCriterion"] = criterion
         if criterion["rule"] == "held":
             policy["automaticPassSuspended"] = True

@@ -12,7 +12,6 @@ in operation already is recorded with them again, as designating it once more wo
 automatic pass closed until it has seen 200 photos of the input: these specs are not about it, so the project's own
 setting "do not hold" is chosen here. A spec about the watch must not use this fixture.
 """
-import inspect
 import json
 import sys
 from pathlib import Path
@@ -59,7 +58,7 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
         model_binding.record(state, model, files, "designation")
     record_files(project, model)
     state = store.read_state(project)
-    assert designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] \
+    assert designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))["rule"] \
         == "stored_evaluation", "the saved evaluation does not meet the minimum"
     config = inspection.run_policy(project, model, state)["fieldConfig"]
     assert config, "no field policy"
@@ -69,7 +68,7 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
             at = moment.isoformat()
             digest = f"{9100 + i:064x}"
             run = f"{9100 + i:032x}"
-            assignment = field_evidence.assign(db, controls(config, state), digest, run,
+            assignment = field_evidence.assign(db, field_evidence.current_controls(config, state), digest, run,
                                                "run", None, False, False, photo_score=.4)
             if days:
                 assignment.update(assignedAt=moment.timestamp(), receivedAt=moment.timestamp())

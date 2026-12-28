@@ -55,7 +55,7 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
     gates that decide, over every combination, and require that the cause has a name (never ``other``)."""
     seen = set()
     for active, facts, field, extra, region, drift in COMBINATIONS:
-        state = {"activeModelId": "m" if active else "x", "fieldAuditPercent": 100}
+        state = {"photoLabels": [], "activeModelId": "m" if active else "x", "fieldAuditPercent": 100}
         if drift:
             state[drift_watch.HOLD] = {"modelId": "m"}
         cfg = dict(config(state), storedPassFacts=facts, **extra)
@@ -80,7 +80,7 @@ def test_a_hold_the_list_cannot_name_is_still_shown(monkeypatch):
 # ---------------------------------------------------------------- required, has, remaining
 
 def test_the_field_count_is_the_gates_and_a_miss_raises_it_without_a_reset(monkeypatch):
-    state = {"activeModelId": "m"}
+    state = {"photoLabels": [], "activeModelId": "m"}
     clean = by_key(listed(monkeypatch, state, gate_of(config(state), caught=20))[0])["field_defects"]
     assert (clean["required"], clean["has"], clean["remaining"], clean["unit"]) == (97, 20, 77, "part")
     rows, target, missed = listed(monkeypatch, state, gate_of(config(state), caught=20, missed=1))
@@ -90,7 +90,7 @@ def test_the_field_count_is_the_gates_and_a_miss_raises_it_without_a_reset(monke
 
 
 def test_unmeasured_is_never_zero(monkeypatch):
-    state = {"activeModelId": "m"}
+    state = {"photoLabels": [], "activeModelId": "m"}
     for facts in (None, dict(MET, defects=0)):
         rows = by_key(listed(monkeypatch, state, gate_of(config(state)), facts=facts)[0])
         assert rows["stored_missed"]["state"] == "unmeasured" and rows["stored_missed"].get("has") is None
@@ -99,7 +99,7 @@ def test_unmeasured_is_never_zero(monkeypatch):
 
 
 def test_conditions_that_more_photos_cannot_meet_are_blocked(monkeypatch):
-    state = {"activeModelId": "m"}
+    state = {"photoLabels": [], "activeModelId": "m"}
     rows = by_key(listed(monkeypatch, state, gate_of(config(state), caught=97), facts=dict(MET, missed=2))[0])
     assert (rows["stored_missed"]["state"], rows["stored_missed"]["has"]) == ("blocked", 2)
     assert "remaining" not in rows["stored_missed"]
@@ -115,7 +115,7 @@ def test_conditions_that_more_photos_cannot_meet_are_blocked(monkeypatch):
 
 
 def test_an_unconfirmed_earlier_photo_is_named(monkeypatch):
-    state = {"activeModelId": "m"}
+    state = {"photoLabels": [], "activeModelId": "m"}
     gate = gate_of(config(state), caught=3, waitingForReview={"runId": "r", "rowId": 1})
     row = by_key(listed(monkeypatch, state, gate)[0])["field_defects"]
     assert (row["state"], row["reason"], row["has"]) == ("waiting", "earlier_review", 3)
@@ -123,7 +123,7 @@ def test_an_unconfirmed_earlier_photo_is_named(monkeypatch):
 
 def test_a_model_designated_again_starts_its_own_count(monkeypatch):
     at = "2026-12-10T00:00:00+00:00"
-    state = {"activeModelId": "m", "designationHistory": [
+    state = {"photoLabels": [], "activeModelId": "m", "designationHistory": [
         {"modelId": "m", "at": at}, {"modelId": "x", "at": at}, {"modelId": "m", "at": at, "previousModelId": "x"}]}
     cfg = config(state)
     assert cfg["reentryAt"]
@@ -242,7 +242,7 @@ def test_anomaly_scores_between_the_edges_still_go_to_people():
 
 def test_build_reports_nothing_to_estimate_once_open_and_nothing_for_sorting(monkeypatch):
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: MET)
-    state = {"activeModelId": "m"}
+    state = {"photoLabels": [], "activeModelId": "m"}
     seen = dict(state=state, applied={}, gate=gate_of(config(state), caught=97), rows=rows_of(), known=True,
                 rejectHeld=False, percent=5)
     out = progress.PassProgress(**progress.build(PROJECT, "m", seen, False))

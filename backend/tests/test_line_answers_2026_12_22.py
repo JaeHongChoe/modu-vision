@@ -121,14 +121,18 @@ def test_a_pass_that_was_not_handed_over_stays_a_recheck(sender, monkeypatch, en
                 return save(db, item, **kwargs)
             patch.setattr(decision_records, "save", locked)
         answer = infer("part").raise_for_status().json()
-    must(answer["verdict"] == "합격", answer["reasons"])  # what was sent; nobody knows that it arrived
+    reason = "timeout" if ending == "sent too late" else "not_delivered"
+    if reason == "timeout":
+        check((answer["verdict"], answer["reasons"]) == ("재검", [reason]), answer)
+    else:
+        must(answer["verdict"] == "합격", answer["reasons"])  # what was sent; nobody knows that it arrived
     must(not line_answers.is_open(answer["decisionId"]), "still open")
     record = recorded(project, answer)
-    check((record["verdict"], record["reasons"]) == ("재검", ["not_delivered"]), (record["verdict"], record["reasons"]))
+    check((record["verdict"], record["reasons"]) == ("재검", [reason]), (record["verdict"], record["reasons"]))
     check("합격" not in outputs(api, base, answer["decisionId"]), "shown as a pass")
     check([verdict for verdict, _ in notices(project, answer["decisionId"])] == ["재검"], "announced as a pass")
     again = infer("part").raise_for_status().json()
-    check((again["decisionId"], again["verdict"], again["reasons"]) == (answer["decisionId"], "재검", ["not_delivered"]), again)
+    check((again["decisionId"], again["verdict"], again["reasons"]) == (answer["decisionId"], "재검", [reason]), again)
     # A person can decide it: the part itself is checked, and the resend then says what they decided.
     waiting = [row for row in api.get(base + "/review").raise_for_status().json()["items"]
                if row["id"].endswith(answer["decisionId"])]

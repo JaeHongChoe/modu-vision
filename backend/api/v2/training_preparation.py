@@ -39,9 +39,6 @@ def update(project, jid, **fields):
 
 
 def status(project, jid, entry):
-    if entry["preparing"] != INSTANCE and entry["last_state"] not in ("failed","stopped"):
-        entry = update(project,jid,last_state="failed",stage="failed",error="준비 중 서버가 다시 시작되었습니다.")
-        path(project,entry["inputReference"]).unlink(missing_ok=True)
     return dict(id=jid, projectId=project["id"], kind="training", modelKind=job_model_kind(entry),
                 **({"modelId":jid} if entry.get("ocrTune") else {}),
                 state=entry["last_state"], stage=entry.get("stage","preparing"), error=entry.get("error"),
