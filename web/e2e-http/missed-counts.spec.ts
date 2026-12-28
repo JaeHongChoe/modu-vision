@@ -10,6 +10,7 @@ interface Facts {
   defects: number;
   missed: number;
   missedLocations: number | null;
+  selectionMissed?: number | null;
 }
 interface ComparedCall {
   photoId: string;
@@ -82,12 +83,16 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
   expect(listed?.missedLocations).toBe(facts.missedLocations);
   const preview = await api<{
     candidate: Facts;
+    candidateMisses: Pick<Facts, 'missed' | 'selectionMissed'>;
     warning: string | null;
     pretrainedRequired?: boolean;
   }>(`/projects/${id}/models/${latest}/designation-preview`);
   expect(preview.candidate.missed).toBe(facts.missed);
   expect(preview.candidate.missedLocations).toBe(facts.missedLocations);
-  if (facts.missed > 0) expect(preview.warning).toBe('missed_defects');
+  const selection = facts.selectionMissed ?? 0;
+  expect(preview.candidate.selectionMissed ?? 0).toBe(selection);
+  expect(preview.candidateMisses.selectionMissed ?? 0).toBe(selection);
+  if (facts.missed > 0 || selection > 0) expect(preview.warning).toBe('missed_defects');
   else if (facts.missedLocations) expect(preview.warning).toBe('missed_locations');
 
   // 결과 화면: 첫 수는 놓친 불량, 둘째 수는 다른 이름
@@ -128,9 +133,13 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
   await expect(dialog).toContainText(
     '같은 사진이 두 항목에 모두 들어갈 수 있으므로 합산하지 마십시오.',
   );
-  if (facts.missed > 0 || facts.missedLocations)
+  if (facts.missed > 0 || facts.missedLocations || selection > 0)
     await expect(dialog.getByLabel(/지정 사유/)).toBeVisible();
-  if (facts.missed === 0 && facts.missedLocations)
+  if (selection > 0 && !preview.candidateMisses.missed)
+    await expect(dialog).toContainText(
+      `모델 선택에 쓴 검증 사진 중 적어도 ${selection}장에서 불량을 놓쳤거나 불량 위치를 찾지 못했습니다.`,
+    );
+  if (facts.missed === 0 && !selection && facts.missedLocations)
     await expect(dialog).toContainText('평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다');
   await dialog.getByRole('button', { name: '취소' }).click();
 

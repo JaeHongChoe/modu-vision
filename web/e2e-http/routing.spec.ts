@@ -9,63 +9,75 @@ import { fixture } from './site-helpers';
 const model = 'job_browser_saved_evaluation';
 const box = (page: Page) => page.getByTestId('routing-forecast');
 
-const seed = async () =>
-  JSON.parse(await fixture('evaluation_charts_fixture')) as {
+const seed = async (...args: string[]) =>
+  JSON.parse(await fixture('evaluation_charts_fixture', ...args)) as {
     classification: string;
     detection: string;
   };
 
-test('분류: 결과 확인의 자동 합격 카드가 서버가 계산한 하루 재검 양과 남은 근거를 보인다', async ({
-  page,
-  request,
-}) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  const id = (await seed()).classification;
-  const response = await request.get(`/api/v2/projects/${id}/models/${model}/routing-forecast`);
-  await expect(response).toBeOK();
-  const f = (await response.json()) as RoutingForecast;
-  expect(f.held).toBe(true);
-  expect(f.stored?.met).toBe(false);
-  // 저장한 평가가 없으면 하루 예상량을 표시하지 않습니다.
-  if (f.evaluation) {
-    expect(f.evaluation.passed).toBe(0);
-    expect(f.evaluation.photos).toBe(
-      f.evaluation.passed + f.evaluation.rejected + f.evaluation.review,
-    );
-  }
-
-  for (const [width, theme] of [
-    [1366, 'light'],
-    [1920, 'dark'],
-  ] as const) {
-    await page.setViewportSize({ width, height: 1000 });
-    await page.emulateMedia({ colorScheme: theme });
-    await page.goto(`/p/${id}/result`);
-    // 접힌 카드는 하루 양 한 줄(알 때만)이고, 남은 근거와 방법은 근거 보기 안에 있다
-    const card = page.getByRole('region', { name: '자동 합격' });
-    await expect(card).toBeVisible();
-    await card.getByRole('button', { name: /근거 보기/ }).click();
-    await expect(box(page)).toBeVisible();
-    if (f.daily)
-      await expect(box(page)).toContainText(
-        `하루 1,000장을 검사할 때 약 ${f.daily.toPerson.toLocaleString('ko-KR')}장을 사람이 확인합니다`,
+for (const split of ['test', 'val'] as const) {
+  test(`분류(${split}): 결과 확인의 자동 합격 카드가 서버가 계산한 하루 재검 양과 남은 근거를 보인다`, async ({
+    page,
+    request,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const id = (await seed(...(split === 'test' ? ['--test'] : []))).classification;
+    const response = await request.get(`/api/v2/projects/${id}/models/${model}/routing-forecast`);
+    await expect(response).toBeOK();
+    const f = (await response.json()) as RoutingForecast;
+    expect(f.held).toBe(true);
+    expect(f.stored).toMatchObject({ met: false, split, defects: 8 });
+    // 저장한 평가가 없으면 하루 예상량을 표시하지 않습니다.
+    if (f.evaluation) {
+      expect(f.evaluation.passed).toBe(0);
+      expect(f.evaluation.photos).toBe(
+        f.evaluation.passed + f.evaluation.rejected + f.evaluation.review,
       );
-    else await expect(box(page)).not.toContainText('사람이 확인합니다');
-    // 남은 근거는 같은 카드의 조건 표가 서버의 수로 보인다. 재지 않은 값은 0장이 아니다.
-    const stored = page.locator('[data-condition="stored_defects"]');
-    await expect(stored).toContainText(`${f.stored!.minimum}장 이상`);
-    await expect(stored).toContainText(f.stored!.defects ? `${f.stored!.defects}장` : /미측정|0장/);
-    if (f.stored!.defects === 0)
-      await expect(page.locator('[data-condition="stored_missed"]')).toContainText('미측정');
-    await expect(box(page).getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
-    if (process.env.MV_CAPTURE_DIR)
-      await card.screenshot({
-        path: join(process.env.MV_CAPTURE_DIR, `http-routing-${theme}-${width}.png`),
-      });
-  }
-  expect(errors).toEqual([]);
-});
+    }
+
+    for (const [width, theme] of [
+      [1366, 'light'],
+      [1920, 'dark'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto(`/p/${id}/result`);
+      // 접힌 카드는 하루 양 한 줄(알 때만)이고, 남은 근거와 방법은 근거 보기 안에 있다
+      const card = page.getByRole('region', { name: '자동 합격' });
+      await expect(card).toBeVisible();
+      await card.getByRole('button', { name: /근거 보기/ }).click();
+      await expect(box(page)).toBeVisible();
+      if (f.daily)
+        await expect(box(page)).toContainText(
+          `하루 1,000장을 검사할 때 약 ${f.daily.toPerson.toLocaleString('ko-KR')}장을 사람이 확인합니다`,
+        );
+      else await expect(box(page)).not.toContainText('사람이 확인합니다');
+      // 남은 근거는 같은 카드의 조건 표가 서버의 수로 보인다. 재지 않은 값은 0장이 아니다.
+      const stored = page.locator('[data-condition="stored_defects"]');
+      await expect(stored).toContainText(`${f.stored!.minimum}장 이상`);
+      const missed = page.locator('[data-condition="stored_missed"]');
+      if (split === 'test') {
+        await expect(stored).toContainText(`${f.stored!.defects}장`);
+        expect(f.stored!.missed).not.toBeNull();
+        await expect(missed).toContainText(`${f.stored!.missed}장`);
+      } else {
+        expect(f.stored!.certification?.reason).toBe('validation_only');
+        await expect(stored).toContainText('미측정');
+        await expect(missed).toContainText('미측정');
+        await expect(page.getByTestId('stored-evidence-notice')).toContainText(
+          '독립 시험 불량은 0장',
+        );
+      }
+      await expect(box(page).getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
+      if (process.env.MV_CAPTURE_DIR)
+        await card.screenshot({
+          path: join(process.env.MV_CAPTURE_DIR, `http-routing-${split}-${theme}-${width}.png`),
+        });
+    }
+    expect(errors).toEqual([]);
+  });
+}
 
 test('과거 결정 기록을 정리하는 동안 예시를 보이지 않고 다시 시도한 뒤에만 예상량을 보인다', async ({
   page,
