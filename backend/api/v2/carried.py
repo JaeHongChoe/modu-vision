@@ -2442,8 +2442,13 @@ def require_ready(project, *, named=False, line=False):
         return
     compare(project, line=line)
     with _guard:
-        state = dict(_checking.get(_key(project)) or ())   # also when a route on the event loop could not wait
-        _, exc = _failed.get(_key(project), (None, None))
+        key = _key(project)
+        state = dict(_checking.get(key) or ())   # also when a route on the event loop could not wait
+        _, exc = _failed.get(key, (None, None))
+        if state and key in _comparing:
+            # A line can receive 503 before the page's longer wait expires.
+            # From this response on, expose progress and make no caller wait again.
+            _comparing[key] = (_comparing[key][0], 0.)
     if ready(project):
         return
     if record_wait.busy(exc):

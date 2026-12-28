@@ -18,9 +18,7 @@ test('업그레이드 확인 중인 프로젝트는 머리글에 진행 정도�
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/start-check'))
       return route.fulfill({
-        json: check.running
-          ? check
-          : { running: false, done: null, total: null },
+        json: check.running ? check : { running: false, done: null, total: null },
       });
     if (check.running)
       return route.fulfill({

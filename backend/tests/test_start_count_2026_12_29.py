@@ -323,6 +323,14 @@ def test_request_waits_are_bounded_from_the_same_start(tmp_path, monkeypatch):
     assert carried.compare(project, line=True)
     assert carried.compare(project)
     assert waits == [.375, 1.375]
+    from backend.api.v2.errors import ApiV2Error
+
+    folder.mkdir()
+    monkeypatch.setitem(carried._checking, str(folder), dict(done=0, total=0))
+    with pytest.raises(ApiV2Error) as response:
+        carried.require_ready(project, line=True)
+    assert response.value.status == 503
+    assert carried.checking(project) == dict(done=0, total=0)
 
 
 def test_set_aside_removes_the_old_membership_before_ready(tmp_path, monkeypatch):
