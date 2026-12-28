@@ -34,7 +34,7 @@ LINE_ASKED = f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,
     OR json_extract(body,'$.verdict')='합격' AND {history_entries.UNSUPPORTED_GOOD})"""
 # Only the candidates that a write or the filling has indexed already are read again by Python.
 LINE_DAMAGED = """CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id)
-    THEN stored_bad(body) ELSE 0 END"""
+    THEN stored_bad(cast(body as blob)) ELSE 0 END"""
 # The entry a second person checks: the last one, or after an undo or a disagreement the decision it let stand
 # (``decision_records.checked_entry``).
 CHECKED_ENTRY = """CASE WHEN json_type(body,'$.overrideHistory[#-1]')='object'
@@ -63,7 +63,8 @@ def line_columns():
 
 
 def register(db):
-    """What the queries ask Python (``record_recovery.as_text``: every connection that reads the ledger)."""
+    """What the queries ask Python (``record_recovery.as_text``: every connection that reads the ledger). They hand over the
+    bytes: a text that is no UTF-8 can be JSON to SQLite, and Python would refuse it together with the whole answer."""
     db.create_function("stored_bad", 1, lambda body: stored_values.bad_record(body), deterministic=True)
     db.create_function("line_differs", 2, _line_differs, deterministic=True)
 
@@ -73,7 +74,9 @@ def _line_differs(identifier, body):
     from . import decision_records, opinions
 
     record = decision_records.record_recovery.readable(body)
-    if record is None or record.get("sorting"):
+    if record is None:
+        return 1   # JSON to SQLite and no UTF-8: the list has to come across it, so that it is put aside
+    if record.get("sorting"):
         return 0
     try:
         return int(bool(opinions.reading(dict(record, decisionId=identifier), {}).to_settle))
@@ -127,7 +130,7 @@ def _marks():
                                     when json_extract({CHECKED_ENTRY},'$.event')='decision' or {verdict}='합격' and {SETTLED}
                                     then {CHECKED} end end as kind,
                            coalesce(case when json_valid(body) then case when {CAN_DIFFER} then
-                                case when {source}='api' then line_differs(id,body) else 1 end end end,0) as differs
+                                case when {source}='api' then line_differs(id,cast(body as blob)) else 1 end end end,0) as differs
                     from mes.decisions where :where: limit -1)
               where kind is not null or differs limit -1)"""
 

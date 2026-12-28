@@ -537,17 +537,19 @@ def _line_record(project, d, expected, require_revision):
 
 
 def _part(d):
-    """The part a photo shows, when the sender named it. Without that, only the photo itself is known."""
-    assignment = d.get("fieldAssignment")
-    assignment = assignment if isinstance(assignment, dict) else {}
+    """The part a photo shows, when the sender named it. Without that, only the photo itself is known. What is left of an
+    assignment that nobody can interpret names no part."""
+    assignment = field_evidence.assigned(d)
     return d.get("partId") or (assignment.get("group") if assignment.get("approximate") is False else None)
 
 
 def _require_part(did, body):
     """``_part`` for whoever decides on the answer. A record that cannot be read, or whose sample assignment nobody can
-    interpret, may have named a part: that is not the same as a photo that was sent without one."""
+    interpret, may have named a part: that is not the same as a photo that was sent without one. A reject that a person gave
+    knowing of it ends that question (``decision_records.rejected_unread``)."""
     d = record_recovery.readable(body)
-    if d is None or not d.get("partId") and d.get("fieldAssignment") is not None and not field_evidence.assigned(d):
+    if d is None or not d.get("partId") and d.get("fieldAssignment") is not None and not field_evidence.assigned(d) \
+            and not decision_records.rejected_unread(d):
         raise _record_unreadable(did)
     return _part(d)
 

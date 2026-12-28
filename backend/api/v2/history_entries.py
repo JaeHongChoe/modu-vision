@@ -348,6 +348,8 @@ def checked_entry(history):
 
 
 # ------------------------------------------------------------------ the same for a query over ``mes.decisions``
+# A function gets a stored text as its bytes: SQLite hands no other text over than UTF-8, and one lost byte in one record
+# would end the whole query (``record_recovery.as_text``).
 
 _READ = ("overrideHistory", "regionHistory", "rowId", "verdict", "humanVerdict", "sorting", "decisionSourceRun",
          "carriedDecision", "regionDecisions", "name")
@@ -355,12 +357,12 @@ FUNCTION = "history_unread"
 # Asked only of a record on which somebody said something: the many that rest on the model alone have no entry to read.
 UNREAD = f"""case when coalesce(json_extract(body,'$.overrideHistory'),'[]')<>'[]'
         or coalesce(json_extract(body,'$.regionHistory'),'[]')<>'[]' or json_extract(body,'$.humanVerdict') is not null
-        then {FUNCTION}(json_extract(body,{",".join(f"'$.{key}'" for key in _READ)})) else 0 end"""
+        then {FUNCTION}(cast(json_extract(body,{",".join(f"'$.{key}'" for key in _READ)}) as blob)) else 0 end"""
 
 
 # A person's good that its own record does not support (``supports_good``), of the whole record.
 UNSUPPORTED = "good_unsupported"
-UNSUPPORTED_GOOD = f"case when json_extract(body,'$.humanVerdict')='OK' then {UNSUPPORTED}(body) else 0 end"
+UNSUPPORTED_GOOD = f"case when json_extract(body,'$.humanVerdict')='OK' then {UNSUPPORTED}(cast(body as blob)) else 0 end"
 
 
 def register(db):

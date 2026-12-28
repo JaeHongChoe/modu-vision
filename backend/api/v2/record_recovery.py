@@ -12,7 +12,9 @@ photo until a person has decided again. A reject is never replaced by older data
   person who gave it. A pass does not: the server records a return (``BEHIND``) and the photo waits for a person. Where
   the two histories part, both are kept, and a reject of either stands.
 - A ledger row that cannot be read names its photo through its key. Its text is kept apart (``set_aside``), a re-check
-  stands in its place, and the row is written again from the inspection, when that can be shown to be the latest.
+  stands in its place, and the row is written again from the inspection, when that can be shown to be the latest. A line
+  record has no inspection: its re-check names the photo and the part as far as that can still be read, and until a
+  person decides it again the count of its sample takes it for the worst it can have been.
 - A reject whose picture cannot be told (``UNLINKED``) could be about any photo. While there is one, no pass is handed
   out (``pass_stops``), the project says which record it is, and each start tries again.
 - A record whose inspection cannot be read (``UNAVAILABLE``) is no pass, and its rejects keep their weight.
@@ -45,6 +47,10 @@ UNREADABLE = "(coalesce(case when json_valid(body) then json_type(body)='object'
 NO_TEXT = "\ufffd"   # in front of what is no UTF-8, so that nobody takes it for a record
 AS_FOUND = "case when is_text(cast(body as blob)) then body else cast(body as blob) end"   # its bytes: every reading takes them
 KEY = re.compile(r"(.+)-([1-9][0-9]{0,17})")
+SKIPPED = re.compile(r"(.+)-skip-[0-9]{12,}")   # ``skip_key``
+# What a line record says of the photo and of the model, and nothing about what was decided.
+DESCRIBED = ("modelId", "modelVersion", "policy", "policyVersion", "photoHash", "name", "partId", "modelVerdict",
+             verdicts.CAPTURE_FIELD)
 
 
 def schema(db):
@@ -161,6 +167,16 @@ def placeholder(db, identifier, at, fact, key, project_id):
     return item
 
 
+def skip_record(identifier, run, at, fact, project_id):
+    """The receipt of a file that was skipped (``decision_records.skipped_frame``), as far as its key and the trends still say
+    it. Nobody was given a verdict on it, so nothing waits."""
+    fact, reasons = fact or {}, ["duplicate_content"]
+    return dict(decisionId=identifier, runId=run, time=at or fact.get("at") or now(), project=project_id, source="watch",
+                modelId=fact.get("model") or "unknown", modelVersion=None, policy=None, policyVersion=None, photoHash=None,
+                name=fact.get("name") or identifier, verdict="건너뜀", reasons=reasons, reasonDetails=reason_details(reasons),
+                overrideHistory=[], regions=[], discovery="scan")
+
+
 def line_original(db, identifier):
     """The answer the line was given for this record, whole, as it is kept for the request key."""
     if not db.execute("select 1 from mes.sqlite_master where name='line_requests'").fetchone():
@@ -180,11 +196,45 @@ def _line_word(db, identifier):
     return row is not None, row and row[0]
 
 
-def line_record(db, identifier, stub, fact):
+def _legible(found):
+    """The values of a damaged record that no byte is missing from (``readable`` of its text with a mark for each)."""
+    return {key: value for key, value in found.items()
+            if NO_TEXT not in json.dumps([key, value], ensure_ascii=False)} if isinstance(found, dict) else {}
+
+
+def _counted(db, identifier):
+    """``[(rule, was the record a miss there or did it wait for a person)]``, as the count kept it (``field_tally``)."""
+    known = {name for name, in db.execute("select name from pragma_table_info('field_tally_rows','mes')")}
+    if not known >= {"rule", "id", "pending", "missed"}:
+        return []
+    return db.execute("""select t.key,r.pending or r.missed from mes.field_tally_rows r join mes.field_tallies t on t.rule=r.rule
+                         where r.id=?""", (identifier,)).fetchall()
+
+
+def _sample(db, identifier, found, fact):
+    """R468. The sample assignment of a line record that cannot be read, so that losing it makes no rule more favorable
+    (``field_evidence.feared``): a miss that a person confirmed keeps counting, and a photo that waited keeps waiting, until a
+    person decides the record again (``carried.store_line``). ``found``: what its text still says of it. The settings it was
+    drawn with are left out, so it is no whole assignment and never favorable evidence. None where the record was neither,
+    as the count says it, or for a ledger that keeps no such parts yet the trends (``harmless``)."""
+    said, counted = _legible(found), _counted(db, identifier)
+    said.pop("config", None)
+    if counted:
+        rules = [rule for rule, weighs in counted if weighs]
+        if not rules:
+            return None
+        said["key"] = rules[0] if len(rules) == 1 else None   # None: one of every rule of its model, as it was before
+    elif harmless(fact) and (fact["human"] or said.get("stream") != "audit"):
+        return None
+    return said or None
+
+
+def line_record(db, identifier, stub, fact, body=None):
     """What takes the place of a line record that cannot be read: the answer kept for its request, with the reject that
     the index or the trends still know of (nobody can say whose: a manager settles it), also where the record waited because
     others said good (J6-1). The line's own answer of pass
-    stands only when the trends, written with each record, say that nothing had changed it. Else a re-check."""
+    stands only when the trends, written with each record, say that nothing had changed it. Else a re-check. Where no answer
+    was kept, what can still be read of the record itself (``body``) says which photo and which part it is, and no more."""
     original, (_, word) = line_original(db, identifier), _line_word(db, identifier)
     rejected = word in ("reject", "disputed") or word is None and bool(fact) and (fact["human"] == "NG" or bool(fact["disputed"]))
     if original is not None:
@@ -197,10 +247,13 @@ def line_record(db, identifier, stub, fact):
                 item["initialCarriedDecision"] = original["carriedDecision"]
         else:
             stub.pop("firstAnswerUnknown", None)   # it is known, and a person's good can confirm it
-            item = dict(stub, **{key: original[key] for key in ("time", "modelId", "modelVersion", "policy", "policyVersion",
-                                 "photoHash", "name", "partId", "modelVerdict", verdicts.CAPTURE_FIELD) if key in original})
+            item = dict(stub, **{key: original[key] for key in ("time", *DESCRIBED, "fieldAssignment") if key in original})
     else:
-        item = dict(stub)
+        found = readable(body.decode(errors="replace")) if isinstance(body, bytes) else None
+        said = _legible(found)
+        item = dict(stub, **{key: said[key] for key in DESCRIBED if key in said})
+        if sample := _sample(db, identifier, (found or {}).get("fieldAssignment"), fact):
+            item["fieldAssignment"] = sample
     if rejected:
         at = now()
         item.update(humanVerdict="NG", verdict=verdicts.LABEL["NG"], reasons=[DAMAGED], reasonDetails=reason_details([DAMAGED]),
@@ -232,9 +285,9 @@ def _finite(value):
 def set_aside(directory, file, home, project_id):
     """At each start, before anything else reads the ledger: every row that is no readable record is kept as it is
     beside the ledger, and a re-check takes its place, so that one damaged row keeps no other from being compared.
-    A row that names no photo and of which no other place knows anything stays as it is: it is counted as uncertain
-    (``operation_trends``), nothing can be put in its place, and only a backup says what it was. It is listed with the
-    rejects nobody can link (``unlink``) unless the trends say that no reject of a person was in it.
+    That holds for every row (R467): each reader of the ledger may ask for all of them, and one that is no record ends the
+    answer for the others. A line record that names no picture is listed with the rejects nobody can link (``unlink``) unless
+    the trends say that no reject of a person was in it, until a person decides it. The receipt of a skipped file stays one.
     Returns how many were replaced. On a connection of its own: the ledger's own indexes read each row and refuse a
     damaged one."""
     path = directory / file
@@ -254,45 +307,39 @@ def set_aside(directory, file, home, project_id):
         damaged, repaired, keys = [], [], []
         for row, identifier, at, body in found:
             item = readable(body)
-            if identifier is not None and identifier.startswith(NO_TEXT):   # the key is no UTF-8: the record knows it, or nobody
+            if not isinstance(identifier, str) or identifier.startswith(NO_TEXT):   # the record knows its key, or nobody
                 known = item and item.get("decisionId")
                 identifier = known if isinstance(known, str) and known else (
-                    "unreadable-" + hashlib.sha256(identifier.encode()).hexdigest()[:16])
+                    "unreadable-" + hashlib.sha256(f"{identifier or row}".encode()).hexdigest()[:16])
                 keys.append((identifier, row))
             key = photo_key(identifier, home)
             if item is not None and item.get("decisionId") == identifier:
                 repaired.append((json.dumps(_finite(item), ensure_ascii=False), identifier))   # a number no JSON has
             elif item is None or key is not None:
-                damaged.append((identifier, None if str(at).startswith(NO_TEXT) else at, body, key))
+                damaged.append((identifier, at if isinstance(at, str) and not at.startswith(NO_TEXT) else None, body, key))
         if not damaged and not repaired:
             return 0
         db.execute("begin immediate")
         db.executemany("update or ignore mes.decisions set id=? where rowid=?", keys)
         schema(db)
         operation_trends.schema(db)
-        # (Where another row is replaced the ledger's indexes are made again, which no unreadable row survives.)
-        left = [] if repaired else [row for row in damaged if row[3] is None and line_original(db, row[0]) is None
-                                    and not _line_word(db, row[0])[0]]
-        if len(left) == len(damaged):
-            for identifier, at, body, key in left:
-                fact = keep_text(db, identifier, at, body, key)
-                if not harmless(fact) and not db.execute("select 1 from mes.unlinked_words where id=?", (identifier,)).fetchone():
-                    unlink(db, identifier, None, None, (fact or {}).get("name"), "line")
-            db.execute("commit")
-            return 0
         for name, in db.execute("""select name from mes.sqlite_master where type='index' and tbl_name='decisions'
                                    and sql like '%json%'""").fetchall():
             db.execute('drop index mes."{}"'.format(name.replace('"', '""')))   # made again by the ledger's schema
         db.executemany("update mes.decisions set body=? where id=?", repaired)
         for identifier, at, body, key in damaged:
             fact = keep_text(db, identifier, at, body, key)
-            item = placeholder(db, identifier, at, fact, key, project_id)
-            if key is None:
-                item = line_record(db, identifier, item, fact)
+            skipped = SKIPPED.fullmatch(identifier)
+            if skipped:
+                item = skip_record(identifier, skipped[1], at, fact, project_id)
+            else:
+                item = placeholder(db, identifier, at, fact, key, project_id)
+                if key is None:
+                    item = line_record(db, identifier, item, fact, body)
             db.execute("update mes.decisions set at=?,body=? where id=?",
                        (at or item["time"], json.dumps(item, ensure_ascii=False), identifier))
             operation_trends.record(db, item)
-            if key is None and not _line_word(db, identifier)[0] and not harmless(fact):
+            if key is None and not skipped and not _line_word(db, identifier)[0] and not harmless(fact):
                 unlink(db, identifier, None, None, item["name"], "line")
         db.execute("commit")
         return len(damaged)

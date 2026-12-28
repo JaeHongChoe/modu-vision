@@ -1484,14 +1484,16 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
     word ends the wait for a sample assignment that says nothing (``decision_records.sample_unreadable``); the record is
     the only one there is, so the assignment goes, and the act says why. It stays, and a pass on it waits, where nobody
     could decide the record without it (``line_inference.confirmation_basis``): a word that nobody can take back or
-    contradict is worse than one more re-check."""
+    contradict is worse than one more re-check. It stays also while a reject stands or is disputed (R468): the model may
+    have missed that defect, and only what is left of the assignment makes its rule say so (``field_evidence.feared``)."""
     from .line_inference import confirmation_basis
 
     _require_for_pass(db, item)
     last = item["overrideHistory"][-1] if decided and item.get("overrideHistory") else {}
     if decision_records.unusable(item) and (last.get("act") or {}).get("kind") not in (None, verdicts.UNDO):
         last["act"]["sampleUnreadable"] = True
-        if confirmation_basis(dict(item, fieldAssignment=None)) is not None:
+        rejected = item.get("humanVerdict") == "NG" or out["standing"]["objections"]
+        if not rejected and confirmation_basis(dict(item, fieldAssignment=None)) is not None:
             item["fieldAssignment"] = None
     identifier = item["decisionId"]
     state = out["copyState"]

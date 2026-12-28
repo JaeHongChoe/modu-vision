@@ -114,6 +114,9 @@ def pytest_configure(config):
         from backend.tests import iteration_switches
 
         config.pluginmanager.register(iteration_switches, 'iteration-switches')
+    from backend.tests import queue_twice
+
+    config.pluginmanager.register(queue_twice, 'queue-twice')
 
 
 @pytest.fixture

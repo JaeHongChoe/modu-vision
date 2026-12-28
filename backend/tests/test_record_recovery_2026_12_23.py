@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, inspection, record_recovery, store
+from backend.api.v2 import carried, decision_records, field_evidence, inspection, operation_trends, record_recovery, store
 from backend.api.v2.decision_reasons import MESSAGES
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
@@ -592,7 +592,8 @@ def test_j14_a_damaged_line_record_whose_picture_is_not_known_can_be_answered(re
     is_pass(api, base, run, 2)
 
 
-def test_j14_a_damaged_line_record_nothing_is_known_of_holds_until_the_ledger_is_restored(reviewers, line):
+@pytest.mark.parametrize("ends", ("the ledger is restored", "a person checks the part"))
+def test_j14_a_damaged_line_record_nothing_is_known_of_holds_until(ends, reviewers, line):
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
     path = store.v2_dir(project) / decision_records.FILE
@@ -606,8 +607,12 @@ def test_j14_a_damaged_line_record_nothing_is_known_of_holds_until_the_ledger_is
         _restart(project)
         is_recheck(api, base, run, "unlinked_reject")
         item, = api.get(base + "/operations-status").raise_for_status().json()["unlinkedRejects"]["items"]
-        assert (item["decisionId"], item["why"], item["openable"]) == ("line-pass", "line", False)
-    _put_back(kept, path)
+        assert (item["decisionId"], item["why"], item["openable"]) == ("line-pass", "line", True)
+    if ends == "the ledger is restored":
+        _put_back(kept, path)
+    else:
+        api.put(line[0], json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
+        assert stored(project, "line-pass")["verdict"] == "재검"   # nobody can say what the line was told: it is no pass
     _restart(project)
     is_pass(api, base, run)
 
@@ -784,6 +789,206 @@ def test_a_line_record_and_its_kept_answer_are_both_no_text(reviewers, line):
     except ValueError:
         return   # what the line was told cannot be read any more: the request fails, as with any such text
     assert again.status_code != 200 or again.json()["verdict"] != "합격"
+
+
+# ------------------------------------------------------------------ R467, R468: a damaged line record and all the others
+
+DAMAGE = {   # of the same length, as a bad block leaves it: what was written, and what stands there now
+    "in the name": (rb'"name": "part.png"', b'"name": "p\xffrt.png"'),
+    "in the verdict": (rb'"verdict": "..', b'"verdict": "\xff\xfe'),
+    "in the sample": (rb'"bundle": "[0-9a-f]', b'"bundle": "\xff'),
+    "no record": (rb'"overrideHistory": \[', b'"overrideHistory"x ['),
+}
+
+
+def bad_block(project, kind, identifier="line-pass"):
+    """The bytes of the file itself are changed: the indexes of the ledger keep what they knew of the row."""
+    path = store.v2_dir(project) / decision_records.FILE
+    db = sqlite3.connect(path)
+    body, = db.execute("select cast(body as blob) from decisions where id=?", (identifier,)).fetchone()
+    db.close()
+    was, now = DAMAGE[kind]
+    found = re.search(was, body)
+    assert len(found[0]) == len(now)
+    before = body[max(0, found.start() - 12):found.start()]
+    path.write_bytes(path.read_bytes().replace(before + found[0], before + now))
+    db = sqlite3.connect(path)
+    spoiled, = db.execute("select cast(body as blob) from decisions where id=?", (identifier,)).fetchone()
+    db.close()
+    assert spoiled != body and len(spoiled) == len(body)
+    return spoiled
+
+
+def known_nowhere_else(project):
+    """As an earlier version left a line record: without the answer of its request and without its picture."""
+    with book(project) as db:
+        db.execute("delete from mes.line_requests")
+        db.execute("delete from mes.line_words")
+
+
+def counted(project):
+    """What the count of the only rule says of misses and of photos that wait, and whether it lets a pass out."""
+    with book(project) as db:
+        (rule,), = db.execute("select key from mes.field_summary").fetchall()
+        found = field_evidence.read(db, rule)
+        (gate,), = db.execute("select gate from mes.field_policy").fetchall()
+    return bool(found["observedPassMiss"]), found["auditPending"], json.loads(gate)["reviewAllNormal"]
+
+
+PAGES = ("/decisions?limit=1000", "/review", "/operations-status", "/operation-trends?days=2", "/decision-search?q=part",
+         "/line-decisions/line-pass/photo")
+
+
+@pytest.mark.parametrize("word", (None, "NG", "OK"))
+@pytest.mark.parametrize("kind", DAMAGE)
+def test_r467_one_damaged_line_record_stops_nothing_else(reviewers, line, kind, word):
+    """No start could compare the ledger any more, and every page and the line were refused (503)."""
+    api, _, base, project = reviewers
+    url, send = line
+    percent(api, base, 0)
+    if word:
+        api.put(url, json=dict(revision=0, verdict=word)).raise_for_status()
+    was = stored(project, "line-pass")
+    known_nowhere_else(project)
+    asked = {page: api.get(base + page).status_code for page in PAGES
+             if kind != "no record" or not page.endswith("/photo")}   # nothing says any more which photo it was
+    spoiled = bad_block(project, kind)
+    for how in ({}, {}, dict(upgrade=True, service=True)):
+        _restart(project, **how)
+        assert carried.ready(project)
+        for page, code in asked.items():
+            assert (get_after_comparison(api, base + page) if code == 200 else api.get(base + page)).status_code == code, page
+    assert kept_bytes(project, "line-pass") == spoiled
+    record = stored(project, "line-pass")
+    assert (record["verdict"], record["humanVerdict"]) == (("불합격", "NG") if word == "NG" else ("재검", None))
+    assert record["name"] == was["name"]   # the trends know it too
+    if kind != "no record":   # what no byte is missing from still says which photo it is
+        assert (record["photoHash"], record["modelId"]) == (was["photoHash"], was["modelId"])
+    assert send("another").raise_for_status().json()["verdict"] in ("합격", "재검")
+    api.put(url, json=dict(revision=len(record["overrideHistory"]), verdict="OK", **STATED)).raise_for_status()
+    assert stored(project, "line-pass")["verdict"] == "재검"   # nobody can say what the line was told
+
+
+@pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
+@pytest.mark.parametrize("kind", DAMAGE)
+def test_r468_a_confirmed_miss_stays_in_the_count_after_its_record_was_damaged(reviewers, line, kind, elsewhere):
+    """The re-check that took the place of the record had no sample assignment, so its rule forgot the miss and the automatic
+    pass was open again."""
+    api, other, base, project = reviewers
+    url, _ = line
+    percent(api, base, 0)
+    other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    assert counted(project) == (True, 0, True)
+    if not elsewhere:
+        known_nowhere_else(project)
+    bad_block(project, kind)
+    for how in ({}, dict(upgrade=True, service=True)):
+        _restart(project, **how)
+        record = stored(project, "line-pass")
+        assert (record["verdict"], record["humanVerdict"]) == ("불합격", "NG")
+        assert counted(project) == (True, 0, True)
+
+
+@pytest.mark.parametrize("settled", ("NG", "OK"))
+@pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
+def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(reviewers, line, elsewhere, settled):
+    """Settled as a defect the miss counts, settled as good it is gone, also after a start."""
+    api, other, base, project = reviewers
+    url, _ = line
+    percent(api, base, 0)
+    other.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
+    if not elsewhere:
+        known_nowhere_else(project)
+    bad_block(project, "in the sample")
+    _restart(project)
+    api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
+    assert stored(project, "line-pass")["reasons"] == ["conflicting_decisions"]
+    _restart(project)
+    api.put(url.replace("/confirmation", "/settlement"),
+            json=dict(revision=2, verdict=settled, reason="부품을 다시 확인함")).raise_for_status()
+    for _ in range(2):
+        assert counted(project)[0] is (settled == "NG")
+        _restart(project)
+
+
+def test_r468_a_photo_of_the_sample_goes_on_waiting_after_its_record_was_damaged(reviewers, line):
+    api, _, base, project = reviewers
+    url, _ = line
+    percent(api, base, 0)
+    with book(project) as db:
+        record = stored(project, "line-pass")
+        record["fieldAssignment"].update(stream="audit")
+        db.execute("begin immediate")
+        decision_records.save(db, record)
+    assert counted(project)[1] == 1
+    known_nowhere_else(project)
+    bad_block(project, "no record")
+    _restart(project)
+    assert counted(project)[1] == 1
+    api.put(url, json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
+    assert counted(project)[1] == 0 and stored(project, "line-pass")["fieldAssignment"] is None
+
+
+@pytest.mark.parametrize("counted_as, text, fact, sample", (
+    ([("a rule", 1)], dict(stream="audit", config=dict(a=1), bundle="b"), None, dict(stream="audit", bundle="b", key="a rule")),
+    ([("a rule", 1)], {}, None, dict(key="a rule")),
+    ([("a rule", 1), ("another", 1)], {}, None, dict(key=None)),   # one of every rule of its model
+    ([("a rule", 1), ("another", 0)], dict(key="of the text"), None, dict(key="a rule")),
+    ([("a rule", 0)], dict(stream="audit"), None, None),           # neither a miss nor awaited
+    ([], dict(stream="audit", bundle="b\ufffd"), None, dict(stream="audit")),
+    ([], {}, None, None),
+    ([], dict(stream="audit", key="k"), dict(final="P", human=None), dict(stream="audit", key="k")),   # its sample waited
+    ([], dict(stream="audit", key="k"), dict(final="P", human="OK"), None),
+    ([], dict(stream="unsampled", key="k"), dict(final="P", human=None), None),
+    ([], dict(stream="unsampled", key="k"), dict(final="F", human="NG"), dict(stream="unsampled", key="k")),
+))
+def test_r468_what_is_left_of_a_sample_assignment(monkeypatch, counted_as, text, fact, sample):
+    monkeypatch.setattr(record_recovery, "_counted", lambda db, identifier: counted_as)
+    left = record_recovery._sample(None, "line", text, fact)
+    assert left == sample and not field_evidence.complete(left)
+
+
+def test_r467_the_damaged_receipt_of_a_skipped_file_stays_one_and_holds_nothing(reviewers):
+    api, _, base, project = reviewers
+    run, _ = first_pass(api, base)
+    identifier = record_recovery.skip_key(run_id(run), 1)
+    receipt = record_recovery.skip_record(identifier, run_id(run), record_recovery.now(), dict(model="model", name="again.png"),
+                                          project["id"])
+    with book(project) as db:
+        db.execute("insert into mes.decisions values(?,?,?)",
+                       (identifier, receipt["time"], json.dumps(receipt, ensure_ascii=False)))
+        operation_trends.record(db, receipt)
+    damage(project, identifier)
+    for _ in range(2):
+        _restart(project)
+        left = stored(project, identifier)
+        assert (left["verdict"], left["name"], left["source"], left["modelId"]) == ("건너뜀", "again.png", "watch", "model")
+        assert carried.unlinked_rejects(project) is None
+        is_pass(api, base, run)
+        found = api.get(base + "/decision-search?q=again&verdict=건너뜀").raise_for_status().json()["items"]
+        assert [row["decisionId"] for row in found] == [identifier]
+
+
+@pytest.mark.parametrize("lost", ("null", "x'ff00'"), ids=("no key", "a key that is no text"))
+def test_r467_a_damaged_row_without_a_key_is_found_again(reviewers, line, lost):
+    """The row knows its key when its text can be read. Else it stands as a re-check under a key of its own."""
+    api, _, base, project = reviewers
+    for text in ("body", "substr(body,1,length(body)/2)"):
+        with sqlite3.connect(store.v2_dir(project) / decision_records.FILE) as db:
+            for name, in db.execute("select name from sqlite_master where type='index' and tbl_name='decisions' "
+                                    "and sql like '%json%'").fetchall():
+                db.execute(f'drop index "{name}"')
+            db.execute(f"update decisions set id={lost},body={text} where id='line-pass'")
+        db.close()
+        _restart(project)
+        with book(project) as db:
+            names = [name for name, in db.execute("select id from mes.decisions") if name[0] != "!"]
+        if text == "body":
+            assert names == ["line-pass"]
+        else:
+            assert len(names) == 1 and names[0].startswith("unreadable-")
+        shown = get_after_comparison(api, base + "/decisions?limit=1000").raise_for_status().json()["items"]
+        assert names[0] in {row["decisionId"] for row in shown}
 
 
 def test_every_reason_of_this_module_says_what_a_person_can_do():

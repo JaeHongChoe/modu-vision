@@ -628,8 +628,16 @@ function Metrics({ item }: { item: ModelListItem }) {
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
+  const uses = !!item.testPhotoUses?.length && (
+    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
+  );
   if (item.currentEvaluation)
-    return <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>;
+    return (
+      <>
+        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
+        {uses}
+      </>
+    );
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -647,9 +655,7 @@ function Metrics({ item }: { item: ModelListItem }) {
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {!!item.testPhotoUses?.length && (
-        <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-      )}
+      {uses}
       {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}

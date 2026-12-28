@@ -713,6 +713,7 @@ def test_a_new_test_counts_at_the_present_cutoff(site):
 
 @pytest.mark.parametrize("hidden", [False, True])
 def test_a_retest_keeps_the_use_card_and_the_validation_warning(site, hidden):
+    from backend.api.v2 import listed_files
     place = site(OLD)
     place.train()
     model = place.base + "/models/" + CLASSIFIER
@@ -731,6 +732,8 @@ def test_a_retest_keeps_the_use_card_and_the_validation_warning(site, hidden):
     fresh = place.api.post(model + "/evaluations").raise_for_status().json()
     assert not fresh["partial"]
     forecast = place.api.get(model + "/routing-forecast").raise_for_status().json()
+    place.api.get(place.base + "/models").raise_for_status()   # the list has the files read behind its answer
+    listed_files._reader.submit(lambda: None).result(timeout=30)
     item, = place.api.get(place.base + "/models").raise_for_status().json()["items"]
     assert forecast.get("modelUse") and item.get("modelUse") == forecast["modelUse"]
     preview = place.api.get(model + "/designation-preview").raise_for_status().json()

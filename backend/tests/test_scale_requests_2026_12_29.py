@@ -164,7 +164,7 @@ def earlier_line_answers():
 
 
 def test_line_pass_rules_match_lookup_revision():
-    kept = dict.fromkeys((1, 2), "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767")
+    kept = dict.fromkeys((2, 3), "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767")
     assert earlier_line_answers() == kept.get(trends.LOOKUP_REVISION), (
         "If line pass answers changed, raise operation_trends.LOOKUP_REVISION and record the new digest here.")
 
@@ -234,3 +234,206 @@ def test_startup_repairs_only_one_chunk_of_changed_bodies_at_a_time(mixed, monke
         assert dirty() == remaining
         assert (folder in finished) == (not remaining)
         assert answers() == expected
+
+
+def test_reviewed_photo_pages_match_full_sort(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    old = f"""select id from mes.decisions not indexed where not {ledger.record_recovery.UNREADABLE}
+        and json_extract(body,'$.source') in ('run','watch')
+        and json_extract(body,'$.verdict') not in ('재검','REVIEW')
+        and json_extract(body,'$.decisionSourceRun') is null
+        and json_extract(body,'$.carriedDecision') is null
+        and json_extract(body,'$.overrideHistory[#-1].event') is not 'undo'
+        and nullif(json_extract(body,'$.overrideHistory[#-1].decision'),'') is not null
+        order by coalesce(json_extract(body,'$.overrideHistory[#-1].at'),at) desc,id desc"""
+    with ledger.connection(tmp_path) as db:
+        db.execute("drop index mes.reviewed_photo_page")
+        earlier(db)
+        for i in range(4100):
+            item = reviewed(line(f"pick-{i}", "합격", human="OK", when=f"2026-01-01T00:00:{i%10:02}+00:00"))
+            item["source"] = ("api", "run", "watch")[i % 3]
+            if i % 5 == 0:
+                item["overrideHistory"] = []
+            elif i % 7 == 0:
+                item["overrideHistory"][0]["event"] = "undo"
+            elif i % 11 == 0:
+                item.update(carriedDecision={})
+            elif i % 13 == 0:
+                item.update(decisionSourceRun="before")
+            elif i % 17 == 0:
+                item.update(verdict="재검")
+            elif i % 19 == 0:
+                item["overrideHistory"][0]["decision"] = ""
+            elif i % 23 == 0:
+                item["overrideHistory"][0].pop("at")
+            else:
+                item["overrideHistory"][0]["at"] = "2026-01-02T00:00:00+00:00"
+            put(db, item)
+        expected = [did for did, in db.execute(old)]
+        assert len(expected) > 1000
+    ledger.forget(tmp_path)
+    with ledger.connection(tmp_path) as db:
+        # Test the actual DDL in isolation: unrelated legacy indexes cannot accept broken JSON.
+        ddl, = db.execute("select sql from mes.sqlite_master where name='reviewed_photo_page'").fetchone()
+        db.execute("create table main.decisions(id text primary key, at text, body text)")
+        db.execute("insert into main.decisions values('broken','0','{')")
+        db.execute(ddl)
+        db.execute("insert into main.decisions values('also-broken','0','{')")
+        monkeypatch.setattr(ledger.routes, "_project", lambda _: {})
+        monkeypatch.setattr(ledger, "decision_answer", lambda req, project, read, *a, **kw: read(db))
+        req = SimpleNamespace(state=SimpleNamespace())
+        seen, sql = [], []
+        db.create_function("is_text", 1, lambda raw: seen.append(1) or 1)
+        after = ""
+        for start in range(0, len(expected), 37):
+            db.set_trace_callback(sql.append)
+            rows = ledger.decisions("p", req, start=None, end=None, after=after, reviewedOnly=True, limit=37)
+            db.set_trace_callback(None)
+            plan = str(list(db.execute("explain query plan " + sql[-1])))
+            assert "reviewed_photo_page" in plan and "TEMP B-TREE" not in plan
+            ids = [row["decisionId"] for row, _ in rows]
+            assert ids == expected[start:start + 38]
+            after = ids[:37][-1]
+        assert len(seen) == len(expected) + (len(expected) - 1) // 37
+
+
+def test_sheet_limit_matches_fixed_at_and_full_read(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from backend.api.v2 import evaluation_sheets as sheets
+
+    project = dict(project_dir=tmp_path, task="classification", id="p")
+    directory = tmp_path / "v2"
+    directory.mkdir()
+    base = datetime(2051, 2, 1, tzinfo=timezone.utc)
+    now = base + timedelta(hours=47)
+    policy = dict(reviewThreshold=.8)
+    criterion = sheets.criterion_of(policy)
+    state = dict(normalRevision=2, designationHistory=[dict(modelId="active", at=base.isoformat())])
+    with ledger.connection(directory) as db:
+        earlier(db)
+        for i in range(5000):
+            at = base + timedelta(minutes=i // 4 * 4)
+            item = line(f"photo-{i}", "재검", when=at.isoformat(), trial=i % 17 == 0,
+                        model="other" if i % 29 == 0 else "unknown" if i % 31 == 0 else "active")
+            item.update(policy=policy, normalRevision=2)
+            if i % 7 == 0:
+                item["receivedAt"] = (at - timedelta(hours=5)).timestamp()
+            if i % 19 == 0:
+                item.update(verdict="건너뜀", source="watch", reasons=["duplicate_content"])
+            if i % 23 == 0:
+                item["time"] = at.astimezone(timezone(timedelta(hours=9))).isoformat()
+            if i == 1200:
+                item.update(policy=dict(reviewThreshold=.7), trial=True)
+            if i == 2300:
+                item.update(normalRevision=1, verdict="건너뜀", source="watch")
+            if i == 4900:
+                item.update(photoHash=[])  # not readable as a record
+            put(db, item)
+        db.commit()
+        while not trends._fill_lookup(db):
+            pass
+        rows = sheets.read_records(db, project, state, "active", [], [], criterion)
+        fixed, why, _ = sheets.fixed_at(state, "active", criterion, rows, now)
+        assert why == "normal_label"
+        for day in (None, now.date()):
+            start, end, _ = sheets._bounds(day, day, fixed, now)
+            chosen = [r for r in rows if r["arrived"] > fixed and start <= r["arrived"]
+                      and (not day or r["arrived"] < end) and not r["trial"] and r["verdict"] != "건너뜀"]
+            assert len(chosen) > 100
+            for delta in (-1, 0, 1):
+                monkeypatch.setattr(sheets, "MAX_RECORDS", len(chosen) + delta)
+                assert sheets._too_many(db, state, "active", criterion, day, day, now) == (delta < 0)
+        original = sheets._choices
+        visited = []
+
+        def counted(*args):
+            for row in original(*args):
+                visited.append(row)
+                yield row
+
+        monkeypatch.setattr(sheets, "_choices", counted)
+        monkeypatch.setattr(sheets, "MAX_RECORDS", 20)
+        monkeypatch.setattr(sheets, "current_basis", lambda *_: ("active", criterion))
+        monkeypatch.setattr(field, "excluded_inputs", lambda *_: (set(), set(), True))
+        monkeypatch.setattr(sheets, "read_records", lambda *_: pytest.fail("read whole ledger"))
+        with pytest.raises(sheets.ApiV2Error) as refused:
+            sheets.figures(project, state, now=now)
+        assert refused.value.code == "evaluation_sheet_too_large"
+        assert 21 <= len(visited) < 50
+        changed = dict(line("changed", "재검", when=(now + timedelta(days=5)).isoformat()),
+                       policy=dict(reviewThreshold=.3), trial=True)
+        put(db, changed)
+        db.commit()
+        assert not sheets._too_many(db, state, "active", criterion, None, None, now)
+        assert trends._fill_lookup(db)
+        assert not sheets._too_many(db, state, "active", criterion, None, None, now)
+
+
+def test_part_pages_match_prefix_index_and_border(mixed, monkeypatch):
+    from types import SimpleNamespace
+
+    project = dict(project_dir=mixed.parent)
+    monkeypatch.setattr(trends.routes, "_project", lambda _: project)
+    monkeypatch.setattr(trends.store, "metadata", lambda _: ({}, None))
+    monkeypatch.setattr(trends, "PART_WINDOW", 150)
+    monkeypatch.setattr(trends, "HELD_WINDOW", 150)
+    request = SimpleNamespace(state=SimpleNamespace())
+    sql = []
+    with ledger.connection(mixed) as db:
+        comparisons = []
+
+        def by_part(a, b):
+            comparisons.append(a)
+            return (a.lower() > b.lower()) - (a.lower() < b.lower())
+
+        db.create_collation("nocase", by_part)
+
+        def answer(request, project, read, *args):
+            db.set_trace_callback(sql.append)
+            try:
+                return [item["decisionId"] for item, _ in read(db)]
+            finally:
+                db.set_trace_callback(None)
+                db.rollback()
+
+        monkeypatch.setattr(ledger, "decision_answer", answer)
+        for prefix, options in (("part-", {}), ("part-1", {}), ("part-3199", {}),
+                                ("part-", dict(modelId="active", verdict="합격")),
+                                ("part-", dict(held=True)), ("part-", dict(defectType="")),
+                                ("PART-", dict(start="2000-01-01T00:00:00Z", end="2099-01-01T00:00:00Z"))):
+            after = ""
+            while True:
+                args = dict(q=prefix, field="part", after=after, limit=67, held=False, modelId=None,
+                            change=None, defectType=None) | options
+                with monkeypatch.context() as slow:
+                    slow.setattr(trends, "_part_page", lambda *_: None)
+                    expected = trends.search_decisions("p", request, **args)
+                sql.clear()
+                comparisons.clear()
+                found = trends.search_decisions("p", request, **args)
+                assert found == expected
+                if not after and not options:
+                    statements = [q for q in sql if q.startswith("select d.body")]
+                    plans = [str(list(db.execute("explain query plan " + q))) for q in statements]
+                    if prefix == "part-":
+                        assert 68 <= len(comparisons) < 400
+                        assert len(plans) == 1 and "trend_facts_at" in plans[0] and "TEMP B-TREE" not in plans[0]
+                        assert "limit 1 offset 149" in " ".join(sql)
+                    if prefix == "part-1":
+                        assert len(plans) == 2 and "trend_facts_part" in plans[-1]
+                    if prefix == "part-3199":
+                        assert len(plans) == 1 and "trend_facts_part" in plans[0]
+                if len(found) <= 67:
+                    break
+                after = found[66]
+
+
+def test_sweep_reads_real_audit_default(monkeypatch):
+    from backend.api.v2 import field_settings
+    from backend.tests import bench_scale_2026_12_28 as bench
+
+    expected = field_settings.snapshot({})
+    monkeypatch.setattr(bench, "line_fixture", lambda mp, ready: mp.setattr(field, "DEFAULT_AUDIT_PERCENT", 0))
+    bench.sweep_fixture(monkeypatch)
+    assert field_settings.snapshot({}) == expected

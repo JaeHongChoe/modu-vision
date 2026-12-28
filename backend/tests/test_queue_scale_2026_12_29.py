@@ -437,6 +437,64 @@ def test_a_record_that_is_no_json_stops_no_filling_and_no_list_of_disagreements(
         assert db.execute("select kind from mes.trend_waiting where id='broken'").fetchone() == (waiting_records.UNREAD,)
 
 
+@pytest.mark.parametrize("verdict", ["재검", "합격"])
+def test_a_record_that_is_json_to_sqlite_and_no_utf_8_is_named_by_both_lists(plant, monkeypatch, verdict):
+    """SQLite reads such a body, and Python refuses it with the whole answer when it gets the text and not its bytes."""
+    differ = [dict(actor=actor, at=NOW, revision=n, decision=said, previous=None, **more) for n, (actor, said, more) in enumerate(
+        [("first", "NG", {}), ("second", None, dict(event="disagreement", opinion="OK", act=dict(
+            kind="disagree", target=1, verdict="NG", via="decide")))], 1)]
+    broken = dict(line("broken", verdict, when=NOW, answerState="unconfirmed"), name="@@", overrideHistory=differ,
+                  humanVerdict="OK" if verdict == "합격" else None)
+    write(plant, [waits(1), dict(broken, decisionId="d1", name="whole", verdict="재검", humanVerdict=None), dict(broken, name="x")])
+    file = plant.directory / ledger.FILE
+    with closing(sqlite3.connect(file)) as db, db:
+        db.execute("update decisions set body=cast(? as text) where id='broken'",
+                   (json.dumps(broken, ensure_ascii=False).encode().replace(b"@@", b"\xff\xfe"),))
+        assert db.execute("select json_valid(body) from decisions where id='broken'").fetchone() == (1,)
+    lists = [lambda: [item["id"] for item in listed(plant)],
+             lambda: [row["item"] for row in review_queue.open_differences(plant.project, {}, set(), {})[0]]]
+    for _ in range(2):   # as it was written, and once the filling has looked at it
+        assert ready(plant)
+        found = [call() for call in lists]
+        assert found == [whole(monkeypatch, call) for call in lists]
+        assert {"line/w00001", "line/d1"} <= set(found[0]) and ("line/broken" in found[0]) == (verdict == "재검")
+        with ledger.connection(plant.directory) as db:
+            while not trends._fill_lookup(db):
+                pass
+            assert not trends._dirty_lookup(db)
+    ledger.record_recovery.no_text(plant.directory)   # what the other lists met before
+    ledger.record_recovery._no_text.pop(str(plant.directory), None)
+    lists[1]()
+    assert ledger.record_recovery.no_text(plant.directory)   # so the project is compared again, which puts it aside
+    ledger.forget(plant.directory)
+    assert ledger.record_recovery.set_aside(plant.directory, ledger.FILE, inspection.home(plant.project), plant.project["id"]) == 1
+    assert ready(plant)
+    assert "line/broken" in lists[0]() == whole(monkeypatch, lists[0]) and lists[1]() == whole(monkeypatch, lists[1])
+
+
+def test_the_filling_lets_go_of_the_ledger_after_a_time_and_not_after_a_number_of_records(plant, monkeypatch):
+    write(plant, decisions(0, 450))
+    clock = [0.0]
+    monkeypatch.setattr(trends, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda seconds: None))
+    real = trends._lookup, trends._reconcile
+    monkeypatch.setattr(trends, "_lookup", lambda *a, **k: (clock.__setitem__(0, clock[0] + .0015), real[0](*a, **k)))
+    monkeypatch.setattr(trends, "_reconcile", lambda *a, **k: (clock.__setitem__(0, clock[0] + .0015), real[1](*a, **k)))
+    with ledger.connection(plant.directory) as db:
+        for restart, turn, done in [
+                ("update mes.trend_lookup_fill set last=0,done=0", lambda: trends._fill_lookup(db), True),
+                ("update mes.decisions set at=at", lambda: trends._fill_lookup(db), True),
+                ("delete from mes.trend_ready", lambda: trends.prepare(db, budget=0), None)]:
+            db.execute(restart)
+            db.commit()
+            holds = []
+            while not holds or end != done:
+                before, end = clock[0], turn()
+                assert not db.in_transaction
+                holds.append(clock[0] - before)
+            assert len(holds) > 2 and max(holds) < trends.FILL_HOLD + trends.FILL_STEP * .0031, holds
+        assert waiting_records.ready(db)
+
+
 def test_a_decision_stored_while_the_page_is_made_leaves_no_gap(plant, monkeypatch):
     write(plant, [waits(n) for n in range(5)])
     real, asked = review_queue._line_records, []

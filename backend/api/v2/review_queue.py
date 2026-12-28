@@ -377,7 +377,7 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
     # Keep the ordinary waiting queries below even while that fill is incomplete.
     damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
                         UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
-                       THEN stored_bad(body) ELSE 0 END"""
+                       THEN stored_bad(cast(body as blob)) ELSE 0 END"""
     paths = ", ".join(f"'$.{key}'" for key in _QUEUE_FIELDS)
     db.execute(f"""CREATE TEMP TABLE review_items AS
         SELECT id, at, json_extract(body,'$.source') AS source,
