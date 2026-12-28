@@ -2,8 +2,9 @@
 import json
 from pathlib import Path
 
+from backend.engine import model_files
 from backend.engine.training_recipes import PINNED_WEIGHTS
-from . import field_evidence, store
+from . import field_evidence, missed_evidence, store, stored_results
 
 
 def limited_photos(evaluation):
@@ -35,22 +36,158 @@ def sufficient_localization(counts):
     return found > total * .1
 
 
-def policy(project, model_id, state, counts):
-    reason = "miss_bound_exceeded" if sufficient_localization(counts) else "insufficient_localization"
+# A model that located a defect in fewer of the validation photos that hold one does not inspect.
+PHOTO_LOCATION_TARGET = .7
+
+FEW_FOUND = "이 모델로 검사하지 마십시오. 불량을 찾는 비율이 낮아 폴더 검사 화면에서 시험·운영 검사를 시작할 수 없습니다."
+REFUSALS = {
+    "box_limit": "이 모델로 검사하지 마십시오. 박스 수가 한도를 넘은 사진이 있어 불량을 찾는 비율을 확인하지 못했습니다.",
+    "few_located": FEW_FOUND,
+    "few_photos": FEW_FOUND,
+}
+
+
+def inspection_refusal(task, result, threshold=None):
+    """THE ONE ANSWER to "may a model with this evaluation inspect": None, or why not (``reason``, ``message``).
+
+    The result page and both start screens say what this says, the home card leads to a new training by it, a
+    designation is refused by it, and the gate gives no pass to a model that it refuses (``policy``). Only the weakness
+    of the model itself is asked here: a missing approval of the pretrained file has its own answer
+    (``designation.needs_pretrained_file``). A result without a measured defect gives no refusal.
+
+    ``threshold``: the review threshold in force, for a segmentation (``located_at``). A detection is evaluated at it."""
+    if task not in ("detection", "segmentation") or not isinstance(result, dict) or result.get("family") == "patch":
+        return None
+    try:
+        if task == "detection" and incomplete(result):
+            return dict(reason="box_limit", message=REFUSALS["box_limit"])
+        recall = _measured_recall(task, result, threshold)
+        found, total = recall["object"]["hit"], recall["object"]["total"]
+        photos = recall.get("photo") or {}
+        if not total:
+            return None
+        if not sufficient_localization({"all": dict(found=found, missed=total - found)}):
+            reason = "few_located"
+        elif photos.get("total") and photos["hit"] / photos["total"] < PHOTO_LOCATION_TARGET:
+            reason = "few_photos"
+        else:
+            return None
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+    return dict(reason=reason, message=REFUSALS[reason])
+
+
+def located_at(rows, threshold):
+    """The photo rows of a segmentation as an evaluation at this threshold counts them.
+
+    The rows are written once, whatever the threshold. An area whose confidence stays below the threshold is no reject, and
+    far enough below it is not even a re-check, so it is not found there: a detection counts its boxes the same way. A row
+    that does not say how sure the model was of each area goes by the score of the photo."""
+    if threshold is None:
+        return rows
+
+    def counted(row, name, count):
+        found = count["found"]
+        areas = [area.get("confidence") for area in row.get("foundRegions") or () if area.get("cls") == name]
+        if len(areas) == found and None not in areas:
+            sure = sum(confidence >= threshold for confidence in areas)
+        else:
+            sure = 0 if row.get("score") is not None and row["score"] < threshold else found
+        return dict(count, found=sure, missed=count["missed"] + found - sure)
+
+    return [dict(row, perClass={name: counted(row, name, count) for name, count in row["perClass"].items()}) for row in rows]
+
+
+def _measured_recall(task, result, threshold=None):
+    """What this evaluation located, or None when it did not measure it."""
+    if task == "detection":
+        counts = {} if incomplete(result) else result.get("perClass")
+    else:
+        rows = located_at(result.get("photos") or [], threshold)
+        result, counts = dict(result, photos=rows), segmentation_counts(rows) if rows else None
+    # An earlier record can hold the summary without the rows it was counted from.
+    return validation_recall(task, result, counts) if counts else result.get("validationRecall")
+
+
+def recorded_refusal(project, model_id, state=None):
+    """``inspection_refusal`` from the saved evaluations only, for the pages that never run a model.
+
+    ``state``: answer for the review threshold in force, and None when no saved evaluation was made at it."""
+    try:
+        saved = _recorded_evaluation(project, model_id, state)
+    except stored_results.Unread:
+        return dict(reason="evaluation_unreadable", message="저장된 평가를 읽지 못했습니다. 결과 확인 화면에서 다시 확인하십시오.")
+    return inspection_refusal(project.get("task"), saved, store.review_threshold(state or {}))
+
+
+def _recorded_evaluation(project, model_id, state):
+    """The saved evaluation at the review threshold of ``state`` (without a state: the model's own), or None."""
+    task = project.get("task")
+    if task not in ("detection", "segmentation") or not project.get("models_dir"):
+        return None
+
+    def saved(name):
+        return stored_results.file(project, model_id, name)
+
+    if task == "segmentation":
+        # The engine saves the photo rows as a list; the result screen reads the same rows.
+        rows = saved("segmentation-results.json")
+        return dict(photos=rows) if isinstance(rows, list) else None
+    override = store.review_threshold(state) if state and state.get("review_threshold") is not None else None
+    if override is None:
+        return saved("detection_evaluation.json")
+    for name in ("detection_evaluation.json", "detection_evaluation_override.json"):
+        result = saved(name)
+        if isinstance(result, dict) and result.get("confidenceThreshold") == override:
+            return result
+    # The operating model keeps this evaluation in the project record, not in a file of its folder.
+    from . import model_binding
+    kept = (model_binding.recorded(store.metadata(project)[0], model_id) or {}).get("thresholdEvaluation")
+    return kept if kept and kept.get("confidenceThreshold") == override and "defectivePhotos" in kept else None
+
+
+# The reason of the gate that no evidence of the field, no exception of a manager and no starting mode clears.
+WEAK = "insufficient_localization"
+
+
+def with_refusal(project, config):
+    """The settings that a recipe or a record carries, with today's answer about its model at its own cutoff.
+
+    One of an earlier version asked only for one defect in ten, so evidence of the field could open its gate for a model
+    that may not inspect. Without an evaluation at that cutoff nothing says that it may. Asked wherever such settings
+    decide about a pass."""
+    if json.loads(config["key"])[3:4] == ["spatial-v2"] and config.get("baseReason") != WEAK:
+        model_id, cutoff = json.loads(config["key"])[:2]
+        state = dict(review_threshold=cutoff)
+        try:
+            result = _recorded_evaluation(project, model_id, state)
+        except stored_results.Unread:
+            result = None
+        if result is None or inspection_refusal(project.get("task"), result, cutoff):
+            return dict(config, baseReason=WEAK)
+    return config
+
+
+def policy(project, model_id, state, evaluation):
+    """The gate of a spatial model. ``evaluation``: the one at the threshold in force, as ``inspection_refusal`` takes it.
+
+    A model that may not inspect by it gets no pass on its own word, whatever the field has shown. The same for one whose
+    evaluation measured no defect."""
     meta = {}
     if project.get("models_dir"):
-        path = Path(project["models_dir"]) / model_id / "model_meta.json"
-        if path.is_file() and not path.is_symlink():
-            meta = json.loads(path.read_text(encoding="utf-8"))
+        meta = missed_evidence.or_unknown(project, model_id, lambda: stored_results.described(project, model_id, "model_meta.json"), {})
     # YOLOX-S counts once its pinned file is approved; the automatic setting uses it then (dense_auto).
     approved = PINNED_WEIGHTS.get(meta.get("recipe"))
     initialized = bool(approved and meta.get("pretrained") and meta.get("initialWeightsSha256") == approved[1])
-    if reason != "insufficient_localization" and not initialized:
-        reason = "scratch_initialization"
-    threshold = store.review_threshold(state)
-    if project.get("task") == "detection":
+    task, threshold = project.get("task"), store.review_threshold(state)
+    if task == "detection":
         from .verdict import detection_threshold
         threshold = detection_threshold(meta, state.get("review_threshold"))
+    recall = _measured_recall(task, evaluation, threshold)
+    if not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold):
+        reason = WEAK
+    else:
+        reason = "miss_bound_exceeded" if initialized else "scratch_initialization"
     # Validation localization screens model quality. Release requires fresh scored bundles.
     facts = dict(threshold=threshold, missRateUpper95=None, independentDefects=0,
                  independentMisses=0, reason=reason, reviewAllNormal=True,
@@ -82,18 +219,64 @@ def validation_recall(task, result, counts):
     return dict(photo=photos, object=rate(found, found + missed))
 
 
+def measured_counts(project, model_id, threshold, detector=None):
+    """The detector's evaluation including both photo and location counts. One that cannot measure the photos of its training
+    found nothing: it opens no pass, and everything else goes on. The results page says which photo it is."""
+    from .errors import NotKnownYet
+    try:
+        return stored_results.detector(project, model_id, threshold, detector)
+    except stored_results.NotMeasured:
+        return {}
+    except NotKnownYet as pending:
+        if not pending.failed:
+            raise
+        return {}
+
+
+def make_for_a_page(project, model_id, root):
+    """A page does not say that a model finds too little while its first job evaluates it: ``NotKnownYet``. Without an
+    evaluation, and after a job that failed, there are no counts, and those open no pass."""
+    from backend.engine.getitune_detection import Detector
+    from . import evaluation_jobs, training_options
+    from .errors import ApiV2Error, NotKnownYet
+
+    if not evaluation_jobs.in_a_job(project, model_id):
+        return
+    try:
+        if project["task"] == "detection":
+            Detector(project, model_id).saved_evaluation()
+        else:
+            training_options.finish_evidence(project, root, "segmentation")
+    except NotKnownYet as pending:
+        if not pending.failed:
+            raise
+    except (ApiV2Error, OSError, ValueError, RuntimeError):
+        pass   # the results page of the model says what is wrong with it
+
+
 def current(project, model_id, state):
+    """The permission by the evaluation stored with the model. One that is damaged, or that the engine cannot make again for
+    the cut-off in force, shows nothing: automatic pass stays held, and the project, its list and an inspection go on
+    without its numbers."""
+    try:
+        counts = missed_evidence.or_unknown(project, model_id, lambda: stored_counts(project, model_id, state))
+    except stored_results.NotMade:
+        counts = None
+    facts = policy(project, model_id, state, counts or {})
+    return dict(facts, reason="model_evidence_unavailable", reviewAllNormal=True) if counts is None else facts
+
+
+def stored_counts(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
+    name = "detection_evaluation.json" if project["task"] == "detection" else "segmentation-results.json"
+    if model_files.stored(root / name) is None:
+        make_for_a_page(project, model_id, root)
     if project["task"] == "detection":
-        path = root / "detection_evaluation.json"
-        counts = {}
-        if path.is_file() and not path.is_symlink():
-            from backend.engine.getitune_detection import Detector
-            counts = detection_counts(Detector(project, model_id).saved_evaluation(state.get("review_threshold")))
-    else:
-        path = root / "segmentation-results.json"
-        counts = segmentation_counts(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
-    return policy(project, model_id, state, counts)
+        path = Path(project["models_dir"]) / model_id / "detection_evaluation.json"
+        if not path.is_file() or path.is_symlink():
+            return {}
+        return measured_counts(project, model_id, state.get("review_threshold"))
+    return dict(photos=stored_results.file(project, model_id, "segmentation-results.json") or [])
 
 
 def recall_first_sorting(scores):

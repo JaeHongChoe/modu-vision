@@ -45,6 +45,19 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
     expect(d?.next).toBe('recall');
     expect(d?.weak).toBe(true);
   });
+  it('검사할 수 있는지는 서버의 답을 따른다: 이 화면의 기준으로 다시 정하지 않는다', () => {
+    const read = (photo: [number, number], reason: 'few_located' | 'few_photos' | null) =>
+      denseReading({
+        validationRecall: recall(photo, [21, 51]),
+        pretrainedWeights: { used: true, reason: null },
+        inspectionRefusal: reason && { reason },
+      });
+    // 측정한 모델: 불량 사진 43장 중 16장
+    expect(inspectionBlock(read([16, 43], 'few_photos'))).toBe('recall');
+    expect(inspectionBlock(read([40, 43], 'few_located'))).toBe('recall');
+    expect(read([40, 43], 'few_located')?.recall).toBe('low');
+    expect(inspectionBlock(read([16, 43], null))).toBe(null);
+  });
   it('회전 박스 전용 실험 모델은 위치 적중률과 관계없이 운영할 수 없으며 사전 학습을 켜라고 하지 않는다', () => {
     const config = {
       model: 'oriented_yolox_tiny',

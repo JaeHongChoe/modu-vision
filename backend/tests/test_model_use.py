@@ -1,0 +1,76 @@
+import pytest
+
+from backend.api.v2.model_use import answer, from_evaluation
+
+
+def counts(good=5, defects=5, missed=0, rejected=0, deferred=0, review=0):
+    return dict(total=good+defects, good=good, defects=defects, missed=missed, rejected=rejected,
+                reviewGood=deferred, review=review)
+
+
+@pytest.mark.parametrize("task", ["classification", "anomaly", "detection", "segmentation"])
+@pytest.mark.parametrize("good,defects,missed,expected", [
+    (5, 5, 0, "usable"), (4, 5, 0, "too_few"), (5, 4, 0, "too_few"), (0, 7, 0, "too_few"),
+    (5, 0, 0, "too_few"), (5, 5, 1, "misses"), (2, 3, 1, "misses"), (6, 4, 2, "not_usable"),
+    (5, 5, 3, "not_usable"),
+])
+def test_own_calls(task, good, defects, missed, expected):
+    result = dict(split="val", validationPolicy=dict(counts=counts(good, defects, missed),
+                                                      heldCounts=counts(good, defects, 0, 0, good, good+missed)))
+    rows = [dict(defective=i >= good, verdictAtThreshold="OK" if i < good+missed else "NG",
+                 verdict="REVIEW", score=.1 if i < good+missed else .9) for i in range(good+defects)]
+    policy = dict(automaticPassSuspended=True, reviewThreshold=.5, defectThreshold=.7)
+    use = from_evaluation(dict(task=task), result, policy, rows, True)
+    assert use["code"] == expected
+    assert use["missed"] == (missed if defects else None)
+    assert use["rangeOnly"] == (good < 5)
+    assert use["goodPassed"] == good
+
+
+@pytest.mark.parametrize("unknown", ["good", "defects", "missed", "reviewGood", "review", "rejected", "total"])
+def test_missing_count(unknown):
+    assert answer(dict(counts(), **{unknown: None}))["code"] == "too_few"
+
+
+def test_all_review_and_no_pass():
+    assert answer(counts(0, 6, review=6))["code"] == "not_usable"
+    assert answer(counts(rejected=3, deferred=2, review=2))["noGoodPass"]
+    assert answer(counts(rejected=5))["code"] == "not_usable"
+    assert "샘플" in answer(counts(1, 1), sample=True)["action"]
+    assert "28.4%" in answer(counts(defects=9))["bound"]
+    assert "사전 학습" in answer(counts(1, 1), pretrained=True)["action"]
+
+
+def test_hidden_and_changed():
+    project = dict(task="classification")
+    result = dict(split="val", validationPolicy=dict(counts=counts()))
+    assert from_evaluation(project, dict(result, unreadResults=["training"]), {}, [], False)["code"] == "too_few"
+    assert from_evaluation(project, result, dict(regionMismatch="held"), [], False) is None
+    assert from_evaluation(project, result, dict(everyPhotoAsked="normal_label_changed"), [], False) is None
+
+
+@pytest.mark.parametrize("size,errors,wrong", [(4, 4, []), (5, 4, []), (5, 5, ["good"])])
+def test_whole_class(size, errors, wrong):
+    # One other good photo passes so the independent no-good-pass rule does not decide this case.
+    matrix = dict(labels=["good", "other good", "reject"], cells=[[size-errors, 0, errors], [0, 1, 0], [1, 0, 5]])
+    use = answer(counts(size + 1, 6, 1, rejected=errors), confusion=matrix)
+    assert use["wrongClasses"] == wrong
+    assert ("다시 학습" in use["action"]) == bool(wrong)
+
+
+def test_pretraining_and_partial_counts():
+    policy = dict(counts=counts(), reason="trained_from_nothing")
+    use = from_evaluation(dict(task="classification"), dict(split="val", validationPolicy=policy), {}, [], False)
+    assert use["code"] == "not_usable"
+    assert "승인된 사전 학습 파일" in use["action"]
+    assert answer(dict(missed=2))["code"] == "misses"
+    assert answer(dict(missed=0))["bound"] is None
+
+
+def test_segmentation_compares_validation_photos_at_current_threshold():
+    photos = [dict(split="val", defective=i >= 5, score=.1, verdict="REVIEW") for i in range(10)]
+    test = [dict(split="test", defective=i >= 5, verdictAtThreshold="NG" if i >= 5 else "OK") for i in range(10)]
+    use = from_evaluation(dict(task="segmentation"), dict(photos=photos + test),
+                          dict(reviewThreshold=.5, automaticPassSuspended=True), test, True)
+    assert use["missed"] == 5
+    assert use["code"] == "not_usable"

@@ -1,16 +1,20 @@
 """Bridge the owned backend worker to a separate GetiTune interpreter."""
+import hashlib
 import json
 import os
 from pathlib import Path
 from statistics import median
 import subprocess
+import sys
 import threading
 from contextlib import ExitStack
 
 from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
 
+from backend.engine import stay_offline, training_exit
 from backend.engine.dataset_loaders import ClassificationDataset
+from backend.engine.finished_model import require_learned
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 
 
@@ -65,8 +69,8 @@ def train(spec, callback, cancelled):
         recipe = dict(paths=paths,tileSize=256,overlap=32,merge="max",epochs=1,device=device,
                       pretrained=True,backbone="resnet18.a1_in1k", autoBackbone=not options.get("advanced"))
     elif spec["task"] == "segmentation":
-        from backend.engine.segmentation_geometry import measure
-        samples = json.loads((Path(spec["dataset_path"])/"samples.json").read_text(encoding="utf-8"))
+        from backend.engine.segmentation_geometry import measure, read_samples
+        samples = read_samples(spec["dataset_path"])
         advanced = options.get("advanced") or {}
         if patch:
             geometry = {}
@@ -157,6 +161,8 @@ def train(spec, callback, cancelled):
         for option, key in (("epochs", "epochs"), ("batchSize", "batch"), ("pretrained", "pretrained")):
             if option in advanced:
                 recipe[key] = advanced[option]
+        if options.get("pretrained") and not recipe["pretrained"]:
+            recipe["pretrainedSwitchedOff"] = True
     if spec["task"] == "detection" and options.get("input_size_policy"):
         policy = options["input_size_policy"]
         recipe["inputSizePolicy"] = (
@@ -178,6 +184,9 @@ def train(spec, callback, cancelled):
             lookup = {(photos[pid]["label"], photos[pid]["file"]): min(ids)
                       for ids in part_groups(photos) for pid in ids}
             recipe["groups"] = {p: lookup[(label, Path(p).name)] for p,label,_ in recipe["rows"]}
+    model = advanced.get("model")
+    if spec["task"] == "classification" and not (patch or frozen or model):
+        model = recipe["model"] = options.get("backbone") or "efficientnet_b0"
     if options.get("requirePassEvidence"):
         recipe["requirePassEvidence"] = True
     if anomaly:
@@ -214,27 +223,40 @@ def train(spec, callback, cancelled):
             if worker_path is None:
                 return {"status": "aborted"}
             command[4] = str(worker_path)
+        memory = training_exit.MemoryEvidence()
         process = stack.enter_context(subprocess.Popen(
-            command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            command, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace", **session_isolation()))
         finished = threading.Event()
 
         def watch_cancel():
             while not finished.wait(.05):
+                memory.sample()
                 if cancelled.is_set():
                     _terminate_owned(process)
                     return
 
+        def read_errors():
+            # In one pipe with the marks below, a warning written between a mark and its line end breaks the mark.
+            for line in process.stderr:
+                memory.read(line)
+                print(line, end="", file=sys.stderr, flush=True)
+
         watcher = threading.Thread(target=watch_cancel)
         watcher.start()
-        synthesis_failure = None
+        errors = threading.Thread(target=read_errors)
+        errors.start()
+        synthesis_failure = unreadable = None
         try:
             for line in process.stdout:
+                memory.read(line)
                 if line.startswith("MODU_STEP "):
                     callback.on_step_end(*json.loads(line[10:]))
                 elif advanced.get("synthesis") and line.startswith("MODU_SYNTHESIS_FAILURE "):
                     from backend.engine.synthetic_defects import SYNTHESIS_FAILURES
                     synthesis_failure = SYNTHESIS_FAILURES.get(line.partition(" ")[2].strip())
+                elif line.startswith(stay_offline.MARK):
+                    unreadable = True
                 elif line.startswith("MODU_EPOCH "):
                     epoch_record(callback, line[11:], recipe["epochs"])
                 else:
@@ -245,23 +267,36 @@ def train(spec, callback, cancelled):
             watcher.join()
             if process.poll() is None:
                 _terminate_owned(process)
+            errors.join()
     if cancelled.is_set():
         return {"status": "aborted"}
-    if process.returncode == -9:
-        raise RuntimeError("학습 엔진이 강제 종료되었습니다 (종료 코드 -9). 메모리가 부족했을 가능성이 높습니다.")
+    if process.returncode and (failure := memory.failure(process.returncode)):
+        raise RuntimeError(failure)
     if process.returncode == 1 and synthesis_failure:
         raise RuntimeError(synthesis_failure)
+    if process.returncode == 1 and unreadable:
+        from backend.api.v2.training_options import DISPLAY_NAMES
+        name = DISPLAY_NAMES.get(model or recipe.get("model") or recipe.get("backbone"))
+        raise RuntimeError((f"‘{name}’ " if name else "") + stay_offline.SENTENCE)
     if process.returncode:
         raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {process.returncode}). "
                            "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
+    # The end of the training writes its origin into the model's settings. It is written before the evaluation, so that
+    # the files that the evaluation names are the files the model keeps (``model_files.measuring``).
+    from backend.engine.training_provenance import persist_model_binding
+    persist_model_binding(root, spec.get("dataset_binding"))
     selection_only = options.get("validation_only", False)
     if patch:
+        from backend.engine.model_files import measuring
         from backend.engine.patch_runtime import evaluate
         rows = [r for r in recipe["rows"] if r[2]=="val" or (not selection_only and r[2]=="test")]
-        evidence = evaluate(root,recipe,rows,cancelled)
-        if cancelled.is_set():
-            return {"status":"aborted"}
-        (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
+        with measuring(root,"patch-results.json") as written:
+            evidence = evaluate(root,recipe,rows,cancelled)
+            if cancelled.is_set():
+                return {"status":"aborted"}
+            (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
+            written()
+        require_learned(root, spec["task"], recipe, cancelled)
         return {"status":"completed"}
     if anomaly:
         if selection_only:
@@ -274,7 +309,8 @@ def train(spec, callback, cancelled):
     if spec["task"] == "classification":
         from backend.engine.getitune_runtime import Classifier
         Classifier(root).save_validation_scores(recipe["rows"])
-    return {"status": "completed"}
+    require_learned(root, spec["task"], recipe, cancelled)
+    return {"status": "aborted" if cancelled.is_set() else "completed"}
 
 
 def epoch_record(callback, text, epochs):
@@ -294,20 +330,35 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.engine.model_files import measuring
+    with measuring(root, filename) as written:
+        evidence = _anomaly_rows(root, source, rows, cancelled)
+        if evidence is not None:
+            (root/filename).write_text(json.dumps(evidence),encoding="utf-8")
+            written()
+
+
+def _anomaly_rows(root, source, rows, cancelled):
+    from backend.api.v2.model_manifests import prove_inputs
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
+    given = [(str(source/row["file"]), row) for row in rows if row["split"] != "train"]
+    prove_inputs(root.name, "anomaly", [(path, row["photoId"], row["name"]) for path, row in given],
+                 {path: row["sha256"] for path, row in given if row.get("sha256")})
     evidence = []
     for row in rows:
         if cancelled.is_set():
-            return
+            return None
         if row["split"] == "train":
             continue
         item = {k:row[k] for k in ("photoId","name","label","split","groupKey","partId")}
         try:
             scores, peaks = evaluate(root,source/row["file"],row["shapes"])
             item.update(score=float(scores.max()),polygons=peaks)
-            np.save(root/(row["photoId"]+".scores.npy"),scores,allow_pickle=False)
+            target = root/(row["photoId"]+".scores.npy")
+            np.save(target,scores,allow_pickle=False)
+            item["scoresDigest"] = hashlib.sha256(target.read_bytes()).hexdigest()
         except Exception as exc:
             item.update(score=None,polygons=[],error=type(exc).__name__)
         evidence.append(item)
-    (root/filename).write_text(json.dumps(evidence),encoding="utf-8")
+    return evidence

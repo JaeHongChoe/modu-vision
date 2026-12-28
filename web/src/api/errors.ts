@@ -13,6 +13,10 @@ export function errorReferences(code: string, details?: Record<string, unknown>)
       ),
     ];
   }
+  if (code === 'label_confirmation_required') {
+    const ids = details?.photoIds;
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  }
   const stale = details?.staleDecisionId;
   return typeof stale === 'string' ? [stale] : [];
 }
@@ -20,6 +24,12 @@ export function errorReferences(code: string, details?: Record<string, unknown>)
 /** 507은 진행 여부를 알 수 없다는 뜻이다. 특정 작업의 실패로 바꾸지 않는다. */
 export function storageWarning(error: unknown): string | null {
   return error instanceof ApiError && error.code === 'disk_nearly_full' ? error.message : null;
+}
+
+export function recordWarning(error: unknown): string | null {
+  return error instanceof ApiError && error.code === 'record_file_in_use'
+    ? error.message
+    : storageWarning(error);
 }
 
 export function isRevisionConflict(

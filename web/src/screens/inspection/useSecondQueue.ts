@@ -6,7 +6,7 @@ import { overview as M } from '../../messages.operation';
 import { checkCount, isInspectionCheck, nextCheck } from '../access/SecondInspectionCheck';
 import { target } from '../access/TodayQueue';
 
-/** 첫 판정자와 다른 사람에게만 보이는 검사 사진. 이름표 확인은 오늘에 따로 모은다. */
+/** 담당자가 두 번째로 확인할 검사 사진. 검사자에게는 이 사진이 평소의 재검이며, 이름표 확인은 오늘에 따로 모은다. */
 export function useSecondQueue(project: Project) {
   const api = useApi().projectAccess;
   const cache = useQueryClient();
@@ -16,7 +16,7 @@ export function useSecondQueue(project: Project) {
     useCapabilities().teamSettings &&
     api &&
     project.access?.actions.includes('inspect') &&
-    project.access.actions.includes('review')
+    project.access.actions.includes('manage')
   );
   const query = useQuery({
     queryKey: ['review-queue', id, 'second'],
