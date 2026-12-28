@@ -112,7 +112,7 @@ test('재전송은 같은 경로·번호의 새 시도와 대조하고 최근 �
   await page.goto('/p/' + id + '/operate');
   const hook = page.getByRole('region', { name: '운영 알림 전송 실패' });
   const mail = page.getByRole('region', { name: '메일 알림 전송 실패' });
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   for (const box of [hook, mail]) {
     await expect(box).toContainText(/\d\d:\d\d:06 · 10회 시도/);
     await expect(box).toContainText(zone);

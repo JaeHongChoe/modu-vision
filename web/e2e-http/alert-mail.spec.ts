@@ -535,7 +535,7 @@ test('최근 20건에서 밀려나도 이 화면에서 확인한 시험 전송 �
     }
   };
   await newer(2);
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   for (const area of [mail, hook]) {
     await expect(area.getByRole('columnheader').first()).toHaveText('시각 (' + zone + ')');
     const lines = area.locator('table tbody tr');
@@ -632,7 +632,7 @@ test('메일 설정은 발송 결과와 구별하고 중계 서버가 사라져�
   await expect(mail.getByRole('definition').filter({ hasText: /^켜짐$/ })).toBeVisible();
   await expect(mail.getByText('아직 메일을 보낸 기록이 없습니다.')).toBeVisible();
   await expect(mail).not.toContainText('보냄');
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   const changed = mail.getByText('마지막 변경', { exact: true }).locator('+ dd');
   await expect(changed).toContainText(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/);
   await expect(changed).toContainText('(' + zone + ')');

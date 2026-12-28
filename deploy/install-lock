@@ -10,7 +10,8 @@ if [[ ! /proc/self/fd/8 -ef .team-install-lock.log ]]; then
         echo "  그 작업이 끝난 뒤 다시 실행하십시오." >&2
         exit 1
     fi
-    printf '%s · 프로세스 %s · 계정 %s · 시작 %s\n' "deploy/$(basename "$0")" "$$" "$(id -un)" "$(date '+%Y-%m-%d %H:%M:%S')" \
+    started=$(deploy/site-zone --stamp 2>/dev/null) || started=
+    printf '%s · 프로세스 %s · 계정 %s · 시작 %s\n' "deploy/$(basename "$0")" "$$" "$(id -un)" "${started:-시각 확인 불가}" \
         > .team-install-lock.log
 fi
 

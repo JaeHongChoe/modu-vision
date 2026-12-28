@@ -181,6 +181,10 @@ elif openssl x509 -in "$data/tls/server.crt" -noout -ext basicConstraints 2>/dev
     echo "  직접 만든 인증서라 바꾸지 않았습니다. 서버 이름만 증명하는 인증서로 바꾸고 PC에서 이전 인증서를 제거하십시오(docs/deploy.md 2절)." >&2
 fi
 printf '%s\n' "$selection" > "$receipt"
+# Told where no service is registered yet: install-service asks, deploy/run alone does not.
+if [[ ! -f ${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env ]]; then
+    echo "현장 시간대는 deploy/install-service로 등록할 때 정합니다. deploy/run으로만 시작한다면 MV_TIMEZONE=Asia/Seoul처럼 지정하십시오. 지정하지 않으면 화면, 보고서와 날짜별 집계가 이 서버 시계의 시간대를 따릅니다."
+fi
 if ((${#addresses[@]})); then
     command="deploy/install-service --host 0.0.0.0 --port 8443"
     for address in "${addresses[@]}"; do

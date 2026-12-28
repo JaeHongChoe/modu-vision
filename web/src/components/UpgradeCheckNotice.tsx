@@ -4,12 +4,23 @@ import { useApi } from '../api';
 import { clearStartCheck, updateStartCheck, useStartCheck } from '../api/startCheck';
 import { upgradeCheck as M } from '../messages.lifecycle';
 import { ProgressBar } from './ProgressBar';
+import { SiteTimeNotice } from './SiteTimeNotice';
 
 /**
  * 업그레이드 확인 안내. 서버가 이전 검사 기록을 다시 읽는 동안 그 프로젝트의 요청은 "준비되지 않음"으로
  * 답한다. 어느 화면이든 그 답을 받으면 여기에 진행 정도를 보이고, 끝나면 모든 화면을 다시 읽는다.
  */
 export function UpgradeCheckNotice() {
+  // 서버 전체에 관한 두 안내는 머리글의 같은 자리에 나온다.
+  return (
+    <>
+      <SiteTimeNotice />
+      <UpgradeCheck />
+    </>
+  );
+}
+
+function UpgradeCheck() {
   const check = useStartCheck();
   const read = useApi().projectAccess?.startCheck;
   const cache = useQueryClient();

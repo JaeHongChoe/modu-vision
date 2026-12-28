@@ -912,9 +912,12 @@ function CompareControls({
 /* ---------- 판정 기준 ---------- */
 
 function PolicyCard({ project, facts }: { project: Project; facts: SegmentationResults }) {
-  const save = useReviewThreshold(project.id, project.settingsRevision);
-  const [confirm, setConfirm] = useState(false);
   const toast = useToast();
+  const save = useReviewThreshold(project.id, project.settingsRevision, {
+    saved: () => toast(M.policySaved),
+    failed: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
+  });
+  const [confirm, setConfirm] = useState(false);
   // 결과의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
   const current = project.reviewThreshold ?? facts.threshold;
   const [draft, setDraft] = useState(percent(current));
@@ -931,10 +934,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
   const wider = reviewFloor(t) > reviewFloor(current);
   const submit = () => {
     if (busy || !changed) return;
-    save.mutate(t, {
-      onSuccess: () => toast(M.policySaved),
-      onError: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
-    });
+    save.mutate(t);
   };
   return (
     <Card pad className="threshold-card">
@@ -956,6 +956,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
             max={95}
             step={1}
             value={draft}
+            disabled={save.isPending}
             aria-label={M.policyAria}
             onChange={(e) => setDraft(e.target.valueAsNumber)}
           />

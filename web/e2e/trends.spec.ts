@@ -385,7 +385,7 @@ test('검색 결과의 다음 파일은 이어지는 행만 별도 이름으로 
   page,
 }) => {
   // 최근 24일 중 14일을 조회한다. 첫 번째 카메라는 하루 18장으로 252건이다.
-  await page.clock.setFixedTime(new Date(2026, 5, 24, 18));
+  await page.clock.setFixedTime(new Date('2026-06-24T18:00:00+09:00'));
   await page.goto('/p/recent-screw/operate/records?fake=fast&from=2026-06-11&to=2026-06-24');
   await page.getByRole('searchbox', { name: '검색어' }).fill('cam1_');
   await page.getByRole('button', { name: '검색', exact: true }).click();

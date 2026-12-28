@@ -192,6 +192,8 @@ export interface FakeOptions {
   gpuHidden: boolean;
   /** 학습이 처음 몇 초 동안 GPU를 기다린다 (대기 이유 no_free_gpu) */
   gpuWait: boolean;
+  /** 학습이 멈출 때까지 GPU를 기다린다 (gpu-held 장면) */
+  gpuHeld?: boolean;
   /** 사진 쌍 복원 학습 환경이 없는 서버 (409 enhancement_engine_unavailable) */
   enhancementEngineMissing: boolean;
   /** RealESRNet ONNX를 설치한 서버 (기본은 설치하지 않음) */
@@ -266,6 +268,7 @@ export function parseFakeOptions(search: string): FakeOptions {
     rotatedUnapproved: flags.has('rotated-unapproved'),
     gpuHidden: flags.has('gpu-hidden'),
     gpuWait: flags.has('gpu-wait'),
+    gpuHeld: flags.has('gpu-held'),
     enhancementEngineMissing: flags.has('enhancement-engine-missing'),
     realesrnetInstalled: flags.has('realesrnet'),
     saveDelayMs: flags.has('slow-save') ? 300 : 0,
@@ -1278,7 +1281,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         : r.dataset.photos.length;
     const trainCount = Math.round(total * 0.8);
     // 멈춤을 접수하면 진행이 그 자리에 머문다.
-    const raw = (((j.stopAt ?? performance.now()) - j.startedAt) / 1000) * opts.speedUp;
+    const raw = opts.gpuHeld
+      ? 0
+      : (((j.stopAt ?? performance.now()) - j.startedAt) / 1000) * opts.speedUp;
     // 원본 보관 장면: 첫 칸(자료 준비)을 네 배로 늘려 진행이 보이게 한다
     const slowFirst = scene.has('transfer') ? 4 : 1;
     const first = STAGE_SECONDS[0] as number;
@@ -1383,7 +1388,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             }
         : undefined;
     // GPU 대기 장면: 처음 몇 초는 장치를 기다린다 (시험용)
-    const waiting = opts.gpuWait && elapsed < 2 && status === 'running';
+    const waiting = (opts.gpuHeld || (opts.gpuWait && elapsed < 2)) && status === 'running';
     return {
       ...(waiting ? { waitReason: 'no_free_gpu' } : {}),
       ...(preparation ? { preparation } : {}),

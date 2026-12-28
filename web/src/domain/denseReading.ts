@@ -50,6 +50,8 @@ export interface DenseReading {
    * (자동 합격 근거의 reason = insufficient_localization), null: 그 밖. 기준값은 서버가 정한다.
    */
   recall: 'zero' | 'low' | null;
+  /** 불량 사진 중 위치를 하나라도 찾은 사진의 비율이 낮다. 다음 할 일이 사전 학습 설정이어도 검사를 시작하지 않는다. */
+  photoWeak: boolean;
   photo: RecallCount | null;
   object: RecallCount | null;
   falseMarks: number | null;
@@ -144,6 +146,7 @@ export function denseReading(input: DenseInput): DenseReading | null {
     return {
       split,
       recall: null,
+      photoWeak: false,
       photo: null,
       object: null,
       falseMarks: null,
@@ -232,6 +235,7 @@ export function denseReading(input: DenseInput): DenseReading | null {
   return {
     split,
     recall,
+    photoWeak,
     photo,
     object,
     falseMarks,

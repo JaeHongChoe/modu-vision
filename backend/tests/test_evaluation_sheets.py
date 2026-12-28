@@ -245,6 +245,7 @@ def test_one_function_says_whether_a_second_person_is_missing(item, monkeypatch,
     real = ledger.needs_second_check
     monkeypatch.setattr(ledger, "needs_second_check",
                         lambda row, state: row["decisionId"] == waits["decisionId"] or real(row, state))
+    sheets._shared.clear()   # the rule changed and no file did: a kept preview could not show it
     sheet = item.preview()
     assert (sheet["photos"]["good"], sheet["photos"]["unconfirmed"], codes(sheet)) == (good, 1, ["unconfirmed"])
 
@@ -687,6 +688,7 @@ def test_the_recheck_counts_are_the_ones_of_the_operation_trends(item, monkeypat
     assert (totals["total"], totals["routed"], totals["pending"], totals["reviewRate"]) == (6, 5, 2, 5 / 6)
     counted = review_counts.inspected
     monkeypatch.setattr(review_counts, "inspected", lambda records: dict(counted(records), sent=4, waiting=1))
+    sheets._shared.clear()   # as above: no file changed
     load = item.preview()["load"]
     assert (load["sent"], load["waiting"]) == (4, 1)
 

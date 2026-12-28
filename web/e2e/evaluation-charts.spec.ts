@@ -109,6 +109,8 @@ test('100%에 저장한 기준 표시가 그림 오른쪽 밖으로 나가지 �
   await card(page).getByRole('button', { name: '판정 기준 저장…' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  // 저장 알림은 새 결과보다 먼저 온다. 새 기준을 다 읽으면 막대를 다시 움직일 수 있다.
+  await expect(range).toBeEnabled();
   await range.press('ArrowLeft');
   const label = card(page).locator('.sh-saved-label');
   await expect(label).toBeVisible();

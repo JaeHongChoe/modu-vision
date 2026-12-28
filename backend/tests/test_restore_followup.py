@@ -15,6 +15,8 @@ import threading
 import time
 import urllib.request
 
+from zoneinfo import ZoneInfo
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -652,7 +654,8 @@ def test_an_alert_raised_before_the_receiver_is_back_is_kept(two_projects, tmp_p
         assert api.get(f"/api/v2/projects/{pid}/operations-status").json()["receiverReentry"]["heldCount"] == 2
 
 
-def test_the_restore_names_the_time_after_which_decisions_are_missing(two_projects, tmp_path, capsys):
+def test_the_restore_names_the_time_after_which_decisions_are_missing(two_projects, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
     source, _, _, _ = two_projects
     archive = tmp_path / "backup.tar.gz"
     team_restore.backup(source, archive)
@@ -661,8 +664,8 @@ def test_the_restore_names_the_time_after_which_decisions_are_missing(two_projec
     capsys.readouterr()
     team_restore.restore(tmp_path / "restored", archive)
     line, = [line for line in capsys.readouterr().out.splitlines() if line.startswith("확인 필요 · 이 백업은 ")]
-    assert datetime.fromisoformat(taken).astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)") in line
-    assert datetime.now().astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:") in line
+    assert datetime.fromisoformat(taken).astimezone(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d %H:%M:%S (UTC%z)") in line
+    assert datetime.now(ZoneInfo("Asia/Seoul")).strftime("이 서버의 시각은 %Y-%m-%d %H:") in line
     assert "불합격을 포함해 이 서버에 없습니다" in line and "그 시스템의 기록으로 확인하십시오" in line
     assert "입력 폴더 밖으로 옮기고" in line and "그 시스템의 불합격은 그대로 유효합니다" in line
     assert "이미 들어 있던 사진은 모두 사람의 확인을 기다립니다" in line and "그 뒤에 복사하거나" in line

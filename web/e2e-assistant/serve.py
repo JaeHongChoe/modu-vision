@@ -211,6 +211,8 @@ def main():
     ]:
         os.environ[name] = str(data / folder)
     os.environ.pop("MODU_ASSISTANT_OPENAI_API_KEY", None)
+    # A site has a zone. Without one every administrator is told so on every page.
+    os.environ.setdefault("MV_TIMEZONE", "Asia/Seoul")
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from backend.assistant import provider as provider_module
     from backend.assistant.provider import FakeProvider

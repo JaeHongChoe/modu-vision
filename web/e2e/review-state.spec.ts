@@ -86,7 +86,7 @@ test('GPU 상태를 읽을 수 없으면 이유를 말한다', async ({ page }) 
 test('학습이 장치를 기다리면 이유를 말하고 관리자에게 서버 GPU로 가는 길을 준다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/train?fake=fast,gpu-wait');
+  await page.goto('/p/recent-screw/train?fake=fast,gpu-held');
   await page.getByRole('button', { name: /^(학습 시작|다시 학습)$/ }).click();
   const note = page.locator('.wait-note');
   await expect(note).toContainText('학습이 대기 중입니다');
@@ -511,7 +511,7 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(items.nth(2)).toContainText('옮기지 못함 · cam2-000517.png');
   await expect(items.nth(2)).toContainText('지금 합격 폴더, 옮길 곳 불합격 폴더');
   await expect(notice).not.toContainText('2라인 입고');
-  await expect(notice).toContainText('서버 시간대');
+  await expect(notice).toContainText('현장 시간대');
   await expect(items.nth(1)).toContainText('검사 번호 run-li · No. 14');
   await expect(items.nth(2)).toContainText('검사 번호 run-li · No. 21');
   await expect(items.nth(1).getByRole('link', { name: '검사 보기' })).toHaveAttribute(

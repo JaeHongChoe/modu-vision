@@ -46,6 +46,7 @@ def site(tmp_path):
         (deploy / name).write_text(STUB)
         (deploy / name).chmod(0o755)
     (deploy / "engine-cpu.txt").write_text("")
+    shutil.copy2(ROOT / "deploy" / "site-zone", deploy / "site-zone")
     (root / "build" / "ci").mkdir(parents=True)
     (root / "build" / "ci" / "requirements-ubuntu-py313-cpu.lock").write_text("")
     (root / "web").mkdir()
@@ -60,7 +61,7 @@ def site(tmp_path):
     home.mkdir()
     env = {"PATH": f"{tools}{os.pathsep}/usr/bin{os.pathsep}/bin", "HOME": str(home), "LANG": "C.UTF-8",
            "MV_DATA": str(tmp_path / "data"), "XDG_CONFIG_HOME": str(tmp_path / "config"),
-           "UV_LOG": str(tmp_path / "uv.log")}
+           "UV_LOG": str(tmp_path / "uv.log"), "MV_TIMEZONE": "Asia/Seoul"}
     return root, env, tmp_path
 
 

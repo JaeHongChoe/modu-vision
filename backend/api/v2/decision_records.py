@@ -1352,7 +1352,8 @@ def _line_says_otherwise(row, state):
 # Each: (row, state) -> the reasons why a stored pass is none now, or None. ``state``: the project's catalogue state,
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
-# ``decision_summary``.
+# ``decision_summary``. If a line answer changes here, in verdicts.line or in stored_values.record,
+# raise operation_trends.LOOKUP_REVISION to rebuild the kept pass candidates.
 PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise)
 
 

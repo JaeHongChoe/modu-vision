@@ -17,6 +17,7 @@ import type { DesignationInput } from './designation';
 import { common, detection, segmentation } from '../messages';
 import { useApi } from './context';
 import { keepLoadedSharing, useDatasetMore } from './datasetHooks';
+import { evaluationChartsKey } from './evaluationCharts';
 import {
   isOpenRun,
   sameInspectionChoice,
@@ -215,8 +216,15 @@ export function useAllowances() {
   });
 }
 
-/** 판정 기준(reviewThreshold)을 바꾼다. null이면 서버 기본값. 결과는 모델의 기존 점수로 다시 계산된다. */
-export function useReviewThreshold(projectId: string, expectedRevision?: string) {
+/**
+ * 판정 기준(reviewThreshold)을 바꾼다. null이면 서버 기본값. 결과는 모델의 기존 점수로 다시 계산된다.
+ * 서버가 답하면 바로 알린다. mutate에 넘긴 콜백은 새 결과를 다 읽은 뒤에 불리고, 그 사이 카드가 다시 만들어지면 불리지 않는다.
+ */
+export function useReviewThreshold(
+  projectId: string,
+  expectedRevision: string | undefined,
+  tell: { saved: (threshold: number | null) => void; failed: (error: Error) => void },
+) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
@@ -224,10 +232,13 @@ export function useReviewThreshold(projectId: string, expectedRevision?: string)
       if (!api.setAnomalyThreshold) throw new ApiError('not-available', common.soon);
       return api.setAnomalyThreshold(projectId, threshold, expectedRevision);
     },
-    // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다.
-    onSettled: () => {
+    onSuccess: (_, threshold) => tell.saved(threshold),
+    onError: (error) => tell.failed(error),
+    // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다. 그래프는 새 결과가 준비된 뒤에 읽는다.
+    onSettled: async () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
-      return qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      await qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: evaluationChartsKey(projectId) });
     },
   });
 }

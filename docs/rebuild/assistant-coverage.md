@@ -311,6 +311,7 @@
 | `PUT /api/v2/server/backups/keep` | 직접 사용 | direct | — | 관리자 | admin | 보관 개수를 줄이면 이전 백업이 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
 | `POST /api/v2/server/backups/start` | 직접 사용 | direct | — | 관리자 | admin | 백업은 서비스를 멈춥니다. 관리자가 비밀번호를 다시 입력하고 직접 시작합니다. |
 | `GET /api/v2/server/certificate` | 직접 사용 | direct | — | 관리자 | admin | 서버 인증서의 만료일은 관리 화면 첫 화면에서 확인합니다. |
+| `GET /api/v2/server/clock` | 직접 사용 | direct | — | 구성원 | read | 도우미는 프로젝트의 검사 날짜와 시간대를 operation_day로 조회합니다. |
 | `GET /api/v2/server/copy-reports` | 직접 사용 | direct | — | 관리자 | admin | 검사 사본의 정리 결과는 관리 화면의 저장 공간에서 확인합니다. |
 | `POST /api/v2/server/copy-reports/confirm` | 직접 사용 | direct | — | 관리자 | admin | 한 번에 많은 사본을 지웁니다. 관리자가 서버 날짜와 장수를 보고 비밀번호를 다시 입력해 직접 확인합니다. |
 | `GET /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 출력 사본의 보관 기한은 관리 화면의 저장 공간에서 확인합니다. |
@@ -342,5 +343,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 337개 중 도구 182개.
+전체 338개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

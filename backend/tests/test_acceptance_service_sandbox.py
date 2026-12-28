@@ -21,6 +21,12 @@ SANDBOX = ("NoNewPrivileges", "UMask", "PrivateUsers", "ProtectHome", "ProtectSy
            "ProtectControlGroups", "RestrictSUIDSGID", "LockPersonality", "RestrictRealtime")
 
 
+@pytest.fixture(autouse=True)
+def site_zone(monkeypatch):
+    """Without a terminal and on a clock in UTC the installer stops until it is told the zone of the site."""
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
+
+
 def settings(text):
     found = {}
     for line in text.splitlines():

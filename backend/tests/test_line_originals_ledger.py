@@ -369,7 +369,7 @@ def passing_at_backup(line, number):
     older minimal fixture omits the intake, which now stops a pass in its own right."""
     from backend.api.v2 import designation
 
-    line.monkeypatch.setattr(designation, "pass_criterion", lambda *_: dict(
+    line.monkeypatch.setattr(designation, "pass_criterion", lambda *_, **__: dict(
         rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
         exceptionEnabled=False, exceptionReason=None))
     item = line.passed(png(number))

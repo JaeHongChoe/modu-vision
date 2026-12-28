@@ -401,7 +401,8 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
   await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
   await expect(dialog).not.toContainText('평가 사진의 불량 중 0장이 합격 후보입니다');
   const forecast = dialog.getByTestId('routing-forecast');
-  await expect(forecast).toContainText('사전 학습을 지원하지 않아');
+  // 지정할 수 없는 이유는 창 전체에서 한 번만 말한다.
+  await expect(dialog.getByText(/사전 학습을 지원하지 않아/)).toHaveCount(1);
   await expect(forecast.locator('p').first()).toContainText(
     '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.',
   );

@@ -393,7 +393,13 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByText('이전 모델에서 이어 학습').click();
   await advanced(page).getByLabel('이어 학습할 모델').selectOption(advancedModel);
   await advanced(page).getByRole('button', { name: '이 설정으로 학습' }).click();
-  await expect(page).toHaveURL(/\/result\/model\/[^/]+$/, { timeout: 600_000 });
+  // 모델 없이 끝나면 기다리지 않고 화면이 적은 이유로 실패한다
+  const outcome = async () =>
+    /\/result\/model\/[^/]+$/.test(new URL(page.url()).pathname)
+      ? 'result'
+      : (await page.locator('#main .training-cause').allInnerTexts()).join(' ') || 'waiting';
+  await expect.poll(outcome, { timeout: 600_000 }).not.toBe('waiting');
+  expect(await outcome()).toBe('result');
   const third = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(third).toHaveLength(second.length + 1);
   expect(new URL(page.url()).pathname).toBe(`/p/${projectId}/result/model/${third[0]?.id}`);

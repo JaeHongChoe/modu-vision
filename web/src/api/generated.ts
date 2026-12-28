@@ -5622,6 +5622,12 @@ export type ServerCertificate = {
   endsOn?: string | null;
 };
 
+export type ServerClock = {
+  timeZone: string;
+  now: string;
+  problem?: ZoneProblem | null;
+};
+
 export type ServerDiskReport = {
   bytes: DiskCategories;
   totalBytes: number;
@@ -6707,6 +6713,12 @@ export type WithdrawnLinePass = {
 export type WithdrawnLinePasses = {
   count: number;
   items: Array<WithdrawnLinePass>;
+};
+
+export type ZoneProblem = {
+  kind: "unset" | "unknown";
+  setting: string;
+  zone: string;
 };
 
 export type backend__api__v2__response_models__FieldEvidence = {
@@ -10359,6 +10371,11 @@ export interface Operations {
   "GET /api/v2/server/certificate": {
     responses: {
       "200": ServerCertificate;
+    };
+  };
+  "GET /api/v2/server/clock": {
+    responses: {
+      "200": ServerClock;
     };
   };
   "GET /api/v2/server/copy-reports": {

@@ -129,6 +129,8 @@ def _restore_direct_counts(db):
         return
     db.execute("savepoint direct_counts")
     try:
+        if not db.execute("select 1 from mes.decisions limit 1").fetchone():
+            db.execute("insert or ignore into mes.field_repairs values('unit_receipts')")
         if db.execute("insert or ignore into mes.field_repairs values('direct_counts')").rowcount:
             changed = db.execute(f"""select json_extract(body,'$.fieldAssignment.key'),
                     json_extract(body,'$.fieldAssignment.config')
@@ -1219,6 +1221,14 @@ def _count_again(db, key, since):
     return totals
 
 
+def _after_change(db, key, since):
+    # An old ledger gets the receipt column filled by the startup comparison (finish), in
+    # the same commit as the proof against the whole count. Never build it in a request.
+    if not db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone():
+        return _recount(db, key, since)
+    return _count_again(db, key, since)
+
+
 def _count_one(db, key, since, identifier, reads=True):
     """The count after one record of the rule was written: by what this record changes, and anew only where nothing is kept.
     ``reads`` False: the rule had the record until now, and has it no more.
@@ -1226,10 +1236,10 @@ def _count_one(db, key, since, identifier, reads=True):
     def read_again(identifiers):
         return [(row, word(row)) for row in _assignments(db, "id in (select value from json_each(?))", (json.dumps(identifiers),))]
 
+    if not db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone():
+        return _recount(db, key, since)
     (row, said), = read_again([identifier])
     if not reads:
-        if since:
-            return _count_again(db, key, since)   # whether its unit was there before the model's return is not kept by record
         said = dict(said, seen=False)
     return field_tally.change(db, key, since, row, said, read_again) or _count_again(db, key, since)
 
@@ -1273,7 +1283,7 @@ def recount_withdrawals(db, affected):
     for key, fallback in affected.items():
         one = (fallback or {}).get("onlyRecord")
         since = _since(db, key, fallback)
-        _keep(db, key, _count_one(db, key, since, *one) if one else _count_again(db, key, since))
+        _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
     _policies(db, {json.loads(key)[0] for key in affected})
 
 
@@ -1357,6 +1367,7 @@ def finish(db):
     for item in sampled.values():
         refresh_safety(db, item)
     db.execute("delete from mes.field_behind")
+    db.execute("insert or ignore into mes.field_repairs values('unit_receipts')")
 
 
 recount_unsupported = finish   # (its name while it asked only the rules that hold a good without support)

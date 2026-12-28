@@ -14,4 +14,9 @@ archive=$(realpath -m "$1")
 root=${MV_DATA:?MV_DATA를 지정하십시오.}
 if [[ $root != /* ]]; then root="$PWD/$root"; fi
 cd "$(dirname "$0")/.."
+zone_file=${MODU_SERVICE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env}
+if [[ -f $zone_file ]]; then
+    zone=$(deploy/site-zone --value "$zone_file")
+    if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
+fi
 exec "${VISION_AI_PYTHON:-.team-backend/bin/python}" -m backend.team_restore "$(basename "$0")" "$root" "$archive" "${@:2}" "${ack[@]}"

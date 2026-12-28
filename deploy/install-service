@@ -88,6 +88,16 @@ for value in "$root" "$config" "$data" "$cert" "$key" "$roots_value" "$host"; do
             exit 2;;
     esac
 done
+# The zone of the site, before anything is written. Without one the days are cut by the server's clock, often UTC.
+kept_zone=
+[[ ! -f $config/env ]] || kept_zone=$(deploy/site-zone --value "$config/env")
+zone=$(deploy/site-zone "$config/env")
+# systemd has its own list of zones and does not load a timer that names one it does not know.
+timer_zone=" $zone"
+if [[ ! -f /usr/share/zoneinfo/$zone ]]; then
+    timer_zone=
+    echo "주의: 이 서버에 시간대 자료(tzdata)가 없거나 $zone 항목이 없어 예약 백업의 타이머에 현장 시간대를 적지 못합니다. tzdata 패키지를 설치하거나 Asia/Seoul 형식의 이름을 지정한 뒤 다시 실행하십시오." >&2
+fi
 # WorkingDirectory and EnvironmentFile take a single path. Exec* and ReadWritePaths split words.
 word() {
     if [[ $1 == *" "* ]]; then printf '"%s"' "$1"; else printf '%s' "$1"; fi
@@ -176,12 +186,6 @@ mkdir -p -- "$units"
 install -d -m 700 -- "$config"
 if [[ ! -e $config/env ]]; then
     # Times are stored in UTC; the server shows and exports them in this named zone (MV_TIMEZONE=Asia/Seoul).
-    # Empty means the server's own zone, which is often UTC on a rented or virtual server.
-    zone=${MV_TIMEZONE:-}
-    if [[ -n $zone ]] && ! .team-backend/bin/python -c 'import sys, zoneinfo; zoneinfo.ZoneInfo(sys.argv[1])' "$zone" 2>/dev/null; then
-        echo "알 수 없는 시간대 이름입니다: $zone (예: Asia/Seoul)" >&2
-        exit 2
-    fi
     cat > "$config/env" <<EOF
 MV_DATA=$data
 MODU_INSPECTION_ROOTS=$roots_value
@@ -199,9 +203,7 @@ EOF
     echo "서비스 환경 파일을 만들었습니다: $config/env"
     echo "  성공한 백업이 26시간 동안 없으면 알립니다(MODU_BACKUP_MAX_AGE_SECONDS=93600). 예약 주기를 바꾸면 그 간격에 맞춰 알립니다."
     [[ $device != cuda* ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."
-    if [[ -z $zone ]]; then
-        echo "  MV_TIMEZONE이 비어 있어 서버 시계의 시간대로 시각을 표시합니다. 현장 시간대가 다르면 MV_TIMEZONE=Asia/Seoul처럼 적으십시오."
-    fi
+    echo "  화면, 보고서와 날짜별 집계는 현장 시간대($zone)를 따릅니다(MV_TIMEZONE)."
 else
     if [[ -v MODU_INSPECTION_ROOTS ]]; then
         sed '/^MODU_INSPECTION_ROOTS=/d' "$config/env" > "$config/env.tmp"
@@ -209,6 +211,10 @@ else
         chmod 600 "$config/env.tmp"
         mv -f -- "$config/env.tmp" "$config/env"
         echo "서비스 환경 파일의 검사 경로를 갱신했습니다."
+    fi
+    if [[ -z $kept_zone ]]; then
+        deploy/site-zone --write "$config/env" "$zone"
+        echo "서비스 환경 파일에 비어 있던 현장 시간대를 적었습니다: MV_TIMEZONE=$zone"
     fi
     echo "기존 서비스 환경 파일을 사용합니다. $config/env"
 fi
@@ -221,6 +227,7 @@ render() {
         case $line in
             WorkingDirectory=*) line="WorkingDirectory=$root";;
             EnvironmentFile=*) line="EnvironmentFile=$config/env";;
+            OnCalendar=*) line+=$timer_zone;;
             ReadWritePaths=*) line="ReadWritePaths=$writable";;
             ExecStart=%h/modu-vision/deploy/run\ *) line="ExecStart=$(word "$root/deploy/run") $args";;
             ExecStart=*|ExecStopPost=*) line="${line%%=*}=$(word "$root/${line#*%h/modu-vision/}")";;
@@ -302,6 +309,7 @@ if ((start)); then
     systemctl --user --no-pager status modu-team.service | head -5 || true
     boot=0
     deploy/teamctl check-boot || boot=3
+    deploy/site-zone --backup "$zone"
 else
     echo "시작하려면: systemctl --user daemon-reload && systemctl --user enable --now modu-team modu-team-backup.timer"
     echo "시작한 뒤 deploy/teamctl check-boot로 재부팅 후에도 자동으로 시작되는지 확인하십시오."

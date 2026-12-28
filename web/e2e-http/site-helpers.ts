@@ -28,6 +28,19 @@ export async function switchableRoute(page: Page, url: string) {
   };
 }
 
+/** 평가 결과의 응답을 붙잡아 둔다. 돌려준 함수를 부르면 붙잡은 요청과 그 뒤의 요청을 그대로 보낸다. */
+export async function holdResults(page: Page) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/models\/[^/]+\/results(\?|$)/, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  return release;
+}
+
 /**
  * 걸어 둔 가로채기를 모두 푼다. 실행 중인 처리기는 끝까지 기다린다.
  *

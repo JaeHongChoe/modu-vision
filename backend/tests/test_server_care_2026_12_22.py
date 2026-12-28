@@ -176,10 +176,26 @@ def test_no_service_manager_means_unknown_and_not_missing(tmp_path, monkeypatch)
     assert backup_schedule.read(tmp_path).state == "unknown"
 
 
+@pytest.mark.parametrize("calendar,local", [("*-*-* 03:00:00", "12:00"), ("*-*-* 03:00:00 Asia/Seoul", "03:00")])
+def test_the_next_run_is_read_from_a_timer_with_and_without_a_zone(server, units, monkeypatch, calendar, local):
+    """On a server whose clock is UTC: before, the service stopped at noon in Korea."""
+    from backend.api.v2.operation_time import server_zone
+
+    _, client, data = server
+    monkeypatch.setenv("MV_TIMEZONE", "Asia/Seoul")
+    at = "2026-12-23 18:00:00" if "Seoul" in calendar else "2026-12-23 03:00:00"
+    units.text = shown(data, calendar=calendar).replace("2026-12-23 03:00:00", at)
+    schedule = backup_schedule.read(data)
+    assert schedule.state == "active" and schedule.calendar == (calendar,)
+    assert schedule.next_run.astimezone(server_zone()).strftime("%H:%M") == local
+    view = client.get("/api/v2/server/backups").json()
+    assert datetime.fromisoformat(view["nextRunAt"]) == schedule.next_run
+
+
 @pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="needs systemd-analyze")
 @pytest.mark.parametrize("calendars,seconds", [
     (("*-*-* 03:00:00",), 86400), (("Sun *-*-* 03:00:00",), 7 * 86400), (("*-*-* 03,12:00:00",), 15 * 3600),
-    (("*-*-* 03:00:00", "*-*-* 15:00:00"), 43200), (("not a calendar",), None),
+    (("*-*-* 03:00:00 Asia/Seoul",), 86400), (("*-*-* 03:00:00", "*-*-* 15:00:00"), 43200), (("not a calendar",), None),
 ])
 def test_the_interval_is_the_longest_gap_between_two_runs(calendars, seconds):
     backup_schedule.longest_gap.cache_clear()

@@ -15,6 +15,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+from zoneinfo import ZoneInfo
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -953,13 +955,14 @@ def test_a_clock_before_the_time_of_the_backup_stops_the_restore_before_it_begin
 
     def command(*options):
         return subprocess.run(["bash", str(ROOT / "deploy/restore"), *options, str(archive)], capture_output=True, text=True,
-                              timeout=120, env={**os.environ, "MV_DATA": str(place / "data"), "VISION_AI_PYTHON": sys.executable})
+                              timeout=120, env={**os.environ, "MV_DATA": str(place / "data"), "MV_TIMEZONE": "Asia/Seoul",
+                                                "MODU_SERVICE_ENV": "/dev/null", "VISION_AI_PYTHON": sys.executable})
 
     refused = command()
     assert refused.returncode == 1 and "복원 완료" not in refused.stdout
     line, = (line for line in refused.stderr.splitlines() if line.startswith("복원 실패"))
-    assert taken.astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)") in line
-    assert datetime.now().astimezone().strftime("이 서버의 시각 %Y-%m-%d") in line and "--ack-earlier-clock" in line
+    assert taken.astimezone(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d %H:%M:%S (UTC%z)") in line
+    assert datetime.now(ZoneInfo("Asia/Seoul")).strftime("이 서버의 시각 %Y-%m-%d") in line and "--ack-earlier-clock" in line
     assert not (place / "data").exists() and not [path for path in place.iterdir() if path.is_dir()]
     accepted = command("--ack-pretrained-removal", "--ack-earlier-clock")
     assert accepted.returncode == 0, accepted.stderr

@@ -30,6 +30,7 @@ jobs:
           - {os: ubuntu-22.04, restriction: 'yes'}
           - {os: ubuntu-24.04, restriction: 'no'}
     env:
+      MV_TIMEZONE: Asia/Seoul
       MV_THROWAWAY_MACHINE: '1'
       MV_OUTSIDE: /srv/mv-outside
     steps:

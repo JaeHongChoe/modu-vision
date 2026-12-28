@@ -12,6 +12,7 @@ import { ReadFailure } from '../StorageReadNotice';
 import { Pill } from '../../components/Tag';
 import { trainingGpus } from '../../domain/trainingGpus';
 import { formatEventTime } from '../../domain/format';
+import { siteZoneNote } from '../../messages.sitetime';
 import { diskCapacity } from '../../messages.lifecycle';
 import { backups as B, summary as M } from '../../messages.adminSetup';
 import { operatePath } from '../operation/paths';
@@ -308,8 +309,7 @@ function backupTile(b: Summary['backup']): Tile {
       details.push(M.backup.resetCount(receipt.resetItems.length));
     }
   }
-  if (last || next || receipt || seen.size)
-    details.push(M.backup.timeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  if (last || next || receipt || seen.size) details.push(siteZoneNote.short());
   return {
     ...base,
     tone: warn ? 'warn' : 'ok',

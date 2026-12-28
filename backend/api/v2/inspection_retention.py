@@ -33,7 +33,7 @@ import uuid
 
 from fastapi import Request
 
-from backend import server_settings
+from backend import server_settings, site_time
 from . import copy_records, inspection_folders
 from .display_names import TRIAL_PREFIX
 from .errors import ApiV2Error
@@ -795,7 +795,7 @@ def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
 def _tell(name, body, days):
     """One line per check that removed something. Never a photo's name: the log is read by more people than the photos."""
     left = ", ".join(f"{LEFT[key]} {n:,}장" for key, n in body["left"].items() if key in LEFT) or "없음"
-    limit = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(body["checkedAt"] - days * 86400))
+    limit = site_time.text(body["checkedAt"] - days * 86400, seconds=True)
     logging.getLogger(__name__).warning("검사 사본 정리 · 출력 폴더 ‘%s’ · 지운 사본 %s장 · 남긴 사본 %s · 기준 시각 %s",
                                         name, f"{body['removed']:,}", left, limit)
 

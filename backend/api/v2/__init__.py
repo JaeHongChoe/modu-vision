@@ -127,6 +127,7 @@ router.include_router(training_curves_router)
 
 from .model_timing import router as model_timing_router
 router.include_router(model_timing_router)
+from .server_clock import router as server_clock_router; router.include_router(server_clock_router)
 
 from .server_setup import router as server_setup_router
 router.include_router(server_setup_router)

@@ -50,6 +50,7 @@ def test_history_and_catalogue_of_the_published_version():
 
 def compare_count(plant, stage):
     with book(plant.project) as db:
+        db.execute("begin")   # one state of the ledger: a photo that is settled in the background may be written in between
         rules = db.execute("select key,body from mes.field_summary").fetchall()
         assert rules, stage
         for rule, body in rules:

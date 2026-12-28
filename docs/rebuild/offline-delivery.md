@@ -26,6 +26,7 @@ Ubuntu 기본 Bash·Python 3 및 glibc 외에 `libgl1`, `libglib2.0-0`, `libgomp
 sha256sum modu-vision-*.tar.gz
 tar --same-permissions -xzf modu-vision-COMMIT-SELECTION.tar.gz
 export MV_DATA=/srv/vision/team
+export MV_TIMEZONE=Asia/Seoul
 ./modu-vision/install /srv/vision/versions/COMMIT cpu --ocr-training
 /srv/vision/versions/COMMIT/deploy/offline/start --host 0.0.0.0 \
   --origin https://vision.factory:8443 \
@@ -50,7 +51,7 @@ docker save -o modu-vision-cpu.tar modu-vision:cpu
 docker save -o modu-vision-cuda.tar modu-vision:cuda
 ```
 
-Compose는 한 데이터 볼륨을 공유합니다. CPU와 GPU 프로필 중 하나만 실행하십시오. 최초에는 `docker compose --profile cpu run --rm cpu --init-only`로 관리자 계정을 만들고, 공급한 인증서와 키를 볼륨의 `tls/server.crt`와 `tls/server.key`에 둡니다. 앱은 UID/GID 10001로 읽고 씁니다. `MV_ORIGIN`에는 실제 브라우저 HTTPS 주소를, `MV_PORT`에는 외부 포트를 지정합니다. GPU 프로필에서는 `MV_GPU_ID`를 승인된 장치 UUID로 지정합니다.
+Compose는 한 데이터 볼륨을 공유합니다. CPU와 GPU 프로필 중 하나만 실행하십시오. 최초에는 `docker compose --profile cpu run --rm cpu --init-only`로 관리자 계정을 만들고, 공급한 인증서와 키를 볼륨의 `tls/server.crt`와 `tls/server.key`에 둡니다. 앱은 UID/GID 10001로 읽고 씁니다. `MV_ORIGIN`에는 실제 브라우저 HTTPS 주소를, `MV_PORT`에는 외부 포트를 지정합니다. `MV_TIMEZONE`에는 현장 시간대를 지정합니다(예: `Asia/Seoul`). Compose 파일과 같은 폴더의 `.env`에 적으십시오. 값이 없으면 `docker compose` 명령이 실행되지 않습니다. GPU 프로필에서는 `MV_GPU_ID`를 승인된 장치 UUID로 지정합니다.
 
 `docker compose --profile cpu up -d`로 시작하고 `docker compose --profile cpu ps`에서 상태를 확인합니다. 컨테이너 상태 검사는 루프백에서 HTTPS와 웹 응답을 확인합니다. 사용자 브라우저에서 인증서 이름과 체인을 추가 확인합니다. `docker compose --profile cpu stop`은 SIGTERM을 전달합니다. 서버는 HTTP 정리를 최대 5초 기다린 뒤 학습 취소를 요청하고 최대 60초 정리합니다. Compose 종료 유예는 90초입니다. 작업 완료 이전의 중단 상태와 재시도는 작업 기록에서 확인하십시오.
 

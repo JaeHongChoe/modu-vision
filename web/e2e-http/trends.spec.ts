@@ -422,7 +422,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await page.goto(`/p/${id}/operate/records`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(
-    page.getByText(`서버 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
+    page.getByText(`현장 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
   ).toBeVisible();
   const search = page.getByRole('search');
   await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
@@ -704,7 +704,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   ]);
   expect(pages).toBe(10);
   const todayBounds = [clock.start, clock.end];
-  await expect(today).toContainText(`${clock.day} 00:00부터 · 서버 시간대 ${zone}`);
+  await expect(today).toContainText(`${clock.day} 00:00부터 · 현장 시간대 ${zone}`);
   expect(bounds).toEqual(Array(10).fill(todayBounds));
   await expect(page.getByRole('region', { name: '상태', exact: true })).toContainText(
     '기준 미충족 · 합격 후보 재검',

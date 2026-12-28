@@ -21,7 +21,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from backend import folder_grants, restore_notices
+from backend import folder_grants, restore_notices, site_time
 from backend.restore_notices import _decision_stores, _mark_restored as _mark_restored, _tell_again as _tell_again
 from backend.key_material import private_key as _private_key
 from backend.kept_line_photos import DIGEST as LINE_PHOTO, FOLDERS as LINE_FOLDERS
@@ -755,7 +755,7 @@ def _now():
 
 
 def _shown_time(moment):
-    return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")
+    return site_time.text(moment, seconds=True, offset=True)
 
 
 def _check_clock(manifest, acknowledged):

@@ -33,11 +33,7 @@ export const changedWhileWritten = () =>
 
 const TOTAL = 230;
 
-const startOfDay = () => {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
+const startOfDay = () => Date.parse(browserDay().start);
 
 /**
  * 결정 기록 한 건 (합성): 7번째마다 불합격, 5번째마다 재검.

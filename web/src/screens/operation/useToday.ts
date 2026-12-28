@@ -20,7 +20,7 @@ export interface TodayState {
 }
 
 /**
- * 오늘(서버 시간대 0시부터)의 결정 기록을 읽어 센다. 서버가 결정 기록을 주지 않으면 읽지 않는다.
+ * 오늘(현장 시간대 0시부터)의 결정 기록을 읽어 센다. 서버가 결정 기록을 주지 않으면 읽지 않는다.
  * 같은 결정 기록 캐시(`decisions`)를 쓰므로 재검 확정 뒤 다시 읽힌다.
  */
 export function useToday(projectId: string, active = true) {

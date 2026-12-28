@@ -89,7 +89,8 @@ export function storedFirst(
 
 /** 검출·분할 결과 판단 중 검사 금지를 정하는 부분 (DenseReading의 recall·next) */
 export type ReadingGate =
-  | (Pick<DenseReading, 'recall' | 'next'> & Partial<Pick<DenseReading, 'pretrained'>>)
+  | (Pick<DenseReading, 'recall' | 'next'> &
+      Partial<Pick<DenseReading, 'pretrained' | 'photoWeak'>>)
   | null
   | undefined;
 
@@ -102,7 +103,12 @@ export type ReadingGate =
 export function inspectionBlock(reading: ReadingGate): 'pretrainedFile' | 'recall' | null {
   if (!reading) return null;
   if (reading.next === 'pretrainedFile') return 'pretrainedFile';
-  if (reading.recall !== null || reading.next === 'recall' || reading.next === 'boxLimit')
+  if (
+    reading.recall !== null ||
+    reading.photoWeak ||
+    reading.next === 'recall' ||
+    reading.next === 'boxLimit'
+  )
     return 'recall';
   return null;
 }

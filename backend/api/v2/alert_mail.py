@@ -255,7 +255,7 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
             lines.append(f"예상 사진 간격: {int(body['expectedIntervalSeconds'])}초")
     if kind == "drift_alert":
         metric = body.get("metric")
-        zone = f" (서버 시간대 {_plain(body['timeZone'], 64)})" if body.get("timeZone") else ""
+        zone = f" (현장 시간대 {_plain(body['timeZone'], 64)})" if body.get("timeZone") else ""
         lines.append(f"날짜: {_plain(body.get('day', ''), 20)}{zone}")
         lines.append(f"항목: {DRIFT_METRICS.get(metric, _plain(metric or '', 40))}")
         lines.append(f"값: {_percent(body.get('value'))} (허용 범위 {_percent(body.get('threshold'))} 이하)")

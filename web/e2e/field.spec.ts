@@ -28,8 +28,8 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
     /사람이 확인한 [\d,]+장 중 모델의 합격·불합격 판정을 뒤집은 사진은 [\d,]+장입니다/,
   );
   // 날짜 경계에 쓰는 서버의 시간대와 기준 시각을 밝힌다.
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  await expect(main).toContainText(`서버 시간대 ${zone} · 매일 0시 기준`);
+  const zone = 'Asia/Seoul'; // 시연 자료의 현장
+  await expect(main).toContainText(`현장 시간대 ${zone} · 매일 0시 기준`);
   await expect(main).not.toContainText('이 컴퓨터 시각');
   await expect(main.locator('select')).toHaveCount(0);
   // 알림: 새 날짜부터, 근거 사진과 보관하지 않은 사진 표시
@@ -50,13 +50,13 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
 });
 
 test.describe('변화 감지 · 하루 시작', () => {
-  test.use({ timezoneId: 'Asia/Seoul' });
+  test.use({ timezoneId: 'America/New_York' });
   test('서울에서 하루를 세는 시작 시각과 아직 끝나지 않은 마지막 날을 표시한다', async ({
     page,
   }) => {
     await page.goto(drift());
     await expect(page.locator('.drift-grid')).toContainText(
-      /서버 시간대 Asia\/Seoul · \d{4}-\d\d-\d\d부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다./,
+      /현장 시간대 Asia\/Seoul · \d{4}-\d\d-\d\d부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다./,
     );
     await page.locator('summary', { hasText: '허용 범위' }).click();
     await page.getByLabel('재검률', { exact: true }).fill('20.01');

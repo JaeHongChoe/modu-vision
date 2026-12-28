@@ -54,9 +54,9 @@ import time
 import zlib
 
 if __package__:
-    from . import restore_notices, upgrade_changes
+    from . import restore_notices, site_time, upgrade_changes
 else:
-    import restore_notices, upgrade_changes
+    import restore_notices, site_time, upgrade_changes
 
 KEPT = ".before-upgrade"       # in the data folder
 RUNTIMES = ".team-previous"    # in the checkout
@@ -1905,7 +1905,7 @@ def put_back(data, checkout, accepted=None):
                 restored = json.loads(receipt.read_bytes())
                 restored["finishedAt"] = exchanged.isoformat()
                 write_json(data / "backups" / RESTORED, restored)
-                notes.append(restore_notices.clock_notice(exchanged.astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")))
+                notes.append(restore_notices.clock_notice(site_time.text(exchanged, seconds=True, offset=True)))
                 receipt.unlink()
             except ValueError:
                 notes.append("마지막 복원의 기록을 읽을 수 없어 되돌리지 않았습니다. 지금의 기록을 그대로 둡니다.")

@@ -26,7 +26,7 @@ import sys
 import tarfile
 import tempfile
 
-from backend import product_version, service_environment, team_restore, upgrade_changes, upgrade_return
+from backend import product_version, service_environment, site_time, team_restore, upgrade_changes, upgrade_return
 from backend.backup_schedule import UPGRADE_NAME
 from backend.key_material import belong_together, certificate
 
@@ -278,7 +278,15 @@ def main(action, data, checkout, *rest):
     data, checkout = Path(data).resolve(), Path(checkout).resolve()
     if action == "list":
         for name, at, revision in available(data, checkout):
-            print(name, at, revision)
+            if "--display" not in rest:
+                print(name, at, revision)
+                continue
+            try:
+                instant = datetime.strptime(at, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+                shown = site_time.text(instant, seconds=True, offset=True)
+            except (ValueError, OverflowError):
+                shown = "시각 확인 불가"
+            print(name, revision, shown)
         return
     name, tools, *options = rest
     previous, told = prepare(data, checkout, name, Path(tools), "--keep-current-certificate" in options)

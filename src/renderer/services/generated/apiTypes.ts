@@ -5255,6 +5255,12 @@ export type ServerCertificate = {
   endsOn?: string | null;
 };
 
+export type ServerClock = {
+  timeZone: string;
+  now: string;
+  problem?: ZoneProblem | null;
+};
+
 export type ServerDiskReport = {
   bytes: DiskCategories;
   totalBytes: number;
@@ -6331,6 +6337,12 @@ export type ZeroEscapeCalibrateRequest = {
   source_task?: string | null;
 };
 
+export type ZoneProblem = {
+  kind: "unset" | "unknown";
+  setting: string;
+  zone: string;
+};
+
 export type backend__api__routes_label_suggestions__ReviewRequest = {
   decision: "accept" | "reject";
   candidate_ids?: Array<string>;
@@ -7070,6 +7082,7 @@ export interface ApiResponseBody {
   "PUT /api/v2/server/backups/keep": BackupControls;
   "POST /api/v2/server/backups/start": BackupControls;
   "GET /api/v2/server/certificate": ServerCertificate;
+  "GET /api/v2/server/clock": ServerClock;
   "GET /api/v2/server/copy-reports": CopyReports;
   "POST /api/v2/server/copy-reports/confirm": CopyReports;
   "GET /api/v2/server/copy-retention": CopyRetention;

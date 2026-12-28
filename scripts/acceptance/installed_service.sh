@@ -25,7 +25,7 @@ else
 fi
 failed=0
 # The installer's own word: it waits for the answer and fails without one.
-deploy/install-service --host 127.0.0.1 --port "$port" --origin "$origin" --self-signed 2>&1 | tee "$HOME/register.log" ||
+MV_TIMEZONE=Asia/Seoul deploy/install-service --host 127.0.0.1 --port "$port" --origin "$origin" --self-signed 2>&1 | tee "$HOME/register.log" ||
     { echo "FAILED: deploy/install-service returned an error"; failed=1; }
 code=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 30 --retry-delay 2 --retry-all-errors \
     --cacert "$MV_DATA/tls/server.crt" "$origin/health") || true

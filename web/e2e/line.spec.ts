@@ -204,7 +204,7 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await page.getByLabel('시작일').fill('2099-01-01');
   await page.getByRole('button', { name: '조회', exact: true }).click();
   await expect(
-    page.getByText(/서버 시간대 .* 기준으로 오늘은 \d{4}-\d{2}-\d{2}입니다/),
+    page.getByText(/현장 시간대 .* 기준으로 오늘은 \d{4}-\d{2}-\d{2}입니다/),
   ).toBeVisible();
   // 기간: yyyy-mm-dd만 받는다
   const queryBox = await page.getByRole('searchbox', { name: '검색어' }).boundingBox();

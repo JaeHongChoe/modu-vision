@@ -30,7 +30,7 @@ export const drift = {
   volume: {
     title: '검사량과 현재 판정',
     start: (day: string, zone: string) =>
-      `서버 시간대 ${zone} · ${day}부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다.`,
+      `현장 시간대 ${zone} · ${day}부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다.`,
     total: (count: number) => `${n(count)}장 검사`,
     perDay: (avg: number) => {
       if (avg > 0 && avg < 0.1) return '하루 평균 0.1장 미만';

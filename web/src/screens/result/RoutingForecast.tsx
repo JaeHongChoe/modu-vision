@@ -151,10 +151,13 @@ export function RoutingForecastBlock({
   modelId,
   variant,
   designationBlocked,
+  note,
   afterDesignation,
 }: {
   afterDesignation?: boolean;
   designationBlocked?: string;
+  /** 지정 창의 예상 맨 앞에 더할 한 문장 */
+  note?: string | null;
   projectId: string;
   modelId: string | null | undefined;
   variant: ForecastVariant;
@@ -173,6 +176,7 @@ export function RoutingForecastBlock({
     <ForecastView
       afterDesignation={afterDesignation}
       designationBlocked={designationBlocked}
+      note={note}
       forecast={query.data}
       variant={variant}
       titleId={titleId}
@@ -187,10 +191,13 @@ export function ForecastView({
   titleId,
   projectId,
   designationBlocked,
+  note,
   afterDesignation,
 }: {
   afterDesignation?: boolean;
+  /** 지정할 수 없는 이유. 지정 창은 위에서 이미 말하므로 예상에 다시 적지 않는다. */
   designationBlocked?: string;
+  note?: string | null;
   forecast: RoutingForecast;
   variant: ForecastVariant;
   titleId: string;
@@ -284,7 +291,7 @@ export function ForecastView({
           <strong>{holdNotice}</strong>
         </p>
       )}
-      {compact && designationBlocked && <p className="small">{designationBlocked}</p>}
+      {note && <p className="small">{note}</p>}
       {orientationNote && <p className="routing-daily">{orientationNote}</p>}
       {regionNote ? (
         <p className="routing-daily">{regionNote}</p>

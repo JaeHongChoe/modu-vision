@@ -14,8 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend.api.v2 import (decision_records, designation, field_evidence, inspection, line_answers, localization_gate,
-                            model_binding, store)
+from backend.api.v2 import (decision_records, designation, field_evidence, inspection, line_answers, listed_files,
+                            localization_gate, model_binding, store)
 from backend.engine.training_recipes import YOLOX_TINY_SHA256
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create
@@ -190,9 +190,16 @@ class Doors:
     def raised(self):
         self.api.patch(self.base, json={"reviewThreshold": RAISED}).raise_for_status()
 
+    def listed(self):
+        """The model in the list, once the files that the list reads behind its first answer are known (``listed_files``)."""
+        self.api.get(self.base + "/models").raise_for_status()
+        listed_files._reader.submit(lambda: None).result(timeout=15)
+        item, = self.api.get(self.base + "/models").raise_for_status().json()["items"]
+        return item
+
     def pages(self):
         """What the result page, the list and the preview of a designation say."""
-        listed, = self.api.get(self.base + "/models").raise_for_status().json()["items"]
+        listed = self.listed()
         said = [self.api.get(f"{self.model}/{page}").raise_for_status().json()["inspectionRefusal"]
                 for page in ("results", "designation-preview")]
         return {refusal and refusal["reason"] for refusal in (*said, listed["inspectionRefusal"])}
@@ -372,7 +379,7 @@ def test_other_files_do_not_speak_for_either_split(product):
     assert localization_gate.recorded_refusal(doors.project, MODEL, dict(review_threshold=RAISED)) is None
     assert doors.gate()["reason"] == localization_gate.MISSING
     assert designation.stored_pass_facts(doors.project, store.metadata(doors.project)[0], MODEL) is None
-    item, = doors.api.get(doors.base + "/models").raise_for_status().json()["items"]
+    item = doors.listed()
     assert item["modelUse"]["name"] == "평가 미측정"
     assert item["inspectionRefusal"] is None
     home, = doors.api.get("/api/v2/home").raise_for_status().json()["items"]
@@ -407,7 +414,7 @@ def test_damaged_independent_scores_are_not_a_weak_model(product):
     assert localization_gate.with_refusal(doors.project, config)["baseReason"] == localization_gate.MISSING
     assert localization_gate.recorded_refusal(doors.project, MODEL)["reason"] == "evaluation_unreadable"
     assert designation.stored_pass_facts(doors.project, store.metadata(doors.project)[0], MODEL) is None
-    item, = doors.api.get(doors.base + "/models").raise_for_status().json()["items"]
+    item = doors.listed()
     assert item["inspectionRefusal"]["reason"] == "evaluation_unreadable"
     home, = doors.api.get("/api/v2/home").raise_for_status().json()["items"]
     assert home["nextAction"] == "review_model"

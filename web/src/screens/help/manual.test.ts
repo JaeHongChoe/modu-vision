@@ -2162,7 +2162,7 @@ describe('화면 안의 사용 설명서', () => {
       backups.archive,
       backups.verified,
       ...Object.values(backups.result),
-      '브라우저 시간대로 초까지',
+      '현장 시간대로 초까지',
       '모델 폴더의 전체 파일 수',
       '시작 시각',
       '중단된 파일을 복구에 쓰지 마십시오.',

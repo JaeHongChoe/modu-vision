@@ -12,6 +12,7 @@ import { WarningBox } from '../../components/Warning';
 import { accepted, attemptTime, hasNewRound, useTestReceipt } from './useTestReceipt';
 import { deliveryHistory } from '../../messages.notify';
 import { line as L, webhookRefusal as refusal } from '../../messages.line';
+import { siteZone } from '../../domain/siteTime';
 import { AlertMail } from './AlertMailPanel';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 
@@ -407,9 +408,7 @@ function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
         <table className="data-table delivery-history">
           <thead>
             <tr>
-              <th scope="col">
-                {L.webhook.attemptTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}
-              </th>
+              <th scope="col">{L.webhook.attemptTime(siteZone())}</th>
               <th scope="col">{L.webhook.attemptKind}</th>
               <th scope="col">{L.webhook.attemptNo}</th>
               <th scope="col">{L.webhook.attemptResult}</th>

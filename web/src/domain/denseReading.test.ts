@@ -4,6 +4,7 @@ import {
   pretrainingBlocks,
   recordedPretraining,
   registrationHelps,
+  type DenseInput,
 } from './denseReading';
 import { inspectionBlock, pretrainedForbids, serverTrialOnly } from './nextStep';
 import { weak as W } from '../messages.weak';
@@ -52,10 +53,14 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
     expect(d?.weak).toBe(true);
   });
   it('검사할 수 있는지는 서버의 답을 따른다: 이 화면의 기준으로 다시 정하지 않는다', () => {
-    const read = (photo: [number, number], reason: 'few_located' | 'few_photos' | null) =>
+    const read = (
+      photo: [number, number],
+      reason: 'few_located' | 'few_photos' | null,
+      pretrainedWeights: DenseInput['pretrainedWeights'] = { used: true, reason: null },
+    ) =>
       denseReading({
         validationRecall: recall(photo, [21, 51]),
-        pretrainedWeights: { used: true, reason: null },
+        pretrainedWeights,
         inspectionRefusal: reason && { reason },
       });
     // 측정한 모델: 불량 사진 43장 중 16장
@@ -63,6 +68,14 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
     expect(inspectionBlock(read([40, 43], 'few_located'))).toBe('recall');
     expect(read([40, 43], 'few_located')?.recall).toBe('low');
     expect(inspectionBlock(read([16, 43], null))).toBe(null);
+    // 사전 학습 없이 학습해 다음 할 일이 파일이나 설정이어도 서버가 거절한 모델로는 검사를 시작하지 않는다
+    for (const cause of ['server_disabled', 'disabled', 'hash_mismatch', null]) {
+      const scratch = { used: false, reason: cause };
+      expect(inspectionBlock(read([16, 43], 'few_photos', scratch))).toBe('recall');
+      expect(serverTrialOnly(read([16, 43], 'few_photos', scratch))).toBe(false);
+      expect(inspectionBlock(read([16, 43], null, scratch))).toBe(null);
+      expect(serverTrialOnly(read([16, 43], null, scratch))).toBe(true);
+    }
   });
   it('회전 박스 전용 실험 모델은 위치 적중률과 관계없이 운영할 수 없으며 사전 학습을 켜라고 하지 않는다', () => {
     const config = {

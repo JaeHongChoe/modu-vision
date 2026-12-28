@@ -24,7 +24,7 @@ it('오늘 집계와 같은 서버 날짜로 마지막 사진과 연속 중복 �
   expect(alerts[0]?.text).toContain('2026-11-30 21:12');
   for (const alert of alerts) {
     expect(alert.text).toContain('마지막 사진 · 2026-11-30 21:14');
-    expect(alert.text).toContain('서버 시간대 UTC-06:00');
+    expect(alert.text).toContain('현장 시간대 UTC-06:00');
   }
   expect(inputAlerts(status)[0]?.text).toContain('2026-12-01 03:14 (UTC)');
 });

@@ -61,7 +61,7 @@ mkdir -p "$data/backups"
 stage=$(mktemp -d)  # not in the data folder: the service can write there, and tools run from here
 tools="$stage/tools"
 mkdir "$tools"
-tool_files=(service_environment.py kept_line_photos.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
+tool_files=(site_time.py service_environment.py kept_line_photos.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
 kept="$data/.before-upgrade"
 way="$checkout/.team-previous"  # the tools of a return: the server cannot write there
 
@@ -313,6 +313,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 if [[ $mode != upgrade ]]; then
+    zone_file=${MODU_SERVICE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env}
+    if [[ -f $zone_file && -x deploy/site-zone ]]; then
+        zone=$(deploy/site-zone --value "$zone_file")
+        if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
+    fi
     if [[ -n $from ]]; then
         if [[ -n $(git status --porcelain) ]]; then
             echo "설치 폴더에 직접 고친 파일이 있습니다. 옮기거나 되돌린 뒤 다시 실행하십시오." >&2
@@ -326,14 +331,14 @@ if [[ $mode != upgrade ]]; then
         echo "되돌리기용 사본이 없습니다." >&2
         [[ $mode == return ]] || exit 1
         unpack HEAD
-        backups=$(of_release backend.return_from_backup list "$data" "$checkout")
+        backups=$(of_release backend.return_from_backup list "$data" "$checkout" --display)
         if [[ -z $backups ]]; then
             echo "이전 버전으로 되돌릴 수 있는 업그레이드 전 백업도 없습니다: $data/backups" >&2
             exit 1
         fi
         echo "업그레이드 전 백업에서 사본을 다시 만들 수 있습니다. 서비스는 멈추지 않습니다. 다음 중 하나를 실행하십시오." >&2
-        while read -r name at revision; do
-            echo "  $at UTC · 이전 버전 $revision"
+        while read -r name revision at; do
+            echo "  $at · 이전 버전 $revision"
             echo "  MV_DATA=$(printf %q "$data") $(printf %q "$self") --return --from-backup $name $(printf %q "$checkout") $(printf %q "$controller")"
         done <<< "$backups" >&2
         exit 1
@@ -408,6 +413,20 @@ for option in ANOMALY RFDETR_OBB OCR_TRAIN ENHANCEMENT OCR OCR_SERVER; do
     name=MV_ENABLE_$option
     if [[ ${!name} == 1 ]]; then options+=" $name"; fi
 done
+# The zone of the site, while a person can still answer. Without a terminal an empty value stays and the end says so.
+zone= zone_missing=0 zone_file=${MODU_SERVICE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env}
+if [[ -f $zone_file && $(sed -n 's/^MV_DATA=//p' "$zone_file" | tail -n 1 | xargs -rd '\n' realpath -m --) == "$data" ]] &&
+        git show "$next:deploy/site-zone" > "$stage/site-zone" 2>/dev/null; then
+    zone=$(bash "$stage/site-zone" --value "$zone_file")
+    if [[ -z $zone && -z ${MV_TIMEZONE:-} && ( ! -t 0 || ! -t 2 || ${MV_YES:-0} == 1 ) ]]; then
+        zone_missing=1
+    elif [[ -z $zone ]]; then
+        zone=$(bash "$stage/site-zone")
+        bash "$stage/site-zone" --write "$zone_file" "$zone"
+        echo "서비스 환경 파일에 비어 있던 현장 시간대를 적었습니다: MV_TIMEZONE=$zone"
+    fi
+fi
+if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
 echo "새 버전을 설치할 구성: 학습 장치 $MV_DEVICE · 선택 구성${options:- 없음}"
 
 precheck() {
@@ -527,4 +546,19 @@ if compgen -G ".team-backend/lib/python3*/site-packages/tensorrt_libs" >/dev/nul
 fi
 echo "라인 입력을 열어도 됩니다. 업그레이드 확인이 남은 프로젝트는 확인이 끝날 때까지 판정 대신 503(upgrade_check_running)으로 답합니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
 return_command "$checkout/deploy/upgrade" ""
+# The installer's own time of the daily backup means the clock of the site. A time somebody chose stays.
+timer=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modu-team-backup.timer
+if [[ -n $zone && -f /usr/share/zoneinfo/$zone && -f $timer ]] && grep -qxF 'OnCalendar=*-*-* 03:00:00' "$timer"; then
+    if ! sed -i "s|^OnCalendar=\*-\*-\* 03:00:00\$|& $zone|" "$timer"; then
+        echo "예약 백업의 시각을 현장 시간대로 고쳐 쓰지 못했습니다: $timer" >&2
+    elif ! systemctl --user daemon-reload; then
+        echo "예약 백업의 시각을 현장 시간대로 고쳐 적었지만 systemd가 파일을 다시 읽지 못했습니다. 다음 명령을 실행하십시오: systemctl --user daemon-reload" >&2
+    fi
+fi
+if ((zone_missing)); then
+    clock=$(bash "$stage/site-zone" --machine) || clock=
+    echo "현장 시간대가 정해지지 않아 서버 시계의 시간대${clock:+($clock)}로 표시하고 있습니다. 서비스 환경 파일에 MV_TIMEZONE을 적고 서비스를 다시 시작하십시오."
+fi
+# Only the service manager knows when the backup runs now. Asked at every upgrade of an installation with a service.
+if [[ -f $stage/site-zone ]]; then bash "$stage/site-zone" --backup "$zone" || true; fi
 if [[ -n $alert_notice ]]; then echo "$alert_notice"; fi

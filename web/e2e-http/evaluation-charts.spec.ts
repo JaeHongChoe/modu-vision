@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { join } from 'node:path';
 import type { EvaluationCharts } from '../src/api/generated';
 import { thresholdPercent } from '../src/domain/thresholdText';
-import { fixture } from './site-helpers';
+import { fixture, holdResults } from './site-helpers';
 
 // 진짜 백엔드의 판정 기준 미리 보기. 분류는 학습 없이 저장한 모델 파일과 검증 점수를 쓰고 사진은 실제로 가져온 합성 PNG다.
 // 검출은 판정 기준을 바꾸면 서버가 검출기로 검증 사진을 다시 판정하므로, 실행할 검출기가 없는 이 모델은 미리 보기와 저장 막음만 본다.
@@ -240,8 +240,13 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   const slider = card(page).getByRole('slider', { name: '판정 기준' });
   await slider.press('End');
   await card(page).getByRole('button', { name: '판정 기준 저장…' }).click();
+  // 새 기준의 결과를 아직 읽는 동안에도 저장되었음을 바로 알리고, 그동안 막대는 움직이지 않는다
+  const release = await holdResults(page);
   await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  await expect(slider).toBeDisabled();
+  release();
+  await expect(slider).toBeEnabled();
   const res = await request.get(`/api/v2/projects/${id}/models/${model}/results`);
   await expect(res).toBeOK();
   expect((await res.json()).evaluationFacts).toMatchObject({

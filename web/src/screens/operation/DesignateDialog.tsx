@@ -328,12 +328,13 @@ function Body({
     !preview.pretrainedRequired && preview.inspectionRefusal
       ? `${preview.inspectionRefusal.message} ${M.dialog.notDesignated}`
       : null;
-  // 사전 학습을 지원하지 않는 회전 모델은 지정도 할 수 없다. 승인 가능한 회전 모델과 구분한다.
-  const blockedForecast = preview.pretrainedRequired
-    ? pretraining === 'unsupported' && holdReason !== 'rotated_pass_not_offered'
-      ? `${routingHold('rotated_pass_not_offered')} ${pretrainedAdvice}`
-      : pretrainedAdvice
-    : (refusal ?? undefined);
+  // 지정할 수 없는 이유는 이 창이 위에서 한 번 말한다. 사전 학습을 지원하지 않는 회전 모델이면 예상에는 자동 합격이 없다는 것만 더한다.
+  const rotatedNote =
+    preview.pretrainedRequired &&
+    pretraining === 'unsupported' &&
+    holdReason !== 'rotated_pass_not_offered'
+      ? routingHold('rotated_pass_not_offered')
+      : null;
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const unsuitable = preview.warning === 'classification_not_usable';
   const unreadWarning = preview.warning === 'results_unreadable';
@@ -914,7 +915,10 @@ function Body({
               projectId={projectId}
               modelId={preview.modelId}
               variant="dialog"
-              designationBlocked={blockedForecast}
+              designationBlocked={
+                preview.pretrainedRequired ? pretrainedAdvice : (refusal ?? undefined)
+              }
+              note={rotatedNote}
             />
           )}
         </div>

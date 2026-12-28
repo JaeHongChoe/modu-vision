@@ -225,6 +225,9 @@ class TeamAccess:
                     "object-src 'none'; base-uri 'self'"
                 )
                 h['Referrer-Policy'] = 'same-origin'
+                if path.startswith('/api/session/'):
+                    from backend import site_time
+                    h[site_time.HEADER] = site_time.zone_name()
             await send(message)
 
         async def reject(status, ended=None, code=None):

@@ -34,7 +34,7 @@ export const trends = {
   back: '운영 현황으로',
   period: '기간',
   periods: { 7: '7일', 30: '30일', 90: '90일', 365: '1년' } as Record<number, string>,
-  zone: (zone: string) => `서버 시간대 ${zone} · 매일 0시 기준`,
+  zone: (zone: string) => `현장 시간대 ${zone} · 매일 0시 기준`,
   grain: {
     day: '날마다 묶었습니다.',
     week: '주마다(월요일 시작) 묶었습니다. 첫 주와 마지막 주에는 조회 기간에 해당하는 날만 포함합니다.',

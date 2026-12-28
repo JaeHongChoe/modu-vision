@@ -18,6 +18,7 @@ import {
   backend,
   call,
   confirmScratchStart,
+  holdResults,
   resultWhileMoving,
   token,
 } from './site-helpers';
@@ -468,8 +469,10 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await change.getByRole('button', { name: '취소' }).click();
   await expect(change).toBeHidden();
   await page.getByRole('button', { name: '기준 저장' }).click();
+  const release = await holdResults(page); // 저장 알림은 새 결과를 기다리지 않는다
   await change.getByRole('button', { name: '변경한 기준 저장' }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  release();
   await expect
     .poll(
       async () =>
