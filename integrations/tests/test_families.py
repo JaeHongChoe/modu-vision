@@ -17,6 +17,8 @@ import enip
 import melsec
 import xgt
 from families import FamilyServer, open_family
+from gateway import Config
+from line_platform import COMMAND_WORDS, STATUS_WORDS
 
 
 def rx(receive, pieces, *args):
@@ -290,33 +292,53 @@ def test_eip_reply_with_another_sender_context_is_refused():
 def test_gateway_link_reads_commands_and_never_writes_them(mode):
     async def body():
         server = await FamilyServer(mode).start()
-        server.command(41, 7)
+        server.command(41, 7, 3, 9, 1, 12, 12, 0, 1)
         async with open_family(mode, "127.0.0.1", server.port) as link:
-            assert await link.read() == [41, 7]
-            server.command(42, 8)  # the ladder moves between the gateway's read and write
-            await link.write([41, 0, 1, 5, 0, 0xABCD, 1, 2, 3, 4, 5, 6, 0xFFFF])
-            assert server.commands() == [42, 8]
-            assert server.status() == [41, 0, 1, 5, 0, 0xABCD, 1, 2, 3, 4, 5, 6, 0xFFFF]
+            assert await link.read() == [41, 7, 3, 9, 1, 12, 12, 0, 1]
+            server.command(42, 8, 3, 10, 1, 13, 13, 0, 1)  # the ladder moves between the gateway's read and write
+            await link.write([41, 0, 1, 5, 0, 0xABCD, 1, 2, 3, 4, 5, 6, 0xFFFF, 3, 9, 2, 77, 77])
+            assert server.commands() == [42, 8, 3, 10, 1, 13, 13, 0, 1]
+            assert server.status() == [41, 0, 1, 5, 0, 0xABCD, 1, 2, 3, 4, 5, 6, 0xFFFF, 3, 9, 2, 77, 77]
         await server.stop()
     asyncio.run(body())
 
 
 @pytest.mark.parametrize("mode,command,status", [
-    ("melsec-3e", "W100", "W110"), ("melsec-3e", "M1600", "M1632"), ("melsec-3e-ascii", "R500", "ZR600"),
+    ("melsec-3e", "W100", "W109"), ("melsec-3e", "M1600", "M1744"), ("melsec-3e-ascii", "R500", "ZR509"),
     ("xgt-fenet", "%MB0", "%MB100"), ("ethernet-ip", "Cell_Command", "Cell_Status")])
 def test_gateway_link_uses_the_configured_addresses(mode, command, status):
     async def body():
         server = FamilyServer(mode, command=command, status=status)
         if mode == "ethernet-ip":
-            server.plc.tags = {command: enip.Tag("INT", 2), status: enip.Tag("INT", 13)}
+            server.plc.tags = {command: enip.Tag("INT", COMMAND_WORDS), status: enip.Tag("INT", STATUS_WORDS)}
         await server.start()
-        server.command(9, 3)
+        server.command(*range(9, 9 + COMMAND_WORDS))
         async with open_family(mode, "127.0.0.1", server.port, command=command, status=status) as link:
-            assert await link.read() == [9, 3]
-            await link.write(list(range(13)))
-        assert server.status() == list(range(13))
+            assert await link.read() == list(range(9, 9 + COMMAND_WORDS))
+            await link.write(list(range(STATUS_WORDS)))
+        assert server.status() == list(range(STATUS_WORDS))
+        assert server.commands() == list(range(9, 9 + COMMAND_WORDS))   # nothing of it was written over
         await server.stop()
     asyncio.run(body())
+
+
+@pytest.mark.parametrize("mode,command,status,shared", [
+    ("melsec-3e", None, None, False), ("melsec-3e", "D100", "D102", True),    # the map of the version before
+    ("melsec-3e", "D100", "D108", True), ("melsec-3e", "D118", "D100", False), ("melsec-3e", "D117", "D100", True),
+    ("melsec-3e", "D100", "W64", False), ("melsec-3e-ascii", "R500", "ZR508", True),
+    ("melsec-3e", "M1600", "M1728", True), ("melsec-3e", "B0", "B90", False),
+    ("xgt-fenet", None, None, False), ("xgt-fenet", "%DB200", "%DB204", True), ("xgt-fenet", "%DB200", "%DB216", True), ("xgt-fenet", "%DB200", "%MB204", False),
+    ("ethernet-ip", None, None, False), ("ethernet-ip", "Line", "LINE", True)])
+def test_command_and_status_never_share_a_word(tmp_path, mode, command, status, shared):
+    """A site file of the version before, with its two command words, is refused instead of written over."""
+    def config():
+        return Config(mode, "localhost", 5000, "https://localhost/infer", spool=str(tmp_path), command=command, status=status)
+
+    if shared:
+        with pytest.raises(ValueError, match="겹칩니다"):
+            config()
+    else:
+        config()
 
 
 def test_bit_device_word_access_must_start_on_sixteen():

@@ -100,7 +100,7 @@ export const firstLogin = {
 /** 역할에 따라 줄인 오늘 화면 */
 export const limitedHome = {
   noCreate:
-    '이 계정은 검사자·라벨러·보기 전용 역할만 받아 새 검사를 만들지 않습니다. 새 프로젝트가 필요하면 담당자나 관리자에게 요청하십시오.',
+    '이 계정은 검사자·라벨러·보기 전용 역할만 받아 프로젝트를 만들 수 없습니다. 새 프로젝트가 필요하면 담당자나 관리자에게 요청하십시오.',
   /** 단일 사용자 설치: 맡기 없이 바로 확인한다 */
   start: '확인 시작',
   startAria: (kind: string, project: string) =>
@@ -166,6 +166,9 @@ export const userList = {
   reload: '목록 새로 고침',
   changeSpace:
     '서버 저장 공간이 부족해 계정 변경 결과를 확인할 수 없습니다. 직접 정리할 수 없으면 설치 관리자에게 공간 확보를 요청하십시오. 공간을 확보한 뒤 ‘목록 새로 고침’으로 계정 상태를 확인하십시오.',
+  serverAction: '서버 자동 처리',
+  browsers: 'Microsoft Edge 또는 Google Chrome에서 사용하십시오.',
+  identityFailed: '로그인한 계정을 확인할 수 없어 변경 요청을 보내지 않았으니 다시 시도하십시오.',
   unknown: '계정 변경 결과를 확인하지 못했습니다. ‘목록 새로 고침’으로 계정 상태를 확인하십시오.',
   target: (name: string) => `대상은 ‘${name}’ 계정입니다.`,
   resetTitle: '본인 계정의 비밀번호를 재설정하시겠습니까?',

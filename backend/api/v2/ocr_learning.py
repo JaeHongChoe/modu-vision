@@ -210,8 +210,8 @@ def fine_tune(project_id: str, model_id: str, request: Request, body: Tune):
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
     recipe = family.read(project, model_id)
-    python = os.getenv("MODU_OCR_TRAIN_PYTHON")
-    if not python or not Path(python).is_file():
+    python = family.training_engine()
+    if not python:
         raise ApiV2Error(409, "ocr_engine_unavailable", "OCR 학습 환경을 설치하십시오.")
     if (
         recipe.get("automatic")
@@ -261,9 +261,9 @@ def train(project, model_id, body, model, recipe, python, stop):
             rows, manifest = [], []
             groups = {"fit": [], "audit": []}
             from . import model_manifests
-            for key, (photo, texts) in accepted(
-                project, model_id, model_manifests.model_state(project, model)
-            ):
+            confirmed = accepted(project, model_id, model_manifests.model_state(project, model))
+            model_manifests.prove_originals(project, [photo for _, (photo, _) in confirmed])
+            for key, (photo, texts) in confirmed:
                 if stop.is_set():
                     raise InterruptedError
                 if key in recipe.get("calibrationPhotos", []):
@@ -371,7 +371,9 @@ def score_current(project, model_id, parent, photos):
     from backend.engine.ocr_train import distance
     from . import model_manifests
     crops = characters = edits = exact = 0
-    for digest, (photo, truth) in accepted(project, parent, {"photos": photos}):
+    rows = accepted(project, parent, {"photos": photos})
+    model_manifests.prove_originals(project, [photo for _, (photo, _) in rows])
+    for digest, (photo, truth) in rows:
         data = model_manifests.object_path(project, digest).read_bytes()
         prediction = family.prediction(project, model_id, data, photo["name"])
         readings = prediction.get("readings", [])
@@ -387,6 +389,13 @@ def score_current(project, model_id, parent, photos):
                 wholeStringAccuracy=exact/crops if crops else None)
 
 
+def comparison_digest(jobs, model):
+    # A pretrained reader's baseline is the before score saved by its tuned child.
+    source = model if jobs[model].get("ocrTune") else next(
+        (child for child in jobs if jobs[child].get("parent") == model), None)
+    return jobs.get(source, {}).get("manifestDigest")
+
+
 def compare(request, project, models):
     if len(set(models)) != len(models):
         raise ApiV2Error(422, "invalid_models", "서로 다른 모델을 선택하십시오.")
@@ -398,10 +407,7 @@ def compare(request, project, models):
     children = [r for r in recipes.values() if r.get("splitDigest")]
     digests, cohorts, transcripts = [], [], []
     for mid in models:
-        # A pretrained reader's baseline is the before score saved by its tuned child.
-        source = mid if jobs[mid].get("ocrTune") else next(
-            (c for c in models if jobs[c].get("parent") == mid), None)
-        digest = jobs.get(source, {}).get("manifestDigest")
+        digest = comparison_digest(jobs, mid)
         if not digest:
             raise ApiV2Error(409, "different_split", "같은 시험 자료의 평가 기록이 없습니다.",
                              details={"comparability": "not_comparable"})
