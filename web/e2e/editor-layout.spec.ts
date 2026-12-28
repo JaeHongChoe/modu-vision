@@ -114,6 +114,10 @@ for (const [width, height] of SIZES)
         const v = page.locator('.det-main .zs-viewport');
         await expect(v).toBeVisible();
         await expect.poll(() => v.getAttribute('data-zoom')).not.toBeNull();
+        if (assistant && width === 1366) {
+          await page.locator('.assistant-toggle').click();
+          await expect(page.locator('.ap-scrim')).toBeVisible();
+        }
         await expectStillEditor(page, 'box');
         const m = await measure(page, '.det-main .zs-viewport');
         await capture(page, `box-${width}-${assistant ? 'asst' : 'plain'}`);
@@ -130,6 +134,7 @@ for (const [width, height] of SIZES)
         await newProject(page, '불량 영역 분할', '배치 시험');
         const mask = page.getByRole('application', { name: /마스크 편집 영역/ });
         await expect(mask).toHaveAttribute('aria-busy', 'false', { timeout: 15_000 });
+        if (assistant && width === 1366) await page.locator('.assistant-toggle').click();
         await expectStillEditor(page, 'mask');
         const m = await measure(page, '.det-main .zs-viewport');
         await capture(page, `mask-${width}-${assistant ? 'asst' : 'plain'}`);
@@ -150,6 +155,7 @@ for (const [width, height] of SIZES)
         await newProject(page, '문자 읽기', '배치 시험');
         const stage = page.getByRole('application', { name: /참조 사진 위의 영역 편집/ });
         await expect(stage).toBeVisible();
+        if (assistant && width === 1366) await page.locator('.assistant-toggle').click();
         const m = await measure(page, '.region-stage');
         await capture(page, `text-${width}-${assistant ? 'asst' : 'plain'}`);
         expect(m.overflow.page).toBeLessThanOrEqual(0);
@@ -163,8 +169,8 @@ for (const [width, height] of SIZES)
     });
   }
 
-test.describe('1366×768 접는 칸', () => {
-  test.use({ viewport: { width: 1366, height: 768 } });
+test.describe('1367×768 접는 칸', () => {
+  test.use({ viewport: { width: 1367, height: 768 } });
   test.beforeEach(({ page }) => openAssistant(page, true));
 
   test('도우미가 열리면 양옆 칸이 띠로 접히고, 펼치면 연 채로 기억한다', async ({ page }) => {

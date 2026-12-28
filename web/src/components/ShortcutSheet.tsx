@@ -175,7 +175,19 @@ export function ShortcutButton() {
           aria-keyshortcuts="?"
           hidden={!entry}
         >
-          <kbd aria-hidden="true">?</kbd>
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <rect x="1.5" y="5" width="21" height="14" rx="2" />
+            <path d="M5 9h.2M8.5 9h.2M12 9h.2M15.5 9h.2M19 9h.2M5 12h.2M8.5 12h.2M12 12h.2M15.5 12h.2M19 12h.2M8 15h8" />
+          </svg>
           <span className="shortcut-btn-text">{M.button}</span>
         </button>
       </Dialog.Trigger>

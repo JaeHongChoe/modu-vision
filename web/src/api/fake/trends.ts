@@ -2,6 +2,8 @@ import { searchText } from '../../domain/searchText';
 import type { DecisionRecord, OperationTrends, ParetoItem, TrendDay } from '../generated';
 import type { DecisionSearchQuery, TrendsApi } from '../trends';
 import { ApiError } from '../types';
+import { operationBound } from '../../domain/operationTime';
+import { siteDay, siteZone } from '../../domain/siteTime';
 import { rng } from './photoArt';
 
 /**
@@ -26,19 +28,13 @@ const YEAR = 366;
 /** 오늘부터 거꾸로 세어 7일마다 쉬는 날의 자리 (3, 10, 17…일 전). 그 전날은 적게 검사한다 */
 const REST_AGE = 3;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-function localDay(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function dayList(n: number): string[] {
-  const today = new Date();
-  return Array.from({ length: n }, (_, i) => {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1 - i));
-    return localDay(d);
-  });
+/** 현장 시간대의 오늘부터 거꾸로 n일 */
+export function dayList(n: number): string[] {
+  const today = Date.parse(siteDay(new Date()) + 'T00:00:00Z');
+  return Array.from({ length: n }, (_, i) =>
+    new Date(today - (n - 1 - i) * 86_400_000).toISOString().slice(0, 10),
+  );
 }
 
 function seedOf(id: string): number {
@@ -153,8 +149,10 @@ function recordsOf(id: string, model: string, lastMiss: string | null): Decision
   const days = dayList(24);
   days.forEach((day, d) => {
     for (let k = 0; k < 36; k++) {
-      const at = new Date(day + 'T08:00:00');
-      at.setMinutes(at.getMinutes() + k * 13);
+      // 현장의 그날 08:00부터 13분 간격
+      const at = new Date(
+        Date.parse(operationBound(day, false, siteZone())!) + (8 * 60 + k * 13) * 60_000,
+      );
       const roll = r();
       const failed = roll < 0.08;
       const held = !failed && roll < 0.4;
@@ -239,7 +237,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
       const urls = deps.photoUrls(id);
       const records = model && !empty ? recordsOf(id, model, lastMiss) : [];
       return {
-        timeZone: zone(),
+        timeZone: siteZone(),
         start: window[0]?.day ?? '',
         end: window.at(-1)?.day ?? '',
         activeModelId: model,

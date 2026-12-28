@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partImage, writeSegmentationSet } from './images';
-import { api, call, trainFast, until, upload } from './site-helpers';
+import { api, call, confirmScratchStart, trainFast, until, upload } from './site-helpers';
 import type { ModelComparison } from '../src/api/training';
 
 test('분할의 실험용 패치 모델은 사전 학습 파일을 썼더라도 승인 기록이 없으면 지정할 수 없다', async ({
@@ -19,6 +19,7 @@ test('분할의 실험용 패치 모델은 사전 학습 파일을 썼더라도 
     readdirSync(dir).map((name) => ({ name, buffer: readFileSync(join(dir, name)) })),
   );
   await page.goto(`/p/${id}/train/advanced/settings`);
+  await confirmScratchStart(page);
   const main = page.getByRole('main');
   await main.getByText(/실험용 모델 \d+개 보기/).click();
   await main.getByRole('radio', { name: /원본 패치 경량형/ }).check({ force: true });
@@ -204,6 +205,7 @@ test('원본 패치 합성 변화가 너무 작으면 설정을 다시 열어 �
   );
   const path = `/projects/${id}`;
   await api(`${path}/training`, {
+    confirmations: ['pretrained_required'],
     advanced: {
       model: 'patch_resnet18',
       epochs: 1,
@@ -246,6 +248,7 @@ test('원본 패치 합성 변화가 너무 작으면 설정을 다시 열어 �
   const started = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith(`${path}/training`),
   );
+  await confirmScratchStart(page);
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
   expect((await started).ok()).toBe(true);
   const retried = await waitForTraining();
@@ -293,8 +296,8 @@ for (const task of ['classification', 'segmentation'] as const) {
       await main.getByLabel('불량 종류 이름').fill('얼룩');
       await main.getByRole('button', { name: '저장', exact: true }).first().click();
     } else {
-      await expect(main).toContainText('양품에 해당하는 정상 이름표를 지정하십시오.');
-      await main.getByLabel('정상 이름표', { exact: true }).selectOption({ label: '양품' });
+      await expect(main).toContainText('양품 이름표를 지정하십시오.');
+      await main.getByLabel('양품 이름표', { exact: true }).selectOption({ label: '양품' });
     }
     await expect(setup).toBeEnabled();
     await expect(main).toContainText('기본 학습에는 실제 불량 사진이 필요합니다.');
@@ -312,6 +315,7 @@ for (const task of ['classification', 'segmentation'] as const) {
     await expect(mode).toBeFocused();
     if (task === 'segmentation')
       await expect(main.getByLabel('합성할 불량의 이름표')).toHaveValue('얼룩');
+    await confirmScratchStart(page);
     await expect(start).toBeEnabled();
     await main.getByRole('radio', { name: /^사용 안 함/ }).check();
     await expect(start).toBeDisabled();
@@ -339,7 +343,7 @@ for (const task of ['classification', 'segmentation'] as const) {
       (p) => p.lastTraining?.state === 'failed' || p.lastTraining?.state === 'done',
       360_000,
     );
-    expect(saved.lastTraining?.state).toBe('done');
+    expect(saved.lastTraining?.state, JSON.stringify(saved.lastTraining)).toBe('done');
     expect(saved.activeModelId).toBeNull();
     const result = await api<{
       synthesisCounts: { realDefectPhotos: number; syntheticDefects: number };
@@ -372,8 +376,10 @@ for (const task of ['classification', 'segmentation'] as const) {
           dialog.getByRole('row', { name: new RegExp('^' + label) }).getByRole('cell'),
         ).toHaveText(text);
       }
-      await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
-      await expect(dialog).toContainText('지정 사유를 적으십시오.');
+      await expect(
+        dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+      ).toBeDisabled();
+      await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
       await dialog.getByRole('button', { name: '취소' }).click();
       expect(await api(path)).toMatchObject({ activeModelId: null });
     } else {

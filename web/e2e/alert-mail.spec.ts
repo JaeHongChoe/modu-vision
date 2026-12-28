@@ -16,14 +16,14 @@ const noOverflow = async (page: Page, width: number) =>
 test('메일 알림: 받을 주소를 저장하고 시험 메일을 보낸 뒤 끈다', async ({ page }) => {
   await page.goto('/admin/line-keys?fake=fast');
   const mail = card(page);
-  await expect(mail.getByRole('heading', { name: '메일 알림' })).toBeVisible();
+  await expect(mail.getByRole('heading', { name: '통보(메일)' })).toBeVisible();
   // 중계 서버는 서비스 환경이 정하고 화면은 읽기만 한다. 암호는 어디에도 보이지 않는다.
   const server = mail.getByRole('definition').first();
   await expect(server).toHaveText('mail-relay.plant.test:587');
   await expect(mail).toContainText('STARTTLS (인증서 확인)');
   await expect(mail).toContainText('메일 중계 서버는 설치 관리자가 서비스 환경에서 정합니다.');
   await expect(mail.getByRole('button', { name: '시험 메일 보내기' })).toBeDisabled();
-  await expect(mail.getByRole('button', { name: '메일 알림 끄기' })).toBeDisabled();
+  await expect(mail.getByRole('button', { name: '메일 통보 끄기' })).toBeDisabled();
   await expect(mail.getByRole('button', { name: '받을 주소 저장' })).toBeDisabled();
   await expect(mail.getByText('아직 메일을 보낸 기록이 없습니다.')).toBeVisible();
 
@@ -65,13 +65,13 @@ test('메일 알림: 받을 주소를 저장하고 시험 메일을 보낸 뒤 �
     '실패: 중계 서버에 연결하지 못했습니다',
   );
 
-  await mail.getByRole('button', { name: '메일 알림 끄기' }).click();
+  await mail.getByRole('button', { name: '메일 통보 끄기' }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
   await dialogHelp(page, '유지', '메일-알림');
-  await offDialog.getByRole('button', { name: '메일 알림 끄기', exact: true }).click();
-  await expect(mail.getByText('메일 알림을 껐습니다.')).toBeVisible();
+  await offDialog.getByRole('button', { name: '메일 통보 끄기', exact: true }).click();
+  await expect(mail.getByText('메일 통보를 껐습니다.')).toBeVisible();
   await expect(mail.getByRole('definition').filter({ hasText: /^꺼짐$/ })).toBeVisible();
   await expect(field).toHaveValue('');
   await expect(mail.getByRole('button', { name: '시험 메일 보내기' })).toBeDisabled();

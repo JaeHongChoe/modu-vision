@@ -1,5 +1,13 @@
 import { inspectionTask } from '../../domain/tasks';
-import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from 'react';
 import { Link, useBlocker, useParams } from 'react-router-dom';
 import { useApi, usePhotoPage, useProject } from '../../api';
 import { storageWarning } from '../../api/errors';
@@ -49,6 +57,7 @@ import { saveState as S } from '../../messages.editor';
 import { region as M } from '../../messages.region';
 import { usePageTitle } from '../../usePageTitle';
 import { usePersonName } from '../TeamSession';
+import { useFitHeight } from './useFitHeight';
 import './region.css';
 
 type Tool = 'select' | 'includeRect' | 'includePolygon' | 'excludeRect' | 'excludePolygon';
@@ -72,7 +81,7 @@ const PHOTO_PAGE = 120;
 /**
  * 검사 영역 설정 (프로젝트 설정 → 검사 영역). 공통 사진 뷰어 위에 검사 영역과 제외 영역을 그린다.
  * 저장한 영역은 학습·평가·검사·라인 판정·모델 패키지에 똑같이 적용되고, 영역을 바꾸면 운영 모델은 다시 평가할 때까지
- * 자동 합격을 보류한다. 영역 밖의 불량은 기본으로 재검으로 보낸다.
+ * 자동 합격을 보류한다. 가린 곳이 있으면 자동 합격이 없다. 영역 밖의 불량은 기본으로 재검으로 보낸다.
  */
 export function RegionSetup() {
   const { projectId = '' } = useParams();
@@ -87,7 +96,13 @@ export function RegionSetup() {
       </Link>
       <p className="eyebrow">{project.data?.name}</p>
       <PageHeading>{M.title}</PageHeading>
-      <p className="lead">{M.lead}</p>
+      {state.data?.supported ? (
+        <Legend
+          classification={project.data?.task === 'goodbad' || project.data?.task === 'kinds'}
+        />
+      ) : (
+        <p className="lead">{M.lead}</p>
+      )}
     </div>
   );
   if (state.isPending || project.isPending) return <LoadingBlock />;
@@ -141,6 +156,9 @@ function Editor({
   refetch: () => void;
   classification: 'goodbad' | 'kinds' | null;
 }) {
+  const layout = useRef<HTMLDivElement>(null);
+  const options = useRef<HTMLDivElement>(null);
+  useFitHeight(layout, { reserve: 8 });
   const site = useApi().site;
   const toast = useToast();
   // 초안은 편집을 시작한 판에 묶는다. 서버에서 새 판을 받아도
@@ -164,8 +182,23 @@ function Editor({
   const [showProblems, setShowProblems] = useState(false);
   const gesture = useRef<Gesture | null>(null);
   const save = useSetInspectionRegion(projectId);
+  useLayoutEffect(() => {
+    if (layout.current) layout.current.inert = save.isPending;
+  }, [save.isPending]);
   const edit = state.canEdit;
   const dirty = !sameDraft(draft, saved);
+
+  // 목록만 움직인다. 새 도형이나 방금 연 사유 칸을 보이려고 사진까지 밀어 올리지 않는다.
+  useLayoutEffect(() => {
+    const panel = options.current;
+    if (!panel || panel.scrollHeight <= panel.clientHeight) return;
+    const item = panel.querySelector('li.sel');
+    if (!item) return;
+    const bounds = panel.getBoundingClientRect();
+    const row = item.getBoundingClientRect();
+    if (row.top < bounds.top) panel.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) panel.scrollTop += row.bottom - bounds.bottom;
+  }, [sel]);
 
   const stale = state.region.revision !== base.revision;
   const hasDraft = dirty || poly.length > 0 || !!live;
@@ -459,241 +492,255 @@ function Editor({
         </WarningBox>
       )}
 
-      <div
-        className="rg-layout"
-        aria-busy={save.isPending}
-        ref={(element) => {
-          if (element) element.inert = save.isPending;
-        }}
-      >
+      <div className="rg-layout" aria-busy={save.isPending} ref={layout}>
         <div className="rg-main">
-          {edit && (
-            <div className="rg-tools" role="toolbar" aria-label={M.tools}>
-              {TOOLS.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className="chip"
-                  aria-pressed={tool === t}
-                  disabled={!canDraw}
-                  onClick={() => {
-                    setTool(t);
+          <div className="rg-work">
+            <div className="rg-tool-row">
+              {edit && (
+                <div className="rg-tools" role="toolbar" aria-label={M.tools}>
+                  {TOOLS.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className="chip"
+                      aria-pressed={tool === t}
+                      disabled={!canDraw}
+                      onClick={() => {
+                        setTool(t);
+                        setPoly([]);
+                      }}
+                    >
+                      {M.tool[t]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <label className="rg-toggle small">
+                <input
+                  type="checkbox"
+                  checked={modelView}
+                  disabled={!ready}
+                  onChange={(e) => {
+                    setLoaded(null);
+                    setModelView(e.target.checked);
                     setPoly([]);
                   }}
-                >
-                  {M.tool[t]}
-                </button>
-              ))}
+                />
+                {M.modelView}
+              </label>
             </div>
-          )}
-          {edit && ready && (
-            <p className="small muted rg-help">
-              {modelView
-                ? M.previewHelp
-                : tool === 'select'
-                  ? M.toolHelp.select
-                  : isPolygonTool(tool)
-                    ? M.toolHelp.polygon
-                    : M.toolHelp.rect}{' '}
-              {M.pan}
-            </p>
-          )}
-          {query.error ? (
-            <div className="stack">
-              <ErrorBlock
-                message={storageWarning(query.error) ?? M.photosFailed}
-                onRetry={() => void query.refetch()}
-              />
-              {cur > 0 && <div>{resetPhotos}</div>}
-            </div>
-          ) : query.isPending || pending ? (
-            <div className="rg-photo-wait">
-              <LoadingBlock />
-            </div>
-          ) : !photo || !renditions ? (
-            <Card pad className="notice">
-              {total ? (
-                <>
-                  <p>{limited.photos.changed}</p>
-                  {resetPhotos}
-                </>
-              ) : (
-                <p>{M.noPhotos}</p>
-              )}
-            </Card>
-          ) : photo.inputIssue ? (
-            <div className="rg-photo-wait" role="status">
-              <WarningBox
-                tone="warn"
-                title={`${photoWork.format.thumbnail} · ${photo.file}`}
-                body={photoWork.format.reason[photo.inputIssue]}
-              >
-                <Link className="btn sm" to={`/p/${projectId}/data`}>
-                  {limited.photos.title}
-                </Link>
-              </WarningBox>
-            </div>
-          ) : image.failed ? (
-            <div className="rg-photo-wait">{image.notice}</div>
-          ) : (
-            <ZoomStage
-              image={size}
-              src={renditions.base}
-              baseLongSide={renditions.baseLongSide}
-              detailSrc={renditions.detail}
-              alt={photo.file}
-              name={photo.file}
-              mode="editor"
-              {...image.stage}
-              adjustScope="region-setup"
-              className="rg-zs"
-              onGestureStart={clearGesture}
-              toolbarEnd={
-                <label className="rg-toggle small">
-                  <input
-                    type="checkbox"
-                    checked={modelView}
-                    disabled={!ready}
-                    onChange={(e) => {
-                      setLoaded(null);
-                      setModelView(e.target.checked);
-                      setPoly([]);
-                    }}
-                  />
-                  {M.modelView}
-                </label>
-              }
-            >
-              <div
-                className={`rg-stage${canDraw && tool !== 'select' ? ' drawing' : ''}`}
-                role="group"
-                aria-label={M.stageAria(photo.file)}
-                data-testid="region-stage"
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={clearGesture}
-                onLostPointerCapture={clearGesture}
-              >
-                {preview && (
-                  <div className="rg-preview-cover">
-                    <img
-                      key={`${preview}:${attempt}`}
-                      className="rg-preview"
-                      src={preview}
-                      alt=""
-                      hidden={displayed?.ok === false}
-                      onLoad={() => setLoaded({ url: preview, ok: true })}
-                      onError={() => setLoaded({ url: preview, ok: false })}
-                    />
-                  </div>
+            {edit && ready && (
+              <p className="small muted rg-help">
+                {modelView
+                  ? M.previewHelp
+                  : tool === 'select'
+                    ? M.toolHelp.select
+                    : isPolygonTool(tool)
+                      ? M.toolHelp.polygon
+                      : M.toolHelp.rect}
+              </p>
+            )}
+            {query.error ? (
+              <div className="stack">
+                <ErrorBlock
+                  message={storageWarning(query.error) ?? M.photosFailed}
+                  onRetry={() => void query.refetch()}
+                />
+                {cur > 0 && <div>{resetPhotos}</div>}
+              </div>
+            ) : query.isPending || pending ? (
+              <div className="rg-photo-wait">
+                <LoadingBlock />
+              </div>
+            ) : !photo || !renditions ? (
+              <Card pad className="notice">
+                {total ? (
+                  <>
+                    <p>{limited.photos.changed}</p>
+                    {resetPhotos}
+                  </>
+                ) : (
+                  <p>{M.noPhotos}</p>
                 )}
-                <svg className="rg-svg" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
-                  <defs>
-                    <mask
-                      id={outsideId}
-                      maskUnits="userSpaceOnUse"
-                      x="0"
-                      y="0"
-                      width="1"
-                      height="1"
-                    >
-                      {outside}
-                    </mask>
-                    <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1" height="1">
-                      {draft.include.length > 0 && draft.outside === 'mask' && outside}
-                      {excludes
-                        .filter((e) => e.handling === 'mask')
-                        .map((e, i) => (
-                          <polygon key={`m${i}`} points={svgPoints(e)} fill="white" />
-                        ))}
-                      {excludes
-                        .filter((e) => e.handling === 'review')
-                        .map((e, i) => (
-                          <polygon key={`r${i}`} points={svgPoints(e)} fill="black" />
-                        ))}
-                    </mask>
-                  </defs>
-                  {modelView ? (
-                    !preview && (
-                      <rect
-                        className="rg-fill"
+              </Card>
+            ) : photo.inputIssue ? (
+              <div className="rg-photo-wait" role="status">
+                <WarningBox
+                  tone="warn"
+                  title={`${photoWork.format.thumbnail} · ${photo.file}`}
+                  body={photoWork.format.reason[photo.inputIssue]}
+                >
+                  <Link className="btn sm" to={`/p/${projectId}/data`}>
+                    {limited.photos.title}
+                  </Link>
+                </WarningBox>
+              </div>
+            ) : image.failed ? (
+              <div className="rg-photo-wait">{image.notice}</div>
+            ) : (
+              <ZoomStage
+                image={size}
+                src={renditions.base}
+                baseLongSide={renditions.baseLongSide}
+                detailSrc={renditions.detail}
+                alt={photo.file}
+                name={photo.file}
+                mode="editor"
+                {...image.stage}
+                adjustScope="region-setup"
+                className="rg-zs"
+                fill
+                onGestureStart={clearGesture}
+              >
+                <div
+                  className={`rg-stage${canDraw && tool !== 'select' ? ' drawing' : ''}`}
+                  role="group"
+                  aria-label={M.stageAria(photo.file)}
+                  data-testid="region-stage"
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={onPointerUp}
+                  onPointerCancel={clearGesture}
+                  onLostPointerCapture={clearGesture}
+                >
+                  {preview && (
+                    <div className="rg-preview-cover">
+                      <img
+                        key={`${preview}:${attempt}`}
+                        className="rg-preview"
+                        src={preview}
+                        alt=""
+                        hidden={displayed?.ok === false}
+                        onLoad={() => setLoaded({ url: preview, ok: true })}
+                        onError={() => setLoaded({ url: preview, ok: false })}
+                      />
+                    </div>
+                  )}
+                  <svg className="rg-svg" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
+                    <defs>
+                      <mask
+                        id={outsideId}
+                        maskUnits="userSpaceOnUse"
                         x="0"
                         y="0"
                         width="1"
                         height="1"
-                        mask={`url(#${maskId})`}
-                      />
-                    )
-                  ) : (
-                    <>
-                      {draft.include.length > 0 && (
+                      >
+                        {outside}
+                      </mask>
+                      <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1" height="1">
+                        {draft.include.length > 0 && draft.outside === 'mask' && outside}
+                        {excludes
+                          .filter((e) => e.handling === 'mask')
+                          .map((e, i) => (
+                            <polygon key={`m${i}`} points={svgPoints(e)} fill="white" />
+                          ))}
+                        {excludes
+                          .filter((e) => e.handling === 'review')
+                          .map((e, i) => (
+                            <polygon key={`r${i}`} points={svgPoints(e)} fill="black" />
+                          ))}
+                      </mask>
+                    </defs>
+                    {modelView ? (
+                      !preview && (
                         <rect
-                          className={`rg-outside ${draft.outside}`}
+                          className="rg-fill"
+                          x="0"
+                          y="0"
                           width="1"
                           height="1"
-                          mask={`url(#${outsideId})`}
+                          mask={`url(#${maskId})`}
                         />
-                      )}
-                      {includes.map((s, i) => (
-                        <polygon
-                          key={`i${i}`}
-                          data-shape={`include:${i}`}
-                          className={`rg-shape include${sel?.list === 'include' && sel.index === i ? ' sel' : ''}`}
-                          points={svgPoints(s)}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      ))}
-                      {excludes.map((s, i) => (
-                        <polygon
-                          key={`e${i}`}
-                          data-shape={`exclude:${i}`}
-                          className={`rg-shape ${s.handling}${sel?.list === 'exclude' && sel.index === i ? ' sel' : ''}`}
-                          points={svgPoints(s)}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      ))}
-                      {live && gesture.current?.kind === 'draw' && (
-                        <polygon
-                          className={`rg-shape draft ${gesture.current.list === 'include' ? 'include' : 'review'}`}
-                          points={svgPoints(live)}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      )}
-                      {poly.length > 0 && (
-                        <polyline
-                          className={`rg-shape draft open ${listOf(tool) === 'include' ? 'include' : 'review'}`}
-                          points={[...poly, ...(hover ? [hover] : [])]
-                            .map((p) => p.join(','))
-                            .join(' ')}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      )}
-                    </>
-                  )}
-                </svg>
-                {!modelView &&
-                  edit &&
-                  selected &&
-                  vertices(selected).map(([x, y], i) => (
-                    <span
-                      key={i}
-                      className="rg-handle"
-                      data-vertex={i}
-                      style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-                    />
-                  ))}
-                {!modelView &&
-                  poly.map(([x, y], i) => (
-                    <span
-                      key={i}
-                      className={`rg-handle point${i === 0 ? ' first' : ''}`}
-                      style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
-                    />
-                  ))}
+                      )
+                    ) : (
+                      <>
+                        {draft.include.length > 0 && (
+                          <rect
+                            className={`rg-outside ${draft.outside}`}
+                            width="1"
+                            height="1"
+                            mask={`url(#${outsideId})`}
+                          />
+                        )}
+                        {includes.map((s, i) => (
+                          <polygon
+                            key={`i${i}`}
+                            data-shape={`include:${i}`}
+                            className={`rg-shape include${sel?.list === 'include' && sel.index === i ? ' sel' : ''}`}
+                            points={svgPoints(s)}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                        {excludes.map((s, i) => (
+                          <polygon
+                            key={`e${i}`}
+                            data-shape={`exclude:${i}`}
+                            className={`rg-shape ${s.handling}${sel?.list === 'exclude' && sel.index === i ? ' sel' : ''}`}
+                            points={svgPoints(s)}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        ))}
+                        {live && gesture.current?.kind === 'draw' && (
+                          <polygon
+                            className={`rg-shape draft ${gesture.current.list === 'include' ? 'include' : 'review'}`}
+                            points={svgPoints(live)}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        )}
+                        {poly.length > 0 && (
+                          <polyline
+                            className={`rg-shape draft open ${listOf(tool) === 'include' ? 'include' : 'review'}`}
+                            points={[...poly, ...(hover ? [hover] : [])]
+                              .map((p) => p.join(','))
+                              .join(' ')}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        )}
+                      </>
+                    )}
+                  </svg>
+                  {!modelView &&
+                    edit &&
+                    selected &&
+                    vertices(selected).map(([x, y], i) => (
+                      <span
+                        key={i}
+                        className="rg-handle"
+                        data-vertex={i}
+                        style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                      />
+                    ))}
+                  {!modelView &&
+                    poly.map(([x, y], i) => (
+                      <span
+                        key={i}
+                        className={`rg-handle point${i === 0 ? ' first' : ''}`}
+                        style={{ left: `${x * 100}%`, top: `${y * 100}%` }}
+                      />
+                    ))}
+                </div>
+              </ZoomStage>
+            )}
+            {total > 1 && (photo || pending) && (
+              <div className="rg-nav">
+                <Button size="sm" disabled={pending || cur <= 0} onClick={() => go(cur - 1)}>
+                  {M.prevPhoto}
+                </Button>
+                <span className="small muted" role="status">
+                  {M.photoPosition(cur + 1, total)}
+                </span>
+                <Button
+                  size="sm"
+                  disabled={pending || cur >= total - 1}
+                  onClick={() => go(cur + 1)}
+                >
+                  {M.nextPhoto}
+                </Button>
+                {total > 24 && <PhotoJump key={cur} total={total} pending={pending} onOpen={go} />}
               </div>
-            </ZoomStage>
-          )}
+            )}
+          </div>
           {photo && !photo.inputIssue && !image.failed && !ready && image.notice}
           {ready &&
             modelView &&
@@ -716,120 +763,52 @@ function Editor({
                 {!preview ? M.modelViewNote : displayed?.ok ? M.modelViewServer : M.previewLoading}
               </p>
             ))}
-          {total > 1 && (photo || pending) && (
-            <div className="rg-nav">
-              <Button size="sm" disabled={pending || cur <= 0} onClick={() => go(cur - 1)}>
-                {M.prevPhoto}
-              </Button>
-              <span className="small muted" role="status">
-                {M.photoPosition(cur + 1, total)}
-              </span>
-              <Button size="sm" disabled={pending || cur >= total - 1} onClick={() => go(cur + 1)}>
-                {M.nextPhoto}
-              </Button>
-              {total > 24 && <PhotoJump key={cur} total={total} pending={pending} onOpen={go} />}
-              <span className="small muted rg-nav-hint">{M.photoHint}</span>
-            </div>
-          )}
-          <Legend classification={!!classification} />
+          <p className="small muted">
+            {total > 1 && M.photoHint} {edit && M.pan}
+          </p>
         </div>
 
         <div className="rg-side">
-          <ModelStatus
-            sorting={sorting}
-            projectId={projectId}
-            state={state}
-            refetch={refetch}
-            editing={hasDraft || save.isPending || stale}
-          />
-          {!edit && (
-            <p className="small muted" role="note">
-              {M.readOnly}
-            </p>
-          )}
-          {classification && (
-            <p className="small muted">{sorting ? M.sortingNote : M.classificationNote}</p>
-          )}
-          <Card pad className="stack">
-            <h2 className="h3">{M.includeTitle}</h2>
-            {draft.include.length === 0 ? (
-              <p className="small muted">
-                {draft.exclude.length === 0
-                  ? M.includeNone
-                  : draft.exclude.some((e) => e.handling === 'mask')
-                    ? M.includeExceptMasked
-                    : M.includeWithExclusions}
+          <div className="rg-options" ref={options}>
+            <p className="small muted">{M.lead}</p>
+            <ModelStatus
+              sorting={sorting}
+              projectId={projectId}
+              state={state}
+              refetch={refetch}
+              editing={hasDraft || save.isPending || stale}
+            />
+            {!edit && (
+              <p className="small muted" role="note">
+                {M.readOnly}
               </p>
-            ) : (
-              <ul className="rg-list">
-                {draft.include.map((s, i) => {
-                  const label = M.includeItem(i + 1, s.kind);
-                  return (
-                    <li
-                      key={i}
-                      className={sel?.list === 'include' && sel.index === i ? 'sel' : undefined}
-                    >
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() => setSel({ list: 'include', index: i })}
-                        aria-label={M.select(label)}
+            )}
+            {classification && (
+              <p className="small muted">{sorting ? M.sortingNote : M.classificationNote}</p>
+            )}
+            <Card pad className="stack">
+              <h2 className="h3">{M.includeTitle}</h2>
+              {draft.include.length === 0 ? (
+                <p className="small muted">
+                  {draft.exclude.length === 0
+                    ? M.includeNone
+                    : draft.exclude.some((e) => e.handling === 'mask')
+                      ? M.includeExceptMasked
+                      : M.includeWithExclusions}
+                </p>
+              ) : (
+                <ul className="rg-list">
+                  {draft.include.map((s, i) => {
+                    const label = M.includeItem(i + 1, s.kind);
+                    return (
+                      <li
+                        key={i}
+                        className={sel?.list === 'include' && sel.index === i ? 'sel' : undefined}
                       >
-                        {label}
-                      </button>
-                      {edit && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={M.removeAria(label)}
-                          disabled={!canDraw}
-                          onClick={() => remove('include', i)}
-                        >
-                          {M.remove}
-                        </Button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {draft.include.length > 0 && (
-              <fieldset className="rg-handling" disabled={!canDraw}>
-                <legend className="flabel">{M.outsideTitle}</legend>
-                <HandlingChoice
-                  classification={!!classification}
-                  value={draft.outside}
-                  onChange={(outside) => update({ ...draft, outside })}
-                />
-                {draft.outside === 'mask' && (
-                  <ReasonField
-                    value={draft.outsideReason}
-                    invalid={showProblems && issues.includes('outsideReason')}
-                    onChange={(outsideReason) => update({ ...draft, outsideReason })}
-                  />
-                )}
-              </fieldset>
-            )}
-          </Card>
-
-          <Card pad className="stack">
-            <h2 className="h3">{M.excludeTitle}</h2>
-            {draft.exclude.length === 0 ? (
-              <p className="small muted">{M.excludeNone}</p>
-            ) : (
-              <ul className="rg-list">
-                {draft.exclude.map((e, i) => {
-                  const label = e.name.trim() || M.excludeItem(i + 1);
-                  return (
-                    <li
-                      key={i}
-                      className={`rg-ex${sel?.list === 'exclude' && sel.index === i ? ' sel' : ''}`}
-                    >
-                      <div className="rg-ex-head">
                         <button
                           type="button"
                           className="link"
-                          onClick={() => setSel({ list: 'exclude', index: i })}
+                          onClick={() => setSel({ list: 'include', index: i })}
                           aria-label={M.select(label)}
                         >
                           {label}
@@ -840,48 +819,112 @@ function Editor({
                             variant="ghost"
                             aria-label={M.removeAria(label)}
                             disabled={!canDraw}
-                            onClick={() => remove('exclude', i)}
+                            onClick={() => remove('include', i)}
                           >
                             {M.remove}
                           </Button>
                         )}
-                      </div>
-                      <fieldset className="rg-handling" disabled={!canDraw}>
-                        <label className="field">
-                          <span className="flabel">{M.excludeName}</span>
-                          <input
-                            className="input"
-                            value={e.name}
-                            maxLength={40}
-                            placeholder={M.excludeNamePlaceholder}
-                            onChange={(ev) => patchExclusion(i, { name: ev.target.value })}
-                          />
-                        </label>
-                        <HandlingChoice
-                          classification={!!classification}
-                          value={e.handling}
-                          onChange={(handling) => patchExclusion(i, { handling })}
-                        />
-                        {e.handling === 'mask' && (
-                          <ReasonField
-                            value={e.reason}
-                            invalid={showProblems && issues.includes(`reason:${i}`)}
-                            onChange={(reason) => patchExclusion(i, { reason })}
-                          />
-                        )}
-                      </fieldset>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Card>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {draft.include.length > 0 && (
+                <fieldset className="rg-handling" disabled={!canDraw}>
+                  <legend className="flabel">{M.outsideTitle}</legend>
+                  <HandlingChoice
+                    classification={!!classification}
+                    sorting={sorting}
+                    value={draft.outside}
+                    onChange={(outside) => update({ ...draft, outside })}
+                  />
+                  {draft.outside === 'mask' && (
+                    <ReasonField
+                      value={draft.outsideReason}
+                      invalid={showProblems && issues.includes('outsideReason')}
+                      onChange={(outsideReason) => update({ ...draft, outsideReason })}
+                    />
+                  )}
+                </fieldset>
+              )}
+            </Card>
 
+            <Card pad className="stack">
+              <h2 className="h3">{M.excludeTitle}</h2>
+              {draft.exclude.length === 0 ? (
+                <p className="small muted">{M.excludeNone}</p>
+              ) : (
+                <ul className="rg-list">
+                  {draft.exclude.map((e, i) => {
+                    const label = e.name.trim() || M.excludeItem(i + 1);
+                    return (
+                      <li
+                        key={i}
+                        className={`rg-ex${sel?.list === 'exclude' && sel.index === i ? ' sel' : ''}`}
+                      >
+                        <div className="rg-ex-head">
+                          <button
+                            type="button"
+                            className="link"
+                            onClick={() => setSel({ list: 'exclude', index: i })}
+                            aria-label={M.select(label)}
+                          >
+                            {label}
+                          </button>
+                          {edit && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={M.removeAria(label)}
+                              disabled={!canDraw}
+                              onClick={() => remove('exclude', i)}
+                            >
+                              {M.remove}
+                            </Button>
+                          )}
+                        </div>
+                        <fieldset className="rg-handling" disabled={!canDraw}>
+                          <label className="field">
+                            <span className="flabel">{M.excludeName}</span>
+                            <input
+                              className="input"
+                              value={e.name}
+                              maxLength={40}
+                              placeholder={M.excludeNamePlaceholder}
+                              onChange={(ev) => patchExclusion(i, { name: ev.target.value })}
+                            />
+                          </label>
+                          <HandlingChoice
+                            classification={!!classification}
+                            sorting={sorting}
+                            value={e.handling}
+                            onChange={(handling) => patchExclusion(i, { handling })}
+                          />
+                          {e.handling === 'mask' && (
+                            <ReasonField
+                              value={e.reason}
+                              invalid={showProblems && issues.includes(`reason:${i}`)}
+                              onChange={(reason) => patchExclusion(i, { reason })}
+                            />
+                          )}
+                        </fieldset>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
+          </div>
           {edit && (
-            <Card pad className="stack rg-save">
+            <Card pad className="stack rg-save" data-keep-clear="">
               {dirty && !stale && (
                 <p className="small" role="status">
-                  <b>{M.dirty}</b> {sorting ? M.saveEffectSorting : M.saveEffect}
+                  <b>{M.dirty}</b>{' '}
+                  {sorting
+                    ? M.saveEffectSorting
+                    : maskedCount(draft)
+                      ? M.saveEffectHidden
+                      : M.saveEffect}
                 </p>
               )}
               <label className="field">
@@ -951,7 +994,7 @@ function Editor({
         open={confirm}
         onOpenChange={setConfirm}
         title={M.confirmMaskTitle}
-        body={M.confirmMaskBody(maskedCount(draft))}
+        body={(sorting ? M.confirmMaskSorting : M.confirmMaskBody)(maskedCount(draft))}
         keepLabel={M.confirmMaskKeep}
         confirmLabel={M.confirmMaskOk}
         onConfirm={doSave}
@@ -960,14 +1003,16 @@ function Editor({
   );
 }
 
-function HandlingChoice({
+export function HandlingChoice({
   value,
   onChange,
   classification,
+  sorting,
 }: {
   value: Handling;
   onChange: (v: Handling) => void;
   classification: boolean;
+  sorting: boolean;
 }) {
   const description = (handling: Handling) =>
     classification && handling === 'review' ? M.classifyHelp : M.handlingHelp[handling];
@@ -992,6 +1037,11 @@ function HandlingChoice({
       <p id={help} className="small muted rg-choice-help">
         {description(value)}
       </p>
+      {value === 'mask' && !sorting && (
+        <p className="small" role="status">
+          <b className="warn-text">{M.hiddenNoPassTitle}</b> {M.hiddenNoPass}
+        </p>
+      )}
     </div>
   );
 }
@@ -1005,8 +1055,16 @@ function ReasonField({
   invalid: boolean;
   onChange: (v: string) => void;
 }) {
+  const field = useRef<HTMLLabelElement>(null);
+  useLayoutEffect(() => {
+    const node = field.current;
+    const panel = node?.closest('.rg-options');
+    if (!node || !panel || panel.scrollHeight <= panel.clientHeight) return;
+    const below = node.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
+    if (below > 0) panel.scrollTop += below + 8;
+  }, []);
   return (
-    <label className="field">
+    <label className="field" ref={field}>
       <span className="flabel">{M.reason}</span>
       <input
         className="input"
@@ -1057,7 +1115,8 @@ function ModelStatus({
   const revision = state.region.revision;
   const reevaluate = useReevaluate(projectId, model?.modelId ?? null, revision);
   const toast = useToast();
-  if (!model)
+  const hidden = state.region.masked && !sorting;
+  if (!model && !hidden)
     return (
       <p className="small muted" role="status">
         {M.status.noModel}
@@ -1066,11 +1125,10 @@ function ModelStatus({
   if (editing) {
     return <WarningBox tone="info" title={M.status.editing} body={M.status.saveFirst} />;
   }
-  const name = model.modelDisplayName ?? formatShortId(model.modelId);
-  const measured = model.latestEvaluation;
-  const action = model.canReevaluate && state.canEdit && (
+  const measured = model?.latestEvaluation;
+  const action = model?.canReevaluate && state.canEdit && (
     <Button
-      variant={model.evaluated ? 'default' : 'primary'}
+      variant={model.evaluated || hidden ? 'default' : 'primary'}
       size="sm"
       disabled={reevaluate.isPending}
       onClick={() =>
@@ -1089,6 +1147,31 @@ function ModelStatus({
       {reevaluate.isPending ? M.status.reevaluating : M.status.reevaluate}
     </Button>
   );
+  if (hidden)
+    return (
+      <WarningBox
+        tone="warn"
+        title={M.status.hiddenTitle}
+        body={[
+          measured && `${M.status.evaluation(measured)}.`,
+          M.status.hold.inspection_region_hidden,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {model && measured && (
+          <EvaluationMisses
+            projectId={projectId}
+            modelId={model.modelId}
+            evaluationId={measured.evaluationId}
+            total={measured.missed}
+          />
+        )}
+        {action}
+      </WarningBox>
+    );
+  if (!model) return null;
+  const name = model.modelDisplayName ?? formatShortId(model.modelId);
   if (!sorting && model.evaluated && !model.approvalBlockedBy)
     return (
       <WarningBox
@@ -1111,7 +1194,13 @@ function ModelStatus({
   const incomplete = model.approvalBlockedBy === 'inspection_region_incomplete';
   return (
     <WarningBox
-      tone={sorting && model.evaluated && !model.approvalBlockedBy ? 'info' : 'warn'}
+      tone={
+        sorting &&
+        model.evaluated &&
+        (!model.approvalBlockedBy || model.approvalBlockedBy === 'inspection_region_hidden')
+          ? 'info'
+          : 'warn'
+      }
       title={
         sorting
           ? M.status.sortingTitle

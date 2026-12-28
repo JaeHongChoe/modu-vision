@@ -4,9 +4,16 @@ import { expect, test } from '@playwright/test';
 // 예전에는 일요일을 쉬는 날로 두어 일요일에는 오늘 수율이 없었고, 놓쳤을 불량이 일요일에 걸리는 화요일에는
 // 그 한 장이 사라졌으며, 오늘의 결정 기록은 자정부터 5분에 한 건씩 생겨 자정 직후에는 없었다.
 // 여기서는 브라우저의 시계와 시간대를 바꿔 같은 화면을 다시 본다.
+// 시연 자료의 현장은 늘 서울이다. 브라우저가 어느 시간대에 있든 날짜와 시각은 서울의 것이어야 한다.
+const SITE = 'Asia/Seoul';
+const siteDay = (at: string, daysBefore = 0) =>
+  new Intl.DateTimeFormat('sv-SE', { timeZone: SITE }).format(
+    Date.parse(at) - daysBefore * 86_400_000,
+  );
 
-test.describe('운영 현황을 연 채로 날짜가 바뀔 때', () => {
-  test.use({ timezoneId: 'Asia/Seoul' });
+test.describe('운영 현황을 연 채로 현장의 날짜가 바뀔 때', () => {
+  // 이 브라우저의 날짜는 바뀌지 않는다 (로스앤젤레스 06:59)
+  test.use({ timezoneId: 'America/Los_Angeles' });
   test('자정을 지나면 전날 마지막 라인 시각을 쓰지 않는다', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-13T14:59:50Z') });
     await page.goto('/p/recent-screw/operate?fake=fast&record=today');
@@ -26,6 +33,7 @@ const CASES = [
   { name: '화요일 낮 (UTC)', zone: 'UTC', at: '2026-12-15T10:00:00Z' },
   { name: '자정 2분 뒤 (서울)', zone: 'Asia/Seoul', at: '2026-12-13T15:02:00Z' },
   { name: '자정 1분 전 (로스앤젤레스)', zone: 'America/Los_Angeles', at: '2026-12-14T07:59:00Z' },
+  { name: '서울 자정 1분 전 (뉴욕)', zone: 'America/New_York', at: '2026-12-13T14:59:00Z' },
   { name: '새해 첫날 0시 1분 (UTC+14)', zone: 'Pacific/Kiritimati', at: '2026-12-31T10:01:00Z' },
 ] as const;
 
@@ -50,7 +58,7 @@ for (const c of CASES) {
       await expect(card.locator('.hold-line')).toHaveText(
         /^보류 기간 대조: 사람이 확정한 모델 합격 판단 [\d,]+장 중 불합격 0장$/,
       );
-      const day = new Intl.DateTimeFormat('sv-SE', { timeZone: c.zone }).format(new Date(c.at));
+      const day = siteDay(c.at);
       await today.getByRole('link', { name: '기록 보기' }).click();
       await expect(page.getByLabel('시작일')).toHaveValue(day);
       await expect(page.getByLabel('종료일')).toHaveValue(day);
@@ -78,15 +86,7 @@ for (const c of CASES) {
         '모델 판단대로였다면 놓쳤을 불량 1장',
       );
       await expect(hold).toContainText(/마지막으로 놓쳤을 불량이 나온 날: .+ \(23일 전\)/);
-      const date = await page.evaluate(() => {
-        const d = new Date();
-        d.setDate(d.getDate() - 23);
-        return [
-          d.getFullYear(),
-          String(d.getMonth() + 1).padStart(2, '0'),
-          String(d.getDate()).padStart(2, '0'),
-        ].join('-');
-      });
+      const date = siteDay(c.at, 23);
       await expect(hold).toContainText(date.slice(0, 4) + '년');
       await hold.locator('summary', { hasText: '현재 운영 모델 기록만 보기' }).click();
       const matches = hold
@@ -94,21 +94,16 @@ for (const c of CASES) {
         .locator('tbody tr');
       await expect(matches).toHaveCount(1);
       await expect(matches).toContainText(date);
-      const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-      await expect(hold.getByRole('columnheader', { name: '시각 (' + zone + ')' })).toBeVisible();
+      await expect(hold.getByRole('columnheader', { name: '시각 (' + SITE + ')' })).toBeVisible();
       await expect(matches.getByRole('cell').first()).toHaveText(date + ' 09:05:00');
       await expect(matches.getByRole('cell').nth(4)).toHaveText('fake-0-5');
       await expect(matches.getByRole('cell').last()).toHaveText('읽지 못함');
-      // 그날을 눌러 연 결정 기록의 기간은 이 시간대의 오늘이다
+      // 그날을 눌러 연 결정 기록의 기간은 현장의 오늘이다
       await yieldChart.focus();
       await page.keyboard.press('End');
       await page.keyboard.press('Enter');
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
-      const local = await page.evaluate(() => {
-        const d = new Date();
-        const p = (n: number) => String(n).padStart(2, '0');
-        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-      });
+      const local = siteDay(c.at);
       expect(new URL(page.url()).searchParams.get('from')).toBe(local);
       await expect(page.getByPlaceholder('yyyy-mm-dd').first()).toHaveValue(local);
     });
