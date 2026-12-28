@@ -103,8 +103,8 @@ def test_reject_before_headers(sender, monkeypatch, again):
     check(answer["verdict"] != "합격", (answer["verdict"], shown))
 
 
-@unreleased("L2")
-@pytest.mark.parametrize("again", [False, True], ids=["first", "resend"])
+# HandOver now refuses a late first pass before sending it. A resend still retains the original ledger verdict.
+@pytest.mark.parametrize("again", [False, pytest.param(True, marks=unreleased("L2"))], ids=["first", "resend"])
 def test_deadline_before_headers(sender, monkeypatch, again):
     api, base, project, send, _ = sender
     receiver(project)
