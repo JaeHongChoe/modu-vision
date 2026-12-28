@@ -20,9 +20,13 @@ env:
 
 jobs:
   backend-pick:
-    name: chosen backend tests
+    name: chosen backend tests ${{ matrix.part }}/3
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -57,6 +61,7 @@ jobs:
       - name: Chosen tests
         env:
           MV_PROCS: '3'
+          MV_SHARD: ${{ matrix.part }}/3
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -204,14 +209,14 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_evaluation_seams_2026_12_29.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_notice_follow_2026_12_23.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_api_v2_report_cover.py' 'backend/tests/test_api_v2_reports.py' 'backend/tests/test_api_v2_segmentation.py' 'backend/tests/test_certifying_cohort_2026_12_22.py' 'backend/tests/test_copy_folders_follow_2026_12_23.py' 'backend/tests/test_copy_moves_2026_12_24.py' 'backend/tests/test_crosscheck_existing_linehard_2026_12_22.py' 'backend/tests/test_crosscheck_existing_verdict_2026_12_22.py' 'backend/tests/test_crosscheck_explain_round3_2026_12_22.py' 'backend/tests/test_crosscheck_fixes.py' 'backend/tests/test_crosscheck_held_2026_12_28.py' 'backend/tests/test_crosscheck_join_recheck_2026_12_23.py' 'backend/tests/test_crosscheck_join_recheck_2_2026_12_23.py' 'backend/tests/test_crosscheck_join_recheck_3_2026_12_23.py' 'backend/tests/test_crosscheck_labelask_2026_12_22.py' 'backend/tests/test_crosscheck_line_server_2026_12_22.py' 'backend/tests/test_crosscheck_linehard_2026_12_22.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_crosscheck_paths.py' 'backend/tests/test_crosscheck_perf_2026_12_20.py' 'backend/tests/test_crosscheck_perf_round2_2026_12_22.py' 'backend/tests/test_crosscheck_perf_round3_2026_12_22.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_crosscheck_verdict.py' 'backend/tests/test_damaged_results_pages_2026_12_25.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_deleted_reject_2026_12_23.py' 'backend/tests/test_designation_reasons_2026_12_25.py' 'backend/tests/test_drift_hold_paths.py' 'backend/tests/test_edge_labels_2026_12_27.py' 'backend/tests/test_ended_copies_leave_first_2026_12_25.py' 'backend/tests/test_evaluation_files_2026_12_25.py' 'backend/tests/test_evaluation_identity_2026_12_29.py' 'backend/tests/test_evaluation_join.py' 'backend/tests/test_evaluation_orientation_2026_12_22.py' 'backend/tests/test_evaluation_seams_2026_12_29.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_evidence_outlook.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_getitune_journey.py' 'backend/tests/test_good_label_readers_2026_12_24.py' 'backend/tests/test_held_out_replay_fallback.py' 'backend/tests/test_hold_reasons_across_paths.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_inspection_region.py' 'backend/tests/test_join_copy_folders_2026_12_23.py' 'backend/tests/test_label_names_2026_12_25.py' 'backend/tests/test_label_twins_2026_12_25.py' 'backend/tests/test_last_question_before_a_copy_2026_12_25.py' 'backend/tests/test_later_results_2026_12_25.py' 'backend/tests/test_legacy_model_inputs.py' 'backend/tests/test_line_join_2026_12_23.py' 'backend/tests/test_line_pass_stop_2026_12_22.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_line_resend_c5_c10_2026_12_22.py' 'backend/tests/test_missed_count_surfaces.py' 'backend/tests/test_model_input_orientation_2026_12_22.py' 'backend/tests/test_notice_follow_2026_12_23.py' 'backend/tests/test_one_checked_reading_2026_12_25.py' 'backend/tests/test_one_record_stops_no_map_2026_12_23.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_operations_criterion.py' 'backend/tests/test_operations_stage2.py' 'backend/tests/test_orientation_check_in_background_2026_12_23.py' 'backend/tests/test_papers_first_page.py' 'backend/tests/test_pass_copy_place_2026_12_22.py' 'backend/tests/test_pass_progress.py' 'backend/tests/test_polish_safety.py' 'backend/tests/test_quality_real_data.py' 'backend/tests/test_quality_review_share.py' 'backend/tests/test_region_hidden.py' 'backend/tests/test_restore_followup.py' 'backend/tests/test_restored_passes_2026_12_24.py' 'backend/tests/test_result_agreement_2026_12_25.py' 'backend/tests/test_review_claude_guard_2026_12_22.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_fixes_2026_12_18.py' 'backend/tests/test_settled_agreement_2026_12_23.py' 'backend/tests/test_stop_numbers_2026_12_23.py' 'backend/tests/test_stored_misses_2026_12_24.py' 'backend/tests/test_stored_values_2026_12_26.py' 'backend/tests/test_team_assistant.py' 'backend/tests/test_unread_notices_2026_12_23.py' 'backend/tests/test_unreadable_files_2026_12_24.py' 'backend/tests/test_unreadable_results_2026_12_25.py' 'backend/tests/test_unseen_comparison.py' 'backend/tests/test_v2_evaluation_charts.py' 'backend/tests/test_v2_model_manifests.py' 'backend/tests/test_v2_training_options.py' 'backend/tests/test_verdict_enumeration.py' 'backend/tests/test_verdict_merge_2026_12_22.py' 'backend/tests/test_weak_model_no_pass_2026_12_25.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick
+          name: junit-backend-pick-${{ matrix.part }}
           path: junit-pick
           retention-days: 7
           if-no-files-found: ignore

@@ -23,8 +23,8 @@ def report_figure(doors, label):
 
     from backend.api.v2 import report_tables
 
-    request = SimpleNamespace(app=doors.team.state.core, state=SimpleNamespace(), headers={}, query_params={},
-                              path_params=dict(project_id=doors.project["id"]))
+    request = SimpleNamespace(app=doors.team.state.core, state=SimpleNamespace(scoped_project=doors.project), headers={},
+                              query_params={}, path_params=dict(project_id=doors.project["id"]))
     info = report_tables.make_model(request, doors.project, MODEL, datetime.now(timezone.utc))[0]
     value, = (row[1] for row in info.rows if row[0] == label)
     return value
@@ -66,7 +66,7 @@ def test_a_validation_defect_whose_area_stays_below_the_criterion_closes_the_pas
                   photos=[*(row(f"v{i}", "val", .8 if i < 2 else .95) for i in range(10)),
                           *(row(f"t{i}", "test", .95) for i in range(30))])
     criterion = stored(tmp_path, monkeypatch, "segmentation", result, state=dict(STATE, review_threshold=.9))
-    assert criterion["facts"]["selectionMissed"] == 2 and criterion["facts"]["missedLocations"] == 0
+    assert criterion["facts"].get("selectionMissed", 0) == 2 and criterion["facts"]["missedLocations"] == 0
     assert criterion["rule"] == "held"
 
 
@@ -81,6 +81,19 @@ def test_a_recorded_miss_is_not_counted_away(threshold, word):
 
 
 # ---------------------------------------------------------------- R459: the check reads the evaluation that the pass reads
+
+def inputs_known(project):
+    """The product compares the photos of an evaluation with the catalogue when it writes the model. These records were
+    exchanged beside it."""
+    with store.transaction(project) as state:
+        model_manifests.compare_inputs(project, state)
+
+
+def fast_model(project, **turned):
+    photos = inputs.fast_model_from_before(project, **turned)
+    inputs_known(project)
+    return photos
+
 
 def kept_results_only(project, turned=(), **said):
     """A model whose record has the kept results and no ``evaluation``, and whose frozen photos include one without a part."""
@@ -101,6 +114,7 @@ def kept_results_only(project, turned=(), **said):
         entry.update(manifestDigest=digest, frozenSource=str(model_manifests.directory(project, digest) / "photos"),
                      photos={f"{store.photo_folder(photo)}/{photo['file']}": pid for pid, photo in photos.items()},
                      frozenResults={key: value for key, value in results.items() if value is not None})
+    inputs_known(project)
 
 
 @pytest.fixture
@@ -135,7 +149,8 @@ def test_an_evaluation_that_does_not_say_what_it_measured_is_unknown_with_its_nu
 
 def test_an_evaluation_of_more_photos_than_its_part_holds_is_not_proven(prepared, scores_known):  # noqa: F811
     _, project, _ = prepared
-    kept_results_only(project, total=len(earlier.TEST) + 5)
+    more = len(earlier.TEST) + 5
+    kept_results_only(project, total=more, correct=more, confusion=dict(labels=["NG", "OK"], cells=[[31, 0], [0, more - 31]]))
     kept = started(project)[orientation.KEY]
     assert (kept["status"], kept["unread"]) == ("unknown", 5) and not orientation.stands(project, MODEL)
 
@@ -163,7 +178,7 @@ def test_kept_results_of_upright_photos_stand_and_are_checked_once(prepared, sco
 def test_only_what_nobody_examined_yet_is_supposed_to_be_upright(prepared):  # noqa: F811
     """The passes themselves: ``test_notice_follow_2026_12_23``, ``test_a_pass_that_ended_leaves_while_the_orientation_check_runs``."""
     _, project, _ = prepared
-    inputs.fast_model_from_before(project, turned=2)
+    fast_model(project, turned=2)
     assert not orientation.stands(project, MODEL)
     with orientation.but_for_the_check():
         assert orientation.supposing() and orientation.stands(project, MODEL)
@@ -208,7 +223,7 @@ def settings_file(monkeypatch):
 
 def test_a_settings_file_that_could_not_be_read_once_is_no_check_without_an_end(prepared, settings_file):  # noqa: F811
     _, project, _ = prepared
-    inputs.fast_model_from_before(project)
+    fast_model(project)
     settings_file["held"] = True
     kept = started(project)[orientation.KEY]
     assert kept["status"] == "unknown" and not orientation.checking(project)
@@ -231,7 +246,7 @@ def test_a_settings_file_that_could_not_be_read_once_is_no_check_without_an_end(
 
 def test_what_stays_unreadable_is_asked_less_and_less_often(prepared, settings_file):  # noqa: F811
     _, project, _ = prepared
-    inputs.fast_model_from_before(project)
+    fast_model(project)
     settings_file["held"] = True
     started(project)
     waits = []
@@ -246,7 +261,7 @@ def test_checking_is_said_while_a_check_waits_or_runs(prepared, monkeypatch):  #
     from threading import Event
 
     _, project, _ = prepared
-    inputs.fast_model_from_before(project)
+    fast_model(project)
 
     def told():
         return [facts.get("checking", False) for facts in (orientation.required(project, MODEL),
@@ -274,7 +289,7 @@ def test_checking_is_said_while_a_check_waits_or_runs(prepared, monkeypatch):  #
 
 def test_a_photo_that_was_away_is_looked_for_again_without_a_restart(prepared):  # noqa: F811
     _, project, _ = prepared
-    photos = inputs.fast_model_from_before(project)
+    photos = fast_model(project)
     pid = "p_" + "a" * 31 + "0"
     copy, original = earlier.frozen(project, pid), model_manifests.object_path(project, photos[pid]["sha256"])
     data = original.read_bytes()

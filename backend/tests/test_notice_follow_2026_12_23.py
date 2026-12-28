@@ -911,7 +911,8 @@ def test_what_the_check_finds_ends_the_passes_after_it(reviewers, line, monkeypa
     with orientation_check(case, monkeypatch):
         assert live_copies._compare_due(case.project) == 0
         drain(case)
-    stand._STORED_EVALUATION_PASSES["on"] = False   # it found turned photos
+    given = designation.pass_criterion   # it found turned photos: the evaluation allows no pass
+    monkeypatch.setattr(designation, "pass_criterion", lambda *args, **known: dict(given(*args, **known), rule="held"))
     assert live_copies._compare_due(case.project) == 3
     drain(case)
     assert told(case, before) == [REVIEW]
