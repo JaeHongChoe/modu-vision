@@ -1,5 +1,6 @@
 """A return must also reach copies left in the pass folder at an interrupted publication or withdrawal."""
 from contextlib import closing
+import json
 import sqlite3
 
 from backend import upgrade_return as undo
@@ -84,6 +85,27 @@ def test_receipts_alone_can_identify_a_model_pass_but_an_unreadable_inspection_c
         assert stands(body, {}, (path, "run", 1)) is False
         db.execute("create table photos(pid integer)")
         assert stands(body, {}, (path, "run", 1)) is None
+
+
+def test_a_model_pass_from_the_copy_list_uses_its_exact_ledger_key_and_its_own_answers(tmp_path, monkeypatch):
+    ledger = tmp_path / "ledger"
+    bodies = [
+        dict(verdict=live.PASS, decisionId="run-1"),
+        dict(verdict=live.PASS),
+        dict(verdict=live.PASS, decisionId="other-3"),
+        dict(verdict=live.PASS, regionHistory=[{"decision": "confirm"}]),
+    ]
+    with closing(sqlite3.connect(ledger)) as db, db:
+        db.execute("create table decisions(id text primary key, body text)")
+        db.executemany("insert into decisions values(?,?)", [(f"run-{pid}", json.dumps(body))
+                                                             for pid, body in enumerate(bodies, 1)])
+    state = {"reviewResults": {"second/inspection/run-2/1": {"action": "agree"}}}
+    passes = {}
+    undo._kept_verdicts(ledger, "run", state, passes)
+    assert len(passes) == 4
+    assert undo._disputed(passes, state) == {("run", i): "unclear" for i in (2, 3, 4)}
+    monkeypatch.setattr(undo, "ASK_OPINIONS", "raise SystemExit(1)")
+    assert undo._disputed(passes, state) == {("run", i): "unclear" for i in (2, 3, 4)}
 
 
 def test_a_late_cancellation_never_overwrites_an_occupied_private_name(tmp_path):

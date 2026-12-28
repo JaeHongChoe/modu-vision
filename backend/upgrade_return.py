@@ -1031,6 +1031,14 @@ def _kept_verdicts(ledger, run, state, passes=None):
                 why = _unfinished(body, run, photo, state) if folder == PASS else None
                 found[photo] = (REVIEW if why else folder, why)
                 if folder == PASS and passes is not None and _ask_about_pass(why, body, run, photo, state):
+                    # A bare model result in an early ledger has no source field. The exact key looked up
+                    # for this copy identifies its photo, even if no inspection receipt survives. Supply that
+                    # identity to the common reader so an unmatched answer about this very photo still holds it.
+                    histories = ("overrideHistory", "regionHistory", "regionDecisions")
+                    if ("source" not in body and body.get("decisionId", identifier) == identifier
+                            and body.get("runId", run) == run and body.get("rowId", photo) == photo
+                            and body.get("humanVerdict") is None and all(body.get(key) in (None, []) for key in histories)):
+                        body = dict(body, source="run", decisionId=identifier, runId=run, rowId=photo)
                     passes[run, photo] = body
             except upgrade_changes.READING:
                 continue  # unknown
@@ -1056,8 +1064,10 @@ def _disputed(passes, state, project=None):
     if found is None:
         # An unavailable reader cannot confirm a person's word. A model pass with no inspection or human action
         # still has its own record, as in releases which did not keep the inspection.
+        answered = {name.rpartition("/")[0] for name in results if isinstance(name, str)}
         return {key: "unclear" for (key, body), photo in zip(asked, photos)
-                if photo or any(body.get(k) for k in ("humanVerdict", "overrideHistory", "regionHistory", "regionDecisions"))}
+                if photo or "source" not in body or f"second/inspection/{key[0]}-{key[1]}" in answered
+                or any(body.get(k) for k in ("humanVerdict", "overrideHistory", "regionHistory", "regionDecisions"))}
     return {key: reason for (key, _), reason in zip(asked, found) if reason is not None}
 
 
