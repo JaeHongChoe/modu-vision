@@ -127,7 +127,7 @@ def test_a_rotated_model_is_designated_only_with_its_recorded_and_approved_weigh
     record = rfdetr_fit.record(dict(classes=["part"], advanced=dict(model="rfdetr_nano_obb")), 300)
     if not known:   # a model of a version whose worker did not record the file
         del record["initialWeightsSha256"]
-    stand_in_weights(project, "rotated")   # a designation names the files it accepts
+    stand_in_weights(project, "rotated", name="detector.onnx")   # a designation names the files it accepts
     (Path(project["models_dir"]) / "rotated" / "model_meta.json").write_text(json.dumps(record), encoding="utf-8")
     with store.transaction(project) as state:
         store.add_job(state, "rotated", "training", last_state="done",
@@ -155,7 +155,8 @@ def test_a_rotated_model_is_designated_only_with_its_recorded_and_approved_weigh
     answer = designate()
     assert answer.status_code == (200 if known else 409), answer.text
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *args: (set(), set(), True))
-    held = localization_gate.policy(project, "rotated", {}, {"part": dict(found=9, missed=1)})
+    evaluation = dict(perClass={"part": dict(found=9, missed=1)}, defectivePhotos=10, photosWithMatchedDefect=9)
+    held = localization_gate.policy(project, "rotated", {}, evaluation)
     assert held["reviewAllNormal"] and held["reason"] == "rotated_pass_not_offered"
 
 
@@ -259,7 +260,7 @@ def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, 
         base = f"/api/v2/projects/{pid}"
         api.post(base+"/labels",json={"name":"part"}).raise_for_status()
         if recipe == "rfdetr_nano_obb":
-            api.patch(base, json={"directionEnabled": True, "reviewThreshold": .01}).raise_for_status()
+            api.patch(base, json={"directionEnabled": True, "reviewThreshold": .02}).raise_for_status()
         files, boxes = [],{}
         for i in range(32 if native else 12):
             r = RotatedBox(cx=40,cy=40,width=30,height=7,angle=i*(5 if native else 13)-80, direction=True if native else None)
@@ -277,7 +278,8 @@ def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, 
                        json=dict(revision=0,reviewed=True,boxes=[boxes[p["name"]]]))
             response.raise_for_status()
             assert response.json()["photo"]["boxes"][0]["rotated"]["height"]==7
-        advanced = dict(model=recipe, epochs=1, inputSize=size)
+        # A single CPU epoch misses too many photos for a designation at the measured cutoff.
+        advanced = dict(model=recipe, epochs=5 if native else 1, inputSize=size)
         if native:
             advanced["splitRatios"] = [.3,.7,0]
         if native:
@@ -299,7 +301,7 @@ def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, 
         models = api.get(base + "/models").json()["items"]
         trained = next(item for item in models if item["id"] == job["modelId"])
         assert trained["warmStart"] is False
-        # Use a low display threshold to exercise non-empty geometry after a single epoch.
+        # Use a low display threshold to exercise non-empty geometry after a short training.
         sample = files[13 if native else 0][1]
         output = api.post(model+"/predict",files={"file":sample}).json()
         if native:
@@ -324,7 +326,8 @@ def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, 
             refused = api.put(model+"/active", json={"reason": "승인 기록 전"})
             assert refused.status_code == 409 and refused.json()["code"] == "pretrained_required"
             register_weights(monkeypatch, rfdetr_fit.WEIGHTS_SHA256)
-            api.put(model+"/active", json={"reason": "회전 박스 시험"}).raise_for_status()
+            approved = api.put(model+"/active", json={"reason": "회전 박스 시험"})
+            assert approved.status_code == 200, (approved.text, result.get("validationRecall"))
             watched = api.post(model+"/inspections/watch", json={"folder": "camera", "quietSeconds": .1})
             watched.raise_for_status()
             run = base+"/inspections/"+watched.json()["id"]

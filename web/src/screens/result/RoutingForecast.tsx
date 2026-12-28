@@ -222,6 +222,7 @@ export function ForecastView({
   );
   // 불량 사진을 더 넣거나 현장에서 더 확인해도 열리지 않는다. 그 안내 대신 이유를 보인다.
   const learned = f.trainingOrientation;
+  const orientationHold = learned || f.evaluationOrientation;
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
@@ -265,7 +266,9 @@ export function ForecastView({
   const stored = f.stored;
   const field = f.field;
   const fastest =
-    f.modelUse?.code === 'not_usable' || holdNotice || designationBlocked ? [] : (f.fastest ?? []);
+    orientationHold || f.modelUse?.code === 'not_usable' || holdNotice || designationBlocked
+      ? []
+      : (f.fastest ?? []);
   const tabled = !compact && !!f.progress;
   // 합격 기준을 정하지 못하는 모델은 사진이나 확인을 더해도 열리지 않으므로 모자란 근거를 세지 않는다.
   const missing =
@@ -346,7 +349,7 @@ export function ForecastView({
         </p>
       )}
       {f.held &&
-        !learned &&
+        !orientationHold &&
         f.holdReason !== 'rotated_pass_not_offered' &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
           <div className="routing-missing">

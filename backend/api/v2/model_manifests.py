@@ -230,7 +230,8 @@ def frozen_difference(project, photo, path, region, *, upright=False, staged=Fal
         from .evaluation_orientation import turned
         try:
             if store.sha256_file(path) == photo["sha256"]:
-                return None
+                # A tagged original substituted for an upright input has the right digest but the wrong pixels.
+                return "photo" if turned(path) else None
             upright = turned(object_path(project, photo["sha256"]))
         except (OSError, ValueError, SyntaxError):
             return "photo"

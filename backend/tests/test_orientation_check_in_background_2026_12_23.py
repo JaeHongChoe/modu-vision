@@ -293,7 +293,11 @@ def test_the_assistant_gets_no_figure_of_an_evaluation_that_does_not_stand(prepa
     if again:
         # Evaluated again since: the notice of the figures is gone, the stored ones do not come back with it.
         with store.edit_job(project, MODEL) as entry:
-            entry["evaluations"] = [dict(evaluatedAt=1.8e9, readUpright=True)]
+            from backend.tests.stored_answers import reevaluated
+            entry["evaluations"] = [reevaluated(
+                id="upright", modelId=MODEL, trainingManifestDigest=entry["manifestDigest"],
+                manifestDigest=entry["manifestDigest"], evaluatedAt=1.8e9, readUpright=True,
+                metrics=dict(modelId=MODEL, total=len(earlier.TEST), missed=0))]
     result = fetch(api, f"{base}/models/{MODEL}/results")
     assert result["evaluationOrientation"]["status"] == ("unaffected" if again else "affected")
     assert result["evaluationRequired"]["photos"] == 2

@@ -156,7 +156,12 @@ export function PassEvidencePanel({
   const summary = evidenceSummary(e, person, trialRelease);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
   // 현장 근거 계약이 없는 이전 서버의 양품만 모델(goodOnly)은 불량 사진을 넣는 것이 다음 일이다.
-  const stored = state === 'held' && !designationBlocked ? storedFirst(e, forecast.data) : null;
+  const orientationHold =
+    forecast.data?.evaluationOrientation || forecast.data?.trainingOrientation;
+  const stored =
+    state === 'held' && !designationBlocked && !orientationHold
+      ? storedFirst(e, forecast.data)
+      : null;
   // 양품만으로 시작해 불량 사진이 없는 경우에는 검사 결과에서 실제 불량을 먼저 찾는다.
   const collectFirst = e.onlyGood && !forecast.data?.labelledDefects;
   const act =
@@ -209,6 +214,7 @@ export function PassEvidencePanel({
         !stored &&
         !pending &&
         act !== 'miss' &&
+        !orientationHold &&
         f.progress &&
         state === 'held' && (
           <div className="evidence-progress">
@@ -228,8 +234,8 @@ export function PassEvidencePanel({
           </div>
         )}
 
-      <PassProgressLine forecast={forecast.data} />
-      {open && <PassProgressDetails forecast={forecast.data} />}
+      {!orientationHold && <PassProgressLine forecast={forecast.data} />}
+      {open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
 
       {canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock

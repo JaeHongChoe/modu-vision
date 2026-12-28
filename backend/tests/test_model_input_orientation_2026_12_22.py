@@ -545,6 +545,11 @@ def test_the_held_out_evaluation_of_a_search_accepts_the_staged_copies_and_still
     assert len(rows) == 1 + len(TAGS)
     path = Path(rows[1][0])
     path.unlink()
+    tagged = next(photo for photo in photos.values() if photo["file"] == "1.png")
+    path.write_bytes(model_manifests.object_path(project, tagged["sha256"]).read_bytes())
+    with pytest.raises(ApiV2Error) as original:
+        evaluation_rows(project, entry)
+    assert original.value.code == "photo_integrity" and original.value.details["evaluationPhoto"] == "1.png"
     path.write_bytes(saved(scene()[::-1]))
     with pytest.raises(ApiV2Error, match="학습 이후 사진이 없어졌거나 바뀌어 평가하지 않았습니다") as failed:
         evaluation_rows(project, entry)

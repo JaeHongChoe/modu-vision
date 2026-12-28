@@ -1537,13 +1537,20 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           '점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.',
         );
       const evidence = evidenceOf(r.project);
-      return fakeEvaluationCharts(
+      const charts = fakeEvaluationCharts(
         r.project.task,
         r.threshold,
         evidence ? !!evidence.reason && !evidence.override : !openExample,
         !scene.has('training-cutoff'),
         openExample,
       );
+      const { required } = orientationOf();
+      if (required) {
+        charts.preview = null;
+        charts.previewUnavailable = 'evaluation_not_upright';
+        charts.evaluationOrientation = required;
+      }
+      return charts;
     },
     async routingForecast(projectId, modelId) {
       const r = rec(projectId);

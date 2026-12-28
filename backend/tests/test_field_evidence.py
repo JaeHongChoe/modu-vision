@@ -652,8 +652,8 @@ def test_a_rotated_detector_is_held_for_its_kind_and_a_scratch_model_for_its_mis
 
     monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *args: (set(), set(), True))
-    project = {"project_dir": str(tmp_path), "models_dir": str(tmp_path)}
-    good = {"defect": {"found": 90, "missed": 10}}
+    project = {"project_dir": str(tmp_path), "models_dir": str(tmp_path), "task": "detection"}
+    good = dict(perClass={"defect": {"found": 90, "missed": 10}}, defectivePhotos=100, photosWithMatchedDefect=90)
     rotated = rfdetr_fit.record(dict(classes=["part"], advanced={}), 300)
     assert rotated["pretrained"] and rotated["initialWeightsSha256"]
     for name, meta, reason in (("rotated", rotated, "rotated_pass_not_offered"),

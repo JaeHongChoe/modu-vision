@@ -74,3 +74,22 @@ test('모델 목록: 검사 성능이 아닌 평가의 수치는 장수만 남�
     main.locator('.metric-line').filter({ hasText: /(놓친 불량|정답|오분류) \d/ }),
   ).toHaveCount(0);
 });
+
+for (const scene of ['turned-checking', 'turned-learned', 'turned-photos']) {
+  test(`결과 확인에서 방향 때문에 보류한 모델은 현장 확인만으로 합격이 열린다고 하지 않는다 · ${scene}`, async ({
+    page,
+  }) => {
+    await page.goto(`/p/recent-screw/result?fake=fast&record=${scene}`);
+    const evidence = page.locator('.pass-evidence').first();
+    await expect(page.getByTestId('evaluation-orientation')).toBeVisible();
+    await expect(evidence.getByTestId('routing-forecast')).toBeVisible();
+    if (scene !== 'turned-learned')
+      await expect(page.getByTestId('threshold-preview')).toContainText(/방향 확인 중|다시 평가 필요/);
+    await expect(evidence).not.toContainText('자동 합격이 열립니다');
+    await expect(evidence.getByTestId('pass-progress-line')).toHaveCount(0);
+    await evidence.getByRole('button', { name: /근거 보기/ }).click();
+    await expect(evidence).toContainText(/방향 확인 중|새로 학습할 때까지|다시 평가 필요/);
+    await expect(evidence.locator('.routing-missing')).toHaveCount(0);
+    await expect(evidence.getByTestId('pass-progress')).toHaveCount(0);
+  });
+}
