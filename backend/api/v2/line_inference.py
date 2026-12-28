@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from backend import line_timing
 from backend.assistant.catalogue import policy
-from backend.kept_line_photos import kept_photo, mark_image_writes, unverified_photo, which_kept
+from backend.kept_line_photos import mark_image_writes, unverified_photo, which_kept
 from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, localization_gate, model_binding, pass_invariant, pass_stops, review_claims, routes, shown, store, stored_values, verdicts
 from . import carried as repeats, seen_values
 from .errors import ApiV2Error, not_found
@@ -1318,6 +1318,7 @@ def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Requ
 
 # (ledger file, digest, mark of its last write, size) of the kept photos this process has read and decoded once
 _readable = set()
+_broken = set()   # the same keys, of files that were read and are not the photo that was judged or cannot be decoded
 _readable_guard = threading.Lock()
 
 
@@ -1407,10 +1408,14 @@ def _review_bytes(db, item):
 
 
 def photos_gone(db, digests):
-    """Which of these kept line photos are not there any more, without reading one: what a list of thousands can ask."""
+    """``(gone, broken)`` of these kept line photos, without reading one: what a list of thousands can ask. ``broken``: still
+    there, and ``unreadable_photos`` has read this very file before and could not show it. Another write of it is another file."""
     if _looked.get() is not None:
-        return unreadable_photos(db, digests)
-    return set(digests) - which_kept(db, digests).keys()
+        return unreadable_photos(db, digests), set()
+    ledger, kept = _ledger(db), which_kept(db, digests)
+    with _readable_guard:
+        broken = {digest for digest, photo in kept.items() if (ledger, digest, photo.mark, photo.size) in _broken}
+    return set(digests) - kept.keys(), broken
 
 
 def unreadable_photos(db, digests):
@@ -1442,8 +1447,12 @@ def unreadable_photos(db, digests):
             with _readable_guard:
                 if key is not None and key in _readable:
                     continue
-        if photo is None or _photo_fault(kept_photo(db, digest), digest):
+        data = unverified_photo(db, digest) if photo is not None else None   # None: it cannot be read this time
+        if data is None or _photo_fault(data, digest):
             bad.add(digest)
+            if data is not None and photo.mark[0] not in ("ledger", "arriving"):
+                with _readable_guard:
+                    _broken.add(key)
         elif key:
             with _readable_guard:
                 _readable.add(key)

@@ -281,11 +281,12 @@ def _line_heads(db, state, actor, observed_at):
     the numbers and the claims need, since a line that hands out no pass by itself leaves thousands a day here. The records
     with a photo first, then the ones whose photo was not kept or is gone, each in arrival order.
 
-    Whether a photo can be decoded is asked of the ones that are shown (``_line_items``)."""
+    Whether a photo can be decoded is asked of the ones that are shown (``_line_items``). ``broken``: it was asked before,
+    and cannot. That moves no record: a page would lose the ones that take the place of what the page before it found."""
     waiting = [row for row in waiting_records.lines(db) if row[2] is None or row[2] != actor]   # not their own pass again
-    gone = line_inference.photos_gone(db, {digest for _, basis, _, digest in waiting if basis == "photo"})
+    gone, broken = line_inference.photos_gone(db, {digest for _, basis, _, digest in waiting if basis == "photo"})
     heads = [dict(id=f"line/{did}", kind="line", photoAvailable=basis == "photo" and digest not in gone, digest=digest,
-                  place=place, claimedBy=review_claims.active_claim(state, f"line/{did}", observed_at).get("owner"))
+                  broken=digest in broken, place=place, claimedBy=review_claims.active_claim(state, f"line/{did}", observed_at).get("owner"))
              for place, (did, basis, _, digest) in enumerate(waiting)]
     return sorted(heads, key=_photo_first)
 
@@ -810,7 +811,8 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
 
         def groups_of(heads, unreadable):
             nonlocal line_counts
-            heads = [head for head in heads if wanted(head)]
+            heads = sorted((dict(head, photoAvailable=head["photoAvailable"] and not head["broken"]) for head in heads
+                            if wanted(head)), key=_photo_first)
             for passed_over in range(UNREADABLE_IN_FRONT + 1):
                 groups, line_counts = _overview(heads, user, focus)
                 shown_photo = next((head for head in groups if head["photoAvailable"]), None)

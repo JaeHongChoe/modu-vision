@@ -11,7 +11,7 @@ import pytest
 
 from backend.api.v2 import decision_records as ledger, inspection, line_inference, operation_trends as trends, review_queue
 from backend.api.v2 import store, waiting_records
-from backend.tests.line_photos import damage
+from backend.tests.line_photos import damage, file_of
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_earlier_records_2026_12_24 import FILES, corpus, is_line, state_of
 from backend.tests.test_line_originals import Line, fresh, team  # noqa: F401  (fixtures)
@@ -207,11 +207,31 @@ def test_an_unreadable_photo_is_named_when_its_page_is_shown_and_no_record_is_lo
     assert sum(map(len, pages)) == len(found) == 12
     assert found == {f"line/{item['decisionId']}": n in digests for n, item in enumerate(sent)}
     assert [item.get("photoUnreadable", False) for item in pages[0]] == [False] * 3 + [True] * 2   # behind the others of its page
-    # What Today opens is a photo that can be read. The first one cannot, so it stands with the records without a photo.
-    summary = line_.api.get(line_.base + "/review?kind=line&summary=true").json()
-    assert [(item["id"], item.get("photoAvailable"), item["group"]["total"]) for item in summary["items"]] == [
-        (f"line/{sent[1]['decisionId']}", None, 11), (f"line/{sent[0]['decisionId']}", False, 1)]
-    assert summary["counts"] == {"line": 11, "lineWithoutPhoto": 1}
+    # Today counts what the pages have found, and opens a photo that can be read.
+    def summary():
+        got = line_.api.get(line_.base + "/review?kind=line&summary=true").json()
+        return got["counts"], [(item["id"], item.get("photoAvailable")) for item in got["items"]]
+
+    first = [(f"line/{sent[1]['decisionId']}", None), (f"line/{sent[0]['decisionId']}", False)]
+    assert summary() == ({"line": 10, "lineWithoutPhoto": 2}, first)
+    again = [line_.api.get(f"{line_.base}/review?kind=line&limit=5&offset={n}").json()["items"] for n in (0, 5, 10)]
+    assert again == pages   # and what was found moves no record between the pages
+    line_inference._broken.clear()   # a start: the first photo is looked at again, the other one once its page is shown
+    assert summary() == ({"line": 11, "lineWithoutPhoto": 1}, first)
+    assert summary() == ({"line": 11, "lineWithoutPhoto": 1}, first)
+
+
+def test_a_photo_that_is_put_back_is_looked_at_again(photographed):
+    line_, sent, _ = photographed
+    with ledger.connection(store.v2_dir(line_.project)) as db:
+        digest = json.loads(db.execute("select body from mes.decisions where id=?", (sent[0]["decisionId"],)).fetchone()[0])["photoHash"]
+    file = file_of(line_.project, digest)
+    whole_file = file.read_bytes()
+    damage(line_.project, digest)
+    counts = lambda: line_.api.get(line_.base + "/review?kind=line&summary=true").json()["counts"]  # noqa: E731
+    assert counts() == {"line": 11, "lineWithoutPhoto": 1}
+    file.write_bytes(whole_file)
+    assert counts() == {"line": 12}
 
 
 # ------------------------------------------------------------------ the same photos
