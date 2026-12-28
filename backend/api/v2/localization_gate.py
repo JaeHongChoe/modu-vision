@@ -146,7 +146,10 @@ def counted_at(saved, threshold):
     areas that were located (``located_at``), with the sums over them. THE ONE WAY from the rows of the training to a
     count at the criterion in use: the facts behind a pass, the result page, its report, the model list and the preview of
     a designation all come through here, also while that criterion is the one the rows were written with. An area that
-    stays below the criterion is no finding, whatever the training wrote."""
+    stays below the criterion is no finding, whatever the training wrote.
+
+    The word of a photo is taken again only from a score that agrees with the word at the criterion it was written with. A
+    record that names no criterion, or contradicts itself, keeps what it says: a miss that was written down stays one."""
     from .verdict import detection_pass_evidence, detection_verdict
 
     rows = saved.get("photos")
@@ -155,10 +158,14 @@ def counted_at(saved, threshold):
     if any(not isinstance(row.get("perClass"), dict) for row in rows):
         return saved   # an earlier record without the areas: nothing says what was located
 
+    measured = saved.get("threshold")
+
     def verdict(row):
-        if type(row.get("score")) not in (int, float):
+        if type(row.get("score")) not in (int, float) or type(measured) not in (int, float):
             return row
         boxes = [dict(confidence=row["score"])] if row["score"] else []
+        if row.get("verdictAtThreshold") != detection_verdict(boxes, measured):
+            return row
         return dict(row, verdictAtThreshold=detection_verdict(boxes, threshold))
 
     rows = [verdict(row) for row in located_at(rows, threshold)]

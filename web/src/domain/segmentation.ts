@@ -238,7 +238,9 @@ export function countedAt(facts: SegmentationResults, threshold: number): Segmen
         return [cls, { ...c, found, missed: c.missed + c.found - found }];
       }),
     );
-    if (same) return { ...p, perClass };
+    // 점수와 맞지 않는 판정은 기록된 말을 그대로 둔다. 기록된 놓침을 지우지 않는다.
+    if (same || rawVerdict(p.score, facts.threshold) !== p.verdictAtThreshold)
+      return { ...p, perClass };
     const raw = rawVerdict(p.score, threshold);
     const verdict = raw === 'OK' && held ? ('REVIEW' as const) : raw;
     return { ...p, perClass, verdictAtThreshold: raw, verdict };

@@ -265,6 +265,8 @@ describe('저장된 평가를 지금 기준에서 센다', () => {
       name,
       photoId: name,
       score,
+      verdictAtThreshold: rawVerdict(score, 0.9),
+      verdict: rawVerdict(score, 0.9),
       perClass: { 얼룩: { found: areas.length, missed: 0, false: 0, intersection: 1, union: 2 } },
       foundRegions: areas.map(area),
     });
@@ -287,13 +289,15 @@ describe('저장된 평가를 지금 기준에서 센다', () => {
     expect(at.photos.map((p) => p.perClass['얼룩']?.found)).toEqual([1, 0, 1]);
     expect(at.photos.map((p) => p.perClass['얼룩']?.missed)).toEqual([0, 1, 1]);
     expect(at.perClass['얼룩']).toMatchObject({ found: 2, missed: 2, false: 1, pixelIoU: 0.5 });
-    expect(at.photos.map((p) => p.verdictAtThreshold)).toEqual(['NG', 'NG', 'NG']);
+    expect(at.photos.map((p) => p.verdictAtThreshold)).toEqual(['NG', 'REVIEW', 'NG']);
   });
 
   it('기준이 바뀌면 사진 판정도 다시 하고, 보류 중이면 합격 대신 재검으로 둔다', () => {
     const at = countedAt(facts, 0.99);
     expect(at.threshold).toBe(0.99);
     expect(at.photos.map((p) => p.verdictAtThreshold)).toEqual(['REVIEW', 'REVIEW', 'REVIEW']);
+    const odd = { ...found('odd', 0.95, [0.95]), verdictAtThreshold: 'OK' as const };
+    expect(countedAt({ ...facts, photos: [odd] }, 0.6).photos[0]?.verdictAtThreshold).toBe('OK');
     const low = countedAt({ ...facts, photos: [found('low', 0.2, [0.2])] }, 0.6);
     expect(low.photos[0]).toMatchObject({ verdictAtThreshold: 'OK', verdict: 'REVIEW' });
   });

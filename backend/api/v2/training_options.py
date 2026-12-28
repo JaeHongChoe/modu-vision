@@ -1754,7 +1754,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             metrics = dict(val=None, test=latest["metrics"])
         elif not entry.damaged and (listed_files.awaited(folder) or
                                     not again and not model_binding.listed_evaluation(project, model, entry)):
-            saved = entry.get("evaluation") or entry.get("frozenResults") or {}
+            saved = evaluation_orientation.evaluation_of(entry)
             checking = listed_files.awaited(folder)
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)

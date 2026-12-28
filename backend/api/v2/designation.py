@@ -710,12 +710,11 @@ def _preview_photo_counts(project, state, model_id, result):
     task = project["task"]
     patch = result.get("family") == "patch"
     if task == "segmentation" and not patch:
-        # The figures beside these counts are those at the criterion in use.
-        from .localization_gate import counted_at
-        result = counted_at(result, store.review_threshold(state))
-        photos = result["photos"]
         if not _segmentation_evaluation(result, sizes):
             return []
+        # The figures beside these counts are those at the criterion in use.
+        from .localization_gate import counted_at
+        photos = counted_at(result, store.review_threshold(state))["photos"]
     elif patch or task == "anomaly":
         if patch and (type(result.get("total")) is not int or result["total"] != len(photos)):
             return []
@@ -1459,7 +1458,7 @@ def _at_criterion_in_use(project, state, model_id, folder, saved):
         from .routes import _detection_results
         return _detection_results(project, model_id, state, evaluation, suspend=True), dict(criterion, counted=True)
     rows, measured = saved.get("photos"), saved.get("threshold")
-    if not isinstance(rows, list) or task == "anomaly" and measured is None and override is None:
+    if not isinstance(rows, list) or measured is None and override is None:
         return saved, None
     if task == "segmentation":
         # Also at the measured criterion: the training counted an area as found however unsure the model was of it.

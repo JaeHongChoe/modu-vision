@@ -990,7 +990,8 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     test = [photo(i, "test") for i in range(32)]
     enough = criterion(val[:5] + test[:30])
     assert enough["facts"]["split"] == "test" and enough["facts"]["defects"] == 30 and enough["rule"] == "stored_evaluation"
-    for failure, missed, lost in [({"passed": True}, 1, 0), ({"found": False}, 0, 1)]:
+    # A photo that passes has no area at the criterion either, so its place counts as not found as well.
+    for failure, missed, lost in [({"passed": True}, 1, 1), ({"found": False}, 0, 1)]:
         for split, other in [("val", test), ("test", val)]:
             held = criterion([photo(0, split, **failure)] + other)
             assert held["rule"] == "held"
