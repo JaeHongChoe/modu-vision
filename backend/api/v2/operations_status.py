@@ -880,7 +880,7 @@ def _storage_notices(current):
         found["copies_confirm", row["name"]] = "copies_confirm", (
             f"출력 폴더 ‘{row['name']}’의 사본 정리가 확인을 기다립니다. 지울 사본 {row['count']:,}장 · "
             f"폴더에 있는 사본 {row['total']:,}장. 관리 → 저장 공간의 검사 사본 정리에서 답하십시오.")
-    for source in current["watches"]:
+    for source in current.get("watches", ()):
         if row := source.get("copiesWaiting"):
             found["copies_not_written", source["id"]] = "copies_not_written", (
                 f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]} "

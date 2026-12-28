@@ -190,7 +190,10 @@ def test_the_lists_cover_what_the_product_writes(site, tmp_path):
     assert {"stateRevision", "secondCheckFollow"} <= keys
     of_a_row = {"decision", "sorting", "disputedDecision", "disputedSorting", "verdict", "humanVerdict", "reasons",
                 "lineSecondCheck", "project_context"}  # other dictionaries named state
-    assert keys - of_a_row <= upgrade_changes.SETTINGS.keys() | upgrade_changes.RECORDS
+    # Derived from the photo counts at read time. Unlike a stored setting, this must never enter either list.
+    derived = {"photoLabels"}
+    assert not derived & (upgrade_changes.SETTINGS.keys() | upgrade_changes.RECORDS)
+    assert keys - of_a_row - derived <= upgrade_changes.SETTINGS.keys() | upgrade_changes.RECORDS
     assert not upgrade_changes.SETTINGS.keys() & upgrade_changes.RECORDS
     assert CHANGES.keys() == upgrade_changes.ENTRIES.keys()
 

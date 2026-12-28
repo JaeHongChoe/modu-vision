@@ -2310,6 +2310,7 @@ class _Copy:
         paths = [self.path(folder) for folder in FOLDERS]
         if previous:
             paths.append(previous)
+        self.publishing = copy_records.publishing()
         self.records = copy_records.written_to(self.data, self.registered, paths)
         root = os.fstat(self.output)
         # Of the folder with the same number, and of those the ones on the same device. A network drive can get a new
@@ -2854,6 +2855,9 @@ def _into(parent, name, places, target):
                 place = record.path.split("/")[-2]
             if aside or record or copy.numbered(place):
                 copy_records.renamed(place, name, folder, goes, dict(done["numbers"]).get(after), done["made"], aside)
+            elif copy.publishing and (info := copy._stat(place)) is not None:
+                # The publication writer has not recorded the file yet. Queue behind it with the original identity.
+                copy_records.renamed(place, name, folder, goes, dict(done["numbers"]).get(after), done["made"], expected=info)
     if state == NOTED:
         state, detail = MOVED, None
     if folder and names:
@@ -4276,7 +4280,7 @@ def look(project, state, *, unlisted, again=False):
 
 def _name_folders(project):
     """After the look of a start: an earlier version recorded that a file went into the pass folder, but not which output folder
-    that was. Its name alone proves nothing there: it would leave by a move of its own, and wait for a person after it
+    that was. Its name alone proves nothing there: a file with other bytes waits in place for a person
     (``PLACE_UNKNOWN``). Where the file still has the bytes of its photo the folder is the one, and is recorded now, for this
     file only. The files of ended passes come first, all of them, because they leave right after it; those of standing passes take
     a turn in each round. One with other bytes, or in a folder that says it is another one, records nothing."""

@@ -262,14 +262,25 @@ def current_output():
     return context[2], context[-1]
 
 
-def renamed(place, name, folder, goes, number=None, made=None, aside=None):
+def publishing():
+    """Called under the output lock, before reading the records. A publication may still be waiting for its receipt."""
+    if (context := _current.get()) is None:
+        return False
+    changes = context[0]
+    with _guard:
+        return len(changes.queue) > changes.pending_moves
+
+
+def renamed(place, name, folder, goes, number=None, made=None, aside=None, *, expected=None):
     """Only carry existing proof. A file somebody else put there never gets a new record."""
     if (context := _current.get()) is not None:
         changes, data, output, registration, root, prefix, _ = context
         before = f"{prefix}{place}/{name}"
         reservation = aside or (changes.reserved or {}).get(before)
-        changes.append(_Entry(partial(moved, data, output, before, f"{prefix}{folder}/{goes}",
-                                      registration, root, reservation, number, made), move=True))
+        write = partial(moved, data, output, before, f"{prefix}{folder}/{goes}", registration, root, reservation, number, made)
+        if expected is not None:
+            write = partial(write, expected=expected)
+        changes.append(_Entry(write, move=True))
 
 
 class Publication:
@@ -314,16 +325,21 @@ class Publication:
             self.entry.done.wait()
 
 
-def moved(data, output, before, after, registration, root, reservation=None, number=None, made=None):
+def moved(data, output, before, after, registration, root, reservation=None, number=None, made=None, *, expected=None):
     """The server itself moved a copy inside its output folder. Without this the copy stays for a person to remove."""
     try:
         if (Path(data) / FILE).is_file():
             with connection(data) as db, db:
                 # A waiting rename can take a file the check has not reached. Only that
                 # unused reservation can be cancelled, never an interrupted private rename.
-                cursor = db.execute("""update or replace copies set path=?,aside=null where output=? and path=? and root_ino=?
-                                       and (? is null or registration=?) and (aside is null or aside=?)""",
-                                    (after, str(output), before, root, registration, registration, reservation))
+                query = """update or replace copies set path=?,aside=null where output=? and path=? and root_ino=?
+                           and (? is null or registration=?) and (aside is null or aside=?)"""
+                args = (after, str(output), before, root, registration, registration, reservation)
+                if expected is not None:
+                    # Only a matching original that appeared ahead of this move in the same writer can follow it.
+                    query += " and ino=? and size=? and mtime_ns=?"
+                    args += (expected.st_ino, expected.st_size, expected.st_mtime_ns)
+                cursor = db.execute(query, args)
                 if cursor.rowcount and number:
                     db.execute("update copies set ino=? where output=? and path=? and root_ino=?", (number, str(output), after, root))
                 if cursor.rowcount and made and after.count("/") > 1:

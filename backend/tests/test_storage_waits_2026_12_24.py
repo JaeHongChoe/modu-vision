@@ -203,3 +203,27 @@ def test_in_an_installation_without_a_team_the_person_at_it_answers(tmp_path, mo
     assert answered.status_code == 200, answered.text
     assert answered.json()["items"][0]["question"]["confirmedAt"]
     assert check()["removed"] == 25 and not list(out.rglob("*.png"))
+
+
+def test_an_unreadable_watch_does_not_end_its_copy_alert(mailed, monkeypatch):
+    import sqlite3
+
+    project = mailed.project
+    directory = store.v2_dir(project)
+    run = "4" * 32
+    root = inspection.home(project) / run
+    root.mkdir(parents=True)
+    (root / "run.sqlite").touch()
+
+    def held(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(operations_status, "_watch_source", held)
+    monkeypatch.setattr(alert_retries, "webhook_enabled", lambda db: True)
+    with decision_records.connection(directory) as db:
+        for table in ("input_stopped", "mail_active"):
+            db.execute(f"insert into mes.{table} values('copies_not_written',?,null)", (run,))
+    operations_status.queue_alerts(project)
+    with decision_records.connection(directory) as db:
+        for table in ("input_stopped", "mail_active"):
+            assert db.execute(f"select 1 from mes.{table} where kind='copies_not_written' and id=?", (run,)).fetchone()

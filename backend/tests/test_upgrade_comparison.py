@@ -428,3 +428,49 @@ def test_the_copy_expires_without_a_scheduled_backup(tmp_path):
     assert upgrade_return.expire_data(data, 14)
     assert not (data / upgrade_return.KEPT).exists() and (checkout / upgrade_return.RUNTIMES).exists()
     assert upgrade_return.expire(data, checkout, 14) and not (checkout / upgrade_return.RUNTIMES).exists()
+
+
+def test_a_training_being_published_does_not_replace_the_operating_model(judged, monkeypatch):
+    """The worker still has to enter done. The comparison uses the operating model throughout."""
+    from backend import upgrade_changes
+
+    app, _, pid, *_ = judged
+    data = data_of(app)
+    project, = comparison.in_use(data)
+    model = project["model"]
+    catalogue = project["folder"] / "v2" / "catalog.sqlite"
+    with closing(sqlite3.connect(catalogue, isolation_level=None)) as db:
+        db.execute("insert into jobs(id, active, pending, body) values('candidate', 1, 0, ?)",
+                   (json.dumps(dict(kind="training", last_state="running")),))
+        # The same training is already in the catalogue in the kept copy, even though it has no result yet.
+        kept = data / "before"
+        (kept / "v2").mkdir(parents=True)
+        with closing(sqlite3.connect(kept / "v2" / "catalog.sqlite")) as saved:
+            db.backup(saved)
+
+        class Reader:
+            device = "cpu"
+
+            def prepare(self, chosen):
+                assert chosen == model
+
+            def passes(self, project, chosen):
+                assert (project, chosen) == (pid, model)
+                return True
+
+            def photo(self, project, chosen, name, image):
+                assert (project, chosen) == (pid, model)
+                return answer("NG")
+
+        monkeypatch.setattr(comparison, "Answers", lambda _: Reader())
+        before = comparison.capture(data, NEXT)
+        for stage in ("running", "done"):
+            db.execute("update jobs set active=?, body=json_set(body,'$.last_state',?) where id='candidate'",
+                       (int(stage == "running"), stage))
+            assert not upgrade_changes._missing_ids(project["folder"], kept)
+            report = comparison.compare(data, before)
+            result, = report["models"]
+            assert not report["blocks"] and not report["rows"]
+            assert result["unchanged"] == 2 and not result["notCompared"] and not result["undesignated"]
+        db.execute("delete from jobs where id='candidate'")
+        assert upgrade_changes._missing_ids(project["folder"], kept) == {"작업": 1}

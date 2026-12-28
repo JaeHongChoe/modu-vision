@@ -208,7 +208,8 @@ def test_a_late_publication_keeps_its_original_write_time(day, floor, monkeypatc
     expires(day, floor, REVIEW, monkeypatch)
 
 
-def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("replaced", [False, True], ids=["original", "same bytes under a new file number"])
+def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, monkeypatch, replaced):  # noqa: F811
     part = floor.copied("sorted")
     path = floor.out / recorded(day, REVIEW)
     # A second copy under a different snapshot. The first one stays where the inspection put it.
@@ -222,6 +223,10 @@ def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, m
         with copy_records.Publication(records, output[1]) as publication:
             live_copies.show(output[1], "sorted", stage, snapshot, None, output, None,
                              publication.rename([(f"{snapshot}/{PASS}/{path.name}", written)]))
+            if replaced:
+                from backend.tests.test_replaced_copy_2026_12_25 import saved_again
+                other = saved_again(floor.out / snapshot / PASS / path.name, path.read_bytes())
+                assert other != written.ino
             row = dict(folder="sorted", snapshot=snapshot, name=path.name, run=part.id, pid=part.pid, label=PASS,
                        output=live_copies.identity(output[1]), inside=live_copies.identity(fd), target=REVIEW)
             assert live_copies._move(floor.project, row, True) == (live_copies.MOVED, None, REVIEW)
@@ -229,7 +234,23 @@ def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, m
     copy_records._writer.submit(lambda: None).result(30)
     moved = floor.out / snapshot / REVIEW / path.name
     assert moved.read_bytes() == path.read_bytes()
-    assert check(day, monkeypatch)["removed"] == 1
+    if replaced:
+        # The bytes justify moving this file out of pass. The pending receipt belongs to a different file.
+        assert moved.stat().st_ino == other
+        assert str(moved.relative_to(floor.out)) not in day.recorded()
+        assert not check(day, monkeypatch)["removed"]
+        assert moved.read_bytes() == path.read_bytes()
+        return
+    assert day.recorded() == sorted(str(file.relative_to(floor.out)) for file in (moved, path))
+    report = check(day, monkeypatch)
+    if question := report.get("question"):
+        assert not report["removed"] and report["left"] == {"unconfirmed": 1}
+        assert question["count"] == 1 and moved.is_file() and path.is_file()
+        row, = [entry for entry in day.folders() if entry["output"]]
+        with copy_records.connection(day.data) as db:
+            copy_records.answer(db, row["id"], row["output"], question, "admin")
+        report = check(day, monkeypatch)
+    assert report["removed"] == 1, report
     assert not moved.exists() and path.is_file()
     assert day.recorded() == [str(path.relative_to(floor.out))]
 
