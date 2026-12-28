@@ -85,9 +85,15 @@ def test_a_recorded_miss_is_not_counted_away(threshold, word):
 def kept_results_only(project, turned=(), **said):
     """A model whose record has the kept results and no ``evaluation``, and whose frozen photos include one without a part."""
     photos = earlier.model_from_before(project, turned=turned)
-    inputs.add(project, photos, "no-part.png", earlier.photo_bytes(210, None, "PNG"), "", None)
+    loose = inputs.add(project, photos, "no-part.png", earlier.photo_bytes(210, None, "PNG"), "", None)
+    model_manifests.preserve(project, loose, source=store.photo_path(project, loose))
     digest = model_manifests.freeze(project, dict(photos=photos, labels=["NG", "OK"], normal_label="OK"), {})
-    earlier.staged_as_before(project, digest)
+    source = model_manifests.directory(project, digest) / "photos"
+    for photo in photos.values():
+        staged = source / store.photo_folder(photo) / photo["file"]
+        if staged.exists():   # A photo without a part is named by the record and was given to no model.
+            staged.unlink()
+            staged.hardlink_to(model_manifests.object_path(project, photo["sha256"]))
     digest = earlier.recorded_as_before(project, digest)
     with store.edit_job(project, MODEL) as entry:
         results = {key: value for key, value in entry.pop("evaluation").items() if key != "predictionRows"}
@@ -183,12 +189,14 @@ def due_again(project):
 @pytest.fixture
 def settings_file(monkeypatch):
     """``model_meta.json`` of a model as the check reads it: held open by another program, or not."""
+    import sys
+
     from backend.api.v2 import model_description
 
-    real, state = model_description.file, dict(held=True, asked=0)
+    real, state = model_description.file, dict(held=False, asked=0)
 
     def file(path, *args, **known):
-        if Path(path).name == "model_meta.json":
+        if Path(path).name == "model_meta.json" and sys._getframe(1).f_code.co_name == "_learned_as_stored":
             state["asked"] += 1
             if state["held"]:
                 raise OSError("held open")
@@ -201,6 +209,7 @@ def settings_file(monkeypatch):
 def test_a_settings_file_that_could_not_be_read_once_is_no_check_without_an_end(prepared, settings_file):  # noqa: F811
     _, project, _ = prepared
     inputs.fast_model_from_before(project)
+    settings_file["held"] = True
     kept = started(project)[orientation.KEY]
     assert kept["status"] == "unknown" and not orientation.checking(project)
     told = orientation.required(project, MODEL)
@@ -223,6 +232,7 @@ def test_a_settings_file_that_could_not_be_read_once_is_no_check_without_an_end(
 def test_what_stays_unreadable_is_asked_less_and_less_often(prepared, settings_file):  # noqa: F811
     _, project, _ = prepared
     inputs.fast_model_from_before(project)
+    settings_file["held"] = True
     started(project)
     waits = []
     for _ in range(9):
@@ -237,8 +247,15 @@ def test_checking_is_said_while_a_check_waits_or_runs(prepared, monkeypatch):  #
 
     _, project, _ = prepared
     inputs.fast_model_from_before(project)
-    assert not orientation.required(project, MODEL).get("checking")
-    free, entered, real = Event(), Event(), orientation.check_project
+
+    def told():
+        return [facts.get("checking", False) for facts in (orientation.required(project, MODEL),
+                                                           orientation.training(project, MODEL))]
+
+    free, entered, real, schedule = Event(), Event(), orientation.check_project, orientation.schedule
+    monkeypatch.setattr(orientation, "schedule", lambda *_, **__: None)
+    designation.reconcile_pass_policy(project)
+    assert told() == [False, False]
 
     def slow(*args):
         entered.set()
@@ -246,10 +263,10 @@ def test_checking_is_said_while_a_check_waits_or_runs(prepared, monkeypatch):  #
         return real(*args)
 
     monkeypatch.setattr(orientation, "check_project", slow)
-    orientation.schedule(project)
+    schedule(project)
     try:
         assert entered.wait(20)
-        assert orientation.required(project, MODEL)["checking"] and orientation.training(project, MODEL)["checking"]
+        assert told() == [True, True]
     finally:
         free.set()
     assert orientation.idle(60) and orientation.stands(project, MODEL)

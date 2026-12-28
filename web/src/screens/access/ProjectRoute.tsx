@@ -329,10 +329,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
     return (
       <SegmentationSummary
         project={project}
-        facts={countedAt(
-          data.segmentation,
-          project.reviewThreshold ?? data.segmentation.threshold,
-        )}
+        facts={countedAt(data.segmentation, project.reviewThreshold ?? data.segmentation.threshold)}
         embedded
         showLegacyBound={!data.passEvidence}
         holdReason={data.passEvidence?.reason}
