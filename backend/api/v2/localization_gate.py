@@ -2,9 +2,8 @@
 import json
 from pathlib import Path
 
-from backend.engine import model_files
 from backend.engine.training_recipes import PINNED_WEIGHTS
-from . import field_evidence, missed_evidence, store, stored_results
+from . import field_evidence, missed_evidence, model_binding, store, stored_results
 
 
 def limited_photos(evaluation):
@@ -117,6 +116,8 @@ def recorded_refusal(project, model_id, state=None):
         saved = _recorded_evaluation(project, model_id, state)
     except stored_results.Unread:
         return dict(reason="evaluation_unreadable", message="저장된 평가를 읽지 못했습니다. 결과 확인 화면에서 다시 확인하십시오.")
+    if saved and model_binding.other_files(project, model_id):
+        return None
     return inspection_refusal(project.get("task"), saved, store.review_threshold(state or {}))
 
 
@@ -134,14 +135,21 @@ def _recorded_evaluation(project, model_id, state):
         rows = saved("segmentation-results.json")
         return dict(photos=rows) if isinstance(rows, list) else None
     override = store.review_threshold(state) if state and state.get("review_threshold") is not None else None
-    if override is None:
-        return saved("detection_evaluation.json")
-    for name in ("detection_evaluation.json", "detection_evaluation_override.json"):
-        result = saved(name)
-        if isinstance(result, dict) and result.get("confidenceThreshold") == override:
-            return result
+    result = saved("detection_evaluation.json")
+    if result is None and project.get("project_dir"):
+        from . import evaluation_jobs
+        from .verdict import detection_threshold
+        if override is None:
+            cutoff = detection_threshold(stored_results.described(project, model_id, "model_meta.json"))
+            return evaluation_jobs.kept(project, model_id, cutoff)
+        if kept := evaluation_jobs.kept(project, model_id, override):
+            return kept
+    if override is None or result and result.get("confidenceThreshold") == override:
+        return result
+    result = saved("detection_evaluation_override.json")
+    if result and result.get("confidenceThreshold") == override:
+        return result
     # The operating model keeps this evaluation in the project record, not in a file of its folder.
-    from . import model_binding
     kept = (model_binding.recorded(store.metadata(project)[0], model_id) or {}).get("thresholdEvaluation")
     return kept if kept and kept.get("confidenceThreshold") == override and "defectivePhotos" in kept else None
 
@@ -163,6 +171,9 @@ def with_refusal(project, config):
             result = _recorded_evaluation(project, model_id, state)
         except stored_results.Unread:
             result = None
+        if model_binding.other_files(project, model_id):
+            from .routes import MISSING_EVALUATION
+            return dict(config, baseReason=MISSING_EVALUATION["reason"])
         if result is None or inspection_refusal(project.get("task"), result, cutoff):
             return dict(config, baseReason=WEAK)
     return config
@@ -184,7 +195,10 @@ def policy(project, model_id, state, evaluation):
         from .verdict import detection_threshold
         threshold = detection_threshold(meta, state.get("review_threshold"))
     recall = _measured_recall(task, evaluation, threshold)
-    if not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold):
+    if model_binding.other_files(project, model_id):
+        from .routes import MISSING_EVALUATION
+        reason = MISSING_EVALUATION["reason"]
+    elif not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold):
         reason = WEAK
     else:
         reason = "miss_bound_exceeded" if initialized else "scratch_initialization"
@@ -269,11 +283,13 @@ def current(project, model_id, state):
 def stored_counts(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     name = "detection_evaluation.json" if project["task"] == "detection" else "segmentation-results.json"
-    if model_files.stored(root / name) is None:
+    if not stored_results.there(root / name):
+        if project["task"] == "detection" and model_binding.recorded(store.metadata(project)[0], model_id):
+            # A look or a line request never makes this evaluation. Only the results job supplies it.
+            return _recorded_evaluation(project, model_id, state) or {}
         make_for_a_page(project, model_id, root)
     if project["task"] == "detection":
-        path = Path(project["models_dir"]) / model_id / "detection_evaluation.json"
-        if not path.is_file() or path.is_symlink():
+        if not stored_results.there(root / name):
             return {}
         return measured_counts(project, model_id, state.get("review_threshold"))
     return dict(photos=stored_results.file(project, model_id, "segmentation-results.json") or [])

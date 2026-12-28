@@ -25,10 +25,14 @@ CLASSES = dict(classification=["NG", "OK"], segmentation=["background", "pit"])
 
 
 def stand_in(monkeypatch, task, root):
-    """A model that finds nothing. Its photos and their comparison are real."""
+    """The detector locates the painted square in these photos. Its comparison is real."""
     if task != "anomaly":
         write_model(root, task, classes=CLASSES.get(task, ["pit"]))
-    monkeypatch.setattr(Detector, "predict", lambda *_, **__: [])
+    def locate(self, image, minimum_score=0):
+        y, x = np.where(np.asarray(image.convert("RGB"))[:, :, 0] > 200)
+        return [dict(cls="pit", x=int(x.min()), y=int(y.min()), w=int(np.ptp(x)), h=int(np.ptp(y)), confidence=.99)]
+
+    monkeypatch.setattr(Detector, "predict", locate)
     monkeypatch.setattr(Detector, "overflow_score", None)
     monkeypatch.setattr(Classifier, "predict", lambda *_: ("OK", .9))
     monkeypatch.setattr("backend.api.routes_evaluation._matches_source_dataset", lambda *_: True)

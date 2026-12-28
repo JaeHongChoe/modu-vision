@@ -3098,7 +3098,11 @@ def _field_policy(project, model_id, model, state):
     if model is not None:
         stored_results.require(project, model_id, "validation_scores.json")
     facts = _validation_policy(model, state)
-    stands = not facts or evaluation_orientation.stands(project, model_id)
+    if facts and model_binding.other_files(project, model_id):
+        facts = dict(facts, **MISSING_EVALUATION)
+        stands = False
+    else:
+        stands = not facts or evaluation_orientation.stands(project, model_id)
     from .verdict import NO_VALID_CUTOFF, OF_TRAINING
     # A comparison reads the model with its own validation: answers that are kept with an evaluation know no field evidence.
     if not facts or facts.get("reason") in NO_VALID_CUTOFF or state.get(OF_TRAINING):
@@ -3269,7 +3273,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] in ("detection", "segmentation"):
         from .localization_gate import inspection_refusal
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id),
-                      inspectionRefusal=inspection_refusal(project["task"], result, store.review_threshold(state)))
+                      inspectionRefusal=None if model_binding.other_files(project, model_id, entry) else
+                      inspection_refusal(project["task"], result, store.review_threshold(state)))
     if inspection_region.lost_in_search(project, entry):
         result = dict(result, regionLostInTraining=True)
     from . import field_learning
@@ -3283,7 +3288,6 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         evaluation = missed_evidence.keep_misses(project, facts_state, model_id, recorded, evaluation,
                                                  assessment if replayed else None)
     notice = evaluation_orientation.notice(project, model_id, entry)
-    from . import model_binding
     files = model_binding.evaluation_notice(project, model_id, entry) if evaluation or result.get("photos") else None
     return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
                 **({"evaluationFiles": files} if files else {}))
@@ -3852,6 +3856,8 @@ def _anomaly_facts(project, model_id, rows, saved, policy_state, *, operating=Tr
     facts = anomaly.assessment(rows, state, model_id, saved.get("targetReviewShare"),
                                require_release=saved.get("anomalyPolicyVersion") == 3, field_gate=operating)
     from . import field_evidence
+    if model_binding.other_files(project, model_id):
+        facts = dict(facts, **MISSING_EVALUATION)
     if operating and (facts.get("onlyGoodCalibration") or "missRateUpper95" in facts):
         facts = field_evidence.apply(project, model_id, state, facts)
     return facts

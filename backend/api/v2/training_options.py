@@ -1784,7 +1784,8 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 items[-1].update(automatic=recipe.get("automatic"), parent=recipe.get("parent"),
                                  recognizer=recipe.get("recognizer"))
         if project["task"] in ("detection", "segmentation", "anomaly"):
-            pending_use.append((items[-1], folder, entry))
+            if items[-1]["modelUse"] is None:
+                pending_use.append((items[-1], folder, entry))
         if len(items) == limit:
             break
     listed_use.fill(request, project, facts_state, mark, pending_use)

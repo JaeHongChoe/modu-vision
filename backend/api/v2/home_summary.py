@@ -182,8 +182,8 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     job = state["jobs"][model_id]
     if model_description.unreadable(project, model_id) or job.get("inputFormatBlocked") and not designated:
         return "retrain_model"
-    from . import stored_results
-    if "training" in stored_results.unread(project, model_id, job):
+    from . import model_binding, stored_results
+    if "training" in stored_results.unread(project, model_id, job) or model_binding.other_files(project, model_id, job):
         return "review_model"
     required = needs_pretrained_file(project, model_id)
     if should_retrain(project, model_id, approval_missing=required, state=state):

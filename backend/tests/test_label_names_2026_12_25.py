@@ -12,6 +12,7 @@ from backend.api.v2 import (
 )
 from backend.assistant.write_preview import LABEL_UNAVAILABLE, preview as write_preview
 from backend.tests.stored_answers import classified
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import folder_drop, move_photos, photos, png, relabel, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_verdict import (
     DESIGNATED, decide, goodbad, held_pass, project_of, stand_in, terminal, upload,
@@ -73,7 +74,9 @@ def measured(bare):
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
         state["jobs"][MODEL]["frozenResults"] = classified(LABELS, [[100, 0, 0], [2, 28, 0], [0, 0, 30]])
+        state["jobs"][MODEL]["frozenResults"]["readUpright"] = True
         state.update(activeModelId=MODEL, designationHistory=[dict(DESIGNATED, modelId=MODEL)])
+    with_measured_files(project, MODEL)
     return bare
 
 

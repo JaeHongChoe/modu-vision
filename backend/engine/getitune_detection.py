@@ -122,7 +122,7 @@ class Detector:
         if files is not None:
             if own:
                 # Nothing that was evaluated counts as nothing found: it opens no pass.
-                return valid() or dict(
+                return valid() or evaluation_jobs.kept(self.project, self.root.name, cutoff) or dict(
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept

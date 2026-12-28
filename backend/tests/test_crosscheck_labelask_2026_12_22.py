@@ -186,8 +186,10 @@ def test_second_cutoff_does_not_erase_the_first_miss(team):
     detector = object.__new__(Detector)
     detector.root, detector.project, detector.meta = root, project, dict(confidence=.5)
     detector.evaluate = lambda cutoff: dict(
-        confidenceThreshold=cutoff, inclusiveCutoff=True,
-        mistakes=[dict(photoId=pid, missed=[dict(x=10, y=10, w=40, h=20)])] if cutoff > .8 else [])
+        confidenceThreshold=cutoff, inclusiveCutoff=True, defaultThreshold=.5, countsComplete=True,
+        truncatedPhotos=0, totalPhotos=1, defectivePhotos=1, photosWithMatchedDefect=int(cutoff <= .8),
+        validationScores=[[True, .8, None]], perClass={"NG": dict(found=int(cutoff <= .8), missed=int(cutoff > .8))},
+        mistakes=[dict(photoId=pid, missed=[dict(cls="NG", x=10, y=10, w=40, h=20)])] if cutoff > .8 else [])
     Detector.saved_evaluation(detector, .9)
     assert label_requests.missed_in_evaluations(project, store.read_state(project), [pid])
     Detector.saved_evaluation(detector, .7)

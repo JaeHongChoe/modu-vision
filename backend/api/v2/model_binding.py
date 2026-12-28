@@ -222,6 +222,17 @@ def evaluation_files(project, model_id, entry, present=None):
     return EvaluationFiles(same, noted["origin"], noted["at"])
 
 
+def other_files(project, model_id, entry=None):
+    """Only a known difference invalidates an otherwise usable earlier result."""
+    if project.get("task") not in EVALUATED_TASKS or not project.get("models_dir"):
+        return False
+    if entry is None:
+        if not project.get("project_dir") or not (store.v2_dir(project) / "catalog.sqlite").is_file():
+            return False  # No job record for an evaluation kept only in the model folder.
+        entry = store.job_entry(project, model_id)
+    return evaluation_files(project, model_id, entry).same is False
+
+
 class EvaluationFilesNotice(BaseModel):
     """What a person is told where the stored evaluation is used for a decision.
 

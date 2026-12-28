@@ -56,6 +56,10 @@ def _dense(request, project, folder, entry):
 
     with evaluation_jobs.only_looking():
         saved = None
+        if project["task"] == "detection" and not (folder / "detection_evaluation.json").is_file():
+            from . import localization_gate, store
+            if not localization_gate._recorded_evaluation(project, folder.name, store.metadata(project)[0]):
+                return None
         if project["task"] == "anomaly":
             # Reading the live policy without saved scores would schedule the held-out evaluation.
             if not (folder / "anomaly-results.json").is_file():

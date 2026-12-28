@@ -301,7 +301,9 @@ def evaluated(project, model_id, what, have, make, *, job=None):
 def basis(project, model_id):
     """What an evaluation rests on. Changes with the record of the training and with every file of the model."""
     from . import model_binding
-    files = model_binding.fingerprint(project, model_id)
+    from backend.engine import model_files
+    held = model_files.bundle(model_binding.folder(project, model_id))
+    files = held.digest if held is not None else model_binding.fingerprint(project, model_id)
     return files and json.dumps([store.job_entry(project, model_id).get("manifestDigest"), files])
 
 
@@ -314,7 +316,10 @@ def kept(project, model_id, threshold):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='kept'").fetchone():
             return None
         row = db.execute("SELECT basis, body FROM kept WHERE model=? AND threshold=?", (model_id, threshold)).fetchone()
-    return json.loads(row[1]) if row and row[0] == basis(project, model_id) else None
+    if row and row[0] == basis(project, model_id):
+        from . import stored_results
+        return stored_results.kept_detector(project, row[1], threshold)
+    return None
 
 
 def keep(project, model_id, threshold, evaluation, noted):

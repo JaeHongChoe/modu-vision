@@ -584,6 +584,17 @@ def described(project, model_id, name):
     return model_description.file(Path(project["models_dir"]) / model_id / name)
 
 
+def kept_detector(project, body, threshold):
+    """A detector evaluation kept beside the catalogue has the same form as one kept in its folder."""
+    try:
+        saved, whole = _result(project, {}, json.loads(body))
+    except (ValueError, RecursionError, Damaged):
+        raise Unread() from None
+    if not whole or not saved.get("inclusiveCutoff") or saved.get("confidenceThreshold") != threshold:
+        raise Unread()
+    return saved
+
+
 def detector(project, model_id, override, model=None):
     """The evaluation of a detector at this cut-off, by ``model`` if it is loaded already. The engine makes it if the stored
     one is for another. A damaged one is not replaced."""
