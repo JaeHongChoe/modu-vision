@@ -55,7 +55,10 @@ it('운영 현황에서는 판정한 사람의 계정이 닫혔을 때 할 일�
 });
 
 it('재검으로 되돌린 이어받은 판정은 사진마다 검사를 열 수 있고, 이름을 모르는 나머지는 검사 목록으로 간다', () => {
-  const draw = (count: number, items?: { run: string; photoId: number; name: string; at: string }[]) =>
+  const draw = (
+    count: number,
+    items?: { run: string; photoId: number; name: string; at: string }[],
+  ) =>
     renderToStaticMarkup(
       <MemoryRouter>
         <ReturnedNotice projectId="p1" returned={{ count, at: item.at, items }} />

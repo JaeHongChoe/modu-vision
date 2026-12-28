@@ -18,7 +18,7 @@ from PIL import Image
 
 from backend import team_restore
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import (duplicate_labels, evaluation_newness, inspection_evidence, line_inference, photo_identity,
+from backend.api.v2 import (duplicate_labels, evaluation_newness, inspection_evidence, line_inference, photo_identity, routes,
                             report_evaluation, restored_state, store)
 from backend.api.v2 import evaluation_sheets as sheets
 from backend.main import create_app
@@ -429,9 +429,12 @@ def test_an_enhancement_taken_back_is_two_events(item):
 def test_a_cut_off_taken_back_restarts_the_evidence_and_keeps_the_miss(item):
     ready(item)
     item.add("NG", candidate=True)
-    for value in (.9999, None):
-        changed = item.api.patch(item.base, json=dict(reviewThreshold=value))
-        assert changed.is_success, changed.text
+    assert item.api.patch(item.base, json=dict(reviewThreshold=.9999)).is_success
+    refused = item.api.patch(item.base, json=dict(reviewThreshold=None))
+    assert (refused.status_code, refused.json()["code"]) == (422, "looser_pass_rule"), refused.text
+    with pytest.MonkeyPatch.context() as earlier:   # an earlier version took it back
+        earlier.setattr(routes, "check_pass_rule", lambda *args, **kwargs: None)
+        assert item.api.patch(item.base, json=dict(reviewThreshold=None)).is_success
     sheet = item.preview()
     assert sheet["basis"]["fixedBy"] == "threshold" and sheet["misses"]["defectiveParts"] == 0
     assert dict(code="missed_elsewhere", count=1) in sheet["holds"]

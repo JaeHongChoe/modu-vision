@@ -394,7 +394,7 @@ def test_a_detection_box_class_change_waits_for_approval(session):
 @pytest.mark.parametrize("method", ["patch_photo", "bulk_move", "ask_label_confirmation"])
 def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, method):
     """No card offers the direct change, whatever reason the request holds: the run ends with the way to the page
-    (``own_page.missed_defects``). The card for asking states photo, change and reason, and moves no label."""
+    (``own_page.missed_defects``). Nor is there a card for asking the second person: the page takes the reason (AD-15)."""
     from backend.api.v2 import store
     from backend.tests.test_crosscheck_verdict import project_of
 
@@ -423,20 +423,12 @@ def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, me
     ], project=project)
     view = wait(client, rid, "failed", "approval", "done")
     assert current(client, project)[ids[-1]] == ("NG", 1)
-    if method != "ask_label_confirmation":
-        end = view["events"][-1]
-        assert view["state"] == "failed" and (end["status"], end["reason"]) == (409, "assistant_missed_defect"), end
-        assert "다른 사람" in end["text"] and end["place"]["screen"] == "data" and ids[-1] in end["place"]["photos"]
-        assert not any(event["type"] == "approval" for event in view["events"])
-        assert not store.read_state(directory)["photos"][ids[-1]].get("labelCorrections")
-        return
-    assert view["state"] == "approval", view["events"][-1]
-    card = view["events"][-1]
-    lines = card["target"]["writeChange"]["lines"]
-    assert any("‘NG’ → ‘OK’" in line for line in lines) and any(reason in line for line in lines)
-    assert not store.read_state(directory).get("labelRequests")
-    respond(client, rid, "approval", card, approve=True)
-    assert wait(client, rid, "done", "failed")["state"] == "done"
-    assert current(client, project)[ids[-1]] == ("NG", 1)
-    request, = store.read_state(directory)["labelRequests"].values()
-    assert request["photoId"] == ids[-1] and request["reason"] == reason and request["state"] == "open"
+    end = view["events"][-1]
+    asks = method == "ask_label_confirmation"
+    assert view["state"] == "failed" and (end["status"], end["reason"]) == (
+        409, "assistant_own_page" if asks else "assistant_missed_defect"), end
+    assert ("직접 요청하십시오" if asks else "다른 사람") in end["text"] and reason not in end["text"]
+    assert end["place"]["screen"] == "data" and ids[-1] in end["place"]["photos"]
+    assert not any(event["type"] == "approval" for event in view["events"])
+    after = store.read_state(directory)
+    assert not after["photos"][ids[-1]].get("labelCorrections") and not after.get("labelRequests")

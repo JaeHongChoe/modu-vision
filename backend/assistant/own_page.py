@@ -116,6 +116,16 @@ def missed_defects(message, photos, missed):
                    photos=sorted(photos, key=lambda pid: pid not in missed)[:MAX_PHOTOS])
 
 
+def label_confirmation(photos, on_board):
+    """``on_board``: the page of the photos asks for the confirmation itself, when a defect that a model missed is moved to
+    the good label. For every other photo the button is beside it on the result page."""
+    if on_board:
+        return OwnPage("이름표 확인은 도우미에서 요청하지 않습니다. ‘사진과 이름표’ 화면에서 사진을 양품으로 옮기고 요청 사유를 적은 뒤 "
+                       "직접 요청하십시오.", screen=DATA, photos=photos[:MAX_PHOTOS])
+    return OwnPage("이름표 확인은 도우미에서 요청하지 않습니다. ‘결과 확인’ 화면의 오판정 사진에서 요청 사유를 적은 뒤 직접 요청하십시오.",
+                   screen=RESULT)
+
+
 def expert_request(photo):
     return OwnPage("전문가 확인을 요청하려면 확인이 필요한 이유를 요청하는 사람이 적어야 합니다. 도우미에서는 요청하지 않습니다. "
                    "사진과 이름표 화면에서 사진을 열고 이유를 적은 뒤 직접 요청하십시오.", screen=DATA, open=photo)

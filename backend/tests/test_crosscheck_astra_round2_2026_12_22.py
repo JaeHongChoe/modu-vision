@@ -9,6 +9,8 @@ from threading import Event
 import pytest
 
 from backend.api.v2 import decision_records, inspection, inspection_counts, photo_pages, routes, store
+from backend.tests.evaluation_record import with_measured_files
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import png
 from backend.tests.test_assistant_approval_delivery import second_window, submit
 from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401
@@ -95,6 +97,9 @@ def test_designation_round_trip_invalidates_decision(session, inspection_project
         for model in models:
             store.add_job(state, model, "training", last_state="done")
             stand_in_weights(project, model)
+            write_model(Path(project["models_dir"]) / model, project["task"])
+    for model in models:
+        with_measured_files(project, model)
     designation_facts(monkeypatch, dict(defects=20, missed=0))
     with second_window(client) as peer:
         def activate(model):
@@ -397,6 +402,7 @@ def test_asking_for_a_designation_cannot_install_a_model(session, monkeypatch):
     app, client = session
     pid = client.post(API, json=dict(name="이전 지정", task="detection")).json()["id"]
     project = project_of(app.state.core, pid)
+    client.get(f"{API}/{pid}").raise_for_status()   # A project is repaired before its first request. Later ones only read.
     with store.transaction(project) as state:
         state.pop("designationHistory")
         for model in ("job_abc12345", "job_def23456"):

@@ -144,10 +144,11 @@ def test_reads_never_designate_and_bringing_a_project_in_does(session, monkeypat
 
     _, client = session
     pid, project = detector(session)
+    base = f"{API}/{pid}"
+    client.get(base).raise_for_status()   # A project is repaired before its first request. Later ones only read.
     with store.transaction(project) as state:
         state.pop("designationHistory")
         state.pop("activeModelId")
-    base = f"{API}/{pid}"
     monkeypatch.setattr("backend.api.v2.routes._model", lambda *args, **kwargs: {})
     monkeypatch.setattr(designation, "validation_facts", lambda *args: dict(defects=20, missed=0))
     for path in ("", "/designations", "/models/job_bcad1234/designation-preview"):

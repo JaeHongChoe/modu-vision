@@ -43,7 +43,12 @@ export function WaitingNotice({
   );
 }
 
-type Listed = { run: string | null; photoId: number | null; name: string | null; decisionId?: string };
+type Listed = {
+  run: string | null;
+  photoId: number | null;
+  name: string | null;
+  decisionId?: string;
+};
 
 /** 사진마다 이름과 번호, 그 사진을 다시 판정하는 곳 */
 function PhotoList({

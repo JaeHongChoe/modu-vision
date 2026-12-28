@@ -638,7 +638,7 @@ def test_detection_threshold_reads_selected_evaluation_once_before_save(server, 
     pid = create(api, "검출 기준", "detection")
     project = _project(app, pid)
     root = Path(project["models_dir"]) / "job_operating"
-    write_model(root, "detection")
+    write_model(root, "detection", confidence=.6)   # as the evaluation says; .59 is the stricter one
     for name in ("getitune-input.json", "detection_evaluation.json"):
         (root / name).write_text("{}", encoding="utf-8")
     with store.transaction(project) as state:

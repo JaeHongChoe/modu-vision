@@ -79,7 +79,7 @@ NO_CARD = {
     "anomaly_auto_ok": "only for an anomaly model",
     "flag_expert": "a person types the question beside the photo (AD-15)",
     **dict.fromkeys(["cancel_embeddings", "cancel_inspection", "cancel_job", "watch_control"], "nothing is running"),
-    "ask_label_confirmation": "needs a photo whose label somebody has confirmed (test_label_requests.py)",
+    "ask_label_confirmation": "a person types the reason on the page (AD-15)",
     "configure": "needs a receiver that an administrator has set (test_assistant_product_journeys.py)",
     "compare_models": "needs two finished models with the same evaluation photos",
     "import_staged_labels": "needs the token that the file preview returns",

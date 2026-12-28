@@ -938,6 +938,9 @@ class Runtime:
                     out[k] = never
             if "reasons" in out:
                 out["reasons"] = [never if code == "pass_candidate_held" else code for code in out["reasons"]]
+            for detail in out.get("reasonDetails", []):
+                if detail.get("code") == "pass_candidate_held":
+                    detail["code"] = never
             out["passHoldReason"], out["reasonMessage"] = never, NEVER_OPENS[never]
         return out
 
@@ -1371,7 +1374,7 @@ class Runtime:
                 ]
                 if "counts" in raw:
                     result["counts"] = raw["counts"]
-            if name in {"ask_label_confirmation", "list_label_requests"}:
+            if name == "list_label_requests":
                 # The reason, the people and the photo names stay on the server.
                 result["items"] = [
                     {**self.compact(r, item), "missed": item["missed"], "mine": item["mine"],

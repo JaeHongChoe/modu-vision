@@ -112,6 +112,14 @@ def _no_commit(action, first, *_):
     return sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_TRANSACTION and first == "COMMIT" else sqlite3.SQLITE_OK
 
 
+def _leave_logs(db, files):
+    """A process that ended suddenly leaves the log of its last writes beside a store. The last writer to close moves it
+    into the store; a question leaves both files as they are. (Python before 3.12 cannot ask for it: the log is moved, and
+    the content stays the same.)"""
+    if hasattr(db, "setconfig") and all(file.with_name(file.name + "-wal").exists() for file in files):
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+
+
 @contextmanager
 def trial(project, root=None):
     """For a question alone: a connection that writes as the route's own does, to the decision ledger and to one
@@ -131,6 +139,7 @@ def trial(project, root=None):
             db.row_factory = sqlite3.Row
         record_recovery.as_text(db, directory)
         db.execute("attach database ? as mes", (str(ledger),))
+        _leave_logs(db, [ledger, *([root / "run.sqlite"] if root else [])])
         if not decision_records.writable(db):
             raise read_form.refused()
         db.set_authorizer(_no_commit)

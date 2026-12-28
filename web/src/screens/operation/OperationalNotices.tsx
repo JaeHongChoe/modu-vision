@@ -297,11 +297,7 @@ export function OperationalNotices({
       title: M.unmatchedPass.title,
       count: current.unmatchedPasses.count,
       render: (compact) => (
-        <UnmatchedNotice
-          hideTitle={compact}
-          projectId={project.id}
-          {...current.unmatchedPasses!}
-        />
+        <UnmatchedNotice hideTitle={compact} projectId={project.id} {...current.unmatchedPasses!} />
       ),
     },
 

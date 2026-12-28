@@ -79,6 +79,7 @@ CALLERS = {
         api/v2/store.py:normal_names
         api/v2/store.py:rename_label
         api/v2/verdict.py:project_normal_classes
+        assistant/api.py:install
         assistant/write_preview.py:_label_change""",
 }
 

@@ -40,7 +40,8 @@ def first_card(session, tool):  # noqa: F811
     assert card["type"] == "approval" and card["tool"] == tool, card
     project = project_of(app.state.core, pid)
     entry = store.job_entry(project, card["target"]["model_id"])
-    assert entry["last_state"] in ("queued", "running"), entry["last_state"]
+    # The server writes the end of the training down by itself, before the card or after it.
+    assert entry["last_state"] in ("queued", "running", "done"), entry["last_state"]
     return client, pid, project, rid, card
 
 

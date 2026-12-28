@@ -12,6 +12,8 @@ from threading import Barrier, Event, current_thread
 import pytest
 
 from backend.api.v2 import decision_records, designation, inspection, photo_pages, prelabel, routes, store
+from backend.tests.evaluation_record import with_measured_files
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import png, wait as wait_job
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit as prelabel_submit  # noqa: F401
 from backend.tests.test_assistant_approval_delivery import second_window, submit
@@ -395,7 +397,7 @@ def test_crash_before_initial_commit_and_concurrent_reopen(tmp_path):
 import os, sys, json
 from backend.api.v2 import photo_pages
 project = json.loads(sys.argv[1])
-def stop(db, *args):
+def stop(db, *args, **options):
     assert db.execute('select count(*) from jobs').fetchone()[0] == 1
     os._exit(72)
 photo_pages.write_metadata = stop
@@ -613,7 +615,10 @@ def test_late_round_trip_on_second_opinion(session, monkeypatch):
     project, pid, item = second_check(session, monkeypatch, blind=True)
     with store.transaction(project) as state:
         store.add_job(state, "model_b", "training", last_state="done")
-    stand_in_weights(project, "model_b")
+    for mid in ("model_b", "model"):
+        stand_in_weights(project, mid)
+        write_model(Path(project["models_dir"]) / mid, project["task"])
+        with_measured_files(project, mid)
     designation_facts(monkeypatch, dict(defects=20, missed=0))
     # 두 번째 의견은 도우미가 받지 않습니다. 같은 도구로 할 수 있는 담당 해제로 왕복 변경을 확인합니다.
     _, refused = propose(session, pid, "review_action", body=dict(item=item, action="decide", verdict="NG"))
@@ -669,11 +674,13 @@ def test_legacy_copy_with_old_pointer_is_trial(session, inspection_project, tmp_
         state["activeModelId"] = "job_bcad1234"
     source.rename(tmp_path / "initial")
     shutil.copytree(copied, source)
-    assert client.get(f"{API}/{pid}/designations").json()["activeModelId"] is None
-    assert client.get(f"{API}/{pid}").json()["activeModelId"] is None
+    # Until the folder is repaired its pointer designates nothing. Its first request repairs it and says so in the record.
     assert inspection.is_trial(project, "job_bcad1234")
     assert "designationHistory" not in store.metadata(project)[0]
-    assert designation.migrate(project)
+    listed = client.get(f"{API}/{pid}/designations").json()
+    assert listed["activeModelId"] == client.get(f"{API}/{pid}").json()["activeModelId"] == "job_bcad1234"
+    assert [(entry["modelId"], entry["origin"]) for entry in listed["items"]] == [("job_bcad1234", "migration")]
+    assert not designation.migrate(project)
     assert not inspection.is_trial(project, "job_bcad1234")
 
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.api.v2 import decision_records, designation, review_claims, routes, store, verdict
+from backend.api.v2 import decision_records, designation, label_requests, review_claims, routes, store, verdict
 from backend.assistant import decision_preview, own_page, project_creation, tool_help
 from backend.assistant.runtime import Runtime
 from backend.assistant.catalogue import catalogue
@@ -417,7 +417,7 @@ def test_the_tools_say_that_a_person_does_it_on_the_page():
 @pytest.mark.parametrize("reason", [None, "가", INVENTED, "조명 반사"])
 def test_a_missed_defect_is_made_good_on_the_page_of_the_photos(session, two_photos, tool, reason):  # noqa: F811
     """AD-15, AD-6. One photo, or several with one among them: no card, whatever reason the call brings, also a piece
-    of the request. The page's own words, and a link that selects the photos, the missed one first."""
+    of the request. The route's own words, and a link that selects the photos, the missed one first."""
     project, ids = two_photos
     directory = missed(session, project, ids)
     body = dict(label="OK", **({} if reason is None else dict(reason=reason)))
@@ -427,10 +427,7 @@ def test_a_missed_defect_is_made_good_on_the_page_of_the_photos(session, two_pho
                        ("list_photos", dict(project_id=project, limit=2)), (tool, target))
     assert (end["type"], end["status"], end["reason"], end["tool"]) == ("error", 409, own_page.MISSED, tool), end
     assert end["place"] == dict(screen="data", photos=ids[::-1] if tool == "bulk_move" else ids[-1:])
-    page = (Path(__file__).parents[2] / "web/src/messages.review.ts").read_text(encoding="utf-8")
-    sentence = ("모델이 놓친 불량이 포함되어 있습니다. 모두 양품으로 바꾸면 다음 학습부터 양품으로 쓰입니다." if tool == "bulk_move"
-                else "바꾸면 모델이 놓친 불량이 학습과 평가 자료에서 빠지고, 다음 학습부터 양품으로 쓰입니다.")
-    assert sentence in end["text"] and sentence in page, end["text"]
+    assert end["text"].startswith(label_requests.confirmation_required(ids).message), end["text"]
     events = session[1].get(f"{BASE}/runs/{rid}/events").json()["events"]
     assert not [event for event in events if event["type"] == "approval"], events
     assert store.read_state(directory)["photos"][ids[-1]]["label"] == "NG"
@@ -479,8 +476,7 @@ WORDS_OF_A_PERSON = {
     ("flag_expert", "reason"): "no card",
     ("review_inspection", "closureReason"): "no card",
     ("review_action", "note"): "not required; left out",
-    # Another person reads it before they answer. The label does not change by the request.
-    ("ask_label_confirmation", "reason"): "what the user said; the card shows it in full",
+    ("ask_label_confirmation", "reason"): "no card",
     ("review_action", "reasons"): "only with an opinion, which has no card",
     ("confirm_line", "note"): "only of a part checked by hand, which has no card",
     ("describe_model", "note"): "not required: the text itself is what is written, and the card shows it",

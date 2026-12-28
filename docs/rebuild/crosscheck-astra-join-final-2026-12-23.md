@@ -602,7 +602,7 @@
 | `delete_photo`, `delete_photos`, `exclude_photos`, `restore_photos`, `reindex_photos` | 아니요. 위와 같은 까닭이며 검사한 사진이 아니라 학습용 사진을 다룹니다. | 전과 같음 | `test_no_change_of_a_photo…`(`delete_photo`, `exclude_photos`) |
 | `reevaluate` | 아니요. 다시 평가한 모델은 저장 평가로 합격을 주지 않습니다(`stored_pass_facts`가 근거 없음으로 답함). | 전과 같음 | 코드로 확인 |
 | `delete_model` | 아니요. 운영 모델은 삭제할 수 없고, 운영 모델이 아닌 모델의 합격은 이미 멈춰 있습니다. | 전과 같음 | 코드로 확인 |
-| `rename_label` | 예. 학습한 모델이 있는 프로젝트에서 이름표의 뜻이 바뀝니다. | **열려 있음, R186** | 경우 1(예상 실패) |
+| `rename_label` | 아니요. 저장된 평가나 모델이 아는 이름은 다른 이름표가 가져가지 못합니다(R186, 공동 작업본에서 해결). | 그런 이름이면 거절 | 경우 1(보통 시험) |
 | `delete_label` | 사진이 없는 이름표만 지웁니다. 양품 이름표를 지우면 양품이 없는 상태가 되어 합격이 멈춥니다. | 전과 같음 | 코드로 확인 |
 | `patch_project`, `review_settings`, `field_settings`, `drift_thresholds` | AD-13, AD-14 | 아래 | 아래 |
 | `activate_model`, `anomaly_auto_ok` | 앞 회차의 결정(R148) | 카드 없음 | 승인 카드 시험 |
@@ -709,6 +709,7 @@
 | `patch_photo`, `bulk_move`: 모델이 놓친 불량을 양품으로 | 바꾸는 사유 | 카드 없음. 사진과 이름표 화면의 그 사진으로 |
 | `patch_photo`, `bulk_move`: 그 밖의 이름표 | 없음 | 카드. 모델이 낸 사유는 호출에서 빼며 저장하지 않습니다. |
 | `flag_expert` | 확인이 필요한 이유 | 카드 없음. 그 사진으로 |
+| `ask_label_confirmation`(병합 회차에서 더함) | 요청 사유 | 카드 없음. 놓친 불량을 양품으로 바꾸는 요청은 사진과 이름표 화면의 그 사진으로, 그 밖에는 결과 확인 화면으로. 요청할 수 없는 사진이면 그 까닭을 말합니다. |
 | `review_inspection`: 처리하지 못한 사진의 마감 | 처리 불가 사유 | 카드 없음. 검토 화면의 그 사진으로 |
 | `review_inspection`, `confirm_line`: 의견이 다른 사진의 판정 | 없음. 최종 결정(정리)만 요구하며 도우미에 그 도구가 없습니다. | 카드(W5) |
 | `confirm_line`: 부품을 직접 확인했다는 기록 | 확인한 내용 | 카드 없음 |

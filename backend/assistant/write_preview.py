@@ -18,6 +18,8 @@ from starlette.requests import Request
 from backend.contracts.josa import josa
 from backend.api.v2 import photo_approval
 
+from . import own_page
+
 WRITES = (
     "exclude_photos", "restore_photos", "purge_excluded", "apply_photo_info", "assign_photos", "create_label", "create_project",
     "create_snapshot", "delete_snapshot", "describe_model", "compare_models", "set_recipe", "create_inspection_report", "create_model_report",
@@ -200,29 +202,22 @@ def check_new_label(core, user, project_id, label):
 
 
 def _label_request(core, user, project_id, body):
-    """Each photo with its label now and the proposed one, checked by the same rules as the route."""
+    """There is no card (AD-15): the second person reads the reason as the words of who asks. A request that the route would
+    refuse is refused with its own words, before anybody is sent to a page. The reason of the call is not looked at."""
     from backend.api.v2 import access, label_requests
     from backend.api.v2.errors import ApiV2Error
 
-    asked = _parse(label_requests.LabelRequestInput, body)
+    asked = _parse(label_requests.LabelRequestInput,
+                   {**body, "reason": "사유는 화면에서"} if isinstance(body, dict) else body)
     project, state = _state(core, user, project_id)
     try:
         access.require_action(access.role(state, user), "review")
         rows = label_requests.checked_request(project, state, asked)
     except ApiV2Error as exc:
         raise HTTPException(exc.status, exc.message) from None
-
-    def named(label):
-        return _quote(ROLES.get(label, label) if project["task"] == "anomaly" else label) if label else "이름표 없음"
-
-    lines = [f"사진 {_count(len(rows))}의 이름표 확인을 다른 사람에게 요청합니다."]
-    for photo, proposal, missed in rows:
-        change = (f"{named(photo.get('label'))} → {named(proposal['label'])}" if proposal["kind"] == "label"
-                  else "불량 표시를 모두 지움" if proposal["kind"] == "no_defect" else "불량 표시를 고침")
-        lines.append(f"{_quote(photo['file'])} · {change}" + (" · 모델이 찾지 못한 불량" if missed else ""))
-    lines.append("사유 · " + " ".join(asked.reason.split()))
-    lines.append("다른 사람이 확정하기 전에는 이름표가 바뀌지 않습니다.")
-    return lines
+    board = project["task"] in ("classification", "anomaly") and all(
+        missed and label_requests.is_good(project, state, {"label": proposal["label"]}) for _, proposal, missed in rows)
+    raise own_page.label_confirmation([row.photoId for row in asked.photos], board)
 
 
 def _label_change(core, user, name, args):
@@ -347,7 +342,7 @@ def preview(core, user, name, args, upload=None):
         check_good_label(core, user, project_id, body["normalLabel"])
         return {}
     elif name == "ask_label_confirmation":
-        lines = _label_request(core, user, project_id, body)
+        _label_request(core, user, project_id, body)
     elif name == "create_label":
         check_new_label(core, user, project_id, _parse(_LabelBody, body).name)
         lines = [f"이름표 {josa(_quote(_parse(_LabelBody, body).name.strip()), '을/를')} 추가합니다.",

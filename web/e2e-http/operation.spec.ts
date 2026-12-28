@@ -437,8 +437,12 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   );
   // One record that cannot be counted is named. The others are counted, as a lower bound.
   await today.getByRole('button', { name: '다시 시도' }).click();
-  await expect(today).toContainText('내용을 확인할 수 없는 결정 기록 1건을 아래 수에 넣지 않았습니다.');
-  await expect(today.getByRole('list', { name: '집계에 넣지 않은 결정 번호' })).toHaveText('part-7');
+  await expect(today).toContainText(
+    '내용을 확인할 수 없는 결정 기록 1건을 아래 수에 넣지 않았습니다.',
+  );
+  await expect(today.getByRole('list', { name: '집계에 넣지 않은 결정 번호' })).toHaveText(
+    'part-7',
+  );
   await expect(tally.first()).toContainText('2장 이상');
   await page.reload();
   await expect(tally.first()).toContainText('3장');

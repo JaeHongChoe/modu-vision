@@ -289,7 +289,7 @@ def test_assistant_opens_a_project_before_its_field_record_exists(session, task)
 
 # 고른 행이나 설정 하나만 따로 대조하는 도구입니다. 여기에 없는 도구는 새 설정이 생겨도 그 변경을 승인과 대조합니다.
 OWN_CHECK = {
-    "accept", "apply_photo_info", "archive_inspection", "assign_photos", "assign_role", "bulk_move", "cancel_embeddings",
+    "accept", "apply_photo_info", "archive_inspection", "ask_label_confirmation", "assign_photos", "assign_role", "bulk_move", "cancel_embeddings",
     "cancel_inspection", "cancel_job", "configure", "confirm_line", "copy_inspection", "create_inspection_report",
     "create_label", "create_model_report", "create_reader", "create_smart_proposal", "create_snapshot",
     "delete_inspection", "delete_label", "delete_model", "delete_photo", "delete_photos", "delete_region_draft",

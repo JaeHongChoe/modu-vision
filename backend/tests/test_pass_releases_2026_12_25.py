@@ -25,6 +25,7 @@ from backend.tests.test_crosscheck_astra_round2_2026_12_22 import detector
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401
     decide, goodbad, held_pass, model_pass, project_of, stand_in, stored_evaluation_pass, terminal, upload,
 )
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_team_assistant import session, wait  # noqa: F401
 from backend.tests.test_team_server import login
 from backend.tests.test_verdict_enumeration import _copy, _put_back
@@ -451,8 +452,9 @@ def test_no_change_of_a_photo_changes_what_a_stored_evaluation_counted(session, 
     with store.transaction(project) as state:
         store.add_job(state, "job_abcd1234", "training", last_state="done")
         state["jobs"]["job_abcd1234"]["frozenResults"] = dict(
-            split="val", confusion=dict(labels=["OK", "NG"], cells=[[5, 0], [1, 40]]),
+            split="val", readUpright=True, confusion=dict(labels=["OK", "NG"], cells=[[5, 0], [1, 40]]),
             mistakes=[dict(photo=dict(id=photo_id), prediction="OK", truth="NG")])
+    with_measured_files(project, "job_abcd1234")
 
     def facts():
         found = designation.stored_pass_facts(project, store.metadata(project)[0], "job_abcd1234")
@@ -460,11 +462,23 @@ def test_no_change_of_a_photo_changes_what_a_stored_evaluation_counted(session, 
 
     assert facts() == (1, 41)
     revision = store.read_state(project)["photos"][photo_id].get("revision", 0)
+
+    def patch(label):
+        return client.patch(f"{base}/photos/{photo_id}", json=dict(label=label, revision=revision, reason="다시 확인했습니다."))
+
+    def move(label):
+        return client.post(f"{base}/photos/move", json=dict(
+            ids=[photo_id], label=label, revisions={photo_id: revision}, reason="다시 확인했습니다."))
+
+    if tool in ("patch_photo", "bulk_move"):
+        # One person alone does not make a missed defect good. Another label of a defect is given at once.
+        refused = (patch if tool == "patch_photo" else move)("OK")
+        assert (refused.status_code, refused.json()["code"]) == (409, "label_confirmation_required"), refused.text
+        assert facts() == (1, 41)
+        client.post(f"{base}/labels", json=dict(name="긁힘")).raise_for_status()
     {
-        "patch_photo": lambda: client.patch(f"{base}/photos/{photo_id}", json=dict(
-            label="OK", revision=revision, reason="다시 확인했습니다.")),
-        "bulk_move": lambda: client.post(f"{base}/photos/move", json=dict(
-            ids=[photo_id], label="OK", revisions={photo_id: revision}, reason="다시 확인했습니다.")),
+        "patch_photo": lambda: patch("긁힘"),
+        "bulk_move": lambda: move("긁힘"),
         "delete_photo": lambda: client.delete(f"{base}/photos/{photo_id}"),
         "exclude_photos": lambda: client.post(f"{base}/photos/exclude", json=dict(ids=[photo_id])),
     }[tool]().raise_for_status()
