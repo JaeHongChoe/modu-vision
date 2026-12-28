@@ -75,6 +75,8 @@ FLAGS = {"revoked", "administrator", "disabled", "must_change_password", "approv
 
 # Every key of a project's settings record is in one of the two. One that is in neither is told as not compared.
 SETTINGS = {
+    "reviewCapacity": "근무조당 확인 가능 수", "unnumberedParts": "번호 없는 사진의 부품 수 확인",
+    "smallestDefectPixels": "찾아야 하는 가장 작은 불량 크기", "partCheckAllowed": "부품 직접 확인 합격",
     "activeModelId": "운영 모델", "designationRemoval": "운영 모델 지정 해제", "passRuleRevision": "자동 합격 기준 번호",
     "review_threshold": "판정 기준", "missRateTarget": "목표 미검률", "targetReviewShare": "확인으로 보낼 양품 비율",
     "autoPassMinimumDefects": "자동 합격에 필요한 확인 불량 수", "autoPassPolicyVersion": "자동 합격 규칙의 판",
@@ -95,6 +97,8 @@ SETTINGS = {
     "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }
 RECORDS = {
+    "labelRevision", "criterionEvents", "reviewCapacityAt", "restoreConfirmations", "evaluationSheets",
+    "labelRequests", "labelRenames", "missedAgreements", "modelFiles",
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",
     "labelAgreements", "labelRejections", "labelClaimsReconciled", "expertFlags", "reviewResults", "reviewClaims",
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",

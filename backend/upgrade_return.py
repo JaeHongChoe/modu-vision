@@ -651,12 +651,31 @@ for name in ("backend", "backend.api", "backend.api.v2"):
     sys.modules[name].__path__ = [name.replace(".", "/")]
 """
 ASK_OPINIONS = PACKAGES + """
+from contextlib import closing
+from pathlib import Path
+import sqlite3
 from backend.api.v2 import opinions
 asked = json.load(sys.stdin)
-def stands(record, results):
+def stands(record, results, photo=None):
+    state = dict(reviewResults=asked["results"][results])
     try:
-        return opinions.defect_opinion_stands(record, dict(reviewResults=asked["results"][results]))
-    except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+        if photo is not None:
+            path, run, pid = photo
+            with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
+                if "photos" in tables:
+                    from backend.api.v2 import inspection, inspection_evidence, photo_history
+                    spec = json.loads(db.execute("select spec from run").fetchone()[0])
+                    details, whole = inspection_evidence.stored(db, pid) if "evidence" in tables else (None, True)
+                    row = photo_history.row_of(db, pid)
+                    if not whole or row.get("verdict") is None:
+                        return None
+                    history = photo_history.History(db, pid, row, details, inspection.photo_recipe(db, spec, pid),
+                                                    tables=tables)
+                    events = opinions.with_agreements(history.actions(), run, pid, state, spec.get("trial"))
+                    return opinions.read(opinions.from_fold(events)).defect_counts
+        return opinions.defect_opinion_stands(record, state)
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError, sqlite3.Error, OSError):
         return None
 print(json.dumps([stands(*pair) for pair in asked["records"]]))
 """
@@ -669,7 +688,7 @@ def _ask(code, asked, *arguments):
                           input=json.dumps(asked), capture_output=True, encoding="utf-8", errors="replace")
 
 
-def _defects(asked):
+def _defects(asked, photos=None):
     """For each (record, answers of the second check): does a person's defect opinion about the part count? None for one
     that cannot be read, and None for all of them when the product cannot be asked."""
     if not asked:
@@ -678,7 +697,8 @@ def _defects(asked):
     place = {key: number for number, key in enumerate(results)}
     try:
         done = _ask(ASK_OPINIONS, dict(results=list(results.values()),
-                                       records=[(record, place[id(answers)]) for record, answers in asked]))
+                                       records=[(record, place[id(answers)], *([photos[i]] if photos else []))
+                                                for i, (record, answers) in enumerate(asked)]))
         found = json.loads(done.stdout) if done.returncode == 0 else None
     except (OSError, ValueError):
         found = None
@@ -840,13 +860,17 @@ def _listed_passes(ledger):
         return []
     with _reading(ledger) as db:
         columns = [row[1] for row in db.execute("pragma table_info(copy_files)")]
+        findings = _open_pass_files(db)
         if not {"folder", "name", "label"} <= set(columns):
-            return []
+            return findings
         shown = [column for column in ("run", "pid", "snapshot", "folder", "name", "photo") if column in columns]
         found = [dict(zip(shown, row), sure=True) for row in db.execute(
             f"select {','.join(shown)} from copy_files where label=? order by {','.join(shown)}", (PASS,))]
         found += [dict(zip(shown, row), sure=None) for row in db.execute(
             f"select {','.join(shown)} from copy_files where label is null order by {','.join(shown)}")]
+        if "entering" in columns:
+            found += [dict(zip(shown, row), sure=False) for row in db.execute(
+                f"select {','.join(shown)} from copy_files where entering and label!=? order by folder,name", (PASS,))]
         waiting = {row[1] for row in db.execute("pragma table_info(live_copy_returns)")}
         if {"run", "pid", "publication", "state", "target"} <= waiting and {"run", "pid", "snapshot"} <= set(columns):
             # One that waits for this reason was not let into the pass folder (live_copies: no proof, or its name is taken).
@@ -857,7 +881,27 @@ def _listed_passes(ledger):
                     on q.run=c.run and q.pid=c.pid and q.publication=c.snapshot
                     where q.state in ('pending','failed') and q.target=?1 and c.label!=?1 {never}
                     order by c.folder, c.name""", (PASS,))]
-        return found
+        # The interrupted rename, queue and a later look can name the same physical file.
+        by_path = {}
+        for row in [*found, *findings]:
+            key = row["folder"], row.get("snapshot") or "", row["name"]
+            current = by_path.setdefault(key, row)
+            if row.get("withdraw"):
+                current["withdraw"] = True
+        return list(by_path.values())
+
+
+def _open_pass_files(db):
+    """An unfinished withdrawal can be the only record of a file in the pass folder.
+    An unlisted directory and a foreign file are not identifications of a product copy."""
+    if "copy_findings" not in _tables(db):
+        return []
+    return [dict(run=run, pid=pid, snapshot=snapshot, folder=folder, name=name, photo=photo,
+                 sure=False, withdraw=True)
+            for run, pid, snapshot, folder, name, photo in db.execute(
+                """select run,pid,publication,folder,name,photo from copy_findings
+                   where kind='found' and settledAt is null and ackAt is null and movedAt is null
+                     and (went is null or went=?) order by id""", (PASS,))]
 
 
 def _receipts(project, run):
@@ -897,6 +941,10 @@ def _kept_folders(ledger, run):
         if {"run", "pid", "snapshot", "label"} <= columns["copy_files"]:
             found = {(pid, snapshot or ""): label or "" for pid, snapshot, label in db.execute(
                 "select pid,snapshot,label from copy_files where run=?", (run,))}
+        # A kept, unfinished withdrawal still applies even if an older receipt says pass.
+        for finding in _open_pass_files(db):
+            if finding["run"] == run:
+                found[finding["pid"], finding["snapshot"]] = REVIEW
         for table, name in (("live_copy_returns", "publication"), ("export_copy_returns", "snapshot")):
             if not {"run", "pid", "state"} <= columns[table]:
                 continue
@@ -991,37 +1039,28 @@ def _kept_verdicts(ledger, run, state, passes=None):
     return found
 
 
-def _agreed_with_a_reject(body, run, photo, answers):
-    """Does a second person's agreement with a reject still count here, which the product does not read (R228)? Up to
-    2026-12-19 it was kept without a verdict of its own, or under the number of an undo that gave the reject back.
-    ``review_claims.consents`` drops such a one: right for a pass, but a word against the part would be lost. It ends as
-    every defect opinion does: its author, or two other people, said good later. An order that is not known ends nothing."""
-    history = body.get("overrideHistory")
-    history = [entry for entry in history if isinstance(entry, dict)] if isinstance(history, list) else []
-    for place, entry in enumerate(history):
-        said = answers.get(f"second/inspection/{run}-{photo}/{entry.get('revision')}")
-        if (entry.get("decision") != "NG" or not isinstance(said, dict) or said.get("action") != "agree"
-                or said.get("verdict") is not None and entry.get("event") == "decision"):
-            continue
-        goods = {later.get("actor") for later in history[place + 1:] if later.get("decision") == "OK"
-                 and later.get("event") in ("decision", "settlement") and str(later.get("at")) > str(said.get("at"))} - {None}
-        if said.get("who") not in goods and len(goods) < 2:
-            return True
-    return False
-
-
-def _disputed(passes, state):
+def _disputed(passes, state, project=None):
     """{(run, photo): why it is none} of these kept passes: those on which a person's defect opinion stands. It is the
     question the return asks of new records (``_defects``), with the answer of the product to a manager's settlement as well.
     One that cannot be asked about is no pass when a person has a word on it; without one it is the model's."""
     asked, results = list(passes.items()), _reviews(state or {})
-    found = _defects([(body, results) for _, body in asked]) or [None] * len(asked)
-    found = [stands or _agreed_with_a_reject(body, *key, results) or stands for (key, body), stands in zip(asked, found)]
+    def source(run, pid):
+        if project is None or not run or Path(run).name != run or run in (".", ".."):
+            return None
+        root = project / "v2" / "inspections"
+        path = root / run / "run.sqlite"
+        if path.is_file() and path.resolve().is_relative_to(root.resolve()) and not path.is_symlink():
+            return str(path), run, pid
+        return None  # the inspection is gone, or the earlier release kept only its ledger
+    photos = [source(*key) for key, _ in asked]
+    found = _defects([(body, results) for _, body in asked], photos) or [None] * len(asked)
+
+    sources = dict(zip(passes, photos))
 
     def spoken(body):
         return any(body.get(key) for key in ("humanVerdict", "overrideHistory", "regionHistory", "regionDecisions"))
     return {key: "defect" if stands else "unclear" for (key, body), stands in zip(asked, found)
-            if stands or stands is None and spoken(body)}
+            if stands or stands is None and (spoken(body) or sources.get(key))}
 
 
 def _sound(path):
@@ -1095,7 +1134,7 @@ def _copy_losses(ledger, ledger_before, earlier, state, outputs, add, broken=Non
             damaged("파일이 손상됨")
         else:
             there = {(row.get("run"), row.get("pid")) for row in copies}
-            disputed = _disputed({key: body for key, body in passes.items() if key in there}, state)
+            disputed = _disputed({key: body for key, body in passes.items() if key in there}, state, earlier)
     for row in copies:
         run, photo, snapshot = row.get("run"), row.get("pid"), row.get("snapshot") or ""
         folders, verdicts, receipts = known.get(run, ({}, {}, {}))
@@ -1110,6 +1149,8 @@ def _copy_losses(ledger, ledger_before, earlier, state, outputs, add, broken=Non
             folder = verdict or (REVIEW if judged else folder) or REVIEW
         elif verdict == PASS:
             why = "elsewhere"
+        if folder == PASS and row.get("withdraw"):
+            folder, why = REVIEW, "elsewhere"
         if folder == PASS and unknown:
             folder, why = REVIEW, "since"
         if broken:
@@ -1179,7 +1220,9 @@ def _queued(ledger):
     order they were asked for and so before what it finds itself, also where the return has moved the file already."""
     try:
         with _reading(ledger) as db:
-            return db.execute("select count(*) from live_copy_returns where state in ('pending','failed')").fetchone()[0]
+            tables = _tables(db)
+            return sum(db.execute(f"select count(*) from {table} where state in ('pending','failed')").fetchone()[0]
+                       for table in ("live_copy_returns", "export_copy_returns") if table in tables)
     except (sqlite3.Error, OSError):
         return 0   # no queue, or a row of ``losses`` says so
 
