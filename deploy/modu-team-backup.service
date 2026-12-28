@@ -7,4 +7,6 @@ WorkingDirectory=%h/modu-vision
 EnvironmentFile=%h/.config/modu-team/env
 Environment=MV_BACKUP_KEEP=7
 ExecStart=%h/modu-vision/deploy/backup-scheduled
+# Runs however the backup ended, also after a kill or an out-of-memory stop: a backup never leaves the service down.
+ExecStopPost=%h/modu-vision/deploy/resume-after-backup
 UMask=0077

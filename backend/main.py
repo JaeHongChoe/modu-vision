@@ -19,8 +19,10 @@ import logging
 import os
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -47,6 +49,7 @@ httpx.Client.__init__ = _compat_httpx_init
 
 from backend.api.routes_automation import router as automation_router
 from backend.automation.catalog import is_catalog_metadata
+from backend.product_version import VERSION
 from backend.api.routes_annotation import router as annotation_router
 from backend.api.routes_compute import router as compute_router
 from backend.api.routes_dataset import router as dataset_router
@@ -105,12 +108,29 @@ from backend.utils.error_catalog import (
 
 logger = logging.getLogger("vision_ai_studio.daemon")
 
-VERSION = "0.1.0"
 
 from backend.contracts.context import (
     ArtifactRef, ArtifactRegistration, ContextRegistry, current_project_context,
     declared_context, get_project_context,
 )
+
+
+# The older editor's routes keep their own labels, splits and backups in the project folder. A web project's labels
+# live in its catalogue, where a recorded miss, a second person's confirmation and the change history are enforced.
+OLDER_EDITOR = ('/api/annotations', '/api/dataset', '/api/class-rename', '/api/label-candidates', '/api/label-suggestions',
+                '/api/project/update', '/api/project/labelsets', '/api/project/retention', '/api/project/compatibility')
+OLDER_EDITOR_REFUSED = '웹 화면에서 관리하는 프로젝트입니다. 사진과 이름표는 웹 화면에서 변경하십시오.'
+
+
+def older_editor_write(path, method, project):
+    """A write through the older editor's routes into a project that the web catalogue owns."""
+    from pathlib import Path
+    from backend.api.v2.store import is_v2_project
+    return (method in ('POST', 'PUT', 'PATCH', 'DELETE') and bool(project)
+            and any(path == prefix or path.startswith(prefix + '/') for prefix in OLDER_EDITOR)
+            # Copying the project elsewhere changes nothing in it.
+            and not path.startswith('/api/dataset/operations/')
+            and is_v2_project(Path(project['project_dir'])))
 
 
 class ProjectContextMiddleware:
@@ -129,12 +149,36 @@ class ProjectContextMiddleware:
         selection = path in {'/api/project/create', '/api/project/open', '/api/project/restore'}
         # /api/v2 names its project in the path; client project/context headers are ignored there (backend/api/v2/scope.py).
         v2_project = v2_path_project_id(path) if scope['type'] == 'http' else None
+        async def readable(project, unread=False):
+            """Only people who may open the project learn more than that it was not found. ``unread`` is the answer while
+            the settings that say who may cannot be read."""
+            if not state.get('team_actor'):
+                return True
+            from backend.api.v2.access import visible
+            from backend.api.v2.errors import ApiV2Error
+            from starlette.concurrency import run_in_threadpool
+            if project['id'] != v2_project:
+                return False
+            try:
+                return await run_in_threadpool(visible, project, state['team_actor'])
+            except ApiV2Error:
+                return unread   # True: access.enforce answers with the reason
         async def reject(exc):
             if scope['type'] == 'websocket':
                 await send({'type': 'websocket.close', 'code': 1008})
             elif v2_project is not None:
-                from backend.api.v2.scope import not_found_body
-                await JSONResponse(not_found_body(), status_code=404)(scope, receive, send)
+                from backend.api.v2.scope import refused_project
+                from starlette.concurrency import run_in_threadpool
+                try:
+                    from backend.api.routes_project import IncompleteProject
+                    if isinstance(exc, IncompleteProject) and await readable(exc.project):
+                        status, body = exc.status_code, dict(code="project_incomplete", message=exc.detail)
+                    else:
+                        status, body = await run_in_threadpool(refused_project, registry, v2_project, state.get('team_actor'), exc)
+                except sqlite3.OperationalError as error:
+                    response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), error)
+                    return await response(scope, receive, send)
+                await JSONResponse(body, status_code=status)(scope, receive, send)
             else:
                 await JSONResponse({'detail': exc.detail}, status_code=exc.status_code)(scope, receive, send)
         try:
@@ -156,11 +200,22 @@ class ProjectContextMiddleware:
                     project = registry.local_project(identifier, HTTPConnection(scope),workspace_id=explicit.workspace_id if explicit else None) if identifier else get_current_project(HTTPConnection(scope))
                 if v2_project and state.get('team_actor'):
                     from backend.api.v2.access import visible
+                    from backend.api.v2.errors import ApiV2Error
                     from starlette.concurrency import run_in_threadpool
-                    if not await run_in_threadpool(visible, project, state['team_actor']):
+                    try:
+                        seen = await run_in_threadpool(visible, project, state['team_actor'])
+                    except sqlite3.OperationalError as exc:
+                        # This access check runs outside FastAPI's exception middleware.
+                        response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), exc)
+                        return await response(scope, receive, send)
+                    except ApiV2Error:
+                        seen = True  # its settings cannot be read: access.enforce answers with the reason
+                    if not seen:
                         raise HTTPException(404, 'Unknown project')
                 if explicit and explicit.project_id != project['id']:
                     raise HTTPException(403, 'Explicit context project is not authorized')
+                if scope['type'] == 'http' and v2_project is None and older_editor_write(path, scope.get('method'), project):
+                    raise HTTPException(409, OLDER_EDITOR_REFUSED)
                 registry.register_project(project)
                 state['scoped_project'] = project
                 state['project_context'] = validated_local or registry.context(project, account)
@@ -168,6 +223,9 @@ class ProjectContextMiddleware:
                     raise HTTPException(403, 'Explicit workspace context does not identify this project location')
         except HTTPException as exc:
             return await reject(exc)
+        if v2_project:
+            from backend.api.v2 import scope as v2_scope, unstarted
+            unstarted.works(Path(project['project_dir']) / 'v2', v2_scope.PROJECT_FILE)
         token = current_project_context.set(state.get('project_context'))
         from backend.engine.local_trace import begin_request_trace
         trace_observation = begin_request_trace(scope)
@@ -298,12 +356,17 @@ async def lifespan(app: FastAPI):
         async with _admitted_lifespan(app):yield
 
 
+INSPECTION_SHUTDOWN_SECONDS = 5
 
 
 @asynccontextmanager
 async def _admitted_lifespan(app: FastAPI):
     """Lifespan context manager orchestrating clean startup and shutdown sequences."""
     from backend.api.routes_workers import stop_for_shutdown as stop_worker_preflight
+    from backend.api.v2 import evaluation_newness, inspection_writes
+    if hasattr(app.state, "inspection_shutdown") and app.state.inspection_shutdown.is_set():
+        inspection_writes.start(app)  # a second lifespan needs a fresh admission gate
+    index_fill = None
     try:
         # Startup may partially recover workers before a failure or supervisor
         # EOF. Cleanup must also run when the suspended lifespan is finalized
@@ -314,16 +377,32 @@ async def _admitted_lifespan(app: FastAPI):
         recover_local_jobs(training_job_manager)
         from backend.api.v2 import prelabel, search_jobs
         app.state.search_shutdown = False
-        search_jobs.recover(app)
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention
-            # Before any watch resumes: projects from before the explicit 운영 모델 contract are migrated.
+            from backend.api.v2 import designation, inspection_retention, line_originals, upgrade_comparisons
+            # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
+            search_jobs.recover(app)
             inspection.recover_watches(app)
             inspection_retention.start(app)
+            line_originals.start(app)
+            evaluation_newness.start_reader(app)
+            upgrade_comparisons.start(app)
+            from backend.api.v2 import server_care
+            server_care.recover(app)
             inspection.decision_records.dispatch(app)
+            # Away from the delivery loop: a busy inspection or an output folder that does not answer
+            # must not hold up the alerts.
+            inspection.carried.follow_up(app)
+            # Photos stored without a pixel hash get one, so copies of them are recognized by pixels too.
+            from backend.api.v2 import duplicate_labels
+            duplicate_labels.start_filling(app)
+            # The first start after an update reads the stored evaluations of a project once more.
+            from backend.api.v2 import missed_evidence
+            missed_evidence.start_reading(app)
+            from backend.api.v2 import operation_trends
+            index_fill = operation_trends.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup
         recover_imports_at_startup(app)
         from backend.engine.worker_preflight import sweep_stale_runs
@@ -332,8 +411,21 @@ async def _admitted_lifespan(app: FastAPI):
         logger.info("Vision AI Studio backend daemon initialized (v%s).", VERSION)
         yield
     finally:
-        if hasattr(app.state, "inspection_shutdown"):
-            app.state.inspection_shutdown.set()
+        if hasattr(app.state, "inspection_writes"):
+            until = time.monotonic() + INSPECTION_SHUTDOWN_SECONDS
+            app.state.inspection_writes.close(until)
+            evaluation_newness.stop_reader(app)
+            # The delivery, mail, retention and follow-up loops open project stores. Give the pass they
+            # are in a moment to end, so nothing of this service touches a store after it has stopped.
+            for worker in getattr(app.state, "inspection_threads", ()):
+                worker.join(max(0, until - time.monotonic()))
+            if index_fill is not None:
+                index_fill.join()  # Never report a stopped service with an index transaction still in flight.
+            app.state.inspection_threads = []
+            # Repeats still to be returned stay queued in the ledger and are returned at the next start.
+            from backend.api.v2 import carried, evaluation_orientation
+            carried.idle(max(0, until - time.monotonic()), drop=True)
+            evaluation_orientation.idle(max(0, until - time.monotonic()), drop=True)
         app.state.search_shutdown = True
         logger.info("Initiating Vision AI Studio backend shutdown...")
         try:
@@ -405,8 +497,11 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     # Store project base directory in app state
     p_dir = Path(project_dir) if project_dir else (ROOT_DIR / "projects")
     p_dir.mkdir(parents=True, exist_ok=True)
-    app.state.inspection_shutdown = threading.Event()
+    from backend.api.v2 import inspection_writes
+    inspection_writes.start(app)
     app.state.project_dir = p_dir
+    from backend.api.v2.inspection_folders import validate_startup
+    validate_startup(app)
     app.state.context_registry = ContextRegistry(p_dir)
 
     # The Electron supervisor provides a fresh capability for each daemon process.
@@ -416,9 +511,11 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
     from backend.engine.shared_accounts import AccountStore
     app.state.accounts=AccountStore(Path(shared_auth_dir)/'accounts.sqlite') if shared_auth_dir else None
     from backend.engine.migration_guard import ProjectMaintenanceMiddleware
+    from backend.api.v2.evaluation_jobs import PageRequests
     app.add_middleware(ProjectMaintenanceMiddleware, project_app=app)
     app.add_middleware(ProjectStorageScopeMiddleware, project_app=app)
     app.add_middleware(ProjectContextMiddleware, project_app=app)
+    app.add_middleware(PageRequests)  # include the first team access check in the reading budget
     if app.state.accounts is not None:
         from backend.api.shared_authorization import SharedAuthorizationMiddleware
         app.add_middleware(SharedAuthorizationMiddleware,project_app=app)
@@ -456,6 +553,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
         except (ValueError, TypeError) as exc:
             raise ValueError("MODU_BROWSER_ORIGINS must be a JSON array of exact HTTPS origins") from exc
     app.add_middleware(CORSMiddleware, **cors_options)
+    from backend.api.read_requests import ReadRequestMiddleware
+    app.add_middleware(ReadRequestMiddleware)
 
     # A health readback is data only and uses the existing process capability.
     # Health check endpoint strictly conforming to PROJECT.md line 144

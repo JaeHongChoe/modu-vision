@@ -135,12 +135,17 @@ def test_to_device_nested_structures(device_module):
     assert result["label_str"] == "scratch"
 
 
-def test_clear_device_cache(device_module):
-    """Tier 2: Verifies cache clearing executes cleanly without crashing."""
-    dev = device_module.get_device()
-    device_module.clear_device_cache(dev)
-    # Also verify on CPU explicitly
+def test_clear_device_cache(device_module, monkeypatch):
+    """Tier 2: Cache clearing collects garbage first and flushes only the allocator of the given device."""
+    device_module.clear_device_cache(device_module.get_device())  # the real call on this machine
+    calls = []
+    monkeypatch.setattr(device_module.gc, "collect", lambda *_: calls.append("gc") or 0)
+    monkeypatch.setattr(device_module.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(device_module.torch.cuda, "empty_cache", lambda: calls.append("cuda"))
     device_module.clear_device_cache(torch.device("cpu"))
+    assert calls == ["gc"]
+    device_module.clear_device_cache("cuda")
+    assert calls == ["gc", "gc", "cuda"]
 
 
 def test_mps_fallback_env_flag(device_module):

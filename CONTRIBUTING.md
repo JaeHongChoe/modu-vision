@@ -188,7 +188,7 @@ npm run test:renderer
 | 항목 | 지원 | 현재 근거 |
 | --- | --- | --- |
 | 팀 서버 | Linux x86_64 (Ubuntu 22.04에서 시험) | `deploy/install`이 Linux x86_64가 아니면 설치를 거절합니다. Windows와 macOS에는 서버 설치 경로가 없습니다. 실제 카메라·PLC 시운전은 하지 않았습니다([제품 상태](docs/STATUS.md)). |
-| 라인 PC (수집기·게이트웨이) | Linux x86_64 | Windows 라인 PC는 아직 지원하지 않습니다. |
+| 라인 PC (수집기·게이트웨이) | Linux x86_64, Windows 10/11 x64 | Windows 서비스와 장치 연결은 실기로 확인하지 않았습니다([라인 연결](docs/manual/line-connection.md#2-설치)). |
 | Windows 11 x64 | 이전 데스크톱 앱의 소스 검사 | 설치하지 않은 소스 트리의 CPU 검사가 GitHub Windows Server 2025 runner에서 실행됩니다. 실제 Windows 11 장비와 서명된 설치본은 대기 상태입니다. |
 | macOS arm64 | 개발 환경 | 개발 중 로컬 실행. 공증된 배포본은 대기 상태입니다. |
 | Linux x64 | CI | Ubuntu runner에서 CPU 검사와 화면 e2e를 실행합니다. |

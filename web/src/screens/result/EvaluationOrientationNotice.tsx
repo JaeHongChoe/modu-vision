@@ -1,0 +1,98 @@
+import {
+  ApiError,
+  useApi,
+  useReevaluate,
+  type EvaluationFilesNotice as Files,
+  type EvaluationOrientation,
+} from '../../api';
+import { Button } from '../../components/Button';
+import { FormError } from '../../components/FormError';
+import { record as M } from '../../messages.record';
+import { stageText } from './ModelRecord';
+
+/**
+ * 방향 정보가 있는 사진을 검사와 다르게 읽은 모델의 안내 하나.
+ * 평가 사진 문단은 다시 평가하면 없어지고, 학습 사진 문단은 새로 학습할 때까지 남는다.
+ */
+export function EvaluationOrientationNotice({
+  projectId,
+  modelId,
+  facts,
+  readOnly = false,
+}: {
+  projectId: string;
+  modelId: string | null;
+  facts: EvaluationOrientation;
+  /** 다시 평가할 권한이 없는 역할: 문장만 보인다 */
+  readOnly?: boolean;
+}) {
+  const { status } = facts;
+  const again = status !== 'unaffected' && !facts.checking;
+  return (
+    <div className="warn result-notice" role="status" data-testid="evaluation-orientation">
+      {status !== 'unaffected' && <p>{M.orientation({ ...facts, status })}</p>}
+      {facts.training && !(facts.checking && facts.training.checking) && (
+        <p>{M.orientationTraining(facts.training)}</p>
+      )}
+      {again && !readOnly && facts.canReevaluate && (
+        <Reevaluate projectId={projectId} modelId={modelId} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때. 이전 버전의 모델이거나 지금 파일로 이미 다시 평가했으면
+ * 한 문장만 보인다. `reevaluate`: 같은 화면에 다시 평가 단추가 이미 있으면 false.
+ */
+export function EvaluationFilesNotice({
+  projectId,
+  modelId,
+  facts,
+  reevaluate,
+}: {
+  projectId: string;
+  modelId: string | null;
+  facts: Files;
+  reevaluate: boolean;
+}) {
+  const open = facts.status !== 'noted' && !facts.reevaluatedAt;
+  return (
+    <div
+      className={`${open ? 'warn' : 'small muted'} result-notice`}
+      role="status"
+      data-testid="evaluation-files"
+    >
+      <p>{M.evaluationFiles(facts, true)}</p>
+      {open && reevaluate && facts.canReevaluate && (
+        <Reevaluate projectId={projectId} modelId={modelId} />
+      )}
+    </div>
+  );
+}
+
+function Reevaluate({ projectId, modelId }: { projectId: string; modelId: string | null }) {
+  const api = useApi();
+  const run = useReevaluate(projectId, modelId);
+  if (!modelId || !api.evaluations) return null;
+  return (
+    <>
+      <div className="acts">
+        <Button
+          size="sm"
+          disabled={run.isPending}
+          aria-busy={run.isPending}
+          onClick={() => run.mutate()}
+        >
+          {run.isPending ? M.reevaluating : M.reevaluate}
+        </Button>
+        {run.isPending && <span className="small muted">{stageText(run.stage, '')}</span>}
+      </div>
+      {run.error && (
+        <FormError>
+          {run.error instanceof ApiError ? run.error.message : M.evaluationFailed}
+        </FormError>
+      )}
+    </>
+  );
+}
