@@ -75,7 +75,7 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
 
     release = dict(modelId="m", enabled=True, reason="저장 평가 확인", ruleRevision=0)
     state = dict(photoLabels=[], activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
-    stored = dict(defects=35, missed=0, missedLocations=0)
+    stored = dict(split="test", defects=35, missed=0, missedLocations=0)
     facts = dict(threshold=.6, dense=True, reason="miss_bound_exceeded", missRateUpper95=None)
     cfg = evidence.configuration("m", facts, state)
     assert designation.pass_criterion(state, "m", stored)["rule"] == "held"
@@ -115,7 +115,7 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
 
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, {"automaticPassSuspended": True}, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: state)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: read())
     assert "finish_pass_candidates" in routing_forecast.forecast(None, project, "m")["fastest"]
     state["archivedInspections"]["run"].update(deletedAt="deleted")

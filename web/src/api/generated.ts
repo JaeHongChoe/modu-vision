@@ -648,6 +648,7 @@ export type CatalogueModel = {
   augmentationLevels?: {
     [key: string]: string;
   } | null;
+  passLineNotice?: string | null;
   [key: string]: unknown;
 };
 
@@ -656,6 +657,14 @@ export type CatalogueResponse = {
   default: string;
   models: Array<CatalogueModel>;
   searchRefusal?: string | null;
+};
+
+export type Certification = {
+  met: boolean;
+  cohort?: "test" | null;
+  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "other_criterion" | "missed" | "too_few" | null;
+  notice?: string | null;
+  basis?: string | null;
 };
 
 export type ChangedAfterFirstReply = {
@@ -905,6 +914,12 @@ export type CorrectionTarget = {
   label: string | null;
   revision: number;
   predictionAvailable: boolean;
+};
+
+export type CriterionInUse = {
+  measured: number;
+  inUse: number;
+  counted: boolean;
 };
 
 export type CsvImport = {
@@ -2080,6 +2095,16 @@ export type HeldNotices = {
   count: number;
   reason: "project_unreadable";
   message: string;
+};
+
+export type HeldOutOutlook = {
+  defects: number;
+  minimum: number;
+  need?: number | null;
+  changeable: boolean;
+  now: SplitNumbers;
+  enough?: SplitNumbers | null;
+  notice?: string | null;
 };
 
 export type HeldOutReplay = {
@@ -3741,6 +3766,7 @@ export type OpenedLoad = {
 };
 
 export type OperatingEvidence = {
+  passLine?: PassLineAdvice | null;
   passCriterion?: PassCriterion | null;
   registeredUnits?: number | null;
   verifiedOpenedUnits?: number | null;
@@ -3901,6 +3927,7 @@ export type OverviewPassCriterion = {
   facts?: ValidationFacts | null;
   rule: "held" | "stored_evaluation" | "manager_exception" | "legacy_allowance";
   reason?: string | null;
+  certification?: Certification | null;
   exceptionAvailable?: boolean | null;
   exceptionNotice?: string | null;
   minimumDefectsExact?: string | null;
@@ -4006,6 +4033,7 @@ export type PassCriterion = {
   facts?: ValidationFacts | null;
   rule: "held" | "stored_evaluation" | "manager_exception" | "legacy_allowance";
   reason?: string | null;
+  certification?: Certification | null;
   exceptionAvailable?: boolean | null;
   exceptionNotice?: string | null;
 };
@@ -4020,6 +4048,12 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassLineAdvice = {
+  cause: "model_kind" | "training_photos";
+  retrain: boolean;
+  advice: string;
 };
 
 export type PassPace = {
@@ -4487,6 +4521,7 @@ export type PrelabelCalibrationResponse = {
   defectivePhotos?: number | null;
   minimumPhotos?: number | null;
   minimumDefectivePhotos?: number | null;
+  photosNeeded?: number | null;
   calibratedAt?: string | null;
   excludedTrainDuplicates?: number | null;
   [key: string]: unknown;
@@ -5801,6 +5836,14 @@ export type SourceDecisionChanged = {
   carriedDecision?: CarriedDecision | null;
 };
 
+export type SplitNumbers = {
+  ratios: Array<number>;
+  trainPhotos: number;
+  trainDefects: number;
+  validationDefects: number;
+  testDefects: number;
+};
+
 export type StagedLabelApply = {
   format: "coco" | "yolo" | "voc" | "folders" | "labelme" | "dota" | "yolo_obb";
   reviewed: boolean;
@@ -5877,6 +5920,7 @@ export type StoredEvidence = {
   minimum: number;
   needed: number;
   met: boolean;
+  certification?: Certification | null;
 };
 
 export type SubscriptionAdminResponse = {
@@ -6034,6 +6078,9 @@ export type TrainingEstimateResponse = {
   conflictingDuplicates?: DuplicateConflicts | null;
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
+  heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
+  comparisonPassLineNotice?: string | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
@@ -6083,6 +6130,8 @@ export type TrainingPreflightResponse = {
   fromNothing?: TrainingFromNothing | null;
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
+  heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
   device: string;
@@ -6330,6 +6379,9 @@ export type ValidationFacts = {
   overcalls?: number | null;
   missedLocations?: number | null;
   misclassifiedDefects?: number | null;
+  selectionMissed?: number | null;
+  heldOutDefects?: number | null;
+  criterion?: CriterionInUse | null;
 };
 
 export type ValidationRecall = {

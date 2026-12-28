@@ -10,6 +10,7 @@ import type {
   EvaluationFilesNotice,
   EvaluationOrientation,
   EvaluationRequired,
+  HeldOutOutlook,
   InputIssues,
   InputIssueSample,
   LabelQueue,
@@ -521,6 +522,12 @@ export interface TrainingPlan {
   singleReason?: SingleReason;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
+  /** 첫 학습 전에 시험 사진이 되는 불량 수와 필요한 수 */
+  heldOutOutlook?: HeldOutOutlook;
+  /** 기본 학습이 합격선을 정할 수 없는 모델을 만들 때의 한 문장 */
+  passLineNotice?: string;
+  /** 자동 비교의 다른 후보만 그런 모델일 때의 한 문장 */
+  comparisonPassLineNotice?: string;
   labelChecks?: TrainingLabelChecks;
   evaluationSample?: EvaluationSample | null;
   initializationWarning?: string;

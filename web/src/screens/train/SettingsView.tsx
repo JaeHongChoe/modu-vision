@@ -1,6 +1,9 @@
 import { MaskRecoveryNotice } from '../data/MaskRecoveryNotice';
 import { weak as W } from '../../messages.weak';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { HeldOutOutlook } from '../../api/generated';
+import { startChecks as C } from '../../messages.startChecks';
+import { HeldOutNote, PassLineNote } from './StartChecks';
 import { useLocation } from 'react-router-dom';
 import { hasTrainedModel } from '../../domain/tasks';
 import {
@@ -109,6 +112,8 @@ interface Props {
   speed: Speed;
   initializationWarning?: string;
   blockedReason?: string | undefined;
+  /** 첫 학습 전, 기본 비율로 시험 사진이 되는 불량 수 */
+  heldOutOutlook?: HeldOutOutlook | undefined;
   /** 설정으로 학습을 시작한다 */
   onStart: (advanced: AdvancedOptions) => void;
   starting: boolean;
@@ -129,6 +134,7 @@ export function SettingsView({
   speed,
   initializationWarning,
   blockedReason,
+  heldOutOutlook,
   onStart,
   starting,
   startError,
@@ -238,8 +244,8 @@ export function SettingsView({
   // 합성 학습은 불량 예시가 부족해도 시작할 수 있도록 별도의 사전 점검을 거칩니다.
   const blocked = !options.synthesis && blockedReason;
   const changed = Object.keys(options).length;
-  // 기본 모델도 설정을 고치면 화면에 선택된 모델로 점검·학습한다. 빈 설정은 기본 학습 경로 그대로 둔다.
-  if (current && changed > 0) options.model = current.model;
+  // 기본 모델도 설정을 고치면 화면에 선택된 모델로 점검·학습한다. 빈 설정과 분할 비율만 정한 설정은 기본 학습 경로 그대로 둔다.
+  if (current && changed > (options.splitRatios ? 1 : 0)) options.model = current.model;
   const hasErrors =
     Object.keys(built.errors).length > 0 || synthesisProblemCode !== null || Boolean(tiles?.error);
   // 모델 교체와 초기화도 설정 변경이다. 앞선 점검이 늦게 끝나도 새 설정의 결과로 보이지 않도록 한다.
@@ -458,6 +464,16 @@ export function SettingsView({
               ) : (
                 <TrainingBlocked projectId={project.id} reason={blocked} />
               ))}
+            {/* 비율을 입력했으면 서버가 그 비율로 계산한 점검 결과의 수만 보인다 */}
+            {values.split && !preflight.data ? (
+              heldOutOutlook?.changeable && <p className="small">{C.heldOut.checkTyped}</p>
+            ) : (
+              <HeldOutNote
+                outlook={preflight.data ? preflight.data.heldOutOutlook : heldOutOutlook}
+                anomaly={project.task === 'anomaly'}
+              />
+            )}
+            <PassLineNote notice={current.passLineNotice} />
             <div className="row">
               <Button
                 variant="primary"
@@ -633,6 +649,7 @@ function ModelChoice({
           </b>{' '}
           {m.model === defaultModel && <Pill tone="ok">{M.modelDefault}</Pill>}
           {isExperimentalModel(m.model) && <Pill tone="warn">{M.experimentalTag}</Pill>}
+          {m.passLineNotice && <Pill tone="warn">{M.noPassLine}</Pill>}
         </span>
         <span className="small">{M.modelUse(m.typicalUse)}</span>
         <span className="small" data-testid="pretrained-file">

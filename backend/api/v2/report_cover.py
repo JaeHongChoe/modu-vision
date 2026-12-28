@@ -532,8 +532,10 @@ def stored_line(criterion, *, counted=True):
     if facts is not None:
         facts = stored_values.evaluation(facts)
     minimum = (criterion or {}).get("minimumDefects") if counted else None
+    answer = (criterion or {}).get("certification") or {}
+    why = " ".join(text for text in (answer.get("notice"), answer.get("basis")) if text)
     if not facts:
-        return "자동 합격 기준에 쓸 평가 기록이 없습니다."
+        return why or "자동 합격 기준에 쓸 평가 기록이 없습니다."
     need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
     if stored_values.marks(facts):
         return "저장 평가 수치 기록 없음 · " + stored_values.MESSAGE
@@ -544,7 +546,7 @@ def stored_line(criterion, *, counted=True):
             need = f" · 기준: 최소 {minimum}장, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
     if facts.get("missedLocations") is not None:
         line += f" · 위치를 찾지 못한 불량 사진 {facts['missedLocations']:,}장"
-    return line + need
+    return line + need + (f" · {why}" if why else "")
 
 
 def exception_rows(policy, criterion, person):
@@ -568,6 +570,10 @@ def stored_bar(criterion):
         facts = stored_values.evaluation(facts)
     minimum = (criterion or {}).get("minimumDefects")
     if not facts or not minimum or stored_values.marks(facts):
+        return Bar("저장 평가 불량", [], text="기록 없음")
+    if ((criterion or {}).get("certification") or {}).get("reason") == "validation_only":
+        return Bar("저장 평가 불량", [], text="검증 사진으로 측정 · 근거 제외")
+    if ((criterion or {}).get("certification") or {}).get("reason") == "other_criterion":
         return Bar("저장 평가 불량", [], text="기록 없음")
     defects, missed = facts["defects"], facts["missed"]
     return Bar("저장 평가 불량", [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")],
@@ -995,7 +1001,9 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     if criterion and active:
         basis.append(["적용 규칙", RULE_LABELS.get(criterion.get("rule"), "기록 없음")])
     reevaluated = bool(entry.get("evaluations") or policy.get("regionEvaluation")) and not (criterion or {}).get("facts")
-    stored = ("다시 평가한 결과만으로는 현재 영역의 자동 합격 기준을 충족할 수 없습니다."
+    from .designation import REEVALUATED
+    stored = (REEVALUATED if entry.get("evaluations") and not (criterion or {}).get("facts") else
+              "다시 평가한 결과만으로는 현재 영역의 자동 합격 기준을 충족할 수 없습니다."
               if reevaluated else stored_line(criterion, counted=not closed))
     basis.append(["저장 평가", stored])
     if evidence.get("independentDefects") is not None and not closed:
@@ -1016,7 +1024,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         basis.append(["현장 확인", line])
     if status == "held":
         why = (" ".join(filter(None, (reason, learned, closed)))
-               or held_reason(evidence.get("reason") or policy.get("fieldReason"),
+               or (evidence.get("passLine") or {}).get("advice") or held_reason(evidence.get("reason") or policy.get("fieldReason"),
                               evidence.get("reentryEvidence") or policy.get("reentryEvidence"))
                or ("저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다."))
         basis.append(["보류 사유", why])

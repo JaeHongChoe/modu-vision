@@ -22,7 +22,7 @@ import { useAccount } from '../TeamSession';
 const copy = M.passCriterion;
 
 function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: Project['task'] }) {
-  const { facts, regionHold, regionEvaluation } = criterion;
+  const { facts, regionHold, regionEvaluation, certification } = criterion;
   const different = regionHold === 'inspection_region_changed';
   const dense = task === 'location' || task === 'segmentation';
   if (!facts && (regionEvaluation || different))
@@ -37,7 +37,9 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
         ? copy.enhancement
         : task === 'reading'
           ? copy.reading
-          : copy.unmeasured}
+          : certification?.reason === 'reevaluated'
+            ? certification.notice
+            : copy.unmeasured}
     </p>
   ) : (
     <>
@@ -69,6 +71,8 @@ function ComparedPhotos({ criterion, task }: { criterion: PassCriterion; task: P
           <> · {missCounts.locationsPhotos(facts.missedLocations)}</>
         )}
       </p>
+      {certification?.notice && <p className="small">{certification.notice}</p>}
+      {certification?.basis && <p className="small">{certification.basis}</p>}
       {facts.missedLocations != null ? (
         <p className="small muted">{copy.overlap}</p>
       ) : dense ? (

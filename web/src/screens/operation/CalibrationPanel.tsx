@@ -375,7 +375,7 @@ function Line({ label, a, b }: { label: string; a: string; b?: string | null | f
   );
 }
 
-function Compare({
+export function Compare({
   before,
   after,
   beforeOpen,
@@ -454,6 +454,9 @@ function Compare({
           </tbody>
         </table>
       </div>
+      <p className="small" data-testid="calibration-fitted-note">
+        {M.fittedOnSamePhotos}
+      </p>
       <p className="small muted">{percent === 100 ? M.sampleAll : M.sampleRate(percent)}</p>
       {after.rejected > 0 && <p className="small">{M.fitLimit}</p>}
     </section>

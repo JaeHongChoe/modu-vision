@@ -16,6 +16,7 @@ from .model_kind import ModelKind
 from .model_use import EvaluationSample, ModelUse
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
+from .splits import HeldOutOutlook
 from .synthesis_options import Synthesis
 from .duplicate_labels import DuplicateConflicts
 from .training_cost import LargePhotoEstimate
@@ -375,6 +376,9 @@ class TrainingPreflightResponse(BaseModel):
     fromNothing: TrainingFromNothing | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None
+    heldOutOutlook: HeldOutOutlook | None = None
+    passLineNotice: str | None = None
+    """One sentence when the model of this request cannot get a pass line, so that automatic pass never opens for it."""
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
@@ -395,6 +399,11 @@ class TrainingEstimateResponse(Extensible):
     conflictingDuplicates: DuplicateConflicts | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None
+    heldOutOutlook: HeldOutOutlook | None = None
+    passLineNotice: str | None = None
+    """One sentence when a start without options trains a model that cannot get a pass line."""
+    comparisonPassLineNotice: str | None = None
+    """The same for the automatic comparison, when only its further candidates are such models."""
     labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
@@ -580,7 +589,16 @@ class ReentryEvidence(BaseModel):
     additionalZeroMissDefectsNeeded: int
 
 
+class PassLineAdvice(BaseModel):
+    """Why the model has no pass line and what the person can do (``pass_line.after_training``)."""
+    cause: Literal["model_kind", "training_photos"]
+    retrain: bool
+    """Whether a further training can open the automatic pass."""
+    advice: str
+
+
 class OperatingEvidence(BaseModel):
+    passLine: PassLineAdvice | None = None
     passCriterion: PassCriterion | None = None
     registeredUnits: int | None = None
     verifiedOpenedUnits: int | None = None
@@ -774,6 +792,8 @@ class CatalogueModel(Extensible):
     displayName: str | None = None
     measurement: dict | None = None
     augmentationLevels: dict[str, str] | None = None
+    passLineNotice: str | None = None
+    """One sentence when this classification model cannot get a pass line."""
 
 
 class CatalogueResponse(BaseModel):

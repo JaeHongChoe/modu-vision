@@ -192,6 +192,7 @@ export function AdvancedScreen() {
             path="settings"
             element={
               <SettingsView
+                heldOutOutlook={plan.data?.heldOutOutlook}
                 blockedReason={plan.data?.blockedReason}
                 project={p}
                 draft={draft}

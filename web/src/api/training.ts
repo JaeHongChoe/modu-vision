@@ -1,6 +1,7 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
 import type {
+  HeldOutOutlook,
   EvaluationRequired,
   InspectionRefusal,
   ModelTiming,
@@ -52,6 +53,8 @@ export interface CatalogueModel {
     minimumSteps: number;
   } | null;
   typicalUse: string;
+  /** 합격선을 정할 수 없는 분류 모델: 학습 전에 보일 한 문장 */
+  passLineNotice?: string | null;
   engineAvailable: boolean;
   trainable: boolean;
   ranges: Record<string, OptionRange>;
@@ -335,6 +338,10 @@ export interface SearchInput {
 /** 학습 시작 전 점검 (POST /training/preflight). 메모리를 예약하거나 학습 작업을 만들지 않는다. */
 export interface TrainingPreflight {
   fromNothing?: TrainingFromNothing | null;
+  /** 입력한 비율로 계산한 시험 불량 수 (첫 학습 전에만 쓴다) */
+  heldOutOutlook?: HeldOutOutlook | null;
+  /** 이 설정으로 학습할 모델에 합격선을 정할 수 없을 때의 한 문장 */
+  passLineNotice?: string | null;
   initializationWarning?: string | null;
   device: string;
   /**

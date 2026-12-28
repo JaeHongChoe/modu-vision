@@ -298,7 +298,7 @@ def test_run_holds_passes_when_the_model_was_not_evaluated_with_the_region(serve
     monkeypatch.setattr(inspection, "crossed_designation", lambda *args: False)
     monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *args: None)
     monkeypatch.setattr(inspection.designation, "pass_criterion",
-                        lambda *args: dict(rule="stored_evaluation", facts=None, minimumDefects=30, reason=None))
+                        lambda *args, **known: dict(rule="stored_evaluation", facts=None, minimumDefects=30, reason=None))
     evaluated = {}
     monkeypatch.setattr(inspection_region, "held", lambda project, model_id, state:
                         inspection_region.digest_of(state.get(inspection_region.KEY)) not in evaluated)

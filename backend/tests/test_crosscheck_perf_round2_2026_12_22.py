@@ -170,7 +170,7 @@ def test_line_graph_directory_aba(station, monkeypatch):
             saved.rename(root)
 
     monkeypatch.setattr(line.designation, "stored_pass_facts", lambda *_: dict(
-        split="val", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
+        split="test", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
     assert station.send("control")["verdict"] == "불합격"
     monkeypatch.setattr(routes, "_predict", swap)
     answer = station.send("changed")
@@ -300,7 +300,7 @@ def test_rewritten_map_is_not_returned_for_a_new_photo(tmp_path, monkeypatch, ki
 def allow_initial_pass(monkeypatch):
     # Supply only the prediction and evidence. Keep the publication and replay logic intact.
     monkeypatch.setattr(line.designation, "stored_pass_facts", lambda *_: dict(
-        split="val", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
+        split="test", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
     monkeypatch.setattr(line, "evaluate", lambda request, project, model_id, *_: dict(
         verdict="합격", reasons=["OK"], modelVerdict="OK", score=.99,
         policy=dict(inspectionRegion=inspection_region.record(None)), **named_files(project, model_id)))

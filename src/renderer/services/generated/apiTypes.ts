@@ -699,6 +699,7 @@ export type CatalogueModel = {
   augmentationLevels?: {
     [key: string]: string;
   } | null;
+  passLineNotice?: string | null;
   [key: string]: unknown;
 };
 
@@ -707,6 +708,14 @@ export type CatalogueResponse = {
   default: string;
   models: Array<CatalogueModel>;
   searchRefusal?: string | null;
+};
+
+export type Certification = {
+  met: boolean;
+  cohort?: "test" | null;
+  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "other_criterion" | "missed" | "too_few" | null;
+  notice?: string | null;
+  basis?: string | null;
 };
 
 export type ChangedAfterFirstReply = {
@@ -983,6 +992,12 @@ export type CreateRun = {
 export type Credentials = {
   username: string;
   password: string;
+};
+
+export type CriterionInUse = {
+  measured: number;
+  inUse: number;
+  counted: boolean;
 };
 
 export type CsvImport = {
@@ -3819,6 +3834,7 @@ export type OverviewPassCriterion = {
   facts?: ValidationFacts | null;
   rule: "held" | "stored_evaluation" | "manager_exception" | "legacy_allowance";
   reason?: string | null;
+  certification?: Certification | null;
   exceptionAvailable?: boolean | null;
   exceptionNotice?: string | null;
   minimumDefectsExact?: string | null;
@@ -3930,6 +3946,7 @@ export type PassCriterion = {
   facts?: ValidationFacts | null;
   rule: "held" | "stored_evaluation" | "manager_exception" | "legacy_allowance";
   reason?: string | null;
+  certification?: Certification | null;
   exceptionAvailable?: boolean | null;
   exceptionNotice?: string | null;
 };
@@ -5586,6 +5603,7 @@ export type StoredEvidence = {
   minimum: number;
   needed: number;
   met: boolean;
+  certification?: Certification | null;
 };
 
 export type Synthesis = {
@@ -5962,6 +5980,9 @@ export type ValidationFacts = {
   overcalls?: number | null;
   missedLocations?: number | null;
   misclassifiedDefects?: number | null;
+  selectionMissed?: number | null;
+  heldOutDefects?: number | null;
+  criterion?: CriterionInUse | null;
 };
 
 export type VersionCreateRequest = {

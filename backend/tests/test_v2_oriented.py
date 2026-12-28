@@ -281,7 +281,7 @@ def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, 
         # A single CPU epoch misses too many photos for a designation at the measured cutoff.
         advanced = dict(model=recipe, epochs=5 if native else 1, inputSize=size)
         if native:
-            advanced["splitRatios"] = [.3,.7,0]
+            advanced["splitRatios"] = [.25,.65,.1]  # 32 photos: a test part is required from 30 on
         if native:
             flight = api.post(base+"/training/preflight", json=dict(speed="fast", advanced=advanced))
             flight.raise_for_status()

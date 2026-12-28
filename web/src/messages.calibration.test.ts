@@ -9,6 +9,8 @@ import { reviewLoad } from './domain/resultDecision';
 import { region } from './messages.region';
 import { ForecastView, ReviewFigure } from './screens/result/RoutingForecast';
 import { ForecastBasis } from './screens/operation/ForecastBasis';
+import { Compare } from './screens/operation/CalibrationPanel';
+import { createFakeCalibration } from './api/fake/calibration';
 import type { RoutingForecast } from './api/routingForecast';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -43,6 +45,28 @@ describe('첫날 기준 맞춤 문구', () => {
     expect(cutoff(1)).toBe('100%');
     expect(pct(0.99996)).toBe('99.996%');
     expect(pct(1 / 5000)).toBe('0.1% 미만');
+  });
+
+  it('맞춘 기준의 수치에는 95% 범위를 두지 않고 같은 사진으로 맞춘 값임을 적습니다', async () => {
+    const c = await createFakeCalibration(() => 'm').calibration('p', 'm');
+    const html = renderToStaticMarkup(
+      createElement(Compare, {
+        before: c.before!.held,
+        after: c.after!.held,
+        beforeOpen: c.before!.opened,
+        afterOpen: c.after!.opened,
+        percent: 5,
+        limit: 0.05,
+      }),
+    );
+    const shares = [...html.matchAll(/<tr>(.*?)<\/tr>/gs)]
+      .map((row) => [...row[1]!.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((cell) => text(cell[1]!)))
+      .filter((cells) => cells[0]?.includes('95% 범위'));
+    expect(shares).toHaveLength(2);
+    for (const [, fitted] of shares) expect(fitted).not.toContain('95%');
+    expect(text(html)).toContain(
+      '같은 사진으로 맞춘 값입니다. 실제 운영에서는 이보다 나쁠 수 있습니다.',
+    );
   });
 
   it('사람이 확인하는 비율은 95% 범위가 있을 때만 범위를 붙입니다', () => {

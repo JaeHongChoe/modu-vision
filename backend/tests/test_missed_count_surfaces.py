@@ -60,7 +60,7 @@ def test_location_misses_alone_still_warn_and_keep_automatic_pass_closed():
     assert designation.warning_for(facts) == "missed_locations"
     assert designation.has_misses(facts)
     # The minimum is the floor of 30 at the least, so the evaluation needs that many defect photos.
-    enough = dict(facts, defects=max(facts["defects"], designation.MINIMUM_FLOOR))
+    enough = dict(facts, split="test", defects=max(facts["defects"], designation.MINIMUM_FLOOR))
     state = dict(photoLabels=[], activeModelId="m")
     assert designation.pass_criterion(state, "m", enough)["rule"] == "held"
     located = dict(enough, missedLocations=0)
@@ -70,7 +70,7 @@ def test_location_misses_alone_still_warn_and_keep_automatic_pass_closed():
 
 
 def test_a_defect_labelled_as_a_normal_class_keeps_the_automatic_pass_closed_even_with_enough_defects():
-    facts = dict(defects=40, missed=0, missedLocations=None, misclassifiedDefects=2)
+    facts = dict(split="test", defects=40, missed=0, missedLocations=None, misclassifiedDefects=2)
     state = dict(photoLabels=[], activeModelId="m")
     assert designation.has_misses(facts)
     assert designation.pass_criterion(state, "m", facts)["rule"] == "held"

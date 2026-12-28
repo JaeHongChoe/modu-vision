@@ -45,6 +45,8 @@ import {
   DesignationBlockerNote,
   DuplicateConflictNote,
   EvaluationNote,
+  HeldOutNote,
+  PassLineNote,
   LargePhotoNote,
   StartConfirmation,
   ScratchNote,
@@ -437,6 +439,18 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </Button>
         </div>
       )}
+      {/* 확인란이 있는 안내와 학습 시작 단추 사이를 벌리지 않도록 먼저 적는다 */}
+      <HeldOutNote
+        outlook={plan.data?.heldOutOutlook}
+        anomaly={anomaly}
+        settingsPath={`/p/${projectId}/train/advanced/settings`}
+      />
+      <PassLineNote
+        notice={
+          plan.data?.passLineNotice ??
+          (maxRuns > 1 ? plan.data?.comparisonPassLineNotice : undefined)
+        }
+      />
       {smallStudy}
       {scratch && <ScratchNote facts={scratch} labels={plan.data!.classCount} />}
       {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}

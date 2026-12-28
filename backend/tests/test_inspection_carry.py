@@ -166,10 +166,10 @@ def test_worker_carry_block_and_resolution(server, monkeypatch):
     base = "/api/v2/projects/" + project
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection, "Detector", lambda *args: object())
-    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda *args: {
         "reviewThreshold": .5,
-        "passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}},
+        "passCriterion": {"rule": "stored_evaluation", "facts": {"split": "test", "defects": 30, "missed": 0}},
     })
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     predicted = dict(verdict="REVIEW", boxes=[dict(x=0, y=0, w=2, h=3, confidence=.5)])
@@ -329,10 +329,10 @@ def held_worker(server, monkeypatch, cfg):
     policies = {}
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection, "Detector", lambda *args: object())
-    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: dict(
         fieldConfig=policies.get(model, cfg), reviewThreshold=cfg["cutoff"], automaticPassSuspended=True,
-        passCriterion={"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}))
+        passCriterion={"rule": "stored_evaluation", "facts": {"split": "test", "defects": 30, "missed": 0}}))
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a"*64}}})
     # The model would pass every photo; the hold sends each one to a person.
@@ -596,9 +596,9 @@ def test_an_automatic_pass_needs_the_carried_decision_rule_and_the_pass_invarian
     base = "/api/v2/projects/" + project
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection, "Detector", lambda *args: object())
-    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(inspection, "run_policy", lambda *args: {
-        "reviewThreshold": .5, "passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}})
+        "reviewThreshold": .5, "passCriterion": {"rule": "stored_evaluation", "facts": {"split": "test", "defects": 30, "missed": 0}}})
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     predicted = dict(verdict="REVIEW", boxes=[dict(x=0, y=0, w=2, h=3, confidence=.5)])
     monkeypatch.setattr(inspection.routes, "_predict", lambda *args, **kwargs: copy.deepcopy(predicted))
@@ -659,7 +659,7 @@ def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_
 
     app, api = server
     project = _project(app, create(api, task="detection"))
-    monkeypatch.setattr(line_inference.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(line_inference.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     saved = []
     monkeypatch.setattr(decision_records, "save", lambda db, item: saved.append(item))
     with store.transaction(project) as state:
@@ -669,7 +669,7 @@ def test_the_line_answer_that_repeats_a_decision_is_taken_back_by_the_invariant_
     item = {"modelId": "current", "verdict": "합격", "reasons": ["operator_decision"], "decisionSourceRun": "run1",
             "carriedDecision": dict(carried), "regionDecisions": [],
             "fieldAssignment": dict(passAuthority="manager_release", automaticPass=True),
-            "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}}}
+            "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"split": "test", "defects": 30, "missed": 0}}}}
     monkeypatch.setattr(line_inference, "still_carried", lambda *args: {"run": "run1"})
     line_inference.record_line(project, item,
                                region_revision=None, wait_limit=None, deadline=None, answering=False)

@@ -14,6 +14,7 @@ import type {
   TrainingLabelChecks,
 } from '../generated';
 import type {
+  HeldOutOutlook,
   EffectiveAccess,
   InputIssueSample,
   InputIssues,
@@ -137,6 +138,9 @@ export interface ServerEstimate {
   singleReason?: SingleReason | null;
   largePhotos?: LargePhotoEstimate | null;
   evaluationSample?: EvaluationSample | null;
+  heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
+  comparisonPassLineNotice?: string | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;

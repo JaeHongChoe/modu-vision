@@ -159,10 +159,11 @@ def class_counts(task, result, rows, *, limited=False):
 def detection_rows(project, model_id, result, *, suspended=False):
     from backend.engine.getitune_detection import Detector
     evaluation = stored_results.detector(project, model_id, result["validationPolicy"]["effectiveThreshold"])
-    raw = evaluation["validationScores"]
-    recipe = Detector(project, model_id).root / "getitune-input.json"
-    samples = [r for r in json.loads(recipe.read_text(encoding="utf-8"))["rows"]
-               if r[2] == "val"]
+    from .localization_gate import shown_scores
+    raw = shown_scores(evaluation)
+    recipe = json.loads((Detector(project, model_id).root/"getitune-input.json").read_text(encoding="utf-8"))
+    samples = (recipe.get("heldOutRows", []) if evaluation.get("split") == "test" else
+               [r for r in recipe["rows"] if r[2] == "val"])
     if len(raw) != len(samples):
         return []
     policy = result["validationPolicy"]

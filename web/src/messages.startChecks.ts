@@ -1,7 +1,10 @@
-/** 학습 시작 전 점검이 알리는 세 가지: 중복 사진의 이름표 충돌, 운영에 지정할 수 없는 시작, 큰 사진의 소요 시간. 합니다체. */
+/** 학습 시작 전 점검이 알리는 네 가지: 중복 사진의 이름표 충돌, 운영에 지정할 수 없는 시작, 큰 사진의 소요 시간, 첫 학습 전의 시험 불량 수. 합니다체. */
 import type { EvaluationSample } from './api/generated';
 import { num } from './domain/num';
 
+const percent = (share: number) => `${num(Math.round(share * 1000) / 10)}%`;
+/** 바뀌는 수 하나. 조사는 앞말에 붙인다 */
+const change = (what: string, from: number, to: number) => `${what} ${num(from)}장 → ${num(to)}장`;
 const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
 
 export const startChecks = {
@@ -28,6 +31,30 @@ export const startChecks = {
     reason: '까닭과 해결 방법 보기',
     title: '이 학습은 운영에 지정할 수 없는 모델이 됩니다',
     confirm: '운영에 지정할 수 없는 모델임을 알고 학습을 시작합니다.',
+  },
+  /** 첫 학습 전에 알리는 시험 불량 수. 수치만 말하고 권하지 않는다. */
+  heldOut: {
+    title: '시험 사진이 되는 불량 수',
+    now: (test: number, minimum: number) =>
+      `지금 비율에서는 불량 사진 ${num(test)}장이 시험 사진이 됩니다. 자동 합격에는 시험 불량 사진 ${num(minimum)}장이 필요합니다. 시험 비율은 첫 학습 뒤에는 바꿀 수 없습니다.`,
+    enough: ([train = 0, validation = 0, test = 0]: number[], defects: number) =>
+      `학습 ${percent(train)} · 검증 ${percent(validation)} · 시험 ${percent(test)}로 나누면 불량 사진 ${num(defects)}장이 시험 사진이 됩니다.`,
+    price: (from: number, to: number) =>
+      `이 비율에서는 학습에 쓰는 불량 사진이 줄어듭니다. ${change('학습 불량 사진', from, to)}`,
+    /** 이상 영역은 불량으로 학습하지 않는다. 줄어드는 것은 양품 학습 사진과 판정 기준을 정하는 검증 불량이다 */
+    anomalyPrice: (good: [number, number], validation: [number, number]) =>
+      `이 비율에서는 다른 쪽 사진 수가 달라집니다. ${change('학습 양품 사진', ...good)}, ${change('판정 기준을 정하는 검증 불량 사진', ...validation)}`,
+    tooFew: (defects: number, minimum: number) =>
+      `불량 사진이 모두 ${num(defects)}장이어서 어느 비율에서도 시험 불량 사진이 ${num(minimum)}장이 되지 않습니다.`,
+    /** 지금 비율을 그대로 두고 불량 사진을 더 모으는 길 */
+    need: (need: number, minimum: number, defects: number) =>
+      `지금 비율로는 불량 사진이 모두 ${num(need)}장 있어야 시험 불량 사진 ${num(minimum)}장이 됩니다. 지금은 ${num(defects)}장입니다.`,
+    /** 학습 몫보다 시험 몫이 커지는 비율은 안내하지 않는다 */
+    noShare: (defects: number, minimum: number, validation: number) =>
+      `불량 사진 ${num(defects)}장으로는 검증 비율 ${percent(validation)}를 유지하고 학습 비율을 시험 비율 이상으로 두면서 시험 불량 사진 ${num(minimum)}장을 채울 수 없습니다.`,
+    checkTyped:
+      '‘시작 전 점검’을 누르면 입력한 비율에서 시험 사진이 되는 불량 수를 확인할 수 있습니다. 비율은 첫 학습 뒤에는 바꿀 수 없습니다.',
+    general: '시험 비율을 높일수록 학습에 쓰는 사진이 줄어듭니다.',
   },
   large: {
     title: '사진이 커서 학습과 검사가 오래 걸립니다',

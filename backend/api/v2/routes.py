@@ -36,8 +36,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.assistant.catalogue import policy
-from backend.api.v2 import anomaly, detection, durations, evaluation_jobs, import_files, moves, photo_pages, receiving
-from backend.api.v2 import segmentation, store, training_options, search_jobs
+from backend.api.v2 import anomaly, detection, durations, evaluation_jobs, import_files, moves, pass_line, photo_pages, receiving
+from backend.api.v2 import segmentation, splits, store, training_options, search_jobs
 from backend.api.v2.errors import ApiV2Error, NotKnownYet, from_http, not_available, not_found
 from . import response_models as output
 from .access import DefaultRole
@@ -578,7 +578,7 @@ def _existing_label(state, label):
 
 def _detection_threshold_previews(request, project, state, threshold):
     """Finish fallible evaluation and validation before either the name or the rule changes."""
-    from .localization_gate import detection_counts, sufficient_localization
+    from .localization_gate import sufficient_localization, validation_part, weaker_counts
     from .verdict import detection_validation_policy
 
     model_id = active_model(project, state) or _latest_model(state, kind=project_model_kind(project))
@@ -590,7 +590,8 @@ def _detection_threshold_previews(request, project, state, threshold):
             value = model_description.require(project, model_id)["threshold"]
             return {}, {held: dict(suspendOK=True, threshold=value) for held in (True, False)}
 
-        evaluation = _evaluate(request, project, model_id, threshold)
+        measured = _evaluate(request, project, model_id, threshold)
+        evaluation = validation_part(measured)
         rows = evaluation["validationScores"]
         default = evaluation["defaultThreshold"]
         effective = default if threshold is None else threshold
@@ -601,11 +602,12 @@ def _detection_threshold_previews(request, project, state, threshold):
                     n is not None and (type(n) not in (float, int) or not 0 <= n <= 1)
                     for n in (score, limit)) for defect, score, limit in rows)):
             raise ValueError("invalid validation scores")
-        sufficient_localization(detection_counts(evaluation))
+        counts = weaker_counts(measured)
+        sufficient_localization(counts)
         # The final suspension state includes revocation of any prior exception and fresh field evidence.
         previews = {held: detection_validation_policy(rows, threshold, suspend=held, default=default)
                     for held in (True, False)}
-        return evaluation, previews
+        return measured, previews
     except ApiV2Error as exc:
         if exc.code not in ("engine_error", "evaluation_not_made"):
             raise
@@ -1378,7 +1380,7 @@ def _counts(state: dict, project=None) -> dict:
     if project and project["task"] == "segmentation":
         return segmentation.counts(state)
     if project and project["task"] == "anomaly":
-        return anomaly.readiness(state["photos"])
+        return anomaly.readiness(state["photos"], splits.record(state))
     if project and project["task"] == "detection":
         return detection.counts(state)
     photos = state["photos"].values()
@@ -1544,22 +1546,32 @@ async def patch_photo(project_id: str, photo_id: str, request: Request):
     used for training until it gets a label again)."""
     project = _project(request)
     body = await _body(request, PhotoPatchBody)
-    if project["task"] != "anomaly" and body.model_fields_set == {"groupKey"}:
+    if project["task"] != "anomaly" and "groupKey" in body.model_fields_set and "label" not in body.model_fields_set:
         def group():
             with store.transaction(project) as state:
-                _refuse_while_busy(request,project,"부품 키를 바꿀", photo_edit=True)
-                photo = _photo(project,state,photo_id)
-                photo["groupKey"] = body.groupKey
+                _set_part_key(request, project, state, photo_id, body)
+                _assign(project, state)
                 return {"inputChanges": _input_changes(project, state), "photo":_photo_view(project,state,photo_id),"counts":_counts(state,project)}
         return await run_in_threadpool(group)
     if project["task"] != "anomaly":
         _classification(project)
     if project["task"] == "anomaly":
         return await run_in_threadpool(_anomaly_patch,request,project,photo_id,body)
-    if "groupKey" in body.model_fields_set:
-        raise ApiV2Error(422, "invalid_request", "부품 키는 정상 참조 검사에서 지정할 수 있습니다.")
     return await run_in_threadpool(_patch_photo, request, project, photo_id, body.label, body.revision,
-                                   existing_label_only=body.existingLabelOnly, reason=body.reason)
+                                   existing_label_only=body.existingLabelOnly, reason=body.reason, part_key=body)
+
+
+def _set_part_key(request, project, state, photo_id, body):
+    """The one way to set a part key: the same checks for every task, with or without a label in the same request.
+    Photos of one part share a split (``splits``); a conflict with earlier trainings is named at the training start."""
+    from .access import check_photo_claim
+
+    _refuse_while_busy(request, project, "부품 키를 바꿀", photo_edit=True)
+    photo = _photo(project, state, photo_id)
+    check_photo_claim(request, state, photo_id)
+    if body.revision is not None:
+        detection.check_revision(photo, body.revision)
+    photo["groupKey"] = body.groupKey
 
 
 def _anomaly_patch(request, project, photo_id, body):
@@ -1572,6 +1584,8 @@ def _anomaly_patch(request, project, photo_id, body):
             raise ApiV2Error(409, "revision_required", "사진을 다시 연 뒤 저장하십시오.")
         if body.revision is not None:
             detection.check_revision(photo, body.revision)
+        if "groupKey" in body.model_fields_set:
+            _set_part_key(request, project, state, photo_id, body)
         if "label" in body.model_fields_set:
             legacy_inputs.require_readable(photo)
             if body.label not in ("good", "defect", None) or (
@@ -1581,8 +1595,6 @@ def _anomaly_patch(request, project, photo_id, body):
             _record_corrections(request, project, state, [photo_id], body.label, body.reason)
             store.move_photo(project, state, photo_id, body.label)
             _review_label(request, photo, body.label is not None)
-        if "groupKey" in body.model_fields_set:
-            photo["groupKey"] = body.groupKey
         _assign(project, state)
         return {
             "inputChanges": _input_changes(project, state),
@@ -1595,9 +1607,9 @@ def _assign(project, state):
     if project["task"] == "segmentation":
         return
     if project["task"] == "anomaly":
-        splits = anomaly.partitions(state["photos"])
+        assigned = anomaly.partitions(state["photos"], splits.record(state))
         for pid, p in state["photos"].items():
-            p["split"] = splits.get(pid)
+            p["split"] = assigned.get(pid)
     else:
         store.assign_splits(state)
 
@@ -1612,7 +1624,7 @@ def _review_label(request, photo, confirmed):
 
 
 def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional[str], revision: int | None,
-                 *, existing_label_only=False, reason=None) -> dict:
+                 *, existing_label_only=False, reason=None, part_key=None) -> dict:
     with store.project_lock(project), moves.journaled(project):
         state = store.read_state(project)
         photo = _photo(project, state, photo_id)
@@ -1631,6 +1643,10 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
             _refuse_while_busy(request, project, "이름표를 추가")
             if project["task"] == "classification":
                 label_names.add(project, state, [label])
+
+        keyed = part_key is not None and "groupKey" in part_key.model_fields_set
+        if keyed:
+            _set_part_key(request, project, state, photo_id, part_key)
         _record_corrections(request, project, state, [photo_id], label, reason)
         store.move_photo(project, state, photo_id, label)
         photo = state["photos"][photo_id]
@@ -1640,7 +1656,7 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
             store.write_state(project, state)
         # Classification preserves assigned splits. Other rows only need a rewrite
         # when assigning previously unassigned labeled photos (including older data).
-        elif store.assign_splits(state):
+        elif store.assign_splits(state) or keyed:
             store.write_state(project, state)
         else:
             with photo_pages.connection(project) as db:
@@ -2095,6 +2111,9 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
                 trainingDevice=device, fromNothing=scratch, evaluationSample=model_use.evaluation_sample(project, state),
                 singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(project["task"]),
                 largePhotos=_large_photos(project, state),
+                heldOutOutlook=splits.held_out_outlook(project["task"], state),
+                **(pass_line.before_default(state) if project["task"] == "classification"
+                   and _training_profile(request) not in ("legacy", "smoke") else {}),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
 
 
@@ -2124,7 +2143,7 @@ def _training_preview(request, project, body, *, preview_split=True, automatic=F
         if project["task"] == "detection":
             detection.require_ready(detection.counts(state))
             photos = [(pid, p) for pid, p in sorted(state["photos"].items()) if p["reviewed"]]
-            detection.assign_splits(photos, assigned)
+            detection.assign_state(state, photos, assigned)
             if body.advanced and body.advanced.model in ("oriented_yolox_tiny", "rfdetr_nano_obb"):
                 detection.require_rotated_labels(p for _,p in photos)
             geometry = detection.training_geometry(p for _, p in photos)
@@ -2133,13 +2152,13 @@ def _training_preview(request, project, body, *, preview_split=True, automatic=F
         is_patch = bool(body.advanced and body.advanced.model in training_options.PATCH_MODELS)
         config = _training_request(request, {**project, "source_dataset_dir": str(store.photos_dir(project))},
                                    body.speed, patch=is_patch, detection_geometry=geometry,
-                                   model=(body.advanced.model or "recipe") if body.advanced else None, input_state=state,
+                                   model=training_options.requested_model(project["task"], body.advanced), input_state=state,
                                    advanced=body.advanced)
         defaults = config.config_overrides or {}
         # The same question as at the actual start: the built-in sample fills in the options that nobody chose.
         chosen = sample_recipe.settings(project, state, config, body.advanced, automatic)
         options = None
-        if chosen is not None:
+        if chosen is not None and not training_options.trains_plainly(project["task"], chosen, defaults):
             if defaults.get("engine") not in ("getitune", "anomalib"):
                 training_options.invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
             options = training_options.resolve(project["task"], chosen, defaults,
@@ -2179,7 +2198,7 @@ def _preflight(request, project, body):
         device = defaults.get("getitune_device") or _server_device(request)
         memory = None
         if estimate and not patch and device.startswith("cuda") and defaults.get("engine") == "getitune":
-            if body.advanced and _one_button(project, body.advanced):
+            if body.advanced and training_options.keeps_default(project["task"], body.advanced):
                 model = memory_model(project["task"], {}, defaults)
             else:
                 model = memory_model(project["task"], options or {}, defaults)
@@ -2191,6 +2210,9 @@ def _preflight(request, project, body):
     return dict(**init, device=device, memory=memory, **({"serverMemory": host} if host else {}), fromNothing=scratch_recipe.facts(state, defaults, options),
                 designationBlocker=_designation_blocker(project["task"], options),
                 largePhotos=_large_photos(project, state, options),
+                heldOutOutlook=splits.held_out_outlook(project["task"], state),
+                passLineNotice=pass_line.before_training(state, (options or {}).get("model") or defaults.get("backbone"))
+                if project["task"] == "classification" else None,
                 status="insufficient" if host and not host["fits"] else
                        ("fits" if memory["fits"] else "insufficient") if memory else
                        "cpu" if device == "cpu" else "not_estimated")
@@ -2304,23 +2326,20 @@ def search_gate(project, candidates, confirmations):
 
 def _prepare_split(project, state, advanced):
     assigned = None
-    is_patch = advanced and advanced.model in training_options.PATCH_MODELS
-    if (is_patch or (advanced and advanced.synthesis)) and not state.get("customSplit") and advanced.splitRatios is None and not any(
-        j["kind"] == "training" and job_model_kind(j) == "inspection"
-        for j in state["jobs"].values()
-    ):
-        count = sum(bool(p.get("label") or p.get("reviewed")) for p in state["photos"].values())
-        state["customSplit"] = dict(ratios=[.7,.15,.15] if count>=30 else [.75,.25,0],seed=42)
-    if state.get("customSplit") and not (advanced and advanced.splitRatios is not None):
-        assigned = training_options.apply_split(project, state, **state["customSplit"])
+    stored = splits.chosen(project["task"], state)
+    if stored and not (advanced and advanced.splitRatios is not None):
+        assigned = training_options.apply_split(project, state, **stored)
     if advanced and advanced.splitRatios is not None:
         ratios = advanced.splitRatios
         if min(ratios[:2]) <= 0 or ratios[2] < 0 or abs(sum(ratios)-1) > 1e-9:
             training_options.invalid("학습·검증·시험 비율을 확인하십시오.")
+        if not ratios[2] and splits.needs_test(project["task"], state):
+            training_options.invalid(f"사진이 {splits.WITH_TEST}장 이상인 프로젝트에는 시험 사진이 필요합니다. "
+                                     "시험 비율을 0보다 크게 입력해 주십시오.")
         new_split = dict(ratios=ratios, seed=advanced.seed if advanced.seed is not None else 42)
         has_inspection_training = any(j["kind"] == "training" and job_model_kind(j) == "inspection"
                                       for j in state["jobs"].values())
-        if has_inspection_training and state.get("customSplit") != new_split:
+        if has_inspection_training and stored != new_split:
             training_options.invalid("기존 학습의 분할 비율과 시드를 유지하거나 새 프로젝트에서 선택하십시오.")
         state["customSplit"] = new_split
         assigned = training_options.apply_split(project, state, **state["customSplit"])
@@ -2328,11 +2347,6 @@ def _prepare_split(project, state, advanced):
 
 
 from . import model_manifests
-
-
-def _one_button(project, advanced):
-    """An empty option set in a detection search is the one-button automatic setting (dense_auto)."""
-    return project["task"] == "detection" and not advanced.model_dump(exclude_none=True)
 
 
 def _start_training(request: Request, project: dict, speed: str, advanced=None, validation_only=False, search_id=None, *, child_id, recorded_state) -> dict:
@@ -2359,11 +2373,12 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
         raise ApiV2Error(409, "holdout_overlap", "같은 부품의 사진이 학습 사진과 평가 사진에 함께 있습니다. 부품 키를 확인하십시오.")
     source = store.photos_dir(project)
     previous_splits = {pid:p.get("split") for pid,p in state["photos"].items()}
+    kept = splits.record(state)
     assigned = _prepare_split(project, state, advanced)
     from . import duplicate_labels
     duplicate_labels.require_none(project, state)
     if project["task"] == "anomaly":
-        ready = anomaly.readiness(state["photos"])
+        ready = anomaly.readiness(state["photos"], kept)
         if not ready["ready"]:
             raise ApiV2Error(422,ready["code"],ready["reason"])
         source = anomaly.snapshot(project,state,assigned) if assigned else anomaly.snapshot(project,state)
@@ -2392,6 +2407,10 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
         if small:
             raise ApiV2Error(422, "not_enough_photos", f"이름표마다 사진이 두 장 이상 있어야 합니다: {', '.join(small)}")
         store.assign_splits(state)
+    for photo in state["photos"].values():
+        if not splits.takes_part(project["task"], photo):
+            photo["split"] = None  # left over from before its review was taken back
+    splits.require_consistent(project["task"], state["photos"], kept)
     source = inspection_region.training_source(project, state, source)
     if project["task"] == "segmentation":
         segmentation.samples(source)
@@ -2399,7 +2418,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     if not any(job["kind"] == "import" and (job.get("revision") or job.get("kept")) for job in state["jobs"].values()):
         raise ApiV2Error(409, "import_not_finished", "사진 가져오기가 아직 끝나지 않았습니다.")
     config = _training_request(request, {**project, "source_dataset_dir": str(source)}, speed, patch=bool(advanced and advanced.model in training_options.PATCH_MODELS),
-                               model=(advanced.model or "recipe") if advanced and not _one_button(project, advanced) else None,
+                               model=training_options.requested_model(project["task"], advanced),
                                input_state=state, advanced=advanced)
     from .training_device import check_frozen_memory
     check_frozen_memory(state, config.config_overrides or {})
@@ -2442,7 +2461,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     from_field = field_learning.search_used_field_photos(project, search_id) if search_manifest else any(
         p.get("sha256") in state.get("fieldCandidates", {}) and p.get("split") == "train"
         for p in state["photos"].values())
-    splits = {p["sha256"]: p["split"] for p in state["photos"].values() if p.get("sha256") and p.get("split")}
+    used = {p["sha256"]: p["split"] for p in state["photos"].values() if p.get("sha256") and p.get("split")}
     # Which photo each trained file was: results find a wrong photo by this id even after it is moved.
     photos_at_start = {f"{store.photo_folder(p)}/{p['file']}": pid for pid, p in state["photos"].items() if p["label"]}
     store.add_job(fresh, job_id, "training", speed=speed, photos=photos_at_start, manifestDigest=digest, frozenSource=str(source),
@@ -2455,7 +2474,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
                   reviewedBy=sorted({p["reviewedBy"] for p in state["photos"].values() if not imported_label(p)
                                      if p.get("split") and p.get("reviewedBy")}),
                   durationBasis={**_duration_basis(request,project,state,speed,scratch),
-                                 "device": durations.device_kind((config.config_overrides or {}).get("getitune_device") or config.device), **({"advanced": config.config_overrides["advanced"]} if advanced else {}),
+                                 "device": durations.device_kind((config.config_overrides or {}).get("getitune_device") or config.device), **({"advanced": given} if advanced and (given := config.config_overrides.get("advanced")) else {}),
                                  **({"validationOnly": True} if validation_only else {})},
                   created_by=getattr(request.state, "team_actor", {}).get("username", "process-token"))
     if project["task"] == "classification":
@@ -2474,7 +2493,10 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     receipt = fresh["jobs"][job_id]
     with store.project_lock(project), photo_pages.connection(project) as db:
         meta, _ = photo_pages.metadata(db)
-        meta.setdefault("frozenTrainingSplits", {}).update(splits)
+        # Another training may have recorded these photos while this one was being prepared.
+        recorded_now = meta.setdefault("frozenTrainingSplits", {})
+        splits.require_consistent(project["task"], state["photos"], recorded_now)
+        splits.remember(recorded_now, used)
         if "customSplit" in state:
             meta["customSplit"] = state["customSplit"]
         if project["task"] == "anomaly":
@@ -3235,7 +3257,8 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             result["recallFirstSorting"] = recall_first_sorting(
                 (p["defective"], p["score"]) for p in result.get("photos", [])
                 if p.get("split") == "val" and "score" in p)
-        facts = policy(project, model_id, state, {} if "training" in unread else result)
+        facts = policy(project, model_id, state, {} if "training" in unread else
+                       evaluation if project["task"] == "detection" and entry.get("manifestDigest") else result)
         if "training" in unread:
             facts = dict(facts, reason="model_evidence_unavailable", reviewAllNormal=True)
         if state.get("activeModelId") == model_id:
@@ -3357,7 +3380,7 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
                 independentDefects=n, independentMisses=misses, caught=n-misses,
                 **{key: facts.get(key) for key in ("reason", "remedy", "missRateUpper95", "additionalZeroMissDefectsNeeded",
                    "autoOkOverride", "onlyGoodCalibration", "targetReviewShare", "validationReviewRanking",
-                   "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason")},
+                   "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason", "passLine")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),
                 validationMisses=(facts.get("fieldConfig") or {}).get("validationMisses", misses),
                 threshold=facts.get("effectiveThreshold", facts.get("threshold")))
@@ -3413,7 +3436,7 @@ def _legacy_results(project, model_id, folder, entry):
     saved = folder / "detection_evaluation.json"
     if saved.is_file() and not saved.is_symlink():
         return {**result, **{k: v for k, v in stored_results.file(project, model_id, saved.name).items()
-                             if k != "validationScores"}}
+                             if k not in ("validationScores", "testScores", "validation", "measuredWith")}}
     for name in ("patch-results.json", "segmentation-results.json", "anomaly-results.json", "validation-only.json"):
         saved = folder / name
         if saved.is_file() and not saved.is_symlink():
@@ -3425,13 +3448,25 @@ def _legacy_results(project, model_id, folder, entry):
     raise ApiV2Error(409, "model_stale", "학습 입력 기록과 저장된 평가가 없습니다.")
 
 
-def _detection_results(project, model_id, state, evaluation):
+def _detection_results(project, model_id, state, evaluation, suspend=None):
     from backend.api.v2.verdict import detection_validation_policy
-    from .localization_gate import incomplete, limited_photos, policy as localization_policy, recall_first_sorting
-    rows = evaluation.get("validationScores", [])
-    gate = localization_policy(project, model_id, state, evaluation)
-    policy = detection_validation_policy(rows, state.get("review_threshold"), suspend=gate["reviewAllNormal"], default=evaluation["defaultThreshold"])
+    from .localization_gate import (incomplete, limited_photos, policy as localization_policy, recall_first_sorting,
+                                    shown_scores, validation_part)
+    split = evaluation.get("split") or "val"
+    rows = shown_scores(evaluation)
+    if suspend is None:
+        suspend = localization_policy(project, model_id, state, evaluation)["reviewAllNormal"]
+    policy = detection_validation_policy(rows, state.get("review_threshold"), suspend=suspend,
+                                         default=evaluation["defaultThreshold"], split=split)
     evidence = policy["passEvidence"]
+    selection = {}
+    if split == "test":
+        # A defect missed among the validation photos keeps the pass closed even when no test photo was missed.
+        chosen = validation_part(evaluation)
+        passed = detection_validation_policy(chosen["validationScores"], state.get("review_threshold"),
+                                             default=evaluation["defaultThreshold"])["passEvidence"]["falsePasses"]
+        selection = dict(selectionMissed=None if incomplete(chosen) else
+                         max(passed, chosen["defectivePhotos"] - chosen["photosWithMatchedDefect"]))
     scores = [score for defective, score, _ in rows if defective and score is not None]
     warnings = []
     limited = limited_photos(evaluation)
@@ -3439,13 +3474,15 @@ def _detection_results(project, model_id, state, evaluation):
     if not complete:
         evidence.update(falsePasses=None, zeroMissUpper95AtFixedThreshold=None, allowAutomaticPass=False)
         warnings.append({"code": "box_limit", "message":
-                         f'검증 사진 {limited}장에서 박스 수가 한도를 넘어 놓친 불량과 과검출을 측정하지 못했습니다.'})
+                         f'{"시험" if split == "test" else "검증"} 사진 {limited}장에서 박스 수가 한도를 넘어 놓친 불량과 과검출을 측정하지 못했습니다.'})
     if not evidence["allowAutomaticPass"]:
         warnings.append({"code": "unverified_empty_detection", "message":
                          "검증에서 빈 검출 결과의 양품 통과를 확인하지 못해 재검으로 보냅니다."})
-    return {**{k: v for k, v in evaluation.items() if k not in ("validationScores", "inclusiveCutoff", "defaultThreshold")},
+    return {**{k: v for k, v in evaluation.items() if k not in (
+                "validationScores", "testScores", "validation", "inclusiveCutoff", "defaultThreshold", "measuredWith")}, **selection,
             "countsComplete": complete, "truncatedPhotos": limited, "qualityWarnings": warnings,
-            "validationPolicy": policy, "recallFirstSorting": recall_first_sorting(rows) if complete else None,
+            "validationPolicy": policy, "recallFirstSorting": (recall_first_sorting(evaluation.get("validationScores", []))
+                                                               if complete and not incomplete(validation_part(evaluation)) else None),
             "passEvidence": evidence, "modelId":model_id,
             "defectivePhotosWithPrediction": sum(score >= evaluation["confidenceThreshold"] for score in scores)}
 

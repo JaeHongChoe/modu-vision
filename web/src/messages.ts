@@ -872,7 +872,7 @@ export const train = {
   recapPhotos: '학습·검증·시험용 사진',
   recapReviewed: '확인한 사진',
   firstSplitLead:
-    '기본 학습은 검증 사진만 따로 둡니다. 별도 시험이 필요하면 아래 ‘학습 방식’을 펼치십시오.',
+    '확인한 사진이 30장 이상이면 시험 사진도 따로 둡니다. 비율은 첫 학습 전에 아래 ‘학습 방식’에서 정할 수 있습니다.',
   checkingPlan: '현재 사진 수와 학습 조건을 확인하고 있습니다.',
   recheckPlan: '학습 조건 다시 확인',
   pendingLabels: (n: number) => `두 사람 확인이 끝나지 않은 사진 ${num(n)}장`,
@@ -947,7 +947,7 @@ export const train = {
   startFailed: '학습을 시작하지 못했습니다. 잠시 후 다시 시도하십시오.',
   advancedSummary: '학습 방식',
   advancedNote: '— 학습 강도·사진 크기·장치. 바꾸지 않아도 됩니다',
-  firstSplitNote: '— 학습 강도 · 시험 사진을 따로 두려면 첫 학습 전에 비율을 정하십시오.',
+  firstSplitNote: '— 학습 강도 · 사진을 나누는 비율은 첫 학습 전에만 정할 수 있습니다.',
   firstSplit: '학습·검증·시험 비율 정하기',
   firstSplitHint:
     '화질 개선의 검사 영향 확인에는 검증과 시험에 각각 양품과 불량 사진이 필요합니다. 비율을 정한 뒤에는 ‘이 설정으로 학습’을 누르십시오.',
@@ -3583,6 +3583,7 @@ export const training = {
   },
   /* 설정 */
   settingsFold: '학습 설정 바꾸기',
+  noPassLine: '합격선 없음',
   fixedSettings: '이 모델은 학습 설정이 고정되어 있습니다.',
   selectedTrainingModel: (model: string) => `선택한 모델 · ${model}`,
   experimentalFold: (n: number) => `실험용 모델 ${num(n)}개 보기`,
@@ -3671,7 +3672,7 @@ export const training = {
     combined: '전체와 조각을 모두 보고 큰 점수를 씁니다. 가장 느립니다.',
   } as Record<string, string>,
   splitExample:
-    '예를 들어 학습 70%, 검증 15%, 시험 15%로 정할 수 있습니다. 세 칸을 모두 비우면 기본 설정을 씁니다.',
+    '예를 들어 학습 70%, 검증 15%, 시험 15%로 정할 수 있습니다. 세 칸을 모두 비우면 기본 설정을 씁니다. 사진이 30장 이상이면 시험 비율은 0보다 커야 합니다.',
   splitFixed:
     '첫 학습에서 정한 사진 분할을 유지합니다. 다른 비율을 쓰려면 새 프로젝트를 만드십시오.',
   splitLabel: ['학습', '검증', '시험'],

@@ -360,7 +360,9 @@ export function ForecastView({
             ) : (
               <ul className="routing-list small">
                 {stored &&
-                  (stored.defects === 0 || stored.missed == null ? (
+                  (stored.certification?.reason === 'reevaluated' ? (
+                    <li>{stored.certification.notice}</li>
+                  ) : stored.defects === 0 || stored.missed == null ? (
                     <li>{M.storedUnmeasured(stored.minimum)}</li>
                   ) : (
                     <li>
@@ -382,7 +384,9 @@ export function ForecastView({
                               ? M.storedMissed
                               : stored.missedLocations
                                 ? M.storedMissedLocations
-                                : M.storedNeed(stored.needed)}
+                                : (stored.certification?.notice ??
+                                  M.storedNeed(stored.needed))}{' '}
+                        {stored.certification?.basis}
                       </span>
                     </li>
                   ))}

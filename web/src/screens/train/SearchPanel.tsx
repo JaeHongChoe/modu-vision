@@ -28,6 +28,7 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
+import { PassLineNote } from './StartChecks';
 import { newIdempotencyKey } from '../../domain/idempotency';
 import { trainingTask } from '../../domain/tasks';
 import {
@@ -233,6 +234,8 @@ function SearchForm({
         : M.engineMissing;
   });
   const invalid = manual && issues.some(Boolean);
+  // 서버가 고르는 후보도 합격선을 정할 수 없는 모델이다 (training_options.search_models의 MODELS)
+  const passLine = (manual ? models : catalogue).find((m) => m?.passLineNotice)?.passLineNotice;
   const input = manual
     ? {
         maxRuns: rows.length,
@@ -288,6 +291,7 @@ function SearchForm({
             ))}
         </div>
       )}
+      {!refused && <PassLineNote notice={passLine} />}
       {previous && (
         <p className={restored ? 'small muted' : 'small warn-text'}>
           {restored ? M.recoverChoices : M.chooseAgain}

@@ -37,7 +37,7 @@ NOTE = "카메라와 조명을 점검했습니다."
 
 def stored_allowance(monkeypatch):
     """A stored evaluation that allows the operating model to pass by itself (designation.pass_criterion)."""
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 10_000, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 10_000, "missed": 0})
 
 
 def hold(project, model="model"):
@@ -70,7 +70,7 @@ def test_the_pass_criterion_with_a_hold_never_allows_what_it_would_not_allow_wit
         model = rng.choice(["a", "b", None])
         state = dict(photoLabels=[], activeModelId=rng.choice(["a", "b", None]), normalLabelRequired=rng.random() < .1,
                      autoPassMinimumDefects=rng.choice([30, 40, 60]))
-        facts = rng.choice([None, dict(defects=rng.randint(0, 80), missed=rng.choice([0, 0, 1]))])
+        facts = rng.choice([None, dict(split="test", defects=rng.randint(0, 80), missed=rng.choice([0, 0, 1]))])
         free = designation.pass_criterion(state, model, facts)
         held = designation.pass_criterion(dict(state, driftHold=dict(modelId=rng.choice(["a", "b"]))), model, facts)
         assert held["rule"] in ("held", free["rule"])
@@ -161,7 +161,7 @@ def line_request(project, monkeypatch, data, key, decision):
     from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
     with decision_records.connection(store.v2_dir(project)) as db:

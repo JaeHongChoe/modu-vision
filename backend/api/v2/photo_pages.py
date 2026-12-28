@@ -466,56 +466,68 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         )
 
 
+def _record(db, state, photos):
+    """The split record of ``splits.record`` without loading every job."""
+    from . import splits
+
+    jobs = {} if state.get("frozenTrainingSplits") else {
+        jid: dict(kind="training", inputReference=reference) for jid, reference in db.execute(
+            "SELECT id,json_extract(body,'$.inputReference') FROM jobs WHERE json_extract(body,'$.kind')='training'")}
+    return splits.record(dict(state, photos=photos, jobs=jobs))
+
+
+def _linked(db, photos):
+    """Photos already in the project that are the same picture or part as one of the new ``photos``."""
+    db.execute("CREATE INDEX IF NOT EXISTS photo_pixels ON photos(json_extract(body,'$.pixelSha256'))")
+    db.execute("CREATE INDEX IF NOT EXISTS photo_part_keys ON photos(json_extract(body,'$.groupKey'))")
+    found = {}
+    for column, field in (("digest", "sha256"), ("json_extract(body,'$.pixelSha256')", "pixelSha256"),
+                          ("json_extract(body,'$.groupKey')", "groupKey")):
+        for value in {p[field] for p in photos.values() if p.get(field)}:
+            for pid, label, split, digest, pixels, key, added in db.execute(
+                f"""SELECT id,label,split,digest,json_extract(body,'$.pixelSha256'),json_extract(body,'$.groupKey'),added
+                    FROM photos WHERE {column}=?""", (value,)):
+                found[pid] = dict(label=label, split=split, sha256=digest, pixelSha256=pixels, groupKey=key, added_at=added)
+    return found
+
+
 def append(db, project, state, counts):
     """Commit new photo rows and their job receipt in one transaction."""
-    import random
-    from . import detection
+    from . import detection, splits
 
     photos = state.pop("photos")
     jobs = state.pop("jobs")
     totals = counts.pop("_label_splits", {})
     is_classification = project["task"] == "classification"
     labeled = sum(bool(p["label"]) for p in photos.values())
-    large = counts.get("total", 0) - counts.get("unlabeled", 0) + labeled >= 30
-    ratios = (
-        {"val": 0.15, "test": 0.15, "train": 0.70}
-        if large
-        else {"val": 0.25, "train": 0.75}
-    )
-    per_label = {}
-    for pid, p in photos.items():
-        per_label.setdefault(p["label"], []).append(pid)
-    prior = {}
-    seen = set()
-    for label, ids in sorted(per_label.items(), key=lambda it: it[0] or ""):
-        ids = store.draw_order(photos, ids)
-        random.Random(f"{store.SPLIT_SEED}:{label}").shuffle(ids)
-        for pid in ids:
-            photo = photos[pid]
-            digest = photo["sha256"]
-            if digest not in seen:
-                row = db.execute(
-                    "SELECT split FROM photos WHERE digest=? ORDER BY split IS NULL,added,id LIMIT 1",
-                    (digest,),
-                ).fetchone()
-                if row:
-                    seen.add(digest)
-                    if row[0]:
-                        prior[digest] = row[0]
-            counts["_duplicates"] += int(digest in seen)
-            seen.add(digest)
-            if is_classification and label:
-                bins = totals.setdefault(label, dict(train=0, val=0, test=0))
-                n = sum(bins.values()) + 1
-                split = prior.setdefault(
-                    digest, max(ratios, key=lambda k: ratios[k] * n - bins[k])
-                )
-                photo["split"] = split
-                bins[split] += 1
-                counts[split] += 1
-                counts["labels"][label] = counts["labels"].get(label, 0) + 1
-            elif is_classification:
+    labeled = sum(bool(p["label"]) for p in photos.values())
+    linked = _linked(db, photos)
+    known = {p["sha256"] for p in linked.values()}
+    for photo in photos.values():
+        counts["_duplicates"] += int(photo["sha256"] in known)
+        known.add(photo["sha256"])
+    if is_classification:
+        everything = {**linked, **photos}
+        fresh, groups = {}, []
+        for ids in splits.part_groups(everything):
+            # The side of a group that is already in the project is the side of its earliest photo with one.
+            sides = sorted((p["added_at"], pid) for pid in ids if (p := linked.get(pid)) and p["split"])
+            mine = [pid for pid in ids if pid in photos]
+            side = linked[sides[0][1]]["split"] if sides else None
+            fresh.update({pid: dict(photos[pid], split=side) for pid in mine})
+            groups.append(mine)
+        assigned = splits.assign("classification", fresh, _record(db, state, linked), sticky=True,
+                                 seed=store.SPLIT_SEED, groups=groups, placed=totals,
+                                 total=counts.get("total", 0) - counts.get("unlabeled", 0) + labeled)
+        for pid, photo in photos.items():
+            label = photo["label"]
+            if not label:
                 counts["unlabeled"] += 1
+                continue
+            split = photo["split"] = assigned[pid]
+            totals.setdefault(label, dict(train=0, val=0, test=0))[split] += 1
+            counts[split] += 1
+            counts["labels"][label] = counts["labels"].get(label, 0) + 1
     counts["total"] += len(photos)
     counts["_label_splits"] = totals
     if project["task"] == "segmentation":
@@ -540,16 +552,16 @@ def append(db, project, state, counts):
         )
     if project["task"] == "anomaly":
         state["partitionsPending"] = True
-        groups = {}
-        for pid, photo in photos.items():
-            digest = photo["sha256"]
-            if digest not in groups:
-                parent = db.execute(
-                    "SELECT gid FROM photos JOIN parts USING(id) WHERE digest=? LIMIT 1",
-                    (digest,),
-                ).fetchone()
-                groups[digest] = parent[0] if parent else pid
-            db.execute("INSERT INTO parts VALUES(?,?)", (pid, groups[digest]))
+        for ids in splits.part_groups({**linked, **photos}):
+            mine = [pid for pid in ids if pid in photos]
+            if not mine:
+                continue
+            gids = sorted({db.execute("SELECT gid FROM parts WHERE id=?", (pid,)).fetchone()[0]
+                           for pid in ids if pid in linked})
+            gid = gids[0] if gids else mine[0]
+            for other in gids[1:]:  # the new photo shows that two groups are one part
+                db.execute("UPDATE parts SET gid=? WHERE gid=?", (gid, other))
+            db.executemany("INSERT INTO parts VALUES(?,?)", ((pid, gid) for pid in mine))
     insert_photos(db, photos)
     from .photo_tags import record_capture
     record_capture(db, project, photos)
@@ -562,24 +574,21 @@ def append(db, project, state, counts):
 
 def finish_partitions(db, project, state):
     if state.pop("partitionsPending", False):
-        from . import anomaly
+        from . import anomaly, splits
 
-        strata = {"good": [], "defect": []}
-        rows = db.execute("""SELECT gid,COUNT(*) FILTER(WHERE label='good'),COUNT(*) FILTER(WHERE label='defect')
-                           FROM parts JOIN photos USING(id) GROUP BY gid ORDER BY MIN(id)""")
-        held = train = defects = 0
-        for gid, good, defect in rows:
-            if good or defect:
-                strata["defect" if defect else "good"].append((gid, good, defect))
-        for (gid, good, defect), split in anomaly.stratified_splits(strata):
-            train += (good + defect) if split == "train" else 0
-            held += good if split == "val" else 0
-            defects += defect
-            db.execute(
-                """UPDATE photos SET split=? WHERE id IN (SELECT id FROM parts WHERE gid=?)
-                        AND label IN ('good','defect') AND split IS NOT ?""",
-                (split, gid, split),
-            )
+        photos, groups = {}, {}
+        for gid, pid, label, digest, split in db.execute(
+                """SELECT gid,id,label,digest,split FROM parts JOIN photos USING(id)
+                   WHERE label IN ('good','defect') ORDER BY id"""):
+            photos[pid] = dict(label=label, sha256=digest, split=split)
+            groups.setdefault(gid, []).append(pid)
+        assigned = splits.assign("anomaly", photos, _record(db, state, photos),
+                                 groups=list(groups.values()))
+        db.executemany("UPDATE photos SET split=? WHERE id=?",
+                       ((split, pid) for pid, split in assigned.items() if split != photos[pid]["split"]))
+        train = sum(split == "train" for split in assigned.values())
+        held = sum(split == "val" and photos[pid]["label"] == "good" for pid, split in assigned.items())
+        defects = sum(p["label"] == "defect" for p in photos.values())
         _, counts = metadata(db)
         counts.update(anomaly.readiness_counts(counts["total"], train, held, defects))
         next_revision(db, state)

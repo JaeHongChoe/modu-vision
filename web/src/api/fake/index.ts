@@ -1,5 +1,6 @@
 import { classificationReadiness, detectionReadiness } from '../../domain/checks';
 import { hasTrainedModel } from '../../domain/tasks';
+import { fakeHeldOut } from './heldOut';
 import { decodeMask } from '../../components/maskImage';
 import { fakeSmart } from './smart';
 import { fakeDraftHost } from './labelDraftsHost';
@@ -123,7 +124,7 @@ import {
 import { readPackage } from '../../domain/zip';
 import type { AdvancedOptions, MetricSummary } from '../training';
 import type { EvaluationRequired } from '../generated';
-import { FakeTraining, fakeCatalogue } from './training';
+import { FakeTraining, fakeCatalogue, NO_PASS_LINE } from './training';
 import { createFakeTrainingInsight } from './trainingInsight';
 import { pixelsPerClass } from '../../domain/mask';
 import { firstPages, manyPhotos, pageAt, withReadiness } from './many';
@@ -331,6 +332,31 @@ interface ProjectRecord {
   /** 학습한 뒤 마스크를 고쳤다 */
   stale: boolean;
 }
+
+/** 서버처럼 첫 학습 전에는 비율별 수를, 그 뒤에는 모자란 시험 불량 수를 알린다. 양품 이름표를 모르면 불량 수도 모른다. */
+function heldOutOf({ project, dataset: d }: ProjectRecord, chosen?: number[]) {
+  const fixed = hasTrainedModel(project) || !!project.lastTraining;
+  if (d.kind === 'classification') {
+    if (d.anomaly) return fakeHeldOut(d.anomaly.total, d.anomaly.defects, true, chosen, fixed);
+    if (!project.normalLabel) return undefined;
+    const count = (labels: typeof d.labels) => labels.reduce((n, l) => n + l.photoIds.length, 0);
+    const bad = d.labels.filter((l) => l.name !== project.normalLabel);
+    return fakeHeldOut(count(d.labels), count(bad), false, chosen, fixed);
+  }
+  const reviewed =
+    d.kind === 'detection'
+      ? Object.values(d.annotations).filter((a) => a.reviewed)
+      : Object.values(d.masks).filter((m) => m.reviewed);
+  const bad = reviewed.filter((r) => ('boxes' in r ? r.boxes : r.classes).length > 0);
+  return fakeHeldOut(reviewed.length, bad.length, false, chosen, fixed);
+}
+
+/** 양품 이름표가 있고 이름표가 3개 이상인 분류 */
+const withoutPassLine = ({ project, dataset: d }: ProjectRecord) =>
+  project.task === 'kinds' &&
+  Boolean(project.normalLabel) &&
+  d.kind === 'classification' &&
+  d.labels.length > 2;
 
 interface JobRecord {
   id: string;
@@ -2152,7 +2178,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
     async getTrainingPlan(projectId, speed) {
       const r = rec(projectId);
       const d = r.dataset;
+      const heldOutOutlook = heldOutOf(r);
       const extra = {
+        ...(heldOutOutlook ? { heldOutOutlook } : {}),
+        ...(withoutPassLine(r) ? { passLineNotice: NO_PASS_LINE } : {}),
         ...(opts.gpuOff ? { deviceProblem: FAKE_DEVICE_OFF } : {}),
         ...(opts.noPretrained && d.kind !== 'classification'
           ? {
@@ -2442,7 +2471,20 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getTrainingCatalogue(projectId) {
       await sleep(100 / opts.speedUp);
-      return fakeCatalogue(rec(projectId).project.task, opts.rotatedUnapproved);
+      const r = rec(projectId);
+      const catalogue = fakeCatalogue(r.project.task, opts.rotatedUnapproved);
+      if (!withoutPassLine(r)) return catalogue;
+      return {
+        ...catalogue,
+        models: catalogue.models.map((m) =>
+          m.model.startsWith('efficientnet_')
+            ? {
+                ...m,
+                passLineNotice: NO_PASS_LINE.replace('분류 경량형', m.displayName ?? m.model),
+              }
+            : m,
+        ),
+      };
     },
     async listModels(projectId) {
       const known = await listWithFigures(projectId);
@@ -2460,9 +2502,11 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       };
     },
     async preflightTraining(projectId, _speed, advanced) {
-      void projectId;
       await sleep(250 / opts.speedUp);
-      return training.preflight(advanced);
+      return {
+        ...training.preflight(advanced),
+        heldOutOutlook: heldOutOf(rec(projectId), advanced?.splitRatios),
+      };
     },
     async estimateCandidate(projectId, advanced) {
       void projectId;

@@ -22,6 +22,7 @@ from .review_counts import routed_counts
 from .model_use import ModelUse
 from .classification_gate import cutoff_remedy
 from .verdict import NO_CUTOFF_FAMILY
+from .designation import Certification
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -86,6 +87,7 @@ class StoredEvidence(BaseModel):
     minimum: int
     needed: int
     met: bool
+    certification: Certification | None = None
 
 
 class FieldEvidence(BaseModel):
@@ -295,7 +297,9 @@ def forecast(request, project, model_id, seen=None):
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
     minimum = designation.minimum_defects(state)
+    certified = designation.certification(facts, minimum, reevaluated=not facts and designation.reevaluated(project, model_id))
     defects = facts["defects"] if facts else 0
+    independent = defects if facts and facts.get("split") == "test" else 0
     missed = facts["missed"] if defects else None
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
@@ -303,8 +307,8 @@ def forecast(request, project, model_id, seen=None):
         out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
                              **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
                              **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
-                             minimum=minimum, needed=max(0, minimum - defects),
-                             met=bool(facts) and not designation.has_misses(facts) and defects >= minimum)
+                             minimum=minimum, needed=max(0, minimum - independent),
+                             met=certified["met"], certification=certified)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
     if "additionalZeroMissDefectsNeeded" in gate:
@@ -327,9 +331,9 @@ def forecast(request, project, model_id, seen=None):
             out["fastest"].append("retrain_without_misses")
         if out["stored"]["needed"]:
             out["fastest"].append("add_defects_and_retrain")
-            if labelled and defects:
+            if labelled and independent:
                 # The evaluation keeps the same share of labelled defects when the model is trained again.
-                out["defectPhotosToAdd"] = max(0, math.ceil(minimum * labelled / defects) - labelled)
+                out["defectPhotosToAdd"] = max(0, math.ceil(minimum * labelled / independent) - labelled)
     field = out.get("field")
     if field and not field["deletedReview"] and not field["met"] and held:
         if field["waiting"]:

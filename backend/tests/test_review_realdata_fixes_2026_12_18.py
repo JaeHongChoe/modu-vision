@@ -43,7 +43,7 @@ def _designated(app, api, name, task, model, **job):
 
 
 def _facts(defects, missed, locations=None):
-    return dict(split="val", total=defects * 2, defects=defects, missed=missed, overcalls=0, missedLocations=locations)
+    return dict(split="test", total=defects * 2, defects=defects, missed=missed, overcalls=0, missedLocations=locations)
 
 
 def _stored_exception(model):

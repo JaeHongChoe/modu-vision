@@ -897,6 +897,7 @@ function Body({
                 <>
                   <br />
                   {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+                  {!learned && <> {preview.passCriterion.certification?.notice} {preview.passCriterion.certification?.basis}</>}
                 </>
               )}
               {preview.passCriterion.reason &&

@@ -192,7 +192,11 @@ type ApiError = {code: string, message: string}
 
 ### 분할
 
-서버가 정한다. 이름표가 있는 사진에 이름표별로 결정적으로 배정하고, 한 번 정한 split은 바뀌지 않는다. 이름표가 붙은 사진이 30장 미만이면 학습 75%·검증 25%(시험 없음), 30장 이상이면 70/15/15다. 학습 전 엔진에 넘길 저장 분할 manifest를 쓴다. 그래서 manifest와 폴더가 정확히 같은 집합이어야 한다는 엔진 검사가 항상 맞는다. 시험 분할이 없으면 결과는 체크포인트 선택에도 쓴 검증 분할로 계산되고 `usedForSelection: true`로 표시된다.
+서버가 정한다. 규칙은 `backend/api/v2/splits.py` 한곳에 있고 모든 과제와 두 학습 경로가 같이 쓴다. 학습에 참여하는 사진이 30장 미만이면 학습 75%·검증 25%(시험 없음), 30장 이상이면 70/15/15다. 한 학습에 쓴 사진의 split은 바이트의 SHA-256으로 `frozenTrainingSplits`에 기록하며, 이 기록에는 추가만 하고 값을 바꾸지 않는다. 이름표를 지웠다 다시 붙이거나 사진을 지웠다 다시 올려도 기록된 split으로 돌아간다. 바이트가 같은 사진, `pixelSha256`이 같은 사진, `groupKey`가 같은 사진은 한 split에 둔다. 새 사진은 목표 비율에 모자란 쪽부터 채운다. 학습을 시작할 때 상태가 기록과 다르면 422 `split_record_changed`, 한 부품이나 같은 그림이 두 split에 나뉘어 있으면 422 `split_group_divided`이며, 문장에 해당 사진과 할 일이 들어 있다. 예외는 하나다. 이상 영역에서 양품으로 학습한 사진이 불량으로 바뀌면 검증에 두며 기록은 그대로다. 학습 전 엔진에 넘길 저장 분할 manifest를 쓴다. 그래서 manifest와 폴더가 정확히 같은 집합이어야 한다는 엔진 검사가 항상 맞는다. 시험 분할이 없으면 결과는 체크포인트 선택에도 쓴 검증 분할로 계산되고 `usedForSelection: true`로 표시된다.
+
+`GET training/estimate`, `POST training/preflight`, `GET training/catalogue`의 모델별 `passLineNotice`는 학습할 분류 모델에 합격선을 정할 수 없을 때의 한 문장이고, 정할 수 있거나 양품 이름표가 없으면 null이다. `GET training/estimate`의 `comparisonPassLineNotice`는 자동 비교의 나머지 후보만 그런 모델일 때의 문장이다. `advanced`에 `splitRatios`만(분류는 `seed`까지) 보내면 기본 학습과 같은 모델을 학습한다. 합격선이 없는 모델의 `operatingEvidence.passLine`과 `validationPolicy.passLine`은 `{cause, retrain, advice}`이며 `cause`는 `model_kind` 또는 `training_photos`다(`pass_line.py`).
+
+`GET training/estimate`와 `POST training/preflight`의 `heldOutOutlook`은 첫 학습 전에 알려 주는 시험 불량 수다(`splits.held_out_outlook`). `{defects, minimum, need, changeable, now, enough, notice}`이며 `now`와 `enough`는 `{ratios, trainPhotos, trainDefects, validationDefects, testDefects}`다. `enough`는 검증 비율을 유지하면서 시험 불량이 `minimum`장이 되는 가장 작은 시험 비율(1% 단위)이며, 학습 비율이 시험 비율보다 작아지는 값은 넣지 않는다. `need`는 지금 비율에서 시험 불량이 `minimum`장이 되려면 있어야 하는 전체 불량 사진 수다. 시험 비율이 0이거나 비율을 바꿀 수 없으면 null이다. `enough`는 지금도 충분하거나, 그런 비율이 없거나, 첫 학습이 끝나 비율을 바꿀 수 없으면 null이다. 양품 이름표를 모르면 전체가 null이다. 실제로 사진을 나누는 함수로 계산하므로 묶음까지 반영한 수다. `notice`는 비율이 정해진 뒤 시험 불량이 `minimum`장보다 적을 때 화면에 그대로 보이는 문장이다(`designation.test_defects_missing`). 사진이 30장 이상인 프로젝트에서 `splitRatios`의 시험 비율 0은 422 `invalid_training_option`이고, 이전에 저장한 시험 비율 0은 정하지 않은 것으로 읽는다(`splits.chosen`).
 
 ### 학습과 중지
 
@@ -463,7 +467,7 @@ PASS 20.86s
 | 사진과 박스 | `GET /photos`의 페이지마다 기존 Photo 필드와 `width,height,originalUrl,boxes,reviewed,revision`을 읽는다. 원본과 썸네일은 EXIF 회전을 적용한다. `Box={id,cls,x,y,w,h}`의 원점은 표시한 원본의 왼쪽 위이고 단위는 픽셀이다. 어댑터에서 x·w는 width로, y·h는 height로 나눈 뒤 100을 곱한다. 저장할 때는 역변환한다. |
 | 사진 한 장 저장 | `PUT /photos/{id}/annotation` 본문은 `{revision,reviewed,boxes}`이며 전체 박스를 교체한다. 응답은 `{photo,counts}`이다. 결함 없는 사진은 `reviewed:true,boxes:[]`로 보낸다. 409 `revision_conflict`이면 최신 사진을 다시 읽고 편집자가 내용을 확인한다. |
 | 준비 상태 | `counts.total,reviewed,boxesPerClass,train,val,ready,code,reason,warnings`를 쓴다. 확인한 사진 10장과 그중 박스 한 개 이상이 필요하다. 학습도 같은 기준으로 422를 반환한다. 확인한 사진에서 15개 미만인 종류의 `warnings:[{cls,count}]`는 안내다. 확인한 박스가 없는 종류는 프로젝트에 남고 모델 클래스 목록에서 빠진다. train·val은 서버가 분할을 정한 뒤 집계된다. |
-| 만들기 | `POST /training`에 `speed:"fast"` 또는 `"precise"`를 보낸다. 작업 조회·취소·장치 해제는 분류와 같은 계약이다. 서버가 확인한 사진을 대상으로 약 75:25로 나눈다. |
+| 만들기 | `POST /training`에 `speed:"fast"` 또는 `"precise"`를 보낸다. 작업 조회·취소·장치 해제는 분류와 같은 계약이다. 서버가 확인한 사진을 위의 분할 규칙으로 나눈다. 시험 사진이 있으면 결과는 시험 사진으로 잰다. |
 | 결과 | `GET /models/{id}/results`는 `modelId,split,usedForSelection,totalPhotos,evaluatedAt,stale,confidenceThreshold,iouThreshold,perClass,mistakes`를 준다. `perClass[name]={found,missed,false}`는 객체 수다. `mistakes[]`의 `photoId,name,width,height,missed[],false[]`로 해당 사진에 표시한다. 두 배열 모두 `{cls,x,y,w,h,confidence}`이며 놓친 정답의 confidence는 null이다. 모델 기준을 넘은 후보를 점수순으로 같은 종류의 남은 정답 중 IoU가 가장 큰 하나와 짝짓는다. IoU 0.5 이상은 found다. |
 | 새 사진 확인 | `POST /models/{id}/predict`의 multipart `file`에 사진 한 장을 보낸다. `{modelId,name,width,height,threshold,boxes,verdict}`를 읽는다. 최고 점수가 프로젝트의 reviewThreshold 이상이면 NG, 그 아래에서 max(0.30, threshold−0.20) 이상이면 REVIEW, 나머지는 OK다. boxes는 NG 또는 REVIEW에 해당하는 후보만 담는다. |
 
@@ -670,7 +674,7 @@ type Model = {
 
 | 화면 동작 | API |
 |---|---|
-| 예산 확인 | `GET /models/{model_id}/prelabel-calibration`. `status`는 `not_calibrated`, `insufficient_validation`, `ready`다. `POST /prelabel-jobs`에 `{modelId}`를 보내 보정 작업을 접수한다. |
+| 예산 확인 | `GET /models/{model_id}/prelabel-calibration`. `status`는 `not_calibrated`, `insufficient_validation`, `ready`다. `insufficient_validation`이면 `photosNeeded`가 지금 분할 비율에서 검증 사진이 `minimumPhotos`장이 되는 데 필요한 확인한 사진 수다. `POST /prelabel-jobs`에 `{modelId}`를 보내 보정 작업을 접수한다. |
 | 사전 박스 만들기 | `POST /prelabel-jobs`에 `{modelId,budget,photoIds?}`. budget은 1, 3, 5, 10 중 하나다. photoIds를 생략하면 확인하지 않았고 사람 박스가 없는 사진을 선택한다. 선택한 사진에는 기존 라벨이 있어도 된다. 두 요청 모두 202와 작업 `id`를 반환한다. |
 | 진행 및 중지 | `GET /jobs/{id}`에 `kind:"prelabel",state,stage,completedPhotos,totalPhotos,modelId,budget,calibration,photoIds,error,cancellation`이 있다. 프로젝트 조회의 `latestPrelabelJobId`로 다시 열 수 있다. `POST /jobs/{id}/cancel`은 202다. 처리 중 취소는 현재 추론이 끝나면 stopped가 된다. 서버 재시작에서 취소 요청은 stopped, 그 외 미완료 작업은 failed로 정리한다. 완료 작업의 결과는 유지한다. |
 | 사진별 박스와 이력 | `GET /photos/{photo_id}/prelabel`은 `{photo,batch,history,events,warnings}`를 반환한다. 기본은 가장 최근 완료 배치다. `?jobId=…`로 이전 배치와 이벤트를 조회한다. 결과가 없으면 batch는 null이다. 제안이 0개인 배치도 확인 대기 상태다. |
@@ -1132,6 +1136,8 @@ type HomeProject = {
 
 `GET /projects/{project_id}/operations-status`의 `passCriterion`에서 `regionRevision`과 `ruleRevision`을 읽습니다. `PUT /projects/{project_id}/pass-criterion`에서 최소 불량 사진 수를 낮출 때 확인한 두 값을 각각 `expectedRegionRevision`, `expectedRuleRevision`으로 보냅니다. 항목을 생략하면 판 0을 확인한 것으로 처리합니다. 이전 판을 보낸 경우 HTTP 409와 `region_changed` 또는 `policy_changed`를 반환합니다. 현재 운영 모델과 변경 사유를 확인하는 절차도 유지합니다. 최솟값 상향에는 위의 두 판 번호가 필요하지 않습니다.
 
+`passCriterion.certification`은 `{met, cohort, reason, notice, basis}`다. 저장 평가가 자동 합격 근거인지는 이 값 하나로 정하며(`designation.certification`) 재검 예상량의 `stored.certification`, 지정 확인 창, 보고서 표지도 같은 값을 쓴다. 모델 선택에 쓰지 않은 시험 사진만 근거가 되고, `reason`은 `reevaluated`, `no_evaluation`, `validation_only`, `other_criterion`, `missed`, `too_few` 중 하나다. 이 값은 현재 판정 기준에 대한 것이다. 현재 기준이 학습 때 측정한 기준과 다르면 `facts.criterion`이 `{measured, inUse, counted}`이고, `counted`가 참이면 같은 시험 사진으로 다시 계산한 수이며 `basis`에 그 사실을 적는다. 검출은 현재 기준의 측정 결과가 없는 동안 `counted`가 거짓이고 `other_criterion`이다. `notice`는 화면에 그대로 보이는 문장이다. `facts.selectionMissed`는 모델 선택에 쓴 검증 사진에서 놓친 불량 수로, 0이 아니면 기준을 충족하지 않는다. `facts.heldOutDefects`는 시험 사진에 불량이 없어 `facts`가 검증 사진의 수일 때 시험 불량 수다.
+
 화면에서 확인한 조건을 변경 요청과 연결하려면 `passCriterion.approvalRevision`을 따옴표까지 그대로 `If-Match` 헤더로 보내십시오. 서버는 저장 전에 운영 모델의 지정 이력과 현재 판정 기준, 최솟값, 저장 평가를 다시 확인합니다. 조건을 바꿨다가 되돌린 경우도 구분합니다. 최솟값을 내릴 때는 프로젝트 상세의 `validationPolicy.releaseRevision`이 있으면 본문의 `expectedReleaseRevision`으로 함께 보내십시오. 현장 확인 수와 목표도 대조합니다. 조건이 다르면 변경을 기록하지 않고 HTTP 409와 `criterion_changed`를 반환합니다. 최신 상태를 확인하고 다시 입력하십시오.
 
 `GET /projects/{project_id}/designations`의 `passCriterionHistory`에는 이전 버전이 기록한 허용 항목(`allowException`, `approvalBasis`)이 그대로 남습니다. 판정 기준값이나 현장 집계를 알 수 없는 항목은 현재 값으로 대체하지 마십시오. 업데이트하면서 해제한 허용은 `origin`이 `upgrade`입니다.
@@ -1170,7 +1176,7 @@ type HomeProject = {
 
 `GET /models` 각 항목과 `GET /models/{model_id}/results`는 검출·분할 모델에 저장된 `pretrainedWeights: {used, reason}`을 제공한다. 사전학습 사용 시 `reason`은 null이다. 승인 파일 부재는 `file_missing`, 파일 검증 실패는 `hash_mismatch`, 설정 또는 레시피에서 외부 가중치를 사용하지 않으면 `disabled`다. 사용 여부만 기록된 이전 모델은 사유가 null이며, 사용 여부도 알 수 없으면 객체가 없거나 null이다. 이후 서버의 가중치 캐시를 바꾸어도 완료 모델의 기록은 바뀌지 않는다. 분할 결과의 `trainingOptions`에도 저장된 학습 설정이 있다.
 
-`validationRecall.photo`와 `validationRecall.object`는 각각 `{hit, total, rate}`를 제공한다. `photo`는 검증 불량 사진 중 정답 위치를 한 개 이상 찾은 비율이다. `object`는 검증의 전체 정답 박스 또는 영역 중 찾은 비율이다. 검출은 평가기와 같은 클래스, IoU 0.5 이상, 평가 확신도 문턱을 사용한다. 분할은 같은 클래스의 연결 영역을 IoU 0.1 이상으로 일대일 매칭한다. 분모가 0이면 `rate`는 null이다. 검출의 예전 평가에 사진 적중 수가 없으면 `photo`는 null이다. 패치 모델은 별도 평가 계약을 사용한다. 검출에서 박스 상한에 걸린 평가의 완전성은 기존 `countsComplete`를 확인한다.
+`validationRecall.photo`와 `validationRecall.object`는 각각 `{hit, total, rate}`를 제공한다. 이름은 그대로지만 시험 사진이 있으면 시험 사진에서, 없으면 검증 사진에서 잰 값이다. `photo`는 불량 사진 중 정답 위치를 한 개 이상 찾은 비율이다. `object`는 전체 정답 박스 또는 영역 중 찾은 비율이다. 검출은 평가기와 같은 클래스, IoU 0.5 이상, 평가 확신도 문턱을 사용한다. 분할은 같은 클래스의 연결 영역을 IoU 0.1 이상으로 일대일 매칭한다. 분모가 0이면 `rate`는 null이다. 검출의 예전 평가에 사진 적중 수가 없으면 `photo`는 null이다. 패치 모델은 별도 평가 계약을 사용한다. 검출에서 박스 상한에 걸린 평가의 완전성은 기존 `countsComplete`를 확인한다.
 
 현장 설정의 `fieldPendingHours`는 1~168시간, 기본 24시간이다. 부분 호환을 위해 이 필드를 생략한 PUT은 기존 기한을 유지한다. 확인 기한이 지난 표본은 `overdue_audit`, 입력 출처 미확인은 `unverifiable_inputs`로 보류한다. 현장 개방에 쓰는 `independentDefects`는 동결 이후 확인한 불량만 센다. `registeredUnits`와 `verifiedOpenedUnits`는 이 프로젝트의 등록 단위 수와 검증으로 한 번이라도 열린 단위 수다. 운영 근거 `status=open`은 통계적 개방이며 담당자 예외는 `manager_release` 또는 `unverified_pass`다. 목표 강화 후 프로젝트 상세의 담당자용 `passesBeforeTightening`은 이전 자동 합격 결정 번호를 담는다.
 
@@ -1190,7 +1196,7 @@ type HomeProject = {
 
 **한 번에 읽는 묶음.** 모델 파일, 판정 기준, 위치 판정이 읽는 평가 결과(`anomaly-results.json`, `segmentation-results.json`, `detection_evaluation.json` 등)는 검사 묶음이나 요청을 시작할 때 한 번만 함께 읽고, 끝날 때까지 다시 찾지 않는다. 처음 쓰는 모델을 기록한 뒤에는 저장된 값을 다시 읽어 연 모델과 비교하며, 다르면 저장된 값을 따른다. 세 번 안에 맞지 않으면 이유 `model_files_unconfirmed`의 재검이다. 사진마다 판정하기 전과 결과를 저장하기 전에 기록된 중지를 확인한다. 한 장 판정 `POST /models/{id}/predict`도 같은 질문을 하며, 중지된 모델이면 200과 `{verdict:"REVIEW", reason:"model_files_changed", prediction:null, confidence:null}`을 돌려준다. ONNX 파일이 없는 이전 분류 모델은 체크포인트의 바이트를 같은 방식으로 한 번 읽어 고정한다.
 
-평가 결과는 지정할 때 모델과 함께 고정된다. 검출 모델의 평가가 없으면 지정할 때 만든 뒤에 해시를 계산한다. 지정한 모델을 제품에서 다시 평가해도 그 파일은 바뀌지 않고, 다른 검출 기준값의 건수는 프로젝트 기록(`modelFiles.thresholdEvaluation`)에 따로 둔다. 파일이 다른 방법으로 바뀌면 모델 파일이 바뀐 것과 같아 다시 지정할 때까지 판정하지 않는다.
+평가 결과는 지정할 때 모델과 함께 고정된다. 검출 모델의 평가가 없으면 지정할 때 만든 뒤에 해시를 계산한다. 지정한 모델을 제품에서 다시 평가해도 그 파일은 바뀌지 않고, 다른 검출 기준값의 건수는 프로젝트 기록(`modelFiles.thresholdEvaluation`)에 따로 둔다. 이 건수는 시험 사진과 검증 사진 중 불량 위치를 덜 찾은 쪽이다. 자동 합격의 저장 평가 근거로 쓰는 다른 기준값의 측정 결과는 모델 폴더의 `detection_evaluation_override.json`에 있고, 프로젝트 기록(`modelFiles.measurement`)의 해시와 같을 때만 근거가 된다. 지정하기 전에 잰 결과는 지정할 때 함께 기록한다. 파일이 다른 방법으로 바뀌면 모델 파일이 바뀐 것과 같아 다시 지정할 때까지 판정하지 않는다.
 
 이상 영역 지도를 사진 번호로 그릴 때는 평가할 때 남긴 점수의 해시(`scoresDigest`)와 비교한다. 다르거나 읽을 수 없으면 409 `score_map_changed`와 “지도를 표시할 수 없습니다.”로 답하고 그림을 보내지 않는다. 해시가 없는 이전 평가는 처음 읽을 때 최고 점수를 확인하고 해시를 적어 둔다.
 

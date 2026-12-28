@@ -241,7 +241,7 @@ def test_pass_criterion_never_reads_a_stored_exception_or_override():
                   dict(photoLabels=[], activeModelId="m", legacyUnverifiedPass="m", goodOnlyStartingMode="pass_while_unverified")):
         criterion = designation.pass_criterion(state, "m", None)
         assert criterion["rule"] == "held" and criterion["exceptionEnabled"] is False, state
-    stored = dict(defects=30, missed=0)
+    stored = dict(split="test", defects=30, missed=0)
     assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", stored)["rule"] == "stored_evaluation"
     assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", dict(stored, missed=1))["rule"] == "held"
 
@@ -583,7 +583,7 @@ def test_an_approval_given_under_an_earlier_pass_rule_no_longer_counts():
     assert inspection_region.approval(same, "regionOk") == granted
     for state in (changed, same):
         assert inspection_region.approval(state, "autoPassException") is None
-        assert designation.pass_criterion(state, "m", dict(defects=0, missed=0))["rule"] == "held"
+        assert designation.pass_criterion(state, "m", dict(split="test", defects=0, missed=0))["rule"] == "held"
 
 
 def test_a_confirmed_defect_scored_exactly_at_the_pass_cutoff_raises_it():
@@ -881,7 +881,7 @@ def test_an_empty_detection_is_held_while_localization_evidence_is_unverified(tm
             return {}
 
     monkeypatch.setattr(routes, "_model", lambda *_, **__: {})
-    monkeypatch.setattr(localization_gate, "detection_counts", lambda saved: None)
+    monkeypatch.setattr(localization_gate, "detection_counts", lambda saved: {})
     project = dict(task="detection", models_dir=str(tmp_path))
     for unverified, expected in ((False, ("OK", None)), (True, ("REVIEW", "unverified_empty_detection"))):
         monkeypatch.setattr(localization_gate, "policy", lambda *_, held=unverified: dict(reviewAllNormal=held))

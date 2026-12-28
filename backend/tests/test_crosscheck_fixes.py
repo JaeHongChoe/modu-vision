@@ -107,7 +107,7 @@ def test_no_type_and_no_model_has_an_exception(task, model):
     assert {"text_reading": "문자 읽기", "image_enhancement": "이미지 개선"}.get(task, "") in message
     # The dialog offers nothing and says why, whatever the evaluation shows.
     jobs = dict(jobs=dict(m={}))
-    for facts in (dict(defects=40, missed=0), dict(defects=3, missed=3), dict(defects=0), None):
+    for facts in (dict(split="test", defects=40, missed=0), dict(split="test", defects=3, missed=3), dict(defects=0), None):
         shown = exception_policy.describe(dict(task=task), jobs, "m", dict(facts=facts))
         assert shown == dict(exceptionAvailable=False, exceptionNotice=message)
     assert exception_policy.describe(dict(task=task), jobs, None, {}) == {}
