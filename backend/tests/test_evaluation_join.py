@@ -80,3 +80,12 @@ def test_detection_checks_the_scores_against_each_cohort_separately(tmp_path):
     for key in ("testScores", "validationScores"):
         with pytest.raises(ValueError):
             result_agreement.check("detection", dict(result, **{key: result[key][:-1]}))
+
+
+def test_validation_location_misses_are_not_zero_or_false_passes_in_the_designation():
+    records = dict(candidate=dict(missed=0, selectionMissed=2),
+                   passCriterion=dict(facts=dict(missed=0, selectionMissed=3)),
+                   current=dict(selectionMissed=7))
+    result = designation.known_misses(records)
+    assert result == dict(missed=0, missedLocations=0, misclassifiedDefects=0, selectionMissed=3)
+    assert designation.KnownMisses(**result).selectionMissed == 3

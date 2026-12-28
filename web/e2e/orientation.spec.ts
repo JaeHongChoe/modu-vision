@@ -41,6 +41,10 @@ test('지정 창: 확인이 끝나지 않은 모델은 다시 평가가 아니�
   await expect(dialog).toContainText('방향 확인 중');
   await expect(dialog).toContainText('확인은 자동으로 진행');
   await expect(dialog).not.toContainText('다시 평가');
+  await dialog.locator('summary').click();
+  await expect(dialog).not.toContainText(
+    /평가 사진의 불량을 놓치지 않았습니다|평가에서 놓친 불량이 없습니다/,
+  );
 });
 
 test('보기 전용 결과: 학습 사진만 돌아간 모델은 문장과 수치를 함께 보이고 단추는 없다', async ({

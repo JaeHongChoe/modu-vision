@@ -89,6 +89,8 @@ class KnownMisses(BaseModel):
     missed: int
     misclassifiedDefects: int
     missedLocations: int
+    selectionMissed: int | None = None
+    """Lower bound on validation photos with missed defects or locations. Not a false-pass count."""
 
 
 class FieldAssessment(BaseModel):
@@ -840,7 +842,7 @@ def warning_for(facts) -> str | None:
 # Every field of a preview that counts a miss, and the count of ``KnownMisses`` it belongs to. A new field is added here.
 MISS_FIELDS = {"missed": "missed", "heldMissed": "missed", "validationMissed": "missed",
                "misclassifiedDefects": "misclassifiedDefects", "validationMisclassifiedDefects": "misclassifiedDefects",
-               "missedLocations": "missedLocations"}
+               "missedLocations": "missedLocations", "selectionMissed": "selectionMissed"}
 
 
 def known_misses(preview, listed=None):
@@ -856,7 +858,7 @@ def known_misses(preview, listed=None):
             for name, item in value.items():
                 if name in MISS_FIELDS:
                     if type(item) is int:
-                        found[MISS_FIELDS[name]] = max(found[MISS_FIELDS[name]], item)
+                        found[MISS_FIELDS[name]] = max(found.get(MISS_FIELDS[name], 0), item)
                 else:
                     read(item)
         elif isinstance(value, list):
@@ -1035,7 +1037,7 @@ def _preview(request, project, model_id):
     listed = None if again or unread else _listed_metrics(request, project, state, model_id)
     misses = known_misses(records, listed)
     warning = warning_for(candidate)
-    if misses["missed"] or misses["misclassifiedDefects"]:
+    if misses["missed"] or misses["misclassifiedDefects"] or misses.get("selectionMissed"):
         # Require a reason under either role and on every cohort. Never add counts across cohorts.
         warning = "missed_defects"
     elif warning is None and misses["missedLocations"]:

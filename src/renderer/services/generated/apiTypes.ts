@@ -2738,6 +2738,7 @@ export type KnownMisses = {
   missed: number;
   misclassifiedDefects: number;
   missedLocations: number;
+  selectionMissed?: number | null;
 };
 
 export type LabelAgreed = {

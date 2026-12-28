@@ -192,7 +192,7 @@ test('운영 모델 유무와 관계없이 지정 사유와 단추가 긴 표와
   for (const [width, height] of [
     [1366, 768],
     [1920, 1080],
-  ]) {
+  ] as const) {
     await page.setViewportSize({ width, height });
     for (const operating of [true, false]) {
       await page.goto(

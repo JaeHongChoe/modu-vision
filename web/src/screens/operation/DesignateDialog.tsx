@@ -274,12 +274,6 @@ function Body({
     ? preview.holdReason
     : (forecast.data?.holdReason ?? preview.holdReason);
   const holdNotice = routingHold(holdReason);
-  // 사전 학습을 지원하지 않는 회전 모델은 지정도 할 수 없다. 승인 가능한 회전 모델과 구분한다.
-  const blockedForecast = preview.pretrainedRequired
-    ? pretraining === 'unsupported' && holdReason !== 'rotated_pass_not_offered'
-      ? `${routingHold('rotated_pass_not_offered')} ${pretrainedAdvice}`
-      : pretrainedAdvice
-    : (refusal ?? undefined);
   const regionHold = sorting
     ? null
     : (preview.passCriterion?.regionHold ?? forecast.data?.regionHold);
@@ -306,7 +300,13 @@ function Body({
     !candidateMissed &&
     preview.warning === 'missed_defects' &&
     !!preview.candidateMisses?.misclassifiedDefects;
-  const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
+  const selectionMissed = preview.candidateMisses?.selectionMissed;
+  const selectionOnly = !!selectionMissed && !candidateMissed && !classificationErrors;
+  const missedTitle = classificationErrors
+    ? M.dialog.wrongGoodTitle
+    : selectionOnly
+      ? M.dialog.selectionTitle
+      : M.dialog.warnMissedTitle;
   // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
   const heldOut = preview.candidateHeldOut
     ? M.dialog.heldOutNotRecomputed(
@@ -328,6 +328,12 @@ function Body({
     !preview.pretrainedRequired && preview.inspectionRefusal
       ? `${preview.inspectionRefusal.message} ${M.dialog.notDesignated}`
       : null;
+  // 사전 학습을 지원하지 않는 회전 모델은 지정도 할 수 없다. 승인 가능한 회전 모델과 구분한다.
+  const blockedForecast = preview.pretrainedRequired
+    ? pretraining === 'unsupported' && holdReason !== 'rotated_pass_not_offered'
+      ? `${routingHold('rotated_pass_not_offered')} ${pretrainedAdvice}`
+      : pretrainedAdvice
+    : (refusal ?? undefined);
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const unsuitable = preview.warning === 'classification_not_usable';
   const unreadWarning = preview.warning === 'results_unreadable';
@@ -393,10 +399,24 @@ function Body({
                     : null;
   const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
+  // 미확인·가려진 수는 놓침 0장이 아니다. 접은 문장과 자세한 설명에 같은 조건을 쓴다.
+  const counts = [preview.candidate, preview.candidateTest].filter((facts) => facts != null);
+  const measuredClean =
+    !preview.warning &&
+    !reevaluate &&
+    !preview.candidateUnread &&
+    !preview.candidateHeldOut &&
+    !preview.candidateLaterResults &&
+    !fieldMiss &&
+    !candidateMissed &&
+    !selectionMissed &&
+    counts.some((facts) => facts.defects > 0) &&
+    counts.every((facts) => facts.missed === 0);
   const missedSummary =
     preview.warning === 'missed_defects' &&
     !differentCandidate &&
     !fieldMiss &&
+    !selectionOnly &&
     !classificationErrors;
   const verdictLine = refusal
     ? refusal
@@ -417,7 +437,9 @@ function Body({
               ? null
               : classificationErrors
                 ? M.dialog.wrongGood
-                : R2.verdictMissed(candidateMissed, needsReason)
+                : selectionOnly
+                  ? M.dialog.selectionMissed(selectionMissed)
+                  : R2.verdictMissed(candidateMissed, needsReason)
           : preview.warning === 'missed_locations'
             ? R2.verdictLocations(candidateLocations)
             : unreadWarning
@@ -434,7 +456,7 @@ function Body({
                       ? failed
                         ? noneBody
                         : R2.verdictNone
-                      : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                      : sorting || !measuredClean
                         ? null
                         : changed
                           ? regionHold
@@ -769,7 +791,9 @@ function Body({
                     ? M.dialog.separateField
                     : classificationErrors
                       ? M.dialog.wrongGood
-                      : M.dialog.warnMissedBody(candidateMissed)
+                      : selectionOnly
+                        ? M.dialog.selectionMissed(selectionMissed)
+                        : M.dialog.warnMissedBody(candidateMissed)
               }
             />
           ) : preview.warning === 'missed_locations' ? (
@@ -782,7 +806,7 @@ function Body({
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
           ) : unreadWarning ? (
             <WarningBox tone="warn" title={M.dialog.unreadTitle} body={M.dialog.unreadAsk} />
-          ) : (preview.candidateTest?.missed ?? 0) > 0 ||
+          ) : (!sorting && !measuredClean) ||
             changed ||
             filesChanged ||
             filesWarning ||

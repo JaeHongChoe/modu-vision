@@ -166,6 +166,9 @@ export const operation = {
     unmeasured: '미측정',
     count: (n: number) => `${num(n)}장`,
     warnMissedTitle: '평가에서 불량을 놓친 모델입니다',
+    selectionTitle: '검증 사진에서 놓침이 있었습니다',
+    selectionMissed: (n: number) =>
+      `모델 선택에 쓴 검증 사진 중 적어도 ${num(n)}장에서 불량을 놓쳤거나 불량 위치를 찾지 못했습니다.`,
     wrongGoodTitle: '불량을 양품으로 오분류한 모델입니다',
     wrongGood: '확신도가 낮아 재검으로 보낸 오분류도 지정 사유를 적어야 합니다.',
     wrongGoodCount: classReview.count,

@@ -272,7 +272,11 @@ def send(api, pid, files, names=None):
 
 def new_project(app_api, task, count=20):
     app, api = app_api
-    created = api.post("/api/v2/projects", json=dict(name=f"{task} {count}", task=task))
+    # These cases exercise import and splitting only. The hosted machine has no anomaly engine.
+    with pytest.MonkeyPatch.context() as patch:
+        if task == "anomaly":
+            patch.setattr("backend.api.v2.task_availability.anomaly_installed", lambda: True)
+        created = api.post("/api/v2/projects", json=dict(name=f"{task} {count}", task=task))
     assert created.status_code == 201, created.text
     pid = created.json()["id"]
     good, bad = ("good", "defect") if task == "anomaly" else ("OK", "NG")
