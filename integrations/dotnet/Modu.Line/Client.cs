@@ -29,7 +29,7 @@ public sealed class Client : IDisposable
         var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
         if (certificate != null)
         {
-            ca = X509Certificate2.CreateFromPem(File.ReadAllText(certificate));
+            ca = X509Certificate2.CreateFromPem(File.ReadAllText(certificate, System.Text.Encoding.UTF8));
             var policy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust };
             policy.CustomTrustStore.Add(ca);
             handler.SslOptions.CertificateChainPolicy = policy;

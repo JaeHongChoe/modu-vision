@@ -84,7 +84,7 @@ def ended(api, base, run):
     raise AssertionError(view)
 
 
-def test_gpu_lost_mid_inspection_judges_no_photo_from_a_failed_pass(api, tmp_path, monkeypatch):
+def test_gpu_lost_mid_inspection_judges_no_photo_from_a_failed_pass(api, tmp_path, tmp_path_factory, monkeypatch):
     import torch
 
     project = create(api, "장치 손실 검사")
@@ -93,13 +93,14 @@ def test_gpu_lost_mid_inspection_judges_no_photo_from_a_failed_pass(api, tmp_pat
     started = api.post(f"{base}/training", json={"speed": "fast"})
     model = started.json()["id"]
     assert wait(api, project, model, timeout=300)["state"] == "done"
-    camera = tmp_path / "camera"
+    camera = tmp_path_factory.mktemp("share") / "camera"
     camera.mkdir()
     for index in range(4):
         (camera / f"line-{index}.png").write_bytes(png(dot=700 + index * 41))
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"camera": str(camera)}, "output": {}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     # The device is lost when the second photo's prediction starts: from then on every forward pass of the real
     # model raises the CUDA error (the first photo, its explanation map included, runs on a working device).
     from backend.api.v2 import inspection

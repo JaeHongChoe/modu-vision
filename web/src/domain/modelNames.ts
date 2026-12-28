@@ -53,6 +53,14 @@ export function modelNumber(id: string | null | undefined): string {
   return (id ?? '').replace(/^job_(?:[a-z]+_)*/, '').slice(0, 6);
 }
 
+/** 비교 링크에는 한 프로젝트에서 동시에 고를 수 있는 서로 다른 모델 번호만 담습니다. */
+export function comparisonIds(ids: unknown[]): string[] | null {
+  if (ids.length < 2 || ids.length > 5 || new Set(ids).size !== ids.length) return null;
+  return ids.every((id): id is string => typeof id === 'string' && /^[\w-]{1,128}$/.test(id))
+    ? ids
+    : null;
+}
+
 /** 후보 여러 개를 한 번에 학습한 기록은 개별 모델 대신 그 학습의 번호를 쓴다. */
 export function trainingRunNumber(id: string): string {
   return modelNumber(id.replace(/^search_/, ''));

@@ -1,0 +1,290 @@
+import { useState, type ReactNode } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import { ApiError, useApi } from '../../api';
+import type { EvaluationStage } from '../../api/types';
+import type { UnseenPreview, UnseenRequest, UnseenResult } from '../../api/generated';
+import { Button } from '../../components/Button';
+import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { modelNumber } from '../../domain/modelNames';
+import { record } from '../../messages.record';
+import { operatePath } from '../operation/paths';
+
+const skipped: Record<string, string> = {
+  learned: '학습·검증에 사용',
+  duplicate: '중복',
+  ambiguous: '양품·불량 구분 불가 또는 이름표 충돌',
+  unlabelled: '이름표 미확정',
+  unavailable: '원본 없음 또는 변경',
+};
+const word = { OK: '합격', NG: '불합격', REVIEW: '재검' };
+
+interface Props {
+  projectId: string;
+  models: string[];
+  view: 'training' | 'dialog' | 'models';
+  fallback?: ReactNode;
+}
+
+export function UnseenComparison(props: Props) {
+  const api = useApi();
+  return api.unseen ? (
+    <Offer key={JSON.stringify([props.projectId, ...props.models])} {...props} />
+  ) : (
+    props.fallback
+  );
+}
+
+function Offer({ projectId, models, view, fallback }: Props) {
+  const api = useApi().unseen!;
+  const cache = useQueryClient();
+  const navigate = useNavigate();
+  const [stage, setStage] = useState<EvaluationStage>('waiting');
+  const key = ['unseen', projectId, ...[...models].sort()];
+  const preview = useQuery({
+    queryKey: key,
+    queryFn: () => api.preview(projectId, models),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnMount: 'always',
+  });
+  function show() {
+    navigate(
+      operatePath(projectId, 'model') + '?compare=' + models.map(encodeURIComponent).join(','),
+    );
+  }
+  const comparison = useMutation({
+    mutationFn: (body: UnseenRequest) => api.compare(projectId, body, setStage),
+    onSettled: () => cache.invalidateQueries({ queryKey: key }),
+    onSuccess: () => {
+      if (view === 'training') show();
+    },
+  });
+  const cancel = useMutation({ mutationFn: (body: UnseenRequest) => api.stop(projectId, body) });
+  if (comparison.isPending)
+    return (
+      <div role="status" className="row small">
+        {stage === 'waiting' ? record.compare.waiting : record.compare.evaluating}
+        <Button
+          size="sm"
+          disabled={cancel.isPending}
+          onClick={() => cancel.mutate(comparison.variables)}
+        >
+          비교 중지
+        </Button>
+        {cancel.isError && '중지 요청을 보내지 못했습니다.'}
+      </div>
+    );
+  if (preview.isError)
+    return (
+      <div className="row small">
+        <span role="status">
+          {preview.error instanceof ApiError
+            ? preview.error.message
+            : '비교할 사진을 확인하지 못했습니다.'}
+        </span>
+        {(!(preview.error instanceof ApiError) ||
+          !['unseen_no_record', 'unseen_unsupported'].includes(preview.error.code)) && (
+          <Button size="sm" onClick={() => void preview.refetch()}>
+            다시 확인
+          </Button>
+        )}
+        {fallback}
+      </div>
+    );
+  if (preview.isFetching || !preview.data)
+    return (
+      <span role="status" className="small muted">
+        두 모델이 학습하지 않은 사진을 확인하고 있습니다.
+      </span>
+    );
+  const data = preview.data;
+  const { good, defects, minimum, result } = data;
+  const total = good + defects;
+  const title = `두 모델이 학습하지 않은 사진 ${total}장(양품 ${good}장, 불량 ${defects}장)`;
+  const excluded = Object.entries(data.excluded)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${skipped[k]} ${n}장`)
+    .join(', ');
+  const compact = view !== 'models';
+  const few = good < minimum || defects < minimum;
+  const offer =
+    total === 0 ? (
+      <p className="small">
+        비교할 사진이 없습니다. 새 사진 {minimum * 2}장 이상(양품·불량 각 {minimum}장 이상)을
+        추가하고 이름표를 확정하십시오.
+      </p>
+    ) : result ? (
+      view === 'training' ? (
+        <Button onClick={show}>{title} 비교 결과 보기</Button>
+      ) : view === 'dialog' ? (
+        <p className="small">
+          <b>학습하지 않은 사진 {total}장</b> · 놓친 불량 / 과검출 / 재검(장) ·{' '}
+          {models
+            .map((id, i) => {
+              const c = result.counts[id]!;
+              return `${i === 0 ? '운영' : '후보'} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}`;
+            })
+            .join(' → ')}
+          {few ? ' · 사진 부족으로 판단 보류' : ''}
+        </p>
+      ) : (
+        <Results
+          key={data.revision}
+          projectId={projectId}
+          title={title}
+          data={data}
+          result={result}
+          models={models}
+        />
+      )
+    ) : (
+      <Button
+        variant={view === 'models' ? 'primary' : 'default'}
+        onClick={() => {
+          setStage('waiting');
+          cancel.reset();
+          comparison.mutate({ models, revision: data.revision });
+        }}
+      >
+        {title}으로 비교
+      </Button>
+    );
+  return (
+    <div className={compact ? 'stack-sm' : 'card pad stack-sm'} data-testid="unseen">
+      {comparison.isError && (
+        <p role="status" className="warn-text small">
+          {comparison.error instanceof ApiError ? comparison.error.message : '비교하지 못했습니다.'}
+        </p>
+      )}
+      {data.stale && (
+        <p className="small warn-text">
+          사진이나 모델의 기준 또는 파일이 바뀌었습니다. 다시 비교하십시오.
+        </p>
+      )}
+      <div>{offer}</div>
+      {excluded && (!compact || !result) && <p className="small muted">제외한 사진 · {excluded}</p>}
+      {!compact && (
+        <p className="small muted">
+          현재 이름표와 모델별 판정 기준으로 자동 합격 보류 전의 판정을 비교합니다. 이 결과는 운영
+          모델 지정 조건과 자동 합격에 영향을 주지 않습니다.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Results({
+  projectId,
+  models,
+  title,
+  data,
+  result,
+}: {
+  projectId: string;
+  models: string[];
+  title: string;
+  data: UnseenPreview;
+  result: UnseenResult;
+}) {
+  const [index, setIndex] = useState<number | null>(null);
+  const [limit, setLimit] = useState(40);
+  const { good, defects, minimum } = data;
+  const { counts, differences } = result;
+  const display = (id: string) => `모델 번호 ${modelNumber(id)}`;
+  const photos = differences.map((row) => {
+    const base = `/api/v2/projects/${projectId}/photos/${row.photoId}`;
+    return {
+      id: row.photoId,
+      file: row.name,
+      url: base + '/thumbnail',
+      preview: base + '/preview',
+    };
+  });
+  const caption = (i: number) => {
+    const row = differences[i]!;
+    return [
+      row.defect ? '불량' : '양품',
+      ...models.map((id) => display(id) + ' ' + word[row.answers[id]!]),
+    ].join(' · ');
+  };
+  return (
+    <section className="stack-sm" aria-label="학습하지 않은 사진 비교 결과">
+      <h3>{title}</h3>
+      {(good < minimum || defects < minimum) && (
+        <p className="warn-text">
+          양품과 불량이 각각 {minimum}장 이상이어야 판단할 수 있습니다. 장수만 확인하십시오.
+        </p>
+      )}
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th>현재 기준</th>
+            {models.map((id) => (
+              <th key={id}>{display(id)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th>놓친 불량</th>
+            {models.map((id) => (
+              <td key={id} className={counts[id]!.missed ? 'warn-text' : ''}>
+                {counts[id]!.missed} / {defects}장
+              </td>
+            ))}
+          </tr>
+          <tr>
+            <th>과검출</th>
+            {models.map((id) => (
+              <td key={id}>
+                {counts[id]!.rejected} / {good}장
+              </td>
+            ))}
+          </tr>
+          <tr>
+            <th>재검</th>
+            {models.map((id) => (
+              <td key={id}>{counts[id]!.review}장</td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+      {models.map(
+        (id) =>
+          counts[id]!.bound && (
+            <p key={id} className="small">
+              {display(id)} · {counts[id]!.bound}
+            </p>
+          ),
+      )}
+      <h4>판정이 다른 사진 {differences.length}장</h4>
+      {differences.slice(0, limit).map((row, i) => (
+        <div className="row small" key={row.photoId}>
+          <button type="button" className="link" onClick={() => setIndex(i)}>
+            {row.name} 크게 보기
+          </button>
+          {row.defect && Object.values(row.answers).includes('OK') && (
+            <strong className="warn-text">놓친 불량</strong>
+          )}
+          {caption(i)}
+        </div>
+      ))}
+      {limit < differences.length && (
+        <Button size="sm" onClick={() => setLimit(limit + 40)}>
+          사진 더 보기
+        </Button>
+      )}
+      {index !== null && photos[index] && (
+        <PhotoLightbox
+          photos={photos}
+          index={index}
+          onIndex={setIndex}
+          onClose={() => setIndex(null)}
+          caption={() => caption(index)}
+        />
+      )}
+    </section>
+  );
+}

@@ -14,6 +14,9 @@ if __name__ == "__main__" and "--owned" in sys.argv:
     threading.Thread(target=stop_on_exit, daemon=True).start()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.special import logsumexp
@@ -22,6 +25,7 @@ from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 import torch
 from frozen_features import Features, extract, WEIGHTS, MEAN, STD
+from pass_cutoff import learned_good
 
 
 def coefficients(features, labels):
@@ -76,8 +80,9 @@ def fit(path):
         if any(len(np.unique(y[t])) < len(classes) for t,_ in partitions):
             splits = 0
     normal = recipe.get("normal_classes", [])
-    gate = dict(cutoff=None, normalClass=normal[0] if len(normal)==1 else None)
+    gate = dict(cutoff=None, normalClass=learned_good(normal))
     temperature = 1.
+    at_bound = False
     if splits >= 2:
         logits = np.zeros((len(y), len(classes)))
         for train, hold in partitions:
@@ -86,7 +91,10 @@ def fit(path):
         def loss(log_temperature):
             scaled = logits * np.exp(-log_temperature)
             return (logsumexp(scaled, axis=1) - scaled[np.arange(len(y)), y]).mean()
-        temperature = float(np.exp(minimize_scalar(loss, bounds=(-3, 3), method="bounded").x))
+        optimum = minimize_scalar(loss, bounds=(-3, 3), method="bounded").x
+        # Bounded minimization stops within xatol (default 1e-5), just inside the interval.
+        at_bound = bool(abs(optimum) >= 3 - 1e-5)
+        temperature = float(np.exp(optimum))
         if len(classes) == 2 and gate["normalClass"] in classes:
             idx = classes.index(gate["normalClass"])
             scaled = logits / temperature
@@ -106,7 +114,7 @@ def fit(path):
     name, filename, sha = WEIGHTS[backbone]
     options = dict(model="frozen_" + backbone, inputSize=256, backbone=name,
                    weightFile=filename, weightsSha256=sha, weightLicence="Apache-2.0",
-                   calibrationFolds=splits, temperature=temperature, trainingSeconds=monotonic()-start,
+                   calibrationFolds=splits, temperatureAtBound=at_bound, temperature=temperature, trainingSeconds=monotonic()-start,
                    pretrained=True, warmStart=None, explanation=None, head="balanced_logistic_regression")
     meta = dict(engine="frozen_classifier", recipe=options["model"], classes=classes, task="classification",
                 passGate=gate, targetReviewShare=recipe.get("targetReviewShare", .10), input_size=[256, 256], mean=MEAN, std=STD, trainingOptions=options,
