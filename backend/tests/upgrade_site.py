@@ -76,7 +76,8 @@ def main(data):
         folder.mkdir(parents=True)
         (folder / "patch.onnx").write_bytes(graph())
         (folder / "model_meta.json").write_text(json.dumps(
-            {"patchSize": 32, "stride": 24, "threshold": .52, "task": "anomaly"}))
+            {"engine": "patch", "task": "anomaly", "classes": ["NG", "OK"], "input_size": [32, 32],
+             "patchSize": 32, "stride": 24, "threshold": .52}))
         with store.transaction(loaded) as state:
             store.add_job(state, MODEL, "training", last_state="done")
             state["activeModelId"] = MODEL

@@ -5,7 +5,6 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
@@ -68,7 +67,7 @@ def test_a_backup_of_an_earlier_release_is_compared_once_its_records_are_checked
     done = compared(earlier, tmp_path, 4, 60)   # longer than a request waits for the check
     assert done.returncode == 0, done.stderr[-3000:]
     assert "the records are checked" in done.stderr
-    assert json.loads(done.stdout.splitlines()[-1]) == {"summary": {"compared": 6, "changed": 0, "unavailable": 0}}
+    assert json.loads(done.stdout.splitlines()[-1]) == {"summary": {"compared": 6, "changed": 0, "unavailable": 0}}, done.stdout
 
 
 def test_a_check_that_does_not_end_is_said_and_no_photo_is_called_unavailable(earlier, tmp_path):

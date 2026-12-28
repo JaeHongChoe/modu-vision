@@ -45,7 +45,8 @@ def stop_while_busy(day, patch):
         return len(calls) >= 3
 
     report = check(day, patch, stop)
-    assert len(calls) >= 3 and not report["removed"] and not report["left"]
+    assert len(calls) >= 3 and not report["removed"]
+    assert report["left"] == ({"unconfirmed": 1} if report.get("question") else {})
 
 
 def recorded(day, folder):
@@ -61,7 +62,16 @@ def expires(day, floor, folder, patch):
     other = path.with_name("다른 사진.png")
     other.write_bytes(path.read_bytes())
     kept = {p: p.read_bytes() for p in floor.out.rglob("*") if p.is_file() and p != path}
-    assert check(day, patch)["removed"] == 1
+    report = check(day, patch)
+    if question := report.get("question"):
+        # The clock jumped by two whole periods. Nothing goes until the administrator confirms.
+        assert not report["removed"] and report["left"] == {"unconfirmed": 1}
+        assert question["count"] == 1 and path.is_file()
+        row, = [entry for entry in day.folders() if entry["output"]]
+        with copy_records.connection(day.data) as db:
+            copy_records.answer(db, row["id"], row["output"], question, "admin")
+        report = check(day, patch)
+    assert report["removed"] == 1, report
     assert not path.exists() and day.recorded() == []
     assert {p: p.read_bytes() for p in floor.out.rglob("*") if p.is_file()} == kept
 
