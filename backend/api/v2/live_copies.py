@@ -315,8 +315,10 @@ BY_RECEIPT = "outByReceipt"
 
 def export_schema(db):
     """``registration``, ``output``, ``inside``: the registered folder the file was put in, the output folder itself and the
-    verdict folder itself (``identity``). ``stage``: the staged name while the file is only planned. ``entering``: a rename
-    of the file into the pass folder was about to be made, and how it ended is not on record yet.
+    verdict folder itself (``identity``). ``passInside`` keeps the identity of the pass folder after a withdrawal:
+    another file can appear there under the old name even while the photo lies in review.
+    ``stage``: the staged name while the file is only planned. ``entering``: a rename of the file into the pass folder was
+    about to be made, and how it ended is not on record yet.
 
     ``copy_findings``: what the look into the folders found and a person has to see (``look``), one row for each time, until
     it is acknowledged. ``FOUND``: the file was in the pass folder without a pass on record; ``went`` is the folder it was
@@ -327,13 +329,13 @@ def export_schema(db):
         run text not null, pid integer not null, snapshot text not null, folder text not null, name text not null,
         exact integer not null default 1, photo text, label text, pixels text, published integer not null,
         depends integer not null default 0, stage text, at text not null, registration text, output text, inside text,
-        entering integer not null default 0, earlier integer not null default 0,
+        entering integer not null default 0, earlier integer not null default 0, passInside text,
         primary key(run, pid, snapshot))""")
     present = _columns(db, "copy_files")
     # ``earlier`` 1: an earlier version left the file outside the pass folder (or nobody knows where), and nobody has judged
     # its photo in this version. Whatever changes around it, it goes out of a pass folder only, never into one.
     for column in ("registration text", "output text", "inside text", "entering integer not null default 0",
-                   "earlier integer not null default 0"):
+                   "earlier integer not null default 0", "passInside text"):
         if column.split()[0] not in present:
             _add_column(db, "mes.copy_files", column)
     db.execute("create index if not exists mes.copy_files_pixels on copy_files(pixels) where pixels is not null")
@@ -429,7 +431,7 @@ def _receipt_from_list(project, run, snapshot):
 
 
 _FILE = ("run", "pid", "snapshot", "folder", "name", "exact", "photo", "label", "pixels", "published", "depends", "stage",
-         *_IDENTITY, "entering", "earlier")
+         *_IDENTITY, "entering", "earlier", "passInside")
 
 
 def _listed(db, where, values=()):
@@ -1588,6 +1590,8 @@ def _put(db, copy, label, now, *, published=1, entering=0):
                        ("label", "name", "exact", "published", "depends", "stage", "entering", "earlier", "inside"))
     db.execute(f"""insert into mes.copy_files({','.join(row)}) values({','.join('?' * len(row))})
                    on conflict(run,pid,snapshot) do update set {changed}, pixels=coalesce(excluded.pixels,pixels),
+                   passInside=case when excluded.label='{PASS}' then excluded.inside
+                                   when label='{PASS}' then inside else passInside end,
                    registration=coalesce(excluded.registration,registration), output=coalesce(excluded.output,output)""",
                tuple(row.values()))
 
@@ -2153,9 +2157,12 @@ def _give(place, name, source, dest):
             if not take_away(file, name, source):
                 raise Replaced(new)
             return new, None
-    for _ in range(5) if place == PASS else ():
+    # A live withdrawal can have two files to preserve: a namesake in pass and the
+    # proven original in review. Neither may replace the one already at the destination.
+    beside = getattr(_question, "beside", False) and getattr(_question, "copy", None) is place.copy
+    for _ in range(5) if place == PASS or beside else ():
         try:
-            free = _other_name(dest, name, PASS) if getattr(_question, "copy", None) is place.copy else _free_name(name, dest)
+            free = _other_name(dest, name, place) if getattr(_question, "copy", None) is place.copy else _free_name(name, dest)
             return free, _rename(name, source, free, dest, file)
         except FileExistsError:
             continue
@@ -2796,7 +2803,8 @@ def _named_pass(row, name, inside):
     The caller checks the registered output, excludes other inspections' copies and asks for the writing record.
     A watch file found by the inspection number at startup is reported separately (see _taken_out).
     """
-    if row.get("label") != PASS or not row.get("published") or _same_folder(row.get("inside"), inside) not in ("same", "inode"):
+    recorded = row.get("inside") if row.get("label") == PASS else row.get("passInside")
+    if not row.get("published") or _same_folder(recorded, inside) not in ("same", "inode"):
         return False
     return name.startswith(f"{row['pid']}-" if row.get("snapshot") else f"{row['run']}-{row['pid']}-")
 
@@ -2809,17 +2817,24 @@ def _into(parent, name, places, target):
                [Here.of(place, copy) for place in places if place != target and
                 ((getattr(_question, "named", False) and copy._stat(place) is not None or copy.leaves(place))
                  if place == PASS else copy.proven(place))])
-    if not sources:
+    if not sources or (target != PASS and PASS in places and PASS not in sources):
         # Somebody else's file says nothing about a move and must not change the list or the receipt.
         return FAILED, NO_PROOF, None, {}
+    _question.beside = PASS in sources and len(sources) > 1
     state, detail, folder, done = _deliver(parent, name, sources, target)
     names = {}
     for before, after in done["renamed"]:
         place, goes = before.partition("/")[0], after.partition("/")[2]
         names[place] = goes
         if not copy.elsewhere:
-            copy_records.renamed(place, name, folder, goes, dict(done["numbers"]).get(after), done["made"],
-                                 getattr(copy, "published_aside", None))
+            # The copy may have been put back by hand. Follow its own number from the
+            # last recorded place. Never give its proof to a namesake leaving pass.
+            aside = getattr(copy, "published_aside", None)
+            record = None if aside else copy.looks(place)
+            if record:
+                place = record.path.split("/")[-2]
+            if aside or record or copy.numbered(place):
+                copy_records.renamed(place, name, folder, goes, dict(done["numbers"]).get(after), done["made"], aside)
     if state == NOTED:
         state, detail = MOVED, None
     if folder and names:
@@ -3563,7 +3578,8 @@ def _renamed_out(project, first, ways, given_up):
             within = first["snapshot"] + "/" if first["snapshot"] else ""
             paths = [f"{within}{PASS}/{row['name']}" for row, _, _ in ways]
             root = os.fstat(top).st_ino
-            recorded = {entry.path for entry in copy_records.written_to(_data(project), output, paths) if entry.root_ino == root}
+            recorded = {entry.path: entry.item.ino for entry in copy_records.written_to(_data(project), output, paths)
+                        if entry.root_ino == root}
             refused = False
             for row, folder, goes in ways:
                 if given_up.is_set() or time.monotonic() - began > MOVE_SECONDS / 4:
@@ -3575,9 +3591,12 @@ def _renamed_out(project, first, ways, given_up):
                     if _entry(opened[folder], goes) is None:   # else somebody has just put a file there: its own move sees to it
                         # Entries with shared names are never in this batch. For the original pass folder
                         # the recorded name is enough to withdraw first and compare later (R204).
-                        if f"{within}{PASS}/{row['name']}" in recorded and _named_pass(row, row["name"], opened[PASS]):
+                        number = recorded.get(f"{within}{PASS}/{row['name']}")
+                        if number is not None and _named_pass(row, row["name"], opened[PASS]):
                             with _held_file(row["name"], opened[PASS]) as file:
-                                if not stat.S_ISREG(os.fstat(file).st_mode):
+                                info = os.fstat(file)
+                                follows = info.st_ino == number
+                                if not stat.S_ISREG(info.st_mode):
                                     tried += 1
                                     continue
                                 inode = _rename(row["name"], opened[PASS], goes, opened[folder], file)
@@ -3586,8 +3605,10 @@ def _renamed_out(project, first, ways, given_up):
                                 if not proof.leaves(PASS):
                                     tried += 1
                                     continue
+                                follows = proof.numbered(PASS)
                                 inode = _rename(row["name"], opened[PASS], goes, opened[folder], proof.file(PASS))
-                        copy_records.renamed(PASS, row["name"], folder, goes, inode)
+                        if follows:
+                            copy_records.renamed(PASS, row["name"], folder, goes, inode)
                         gone.append(row)
                 except FileNotFoundError:
                     pass   # it was taken since

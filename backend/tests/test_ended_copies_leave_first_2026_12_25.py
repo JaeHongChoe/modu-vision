@@ -111,8 +111,7 @@ def test_every_file_is_out_before_one_is_read_or_recorded(floor, monkeypatch):
     assert planned == [(f"{REVIEW}/{path.name}", None) for path in floor.files]
     assert floor.lies() == {PASS: [], REJECT: [], REVIEW: [path.name for path in floor.files]}
     assert floor.labels() == ([REVIEW] * PARTS,) * 2
-    assert floor.told() == ([] if same else [("noted", REVIEW)])
-    assert (floor.root / REVIEW / mine.name).read_bytes() == (others if same else shade(12))
+    assert floor.told() == []
     assert floor.queue("state", "leaves", "leftAt") == [("moved", None, None)] * PARTS
 
 
@@ -205,7 +204,9 @@ def test_a_name_that_another_file_has_there_keeps_both(floor, monkeypatch, same,
     found = floor.lies()
     assert found[PASS] == [] and len(found[REVIEW]) == PARTS + (not same)
     assert sorted((floor.root / REVIEW / name).read_bytes() == others for name in found[REVIEW]) == [False] * (len(found[REVIEW]) - 1) + [True]
-    assert floor.labels() == ([REVIEW] * PARTS,) * 2 and floor.told() == []
+    assert floor.labels() == ([REVIEW] * PARTS,) * 2
+    assert floor.told() == ([] if same else [("noted", REVIEW)])
+    assert (floor.root / REVIEW / mine.name).read_bytes() == (others if same else shade(12))
 
 
 def test_a_reject_folder_that_takes_nothing_holds_no_file_in_the_pass_folder(floor, monkeypatch):
