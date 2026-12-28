@@ -732,7 +732,11 @@ def test_a_changed_copy_waits_with_its_reason_until_a_person_decides(floor):  # 
     (floor.out / PASS).mkdir(exist_ok=True)
     os.rename(copy, floor.out / PASS / copy.name)
     round_of_the_loop(floor)
-    assert items(floor) is None and floor.files(part.run) == [(1, REJECT)]
+    item, = items(floor)
+    assert (item["state"], item["place"]) == (live.REPLACED, REJECT)
+    assert item["finding"] and (floor.out / item["file"]).read_bytes() == MINE
+    assert acknowledge(floor, item).status_code == 200 and items(floor) is None
+    assert floor.files(part.run) == [(1, REJECT)]
 
 
 def round_of_the_loop(floor):  # noqa: F811
@@ -975,9 +979,10 @@ def test_a_file_of_the_name_does_not_end_the_duty_of_a_receipt(floor, kind, lies
         left = live.left_by_receipts(floor.project)
         table, label = ("snapshots", "copiedLabel") if kind == "watch" else ("export_copies", "label")
         with inspection.connection(root) as db:
-            return left and [(item["place"], item["target"]) for item in left["items"]], db.execute(
+            return left and [(item["place"], item["target"], item["folderChanged"]) for item in left["items"]], db.execute(
                 f"select {label} from {table}").fetchone()[0]
-    assert leaves() == ([(PASS, REVIEW)], PASS) and (away / copy.relative_to(floor.out)).is_file()
+    # The original pass is still due. Its actual folder is unknown while the volume is away.
+    assert leaves() == ([(None, REVIEW, True)], PASS) and (away / copy.relative_to(floor.out)).is_file()
     assert namesake.read_bytes() == MINE
     shutil.rmtree(floor.out)
     away.rename(floor.out)

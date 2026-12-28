@@ -1000,15 +1000,18 @@ def _unlisted(db, run):
 
 
 def _moved_by_receipt(db, run):
-    """``(verdict folder, that folder itself, photo, publication)`` of the files that ``out_by_receipts`` took out of the pass
+    """``(verdict folder, that folder itself, photo, publication, file name)`` of the files that ``out_by_receipts`` took out of the pass
     folder while the ledger could not be read, and that the list still has there. Only of these is it known that the server
     moved them and why. Any other file that the receipt has in another folder than the list may lie there for a decision that
     was lost: where it lies is looked up, and a person says what becomes of it (``look``)."""
     found = []
     for table, label, inside, snapshot in (("snapshots", "copiedLabel", "copiedInside", "''"),
                                            ("export_copies", "label", "inside", "r.snapshot")):
-        if {BY_RECEIPT, inside} <= {row[1] for row in db.execute(f"pragma main.table_info({table})")}:
-            found += db.execute(f"""select r.{label},r.{inside},r.pid,{snapshot} from main.{table} r join mes.copy_files c
+        columns = {row[1] for row in db.execute(f"pragma main.table_info({table})")}
+        name = "copiedName" if table == "snapshots" else "name"
+        if {BY_RECEIPT, inside} <= columns:
+            file = f"r.{name}" if name in columns else "null"
+            found += db.execute(f"""select r.{label},r.{inside},r.pid,{snapshot},{file} from main.{table} r join mes.copy_files c
                                     on c.run=? and c.pid=r.pid and c.snapshot={snapshot}
                                     where c.label='{PASS}' and c.published=1 and r.{BY_RECEIPT} is not null
                                     and r.{label} in ('{REJECT}','{REVIEW}')""", (run,)).fetchall()
@@ -1018,10 +1021,16 @@ def _moved_by_receipt(db, run):
 def _brought_together(db, run, taken):
     """In the write transaction of the inspection and the ledger: the list says of these files what their receipts say, and
     they follow their records again like every other."""
-    for label, inside, pid, snapshot in taken:
-        db.execute("update mes.copy_files set label=?,inside=?,entering=0 where run=? and pid=? and snapshot=? and label=?",
-                   (label, inside, run, pid, snapshot, PASS))
-        _mark(db, pid, snapshot, None)
+    for label, inside, pid, snapshot, name in taken:
+        name = name if name and plain(name) else None
+        changed = db.execute("""update mes.copy_files set label=?,inside=?,entering=0,name=coalesce(?,name),
+                                exact=case when ? is null then exact else 1 end
+                                where run=? and pid=? and snapshot=? and label=?""",
+                             (label, inside, name, name, run, pid, snapshot, PASS)).rowcount
+        if changed:
+            if name:
+                db.execute(f"update mes.live_copy_returns set name=? where {_ROW}", (name, run, pid, snapshot))
+            _mark(db, pid, snapshot, None)
 
 
 def _not_now(project, root, exc=None):
@@ -2885,7 +2894,8 @@ def _move(project, row, known_pass):
                         return MISSING, "copy_folder_gone", None
                 if places == [target] and row.get("label") != target and _strange(project, row, fd, target, name):
                     # An earlier attempt moved it out of the pass folder and stopped before saying so, or before the drive had it.
-                    if original and _replaced(project, row, fd, target, name, {PASS: name}):
+                    if original and (row.get("label") == PASS or row.get("entering")) and _replaced(
+                            project, row, fd, target, name, {PASS: name}):
                         return MISSING, REPLACED, None
                     places = []   # a file with other bytes is no proof of a move
                 if not places:
@@ -3230,8 +3240,13 @@ def _in_time(folder, work, seconds, given_up=None, late=None):
 
 
 def _bounded(project, row, known_pass, seconds=None):
+    def late(moved):
+        # A second try can find a file under its recorded name, but only this attempt knows the free name.
+        if row.get("tells") and (row.get("seen") or {}).get("name") and moved[2] in (REVIEW, REJECT):
+            _landed_late(project, row, moved, known_pass, renamed=True)
+
     return _in_time(row.get("open") or row["folder"], lambda: _move(project, row, known_pass),
-                    MOVE_SECONDS if seconds is None else seconds)
+                    MOVE_SECONDS if seconds is None else seconds, late=late)
 
 
 def _into_pass_folder(project, row, known_pass, rests):
@@ -3244,11 +3259,11 @@ def _into_pass_folder(project, row, known_pass, rests):
                     lambda moved: _landed_late(project, dict(row), moved, known_pass))
 
 
-def _landed_late(project, row, moved, known_pass):
+def _landed_late(project, row, moved, known_pass, *, renamed=False):
     """In the thread of that rename. The file leaves the pass folder at once when its record is no pass; what else could
     not be moved while the folder did not answer is tried again now."""
     try:
-        for _ in range(ROUNDS if moved[2] == PASS else 0):
+        for _ in range(ROUNDS if renamed or moved[2] == PASS else 0):
             with _open(project, row["run"], write=True) as (db, root):
                 if not _record(project, db, root, row, moved, known_pass):
                     break
