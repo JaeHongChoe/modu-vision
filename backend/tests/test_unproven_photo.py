@@ -57,7 +57,8 @@ def store_row(db, n, human, *, model="NG", prediction="bad", score=.9, mark=Fals
                (f"d{n}", AT, json.dumps(unproven(body) if mark else body)))
 
 
-def test_the_sample_of_automatic_rejects_does_not_count_a_good_and_counts_a_reject(tmp_path):
+def test_the_sample_of_automatic_rejects_counts_neither_a_good_nor_a_reject(tmp_path):
+    """What a person found on a photo of another part says nothing certain about the reject of this one."""
     with ledger.connection(tmp_path) as db:
         store_row(db, 1, "NG")
         store_row(db, 2, "OK")
@@ -67,7 +68,7 @@ def test_the_sample_of_automatic_rejects_does_not_count_a_good_and_counts_a_reje
         db.execute("insert into mes.field_checks(check_id,rule) values('d4','[]')")   # still waits for the second person
         assert calibration._reject_counts(db, "m", 0) == ((2, 1), (0, 0))
         store_row(db, 5, "NG", mark=True)
-        assert calibration._reject_counts(db, "m", 0) == ((3, 1), (0, 0))
+        assert calibration._reject_counts(db, "m", 0) == ((2, 1), (0, 0))
 
 
 def criterion(db):

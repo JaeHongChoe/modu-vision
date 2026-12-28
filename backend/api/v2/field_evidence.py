@@ -1181,8 +1181,8 @@ def word(row):
     observation, and its decision is its own (``_counts_as_evidence``). ``truth``: what a person said, where it is evidence;
     ``waits``: a person is still to say it. ``good``: it is a good and favorable evidence. ``miss``: it is a miss, one of its
     own whatever photos share its unit, with the ``score`` the model gave (``_charged``). ``missUnknown``: a person found a
-    defect and nothing says what the model saw. ``barred``: its unit gives nothing favorable. ``unseen``: the part passed
-    without being drawn. ``unmeasured``: a miss of a pass outside the sample. Every reader of the count asks here for it and
+    defect and nothing says what the model saw. ``barred``: its unit gives nothing favorable. ``unseen``: the photo
+    was not drawn for a person. ``unmeasured``: a miss of a pass outside the sample. Every reader of the count asks here for it and
     for the rest: ``summarize`` and the parts (``field_tally``)."""
     a = row["fieldAssignment"]
     history = row.get("overrideHistory") or []
@@ -1234,7 +1234,7 @@ def word(row):
             a.get("photoScore") is None or type(a.get("wouldPass")) is not bool)),
         approximate=bool(a.get("approximate", not a["group"])),
         passMiss=passed, unmeasured=passed and not audit,
-        unseen=a["stream"] == "unsampled" and bool(a.get("wouldPass") or given),
+        unseen=a["stream"] == "unsampled",
         deadline=field_tally.instant(a.get("auditDeadline") or a.get("assignedAt", 0) + 86400) if audit else None,
         assigned=field_tally.instant(a.get("assignedAt", 0)) if audit else None,
         changed=(row.get("secondCheckedAt") or changed_at(history) or None) if history else None)
@@ -1322,8 +1322,8 @@ def summarize(rows, *, complete_good=False, counted=None):
         if bundle["barred"]:
             continue
         defective = any(b["defect"] for b in eligible)
-        # A part of which another photo passed without being drawn was not caught. If a number joined two parts here, a
-        # catch is lost, which can only hold more; an undrawn photo the model did not pass takes nothing back.
+        # A part of which another photo was not drawn is no catch, whatever the model said of that photo. If a number
+        # joined two parts here, a catch is lost, which can only hold more.
         if defective and not bundle["miss"] and not bundle["unseen"]:
             if pending:
                 totals["waitingForReview"] = first_pending

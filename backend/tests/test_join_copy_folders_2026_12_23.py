@@ -282,6 +282,7 @@ def a_hold(floor, on=True):
         return hold(floor.project)
     with store.transaction(floor.project) as state:
         del state[drift_watch.HOLD]
+        state[drift_watch.HOLDS] -= 1   # as if it had never been: a photo from before a hold stays a re-check after it
 
 
 @pytest.mark.parametrize("kind", KINDS)

@@ -12,6 +12,7 @@ from backend.api.v2 import designation, drift_watch
 from backend.api.v2 import field_evidence as evidence
 from backend.api.v2 import pass_progress as progress
 from backend.api.v2.sequential_gate import needed
+from backend.tests.drift_seed import WATCH_OFF
 
 NOW = datetime(2026, 12, 20, 9, tzinfo=timezone.utc)
 PROJECT = {"task": "classification"}
@@ -55,7 +56,7 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
     gates that decide, over every combination, and require that the cause has a name (never ``other``)."""
     seen = set()
     for active, facts, field, extra, region, drift in COMBINATIONS:
-        state = {"photoLabels": [], "activeModelId": "m" if active else "x", "fieldAuditPercent": 100}
+        state = {"photoLabels": [], "activeModelId": "m" if active else "x", "fieldAuditPercent": 100, **WATCH_OFF}
         if drift:
             state[drift_watch.HOLD] = {"modelId": "m"}
         cfg = dict(config(state), storedPassFacts=facts, **extra)
@@ -72,8 +73,9 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
 
 
 def test_a_hold_the_list_cannot_name_is_still_shown(monkeypatch):
-    gate = gate_of(config({"activeModelId": "m"}), caught=97)
-    rows, *_ = listed(monkeypatch, {"activeModelId": "m"}, gate, applied={"fieldReason": "something_new"})
+    state = {"activeModelId": "m", **WATCH_OFF}
+    gate = gate_of(config(state), caught=97)
+    rows, *_ = listed(monkeypatch, state, gate, applied={"fieldReason": "something_new"})
     assert rows[-1] == dict(key="other", state="unmet", reason="something_new")
 
 
@@ -242,7 +244,7 @@ def test_anomaly_scores_between_the_edges_still_go_to_people():
 
 def test_build_reports_nothing_to_estimate_once_open_and_nothing_for_sorting(monkeypatch):
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: MET)
-    state = {"photoLabels": [], "activeModelId": "m"}
+    state = {"photoLabels": [], "activeModelId": "m", **WATCH_OFF}
     seen = dict(state=state, applied={}, gate=gate_of(config(state), caught=97), rows=rows_of(), known=True,
                 rejectHeld=False, percent=5)
     out = progress.PassProgress(**progress.build(PROJECT, "m", seen, False))

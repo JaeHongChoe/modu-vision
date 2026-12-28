@@ -179,7 +179,7 @@ def test_a_persons_pass_of_a_photo_from_an_ended_hold_stands_and_proves_nothing(
     assert (record["verdict"], record["humanVerdict"]) == ("합격", "OK")
     assert favourable() == before
     api.cookies.clear()
-    assert send().json()["verdict"] == "합격"      # what the person said is answered, not the model's pass
+    assert send().json()["verdict"] == "재검"      # the line gets a person's pass only while nothing changed since the photo
 
 
 def test_every_reason_that_closes_a_gate_has_its_sentence_in_the_report():

@@ -519,7 +519,7 @@ def test_replay_after_held_miss(team, monkeypatch):  # noqa: F811
 
 
 # R14: the SDK retries a busy response after release and the gateway passes a held frame
-def test_gateway_retry_over_release(team, monkeypatch, real_watch):  # noqa: F811
+def test_gateway_retry_over_release(team, tmp_path, monkeypatch, real_watch):  # noqa: F811
     import runpy
     import sqlite3
     from backend.api.v2 import line_keys
@@ -567,7 +567,8 @@ def test_gateway_retry_over_release(team, monkeypatch, real_watch):  # noqa: F81
     client = modu_line.Client("http://localhost" + base + "/models/operating/infer",
                               headers["Authorization"].removeprefix("Bearer "))
     monkeypatch.setattr(client, "_connection", Connection)
-    frames = SimpleNamespace(take=lambda part: (shade(130), "sample.png"), ambiguous=lambda part: False)
+    frames = SimpleNamespace(take=lambda part: (shade(130), "sample.png"), ambiguous=lambda part: False,
+                             folder=tmp_path)
     part = gateway["Part"](1, "frame", time.monotonic() + 15)
     answer = gateway["Inspector"](client, frames)(part)
     assert statuses == [429, 200] and part.remaining() > 0, statuses

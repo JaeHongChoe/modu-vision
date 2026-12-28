@@ -619,11 +619,12 @@ def ordered(db, directory):
             stream = found and FOLDER + found
         db.execute("update mes.drift_order set stream=? where id>=? and id<? and seq>?",
                    (stream, run + "-", run + ".", numbered_before))
+    readable = "(case when json_valid(new.body) then new.body end)"   # a damaged record is numbered too, not refused
     db.execute(f"""create trigger if not exists mes.drift_order_record after insert on decisions
         when not exists(select 1 from drift_order where id=new.id) begin
-        insert into drift_order(id,model,stream,aside) values(new.id,{_MODEL.format('new.body')},
+        insert into drift_order(id,model,stream,aside) values(new.id,{_MODEL.format(readable)},
             case when exists(select 1 from drift_note where id=new.id) then (select stream from drift_note where id=new.id)
-                 else {_STREAM.format('new.body')} end,
+                 else {_STREAM.format(readable)} end,
             coalesce((select aside from drift_note where id=new.id),0));
         delete from drift_note where id=new.id; end""")
 

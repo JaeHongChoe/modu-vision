@@ -803,7 +803,7 @@ def test_the_line_waits_for_the_watch_of_its_own_key_and_so_does_a_resend(team, 
     earn(project, stream)
     assert send("third.png")[0]
     assert infer("third.png", "third.png").json()["verdict"] == "합격"
-    # After a release the pass of before is not repeated; what a person passed is.
+    # After a release the pass of before is not repeated, nor is a person's given to the line: the watch changed since.
     with store.transaction(project) as state:
         watch.place(state, "model", level=2, holdId="one")
     with store.transaction(project) as state:
@@ -816,7 +816,8 @@ def test_the_line_waits_for_the_watch_of_its_own_key_and_so_does_a_resend(team, 
     confirmed = api.put(f"{base}/line-decisions/{first['decisionId']}/confirmation", json=dict(revision=0, verdict="OK"))
     assert confirmed.status_code == 200, confirmed.text
     api.cookies.clear()
-    assert infer("first.png", "first.png").json()["verdict"] == "합격"
+    assert next(row for row in records(project) if row.get("name") == "first.png")["verdict"] == "합격"
+    assert infer("first.png", "first.png").json()["verdict"] == "재검"
 
 
 def test_a_persons_pass_is_not_repeated_while_the_watch_is_not_satisfied(server, monkeypatch, real_watch):  # noqa: F811
@@ -837,15 +838,16 @@ def test_a_persons_pass_is_not_repeated_while_the_watch_is_not_satisfied(server,
 
 
 def test_the_designation_preview_speaks_of_the_stored_evaluation(monkeypatch, real_watch):
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=40, missed=0))
+    facts = dict(split="test", defects=40, missed=0)
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: facts)
     seen = []
     monkeypatch.setattr(designation, "operating_criterion",
-                        lambda project, state, model: seen.append(designation.pass_criterion(state, model, dict(defects=40, missed=0))))
+                        lambda project, state, model: seen.append(designation.pass_criterion(state, model, facts)))
     state = dict(activeModelId="old", driftHold=dict(modelId="old"))
     designation.projected_criterion(dict(task="anomaly"), state, "new")
     designation.projected_criterion(dict(task="anomaly"), state, "old")
     assert [criterion["rule"] for criterion in seen] == ["stored_evaluation"] * 2
-    assert designation.pass_criterion(dict(activeModelId="old"), "old", dict(defects=40, missed=0))["rule"] == "held"
+    assert designation.pass_criterion(dict(activeModelId="old"), "old", facts)["rule"] == "held"
 
 
 # ---------------------------------------------------------------- when the watch cannot watch

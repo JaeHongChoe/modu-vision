@@ -910,9 +910,9 @@ def make_inspection(request, project, root, generated, job_id=None):
                 # The same per-photo facts as the operating totals. A later return to review cannot
                 # turn an automatic pass at intake into a held pass candidate.
                 intake = {
-                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word)))
-                    for identifier, routed, held, human_word in ledger.execute(
-                        "select id,routed,held,human from mes.trend_facts where id>=? and id<? and trial=0",
+                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
+                    for identifier, routed, held, human_word, miss in ledger.execute(
+                        "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
                         record_recovery.keys(jid))
                 }
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}

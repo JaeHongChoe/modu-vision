@@ -281,7 +281,7 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
         decided(line("h1", "합격", human="OK", when=at(1))),
         decided(line("h2", "불합격", human="NG", when=at(1), part="LOT-7781-A", fieldImageAvailable=True)),
         line("h3", "재검", when=at(2)),
-        line("audit", "합격", stream="audit", initialVerdict="재검", when=at(2)),
+        decided(line("audit", "합격", human="OK", stream="audit", when=at(2))),
         line("trial", "불합격", model_verdict="NG", trial=True, when=at(0)),
         line("old", "합격", when=at(40)),
     ]
