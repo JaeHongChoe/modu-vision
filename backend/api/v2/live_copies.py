@@ -570,13 +570,25 @@ def call_off(output_fd, stage):
     """Take a staged copy away so that it can never be published. False: there is none, so it was published.
 
     Publishing is a rename of the same file, so exactly one of the two happens, also across a stop."""
-    for name in (stage, stage + _OFF):
-        try:
-            os.rename(name, stage + _OFF, src_dir_fd=output_fd, dst_dir_fd=output_fd)
+    if not plain(stage):
+        raise OSError(errno.EINVAL, "invalid stage")
+    withdrawn = stage + _OFF
+    try:
+        # Compete with a late publication by one rename, never a copy followed by an unlink.
+        if _renameat2 is not None:
+            if not _renameat2(int(output_fd), os.fsencode(stage), int(output_fd), os.fsencode(withdrawn), _NOREPLACE):
+                return True
+            code = ctypes.get_errno()
+            if code not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP):
+                raise OSError(code, os.strerror(code), stage)
+        if _entry(output_fd, withdrawn) is not None:
+            if _entry(output_fd, stage) is not None:
+                raise FileExistsError(withdrawn)
             return True
-        except FileNotFoundError:
-            continue
-    return False
+        os.rename(stage, withdrawn, src_dir_fd=output_fd, dst_dir_fd=output_fd)
+        return True
+    except FileNotFoundError:
+        return _entry(output_fd, withdrawn) is not None
 
 
 def discard(output_fd, stage, root, pid):
@@ -2718,14 +2730,14 @@ def _release(project, row):
 
     def back():
         try:
-            with _output(project, row["folder"]) as (registered, output):
+            with _output(project, row.get("open") or row["folder"]) as (registered, output):
                 within = row["snapshot"] + "/" if row.get("snapshot") else ""
                 _Copy(project, row, registered, output, None, within, row["name"]).back(held)
         except (ApiV2Error, OSError):
             held.done()   # the check of the folder gives it back
         return MOVED, None, None
 
-    _in_time(row["folder"], back, MOVE_SECONDS)
+    _in_time(row.get("open") or row["folder"], back, MOVE_SECONDS)
 
 
 def _clear_stage(output, stage, planned, seconds=MOVE_SECONDS / 2):
@@ -2792,8 +2804,10 @@ def _remove_empty(name, parent):
 def _into(parent, name, places, target):
     """Move the open files that were compared. A collision is reported through the existing findings."""
     copy = _question.copy
-    sources = [Here.of(place, copy) for place in places if place != target and
-               (copy.leaves(place) if place == PASS else copy.proven(place))]
+    held = getattr(_question, "held", None)
+    sources = ([Here.of(held.place, copy, held)] if held else
+               [Here.of(place, copy) for place in places if place != target and
+                (copy.leaves(place) if place == PASS else copy.proven(place))])
     if not sources:
         # Somebody else's file says nothing about a move and must not change the list or the receipt.
         return FAILED, NO_PROOF, None, {}
@@ -2877,6 +2891,20 @@ def _move(project, row, known_pass):
                 name = row["name"] = _name_there(fd, row, row.get("exact", known_pass))
                 proof = _Copy(project, row, opened[0], output, fd, row["snapshot"] + "/" if row.get("snapshot") else "", name)
                 _question.copy = proof
+                if target == PASS and (held := row.get("held")) is not None:
+                    # The comparison was done outside the project lock. Check the original output, its registration
+                    # and the photo's verdict again, even though the file has no public name at this point.
+                    try:
+                        if not _original(row, opened, output, _inside(output, row)):
+                            return FAILED, PLACE_CHANGED, None
+                        _question.held = held
+                        _question.last = partial(may_appear, output, opened, row["rests"])
+                        state, detail, place, _ = _into(fd, name, [held.place], PASS)
+                        if state == MOVED:
+                            _seen(row, output, PASS)
+                        return state, detail, place
+                    finally:
+                        proof.back(held)
                 if proof.interrupted():
                     return FAILED, "timeout", None
                 places = _places(fd, name, target)
@@ -2940,7 +2968,13 @@ def _move(project, row, known_pass):
                     if original:
                         _seen(row, output, places[0])
                         if places[0] != PASS:
-                            _unfit(project, row, fd, places[0], name)   # read here, where no lock is held
+                            why = _unfit(project, row, fd, places[0], name)
+                            if row.get("prove"):
+                                if why:
+                                    return FAILED, why, places[0]
+                                row["held"] = proof.hold(places[0])
+                                if row["held"] is None:
+                                    return FAILED, NO_PROOF, places[0]
                     return FOUND, None, places[0]
                 if original is False:
                     _apart(project, row, fd, name, places, target)
@@ -3244,6 +3278,8 @@ def _bounded(project, row, known_pass, seconds=None):
         # A second try can find a file under its recorded name, but only this attempt knows the free name.
         if row.get("tells") and (row.get("seen") or {}).get("name") and moved[2] in (REVIEW, REJECT):
             _landed_late(project, row, moved, known_pass, renamed=True)
+        elif row.get("prove"):
+            _release(project, row)
 
     return _in_time(row.get("open") or row["folder"], lambda: _move(project, row, known_pass),
                     MOVE_SECONDS if seconds is None else seconds, late=late)
@@ -3255,7 +3291,16 @@ def _into_pass_folder(project, row, known_pass, rests):
     the file while the folder did not answer."""
     given_up = threading.Event()
     target = {**row, "target": PASS, "given_up": given_up, "rests": rests}
-    return _in_time(row.get("open") or row["folder"], lambda: _move(project, target, known_pass), LOCKED_SECONDS, given_up,
+
+    def publish():
+        target["held"] = held = row.pop("held", None)
+        try:
+            return _move(project, target, known_pass)
+        finally:
+            if held is not None and not held.over:
+                held.done()  # its folder could not be opened; the private name stays on record for recovery
+
+    return _in_time(row.get("open") or row["folder"], publish, LOCKED_SECONDS, given_up,
                     lambda moved: _landed_late(project, dict(row), moved, known_pass))
 
 
@@ -3600,15 +3645,22 @@ def _settle_file(project, row):
                     db.execute(f"delete from mes.{table} where run=? and pid=? and {column}=?", _key(row))
             return False
     # Out of the pass folder, or between the other two: without any lock. Into the pass folder: only look, here.
-    moved = blocked or _bounded(project, {**row, "target": None if now.label == PASS else now.label}, known_pass)
+    prove = now.label == PASS and not row["earlier"] and _enters(project)
+    attempt = dict(row, target=None if now.label == PASS else now.label, prove=prove)
+    moved = blocked or _bounded(project, attempt, known_pass)
     if moved[0] == PENDING:
         return False
-    stage = row["stage"]
-    with _open(project, row["run"], write=True, listed=listed) as (db, root):
-        again = _record(project, db, root, row, moved, known_pass)
-    if moved[0] == STAGED:
-        _discard(project, row, stage)
-    return again
+    if moved[0] == FOUND:
+        row["held"] = attempt.pop("held", None)
+    try:
+        stage = row["stage"]
+        with _open(project, row["run"], write=True, listed=listed) as (db, root):
+            again = _record(project, db, root, row, moved, known_pass)
+        if moved[0] == STAGED:
+            _discard(project, row, stage)
+        return again
+    finally:
+        _release(project, row)
 
 
 def _discard(project, row, stage):

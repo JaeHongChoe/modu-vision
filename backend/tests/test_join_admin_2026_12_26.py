@@ -31,7 +31,8 @@ def day(floor, monkeypatch):  # noqa: F811
 def check(day, patch, stop=lambda: False):
     row, = [entry for entry in day.folders() if entry["output"]]
     with patch.context() as later:
-        later.setattr(inspection_retention, "time", SimpleNamespace(time=lambda: time.time() + 2 * 86400))
+        later.setattr(inspection_retention, "time", SimpleNamespace(time=lambda: time.time() + 2 * 86400,
+                                                                    monotonic=time.monotonic))
         return inspection_retention.check(day.request, day.data, row, [], inspection_retention.rule(day.data), stop)
 
 
@@ -119,9 +120,10 @@ def test_a_late_pass_taken_out_again_expires(day, floor, monkeypatch, kind):  # 
         try:
             floor.say(part, "OK")
             assert began.wait(10)
-            # A check in the second thread must not move this file to its private name.
+            # The comparison holds the copy under its private name. A check must leave it there.
+            assert floor.on_its_way(part)
             stop_while_busy(day, patch)
-            assert path.exists()
+            assert not path.exists() and floor.on_its_way(part)
             floor.say(part, "NG")
         finally:
             resume.set()
@@ -246,6 +248,10 @@ def old_copies(day, floor, count):
         records = copy_records.Output(day.request, "sorted", *output, output.registration)
         names = [f"{n:04}-photo.png" for n in range(count)]
         records.wrote([(f"{REVIEW}/{name}", replace(inspection.copy_file(source, dest, name), at=old)) for name in names])
+    # The administrator has approved the expired batch. The tests exercise cleanup during publication.
+    if count >= inspection_retention.MANY:
+        with copy_records.connection(day.data) as db:
+            copy_records.answer(db, output.registration, floor.out, dict(until=old, count=count), "admin")
     return source
 
 

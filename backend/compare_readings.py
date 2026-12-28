@@ -63,8 +63,8 @@ def saved_photos(project):
         return
     try:
         with readonly(db_path) as db:
-            db.text_factory = bytes
-            for identifier, row in db.execute("select id,body from decisions order by at,id"):
+            # Preserve unreadable records for the report. Leave the ledger path as text for kept_photo.
+            for identifier, row in db.execute("select cast(id as blob),cast(body as blob) from decisions order by at,id"):
                 try:
                     entry = json.loads(row)
                     if entry.get("runId"):

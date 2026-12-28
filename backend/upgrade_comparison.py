@@ -37,6 +37,11 @@ import subprocess
 import sys
 import time
 
+if __package__:
+    from .kept_line_photos import kept_photo, which_kept
+else:  # the new release's comparison tools run beside an older installation
+    from kept_line_photos import kept_photo, which_kept
+
 REPORTS = Path("backups") / "upgrades"      # a return leaves the backups folder alone, so reports survive it
 REFERENCES = "upgrade-comparison.json"      # the administrator's pinned inspections, part of every backup
 RECENT = 100       # most recently judged photos per model in use
@@ -172,9 +177,7 @@ def photo_bytes(folder, source):
     if kind == "line":
         path = folder / "v2" / "line-decisions.sqlite"
         with readonly(path) as db:
-            row = db.execute("select data from field_images where digest=?", (key,)
-                             ).fetchone() if "field_images" in tables(db) else None
-        return bytes(row[0]) if row else None
+            return kept_photo(db, key)
     path = (folder / "v2" / "inspections" / source[1] / str(key) if kind == "run" else
             folder / "v2" / "originals" / key[:2] / key)
     return path.read_bytes() if path.is_file() and not path.is_symlink() else None
@@ -231,7 +234,7 @@ def judged(target, model):
                 source = ["run", run, str(row)]
                 if not (target["folder"] / "v2" / "inspections" / run / str(row)).is_file():
                     return None
-            elif "field_images" in known and db.execute("select 1 from field_images where digest=?", (digest,)).fetchone():
+            elif digest in which_kept(db, [digest]):
                 source = ["line", digest]
             else:
                 return None
@@ -239,10 +242,11 @@ def judged(target, model):
 
         # A record that is no JSON has no model to ask for, and one that is no text ends the whole reading: both are
         # taken as they are and come to ``read``.
-        db.text_factory = bytes
+        # Only the two fields may be invalid text. The reader needs the database path as text.
         where, values = (("where case when json_valid(body) then coalesce(json_extract(body,'$.modelId')=?, 1) else 1 end",
                           (model,)) if model else ("", ()))
-        yield from _each(target, db.execute(f"select id,body from decisions {where} order by at desc,id desc", values), read)
+        query = f"select cast(id as blob),cast(body as blob) from decisions {where} order by at desc,id desc"
+        yield from _each(target, db.execute(query, values), read)
 
 
 def registered(target):

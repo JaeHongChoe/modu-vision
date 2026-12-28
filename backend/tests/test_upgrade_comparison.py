@@ -193,7 +193,8 @@ def test_the_photo_of_a_line_record_is_found_with_its_bytes(judged):
     line_inference.record_line(project, dict(
         decisionId="line-1", source="api", project=pid, time=comparison.now(), modelId="model", modelVersion=None,
         policyVersion=None, name="line.png", photoHash=digest, overrideHistory=[], policy={}, regions=[],
-        reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=picture)
+        reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=picture,
+        region_revision=None, wait_limit=None, deadline=None, answering=False)
     (chosen,), blocks = comparison.select(data)
     photo, = [row for row in chosen["photos"] if row["sha256"] == digest]
     assert not blocks and len(chosen["photos"]) == 3

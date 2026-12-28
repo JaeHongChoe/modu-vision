@@ -72,3 +72,33 @@ def test_a_cancelled_watch_never_unlinks_somebody_elses_file(tmp_path):
         live.discard(fd, stage, root, 1)
     assert (tmp_path / stage).read_bytes() == b"personal"
     assert not (tmp_path / (stage + live._OFF)).exists()
+
+
+def test_receipts_alone_can_identify_a_model_pass_but_an_unreadable_inspection_cannot(tmp_path):
+    from backend.api.v2.return_opinions import stands
+
+    path = tmp_path / "run.sqlite"
+    body = {"decisionId": "run-1", "verdict": "합격"}
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("create table snapshots(pid integer, copied integer, copiedLabel text, copiedName text)")
+        assert stands(body, {}, (path, "run", 1)) is False
+        db.execute("create table photos(pid integer)")
+        assert stands(body, {}, (path, "run", 1)) is None
+
+
+def test_a_late_cancellation_never_overwrites_an_occupied_private_name(tmp_path):
+    import pytest
+
+    from backend.tests.test_copy_retention_2026_12_22 import opened
+
+    stage = "." + "b" * 32
+    original, occupied = tmp_path / stage, tmp_path / (stage + live._OFF)
+    original.write_bytes(b"photo")
+    occupied.write_bytes(b"somebody else")
+    with opened(tmp_path) as fd:
+        with pytest.raises(FileExistsError):
+            live.call_off(fd, stage)
+        assert original.read_bytes() == b"photo" and occupied.read_bytes() == b"somebody else"
+        occupied.unlink()
+        assert live.call_off(fd, stage) and live.call_off(fd, stage)
+        assert occupied.read_bytes() == b"photo" and not original.exists()

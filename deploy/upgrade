@@ -61,7 +61,7 @@ mkdir -p "$data/backups"
 stage=$(mktemp -d)  # not in the data folder: the service can write there, and tools run from here
 tools="$stage/tools"
 mkdir "$tools"
-tool_files=(service_environment.py upgrade_comparison.py upgrade_changes.py upgrade_return.py)
+tool_files=(service_environment.py kept_line_photos.py upgrade_comparison.py upgrade_changes.py upgrade_return.py)
 kept="$data/.before-upgrade"
 way="$checkout/.team-previous"  # the tools of a return: the server cannot write there
 

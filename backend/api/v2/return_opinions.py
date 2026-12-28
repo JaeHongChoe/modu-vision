@@ -32,6 +32,11 @@ def stands(record, state, photo=None):
                     from . import stored_values
 
                     return in_inspection(db, run, pid, state, stored_values.run_spec(db), tables)
+            # A receipt-only inspection predates the source field. It still identifies a photo,
+            # so the ledger reader can apply agreements to its history. A damaged photos table
+            # never comes here.
+            if "source" not in record:
+                record = dict(record, source="run")
         return opinions.defect_opinion_stands(record, state)
     except (KeyError, ValueError, TypeError, AttributeError, IndexError, sqlite3.Error, OSError):
         return None

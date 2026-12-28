@@ -54,6 +54,8 @@ def main(data):
     for variable, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
                              ("MODU_SPLIT_MANIFEST_DIR", "splits"), ("MODU_THUMBNAIL_CACHE_DIR", "thumbs")):
         os.environ[variable] = str(data / folder)
+    from unittest.mock import patch
+
     from fastapi.testclient import TestClient
     from backend.api.routes_training import training_job_manager
     from backend.engine.local_training_worker import recover_local_jobs
@@ -64,7 +66,9 @@ def main(data):
     app = create_app(project_dir=str(data / "projects"))
     app.state.device_preference = "cpu"
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
-        reply = api.post("/api/v2/projects", json={"name": "합성 이상", "task": "anomaly"})
+        # The fixture is an installation that already trained a synthetic model. Neither release trains here.
+        with patch("backend.api.v2.task_availability.anomaly_installed", return_value=True):
+            reply = api.post("/api/v2/projects", json={"name": "합성 이상", "task": "anomaly"})
         reply.raise_for_status()
         project = reply.json()["id"]
         loaded = _load_project_unfenced(next((data / "projects").glob(f"*-{project}")))
