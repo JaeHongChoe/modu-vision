@@ -156,3 +156,15 @@ def test_tool_help_explains_the_cursor_and_preserves_api_contract(session):
     assert "nextOffset" in tools["list_inspections"]["limit"]["description"]
     props = runtime.entries["search_decisions"]["schema"]["properties"]
     assert props["limit"]["maximum"] == 200
+
+
+def test_home_offset_includes_projects_without_a_summary(invoke):
+    def serve(req):
+        start = int(req.url.params.get("offset", "0"))
+        rows = [dict(projectId=str(n)) for n in range(start, min(103, start + 100))]
+        return httpx.Response(200, json=dict(places=len(rows), items=rows if start else rows[1:]))
+
+    first = invoke("home_summary", {}, serve, scoped=False)
+    assert first["nextOffset"] == 100 and len(first["items"]) == 99
+    last = invoke("home_summary", dict(offset=first["nextOffset"]), serve, scoped=False)
+    assert len(last["items"]) == 3 and "nextOffset" not in last
