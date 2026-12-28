@@ -364,8 +364,23 @@ def test_a_good_that_its_record_does_not_support_keeps_its_photo_until_somebody_
     assert photos.sweep(line.project, time.time() + 400 * DAY) == 1 and line.photo(held).status_code == 404
 
 
+def passing_at_backup(line, number):
+    """The synthetic evaluation that allowed this pass still holds when the backup asks. The
+    older minimal fixture omits the intake, which now stops a pass in its own right."""
+    from backend.api.v2 import designation
+
+    line.monkeypatch.setattr(designation, "pass_criterion", lambda *_: dict(
+        rule="stored_evaluation", reason=None, minimumDefects=0, facts=None, ruleRevision=0,
+        exceptionEnabled=False, exceptionReason=None))
+    item = line.passed(png(number))
+    state = store.metadata(line.project)[0]
+    rewrite(line, item, lineKey=dict(id=line.key_id), normalRevision=state.get("normalRevision", 0),
+            passRuleRevision=state.get("passRuleRevision", 0), regionRevision=line_inference._region_revision(state))
+    return item
+
+
 def test_an_automatic_pass_with_a_sample_nobody_can_read_keeps_its_photo_and_goes_into_the_backup(line):
-    held, passed = line.passed(png(62)), line.passed(png(63))
+    held, passed = passing_at_backup(line, 62), passing_at_backup(line, 63)
     assert photos.drain() and photos.sweep(line.project) == 0
     home = store.v2_dir(line.project)
     assert photos.left_out(home) == {sha(png(62)), sha(png(63))}
@@ -381,7 +396,7 @@ def test_an_automatic_pass_with_a_sample_nobody_can_read_keeps_its_photo_and_goe
 @pytest.mark.parametrize("missing", ("modelFingerprint", "designationRevision"))
 def test_a_pass_that_does_not_name_its_model_files_keeps_its_photo_and_is_no_decided_photo(line, missing, index):
     """The model's own pass of an earlier version: every exit shows a re-check (``pass_stops.MODEL_FILES``)."""
-    held, passed = line.passed(png(62)), line.passed(png(63))
+    held, passed = passing_at_backup(line, 62), passing_at_backup(line, 63)
     assert photos.drain() and photos.sweep(line.project) == 0
     home = store.v2_dir(line.project)
     rewrite(line, held, **{missing: None})
@@ -607,7 +622,7 @@ def test_a_picture_that_cannot_be_decoded_is_kept_as_received_and_said(line):
 
 def test_a_backup_follows_the_decision_and_names_what_is_missing(line, tmp_path_factory):
     """In the pass folder at the moment of the backup: a pass, a pass a person rejected, and a file nobody knows."""
-    passed, rejected, gone = (line.passed(png(number)) for number in (60, 61, 62))
+    passed, rejected, gone = (passing_at_backup(line, number) for number in (60, 61, 62))
     lost = [line.send(png(number)) for number in (63, 64)]
     for item in (rejected, gone):
         rewrite(line, item, verdict="불합격", humanVerdict="NG")
@@ -742,16 +757,14 @@ def test_a_project_that_cannot_be_read_keeps_no_other_from_its_retention_period(
         assert kept_line_photos.file_of(store.v2_dir(one.project), sha(png(60 + index)))
 
 
-def test_a_stop_in_force_at_backup_keeps_the_automatic_pass_photo(line, monkeypatch):
-    passed = line.passed(png(85))
+def test_a_stop_in_force_at_backup_keeps_the_automatic_pass_photo(line):
+    from backend.api.v2 import line_stops
+
+    passing_at_backup(line, 85)
+    line.passed(png(86))  # the intake of this earlier record cannot be established
     assert photos.drain()
     home = store.v2_dir(line.project)
-    calls = []
-
-    def stop(self, record, **kwargs):
-        calls.append(record["decisionId"])
-        return "model_not_designated"
-
-    monkeypatch.setattr(pass_stops.Stops, "reason", stop)
-    assert photos.left_out(home) == set()
-    assert calls == [passed["decisionId"]]
+    assert photos.left_out(home) == {sha(png(85))}
+    with line_stops.writing(line.project):
+        assert photos.left_out(home) == set()
+    assert photos.left_out(home) == {sha(png(85))}

@@ -825,6 +825,8 @@ def sorted_photo(case):
 
 
 def sorted_by_a_person(case, name):
+    if name == "NG":  # a sorting class, so it also needs the photo to have been shown
+        stand.look(case.api, case.run, 1)
     photo, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
     stand.decide(case.api, case.run, case.api.get(case.run).json(), 1, name, photo["decisionRevision"], override=True,
                  visibleMs=700).raise_for_status()
@@ -976,7 +978,8 @@ def test_a_line_pass_waiting_after_restore_is_listed_and_can_be_rejected(two_pro
     with decision_records.connection(store_of(root, pid)) as db:
         item = dict(decisionId="part9", source="api", time="2026-06-04T01:01:02+00:00", name="part.png",
                     modelId="a", modelVerdict="OK", verdict="합격", initialVerdict="합격", reasons=[],
-                    policy={}, overrideHistory=[], regions=[], partId="9")
+                    photoHash=None, modelVersion="1", policyVersion="1",
+                    policy=dict(automaticPassSuspended=False), overrideHistory=[], regions=[], partId="9", project=pid)
         db.execute("insert into mes.decisions values(?,?,?)", ("part9", item["time"], json.dumps(item)))
         db.execute("insert into mes.restored_records(id,said,held) values('part9','[]',1)")
         assert restored_passes.listed(db)["items"] == [dict(decisionId="part9", name="part.png", line=True)]

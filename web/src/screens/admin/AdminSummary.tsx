@@ -371,7 +371,14 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   tiles.push({
     key: 'storage',
     title: M.storage.title,
-    tone: (team && s.writeRestriction !== 'applied') || storageUnknown || st.lowSpace || questions.length || waiting.length ? 'warn' : 'ok',
+    tone:
+      (team && s.writeRestriction !== 'applied') ||
+      storageUnknown ||
+      st.lowSpace ||
+      questions.length ||
+      waiting.length
+        ? 'warn'
+        : 'ok',
     value: M.storage.value(st.free, st.total),
     details: [
       ...(team ? [M.storage.restriction[s.writeRestriction ?? 'unknown']] : []),

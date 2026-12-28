@@ -55,6 +55,7 @@ THROUGH_SQLITE = (
     "accounts/accounts.sqlite",
     "inspection-folders.sqlite",
     "line-keys.sqlite",
+    "line-timing.sqlite",
     "projects/.context.sqlite3",
     "projects/dataset_index.sqlite3",
     "projects/{classification}/v2/catalog.sqlite",
@@ -151,6 +152,7 @@ def opener(data, folders, place):
     from backend.engine.job_store import JobStore
     from backend.engine.shared_accounts import AccountStore
     from backend.engine.shared_scheduler import ResourceLeases
+    from backend.line_timing import Recorder
 
     projects = data / "projects"
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(project_dir=str(projects))),
@@ -171,7 +173,16 @@ def opener(data, folders, place):
         with region_drafts.draft_store(request) as (db, *_):
             yield db
 
+    @contextmanager
+    def timing():
+        # The production recorder keeps this WAL connection between commits.
+        with timed:
+            yield timed
+
     path = data / place.format(**folders)
+    if place == "line-timing.sqlite":
+        timed = Recorder()._store(path)
+        return timing
     return {
         "assistant/assistant.sqlite": lambda: assistant,
         "projects/{classification}/v2/line-decisions.sqlite":
