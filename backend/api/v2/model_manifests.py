@@ -18,6 +18,12 @@ from . import store
 from .errors import ApiV2Error
 
 
+# What a staged classification input holds. It is part of the manifest, so an input staged before photos were turned
+# upright has another digest and is never reused, and a model can say which pixels it was trained on.
+PIXELS = "inputPixels"
+UPRIGHT = "upright"
+UPRIGHT_COPIES = "upright"
+
 _pins = Counter()
 _pin_lock = threading.Lock()
 
@@ -83,6 +89,38 @@ def preserve(project, photo, *, source=None):
     return dest
 
 
+def upright_copy(original):
+    """The file a training input holds for a sealed original: the original itself, or for a photo that carries an
+    orientation (EXIF) one lossless upright copy without it, shared by every training input that needs it."""
+    from PIL import Image, ImageOps
+
+    from .evaluation_orientation import turned
+
+    original = Path(original)
+    dest = original.parents[2] / UPRIGHT_COPIES / original.parent.name / original.name
+    if dest.is_file():
+        return dest
+    try:
+        if not turned(original):
+            return original
+        with Image.open(original) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+    except (OSError, SyntaxError):
+        return original  # Not an image that can be read here: training reports it, as before.
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # A new image carries neither the orientation nor any other metadata of the original.
+    image.info.clear()
+    with tempfile.NamedTemporaryFile(dir=dest.parent) as tmp:
+        image.save(tmp, format="PNG", compress_level=1)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        try:
+            os.link(tmp.name, dest)
+        except FileExistsError:
+            pass  # A concurrent training wrote the same copy.
+    return dest
+
+
 def seal_legacy_photo(project, photo):
     source = store.photo_path(project, photo)
     root = store.v2_dir(project)
@@ -115,6 +153,8 @@ def freeze(project, state, options, *, edit_baseline=None):
                   for pid, photo in photos.items()}
         snapshot["photos"] = photos
     manifest = dict(version=1, task=project["task"], state=snapshot, options=options)
+    if project["task"] == "classification":
+        manifest[PIXELS] = UPRIGHT
     from .field_evidence import excluded_inputs, prior_field_inputs
     parent = ((options.get("config_overrides") or {}).get("advanced") or {}).get("warmStart")
     if parent:
@@ -173,7 +213,7 @@ def original(project, photo):
 _painted = {}  # both files of a painted copy with their stamps, and what it was painted with -> the answer
 
 
-def frozen_difference(project, photo, path, region, *, upright=False):
+def frozen_difference(project, photo, path, region, *, upright=False, staged=False):
     """Whether the frozen file at ``path`` is the photo that its manifest names: None, or what is not as it was,
     "photo" or "original". ``region``: the one of that manifest (``APPLIED``), never the project's of today.
 
@@ -185,6 +225,16 @@ def frozen_difference(project, photo, path, region, *, upright=False):
     from PIL import Image
     from .inspection_region import geometry, masked_photo
 
+    if staged and (not region or not geometry.has_mask(region)):
+        # Only tagged originals are staged as copies. A replacement of an unturned photo still fails by digest.
+        from .evaluation_orientation import turned
+        try:
+            if store.sha256_file(path) == photo["sha256"]:
+                # A tagged original substituted for an upright input has the right digest but the wrong pixels.
+                return "photo" if turned(path) else None
+            upright = turned(object_path(project, photo["sha256"]))
+        except (OSError, ValueError, SyntaxError):
+            return "photo"
     if not upright and (not region or not geometry.has_mask(region)):
         try:
             return None if store.sha256_file(path) == photo["sha256"] else "photo"
@@ -227,8 +277,9 @@ def recorded_photos(project, model_id):
         digest = json.loads(row[0]).get("manifestDigest") if row else None
         if not digest:
             return None
-        state = read(project, digest)["state"]
-        return state["photos"], state.get(APPLIED)
+        manifest = read(project, digest)
+        state = manifest["state"]
+        return state["photos"], state.get(APPLIED), manifest.get(PIXELS) == UPRIGHT
     except (ApiV2Error, OSError, ValueError, KeyError, sqlite3.Error):
         raise training_files.UnreadableRecord(
             "학습 입력 기록이 없거나 손상되어 평가하지 않았습니다. 다시 학습하십시오.") from None
@@ -262,7 +313,7 @@ def prove(project, model_id, pictures, listed=None):
             raise training_files.ChangedPicture(*changed)
         _refused.pop(key, None)
     known = recorded_photos(project, model_id)
-    photos, region = known or ({}, None)
+    photos, region, staged = known or ({}, None, False)
     by_file = {(store.photo_folder(photo), photo["file"]): photo for photo in photos.values() if photo.get("label")}
     listed = listed or {}
     for path, pid, name in pictures:
@@ -282,7 +333,7 @@ def prove(project, model_id, pictures, listed=None):
         upright = project["task"] == "segmentation" or (
             project["task"] == "detection" and written not in (None, photo["sha256"]))
         try:
-            changed = frozen_difference(project, photo, path, region, upright=upright)
+            changed = frozen_difference(project, photo, path, region, upright=upright, staged=staged)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise training_files.UnreadableRecord(UNREADABLE_REGION) from None
         if changed:
@@ -473,6 +524,9 @@ def collect(project, state, protected_source=None):
             shutil.rmtree(folder)
     for path in (root / "originals").glob("*/*"):
         if recorded is not None and path.name not in live:
+            path.unlink(missing_ok=True)
+    for path in (root / UPRIGHT_COPIES).glob("*/*"):
+        if path.stat().st_nlink < 2:  # No kept training input holds it any more.
             path.unlink(missing_ok=True)
 
 

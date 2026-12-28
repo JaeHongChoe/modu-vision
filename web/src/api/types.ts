@@ -9,6 +9,8 @@ import type {
   EvaluationCharts,
   EvaluationFilesNotice,
   EvaluationOrientation,
+  EvaluationRequired,
+  HeldOutOutlook,
   InputIssues,
   InputIssueSample,
   LabelQueue,
@@ -520,6 +522,12 @@ export interface TrainingPlan {
   singleReason?: SingleReason;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
+  /** 첫 학습 전에 시험 사진이 되는 불량 수와 필요한 수 */
+  heldOutOutlook?: HeldOutOutlook;
+  /** 기본 학습이 합격선을 정할 수 없는 모델을 만들 때의 한 문장 */
+  passLineNotice?: string;
+  /** 자동 비교의 다른 후보만 그런 모델일 때의 한 문장 */
+  comparisonPassLineNotice?: string;
   labelChecks?: TrainingLabelChecks;
   evaluationSample?: EvaluationSample | null;
   initializationWarning?: string;
@@ -743,6 +751,8 @@ export interface Results {
   evaluationOrientation?: EvaluationOrientation | null;
   /** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때만 있다. */
   evaluationFiles?: EvaluationFilesNotice | null;
+  /** 저장된 평가의 수치가 검사 성능이 아니다. 다시 평가해 위 안내가 없어진 뒤에도 남는다. */
+  evaluationRequired?: EvaluationRequired | null;
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;
@@ -909,6 +919,13 @@ export class GoodLabelWaiting extends ApiError {
     readonly unsettledMisses: number,
   ) {
     super('good_label_waiting', message);
+  }
+}
+
+/** 운영에 지정할 수 없는 모델이 되는 시작을 확인 없이 요청해 거절했다: 확인하고 다시 시작할 수 있다 */
+export class ConfirmationRequired extends ApiError {
+  constructor(readonly blocker: DesignationBlocker) {
+    super('confirmation_required', `${blocker.message} ${blocker.howToRegister}`);
   }
 }
 

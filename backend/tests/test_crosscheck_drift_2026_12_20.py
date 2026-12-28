@@ -334,6 +334,7 @@ def test_same_detection_scores_look_shifted(tmp_path, monkeypatch):
     samples = [["", [], "val", str(i), str(i)] for i in range(len(scores))]
     (tmp_path / "getitune-input.json").write_text(json.dumps({"rows": samples}))
     detector = SimpleNamespace(root=tmp_path, meta={}, overflow_score=None,
+                               evaluation_rows=lambda cohort: dict(rows=[r for r in samples if r[2] == cohort]),
                                saved_evaluation=lambda *_: {"validationScores": [(False, s, None) for s in scores]})
     monkeypatch.setattr(getitune_detection, "Detector", lambda *_: detector)
     monkeypatch.setattr(routes, "_model", lambda *_: {})

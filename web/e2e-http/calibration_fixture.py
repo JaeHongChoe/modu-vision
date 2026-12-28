@@ -56,13 +56,13 @@ def deleted_review(project, now, receipt):
 
 
 def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, paused=False, conflict=False,
-         deleted=False, caught=False, one_pass=False):
+         deleted=False, caught=False, one_pass=False, held_out=False):
     from backend.tests.test_operating_model import mark_designated
 
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
-        project_id = classification(api, project_dir, caught=caught)
+        project_id = classification(api, project_dir, caught=caught, held_out=held_out)
     finally:
         api.close()
     project = project_of(project_dir, project_id)
@@ -120,4 +120,5 @@ elif __name__ == "__main__":
                                        only_good="--good" in sys.argv, perfect="--perfect" in sys.argv,
                                        deleted="--deleted-review" in sys.argv,
                                        paused="--paused" in sys.argv, conflict="--conflict" in sys.argv,
-                                       caught="--caught" in sys.argv, one_pass="--one-pass" in sys.argv), model=MODEL)))
+                                       held_out="--held-out" in sys.argv, caught="--caught" in sys.argv,
+                                       one_pass="--one-pass" in sys.argv), model=MODEL)))

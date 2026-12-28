@@ -14,6 +14,7 @@ import type {
   TrainingLabelChecks,
 } from '../generated';
 import type {
+  HeldOutOutlook,
   EffectiveAccess,
   InputIssueSample,
   InputIssues,
@@ -137,6 +138,9 @@ export interface ServerEstimate {
   singleReason?: SingleReason | null;
   largePhotos?: LargePhotoEstimate | null;
   evaluationSample?: EvaluationSample | null;
+  heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
+  comparisonPassLineNotice?: string | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;
@@ -247,6 +251,7 @@ export interface ServerEvaluation {
   explanationPhotos?: ModelResultsResponse['explanationPhotos'];
   /** 저장한 평가가 검사와 다른 방향으로 읽은 사진 (이전에 평가한 분류 모델에만) */
   evaluationOrientation?: ModelResultsResponse['evaluationOrientation'];
+  evaluationRequired?: ModelResultsResponse['evaluationRequired'];
 }
 
 export interface ServerJudgment {

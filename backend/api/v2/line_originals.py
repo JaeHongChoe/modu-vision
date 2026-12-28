@@ -1442,13 +1442,35 @@ def left_out(directory):
     """The photos a backup leaves out, whichever folder their file lies in: those of which every decision is, at this
     moment, an automatic pass. A photo that a person decided or took back is backed up."""
     names = _names(directory, PASSES) | _names(directory, REVIEW)
-    passed, other = set(), set()
-    try:
-        for _, digest, word, _ in _walk(directory) if names else ():
-            if digest in names:
-                (passed if word == PASSED else other).add(digest)
-    except Unread:
+    if not names:
         return set()
+    from . import decision_records, pass_stops, restored_passes
+    from .approval_revision import previewing
+
+    passed, other = set(), set()
+    reading = previewing.set(True)
+    try:
+        project = decision_records._manifest(directory)
+        with decision_records.preview_connection(directory) as db:
+            stops = pass_stops.Stops(project, store.metadata(project)[0], db)
+            marked = db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone()
+            for identifier, digest, word, _ in _walk(directory):
+                if digest not in names or digest in other:
+                    continue
+                if word != PASSED or marked and restored_passes.held(db, identifier):
+                    other.add(digest)
+                    continue
+                row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+                item = row and record_recovery.readable(row[0])
+                if (not item or item.get("photoHash") != digest or item.get("verdict") != "합격"
+                        or stops.reason(item, to_line=True)):
+                    other.add(digest)
+                else:
+                    passed.add(digest)
+    except (Unread, decision_records.CannotTell, ApiV2Error, sqlite3.Error, OSError, *decision_records.ODD):
+        return set()
+    finally:
+        previewing.reset(reading)
     return passed - other
 
 

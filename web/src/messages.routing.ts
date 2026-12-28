@@ -8,6 +8,10 @@ import { calibrationReasons, evaluationName } from './messages.calibration';
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const estimate = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 
+/** 회전 박스 모델(RF-DETR)의 자동 합격 보류: 학습 방식이나 근거가 아니라 모델 종류 때문이라 풀리지 않는다. */
+export const rotatedPassNotOffered =
+  '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.';
+
 /** 모델의 최상위 이름표와 판정 기준의 합격 후보를 구분한다. 두 수는 같은 묶음에서 읽는다. */
 export const classReview = {
   errors: '불량을 양품으로 오분류',
@@ -126,6 +130,7 @@ export const routing = {
     `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`,
   classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
+  validationExcluded: '필요한 장수에는 독립 시험 사진만 세며 검증 사진은 포함하지 않습니다.',
   storedLine: (defects: number, minimum: number, missed: number) =>
     `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
   storedNeed: (needed: number) =>

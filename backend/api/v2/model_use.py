@@ -117,6 +117,7 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         return answer({}, pretrained=pretrained)
     facts = result.get("evaluationFacts") or {}
     counts = {}
+    selection = None
     if task == "classification":
         split = result.get("split")
         counts = (validation.get({"test": "testCounts", "val": "counts"}.get(split)) or {})
@@ -126,13 +127,17 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         elif (count(facts.get("missed")) or 0) > (count(counts.get("missed")) or 0):
             counts = dict(defects=facts.get("defects"), missed=facts["missed"])
     else:
-        # Reports can list the test run while the displayed segmentation evaluation uses validation.
+        # Read the same frozen cohort as the evaluation, including segmentation test photos.
         photos = result.get("photos") or []
         if photos and task in ("segmentation", "anomaly") and policy.get("reviewThreshold") is not None:
-            split = "test" if task == "anomaly" and any(p.get("split") == "test" for p in photos) else "val"
+            split = "test" if any(p.get("split") == "test" for p in photos) else "val"
+            from .report_tables import rows_for_model
             if not rows or rows[0].get("split") != split:
-                from .report_tables import rows_for_model
                 rows, known = rows_for_model(project, None, dict(result, split=split), {}, {}, policy)
+            if split == "test":
+                selection, measured = rows_for_model(project, None, dict(result, split="val"), {}, {}, policy)
+                if not measured:
+                    selection = None
         threshold = policy.get("reviewThreshold")
 
         def own(row):
@@ -142,15 +147,27 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                 return anomaly.score_decision(row.get("score"), threshold, policy["defectThreshold"], suspended=False)
             return row.get("verdictAtThreshold")
 
-        calls = [(row.get("defective"), own(row)) for row in rows] if known else []
-        if calls and all(type(d) is bool and v in ("OK", "NG", "REVIEW") for d, v in calls):
-            counts = dict(total=len(calls), good=sum(not d for d, _ in calls), defects=sum(d for d, _ in calls),
-                          missed=calls.count((True, "OK")), rejected=calls.count((False, "NG")),
-                          reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
-        elif facts.get("missed"):
+        def measured_counts(part):
+            calls = [(row.get("defective"), own(row)) for row in part]
+            if not calls or not all(type(d) is bool and v in ("OK", "NG", "REVIEW") for d, v in calls):
+                return {}
+            return dict(total=len(calls), good=sum(not d for d, _ in calls), defects=sum(d for d, _ in calls),
+                        missed=calls.count((True, "OK")), rejected=calls.count((False, "NG")),
+                        reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
+
+        counts = measured_counts(rows) if known else {}
+        if not counts and facts.get("missed"):
             counts = dict(defects=facts.get("defects"), missed=facts["missed"])
-    return answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
-                  pretrained=pretrained, blocked=blocked)
+        if selection:
+            selection = measured_counts(selection)
+    use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
+                 pretrained=pretrained, blocked=blocked)
+    # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
+    if selection and selection.get("missed") and use["code"] != "not_usable":
+        other = answer(selection, sample=sample)
+        if other["code"] == "not_usable" or not use["missed"]:
+            return dict(other, sentence="검증 사진에서 확인한 결과입니다. " + other["sentence"])
+    return use
 
 
 def other_files(project, model_id, entry=None):
@@ -169,7 +186,8 @@ def display(project, state, model_id, result, policy, rows, known):
 
     if use := other_files(project, model_id):
         return use
-    if model_binding.stopped(project, model_id, state):
+    from . import evaluation_orientation
+    if model_binding.stopped(project, model_id, state) or not evaluation_orientation.stands(project, model_id):
         return None
     return from_evaluation(project, result, policy, rows, known,
                            sample=bool(project.get("project_dir") and sample_owner(project)))
@@ -187,7 +205,8 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
         return use
     try:
         if project["task"] == "classification":
-            if (state.get("normalLabelRequired") or store.normal_names(state) != store.normal_names(recorded)
+            from . import evaluation_orientation
+            if (not evaluation_orientation.stands(project, model, entry) or state.get("normalLabelRequired") or store.normal_names(state) != store.normal_names(recorded)
                     or inspection_region.digest_of(state.get(inspection_region.KEY)) !=
                     inspection_region.digest_of(recorded.get(inspection_region.APPLIED))):
                 return None
@@ -214,52 +233,24 @@ class EvaluationSample(BaseModel):
 
 
 def evaluation_sample(project, state):
-    """Preview the regular training split on copies. A box or mask is evidence for one photo."""
-    from . import anomaly, designation, detection, missed_evidence, routes, store, verdict
+    return evaluation_plan(project, state)["evaluationSample"]
+
+
+def evaluation_plan(project, state):
+    """Training and the photo page count the same eligible photos, including unsettled misses."""
+    from . import designation, missed_evidence, splits
     from .errors import ApiV2Error
 
     task = project["task"]
+    empty = dict(evaluationSample=None, heldOutOutlook=None)
     if task not in ("classification", "anomaly", "detection", "segmentation"):
-        return None
-    # Training retains unresolved misses and the labels from before a pending correction.
+        return empty
     try:
         state = missed_evidence.trainable(project, missed_evidence.overlay(project, state))
     except ApiV2Error:
-        return None
-    photos = state["photos"]
-    if not photos or any(p.get("inputIssue") for p in photos.values()):
-        return None
-    # Classification keeps the split from each label save. Only a fresh draw needs mutable rows.
-    draw = task != "classification" or state.get("customSplit") or any(
-        p.get("label") and p.get("split") not in ("train", "val", "test") for p in photos.values())
-    preview = state
-    if draw:
-        photos = {pid: dict(p) for pid, p in photos.items()}
-        preview = dict(state, photos=photos)
-        try:
-            assigned = routes._prepare_split(project, preview, None)
-        except ApiV2Error:
-            return None  # A custom split with too few independent groups has no denominator yet.
-    if task in ("detection", "segmentation"):
-        checked = sorted((pid, p) for pid, p in photos.items() if p.get("reviewed"))
-        masks = task == "segmentation"
-        detection.assign_splits(checked, assigned, masks=masks)
-        split = "val"
-        rows = [bool(p["defectPixels" if masks else "boxes"]) for _, p in checked if p["split"] == split]
-    else:
-        if task == "classification":
-            good = verdict.project_normal_classes(store.all_labels(preview), preview)
-            if not good or state.get("normalLabelRequired"):
-                return None
-            if draw:
-                store.assign_splits(preview)
-        else:
-            good = {"good"}
-            for pid, split in (assigned or anomaly.partitions(photos)).items():
-                photos[pid]["split"] = split
-        labeled = [p for p in photos.values() if p.get("label")]
-        split = "test" if any(p.get("split") == "test" for p in labeled) else "val"
-        rows = [p["label"] not in good for p in labeled if p.get("split") == split]
-    defects = sum(rows)
-    return dict(split=split, defects=defects, good=len(rows) - defects, minimum=MIN_COMPARED,
-                passMinimum=designation.minimum_defects(state))
+        return empty
+    if any(p.get("inputIssue") for p in state["photos"].values()):
+        return empty
+    sample = {}
+    outlook = splits.held_out_outlook(task, state, sample=sample)
+    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED, passMinimum=designation.minimum_defects(state)) if sample else None, heldOutOutlook=outlook)

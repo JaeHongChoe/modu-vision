@@ -815,11 +815,27 @@ def lost_in_search(project, entry):
 
 
 def place_photo(original, dest, region):
-    """Put one training photo into a staged training input: masked when the region masks pixels."""
+    """Put one training photo into a staged training input as a person sees it: upright, and masked when the region
+    masks pixels. A photo without an orientation is the sealed original itself."""
     if region and geometry.has_mask(region):
         _masked_file(original, dest, region)
     else:
-        os.link(original, dest)
+        from .model_manifests import upright_copy
+        os.link(upright_copy(original), dest)
+
+
+def placed(original, staged, region):
+    """Whether a staged file still holds the picture ``place_photo`` puts there for this original."""
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(original) as opened, Image.open(staged) as found:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+            if region and geometry.has_mask(region):
+                image = geometry.mask_image(image, region)
+            return (found.getexif().get(274, 1) == 1 and found.size == image.size
+                    and found.convert("RGB").tobytes() == image.convert("RGB").tobytes())
+    except (OSError, ValueError, SyntaxError):
+        return False
 
 
 def training_source(project, state, source):

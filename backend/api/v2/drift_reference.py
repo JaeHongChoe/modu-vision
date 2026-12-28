@@ -174,9 +174,38 @@ def build(request, project, model_id):
         if not inputs:
             inputs, source = evaluation_inputs(project, state, [r.get("photoId") for r in rows]), "evaluation"
         from . import evaluation_orientation
-        if evaluation_orientation.required(project, model_id):
+        required = evaluation_orientation.required(project, model_id)
+        if required:
             rows = []  # scores of photos read another way than inspection reads them are no reference for it
-        return from_rows(project["task"], rows, policy, inputs, model_id=model_id, input_source=source)
+        reference = from_rows(project["task"], rows, policy, inputs, model_id=model_id, input_source=source)
+        if required:
+            reference["notes"] = ["orientation_check" if required.get("checking") else "orientation_unproven"]
+        return reference
     except Exception:
         logger.warning("Drift reference unavailable for %s", model_id, exc_info=True)
         return None
+
+
+def resume_if_waiting(request, project, reference):
+    # A check may have finished between reading the rows and committing the designation.
+    if "orientation_check" in (reference or {}).get("notes", []):
+        from . import evaluation_orientation
+        evaluation_orientation.schedule(project, app=request.app)
+
+
+def after_orientation(app, project):
+    """Rebuild only the same pending reference. A later designation or manual rebuild takes precedence."""
+    from . import drift_watch, inspection, store
+
+    state = store.metadata(project)[0]
+    model = state.get("activeModelId")
+    old = state.get(drift_watch.REFERENCE) or {}
+    if not model or old.get("modelId") != model or "orientation_check" not in old.get("notes", []):
+        return
+    updated = build(inspection.project_request(app, project), project, model)
+    if not updated or "orientation_check" in updated.get("notes", []):
+        return
+    with store.transaction(project) as fresh:
+        if fresh.get("activeModelId") == model and fresh.get(drift_watch.REFERENCE) == old:
+            fresh[drift_watch.REFERENCE] = updated
+            fresh.pop(drift_watch.WATCH, None)

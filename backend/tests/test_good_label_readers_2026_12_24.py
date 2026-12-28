@@ -18,7 +18,7 @@ CALLERS = {
         api/v2/missed_evidence.py:mistake_kinds
         api/v2/missed_evidence.py:shows_defect
         api/v2/missed_evidence.py:trainable
-        api/v2/model_use.py:evaluation_sample
+        api/v2/splits.py:held_out_outlook
         api/v2/routes.py:_reevaluate
         api/v2/routes.py:_rename_label
         api/v2/routes.py:_training_request
@@ -51,6 +51,8 @@ CALLERS = {
         api/v2/designation.py:_end_taken_names
         api/v2/field_learning.py:send_candidate
         api/v2/inspection_region.py:_normal_changed
+        api/v2/pass_line.py:before_default
+        api/v2/pass_line.py:before_training
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of
         api/v2/label_names.py:of_others

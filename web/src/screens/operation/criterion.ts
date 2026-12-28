@@ -57,12 +57,17 @@ export function readableCriterion(criterion: PassCriterion, modelId: string | nu
     if (overcalls != null && (!count(overcalls) || (total != null && overcalls > total - defects)))
       return false;
   }
+  // 모델 선택에 쓰지 않은 시험 사진으로 잰 평가만 기준을 충족한다. 서버의 판단(certification)과도 같아야 한다.
   const meets =
     !!facts &&
+    facts.split === 'test' &&
+    facts.criterion?.counted !== false &&
     facts.defects >= minimumDefects &&
+    !facts.selectionMissed &&
     !facts.missed &&
     !facts.missedLocations &&
     !facts.misclassifiedDefects;
+  if (criterion.certification && criterion.certification.met !== meets) return false;
   if ((rule === 'stored_evaluation') !== meets) return false;
   // 담당자 예외와 이전 설치의 허용은 어떤 유형에서도 더 이상 합격 기준이 아니다.
   return (rule === 'held' || rule === 'stored_evaluation') && !reason;

@@ -462,14 +462,29 @@ def _check_review(request, state, current=None):
 
 
 PERCENT_EVENT = "second_check_percent"
+# Entries a full history may lose, the first kind first: notes that anyone who inspects can cause at will (written here
+# by an earlier version; now they have a list of their own, explanation_access.NOTES), then the review assignments a
+# manager changes in daily work. Every other entry stays, also one a later version adds:
+# a change of role or of a setting is never pushed out. Line keys have their own record (line_keys.KEY_EVENTS).
+ORDINARY_EVENTS = ("map_during_second_check", "review_release", "review_takeover")
+
+
+def _trim(history):
+    """Drop the oldest ordinary entries of a full history, never the entry just written."""
+    for ordinary in ORDINARY_EVENTS:
+        excess = len(history) - HISTORY_LIMIT
+        if excess <= 0:
+            return
+        oldest = set([i for i, entry in enumerate(history[:-1])
+                      if isinstance(entry, dict) and entry.get("event") == ordinary][:excess])
+        history[:] = [entry for i, entry in enumerate(history) if i not in oldest]
 
 
 def audit(state, request, event, **details):
     history = state.setdefault("accessHistory", [])
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
-    if len(history) > HISTORY_LIMIT:
-        del history[:len(history) - HISTORY_LIMIT]
+    _trim(history)
 
 
 def check_new_user_projects(app, administrator, expected):

@@ -21,7 +21,7 @@ from . import live_copies
 
 def leave(data, outputs, row, look):
     asked = dict(run=row["run"], pid=row["pid"], snapshot=row["snapshot"], folder=row["output"], name=row["file"],
-                 exact=True, target=row["target"], look=look)
+                 exact=True, target=row["target"], look=look, seen={})
     project = dict(project_dir=str(Path(data) / "projects" / row["project"]), outputs=outputs)
     state, why, place = live_copies._bounded(project, asked, True)
     if state == live_copies.MISSING:
@@ -40,6 +40,9 @@ def main():
                 answer = leave(data, asked["outputs"], row, look)
             except Exception as exc:
                 answer = dict(state="stays", why=type(exc).__name__)
+            if not look:
+                # The single writer must finish this move before a receipt can make a restart skip it.
+                live_copies._recorder.submit(lambda: None).result()
             answers.write(json.dumps(dict(answer, id=row["id"])) + "\n")
             answers.flush()
             if not look:

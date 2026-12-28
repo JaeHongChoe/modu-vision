@@ -90,6 +90,10 @@ def changes(recorded, current):
 def replay(project, model, predict, output):
     counts = Counter(compared=0, changed=0, unavailable=0)
     for identifier, name, recorded, recorded_model, image in saved_photos(project):
+        if recorded is None:
+            counts["unavailable"] += 1
+            output(dict(record=identifier, unavailable="record_unreadable"))
+            continue
         item = dict(record=identifier, photo=name, modelId=model,
                     recordedModelId=(recorded or {}).get("modelId") or recorded_model,
                     recordedDecision=(recorded or {}).get("decision"))

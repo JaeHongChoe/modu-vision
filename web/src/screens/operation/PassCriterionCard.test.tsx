@@ -60,7 +60,7 @@ describe('운영 현황의 저장 평가', () => {
     expect(html).not.toContain('비교하고 한 장도 놓치지 않아야 합니다.');
   });
   it('대조할 수 없는 장수와 근거가 있는 저장 평가를 구별한다', () => {
-    const incomplete = { defects: 30, missed: 0, missedLocations: 0 };
+    const incomplete = { split: 'test' as const, defects: 30, missed: 0, missedLocations: 0 };
     for (const entry of [
       { minimumDefects: null },
       { minimumDefects: Number.MAX_SAFE_INTEGER + 1 },
@@ -91,6 +91,56 @@ describe('운영 현황의 저장 평가', () => {
       expect.soft(html).not.toContain('담당자 서면 예외 허용');
     }
     expect(view({ rule: 'stored_evaluation', facts: incomplete }, null)).toContain('대조');
+  });
+  it('검증 사진으로 잰 평가는 놓친 불량이 없어도 기준을 충족하지 않고 그 까닭을 적는다', () => {
+    const notice =
+      '모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. 독립 시험 불량은 0장이며 최소 30장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 30장 이상 모인 뒤 새로 학습해 주십시오.';
+    const facts = { split: 'val' as const, defects: 90, missed: 0, missedLocations: 0 };
+    const held = view({
+      facts,
+      certification: { met: false, reason: 'validation_only', notice },
+    });
+    expect(held).toContain('검증 사진');
+    expect(held).toContain(notice);
+    expect(held).not.toContain('저장 평가 기준 충족');
+    // 이전 서버가 검증 사진을 근거로 충족했다고 답하면 그대로 보이지 않는다.
+    expect(view({ rule: 'stored_evaluation', facts })).toContain('대조할 수 없습니다.');
+    const met = { rule: 'stored_evaluation' as const, facts: { ...facts, split: 'test' as const } };
+    expect(view({ ...met, certification: { met: true, cohort: 'test' } })).toContain(
+      '저장 평가 기준 충족',
+    );
+    for (const broken of [
+      { ...met, facts: { ...met.facts, selectionMissed: 1 } },
+      { ...met, certification: { met: false, reason: 'too_few' as const } },
+    ])
+      expect(view(broken)).toContain('대조할 수 없습니다.');
+  });
+  it('현재 판정 기준에서 다시 계산했거나 아직 측정하지 않은 평가는 그 사실을 적는다', () => {
+    const facts = { split: 'test' as const, defects: 40, missed: 0, missedLocations: 0 };
+    const criterion = { measured: 0.5, inUse: 0.4, counted: true };
+    const basis = '저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다.';
+    const met = view({
+      rule: 'stored_evaluation',
+      facts: { ...facts, criterion },
+      certification: { met: true, cohort: 'test', basis },
+    });
+    expect(met).toContain('저장 평가 기준 충족');
+    expect(met).toContain(basis);
+    const notice = '저장 평가는 판정 기준 50%에서 측정했고 현재 판정 기준은 40%입니다.';
+    const held = view({
+      facts: { ...facts, criterion: { ...criterion, counted: false } },
+      certification: { met: false, cohort: 'test', reason: 'other_criterion', notice },
+    });
+    expect(held).toContain(notice);
+    expect(held).not.toContain('저장 평가 기준 충족');
+    expect(held).not.toContain('대조할 수 없습니다.');
+  });
+  it('이름표를 고친 뒤 다시 평가한 모델은 근거로 쓰지 않는 까닭을 적는다', () => {
+    const notice =
+      '이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. 새로 학습하면 다시 판단합니다.';
+    expect(
+      view({ facts: null, certification: { met: false, reason: 'reevaluated', notice } }),
+    ).toContain(notice);
   });
   it('이전 설치에서 저장한 큰 장수는 서버가 보낸 십진수 원문 없이는 표시하지 않는다', () => {
     const saved = { minimumDefects: 2 ** 53, minimumDefectsExact: '9007199254740993' };
@@ -134,7 +184,7 @@ describe('운영 현황의 저장 평가', () => {
       { rule: 'legacy_allowance' as const, exceptionEnabled: true },
       {
         rule: 'stored_evaluation' as const,
-        facts: { split: 'val' as const, defects: 30, missed: 0, missedLocations: 0 },
+        facts: { split: 'test' as const, defects: 30, missed: 0, missedLocations: 0 },
         exceptionEnabled: true,
         exceptionReason: '두 번째 확인',
       },

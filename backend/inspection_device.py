@@ -22,6 +22,8 @@ import subprocess
 import sys
 import threading
 
+import tempfile
+
 STATE = "inspection-device.json"
 TOLERANCE = 1e-4
 
@@ -94,6 +96,26 @@ def preload():
             ort.preload_dlls(cuda=True, cudnn=True, msvc=False)
         except Exception:  # Missing libraries surface again, with their name, when the session opens.
             pass
+
+
+def check_cudnn(pin):
+    """Check the library selected by the same loader as inspection, including system overrides."""
+    import ctypes
+    from importlib.metadata import version
+
+    owner, expected = pin.split("==")
+    major, minor, patch = map(int, expected.split(".")[:3])
+    preload()
+    try:
+        get_version = ctypes.CDLL("libcudnn.so.9").cudnnGetVersion
+        get_version.restype = ctypes.c_size_t
+        loaded = get_version()
+    except (OSError, AttributeError) as exc:
+        raise SystemExit(f"검사용 cuDNN을 불러오지 못했습니다. {exc}") from exc
+    if version(owner) != expected or loaded != major * 10000 + minor * 100 + patch:
+        raise SystemExit(f"검사용 cuDNN 버전이 다릅니다. 설치 기준 {pin}, 불러온 버전 번호 {loaded}. "
+                         "라이브러리 검색 경로를 확인한 뒤 다시 설치하십시오.")
+    print(f"검사용 cuDNN 확인 완료 ({owner} {expected}, 버전 번호 {loaded})")
 
 
 def probe(environ=None):
@@ -209,10 +231,10 @@ def write(data, result):
 
     path = state_path(data)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    scratch = path.with_suffix(".tmp")
-    scratch.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.chmod(scratch, 0o600)
-    os.replace(scratch, path)
+    # A new file under a random name (mode 600): a link left at a fixed name would be written through.
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as scratch:
+        scratch.write(json.dumps(result, ensure_ascii=False, indent=1))
+    os.replace(scratch.name, path)
 
 
 def main(argv=None):

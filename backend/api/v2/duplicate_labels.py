@@ -5,8 +5,11 @@ good. So does the same picture saved again (identical pixels in a different file
 the hash of its decoded pixels (``pixelSha256``), and equal pixels count as the same photo. Two photos are the same
 picture when their file hashes are equal or their pixel hashes are: a photo stored without a pixel hash (an earlier
 version, the re-index, the sample project) is still recognized by its bytes, and the missing hashes are filled in
-in the background (``fill_pixel_hashes``). A copy that was resized, cropped or compressed again has other pixels and
-is not recognized (a similar photo is a different photo here).
+in the background (``fill_pixel_hashes``). The pixels are the upright ones, the picture a person and a model see, so a
+photo that carries an orientation (EXIF) and its copy saved upright without one are the same picture. Hashes stored
+before that rule described the pixels as stored; for photos that carry an orientation the upright hash is added once
+per project beside the photo records (``uprightPixels``), and the records themselves stay as they are. A copy that was
+resized, cropped or compressed again has other pixels and is not recognized (a similar photo is a different photo here).
 The photo list marks such copies (``duplicateOf``); the duplicate screen lets a person keep one of each pair.
 """
 import hashlib
@@ -21,6 +24,7 @@ from pydantic import BaseModel
 from .errors import ApiV2Error
 
 LISTED = 20
+UPRIGHT = "uprightPixels"
 
 
 class DuplicateGroup(BaseModel):
@@ -36,8 +40,10 @@ class DuplicateConflicts(BaseModel):
 
 
 def pixel_digest(image):
-    """Hash of the decoded pixels, independent of the file format and of how the file was compressed."""
-    rgb = image.convert("RGB")
+    """Hash of the upright decoded pixels, independent of the file format and of how the file was compressed."""
+    from PIL import ImageOps
+
+    rgb = ImageOps.exif_transpose(image).convert("RGB")
     return hashlib.blake2b(f"{rgb.size[0]}x{rgb.size[1]}".encode() + rgb.tobytes(), digest_size=20).hexdigest()
 
 
@@ -53,10 +59,13 @@ def same_pictures(state):
             pid = parent[pid]
         return pid
 
-    seen = {}
+    seen, upright = {}, (state.get(UPRIGHT) or {}).get("hashes") or {}
     for pid, photo in ordered:
         for kind in ("sha256", "pixelSha256"):
-            if digest := photo.get(kind):
+            digest = photo.get(kind)
+            if kind == "pixelSha256":
+                digest = upright.get(photo.get("sha256")) or digest
+            if digest:
                 other = seen.setdefault((kind, digest), pid)
                 if other != pid:
                     parent[find(pid)] = find(other)
@@ -107,7 +116,8 @@ FILL_BATCH = 100
 
 
 def fill_pixel_hashes(project, stop=None):
-    """Give every photo stored without a pixel hash the hash of its decoded pixels. Returns how many were filled.
+    """Give every photo stored without a pixel hash the hash of its decoded pixels, and every photo that carries an
+    orientation its upright hash (once per project). Returns how many were filled.
 
     The hash is read from the stored file, and only when that file still has the recorded file hash (a changed file
     keeps its record as it is). It is written in small batches under the project lock, never while reading files, and
@@ -121,6 +131,10 @@ def fill_pixel_hashes(project, stop=None):
     state = store.read_state(project)
     todo = [(pid, photo["sha256"], store.photo_path(project, photo)) for pid, photo in state["photos"].items()
             if photo.get("sha256") and not photo.get("pixelSha256") and photo.get("file")]
+    # Photos hashed before the upright rule. The marker is set only when every one of them could be answered.
+    checked = (state.get(UPRIGHT) or {}).get("checked", False)
+    stored = {} if checked else {photo["sha256"]: store.photo_path(project, photo) for photo in state["photos"].values()
+                                 if photo.get("sha256") and photo.get("pixelSha256") and photo.get("file")}
     filled = 0
     for start in range(0, len(todo), FILL_BATCH):
         found = {}
@@ -145,7 +159,41 @@ def fill_pixel_hashes(project, stop=None):
                         filled += 1
         if stop is not None and stop.is_set():
             break
+    if not checked:
+        filled += _add_upright_hashes(project, stored, stop)
     return filled
+
+
+def _add_upright_hashes(project, stored, stop):
+    """Read the header of each photo once and decode only those that carry an orientation."""
+    from PIL import Image
+
+    from . import model_manifests, store
+    from .evaluation_orientation import turned
+
+    known = (store.metadata(project)[0].get(UPRIGHT) or {}).get("hashes") or {}
+    found, complete = {}, True
+    for digest, path in stored.items():
+        if stop is not None and stop.is_set():
+            complete = False
+            break
+        if digest in known:
+            continue
+        try:
+            if turned(path):
+                data = path.read_bytes()
+                if model_manifests.digest_bytes(data) != digest:
+                    raise ValueError("the file is not the recorded one")
+                with Image.open(io.BytesIO(data)) as image:
+                    found[digest] = pixel_digest(image)
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            complete = False
+    if found or complete:
+        with store.transaction(project) as current:
+            kept = current.setdefault(UPRIGHT, dict(hashes={}, checked=False))
+            kept["hashes"].update(found)
+            kept["checked"] = complete
+    return len(found)
 
 
 def start_filling(app):

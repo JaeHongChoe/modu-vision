@@ -10,20 +10,33 @@ import { FormError } from '../../components/FormError';
 import { record as M } from '../../messages.record';
 import { stageText } from './ModelRecord';
 
-/** 저장한 평가가 방향 정보가 있는 사진을 검사와 다르게 읽었을 때: 사유 한 문장과 다시 평가 단추 */
+/**
+ * 방향 정보가 있는 사진을 검사와 다르게 읽은 모델의 안내 하나.
+ * 평가 사진 문단은 다시 평가하면 없어지고, 학습 사진 문단은 새로 학습할 때까지 남는다.
+ */
 export function EvaluationOrientationNotice({
   projectId,
   modelId,
   facts,
+  readOnly = false,
 }: {
   projectId: string;
   modelId: string | null;
   facts: EvaluationOrientation;
+  /** 다시 평가할 권한이 없는 역할: 문장만 보인다 */
+  readOnly?: boolean;
 }) {
+  const { status } = facts;
+  const again = status !== 'unaffected' && !facts.checking;
   return (
     <div className="warn result-notice" role="status" data-testid="evaluation-orientation">
-      <p>{M.orientation(facts)}</p>
-      {facts.canReevaluate && <Reevaluate projectId={projectId} modelId={modelId} />}
+      {status !== 'unaffected' && <p>{M.orientation({ ...facts, status })}</p>}
+      {facts.training && !(facts.checking && facts.training.checking) && (
+        <p>{M.orientationTraining(facts.training)}</p>
+      )}
+      {again && !readOnly && facts.canReevaluate && (
+        <Reevaluate projectId={projectId} modelId={modelId} />
+      )}
     </div>
   );
 }

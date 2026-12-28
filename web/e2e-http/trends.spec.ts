@@ -583,7 +583,8 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     data.passCriterion = {
       ...data.passCriterion,
       rule: 'stored_evaluation',
-      facts: { defects: 120, missed: 0 },
+      facts: { split: 'test', defects: 120, missed: 0 },
+      certification: { met: true, cohort: 'test', reason: null, notice: null },
     };
     await route.fulfill({ response, json: data });
   });
@@ -608,7 +609,12 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
         exceptionReason: '다른 기준',
       },
     },
-    { passCriterion: { rule: 'stored_evaluation', facts: { defects: 121, missed: 0 } } },
+    {
+      passCriterion: {
+        rule: 'stored_evaluation',
+        facts: { split: 'test', defects: 121, missed: 0 },
+      },
+    },
     {
       reason: 'miss_bound_exceeded',
       autoOkOverride: { actor: '담당자', at: 1, writtenReason: '시험' },

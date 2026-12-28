@@ -336,7 +336,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     from .model_manifests import preserve
     import tempfile
     import shutil
-    from .detection import assign_splits, signature, split_signature
+    from .detection import assign_state, signature, split_signature
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
     root = store.v2_dir(project) / ("model-input-segmentation-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
@@ -349,7 +349,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
         classes = sorted(set(classes) | {synthetic_class})
         root = root.with_name(root.name+"-"+hashlib.sha256(synthetic_class.encode("utf-8")).hexdigest()[:20])
     require_classes(classes)
-    assign_splits(checked, assigned, masks=True)
+    assign_state(state, checked, assigned, masks=True)
     if not any(p["split"] == "val" for _, p in checked):
         raise ApiV2Error(422, "not_enough_groups", "학습과 별도로 검증할 사진 묶음이 필요합니다.")
     if assigned is None:

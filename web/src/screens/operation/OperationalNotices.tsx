@@ -1,3 +1,4 @@
+import { RestoredPasses } from './RestoredPasses';
 import { LedgerLossNotice } from './LedgerLossNotice';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { useRejectSafetyNotice } from './RejectSafetyNotice';
@@ -97,6 +98,8 @@ export function OperationalNotices({
   const line = current?.upgradedLinePasses;
   const legacy = current?.legacyHistoryHeld;
   const loss = current?.ledgerLoss;
+  const reentry = current?.receiverReentry;
+  const restored = current?.restoredPasses;
   const heldNotices = status.data?.heldNotices;
   const inspect = operatePath(project.id, 'inspect');
 
@@ -320,6 +323,29 @@ export function OperationalNotices({
           {M.backupSchedule.link}
         </Link>,
       ),
+    reentry &&
+      warning(
+        'receiverReentry',
+        M.receiverReentry.title,
+        reentry.heldCount,
+        M.receiverReentry.body(reentry.message, reentry.heldCount, admin),
+        admin && (
+          <Link
+            className="link"
+            to={`/admin/line-keys?project=${encodeURIComponent(project.id)}#webhook-title`}
+          >
+            {M.receiverReentry.link}
+          </Link>
+        ),
+      ),
+    restored && {
+      key: 'restored',
+      title: M.restoredPasses.title,
+      count: restored.count,
+      render: (compact) => (
+        <RestoredPasses projectId={project.id} held={restored} compact={compact} />
+      ),
+    },
     heldNotices && {
       key: 'held',
       title: copy.heldTitle,

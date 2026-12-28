@@ -359,6 +359,7 @@ class WatchReference(BaseModel):
     builtAt: str
     evaluationPhotos: int
     scorePhotos: int
+    orientationNote: str | None = None
     inputPhotos: int
     inputSource: Literal["training", "evaluation"] | None
 
@@ -417,6 +418,9 @@ def _watch(project, request, state):
         logger.exception("Drift assessment unavailable")
         model, reference, result, rows = routes.active_model(project, state), None, None, []
         issues = ["calculation"]
+    notes = (reference or {}).get("notes", [])
+    orientation_note = ("사진 방향을 확인하는 동안 점수와 판정 비율의 비교를 보류합니다." if "orientation_check" in notes else
+                        "평가 사진 방향을 확인할 수 없어 점수와 판정 비율을 비교하지 않았습니다." if "orientation_unproven" in notes else None)
     if state.get(watch.PENDING):
         issues.append("notice")
     stored = state.get(watch.WATCH) or {}
@@ -427,7 +431,7 @@ def _watch(project, request, state):
         status = "no_model"
     elif hold:
         status = "held"
-    elif "calculation" in issues:
+    elif "calculation" in issues or orientation_note:
         status = "incomplete"
     elif reference is None:
         status = "no_reference"
@@ -455,7 +459,7 @@ def _watch(project, request, state):
             and set(hold["measures"]) <= {m["key"] for m in measures if m["level"] == 0}),
         measures=[{k: v for k, v in m.items() if k != "chart"} for m in measures], chart=chart,
         settings=watch.settings(state), canManage=_can_manage(state, request),
-        reference=dict(builtAt=reference["builtAt"], evaluationPhotos=reference.get("evaluationPhotos", 0),
+        reference=dict(builtAt=reference["builtAt"], orientationNote=orientation_note, evaluationPhotos=reference.get("evaluationPhotos", 0),
                        scorePhotos=(reference.get("score") or {}).get("m", 0),
                        inputPhotos=max((v.get("m", 0) for v in inputs.values() if isinstance(v, dict)), default=0),
                        inputSource=reference.get("inputSource")) if reference else None,
@@ -529,4 +533,5 @@ def build_drift_reference(project_id: str, request: Request) -> DriftWatch:
         fresh[watch.REFERENCE] = reference
         fresh.pop(watch.WATCH, None)
     _write(project, request, change)
+    drift_reference.resume_if_waiting(request, project, reference)
     return _watch(project, request, model_state(project))

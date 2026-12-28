@@ -23,6 +23,7 @@ PASS_STATUS = {
 }
 HELD_REASONS = {
     "scratch_initialization": "사전 학습 파일 없이 만든 모델입니다.",
+    "rotated_pass_not_offered": "회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.",
     "insufficient_localization": "검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못했습니다.",
     "miss_bound_exceeded": "현재 근거로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없습니다.",
     "independent_defect_missed": "따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.",
@@ -50,6 +51,7 @@ CUTOFF_REMEDY = {
     None: "사진을 늘려도 자동 합격은 열리지 않습니다.",
 }
 FILE_FIRST = "서버에 이 모델의 사전 학습 파일이 없으므로 관리자가 먼저 설치해야 합니다."
+LEARNED = "학습 사진 방향"
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
 MODEL_DECISION = "운영 판정 (표본 확인 전)"
 MODEL_SCOPE = "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다."
@@ -530,8 +532,15 @@ def stored_line(criterion, *, counted=True):
     if facts is not None:
         facts = stored_values.evaluation(facts)
     minimum = (criterion or {}).get("minimumDefects") if counted else None
+    answer = (criterion or {}).get("certification") or {}
+    notice = answer.get("notice")
+    if not counted and answer.get("reason") in ("validation_only", "too_few"):
+        from . import designation
+        # Additional test photos cannot give this model a pass cutoff.
+        notice = designation.VALIDATION_ONLY.strip() if answer["reason"] == "validation_only" else None
+    why = " ".join(text for text in (notice, answer.get("basis")) if text)
     if not facts:
-        return "자동 합격 기준에 쓸 평가 기록이 없습니다."
+        return why or "자동 합격 기준에 쓸 평가 기록이 없습니다."
     need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
     if stored_values.marks(facts):
         return "저장 평가 수치 기록 없음 · " + stored_values.MESSAGE
@@ -542,7 +551,7 @@ def stored_line(criterion, *, counted=True):
             need = f" · 기준: 최소 {minimum}장, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
     if facts.get("missedLocations") is not None:
         line += f" · 위치를 찾지 못한 불량 사진 {facts['missedLocations']:,}장"
-    return line + need
+    return line + need + (f" · {why}" if why else "")
 
 
 def exception_rows(policy, criterion, person):
@@ -566,6 +575,10 @@ def stored_bar(criterion):
         facts = stored_values.evaluation(facts)
     minimum = (criterion or {}).get("minimumDefects")
     if not facts or not minimum or stored_values.marks(facts):
+        return Bar("저장 평가 불량", [], text="기록 없음")
+    if ((criterion or {}).get("certification") or {}).get("reason") == "validation_only":
+        return Bar("저장 평가 불량", [], text="검증 사진으로 측정 · 근거 제외")
+    if ((criterion or {}).get("certification") or {}).get("reason") == "other_criterion":
         return Bar("저장 평가 불량", [], text="기록 없음")
     defects, missed = facts["defects"], facts["missed"]
     return Bar("저장 평가 불량", [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")],
@@ -913,7 +926,8 @@ def evaluated_photos(result, rows):
 
 
 def model_cover(*, project, model_id, entry, result, rows, policy, policy_known, sources, generated, document,
-                person, zone, current, title):
+                person, zone, current, title, learned=None):
+    """``learned``: why this model passes nothing whatever its figures are, when its training photos are the reason."""
     total = len(rows)
     defects = [r for r in rows if r.get("defective") is True]
     goods = [r for r in rows if r.get("defective") is False]
@@ -992,7 +1006,9 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     if criterion and active:
         basis.append(["적용 규칙", RULE_LABELS.get(criterion.get("rule"), "기록 없음")])
     reevaluated = bool(entry.get("evaluations") or policy.get("regionEvaluation")) and not (criterion or {}).get("facts")
-    stored = ("다시 평가한 결과만으로는 현재 영역의 자동 합격 기준을 충족할 수 없습니다."
+    from .designation import REEVALUATED
+    stored = (REEVALUATED if entry.get("evaluations") and not (criterion or {}).get("facts") else
+              "다시 평가한 결과만으로는 현재 영역의 자동 합격 기준을 충족할 수 없습니다."
               if reevaluated else stored_line(criterion, counted=not closed))
     basis.append(["저장 평가", stored])
     if evidence.get("independentDefects") is not None and not closed:
@@ -1012,8 +1028,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
             line += f" · 놓칠 수 있는 비율의 상한(95% 신뢰수준) {upper:.1f}%"
         basis.append(["현장 확인", line])
     if status == "held":
-        why = (" ".join(filter(None, (reason, closed)))
-               or held_reason(evidence.get("reason") or policy.get("fieldReason"),
+        why = (" ".join(filter(None, (reason, learned, closed)))
+               or (evidence.get("passLine") or {}).get("advice") or held_reason(evidence.get("reason") or policy.get("fieldReason"),
                               evidence.get("reentryEvidence") or policy.get("reentryEvidence"))
                or ("저장 평가 기준을 충족하지 못했습니다." if (criterion or {}).get("rule") == "held" else "근거가 부족합니다."))
         basis.append(["보류 사유", why])
@@ -1043,7 +1059,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
                       legend=legend(("맞게 분류", "accent"), ("다르게 분류", "fail")),
                       note=("양품 이름표가 학습 당시와 달라" if policy.get("everyPhotoAsked") == "normal_label_changed" else "양품 이름표가 없어")
                       + " 정답 종류별 분류 결과를 그렸습니다." if any(bar.segments for bar in bars) else "분류 결과 기록이 없습니다.")
-    notes = []
+    notes = [f"{LEARNED}: {learned}"] if learned else []
     if not policy_known:
         notes.append("양품 이름표 또는 사진별 판정 근거가 부족해 운영 판정 수를 미측정으로 표시했습니다.")
     if result.get("stale"):

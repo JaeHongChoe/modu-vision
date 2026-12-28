@@ -10,7 +10,7 @@ from PIL import Image
 import pytest
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import explanation_access, image_cache, label_export, store
+from backend.api.v2 import explanation_access, image_cache, label_export, model_manifests, store
 from backend.engine import class_activation, model_files
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, PID, inspected, saved_result
@@ -41,10 +41,13 @@ def test_every_picture_of_an_inspected_photo_names_and_keeps_its_content(server,
 
 
 def test_a_result_map_is_refused_for_a_photo_of_other_content(server, monkeypatch):  # noqa: F811
-    _, _, path, _, url = saved_result(*server, monkeypatch, "rotation")
+    project, _, staged, _, url = saved_result(*server, monkeypatch, "rotation")
     api = server[1]
     content = api.get(url).json()["photoContent"]
-    assert content == store.sha256_file(path)
+    # The content is that of the project's photo, which the screen shows. Training kept an upright copy of it.
+    photo = model_manifests.model_state(project, JOB)["photos"][PID]
+    assert content == photo["sha256"] == store.sha256_file(model_manifests.object_path(project, photo["sha256"]))
+    assert content != store.sha256_file(staged)
     assert api.get(url + "/map.png", params={"content": content}).headers["X-Photo-Content"] == content
     assert api.get(url + "/map.png", params={"content": OTHER}).json()["code"] == "photo_changed"
 

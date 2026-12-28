@@ -54,9 +54,9 @@ import time
 import zlib
 
 if __package__:
-    from . import upgrade_changes
+    from . import restore_notices, upgrade_changes
 else:
-    import upgrade_changes
+    import restore_notices, upgrade_changes
 
 KEPT = ".before-upgrade"       # in the data folder
 RUNTIMES = ".team-previous"    # in the checkout
@@ -798,7 +798,7 @@ STAYS = {
     "folder_permission": "출력 폴더의 권한이 없음",
     "timeout": "출력 폴더가 응답하지 않음",
     "copy_replaced": "옮기는 동안 같은 이름의 다른 파일이 저장되어 그 파일을 그대로 둠",
-    "copy_replaced_moved": "옮기는 동안 같은 이름의 다른 파일이 저장되어 사본 대신 그 파일이 옮겨짐",
+    "copy_replaced_moved": "사본과 이름이 같고 내용이 다른 파일을 옮김",
 }
 # Why the kept data gives the photo no pass (``_unfinished``, then ``_disputed``). None: its verdict there is another one,
 # or none is there.
@@ -808,7 +808,7 @@ NO_PASS = {
     "differs": "되돌린 데이터에서 두 번째 사람이 첫 번째 사람의 판정에 동의하지 않은 사진입니다.",
     "repeats": "다른 검사의 합격을 이어받았을 뿐 이 검사에서 사람이 판정하지 않은 사진입니다.",
     "defect": "되돌린 데이터에서 불량이라는 사람의 의견이 유효한 사진입니다.",
-    "unclear": "두 사람이 확인했는지, 불량이라는 의견이 있는지를 되돌린 데이터에서 읽을 수 없는 사진입니다.",
+    "unclear": "되돌린 판정 기록만으로는 합격을 확인할 수 없는 사진입니다.",
     "damaged": "되돌릴 판정 기록 파일이 손상되어 합격인지 확인할 수 없는 사진입니다.",
     # A pass there, but no version looks at a file again that the kept data does not know, also not at a later reject.
     "since": "이전 데이터에도 합격인 사진이지만, 업그레이드 이후에 만들어져 이전 버전의 기록에 없는 사본입니다.",
@@ -1881,6 +1881,10 @@ def put_back(data, checkout, accepted=None):
             reinstall = True
         aside = _make_aside(data, checkout, facts)
         _exchange(kept / "data", data, aside, facts["entries"], entries(data))
+        # A prepared backup and a kept copy get the very same exchange clock. A cut here leaves the
+        # unfinished marker in place. Repeating the step can only move the numbers farther ahead.
+        exchanged = datetime.now(timezone.utc)
+        restore_notices.apply(data, damaged)
         if facts["ended"]:
             _end_sessions(data)
             _ask_for_the_copy_period(data)
@@ -1898,7 +1902,10 @@ def put_back(data, checkout, accepted=None):
         if receipt.is_file() and not receipt.is_symlink():
             # Written there, not moved: the backups can lie on a volume of their own.
             try:
-                write_json(data / "backups" / RESTORED, json.loads(receipt.read_bytes()))
+                restored = json.loads(receipt.read_bytes())
+                restored["finishedAt"] = exchanged.isoformat()
+                write_json(data / "backups" / RESTORED, restored)
+                notes.append(restore_notices.clock_notice(exchanged.astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")))
                 receipt.unlink()
             except ValueError:
                 notes.append("마지막 복원의 기록을 읽을 수 없어 되돌리지 않았습니다. 지금의 기록을 그대로 둡니다.")

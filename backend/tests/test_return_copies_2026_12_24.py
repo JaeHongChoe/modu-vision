@@ -260,7 +260,7 @@ def test_what_a_person_has_to_do_is_said_last(site, monkeypatch, tmp_path):  # n
     """The lists before it can be many screens long. The function is the one of ``deploy/upgrade``."""
     made = Return(site, monkeypatch, {pid: (live.REJECT, live.REJECT) for pid in (1, 2, 3)})
     (made.out / live.PASS / name(1)).unlink()
-    (made.out / live.PASS / name(2)).rename(made.out / "taken")   # written over in place it would still be the copy
+    (made.out / live.PASS / name(2)).rename(made.out / "taken")   # keep its file number in use
     (made.out / live.PASS / name(2)).write_bytes(b"of somebody else")
     _, told, _ = made.back()
     (tmp_path / "told").write_text(f"{told}\naside {tmp_path}\n", encoding="utf-8")

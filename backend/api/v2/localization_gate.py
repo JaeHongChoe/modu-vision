@@ -7,6 +7,19 @@ from . import field_evidence, missed_evidence, model_binding, store, stored_resu
 from .errors import NotKnownYet
 
 
+def shown_scores(evaluation):
+    """[(defective, highest score, overflow score), ...] of the photos the evaluation shows."""
+    return evaluation.get("testScores" if evaluation.get("split") == "test" else "validationScores") or ()
+
+
+def validation_part(evaluation):
+    """The same evaluation on the photos that chose the checkpoint. Rankings and cutoff previews read only this."""
+    if "validation" not in evaluation:
+        return evaluation
+    return {**{key: value for key, value in evaluation.items() if key not in ("testScores", "mistakes")},
+            **evaluation["validation"]}
+
+
 def limited_photos(evaluation):
     """Both legacy and current evaluations must cover the whole review band.
 
@@ -18,7 +31,7 @@ def limited_photos(evaluation):
     if threshold is None:
         return reported
     floor = min(threshold, max(.3, threshold - .2))
-    limited = sum(row[2] is not None and row[2] >= floor for row in evaluation.get("validationScores") or ())
+    limited = sum(row[2] is not None and row[2] >= floor for row in shown_scores(evaluation))
     return max(limited, reported)
 
 
@@ -36,6 +49,17 @@ def sufficient_localization(counts):
     return found > total * .1
 
 
+def weaker_counts(evaluation):
+    """The counts the operating gate judges: a model that locates too little in either cohort stays held."""
+    chosen = detection_counts(validation_part(evaluation))
+    return detection_counts(evaluation) if sufficient_localization(chosen) else chosen
+
+
+def weaker_segmentation_counts(rows):
+    chosen = segmentation_counts(rows, "val")
+    return segmentation_counts(rows) if sufficient_localization(chosen) else chosen
+
+
 # A model that located a defect in fewer of the validation photos that hold one does not inspect.
 PHOTO_LOCATION_TARGET = .7
 
@@ -48,6 +72,25 @@ REFUSALS = {
 
 
 def inspection_refusal(task, result, threshold=None):
+    """A refusal on either cohort rules out inspection."""
+    for part in cohorts(task, result):
+        refusal = _cohort_refusal(task, part, threshold)
+        if refusal:
+            return refusal
+    return None
+
+
+def cohorts(task, result):
+    yield result
+    if not isinstance(result, dict) or result.get("family") == "patch":
+        return
+    if task == "detection" and "validation" in result:
+        yield validation_part(result)
+    if task == "segmentation" and result.get("photos") and shown_split(result["photos"]) == "test":
+        yield dict(photos=[row for row in result["photos"] if row.get("split") == "val"])
+
+
+def _cohort_refusal(task, result, threshold=None):
     """THE ONE ANSWER to "may a model with this evaluation inspect": None, or why not (``reason``, ``message``).
 
     The result page and both start screens say what this says, the home card leads to a new training by it, a
@@ -176,7 +219,7 @@ def with_refusal(project, config):
             return dict(config, baseReason=MISSING)
         if model_binding.other_files(project, model_id):
             return dict(config, baseReason=MISSING)
-        if result is None or inspection_refusal(project.get("task"), result, cutoff):
+        if result is None or inspection_refusal(project.get("task"), result, store.review_threshold(state)):
             return dict(config, baseReason=WEAK)
     return config
 
@@ -199,10 +242,13 @@ def policy(project, model_id, state, evaluation):
     recall = _measured_recall(task, evaluation, threshold)
     if model_binding.other_files(project, model_id):
         reason = MISSING
-    elif not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold):
+    elif (not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold)
+            or any(not measured or not measured["object"]["total"]
+                   for measured in (_measured_recall(task, part, threshold) for part in list(cohorts(task, evaluation))[1:]))):
         reason = WEAK
     else:
-        reason = "miss_bound_exceeded" if initialized else "scratch_initialization"
+        reason = ("rotated_pass_not_offered" if meta.get("recipe") == "rfdetr_nano_obb" else
+                  "miss_bound_exceeded" if initialized else "scratch_initialization")
     # Validation localization screens model quality. Release requires fresh scored bundles.
     facts = dict(threshold=threshold, missRateUpper95=None, independentDefects=0,
                  independentMisses=0, reason=reason, reviewAllNormal=True,
@@ -210,13 +256,19 @@ def policy(project, model_id, state, evaluation):
     return field_evidence.apply(project, model_id, state, facts)
 
 
-def segmentation_counts(rows):
-    values = [c for row in rows if row["split"] == "val" for c in row["perClass"].values()]
+def shown_split(rows):
+    """Test photos chose nothing, so they are what is shown whenever a model has some."""
+    return "test" if any(row["split"] == "test" for row in rows) else "val"
+
+
+def segmentation_counts(rows, split=None):
+    split = split or shown_split(rows)
+    values = [c for row in rows if row["split"] == split for c in row["perClass"].values()]
     return {"all": {key: sum(c[key] for c in values) for key in ("found", "missed")}}
 
 
-def validation_recall(task, result, counts):
-    """Report matched targets using the evaluator's already matched counts."""
+def validation_recall(task, result, counts, split=None):
+    """Report matched targets of the shown photos using the evaluator's already matched counts."""
     def rate(hit, total):
         return dict(hit=hit, total=total, rate=hit / total if total else None)
 
@@ -226,7 +278,9 @@ def validation_recall(task, result, counts):
         hit, total = result.get("photosWithMatchedDefect"), result.get("defectivePhotos")
         photos = rate(hit, total) if hit is not None and total is not None else None
     else:
-        defects = [row for row in result.get("photos", []) if row["split"] == "val" and row["defective"]]
+        rows = result.get("photos", [])
+        split = split or shown_split(rows)
+        defects = [row for row in rows if row["split"] == split and row["defective"]]
         hits = sum(any(c["found"] for c in row["perClass"].values()) for row in defects)
         photos = rate(hits, len(defects))
     found = sum(c["found"] for c in counts.values())

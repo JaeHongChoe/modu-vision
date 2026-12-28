@@ -29,6 +29,12 @@ describe('검출·영역 분할의 10초 읽기 (서버 계약)', () => {
     ).toBe('disabled');
   });
 
+  it('수치를 잰 사진이 시험 사진이면 그렇다고 기록하고, 기록이 없으면 검증 사진으로 본다', () => {
+    const measured = { validationRecall: recall([18, 18], [18, 18]) };
+    expect(denseReading(measured)?.split).toBe('val');
+    expect(denseReading({ ...measured, split: 'test' })?.split).toBe('test');
+  });
+
   it('데모처럼 사진 단위도 낮고 결함 대부분을 놓치고 없는 표시가 많다', () => {
     const d = denseReading({
       validationRecall: recall([3, 19], [4, 62]),

@@ -105,7 +105,7 @@ class HomeSummary(BaseModel):
 def should_retrain(project, model_id, *, approval_missing=False, state=None):
     """Whether the result screen tells the user not to inspect with this detection or segmentation model.
 
-    Reads only saved evaluation files, so the home screen never runs a model. The reasons are the result
+    None means the file could not be read. Reads only saved evaluation files, so the home screen never runs a model. The reasons are the result
     screen's: no approved pretrained file (missing or switched off on the server), or too few defects located.
     """
     if project.get("task") not in ("detection", "segmentation") or not project.get("models_dir"):
@@ -121,7 +121,9 @@ def should_retrain(project, model_id, *, approval_missing=False, state=None):
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
     refusal = recorded_refusal(project, model_id, state)
-    return bool(refusal and refusal["reason"] != "evaluation_unreadable")
+    if refusal and refusal["reason"] == "evaluation_unreadable":
+        return None
+    return refusal is not None
 
 
 def review_queue(runs):
@@ -186,7 +188,10 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     if "training" in stored_results.unread(project, model_id, job) or model_binding.other_files(project, model_id, job):
         return "review_model"
     required = needs_pretrained_file(project, model_id)
-    if should_retrain(project, model_id, approval_missing=required, state=state):
+    retrain = should_retrain(project, model_id, approval_missing=required, state=state)
+    if retrain is None:
+        return "review_model"
+    if retrain:
         return "retrain_model"
     if project.get("models_dir") and job.get("manifestDigest"):
         try:

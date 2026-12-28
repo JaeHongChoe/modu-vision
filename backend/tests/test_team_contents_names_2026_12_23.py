@@ -23,7 +23,7 @@ MODEL, INSPECTION = "projects/p/models/m", "projects/p/v2/inspections/i"
 # Inside a folder that is kept whole: {folder: names}. The folder is checked against the list as well.
 INSIDE = {
     MODEL: """acceleration.json timing.json *.scores.npy model_meta.json model.onnx classifier.onnx detector.onnx patch.onnx
-        orientation.onnx enhancement.onnx tuned.onnx metrics.json recipe.json split.json samples.json pairs.json
+        best_model.pt orientation.onnx enhancement.onnx tuned.onnx metrics.json recipe.json split.json samples.json pairs.json
         evaluations.json epoch.txt worker.log worker-input.json getitune-input.json patchcore-input.json photos.json
         anomaly-results.json patch-results.json segmentation-results.json detection_evaluation.json validation_scores.json
         validation-only.json validation-groups.json test-source.json heatmaps patch-heatmaps runtime-check.json

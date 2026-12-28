@@ -249,8 +249,12 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page.getByRole('button', { name: '학습', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page).toHaveURL(/\/train$/);
-  await page.locator('details.adv summary').filter({ hasText: '시험 사진을 따로 두려면' }).click();
-  await page.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
+  const setup = page
+    .locator('details.adv')
+    .filter({ hasText: '사진을 나누는 비율은 첫 학습 전에만' });
+  await expect(setup.locator('summary')).toBeVisible();
+  await setup.locator('summary').click();
+  await setup.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
   await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
@@ -341,7 +345,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
       '사진을 확대해 정답 영역과 모델이 찾은 영역을 비교하십시오.',
     );
   else await expect(review).toHaveCount(0);
-  // 새 기본 학습은 시험 사진을 따로 두지 않고 검증으로 모델을 고른다.
+  // 따로 둔 시험 사진이 있을 때만 시험 결과로 이름을 붙인다.
   await expect(
     page.getByRole('table', {
       name: tests.length > 0 ? '불량 종류별 따로 둔 시험 결과' : '불량 종류별 검증 결과',

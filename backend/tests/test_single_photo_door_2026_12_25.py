@@ -141,7 +141,7 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
 
     def build(task, *, weights=True):
-        client, base, project = two(task)
+        client, base, project = two(task, with_test=task != "classification")
         if not weights and task in ("anomaly", "segmentation"):
             # A bound engine must have an identity, even when the network response is a stand-in.
             # Leave only scores and provenance. A declared but missing ONNX graph fails before binding.

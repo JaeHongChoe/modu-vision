@@ -74,3 +74,14 @@ def test_segmentation_compares_validation_photos_at_current_threshold():
                           dict(reviewThreshold=.5, automaticPassSuspended=True), test, True)
     assert use["missed"] == 5
     assert use["code"] == "not_usable"
+    assert "검증 사진" in use["sentence"]
+
+
+def test_clean_validation_cannot_erase_test_misses_at_the_current_threshold():
+    val = [dict(split="val", defective=i >= 5, score=.1 if i < 5 else .9) for i in range(10)]
+    test = [dict(split="test", defective=i >= 5, score=.1) for i in range(12)]
+    use = from_evaluation(dict(task="segmentation"), dict(photos=val + test),
+                          dict(reviewThreshold=.5, automaticPassSuspended=True), val, True)
+    assert use["missed"] == use["defects"] == 7
+    assert use["code"] == "not_usable"
+    assert "검증 사진" not in use["sentence"]

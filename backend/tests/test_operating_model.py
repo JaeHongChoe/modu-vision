@@ -938,7 +938,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
     (30, 0, "stored_evaluation"),
 ])
 def test_stored_automatic_pass_criterion(defects, missed, rule):
-    facts = None if defects is None else {"defects": defects, "missed": missed}
+    facts = None if defects is None else {"split": "test", "defects": defects, "missed": missed}
     state = {"photoLabels": [], "activeModelId": "current"}
     assert designation.pass_criterion(state, "current", facts)["rule"] == rule
     assert designation.pass_criterion(state, "former", facts)["rule"] == "held"
@@ -980,18 +980,25 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     small = criterion(val[:14] + good)
     assert small["rule"] == "held"
     assert small["facts"] == dict(split="val", total=24, defects=14, missed=0, missedLocations=0,
-                                  misclassifiedDefects=None, overcalls=None)
+                                  misclassifiedDefects=None, overcalls=None, selectionMissed=None, heldOutDefects=None,
+                                  criterion=None)
     assert criterion(val[:29] + good)["rule"] == "held"
     assert criterion(val[:15] + [photo(i, "test") for i in range(15)])["rule"] == "held"
-    enough = criterion(val + good)
-    assert enough["facts"]["defects"] == 30 and enough["rule"] == "stored_evaluation"
+    # Thirty validation defects chose the model and certify nothing; thirty test defects do.
+    chosen = criterion(val + good)
+    assert chosen["facts"]["defects"] == 30 and chosen["certification"]["reason"] == "validation_only" and chosen["rule"] == "held"
     test = [photo(i, "test") for i in range(32)]
+    enough = criterion(val[:5] + test[:30])
+    assert enough["facts"]["split"] == "test" and enough["facts"]["defects"] == 30 and enough["rule"] == "stored_evaluation"
     for failure, missed, lost in [({"passed": True}, 1, 0), ({"found": False}, 0, 1)]:
         for split, other in [("val", test), ("test", val)]:
             held = criterion([photo(0, split, **failure)] + other)
             assert held["rule"] == "held"
             facts = held["facts"]
-            assert (facts["split"], facts["missed"], facts["missedLocations"]) == (split, missed, lost)
+            # The shown counts are those of the test photos. A miss in validation is carried beside them and closes the pass.
+            shown = (0, 0, 1) if split == "val" else (missed, lost, None)
+            assert (facts["split"], facts["missed"], facts["missedLocations"], facts["selectionMissed"]) == ("test", *shown)
+            assert held["certification"]["reason"] == "missed"
     for broken in [dict(val[0], defective=None), dict(val[0], verdictAtThreshold=None), dict(val[0], score=.12),
                    dict(val[0], perClass={}), dict(val[0], perClass={"pit": dict(found=-1, missed=0)}),
                    dict(val[0], perClass={"pit": dict(found=0, missed=0)}), dict(val[0], photoId=val[1]["photoId"])]:
@@ -1129,7 +1136,7 @@ def test_designation_requires_current_evaluation(server, task):
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
         state.update(normal_label="OK", labels=["OK", "NG", "a", "b"] if task in ("binary", "classes") else [])
-        state[designation.HISTORY] = [dict(modelId=model, validation=dict(defects=31, missed=0))]
+        state[designation.HISTORY] = [dict(modelId=model, validation=dict(split="test", defects=31, missed=0))]
     with_measured_files(project, model)
     base = f"/api/v2/projects/{pid}"
 
@@ -1144,16 +1151,16 @@ def test_designation_requires_current_evaluation(server, task):
             names = ["OK", "NG"] if task == "binary" else ["OK", "a", "b"]
             cells = [[0] * len(names) for _ in names]
             cells[1][:2] = [missed, count - missed]
-            result = dict(classified(names, cells), readUpright=True)
+            result = dict(classified(names, cells), split="test", readUpright=True)
         elif task == "anomaly":
-            result = dict(photos=[dict(photoId=f"p{i}", split="val", label="defect", score=0.8,
+            result = dict(photos=[dict(photoId=f"p{i}", split="test", label="defect", score=0.8,
                                        verdictAtThreshold="OK" if i < missed else "NG") for i in range(count)])
         elif task == "detection":
-            result = dict(defectivePhotos=count, photosWithMatchedDefect=count - missed, mistakes=[lost_box("p")] * missed)
+            result = dict(split="test", defectivePhotos=count, photosWithMatchedDefect=count - missed, mistakes=[lost_box("p")] * missed)
         else:
-            result = dict(split="val", threshold=.5, splitCounts=dict(val=count, test=0),
+            result = dict(split="test", threshold=.5, splitCounts=dict(val=0, test=count),
                           validationRecall=dict(photo=dict(total=count, hit=count - missed)), photos=[
-                dict(photoId=f"p{i}", split="val", score=0.1 if i < missed else 0.8,
+                dict(photoId=f"p{i}", split="test", score=0.1 if i < missed else 0.8,
                      verdictAtThreshold="OK" if i < missed else "NG", **found_or_lost(True, i < missed)) for i in range(count)])
         with store.transaction(project) as state:
             if count:

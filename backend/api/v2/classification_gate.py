@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
-from . import label_names, store
+from . import label_names, pass_line, store
 from .verdict import NO_CUTOFF_FAMILY, validation_counts, verdict
 
 
@@ -156,6 +156,8 @@ def policy(rows, normal, meta, groups, state, model_id):
     return dict(split="val", source="training_crossfit", reason=reason, remedy=cutoff_remedy(reason, state),
                 normalLabelChanged=not same_role, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
+                **({"passLine": pass_line.after_training(meta, len(store.all_labels({"photos": {}, **state})))}
+                   if reason == "no_training_pass_cutoff" or (reason in NO_CUTOFF_FAMILY and pass_line.without_line(meta.get("recipe"))) else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,

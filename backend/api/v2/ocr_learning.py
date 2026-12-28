@@ -295,7 +295,8 @@ def train(project, model_id, body, model, recipe, python, stop):
                     ):
                         path = work / f"{key}-{i}.png"
                         im.crop(region["box"]).save(path)
-                        rows.append(dict(path=str(path), text=text, split=split))
+                        rows.append(dict(path=str(path), text=text, split=split,
+                                         policyVersion=recipe.get("policyVersion"), rule=region["rule"]))
             if len(rows) > 4096:
                 raise ApiV2Error(
                     422, "too_many_crops", "한 번에 학습할 영역은 4096개까지입니다."

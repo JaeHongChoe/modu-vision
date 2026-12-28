@@ -1384,7 +1384,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     def evaluated(missed):
         with store.transaction(case.project) as state:
             state["jobs"][model]["frozenResults"] = dict(
-                {evaluation_orientation.READ: True}, split="val",
+                {evaluation_orientation.READ: True}, split="test", usedForSelection=False,
                 confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
 
     photos = json.dumps([dict(file="good/a.png", split="train", label="good", sha256="a" * 64)]).encode()
@@ -1430,11 +1430,11 @@ def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_
     def evaluated(**record):
         with store.transaction(case.project) as state:
             state["jobs"][model]["frozenResults"] = dict(
-                record, split="val", confusion=dict(labels=["NG", "OK"], cells=[[30, 0], [0, 30]]))
+                record, split="test", usedForSelection=False, confusion=dict(labels=["NG", "OK"], cells=[[30, 0], [0, 30]]))
 
     stand_in_weights(case.project, model)
     with store.transaction(case.project) as state:
-        store.add_job(state, model, "training", last_state="done")
+        store.add_job(state, model, "training", last_state="done", inputPixels="upright")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
     with_measured_files(case.project, model)
     evaluated(**{evaluation_orientation.READ: True})
@@ -1447,6 +1447,9 @@ def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_
     assert followed_copy(case) == REVIEW
     evaluated(**{evaluation_orientation.READ: True})
     assert followed_copy(case) == PASS
+    with store.transaction(case.project) as state:
+        del state["jobs"][model]["inputPixels"]
+    assert followed_copy(case) == REVIEW
 
 
 @pytest.mark.parametrize("word,shown", [("OK", REVIEW), ("NG", "불합격")])
@@ -1975,6 +1978,13 @@ def line_resend(case):
     return answer.json()["verdict"] if answer.is_success else REVIEW   # refused: no pass left
 
 
+def omitted_from_backup(case):
+    """Only a still-valid automatic pass may be omitted from a backup."""
+    from backend.api.v2 import line_originals
+
+    return case.digest in line_originals.left_out(store.v2_dir(case.project))
+
+
 def line_example(case):
     """A line photo a person passed, as an example of a good part: ``PASS`` while it can be proposed as a label."""
     answer = case.api.post(case.base + "/field/candidates", json=dict(decisionId=case.id, decisionRevision=1, flagged=True))
@@ -2084,6 +2094,7 @@ WAYS_OUT = {
     "line_inference.infer": (line_answer, line_resend),
     # What is lost with a project, and what a line photo is used for: a proposed label, the frozen evaluation.
     "project_removal._open_work": (removal_count,),
+    "line_originals.left_out": (omitted_from_backup,),
     "field_learning._require_pass": (line_example, photo_example, photo_truth),
     "field_learning._present_truths": (kept_truth,),
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
@@ -2118,7 +2129,7 @@ def test_every_way_out_has_a_row():
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
     assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card,
-                     removal_count, line_example, photo_example, photo_truth, kept_truth} and set(HANDING_OUT) == set(ON_PHOTOS)
+                     removal_count, line_example, photo_example, photo_truth, kept_truth, omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
@@ -2463,6 +2474,20 @@ def test_a_persons_line_pass_of_an_earlier_version_stands_until_the_line_asks_ag
     refused = case.send().raise_for_status().json()
     assert (refused["verdict"], refused["reasons"]) == (REVIEW, [model_binding.UNCONFIRMED])
     assert line_list(case) == (REVIEW, model_binding.UNCONFIRMED)
+
+
+def test_only_a_standing_automatic_pass_can_leave_its_photo_out_of_a_backup(team, monkeypatch):  # noqa: F811
+    from backend.api.v2 import line_originals, line_stops
+    from backend.tests.test_line_originals import Line, sha
+    from backend.tests.test_line_originals_ledger import passing_at_backup
+
+    line = Line(team, monkeypatch)
+    passing_at_backup(line, 90)
+    assert line_originals.drain()
+    case = SimpleNamespace(project=line.project, digest=sha(png(90)))
+    assert omitted_from_backup(case)
+    with line_stops.writing(case.project):
+        assert not omitted_from_backup(case)
 
 
 def test_a_line_pass_that_is_none_now_is_no_example_of_a_good_part(team, monkeypatch, later_condition):  # noqa: F811

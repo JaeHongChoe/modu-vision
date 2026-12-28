@@ -1300,14 +1300,12 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   await expect(page.getByTestId('dense-reading')).toContainText(
     `불량 ${objects}곳 중 ${counts.found}곳`,
   );
-  // 위치를 놓친 경고가 제목을 차지할 때만 학습 방식을 아래에 따로 표시한다.
+  // 위치를 놓친 경고가 제목을 차지할 때만 학습 방식을 아래에 따로 표시한다. 서버가 찾은 위치가 적다고 한 때(few_located)이고,
+  // 찾은 사진의 비율만 낮은 때(few_photos)에는 제목이 학습 방식을 말한다. operatingEvidence.reason은 둘을 나누지 않는다.
   const heading = page.locator('.verdict-hero').getByRole('heading', { level: 1 });
   const trainingCause = '서버 설정에서 사전 학습이 꺼져 있어 처음부터 학습';
   const reading = page.getByTestId('dense-reading');
-  if (
-    (objects > 0 && counts.found === 0) ||
-    ev.operatingEvidence?.reason === 'insufficient_localization'
-  ) {
+  if ((objects > 0 && counts.found === 0) || ev.inspectionRefusal?.reason === 'few_located') {
     await expect(heading).toHaveText(
       counts.found === 0
         ? `모델이 검증 사진의 불량 ${objects}곳 중 하나도 찾지 못했습니다`

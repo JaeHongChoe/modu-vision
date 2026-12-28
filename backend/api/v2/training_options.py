@@ -21,7 +21,7 @@ from backend.engine.finished_model import CHECK_FAILED
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation, listed_files, missed_evidence, model_description, stored_results
+from . import designation, listed_files, missed_evidence, model_description, splits, stored_results
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -321,7 +321,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         model = entry["model"]
         entry["displayName"] = DISPLAY_NAMES[model]
         values = dict.fromkeys(entry["ranges"])
-        custom = state.get("customSplit")
+        custom = splits.chosen(task, state)
         if model in PATCH_MODELS:
             values.update(patchSize=256, stride=128, unfreezeBlocks=0, patience=6, epochs=36, seed=42)
             if not custom and not has_inspection_training:
@@ -347,7 +347,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
             values["splitRatios"] = custom["ratios"]
         elif task == "classification" and model not in PATCH_MODELS:
             total = sum(bool(p.get("label")) for p in state["photos"].values())
-            values["splitRatios"] = [.7, .15, .15] if total >= 30 else [.75, .25, 0]
+            values["splitRatios"] = list(splits.default_ratios(total))
         values["pretrained"] = model == "rfdetr_nano_obb" or anomaly or model in PATCH_MODELS or starts_from_file(model)
         values["warmStart"] = None
         if model in PATCH_MODELS or task == "segmentation":
@@ -389,11 +389,15 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                         "이름표가 3개 이상이면 합격 기준을 정하지 않으므로 자동 합격을 보류합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
-                            trainable=installed, ranges={}, defaults={}, pretrainedAvailable=available("resnet18.a1_in1k"),
+                            trainable=installed, ranges=dict(splitRatios=[0, 1]),
+                            defaults=dict(splitRatios=entries[0]["defaults"]["splitRatios"]), pretrainedAvailable=available("resnet18.a1_in1k"),
                             pretrainedChoices=[True], warmStart=False, augmentationLevels=None, measurement=None,
                             codeLicence=dict(status="approved", name="Apache-2.0 / BSD-3-Clause",
                                              source="https://github.com/scikit-learn/scikit-learn/blob/main/COPYING"),
                             weightLicence=dict(status="approved", name="Apache-2.0", source=SOURCES["resnet18.a1_in1k"])))
+        from . import pass_line
+        for entry in entries:
+            entry["passLineNotice"] = pass_line.before_training(state, entry["model"])
         _, search_refusal = automatic_training.picked(request, project, state, search_choices(project, state), 2)
     return dict(task=task, default=default, models=entries, searchRefusal=search_refusal)
 
@@ -464,6 +468,30 @@ def rfdetr_ranges():
     return dict(inputSize=[384], epochs=[1, 200], batchSize=[2, 32], splitRatios=[0, 1])
 
 
+def keeps_default(task, advanced):
+    """Whether this request trains exactly what a start without options trains: it names no option, or only the shares
+    of the split. Shares place photos; they never choose the kind of model. The seed of a classification split goes
+    with its shares; in the other tasks a seed also starts the training itself and stays an option of its own."""
+    given = set(advanced.model_dump(exclude_none=True))
+    if not given:
+        return task == "detection"  # an empty set in a detection search is the one-button setting (dense_auto)
+    return "splitRatios" in given and given <= ({"splitRatios", "seed"} if task == "classification" else {"splitRatios"})
+
+
+def trains_plainly(task, advanced, defaults):
+    """Whether the request adds nothing to ``defaults``, the engine settings of the default training. A seed given with
+    the shares still starts a fine-tuned classifier; the frozen one has nothing to start."""
+    return keeps_default(task, advanced) and (advanced.seed is None or bool(defaults.get("frozen_backbone")))
+
+
+def requested_model(task, advanced):
+    """The ``model`` of ``routes._training_request``: None asks for the default kind, "recipe" for the first recipe of
+    the task, which is what every other option without a named model trains."""
+    if advanced is None or keeps_default(task, advanced):
+        return None
+    return advanced.model or "recipe"
+
+
 def _validate_model_name(task, model):
     if model in catalogue_recipes(task) or (task != "anomaly" and model in PATCH_MODELS):
         return
@@ -477,9 +505,15 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
     model = values.pop("model", None) or (default_network() if task == "classification" else MODELS[task][0])
     _validate_model_name(task, model)
     if model == "frozen_resnet18" and task == "classification":
-        if values not in ({}, {"pretrained": True}) or not frozen_available():
-            invalid("동결 분류기는 서버 가중치가 필요하며 학습 옵션을 지원하지 않습니다.")
-        return dict(model=model, pretrained=True)
+        # The shares place photos and leave this classifier as it is; the seed belongs to them.
+        if (set(values) - {"pretrained", "splitRatios", "seed"} or values.get("pretrained") is False
+                or ("seed" in values and "splitRatios" not in values) or not frozen_available()):
+            invalid("빠른 분류는 서버 가중치가 필요하며 분할 비율 외의 학습 설정을 지원하지 않습니다.")
+        for key, (low, high) in dict(splitRatios=[0, 1], seed=[0, 2147483647]).items():
+            given = values.get(key, low)
+            if any(not low <= item <= high for item in (given if isinstance(given, list) else [given])):
+                invalid(f"{key}: 허용 범위 {low}–{high}")
+        return dict(values, model=model, pretrained=True)
     if model == "oriented_yolox_tiny" and values.get("warmStart"):
         invalid("회전 모델은 처음부터 학습합니다.")
     native_obb = model == "rfdetr_nano_obb" and task == "detection"
@@ -1134,7 +1168,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             from .localization_gate import detection_counts, sufficient_localization
             extra["locationHits"] = location_hits
             if isinstance(runtime, Detector):
-                evaluation = stored_results.detector(project, model, state.get("review_threshold"))
+                # The search still compares candidates: it must not open the test photos.
+                evaluation = runtime.evaluate_split("val", state.get("review_threshold"))
                 extra["sufficientLocalization"] = sufficient_localization(detection_counts(evaluation))
         if oriented_rows and not failed:
             from backend.engine.oriented_metrics import summarize
@@ -1259,65 +1294,14 @@ async def search_models(project_id: str, request: Request, body: Search):
 
 
 def apply_split(project, state, ratios, seed):
-    """Stratify whole exact-duplicate/part groups before any crops or tiles exist."""
-    import random
-    from collections import defaultdict
-    from .anomaly import part_groups
-
-    task = project["task"]
-    photos = {
-        pid: p
-        for pid, p in state["photos"].items()
-        if (
-            p.get("reviewed")
-            if task in ("segmentation", "detection")
-            else p.get("label")
-        )
-    }
-    groups = defaultdict(list)
-    for ids in part_groups(photos):
-        if task in ("classification", "anomaly"):
-            names = sorted({photos[pid]["label"] for pid in ids})
-        elif task == "detection":
-            names = sorted({b["cls"] for pid in ids for b in photos[pid]["boxes"]})
-        else:
-            names = sorted({c for pid in ids for c in photos[pid]["defectPixels"]})
-        groups[tuple(names)].append(ids)
-    rng = random.Random(seed)
-    assigned = {}
-    frozen = state.get("frozenTrainingSplits", {})
-    prior = any(j["kind"] == "training" for j in state["jobs"].values())
-    for names, items in sorted(groups.items()):
-        rng.shuffle(items)
-        targets = list(ratios)
-        if task == "anomaly" and "defect" in names:
-            targets[0] = 0
-        counts = [0, 0, 0]
-        splits = ("train", "val", "test")
-        pending = []
-        for ids in items:
-            existing = {frozen[photos[pid]["sha256"]] for pid in ids
-                        if photos[pid].get("sha256") in frozen}
-            if prior and not frozen:
-                existing.update(photos[pid]["split"] for pid in ids if photos[pid].get("split"))
-            if not existing:
-                pending.append(ids)
-                continue
-            if len(existing) != 1 or not targets[splits.index(next(iter(existing)))]:
-                invalid("기존 학습에 사용한 사진 그룹의 분할과 충돌합니다.")
-            split = existing.pop()
-            counts[splits.index(split)] += 1
-            assigned.update(dict.fromkeys(ids, split))
-        for ids in pending:
-            n = sum(counts) + 1
-            best = max(
-                (i for i in range(3) if targets[i]),
-                key=lambda i: n * targets[i] / sum(targets) - counts[i],
-            )
-            if n == 1 and targets[0] > 0:
-                best = 0
-            counts[best] += 1
-            assigned.update(dict.fromkeys(ids, splits[best]))
+    """The person's own shares, stratified over whole picture and part groups before any crops or tiles exist."""
+    photos = state["photos"]
+    kept = splits.record(state)
+    assigned = splits.assign(project["task"], photos, kept, ratios=ratios, seed=seed)
+    shares = dict(zip(splits.SPLITS, ratios))
+    if any(len({assigned[pid] for pid in ids if pid in assigned}) > 1 for ids in splits.part_groups(photos)) or any(
+            not shares[split] for split in assigned.values()):
+        invalid("기존 학습에 사용한 사진 그룹의 분할과 충돌합니다.")
     if not all(
         split in assigned.values()
         for split, r in zip(("train", "val", "test"), ratios)
@@ -1466,6 +1450,10 @@ def configure(request, project, source, state, advanced, config, validation_only
     defaults = config.config_overrides or {}
     if defaults.get("engine") not in ("getitune", "anomalib"):
         invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
+    if trains_plainly(project["task"], advanced, defaults):
+        # Shares alone, or the one-button setting of a detection search (dense_auto): the default training as it is.
+        defaults.update(validation_only=validation_only, advanced={})
+        return
     resolved = resolve(project["task"], advanced, defaults, defaults["getitune_device"], enforce_memory=False)
     if project["task"] == "classification":
         names = sorted(
@@ -1526,24 +1514,8 @@ def configure(request, project, source, state, advanced, config, validation_only
             or contract["tileSize"] != tile
         ):
             invalid("이전 모델의 클래스 순서, 레시피 또는 입력 계약이 다릅니다.")
-    from .anomaly import part_groups
-
-    frozen = state.get("frozenTrainingSplits", {})
-    for photo in state["photos"].values():
-        before = frozen.get(photo.get("sha256"))
-        if before and photo.get("split") and photo["split"] != before:
-            invalid("이전에 학습한 사진의 분할이 바뀌었습니다. 새 프로젝트에서 학습하십시오.")
-    for ids in part_groups(state["photos"]):
-        subsets = {state["photos"][pid].get("split") for pid in ids} - {None}
-        if len(subsets) > 1:
-            invalid(
-                "같은 부품 또는 중복 사진이 분할을 넘습니다. 그룹을 묶은 분할 비율을 선택하십시오."
-            )
     defaults["validation_only"] = validation_only
-    # An empty request in a detection search keeps the measured one-button setting (dense_auto)
-    # instead of fixing the recipe's defaults as explicit options.
-    one_button = project["task"] == "detection" and not advanced.model_dump(exclude_none=True)
-    defaults["advanced"] = {} if one_button else resolved
+    defaults["advanced"] = resolved
     if "pretrained_weights" in defaults and not resolved["pretrained"] and (
         advanced.pretrained is False or advanced.warmStart or resolved["model"] not in ("yolox_tiny", "segnext_t")
     ):
@@ -1672,7 +1644,7 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
 @listed_files.listing()
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
-    from . import inspection, listed_use, model_manifests, model_timing, model_use, photo_pages, routes, store
+    from . import evaluation_orientation, inspection, listed_use, model_manifests, model_timing, model_use, photo_pages, routes, store
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     project = routes._project(request)
@@ -1740,6 +1712,10 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
         ) if not meta_file.is_symlink() else {}
         metrics, recorded_mode, recorded_state, assessment, evaluations = listed_metrics(
             request, project, folder, entry, facts_state, meta=meta, searched=search_metrics.get(model))
+        if again := evaluation_orientation.required(project, model, entry):
+            # As everywhere: figures of photos read another way than inspection reads them are not this model's.
+            metrics = {split: metric and dict(total=metric.get("total"), correct=None, failed=None)
+                       for split, metric in metrics.items()}
         items.append(
             dict(
                 id=model,
@@ -1767,6 +1743,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 **({"unreadResults": stored_results.kinds(entry.damaged)} if entry.damaged else {}),
                 metrics=metrics,
                 modelUse=model_use.listed(project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations),
+                **({"evaluationRequired": again} if again else {}),
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),

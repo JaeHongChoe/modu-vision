@@ -149,15 +149,18 @@ def test_histories_of_equal_length_and_end_times_are_each_read_for_themselves():
 
 
 def test_the_access_record_keeps_every_change_of_the_percentage_when_it_is_trimmed():
-    """C3 (adjusted): the access record is trimmed to its limit like any record; nothing reads the old percentages,
-    so the trim cannot change whether a pass waits."""
+    """C3 (adjusted): a full access record loses only ordinary notes, never a change of the setting; and nothing reads
+    the old percentages, so the trim cannot change whether a pass waits."""
     t = datetime(2026, 12, 22, 9, tzinfo=timezone.utc)
     state = _state(100, (t, 0))
-    state["accessHistory"] += [dict(event="assign", at=(t + timedelta(seconds=1)).isoformat())] * access.HISTORY_LIMIT
+    changes = [entry for entry in state["accessHistory"] if entry["event"] == access.PERCENT_EVENT]
+    ordinary = dict(event=access.ORDINARY_EVENTS[0], at=(t + timedelta(seconds=1)).isoformat())
+    state["accessHistory"] += [dict(ordinary) for _ in range(access.HISTORY_LIMIT)]
     request = SimpleNamespace(state=SimpleNamespace(team_actor={"username": "관리 담당"}))
     access.audit(state, request, "assign")
     history = state["accessHistory"]
-    assert len(history) == access.HISTORY_LIMIT and all(entry["event"] == "assign" for entry in history)
+    assert len(history) == access.HISTORY_LIMIT and history[-1]["event"] == "assign"
+    assert changes and [entry for entry in history if entry["event"] == access.PERCENT_EVENT] == changes
     assert review_claims.checking(state) and not review_claims.checking(dict(state, secondCheckPercent=0))
 
 

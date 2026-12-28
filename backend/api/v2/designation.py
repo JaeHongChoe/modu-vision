@@ -22,6 +22,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
+from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
 from . import inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
@@ -37,6 +38,15 @@ Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", 
                   "model_files_changed", "results_unreadable", "evaluation_not_upright",
                   "evaluation_other_files", "evaluation_files_unrecorded", "classification_not_usable"]
 UNREAD_RESULTS = stored_results.UNREAD
+
+
+class CriterionInUse(BaseModel):
+    """The criterion in use when it is not the one the stored evaluation was measured at at the training."""
+
+    measured: float
+    inUse: float
+    counted: bool
+    """Whether the counts beside it speak for ``inUse``. False: they are still those of ``measured``."""
 
 
 class ValidationFacts(BaseModel):
@@ -55,6 +65,23 @@ class ValidationFacts(BaseModel):
     missedLocations: int | None = None
     misclassifiedDefects: int | None = None
     """Defects classified as good, including low-confidence calls sent to review. Still blocks approval."""
+    selectionMissed: int | None = None
+    """Defects missed among the validation photos while the counts above describe the test photos. Blocks as well."""
+    heldOutDefects: int | None = None
+    """Defective test photos when the test part has none to show, so that the counts above describe validation."""
+    criterion: CriterionInUse | None = None
+    """Only for the stored-evaluation condition, and only when the criterion in use is another one."""
+
+
+class Certification(BaseModel):
+    """Whether a stored evaluation may open automatic pass, from which photos, and if not, why (``certification``)."""
+
+    met: bool
+    cohort: Literal["test"] | None = None
+    reason: Literal["reevaluated", "no_evaluation", "validation_only", "other_criterion", "missed", "too_few"] | None = None
+    notice: str | None = None
+    basis: str | None = None
+    """One sentence when the counts were taken again at the criterion in use, met or not."""
 
 
 class KnownMisses(BaseModel):
@@ -62,6 +89,8 @@ class KnownMisses(BaseModel):
     missed: int
     misclassifiedDefects: int
     missedLocations: int
+    selectionMissed: int | None = None
+    """Lower bound on validation photos with missed defects or locations. Not a false-pass count."""
 
 
 class FieldAssessment(BaseModel):
@@ -108,6 +137,7 @@ class PassCriterion(BaseModel):
     facts: ValidationFacts | None = None
     rule: Literal["held", "stored_evaluation", "manager_exception", "legacy_allowance"]
     reason: str | None = None
+    certification: Certification | None = None
     # What the exception dialog shows (exception_policy.describe). Absent where no model is designated.
     exceptionAvailable: bool | None = None
     exceptionNotice: str | None = None
@@ -198,6 +228,9 @@ class DesignationPreview(BaseModel):
     currentReevaluation: evaluation_orientation.EvaluationRequired | None = None
     candidateEvaluationFiles: model_binding.EvaluationFilesNotice | None = None
     """Set when the shown evaluation is not known to have measured the files that would be designated."""
+    candidateTrainingOrientation: evaluation_orientation.TrainingOrientation | None = None
+    """The model learned from turned photos as stored, or that is not known: it passes nothing until a new training."""
+    currentTrainingOrientation: evaluation_orientation.TrainingOrientation | None = None
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
@@ -427,7 +460,7 @@ def migrate_all(app) -> None:
                 # gave stands, and the steps below are still made.
                 logging.getLogger(__name__).exception("The model files of %s could not be recorded at the start", directory.name)
             initialize_pass_policy(project)
-            reconcile_pass_policy(project)
+            reconcile_pass_policy(project, app=app)
             from . import missed_evidence
             missed_evidence.refresh_at_start(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))
@@ -482,7 +515,85 @@ def would_pass(defective_rows):
 
 def has_misses(facts) -> bool:
     """A missed defect on either count keeps automatic pass closed and asks for a written reason."""
-    return bool(facts and (facts.get("missed") or facts.get("missedLocations") or facts.get("misclassifiedDefects")))
+    return bool(facts and any(facts.get(key) for key in (
+        "missed", "missedLocations", "misclassifiedDefects", "selectionMissed")))
+
+
+VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. "
+COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
+REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
+               "새로 학습하면 다시 판단합니다.")
+
+
+def _percent(value):
+    return f"{round(value * 100, 2):g}%"
+
+
+def not_measured_here(criterion):
+    """The stored evaluation speaks for another criterion and nobody measured the same photos at the present one."""
+    return (f"이 기준에서 측정하지 않음 · 저장 평가는 판정 기준 {_percent(criterion['measured'])}에서 측정했고 현재 판정 기준은 {_percent(criterion['inUse'])}입니다. "
+            "현재 기준에서 같은 시험 사진을 측정하기 전에는 자동 합격 근거로 인정하지 않습니다.")
+
+
+def test_defects_missing(defects, minimum):
+    """The number now, the number needed and the steps that lead there. A new training alone changes nothing: photos
+    of earlier trainings keep their side, and only photos added afterwards fill the test part (splits.assign)."""
+    return (f"독립 시험 불량은 {defects:,}장이며 최소 {minimum:,}장이 필요합니다. "
+            "시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. "
+            f"시험 불량이 {minimum:,}장 이상 모인 뒤 새로 학습해 주십시오.")
+
+
+def certification(facts, minimum, *, reevaluated=False) -> dict:
+    """Which photos of a stored evaluation may open automatic pass, and if none, why not. Every task and screen asks here.
+
+    Only photos that chose nothing count: not the checkpoint, not when to stop, not a cutoff. Those are the test
+    photos. A result measured on validation photos is shown but never certifies, however good it is. A defect missed
+    in either cohort keeps the pass closed. The counts must speak for the criterion in use (``criterion``).
+    """
+    if facts is not None:
+        facts = stored_values.evaluation(facts)
+        if stored_values.marks(facts):
+            facts = None
+    criterion = (facts or {}).get("criterion")
+    again = dict(basis=COUNTED_AGAIN) if criterion and criterion["counted"] else {}
+
+    def closed(reason, notice, cohort=None):
+        return dict(met=False, cohort=cohort, reason=reason, notice=notice, **(again if cohort else {}))
+
+    if reevaluated:
+        return closed("reevaluated", REEVALUATED)
+    if not facts:
+        return closed("no_evaluation", "자동 합격 기준에 쓸 평가 기록이 없습니다.")
+    if facts.get("split") == "test":
+        defects = facts.get("defects") or 0
+    elif facts.get("heldOutDefects") == 0:
+        defects = facts["heldOutDefects"]
+    else:
+        return closed("validation_only", VALIDATION_ONLY + test_defects_missing(0, minimum))
+    if criterion and not criterion["counted"]:
+        return closed("other_criterion", not_measured_here(criterion), "test")
+    counted = f"독립 시험 불량 {defects:,}장"
+    if facts.get("split") == "test":
+        for key, text in (("missed", "놓친 불량"), ("misclassifiedDefects", "양품으로 오분류"),
+                          ("missedLocations", "위치를 찾지 못한 불량")):
+            if facts.get(key):
+                return closed("missed", f"{counted} 중 {text} {facts[key]:,}장", "test")
+        if facts.get("missed") != 0:
+            return closed("no_evaluation", "놓친 불량 수를 확인할 수 없는 평가 기록입니다.", "test")
+    if facts.get("selectionMissed"):
+        return closed("missed", f"모델 선택에 쓴 검증 사진 중 놓친 불량 {facts['selectionMissed']:,}장", "test")
+    if facts.get("split") != "test" or defects < minimum:
+        return closed("too_few", test_defects_missing(defects, minimum), "test")
+    return dict(met=True, cohort="test", reason=None, notice=None, **again)
+
+
+def _with_selection(facts, photos, anomaly):
+    """Add what validation missed to the counts of the test photos: it still closes the pass and asks for a reason."""
+    defects = [row for row in photos if row.get("split") == "val"
+               and (row.get("label") == "defect" if anomaly else row.get("defective") is True)]
+    missed = sum(row.get("verdictAtThreshold") == "OK" for row in defects)
+    unlocated = 0 if anomaly else sum(not any(c.get("found") for c in (row.get("perClass") or {}).values()) for row in defects)
+    return dict(facts, selectionMissed=max(missed, unlocated)) if facts and max(missed, unlocated) else facts
 
 
 def summarize(project, state, result) -> dict | None:
@@ -519,8 +630,9 @@ def summarize(project, state, result) -> dict | None:
         if not isinstance(evidence, dict):
             return None
         passes = evidence.get("falsePasses", defects - hit)
-        return _counts(defects, passes, counts.get("rejected"), result.get("totalPhotos", counts.get("total")),
+        facts = _counts(defects, passes, counts.get("rejected"), result.get("totalPhotos", counts.get("total")),
                        split or "val", defects - hit)
+        return dict(facts, selectionMissed=result["selectionMissed"]) if facts and result.get("selectionMissed") else facts
     if project["task"] == "anomaly" and isinstance(result.get("photos"), list):
         rows = result["photos"]
         chosen = "test" if any(r.get("split") == "test" for r in rows) else "val"
@@ -531,18 +643,22 @@ def summarize(project, state, result) -> dict | None:
         defects = [r for r in rows if r.get("label") == "defect"]
         if any(r.get("verdictAtThreshold") not in ("OK", "NG") for r in defects):
             return None
-        return _counts(len(defects), sum(r.get("verdictAtThreshold") == "OK" for r in defects),
-                       sum(r.get("label") != "defect" and r.get("verdictAtThreshold") == "NG" for r in rows),
-                       len(rows), chosen)
+        facts = _counts(len(defects), sum(r.get("verdictAtThreshold") == "OK" for r in defects),
+                        sum(r.get("label") != "defect" and r.get("verdictAtThreshold") == "NG" for r in rows),
+                        len(rows), chosen)
+        return _with_selection(facts, result["photos"], True) if chosen == "test" else facts
     recall = (result.get("validationRecall") or {}).get("photo")
     if isinstance(recall, dict) and type(recall.get("total")) is int and type(recall.get("hit")) is int:
         photos = result.get("photos")
-        rows = [row for row in photos if row.get("split") == "val"] if isinstance(photos, list) else None
+        from .localization_gate import shown_split
+        shown = shown_split(photos) if isinstance(photos, list) else "val"
+        rows = [row for row in photos if row.get("split") == shown] if isinstance(photos, list) else None
         located = recall["total"] - recall["hit"]
         defective = [row for row in rows or [] if row.get("defective") is True]
         passes = would_pass(defective) if rows is not None and len(defective) == recall["total"] else None
-        return _counts(recall["total"], located if passes is None else passes, None,
-                       len(rows) if rows is not None else None, "val", located)
+        facts = _counts(recall["total"], located if passes is None else passes, None,
+                        len(rows) if rows is not None else None, shown, located)
+        return _with_selection(facts, photos, False) if shown == "test" else facts
     if result.get("family") == "patch":
         rows = result.get("photos") or []
         if not rows or any(not isinstance(r.get("defective"), bool)
@@ -568,7 +684,8 @@ def test_facts(project, state, result):
                      [row for row in photos if row["defective"]])
         if anomaly and any(row.get("score") is None for row in defective):
             return None
-        if any(row.get("verdictAtThreshold") not in ("OK", "NG") for row in defective):
+        # A person looks at a photo in the review band, so it is no miss there (``would_pass``).
+        if any(row.get("verdictAtThreshold") not in (("OK", "NG") if anomaly else ("OK", "NG", "REVIEW")) for row in defective):
             return None
         locations = None
         if not anomaly and all(isinstance(row.get("perClass"), dict) and row["perClass"] for row in defective):
@@ -715,7 +832,7 @@ def inspection_refusal(request, project, model_id):
 def warning_for(facts) -> str | None:
     if not facts or not facts.get("defects"):
         return "no_defect_comparison"
-    if facts.get("missed"):
+    if facts.get("missed") or facts.get("selectionMissed"):
         return "missed_defects"
     if facts.get("missedLocations"):
         return "missed_locations"
@@ -725,7 +842,7 @@ def warning_for(facts) -> str | None:
 # Every field of a preview that counts a miss, and the count of ``KnownMisses`` it belongs to. A new field is added here.
 MISS_FIELDS = {"missed": "missed", "heldMissed": "missed", "validationMissed": "missed",
                "misclassifiedDefects": "misclassifiedDefects", "validationMisclassifiedDefects": "misclassifiedDefects",
-               "missedLocations": "missedLocations"}
+               "missedLocations": "missedLocations", "selectionMissed": "selectionMissed"}
 
 
 def known_misses(preview, listed=None):
@@ -741,7 +858,7 @@ def known_misses(preview, listed=None):
             for name, item in value.items():
                 if name in MISS_FIELDS:
                     if type(item) is int:
-                        found[MISS_FIELDS[name]] = max(found[MISS_FIELDS[name]], item)
+                        found[MISS_FIELDS[name]] = max(found.get(MISS_FIELDS[name], 0), item)
                 else:
                     read(item)
         elif isinstance(value, list):
@@ -892,6 +1009,9 @@ def _preview(request, project, model_id):
     candidate, candidate_test, training, held_out, unread, again = facts_for(model_id, candidate_photos)
     current_facts, current_test, current_training, _, current_unread, current_again = (
         facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, False, None))
+    # Such figures may stand and meet the criterion. The model still passes nothing, which the figures do not show.
+    learned = evaluation_orientation.training(project, model_id)
+    current_learned = evaluation_orientation.training(project, current) if current and current != model_id else None
     entry = state["jobs"].get(model_id, {})
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
@@ -917,7 +1037,7 @@ def _preview(request, project, model_id):
     listed = None if again or unread else _listed_metrics(request, project, state, model_id)
     misses = known_misses(records, listed)
     warning = warning_for(candidate)
-    if misses["missed"] or misses["misclassifiedDefects"]:
+    if misses["missed"] or misses["misclassifiedDefects"] or misses.get("selectionMissed"):
         # Require a reason under either role and on every cohort. Never add counts across cohorts.
         warning = "missed_defects"
     elif warning is None and misses["missedLocations"]:
@@ -974,6 +1094,8 @@ def _preview(request, project, model_id):
         **({"candidateReevaluation": again} if again else {}),
         **({"currentReevaluation": current_again} if current_again else {}),
         **({"candidateEvaluationFiles": files} if files else {}),
+        **({"candidateTrainingOrientation": learned} if learned else {}),
+        **({"currentTrainingOrientation": current_learned} if current_learned else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
         pretrainedRequired=needs_pretrained_file(project, model_id),
         inspectionRefusal=inspection_refusal(request, project, model_id), **stopped)
@@ -1031,7 +1153,9 @@ def designate(request, project, model_id, body: Designation | None):
                    "results_unreadable": UNREAD_RESULTS + " 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
-                   "evaluation_not_upright": "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
+                   "evaluation_not_upright": evaluation_orientation.CHECKING + " 지금 지정하려면 사유를 적으십시오."
+                                             if (preview.get("candidateReevaluation") or {}).get("checking") else
+                                             "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
                                              "필요한 모델입니다. 지금 지정하려면 사유를 적으십시오.",
                    "evaluation_other_files": "표시한 평가는 지금의 모델 파일로 한 것이 아닙니다. 지금 파일의 결과를 보려면 다시 평가하고, "
                                              "지금 지정하려면 사유를 적으십시오.",
@@ -1073,6 +1197,7 @@ def designate(request, project, model_id, body: Designation | None):
                                    training=preview.get("candidateTraining"), candidate_field=preview.get("candidateField"),
                                    files=files)
         drift_watch.designated(fresh, model_id, reference)
+    drift_reference.resume_if_waiting(request, project, reference)
     from . import session_reuse
     session_reuse.schedule(project, model_id)
     return dict(activeModelId=model_id, entry=entry)
@@ -1200,7 +1325,10 @@ def _segmentation_evaluation(saved, split_counts):
         return None
     recall = validation_recall("segmentation", saved, segmentation_counts(rows))
     recorded = saved.get("validationRecall") or {}
-    if recorded and any((recorded.get("photo") or {}).get(key) != recall["photo"][key] for key in ("hit", "total")):
+    # An earlier version always recorded the validation photos here.
+    earlier = validation_recall("segmentation", saved, segmentation_counts(rows, "val"), "val")
+    if recorded and not any(all(recorded["photo"][key] == one["photo"][key] for key in ("hit", "total"))
+                            for one in (recall, earlier)):
         return None
     evidence = saved.get("passEvidence") or {}
     if not isinstance(evidence, dict):
@@ -1219,8 +1347,104 @@ class PassFacts(dict):
     files: model_binding.EvaluationFiles | None = None
 
 
+def _test_or_validation(project, state, saved):
+    """The counts of the test photos when the result has some, else those of the validation photos.
+
+    Both cohorts must be measured. What validation missed is carried along (``selectionMissed``): it closes the pass."""
+    if project["task"] == "detection" and saved.get("family") != "patch":
+        if "selectionMissed" in saved and saved["selectionMissed"] is None:
+            return None  # a validation photo could not be measured
+        return summarize(project, state, saved)
+    rows = saved.get("photos")
+    if project["task"] not in ("anomaly", "segmentation") or saved.get("family") == "patch" or not isinstance(rows, list):
+        return summarize(project, state, saved)
+    anomaly = project["task"] == "anomaly"
+    parts = {split: [row for row in rows if row.get("split") == split] for split in ("val", "test")}
+    from .localization_gate import segmentation_counts, validation_recall
+
+    def measured(split):
+        part = dict(saved, photos=parts[split])
+        if not anomaly:
+            part["validationRecall"] = validation_recall("segmentation", part, segmentation_counts(parts[split]))
+        return summarize(project, state, part)
+
+    validation = measured("val")
+    if not parts["test"]:
+        return validation
+    # A known but unmeasured test defect cannot be cleared by a different cohort.
+    defective = any(row.get("label") == "defect" if anomaly else row.get("defective") is not False for row in parts["test"])
+    if not defective:
+        return dict(validation, heldOutDefects=0) if validation else None
+    test = test_facts(project, state, saved)
+    if test is None or (validation is None and any(
+            row.get("label") == "defect" if anomaly else row.get("defective") is not False for row in parts["val"])):
+        return None
+    return _with_selection(test, rows, anomaly)
+
+
+def _differs(measured, in_use):
+    return measured is not None and abs(measured - in_use) > 1e-9
+
+
+def _at_criterion_in_use(project, state, model_id, folder, saved):
+    """``(result, criterion)``: the stored result of the training, counted at the criterion in use.
+
+    ``criterion`` is None while the criterion in use is the measured one. Only what the training recorded for its own
+    photos is read. Anomaly and segmentation keep a score for each photo, so their verdicts are taken again. A detector
+    also has to find the marked places at the new cutoff: it uses the measurement the same model files made on the same
+    photos (``Detector.recorded_evaluation``) and says so while there is none. Classification is counted in
+    ``classification_assessment``."""
+    task, override = project["task"], state.get("review_threshold")
+    if saved.get("family") == "patch" or task not in ("anomaly", "segmentation", "detection"):
+        return saved, None
+    if task == "detection":
+        from backend.engine.getitune_detection import Detector
+        from .verdict import detection_threshold
+        measured = saved.get("confidenceThreshold")
+        if not all((folder / name).is_file() for name in ("detector.onnx", "model_meta.json", "getitune-input.json")):
+            # Without its files nothing can be measured again.
+            if override is None or measured is None:
+                return saved, None
+            return saved, dict(measured=measured, inUse=float(override), counted=False) if _differs(measured, override) else None
+        detector = Detector(project, model_id)
+        if not detector.unchanged():
+            return None, None
+        in_use = detection_threshold(detector.meta, override)
+        if not _differs(measured, in_use):
+            return saved, None
+        criterion = dict(measured=measured, inUse=in_use, counted=False)
+        evaluation = detector.recorded_evaluation(override)
+        if not evaluation or any(evaluation.get(key) != saved.get(key) for key in ("split", "totalPhotos", "defectivePhotos")):
+            return saved, criterion
+        from .routes import _detection_results
+        return _detection_results(project, model_id, state, evaluation, suspend=True), dict(criterion, counted=True)
+    rows, measured = saved.get("photos"), saved.get("threshold")
+    if not isinstance(rows, list) or measured is None and override is None:
+        return saved, None
+    if task == "anomaly":
+        from .anomaly import assessment, verdict
+        text = model_files.stored(folder / "patchcore-input.json")
+        recipe = json.loads(text) if text is not None else {}
+        in_use = assessment([dict(row) for row in rows], state, model_id, recipe.get("targetReviewShare"),
+                            require_release=recipe.get("anomalyPolicyVersion") == 3)["threshold"]
+    else:
+        from .verdict import detection_verdict
+        in_use = store.review_threshold(state)
+
+        def verdict(score, threshold):
+            return detection_verdict([dict(confidence=score)] if score else [], threshold)
+    if measured is not None and not _differs(measured, in_use):
+        return saved, None
+    counted = dict(saved, threshold=in_use, photos=[dict(row, verdictAtThreshold=verdict(row.get("score"), in_use)) for row in rows])
+    return counted, None if measured is None else dict(measured=measured, inUse=in_use, counted=True)
+
+
 def stored_pass_facts(project, state, model_id):
-    """What the training's own evaluation of the present model files says, or None: no pass may rest on it."""
+    """The counts behind the stored-evaluation condition at the criterion in use. ``certification`` says whether they
+    may open it.
+
+    A model evaluated again on corrected labels or with photos left out ends here, before any criterion is looked at:
+    those evaluations are kept with the job (``evaluations``) and never count."""
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
@@ -1261,10 +1485,14 @@ def stored_pass_facts(project, state, model_id):
             saved = _segmentation_evaluation(saved, entry.get("splitCounts") or saved.get("splitCounts"))
             if not saved:
                 return None
-        validation = saved
-        if project["task"] == "anomaly" and saved.get("photos"):
-            validation = dict(saved, photos=[row for row in saved["photos"] if row.get("split") == "val"])
-        facts = summarize(project, state, validation)
+        saved, criterion = _at_criterion_in_use(project, state, model_id, folder, saved)
+        if not saved:
+            return None
+        facts = _test_or_validation(project, state, saved)
+        if facts and criterion:
+            facts = dict(facts, criterion=criterion)
+        if facts and saved.get("usedForSelection") and facts.get("split") == "test":
+            return None  # contradictory record
         if project["task"] == "classification" and saved.get("family") != "patch":
             from . import classification_assessment
             assessment = classification_assessment.read(project, state, model_id, entry)
@@ -1275,21 +1503,13 @@ def stored_pass_facts(project, state, model_id):
                 if (not facts or not measured or measured["misclassifiedDefects"] != facts["missed"]
                         or measured["defects"] != facts["defects"] or measured["total"] != facts["total"]):
                     return None
+                policy = assessment.policy
+                if _differs(policy.get("selectedThreshold"), policy["effectiveThreshold"]):
+                    measured = dict(measured, criterion=dict(measured=policy["selectedThreshold"],
+                                                             inUse=policy["effectiveThreshold"], counted=True))
                 retained = keep_misses(project, state, model_id, entry, measured, assessment)
                 return retained and of_these_files(retained)
-        test = test_facts(project, state, saved)
-        if project["task"] in ("anomaly", "segmentation"):
-            # A known but unmeasured test defect cannot be cleared by a different cohort.
-            has_test_defect = any(row.get("split") == "test" and
-                                  (row.get("label") == "defect" if project["task"] == "anomaly"
-                                   else row.get("defective") is not False) for row in saved.get("photos") or [])
-            if has_test_defect and test is None:
-                return None
-        # Keep a missed defect visible. Otherwise use the larger recorded
-        # comparison without counting photos from both splits together.
-        comparable = [item for item in (facts, test) if item]
-        retained = keep_misses(project, state, model_id, entry,
-                           max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None))
+        retained = keep_misses(project, state, model_id, entry, facts)
         return retained and of_these_files(retained)
     except (ApiV2Error, OSError, TypeError, ValueError, KeyError, AttributeError, IndexError, ArithmeticError):
         return None
@@ -1314,7 +1534,7 @@ def model_criterion(project, state, model_id, facts):
     """Check the labels of today even when the evaluation itself was cached or frozen."""
     from . import classification_gate, model_description
 
-    criterion = pass_criterion(state, model_id, facts)
+    criterion = pass_criterion(state, model_id, facts, reevaluated=not facts and reevaluated(project, model_id))
     if (project.get("task") == "classification" and model_id and state.get("activeModelId") == model_id
             and not state.get("normalLabelRequired") and state.get("photoLabels")):
         try:
@@ -1330,6 +1550,14 @@ def model_criterion(project, state, model_id, facts):
 def held_reason(criterion):
     if criterion["rule"] == "held":
         return "label_added_after_training" if criterion["reason"] == "label_added_after_training" else "pass_candidate_held"
+
+
+def reevaluated(project, model_id):
+    """Whether the model was evaluated again on corrected labels, which ends the use of its stored evaluation."""
+    try:
+        return bool(model_id and store.job_entry(project, model_id).get("evaluations"))
+    except (ApiV2Error, OSError, KeyError, TypeError):
+        return False  # without its record the model has no stored evaluation either
 
 
 def operating_criterion(project, state, model_id):
@@ -1366,10 +1594,11 @@ def approval_basis(state, criterion, threshold, *, minimum=None, policy=None):
     return basis
 
 
-def pass_criterion(state, model_id, facts):
+def pass_criterion(state, model_id, facts, *, reevaluated=False):
     """The one rule that decides whether the stored evaluation allows an automatic pass.
 
-    Only a stored evaluation that meets the minimum with no missed defect and no unlocated defect allows it. No
+    Only a stored evaluation on photos that chose nothing (``certification``) allows it, when it meets the minimum
+    with no missed defect and no unlocated defect. No
     manager exception, release or starting mode does (exception_policy): a release stored by an earlier version
     is not read here, so it cannot pass a photo in any model type.
 
@@ -1377,14 +1606,15 @@ def pass_criterion(state, model_id, facts):
     field_evidence.current_controls asks without the hold and carries it as its own reason (``drift_hold``).
     """
     minimum = minimum_defects(state)
-    result = dict(minimumDefects=minimum, facts=facts, rule="held", reason=None,
+    certified = certification(facts, minimum, reevaluated=reevaluated)
+    result = dict(minimumDefects=minimum, facts=facts, rule="held", reason=None, certification=certified,
                   ruleRevision=state.get("passRuleRevision", 0), exceptionEnabled=False, exceptionReason=None)
     if not model_id or state.get("activeModelId") != model_id or state.get("normalLabelRequired"):
         return result
     facts = stored_values.evaluation(facts) if facts is not None else None
     if not isinstance(state.get("photoLabels"), list):
         return result
-    if facts and not stored_values.marks(facts) and not has_misses(facts) and facts["defects"] >= minimum:
+    if certified["met"] and facts and not stored_values.marks(facts) and not has_misses(facts):
         result.update(rule="stored_evaluation", reason=None)
     if result["rule"] != "held":
         from . import drift_watch
@@ -1620,7 +1850,7 @@ def reset_low_minimum(project):
         message=lambda previous: MINIMUM_RESET.format(floor=MINIMUM_FLOOR, previous=previous))
 
 
-def reconcile_pass_policy(project):
+def reconcile_pass_policy(project, *, app=None):
     """Bring the stored automatic-pass policy in line with the rules in force. Idempotent and cheap when nothing is
     stale. Runs when the server starts, when a project is opened or restored, and whenever the facts a stored release or
     target depended on change (a new evaluation, a changed criterion, a new designation)."""
@@ -1630,7 +1860,7 @@ def reconcile_pass_policy(project):
     released = withdraw_unavailable_exceptions(project)
     reset = reset_loose_miss_target(project)
     raised = reset_low_minimum(project)
-    evaluation_orientation.check_project(project)
+    evaluation_orientation.schedule(project, app=app)   # in the background: no start and no opening waits for photos
     return bool(released or reset is not None or raised is not None)
 
 
@@ -1655,7 +1885,7 @@ def describe_field_policy(facts, criterion):
     facts = dict(facts, passCriterion=criterion)
     if (criterion.get("regionHold") and (
             criterion["regionHold"] == inspection_region.HIDDEN_REASON or facts.get("autoOkOverride") or facts.get("reason") not in
-            ("scratch_initialization", "insufficient_localization", "overdue_audit", "unverifiable_inputs",
+            ("scratch_initialization", "rotated_pass_not_offered", "insufficient_localization", "overdue_audit", "unverifiable_inputs",
              "confirmed_pass_miss", "unmeasured_pass_miss"))):
         return dict(facts, reason=criterion["regionHold"], reviewAllNormal=True, closedAgainReason=None,
                     autoOkOverride=None, verified=False, additionalZeroMissDefectsNeeded=None)

@@ -131,7 +131,7 @@ def threshold_evaluation(project, model_id, cutoff, detector, files):
     were measured on, not in a file of the model folder. None for a model that is not the operating one. The photos with a
     located defect belong to them (``localization_gate.inspection_refusal``): a record of an earlier version does not say
     them, and the evaluation is made again."""
-    from .localization_gate import detection_counts, incomplete
+    from .localization_gate import detection_counts, incomplete, validation_part
 
     found = recorded(store.metadata(project)[0], model_id)
     if not found:
@@ -145,6 +145,11 @@ def threshold_evaluation(project, model_id, cutoff, detector, files):
     kept = dict(confidenceThreshold=cutoff, inclusiveCutoff=True, countsComplete=not incomplete(result),
                 perClass=detection_counts(result), defectivePhotos=result.get("defectivePhotos"),
                 photosWithMatchedDefect=result.get("photosWithMatchedDefect"))
+    if "validation" in result:
+        chosen = validation_part(result)
+        kept["validation"] = dict(perClass=detection_counts(chosen), countsComplete=not incomplete(chosen),
+                                  defectivePhotos=chosen.get("defectivePhotos"),
+                                  photosWithMatchedDefect=chosen.get("photosWithMatchedDefect"))
 
     def change(meta):
         now = recorded(meta, model_id)
@@ -153,6 +158,35 @@ def threshold_evaluation(project, model_id, cutoff, detector, files):
 
     _update(project, change)
     return kept
+
+
+def note_measurement(project, model_id, digest):
+    """Keep which evaluation at another threshold the product made of the operating model. Its file lies in the model
+    folder and is no part of the identity, so without this note it is no evidence (``Detector.recorded_evaluation``).
+    Not noted when the files are not the designated ones."""
+    found = recorded(store.metadata(project)[0], model_id)
+    if not found or found.get("changedAt") or not matches(project, model_id, found["digest"]):
+        return
+
+    def change(meta):
+        now = recorded(meta, model_id)
+        if now and now["digest"] == found["digest"]:
+            now["measurement"] = digest
+
+    _update(project, change)
+
+
+def _measurement(project, model_id):
+    """What was measured before the designation is taken over with it, like the evaluation the model brings along."""
+    if project["task"] != "detection":
+        return {}
+    from backend.engine.getitune_detection import Detector
+    from . import stored_results
+    try:
+        digest = Detector(project, model_id).measurement()
+    except (OSError, ValueError, stored_results.Unread):
+        return {}
+    return dict(measurement=digest) if digest else {}
 
 
 def fingerprint(project, model_id):
@@ -399,7 +433,7 @@ def identity(project, model_id):
         files = None
     if files is None or not files.digest:
         raise ApiV2Error(409, "model_files_unreadable", UNREADABLE)
-    return dict(digest=files.digest, files=files.digests)
+    return dict(digest=files.digest, files=files.digests, **_measurement(project, model_id))
 
 
 def differs(state, model_id, current):

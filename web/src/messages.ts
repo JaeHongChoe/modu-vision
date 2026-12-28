@@ -54,7 +54,7 @@ import { ro } from './messages.access';
 import { recheckPart } from './messages.inspect';
 import { allowance, durationText, record } from './messages.record';
 import { regionReasons } from './messages.region';
-import { routingErrors, routingReasons } from './messages.routing';
+import { rotatedPassNotOffered, routingErrors, routingReasons } from './messages.routing';
 import { scorePercentText } from './domain/thresholdText';
 import { confidencePercent, num } from './domain/num';
 
@@ -666,7 +666,7 @@ export const board = {
       ? '새 검사에는 변경한 양품 이름표를 적용하며 다른 종류는 모두 불량으로 봅니다. 학습한 종류에 이 이름표가 없으면 합격과 불합격을 판정하지 않습니다. '
       : '새 검사에서는 종류만 분류하고 합격과 불합격을 판정하지 않습니다. ') +
     '실시간 검사를 사용 중이면 변경 뒤 검사 상태를 확인하십시오.',
-  splitNote: '학습용과 검증용 분할은 자동으로 수행됩니다.',
+  splitNote: '학습·검증·시험에 쓸 사진을 자동으로 나눕니다.',
   next: '다음: 학습',
   trainingActive: '이번 학습에는 시작할 때 저장한 사진과 이름표를 사용합니다.',
   trainingRestricted: '학습 권한 필요',
@@ -875,7 +875,7 @@ export const train = {
   recapPhotos: '학습·검증·시험용 사진',
   recapReviewed: '확인한 사진',
   firstSplitLead:
-    '기본 학습은 검증 사진만 따로 둡니다. 별도 시험이 필요하면 아래 ‘학습 방식’을 펼치십시오.',
+    '확인한 사진이 30장 이상이면 시험 사진도 따로 둡니다. 비율은 첫 학습 전에 아래 ‘학습 방식’에서 정할 수 있습니다.',
   checkingPlan: '현재 사진 수와 학습 조건을 확인하고 있습니다.',
   recheckPlan: '학습 조건 다시 확인',
   pendingLabels: (n: number) => `두 사람 확인이 끝나지 않은 사진 ${num(n)}장`,
@@ -950,7 +950,7 @@ export const train = {
   startFailed: '학습을 시작하지 못했습니다. 잠시 후 다시 시도하십시오.',
   advancedSummary: '학습 방식',
   advancedNote: '— 학습 강도·사진 크기·장치. 바꾸지 않아도 됩니다',
-  firstSplitNote: '— 학습 강도 · 시험 사진을 따로 두려면 첫 학습 전에 비율을 정하십시오.',
+  firstSplitNote: '— 학습 강도 · 사진을 나누는 비율은 첫 학습 전에만 정할 수 있습니다.',
   firstSplit: '학습·검증·시험 비율 정하기',
   firstSplitHint:
     '화질 개선의 검사 영향 확인에는 검증과 시험에 각각 양품과 불량 사진이 필요합니다. 비율을 정한 뒤에는 ‘이 설정으로 학습’을 누르십시오.',
@@ -2494,6 +2494,8 @@ export const segResult = {
   validationOvercalls: (n: number) => `과검출 ${num(n)}장`,
   validationOvercallScope: (n: number) => `검증 양품 ${num(n)}장 중 불합격으로 판정한 수입니다.`,
   validationNoReal: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
+  regionMatch: (percent: number) =>
+    `정답과 예측 영역을 합친 넓이 중 겹치는 부분이 ${num(percent)}% 이상이면 불량 영역을 찾은 것으로 셉니다.`,
   headlineValidation: (defects: number, found: number) =>
     `검증 불량 ${num(defects)}장 중 ${num(found)}장에서 불량 영역을 찾았습니다`,
   factValidation: (defects: number, found: number) =>
@@ -3052,6 +3054,7 @@ export const inspection = {
     unverifiable_inputs:
       '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류했습니다.',
     scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
+    rotated_pass_not_offered: rotatedPassNotOffered,
     insufficient_localization:
       '검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못해 자동 합격을 보류했습니다.',
   } as Record<string, string>,
@@ -3585,6 +3588,7 @@ export const training = {
   },
   /* 설정 */
   settingsFold: '학습 설정 바꾸기',
+  noPassLine: '합격선 없음',
   fixedSettings: '이 모델은 학습 설정이 고정되어 있습니다.',
   selectedTrainingModel: (model: string) => `선택한 모델 · ${model}`,
   experimentalFold: (n: number) => `실험용 모델 ${num(n)}개 보기`,
@@ -3673,7 +3677,7 @@ export const training = {
     combined: '전체와 조각을 모두 보고 큰 점수를 씁니다. 가장 느립니다.',
   } as Record<string, string>,
   splitExample:
-    '예를 들어 학습 70%, 검증 15%, 시험 15%로 정할 수 있습니다. 세 칸을 모두 비우면 기본 설정을 씁니다.',
+    '예를 들어 학습 70%, 검증 15%, 시험 15%로 정할 수 있습니다. 세 칸을 모두 비우면 기본 설정을 씁니다. 사진이 30장 이상이면 시험 비율은 0보다 커야 합니다.',
   splitFixed:
     '첫 학습에서 정한 사진 분할을 유지합니다. 다른 비율을 쓰려면 새 프로젝트를 만드십시오.',
   splitLabel: ['학습', '검증', '시험'],
@@ -3695,7 +3699,7 @@ export const training = {
     choice: '허용값 중에서 고르십시오.',
     range: (lo: number, hi: number) => `${lo} ~ ${hi} 사이로 입력하십시오.`,
     split:
-      '세 칸에 각각 0 이상의 숫자를 입력하십시오. 시험 사진을 두지 않으려면 시험에 0을 입력하십시오.',
+      '세 칸에 각각 0 이상의 숫자를 입력하십시오. 사진이 30장 미만이고 시험 사진을 두지 않으려면 시험에 0을 입력하십시오.',
     splitSum: '학습·검증 비율은 0보다 크고 세 비율의 합은 100이어야 합니다.',
   },
   fixErrors: '표시된 칸을 고친 뒤 시작하십시오.',

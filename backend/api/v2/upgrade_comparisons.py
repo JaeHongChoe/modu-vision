@@ -25,7 +25,7 @@ SHOWN = 200          # findings and changed photos of one report on the screen; 
 PINNED_MOST = 5000   # photos of a pinned inspection: the service is stopped while they are judged twice
 _pinning = threading.Lock()
 
-Finding = Literal["new_pass", "pass_released", "not_compared", "too_few", "no_photos", "reference_missing",
+Finding = Literal["new_pass", "pass_unknown", "pass_released", "not_compared", "too_few", "no_photos", "reference_missing",
                   "model_changed", "capture_failed", "comparison_failed"]
 Outcome = Literal["opened", "returned", "kept", "return_failed", "returned_by_person"]
 

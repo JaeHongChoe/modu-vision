@@ -16,7 +16,7 @@ from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
     alert_mail, alert_retries, copy_records, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
-    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
+    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
 from . import server_certificate, stored_values, watch
@@ -330,6 +330,15 @@ class LegacyHistoryHeld(BaseModel):
     at: str | None
 
 
+RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."
+
+
+class ReceiverReentry(BaseModel):
+    """A restored project notified a receiver, and nobody has registered it again or ended the notices yet."""
+    message: str
+    heldCount: int
+
+
 class UnlinkedReject(BaseModel):
     decisionId: str
     run: str | None
@@ -428,8 +437,11 @@ class OperationsStatus(BaseModel):
     retryingAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     heldAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     webhookBlocked: bool = False
+    receiverReentry: ReceiverReentry | None = None
     heldNotices: HeldNotices | None = None
     unreadNotices: unread_notices.UnreadNotices | None = None
+    # Passes that are held back after a restore until a person has decided the record.
+    restoredPasses: restored_passes.RestoredPasses | None = None
     activeRejectStop: RejectStop | None = None
     exceptionWithdrawal: ExceptionWithdrawal | None = None
     missTargetReset: MissTargetReset | None = None
@@ -538,8 +550,9 @@ def _watch_source(project, root, active, default, now):
     watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
-    return dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
-                canResume=bool(error), duplicateFrames=duplicates, copiesWaiting=copies)
+    reason = inspection.RESTORED_WATCH if state == "interrupted" else error or "실시간 검사가 중지되었습니다."
+    return dict(row, displayName=spec.get("folder"), stopReason=reason if watch_state == "stopped" else None,
+                canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates, copiesWaiting=copies)
 
 
 def catalog_state(project):
@@ -729,8 +742,11 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["heldNotices"] = dict(count=held, reason=decision_records.NOTICE_UNREADABLE,
                                              message=decision_records.NOTICES_HELD)
             result["unreadNotices"] = unread_notices.listed(db)
+            result["restoredPasses"] = restored_passes.listed(db)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
+            elif decision_records.held_after_restore(db):
+                result["receiverReentry"] = dict(message=RECEIVER_REENTRY, heldCount=decision_records.queue_state(db)[0])
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
@@ -989,13 +1005,14 @@ def queue_alerts(project, *, now=None):
     active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         _queue_rejections(db, project["id"], now)
-        if not alert_mail.changed(db, active, unavailable) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
+        listens = alert_retries.webhook_enabled(db) or decision_records.held_after_restore(db)
+        if not alert_mail.changed(db, active, unavailable) and not (listens and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):
             return   # connection commits any daily alert and its delivery marker together
         if not db.in_transaction:
             db.execute("begin immediate")
         alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)}, unavailable)
-        if not alert_retries.webhook_enabled(db):
+        if not listens:
             return
         prior = _stopped(db)
         for key in prior.keys() - active.keys() - unavailable:

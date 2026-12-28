@@ -18,6 +18,7 @@ from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, corpus, i
 def test_return_reasons_on_the_earlier_inspection_passes(tmp_path):
     counts, total, settlements = Counter(), 0, 0
     checked = False
+    earlier = Counter()
     changed = Counter()
     withheld, pending = Counter(), Counter()
     for name in FILES:
@@ -31,11 +32,13 @@ def test_return_reasons_on_the_earlier_inspection_passes(tmp_path):
             state = state_of(record)
             why = undo._unfinished(row, run, 1, state)
             if not undo._ask_about_pass(why, row, run, 1, state):
+                earlier[why] += weight
                 counts[why] += weight
                 continue
             spec = record["inspection"]["run"]
             with closing(inspected(record)) as db:
-                stands = return_opinions.in_inspection(db, run, 1, state, spec)
+                stands = return_opinions.in_inspection(db, run, 1, state, spec, for_copy=False)
+                checked_pass = return_opinions.in_inspection(db, run, 1, state, spec)
                 ledger = opinions.defect_opinion_stands(row, state)
                 if not why and stands != ledger:
                     changed[stands] += weight
@@ -53,16 +56,22 @@ def test_return_reasons_on_the_earlier_inspection_passes(tmp_path):
                             db.backup(file)
                         assert undo._disputed({(run, 1): row}, state, tmp_path) == {}
                         checked = True
-            reason = return_opinions.copy_reason(row, state, stands, inspected=True)
+            previous = return_opinions.copy_reason(row, state, stands)
+            earlier[previous or why or "stay"] += weight
+            reason = return_opinions.copy_reason(row, state, checked_pass)
             counts[reason or why or "stay"] += weight
             if why and reason and reason != why:
                 pending[reason] += weight
-            if not why and stands is False and reason:
-                withheld[name, reason, ledger] += weight
+            if not why and stands is False and previous:
+                withheld[name, previous, ledger] += weight
         corpus.cache_clear()
     assert total == 105508
-    assert counts == dict(stay=26265, alone=10911, differs=366, repeats=207, defect=3815, unclear=153)
-    assert pending == {"defect": 342, "unclear": 18}
+    assert sum(counts.values()) == sum(earlier.values()) == 41717
+    assert sum(earlier.values()) - earlier["stay"] == 15452
+    assert earlier == dict(stay=26265, alone=10911, differs=366, repeats=207, defect=3815, unclear=153)
+    assert counts == dict(stay=24042, alone=10845, differs=366, repeats=207, defect=3815, unclear=2442)
+    assert sum(counts.values()) - counts["stay"] == 17675
+    assert pending == {"defect": 342, "unclear": 84}
     assert withheld == {
         ("2026-12-03-first-assignment", "unclear", False): 12,
         ("2026-12-05-assignment-version-2", "unclear", False): 12,

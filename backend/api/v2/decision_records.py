@@ -168,7 +168,12 @@ def _schema(db):
     for column in ("revision integer", "sent text", "held integer not null default 0", "follow integer not null default 0"):   # an outbox of an earlier version
         if column.split()[0] not in columns:
             try:
+                within = db.in_transaction
                 db.execute(f"alter table mes.outbox add column {column}")
+                if column == "sent text":   # what that version sent under these numbers is not known (``_claim``)
+                    db.execute("update mes.outbox set sent=''")
+                    if not within:   # whoever opened the ledger begins their own transaction
+                        db.commit()
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc):  # another connection added it first
                     raise
@@ -187,9 +192,10 @@ def _schema(db):
     db.execute("""create table if not exists mes.input_stopped(
                   kind text, id text, last_photo text, primary key(kind,id))""")   # ``operations_status.queue_alerts``
     from .alert_mail import schema as mail_schema; mail_schema(db)
-    from . import carried, live_copies, notice_follow, unread_notices
+    from . import carried, live_copies, notice_follow, restored_passes, unread_notices
     carried.schema(db)
     live_copies.schema(db)
+    restored_passes.schema(db)
     notice_follow.schema(db)
     unread_notices.schema(db)
 
@@ -1814,6 +1820,8 @@ class WebhookState(BaseModel):
     configuredBy: str | None = None
     enabled: bool
     url: str | None
+    # A restore could not bring the receiver back: notices are kept, not sent, until it is registered again.
+    reentryRequired: bool = False
     pendingCount: int
     failedCount: int = 0
     attempts: list[DeliveryAttempt]
@@ -1825,6 +1833,11 @@ class DeliveryQueued(BaseModel):
 
 HOOK_REVISION = "X-Modu-Webhook-Revision"
 QUEUE_REVISION = "X-Modu-Queue-Revision"
+
+
+def held_after_restore(db):
+    """A restored project had a receiver whose address and secret stay out of every backup (team_restore)."""
+    return db.execute("select 1 from mes.hook where url is null").fetchone() is not None
 
 
 def queue_state(db, *, mail=False):
@@ -1982,7 +1995,8 @@ def webhook_state(project_id: str, request: Request, response: Response) -> Webh
     with reading(store.v2_dir(routes._project(request))) as db:
         db.execute("begin")
         response.headers[HOOK_REVISION] = _hook_revision(db)
-        hook = db.execute("select url from mes.hook").fetchone()
+        hook = db.execute("select url from mes.hook where url is not null").fetchone()
+        reentry = held_after_restore(db)
         actor = db.execute("select actor from mes.hook_actor").fetchone()
         pending, failed, revision = queue_state(db)
         response.headers[QUEUE_REVISION] = revision
@@ -1990,7 +2004,7 @@ def webhook_state(project_id: str, request: Request, response: Response) -> Webh
         kind_column = "kind" if _attempt_has_kind(db) else "null"
         rows = db.execute(f"""select outbox_id,at,attempt,http_status,error,{kind_column}
                               from mes.delivery_attempts order by id desc limit 20""").fetchall()
-    return dict(enabled=bool(hook), configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
+    return dict(enabled=bool(hook), reentryRequired=reentry, configuredBy=actor[0] if hook and actor else None, url=hook[0] if hook else None,
                 pendingCount=pending, failedCount=failed,
                 attempts=[dict(deliveryId=oid, attemptedAt=at, attempt=n, status=status, error=error,
                                type=kind if kind in RETRYABLE_ALERTS or kind in ("test", "decision") else None)
@@ -2003,7 +2017,8 @@ def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
     with connection(store.v2_dir(routes._project(request))) as db:
         db.execute("begin immediate")
         _check_hook_revision(db, request)
-        cursor = db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)", (payload,))
+        cursor = db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook where url is not null)",
+                            (payload,))
         if not cursor.rowcount:
             raise ApiV2Error(409, "webhook_disabled", "통보 주소를 먼저 설정하십시오.")
         return {"deliveryId": cursor.lastrowid}
@@ -2011,13 +2026,21 @@ def test_webhook(project_id: str, request: Request) -> DeliveryQueued:
 
 @router.put("/decision-webhook", response_model_exclude_unset=True, openapi_extra=policy("direct"))
 def configure(project_id: str, request: Request, body: Destination) -> WebhookConfigured:
-    directory = store.v2_dir(routes._project(request))
+    project = routes._project(request)
+    directory = store.v2_dir(project)
     if body.url:
         try:
             webhook_transport.destination(str(body.url))
         except webhook_transport.DestinationError as exc:
             raise ApiV2Error(422, exc.code, str(exc)) from None
-    with ledger_mark.lock(directory), connection(directory) as db:
+    with ledger_mark.lock(directory), ExitStack() as stack:
+        state = None
+        if not body.url and (directory / FILE).is_file():
+            with connection(directory) as db:
+                ending = held_after_restore(db)
+            if ending:  # the project's record of the change, written under the same lock
+                state = stack.enter_context(store.transaction(project))
+        db = stack.enter_context(connection(directory))
         # An assistant replacement preserves the existing signing key, and
         # binds the change to the destination shown in the approval.
         db.execute("begin immediate")
@@ -2026,7 +2049,7 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         expected_url = request.headers.get("x-mv-webhook-previous")
         prior_key = None
         if expected_url is not None:
-            previous = db.execute("select url,secret from mes.hook").fetchone()
+            previous = db.execute("select url,secret from mes.hook where url is not null").fetchone()
             if hashlib.sha256((previous[0] if previous else "").encode()).hexdigest() != expected_url:
                 raise ApiV2Error(412, "stale_approval", "통보 주소가 바뀌었습니다. 변경할 주소를 다시 확인하십시오.")
             if body.url and previous is None:
@@ -2035,14 +2058,22 @@ def configure(project_id: str, request: Request, body: Destination) -> WebhookCo
         db.execute("insert or replace into mes.hook_actor values(1,?)",(getattr(request.state,"team_actor",{}).get("username","process-token"),))
         # A separate public revision also changes when only the signing key rotates.
         db.execute("insert or replace into mes.hook_revision values(1,?)", (secrets.token_hex(16),))
+        # After a restore, the address entered first stands for the one the backup left out: it gets what was held.
+        reentry = held_after_restore(db)
+        kept = bool(reentry and body.url)
+        from . import unread_notices
+        unread_notices.sweep(db, "webhook", again=kept)
         db.execute("delete from mes.hook")
         # A stop notice may not have reached its first attempt yet. Keep it and any other
         # operational alert, but never forward an old decision or test to another receiver.
-        from . import unread_notices
-        unread_notices.sweep(db, "webhook")
-        db.execute(f"""delete from mes.outbox where id not in (select id from mes.alert_first_failure)
+        if not kept:
+            discarded = db.execute(f"""delete from mes.outbox where id not in (select id from mes.alert_first_failure)
                        and coalesce(json_extract(body,'$.type'),'') not in
-                       ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS))
+                       ({','.join('?' for _ in RETRYABLE_ALERTS)})""", tuple(RETRYABLE_ALERTS)).rowcount
+            if state is not None and reentry:
+                from . import access
+
+                access.audit(state, request, "notifications_ended_after_restore", discarded=discarded)
         db.execute("delete from mes.delivery_attempts")
         if db.execute("select 1 from mes.sqlite_master where name='input_stopped'").fetchone():
             # Re-announce a still active condition to a new receiver, unless its exact alert
@@ -2083,7 +2114,7 @@ def _times(now):
 def _anything_due(db, now):
     """Can ``readmit_alerts`` or ``_next_notice`` have something to do? Asked four times a second of every project, so
     without the write lock; what is found is looked at again with it."""
-    return bool(db.execute(f"""select exists(select 1 from mes.hook) and (
+    return bool(db.execute(f"""select exists(select 1 from mes.hook where url is not null) and (
         exists(select 1 from mes.outbox where follow in (0,1) and (due<=:now or due>:late))
         or exists(select 1 from mes.failed_alerts where unixepoch(failed_at) is not null
                   and id not in (select id from mes.alert_first_failure))
@@ -2091,7 +2122,7 @@ def _anything_due(db, now):
 
 
 def readmit_alerts(db, now):
-    if not db.execute("select 1 from mes.hook").fetchone():
+    if not db.execute("select 1 from mes.hook where url is not null").fetchone():
         return
     # Old give-ups have no first-attempt timestamp. Their saved failure is the
     # earliest durable time available for the retry window.
@@ -2137,13 +2168,36 @@ def deliver(directory):
 
 
 def announce(directory, identifier):
-    """Queue a decision whose shown verdict changed without a new record (its second person agreed)."""
+    """Queue a decision whose shown verdict changed without a new record. A second person's agreement with it counts for a
+    restored record only after it was stored (``agreement_stored``)."""
+    from . import restored_passes
     if (directory / FILE).is_file():
         with connection(directory) as db:
             db.execute("begin immediate")
+            restored_passes.agreement(db, identifier, False)
             row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
             if row:
                 queue_notice(db, identifier, row[0])
+
+
+def agreement_stored(directory, identifier):
+    """A second person's agreement with this decision is committed: a restored record waits for nobody any more, and its
+    notice is queued as a new one. Any other record was announced already and gets no second notice. The caller holds the
+    project lock since before the agreement. When this fails, or the server stops before it, one pass too many is held, and a
+    decision on the photo ends that."""
+    from . import restored_passes
+    try:
+        if (directory / FILE).is_file():
+            with connection(directory) as db:
+                if not restored_passes.marked(db, identifier):
+                    return
+                db.execute("begin immediate")
+                restored_passes.agreement(db, identifier, True)
+                row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+                if row:
+                    queue_notice(db, identifier, row[0])
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("The pass of the restored record %s stays held although it was agreed to", identifier)
 
 
 def _notice_revision(db, identifier):
@@ -2155,8 +2209,10 @@ def _notice_revision(db, identifier):
 def _new_revision(db, identifier):
     """The next revision of a decision's notices, inside the ledger's write lock: always higher than the one
     before. It starts from the clock (milliseconds), so that a ledger restored from a backup does not go on
-    below what the receiver already has and have its corrections ignored."""
-    revision = max((_notice_revision(db, identifier) or 0) + 1, int(time.time() * 1000))
+    below what the receiver already has and have its corrections ignored. That clock can be behind the one of the original
+    server: after a restore no revision is below ``restored_passes.floor``."""
+    from . import restored_passes
+    revision = max((_notice_revision(db, identifier) or 0) + 1, int(time.time() * 1000), restored_passes.floor(db))
     db.execute("insert or replace into mes.decision_revisions values(?,?)", (identifier, revision))
     return revision
 
@@ -2166,12 +2222,29 @@ def queue_notice(db, identifier, body, *, after=0, follow=False):
     earlier notice of this decision is sent (``_next_notice``, ``_claim``). ``after``: seconds it waits before it
     is due. ``follow``: the record itself was not changed (``notice_follow``); the notice is dropped when the receiver
     turns out to hold its verdict already. Returns its number in the queue (``mes.outbox.id``), or None without a
-    receiver."""
-    from . import notice_follow
+    receiver.
+
+    A pass (``restored_passes.releases``) of a restored record that no person has decided since gets no new revision. What
+    the record says is known when its notice leaves: ``_claim`` then holds the pass, or numbers the re-check anew. While
+    another notice of the record waits, that one asks the same."""
+    from . import notice_follow, restored_passes
+    waits = (restored_passes.releases((record_recovery.readable(body) or {}).get("verdict"))
+             and restored_passes.waits(db, identifier, body))
+    if not waits:
+        restored_passes.let_go(db, identifier)
     if not db.execute("select 1 from mes.hook").fetchone():
         return None
-    oid = db.execute("insert into mes.outbox(body,due,revision,follow) values(?,?,?,?)",
-                     (body, time.time() + after if after else 0, _new_revision(db, identifier), int(follow))).lastrowid
+    oid = revision = sent = None
+    if waits:
+        db.execute("insert or ignore into mes.decision_revisions values(?,1)", (identifier,))
+        revision, sent = _notice_revision(db, identifier), ""
+        found = db.execute(f"select id from mes.outbox where revision=? and {NOTICE_DECISION}=? order by id limit 1",
+                           (revision, identifier)).fetchone()
+        oid = found and found[0]
+    if oid is None:
+        oid = db.execute("insert into mes.outbox(body,due,revision,follow,sent) values(?,?,?,?,?)",
+                         (body, time.time() + after if after else 0, revision or _new_revision(db, identifier), int(follow),
+                          sent)).lastrowid
     notice_follow.queued(db, identifier, oid)
     return oid
 
@@ -2212,7 +2285,7 @@ def _next_notice(db, now, decisions):
 
     def first(follow):
         return db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
-                              where o.follow=? and (o.due<=? or o.due>?){only}
+                              where h.url is not null and o.follow=? and (o.due<=? or o.due>?){only}
                               order by {"o.due,o.id" if follow else "o.id"} limit 1""",
                           (follow, now, now + DUE_HORIZON)).fetchone()
 
@@ -2240,22 +2313,64 @@ def _next_notice(db, now, decisions):
     return None
 
 
+# In the place of ``outbox.sent``: the notice waited in a backup that was restored (``team_restore._tell_again``). The
+# original server can have delivered it since, and a person's reject after it.
+from backend.restore_notices import RESTORED as RESTORED
+# What makes a notice the same pass as the one that waited, beside the verdict.
+SAME_PASS = ("decisionId", "photoHash", "modelId")
+
+
+def _waited_pass(sent, body, notice):
+    """The one case in which a delivery number is sent again with another text: a pass that waited in a restored backup
+    and still stands, for the same record, the same photo and the same model. It leaves under the number and the revision
+    it had, so that a receiver that has it, or a reject told since, drops it. Under a higher revision it would stand above
+    that reject. Everything else that says something else is another content (``_claim``).
+
+    What may differ is every other field of ``notice_body.DECISION``, because the text is written when it leaves:
+    - which fields there are, and the wording of ``reasonDetails``, ``policy`` and ``modelDisplayName``: the backup can
+      come from another version of the program;
+    - ``overrideHistory``, ``humanVerdict``, ``reasons``, ``regionDecisions``, ``carriedDecision``, ``decisionSourceRun``
+      and the measured fields (``score``, ``regions``, ``prediction`` and the like): the first start after a restore can
+      write the record again from its inspection;
+    - ``fieldAssignment``: what it says of the automatic pass follows the project's settings.
+    The model that is named is the one that judged (``derive``: from the inspection's own record), not the one in use.
+    A sorting result is the same one only with the same class."""
+    from .restored_passes import releases
+    if sent != RESTORED or not releases(verdict := notice.get("verdict")):
+        return False
+    before = record_recovery.readable(body) or {}
+    same = before.get("verdict") == verdict or {before.get("verdict"), verdict} <= {"합격", "OK"}
+    return same and all(before.get(key) in (None, notice.get(key)) for key in SAME_PASS)
+
+
 def _claim(db, oid, attempts, notice):
-    """The last look before a decision notice is handed to the network, inside the ledger's write lock: the
-    revision to send it under, or None when it is not sent (a newer revision exists, or the queue was
-    cleared). One revision never stands for two contents: a retry that says something else gets a new one."""
-    row = db.execute("select revision,sent from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
+    """The last look before a decision notice is handed to the network, inside the ledger's write lock: the delivery
+    number and the revision to send it under, or None when it is not sent (a newer revision exists, or the queue was
+    cleared). Neither ever stands for two contents: the receiver can have the last attempt although its answer was lost,
+    and drops a delivery number it knows. So a retry that says something else is a new entry of the queue.
+    The one exception is ``_waited_pass``. Any other pass of a restored record that no person has decided since the
+    restore is held (``restored_passes``): it leaves the queue without a new revision."""
+    from . import restored_passes
+    row = db.execute("select revision,sent,body from mes.outbox where id=? and attempts=?", (oid, attempts)).fetchone()
     if row is None:
         return None
-    revision, sent = row
+    revision, sent, body = row
     if revision != _notice_revision(db, notice["decisionId"]):
         _discard(db, oid, attempts, "superseded")
         return None
     content = hashlib.sha256(json.dumps(notice, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    if sent is not None and sent != content:
-        revision = _new_revision(db, notice["decisionId"])
-    db.execute("update mes.outbox set revision=?,sent=?,held=0 where id=?", (revision, content, oid))
-    return revision
+    kept = _waited_pass(sent, body, notice)
+    if restored_passes.releases(notice.get("verdict")) and not kept and restored_passes.hold(db, notice["decisionId"]):
+        _discard(db, oid, attempts, restored_passes.HELD)
+        return None
+    if sent is not None and sent != content and not kept:
+        revision, known = _new_revision(db, notice["decisionId"]), oid
+        oid = db.execute("""insert into mes.outbox(body,attempts,due,follow)
+                            select body,attempts,due,follow from mes.outbox where id=?""", (known,)).lastrowid
+        db.execute("update mes.notice_told set queued=? where queued=? and id=?", (oid, known, notice["decisionId"]))
+        _discard(db, known, attempts, "superseded")
+    db.execute("update mes.outbox set revision=?,sent=?,held=0 where id=?", (revision, sent if kept else content, oid))
+    return oid, revision
 
 
 # Why a notice is held back (``CannotTell``): the one code and sentence of every place that counts them.
@@ -2517,9 +2632,10 @@ def _deliver_one(directory):
         # The record can have changed since it was read.
         with connection(directory) as db:
             db.execute("begin immediate")
-            revision = _claim(db, oid, attempts, published)
-        if revision is None:
+            claimed = _claim(db, oid, attempts, published)
+        if claimed is None:
             return True
+        oid, revision = claimed
         notice = {**published, NOTICE_REVISION: revision}
         body = json.dumps(notice, ensure_ascii=False)
     else:

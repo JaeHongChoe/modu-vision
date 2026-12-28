@@ -166,6 +166,9 @@ export const operation = {
     unmeasured: '미측정',
     count: (n: number) => `${num(n)}장`,
     warnMissedTitle: '평가에서 불량을 놓친 모델입니다',
+    selectionTitle: '검증 사진에서 놓침이 있었습니다',
+    selectionMissed: (n: number) =>
+      `모델 선택에 쓴 검증 사진 중 적어도 ${num(n)}장에서 불량을 놓쳤거나 불량 위치를 찾지 못했습니다.`,
     wrongGoodTitle: '불량을 양품으로 오분류한 모델입니다',
     wrongGood: '확신도가 낮아 재검으로 보낸 오분류도 지정 사유를 적어야 합니다.',
     wrongGoodCount: classReview.count,
@@ -842,6 +845,14 @@ export const overview = {
     unknown: '종류 미확인',
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
+  /** 복원 전의 사진과 복원 뒤 첫 검사 때 폴더에 있던 사진 가운데 사람이 다시 판정할 때까지 합격이나 분류 결과의 통보를 보류한 것 */
+  restoredPasses: {
+    title: '복원 뒤 통보를 보류했습니다',
+    listLabel: '통보를 보류한 사진',
+    item: (name: string | null, id: string) =>
+      name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`,
+    more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
+  },
   upgradeNotices: {
     openAll: '업데이트 알림을 모두 펼치면 한 번에 확인을 기록할 수 있습니다.',
     acknowledge: '위 알림을 확인했습니다',
@@ -858,6 +869,12 @@ export const overview = {
   fieldRecount: {
     title: '현장 확인 결과를 다시 세어 자동 합격을 닫았습니다',
     units: (count: number) => `다시 센 검사 조건은 ${num(count)}개입니다.`,
+  },
+  receiverReentry: {
+    title: '판정 통보 수신 주소 재등록 필요',
+    body: (message: string, held: number, admin: boolean) =>
+      `${message} 새 통보는 보내지 않고 보관하며, 등록하면 접수한 순서대로 보냅니다. 보관 중 ${num(held)}건.${admin ? '' : ' 서버 관리자에게 등록을 요청하십시오.'}`,
+    link: '통보 주소 등록',
   },
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',

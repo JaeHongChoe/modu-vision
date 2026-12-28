@@ -149,3 +149,29 @@ def test_failed_learning_check_follows_the_model_but_a_checked_model_has_no_warn
     classification_rows(root, ["NG"], ["OK"])
     finished_model.require_learned(root, "classification", recipe)
     assert not (root / "learning-check-failed").exists()
+
+
+@pytest.mark.parametrize("validation,test", [(0, 1), (1, 0)])
+def test_only_the_validation_locations_decide_whether_to_keep_the_detector(tmp_path, monkeypatch, validation, test):
+    from backend.engine import getitune_detection
+
+    saved = dict(split="test", confidenceThreshold=.5, testScores=[[True, .8, None]], photosWithMatchedDefect=test,
+                 validationScores=[[True, .8, None], [False, .9, None]],
+                 validation=dict(split="val", photosWithMatchedDefect=validation))
+    monkeypatch.setattr(getitune_detection, "Detector", lambda project, model: SimpleNamespace(
+        saved_evaluation=lambda finish: saved))
+    assert finished_model.counts(tmp_path, "detection", {}) == dict(
+        defects=1, goods=1, missed=0, rejected=1, placed=bool(validation))
+
+
+def test_a_candidate_does_not_even_score_the_detector_test_photos(tmp_path, monkeypatch):
+    from backend.engine import getitune_detection
+
+    def evaluate(split):
+        assert split == "val"
+        return dict(confidenceThreshold=.5, validationScores=[[True, .8, None], [False, None, None]],
+                    photosWithMatchedDefect=1)
+
+    monkeypatch.setattr(getitune_detection, "Detector", lambda project, model: SimpleNamespace(evaluate_split=evaluate))
+    assert finished_model.counts(tmp_path, "detection", dict(validation_only=True)) == dict(
+        defects=1, goods=1, missed=0, rejected=0, placed=True)

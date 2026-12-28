@@ -1,3 +1,4 @@
+import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { JudgeError } from './JudgeError';
 import { AskLabelButton, RequestNote, useCanAsk, useLabelRequests } from '../access/LabelRequest';
 import type { LabelRequestView } from '../../api/labelRequests';
@@ -278,6 +279,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
           }
         />
       )}
+      {!sorting && <StoredEvidenceNotice project={project} />}
       {/* 변경 내역을 늦게 받아도 바로 위의 판정과 근거 보기 단추가 밀리지 않도록 합니다. */}
       {model && showHistory && !regionChanged && (
         <TrainingHistoryNote model={model} history={history} />

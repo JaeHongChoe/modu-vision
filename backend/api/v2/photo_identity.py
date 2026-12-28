@@ -23,14 +23,10 @@ def identities(data):
     """(file, shown), or None when the file cannot be decoded. One decode serves both."""
     try:
         with Image.open(io.BytesIO(data)) as image:
-            turned = image.getexif().get(0x0112, 1) != 1
-            rgb = image.convert("RGB")
+            rgb = ImageOps.exif_transpose(image).convert("RGB")
             pixels = rgb.tobytes()
             file = hashlib.blake2b(f"{rgb.size[0]}x{rgb.size[1]}".encode(), digest_size=20)
             file.update(pixels)
-            if turned:
-                rgb = ImageOps.exif_transpose(image).convert("RGB")
-                pixels = rgb.tobytes()
         shown = json.dumps([rgb.size, hashlib.sha256(pixels).hexdigest()], separators=(",", ":"))
         return file.hexdigest(), hashlib.sha256(shown.encode()).hexdigest()
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):

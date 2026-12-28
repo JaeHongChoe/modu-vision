@@ -24,7 +24,7 @@ def test_lowering_minimum_from_stale_region_must_not_open_saved_gate(server, mon
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, model)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=1, missed=0))
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     assert put(api, base, 0, include=[LEFT_HALF], outside="mask", outsideReason="확인").is_success
     assert put(api, base, 1).is_success
     assert designation.operating_criterion(project,store.metadata(project)[0],model)["rule"] == "held"

@@ -29,6 +29,7 @@ import { modelNumber, modelTitle } from '../../domain/modelNames';
 import { ErrorBlock } from '../../components/StateMessage';
 import { inspection as I, training as T } from '../../messages';
 import { operation as M } from '../../messages.operation';
+import { record as RT } from '../../messages.record';
 import { applyBar as AB } from '../../messages.review';
 
 const H = M.history;
@@ -167,13 +168,14 @@ export function ModelNote({
       [newer.metrics.test, newer.metrics.val].some((metric) => metric && metric.missed == null));
   const newerMissed =
     newer &&
-    [newer.metrics.test, newer.metrics.val].some(
-      (metric) =>
-        metric &&
-        [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
-          (n) => n != null && n > 0,
-        ),
-    );
+    (newer.evaluationRequired ||
+      [newer.metrics.test, newer.metrics.val].some(
+        (metric) =>
+          metric &&
+          [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
+            (n) => n != null && n > 0,
+          ),
+      ));
   const identity = (
     <>
       {usedName}
@@ -290,7 +292,12 @@ export function ModelNote({
                       : null;
                   })
                   .filter(Boolean)
-                  .join(' · ') || (wasSorting ? T.metricSortingUnknown : T.metricUnmeasured)}
+                  .join(' · ') ||
+                  (newer.evaluationRequired
+                    ? RT.reevaluateFirst(newer.evaluationRequired)
+                    : wasSorting
+                      ? T.metricSortingUnknown
+                      : T.metricUnmeasured)}
               </div>
             </div>
           )}

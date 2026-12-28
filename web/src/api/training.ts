@@ -1,6 +1,13 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
-import type { InspectionRefusal, ModelTiming, ModelUse, TrainingFailure } from './generated';
+import type {
+  HeldOutOutlook,
+  EvaluationRequired,
+  InspectionRefusal,
+  ModelTiming,
+  ModelUse,
+  TrainingFailure,
+} from './generated';
 import type { SingleReason, TrainingFromNothing } from './types';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
@@ -46,6 +53,8 @@ export interface CatalogueModel {
     minimumSteps: number;
   } | null;
   typicalUse: string;
+  /** 합격선을 정할 수 없는 분류 모델: 학습 전에 보일 한 문장 */
+  passLineNotice?: string | null;
   engineAvailable: boolean;
   trainable: boolean;
   ranges: Record<string, OptionRange>;
@@ -162,6 +171,8 @@ export interface ModelListItem {
   /** 목록에 남긴 시험 성적과 별개로 확인된 시험 사진 사용 기록입니다. */
   testPhotoUses?: ('comparison' | 'enhancement')[] | null;
   metrics: { val: MetricSummary | null; test: MetricSummary | null };
+  /** 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없다. 이때 metrics에는 장수만 있다. */
+  evaluationRequired?: EvaluationRequired | null;
   /** 학습할 때 고정한 사진·이름표·분할 기록. 없거나 legacyModel이면 기록 없는 이전 모델이다. */
   manifestDigest?: string | null;
   legacyModel?: boolean;
@@ -327,6 +338,10 @@ export interface SearchInput {
 /** 학습 시작 전 점검 (POST /training/preflight). 메모리를 예약하거나 학습 작업을 만들지 않는다. */
 export interface TrainingPreflight {
   fromNothing?: TrainingFromNothing | null;
+  /** 입력한 비율로 계산한 시험 불량 수 (첫 학습 전에만 쓴다) */
+  heldOutOutlook?: HeldOutOutlook | null;
+  /** 이 설정으로 학습할 모델에 합격선을 정할 수 없을 때의 한 문장 */
+  passLineNotice?: string | null;
   initializationWarning?: string | null;
   device: string;
   /**

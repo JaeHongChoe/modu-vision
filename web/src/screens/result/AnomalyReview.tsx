@@ -1,3 +1,4 @@
+import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { JudgeError } from './JudgeError';
 import { useNamedModel, useResultModel } from './useResultModel';
 import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
@@ -131,6 +132,7 @@ export function AnomalyReview({
       ) : (
         <AutoOkNotice project={project} facts={facts} fmt={fmt} />
       )}
+      <StoredEvidenceNotice project={project} />
       <Fold summary={M.detailFold}>
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>

@@ -1485,18 +1485,27 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
 }
-/* 낮은 화면에서 내용이 길어도 지정과 취소는 창 아래에 늘 보인다.
-   Tab으로 옮긴 초점이 그 줄에 가리지 않도록 창은 줄의 높이(40px 단추와 위아래 여백)와 초점 테두리만큼 더 스크롤한다. */
-.designation-dialog {
-  --dd-acts-pad: var(--s-2);
-  scroll-padding-bottom: calc(40px + 2 * var(--dd-acts-pad) + var(--s-2));
+/* 사유와 단추는 같은 창의 아래에 남기고, 긴 표와 설명만 스크롤합니다. */
+.designation-dialog form.modal-in {
+  max-height: calc(100dvh - 34px);
+}
+.dd-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-1);
+  margin: calc(-1 * var(--s-1));
+}
+.dd-evidence > *,
+.designation-dialog .field,
+.designation-dialog .modal-acts {
+  flex-shrink: 0;
 }
 .designation-dialog .modal-acts {
-  position: sticky;
-  bottom: 0;
-  padding-block: var(--dd-acts-pad);
+  padding-top: var(--s-2);
   border-top: 1px solid var(--line);
-  background: var(--surface);
 }
 /* 지정 단추가 꺼진 까닭은 단추 옆에 있다. */
 .dd-needed {

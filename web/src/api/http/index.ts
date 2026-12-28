@@ -1203,6 +1203,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(estimate?.fromNothing ? { fromNothing: estimate.fromNothing } : {}),
         ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
+        ...(estimate?.heldOutOutlook ? { heldOutOutlook: estimate.heldOutOutlook } : {}),
+        ...(estimate?.passLineNotice ? { passLineNotice: estimate.passLineNotice } : {}),
+        ...(estimate?.comparisonPassLineNotice
+          ? { comparisonPassLineNotice: estimate.comparisonPassLineNotice }
+          : {}),
       };
       const known = {
         ...time,
@@ -1660,6 +1665,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(unreadResults && { unreadResults }),
         evaluationOrientation: (raw as ServerEvaluation).evaluationOrientation,
         evaluationFiles,
+        evaluationRequired: (raw as ServerEvaluation).evaluationRequired,
       };
     },
 

@@ -26,6 +26,7 @@ KEYS = "line-keys.sqlite"
 ASSISTANT = "assistant/assistant.sqlite"
 LEDGER = "v2/line-decisions.sqlite"
 CATALOG = "v2/catalog.sqlite"
+RESOURCES = "state/resource_leases.sqlite3"
 JOBS = "state/jobs/ledger.sqlite3"
 
 
@@ -68,6 +69,10 @@ TABLES = (
     Table("receiver", "판정 통보 주소", LEDGER, "hook", ("id",), {"url": "수신 서버"}, {"secret": "서명 암호"}),
     Table("mail_receiver", "메일 수신자", LEDGER, "mail_route", ("id",), {"recipients": "받는 사람"}, {},
           ("actor", "updated_at")),
+    Table("unlinked_words", "사진과 연결하지 못한 불합격 기록에 따른 합격 보류", LEDGER, "unlinked_words",
+          ("id",), {}, {}, ("run", "pid", "name", "why", "at")),
+    Table("unread_runs", "검사 기록을 읽지 못해 합격 보류", LEDGER, "unread_runs", ("run",), {}, {}, ("at",)),
+    Table("gpu_settings", "GPU 선택과 동시 학습 수", RESOURCES, "gpu_settings", ("id",), {"settings": "학습 제한"}),
     Table("reject_stop", "자동 불합격 중지", LEDGER, "reject_safety", ("model",), {"body": "중지"}),
 )
 FLAGS = {"revoked", "administrator", "disabled", "must_change_password", "approved", "password_login", "pending", "enabled",
@@ -102,7 +107,7 @@ RECORDS = {
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",
     "labelAgreements", "labelRejections", "labelClaimsReconciled", "expertFlags", "reviewResults", "reviewClaims",
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
-    "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "artifactAudit",
+    "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
     "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted
@@ -112,7 +117,8 @@ RECORDS = {
 # Saved on the screen, one file each in server-settings: what they are called and how a number reads.
 SERVER = {"copy-retention-days": ("검사 출력 사본 보관 기한", lambda days: f"{days:,}일" if days else "자동으로 지우지 않음"),
           "backup-keep": ("예약 백업 보관 개수", lambda count: f"{count:,}개")}
-OTHERS = {"runtime": "모델의 검사 실행 가속", "live": "실시간 검사", "project": "프로젝트", "deleted": "지운 사진과 작업"}
+OTHERS = {"model_changed": "지정한 뒤에 모델 파일이 바뀌어 자동 합격 보류",
+          "runtime": "모델의 검사 실행 가속", "live": "실시간 검사", "project": "프로젝트", "deleted": "지운 사진과 작업"}
 ENTRIES = {**{entry.code: entry.label for entry in TABLES}, **{f"setting:{key}": label for key, label in SETTINGS.items()},
            **{f"server:{name}": label for name, (label, _) in SERVER.items()}, **OTHERS}
 
@@ -187,6 +193,11 @@ def _shown(entry, column, value):
         return words(value, flag=True)
     if entry.code == "reject_stop":
         return words(json.loads(value).get("suspended"), flag=True) if value else NOTHING
+    if entry.code == "gpu_settings":
+        settings = json.loads(value)
+        allowed = settings["allowedGpuIndices"]
+        devices = "모두" if allowed is None else words(allowed)
+        return f"허용한 GPU {devices}, 동시 학습 최대 {words(settings['maxConcurrentJobs'])}건"
     if entry.code == "assistant_key" and value:
         return words(json.loads(value))
     if entry.table == "mail_route" and value and value.startswith("["):
@@ -267,6 +278,13 @@ def _settings(folder):
 
 
 def _setting_rows(now, kept, title, users):
+    def stopped(state):
+        files = state.get("modelFiles") or {}
+        return files["modelId"] if files.get("changedAt") else None
+
+    model = stopped(now)
+    if model and model != stopped(kept):
+        yield _row("model_changed", model, "보류", "보류 해제", project=title, identifier=model)
     for key in sorted({*now, *kept} - RECORDS):
         after, before = now.get(key), kept.get(key)
         if after == before:

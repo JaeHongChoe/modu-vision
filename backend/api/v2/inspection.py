@@ -56,7 +56,7 @@ from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
 from . import folder_facts, model_description
 from .verdict import one_good_class, own_good_class, project_normal_classes
-from . import display_names
+from . import display_names, restored_passes
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
 from .decision_reasons import never_opens, reason_message
 
@@ -416,7 +416,17 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
             db.execute("create index if not exists pending_arrivals on arrivals(name) where done=0")
             db.execute("create index if not exists pending_photos on photos(id) where result is null")
             watch.clean_spool(root, db)
-    loaded = False
+    loaded, restored = False, options and restored_passes.floor(db)
+    lying, key = 0, None   # (``restored_passes.lying``, ``restored_passes.folder_key``)
+
+    def look(fd):
+        nonlocal lying, key
+        found = restored_passes.folder_key(fd)
+        if key not in (None, found):
+            logging.warning("The input folder %s is not the one of the last look (another volume or another folder): "
+                            "what lay in it at the first look waits for a person", recipe["folder"])
+        key, lying = found, restored_passes.lying(db, recipe["folder"], fd)
+
     while True:
         pending = ("select photos.id,photos.name,snapshots.receivedAt from photos "
                    "left join snapshots on snapshots.pid=photos.id where result is null order by photos.id"
@@ -429,6 +439,9 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                 continue
             # A persisted batch belongs to the model that admitted it, including after a restart.
             if not db.execute(pending + " limit 1").fetchone():
+                if restored and not loaded:   # before the model is loaded: what arrives meanwhile is new
+                    with registry.registered(request, "input", recipe["folder"]) as (_, fd):
+                        look(fd)
                 state = store.without_photos(*store.metadata(project))
                 if watch_policy_changed(state, recipe):
                     model, revision = watch_designation(state)
@@ -469,6 +482,7 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                     loaded = True
                 from .lifecycle import check_space
                 check_space(root)
+
                 with ExitStack() as opened:
                     # Opening can also update the registry. Ask again before scanning a slow share.
                     with writes.store(root.name):
@@ -478,10 +492,15 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                     if identity and identity != [st.st_dev, st.st_ino]:
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
                     with writes.store(root.name, db):
-                        watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
-                                   may_admit=lambda: not watch_policy_changed(store.without_photos(*store.metadata(project)), recipe),
-                                   record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
-                                   check=registry.own_folders(request).refuse)
+                        if restored:   # in every round: another volume can be mounted there under a running watch
+                            look(fd)
+                        try:
+                            watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
+                                       may_admit=lambda: not watch_policy_changed(store.without_photos(*store.metadata(project)), recipe),
+                                       record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
+                                       check=registry.own_folders(request).refuse, lying=lying)
+                        except watch.Paused:
+                            pass   # what was stored before the pause still gets its record below
             elif not loaded:
                 load_model(recipe)
                 loaded = True
@@ -1899,8 +1918,17 @@ def _receive_folder(request, db, root, recipe, identity):
     """Publish one complete batch. No inference or visible photo rows before the final commit."""
     if db.execute("select 1 from photos limit 1").fetchone():
         raise RuntimeError("Folder intake already has committed photos")
-    published = 0
+    published, waiting = 0, []
     recipe.pop("stopReason", None)
+    decision_records.attach(db, root.parent.parent)
+
+    def sources(fd):
+        lying = restored_passes.lying(db, recipe["folder"], fd)
+        for number, (name, stream) in enumerate(folder_sources(fd, registry.own_folders(request).refuse), 1):
+            if lying is None or os.fstat(stream.fileno()).st_ctime_ns <= lying:
+                waiting.append(number)
+            yield name, stream
+
     try:
         with TemporaryDirectory(prefix=".receiving-", dir=root) as temporary:
             stage = Path(temporary)
@@ -1908,13 +1936,14 @@ def _receive_folder(request, db, root, recipe, identity):
                 st = os.fstat(fd)
                 if [st.st_dev, st.st_ino] != identity:
                     raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
-                count = _stage_photos(db, stage, folder_sources(fd, registry.own_folders(request).refuse))
+                count = _stage_photos(db, stage, sources(fd))
                 if not count:
                     raise ApiV2Error(422, "no_files", "검사할 사진이 없습니다.")
             for number in range(1, count + 1):
                 (stage / str(number)).replace(root / str(number))
                 published = number
         db.execute("UPDATE run SET spec=?", (json.dumps(recipe),))
+        restored_passes.wait_for_a_person(db, root.name, waiting)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -1998,6 +2027,9 @@ def _only_watch(request, source, identity):
         yield
 
 
+RESTORED_WATCH = "복원 또는 데이터 폴더 이동 뒤 중지되었습니다. 폴더 승인을 다시 받은 뒤 시작하십시오."
+
+
 @router.post("/models/{model_id}/inspections/watch", status_code=202, response_model=InspectionReceipt,
              openapi_extra=policy("destructive", watch.Watch))
 def start_watch(project_id: str, model_id: str, request: Request, body: watch.Watch):
@@ -2021,24 +2053,66 @@ def start_watch(project_id: str, model_id: str, request: Request, body: watch.Wa
                      last_look=lambda: _only_watch(request, source, identity))
 
 
+@contextmanager
+def _restored_input(request, root):
+    """A person starts a watch again that a restore or a move of the data folder stopped (team_restore.settle)."""
+    with connection(root) as db:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+    if not spec.get("watch"):
+        raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
+    with ExitStack() as folders:
+        try:
+            use = dict(project=routes._project(request)["project_dir"], watch=True)
+            output = spec["watch"].get("copyTo")
+            reserve = [("output", output)] if output else []
+            source, fd = opened = folders.enter_context(
+                registry.registered(request, "input", spec["folder"], use=use, reserve=reserve))
+            identity = folders.enter_context(_watch_input(request, source, fd))
+            copy_identity = None
+            if output:
+                dest, out = copies = folders.enter_context(registry.registered(request, "output", output, use=use))
+                registry.overlap(source, dest)
+                registry.confirmed(copies)
+                st = os.fstat(out)
+                copy_identity = [st.st_dev, st.st_ino]
+            folders.enter_context(_only_watch(request, source, identity))
+        except ApiV2Error as exc:
+            if exc.code == "folder_outside_roots":
+                raise ApiV2Error(409, "watch_folder_unapproved", RESTORED_WATCH) from exc
+            raise
+        yield identity, copy_identity, opened.registration
+
+
 @router.post("/inspections/{jid}/watch/{action}", responses={200: {"model": InspectionStatus}},
              openapi_extra=policy("destructive"))
 @folder_facts.with_own_output
 def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"], request: Request):
     root = context(request, jid)
     project = routes._project(request)
-    with _guard, connection(root) as db:
+    with ExitStack() as stack:
+        identity = None
+        if action == "resume" and ledger().get(jid).state == "interrupted":
+            identity = stack.enter_context(_restored_input(request, root))
+        stack.enter_context(_guard)
+        db = stack.enter_context(connection(root))
         if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
             raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
-        if ledger().get(jid).state not in ("accepted", "running"):
+        if identity is None and ledger().get(jid).state not in ("accepted", "running"):
             raise ApiV2Error(409, "job_finished", "종료되는 실시간 검사는 변경할 수 없습니다.")
         watch.ensure_activity(db)
         if action == "resume":
             watch_schema(db)
             db.execute("delete from watch_error")
             db.execute("update input_activity set resumed=?", (time.time(),))
+        if identity is not None:
+            # The same folder can have another device and file number on this server or after the move.
+            source, copy, registration = identity
+            db.execute("""update run set spec=json_set(spec,'$.watchFolderIdentity',json(?),
+                          '$.watchCopyIdentity',json(?),'$.folderId',?)""", (json.dumps(source), json.dumps(copy), registration))
         db.execute("update watch_state set paused=?", (action == "pause",))
         db.commit()
+        if identity is not None:
+            transition(jid, "resume")
         if action == "resume":
             launch(request, project, root)
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
@@ -2307,9 +2381,10 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
-    if state == "interrupted":
-        # Restoring a backup leaves the old watch stopped. Use the existing
-        # stopped inspection state so operators can open it and start a new watch.
+    restored = state == "interrupted"
+    if restored:
+        # A restore or a move of the data folder stopped it. A watch can be started again (below);
+        # any other inspection stays as a stopped one that operators can open.
         state = "aborted"
     inspection_counts.ensure(root)
     with connection(root) as db:
@@ -2404,6 +2479,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             error = watch_error(db)
             if root in _unread:
                 error = UNREAD_MESSAGE
+
+            if restored:
+                state, recipe["stopReason"] = "failed", RESTORED_WATCH
             if state == "running" and error:
                 state = "failed"
                 recipe["stopReason"] = error
@@ -2639,6 +2717,9 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
             transition(jid, "abort")
         elif state == "running":
             transition(jid, "stop")
+        elif state == "interrupted" and json.loads(registered_job(project, jid)["spec_json"]).get("watch"):
+            transition(jid, "resume")  # the ledger ends an interrupted job only from its accepted state
+            transition(jid, "abort")
     return _status_for_reader(_status_at_one_moment(request, project, root)[0], display_names.display_zone(request))
 
 

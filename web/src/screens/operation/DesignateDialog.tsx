@@ -201,6 +201,9 @@ function Body({
   });
   const pretrainedAdvice = usePretrainedNeedsText(inspectionNeedsPretrained, pretraining);
   const reevaluate = preview.candidateReevaluation;
+  // 종류 분류에는 자동 합격이 없다.
+  const learned = sorting ? null : preview.candidateTrainingOrientation;
+  const currentLearned = sorting ? null : preview.currentTrainingOrientation;
   const failed = candidateModel?.metrics.val?.failed;
   const noneTitle = failed ? M.dialog.warnPartialTitle : M.dialog.warnNoneTitle;
   const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
@@ -297,7 +300,13 @@ function Body({
     !candidateMissed &&
     preview.warning === 'missed_defects' &&
     !!preview.candidateMisses?.misclassifiedDefects;
-  const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
+  const selectionMissed = preview.candidateMisses?.selectionMissed;
+  const selectionOnly = !!selectionMissed && !candidateMissed && !classificationErrors;
+  const missedTitle = classificationErrors
+    ? M.dialog.wrongGoodTitle
+    : selectionOnly
+      ? M.dialog.selectionTitle
+      : M.dialog.warnMissedTitle;
   // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
   const heldOut = preview.candidateHeldOut
     ? M.dialog.heldOutNotRecomputed(
@@ -319,6 +328,12 @@ function Body({
     !preview.pretrainedRequired && preview.inspectionRefusal
       ? `${preview.inspectionRefusal.message} ${M.dialog.notDesignated}`
       : null;
+  // 사전 학습을 지원하지 않는 회전 모델은 지정도 할 수 없다. 승인 가능한 회전 모델과 구분한다.
+  const blockedForecast = preview.pretrainedRequired
+    ? pretraining === 'unsupported' && holdReason !== 'rotated_pass_not_offered'
+      ? `${routingHold('rotated_pass_not_offered')} ${pretrainedAdvice}`
+      : pretrainedAdvice
+    : (refusal ?? undefined);
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
   const unsuitable = preview.warning === 'classification_not_usable';
   const unreadWarning = preview.warning === 'results_unreadable';
@@ -372,7 +387,9 @@ function Body({
           : filesChanged
             ? M.dialog.filesChangedTitle
             : notUpright
-              ? M.dialog.notUprightTitle
+              ? reevaluate?.checking
+                ? record.reevaluateFirst(reevaluate)
+                : M.dialog.notUprightTitle
               : filesWarning && files
                 ? record.evaluationFilesTitle(files)
                 : preview.warning === 'no_defect_comparison'
@@ -382,10 +399,24 @@ function Body({
                     : null;
   const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
+  // 미확인·가려진 수는 놓침 0장이 아니다. 접은 문장과 자세한 설명에 같은 조건을 쓴다.
+  const counts = [preview.candidate, preview.candidateTest].filter((facts) => facts != null);
+  const measuredClean =
+    !preview.warning &&
+    !reevaluate &&
+    !preview.candidateUnread &&
+    !preview.candidateHeldOut &&
+    !preview.candidateLaterResults &&
+    !fieldMiss &&
+    !candidateMissed &&
+    !selectionMissed &&
+    counts.some((facts) => facts.defects > 0) &&
+    counts.every((facts) => facts.missed === 0);
   const missedSummary =
     preview.warning === 'missed_defects' &&
     !differentCandidate &&
     !fieldMiss &&
+    !selectionOnly &&
     !classificationErrors;
   const verdictLine = refusal
     ? refusal
@@ -406,7 +437,9 @@ function Body({
               ? null
               : classificationErrors
                 ? M.dialog.wrongGood
-                : R2.verdictMissed(candidateMissed, needsReason)
+                : selectionOnly
+                  ? M.dialog.selectionMissed(selectionMissed)
+                  : R2.verdictMissed(candidateMissed, needsReason)
           : preview.warning === 'missed_locations'
             ? R2.verdictLocations(candidateLocations)
             : unreadWarning
@@ -423,7 +456,7 @@ function Body({
                       ? failed
                         ? noneBody
                         : R2.verdictNone
-                      : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                      : sorting || !measuredClean
                         ? null
                         : changed
                           ? regionHold
@@ -438,15 +471,8 @@ function Body({
                                 : use
                                   ? null
                                   : R2.verdictOk;
-  return (
-    <form
-      className="modal-in"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
+  const evidencePanel = (
+    <div className="dd-evidence">
       <AlertDialog.Title asChild>
         <h2>{title}</h2>
       </AlertDialog.Title>
@@ -664,15 +690,20 @@ function Body({
       )}
       {reevaluate && !notUpright && (
         <p className="small candidate-risk" role="note">
-          <strong>{record.reevaluateFirst}.</strong> {record.reevaluateWhy(reevaluate)}
+          <strong>{record.reevaluateFirst(reevaluate)}.</strong> {record.reevaluateWhy(reevaluate)}
         </p>
       )}
       {preview.currentReevaluation && (
         <p className="small" role="note">
           <strong>
-            {M.dialog.colCurrent} · {record.reevaluateFirst}.
+            {M.dialog.colCurrent} · {record.reevaluateFirst(preview.currentReevaluation)}.
           </strong>{' '}
           {record.reevaluateWhy(preview.currentReevaluation)}
+        </p>
+      )}
+      {currentLearned && (
+        <p className="small" role="note">
+          <strong>{M.dialog.colCurrent}.</strong> {record.trainingHold(currentLearned)}
         </p>
       )}
       {changedFilesBesideWarning(preview) && (
@@ -689,7 +720,7 @@ function Body({
           {record.evaluationFiles(files)}
         </p>
       )}
-      {(use || verdictTitle || verdictLine || holdNotice || regionHold) && (
+      {(use || verdictTitle || verdictLine || holdNotice || regionHold || learned) && (
         <p className={`dd-verdict is-${verdictTone}`} role="status" data-model-use={use?.code}>
           {use && use.code !== 'usable' && (
             <>
@@ -712,7 +743,13 @@ function Body({
               <strong>{region.status.hold[regionHold]}</strong>
             </>
           )}
-          {!refusal && held && !holdNotice && !regionHold && (
+          {learned && (
+            <>
+              {' '}
+              <strong data-testid="designation-learned">{record.trainingHold(learned)}</strong>
+            </>
+          )}
+          {!refusal && held && !holdNotice && !regionHold && !learned && (
             <>
               {' '}
               <strong>{R2.verdictHeld}</strong>
@@ -737,31 +774,6 @@ function Body({
         </p>
       )}
 
-      <div className="field">
-        <label className="flabel" htmlFor={reasonId}>
-          {needsReason
-            ? M.dialog.reasonRequired
-            : blocked
-              ? M.dialog.reason
-              : sfResult.reasonOptional}
-        </label>
-        <textarea
-          ref={reasonField}
-          id={reasonId}
-          className="input"
-          rows={blocked ? 1 : 2}
-          maxLength={500}
-          disabled={blocked}
-          required={needsReason}
-          aria-describedby={`${reasonId}-hint${missing ? ` ${reasonId}-needed` : ''}`}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-        <span id={`${reasonId}-hint`} className="hint">
-          {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
-        </span>
-      </div>
-
       <Fold summary={R2.details}>
         <div className="stack dd-details">
           {sortOnlyWarning ? (
@@ -779,7 +791,9 @@ function Body({
                     ? M.dialog.separateField
                     : classificationErrors
                       ? M.dialog.wrongGood
-                      : M.dialog.warnMissedBody(candidateMissed)
+                      : selectionOnly
+                        ? M.dialog.selectionMissed(selectionMissed)
+                        : M.dialog.warnMissedBody(candidateMissed)
               }
             />
           ) : preview.warning === 'missed_locations' ? (
@@ -792,7 +806,7 @@ function Body({
             <WarningBox tone="warn" title={noneTitle} body={noneBody} />
           ) : unreadWarning ? (
             <WarningBox tone="warn" title={M.dialog.unreadTitle} body={M.dialog.unreadAsk} />
-          ) : (preview.candidateTest?.missed ?? 0) > 0 ||
+          ) : (!sorting && !measuredClean) ||
             changed ||
             filesChanged ||
             filesWarning ||
@@ -872,11 +886,22 @@ function Body({
               <strong>{M.dialog.passAfter}</strong>{' '}
               {holdNotice
                 ? M.dialog.passStopped
-                : overview.passCriterion[preview.passCriterion.rule]}
+                : learned && preview.passCriterion.rule === 'held'
+                  ? learned.checking
+                    ? record.reevaluateFirst(learned)
+                    : record.trainingHeld
+                  : overview.passCriterion[preview.passCriterion.rule]}
               {!neverOpens(holdReason) && (
                 <>
                   <br />
                   {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
+                  {!learned && (
+                    <>
+                      {' '}
+                      {preview.passCriterion.certification?.notice}{' '}
+                      {preview.passCriterion.certification?.basis}
+                    </>
+                  )}
                 </>
               )}
               {preview.passCriterion.reason &&
@@ -889,13 +914,47 @@ function Body({
               projectId={projectId}
               modelId={preview.modelId}
               variant="dialog"
-              designationBlocked={
-                preview.pretrainedRequired ? pretrainedAdvice : (refusal ?? undefined)
-              }
+              designationBlocked={blockedForecast}
             />
           )}
         </div>
       </Fold>
+    </div>
+  );
+  return (
+    <form
+      className="modal-in"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      {evidencePanel}
+      <div className="field">
+        <label className="flabel" htmlFor={reasonId}>
+          {needsReason
+            ? M.dialog.reasonRequired
+            : blocked
+              ? M.dialog.reason
+              : sfResult.reasonOptional}
+        </label>
+        <textarea
+          ref={reasonField}
+          id={reasonId}
+          className="input"
+          rows={blocked ? 1 : 2}
+          maxLength={500}
+          disabled={blocked}
+          required={needsReason}
+          aria-describedby={`${reasonId}-hint${missing ? ` ${reasonId}-needed` : ''}`}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+        <span id={`${reasonId}-hint`} className="hint">
+          {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
+        </span>
+      </div>
 
       {designate.isError && (
         <p className="form-error" role="alert">
@@ -904,15 +963,12 @@ function Body({
       )}
       <div className="modal-acts">
         {missing && (
-          // 창이 길면 사유 칸은 화면 밖에 있다. 이 문장은 늘 보이고, 누르면 그 칸으로 간다.
+          // 사유가 부족할 때 단추 옆의 안내를 누르면 사유 칸으로 초점을 옮긴다.
           <button
             type="button"
             id={`${reasonId}-needed`}
             className="link dd-needed"
-            onClick={() => {
-              reasonField.current?.focus({ preventScroll: true });
-              reasonField.current?.scrollIntoView({ block: 'center' });
-            }}
+            onClick={() => reasonField.current?.focus()}
           >
             {M.dialog.reasonMissing}
           </button>

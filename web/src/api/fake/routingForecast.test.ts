@@ -43,6 +43,34 @@ describe('사람이 확인할 양', () => {
     expect(f.evaluation?.passed).toBe(0);
   });
 
+  it('검증 사진으로 잰 평가는 불량 수와 관계없이 근거로 인정하지 않는 까닭을 적는다', () => {
+    const e = { ...fakeEvidence(HELD_GATE, 0.05), validation: { defects: 90, misses: 0 } };
+    const f = fakeRoutingForecast('m1', e, 5, {
+      split: 'val',
+      total: 120,
+      defects: 90,
+      missed: 0,
+      missedLocations: 0,
+      overcalls: null,
+    });
+    expect(f.stored).toMatchObject({ met: false, needed: 30 });
+    expect(text(renderToStaticMarkup(view(f, false)))).toContain(
+      '모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. 독립 시험 불량은 0장이며 최소 30장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 30장 이상 모인 뒤 새로 학습해 주십시오.',
+    );
+    const again = {
+      ...f,
+      stored: {
+        ...f.stored!,
+        certification: {
+          met: false,
+          reason: 'reevaluated' as const,
+          notice: '다시 평가한 결과입니다.',
+        },
+      },
+    };
+    expect(text(renderToStaticMarkup(view(again, true)))).toContain('다시 평가한 결과입니다.');
+  });
+
   it('보류 중: 하루 양, 남은 평가 근거와 가장 빠른 방법을 문장으로 보입니다', () => {
     const f = fakeRoutingForecast('m1', fakeEvidence(HELD_GATE, 0.05), 5);
     expect(f.held).toBe(true);

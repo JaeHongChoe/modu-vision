@@ -77,17 +77,19 @@ def test_an_inspection_that_does_not_open_gives_no_map_and_no_error(same_photo, 
 def test_a_step_of_the_start_that_raises_for_one_project_stops_no_start(plant, monkeypatch, module, step):  # noqa: F811
     odd, other, real, done = plant.odd, plant.other, getattr(module, step), []
 
-    def odd_one_raises(project):
+    def odd_one_raises(project, *args):
         if project["project_dir"] == odd.project["project_dir"]:
             raise RuntimeError("something nobody thought of")
         done.append(project["project_dir"])
-        return real(project)
+        return real(project, *args)
 
     monkeypatch.setattr(module, step, odd_one_raises)
     plant.restarted(lambda: None)
+    assert evaluation_orientation.idle(timeout=30)
     assert other.project["project_dir"] in done
+    owner = module if module is evaluation_orientation else designation
     named = [record.getMessage() for record in plant.caplog.records if record.levelno == logging.ERROR
-             and record.name == designation.__name__]
+             and record.name == owner.__name__]
     assert len(named) == 1 and store.v2_dir(odd.project).parent.name in named[0], named
     plant.works(other)
     plant.works(odd)

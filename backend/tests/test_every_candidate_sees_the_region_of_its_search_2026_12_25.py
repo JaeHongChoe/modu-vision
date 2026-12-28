@@ -53,11 +53,12 @@ def half_without_a_defect(project):
                     photo.pop("labelmeShapes", None)
 
 
-def splits_with_both(photos, assigned=None, *, masks=False):
+def splits_with_both(photos, assigned=None, *, masks=False, kept=None, groups=None):
     """The product divides the photos by ids that differ from run to run, and the validation can then hold photos of
     one kind only. Here every fourth photo is in it, those with a defect and those without."""
     for pid, photo in photos:
-        photo["split"] = assigned[pid] if assigned else "train" if int(photo["name"].split(".")[0]) % 4 else "val"
+        side = "train" if int(photo["name"].split(".")[0]) % 4 else "val"
+        photo["split"] = assigned[pid] if assigned else (kept or {}).get(photo["sha256"], side)
 
 
 def score(request, project, models, split, policy):

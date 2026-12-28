@@ -107,6 +107,8 @@ export interface DesignationPreview extends Pick<
   | 'candidateReevaluation'
   | 'candidateEvaluationFiles'
   | 'currentReevaluation'
+  | 'candidateTrainingOrientation'
+  | 'currentTrainingOrientation'
 > {
   classificationMode?: InspectionMode | null;
   passCriterion?: PassCriterion | null;

@@ -581,6 +581,8 @@ def test_a_model_from_before_this_version_says_when_its_files_were_noted(prepare
         state.pop("activeModelId")
         state["designationHistory"] = []
     designation.reconcile_pass_policy(project)
+    # An upgrade notes the files first. Only the background check can clear the separate orientation warning.
+    assert evaluation_orientation.idle(60) and evaluation_orientation.stands(project, MODEL)
     path, root = f"{base}/models/{MODEL}", Path(project["models_dir"]) / MODEL
     noted = store.job_entry(project, MODEL)[model_binding.NOTED]
     preview = preview_of(api, path)

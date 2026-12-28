@@ -41,7 +41,7 @@ V2 = {
     "acceleration.sqlite", "alert-delivery.lock", "alert-mail.lock", "catalog.sqlite", "defect-book",
     "evaluation-jobs.sqlite", "evaluation-sheets", "photo-pixels.sqlite", "excluded", "family-inputs", "field-holdout", "inspections", "label-drafts.sqlite",
     "label-staging", "line-decisions.sqlite", "line-ledger.json", "manifests", "originals", "originals-ready", "pending-move.json",
-    "photos", "reading-drafts.sqlite", "reports", "smallest-defect.sqlite", "state.json", "synthetic-previews",
+    "photos", "upright", "reading-drafts.sqlite", "reports", "smallest-defect.sqlite", "state.json", "synthetic-previews",
     "training", "training-curves", "training-requests", "unlabeled", "upload-receipts.sqlite", "runtime_lifecycle.lock", ".line",
     ".retired-originals", ".uploads", "model-input-segmentation-*",
 }
@@ -64,6 +64,8 @@ KEPT, SET_ASIDE = ".before-upgrade", ".after-upgrade-"
 
 # Written by the product and left out on purpose. test_team_contents_names_2026_12_23.py asks for one or the other.
 LEFT_OUT = {
+    ".team-restore-awaiting.json": "administrator acknowledgement belongs to an unfinished restore",
+    "photo-orientation.jsonl": "partial orientation check, repeated on the restored originals",
     "backups": "the backups themselves and their records", "tmp": "temporary files",
     "admin-password": "the first password, until it is read once", "secrets": "secret files stay with the installation",
     "assistant-subscriptions": "personal sign-ins (assistant/); each member signs in again",

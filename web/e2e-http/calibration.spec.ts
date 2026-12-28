@@ -338,6 +338,7 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   // 양품의 최고 점수도 모델 기준에 미달한다. 연결이 돌아와도 확인량 숫자로 성능을 대신하지 않는다.
   await expect(strip).toContainText('양품을 가리지 못합니다');
   await expect(card.getByTestId('routing-forecast')).toContainText('양품을 가리지 못합니다');
+  await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
   await capture('ready');
   expect(Math.abs((await place()).x - left)).toBeLessThan(8);
   expect(Math.abs((await place()).y - before)).toBeLessThan(8);

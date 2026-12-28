@@ -2661,6 +2661,9 @@ def _return_copy(project, row, copy, places):
     """For ``return_copies``: only out of the pass folder. With ``row["look"]`` it says what would happen."""
     if PASS not in places:
         found = next(filter(copy.arrived, places), None)
+        if found and not row["look"] and copy.proven(found):
+            # The previous attempt may have stopped after the rename, before writing either record.
+            _tell_record(project, copy.registered, copy.within, copy.name, found=found)
         return (MOVED, "already_there", str(found)) if found else _nowhere(copy)
     if not row["look"]:
         return _withdraw(project, row, copy, [place for place in places if place in (PASS, row["target"])], True)
@@ -2719,6 +2722,17 @@ def _moved(project, row, copy, places, target, *, stays=False):
         state, detail, folder, done = _deliver(copy.parent, name, places, target)
         if done["other"]:
             row["other"] = done["other"]
+        elif "look" in row and done["renamed"] and PASS in places:
+            # A return also checks the bytes after withdrawal, even if the inspection is gone.
+            digests = _digests(copy.photo.parent, row["pid"]) if copy.photo and isinstance(row["pid"], int) else set()
+            if not digests:
+                digests = {record.item.sha256 for record in copy.records if record.path == copy.path(PASS)}
+            names = {PASS: done["free"] or name}
+            if _replaced(project, row, copy.parent, folder, name, names, digests=digests):
+                _, went, _ = row["seen"]["replaced"]
+                row["other"] = f"{folder}/{went}"
+                told()
+                return FAILED, ANOTHER, None
     except BaseException:
         told()
         raise
@@ -3147,7 +3161,7 @@ def _two_files(project, row, fd, folder, name, names):
         project["id"], row["run"], name, folder, mine, other)
 
 
-def _replaced(project, row, fd, folder, name, names):
+def _replaced(project, row, fd, folder, name, names, *, digests=None):
     """Does the file that has just left the pass folder for ``folder`` hold something else than the photo that was judged? Then
     it gets a name that says where it came from (the name of the copy is not left on it, where it would be taken for the copy
     later), and ``row["seen"]["replaced"]`` says what a person is to be told: the folder, the name there, the name before.
@@ -3155,7 +3169,8 @@ def _replaced(project, row, fd, folder, name, names):
 
     It is compared after the move, not before: a file whose photo is no pass leaves the pass folder first."""
     came = next((place for place in names if place == PASS or row.get("detail") == NOT_FLUSHED + place), None)
-    digests = _digests(_root(project, row), row["pid"]) if came and row.get("tells") else None
+    if digests is None and came and row.get("tells"):
+        digests = _digests(_root(project, row), row["pid"])
     if not digests or _holds(fd, folder, names[came], digests) is not False:
         return False
     beside = [other for place, other in names.items() if place != came] + [name] * (names[came] != name)
@@ -4863,6 +4878,9 @@ def _compare_due(project):
     the passes are compared at once, whatever that costs: a pass that ended stays readable in the pass folder until then."""
     from . import pass_stops, unstarted
 
+    from . import evaluation_orientation
+    if evaluation_orientation.checking(project):
+        return 0  # keep the first comparison due until the orientation check ends
     key, state = str(store.v2_dir(project)), _settings(project)
     with _guard:
         starting = key in _starting

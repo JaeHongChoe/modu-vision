@@ -61,6 +61,7 @@ export type AddedRange = {
 };
 
 export type AdminSummary = {
+  writeRestriction?: "applied" | "unrestricted" | "disabled" | "unknown";
   users?: UsersOverview | null;
   storage: StorageOverview;
   backup: BackupOverview;
@@ -413,6 +414,7 @@ export type BackupOverview = {
   teamInstall: boolean;
   lastSuccessAt?: string | null;
   lastSuccessAhead?: boolean;
+  lastWarnings?: Array<BackupWarning>;
   lastArchive?: string | null;
   lastArchiveSha256?: string | null;
   sameFileSystem?: boolean | null;
@@ -657,6 +659,7 @@ export type CatalogueModel = {
   augmentationLevels?: {
     [key: string]: string;
   } | null;
+  passLineNotice?: string | null;
   [key: string]: unknown;
 };
 
@@ -665,6 +668,14 @@ export type CatalogueResponse = {
   default: string;
   models: Array<CatalogueModel>;
   searchRefusal?: string | null;
+};
+
+export type Certification = {
+  met: boolean;
+  cohort?: "test" | null;
+  reason?: "reevaluated" | "no_evaluation" | "validation_only" | "other_criterion" | "missed" | "too_few" | null;
+  notice?: string | null;
+  basis?: string | null;
 };
 
 export type ChangedAfterFirstReply = {
@@ -941,6 +952,12 @@ export type CorrectionTarget = {
   label: string | null;
   revision: number;
   predictionAvailable: boolean;
+};
+
+export type CriterionInUse = {
+  measured: number;
+  inUse: number;
+  counted: boolean;
 };
 
 export type CsvImport = {
@@ -1249,6 +1266,8 @@ export type DesignationPreview = {
   candidateReevaluation?: EvaluationRequired | null;
   currentReevaluation?: EvaluationRequired | null;
   candidateEvaluationFiles?: EvaluationFilesNotice | null;
+  candidateTrainingOrientation?: TrainingOrientation | null;
+  currentTrainingOrientation?: TrainingOrientation | null;
   warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
@@ -1606,10 +1625,12 @@ export type EvaluationFilesNotice = {
 };
 
 export type EvaluationOrientation = {
-  status: "affected" | "unknown";
+  status: "affected" | "unknown" | "unaffected";
   photos: number;
   unread: number;
   canReevaluate: boolean;
+  checking?: boolean;
+  training?: TrainingOrientation | null;
 };
 
 export type EvaluationPending = {
@@ -1626,6 +1647,7 @@ export type EvaluationRequired = {
   photos: number;
   unread: number;
   canReevaluate: boolean;
+  checking?: boolean;
   evaluatedAt?: string | null;
   reevaluatedAt?: string | null;
 };
@@ -2112,6 +2134,16 @@ export type HeldNotices = {
   count: number;
   reason: "project_unreadable";
   message: string;
+};
+
+export type HeldOutOutlook = {
+  defects: number;
+  minimum: number;
+  need?: number | null;
+  changeable: boolean;
+  now: SplitNumbers;
+  enough?: SplitNumbers | null;
+  notice?: string | null;
 };
 
 export type HeldOutReplay = {
@@ -2601,6 +2633,7 @@ export type KnownMisses = {
   missed: number;
   misclassifiedDefects: number;
   missedLocations: number;
+  selectionMissed?: number | null;
 };
 
 export type LabelAgreed = {
@@ -3537,6 +3570,7 @@ export type ModelResponse = {
   inputFormatBlocked?: boolean;
   currentClassificationMode?: "sorting" | "inspection" | null;
   testPhotoUses?: Array<"comparison" | "enhancement"> | null;
+  evaluationRequired?: EvaluationRequired | null;
   recordedClassificationMode?: "sorting" | "inspection" | null;
   pretrainedWeights?: PretrainedWeights | null;
   canReevaluate?: boolean;
@@ -3576,6 +3610,7 @@ export type ModelResponse = {
 export type ModelResultsResponse = {
   evaluationOrientation?: EvaluationOrientation | null;
   evaluationFiles?: EvaluationFilesNotice | null;
+  evaluationRequired?: EvaluationRequired | null;
   pretrainedRequired?: boolean;
   inspectionRefusal?: InspectionRefusal | null;
   inputFormatBlocked?: boolean;
@@ -3780,6 +3815,7 @@ export type OpenedLoad = {
 };
 
 export type OperatingEvidence = {
+  passLine?: PassLineAdvice | null;
   passCriterion?: PassCriterion | null;
   registeredUnits?: number | null;
   verifiedOpenedUnits?: number | null;
@@ -3852,8 +3888,10 @@ export type OperationsStatus = {
   retryingAlerts?: Array<RetryingAlert>;
   heldAlerts?: Array<RetryingAlert>;
   webhookBlocked?: boolean;
+  receiverReentry?: ReceiverReentry | null;
   heldNotices?: HeldNotices | null;
   unreadNotices?: UnreadNotices | null;
+  restoredPasses?: RestoredPasses | null;
   activeRejectStop?: RejectStop | null;
   exceptionWithdrawal?: ExceptionWithdrawal | null;
   missTargetReset?: MissTargetReset | null;
@@ -3941,6 +3979,7 @@ export type OverviewPassCriterion = {
   facts?: ValidationFacts | null;
   rule: "held" | "stored_evaluation" | "manager_exception" | "legacy_allowance";
   reason?: string | null;
+  certification?: Certification | null;
   exceptionAvailable?: boolean | null;
   exceptionNotice?: string | null;
   minimumDefectsExact?: string | null;
@@ -4048,6 +4087,7 @@ export type PassCriterion = {
   facts?: ValidationFacts | null;
   rule: "held" | "stored_evaluation" | "manager_exception" | "legacy_allowance";
   reason?: string | null;
+  certification?: Certification | null;
   exceptionAvailable?: boolean | null;
   exceptionNotice?: string | null;
 };
@@ -4062,6 +4102,12 @@ export type PassCriterionChange = {
   expectedReleaseRevision?: string | null;
   expectedRuleRevision?: number;
   expectedRegionRevision?: number;
+};
+
+export type PassLineAdvice = {
+  cause: "model_kind" | "training_photos";
+  retrain: boolean;
+  advice: string;
 };
 
 export type PassPace = {
@@ -4529,6 +4575,7 @@ export type PrelabelCalibrationResponse = {
   defectivePhotos?: number | null;
   minimumPhotos?: number | null;
   minimumDefectivePhotos?: number | null;
+  photosNeeded?: number | null;
   calibratedAt?: string | null;
   excludedTrainDuplicates?: number | null;
   [key: string]: unknown;
@@ -4921,6 +4968,11 @@ export type RecallFirstSorting = {
   goodSaved: number;
 };
 
+export type ReceiverReentry = {
+  message: string;
+  heldCount: number;
+};
+
 export type RecordedMissPhoto = {
   id: string;
   name: string;
@@ -5249,6 +5301,19 @@ export type RestoredKey = {
   issuedAt: string | null;
 };
 
+export type RestoredPass = {
+  decisionId: string;
+  name?: string | null;
+  line?: boolean;
+};
+
+export type RestoredPasses = {
+  count: number;
+  reason?: "restored_pass_held";
+  message: string;
+  items: Array<RestoredPass>;
+};
+
 export type RestoredRole = {
   project: string;
   role: string;
@@ -5459,7 +5524,7 @@ export type RoutingForecast = {
   modelUse?: ModelUse | null;
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "label_added_after_training" | null;
+  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "rotated_pass_not_offered" | "label_added_after_training" | null;
   remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
@@ -5467,6 +5532,7 @@ export type RoutingForecast = {
   regionEvaluation?: RegionEvaluation | null;
   regionHold?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
   evaluationOrientation?: EvaluationRequired | null;
+  trainingOrientation?: TrainingOrientation | null;
   evaluation?: RoutedCounts | null;
   fieldBatch?: FieldBatch | null;
   daily?: DailyLoad | null;
@@ -5842,6 +5908,14 @@ export type SourceDecisionChanged = {
   carriedDecision?: CarriedDecision | null;
 };
 
+export type SplitNumbers = {
+  ratios: Array<number>;
+  trainPhotos: number;
+  trainDefects: number;
+  validationDefects: number;
+  testDefects: number;
+};
+
 export type StagedLabelApply = {
   format: "coco" | "yolo" | "voc" | "folders" | "labelme" | "dota" | "yolo_obb";
   reviewed: boolean;
@@ -5919,6 +5993,7 @@ export type StoredEvidence = {
   minimum: number;
   needed: number;
   met: boolean;
+  certification?: Certification | null;
 };
 
 export type SubscriptionAdminResponse = {
@@ -6076,6 +6151,9 @@ export type TrainingEstimateResponse = {
   conflictingDuplicates?: DuplicateConflicts | null;
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
+  heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
+  comparisonPassLineNotice?: string | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
@@ -6114,10 +6192,19 @@ export type TrainingLabelChecks = {
   below: number;
 };
 
+export type TrainingOrientation = {
+  status: "affected" | "unknown";
+  photos: number;
+  unread: number;
+  checking?: boolean;
+};
+
 export type TrainingPreflightResponse = {
   fromNothing?: TrainingFromNothing | null;
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
+  heldOutOutlook?: HeldOutOutlook | null;
+  passLineNotice?: string | null;
   initializationWarning?: string | null;
   initializationReason?: "file_missing" | "hash_mismatch" | "disabled" | "server_disabled" | null;
   device: string;
@@ -6316,7 +6403,7 @@ export type UpgradeComparisons = {
 };
 
 export type UpgradeFinding = {
-  kind: "new_pass" | "pass_released" | "not_compared" | "too_few" | "no_photos" | "reference_missing" | "model_changed" | "capture_failed" | "comparison_failed";
+  kind: "new_pass" | "pass_unknown" | "pass_released" | "not_compared" | "too_few" | "no_photos" | "reference_missing" | "model_changed" | "capture_failed" | "comparison_failed";
   projectName: string;
   photoName?: string | null;
   before?: string | null;
@@ -6470,6 +6557,9 @@ export type ValidationFacts = {
   overcalls?: number | null;
   missedLocations?: number | null;
   misclassifiedDefects?: number | null;
+  selectionMissed?: number | null;
+  heldOutDefects?: number | null;
+  criterion?: CriterionInUse | null;
 };
 
 export type ValidationRecall = {
@@ -6565,6 +6655,7 @@ export type WatchReference = {
   builtAt: string;
   evaluationPhotos: number;
   scorePhotos: number;
+  orientationNote?: string | null;
   inputPhotos: number;
   inputSource: "training" | "evaluation" | null;
 };
@@ -6583,6 +6674,7 @@ export type WebhookState = {
   configuredBy?: string | null;
   enabled: boolean;
   url: string | null;
+  reentryRequired?: boolean;
   pendingCount: number;
   failedCount?: number;
   attempts: Array<DeliveryAttempt>;
@@ -10503,3 +10595,5 @@ export interface Operations {
     };
   };
 }
+
+export const REGION_MATCH_IOU = 0.1;

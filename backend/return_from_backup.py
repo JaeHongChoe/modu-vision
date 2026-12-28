@@ -243,7 +243,7 @@ def prepare(data, checkout, name, tools, keep_certificate=False):
 
 def _fill(data, copy, archive, manifest, names, pairs):
     with redirect_stdout(io.StringIO()) as said:
-        team_restore.restore(copy, archive)
+        team_restore.restore(copy, archive, for_return=True)
     brought = [name for name in names if _bring(data, copy, name)]
     for path, key, _ in pairs:
         if not belong_together(copy / path, copy / key):

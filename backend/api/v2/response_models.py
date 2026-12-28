@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from backend.engine.oriented_geometry import RotatedBox
 from .access import EffectiveAccess
 from .designation import InspectionRefusal, PassCriterion, ValidationFacts
-from .evaluation_orientation import EvaluationOrientation
+from .evaluation_orientation import EvaluationOrientation, EvaluationRequired
 from .model_binding import EvaluationFilesNotice
 from .unstarted import StoppedProject
 from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.EvaluationPending)
@@ -16,6 +16,7 @@ from .model_kind import ModelKind
 from .model_use import EvaluationSample, ModelUse
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
+from .splits import HeldOutOutlook
 from .synthesis_options import Synthesis
 from .duplicate_labels import DuplicateConflicts
 from .training_cost import LargePhotoEstimate
@@ -375,6 +376,9 @@ class TrainingPreflightResponse(BaseModel):
     fromNothing: TrainingFromNothing | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None
+    heldOutOutlook: HeldOutOutlook | None = None
+    passLineNotice: str | None = None
+    """One sentence when the model of this request cannot get a pass line, so that automatic pass never opens for it."""
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
     device: str
@@ -395,6 +399,11 @@ class TrainingEstimateResponse(Extensible):
     conflictingDuplicates: DuplicateConflicts | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None
+    heldOutOutlook: HeldOutOutlook | None = None
+    passLineNotice: str | None = None
+    """One sentence when a start without options trains a model that cannot get a pass line."""
+    comparisonPassLineNotice: str | None = None
+    """The same for the automatic comparison, when only its further candidates are such models."""
     labelChecks: TrainingLabelChecks | None = None
     initializationWarning: str | None = None
     initializationReason: Literal["file_missing", "hash_mismatch", "disabled", "server_disabled"] | None = None
@@ -580,7 +589,16 @@ class ReentryEvidence(BaseModel):
     additionalZeroMissDefectsNeeded: int
 
 
+class PassLineAdvice(BaseModel):
+    """Why the model has no pass line and what the person can do (``pass_line.after_training``)."""
+    cause: Literal["model_kind", "training_photos"]
+    retrain: bool
+    """Whether a further training can open the automatic pass."""
+    advice: str
+
+
 class OperatingEvidence(BaseModel):
+    passLine: PassLineAdvice | None = None
     passCriterion: PassCriterion | None = None
     registeredUnits: int | None = None
     verifiedOpenedUnits: int | None = None
@@ -641,6 +659,8 @@ class CorrectionTarget(BaseModel):
 class ModelResultsResponse(Extensible):
     evaluationOrientation: EvaluationOrientation | None = None
     evaluationFiles: EvaluationFilesNotice | None = None
+    evaluationRequired: EvaluationRequired | None = None
+    """The stored figures in this answer do not describe inspection, whether or not a later re-evaluation has others."""
     pretrainedRequired: bool = False
     """The operating weight approval check failed, even if training used pretrained weights."""
     inspectionRefusal: InspectionRefusal | None = None
@@ -772,6 +792,8 @@ class CatalogueModel(Extensible):
     displayName: str | None = None
     measurement: dict | None = None
     augmentationLevels: dict[str, str] | None = None
+    passLineNotice: str | None = None
+    """One sentence when this classification model cannot get a pass line."""
 
 
 class CatalogueResponse(BaseModel):
@@ -849,6 +871,8 @@ class ModelResponse(BaseModel):
     """How this model would inspect now, without scoring its held-out photos."""
     testPhotoUses: list[Literal["comparison", "enhancement"]] | None = None
     """Known additional uses of the test cohort. Missing records do not prove the photos have never been seen."""
+    evaluationRequired: EvaluationRequired | None = None
+    """The stored evaluation did not measure what inspection judges. ``metrics`` then holds photo totals only."""
     recordedClassificationMode: Literal["sorting", "inspection"] | None = None
     """The role used for this model's recorded metrics, unknown without a readable training manifest."""
     pretrainedWeights: PretrainedWeights | None = None

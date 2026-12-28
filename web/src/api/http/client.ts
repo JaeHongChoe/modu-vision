@@ -9,6 +9,8 @@ import { common } from '../../messages';
 import {
   AllowedFolderInUse,
   ApiError,
+  ConfirmationRequired,
+  type DesignationBlocker,
   GoodLabelWaiting,
   type EvaluationStage,
   WithdrawnCopiesRemain,
@@ -119,6 +121,14 @@ function serverError(code: string, message: string, details?: Record<string, unk
   )
     return new WithdrawnCopiesRemain(code, text, details.items as WithdrawnCopy[], details.copies);
   if (code === 'photo_not_shown') askPhotosAgain();
+  const blocker = details?.designationBlocker as Partial<DesignationBlocker> | undefined;
+  if (
+    code === 'confirmation_required' &&
+    blocker?.code === 'pretrained_required' &&
+    typeof blocker.message === 'string' &&
+    typeof blocker.howToRegister === 'string'
+  )
+    return new ConfirmationRequired(blocker as DesignationBlocker);
   return new ApiError(code, text, errorReferences(code, details));
 }
 

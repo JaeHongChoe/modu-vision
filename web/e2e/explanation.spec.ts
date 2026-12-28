@@ -211,9 +211,23 @@ test('결과 화면: 방향 정보를 다르게 읽은 평가는 사유와 다�
   await page.goto('/p/recent-screw/result?fake=fast&record=turned-photos');
   const notice = page.getByTestId('evaluation-orientation');
   await expect(notice.getByRole('paragraph')).toHaveText(
-    '평가 사진 중 방향 정보가 있는 3장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.',
+    '평가 사진 중 방향 정보가 있는 3장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. 다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 자동 합격에는 새 학습이 필요합니다.',
   );
   await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
   await expect(notice).toHaveCount(0);
   await expect(page.getByText('다시 평가한 기록 1건').first()).toBeAttached();
+});
+
+test('결과 화면: 학습 사진의 방향이 반영되지 않은 모델은 다시 평가해도 새 학습 안내가 남는다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast&record=turned-training');
+  const notice = page.getByTestId('evaluation-orientation');
+  const training =
+    '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.';
+  await expect(notice.getByRole('paragraph')).toHaveCount(2);
+  await expect(notice.getByRole('paragraph').last()).toHaveText(training);
+  await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await expect(notice.getByRole('paragraph')).toHaveText([training]);
+  await expect(notice.getByRole('button')).toHaveCount(0);
 });

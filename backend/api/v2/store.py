@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import random
 import re
 import threading
 import time
@@ -499,49 +498,22 @@ def draw_order(photos: dict, ids=None) -> List[str]:
 
 
 def assign_splits(state: dict) -> bool:
-    """Give every labeled photo without a split one, per label and deterministic; existing assignments stay.
+    """Give every labeled photo without a split one, deterministically; see ``splits`` for the rules.
 
     The server chooses the ratios: below 30 labeled photos, 75% train and 25% validation (no separate test set, so
     results are measured on the validation split that also selected the checkpoint); from 30 photos, 70/15/15.
-    Returns whether anything changed."""
-    labeled = draw_order(state["photos"], [pid for pid, p in state["photos"].items() if p["label"]])
-    with_test = len(labeled) >= 30
-    ratios = {"train": 0.70, "val": 0.15, "test": 0.15} if with_test else {"train": 0.75, "val": 0.25, "test": 0.0}
+    A photo keeps the split it has. One that an earlier training recorded elsewhere is left as it is found, so that
+    the training start can say so. Returns whether anything changed."""
+    from . import splits
+
+    kept = splits.record(state)
     changed = False
-    by_label: Dict[str, List[str]] = {}
-    for pid in labeled:
-        by_label.setdefault(state["photos"][pid]["label"], []).append(pid)
-    # Previously assigned photos retain their split. Route identical bytes and the photos of one part to the
-    # same split on future imports, even if a user gives one of them another label.
-    def same(photo):
-        return [(field, photo[field]) for field in ("sha256", "pixelSha256", "groupKey") if photo.get(field)]
-    prior = {}
-    for pid in labeled:
+    for pid, split in splits.assign("classification", state["photos"], kept, sticky=True, seed=SPLIT_SEED).items():
         photo = state["photos"][pid]
-        if photo.get("split") in ratios:
-            for key in same(photo):
-                prior.setdefault(key, photo["split"])
-    for label, ids in sorted(by_label.items()):
-        pending = [pid for pid in ids if state["photos"][pid].get("split") not in ("train", "val", "test")]
-        if not pending:
+        if photo.get("split") in splits.SPLITS and photo.get("sha256") in kept:
             continue
-        random.Random(f"{SPLIT_SEED}:{label}").shuffle(pending)
-        counts = {name: sum(state["photos"][pid].get("split") == name for pid in ids) for name in ratios}
-        parts = {state["photos"][pid].get("groupKey") for pid in ids}
-        for pid in pending:
-            total = sum(counts.values()) + 1
-            # The split furthest below its share takes the photo; validation first so a small label gets one.
-            order = ["val", "test", "train"]
-            best = max((name for name in order if ratios[name] > 0),
-                       key=lambda name: (ratios[name] * total - counts[name], -order.index(name)))
-            keys = same(state["photos"][pid])
-            if len(parts) == 1 and None not in parts:
-                best = "train"  # every photo of this label shows one part: without it the label could not be learned
-            best = next((prior[key] for key in keys if key in prior), best)
-            for key in keys:
-                prior.setdefault(key, best)
-            state["photos"][pid]["split"] = best
-            counts[best] += 1
+        if photo.get("split") != split:
+            photo["split"] = split
             changed = True
     return changed
 

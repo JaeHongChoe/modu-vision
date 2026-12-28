@@ -5,7 +5,7 @@ import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
 import { labelRequired } from './messages.evalcharts';
-import { classReview } from './messages.routing';
+import { classReview, rotatedPassNotOffered, routing } from './messages.routing';
 
 /**
  * 자동 합격의 근거와 그 결과(사람 확인), 목표 미검률 설정. 어조는 합니다체.
@@ -46,6 +46,7 @@ export const evidence = {
     held: {
       ...regionHold,
       scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
+      rotated_pass_not_offered: rotatedPassNotOffered,
       insufficient_localization:
         '검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못해 자동 합격을 보류합니다.',
       miss_bound_exceeded:
@@ -72,7 +73,7 @@ export const evidence = {
       more_than_two_labels:
         '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않아 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
-        '판정 기준을 정할 불량 사진이 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+        '학습할 때 합격 기준을 정하지 못해 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
         '합격 후보에서 불량을 확인해 자동 합격을 중지했습니다. 당시 검사 조건의 놓침 상한이 목표 이내가 되어야 중지를 해제할 수 있습니다.',
       unmeasured_pass_miss:
@@ -125,7 +126,8 @@ export const evidence = {
     const missed = s.missedLocations
       ? ` · 위치를 찾지 못한 불량 사진 ${ko(s.missedLocations)}장`
       : '';
-    return `${errors}${count}${missed}. 불량 사진을 먼저 보강하십시오. 다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.`;
+    const excluded = s.split === 'val' && s.defects ? ` ${routing.validationExcluded}` : '';
+    return `${errors}${count}${missed}.${excluded} 불량 사진을 먼저 보강하십시오. 다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.`;
   },
   goodOnlyFirst:
     '검사 결과에서 불량 사진을 찾으면 추가하고 다시 학습하십시오. 현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.',
@@ -156,6 +158,7 @@ export const evidence = {
     redesignation_confirmation_required:
       '다시 지정한 뒤 확인한 양품이 있고, 불량을 놓치지 않았으며 놓침 상한이 목표 이내여야 합니다. 이전에 확인한 사진은 이 조건에 포함되지 않습니다.',
     scratch_initialization: '승인된 가중치로 다시 학습한 뒤 현장 검사 결과를 확인하십시오.',
+    rotated_pass_not_offered: rotatedPassNotOffered,
     insufficient_localization: '불량 위치를 표시한 학습 사진을 보강하고 다시 학습하십시오.',
     miss_bound_exceeded: '현재 확인량과 놓친 불량 수로는 목표를 충족하지 못했습니다.',
     independent_defect_missed: '따로 확인한 불량 중 합격으로 빠져나간 것이 있습니다.',
@@ -165,8 +168,8 @@ export const evidence = {
     normal_label_required: labelRequired,
     normal_label_changed:
       '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
-    no_training_pass_cutoff:
-      '학습 사진만으로 판정 기준을 정할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.',
+    /** 까닭과 할 일은 서버의 passLine.advice가 말한다 (backend/api/v2/pass_line.py) */
+    no_training_pass_cutoff: '모델에 합격 기준이 없어 자동 합격을 보류합니다.',
     confirmed_pass_miss:
       '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 이전 검사 조건에서 불량을 더 확인해 놓침 상한이 목표에 들거나 잘못된 판정을 바로잡으면 중지 여부를 다시 확인합니다.',
     unmeasured_pass_miss:
@@ -563,7 +566,7 @@ export function fieldLimit(reason: string | null | undefined) {
     case 'no_field_gate':
       return '이 운영 모델에는 합격 기준이 없어 현장 근거를 모아도 자동 합격할 수 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
     case 'no_training_pass_cutoff':
-      return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 불량 사진을 더 넣고 다시 학습하십시오.';
+      return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'trained_from_nothing':
     case 'model_without_pass_cutoff':
       return '이 운영 모델은 합격 기준을 정하지 않아 현장 근거를 모아도 자동 합격할 수 없습니다. 이름표가 2개이면 ‘빠른 분류’로 다시 학습하십시오.';

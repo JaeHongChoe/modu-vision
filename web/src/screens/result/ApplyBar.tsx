@@ -167,7 +167,7 @@ export function ApplyBar({
         ) : null}
         {orientation && !checking ? (
           <p className="small" data-testid="readiness-orientation">
-            <strong>{record.reevaluateFirst}</strong>
+            <strong>{record.reevaluateFirst(orientation)}</strong>
             {missed !== undefined && (
               <>
                 {' · '}

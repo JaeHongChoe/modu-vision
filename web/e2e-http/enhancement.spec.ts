@@ -8,6 +8,7 @@ import { colourImage, partImage } from './images';
 import {
   api,
   confirmScratchStart,
+  fixture,
   resultWhileMoving,
   seedDetection,
   shot,
@@ -69,17 +70,28 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
     (
       await api<{
         items: {
+          id: string;
           validationOnly: boolean;
+          unreadResults?: string[];
           splitCounts: { test: number };
-          metrics: { test: unknown };
+          metrics: { test: { total: number } | null };
           testPhotoUses?: string[];
         }[];
       }>(base + '/models')
     ).items;
+  const current = await models();
+  expect(current).toHaveLength(2);
+  for (const item of current) {
+    expect(item.metrics.test?.total).toBe(8);
+    expect(item.testPhotoUses ?? []).toEqual([]);
+  }
+  // 이전 버전은 시험 사진을 따로 두어도 검증 성적만 보관했다. 이런 모델은 첫 사용 전에 묻는다.
+  await fixture('legacy_detection_fixture', id, ...current.map((item) => item.id));
   const before = await models();
   expect(before).toHaveLength(2);
   for (const item of before) {
     expect(item.validationOnly).toBe(false);
+    expect(item.unreadResults ?? []).toEqual([]);
     expect(item.splitCounts.test).toBe(8);
     expect(item.metrics.test).toBeNull();
     expect(item.testPhotoUses ?? []).toEqual([]);

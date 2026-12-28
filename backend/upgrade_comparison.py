@@ -72,6 +72,7 @@ TOLD = {
 PICTURE = {"unreadable", "too_large", "unsupported_depth", "multiple_frames"}
 KINDS = {
     "new_pass": "불합격이나 재검이던 사진이 합격으로 바뀜",
+    "pass_unknown": "자동 합격을 허용하는지 확인하지 못했습니다.",
     "pass_released": "자동 합격 보류가 풀림",
     "not_compared": "새 버전이 모델 판정을 내지 못한 사진",
     "too_few": "모델 판정을 대조한 사진이 부족함",
@@ -127,7 +128,7 @@ DAMAGED = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeErr
 def _operating(folder):
     """The project of this folder when it has an operating model, or None."""
     catalogue, legacy = folder / "v2" / "catalog.sqlite", folder / "v2" / "state.json"
-    if folder.is_symlink() or not (folder / "project.json").is_file() or not legacy.is_file():
+    if folder.is_symlink() or not (folder / "project.json").is_file() or not (legacy.is_file() or catalogue.is_file()):
         return None
     project = json.loads((folder / "project.json").read_text(encoding="utf-8"))
     state = None
@@ -137,6 +138,8 @@ def _operating(folder):
             state = json.loads(row[0]) if row else None
     if state is None:
         state = json.loads(legacy.read_text(encoding="utf-8"))
+    if state.get("activeModelId") and not legacy.is_file():
+        raise ValueError("state.json")
     return dict(project=project["id"], name=project.get("name") or project["id"], folder=folder, task=project.get("task"),
                 model=state["activeModelId"], state=state) if state.get("activeModelId") else None
 
@@ -417,6 +420,10 @@ def ask(client, method, project, path, **sent):
         time.sleep(6 if code == "upgrade_check_failed" else 1)
 
 
+# Older releases may have no such question. A failed request is different, even on the old side.
+UNSUPPORTED = "unsupported"
+
+
 class Answers:
     """The release on PYTHONPATH, asked photo by photo. No loop, input or delivery of the server is started."""
 
@@ -448,10 +455,13 @@ class Answers:
         return meaning(body)
 
     def passes(self, project, model):
-        """May this model pass photos by its stored evaluation? None where the release does not say."""
+        """May this model pass photos by its stored evaluation? None when the question failed."""
         reply, body = ask(self.client, "GET", project, f"/models/{model}/designation-preview")
-        rule = ((body.get("passCriterion") or {}) if reply.is_success else {}).get("rule")
-        return None if rule is None else rule != "held"
+        if (reply.status_code == 404 and not body.get("code")) or (reply.is_success and "passCriterion" not in body):
+            return UNSUPPORTED
+        criterion = body.get("passCriterion")
+        rule = criterion.get("rule") if reply.is_success and isinstance(criterion, dict) else None
+        return rule != "held" if rule in ("held", "stored_evaluation", "manager_exception", "legacy_allowance") else None
 
 
 def meaning(result):
@@ -489,8 +499,8 @@ def meaning(result):
 
 def differs(before, after):
     """new_pass, not_compared, both_none, lost_pass, changed or same."""
-    if after["kind"] == "none" or (after["kind"] == "picture") != (before["kind"] == "picture") and after["kind"] == "picture":
-        return "both_none" if before["kind"] == "none" else "not_compared"
+    if after["kind"] in ("none", "picture"):
+        return "both_none" if before["kind"] == "none" or before["kind"] == after["kind"] else "not_compared"
     if before["kind"] == "verdict" and after["kind"] == "label":
         return "not_compared"
     if after["kind"] == "verdict":
@@ -550,7 +560,10 @@ def compare(data, before):
         moved, judged_both = [], 0
         if target["photos"]:
             ask.prepare(target["model"])
-            if target["passes"] is False and ask.passes(target["project"], target["model"]):
+            passes = ask.passes(target["project"], target["model"])
+            if target["passes"] is None or type(passes) is not bool:
+                blocks.append(block("pass_unknown", target))
+            elif target["passes"] is False and passes:
                 blocks.append(block("pass_released", target))
         for photo in target["photos"]:
             image = photo_bytes(folder, photo["source"])
