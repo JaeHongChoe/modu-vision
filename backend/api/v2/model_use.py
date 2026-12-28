@@ -196,11 +196,12 @@ class EvaluationSample(BaseModel):
     good: int
     defects: int
     minimum: int
+    passMinimum: int
 
 
 def evaluation_sample(project, state):
     """Preview the regular training split on copies. A box or mask is evidence for one photo."""
-    from . import anomaly, detection, missed_evidence, routes, store, verdict
+    from . import anomaly, designation, detection, missed_evidence, routes, store, verdict
     from .errors import ApiV2Error
 
     task = project["task"]
@@ -246,4 +247,5 @@ def evaluation_sample(project, state):
         split = "test" if any(p.get("split") == "test" for p in labeled) else "val"
         rows = [p["label"] not in good for p in labeled if p.get("split") == split]
     defects = sum(rows)
-    return dict(split=split, defects=defects, good=len(rows) - defects, minimum=MIN_COMPARED)
+    return dict(split=split, defects=defects, good=len(rows) - defects, minimum=MIN_COMPARED,
+                passMinimum=designation.minimum_defects(state))

@@ -13,7 +13,7 @@ import { useFailedMailAlerts } from './FailedMailAlerts';
 import { type ReactNode } from 'react';
 import { useMutation, type UseQueryResult } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { useApi, type Project } from '../../api';
+import { ApiError, useApi, type Project } from '../../api';
 import { useLineOriginalStatus } from '../../api/lineOriginalsHooks';
 import type { OperationsStatus } from '../../api/generated';
 import { WarningBox } from '../../components/Warning';
@@ -416,7 +416,11 @@ export function OperationalNotices({
       {status.isError && (
         <ReadFailure
           error={status.error}
-          message={M.statusFailed}
+          message={
+            status.error instanceof ApiError && status.error.code === 'record_file_in_use'
+              ? status.error.message
+              : M.statusFailed
+          }
           retryLabel={M.reloadStatus}
           onRetry={() => void status.refetch()}
         />

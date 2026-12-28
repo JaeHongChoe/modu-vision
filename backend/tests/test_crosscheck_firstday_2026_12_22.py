@@ -178,7 +178,7 @@ def test_changing_anomaly_availability_keeps_sample_and_other_tasks(server, tmp_
 def test_new_role_cannot_reuse_cutoff_or_revive_exception():
     from backend.api.v2.classification_gate import policy
 
-    state = dict(normal_label="원형", explicit_roles=True, activeModelId="m", photos={}, labels=["원형", "찍힘"],
+    state = dict(normal_label="원형", explicit_roles=True, activeModelId="m", photos={}, photoLabels=[], labels=["원형", "찍힘"],
                  review_threshold=.81, autoPassException={"enabled": True})
     rows = [("원형", "원형", .99), ("찍힘", "찍힘", .99)]
     meta = {"classes": ["원형", "찍힘"], "passGate": {"normalClass": "원형", "cutoff": .65}}

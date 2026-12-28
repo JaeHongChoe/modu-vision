@@ -644,6 +644,11 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         job={searchJob}
         catalogue={[]}
         recovered={!ownSearch}
+        previousTitle={
+          retrainFirst && searchJob.selectedModelId === latestModelId
+            ? T.previousTraining(action.previousPhotos)
+            : undefined
+        }
         task={task}
       />
     ) : (

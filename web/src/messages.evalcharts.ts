@@ -37,7 +37,7 @@ export const evalCharts = {
   minimum: (value: string) => `최소 ${value}`,
   noDefects: '검증 불량이 없어 놓친 불량은 측정할 수 없습니다.',
   lead: (total: number, good: number, defects: number) =>
-    `검증 사진 ${num(total)}장(양품 ${num(good)}장, 불량 ${num(defects)}장)의 점수 분포입니다. 판정 기준을 옮기면 판정이 달라집니다. 여기서 재검 수는 현장 확인 표본을 뽑기 전의 수치입니다.`,
+    `검증 사진 ${num(total)}장(양품 ${num(good)}장, 불량 ${num(defects)}장)의 점수 분포입니다. 판정 기준을 옮기면 판정이 달라집니다. 여기서 재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.`,
   direction: {
     higher:
       '분류 모델은 양품으로 판정한 사진의 확신도가 판정 기준 이상일 때만 합격 후보로 봅니다. 분류가 맞아도 확신도가 낮으면 재검합니다.',
@@ -53,6 +53,7 @@ export const evalCharts = {
       '이 모델에는 검증 사진의 점수 기록이 없어 점수 분포를 그릴 수 없습니다. 다시 학습하면 기록됩니다.',
     results_unreadable:
       '저장된 평가에 읽을 수 없는 부분이 있어 점수 분포와 판정 기준의 결과를 표시할 수 없습니다.',
+    evaluation_not_upright: '다시 평가가 필요해 기준별 수치를 표시하지 않습니다.',
     unsupported_model: '이 모델 형식은 점수 분포를 제공하지 않습니다.',
     unsupported_task: '점수 분포는 분류와 불량 위치 검출 모델에서 볼 수 있습니다.',
   } as Record<string, string>,

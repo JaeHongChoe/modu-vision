@@ -548,7 +548,11 @@ test('사진 빼기·중복 정리·이름표 만들기·이름 바꾸기·지�
   await expect(page.getByText('중복 사진 1쌍')).toBeVisible();
   await expect(bin(page, '정상').getByText('7장', { exact: true })).toBeVisible();
   await shot(page, '2-data-duplicates');
-  await page.getByRole('button', { name: '중복 사진 삭제' }).click();
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const shortcut = page.locator('.footdock').getByRole('button', { name: '중복 확인' });
+  await expect(page.locator('.footdock')).toContainText('중복 1쌍');
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await shortcut.click();
   await page.getByRole('button', { name: '사본 1장 삭제' }).click();
   const duplicateDialog = page.getByRole('alertdialog');
   await expect(duplicateDialog).toContainText('복구할 수 없습니다');

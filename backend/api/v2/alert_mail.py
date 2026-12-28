@@ -63,16 +63,18 @@ def enqueue(db, body):
                (json.dumps(body, ensure_ascii=False),))
 
 
-def changed(db, active):
+def changed(db, active, unavailable=()):
     """Would ``queue`` write anything? Asked every few seconds of every project, so before the write lock is taken."""
     prior = {(kind, identifier): last for kind, identifier, last in
              db.execute("select kind,id,last_photo from mes.mail_active")}
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return bool(prior)
+    for key in unavailable:
+        prior.pop(key, None)
     return prior != {key: last for key, (last, _) in active.items()}
 
 
-def queue(db, active, names=None):
+def queue(db, active, names=None, unavailable=frozenset()):
     """Mail each newly active condition once; forget conditions that ended (they may alert again)."""
     if not db.execute("select 1 from mes.mail_route").fetchone():
         db.execute("delete from mes.mail_active")
@@ -80,7 +82,7 @@ def queue(db, active, names=None):
     names = names or {}
     prior = {(kind, identifier): last for kind, identifier, last in
              db.execute("select kind,id,last_photo from mes.mail_active")}
-    for key in prior.keys() - active.keys():
+    for key in prior.keys() - active.keys() - unavailable:
         db.execute("delete from mes.mail_active where kind=? and id=?", key)
     for key, (last_photo, body) in active.items():
         if key in prior and prior[key] == last_photo:

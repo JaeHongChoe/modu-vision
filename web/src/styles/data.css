@@ -2,6 +2,9 @@
 .data-screen {
   gap: var(--s-5);
 }
+.photo-evaluation {
+  min-height: 2lh;
+}
 .data-screen.has-board {
   gap: var(--s-3);
 }
@@ -466,6 +469,13 @@
   gap: var(--s-4);
   position: sticky;
   top: 88px;
+}
+/* 긴 점검 목록이 아래 진행 막대 뒤에 고정되지 않도록 한다. */
+.data-screen .side {
+  position: static;
+}
+.data-screen .s2-grid :is(button, select, input, a) {
+  scroll-margin-bottom: 10rem;
 }
 .warns {
   display: flex;

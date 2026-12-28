@@ -898,6 +898,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
     from fastapi import Request, UploadFile
 
     from backend.api.v2 import inspection, line_inference, store
+    from backend.tests.evaluation_record import with_measured_files
     from backend.tests.test_api_v2 import create, png
     from backend.tests.test_operating_model import _project, mark_designated, named_files, stand_in_weights
 
@@ -910,6 +911,8 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         store.add_job(state, model, "training", last_state="done",
                       resultSummary=dict(defectivePhotos=30, photosWithMatchedDefect=30))
         store.add_job(state, "job_next", "training", last_state="done")
+    for name in (model, "job_next"):
+        with_measured_files(project, name)
     mark_designated(app.state.project_dir, pid, model)
     monkeypatch.setattr(inspection.routes, "_model", lambda *_, **kw: {})
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())

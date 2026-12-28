@@ -2,11 +2,15 @@
 compares photos in its own thread, whichever page is the first, and what is not known yet never reads as good."""
 import re
 import threading
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, routes, store
-from backend.engine.getitune_detection import OWN_EVALUATION
+from backend.engine import segmentation_runtime
+from backend.engine.getitune_detection import OWN_EVALUATION, Detector
+from backend.engine.getitune_portable import rect
 from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
     contents, ended, on_the_pages, read_through, started)
 from backend.tests.test_api_v2 import png, wait_for_model_timings
@@ -210,10 +214,30 @@ def test_a_model_whose_evaluation_failed_is_held_until_there_is_one(trainings, m
         assert said(look())[1:3] == (False, None)
 
 
+def locate_red_defects(monkeypatch, task):
+    """Only the two designation cases need a model that can locate the defect once the original is back."""
+    def mask(image):
+        return (np.asarray(image.convert("RGB"))[:, :, 0] > 170).astype(np.uint8)
+
+    def boxes(self, image, minimum_score=0):
+        y, x = np.nonzero(mask(image))
+        if not len(x):
+            return []
+        return [rect("pit", (x.min(), y.min(), x.max() + 1, y.max() + 1), .99)]
+
+    if task == "detection":
+        monkeypatch.setattr(Detector, "predict", boxes)
+    elif task == "segmentation":
+        monkeypatch.setattr(segmentation_runtime, "Segmenter", lambda _: SimpleNamespace(
+            meta=dict(classes=["background", "pit"], confidence=.5),
+            run=lambda image: (mask(image), np.ones((image.height, image.width), np.float32))))
+
+
 @pytest.mark.parametrize("task", TASKS)
 def test_a_model_is_not_designated_on_a_photo_that_is_another_one(trainings, monkeypatch, task):  # noqa: F811
     """Nobody evaluated the model yet. Its evaluation is made for the designation and meets the changed photo."""
     with on_the_pages(trainings, monkeypatch, task, many=100) as there:
+        locate_red_defects(monkeypatch, task)
         with store.transaction(there.project) as state:
             state["activeModelId"] = None
         address = f"{there.base}/models/{there.model}/active"
@@ -233,6 +257,7 @@ def test_a_lost_evaluation_is_not_made_from_a_photo_that_is_another_one(training
     """The results are stored, so nothing is evaluated for them. The designation needs the file and says which photo it is.
     A classification model has no such file: its evaluation is in the project record."""
     with on_the_pages(trainings, monkeypatch, task, many=100) as there:
+        locate_red_defects(monkeypatch, task)
         with store.transaction(there.project) as state:
             state["activeModelId"] = None
         assert read_through(there).status_code == 200

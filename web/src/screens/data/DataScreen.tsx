@@ -17,7 +17,7 @@ import { ClassificationBoard } from './ClassificationBoard';
 import { DataSkeleton } from './DataSkeleton';
 import { DetectionEditor } from './DetectionEditor';
 import { LabelExchange, type LabelFolder } from './LabelExchange';
-import { synthesisEntry } from '../../domain/checks';
+import { asksNormalLabel, synthesisEntry } from '../../domain/checks';
 import { GoodOnlyLead } from './GoodOnlyLead';
 import { canExchange, canSynthesize, labelFormatHint } from '../../domain/exchange';
 import { Button } from '../../components/Button';
@@ -465,6 +465,11 @@ function GenericDataScreen() {
   /** 양품만 있거나 이름표가 하나뿐이다: 불량 사진 추가를 먼저 권한다 */
   const goodOnly = experiment === 'available' || experiment === 'needNormal';
   const showBoard = ds.kind === 'classification' && (!empty || openingBoard);
+  const choosingNormal = asksNormalLabel(
+    project.data,
+    labels.map((l) => l.name),
+    normal,
+  );
   const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
@@ -479,7 +484,9 @@ function GenericDataScreen() {
             <p className="eyebrow">
               {normal.setNormal.isPending
                 ? M.normalPending
-                : TASKS[setupTask(project.data, labels.length)].title}
+                : choosingNormal
+                  ? M.normalNeeded
+                  : TASKS[setupTask(project.data, labels.length)].title}
             </p>
           )}
           {(ds.kind === 'detection' || ds.kind === 'segmentation') && (
@@ -533,8 +540,12 @@ function GenericDataScreen() {
           !ds.inputIssues &&
           training.operate &&
           !training.active &&
-          (task === 'goodbad' || task === 'anomaly') && (
-            <PhotoEvaluationNote projectId={projectId} dataset={ds} />
+          (task === 'anomaly' ||
+            (task === 'goodbad' &&
+              (project.data.normalLabel || project.data.legacyNormalLabels))) && (
+            <div className="photo-evaluation">
+              <PhotoEvaluationNote projectId={projectId} dataset={ds} />
+            </div>
           )}
       </div>
       {ds.inputIssues && (

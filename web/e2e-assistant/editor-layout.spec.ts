@@ -101,6 +101,7 @@ test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉�
       [1920, 1080],
     ] as const) {
       const { ctx: c, page: p } = await signIn(browser, true, w, h);
+      if (w === 1366) await p.locator('.assistant-toggle').click();
       await expect(p.locator('#assistant-panel')).toBeVisible();
       for (const [kind, id, sel] of [
         ['box', det, '.det-main .zs-viewport'],
@@ -112,6 +113,8 @@ test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉�
         if (kind === 'assist') await p.getByRole('button', { name: '보조 도구' }).click();
         const ok = p.getByRole('button', { name: '확인했습니다' });
         if (await ok.isVisible()) await ok.click();
+        if (w === 1366) await p.locator('.assistant-toggle').click();
+        await expect(p.locator('#assistant-panel')).toBeVisible();
         const v = p.locator(sel).first();
         await expect(v).toBeVisible();
         await p.waitForTimeout(500);

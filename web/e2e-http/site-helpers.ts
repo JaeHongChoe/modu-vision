@@ -298,9 +298,11 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
  */
 export async function answerNormal(page: Page, label: string) {
   const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
-  await question
-    .getByRole('button', { name: label ? new RegExp(`^${label} · `) : '종류만 분류' })
-    .click();
+  if (label) await question.getByRole('button', { name: new RegExp(`^${label} · `) }).click();
+  else {
+    await page.getByRole('button', { name: '종류 분류로 변경…' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '양품 이름표 변경' }).click();
+  }
   await expect(question).toHaveCount(0);
   await expect(page.getByRole('button', { name: '다음: 학습', exact: true })).toBeEnabled();
 }

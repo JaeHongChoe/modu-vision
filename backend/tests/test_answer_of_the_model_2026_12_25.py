@@ -64,10 +64,10 @@ def judging(monkeypatch, project, said, change=None, task="classification"):
     monkeypatch.setattr(routes, "_predict", predict)
     evidence = inspection.carry.evidence
 
-    def judged(*args):
+    def judged(*args, **kwargs):
         if change == STOP:
             record_a_stop(project)
-        return evidence(*args)
+        return evidence(*args, **kwargs)
 
     monkeypatch.setattr(inspection.carry, "evidence", judged)
     if task != "classification":
@@ -306,7 +306,7 @@ def repeats_a_reject(api, base, project, monkeypatch, judge):
     """The model calls a picture bad and a person rejects it; then it calls the same picture good (``judge``). A decision is
     repeated for the same evidence only: the fingerprint of the evidence is made the same by hand for all of them."""
     judged = inspection.carry.evidence
-    monkeypatch.setattr(inspection.carry, "evidence", lambda *args: dict(judged(*args), fingerprint="same"))
+    monkeypatch.setattr(inspection.carry, "evidence", lambda *args, **kwargs: dict(judged(*args, **kwargs), fingerprint="same"))
     judging(monkeypatch, project, BAD)
     run, summary = in_a_folder(api, base)
     decide(api, run, summary, 1, "NG", 0, override=True).raise_for_status()

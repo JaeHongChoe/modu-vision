@@ -12,9 +12,10 @@ import { Button } from '../../components/Button';
 import { neverOpens } from '../../domain/nextStep';
 import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
 import { missCounts as C } from '../../messages';
+import { record } from '../../messages.record';
 import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
 import { operation } from '../../messages.operation';
@@ -86,6 +87,7 @@ export function DecisionStrip({
             : pretraining === 'server_disabled'
               ? D.afterSettings
               : W.next.pretrainedOff;
+  const pinned = useNamedModel();
   const { canCompare } = useResultModel(project);
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
   const query = useRoutingForecast(project.id, modelId);
@@ -114,6 +116,7 @@ export function DecisionStrip({
       held: forecast?.held ?? true,
       missed: use.missed ?? undefined,
     });
+  const orientation = forecast?.evaluationOrientation;
   const classification = missed?.classification;
   const hasErrors = !!classification?.errors;
   const warning = (changed ? measured?.missed : missed?.bad)
@@ -132,7 +135,7 @@ export function DecisionStrip({
       )}
     </span>
   );
-  if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
+  if ((orientation || (changed && forecast?.regionHold)) && verdict === 'ready') verdict = 'held';
   const pending = query.isError ? region.status.failed : region.status.loading;
   const unsure = checking && verdict !== 'improve' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
@@ -158,7 +161,14 @@ export function DecisionStrip({
     <section className="decision" aria-label={D.label} data-testid="decision-strip">
       <div className={classification ? 'decision-cards has-classification' : 'decision-cards'}>
         <div className={`decision-card is-${tone}`} data-figure="use">
-          <span className="decision-q">{D.use}</span>
+          <div className="row decision-q">
+            {D.use}
+            {!pinned && (
+              <a className="link" href="#operating-preparation">
+                {D.prepare}
+              </a>
+            )}
+          </div>
           <strong className="decision-verdict" data-model-use={use?.code} data-verdict={verdict}>
             {first
               ? first
@@ -214,7 +224,18 @@ export function DecisionStrip({
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">
           <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
-          {changed ? (
+          {orientation && !measured ? (
+            <>
+              <strong className="decision-num">{record.reevaluateFirst}</strong>
+              <span className="decision-sub">{record.reevaluateWhy(orientation)}</span>
+              {missed && (
+                <span className="decision-sub">
+                  {record.earlierRecord} · {missed.value}
+                </span>
+              )}
+              {photos}
+            </>
+          ) : changed ? (
             <>
               {measured?.missed != null ? (
                 <div>

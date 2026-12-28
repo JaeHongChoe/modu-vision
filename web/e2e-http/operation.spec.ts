@@ -229,8 +229,8 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(page.locator('.result-model-line')).toContainText(shared);
   await expect(page.locator('.result-model-line')).toContainText(`번호 ${number}`);
   await expectNoRawIds(page, '결과 화면과 지정 확인 창');
-  await confirm.click();
-  await expect(dialog.getByText('지정 사유를 적으십시오.')).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByText('지정 사유를 두 글자 이상 적으십시오.')).toBeVisible();
   expect((await api<{ activeModelId: string | null }>(`/projects/${id}`)).activeModelId).toBeNull();
   // 서버도 사유 없는 지정을 거절한다
   const noReason = await call<{ code: string }>(`/projects/${id}/models/${model}/active`, {
@@ -727,7 +727,7 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   const path = '**/routing-forecast';
   await page.route(path, (route) => route.abort('connectionreset'));
   await page.goto(`/p/${id}/operate/model`);
-  await page.getByRole('button', { name: '이전 모델로 되돌리기…' }).click();
+  await page.locator('.in-use').getByRole('button', { name: '이전 모델로 되돌리기…' }).click();
   const dialog = page.getByRole('alertdialog');
   const verdict = dialog.locator('.dd-verdict');
   await expect(dialog).toContainText('재검 예상량을 계산하지 못했습니다');
@@ -748,7 +748,7 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   const activeOnly = `**/models/${second}/routing-forecast`;
   await page.route(activeOnly, (route) => route.abort('connectionreset'));
   await page.reload();
-  await page.getByRole('button', { name: '이전 모델로 되돌리기…' }).click();
+  await page.locator('.in-use').getByRole('button', { name: '이전 모델로 되돌리기…' }).click();
   await expect(failures).toHaveCount(1);
   await page.unroute(activeOnly);
   await dialog.getByRole('button', { name: '지금 운영 모델의 검사 영역 다시 확인' }).click();
@@ -757,7 +757,8 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   expect((await api<{ activeModelId: string }>(`/projects/${id}`)).activeModelId).toBe(second);
 
   // 다른 담당자가 양품 이름표를 바꾸면 먼저 열어 둔 되돌리기 창으로는 승인하지 않는다.
-  const reopen = page.getByRole('button', { name: '이전 모델로 되돌리기…' });
+  await expect(page.getByText('직전 운영 모델', { exact: true })).toBeVisible();
+  const reopen = page.locator('.in-use').getByRole('button', { name: '이전 모델로 되돌리기…' });
   const restore = dialog.getByRole('button', { name: '이전 모델로 되돌리기', exact: true });
   await reopen.click();
   await dialog.getByRole('textbox').fill('이전 양품 이름표로 확인');
@@ -803,8 +804,8 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   );
   if (candidateTraining.evaluation.missed || candidate.missed) {
     expect(reasonRequired).toBe(true);
-    await restore.click();
-    await expect(dialog.getByRole('alert')).toContainText('지정 사유를 적으십시오.');
+    await expect(restore).toBeDisabled();
+    await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
   }
   await dialog.getByRole('textbox').fill('사진 전체로 확인');
   await api(

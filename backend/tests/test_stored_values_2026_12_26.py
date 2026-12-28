@@ -211,7 +211,7 @@ def test_damaged_photos_and_records_between_readable_neighbours(inspected):
 def test_a_non_number_cannot_open_a_rule_or_supply_progress():
     from backend.api.v2 import designation
 
-    state = dict(activeModelId="m")
+    state = dict(photoLabels=[], activeModelId="m")
     detection = dict(defectivePhotos=100, photosWithMatchedDefect=100)
     assert designation.summarize({"task": "detection"}, state, detection)["missed"] == 0
     for x in (*BAD, False):

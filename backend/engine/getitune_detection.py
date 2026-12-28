@@ -1,5 +1,6 @@
 """Decode the exported YOLOX candidates and evaluate in original photo coordinates."""
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import cached_property
 import json
@@ -142,11 +143,12 @@ class Detector:
             if beside():
                 noted = evaluation_jobs.basis(self.project, self.root.name)
                 detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
-            result = detector.evaluate(cutoff)
             if beside():
+                result = detector.evaluate(cutoff)
                 evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
                 return result
-            return self._write(path, result, valid if own else None)
+            with model_files.measuring(self.root, path.name) if own else nullcontext(lambda: None) as written:
+                return self._write(path, detector.evaluate(cutoff), valid if own else None, written)
 
         def job():
             """The results of a project with a threshold of its own read two evaluations. One job makes both."""
@@ -157,7 +159,7 @@ class Detector:
         cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
         return evaluation_jobs.evaluated(self.project, self.root.name, tuple(cutoffs), have, make, job=job)
 
-    def _write(self, path, result, valid):
+    def _write(self, path, result, valid, written):
         """``valid``: another reader may have finished the same evaluation first, and that one is kept."""
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
@@ -165,7 +167,8 @@ class Detector:
                 json.dump(result, stream, ensure_ascii=False)
             if valid:
                 try:
-                    os.link(temporary, path)
+                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    written()
                     return result
                 except FileExistsError:
                     if saved := valid(path.read_text(encoding="utf-8")):
@@ -173,6 +176,7 @@ class Detector:
                 except OSError:
                     pass  # a file system without links
             os.replace(temporary, path)
+            written()
         finally:
             Path(temporary).unlink(missing_ok=True)
         if getattr(self, "project", None):

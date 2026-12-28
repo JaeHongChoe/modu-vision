@@ -22,7 +22,6 @@ export function NormalQuestion({
   disabled: boolean;
   /** 앞선 답을 저장하지 못한 이유 */
   error?: string | null;
-  /** 빈 값은 종류만 분류 */
   onAnswer: (label: string) => void;
 }) {
   const suggested = recognisedNormalLabel(labels.map((l) => l.name));
@@ -69,9 +68,6 @@ export function NormalQuestion({
             </Button>
           </>
         )}
-        <Button variant="ghost" disabled={disabled} onClick={() => onAnswer('')}>
-          {M.normalAskKinds}
-        </Button>
       </div>
     </>
   );

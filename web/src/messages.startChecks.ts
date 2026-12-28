@@ -5,7 +5,7 @@ import { num } from './domain/num';
 const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
 
 export const startChecks = {
-  evaluation: ({ defects, good, minimum, split }: EvaluationSample) => {
+  evaluation: ({ defects, good, minimum, split, passMinimum }: EvaluationSample) => {
     const missing = [defects < minimum && '불량', good < minimum && '양품']
       .filter(Boolean)
       .join('과 ');
@@ -13,6 +13,9 @@ export const startChecks = {
       `평가에 쓸 불량 사진 ${num(defects)}장 (판단하려면 ${minimum}장 이상) · 양품 사진 ${num(good)}장 · ${split === 'test' ? '시험' : '검증'} 사진 기준` +
       (missing
         ? `. 학습을 막는 조건은 아닙니다. 모델을 판단하려면 ${missing} 사진을 추가하십시오.`
+        : '.') +
+      (passMinimum
+        ? ` 자동 합격 근거에는 평가용 불량 사진이 ${num(passMinimum)}장 이상 필요합니다.`
         : '')
     );
   },

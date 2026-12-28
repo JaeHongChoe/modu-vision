@@ -144,3 +144,11 @@ test('현장에서 배운 것의 빈 상태와 제안된 이름표 검토', asyn
   await expect(page.getByText('제안한 판정: 불합격')).toBeVisible();
   await expect(page.getByText('1 / 4')).toBeVisible();
 });
+
+test('고정 사진 비교로 연결하면 비교를 펼쳐서 보여 준다', async ({ page }) => {
+  await page.goto(field() + '#compare');
+  const comparison = page.locator('#compare[open] > summary');
+  await expect(comparison).toBeInViewport({ ratio: 1 });
+  await comparison.click();
+  await expect(comparison).toHaveCount(0);
+});

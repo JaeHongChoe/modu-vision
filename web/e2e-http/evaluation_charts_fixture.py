@@ -15,9 +15,10 @@ from fastapi.testclient import TestClient
 from backend.tests.model_fixture import write_model
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import model_manifests, routes, store
+from backend.engine import model_files
 from backend.main import create_app
 
-from .evaluation_fixture import MODEL, PEER
+from .evaluation_fixture import MODEL, PEER, record_files, save_scores
 
 # Per label, in import order: (prediction, confidence). Two defects pass at 0.6; one good photo is rejected.
 SCORES = {
@@ -76,11 +77,11 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
     if held_out:
         rows[-2][2], rows[-1][2] = .92, .53
     write_model(root, **meta)
-    (root / "validation_scores.json").write_text(json.dumps(rows))
+    save_scores(root, rows)
     (root / "getitune-input.json").write_text(json.dumps({"rows": val}))
     correct = sum(cells[i][i] for i in range(len(labels)))
-    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, usedForSelection=True,
-                  confusion=dict(labels=labels, cells=cells))
+    result = dict(modelId=MODEL, split="val", total=len(rows), correct=correct, mistakes=[], usedForSelection=True,
+                  confusion=dict(labels=labels, cells=cells), readUpright=True)
     if held_out:
         test = []
         for item in predictions:
@@ -107,7 +108,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
                       manifestDigest=model_manifests.freeze(project, frozen, {}),
                       frozenResults=result, splitCounts=dict(val=len(val), test=len(test_ids), train=0),
                       evaluation=dict(split=result["split"], usedForSelection=not held_out,
-                                      total=len(rows), correct=correct, predictionRows=predictions,
+                                      total=len(rows), correct=correct, predictionRows=predictions, readUpright=True,
+                                      modelFiles=model_files.fingerprint(root),
                                       mistakes=result["mistakes"],
                                       confusion=dict(labels=labels, cells=cells)))
         if paired:
@@ -122,6 +124,8 @@ def classification(api, project_dir, caught=False, *, held_out=False, paired=Fal
             if not legacy:
                 current["jobs"][MODEL]["splitDigest"] = split_digest(frozen)
             current["jobs"][PEER] = dict(current["jobs"][MODEL], frozenResults=dict(result, modelId=PEER))
+    for model in (MODEL, PEER) if paired else (MODEL,):
+        record_files(project, model)
     return project_id
 
 
@@ -157,6 +161,7 @@ def detection(api, project_dir, limited=False):
                   photosWithMatchedDefect=found, perClass=per_class)
     with store.transaction(project) as current:
         store.add_job(current, MODEL, "training", last_state="done", frozenResults=result)
+    record_files(project, MODEL)
     return project_id
 
 

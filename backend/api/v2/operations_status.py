@@ -470,16 +470,21 @@ def input_status(identifier, model, active, last, since, interval, state, *, now
                 inputStopped=state == "running" and recent is not None and now - recent >= interval)
 
 
-def watch_sources(project, active, archives, default, *, now):
+def watch_sources(project, active, archives, default, *, now, unavailable=None):
     items = []
     for root in sorted(inspection.home(project).glob("[!.]*")):
         if root.name in archives or root.is_symlink() or not store.run_file(root):
             continue
         try:
             item = _watch_source(project, root, active, default, now)
-        except (sqlite3.DatabaseError, OSError):
-            # One damaged inspection does not hide the inputs, the copied files and the alerts of all the others.
-            logging.getLogger(__name__).warning("The input of an inspection cannot be read", exc_info=True)
+        except (*unstarted.UNREADABLE, OSError) as exc:
+            if unavailable is not None:
+                unavailable.add(("watch", root.name))
+            if unstarted.passing(exc):
+                if unavailable is None:  # the page uses the shared busy-file response
+                    raise
+            elif not unstarted.inspection_unreadable(project, root.name, exc) or not unstarted.unreadable(project, root.name):
+                unstarted.omitted(project, root.name)
             continue
         if item:
             items.append(item)
@@ -567,7 +572,7 @@ def line_sources(project, active, default, needs_label, *, now):
     return items
 
 
-def status(project, *, now=None, state=None):
+def status(project, *, now=None, state=None, unavailable=None):
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
@@ -579,7 +584,7 @@ def status(project, *, now=None, state=None):
         issues.append("model_files_changed")
     needs_label = bool(state.get("normalLabelRequired"))
     return dict(activeModelId=active, normalLabelRequired=needs_label,
-                watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
+                watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable),
                 storageIssues=issues,
                 lineKeys=line_sources(project, active, default, needs_label, now=now))
 
@@ -755,7 +760,11 @@ def acknowledge_ledger_loss(project_id: str, request: Request, body: LedgerLoss)
     project = routes._project(request)
     directory = store.v2_dir(project)
     with store.project_lock(project), ledger_mark.lock(directory):
-        mark = ledger_mark.read(directory)
+        try:
+            mark = ledger_mark.read(directory, require_open=True)
+        except OSError as exc:
+            from .errors import record_in_use
+            raise record_in_use() from exc
         loss = mark.get("loss")
         if not loss or loss != body.model_dump(exclude_none=True):
             raise ApiV2Error(409, "ledger_loss_changed", "판정 기록 유실 알림이 바뀌었습니다. 운영 현황을 다시 확인하십시오.")
@@ -914,7 +923,8 @@ def _queue_rejections(db, project_id, now):
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
-    current = status(project, now=now)
+    unavailable = set()
+    current = status(project, now=now, unavailable=unavailable)
     # A configured destination already has a delivery ledger. The status screen
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
@@ -930,16 +940,16 @@ def queue_alerts(project, *, now=None):
     active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         _queue_rejections(db, project["id"], now)
-        if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
+        if not alert_mail.changed(db, active, unavailable) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):
             return   # connection commits any daily alert and its delivery marker together
         if not db.in_transaction:
             db.execute("begin immediate")
-        alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)})
+        alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)}, unavailable)
         if not alert_retries.webhook_enabled(db):
             return
         prior = _stopped(db)
-        for key in prior.keys() - active.keys():
+        for key in prior.keys() - active.keys() - unavailable:
             db.execute("delete from mes.input_stopped where kind=? and id=?", key)
         for key, (last_photo, body) in active.items():
             if key in prior and prior[key] == last_photo:

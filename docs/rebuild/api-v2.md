@@ -743,7 +743,7 @@ batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,t
 
 일부가 사진 밖에 있는 도형은 사진 경계에서 잘라 가져와 요청한 사진 확인 상태를 유지합니다. 잘라 낸 도형 수와 파일 목록은 각각 `boxesClipped`, `clippedFiles`입니다. 완전히 벗어나거나 유효한 면적이 없는 도형은 제외하고, 해당 도형 수와 파일 목록은 `boxesDropped`, `boxesOutsideImage`로 반환합니다. 제외가 발생한 사진은 확인을 기다립니다. 중복 사진은 미리보기에 표시됩니다. 자료, 옵션 또는 프로젝트가 달라지면 409 `preview_changed`입니다. 취소하려면 먼저 `POST /imports/reserve`에서 `jobId`를 받고 적용 요청에 지정한 뒤 기존 작업 취소를 호출합니다. 커밋이 시작된 뒤에는 완료됩니다.
 
-`GET /label-exports/{coco|yolo}`는 이름표 ZIP을 반환합니다. `photos.json`이 원래 사진 이름 및 ID와 교환용 경로를 연결합니다. 분류 COCO는 사진 수준의 category annotation을, 분류 YOLO는 `photos.json`의 `classId`와 YOLO 클래스 목록으로 연결합니다. 영역 표시의 COCO RLE는 픽셀을 보존하며 YOLO는 외곽 폴리곤을 근사하여 내부 구멍을 채웁니다. 사람이 승인하지 않은 현장 이름표 후보는 `reviewed`가 참이 아닌 사진으로만 기록하며 annotation과 `classId`를 넣지 않습니다.
+`GET /label-exports/{coco|yolo}`는 이름표 ZIP을 반환합니다. `photos.json`이 원래 사진 이름 및 ID와 교환용 경로를 연결합니다. 분류 COCO는 사진 수준의 category annotation을, 분류 YOLO는 `photos.json`의 `classId`와 YOLO 클래스 목록으로 연결합니다. 영역 표시의 COCO RLE는 픽셀을 보존하며 YOLO는 외곽 폴리곤을 근사하여 내부 구멍을 채웁니다. 사람이 승인하지 않은 현장 이름표 후보는 `reviewed`가 참이 아닌 사진으로만 기록하며 annotation과 `classId`를 넣지 않습니다. 이 ZIP은 원본 사진의 이름만 적으므로, 검출과 분할에서 방향 정보가 정상이 아니거나 읽을 수 없는 사진은 제외합니다. 제외한 수는 `X-Photos-Left-Out` 머리글에, 이름은 `제외한 사진.txt`에 있습니다.
 
 ### 모델·검사 보관과 디스크
 
@@ -847,6 +847,8 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 지금 내보내지 않는 합격은 결정 목록과 검색(JSON, CSV, JSONL), `GET /inspections/{id}/photos`, 검사 결과 CSV, 새 보고서에서 재검입니다. 결정 기록의 `verdict`는 `재검`이고 `reasons`와 `reasonDetails`에 이유가 있습니다. 검사 사진은 `verdict`와 사람이 답한 `decision`이 `REVIEW`이고 `reasonCode`와 `reasonMessage`에 이유가 있습니다. `handoutStop`은 같은 이유 `{code,message}`이며 막힘이 없으면 null입니다. 두 번째 사람을 기다리는 합격은 `handoutStop` 없이 `secondCheck: "pending"`으로 구별합니다.
 
 `recordedVerdict`는 그때 답한 판정(결정 기록은 `합격`, 검사 사진은 `OK`)이며 현재 판정과 다를 때만 있습니다. CSV의 열 제목은 `당시 판정`입니다. 이력이므로 부품을 내보내는 기준으로 쓰지 마십시오. 첫 판정을 가려야 하는 사용자에게는 보내지 않습니다. 되돌리기, 이어받은 합격의 종료, 같은 사진의 불합격처럼 기록 스스로 재검이 된 합격에도 있습니다. 이때 `handoutStop`은 없고 이유는 사진의 `returnedFor`와 `reasonMessage`, 결정 기록의 `reasons`(`changed_evidence` 다음의 코드)와 `reasonDetails`에 있습니다. 검사 요약의 수량, `GET /decision-search`의 `verdict` 거르기, 하루 집계, 추이와 확인할 일 목록은 저장된 판정으로 세므로, 답한 뒤에 막힌 합격을 아직 합격으로 셉니다.
+
+모델이 재검으로 보낸 검사 사진의 확정을 되돌리면 그 사진은 다시 모델의 재검이 되고 이유도 모델의 것입니다. 이때만 `undoneToRecheck`가 `true`입니다. 첫 판정을 가려야 하는 사용자에게 가린 판정이 있는 사진은 이 값 없이 평소의 재검으로 옵니다. `decisionRevision`의 크기로 되돌린 사진인지 추정하지 마십시오.
 
 이미 발행한 보고서의 상태에는 `issuedAt`(발행 시각, UTC)이 있고 파일 응답에는 `X-Issued-At`이 있습니다. 그 안의 현재 판정은 발행할 때의 판정입니다. 지금의 판정이 필요하면 보고서를 새로 만드십시오.
 
@@ -1079,7 +1081,7 @@ type HomeProject = {
 ### 검토 담당자와 두 사람 확인 설정
 
 - `GET /projects/{p}/review`의 항목과 `POST /projects/{p}/review/actions` 결과는 `claimedBy`와 UTC ISO 8601 `claimedAt`을 반환한다. 맡은 사람이 없으면 둘 다 null이다. 기본 목록은 미배정 항목과 본인이 맡은 항목이다. 담당자와 관리자는 `?includeClaimed=true`로 다른 사람이 맡은 항목도 볼 수 있다. 다른 역할의 해당 조회는 403이다.
-- 이 목록에 `summary=true`를 붙이면 종류, 두 사람 확인의 대상(검사·사진), 시험 운영 여부로 묶는다. `items`는 묶음마다 먼저 열 항목을 한 건씩 담는다. 본인이 맡은 항목, 반려된 항목, 나머지 순으로 고르며 같은 순위에서는 원래 순서를 따른다. `group.total`은 해당 묶음 전체 수, `mine`은 본인이 맡은 수, `rejected`와 `firstRejection`은 반려 수와 첫 반려 정보다. 모두 검사에 속한 사진이면 먼저 열 검사의 해당 장수를 `runCount`에 담는다. 요약의 `counts`는 읽을 수 있는 전체 항목을 종류별로 센다. `limit`과 `offset`은 요약에서는 묶음에 적용한다. `kind`로 한 종류만 조회할 수 있다. 요약에 `focus`로 특정 항목 식별자(예를 들어 `line/` 뒤에 결정 번호)를 보내면 볼 수 있는 해당 항목이 아직 대기 중일 때만 그 묶음의 대표로 받는다. 응답의 `id`가 요청한 값과 다르면 해당 사진을 판정하면 안 된다. 담당자와 관리자의 `claimedOnly=true`는 다른 사람이 맡은 항목을 포함해 배정된 항목만 조회하며 다른 역할은 403이다.
+- 이 목록에 `summary=true`를 붙이면 종류, 두 사람 확인의 대상(검사·사진), 시험 운영 여부로 묶는다. `items`는 묶음마다 먼저 열 항목을 한 건씩 담는다. 본인이 맡은 항목, 반려된 항목, 나머지 순으로 고르며 같은 순위에서는 원래 순서를 따른다. `group.total`은 해당 묶음 전체 수, `mine`은 본인이 맡은 수, `rejected`와 `firstRejection`은 반려 수와 첫 반려 정보다. 모두 검사에 속한 사진이면 먼저 열 검사의 해당 장수를 `runCount`에 담는다. `kind=blocked` 항목은 검사가 아는 이유가 `changed_evidence`보다 자세하면 그 코드와 문장을 `reason`, `reasonText`에 담고(`carried_pass_ended`, `decision_undone` 등), 요약의 `group.sameReason`은 그 이유가 묶음 전체의 이유인지 알려 준다. 요약의 `counts`는 읽을 수 있는 전체 항목을 종류별로 센다. `limit`과 `offset`은 요약에서는 묶음에 적용한다. `kind`로 한 종류만 조회할 수 있다. 요약에 `focus`로 특정 항목 식별자(예를 들어 `line/` 뒤에 결정 번호)를 보내면 볼 수 있는 해당 항목이 아직 대기 중일 때만 그 묶음의 대표로 받는다. 응답의 `id`가 요청한 값과 다르면 해당 사진을 판정하면 안 된다. 담당자와 관리자의 `claimedOnly=true`는 다른 사람이 맡은 항목을 포함해 배정된 항목만 조회하며 다른 역할은 403이다.
 - 담당자와 관리자는 `{item,action:"takeover",note?}`로 다른 사람의 유효한 배정을 자신의 이름으로 바꾼다. 프로젝트 접근 이력에 `review_takeover`, 변경자, 항목, 이전 담당자와 배정 시각, 메모를 기록한다. 다른 역할은 403, 유효한 다른 담당자가 없으면 409다.
 - 넘겨받기와 해제에는 목록의 `claimedBy`와 `claimedAt`을 그대로 넣은 `expectedClaim` 객체를 함께 보낸다. 라인 재검의 확정도 같은 객체를 받는다. 확정·다른 의견·이견 정리를 저장하면 그 사람이 그 기록에 맡아 둔 배정은 함께 끝난다. 그래서 라인 재검의 되돌리기에는 배정이 필요 없다. 맡은 사람이 없거나 본인이 맡고 있으면 받고, 다른 사람이 맡고 있으면 409 `claimed`다. 이미 끝난 본인 배정을 `expectedClaim`에 넣은 되돌리기도 넣지 않은 요청과 같이 처리한다. 본인 배정만 확인할 때는 `expectedClaim`에 문자열 `mine`을 보낸다. 시각이나 사람이 다르거나 배정이 끝났으면 409 `review_claim_changed`다. 이전 클라이언트가 이 필드를 생략하면 기존 권한과 배정 검사는 그대로 적용되지만 과거 배정과의 비교는 하지 않는다.
 - 배정은 맡은 시각부터 30분 후 자동 해제된 것으로 처리한다. 동일한 사람이 `claim`을 반복해도 시각은 연장되지 않는다. 이전 버전에 기록된 시각 없는 배정은 만료된 것으로 처리한다. 목록과 사진·검사 변경 권한에 같은 규칙을 적용한다.
@@ -1215,3 +1217,40 @@ type HomeProject = {
 `current`는 `pass_stops.Stops` 하나에서 한 번 얻는다. 실시간 사본은 파일을 옮기기 직전에 새로 묻고, 판정별 복사는 공개하기 직전에 모델 파일이 그사이 바뀌었는지 확인해 바뀌었으면 다시 묻는다.
 
 모델 패키지의 `metadata.json`에는 `acceleration: {serverRuntime, serverCheck: null, localCheckRequired: true, tolerance}`가 들어간다. 패키지의 `predict.py --check <runtime> <폴더>`는 같은 규칙(사진 10장 이상, 완화 0장, 합격 쪽 점수 이동 허용 오차 이하, 기준 실행과 가속 실행의 처리 실패 각 0장)으로 받은 컴퓨터에서 비교하고 통과하면 `runtime-check.json`에 그래프·metadata SHA-256, ONNX Runtime 버전과 실행 제공자, 장치 종류를 기록한다. `--runtime <runtime>`은 이 기록이 일치할 때만 가속 실행을 쓰며 결과에 `runtime`, 대체했으면 `runtimeFallback`(`not_installed, not_checked, check_outdated, run_failed, unsupported_task`)을 붙인다. 가속 실행이 낸 판정 JSON에는 운영 모델이라도 `trial: true`와 `trialNotice`(비운영 검사 · 현장 판정 아님)가 붙는다. 비교 보고서와 `runtime-check.json`은 판정이 아니며 `notice`(비교 측정 기록 · 현장 판정 아님)로 밝힌다.
+
+분류 모델의 `GET /projects/{project_id}/models/{model_id}/results`는 저장된 평가가 검사와 같은 그림을 쟀다고 할 수 없을 때만 `evaluationOrientation: {status, photos, unread, canReevaluate}`를 더한다. `status`가 `affected`이면 방향 정보가 정상이 아닌 평가 사진이 `photos`장 있고, `unknown`이면 `unread`장을 확인하지 못했다. 이 상태에서는 `stored_pass_facts`가 저장 평가를 없는 것으로 다루고, 판정 기준을 읽는 응답은 `stored_evaluation_required`와 `reviewAllNormal: true`를 준다. 저장된 수치는 바꾸지 않는다. 방향은 서버 시작, 프로젝트 열기와 복원 때 `designation.reconcile_pass_policy`가 사진의 머리 부분만 읽어 모델마다 한 번 확인하고 작업 기록의 `evaluationOrientation`에 남긴다. 요청을 처리하면서 사진을 읽지 않는다. 새 평가와 `POST /models/{id}/evaluations`의 기록에는 `readUpright: true`가 들어가며, 부분 평가가 아닌 새 기록이 있으면 결과의 `evaluationOrientation`이 없어진다. 다시 평가한 기록은 지금까지와 같이 저장 평가 기준에 쓰지 않는다.
+
+근거로 인정하는 것은 학습할 때 기록한 SHA-256과 내용이 같은 평가 사진뿐이다(가린 영역을 적용해 저장한 사본은 원본에서 다시 만들어 비교한다). 수치를 보이는 응답은 모두 `evaluation_orientation.required`에 묻고, 답이 있으면 저장된 수치를 현재 값으로 주지 않는다. 답의 모양은 위의 네 값에 `evaluatedAt`과 `reevaluatedAt`(나중의 완전한 재평가)을 더한 것이다.
+
+| 응답 | 근거가 없을 때 |
+| --- | --- |
+| `GET /models/{id}/designation-preview` | `warning: "evaluation_not_upright"`, `candidateReevaluation`과 `currentReevaluation`. 해당 모델의 건수는 없다 |
+| `GET /models/{id}/routing-forecast` | `evaluationOrientation`. `evaluation`, `daily`, `stored`에서 나온 값은 없다 |
+| `GET /models/{id}/evaluation-charts` | `previewUnavailable: "evaluation_not_upright"`, `evaluationOrientation`, `preview: null` |
+| 모델 보고서 | 첫 표에 `다시 평가 필요`와 이유. 저장된 수치는 `이전 평가 기록 · 현재 검사 성능 아님` 표에만 둔다 |
+
+### 평가가 읽은 모델 파일
+
+저장 평가는 그 평가가 읽은 모델 파일에만 쓴다. 묻는 곳은 `model_binding.evaluation_files` 하나이고, 비교 표, 지정 창과 지정, 자동 합격의 근거(`designation.stored_pass_facts`)가 이 답을 쓴다. 답이 `same`이 아니면 자동 합격의 근거가 없다.
+
+`GET /models/{id}/designation-preview`의 `candidateEvaluationFiles`와 `GET /models/{id}/results`의 `evaluationFiles`는 지금의 파일로 한 평가임을 확인했으면 없다. `status`는 `other`(다른 파일의 평가), `unrecorded`(기록 없음), `noted`(이전 버전의 모델: 이 버전을 처음 시작할 때의 파일을 기록했고 평가할 때의 파일은 모른다)이다. `reevaluatedAt`은 지금 파일로 한 완전한 재평가의 시각이다. `other`와 `unrecorded`는 `reevaluatedAt`이 없으면 다른 경고가 없을 때 `warning: "evaluation_other_files"`, `"evaluation_files_unrecorded"`가 되고 사유가 필요하다. 창을 연 뒤에 파일이 바뀌었으면 지정을 409 `designation_changed`로 거절한다.
+
+### 지정할 모델이 놓친 불량
+
+`designation.known_misses`가 지정 창이 보이는 놓친 불량을 모두 세고, 하나라도 있으면 사유가 필요하다. 학습 뒤에 저장한 결과(`evaluations`의 다시 평가, `comparisonScores`의 모델 비교)는 `later_results.misses`가 지금의 이름표와 검사 영역으로 다시 센다. 가장 새것만이 아니라 모든 결과를 읽고, 놓친 불량이 있으면 종류마다 가장 많은 결과 하나를 `candidateLaterResults`에 준다. 그 뒤에 양품으로 바로잡은 사진은 세지 않는다. 다른 검사 영역으로 한 결과는 읽지 않는다. 사진이나 입력 기록이 없으면 기록된 대로 센다.
+
+### 검사할 수 없는 모델
+
+`localization_gate.inspection_refusal`이 "이 모델로 검사할 수 있는가"의 답 하나다. 검출·분할 모델의 저장된 평가만 보고 `{reason, message}` 또는 null을 돌려준다. `few_located`(검증에 표시한 불량 위치의 10% 이하만 찾음), `few_photos`(불량 사진 가운데 위치를 하나라도 찾은 사진이 70% 미만), `box_limit`(박스 한도를 넘어 재지 못함)이다. 같은 답이 `GET /models/{id}/results`, `GET /models`의 각 항목, `GET /models/{id}/designation-preview`에 `inspectionRefusal`로 나온다. 결과 확인, 폴더 검사와 실시간 검사의 시작 화면, 첫 화면의 다음 할 일이 이 답을 쓴다.
+
+`PUT /models/{id}/active`는 이 답이 있으면 사유와 관계없이 409 `model_may_not_inspect`로 거절한다(`details.reason`). 이전 운영 모델로 되돌리는 요청도 같다. 승인된 사전 학습 파일이 없으면 `pretrained_required`가 먼저다. 이미 운영 중인 모델의 지정은 거두지 않는다. 모델 목록은 저장된 파일만 읽으므로, 지금의 판정 기준으로 저장한 평가가 없으면 null이다. 검사 접수 API는 이 답을 묻지 않는다.
+
+자동 합격의 문(`localization_gate.policy`)도 이 답을 묻는다. 지금의 판정 기준에서 답이 있거나 그 기준의 평가를 만들 수 없으면 사유는 `insufficient_localization`이고, 현장 근거로 풀리지 않는다. 검출은 그 기준으로 한 평가를 읽고, 분할은 저장된 평가에서 확신도가 기준 이상인 영역만 찾은 것으로 센다(`located_at`, `validationRecall`도 같다). 이전 버전에서 시작한 검사와 남긴 기록의 설정에도 이 답을 다시 묻는다(`with_refusal`).
+
+`POST /models/{id}/predict`는 폴더 검사와 같은 문을 지난다. 모델이 합격으로 본 사진이 저장 평가 기준이나 검사 영역에서 보류되면 REVIEW이고 `reason`이 `pass_candidate_held`, `inspection_region_changed`, `trial_run`(운영 모델이 아님) 가운데 하나다. 문자 읽기와 화질 개선은 부품을 합격시키지 않으므로 해당하지 않는다.
+
+### 모델이 본 곳과 사진의 내용
+
+지도는 답을 낼 때 기록한 모델 파일로만 만든다. 검사는 `load`가 돌려준 `digest`를 사진 기록의 `mapModel`에, 평가와 재평가는 `modelFiles`에 남긴다. 조회할 때 `matches`로 비교하며 다르면 `reasonCode: "model_files_changed"`, 기록이 없으면 `"unrecorded"`다. 저장 평가에 기록이 없거나 파일이 바뀌었으면, 지금 파일로 잰 완전한 재평가가 같은 영역에서 같은 답을 낸 사진만 지도를 만들고 답이 다르면 `"answer_changed"`다.
+
+지도, 바탕 그림, 확대 조각, 화소 블록은 만든 사진의 SHA-256을 `X-Photo-Content` 머리글에 싣고, 설명과 보기 응답에는 `photoContent`가 있다. 주소에 `?content=<sha256>`을 붙이면 그 내용일 때만 답하고 아니면 409 `photo_changed`다. 붙이지 않은 주소는 `no-cache`로 답한다. 화면은 사진과 지도의 `photoContent`가 다르면 겹치지 않는다.

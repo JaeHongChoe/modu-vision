@@ -1,4 +1,9 @@
-import type { PretrainedWeights, ValidationFacts, ValidationRecall } from './generated';
+import type {
+  InspectionRefusal,
+  PretrainedWeights,
+  ValidationFacts,
+  ValidationRecall,
+} from './generated';
 /** 영역 분할(결함 영역 칠하기) 화면 계약. 서버 계약은 docs/rebuild/api-v2.md "영역 분할 화면 계약". */
 import type { SynthesisCounts, SynthesisSettings } from '../domain/synthesis';
 
@@ -150,6 +155,8 @@ export interface SegmentationResults {
   } | null;
   /** 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버는 없다 */
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
   pretrainedWeights?: PretrainedWeights | null;
 }
 

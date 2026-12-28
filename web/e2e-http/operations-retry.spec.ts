@@ -515,7 +515,9 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
       await retry.first().click();
       await expect(retry).toHaveCount(n - 1);
     }
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    // 저장 공간에는 앞선 시험이 남긴 복사 폴더의 안내가 그대로 있을 수 있다. 여기서 끊은 조회의 안내만 본다.
+    for (const message of messages)
+      await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
   }
   await page.route('**/server/admin-summary', async (route) => {
     const response = await route.fetch();

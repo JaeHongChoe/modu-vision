@@ -1108,6 +1108,7 @@ test('구성원이 창을 연 뒤 설명 전용 모델로 바뀌면 새 연결�
     await configure('stub-tools', L.toolsYes);
     const { ctx, page } = await signIn(browser, 'member', 1366);
     try {
+      await page.locator('.assistant-toggle').click();
       const panel = page.locator('[data-assistant-panel]');
       const notice = panel.getByRole('region', { name: L.providerLabel });
       await expect(notice).toContainText(L.panelLocal('stub-tools'));

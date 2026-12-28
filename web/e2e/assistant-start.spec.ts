@@ -15,7 +15,7 @@ for (const [width, height] of [
   test.describe(`${width}×${height}`, () => {
     test.use({ viewport: { width, height } });
 
-    test('패널을 연 적이 없으면 닫힌 채 시작하고, 머리글의 단추로 열면 다음에도 열려 있다', async ({
+    test('패널을 연 적이 없으면 닫힌 채 시작하고, 큰 창에서만 다시 열 때 선택을 유지한다', async ({
       page,
     }) => {
       const toggle = page.locator('.assistant-toggle');
@@ -41,9 +41,24 @@ for (const [width, height] of [
       ).toBeGreaterThan(width - 40);
       await toggle.click();
       await expect(panel).toBeVisible();
+      if (width === 1366) {
+        await expect(page.locator('.ap-scrim')).toBeVisible();
+        expect(await page.locator('.shell').evaluate((el) => el.clientWidth)).toBeGreaterThan(
+          width - 40,
+        );
+      }
       await page.reload();
+      if (width === 1366) {
+        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        await toggle.click();
+      }
       await expect(panel).toBeVisible();
-      await toggle.click();
+      if (width === 1366) {
+        await panel.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+        await expect(panel).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(toggle).toBeFocused();
+      } else await toggle.click();
       await expect(panel).toHaveCount(0);
       await page.reload();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');

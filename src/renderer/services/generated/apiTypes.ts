@@ -1290,7 +1290,7 @@ export type DesignationEntry = {
   previousModelDisplayName?: string | null;
   reason?: string | null;
   validation?: ValidationFacts | null;
-  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | null;
+  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   filesChanged?: boolean;
   inspectionRegion?: RegionStamp | null;
 };
@@ -1329,16 +1329,22 @@ export type DesignationPreview = {
   alreadyDesignated: boolean;
   candidate: ValidationFacts | null;
   current: ValidationFacts | null;
+  candidateMisses?: KnownMisses | null;
   candidateTest?: ValidationFacts | null;
   currentTest?: ValidationFacts | null;
+  candidateLaterResults?: LaterResults | null;
   candidateHeldOut?: HeldOutReplay | null;
   candidateUnread?: boolean;
   currentUnread?: boolean;
-  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | null;
+  candidateReevaluation?: EvaluationRequired | null;
+  currentReevaluation?: EvaluationRequired | null;
+  candidateEvaluationFiles?: EvaluationFilesNotice | null;
+  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
   evaluationBeforeChange?: boolean | null;
+  inspectionRefusal?: InspectionRefusal | null;
 };
 
 export type Destination = {
@@ -1684,9 +1690,26 @@ export type EvaluateRequest = {
   split?: "val" | "test";
 };
 
+export type EvaluationFilesNotice = {
+  status: "other" | "unrecorded" | "noted";
+  notedAt?: string | null;
+  evaluatedAt?: string | null;
+  reevaluatedAt?: string | null;
+  canReevaluate?: boolean;
+};
+
 export type EvaluationRequest = {
   version_id: string;
   cohort_id: string;
+};
+
+export type EvaluationRequired = {
+  status: "affected" | "unknown";
+  photos: number;
+  unread: number;
+  canReevaluate: boolean;
+  evaluatedAt?: string | null;
+  reevaluatedAt?: string | null;
 };
 
 export type EvaluationSheet = {
@@ -1868,9 +1891,11 @@ export type ExplanationResponse = {
   available: boolean;
   mapUrl?: string | null;
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
+  target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
+  photoContent?: string | null;
   milliseconds?: number | null;
 };
 
@@ -2612,6 +2637,11 @@ export type InspectionReceipt = {
   trial?: boolean;
 };
 
+export type InspectionRefusal = {
+  reason: "box_limit" | "few_located" | "few_photos";
+  message: string;
+};
+
 export type InspectionRegionState = {
   supported: boolean;
   region: RegionRecord;
@@ -2684,6 +2714,12 @@ export type KnownLengthCalibrationRequest = {
   isotropic?: boolean;
   valid_plane?: { [key: string]: unknown } | null;
   reference_image_path?: string | null;
+};
+
+export type KnownMisses = {
+  missed: number;
+  misclassifiedDefects: number;
+  missedLocations: number;
 };
 
 export type LabelAgreed = {
@@ -3035,6 +3071,18 @@ export type LastSettlement = {
   at: string | null;
   disputedSince: boolean;
   canUndo?: boolean;
+};
+
+export type LaterResult = {
+  split?: "val" | "test" | null;
+  evaluatedAt?: string | null;
+  missed: number;
+  misclassifiedDefects?: number;
+};
+
+export type LaterResults = {
+  evaluation?: LaterResult | null;
+  comparison?: LaterResult | null;
 };
 
 export type LeaseRequest = {
@@ -3414,6 +3462,7 @@ export type ManifestEvaluation = {
   metrics: ComparedModel | null;
   labelChanges?: LabelChanges | null;
   recordedMisses?: RecordedMisses | null;
+  readUpright?: boolean;
 };
 
 export type ManualCalibrationRequest = {
@@ -4175,6 +4224,7 @@ export type PhotoView = {
   tileSize: number;
   maxLevel: number;
   baseLongSide: number;
+  photoContent: string;
 };
 
 export type PhotosExcluded = {
@@ -4860,6 +4910,7 @@ export type ReviewGroup = {
   mine: number;
   rejected: number;
   firstRejection?: LabelRejection | null;
+  sameReason?: boolean | null;
   runCount?: number | null;
 };
 
@@ -4913,6 +4964,7 @@ export type ReviewPacePage = {
   start: string;
   end: string;
   items: Array<ReviewPace>;
+  unreadableRecords?: number;
 };
 
 export type ReviewQueueView = {
@@ -5002,6 +5054,7 @@ export type RoutingForecast = {
   regionMismatch?: "held" | "evaluated" | null;
   regionEvaluation?: RegionEvaluation | null;
   regionHold?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
+  evaluationOrientation?: EvaluationRequired | null;
   evaluation?: RoutedCounts | null;
   fieldBatch?: FieldBatch | null;
   daily?: DailyLoad | null;

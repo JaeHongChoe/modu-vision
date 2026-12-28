@@ -102,11 +102,7 @@ class HomeSummary(BaseModel):
     stoppedProjects: list[unstarted.StoppedProject] = []
 
 
-# The result screen says not to inspect with a spatial model whose validation photos were mostly not located.
-PHOTO_LOCATION_TARGET = .7
-
-
-def should_retrain(project, model_id, *, approval_missing=False):
+def should_retrain(project, model_id, *, approval_missing=False, state=None):
     """Whether the result screen tells the user not to inspect with this detection or segmentation model.
 
     Reads only saved evaluation files, so the home screen never runs a model. The reasons are the result
@@ -116,7 +112,7 @@ def should_retrain(project, model_id, *, approval_missing=False):
         return False
     from backend.engine.training_recipes import recorded_pretrained_status
     from . import missed_evidence, stored_results
-    from .localization_gate import segmentation_counts, sufficient_localization, validation_recall
+    from .localization_gate import recorded_refusal
 
     status = recorded_pretrained_status(missed_evidence.or_unknown(
         project, model_id, lambda: stored_results.described(project, model_id, "model_meta.json"), {})) or {}
@@ -124,25 +120,7 @@ def should_retrain(project, model_id, *, approval_missing=False):
         return True
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
-    detection = project["task"] == "detection"
-    # A damaged result says neither yes nor no. The list of models names it.
-    result = missed_evidence.or_unknown(project, model_id, lambda: stored_results.file(
-        project, model_id, "detection_evaluation.json" if detection else "segmentation-results.json"))
-    if not result:
-        return False
-    if not detection:
-        result = {"photos": result}  # The engine saves the photo rows as a list; the result screen reads the same rows.
-    counts = result.get("perClass") if detection else segmentation_counts(result["photos"])
-    if not counts:
-        return False
-    recall = validation_recall(project["task"], result, counts)
-    if recall is None:
-        return True
-    located = recall["object"]
-    if located["total"] and (located["hit"] == 0 or not sufficient_localization(counts)):
-        return True
-    photo = recall.get("photo")
-    return bool(photo and photo.get("total") and (photo.get("rate") or 0) < PHOTO_LOCATION_TARGET)
+    return recorded_refusal(project, model_id, state) is not None
 
 
 def review_queue(runs):
@@ -204,7 +182,7 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     if model_description.unreadable(project, model_id) or job.get("inputFormatBlocked") and not designated:
         return "retrain_model"
     required = needs_pretrained_file(project, model_id)
-    if should_retrain(project, model_id, approval_missing=required):
+    if should_retrain(project, model_id, approval_missing=required, state=state):
         return "retrain_model"
     if project.get("models_dir") and job.get("manifestDigest"):
         try:
@@ -354,13 +332,12 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     items, uncounted, seen = [], [], []
     from . import carried
     from .carried import CHECK_RUNNING
-    # Only projects that started have a place. A summary can go missing after the page is cut.
+    # Cut the page before omitting a stopped project. Its recovery or loss between requests must not move later rows.
     places = 0
-    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"], include_busy=False))
-    for project in islice(started, offset, offset + limit):
+    for project in islice(visible_projects(request), offset, offset + limit):
         places += 1
-        if project in getattr(request.state, "left_out", ()):
-            continue   # the access check already reported a busy catalogue
+        if unstarted.held(project["project_dir"], include_busy=False) or project in getattr(request.state, "left_out", ()):
+            continue
         try:
             # Counts, passes and the next review are not answered from a project whose inspections are still
             # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.

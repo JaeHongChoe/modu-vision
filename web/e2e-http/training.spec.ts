@@ -116,6 +116,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(candidates).toHaveCount(1);
   await expect(reveal).toBeVisible();
   await expect(candidates).toContainText([`번호 ${older.replace(/^job_/, '').slice(0, 6)}`]);
+  await page.reload();
+  await expect(hideCandidates).toBeChecked();
   await hideCandidates.uncheck();
   await expect(candidates).toHaveCount(2);
   await expect(reveal).toHaveCount(0);

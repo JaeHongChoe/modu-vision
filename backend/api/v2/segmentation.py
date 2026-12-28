@@ -429,8 +429,8 @@ def _results(project, model_id, policy_state):
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
     meta = stored_results.described(project, model_id, "model_meta.json")
-    from .localization_gate import policy, segmentation_counts
-    gate = policy(project, model_id, state, segmentation_counts(rows))
+    from .localization_gate import policy
+    gate = policy(project, model_id, state, dict(photos=rows))
     return dict(
         modelId=model_id,
         fieldConfig=gate.get("fieldConfig"), reason=gate.get("reason"), verified=gate.get("verified"),

@@ -1746,6 +1746,11 @@ function ReviewPace({
           ))}
         </select>
       </div>
+      {!pace.error && !!pace.data?.unreadableRecords && (
+        <p className="small warn" role="status">
+          {M.pace.unreadable(pace.data.unreadableRecords)}
+        </p>
+      )}
       {pace.error ? (
         <RetryNotice
           message={M.pace.readError(pace.error.message)}
@@ -1785,7 +1790,7 @@ function ReviewPace({
           </table>
         </div>
       ) : (
-        <p className="muted small">{M.pace.empty}</p>
+        !pace.data.unreadableRecords && <p className="muted small">{M.pace.empty}</p>
       )}
     </section>
   );

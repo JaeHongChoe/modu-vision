@@ -286,7 +286,9 @@ test('사진 분류의 기준 사진과 일치 점수는 양불이나 박스 겹
     { name: 'b.png', path: '은색/b.png', buffer: detectionImage(2, true).buffer },
   ]);
   await page.goto(`/p/${id}/data`);
-  await expect(page.locator('#main .eyebrow').first()).toHaveText('종류 분류');
+  await expect(page.locator('#main .eyebrow').first()).toHaveText(
+    '양품/불량 분류 · 양품 이름표 지정 필요',
+  );
   await page.locator('.project-settings-link').click();
   await page.getByRole('link', { name: '이름표 품질 열기' }).click();
   await expect(page.locator('.project-settings-link')).toHaveAttribute('aria-current', 'page');

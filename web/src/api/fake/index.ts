@@ -2229,6 +2229,15 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const results = buildResults(r.project.task, r.resolved, openExample);
       const evidence = evidenceOf(r.project);
       if (evidence) results.passEvidence = evidence;
+      // 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 평가: 다시 평가하면 안내가 없어진다.
+      const measured = [...reevaluations.values()].flat().some((e) => !e.partial);
+      if (scene.has('turned-photos') && !measured)
+        results.evaluationOrientation = {
+          status: 'affected',
+          photos: 3,
+          unread: 0,
+          canReevaluate: true,
+        };
       if (opts.record?.includes('region-lost')) results.regionLostInTraining = true;
       if (opts.record?.includes('uncompared')) results.designatedUncompared = true;
       return training.isOriented(projectId, requested) ? fakeOrientedResults(results) : results;

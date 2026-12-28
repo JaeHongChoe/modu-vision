@@ -1164,7 +1164,7 @@ export type DesignationEntry = {
   previousModelDisplayName?: string | null;
   reason?: string | null;
   validation?: ValidationFacts | null;
-  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | null;
+  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   filesChanged?: boolean;
   inspectionRegion?: RegionStamp | null;
 };
@@ -1203,16 +1203,22 @@ export type DesignationPreview = {
   alreadyDesignated: boolean;
   candidate: ValidationFacts | null;
   current: ValidationFacts | null;
+  candidateMisses?: KnownMisses | null;
   candidateTest?: ValidationFacts | null;
   currentTest?: ValidationFacts | null;
+  candidateLaterResults?: LaterResults | null;
   candidateHeldOut?: HeldOutReplay | null;
   candidateUnread?: boolean;
   currentUnread?: boolean;
-  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | null;
+  candidateReevaluation?: EvaluationRequired | null;
+  currentReevaluation?: EvaluationRequired | null;
+  candidateEvaluationFiles?: EvaluationFilesNotice | null;
+  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
   evaluationBeforeChange?: boolean | null;
+  inspectionRefusal?: InspectionRefusal | null;
 };
 
 export type Destination = {
@@ -1547,11 +1553,27 @@ export type EnhancementVerdictCounts = {
 export type EvaluationCharts = {
   modelId: string;
   preview: ThresholdPreview | null;
-  previewUnavailable: "unsupported_task" | "unsupported_model" | "no_normal_label" | "normal_label_changed" | "no_validation_scores" | "results_unreadable" | null;
+  previewUnavailable: "unsupported_task" | "unsupported_model" | "no_normal_label" | "normal_label_changed" | "no_validation_scores" | "results_unreadable" | "evaluation_not_upright" | null;
+  evaluationOrientation?: EvaluationRequired | null;
   confusion: ConfusionPhotos | null;
   photos: {
     [key: string]: PhotoRef;
   };
+};
+
+export type EvaluationFilesNotice = {
+  status: "other" | "unrecorded" | "noted";
+  notedAt?: string | null;
+  evaluatedAt?: string | null;
+  reevaluatedAt?: string | null;
+  canReevaluate?: boolean;
+};
+
+export type EvaluationOrientation = {
+  status: "affected" | "unknown";
+  photos: number;
+  unread: number;
+  canReevaluate: boolean;
 };
 
 export type EvaluationPending = {
@@ -1563,11 +1585,21 @@ export type EvaluationPending = {
   modelId?: string | null;
 };
 
+export type EvaluationRequired = {
+  status: "affected" | "unknown";
+  photos: number;
+  unread: number;
+  canReevaluate: boolean;
+  evaluatedAt?: string | null;
+  reevaluatedAt?: string | null;
+};
+
 export type EvaluationSample = {
   split: "val" | "test";
   good: number;
   defects: number;
   minimum: number;
+  passMinimum: number;
 };
 
 export type EvaluationSheet = {
@@ -1730,15 +1762,18 @@ export type ExplanationPhoto = {
   originalUrl: string;
   explanationUrl: string;
   heatmapLabel: string;
+  answeredGood?: boolean | null;
 };
 
 export type ExplanationResponse = {
   available: boolean;
   mapUrl?: string | null;
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
+  target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
+  photoContent?: string | null;
   milliseconds?: number | null;
 };
 
@@ -2294,6 +2329,7 @@ export type InspectionPhoto = {
   rejectOnly?: boolean;
   rejectedBefore?: boolean;
   ownEarlierVerdict?: "OK" | "NG" | null;
+  undoneToRecheck?: boolean | null;
   disputedDecision?: string | null;
   disputedOpinion?: string | null;
   settlement?: SettlementState | null;
@@ -2336,6 +2372,11 @@ export type InspectionReceipt = {
   modelDisplayName?: string | null;
   mode: "sorting" | "inspection";
   trial?: boolean;
+};
+
+export type InspectionRefusal = {
+  reason: "box_limit" | "few_located" | "few_photos";
+  message: string;
 };
 
 export type InspectionRegionState = {
@@ -2517,6 +2558,12 @@ export type KeySummary = {
   useCount: number;
   revoked: boolean;
   revision: string;
+};
+
+export type KnownMisses = {
+  missed: number;
+  misclassifiedDefects: number;
+  missedLocations: number;
 };
 
 export type LabelAgreed = {
@@ -2945,6 +2992,18 @@ export type LastTraining = {
   requestedSettings?: Advanced | null;
 };
 
+export type LaterResult = {
+  split?: "val" | "test" | null;
+  evaluatedAt?: string | null;
+  missed: number;
+  misclassifiedDefects?: number;
+};
+
+export type LaterResults = {
+  evaluation?: LaterResult | null;
+  comparison?: LaterResult | null;
+};
+
 export type LedgerLoss = {
   foundAt: string;
   hadAddress: boolean;
@@ -3310,6 +3369,7 @@ export type ManifestEvaluation = {
   metrics: ComparedModel | null;
   labelChanges?: LabelChanges | null;
   recordedMisses?: RecordedMisses | null;
+  readUpright?: boolean;
 };
 
 export type MaskChanged = {
@@ -3435,6 +3495,7 @@ export type ModelResponse = {
   modelUse?: ModelUse | null;
   filesUnreadable?: boolean | null;
   pretrainedRequired?: boolean;
+  inspectionRefusal?: InspectionRefusal | null;
   inputFormatBlocked?: boolean;
   currentClassificationMode?: "sorting" | "inspection" | null;
   testPhotoUses?: Array<"comparison" | "enhancement"> | null;
@@ -3475,7 +3536,10 @@ export type ModelResponse = {
 };
 
 export type ModelResultsResponse = {
+  evaluationOrientation?: EvaluationOrientation | null;
+  evaluationFiles?: EvaluationFilesNotice | null;
   pretrainedRequired?: boolean;
+  inspectionRefusal?: InspectionRefusal | null;
   inputFormatBlocked?: boolean;
   regionLostInTraining?: boolean;
   designatedUncompared?: boolean;
@@ -4314,6 +4378,7 @@ export type PhotoView = {
   tileSize: number;
   maxLevel: number;
   baseLongSide: number;
+  photoContent: string;
 };
 
 export type PhotosDeleted = {
@@ -4594,6 +4659,7 @@ export type ProjectJob = {
 
 export type ProjectListResponse = {
   items: Array<ProjectResponse>;
+  stoppedProjects?: Array<StoppedProject>;
 };
 
 export type ProjectResponse = {
@@ -5218,6 +5284,7 @@ export type ReviewGroup = {
   mine: number;
   rejected: number;
   firstRejection?: LabelRejection | null;
+  sameReason?: boolean | null;
   runCount?: number | null;
 };
 
@@ -5271,6 +5338,7 @@ export type ReviewPacePage = {
   start: string;
   end: string;
   items: Array<ReviewPace>;
+  unreadableRecords?: number;
 };
 
 export type ReviewQueueView = {
@@ -5350,6 +5418,7 @@ export type RoutingForecast = {
   regionMismatch?: "held" | "evaluated" | null;
   regionEvaluation?: RegionEvaluation | null;
   regionHold?: "inspection_region_hidden" | "inspection_region_changed" | "inspection_region_incomplete" | "inspection_region_missed" | "inspection_region_normal_changed" | null;
+  evaluationOrientation?: EvaluationRequired | null;
   evaluation?: RoutedCounts | null;
   fieldBatch?: FieldBatch | null;
   daily?: DailyLoad | null;
@@ -7473,6 +7542,9 @@ export interface Operations {
       jid: string;
       pid: number;
     };
+    query: {
+      content?: string | null;
+    };
     responses: {
       "200": Blob;
       "422": HTTPValidationError;
@@ -7501,6 +7573,7 @@ export interface Operations {
       size?: number;
       modelInput?: boolean;
       paint?: boolean;
+      content?: string | null;
     };
     responses: {
       "200": Blob;
@@ -7514,6 +7587,9 @@ export interface Operations {
       pid: number;
       bx: number;
       by: number;
+    };
+    query: {
+      content?: string | null;
     };
     responses: {
       "200": Blob;
@@ -7564,6 +7640,7 @@ export interface Operations {
     };
     query: {
       overlay?: boolean;
+      content?: string | null;
     };
     responses: {
       "200": Blob;
@@ -7581,6 +7658,7 @@ export interface Operations {
     };
     query: {
       overlay?: boolean;
+      content?: string | null;
     };
     responses: {
       "200": Blob;
@@ -8346,6 +8424,9 @@ export interface Operations {
       project_id: string;
       model_id: string;
       photo_id: string;
+    };
+    query: {
+      content?: string | null;
     };
     responses: {
       "200": Blob;

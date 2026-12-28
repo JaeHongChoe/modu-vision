@@ -13,7 +13,12 @@ import type {
   EvaluationSample,
   TrainingLabelChecks,
 } from '../generated';
-import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
+import type {
+  EffectiveAccess,
+  InputIssueSample,
+  InputIssues,
+  InspectionRefusal,
+} from '../generated';
 import type { AnomalyReadiness } from '../anomaly';
 import type {
   Box,
@@ -240,6 +245,8 @@ export interface ServerEvaluation {
   operatingEvidence?: Record<string, unknown> | null;
   /** 분류 모델이 본 곳을 물을 수 있는 검증·시험 사진 (그 모델이 지도를 만들 수 있을 때만) */
   explanationPhotos?: ModelResultsResponse['explanationPhotos'];
+  /** 저장한 평가가 검사와 다른 방향으로 읽은 사진 (이전에 평가한 분류 모델에만) */
+  evaluationOrientation?: ModelResultsResponse['evaluationOrientation'];
 }
 
 export interface ServerJudgment {
@@ -324,6 +331,8 @@ export interface DetectionEvaluation {
   } | null;
   /** 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버는 없다 */
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
   pretrainedWeights?: PretrainedWeights | null;
   mistakes: {
     photoId: string;

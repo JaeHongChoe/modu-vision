@@ -74,7 +74,7 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     from backend.api.v2 import designation
 
     release = dict(modelId="m", enabled=True, reason="저장 평가 확인", ruleRevision=0)
-    state = dict(activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
+    state = dict(photoLabels=[], activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
     stored = dict(defects=35, missed=0, missedLocations=0)
     facts = dict(threshold=.6, dense=True, reason="miss_bound_exceeded", missRateUpper95=None)
     cfg = evidence.configuration("m", facts, state)
@@ -611,12 +611,13 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
     from backend.api.v2 import localization_gate
     from backend.engine.training_recipes import YOLOX_TINY_SHA256
     import json
-    project = {"project_dir": str(tmp_path), "models_dir":str(tmp_path)}
+    project = {"project_dir": str(tmp_path), "models_dir":str(tmp_path), "task": "detection"}
     folder = tmp_path / "m"
     folder.mkdir()
     metadata = folder / "model_meta.json"
     metadata.write_text(json.dumps(dict(recipe="yolox_tiny", pretrained=True, initialWeightsSha256=YOLOX_TINY_SHA256)), encoding="utf-8")
-    good = {"defect": {"found": 90, "missed": 10}}
+    # The gate takes the evaluation now, not the counts alone: it asks of it whether the model may inspect (R289).
+    good = dict(perClass={"defect": {"found": 90, "missed": 10}})
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *args: (set(), set(), True))
     initial = localization_gate.policy(project, "m", {}, good)
     assert initial["reviewAllNormal"] and initial["independentDefects"] == 0
@@ -632,7 +633,7 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
         seed_catches(db, cfg, 97)
     assert not localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
     assert localization_gate.policy(project, "m", {"review_threshold": .8}, good)["reviewAllNormal"]
-    bad = localization_gate.policy(project, "m", {}, {"defect": {"found": 1, "missed": 9}})
+    bad = localization_gate.policy(project, "m", {}, dict(perClass={"defect": {"found": 1, "missed": 9}}))
     assert bad["reviewAllNormal"] and bad["reason"] == "insufficient_localization"
     metadata.write_text(json.dumps(dict(recipe="yolox_tiny", pretrained=False)), encoding="utf-8")
     scratch = localization_gate.policy(project, "m", {}, good)

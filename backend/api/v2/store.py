@@ -23,6 +23,7 @@ import unicodedata
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Callable, Dict, Iterator, List, Optional
 
@@ -79,7 +80,9 @@ def is_v2_project(project_dir: Path) -> bool:
 
 def _empty_state() -> dict:
     from .access import DEFAULT_ROLE
-    return {"version": STATE_VERSION, "photos": {}, "jobs": {}, "designationHistory": [], "autoPassPolicyVersion": 1, "teamDefaultRole": DEFAULT_ROLE}
+    return {"version": STATE_VERSION, "photos": {}, "jobs": {}, "designationHistory": [], "autoPassPolicyVersion": 1,
+            "evaluationFilesNotedAt": datetime.now(timezone.utc).isoformat(),  # model_binding: no model from before
+            "teamDefaultRole": DEFAULT_ROLE}
 
 
 def init_project(project: dict, *, team_default_role: str = "viewer") -> None:
@@ -105,18 +108,18 @@ def preview_state(project: dict) -> dict:
     from .photo_pages import preview_connection, metadata, records
 
     with project_lock(project), preview_connection(project) as db:
-        state, counts = metadata(db)
-        return dict(state, photoLabels=photo_labels(counts), photos=records(db, "photos"), jobs=records(db, "jobs"))
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
-        state, counts = metadata(db)
+        state, _ = metadata(db)
         from .approval_revision import previewing
         if not previewing.get():
             finish_partitions(db,project,state)
-        return dict(state, photoLabels=photo_labels(counts), photos=records(db,"photos"), jobs=records(db,"jobs"))
+        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:

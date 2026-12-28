@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from backend.api.v2 import line_inference, photo_pages, routes, search_jobs, store
+from backend.api.v2 import line_inference, model_binding, photo_pages, routes, search_jobs, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import coloured, imported_learnable
 from backend.tests.test_api_v2 import save_good_label, create, server, wait  # noqa: F401
@@ -123,6 +123,9 @@ def test_no_candidate_waits_for_a_search_that_will_not_answer(ended, gone):
 @pytest.mark.parametrize("busy", [False, True])
 def test_search_records_candidate_duration_without_a_page_and_can_lose_the_estimate(ended, monkeypatch, busy):
     project, jid, job = ended(durationBasis={"validationOnly": True})
+    root = model_binding.folder(project, job)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "classifier.onnx").write_bytes(b"candidate")
     with store.edit_job(project, jid) as search:
         search["candidates"] = [dict(state="failed", options={}), search["candidates"][0]]
     monkeypatch.setattr(routes, "_job_times", lambda *args: dict(finishedAt="2026-12-28T00:00:00Z", elapsedSeconds=15))
@@ -140,6 +143,7 @@ def test_search_records_candidate_duration_without_a_page_and_can_lose_the_estim
     search_jobs.run(ended.request, project, jid, index=1)
     assert store.job_entry(project, jid)["selectedModelId"] == job
     assert store.job_entry(project, job).get("durationRecorded", False) is not busy
+    assert model_binding.evaluation_files(project, job, store.job_entry(project, job)).same is True
     assert _view(ended, project, job)["state"] == "done"
     assert samples == [(job, {"validationOnly": True}, 15)]
 

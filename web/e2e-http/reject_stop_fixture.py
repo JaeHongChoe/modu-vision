@@ -21,7 +21,7 @@ from backend.api.v2 import decision_records as ledger
 from backend.main import create_app
 
 from .evaluation_charts_fixture import classification, project_of
-from .evaluation_fixture import MODEL
+from .evaluation_fixture import MODEL, record_files
 
 OTHER = "job_01234567"
 
@@ -39,6 +39,7 @@ def seed(project_dir):
     # A training pass cut-off, as a trained model has it: without one the server offers no calibration at all.
     meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
     meta.write_text(json.dumps(dict(json.loads(meta.read_text()), passGate=dict(normalClass="OK", cutoff=.98))))
+    record_files(project, MODEL)
     mark_designated(project_dir, project_id, MODEL)
     config = field_evidence.configuration(MODEL, dict(
         independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,

@@ -1,4 +1,5 @@
 """Write synthetic saved evaluations into the browser suite's isolated project store."""
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -29,29 +30,54 @@ def allow_saved_model():
     routes._model = lookup
 
 
+def save_scores(model_dir, scores):
+    """Validation scores with the receipt that training writes beside them: every photo was read upright."""
+    data = json.dumps(scores).encode()
+    (model_dir / "validation_scores.json").write_bytes(data)
+    (model_dir / "validation-scores-upright.json").write_text(json.dumps({"sha256": hashlib.sha256(data).hexdigest()}))
+
+
+def record_files(project, model):
+    """The saved evaluation measured the files as they are now, as the record of a finished training says. Call it after
+    the last write into the model's folder."""
+    from backend.api.v2 import model_binding
+    from backend.engine import model_files
+    from backend.tests.evaluation_record import with_measured_files
+
+    with_measured_files(project, model)
+    with store.edit_job(project, model) as entry:
+        if model_binding.EVALUATED in (entry.get("evaluation") or {}):
+            entry["evaluation"][model_binding.EVALUATED] = model_files.fingerprint(model_binding.folder(project, model))
+
+
 def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
-    misses = int(cohort in ("missed", "legacy"))
-    result = dict(modelId=model, split="val", total=2, correct=2-misses, mistakes=[], usedForSelection=True)
+    misses = int(cohort in ("missed", "legacy", "forbidden"))
+    if method in ("detection", "segmentation") and misses and cohort != "forbidden":
+        # One miss in four: a model that locates a defect in fewer than 70 % of the defect photos is not designated.
+        defects = 4
+    total = max(2, defects + 1)
+    result = dict(modelId=model, split="val", total=total, correct=total-misses, mistakes=[], usedForSelection=True)
     if method in ("binary", "classes"):
         labels = ["OK", "NG"] if method == "binary" else ["OK", "scratch", "crack"]
         cells = [[0] * len(labels) for _ in labels]
         cells[0][0], cells[1][0], cells[1][1] = 2-defects, misses, defects-misses
-        return dict(result, **classified(labels, cells, "val"))
+        return dict(result, readUpright=True, **classified(labels, cells, "val"))
     if method == "detection":
-        return dict(result, totalPhotos=2, defectivePhotos=defects, mistakes=[lost_box("photo-0")] * misses,
+        return dict(result, totalPhotos=total, defectivePhotos=defects, mistakes=[lost_box("photo-0")] * misses,
                     photosWithMatchedDefect=defects-misses,
                     perClass={"scratch": dict(found=defects-misses, missed=misses, false=0)})
-    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i or not defects else .2 if misses else .8,
-                 defective=bool(defects and not i), label="defect" if defects and not i else "good",
-                 verdict="REVIEW", verdictAtThreshold="OK" if i or misses or not defects else "NG",
+    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i >= defects else .2 if i < misses else .8,
+                 defective=i < defects, label="defect" if i < defects else "good",
+                 verdict="REVIEW", verdictAtThreshold="NG" if misses <= i < defects else "OK",
                  perClass={}, missedRegions=[], falseRegions=[], originalUrl=None, heatmapUrl=None, polygons=[])
-            for i in range(2)]
+            for i in range(total)]
     if method == "segmentation":
         # The approval gate checks the target counts of every validation photo,
         # including explicit zeroes on good photos, and the recorded split sizes.
         for row in rows:
-            row.update(found_or_lost(row["defective"], misses))
+            target, hit = row["defective"], row["verdictAtThreshold"] == "NG"
+            row.update(found_or_lost(target, not hit))
         return dict(result, photos=rows, threshold=.5, splitCounts={"val": len(rows), "test": 0},
                     validationRecall={"photo": {"total": defects, "hit": defects-misses}},
                     perClass={"scratch": dict(found=defects-misses, missed=misses, false=0, pixelIoU=None)}, passEvidence=dict(allowAutomaticPass=False,
@@ -63,14 +89,14 @@ def evaluation(method, cohort, model=MODEL):
                 independentParts=dict(dict.fromkeys(counts, 0), missRateUpper95=None), reason=None, autoOkOverride=None)
 
 
-def seed(project_dir, method, second=False):
+def seed(project_dir, method, second=False, *, cohorts=("missed", "zero", "unmeasured", "legacy")):
     # The saved evaluation replaces training, so the optional anomaly engine is not needed to make the project.
     task_availability.anomaly_installed = lambda: True
     app = create_app(project_dir=project_dir)
     task = "classification" if method in ("binary", "classes") else method
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     ids = {}
-    for cohort in ("missed", "zero", "unmeasured", "legacy"):
+    for cohort in cohorts:
         variant = {"binary": "goodbad", "classes": "kinds"}.get(method)
         # The running server may open the new project first: a project's lock holds inside one process, so one of the two
         # is answered 409 project_changed, and a creation can be asked for again.
@@ -96,6 +122,7 @@ def seed(project_dir, method, second=False):
             with store.transaction(project) as state:
                 store.add_job(state, SECOND, "training", last_state="done",
                               frozenResults=evaluation(method, cohort, SECOND))
+            record_files(project, SECOND)
         model_dir = Path(project["models_dir"]) / MODEL
         if method in ("detection", "segmentation"):
             dense(MODEL)
@@ -109,7 +136,7 @@ def seed(project_dir, method, second=False):
                 scores[1] = ["NG", "NG", .95]
             elif cohort == "unmeasured":
                 scores[1] = ["OK", "OK", .91]
-            (model_dir / "validation_scores.json").write_text(json.dumps(scores))
+            save_scores(model_dir, scores)
         if method == "anomaly":
             write_model(model_dir, "anomaly")
             (model_dir / "anomaly-results.json").write_text(json.dumps(result["photos"]), encoding="utf-8")
@@ -133,6 +160,7 @@ def seed(project_dir, method, second=False):
                 summary["manifestDigest"] = model_manifests.freeze(project, frozen, {})
                 state["goodOnlyStartingMode"] = "pass_while_unverified"
             store.add_job(state, MODEL, "training", last_state="done", **summary)
+        record_files(project, MODEL)
         ids[cohort] = project_id
     api.close()
     return ids
@@ -240,6 +268,8 @@ def seed_unread_detector(project_dir, damage):
 if __name__ == "__main__":
     if sys.argv[2] == "normal-roles":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
+    elif sys.argv[2] == "no-location":
+        print(seed(sys.argv[1], "segmentation", cohorts=("forbidden",))["forbidden"])
     elif sys.argv[2] == "prior-approval":
         print(seed_prior_approval(sys.argv[1]))
     elif sys.argv[2] == "unread-detector":

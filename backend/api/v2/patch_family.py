@@ -94,11 +94,13 @@ def _evaluate_test(project, root, model_id):
         sources = row[:2] if project["task"] == "segmentation" else row[:1]
         if not all(Path(p).resolve().is_relative_to(store.v2_dir(project).resolve()) for p in sources):
             raise ApiV2Error(409, "model_stale", "시험 사진 기록이 변경되었습니다.")
-    with model_manifests.refusing():
-        found = patch_runtime.evaluate(root, recipe, recipe["rows"])
-    with store.project_lock(project):
-        if _test_is_open(project, root, model_id):
-            _write(root, [*read(root, "patch-results.json"), *found])
+    with model_files.measuring(root, "patch-results.json") as written:
+        with model_manifests.refusing():
+            found = patch_runtime.evaluate(root, recipe, recipe["rows"])
+        with store.project_lock(project):
+            if _test_is_open(project, root, model_id):
+                _write(root, [*read(root, "patch-results.json"), *found])
+                written()
 
 
 def _write(root, rows):

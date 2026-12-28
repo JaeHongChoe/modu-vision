@@ -20,7 +20,9 @@ import {
   changedFilesBesideWarning,
   designationRows,
   differentNormalRole,
+  reasonGiven,
 } from '../../api/designation';
+import { ConfirmDialog } from '../../components/Dialogs';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -33,6 +35,7 @@ import { neverOpens } from '../../domain/nextStep';
 import { result2 } from '../../messages.result2';
 import { useToast } from '../../components/Toast';
 import { operation as M, overview } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
@@ -67,6 +70,8 @@ export function DesignateDialog({
   /** 지정을 마친 뒤 (창은 닫힌다) */
   onDone?: () => void;
 }) {
+  const reasonField = useRef<HTMLTextAreaElement>(null);
+  const [discarding, setDiscarding] = useState(false);
   const returnFocus = useDialogReturnFocus(modelId !== null, origin);
   // 미리보기가 시험 기록을 남기기 전에 목록에서 이 모델의 첫 사용인지 읽습니다.
   const modelsQuery = useModels(projectId, modelId !== null);
@@ -78,6 +83,12 @@ export function DesignateDialog({
         <AlertDialog.Content
           className="dialog-base modal designation-dialog"
           onCloseAutoFocus={returnFocus}
+          onEscapeKeyDown={(event) => {
+            if (reasonField.current?.value) {
+              event.preventDefault();
+              if (!event.isComposing) setDiscarding(true);
+            }
+          }}
         >
           {preview.data && modelId ? (
             <Body
@@ -89,6 +100,7 @@ export function DesignateDialog({
               ])}
               projectId={projectId}
               modelsQuery={modelsQuery}
+              reasonField={reasonField}
               preview={preview.data}
               fallbackName={modelName}
               onClose={onClose}
@@ -117,6 +129,15 @@ export function DesignateDialog({
               </div>
             </div>
           )}
+          <ConfirmDialog
+            open={discarding}
+            title={M.dialog.discardReason}
+            body={M.dialog.reasonLost}
+            keepLabel={M.dialog.keepReason}
+            confirmLabel={M.dialog.discard}
+            onOpenChange={setDiscarding}
+            onConfirm={onClose}
+          />
         </AlertDialog.Content>
       </AlertDialog.Portal>
     </AlertDialog.Root>
@@ -124,6 +145,7 @@ export function DesignateDialog({
 }
 
 function Body({
+  reasonField,
   modelsQuery,
   projectId,
   preview,
@@ -132,6 +154,7 @@ function Body({
   onDone,
 }: {
   projectId: string;
+  reasonField: RefObject<HTMLTextAreaElement>;
   modelsQuery: ReturnType<typeof useModels>;
   preview: DesignationPreview;
   fallbackName?: string;
@@ -177,12 +200,15 @@ function Body({
     pretrainedRequired: preview.pretrainedRequired ?? candidateModel?.pretrainedRequired,
   });
   const pretrainedAdvice = usePretrainedNeedsText(inspectionNeedsPretrained, pretraining);
+  const reevaluate = preview.candidateReevaluation;
   const failed = candidateModel?.metrics.val?.failed;
   const noneTitle = failed ? M.dialog.warnPartialTitle : M.dialog.warnNoneTitle;
   const noneBody = failed ? M.dialog.warnPartialBody(failed) : M.dialog.warnNoneBody;
   const validationMisses = (id: string | null) => {
     const candidate = id === preview.modelId;
     if (candidate ? preview.candidateUnread : preview.currentUnread) return null;
+    // 검사와 같은 방향으로 읽었다는 근거가 없는 평가의 수치는 지금의 수치로 쓰지 않는다.
+    if (candidate ? reevaluate : preview.currentReevaluation) return null;
     const recorded =
       (candidate ? preview.candidateTraining : preview.currentTraining)?.validationMissed ??
       models?.find((model) => model.id === id)?.metrics.val?.missed;
@@ -191,9 +217,7 @@ function Body({
     return recorded;
   };
   const [reason, setReason] = useState('');
-  const [tried, setTried] = useState(false);
   const reasonId = useId();
-  const reasonField = useRef<HTMLTextAreaElement>(null);
   const name = recordedModelName(preview.modelDisplayName ?? fallbackName, preview.modelId);
   // 검출·분할: 위치를 찾지 못한 불량 사진은 놓친 불량과 다른 줄에 따로 보인다
   const locations = [
@@ -209,22 +233,17 @@ function Body({
     stale ||
     preview.alreadyDesignated ||
     preview.fieldComparisonRequired ||
-    preview.pretrainedRequired;
+    preview.pretrainedRequired ||
+    !!preview.inspectionRefusal;
   const needsReason = preview.reasonRequired && !blocked;
-  const missing = needsReason && !reason.trim();
+  const missing = needsReason && !reasonGiven(reason);
   const title = preview.rollback
     ? M.dialog.rollbackTitle
     : again
       ? M.dialog.againTitle
       : M.dialog.title;
   const submit = () => {
-    setTried(true);
-    if (blocked || designate.isPending) return;
-    if (missing) {
-      reasonField.current?.focus({ preventScroll: true });
-      reasonField.current?.scrollIntoView({ block: 'center' });
-      return;
-    }
+    if (blocked || missing || designate.isPending) return;
     designate.mutate(
       {
         modelId: preview.modelId,
@@ -272,20 +291,12 @@ function Body({
   const regionMisses =
     preview.passCriterion?.regionEvaluation?.missed ?? forecast.data?.regionEvaluation?.missed;
   const fieldResult = preview.candidateField;
-  const candidateMissed = Math.max(
-    fieldResult?.missed ?? 0,
-    preview.candidate?.missed ?? 0,
-    preview.candidateTest?.missed ?? 0,
-    preview.candidateTraining?.evaluation?.missed ?? 0,
-    validationMisses(preview.modelId) ?? 0,
-  );
+  // 이 창에 보이는 놓친 불량을 모두 센 서버의 답이다. 사유가 필요한지도 이 수로 정해진다.
+  const candidateMissed = preview.candidateMisses?.missed ?? 0;
   const classificationErrors =
     !candidateMissed &&
     preview.warning === 'missed_defects' &&
-    !!(
-      preview.candidate?.misclassifiedDefects ||
-      preview.candidateTraining?.validationMisclassifiedDefects
-    );
+    !!preview.candidateMisses?.misclassifiedDefects;
   const missedTitle = classificationErrors ? M.dialog.wrongGoodTitle : M.dialog.warnMissedTitle;
   // 시험 사진 기록을 다시 계산하지 못하면 저장된 결과로 판단하고 그 사실을 한 문장으로 알린다.
   const heldOut = preview.candidateHeldOut
@@ -296,7 +307,20 @@ function Body({
     : null;
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';
   const filesChanged = preview.warning === 'model_files_changed';
+  const notUpright = preview.warning === 'evaluation_not_upright';
+  // 표에 보이는 평가가 지금의 모델 파일로 한 것인지. 다른 경고가 먼저면 이 말은 그 옆에 따로 보인다.
+  const files = preview.candidateEvaluationFiles;
+  const filesWarning =
+    preview.warning === 'evaluation_other_files' ||
+    preview.warning === 'evaluation_files_unrecorded';
+  const filesQuiet = files?.status === 'noted' || Boolean(files?.reevaluatedAt);
+  // 검사할 수 없는 모델은 서버가 지정을 거절한다. 다른 경고 대신 그 이유를 말한다 (사전 학습 승인은 아래에서 따로 말한다).
+  const refusal =
+    !preview.pretrainedRequired && preview.inspectionRefusal
+      ? `${preview.inspectionRefusal.message} ${M.dialog.notDesignated}`
+      : null;
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
+  const unsuitable = preview.warning === 'classification_not_usable';
   const unreadWarning = preview.warning === 'results_unreadable';
   const use =
     forecast.isFetching ||
@@ -306,11 +330,15 @@ function Body({
     differentCandidate ||
     heldOutWarning ||
     filesChanged ||
+    notUpright ||
+    filesWarning ||
     unreadWarning ||
     blocked
       ? null
       : forecast.data?.modelUse;
   const verdictTone =
+    refusal ||
+    unsuitable ||
     use?.code === 'not_usable' ||
     use?.code === 'misses' ||
     isModelStop(holdReason) ||
@@ -320,6 +348,8 @@ function Body({
     heldOutWarning ||
     filesChanged ||
     unreadWarning ||
+    notUpright ||
+    filesWarning ||
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : use?.code === 'too_few' ||
@@ -329,72 +359,85 @@ function Body({
           forecast.isError
         ? 'held'
         : 'ok';
-  const verdictTitle = sortOnlyWarning
-    ? needsReason
-      ? M.sorting.check
-      : null
-    : preview.warning === 'missed_defects'
-      ? missedTitle
-      : preview.warning === 'missed_locations'
-        ? M.dialog.warnLocationsTitle
-        : filesChanged
-          ? M.dialog.filesChangedTitle
-          : preview.warning === 'no_defect_comparison'
-            ? noneTitle
-            : unreadWarning
-              ? M.dialog.unreadTitle
-              : null;
-  const candidateLocations = Math.max(
-    preview.candidate?.missedLocations ?? 0,
-    preview.candidateTest?.missedLocations ?? 0,
-  );
+  const verdictTitle = refusal
+    ? null
+    : sortOnlyWarning
+      ? needsReason
+        ? M.sorting.check
+        : null
+      : preview.warning === 'missed_defects'
+        ? missedTitle
+        : preview.warning === 'missed_locations'
+          ? M.dialog.warnLocationsTitle
+          : filesChanged
+            ? M.dialog.filesChangedTitle
+            : notUpright
+              ? M.dialog.notUprightTitle
+              : filesWarning && files
+                ? record.evaluationFilesTitle(files)
+                : preview.warning === 'no_defect_comparison'
+                  ? noneTitle
+                  : unreadWarning
+                    ? M.dialog.unreadTitle
+                    : null;
+  const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
   const missedSummary =
     preview.warning === 'missed_defects' &&
     !differentCandidate &&
     !fieldMiss &&
     !classificationErrors;
-  const verdictLine = sortOnlyWarning
-    ? blocked
-      ? null
-      : M.sorting.explain
-    : preview.warning === 'missed_defects'
-      ? differentCandidate
-        ? sorting
-          ? M.dialog.sortingTraining
-          : M.dialog.roleWarning
-        : fieldMiss
+  const verdictLine = refusal
+    ? refusal
+    : unsuitable
+      ? use?.code === 'not_usable'
+        ? null
+        : M.dialog.unsuitable
+      : sortOnlyWarning
+        ? blocked
           ? null
-          : classificationErrors
-            ? M.dialog.wrongGood
-            : R2.verdictMissed(candidateMissed, needsReason)
-      : preview.warning === 'missed_locations'
-        ? R2.verdictLocations(candidateLocations)
-        : heldOutWarning || filesChanged || unreadWarning
-          ? filesChanged
-            ? filesChangedText
+          : M.sorting.explain
+        : preview.warning === 'missed_defects'
+          ? differentCandidate
+            ? sorting
+              ? M.dialog.sortingTraining
+              : M.dialog.roleWarning
+            : fieldMiss
+              ? null
+              : classificationErrors
+                ? M.dialog.wrongGood
+                : R2.verdictMissed(candidateMissed, needsReason)
+          : preview.warning === 'missed_locations'
+            ? R2.verdictLocations(candidateLocations)
             : unreadWarning
               ? M.dialog.unreadBody
-              : heldOut
-          : preview.warning === 'no_defect_comparison'
-            ? failed
-              ? noneBody
-              : R2.verdictNone
-            : sorting || (preview.candidateTest?.missed ?? 0) > 0
-              ? null
-              : changed
-                ? regionHold
-                  ? null
-                  : region.status.checkArea
-                : holdNotice
-                  ? null
-                  : forecast.isFetching
-                    ? region.status.loading
-                    : forecast.isError
-                      ? region.status.failed
-                      : use
+              : heldOutWarning || filesChanged
+                ? filesChanged
+                  ? filesChangedText
+                  : heldOut
+                : notUpright && reevaluate
+                  ? record.reevaluateWhy(reevaluate)
+                  : filesWarning && files
+                    ? record.evaluationFiles(files)
+                    : preview.warning === 'no_defect_comparison'
+                      ? failed
+                        ? noneBody
+                        : R2.verdictNone
+                      : sorting || (preview.candidateTest?.missed ?? 0) > 0
                         ? null
-                        : R2.verdictOk;
+                        : changed
+                          ? regionHold
+                            ? null
+                            : region.status.checkArea
+                          : holdNotice
+                            ? null
+                            : forecast.isFetching
+                              ? region.status.loading
+                              : forecast.isError
+                                ? region.status.failed
+                                : use
+                                  ? null
+                                  : R2.verdictOk;
   return (
     <form
       className="modal-in"
@@ -606,6 +649,12 @@ function Body({
           <strong>{candidate}</strong> · {M.dialog.fieldResult(fieldResult)}
         </p>
       )}
+      {preview.candidateLaterResults && (
+        <p className="small candidate-risk" role="note" data-testid="designation-later-results">
+          <strong>{M.dialog.colCandidate}</strong> ·{' '}
+          {M.dialog.laterResults(preview.candidateLaterResults)}
+        </p>
+      )}
       {project?.task === 'anomaly' && <p className="small muted">{M.dialog.anomalyOvercalls}</p>}
       {locations && <p className="small muted">{MC.locationsNote}</p>}
       {heldOut && !heldOutWarning && (
@@ -613,9 +662,31 @@ function Body({
           {heldOut}
         </p>
       )}
+      {reevaluate && !notUpright && (
+        <p className="small candidate-risk" role="note">
+          <strong>{record.reevaluateFirst}.</strong> {record.reevaluateWhy(reevaluate)}
+        </p>
+      )}
+      {preview.currentReevaluation && (
+        <p className="small" role="note">
+          <strong>
+            {M.dialog.colCurrent} · {record.reevaluateFirst}.
+          </strong>{' '}
+          {record.reevaluateWhy(preview.currentReevaluation)}
+        </p>
+      )}
       {changedFilesBesideWarning(preview) && (
         <p className="small candidate-risk" role="note">
           <strong>{M.dialog.filesChangedTitle}.</strong> {filesChangedText}
+        </p>
+      )}
+      {files && !filesWarning && !filesChanged && !changedFilesBesideWarning(preview) && (
+        <p
+          className={filesQuiet ? 'small muted' : 'small candidate-risk'}
+          role="note"
+          data-testid="designation-evaluation-files"
+        >
+          {record.evaluationFiles(files)}
         </p>
       )}
       {(use || verdictTitle || verdictLine || holdNotice || regionHold) && (
@@ -629,19 +700,19 @@ function Body({
           {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
           {verdictLine}
           {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
-          {holdNotice && (
+          {!refusal && holdNotice && (
             <>
               {' '}
               <strong>{holdNotice}</strong>
             </>
           )}
-          {regionHold && (
+          {!refusal && regionHold && (
             <>
               {' '}
               <strong>{region.status.hold[regionHold]}</strong>
             </>
           )}
-          {held && !holdNotice && !regionHold && (
+          {!refusal && held && !holdNotice && !regionHold && (
             <>
               {' '}
               <strong>{R2.verdictHeld}</strong>
@@ -682,19 +753,13 @@ function Body({
           maxLength={500}
           disabled={blocked}
           required={needsReason}
-          aria-invalid={tried && missing}
-          aria-describedby={`${reasonId}-hint${tried && missing ? ` ${reasonId}-err` : ''}`}
+          aria-describedby={`${reasonId}-hint${missing ? ` ${reasonId}-needed` : ''}`}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
         />
         <span id={`${reasonId}-hint`} className="hint">
           {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
         </span>
-        {tried && missing && (
-          <p id={`${reasonId}-err`} className="form-error" role="alert">
-            {M.dialog.reasonMissing}
-          </p>
-        )}
       </div>
 
       <Fold summary={R2.details}>
@@ -730,6 +795,7 @@ function Body({
           ) : (preview.candidateTest?.missed ?? 0) > 0 ||
             changed ||
             filesChanged ||
+            filesWarning ||
             holdNotice ||
             forecast.isError ||
             forecast.isFetching ? null : (
@@ -823,7 +889,9 @@ function Body({
               projectId={projectId}
               modelId={preview.modelId}
               variant="dialog"
-              designationBlocked={preview.pretrainedRequired ? pretrainedAdvice : undefined}
+              designationBlocked={
+                preview.pretrainedRequired ? pretrainedAdvice : (refusal ?? undefined)
+              }
             />
           )}
         </div>
@@ -835,13 +903,28 @@ function Body({
         </p>
       )}
       <div className="modal-acts">
+        {missing && (
+          // 창이 길면 사유 칸은 화면 밖에 있다. 이 문장은 늘 보이고, 누르면 그 칸으로 간다.
+          <button
+            type="button"
+            id={`${reasonId}-needed`}
+            className="link dd-needed"
+            onClick={() => {
+              reasonField.current?.focus({ preventScroll: true });
+              reasonField.current?.scrollIntoView({ block: 'center' });
+            }}
+          >
+            {M.dialog.reasonMissing}
+          </button>
+        )}
         <AlertDialog.Cancel asChild>
           <Button>{M.dialog.cancel}</Button>
         </AlertDialog.Cancel>
         <Button
           type="submit"
           variant={preview.warning ? 'danger' : 'primary'}
-          disabled={blocked || designate.isPending}
+          disabled={blocked || missing || designate.isPending}
+          aria-describedby={missing ? `${reasonId}-needed` : undefined}
           aria-busy={designate.isPending}
         >
           {designate.isPending

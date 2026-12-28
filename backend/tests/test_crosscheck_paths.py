@@ -793,7 +793,7 @@ def sent_by_the_only_line(project):
 
 def line_pass(project, monkeypatch, data, key):
     """One line request that the product answered with an automatic pass under open field evidence."""
-    from backend.api.v2 import designation, model_manifests
+    from backend.api.v2 import designation, model_binding, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_operating_model import judged_by
 
@@ -813,6 +813,9 @@ def line_pass(project, monkeypatch, data, key):
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                 fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
+    # What judged it, as ``line_inference.evaluate`` writes it: a pass that does not say so is held at every exit.
+    item.update(modelFingerprint=model_binding.load(project, "model").digest,
+                designationRevision=len(designation.history(state)))
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0),
                                region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,

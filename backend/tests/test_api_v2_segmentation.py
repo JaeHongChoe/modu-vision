@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 
+from backend.tests.evaluation_record import named_by_the_engine
 from backend.tests.test_api_v2 import create, server, wait
 from backend.tests.test_getitune_journey import daemon
 
@@ -189,7 +190,7 @@ def test_background_only_is_a_miss():
     assert counts["missed"] == 1 and counts["found"] == 0
 
 
-def test_engine_journey(daemon):
+def test_engine_journey(daemon, tmp_path):
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
         pytest.skip("MODU_GETITUNE_PYTHON isolated engine unavailable")
     api, first = daemon()
@@ -213,6 +214,7 @@ def test_engine_journey(daemon):
     assert job["state"] == "done", job
     model = path + "/models/" + job["modelId"]
     result = api.get(model + "/results").json()
+    named_by_the_engine(tmp_path, job["modelId"], result)
     weights = result["pretrainedWeights"]
     assert weights["used"] == result["trainingOptions"]["pretrained"]
     assert weights["reason"] in ((None,) if weights["used"] else ("file_missing", "hash_mismatch", "disabled", "server_disabled"))
