@@ -107,7 +107,7 @@ def test_no_type_and_no_model_has_an_exception(task, model):
     assert {"text_reading": "문자 읽기", "image_enhancement": "이미지 개선"}.get(task, "") in message
     # The dialog offers nothing and says why, whatever the evaluation shows.
     jobs = dict(jobs=dict(m={}))
-    for facts in (dict(defects=40, missed=0), dict(defects=3, missed=3), dict(defects=0), None):
+    for facts in (dict(split="test", defects=40, missed=0), dict(split="test", defects=3, missed=3), dict(defects=0), None):
         shown = exception_policy.describe(dict(task=task), jobs, "m", dict(facts=facts))
         assert shown == dict(exceptionAvailable=False, exceptionNotice=message)
     assert exception_policy.describe(dict(task=task), jobs, None, {}) == {}
@@ -196,7 +196,7 @@ def test_classification_exception_is_refused_at_both_api_routes_and_not_offered(
     pid, project = _classification_project(app, api, "분류 예외")
     base = f"/api/v2/projects/{pid}"
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *args, **kw: dict(
-        split="val", total=200, defects=100, missed=0, overcalls=0, missedLocations=None))
+        split="test", total=200, defects=100, missed=0, overcalls=0, missedLocations=None))
     status = api.get(base + "/operations-status").json()
     assert status["passCriterion"]["exceptionAvailable"] is False
     assert "합격시킬 수 없습니다" in status["passCriterion"]["exceptionNotice"]
@@ -340,12 +340,15 @@ def test_scratch_detection_training_asks_for_confirmation_and_names_the_way_out(
         assert refused.json()["code"] == "confirmation_required"
 
 
-def test_only_detection_says_what_was_measured_without_the_file():
+def test_only_detection_says_what_was_measured_without_the_file(monkeypatch):
     from backend.api.v2 import routes
+    from backend.engine import training_recipes
     scratch = dict(initialization="scratch")
-    detection, segmentation = (routes._designation_blocker(scratch, task)["message"] for task in ("detection", "segmentation"))
+    monkeypatch.setattr(training_recipes, "initialization", lambda task, options: scratch)
+    detection, segmentation = (routes._designation_blocker(task)["message"] for task in ("detection", "segmentation"))
     assert detection == f"{segmentation} {routes.DETECTION_FROM_NOTHING}"
-    assert routes._designation_blocker(dict(initialization="pretrained"), "detection") is None
+    scratch.update(initialization="pretrained")
+    assert routes._designation_blocker("detection") is None
 
 
 # --- F8: a photo that cannot be a part is a suspected capture fault, and never passes -------------------------------

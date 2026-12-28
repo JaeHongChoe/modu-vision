@@ -2,11 +2,15 @@
 compares photos in its own thread, whichever page is the first, and what is not known yet never reads as good."""
 import re
 import threading
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, store
-from backend.engine.getitune_detection import OWN_EVALUATION
+from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, routes, store
+from backend.engine import segmentation_runtime
+from backend.engine.getitune_detection import OWN_EVALUATION, Detector
+from backend.engine.getitune_portable import rect
 from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
     contents, ended, on_the_pages, read_through, started)
 from backend.tests.test_api_v2 import png, wait_for_model_timings
@@ -22,9 +26,9 @@ READERS = {
     "projects": "/api/v2/projects", "home": "/api/v2/home", "progress": "{base}/jobs/{model}",
     "designation": "{base}/models/{model}/designation-preview", "package": "{base}/models/{model}/package"}
 STATES = {   # they start the job and show their page without the answer
-    "classification": {"progress"}, "detection": {"project", "projects", "home", "models", "progress"},
-    "anomaly": {"project", "projects", "home", "progress"},
-    "segmentation": {"project", "projects", "home", "models", "progress"}}
+    "classification": set(), "detection": {"project", "projects", "home", "models"},
+    "anomaly": {"project", "projects", "home"},
+    "segmentation": {"project", "projects", "home", "models"}}
 ANSWERS = {   # the job as the answer. The readers of a task that are in neither read only what is stored
     "classification": {"results", "forecast", "designation"},
     "detection": {"results", "charts", "forecast", "designation"},
@@ -80,12 +84,15 @@ def test_no_page_compares_photos_itself(trainings, monkeypatch, compared, task):
         assert len(every) > 80
         for path, address in every.items():
             forget_everything(there, kept)
-            if path.endswith("/jobs/{job_id}"):   # the first look at a training that ended evaluates its model
+            if path.endswith("/jobs/{job_id}"):   # a progress read can no longer settle a worker's outcome
                 with store.edit_job(there.project, there.model) as entry:
                     entry["last_state"] = "running"
             compared.clear()
             answer = there.api.get(address)
-            wait_for_model_timings()   # a training that ended is timed behind its page
+            if path.endswith("/jobs/{job_id}"):
+                assert store.job_entry(there.project, there.model)["last_state"] == "running"
+                assert not compared
+            wait_for_model_timings()
             ended()
             assert answer.status_code < 500 or answer.status_code == 501, (path, answer.text)   # 501: another task
             assert set(compared) <= {("model-evaluation", False)}, path
@@ -207,10 +214,30 @@ def test_a_model_whose_evaluation_failed_is_held_until_there_is_one(trainings, m
         assert said(look())[1:3] == (False, None)
 
 
+def locate_red_defects(monkeypatch, task):
+    """Only the two designation cases need a model that can locate the defect once the original is back."""
+    def mask(image):
+        return (np.asarray(image.convert("RGB"))[:, :, 0] > 170).astype(np.uint8)
+
+    def boxes(self, image, minimum_score=0):
+        y, x = np.nonzero(mask(image))
+        if not len(x):
+            return []
+        return [rect("pit", (x.min(), y.min(), x.max() + 1, y.max() + 1), .99)]
+
+    if task == "detection":
+        monkeypatch.setattr(Detector, "predict", boxes)
+    elif task == "segmentation":
+        monkeypatch.setattr(segmentation_runtime, "Segmenter", lambda _: SimpleNamespace(
+            meta=dict(classes=["background", "pit"], confidence=.5),
+            run=lambda image: (mask(image), np.ones((image.height, image.width), np.float32))))
+
+
 @pytest.mark.parametrize("task", TASKS)
 def test_a_model_is_not_designated_on_a_photo_that_is_another_one(trainings, monkeypatch, task):  # noqa: F811
     """Nobody evaluated the model yet. Its evaluation is made for the designation and meets the changed photo."""
     with on_the_pages(trainings, monkeypatch, task, many=100) as there:
+        locate_red_defects(monkeypatch, task)
         with store.transaction(there.project) as state:
             state["activeModelId"] = None
         address = f"{there.base}/models/{there.model}/active"
@@ -230,6 +257,7 @@ def test_a_lost_evaluation_is_not_made_from_a_photo_that_is_another_one(training
     """The results are stored, so nothing is evaluated for them. The designation needs the file and says which photo it is.
     A classification model has no such file: its evaluation is in the project record."""
     with on_the_pages(trainings, monkeypatch, task, many=100) as there:
+        locate_red_defects(monkeypatch, task)
         with store.transaction(there.project) as state:
             state["activeModelId"] = None
         assert read_through(there).status_code == 200
@@ -250,11 +278,12 @@ def test_a_lost_evaluation_is_not_made_from_a_photo_that_is_another_one(training
 @pytest.mark.parametrize("task", TASKS)
 def test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page(trainings, monkeypatch, compared, started,  # noqa: F811
                                                                          task):
-    """The first look at a training that ended starts the measurement behind the page. It needs the evaluation, too."""
+    """The worker starts timing even if nobody opens a page. It needs the shared evaluation job, too."""
     with on_the_pages(trainings, monkeypatch, task) as there:
         with store.edit_job(there.project, there.model) as entry:
             entry["last_state"] = "running"
-        assert there.api.get(f"{there.base}/jobs/{there.model}").status_code == 200
+        routes.recover_trainings(there.api.app, there.project)
+        assert store.job_entry(there.project, there.model)["last_state"] == "done"
         wait_for_model_timings()
         assert model_timing.read(there.project, there.model)
         ended()

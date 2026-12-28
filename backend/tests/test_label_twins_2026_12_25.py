@@ -11,6 +11,7 @@ import pytest
 
 from backend.api.v2 import designation, label_names, store, verdict
 from backend.tests.stored_answers import classified
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import folder_drop, move_photos, photos, png, relabel, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_verdict import DESIGNATED, project_of
 
@@ -35,11 +36,13 @@ def twins(server):  # noqa: F811
         state.update(labels=[GOOD, TWIN, CRACK], normal_label=GOOD, normal_aliases=[], explicit_roles=True)
         state.pop("labelRenames", None)
         store.add_job(state, MODEL, "training", last_state="done")
-        state["jobs"][MODEL]["frozenResults"] = classified([GOOD, TWIN, CRACK], [[50, 0, 0], [7, 40, 3], [2, 0, 48]])
+        state["jobs"][MODEL]["frozenResults"] = dict(
+            classified([GOOD, TWIN, CRACK], [[50, 0, 0], [7, 40, 3], [2, 0, 48]]), readUpright=True)
         state.update(activeModelId=MODEL, designationHistory=[dict(DESIGNATED, modelId=MODEL)])
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
     (root / "model_meta.json").write_text(json.dumps(dict(classes=[GOOD, TWIN, CRACK])), encoding="utf-8")
+    with_measured_files(project, MODEL)
     return client, pid, base, project
 
 

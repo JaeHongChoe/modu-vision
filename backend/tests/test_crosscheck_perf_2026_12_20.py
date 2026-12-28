@@ -362,7 +362,7 @@ def test_overlapping_line_photo_retains_busy_hold(server, monkeypatch, changed):
     with store.transaction(project) as state:
         store.add_job(state, "m", "training", last_state="done")
         state.update(activeModelId="m", designationHistory=[dict(modelId="m")])
-    facts = dict(defects=30, missed=0)
+    facts = dict(split="test", defects=30, missed=0)
     monkeypatch.setattr(line.designation, "stored_pass_facts", lambda *_: facts.copy())
     photo = png()
 

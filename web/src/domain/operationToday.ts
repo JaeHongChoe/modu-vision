@@ -2,7 +2,7 @@ import type { Decision } from '../api/line';
 import { parseDay } from './format';
 
 /**
- * 운영 현황의 "오늘 검사": 오늘(서버 시간대 0시부터) 결정 기록을 센다. 서버가 이미 가진 기록만 쓴다.
+ * 운영 현황의 "오늘 검사": 오늘(현장 시간대 0시부터) 결정 기록을 센다. 서버가 이미 가진 기록만 쓴다.
  * 결정 기록 한 건은 사진 한 장이며, 판정은 사람이 확정했으면 그 판정이다(서버가 같은 기록을 고쳐 쓴다).
  * 비운영 검사(운영 모델이 아닌 모델의 일회 검사)는 운영의 수가 아니므로 따로 센다.
  */
@@ -83,24 +83,6 @@ export function todayCounts(decisions: readonly Decision[]): TodayCounts {
     if (directConfirmation(d)) out.confirmed += 1;
   }
   return out;
-}
-
-/** 이 컴퓨터 시간대의 오늘 0시 (UTC ISO) */
-export function startOfToday(now = new Date()): string {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString();
-}
-
-export function nextMidnight(start: string): string {
-  return startOfTomorrow(new Date(start));
-}
-
-/** 다음 날 0시. 일광 절약 시간 전환일에는 하루가 24시간이 아닐 수 있다. */
-export function startOfTomorrow(now = new Date()): string {
-  const day = new Date(now);
-  day.setHours(24, 0, 0, 0);
-  return day.toISOString();
 }
 
 export function countableToday(d: Decision, lower: number, upper: number) {

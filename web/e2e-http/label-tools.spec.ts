@@ -893,12 +893,26 @@ test('없어진 사진에 남긴 박스는 지우고, 프로젝트는 일주일 
     await page.goto('/');
     return (await answer).status();
   };
-  // 프로젝트의 파일을 잠시 읽지 못한다: 서버는 없다고 답하지만, 돌아올 수 있으므로 지우지 않는다.
-  const projects = join(process.env.MV_E2E_TMP!, 'projects');
-  const file = readdirSync(projects)
-    .map((dir) => join(projects, dir, 'project.json'))
-    .find((f) => existsSync(f) && readFileSync(f, 'utf8').includes(id))!;
+  const temporary = process.env.MV_E2E_TMP!;
+  const projects = join(temporary, 'projects');
+  const folder = readdirSync(projects).find((dir) => {
+    const file = join(projects, dir, 'project.json');
+    return existsSync(file) && readFileSync(file, 'utf8').includes(id);
+  })!;
+  // 프로젝트의 파일을 잠시 읽지 못한다: 서버가 그렇게 답하므로 없어진 것으로 세지 않는다.
+  const file = join(projects, folder, 'project.json');
   renameSync(file, `${file}.away`);
+  try {
+    expect(await today()).toBe(503);
+    await page.waitForTimeout(500);
+    expect(await since()).toBeNull();
+    expect(await left()).toEqual([second, stays].sort());
+  } finally {
+    renameSync(`${file}.away`, file);
+  }
+  // 폴더가 잠시 보이지 않는다: 서버는 없다고 답하지만, 돌아올 수 있으므로 지우지 않는다.
+  const away = join(temporary, `away-${folder}`);
+  renameSync(join(projects, folder), away);
   try {
     expect(await today()).toBe(404);
     await expect.poll(since).not.toBeNull();
@@ -907,7 +921,7 @@ test('없어진 사진에 남긴 박스는 지우고, 프로젝트는 일주일 
     await page.waitForTimeout(500);
     expect(await left()).toEqual([second, stays].sort());
   } finally {
-    renameSync(`${file}.away`, file);
+    renameSync(away, join(projects, folder));
   }
   // 다시 찾으면 처음부터 센다. 박스는 그대로 있다.
   await page.goto('/');

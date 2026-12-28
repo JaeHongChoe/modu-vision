@@ -859,13 +859,13 @@ def test_line_publication_checks_the_current_stored_evaluation_minimum(server, m
         # A missing model record independently holds a pass. This case varies only the evidence.
         store.add_job(state, "current", "training", last_state="done")
         state["activeModelId"] = "current"
-    current_facts = {"defects": 30, "missed": 0}
+    current_facts = {"split": "test", "defects": 30, "missed": 0}
     monkeypatch.setattr(line_inference.designation, "stored_pass_facts", lambda *_: current_facts)
     monkeypatch.setattr(decision_records, "save", lambda *_: None)
 
     def publish():
         item = {"modelId": "current", "verdict": "합격",
-                "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"defects": 30, "missed": 0}}}}
+                "policy": {"passCriterion": {"rule": "stored_evaluation", "facts": {"split": "test", "defects": 30, "missed": 0}}}}
         line_inference.record_line(project, item,
                                    region_revision=None, wait_limit=None, deadline=None, answering=False)
         return item
@@ -898,6 +898,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
     from fastapi import Request, UploadFile
 
     from backend.api.v2 import inspection, line_inference, store
+    from backend.tests.evaluation_record import with_measured_files
     from backend.tests.test_api_v2 import create, png
     from backend.tests.test_operating_model import _project, mark_designated, named_files, stand_in_weights
 
@@ -908,13 +909,15 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
     stand_in_weights(project, model)
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done",
-                      resultSummary=dict(defectivePhotos=30, photosWithMatchedDefect=30))
+                      resultSummary=dict(split="test", defectivePhotos=30, photosWithMatchedDefect=30))
         store.add_job(state, "job_next", "training", last_state="done")
+    for name in (model, "job_next"):
+        with_measured_files(project, name)
     mark_designated(app.state.project_dir, pid, model)
     monkeypatch.setattr(inspection.routes, "_model", lambda *_, **kw: {})
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *_: "fixture")
-    admitted = dict(reviewThreshold=.5, passCriterion=dict(rule="stored_evaluation", facts=dict(defects=30, missed=0)))
+    admitted = dict(reviewThreshold=.5, passCriterion=dict(rule="stored_evaluation", facts=dict(split="test", defects=30, missed=0)))
     monkeypatch.setattr(inspection, "run_policy", lambda *_: admitted)
     if change == "rule":
         monkeypatch.setattr(inspection.routes, "_evaluate", lambda *_: dict(validationScores=[], defaultThreshold=.5))

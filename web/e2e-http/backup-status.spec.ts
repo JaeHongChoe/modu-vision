@@ -72,7 +72,7 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
   await expect(tile).toContainText(/마지막 성공 2026-05-0[12]/);
   await expect(tile).toContainText('결과 없이 끝남');
   await expect(tile).toContainText(/결과 없이 끝남 · 시작 [\d-]+ \d\d:\d\d:07/);
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   await expect(tile).toContainText(zone);
   await expect(tile).toContainText(/마지막 성공 [\d-]+ \d\d:\d\d:46/);
   let resume!: () => void;
@@ -171,8 +171,8 @@ test('관리 요약은 최근 성공 뒤 실패의 종료와 결과 없이 끝�
   await expect(card).toContainText(/백업 실패 · 종료 [\d-]+ \d\d:\d\d:42/);
   await expect(card.getByText(/결과 없이 끝남/)).toHaveCount(1);
   await expect(card.getByText(/백업 실패 · 종료/)).toHaveCount(1);
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-  await expect(card).toContainText('브라우저 시간대 · ' + zone);
+  const zone = process.env.MV_TIMEZONE!;
+  await expect(card).toContainText('현장 시간대 · ' + zone);
   expect((await card.innerText()).split(zone)).toHaveLength(2);
   history = results.slice(4);
   await page.reload();
@@ -233,23 +233,15 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   });
   await page.route('**/server/backups', (route) => route.fulfill({ json: backup() }));
   const stamp = (iso: string) =>
-    page.evaluate((value) => {
-      const d = new Date(value);
-      const pad = (n: number) => String(n).padStart(2, '0');
-      return (
-        d.getFullYear() +
-        '-' +
-        pad(d.getMonth() + 1) +
-        '-' +
-        pad(d.getDate()) +
-        ' ' +
-        pad(d.getHours()) +
-        ':' +
-        pad(d.getMinutes()) +
-        ':' +
-        pad(d.getSeconds())
-      );
-    }, iso);
+    new Intl.DateTimeFormat('sv-SE', {
+      timeZone: process.env.MV_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date(iso));
   await page.setViewportSize({ width: 1366, height: 768 });
   const tile = page.locator('[aria-labelledby="summary-backup"]');
   await page.goto('/admin');

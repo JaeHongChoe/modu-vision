@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { join } from 'node:path';
 import type { EvaluationCharts } from '../src/api/generated';
 import { thresholdPercent } from '../src/domain/thresholdText';
-import { fixture } from './site-helpers';
+import { fixture, holdResults } from './site-helpers';
 
 // 진짜 백엔드의 판정 기준 미리 보기. 분류는 학습 없이 저장한 모델 파일과 검증 점수를 쓰고 사진은 실제로 가져온 합성 PNG다.
 // 검출은 판정 기준을 바꾸면 서버가 검출기로 검증 사진을 다시 판정하므로, 실행할 검출기가 없는 이 모델은 미리 보기와 저장 막음만 본다.
@@ -97,7 +97,9 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     await expect(card(page).locator('[data-tile="review"]')).toContainText(`${counts.review}장`);
     if (p.automaticPassHeld) {
       await expect(card(page)).toContainText(`이 기준에서 재검 ${at.held.review}장`);
-      await expect(card(page)).toContainText('재검 수는 현장 확인 표본을 뽑기 전의 수치입니다.');
+      await expect(card(page)).toContainText(
+        '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
+      );
       await expect(card(page)).toContainText(
         `검증 사진 16장 중 이 기준에서 재검 ${at.held.review}장`,
       );
@@ -238,8 +240,13 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   const slider = card(page).getByRole('slider', { name: '판정 기준' });
   await slider.press('End');
   await card(page).getByRole('button', { name: '판정 기준 저장…' }).click();
+  // 새 기준의 결과를 아직 읽는 동안에도 저장되었음을 바로 알리고, 그동안 막대는 움직이지 않는다
+  const release = await holdResults(page);
   await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  await expect(slider).toBeDisabled();
+  release();
+  await expect(slider).toBeEnabled();
   const res = await request.get(`/api/v2/projects/${id}/models/${model}/results`);
   await expect(res).toBeOK();
   expect((await res.json()).evaluationFacts).toMatchObject({
@@ -263,26 +270,50 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 
-test('비교 묶음 기록이 없으면 서로 다른 묶음이라고 단정하지 않고 비교를 막는다', async ({
+test('비교 묶음 기록이 없으면 다른 묶음이라고 단정하지 않고, 학습 기록이 있는 모델만 학습하지 않은 사진의 비교를 권한다', async ({
   page,
 }) => {
   const id = JSON.parse(
     await fixture('evaluation_charts_fixture', '--test', '--paired', '--legacy'),
   ).classification;
-  await page.goto(`/p/${id}/operate/model`);
+  const url = `/p/${id}/operate/model`;
+  await page.goto(url);
   const picks = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await expect(picks).toHaveCount(2);
   await expect(page.getByText('묶음 기록 없음', { exact: true })).toHaveCount(2);
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
   await picks.first().check();
   await expect(compare).toBeDisabled();
-  const reason = page.getByText(/선택한 모델에 비교 묶음 기록이 없/);
-  await expect(reason).toBeVisible();
+  await expect(
+    page.getByText('하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.', {
+      exact: true,
+    }),
+  ).toBeVisible();
   await picks.last().check();
   await expect(compare).toBeDisabled();
-  await expect(reason).toBeVisible();
-  await expect(page.getByText(/비교 묶음이 다른 모델/)).toHaveCount(0);
+  await expect(
+    page.getByTestId('unseen').getByRole('button', { name: /학습하지 않은 사진 .*으로 비교/ }),
+  ).toBeVisible();
+  await expect(page.getByText(/다른 묶음|비교 묶음이 다른 모델/)).toHaveCount(0);
+
+  // 무엇을 학습했는지 기록이 없는 모델은 서버가 비교하지 않으므로 목록도 권하지 않는다.
+  await page.route(
+    (address) => address.pathname === `/api/v2/projects/${id}/models`,
+    async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const item of data.items)
+        Object.assign(item, { legacyModel: true, manifestDigest: null });
+      await route.fulfill({ response, json: data });
+    },
+  );
+  await page.goto(url);
+  await picks.first().check();
+  await expect(compare).toBeDisabled();
+  await expect(page.getByText(/선택한 모델에 비교 묶음 기록이 없/)).toBeVisible();
   await expect(page.getByText(/같은 사진과 이름표로 다시 학습/)).toBeVisible();
+  await expect(page.getByText(/학습하지 않은 사진/)).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('두 모델의 판정이 모두 같아도 오분류한 불량을 열고 전체 사진으로 돌아간다', async ({
@@ -361,11 +392,13 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   const header = page.getByTestId('decision-strip');
   await expect(header.locator('[data-figure="miss"] .decision-num')).toHaveText(`${missed} / 8장`);
   await expect(header.locator('[data-figure="miss"]')).toContainText(
-    '시험 불량 · 자동 합격 보류 전',
+    '시험 불량 · 합격 후보를 재검으로 보내기 전의 판정',
   );
   const workload = header.locator('[data-figure="review"]');
   await expect(workload).toContainText('시험 16장 중 재검');
-  await expect(workload).toContainText('비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.');
+  await expect(workload).toContainText(
+    '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
+  );
   await expect(card(page).locator('[data-tile="missed"] .tp-num')).toHaveText(
     `${saved.validationPolicy.counts.missed}장`,
   );
@@ -420,14 +453,14 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(dialog).toContainText(
     `불량을 양품으로 오분류 2장 · 시험에서 놓친 불량 ${heldOut}장`,
   );
-  await expect(dialog).toContainText('판정 기준 93% · 자동 합격 보류 전');
+  await expect(dialog).toContainText('판정 기준 93%는 합격 후보가 되기 위한 최소 양품 확신도');
   await dialog.getByLabel(/지정 사유/).fill('자동 합격을 보류하고 오분류를 확인합니다.');
   await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
   await expect(dialog).toBeHidden();
   const history = page.getByRole('table', { name: /^운영 모델 지정 이력/ });
   await expect(history).toContainText(`검증에서 놓친 불량 ${val}장`);
   await expect(history).toContainText(`시험 불량 8장 중 놓친 불량 ${heldOut}장`);
-  await expect(history).toContainText('판정 기준 93% · 자동 합격 보류 전');
+  await expect(history).toContainText('판정 기준 93%는 합격 후보가 되기 위한 최소 양품 확신도');
   await context.addInitScript(() => {
     window.print = () => undefined;
   });

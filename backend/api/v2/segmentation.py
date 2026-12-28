@@ -336,7 +336,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
     from .model_manifests import preserve
     import tempfile
     import shutil
-    from .detection import assign_splits, signature, split_signature
+    from .detection import assign_state, signature, split_signature
 
     # The evaluation worker scopes mask overlays to the parent of this dataset.
     root = store.v2_dir(project) / ("model-input-segmentation-" + signature(state) + ("-" + split_signature(assigned) if assigned else ""))
@@ -349,7 +349,7 @@ def snapshot(project, state, assigned=None, synthetic_class=None):
         classes = sorted(set(classes) | {synthetic_class})
         root = root.with_name(root.name+"-"+hashlib.sha256(synthetic_class.encode("utf-8")).hexdigest()[:20])
     require_classes(classes)
-    assign_splits(checked, assigned, masks=True)
+    assign_state(state, checked, assigned, masks=True)
     if not any(p["split"] == "val" for _, p in checked):
         raise ApiV2Error(422, "not_enough_groups", "학습과 별도로 검증할 사진 묶음이 필요합니다.")
     if assigned is None:
@@ -429,8 +429,8 @@ def _results(project, model_id, policy_state):
         for field in ("height", "width", "maskClasses", "foundRegions"):
             row.setdefault(field, None)
     meta = stored_results.described(project, model_id, "model_meta.json")
-    from .localization_gate import policy, segmentation_counts
-    gate = policy(project, model_id, state, segmentation_counts(rows))
+    from .localization_gate import policy
+    gate = policy(project, model_id, state, dict(photos=rows))
     return dict(
         modelId=model_id,
         fieldConfig=gate.get("fieldConfig"), reason=gate.get("reason"), verified=gate.get("verified"),

@@ -1,6 +1,7 @@
-"""deploy/rollback: what is said and asked before data recorded after the backup is set aside, a data folder that is a
-mount point, and the order code, packages, data. Synthetic data; the package installer and the service manager are
-stand-ins, the server behind /health is the real one. The mount is a real one in a name space of the test's own.
+"""A return after the upgrade's own copy is gone (backend/return_from_backup.py, then deploy/upgrade --return): what is said
+and asked before data recorded after the backup is set aside, a data folder that is a mount point, and what happens when
+it is cut or fails. Synthetic data; the package installer and the service manager are stand-ins, the server behind /health
+is the real one. The mount is a real one in a name space of the test's own.
 """
 from contextlib import closing
 import json
@@ -15,20 +16,21 @@ from pathlib import Path
 
 import pytest
 
-from backend import team_restore, team_rollback
-from backend.team_contents import RETURN_WORK, SET_ASIDE, STATE, beside_the_data
+from backend import return_from_backup, team_restore, upgrade_changes, upgrade_return
+from backend.team_contents import KEPT, SET_ASIDE, STATE, beside_the_data
 from backend.tests import test_acceptance_rollback_2026_12_22 as rollback
+from backend.tests.test_acceptance_rollback_2026_12_22 import follow, long_ago
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux deploy scripts")
 REPO = Path(__file__).resolve().parents[2]
-# Opens the data folder the way deploy/install of the older release does, and says which one it was given.
+# Opens the data folder the way deploy/install of the older release does, and says what it was given.
 INSTALL = """#!/usr/bin/env bash
 set -euo pipefail
-[[ ${FAIL:-} != install ]]
-[[ -x .team-backend/bin/python ]] || { mkdir -p .team-backend/bin; cp "$SPARE_PYTHON" .team-backend/bin/python; }
+[[ ${FAIL:-} != install ]] || { rm -f .team-backend/bin/python; exit 7; }
+[[ -x .team-backend/bin/python ]] || cp "$SPARE_PYTHON" .team-backend/bin/python
+[[ ! -e "$MV_DATA/new only" ]]
 .team-backend/bin/python -m backend.team_server init --data "$MV_DATA" --admin admin
 echo '{"device": "cpu", "message": "this machine"}' > "$MV_DATA/state/inspection-device.json"
-echo "$MV_DATA" >> "$SERVICE_LOG.install"
 echo "install" >> "$SERVICE_LOG"
 """
 # Runs a command with DATA mounted on itself. Only that command and what it starts see the mount.
@@ -90,98 +92,66 @@ def project(site, monkeypatch):
     return add
 
 
-def backup(site):
-    archive = site.data / "backups" / "before.tar.gz"
-    archive.parent.mkdir(exist_ok=True)
-    site.run("deploy/backup", archive)
-    (site.data / "new only").write_text("written after the backup")
-    return archive
+def mounted(site, *folders):
+    """How follow() runs a command: with these folders mounted on themselves."""
+    def run(*command, **options):
+        return site.run(sys.executable, "-c", MOUNTED, os.pathsep.join(map(str, folders)), *command, **options)
+    return run
 
 
-def command(site, *options, previous=None):
-    """The one command of the guide."""
-    text = rollback.rollback_commands()
-    assert text.count('modu-rollback" "$MV_RELEASE"') == 1
-    text = text.replace('modu-rollback" "$MV_RELEASE"', " ".join(['modu-rollback"', *options, '"$MV_RELEASE"']))
-    return ["bash", "-c", text], dict(MV_RELEASE=site.head(), MV_PREVIOUS=previous or site.previous,
-                                      MV_BACKUP_NAME="before.tar.gz")
-
-
-def typed(site, answer, *options, **extra):
-    """The command as a person runs it: with a terminal."""
-    line, values = command(site, *options)
-    return rollback.typed(site, line[-1], answer, **{**values, **extra})
-
-
-def unattended(site, *options, mounted=(), **extra):
-    line, values = command(site, *options)
-    if mounted:
-        line = [sys.executable, "-c", MOUNTED, os.pathsep.join(map(str, mounted)), *line]
-    return site.run(*line, check=False, **{**values, **extra})
-
-
-def content(folder, but=()):
+def content(folder):
     return {str(path.relative_to(folder)): path.read_bytes() for path in sorted(folder.rglob("*"))
-            if path.is_file() and path.relative_to(folder).parts[0] not in {"backups", *but}}
+            if path.is_file() and path.relative_to(folder).parts[0] not in {"backups", "cache", KEPT}
+            and not path.name.endswith("-shm")  # any reader of an open store marks its place there
+            and (path.stat().st_size or not path.name.endswith("-wal"))}  # and leaves an empty one behind
 
 
-def test_the_return_counts_what_is_new_says_where_it_goes_and_waits_for_the_word(site, monkeypatch):
+def untouched(site, release, before):
+    """Nothing was stopped, exchanged or left behind."""
+    assert site.head() == release and content(site.data) == before and not site.log.exists()
+    assert not (site.data / KEPT).exists() and not (site.checkout / upgrade_return.RUNTIMES).exists()
+    assert not aside(site)
+
+
+def aside(site):
+    return [*site.data.parent.glob("team data.*"), *(site.data / "backups").glob(".after*"), *site.data.glob(".after*")]
+
+
+def prepare(site, archive, *options, **extra):
+    return site.run("deploy/upgrade", "--return", "--from-backup", archive.name, *options, site.checkout,
+                    site.checkout / "deploy/teamctl", check=False, **extra)
+
+
+def test_the_return_names_what_is_new_and_does_nothing_until_a_person_says_so(site, monkeypatch):
     add = project(site, monkeypatch)
     pid = add(None, 0, 2, "before")
-    backup(site)
+    long_ago(site)
     add(pid, 100, 3, "after")
-    catalogue, = site.data.glob("projects/*/v2/catalog.sqlite")
-    with closing(sqlite3.connect(catalogue)) as db, db:
-        db.executemany("insert into jobs values(?,0,0,?)", [
-            ("new", json.dumps(dict(kind="training", last_state="done"))),
-            ("failed", json.dumps(dict(kind="training", last_state="failed"))),
-            ("deleted", json.dumps(dict(kind="training", last_state="done", deletedAt="2026-12-04T00:00:00Z")))])
-    before = content(site.data)
+    release, before = site.head(), content(site.data)
 
-    refused = typed(site, "yes")
-    assert refused.returncode == 1 and "확인을 입력하지 않아 되돌리지 않았습니다" in refused.stderr
-    assert "백업한 뒤에 새로 만든 자료 · 사진 6장 · 모델 1개 · 판정 1건" in refused.stdout
-    announced = re.search(r"다음 폴더에 보존합니다 · (.+)", refused.stdout)[1]
-    assert announced.startswith(f"{site.data}.after-upgrade-")
-    assert "바뀌지 않았습니다" in refused.stderr
-    assert not site.log.exists() and content(site.data) == before
-    assert [path.name for path in site.data.parent.glob("team data*")] == ["team data"]
+    runs = follow(site, steps=2)
+    assert [run.returncode for run in runs] == [1, 3], [(run.stdout, run.stderr) for run in runs]
+    assert "추가한 사진 6건" in runs[1].stdout and "새 판정 1건" in runs[1].stdout
+    assert not site.log.exists() and site.head() == release and content(site.data) == before and not aside(site)
+    # A second look says the same again: the copy is there now, and nobody has agreed to anything.
+    again, = follow(site, steps=1)
+    assert again.returncode == 3 and "새 판정 1건" in again.stdout and not site.log.exists()
 
-    done = typed(site, "rollback")
-    assert done.returncode == 0, done.stderr
-    kept, = site.data.parent.glob("team data.after-upgrade-*")
-    assert f"보존합니다 · {kept}" in done.stdout
+    done = follow(site)[-1]
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    kept, = aside(site)
+    assert f"{kept}에 남겨 두었습니다" in done.stdout
     assert content(kept) == before  # nothing of it was opened by the older release or changed by the return
     v2, = site.data.glob("projects/*/v2")
     with closing(sqlite3.connect(v2 / "line-decisions.sqlite")) as db:
         assert db.execute("select id from decisions").fetchall() == [("before",)]
-
-
-def test_a_run_without_a_terminal_needs_the_option(site):
-    backup(site)
-    before = content(site.data)
-    refused = unattended(site)
-    assert refused.returncode == 1 and "--accept-set-aside" in refused.stderr
-    assert not site.log.exists() and content(site.data) == before
-    assert [path.name for path in site.data.parent.glob("team data*")] == ["team data"]
-    done = unattended(site, "--accept-set-aside")
-    assert done.returncode == 0, done.stderr
-    assert "백업한 뒤에 새로 만든 자료 · 사진 0장 · 모델 0개 · 판정 0건" in done.stdout
-
-
-def test_a_count_that_cannot_be_taken_is_not_shown_as_nothing(tmp_path, capsys):
-    data, work = tmp_path / "data", tmp_path / "work"
-    for root in (data, work / team_rollback.STORES):
-        store = root / "projects/one/v2/catalog.sqlite"
-        store.parent.mkdir(parents=True)
-        with closing(sqlite3.connect(store)) as db, db:
-            db.execute("create table photos(id text)")
-            db.execute("insert into photos values('a')")
-    recorded = dict(snapshot=None, expected=dict(photos=2, models=0, decisions=0))  # the archive names one photo of two
-    (work / team_rollback.COUNTED).write_text(json.dumps(recorded))
-    team_rollback.newer(data, work, tmp_path / "kept")
-    told = capsys.readouterr().out
-    assert "사진 수를 읽지 못함 · 모델 수를 읽지 못함 · 판정 0건" in told and "기준 시각 · 기록 없음" in told
+    # The restored data belongs to the place where it lies now, and no trace of the place where it was unpacked is left.
+    assert json.loads((site.data / team_restore.BINDING).read_text())["root"] == str(site.data)
+    assert team_restore.inventory(site.data)[pid]["photos"] == 4
+    assert not [name for name, data in content(site.data).items()
+                if KEPT.encode() in data and "/evaluations/" not in name]
+    receipt = json.loads((site.data / "backups/last-restore.json").read_text())
+    assert receipt["verified"] and receipt["photos"] == 4
 
 
 KEYS = """import sys; from pathlib import Path; from backend.api.v2 import line_keys
@@ -195,96 +165,134 @@ def line_key(site, *what):
     return site.run(".team-backend/bin/python", "-c", KEYS, site.data, *what).stdout.strip()
 
 
-def stored(folder):
-    """The content without the index of a write-ahead log: any reader of an open store marks its place there."""
-    return {name: value for name, value in content(folder).items() if not name.endswith("-shm")}
-
-
 REVOKED = "라인 키 · 라인 3 · 폐기: 지금 예 → 되돌리면 아니요"
 
 
 def test_a_key_revoked_after_the_backup_is_named_before_the_word_and_kept_in_the_record(site):
     key = line_key(site, "issue")
-    backup(site)
+    long_ago(site)
     line_key(site, "revoke", key)
-    before = stored(site.data)
-    refused = typed(site, "no")
-    assert refused.returncode == 1 and REVOKED in refused.stdout and "거둔 권한은 다시 생깁니다" in refused.stdout
-    assert stored(site.data) == before and not site.log.exists()
+    before = content(site.data)
+    listed = follow(site, steps=2)[-1]
+    assert listed.returncode == 3 and REVOKED in listed.stdout, (listed.stdout, listed.stderr)
+    assert content(site.data) == before and not site.log.exists()
 
-    done = typed(site, "rollback")
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.count(REVOKED) == 1
-    kept = json.loads((site.data / "backups/last-return.json").read_text(encoding="utf-8"))
-    assert [row["text"] for row in kept["undone"]] == [REVOKED]
-    assert kept["backup"] == "before.tar.gz" and kept["previous"] == site.previous
-    assert (Path(kept["setAside"]) / "new only").exists() and kept["created"] == dict(photos=0, models=0, decisions=0)
+    done = follow(site)[-1]
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    note, = (site.checkout / upgrade_return.NOTES).iterdir()
+    assert REVOKED in note.read_text(encoding="utf-8") and REVOKED in done.stdout
+    kept, = aside(site)
+    assert (kept / "new only").exists()
     with closing(sqlite3.connect(site.data / "line-keys.sqlite")) as db:
         assert db.execute("select revoked from keys").fetchall() == [(0,)]
 
 
-def test_a_key_revoked_while_the_question_was_open_is_asked_about_again(site):
+def test_a_key_revoked_after_the_list_was_read_is_asked_about_again(site):
     key = line_key(site, "issue")
     revoke = f'.team-backend/bin/python - "$MV_DATA" revoke {key} <<\'END\'\n{KEYS}END\n'
     rollback.script(site.checkout / "deploy/teamctl",
                     rollback.TEAMCTL.replace('echo "$1" >> "$SERVICE_LOG"\n', 'echo "$1" >> "$SERVICE_LOG"\n'
-                                             f"if [[ $1 == stop ]]; then\n{revoke}fi\n"))
+                                             f"if [[ $1 == stop && ! -e $SERVICE_LOG.once ]]; then\n"
+                                             f"touch \"$SERVICE_LOG.once\"\n{revoke}fi\n"))
     site.previous = site.commit()  # the backup is one of the release that returns; a newer one would be refused
-    backup(site)
+    long_ago(site)
+    issued = line_key(site, "issue")  # a change to agree to: the list is not empty
     release = site.head()
-    refused = typed(site, "rollback\nno")
-    assert refused.returncode == 1 and "확인을 입력하지 않아" in refused.stderr
-    first, second = refused.stdout.split("현재 데이터 전체를 다음 폴더에 보존합니다")
-    assert REVOKED not in first and "비교한 권한과 설정에는 백업한 뒤에 바뀐 내용이 없습니다" in first
-    assert REVOKED in second and "서비스를 멈춘 뒤에 새로 확인한 내용입니다" in second
-    assert site.head() == release and "install" not in site.calls() and (site.data / "new only").exists()
+    runs = follow(site, steps=3)
+    assert issued and runs[1].returncode == 3 and REVOKED not in runs[1].stdout
+    assert runs[2].returncode == 3 and REVOKED in runs[2].stdout and "확인한 목록과 지금의 기록이 다릅니다" in runs[2].stderr
+    assert site.head() == release and site.calls() == ["stop", "start"] and (site.data / "new only").exists()
 
 
-def test_secrets_are_no_change_and_a_store_that_cannot_be_read_is_said_to_be_unread(tmp_path, capsys):
-    data, work = tmp_path / "data", tmp_path / "work"
-    for root, secret in ((data, "present"), (work / team_rollback.STORES, None)):  # a backup leaves the secret out
+def test_a_secret_no_backup_holds_is_not_said_to_come_back_and_an_unread_store_is_named(tmp_path):
+    now, then = tmp_path / "now", tmp_path / "then"
+    for root, secret in ((now, "present"), (then, None)):
         (root / "assistant").mkdir(parents=True)
         with closing(sqlite3.connect(root / "assistant/assistant.sqlite")) as db, db:
             db.execute("create table settings(id integer primary key, config text, secret text)")
             db.execute("insert into settings values(1,?,?)", ('{"model": "a"}', secret))
-    (data / "line-keys.sqlite").write_bytes(b"not a database")
-    (work / team_rollback.COUNTED).write_text(json.dumps(dict(snapshot=None, expected=None)))
-    assert team_rollback.newer(data, work, tmp_path / "kept") is False
-    told = capsys.readouterr().out
-    assert "비교하지 못함: 라인 키 (" in told and "도우미" not in told and "비교하지 않았습니다" in told
-    assert "바뀐 내용이 없습니다" not in told
-    assert team_rollback.newer(data, work, tmp_path / "kept") is False and capsys.readouterr().out == ""
-    with closing(sqlite3.connect(data / "assistant/assistant.sqlite")) as db:
-        assert db.execute("select secret from settings").fetchone() == ("present",)  # only the copy lost it
+    (now / "line-keys.sqlite").write_bytes(b"not a database")
+    told = [upgrade_changes.sentence(row) for row in upgrade_changes.compare(now, then)]
+    assert [line for line in told if "라인 키" in line and "비교하지 못함" in line]
+    secret, = [line for line in told if "되돌리면" in line]
+    assert "도우미" in secret and secret.endswith("지금 새 값 → 되돌리면 없음") and "present" not in secret
 
 
 def test_a_backup_that_names_a_place_outside_the_data_folder_is_refused(site):
-    outside = site.data.parent
+    archive, outside = long_ago(site), site.data.parent
+    release, before = site.head(), content(site.data)
     for suffix in ("crt", "key"):
         shutil.copy2(site.data / f"tls/server.{suffix}", outside / f"other.{suffix}")
     manifest = dict(version=1, tls=[dict(certificate="../other.crt", key="../other.key",
                                          sha256=team_restore.digest(outside / "other.crt"))])
     (outside / team_restore.MANIFEST).write_text(json.dumps(manifest))
-    (site.data / "backups").mkdir(exist_ok=True)
-    with tarfile.open(site.data / "backups/before.tar.gz", "w:gz") as tar:
+    with tarfile.open(archive, "w:gz") as tar:
         tar.add(outside / team_restore.MANIFEST, team_restore.MANIFEST)
-    refused = unattended(site, "--accept-set-aside")
+    refused = prepare(site, archive)
     assert refused.returncode == 1 and "데이터 폴더 밖을 가리키는 항목" in refused.stderr and "../other.key" in refused.stderr
-    assert not site.log.exists()
+    untouched(site, release, before)
+
+
+def test_nothing_is_brought_through_a_link_that_leads_out_of_the_data_folder(site):
+    """The service can write in the data folder; the return runs without the limits of the service."""
+    outside = site.data.parent / "outside"
+    outside.mkdir()
+    (outside / "note").write_text("of somebody else")
+    manifest = dict(withheld=[dict(kind="secret_file", path="leads out/note")])
+    (site.data / "leads out").symlink_to(outside)
+    assert "leads out/note" in return_from_backup._secret_names(site.data, manifest)
+    copy = site.data.parent / "copy"
+    copy.mkdir()
+    with pytest.raises(ValueError, match="데이터 폴더 밖을 가리키는 항목"):
+        return_from_backup._bring(site.data, copy, "leads out/note")
+    (copy / "leads out").symlink_to(outside)
+    (site.data / "leads out").unlink()
+    (site.data / "leads out").mkdir()
+    (site.data / "leads out/note").write_text("planted")
+    with pytest.raises(ValueError, match="데이터 폴더 밖을 가리키는 항목"):
+        return_from_backup._bring(site.data, copy, "leads out/note")
+    assert (outside / "note").read_text() == "of somebody else"
 
 
 def test_a_backup_of_a_newer_release_than_the_one_that_returns_is_refused(site):
     """The restore of a return runs with the newer tools, so it is not the restore that notices."""
-    returns = site.head()
+    returns, before = site.head(), None
     (site.checkout / "deploy/later").write_text("")
     site.env["GIT_COMMITTER_DATE"] = "2030-01-01T00:00:00Z"
     later = site.commit()
-    backup(site)
-    line, values = command(site, "--accept-set-aside", previous=returns)
-    refused = site.run(*line, check=False, **values)
-    assert refused.returncode == 1 and "되돌아갈 버전보다 새로운 제품 버전" in refused.stderr
+    archive = site.data / "backups" / f"20261201T000000Z-{returns[:12]}-abcdef01.tar.gz"  # named after an earlier one
+    archive.parent.mkdir(exist_ok=True)
+    site.run("deploy/backup", archive, MV_BACKUP_KIND="upgrade")
+    before = content(site.data)
+    refused = prepare(site, archive)
+    assert refused.returncode == 1 and "되돌아갈 버전보다 새로운 제품 버전" in refused.stderr, refused.stderr
     assert later[:12] in refused.stderr and returns[:12] in refused.stderr
-    assert site.head() == later and not site.log.exists() and (site.data / "new only").exists()
+    untouched(site, later, before)
+
+
+def test_a_backup_of_the_installed_release_is_no_return(site):
+    archive = site.data / "backups" / "by hand.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    site.run("deploy/backup", archive)
+    before = content(site.data)
+    refused = prepare(site, archive)
+    assert refused.returncode == 1 and "지금 설치된 버전입니다" in refused.stderr
+    untouched(site, site.previous, before)
+    nothing, = follow(site)
+    assert nothing.returncode == 1 and "업그레이드 전 백업도 없습니다" in nothing.stderr
+
+
+def test_the_copy_of_the_upgrade_is_not_replaced_by_one_from_the_backup(site):
+    """The copy holds what no backup holds."""
+    (site.checkout / "deploy/later").write_text("")
+    later = site.commit()
+    site.run("git", "checkout", "-q", "--detach", site.previous)
+    assert rollback.upgrade(site, later, MV_UPGRADE_START_WAIT="0").returncode == 0
+    kept = content(site.data / KEPT)
+    archive, = (site.data / "backups").glob("*.tar.gz")
+    refused = prepare(site, archive)
+    assert refused.returncode == 1 and "--from-backup 없이 되돌리십시오" in refused.stderr
+    assert content(site.data / KEPT) == kept
 
 
 def test_the_backup_before_an_upgrade_names_the_release_whose_data_it_holds(site):
@@ -300,66 +308,26 @@ def test_the_backup_before_an_upgrade_names_the_release_whose_data_it_holds(site
     assert product["revision"] == earlier and site.head() == later
 
 
-def test_a_folder_the_tool_did_not_name_is_no_unfinished_return(site):
-    backup(site)
-    work = site.data.parent / "team data.rollback"
-    work.mkdir()
-    (work / "state").write_text(f"{site.head()} {site.previous} before.tar.gz\n{site.checkout}\n")
-    refused = unattended(site, "--accept-set-aside")
-    assert refused.returncode == 1 and "끝나지 않은 다른 되돌리기" in refused.stderr and not site.log.exists()
-
-
-@pytest.mark.parametrize("interrupted", ["", "while the data moves", "in the restore"])
-def test_a_mounted_data_folder_is_set_aside_inside_itself(site, interrupted):
-    archive = backup(site)
-    before = content(site.data)
+@pytest.mark.parametrize("backups", ["beside the data", "on a volume of their own"])
+def test_a_mounted_data_folder_is_exchanged_inside_itself(site, backups):
+    archive = long_ago(site)
+    release, before = site.head(), content(site.data)
     inode = (site.data / "accounts/accounts.sqlite").stat().st_ino
     (site.data / "lost+found").mkdir()
-    helper = site.checkout / "backend" / ("team_rollback.py" if interrupted == "while the data moves" else "team_restore.py")
-    whole = helper.read_text()
-    if interrupted:
-        at = {"while the data moves": "            os.rename(entry, saved / entry.name)\n",
-              "in the restore": "        manifest = json.loads((root / MANIFEST).read_bytes())\n"}[interrupted]
-        assert whole.count(at) == 1
-        stop = "            if (saved / 'backups').exists(): os._exit(9)\n" if at.startswith("            ") \
-            else "        os._exit(9)\n"
-        helper.write_text(whole.replace(at, stop + at))
-        site.run("git", "add", "-A")
-        site.commit()
-        cut = unattended(site, "--accept-set-aside", mounted=[site.data])
-        assert cut.returncode != 0 and "멈춘 단계" in cut.stderr
-        kept, = site.data.glob(SET_ASIDE + "*")
-        assert str(kept) in cut.stderr and (site.data / team_restore.INCOMPLETE).exists()
-        # No server starts on what is there now, and a plain restore does not clear it while data is still moving.
-        with pytest.raises(RuntimeError, match="복원이 끝나지 않은"):
-            from backend.team_server import make_app
-
-            make_app(site.data, site.checkout / "web/dist", "https://localhost")
-        # The same command goes on. Its release is the one it began with, so the break is taken out of its tool.
-        rollback.script(site.checkout.parent / "bin/tar", f"""#!/bin/sh
-/usr/bin/tar "$@" || exit
-case "$*" in *tool*) cp "{site.checkout.parent}/whole.py" "$3/backend/{helper.name}";; esac
-""")
-        (site.checkout.parent / "whole.py").write_text(whole)
-        state = (site.checkout / ".git/modu-rollback/state").read_text().split()
-        line, values = command(site, "--accept-set-aside")
-        values["MV_RELEASE"] = state[0]
-        done = site.run(sys.executable, "-c", MOUNTED, site.data, *line, check=False, **values)
-    else:
-        done = unattended(site, "--accept-set-aside", mounted=[site.data])
-    assert done.returncode == 0, done.stderr
-    kept, = site.data.glob(SET_ASIDE + "*")
-    assert content(kept) == before and (kept / "backups" / archive.name).exists()
+    folders = [site.data] + [site.data / "backups"] * (backups != "beside the data")
+    runs = follow(site, run=mounted(site, *folders))
+    assert runs[-1].returncode == 0, (runs[-1].stdout, runs[-1].stderr)
+    kept, = aside(site)
+    assert kept.parent == (site.data / "backups" if len(folders) == 1 else site.data) and kept.name.startswith(SET_ASIDE)
+    assert content(kept) == before and archive.exists()
     assert (kept / "accounts/accounts.sqlite").stat().st_ino == inode  # moved, not copied
-    assert not list(site.data.parent.glob("team data.*"))
-    assert not (site.data / "new only").exists() and not (site.data / RETURN_WORK).exists()
-    assert not (site.checkout / ".git/modu-rollback").exists() and (site.data / "backups/last-return.json").exists()
+    assert not (site.data / "new only").exists() and not (site.data / KEPT).exists()
     assert (site.data / "tls/server.key").read_bytes() == site.key and site.health() == 200
     assert (site.data / "lost+found").is_dir() and not (site.data / team_restore.INCOMPLETE).exists()
 
     # The next backup holds the data and not what was set aside.
     site.run("deploy/teamctl", "stop")
-    site.run("git", "checkout", "-q", "--detach", values["MV_RELEASE"] if interrupted else "HEAD")
+    site.run("git", "checkout", "-q", "--detach", release)
     after = site.data / "backups" / "after.tar.gz"
     told = site.run("deploy/backup", after).stdout
     with tarfile.open(after) as tar:
@@ -369,73 +337,94 @@ case "$*" in *tool*) cp "{site.checkout.parent}/whole.py" "$3/backend/{helper.na
 
 
 def test_a_mount_inside_the_data_folder_is_refused_before_anything_stops(site):
-    backup(site)
+    archive = long_ago(site)
+    release, before = site.head(), content(site.data)
+    refused = follow(site, steps=2, run=mounted(site, site.data / "accounts"))[-1]
+    assert refused.returncode == 1 and f"따로 마운트한 폴더가 있습니다: {site.data}/accounts" in refused.stderr
+    untouched(site, release, before)
+    # Mounted only after the list was read: the exchange looks again before it moves the first entry.
+    listed = prepare(site, archive)
+    late = follow(site, listed.stdout.splitlines()[-1].strip(), steps=1, run=mounted(site, site.data / "accounts"))[0]
+    assert late.returncode == 1 and "따로 마운트한 폴더가 있습니다" in late.stderr
+    assert site.head() == release and content(site.data) == before and not aside(site)
+
+
+@pytest.mark.parametrize("where", ["in the restore", "while the data moves"])
+def test_a_return_that_is_cut_goes_on_with_the_same_command(site, where):
+    """Cut without a chance to clean up, as by a power failure."""
+    broken = site.data.parent / "cut here"
+    name, at = {"in the restore": ("team_restore.py", "        manifest = json.loads((root / MANIFEST).read_bytes())\n"),
+                "while the data moves": ("upgrade_return.py", "        os.rename(source, live / name)\n")}[where]
+    helper = site.checkout / "backend" / name
+    whole = helper.read_text()
+    assert whole.count(at) == 1
+    long_ago(site)
+    helper.write_text(whole.replace(at, f"        if os.path.exists({str(broken)!r}): os._exit(9)\n{at}"))
+    release, before = site.commit(), content(site.data)
+    broken.touch()
+    cut = follow(site)[-1]
+    assert cut.returncode not in (0, 1, 3), (cut.stdout, cut.stderr)
+    broken.unlink()
+    if where == "in the restore":
+        assert site.head() == release and content(site.data) == before and not site.log.exists()
+        assert not (site.data / KEPT / upgrade_return.RECORD).exists()
+    else:
+        assert "이미 되돌린 부분" in cut.stderr or "deploy/upgrade" in cut.stderr or cut.stderr == ""
+        assert (site.data / team_restore.INCOMPLETE).exists() and site.head() == site.previous
+        # No server starts on what is there now, by hand or by the service manager, and it says what to do.
+        with pytest.raises(RuntimeError, match="복원이 끝나지 않은"):
+            from backend.team_server import make_app
+
+            make_app(site.data, site.checkout / "web/dist", "https://localhost")
+        started = site.run("deploy/run", check=False)
+        assert started.returncode == 1 and ".team-previous/tools/upgrade --return" in started.stderr
+    done = follow(site, None if where == "in the restore" else started.stderr.splitlines()[-1].strip())[-1]
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    kept, = aside(site)
+    assert content(kept) == before and site.head() == site.previous and site.health() == 200
+    assert not (site.data / team_restore.INCOMPLETE).exists() and not (site.data / "new only").exists()
+
+
+def test_the_earlier_packages_are_installed_on_the_earlier_data(site):
+    """The older release never opens the data of the newer one, and an installation that fails is taken up again although
+    it left no usable Python."""
+    long_ago(site)
     before = content(site.data)
-    refused = unattended(site, "--accept-set-aside", mounted=[site.data / "backups"])
-    assert refused.returncode == 1 and f"따로 마운트한 폴더가 있습니다: {site.data}/backups" in refused.stderr
-    assert not site.log.exists() and content(site.data) == before
-
-
-def test_code_and_packages_come_back_before_the_data_moves(site):
-    """The older release is installed without opening the data of the newer one, and the data stays when that fails."""
-    backup(site)
-    before = content(site.data)
-    release = site.head()
-    failed = unattended(site, "--accept-set-aside", FAIL="install")
-    assert failed.returncode != 0 and "멈춘 단계: 이전 버전 설치" in failed.stderr
-    assert "데이터 폴더는 바뀌지 않았습니다" in failed.stderr and f"--detach {release}" in failed.stderr
-    assert content(site.data) == before and not list(site.data.parent.glob("team data.*"))
-
-    done = unattended(site, "--accept-set-aside")
-    assert done.returncode == 0, done.stderr
-    assert site.calls() == ["stop", "stop", "install", "start"]
-    given = Path((site.log.parent / (site.log.name + ".install")).read_text().strip())
-    assert given != site.data and not given.exists()
-    kept, = site.data.parent.glob("team data.after-upgrade-*")
-    assert content(kept) == before
-    # What the installer learned about this machine is in place; its throw-away administrator is not.
+    failed = follow(site, FAIL="install", steps=3)[-1]
+    assert failed.returncode == 1 and "실행 환경을 설치하지 못했습니다" in failed.stderr
+    kept, = aside(site)
+    assert content(kept) == before and not (site.data / "new only").exists()
+    command = [line for line in failed.stderr.splitlines() if line.startswith("  MV_DATA=")][0].strip()
+    done, = follow(site, command)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert site.calls() == ["stop", "stop", "install", "start"] and aside(site) == [kept]
+    # What the installer learned about this machine is in place.
     assert json.loads((site.data / "state/inspection-device.json").read_text())["message"] == "this machine"
-    assert content(site.data)["accounts/accounts.sqlite"][:16] == b"SQLite format 3\0" and site.health() == 200
-
-
-def test_broken_packages_are_replaced_before_the_backup_is_read(site):
-    backup(site)
-    before = content(site.data)
-    (site.checkout / ".team-backend/bin/python").unlink()
-    refused = typed(site, "no")
-    assert refused.returncode == 1 and content(site.data) == before
-    assert "이전 버전을 먼저 설치한 뒤" in refused.stderr and "백업한 뒤에 새로 만든 자료" in refused.stdout
-    (site.checkout / ".team-backend/bin/python").unlink()
-    done = typed(site, "rollback")
-    assert done.returncode == 0, done.stderr
-    kept, = site.data.parent.glob("team data.after-upgrade-*")
-    assert content(kept) == before and site.health() == 200
+    assert site.health() == 200 and not (site.data / KEPT).exists()
 
 
 def test_a_forgotten_device_does_not_turn_a_gpu_installation_into_a_cpu_one(site):
-    backup(site)
-    site.run("git", "checkout", "-q", "--detach", "HEAD")
+    archive = long_ago(site)
+    release, before = site.head(), content(site.data)
     (site.checkout / ".team-backend/.installed-options").write_text("cuda:1:0:0:0:0:0\n")
-    for given, named in [({"MV_DEVICE": ""}, "MV_DEVICE=cuda"), ({"MV_DEVICE": "cpu"}, "MV_DEVICE=cuda"),
-                         ({"MV_DEVICE": "cuda"}, "MV_ENABLE_ANOMALY=1")]:
-        refused = unattended(site, "--accept-set-aside", **given)
+    for given, named in [({"MV_DEVICE": "cpu"}, "MV_DEVICE=cpu"), ({"MV_DEVICE": "", "MV_ENABLE_ANOMALY": "0"}, "MV_ENABLE_ANOMALY=0")]:
+        refused = prepare(site, archive, **given)
         assert refused.returncode == 1 and named in refused.stderr
-        assert not site.log.exists()
-    done = unattended(site, "--accept-set-aside", MV_DEVICE="cuda", MV_ENABLE_ANOMALY="1")
-    assert done.returncode == 0, done.stderr
+        untouched(site, release, before)
+    assert prepare(site, archive, MV_DEVICE="").returncode == 3  # not given: as installed
+    told = (site.checkout / upgrade_return.RUNTIMES / "tools/settings").read_text().splitlines()
+    assert {"MV_DEVICE=cuda", "MV_ENABLE_ANOMALY=1"} <= set(told)
 
 
-def test_too_little_room_for_the_backup_is_refused_before_the_stop(tmp_path, monkeypatch):
-    data, work = tmp_path / "data", tmp_path / "work"
-    (data / "projects").mkdir(parents=True)
-    work.mkdir()
-    archive = tmp_path / "backup.tar.gz"
+def test_too_little_room_for_the_backup_is_refused_before_anything_is_written(site, monkeypatch):
+    archive = long_ago(site)
+    release, before = site.head(), content(site.data)
     monkeypatch.setenv("MODU_SERVICE_ENV", os.devnull)
-    team_restore.backup(data, archive)
-    usage = shutil.disk_usage(tmp_path)
-    monkeypatch.setattr(team_rollback.shutil, "disk_usage", lambda path: usage._replace(free=10))
+    usage = shutil.disk_usage(site.data)
+    monkeypatch.setattr(return_from_backup.shutil, "disk_usage", lambda path: usage._replace(free=10))
     with pytest.raises(ValueError, match="공간이 부족"):
-        team_rollback.check(data, archive, work)
+        return_from_backup.prepare(site.data, site.checkout, archive.name, site.checkout)
+    untouched(site, release, before)
 
 
 def test_restore_into_an_empty_mounted_folder(site):
@@ -463,21 +452,6 @@ def test_restore_into_an_empty_mounted_folder(site):
     assert (volume / "accounts/accounts.sqlite").exists() and not (volume / team_restore.INCOMPLETE).exists()
     receipt = json.loads((volume / "backups/last-restore.json").read_text())
     assert receipt["verified"] and receipt["snapshotAt"]
-
-
-def test_the_upgrade_example_reads_the_installed_device(tmp_path):
-    text = (REPO / "docs/deploy.md").read_text(encoding="utf-8")
-    block, = [b for b in re.findall(r"```bash\n(.*?)```", text, re.S) if "MV_DEVICE=$(" in b]
-    line, = [line.strip() for line in block.splitlines() if "MV_DEVICE=$(" in line]
-    assert "export MV_DEVICE=cpu" not in text
-    (tmp_path / ".team-backend").mkdir()
-
-    def device():
-        return subprocess.run(["bash", "-c", f'{line}\necho "$MV_DEVICE"'], cwd=tmp_path, capture_output=True, text=True)
-
-    assert device().returncode != 0  # unknown is not cpu
-    (tmp_path / ".team-backend/.installed-options").write_text("cuda:1:0:0:0:0:0\n")
-    assert device().stdout == "cuda\n"
 
 
 def test_every_record_of_the_machine_is_a_file_of_the_product():

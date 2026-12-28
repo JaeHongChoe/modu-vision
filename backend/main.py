@@ -149,6 +149,20 @@ class ProjectContextMiddleware:
         selection = path in {'/api/project/create', '/api/project/open', '/api/project/restore'}
         # /api/v2 names its project in the path; client project/context headers are ignored there (backend/api/v2/scope.py).
         v2_project = v2_path_project_id(path) if scope['type'] == 'http' else None
+        async def readable(project, unread=False):
+            """Only people who may open the project learn more than that it was not found. ``unread`` is the answer while
+            the settings that say who may cannot be read."""
+            if not state.get('team_actor'):
+                return True
+            from backend.api.v2.access import visible
+            from backend.api.v2.errors import ApiV2Error
+            from starlette.concurrency import run_in_threadpool
+            if project['id'] != v2_project:
+                return False
+            try:
+                return await run_in_threadpool(visible, project, state['team_actor'])
+            except ApiV2Error:
+                return unread   # True: access.enforce answers with the reason
         async def reject(exc):
             if scope['type'] == 'websocket':
                 await send({'type': 'websocket.close', 'code': 1008})
@@ -156,7 +170,11 @@ class ProjectContextMiddleware:
                 from backend.api.v2.scope import refused_project
                 from starlette.concurrency import run_in_threadpool
                 try:
-                    status, body = await run_in_threadpool(refused_project, registry, v2_project, state.get('team_actor'), exc)
+                    from backend.api.routes_project import IncompleteProject
+                    if isinstance(exc, IncompleteProject) and await readable(exc.project):
+                        status, body = exc.status_code, dict(code="project_incomplete", message=exc.detail)
+                    else:
+                        status, body = await run_in_threadpool(refused_project, registry, v2_project, state.get('team_actor'), exc)
                 except sqlite3.OperationalError as error:
                     response = await self.project_app.exception_handlers[sqlite3.OperationalError](Request(scope), error)
                     return await response(scope, receive, send)
@@ -362,7 +380,7 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention, line_originals
+            from backend.api.v2 import designation, inspection_retention, line_originals, upgrade_comparisons
             # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
             search_jobs.recover(app)
@@ -370,6 +388,7 @@ async def _admitted_lifespan(app: FastAPI):
             inspection_retention.start(app)
             line_originals.start(app)
             evaluation_newness.start_reader(app)
+            upgrade_comparisons.start(app)
             from backend.api.v2 import server_care
             server_care.recover(app)
             inspection.decision_records.dispatch(app)
@@ -389,6 +408,7 @@ async def _admitted_lifespan(app: FastAPI):
         from backend.engine.worker_preflight import sweep_stale_runs
         # Only stale preflight folders of this installation are swept.
         threading.Thread(target=sweep_stale_runs, name="PreflightRunSweep", daemon=True).start()
+        from backend import site_time; site_time.warn_unset()
         logger.info("Vision AI Studio backend daemon initialized (v%s).", VERSION)
         yield
     finally:
@@ -404,8 +424,9 @@ async def _admitted_lifespan(app: FastAPI):
                 index_fill.join()  # Never report a stopped service with an index transaction still in flight.
             app.state.inspection_threads = []
             # Repeats still to be returned stay queued in the ledger and are returned at the next start.
-            from backend.api.v2 import carried
+            from backend.api.v2 import carried, evaluation_orientation
             carried.idle(max(0, until - time.monotonic()), drop=True)
+            evaluation_orientation.idle(max(0, until - time.monotonic()), drop=True)
         app.state.search_shutdown = True
         logger.info("Initiating Vision AI Studio backend shutdown...")
         try:
@@ -533,6 +554,8 @@ def _admitted_create_app(project_dir: Optional[str] = None, shared_auth_dir: Opt
         except (ValueError, TypeError) as exc:
             raise ValueError("MODU_BROWSER_ORIGINS must be a JSON array of exact HTTPS origins") from exc
     app.add_middleware(CORSMiddleware, **cors_options)
+    from backend.api.read_requests import ReadRequestMiddleware
+    app.add_middleware(ReadRequestMiddleware)
 
     # A health readback is data only and uses the existing process capability.
     # Health check endpoint strictly conforming to PROJECT.md line 144

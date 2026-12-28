@@ -1,3 +1,4 @@
+import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   replaceEqualDeep,
@@ -17,6 +18,7 @@ import type { DesignationInput } from './designation';
 import { common, detection, segmentation } from '../messages';
 import { useApi } from './context';
 import { keepLoadedSharing, useDatasetMore } from './datasetHooks';
+import { evaluationChartsKey } from './evaluationCharts';
 import {
   isOpenRun,
   sameInspectionChoice,
@@ -90,14 +92,14 @@ export const keys = {
 export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({ photoId, groupKey }: { photoId: string; groupKey: string | null }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
       return api.setAnomalyGroup(projectId, photoId, groupKey);
     },
     onSuccess: (dataset) => {
       qc.setQueryData(keys.dataset(projectId), dataset);
-      return qc.invalidateQueries({ queryKey: ['plan', projectId] });
+      void qc.invalidateQueries({ queryKey: ['plan', projectId] });
     },
   });
 }
@@ -109,7 +111,7 @@ type AnomalyChange =
 export function useAnomalyChange(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (change: AnomalyChange) => {
       if ('override' in change && api.setAnomalyOverride)
         return api.setAnomalyOverride(projectId, change.modelId, change.override);
@@ -147,7 +149,7 @@ export function usePassTargets(projectId: string, revision: Project['policyRevis
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
-      return qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.results(projectId) });
     },
   });
 }
@@ -190,7 +192,7 @@ export function useSaveFieldSettings(projectId: string) {
       return api.setFieldSettings(projectId, settings);
     },
     onSuccess: (saved) => qc.setQueryData(['fieldSettings', projectId], saved),
-    onError: () => qc.invalidateQueries({ queryKey: ['fieldSettings', projectId] }),
+    onError: () => void qc.invalidateQueries({ queryKey: ['fieldSettings', projectId] }),
     onSettled: () => {
       // 양품만 시작 방식은 지금 허용 여부를 바꾼다.
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
@@ -215,8 +217,15 @@ export function useAllowances() {
   });
 }
 
-/** 판정 기준(reviewThreshold)을 바꾼다. null이면 서버 기본값. 결과는 모델의 기존 점수로 다시 계산된다. */
-export function useReviewThreshold(projectId: string, expectedRevision?: string) {
+/**
+ * 판정 기준(reviewThreshold)을 바꾼다. null이면 서버 기본값. 결과는 모델의 기존 점수로 다시 계산된다.
+ * 서버가 답하면 바로 알린다. mutate에 넘긴 콜백은 새 결과를 다 읽은 뒤에 불리고, 그 사이 카드가 다시 만들어지면 불리지 않는다.
+ */
+export function useReviewThreshold(
+  projectId: string,
+  expectedRevision: string | undefined,
+  tell: { saved: (threshold: number | null) => void; failed: (error: Error) => void },
+) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
@@ -224,10 +233,13 @@ export function useReviewThreshold(projectId: string, expectedRevision?: string)
       if (!api.setAnomalyThreshold) throw new ApiError('not-available', common.soon);
       return api.setAnomalyThreshold(projectId, threshold, expectedRevision);
     },
-    // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다.
-    onSettled: () => {
+    onSuccess: (_, threshold) => tell.saved(threshold),
+    onError: (error) => tell.failed(error),
+    // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다. 그래프는 새 결과가 준비된 뒤에 읽는다.
+    onSettled: async () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
-      return qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      await qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: evaluationChartsKey(projectId) });
     },
   });
 }
@@ -531,7 +543,7 @@ export function useDuplicates(projectId: string) {
 export function useRemoveDuplicates(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (choice: DuplicateChoice) => api.removeDuplicates(projectId, choice),
     onSuccess: (r) => {
       qc.setQueryData(keys.dataset(projectId), r.dataset);
@@ -643,6 +655,37 @@ export function useSaveAnnotation(projectId: string) {
 }
 
 /* ---------- 만들기 ---------- */
+/** 사진 편집 중에는 마지막 숫자를 유지하고, 저장된 변경만 10초마다 모아 다시 읽습니다.
+ * 학습 화면은 이 답을 사용하지 않고 시작 전에 자체 점검을 합니다. */
+export function usePhotoEvaluationSample(projectId: string, dataset: Dataset) {
+  const api = useApi();
+  const { data, refetch } = useQuery({
+    queryKey: ['photoEvaluationSample', projectId],
+    queryFn: async () => (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+  const last = useRef<{ id: string; dataset: Dataset; at: number }>();
+  useEffect(() => {
+    if (last.current?.id !== projectId) {
+      last.current = { id: projectId, dataset, at: Date.now() };
+      return;
+    }
+    if (last.current.dataset === dataset) return;
+    const timer = window.setTimeout(
+      () => {
+        last.current = { id: projectId, dataset, at: Date.now() };
+        void refetch();
+      },
+      Math.max(0, last.current.at + 10_000 - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [projectId, dataset, refetch]);
+  return data;
+}
+
 export function useTrainingPlan(projectId: string, speed: Speed) {
   const api = useApi();
   const query = useQuery({
@@ -997,7 +1040,7 @@ export function inspectionStartError(qc: QueryClient, projectId: string, error: 
 export function useStartInspection(projectId: string, expected: InspectionChoice) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (source: InspectionSource) => api.startInspection(projectId, source, expected),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
@@ -1310,7 +1353,7 @@ export function useExportMask(projectId: string) {
 export function useBuildModelPackage(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: ({
       signal,
       restorationId,
@@ -1419,7 +1462,7 @@ export function useAutomaticEstimate(projectId: string, runs: number, enabled: b
 export function useDescribeModel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (v: { modelId: string; patch: ModelDescriptionPatch }) =>
       api.describeModel(projectId, v.modelId, v.patch),
     onSettled: async () => {

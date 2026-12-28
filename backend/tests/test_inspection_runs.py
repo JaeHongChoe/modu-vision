@@ -179,7 +179,7 @@ def test_classification_mode_matches_the_inspection_with_renamed_and_recorded_no
     monkeypatch.setattr(inspection, "trusted_job_dir", lambda *a, **kw: tmp_path)
     project = {"task": "classification", "models_dir": tmp_path}
     names = ["원형", "사각형"]
-    state = {"normal_label": None}
+    state = {"normal_label": None, "photoLabels": []}
     monkeypatch.setattr(inspection.store, "metadata", lambda _: (state, {"labels": {}}))
     from backend.tests.model_fixture import write_model
     path = tmp_path / "model" / "model_meta.json"

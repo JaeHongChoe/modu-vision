@@ -189,6 +189,10 @@ class FakeDetector:
         return [] if score is None or score < minimum_score else [
             dict(id="1", cls="scratch", x=1, y=1, w=4, h=4, confidence=score)]
 
+    def evaluation_rows(self, cohort):
+        assert cohort == "val"
+        return json.loads((self.root / "getitune-input.json").read_text())
+
     def saved_evaluation(self, threshold=None):
         return {"perClass": {}, "validationScores": self.rows}
 
@@ -211,7 +215,7 @@ def _held_project(server, monkeypatch, task, percent=0, *, model_id="model"):  #
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
-    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     return app, api, pid, _project(app, pid)
 
 
@@ -389,7 +393,7 @@ def _fake_policy(monkeypatch, threshold):
     cfg = config("model", n=12)
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: dict(
         fieldConfig=cfg, reviewThreshold=threshold, automaticPassSuspended=True,
-        passCriterion={"facts": {"defects": 30, "missed": 0}, "rule": "stored_evaluation", "minimumDefects": 30}))
+        passCriterion={"facts": {"split": "test", "defects": 30, "missed": 0}, "rule": "stored_evaluation", "minimumDefects": 30}))
 
 
 SEGMENTED = {12: (False, 0.), 22: (False, .2), 32: (True, .9), 42: (True, .5), 52: (False, .65)}
@@ -805,6 +809,11 @@ def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch):
         estimate = routing_forecast.forecast(None, project, "model")
         assert estimate["fastest"] == []
         assert estimate["holdReason"] == reason
+    # No evidence opens the pass of the rotated detector: nothing is proposed as a way there.
+    applied["fieldReason"] = None
+    monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {"reason": "rotated_pass_not_offered"})
+    estimate = routing_forecast.RoutingForecast(**routing_forecast.forecast(None, project, "model"))
+    assert estimate.held and estimate.holdReason == "rotated_pass_not_offered" and not estimate.fastest
 
 
 def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_existing_stops(monkeypatch):
@@ -815,7 +824,7 @@ def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_exi
     rows = [{"verdict": "OK", "defective": False}, {"verdict": "NG", "defective": True}]
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, rows, True))
     monkeypatch.setattr(store, "read_state", lambda *_: state)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 50, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 50, "missed": 0})
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda *_: None)
     monkeypatch.setattr("backend.api.v2.calibration.project_reject_hold", lambda *_: False)
@@ -836,7 +845,7 @@ def test_forecast_cannot_propose_evidence_for_an_invalid_normal_role(monkeypatch
 
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, {}, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {"normalLabelRequired": required})
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 24, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 24, "missed": 0})
     monkeypatch.setattr(routing_forecast, "labelled_defects", lambda *_: 200)
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {
         "reason": "normal_label_changed", "additionalZeroMissDefectsNeeded": 10})

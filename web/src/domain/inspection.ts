@@ -407,8 +407,20 @@ export function runReviewLead(run: InspectionRun, rows: readonly InspectionRow[]
     run.invalidatedReviewCount,
     run.modelInputReviewCount,
     changed,
+    run.reviewCount,
   );
 }
+
+/**
+ * 모델이 재검으로 보낸 사진에서 사람의 확정을 되돌렸다. 이유 코드(decision_undone)는 없고 서버가 이 표시로만 알린다.
+ * 첫 판정을 가린 응답은 이 표시 없이 평소의 재검으로 온다. 화면은 판정 기록의 수로 추정하지 않는다.
+ */
+export const undoneToRecheck = (row: InspectionRow): boolean =>
+  row.undoneToRecheck === true && !row.needsReview && row.decision === null && !row.handled;
+
+/** 한 사람의 합격이 두 번째 사람을 기다린다. 아직 그 사진을 확인할 수 있는 사람에게는 서버가 이 표시를 주지 않는다. */
+export const isWaitingPass = (row: InspectionRow): boolean =>
+  row.decision === 'REVIEW' && row.recordedVerdict === 'OK' && row.secondCheck === 'pending';
 
 /** 지금 재검토를 요청한 이유만 사용한다. 처음 재검 사유나 이전 판정의 유무로 추정하지 않는다. */
 export function recheckReason(row: InspectionRow): string | null {
@@ -452,6 +464,7 @@ export function previousDecisionLine(
   if (row.returnedForDisagreement)
     return kind === 'row' ? M.decisionReturned : carryNotice.bodyDisagreement;
   const N = carryNotice;
+  if (undoneToRecheck(row)) return N.rowUndoneRecheck;
   if (row.returnedFor === 'decision_undone') return kind === 'row' ? N.rowUndone : N.bodyUndone;
   if (row.returnedFor === 'legacy_history') return kind === 'row' ? N.rowLegacy : N.bodyLegacy;
   if (row.returnedFor === 'settlement_open')
@@ -461,9 +474,12 @@ export function previousDecisionLine(
   if (row.returnedFor === 'record_behind')
     return kind === 'row' ? N.rowRecordBehind : N.recheckBody(N.recheckReason.record_behind);
   const p = row.previousDecision;
+  // 근거가 달라졌다는 말은 서버가 다른 이유를 주지 않은 사진에만 한다.
+  const knowsSource =
+    row.returnedFor === 'source_decision_changed' || row.returnedFor === 'conflicting_decisions';
   if (
     !p ||
-    (row.returnedFor && p.decision === null) ||
+    (row.returnedFor && (p.decision === null || !knowsSource)) ||
     (!row.returnedFor && row.reasonCode !== 'changed_evidence')
   ) {
     const reason = recheckReason(row);

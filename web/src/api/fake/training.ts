@@ -23,6 +23,7 @@ import { friendlyMessage } from '../errors';
 import { modelTitle } from '../../domain/modelNames';
 import {
   designationWarning,
+  reasonGiven,
   type DesignationEntry,
   type DesignationHistory,
   type DesignationInput,
@@ -126,14 +127,14 @@ function orientedEntry(base: CatalogueModel): CatalogueModel {
   };
 }
 
-function rfdetrEntry(base: CatalogueModel): CatalogueModel {
+function rfdetrEntry(base: CatalogueModel, installed: boolean): CatalogueModel {
   return {
     ...base,
     model: 'rfdetr_nano_obb',
     displayName: DISPLAY.rfdetr_nano_obb ?? null,
     typicalUse: '실제 사진의 회전 박스 후보 검토',
-    engineAvailable: false,
-    trainable: false,
+    engineAvailable: installed,
+    trainable: installed,
     ranges: { inputSize: [384], epochs: [1, 200], batchSize: [2, 32], splitRatios: [0, 1] },
     defaults: {
       inputSize: 384,
@@ -143,7 +144,7 @@ function rfdetrEntry(base: CatalogueModel): CatalogueModel {
       pretrained: true,
       warmStart: null,
     },
-    pretrainedAvailable: false,
+    pretrainedAvailable: installed,
     pretrainedChoices: [true],
     warmStart: false,
     augmentationLevels: null,
@@ -240,7 +241,11 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   };
 }
 
-export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
+/** 이름표가 3개 이상인 분류: 어느 모델에도 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
+export const NO_PASS_LINE =
+  '‘분류 경량형’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으며, 이름표가 3개 이상이어서 지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.';
+
+export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue {
   const task = taskOfKind(kind);
   const anomaly = task === 'anomaly';
   const [a, b] = NAMES[task] as [string, string];
@@ -318,8 +323,9 @@ export function fakeCatalogue(kind: TaskKind): TrainingCatalogue {
   });
   const base = entry(a, 0);
   const patch = anomaly ? [] : PATCH_MODELS.map((m) => patchEntry(m, base, task));
-  // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 이 가짜 서버에 환경이 없다.
-  const rotated = task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base)] : [];
+  // 검출은 회전 박스 모델 두 가지가 더 있다. 서버가 말하는 용도 그대로이고, RF-DETR은 보통 이 가짜 서버에 환경이 없다.
+  const rotated =
+    task === 'detection' ? [orientedEntry(entry(b, 1)), rfdetrEntry(base, rfdetr)] : [];
   return { task, default: a, models: [entry(a, 0), entry(b, 1), ...rotated, ...patch] };
 }
 
@@ -501,6 +507,7 @@ export class FakeTraining {
     const r = this.rec(projectId);
     return {
       items: r.items.map((i) => {
+        const search = i.searchId ? r.searches.get(i.searchId)?.job : null;
         const v = this.metrics(i.id);
         const saved = this.savedValidation.get(i.id);
         const counts = saved
@@ -510,14 +517,11 @@ export class FakeTraining {
           id: i.id,
           displayName: this.nameOf(projectId, i.id),
           model: i.model,
-          speed:
-            i.searchId &&
-            r.searches.get(i.searchId)?.job.automatic &&
-            r.searches.get(i.searchId)?.job.selectedModelId === i.id
-              ? r.searches.get(i.searchId)?.job.maxRuns === 4
-                ? 'precise'
-                : 'normal'
-              : i.speed,
+          speed: !i.searchId
+            ? i.speed
+            : search?.automatic && !search.singleReason
+              ? ({ 1: 'fast', 2: 'normal', 4: 'precise' }[search.maxRuns] ?? null)
+              : null,
           createdAt: i.createdAt,
           splitDigest: i.splitDigest,
           warmStart: i.warmStart,
@@ -652,6 +656,11 @@ export class FakeTraining {
       rollback: r.active !== null && previous === modelId,
       alreadyDesignated: r.active === modelId && !filesChanged,
       candidate,
+      candidateMisses: {
+        missed: candidate?.missed ?? 0,
+        misclassifiedDefects: candidate?.misclassifiedDefects ?? 0,
+        missedLocations: candidate?.missedLocations ?? 0,
+      },
       current: !reader && r.active && r.active !== modelId ? this.facts(r.active) : null,
       warning,
       reasonRequired: warning !== null,
@@ -686,8 +695,8 @@ export class FakeTraining {
     if (p.alreadyDesignated) throw new ApiError('already_designated', '이미 운영 모델입니다.');
     if (p.pretrainedRequired) throw new ApiError('pretrained_required', inspectionNeedsPretrained);
     const reason = (input.reason ?? '').trim() || null;
-    if (p.reasonRequired && !reason)
-      throw new ApiError('reason_required', '지정 사유를 적으십시오.');
+    if (p.reasonRequired && !reasonGiven(reason ?? ''))
+      throw new ApiError('reason_required', '지정 사유를 두 글자 이상 적으십시오.');
     r.history.push({
       id: `${projectId}-${r.history.length + 1}`,
       at: new Date().toISOString(),

@@ -462,10 +462,16 @@ def run(request, project, jid, index=0):
                 progress = child_view(request,project,child,trained)
                 checks = unended.get(child, 0)
                 if progress["state"] == "done" and not progress.get("finishedAt") and checks < END_CHECKS:
-                    # The model can be complete just before the ledger commits its end. Only a view that knows the end
-                    # records how long the candidate took, and nobody may open this candidate again.
+                    # The model can be complete just before the ledger commits its end. Wait for the
+                    # terminal event so that the search can record the actual training time.
                     unended[child] = checks + 1
                 elif progress["state"] in TERMINAL:
+                    # The worker holds this child at "finishing" until we score it. Its training
+                    # time is already known, even when the search later rejects the model.
+                    if (progress["state"] == "done" and trained.get("comparison") == "waiting"
+                            and trained.get("durationBasis") and not trained.get("durationRecorded")):
+                        with store.edit_job(project, child) as current:
+                            routes._record_training_duration(request, project, child, current, progress)
                     row["progress"] = progress
                     if (
                         entry["last_state"] == "stopping"
@@ -501,6 +507,8 @@ def run(request, project, jid, index=0):
             if evaluate:
                 # Validation may take minutes. Keep polling and cancellation responsive.
                 try:
+                    if trained.get("comparison") == "waiting":
+                        routes.record_training_files(project, child, trained, progress.get("finishedAt"))
                     with working_on(child):
                         metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
                     evaluation_error = None

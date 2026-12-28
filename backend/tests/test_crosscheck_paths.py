@@ -793,12 +793,12 @@ def sent_by_the_only_line(project):
 
 def line_pass(project, monkeypatch, data, key):
     """One line request that the product answered with an automatic pass under open field evidence."""
-    from backend.api.v2 import designation, model_manifests
+    from backend.api.v2 import designation, model_binding, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)  # this photo is not drawn for the audit sample
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -813,6 +813,9 @@ def line_pass(project, monkeypatch, data, key):
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                 fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
+    # What judged it, as ``line_inference.evaluate`` writes it: a pass that does not say so is held at every exit.
+    item.update(modelFingerprint=model_binding.load(project, "model").digest,
+                designationRevision=len(designation.history(state)))
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0),
                                region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,

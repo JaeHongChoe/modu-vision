@@ -5,6 +5,7 @@ import type {
   OperationsStatus,
   PassCopyIssues,
   RoutingForecast,
+  UnseenPreview,
 } from '../generated';
 import { createHttpCalibration } from '../calibration';
 import { createHttpEvaluationSheets } from '../evaluationSheets';
@@ -32,7 +33,6 @@ import {
   type Api,
   type Dataset,
   type DeletedModelSummary,
-  type Explanation,
   type FailedFile,
   type ImportInput,
   type Photo,
@@ -83,6 +83,7 @@ import {
   settledResults,
   settleEvaluation,
 } from './evaluationHttp';
+import { httpExplanation } from './explanationHttp';
 import {
   maskInfo,
   segmentationDataset,
@@ -1203,10 +1204,18 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(estimate?.fromNothing ? { fromNothing: estimate.fromNothing } : {}),
         ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
+        ...(estimate?.heldOutOutlook ? { heldOutOutlook: estimate.heldOutOutlook } : {}),
+        ...(estimate?.passLineNotice ? { passLineNotice: estimate.passLineNotice } : {}),
+        ...(estimate?.comparisonPassLineNotice
+          ? { comparisonPassLineNotice: estimate.comparisonPassLineNotice }
+          : {}),
       };
-      const known = estimate?.labelChecks
-        ? { ...time, ...checks, labelChecks: estimate.labelChecks }
-        : { ...time, ...checks };
+      const known = {
+        ...time,
+        ...checks,
+        ...(estimate?.labelChecks ? { labelChecks: estimate.labelChecks } : {}),
+        ...(estimate?.evaluationSample ? { evaluationSample: estimate.evaluationSample } : {}),
+      };
       if ('boxesPerClass' in counts) {
         return {
           ...(estimate?.initializationWarning
@@ -1438,6 +1447,25 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         `/projects/${projectId}/jobs/${encodeURIComponent(searchId)}/cancel`,
       );
     },
+    unseen: {
+      preview(projectId, models) {
+        const params = new URLSearchParams({ first: models[0]!, second: models[1]! });
+        return http.get<UnseenPreview>(`/projects/${projectId}/models/unseen?${params}`);
+      },
+      compare(projectId, body, wait) {
+        return settleEvaluation(
+          http,
+          projectId,
+          `/projects/${projectId}/models/unseen`,
+          body,
+          pollMs,
+          wait,
+        );
+      },
+      stop(projectId, body) {
+        return http.post(`/projects/${projectId}/models/unseen/stop`, body);
+      },
+    },
     compareModels(projectId, modelIds, onWait) {
       return settleEvaluation<ModelComparison>(
         http,
@@ -1510,6 +1538,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         throw new ApiError('inspection_policy_changed', R.modelChanged);
       const {
         evaluationFacts,
+        evaluationFiles,
         inputFormatBlocked,
         modelDisplayName,
         regionLostInTraining,
@@ -1518,6 +1547,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       } = raw as Pick<
         Results,
         | 'evaluationFacts'
+        | 'evaluationFiles'
         | 'inputFormatBlocked'
         | 'modelDisplayName'
         | 'regionLostInTraining'
@@ -1532,6 +1562,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...said,
         selection,
         ...(unreadResults && { unreadResults }),
+        evaluationFiles,
         score: null,
         headline: { before: '', highlight: '', after: '' },
         facts: [],
@@ -1569,6 +1600,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         return {
           ...said,
           selection,
+          evaluationFiles,
           ...detectionResults(ev, dataset, passEvidence?.reason, (m) => ({
             id: m.photoId,
             file: m.name,
@@ -1651,6 +1683,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         selection,
         evaluationFacts,
         ...(unreadResults && { unreadResults }),
+        evaluationOrientation: (raw as ServerEvaluation).evaluationOrientation,
+        evaluationFiles,
+        evaluationRequired: (raw as ServerEvaluation).evaluationRequired,
       };
     },
 
@@ -1929,10 +1964,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         throw e;
       }
     },
-    inspectionViewUrl(projectId, runId, rowId, part, overlay) {
+    inspectionViewUrl(projectId, runId, rowId, part, overlay, content) {
       const path = part === 'base' ? 'base.jpg' : `${part.level}/${part.col}/${part.row}.jpg`;
+      const query = new URLSearchParams({ colour: '444' });
+      if (overlay) query.set('overlay', 'true');
+      if (content) query.set('content', content);
       return http.url(
-        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/view/${path}?colour=444${overlay ? '&overlay=true' : ''}`,
+        `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/photos/${rowId}/view/${path}${query.size ? `?${query}` : ''}`,
       );
     },
     inspectionCsvUrl(projectId, runId) {
@@ -1980,7 +2018,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         `/projects/${encodeURIComponent(projectId)}/models/${encodeURIComponent(modelId)}/evaluation-charts`,
       );
     },
-    explanation: (url) => http.get<Explanation>(url.replace(/^\/api\/v2(?=\/)/, '')),
+    explanation: httpExplanation(http),
     routingForecast: (projectId, modelId) =>
       http.get<RoutingForecast>(
         `/projects/${encodeURIComponent(projectId)}/models/${encodeURIComponent(modelId)}/routing-forecast`,

@@ -9,6 +9,7 @@ import type {
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
+  UpgradeComparisons,
   UpgradeReadiness,
 } from './generated';
 
@@ -17,7 +18,8 @@ import type {
  * 서버 계약: GET /server/pretrained, POST /server/pretrained/{recipe}/uploads,
  * PUT /server/pretrained/uploads/{id}?offset=, POST …/complete, POST /server/pretrained/{recipe}/approval,
  * GET /server/admin-summary, GET /server/backups, /server/backups/controls·start·keep·drill,
- * /server/copy-retention, GET /server/copy-reports, /server/upgrade-readiness.
+ * /server/copy-retention, GET /server/copy-reports, /server/upgrade-readiness, GET /server/upgrade-comparisons,
+ * POST /server/upgrade-comparisons/{id}/approval, PUT /projects/{id}/upgrade-reference.
  */
 export type {
   AdminSummary,
@@ -30,6 +32,7 @@ export type {
   PendingUpload,
   PretrainedFile,
   PretrainedFiles,
+  UpgradeComparisons,
   UpgradeReadiness,
 };
 
@@ -64,6 +67,16 @@ export interface SetupApi {
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
   getBackups(): Promise<BackupOverview>;
+  /** 관리자 전용. 업그레이드 전후 판정 대조 보고서, 대조에 쓸 기준 자료, 되돌리기용 사본. */
+  getUpgradeComparisons(): Promise<UpgradeComparisons>;
+  /** 관리자 전용. 전환을 막은 보고서의 항목만 승인한다. 비밀번호를 다시 확인한다. */
+  approveUpgradeComparison(
+    reportId: string,
+    reason: string,
+    password: string,
+  ): Promise<UpgradeComparisons>;
+  /** 관리자 전용. runId가 null이면 최근 판정한 사진으로 되돌린다. */
+  setUpgradeReference(projectId: string, runId: string | null): Promise<UpgradeComparisons>;
   /** 아래는 모두 관리자 전용이며 비밀번호가 있는 요청은 서버가 본인 확인을 다시 한다. */
   getBackupControls(): Promise<BackupControls>;
   /** 예약 백업과 같은 작업을 시작한다. 응답한 뒤 서버가 멈춘다. */
@@ -83,4 +96,6 @@ export interface SetupApi {
   runUpgradeCheck(): Promise<UpgradeReadiness>;
   /** 관리자 전용. 출력 폴더마다 마지막 점검에서 지운 사본과 남긴 사본 */
   getCopyReports(): Promise<CopyReports>;
+  /** 한 번에 지울 사본이 많아 멈춘 정리를 계속한다. `count`: 화면에서 확인한 장수 */
+  confirmCopyRemoval(password: string, name: string, count: number): Promise<CopyReports>;
 }

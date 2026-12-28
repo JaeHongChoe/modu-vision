@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
 import { operationStamp } from '../src/domain/operationTime';
 
-test.use({ timezoneId: 'Asia/Seoul' });
+test.use({ timezoneId: 'America/New_York' });
 
 test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡기·판정 충돌과 되돌리기를 구분한다', async ({
   page,
@@ -102,7 +102,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     const fail = review.getByRole('button', { name: '불합격으로 확정', exact: true });
     const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
     await expect(review.getByRole('alert')).toContainText('사진');
-    await expect.soft(review).toContainText('서버 시간대 ' + timeZone);
+    await expect.soft(review).toContainText('현장 시간대 ' + timeZone);
     await expect.soft(review).toContainText(stamp!);
     await expect(fail).toBeDisabled();
     await expect(pass).toBeDisabled();
@@ -111,7 +111,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
     await review.getByRole('button', { name: '대기 목록 보기' }).click();
     const pending = page.getByRole('dialog', { name: '라인 확인 대기 목록' });
     await expect(pending).toContainText('부품 번호 2981');
-    await expect.soft(pending).toContainText('서버 시간대 ' + timeZone);
+    await expect.soft(pending).toContainText('현장 시간대 ' + timeZone);
     await expect
       .soft(pending.getByRole('row').filter({ hasText: '부품 번호 2981' }))
       .toContainText(stamp!);

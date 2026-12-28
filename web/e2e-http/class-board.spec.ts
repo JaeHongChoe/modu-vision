@@ -332,6 +332,30 @@ for (const viewport of SIZES)
       await shot(page, 'c-undone');
     });
 
+    test('이름표를 되돌리면 사진 목록을 다시 읽는 중에도 바로 알린다', async ({ page }) => {
+      const id = await project('이름표 되돌리기 알림', ['긁힘', '양품'], 12);
+      await moveAllToGood(page, id);
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const photos = `**/projects/${id}/photos?*`;
+      await page.route(photos, async (route) => {
+        await released;
+        await route.fallback();
+      });
+      try {
+        const reading = page.waitForRequest(photos);
+        await page.getByRole('button', { name: '되돌리기' }).click();
+        await reading;
+        await expect(page.getByText('사진 12장의 이름표를 되돌렸습니다.')).toBeVisible();
+        await shot(page, 'undo-while-reading');
+      } finally {
+        release();
+      }
+      expect(new Set(Object.values(await labels(id)))).toEqual(new Set([null]));
+    });
+
     test('옮긴 뒤에 다른 사람이 바꾼 사진은 되돌리지 않고 수를 말한다', async ({ page }) => {
       const id = await project('일부만 되돌리기', ['긁힘', '양품'], 12);
       await page.goto(`/p/${id}/data`);

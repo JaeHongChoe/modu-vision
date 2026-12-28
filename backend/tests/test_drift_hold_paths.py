@@ -37,7 +37,7 @@ NOTE = "카메라와 조명을 점검했습니다."
 
 def stored_allowance(monkeypatch):
     """A stored evaluation that allows the operating model to pass by itself (designation.pass_criterion)."""
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 10_000, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 10_000, "missed": 0})
 
 
 def hold(project, model="model"):
@@ -68,9 +68,9 @@ def test_the_pass_criterion_with_a_hold_never_allows_what_it_would_not_allow_wit
     rng = random.Random(7)
     for _ in range(3000):
         model = rng.choice(["a", "b", None])
-        state = dict(activeModelId=rng.choice(["a", "b", None]), normalLabelRequired=rng.random() < .1,
+        state = dict(photoLabels=[], activeModelId=rng.choice(["a", "b", None]), normalLabelRequired=rng.random() < .1,
                      autoPassMinimumDefects=rng.choice([30, 40, 60]))
-        facts = rng.choice([None, dict(defects=rng.randint(0, 80), missed=rng.choice([0, 0, 1]))])
+        facts = rng.choice([None, dict(split="test", defects=rng.randint(0, 80), missed=rng.choice([0, 0, 1]))])
         free = designation.pass_criterion(state, model, facts)
         held = designation.pass_criterion(dict(state, driftHold=dict(modelId=rng.choice(["a", "b"]))), model, facts)
         assert held["rule"] in ("held", free["rule"])
@@ -156,12 +156,12 @@ def test_the_hold_stops_folder_passes_through_the_upgrade_check_and_release_chan
 def line_request(project, monkeypatch, data, key, decision):
     """One line request recorded through ``record_line`` (the same as ``test_crosscheck_paths.line_pass``, with
     its own decision id): open field evidence, so without a hold the product answers with an automatic pass."""
-    from backend.api.v2 import model_manifests
+    from backend.api.v2 import model_binding, model_manifests
     from backend.tests.test_field_evidence import config, seed_catches
     from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
     with decision_records.connection(store.v2_dir(project)) as db:
@@ -176,6 +176,9 @@ def line_request(project, monkeypatch, data, key, decision):
                 overrideHistory=[], policy=dict(fieldConfig=cfg), regions=[], reasons=["OK"], verdict="합격",
                 fieldScoreValid=True, wouldPass=True, modelVerdict="OK", score=.99, **judged_by(project, "model"))
     state = store.metadata(project)[0]
+    # What judged it, as ``line_inference.evaluate`` writes it: a pass that does not say so is held at every exit.
+    item.update(modelFingerprint=model_binding.load(project, "model").digest,
+                designationRevision=len(designation.history(state)))
     line_inference.record_line(project, item, key, data=data, normal_revision=state.get("normalRevision", 0),
                                rule_revision=state.get("passRuleRevision", 0),
                                region_revision=line_inference._region_revision(state), wait_limit=None, deadline=None,

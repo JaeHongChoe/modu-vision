@@ -63,16 +63,18 @@ def enqueue(db, body):
                (json.dumps(body, ensure_ascii=False),))
 
 
-def changed(db, active):
+def changed(db, active, unavailable=()):
     """Would ``queue`` write anything? Asked every few seconds of every project, so before the write lock is taken."""
     prior = {(kind, identifier): last for kind, identifier, last in
              db.execute("select kind,id,last_photo from mes.mail_active")}
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return bool(prior)
+    for key in unavailable:
+        prior.pop(key, None)
     return prior != {key: last for key, (last, _) in active.items()}
 
 
-def queue(db, active, names=None):
+def queue(db, active, names=None, unavailable=frozenset()):
     """Mail each newly active condition once; forget conditions that ended (they may alert again)."""
     if not db.execute("select 1 from mes.mail_route").fetchone():
         db.execute("delete from mes.mail_active")
@@ -80,7 +82,7 @@ def queue(db, active, names=None):
     names = names or {}
     prior = {(kind, identifier): last for kind, identifier, last in
              db.execute("select kind,id,last_photo from mes.mail_active")}
-    for key in prior.keys() - active.keys():
+    for key in prior.keys() - active.keys() - unavailable:
         db.execute("delete from mes.mail_active where kind=? and id=?", key)
     for key, (last_photo, body) in active.items():
         if key in prior and prior[key] == last_photo:
@@ -128,6 +130,7 @@ def readmit(db, now):
 # --- message -------------------------------------------------------------------------------------
 
 TITLES = {
+    "inspection_on_cpu": "검사 판정 장치 변경",
     "input_stopped": "검사 입력 중지",
     "frozen_camera": "카메라 멈춤 의심",
     "backup_failed": "예약 백업 실패",
@@ -135,6 +138,9 @@ TITLES = {
     "low_disk_space": "저장 공간 부족",
     "daily_rejections": "오늘 검사 불합격 비율 높음",
     "certificate_ending": "서버 인증서 만료",
+    "copies_confirm": "검사 사본 정리 확인 필요",
+    "copies_not_written": "검사 사본 저장 대기",
+    "backups_unreadable": "최근 백업을 읽을 수 없음",
     "designation_removed": "운영 모델 지정 해제",
     "model_files_changed": "운영 모델 파일 변경",
     "drift_alert": "현장 판정 변화 감지",
@@ -146,6 +152,7 @@ TITLES = {
     "test": "시험 메일",
 }
 ACTIONS = {
+    "inspection_on_cpu": "서버 관리자에게 GPU 상태 확인을 요청하십시오.",
     "daily_rejections": "운영 → 현황에서 오늘 검사한 사진의 불합격 수를 확인하고 촬영 조건과 모델을 점검하십시오.",
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
     "frozen_camera": "운영 → 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
@@ -153,6 +160,9 @@ ACTIONS = {
     "backup_overdue": "예약 백업이 동작하는지 서버 관리자에게 확인을 요청하십시오.",
     "certificate_ending": "서버에서 새 인증서로 바꾸고 서비스를 다시 시작하십시오. 사용 설명서의 ‘Windows PC에서 접속하기’ 3절에 순서가 있습니다.",
     "low_disk_space": "관리 → 저장 공간에서 사용량을 확인하고 공간을 확보하십시오.",
+    "copies_confirm": "관리 → 저장 공간의 검사 사본 정리에서 서버 날짜와 장수를 확인하고 답하십시오. 답할 때까지 사본을 지우지 않습니다.",
+    "copies_not_written": "출력 폴더가 있는 디스크의 연결과 여유 공간을 확인하십시오. 검사 입력이 중지되었으면 운영 → 현황에서 재개하십시오. 사본을 모두 저장하면 상태가 끝납니다.",
+    "backups_unreadable": "관리 → 저장 공간의 백업에서 읽을 수 없는 백업의 이름을 확인하고 새 백업을 실행하십시오.",
     "designation_removed": "운영 → 모델에서 운영 모델을 다시 지정하기 전까지 자동 판정이 멈춥니다.",
     "model_files_changed": "파일이 바뀐 이유를 확인하고 운영 → 현황에서 운영 모델을 다시 지정하십시오. 그때까지 들어오는 사진은 모두 재검으로 갑니다.",
     "drift_alert": "운영 → 변화 감지에서 해당 날짜의 근거 사진을 확인하십시오.",
@@ -245,7 +255,7 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
             lines.append(f"예상 사진 간격: {int(body['expectedIntervalSeconds'])}초")
     if kind == "drift_alert":
         metric = body.get("metric")
-        zone = f" (서버 시간대 {_plain(body['timeZone'], 64)})" if body.get("timeZone") else ""
+        zone = f" (현장 시간대 {_plain(body['timeZone'], 64)})" if body.get("timeZone") else ""
         lines.append(f"날짜: {_plain(body.get('day', ''), 20)}{zone}")
         lines.append(f"항목: {DRIFT_METRICS.get(metric, _plain(metric or '', 40))}")
         lines.append(f"값: {_percent(body.get('value'))} (허용 범위 {_percent(body.get('threshold'))} 이하)")

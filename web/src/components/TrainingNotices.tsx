@@ -121,7 +121,7 @@ export function FailureReason({
   return (
     <div className="stack-sm training-cause">
       <p>
-        <b>{next ? S.causeLabel : S.nextLabel}</b> {failureReason(failure)}
+        <b>{next ? S.causeLabel : S.nextLabel}</b> {failureReason(failure, admin)}
       </p>
       {next && (
         <p>

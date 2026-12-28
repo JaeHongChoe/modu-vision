@@ -182,9 +182,10 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     split: 'val' | 'test';
     orientedMetrics: { photos: number; budgets: { budget: number; angleMedian: number | null }[] };
   }>(`/projects/${id}/models/${model}/results`);
-  expect(server.split).toBe('val');
+  expect(server.split).toBe('test');
+  expect(server.orientedMetrics.photos).toBe(6);
   const panel = page.getByRole('heading', { name: '회전 박스 지표' }).locator('xpath=..');
-  await expect(panel).toContainText(`검증 사진 ${server.orientedMetrics.photos}장`);
+  await expect(panel).toContainText(`시험 사진 ${server.orientedMetrics.photos}장`);
   await expect(panel).not.toContainText('검사 정책의 점수 하한');
   await expect(page.getByText('비교하려면 학습을 한 번 더 진행하십시오.')).toBeVisible();
   await expect(page.getByRole('button', { name: '학습 기록과 비교' })).toHaveCount(0);
@@ -251,7 +252,7 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     for (const count of await counts.all()) {
       expect((await count.boundingBox())!.y).toBeGreaterThan(zoneBottom);
     }
-    // 검증 사진 10장(두 줄)은 점수까지 한 번에 보인다.
+    // 검증 사진 6장은 점수까지 한 번에 보인다.
     expect(
       await chart.locator('.tp-cost-photos').evaluate((e) => e.scrollHeight <= e.clientHeight),
     ).toBe(true);
@@ -398,7 +399,13 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
   ).toBeDisabled();
   await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
-  await expect(dialog.getByTestId('routing-forecast')).toContainText('사전 학습을 지원하지 않아');
+  await expect(dialog).not.toContainText('평가 사진의 불량 중 0장이 합격 후보입니다');
+  const forecast = dialog.getByTestId('routing-forecast');
+  // 지정할 수 없는 이유는 창 전체에서 한 번만 말한다.
+  await expect(dialog.getByText(/사전 학습을 지원하지 않아/)).toHaveCount(1);
+  await expect(forecast.locator('p').first()).toContainText(
+    '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.',
+  );
   await expect(dialog).not.toContainText(/가장 빠른 방법|사유를 적으십시오|파일을 등록한 뒤/);
   expect(errors).toEqual([]);
 });

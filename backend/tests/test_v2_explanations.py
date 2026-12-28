@@ -399,6 +399,8 @@ def test_frozen_family_maps_find_known_defects(tmp_path, backbone, family):
     script = Path(__file__).resolve().parents[1] / "engine" / "frozen_classifier_fit.py"
     subprocess.run([os.environ["MODU_ANOMALY_PYTHON"], "-I", str(script), str(recipe)], check=True, timeout=900,
                    env=dict(os.environ, MODU_ANOMALY_WEIGHTS=str(weights / filename)))
+    options = json.loads((recipe.parent / "model_meta.json").read_text(encoding="utf-8"))["trainingOptions"]
+    assert options["temperatureAtBound"] == (abs(np.log(options["temperature"])) >= 3 - 1e-5)
     model = Classifier(recipe.parent)
     hits, chances = [], []
     for seed in range(40):

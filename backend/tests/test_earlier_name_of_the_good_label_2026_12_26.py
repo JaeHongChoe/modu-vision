@@ -3,7 +3,6 @@
 The good label 정상 was called FINE once, before any model knew it. Then a defect label gets the name Fine. A model that is
 trained after that says "Fine" of a defect. Each case ends with the classes that count as good, the criterion and every door.
 The stand-ins are those of ``test_names_of_deleted_labels_2026_12_25``."""
-import json
 from collections import Counter
 from pathlib import Path
 
@@ -14,7 +13,7 @@ from backend.api.v2 import inspection, missed_evidence, model_manifests, store, 
 from backend.engine.getitune_runtime import Classifier
 from backend.tests.stored_answers import classified
 from backend.tests.test_api_v2 import move_photos, photos
-from backend.tests.test_names_of_deleted_labels_2026_12_25 import CRACK, DOORS, MODEL, refused, site  # noqa: F401
+from backend.tests.test_names_of_deleted_labels_2026_12_25 import CRACK, DOORS, MODEL, evaluated_classifier, refused, site  # noqa: F401
 
 OLD, SCRATCH, GOOD = "양품", "긁힘", "정상"
 REJECTED = dict.fromkeys(DOORS, "NG")
@@ -55,8 +54,8 @@ def train(place, scratch, missed):
     result.update(usedForSelection=False, evaluatedAt="2026-12-26T00:00:00+00:00", predictionRows=[
         dict(photoId=photo, name=name(photo), truth=truth, prediction=said, confidence=.99) for photo, truth, said in answers])
     root = Path(project["models_dir"]) / MODEL
-    (root / "model_meta.json").write_text(json.dumps(dict(classes=classes, passGate=dict(cutoff=.9, normalClass=GOOD))), encoding="utf-8")
-    (root / "validation_scores.json").write_text(json.dumps([(truth, said, .99) for _, truth, said in answers]), encoding="utf-8")
+    evaluated_classifier(root, dict(classes=classes, passGate=dict(cutoff=.9, normalClass=GOOD)),
+                         [(truth, said, .99) for _, truth, said in answers], result)
     with store.edit_job(project, MODEL) as entry:
         for key in ("frozenResults", "resultSummary", "passEvidence", "evaluations"):
             entry.pop(key, None)

@@ -100,6 +100,9 @@ LINE_RECOVERED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.
 # A pass of a person on a line record: at each start those are derived again whose own history does not support it.
 LINE_GOOD = ("json_extract(body,'$.source')='api' and json_extract(body,'$.humanVerdict')='OK' "
              "and json_extract(body,'$.verdict')='합격'")
+# Only an inspected photo with a person's word can be missing from the inspection index.
+INSPECTED = """case when json_valid(body) then json_extract(body,'$.source') in ('run','watch')
+               and json_extract(body,'$.humanVerdict') is not null end"""
 # Every photo record that still says it took a pass over from another record (``end_carried_passes``).
 PHOTO_REPEAT = ("json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.decisionSourceRun') is not null "
                 "and json_extract(body,'$.verdict') not in ('불합격','재검')")
@@ -108,7 +111,7 @@ REQUEST_SECONDS = 1   # how long a request waits for an inspection that is busy 
 RETRY_SECONDS = 5
 LOOK_SECONDS = .25    # how long a question waits for an inspection file that is being written
 _built = set()   # project stores whose index was read from the inspections by this process
-_empty = set()   # those of them that had no inspection and no ledger: there is nothing to write down (``born``)
+_empty = set()   # those that had no judgement and no ledger: there is nothing to write down (``born``)
 _stale = set()   # stores where an inspection disagreed with the index: it is read again before its next use
 _dirty = set()   # stores with repeats still waiting to be returned
 _open = {}       # stores with a decision that queued repeats and has not yet returned them itself
@@ -125,11 +128,15 @@ FAILURES = 2     # so many, and the project counts as one that did not start (``
 # How long the service start waits for one project's check. An ordinary start needs a few hundredths of a
 # second per project. The first start after an upgrade or a restore reads every inspection again, which
 # takes seconds per 100,000 inspected photos: the service then starts and the project answers "not ready".
-START_WAIT_SECONDS = 3.0
+START_WAIT_SECONDS = 1.5
+LINE_WAIT_SECONDS = .5
+_inspection_only = set()
 CHECK_RUNNING = "upgrade_check_running"
 CHECK_MESSAGE = ("업그레이드 확인을 진행하는 중입니다. 이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다 "
                  "(검사 기록 {done}/{total}건). 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않습니다. "
                  "잠시 뒤 다시 시도하십시오.")
+START_MESSAGE = ("서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. "
+                 "확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.")
 CHECK_FAILED = "upgrade_check_failed"
 CHECK_FAILED_MESSAGE = ("이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다. 대조를 마칠 때까지 검사와 판정을 표시하지 않습니다. "
                         "잠시 뒤 다시 시도하고, 계속되면 서버 관리자에게 알리십시오.")
@@ -217,6 +224,7 @@ def schema(db):
             db.execute(f"create index if not exists mes.decisions_line_rejected on decisions(id) where {LINE_REJECTED}")
             db.execute(f"create index if not exists mes.decisions_line_recovered on decisions(id) where {LINE_RECOVERED}")
             db.execute(f"create index if not exists mes.decisions_line_good on decisions(id) where {LINE_GOOD}")
+            db.execute(f"create index if not exists mes.decisions_inspected_words on decisions(id) where {INSPECTED}")
             db.execute(f"create index if not exists mes.decisions_photo_repeat on decisions(id) where {PHOTO_REPEAT}")
         except sqlite3.OperationalError:
             # A record that cannot be read as JSON. The same records are then found by reading them all.
@@ -225,7 +233,7 @@ def schema(db):
 
 
 def born(db, directory):
-    """In the transaction that makes a ledger. The comparison of a project without inspections and without a ledger writes
+    """In the transaction that makes a ledger. The comparison of a project without judgements and without a ledger writes
     nothing down, so the ledger that is made later says it here: all its records are this version's, and the next start
     does not take them for an earlier one's."""
     with _guard:
@@ -1521,10 +1529,14 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
 
 def _follow_word(db, project, item, out, acted):
     """The record's word on its picture, and what that takes back elsewhere: repeats of a pass on the same picture
-    and the passes people gave to it."""
+    and the passes people or a model gave to it."""
     pixels = keep_line_word(db, item, out, acted)
-    if pixels and _queue_unsupported(db, project, None, None, pixels, None, lambda: _deleted(project)):
-        _queued(project)
+    if pixels:
+        from . import live_copies
+
+        if _queue_unsupported(db, project, None, None, pixels, None, lambda: _deleted(project)):
+            _queued(project)
+        live_copies.line_word_changed(project, db, pixels)
 
 
 def settle_line(db, project, item, *, deleted=(), contradicted=False, alert=True, source=None, task=None):
@@ -2002,6 +2014,8 @@ def follows(project, run, ledger, *, waits=()):
         asked = _behind.setdefault(_key(project), set())
         if (found := (run, marks and marks[0], noted)) not in asked:   # once for each difference: it can stay
             asked.add(found)
+            if _key(project) in _built:
+                _inspection_only.add(_key(project))
             _built.discard(_key(project))
     return record_recovery.BEHIND
 
@@ -2299,8 +2313,14 @@ def ledger_exchanged(directory):
 def ask_again(directory, what, *, read=False):
     """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes.
     ``read``: ``what`` is an inspection, which it reads again although its mark did not move."""
+    from . import evidence_check
     key = str(directory)
     with _guard:
+        if what in ("ledger", "text"):
+            _inspection_only.discard(key)
+            evidence_check.cancel(directory)
+        elif key in _built:
+            _inspection_only.add(key)
         _built.discard(key)
         _behind.setdefault(key, set()).add((what, None))
         if read:
@@ -2346,7 +2366,7 @@ def require_compared(project):
 
 def _refuse():
     state = dict(done=0, total=0)
-    raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state), details=state)
+    raise ApiV2Error(503, CHECK_RUNNING, START_MESSAGE, details=state)
 
 
 def _require_for_pass(db, item):
@@ -2360,7 +2380,7 @@ def _require_for_pass(db, item):
         _refuse()
 
 
-def compare(project):
+def compare(project, *, line=False):
     """A request needs a project this process has not compared yet, or has to compare again (the check of the service
     start was interrupted or failed, or an inspection disagreed with the index). One background thread does it, however
     many requests ask. The request waits for it here, for at most ``START_WAIT_SECONDS`` from its start: an
@@ -2382,7 +2402,8 @@ def compare(project):
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        running[0].join(max(0, running[1] - time.monotonic()))
+        until = running[1] - (max(0., START_WAIT_SECONDS - LINE_WAIT_SECONDS) if line else 0)
+        running[0].join(max(0, until - time.monotonic()))
         return True
     return False
 
@@ -2412,16 +2433,16 @@ def _compare(project, key):
             unstarted.failed(project["project_dir"], project, failed[1])
 
 
-def require_ready(project, *, named=False):
+def require_ready(project, *, named=False, line=False):
     """No request of a project is answered from records that are still being compared with its inspections
     (the first start after an upgrade or a restore can take a while): it is told to come back, with how far
     the check is. While the comparison cannot be done, nothing is answered either. ``named``: a request outside the
     project's own paths (the home summary) also names it."""
     if ready(project) or not store.v2_dir(project).is_dir():
         return
-    compare(project)
+    compare(project, line=line)
     with _guard:
-        state = dict(_checking.get(_key(project)) or ())   # also when a route on the event loop could not wait
+        progress = dict(_checking.get(_key(project)) or ())   # also when a route on the event loop could not wait
         _, exc = _failed.get(_key(project), (None, None))
     if ready(project):
         return
@@ -2430,9 +2451,9 @@ def require_ready(project, *, named=False):
     if isinstance(exc, sqlite3.OperationalError) and "disk is full" in str(exc).lower():
         from .lifecycle import DISK_MESSAGE
         raise ApiV2Error(507, "disk_nearly_full", DISK_MESSAGE) from exc
-    if state:
-        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state),
-                         details=dict(state, project=project["id"]) if named else state)
+    if progress:
+        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**progress) if progress["total"] else START_MESSAGE,
+                         details=dict(progress, project=project["id"]) if named else progress)
     if isinstance(exc, ApiV2Error):
         raise exc
     raise ApiV2Error(503, CHECK_FAILED, CHECK_FAILED_MESSAGE) from exc
@@ -2474,6 +2495,8 @@ def ensure(project, *, stop=None, announce=False):
             return
         with _guard:
             full = key in _stale
+            verify = full or key not in _inspection_only
+            _inspection_only.discard(key)
             _stale.discard(key)
             named = _read_again.pop(key, set())   # what a refused act names from here on is asked of the next comparison
         # A preview writes nothing of its own. The comparison is no part of what it previews: every request owes it.
@@ -2495,6 +2518,7 @@ def ensure(project, *, stop=None, announce=False):
                 gaps = ()
                 if (store.v2_dir(project) / decision_records.FILE).is_file():
                     with decision_records.connection(store.v2_dir(project)) as db:
+                        decision_records.field_evidence.recovered(db)
                         gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
                 pending = None
                 try:
@@ -2505,7 +2529,12 @@ def ensure(project, *, stop=None, announce=False):
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
                     db.execute("begin immediate")
-                    decision_records.field_evidence.finish(db)
+                    from . import evidence_check
+                    check = decision_records.field_evidence.finish(db, verify=verify)
+                if check:
+                    evidence_check.start(store.v2_dir(project), check, stop)
+                elif verify:
+                    evidence_check.completed(store.v2_dir(project))
             if pending:
                 full, named = False, pending.runs
                 with _guard:
@@ -2550,11 +2579,9 @@ def index_gaps(db, deleted=()):
     pictures of a photo (JR2); a ledger row that could not be read is
     not written again yet, or a reject cannot be linked to its picture yet (``record_recovery``). One pass over the
     ledger. A record that cannot be read says nothing here: ``record_recovery.set_aside`` named its inspection."""
-    found = {run for (run,) in db.execute("""
+    found = {run for (run,) in db.execute(f"""
         select distinct json_extract(d.body,'$.runId')
-        from (select case when json_valid(body) then body end as body from mes.decisions) d
-        where json_extract(d.body,'$.source') in ('run','watch')
-          and json_extract(d.body,'$.humanVerdict') is not null
+        from mes.decisions d where {INSPECTED}
           and json_extract(d.body,'$.decisionSourceRun') is null
           and json_extract(d.body,'$.verdict') != '재검'
           and (coalesce(json_type(d.body,'$.overrideHistory'),'null')='null' or json_extract(d.body,'$.overrideHistory')='[]'
@@ -2873,7 +2900,16 @@ def start_check(project, *, stop=None, wait=None):
     reading. The service then starts without waiting for it, and the project answers ``require_ready``
     until the thread ends. What the comparison raised is raised here, and kept in ``failure`` of the thread: a project
     whose records cannot be compared did not start."""
+    from . import evidence_check
+    folder = store.v2_dir(project)
+    previous = evidence_check.proof_thread(folder)
+    if previous and previous.stop and previous.stop():
+        # A second service in the same process must resume the interrupted proof.
+        ask_again(folder, "ledger")
     left = threading.Event()
+    key = _key(project)
+    with _guard:
+        _checking[key] = dict(done=0, total=0)
 
     def run():
         try:
@@ -2884,6 +2920,10 @@ def start_check(project, *, stop=None, wait=None):
             thread.failure = exc
             if left.is_set():   # nobody may ask for it any more (a project without inspections)
                 logging.getLogger(__name__).error("The comparison of the project %s at its start failed", project["id"], exc_info=exc)
+
+        finally:
+            with _guard:
+                _checking.pop(key, None)
 
     thread = threading.Thread(target=run, name="CarriedStartCheck", daemon=True)
     thread.failure = None
@@ -2916,9 +2956,10 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
     from . import ledger_mark
+    empty = not os.path.lexists(directory / decision_records.FILE) and not ledger_mark.expected(project, directory, roots)
     with _guard:
         _empty.discard(str(directory))
-        if not roots and not (directory / decision_records.FILE).is_file() and not (directory / ledger_mark.FILE).exists():
+        if empty:
             _empty.add(str(directory))
             return   # nothing to compare and nothing to store: no ledger is made
     with decision_records.connection(directory) as db:

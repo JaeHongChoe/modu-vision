@@ -2,7 +2,6 @@
 
 To record a file takes many times as long as to move it. That is done in turns, in threads of its own, and the follow-up loop
 goes on to the next project after a bounded time whatever is still to be done for this one."""
-import os
 import threading
 import time
 
@@ -65,16 +64,16 @@ def plants(line, monkeypatch):  # noqa: F811
 
 def events_of(monkeypatch, plants):
     """In their order: which project's file left, and which project's files were recorded."""
-    events, replace, together = [], os.replace, copies._record_left
+    events, replace, together = [], copies._rename, copies._record_left
     names = {path.name for plant in plants for path in plant.files}
 
-    def renamed(source, target, **kwargs):
-        found = replace(source, target, **kwargs)
+    def renamed(source, src_dir_fd, target, dst_dir_fd, file=None):
+        found = replace(source, src_dir_fd, target, dst_dir_fd, file)
         if source in names:
             events.append("out")
         return found
 
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     monkeypatch.setattr(copies, "_record_left", lambda project, rows: events.append("recorded") or together(project, rows))
     return events
 

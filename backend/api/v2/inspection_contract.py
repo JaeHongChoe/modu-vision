@@ -128,6 +128,9 @@ class InspectionPhoto(BaseModel):
     rejectedBefore: bool = False
     # What the person asking said about this photo themselves, while it waits for a person. Never anybody else's word.
     ownEarlierVerdict: Literal["OK", "NG"] | None = None
+    # A decision on a photo the model itself sent to a person was taken back: it is the model's re-check again, with the
+    # model's reason. Absent for every other re-check, also for one whose first opinion this reader is not told.
+    undoneToRecheck: bool | None = None
     # A disagreement the photo waits on (``verdicts`` rule 2): the decision that keeps its weight and the
     # other person's opinion (None when that was an undo or a second person's check). A manager settles it.
     disputedDecision: str | None = None

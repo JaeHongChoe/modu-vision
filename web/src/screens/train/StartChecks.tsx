@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type {
+  Dataset,
   DesignationBlocker,
   DuplicateConflicts,
   LargePhotoEstimate,
   TrainingFromNothing,
 } from '../../api/types';
-import { useCanAdminister } from '../../api';
+import type { EvaluationSample, HeldOutOutlook } from '../../api/generated';
+import { useCanAdminister, usePhotoEvaluationSample } from '../../api';
 import { modelName } from '../../domain/modelNames';
+import { train as M } from '../../messages';
 import { startChecks as C } from '../../messages.startChecks';
 import { rounds as R } from '../../messages.rounds';
 
@@ -93,6 +96,81 @@ export function DesignationBlockerNote({
         {blocker.message} {blocker.howToRegister}
       </p>
     </div>
+  );
+}
+
+/**
+ * 첫 학습 전: 지금 비율로 시험 사진이 되는 불량 수와 자동 합격에 필요한 수, 모아야 할 전체 불량 수, 그 수를 채우는 비율과 그 대가.
+ * 서버가 사진을 나눌 규칙으로 계산한 수만 적고 권하지 않는다 (splits.held_out_outlook).
+ * 첫 학습 뒤 시험 불량이 모자라면 서버가 정한 문장을 그대로 보인다. 결과 화면의 자동 합격 조건과 같은 문장이다.
+ */
+export function HeldOutNote({
+  outlook,
+  anomaly,
+  settingsPath,
+}: {
+  outlook: HeldOutOutlook | null | undefined;
+  anomaly: boolean;
+  settingsPath?: string;
+}) {
+  if (outlook?.notice)
+    return (
+      <p className="small" data-testid="held-out-note">
+        {outlook.notice}
+      </p>
+    );
+  if (!outlook?.changeable) return null;
+  const { now, enough, defects, minimum, need } = outlook;
+  const H = C.heldOut;
+  return (
+    <section className="stack-sm" aria-label={H.title} data-testid="held-out-note">
+      <p>
+        <b>{H.title}</b>
+      </p>
+      <p className="small">{H.now(now.testDefects, minimum)}</p>
+      {now.testDefects < minimum && need != null && (
+        <p className="small">
+          {now.ratios[2] === 0 && !anomaly
+            ? H.needAtDefault(need, minimum, defects)
+            : H.need(need, minimum, defects)}
+        </p>
+      )}
+      {enough ? (
+        <p className="small">
+          {H.enough(enough.ratios, enough.testDefects)}{' '}
+          {anomaly
+            ? H.anomalyPrice(
+                [now.trainPhotos, enough.trainPhotos],
+                [now.validationDefects, enough.validationDefects],
+              )
+            : H.price(now.trainDefects, enough.trainDefects)}
+        </p>
+      ) : (
+        now.testDefects < minimum && (
+          <p className="small">
+            {defects < minimum
+              ? H.tooFew(defects, minimum)
+              : H.noShare(defects, minimum, now.ratios[1] ?? 0)}{' '}
+            {H.general}
+          </p>
+        )
+      )}
+      {settingsPath && (
+        <Link className="link small" to={settingsPath} state={{ focusSplit: true }}>
+          {M.firstSplit}
+        </Link>
+      )}
+    </section>
+  );
+}
+
+/** 학습할 모델에 합격선을 정할 수 없으면 서버가 정한 한 문장을 시작 단추 앞에 적는다 (pass_line.py) */
+export function PassLineNote({ notice }: { notice: string | null | undefined }) {
+  if (!notice) return null;
+  return (
+    <p className="small warn-text" data-testid="pass-line-note">
+      {notice}
+    </p>
   );
 }
 
@@ -195,5 +273,32 @@ export function ShortScratchNote({ epochs, needed }: { epochs: number; needed: n
       <b>{R.scratch.shortTitle}</b>
       <p>{R.scratch.short(epochs, needed)}</p>
     </div>
+  );
+}
+
+export function PhotoEvaluationNote({
+  projectId,
+  dataset,
+  brief,
+}: {
+  projectId: string;
+  dataset: Dataset;
+  brief?: boolean;
+}) {
+  const sample = usePhotoEvaluationSample(projectId, dataset);
+  return <EvaluationNote sample={sample} brief={brief} />;
+}
+
+export function EvaluationNote({
+  sample,
+  brief,
+}: {
+  sample?: EvaluationSample | null;
+  brief?: boolean;
+}) {
+  if (!sample) return null;
+  const missing = sample.defects < sample.minimum || sample.good < sample.minimum;
+  return (
+    <p className={missing ? 'small warn-text' : 'small muted'}>{C.evaluation(sample, brief)}</p>
   );
 }

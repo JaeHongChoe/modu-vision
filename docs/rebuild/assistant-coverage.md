@@ -154,6 +154,9 @@
 | `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/models/unseen` | 직접 사용 | read | — | 구성원 | operate | 두 모델이 학습하지 않은 사진의 수와 판정 차이는 담당자가 비교 화면에서 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/models/unseen` | 직접 사용 | compute | — | 구성원 | operate | 두 모델이 학습하지 않은 사진의 수와 판정 차이는 담당자가 비교 화면에서 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/models/unseen/stop` | 직접 사용 | compute | — | 구성원 | operate | 두 모델이 학습하지 않은 사진의 수와 판정 차이는 담당자가 비교 화면에서 직접 확인합니다. |
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
 | `PATCH /api/v2/projects/{project_id}/models/{model_id}` | `describe_model` | write | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration` | `acceleration_status` | read | — | 구성원 | read | — |
@@ -301,6 +304,7 @@
 | `GET /api/v2/projects/{project_id}/trainings` | `training_history` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/trainings/{run_id}/curves` | `training_curves` | read | — | 구성원 | read | — |
 | `PUT /api/v2/projects/{project_id}/unnumbered-parts` | 직접 사용 | write | — | 구성원 | manage | 번호 없이 찍은 사진이 부품 하나에 한 장인지는 담당자가 화면에서 직접 확인합니다. |
+| `PUT /api/v2/projects/{project_id}/upgrade-reference` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 대조에 쓸 기준 자료는 관리자가 화면에서 직접 고정합니다. |
 | `POST /api/v2/sample-project` | 직접 사용 | direct | — | 구성원 | operate | 개인 연습용 샘플 프로젝트는 시작 화면에서 사용자가 직접 만듭니다. |
 | `GET /api/v2/server/admin-summary` | 직접 사용 | direct | — | 관리자 | admin | 관리 요약은 관리 화면 첫 화면에서 확인합니다. |
 | `GET /api/v2/server/backups` | 직접 사용 | direct | — | 관리자 | admin | 백업 기록은 관리 화면의 저장 공간에서 확인합니다. |
@@ -310,7 +314,9 @@
 | `PUT /api/v2/server/backups/keep` | 직접 사용 | direct | — | 관리자 | admin | 보관 개수를 줄이면 이전 백업이 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
 | `POST /api/v2/server/backups/start` | 직접 사용 | direct | — | 관리자 | admin | 백업은 서비스를 멈춥니다. 관리자가 비밀번호를 다시 입력하고 직접 시작합니다. |
 | `GET /api/v2/server/certificate` | 직접 사용 | direct | — | 관리자 | admin | 서버 인증서의 만료일은 관리 화면 첫 화면에서 확인합니다. |
+| `GET /api/v2/server/clock` | 직접 사용 | direct | — | 구성원 | read | 도우미는 프로젝트의 검사 날짜와 시간대를 operation_day로 조회합니다. |
 | `GET /api/v2/server/copy-reports` | 직접 사용 | direct | — | 관리자 | admin | 검사 사본의 정리 결과는 관리 화면의 저장 공간에서 확인합니다. |
+| `POST /api/v2/server/copy-reports/confirm` | 직접 사용 | direct | — | 관리자 | admin | 한 번에 많은 사본을 지웁니다. 관리자가 서버 날짜와 장수를 보고 비밀번호를 다시 입력해 직접 확인합니다. |
 | `GET /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 출력 사본의 보관 기한은 관리 화면의 저장 공간에서 확인합니다. |
 | `PUT /api/v2/server/copy-retention` | 직접 사용 | direct | — | 관리자 | admin | 보관 기한이 지난 사본은 지워집니다. 관리자가 비밀번호를 다시 입력하고 직접 바꿉니다. |
 | `GET /api/v2/server/disk-usage` | `server_disk_usage` | read | — | 관리자 | admin | — |
@@ -335,8 +341,10 @@
 | `POST /api/v2/server/pretrained/{recipe}/approval` | 직접 사용 | direct | — | 관리자 | admin | 사전 학습 파일의 승인 근거는 관리자가 직접 기록합니다. |
 | `POST /api/v2/server/pretrained/{recipe}/uploads` | 직접 사용 | direct | — | 관리자 | admin | 사용 조건을 검토한 관리자가 사전 학습 파일을 직접 올립니다. |
 | `GET /api/v2/server/queue` | `server_queue` | read | — | 관리자 | admin | — |
+| `GET /api/v2/server/upgrade-comparisons` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 전후 판정 대조는 관리자가 저장 공간 화면에서 확인합니다. |
+| `POST /api/v2/server/upgrade-comparisons/{report_id}/approval` | 직접 사용 | direct | — | 관리자 | admin | 막힌 업그레이드는 관리자가 비밀번호와 사유를 입력해 직접 승인합니다. |
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 333개 중 도구 182개.
+전체 341개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

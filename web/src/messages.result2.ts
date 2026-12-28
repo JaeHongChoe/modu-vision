@@ -12,6 +12,7 @@ export const result2 = {
   decision: {
     label: '판단 요약',
     use: '이 모델을 쓸 수 있는가',
+    prepare: '운영 준비로 이동',
     miss: '무엇을 놓치는가',
     review: '사람이 얼마나 확인하는가 · 운영 검사 예상',
     verdict: {

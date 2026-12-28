@@ -90,7 +90,7 @@ def test_moves_renames_and_deletions_do_not_move_the_other_kinds(server):
     pid = create(api, "이동")
     imported(api, pid, labels=("다", "나"), per_label=2)  # these kinds exist only through their photos
     first = order(api, pid)
-    assert sorted(first) == ["나", "다"]
+    assert first == ["나", "다"]
     add(api, pid, "가")
     assert order(api, pid) == [*first, "가"]
     rows = listing(api, pid)

@@ -320,6 +320,11 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   rejectOnly?: boolean;
   /**
+   * 모델이 재검으로 보낸 사진의 확정을 되돌려 다시 모델의 재검이 되었다. 다른 재검에는 없고, 첫 판정을 가린
+   * 사람에게는 되돌린 것인지 알리지 않는다.
+   */
+  undoneToRecheck?: boolean | null;
+  /**
    * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
    * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.
    */

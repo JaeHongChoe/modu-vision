@@ -81,7 +81,7 @@ test('자동 불합격 중지 알림은 서버의 중지 당시 표본과 지금
   await expect(
     notice.locator('.warn').filter({ hasText: '운영 모델 아님' }).getByRole('link'),
   ).toHaveCount(0);
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   const when = notice
     .locator('.warn')
     .filter({ has: page.getByRole('link', { name: '기준 맞춤 보기' }) });

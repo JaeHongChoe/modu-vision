@@ -83,7 +83,16 @@ describe('결과 화면의 운영 준비 단추', () => {
       '운영 모델로 지정…',
     ]);
   });
-  it('검사 금지이면 개선만 보이고 지정은 접힘 안에 있다', () => {
+  it.each(['location', 'segmentation'] as const)(
+    '검사를 막은 %s 모델은 지정도 할 수 없다',
+    (task) => {
+      expect(buttons({ task }, { action: '다시 학습', forbidden: true })).toEqual({
+        outside: ['다시 학습'],
+        inside: [],
+      });
+    },
+  );
+  it('분류 모델의 검사 금지이면 개선만 보이고 지정은 접힘 안에 있다', () => {
     expect(buttons({}, { action: '다시 학습', forbidden: true })).toEqual({
       outside: ['다시 학습'],
       inside: ['운영 모델로 지정…'],

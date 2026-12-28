@@ -69,6 +69,95 @@ def schema(db):
     db.execute("""create table if not exists mes.trend_ready(id integer primary key,
         last integer not null default 0, done integer not null default 0)""")
 
+    # Independent of trend_ready. An upgrade can serve the existing figures during this fill.
+    db.execute("savepoint lookup_schema")
+    try:
+        db.execute("create table if not exists mes.trend_lookup_fill(id integer primary key, last integer, done integer)")
+        if not db.execute("select 1 from mes.sqlite_master where name='trend_lookup'").fetchone():
+            db.execute("delete from mes.trend_lookup_fill")
+        db.execute("""create table if not exists mes.trend_lookup(
+            id text primary key, digest text, check_q text, dirty integer not null) without rowid""")
+        db.execute("create index if not exists mes.trend_digest on trend_lookup(digest) where digest is not null")
+        db.execute("create index if not exists mes.trend_checks on trend_lookup(check_q) where check_q is not null")
+        db.execute("create index if not exists mes.trend_dirty on trend_lookup(id) where dirty=1")
+        # A repair or a write outside record() must still be seen immediately by both readers.
+        for event in ("insert", "update"):
+            db.execute(f"""create trigger if not exists mes.trend_lookup_{event} after {event} on decisions
+                when new.id is not null begin
+                    insert into trend_lookup(id,dirty) values(new.id,1)
+                    on conflict(id) do update set digest=null,check_q=null,dirty=1;
+                end""")
+        db.execute("""create trigger if not exists mes.trend_lookup_delete after delete on decisions
+            begin delete from trend_lookup where id=old.id; end""")
+        if not db.execute("select 1 from mes.trend_lookup_fill where id=?", (LOOKUP_REVISION,)).fetchone():
+            # Revisions share one table. A rollback must rebuild too, even after a partial fill.
+            db.execute("delete from mes.trend_lookup_fill")
+            db.execute("insert into mes.trend_lookup_fill values(?,0,not exists(select 1 from mes.decisions))",
+                       (LOOKUP_REVISION,))
+    except BaseException:
+        db.execute("rollback to lookup_schema")
+        raise
+    finally:
+        db.execute("release lookup_schema")
+
+
+def lookup_ready(db):
+    return bool(db.execute("select 1 from mes.sqlite_master where name='trend_lookup_fill'").fetchone()
+                and db.execute("select 1 from mes.trend_lookup_fill where id=? and done=1", (LOOKUP_REVISION,)).fetchone())
+
+
+def _lookup(db, identifier, item, row):
+    # A person's pass on a line depends only on the record (PASS_CONDITIONS). On an inspection
+    # it can depend on the current catalogue. Keep those candidates for the original live check.
+    line = isinstance(item, dict) and item.get("source") == "api"
+    digest = item.get("photoHash") if line else None
+    check = None
+    if row and not row["trial"] and row["final"] == "P" and row["human"] == "OK":
+        check = row["q"]
+        try:
+            if line and decision_records.pass_held(item, {}) is None:
+                check = None
+        except decision_records.ODD:
+            pass  # Keep a damaged pass for the live reader too.
+    if identifier is None:
+        return
+    if not isinstance(digest, str) or not digest.isascii() and any(0xd800 <= ord(ch) <= 0xdfff for ch in digest):
+        digest = None
+    if digest or check:
+        db.execute("insert or replace into mes.trend_lookup values(?,?,?,0)", (identifier, digest, check))
+    else:
+        db.execute("delete from mes.trend_lookup where id=?", (identifier,))
+
+
+def _dirty_lookup(db):
+    return db.execute("select 1 from mes.trend_lookup where dirty=1 limit 1").fetchone() is not None
+
+
+def _fill_lookup(db):
+    """One background chunk. After the revision fill, catch writes that skipped record()."""
+    ready = lookup_ready(db)
+    if ready and not _dirty_lookup(db):
+        return True
+    db.execute("begin immediate")
+    if ready:
+        rows = db.execute("""select l.id,d.body,f.trial,f.final,f.human,f.q from mes.trend_lookup l
+            left join mes.decisions d on d.id=l.id left join mes.trend_facts f on f.id=l.id
+            where l.dirty=1 order by l.id limit ?""", (FILL_CHUNK,)).fetchall()
+    else:
+        last, = db.execute("select last from mes.trend_lookup_fill where id=?", (LOOKUP_REVISION,)).fetchone()
+        rows = db.execute("""select d.id,d.body,f.trial,f.final,f.human,f.q,d.rowid from mes.decisions d
+            left join mes.trend_facts f on f.id=d.id where d.rowid>? order by d.rowid limit ?""",
+                          (last, FILL_CHUNK)).fetchall()
+        ready = len(rows) < FILL_CHUNK
+        db.execute("update mes.trend_lookup_fill set last=?,done=? where id=?",
+                   (rows[-1][-1] if rows else last, ready, LOOKUP_REVISION))
+    for identifier, body, trial, final, human, q, *_ in rows:
+        _lookup(db, identifier, decision_records.record_recovery.readable(body),
+                dict(trial=trial, final=final, human=human, q=q))
+    done = ready and not _dirty_lookup(db)
+    db.commit()
+    return done
+
 
 # A calendar date or a local wall time alone cannot identify the server's inspection day.
 _INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
@@ -301,6 +390,8 @@ def _reconcile(db, identifier, item, *, keep_first=False):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         row = None
     source = item["source"] if row else None
+    if keep_first or lookup_ready(db):
+        _lookup(db, identifier, item, row)
     _index_line_review(db, identifier, row, source)
     _index_run_review(db, identifier, row, source)
     if old:
@@ -328,6 +419,8 @@ def record(db, item):
 # Reconcile the older indexes. Revision 5 truncated long labels, revision 6 did not distinguish historical sorting runs
 # from yield decisions, and revision 7 let an undo change the first verdict and took values of another form as they stood.
 FILL_REVISION = 8
+# Raise when pass_held on a line changes (PASS_CONDITIONS, verdicts.line or stored_values.record).
+LOOKUP_REVISION = 1
 FILL_CHUNK = 2000
 FILL_SECONDS = 4.0
 # Pause after each chunk, longer than SQLite's longest busy-retry sleep (100 ms), so a line
@@ -371,7 +464,7 @@ def _fill_step(folder, stop, finished):
             if stop.is_set():
                 return
             changes = db.total_changes
-            if prepare(db, budget=0, directory=directory) is None:
+            if prepare(db, budget=0, directory=directory) is None and _fill_lookup(db):
                 finished[folder] = identity
                 # An index already complete at startup took no write lock and needs no pause.
                 return True if db.total_changes != changes else None
@@ -577,6 +670,12 @@ def evidence_url(project_id, body, ledger):
 def _waiting_passes(db, checks, where, args, runs=""):
     """The people's passes that are none now (``decision_records.PASS_CONDITIONS``: a second person is missing, the photo
     is not proven to show the part), as facts. They wait, like the photos nobody decided."""
+    if not runs and where == "f.q>=? and f.q<?" and lookup_ready(db):
+        # Start at the quarter index, not at every fact in the selected period.
+        runs = """(select id from mes.trend_lookup where check_q>=? and check_q<?
+                   union all select id from mes.trend_lookup where dirty=1) c cross join"""
+        where = "c.id=f.id and " + where
+        args = (*args, *args)
     for body, *fact in db.execute(
             f"""select d.body, {", ".join("f." + column for column in COLUMNS)}
                 from {runs} mes.trend_facts f join mes.decisions d on d.id=f.id

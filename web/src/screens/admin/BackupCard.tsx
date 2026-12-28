@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
+import type { BackupOverview } from '../../api/setup';
 import { Card } from '../../components/Card';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import { restoreFacts } from './restoreFacts';
@@ -13,6 +14,7 @@ import { schedule as S } from '../../messages.serverCare';
 import { BackupActions } from './BackupActions';
 import { Command } from './CareForm';
 import { useBackupControls, useBackups } from '../../api/setupHooks';
+import { siteZoneNote } from '../../messages.sitetime';
 
 /** 이전 형식의 기록에 경로가 섞여 있어도 관리자에게 파일 이름만 표시한다. */
 function ArchiveName({ archive }: { archive: string }) {
@@ -23,6 +25,30 @@ function ArchiveName({ archive }: { archive: string }) {
       <summary>{M.archive}</summary>
       <bdi className="mono">{name}</bdi>
     </details>
+  );
+}
+
+/** 사람이 서버에서 찾아야 하는 백업 파일. 이름은 데이터 폴더 아래의 위치로 적는다. */
+function BackupList({
+  files = [],
+  lead,
+}: {
+  files?: NonNullable<BackupOverview['files']>['damaged'];
+  lead: (count: number) => string;
+}) {
+  if (files.length === 0) return null;
+  return (
+    <div role="status" className="prelabel-note warn stack-sm">
+      <p>{lead(files.length)}</p>
+      <ul className="care-findings small">
+        {files.map((file) => (
+          <li key={file.folder + file.name}>
+            <bdi className="mono small">{`${file.folder}/${file.name}`}</bdi> ·{' '}
+            {formatGiB(file.bytes)}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -61,7 +87,7 @@ export function BackupCard() {
       {b?.teamInstall && (
         <Card pad className="stack backup-facts">
           <p className="small muted">
-            {M.lead} {M.timeZone(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+            {M.lead} {siteZoneNote.sentence()}
           </p>
           <table className="data-table">
             <tbody>
@@ -126,6 +152,8 @@ export function BackupCard() {
           {b.files?.upgradesToRemove && b.files.upgradesToRemove.length > 0 && (
             <p className="prelabel-note warn">{M.upgradesToRemove(b.files.upgradesToRemove)}</p>
           )}
+          <BackupList files={b.files?.withoutRecord} lead={M.withoutRecord} />
+          <BackupList files={b.files?.damaged} lead={M.damagedFiles} />
           <p className={b.sameFileSystem === false ? 'small muted' : 'prelabel-note warn'}>
             {M.sameDisk}
           </p>

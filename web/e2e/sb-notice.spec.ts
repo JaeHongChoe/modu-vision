@@ -30,6 +30,14 @@ async function checkNotice(page: Page, state: string) {
   ).toEqual([]);
 }
 
+/** 처리하지 못한 사진은 그 사진까지 검사한 뒤에야 맨 앞에서 열리므로, 검사가 끝난 뒤에 연다. */
+async function openReview(page: Page) {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^검사를 마쳤지만/, {
+    timeout: 15000,
+  });
+  await page.getByRole('button', { name: '확인 시작' }).click();
+}
+
 for (const [width, height] of [
   [1366, 768],
   [1920, 1080],
@@ -42,7 +50,7 @@ for (const [width, height] of [
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-    await page.getByRole('button', { name: '확인 시작' }).click({ timeout: 15000 });
+    await openReview(page);
     const review = page.getByLabel('한 장씩 확인');
     await review.getByLabel('처리 불가 사유').fill('파일 손상');
     await review.getByRole('button', { name: '불합격으로 마감' }).click();
@@ -72,7 +80,7 @@ for (const [width, height] of [
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
       await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-      await page.getByRole('button', { name: '확인 시작' }).click({ timeout: 15000 });
+      await openReview(page);
       const review = page.getByLabel('한 장씩 확인');
       await review.getByLabel('처리 불가 사유').fill('파일 손상');
       await expect(review.getByRole('button', { name: '불합격으로 마감' })).toBeEnabled();

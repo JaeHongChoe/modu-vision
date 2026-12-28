@@ -127,8 +127,13 @@ def evaluation(raw):
     for key in ("defects", "missed"):
         if not _count(facts.get(key)):
             facts.wrong(key)
-    facts.fields(("total", "overcalls", "misclassifiedDefects", "missedLocations"), _count)
+    facts.fields(("total", "overcalls", "misclassifiedDefects", "missedLocations", "selectionMissed", "heldOutDefects"), _count)
     facts.fields(("split",), _text)
+    criterion = facts.get("criterion")
+    if criterion is not None and (not isinstance(criterion, dict) or type(criterion.get("counted")) is not bool
+                                  or not all(_number(criterion.get(key)) and 0 <= criterion[key] <= 1
+                                             for key in ("measured", "inUse"))):
+        facts.wrong("criterion")
     defects = facts.get("defects")
     if defects is not None:
         for key in ("missed", "misclassifiedDefects", "missedLocations"):

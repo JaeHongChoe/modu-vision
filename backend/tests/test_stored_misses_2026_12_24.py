@@ -13,6 +13,7 @@ from backend.tests.test_api_v2 import create, imported, photos, server  # noqa: 
 from backend.tests.test_crosscheck_labelask_2026_12_22 import evaluate, freeze  # noqa: F401
 from backend.tests.test_label_requests import act, as_user, ask, missed, one  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
+from backend.tests.evaluation_record import measured_files
 from backend.tests.test_v2_evaluation_charts import MODEL, seed_classifier, seeded  # noqa: F401
 
 ROOT = Path(__file__).parents[1]
@@ -33,9 +34,10 @@ def store_results(project, *cells, model=MODEL):
             for ids, truth, prediction in cells for pid in ids]
     labels = ["OK", "NG"]
     table = [[sum((row["truth"], row["prediction"]) == (t, p) for row in rows) for p in labels] for t in labels]
-    result = dict(split="test", total=len(rows), confusion=dict(labels=labels, cells=table))
+    result = dict(split="test", readUpright=True, total=len(rows), confusion=dict(labels=labels, cells=table))
     wrong = [dict(row, photo=dict(id=row["photoId"])) for row in rows if row["truth"] != row["prediction"]]
     with store.edit_job(project, model) as entry:
+        entry.update(measured_files(Path(project["models_dir"]) / model))
         entry["evaluation"] = dict(result, predictionRows=rows, mistakes=wrong)
         entry["frozenResults"] = dict(result, modelId=model, correct=len(rows) - len(wrong), mistakes=wrong)
 
@@ -250,10 +252,11 @@ HANDS_OUT = {
         api/v2/designation.py:stored_pass_facts
         api/v2/report_tables.py:_classification_validation_line
         api/v2/routes.py:model_results
-        api/v2/training_options.py:project_models
+        api/v2/training_options.py:listed_metrics
         api/v2/training_options.py:recorded_summary
         api/v2/training_options.py:recorded_test_evidence""",
     "returns them to one of these": """
+        api/v2/designation.py:_test_or_validation
         api/v2/designation.py:test_facts""",
     "reads them under the roles of the training, beside the numbers of today": """
         api/v2/designation.py:classification_training""",

@@ -1,5 +1,5 @@
 import { storageWarning } from '../../api/errors';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   isActiveSearch,
@@ -28,6 +28,7 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
+import { PassLineNote } from './StartChecks';
 import { newIdempotencyKey } from '../../domain/idempotency';
 import { trainingTask } from '../../domain/tasks';
 import {
@@ -53,6 +54,7 @@ import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices
 import { ScratchCandidatesNote, scratchCause } from './StartChecks';
 import { progress as P } from '../../messages.progress';
 import { server, train as TR, training as M } from '../../messages';
+import { useRefusedStart } from './useRefusedStart';
 
 /** 몇 가지 후보 시험: 예산을 먼저 보이고, 서버가 후보를 차례로 학습하는 동안 후보별 진행을 보이며, 다시 열어도 이어서 본다. */
 export function SearchPanel({
@@ -81,6 +83,8 @@ export function SearchPanel({
   const options = useTrainingCatalogue(project.id);
   const catalogue = options.data?.models ?? [];
   const start = useStartSearch(project.id);
+  const refused = useRefusedStart(start.error);
+  const sent = confirmations ?? refused.confirmations;
   const task = trainingTask(project);
   const job = search.isError ? undefined : search.data;
   const active = job ? isActiveSearch(job.state) : false;
@@ -121,10 +125,11 @@ export function SearchPanel({
             busy={busy || start.isPending}
             ready={ready}
             error={start.error instanceof ApiError ? start.error : null}
+            refused={refused.note}
             starting={start.isPending}
             onStart={(input, key) =>
               start.mutate(
-                { input: { ...input, ...(confirmations ? { confirmations } : {}) }, key },
+                { input: { ...input, ...(sent ? { confirmations: sent } : {}) }, key },
                 { onSuccess: (j) => setStarted(j.id) },
               )
             }
@@ -181,6 +186,7 @@ function SearchForm({
   busy,
   ready,
   error,
+  refused: confirmationNote,
   starting,
   onStart,
 }: {
@@ -196,6 +202,7 @@ function SearchForm({
   busy: boolean;
   ready: boolean;
   error: ApiError | null;
+  refused: ReactNode;
   starting: boolean;
   onStart: (
     input: { maxRuns: number; candidates?: { model: string; inputSize?: number }[] },
@@ -227,6 +234,8 @@ function SearchForm({
         : M.engineMissing;
   });
   const invalid = manual && issues.some(Boolean);
+  // 서버가 고르는 후보도 합격선을 정할 수 없는 모델이다 (training_options.search_models의 MODELS)
+  const passLine = (manual ? models : catalogue).find((m) => m?.passLineNotice)?.passLineNotice;
   const input = manual
     ? {
         maxRuns: rows.length,
@@ -282,6 +291,7 @@ function SearchForm({
             ))}
         </div>
       )}
+      {!refused && <PassLineNote notice={passLine} />}
       {previous && (
         <p className={restored ? 'small muted' : 'small warn-text'}>
           {restored ? M.recoverChoices : M.chooseAgain}
@@ -427,7 +437,8 @@ function SearchForm({
         </Button>
         {busy && !starting && <span className="small muted">{M.budgetBlocked}</span>}
       </div>
-      {error && (
+      {confirmationNote}
+      {error && !confirmationNote && (
         <div role="alert">
           <WarningBox tone="warn" title={M.searchFailed} body={error.message} />
         </div>
@@ -441,12 +452,14 @@ export function SearchProgress({
   job,
   catalogue,
   recovered,
+  previousTitle,
   task,
 }: {
   projectId: string;
   job: SearchJob;
   catalogue: readonly CatalogueModel[];
   recovered: boolean;
+  previousTitle?: string | undefined;
   /** 지금 이 프로젝트에서 다시 학습할 때의 분류 방식. 과거 후보의 지표는 별도로 보존한다. */
   task?: TaskKind;
 }) {
@@ -463,7 +476,7 @@ export function SearchProgress({
         : job.state === 'done'
           ? // 학습 화면의 '학습 시작'으로 돌린 자동 학습은 사용자가 후보 시험을 시작한 적이 없다.
             job.automatic
-            ? M.automaticDone
+            ? (previousTitle ?? M.automaticDone)
             : M.searchDone
           : job.state === 'stopped'
             ? M.searchStopped

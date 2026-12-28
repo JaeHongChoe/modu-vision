@@ -245,7 +245,8 @@ export const runStart = {
     return `${task}${closure} 판정은 즉시 서버에 기록됩니다.`;
   },
   policySummary: '이 검사의 판정 기준',
-  archiveSummary: '보관 · 보고서 · 결과 저장',
+  files: '보고서·파일',
+  archiveSummary: '보고서 · 결과 파일 저장 · 보관',
 } as const;
 
 /** 결과 화면의 현장 적용 줄 */

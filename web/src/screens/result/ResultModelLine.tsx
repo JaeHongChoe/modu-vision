@@ -26,6 +26,8 @@ export function ResultModelLine({ project }: { project: Project }) {
       <p className="small muted result-model-line" role="status">
         {shownId && <>{T.modelNumber(modelNumber(shownId))} · </>}
         {models.isLoading ? M.modelLoading : M.modelMissing}
+        {/* 이름을 읽은 뒤에 나오는 입력 크기 한 줄의 자리 */}
+        {models.isLoading && <span className="result-reading" />}
       </p>
     );
   }

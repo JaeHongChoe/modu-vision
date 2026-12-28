@@ -723,6 +723,8 @@ test('받은 파일을 지울 수 없으면 같은 전송을 찾아 정리하고
   await expect(discard).toHaveCount(0);
   await expect(problem).toHaveCount(0);
   expect(await pending()).toBeNull();
+  // 버리는 동안에도 단추 이름은 바뀐다. 목록을 다시 읽고 파일 선택이 실제로 열린 뒤 올린다.
+  await expect(picker).toBeEnabled();
   await picker.setInputFiles(file);
   await expect(finish).toBeEnabled();
   expect((await pending())!.uploadId).not.toBe(original!.uploadId);

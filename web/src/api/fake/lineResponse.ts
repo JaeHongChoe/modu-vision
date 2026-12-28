@@ -1,3 +1,4 @@
+import { siteZone } from '../../domain/siteTime';
 import type { LineResponse, LineResponseCounts } from '../generated';
 import type { LineResponseApi, LineResponseQuery } from '../lineResponse';
 
@@ -42,7 +43,7 @@ export function createFakeLineResponse(scene: string): LineResponseApi {
       hours: q.hours,
       start: new Date(end - q.hours * 3_600_000).toISOString(),
       end: new Date(end).toISOString(),
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone: siteZone(),
       assumedSeconds,
       withoutDeadline: none || short ? 0 : 40,
       retentionDays: 30,

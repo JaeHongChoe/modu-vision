@@ -26,9 +26,11 @@ function fileSize(n: number) {
 }
 
 /** 없어도 두 검사 유형을 운영에 쓸 수 있는 파일. 관리 요약의 승인 수에도 들지 않는다. */
-const isOptional = (item: PretrainedFile) => item.recipe === 'yolox_s';
+const isOptional = (item: PretrainedFile) =>
+  item.recipe === 'yolox_s' || item.recipe === 'rfdetr_nano_obb';
 
 function stateNote(item: PretrainedFile) {
+  if (item.recipe === 'rfdetr_nano_obb' && item.state !== 'approved') return O.rotated[item.state];
   return isOptional(item) && item.state !== 'approved' ? O[item.state] : M.stateNote[item.state];
 }
 
@@ -92,7 +94,8 @@ function FileCard({
 }) {
   const actions = usePretrainedActions(item);
   const { change, action } = actions;
-  const canUpload = item.state === 'missing' || item.state === 'invalid';
+  const canUpload =
+    item.recipe !== 'rfdetr_nano_obb' && (item.state === 'missing' || item.state === 'invalid');
   const problem = (
     <RegistrationProblem actions={actions} item={item} refresh={refresh} reading={reading} />
   );

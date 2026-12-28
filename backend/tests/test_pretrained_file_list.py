@@ -13,8 +13,6 @@ from backend.engine import training_recipes
 
 PAGE = "/api/v2/server/pretrained"
 NOTE = "시험 파일의 사용 조건 확인"
-# The file for rotated boxes. The branch fx-evalinput-1 lets the command approve it; the page does not list it yet.
-ROTATED_BOX_FILE = "3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2"
 
 
 class EveryDigest(str):
@@ -50,6 +48,7 @@ def server(tmp_path, monkeypatch):
     monkeypatch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(cache))
     monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(tmp_path / "user_data"))
     monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
+    monkeypatch.delenv("MODU_RFDETR_OBB_WEIGHTS", raising=False)
     app = create_app(project_dir=str(tmp_path / "projects"))
     return TestClient(app, headers={"X-Vision-Token": app.state.api_token}), cache
 
@@ -79,9 +78,8 @@ def test_the_page_lists_the_files_the_command_approves(server, monkeypatch, caps
     capsys.readouterr()
     approved_by_command = {d for d in asked.compared if len(d) == 64}  # the argument parser compares its "--" as well
     rows = api.get(PAGE).json()["items"]
-    # ROTATED_BOX_FILE leaves this line together with the expected failure below.
-    assert {row["sha256"] for row in rows} == approved_by_command - {ROTATED_BOX_FILE}
-    assert [row["recipe"] for row in rows] == list(training_recipes.PINNED_WEIGHTS)
+    assert {row["sha256"] for row in rows} == approved_by_command
+    assert [row["recipe"] for row in rows] == list(training_recipes.registration_files())
     assert "yolox_s" in training_recipes.PINNED_WEIGHTS and set(pretrained_registry.RECIPES) == {r["recipe"] for r in rows}
     # A screen that asks for "the detection file" takes the first one: it must be the one an installation needs.
     first = next(row for row in rows if row["task"] == "detection")
@@ -90,11 +88,9 @@ def test_the_page_lists_the_files_the_command_approves(server, monkeypatch, caps
     assert all("required" not in row for row in rows)
 
 
-@pytest.mark.xfail(strict=True, reason="fx-evalinput-1 brings the rotated-box file to the command; its merge has to list "
-                                       "the file on the page as well, then this mark and ROTATED_BOX_FILE go")
 def test_the_page_lists_the_rotated_box_file(server):
     api, _ = server
-    assert ROTATED_BOX_FILE in {row["sha256"] for row in api.get(PAGE).json()["items"]}
+    assert training_recipes.RFDETR_OBB_WEIGHTS[1] in {row["sha256"] for row in api.get(PAGE).json()["items"]}
 
 
 def test_both_needed_files_leave_nothing_to_attend_to_without_the_optional_one(server, files):
@@ -103,7 +99,7 @@ def test_both_needed_files_leave_nothing_to_attend_to_without_the_optional_one(s
         name, data = files[recipe]
         (cache / name).write_bytes(data)
         api.post(f"{PAGE}/{recipe}/approval", json={"licenceNote": NOTE}).raise_for_status()
-    assert states(api) == {"yolox_tiny": "approved", "segnext_t": "approved", "yolox_s": "missing"}
+    assert states(api) == {"yolox_tiny": "approved", "segnext_t": "approved", "yolox_s": "missing", "rfdetr_nano_obb": "missing"}
     summary = api.get("/api/v2/server/admin-summary").json()["pretrained"]
     assert (summary["approved"], summary["total"]) == (2, 2)
     assert summary["states"] == {"detection": "approved", "segmentation": "approved"}
@@ -160,3 +156,21 @@ def test_an_empty_ground_approves_no_file_on_either_way(server, files, recipe, g
     assert (refused.status_code, refused.json()["code"]) == (422, "licence_note_required")
     assert states(api)[recipe] == "unapproved"
     assert not list(cache.glob("*.approval.json"))
+
+
+def test_rotated_approval_reads_only_the_configured_file(server, tmp_path, monkeypatch):
+    api, cache = server
+    data = b"rotated test file"
+    name, digest = "rotated.pt", hashlib.sha256(data).hexdigest()
+    monkeypatch.setattr(training_recipes, "RFDETR_OBB_WEIGHTS", (name, digest))
+    recipe = "rfdetr_nano_obb"
+    (cache / name).write_bytes(data)
+    assert states(api)[recipe] == "missing"
+    path = tmp_path / name
+    path.write_bytes(data)
+    monkeypatch.setenv("MODU_RFDETR_OBB_WEIGHTS", str(path))
+    assert states(api)[recipe] == "unapproved"
+    api.post(f"{PAGE}/{recipe}/approval", json={"licenceNote": NOTE}).raise_for_status()
+    assert states(api)[recipe] == "approved" and training_recipes.rotated_weight_state() == "verified"
+    path.write_bytes(b"replacement")
+    assert states(api)[recipe] == "invalid"

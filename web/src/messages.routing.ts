@@ -8,6 +8,10 @@ import { calibrationReasons, evaluationName } from './messages.calibration';
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
 const estimate = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 
+/** 회전 박스 모델(RF-DETR)의 자동 합격 보류: 학습 방식이나 근거가 아니라 모델 종류 때문이라 풀리지 않는다. */
+export const rotatedPassNotOffered =
+  '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.';
+
 /** 모델의 최상위 이름표와 판정 기준의 합격 후보를 구분한다. 두 수는 같은 묶음에서 읽는다. */
 export const classReview = {
   errors: '불량을 양품으로 오분류',
@@ -29,6 +33,8 @@ export const routingReasons: Record<string, string> = {
   automatic_pass_override_revoked: '자동 합격 예외를 해제해 합격 후보도 사람이 확인합니다.',
   pass_rule_changed:
     '검사 중 판정 기준이나 자동 합격 목표가 바뀌었습니다. 사진을 확인하고 판정을 확정하십시오.',
+  evidence_check_running:
+    '서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
   drift_hold: '변화 감지로 자동 합격을 보류했습니다. 합격 후보는 사람이 확인합니다.',
@@ -85,7 +91,8 @@ export const routing = {
       : `${evaluationName(split)} 양품 ${ko(good)}장 중 ${ko(rejected)}장이 불합격 후보입니다.`,
   workload: (photos: number, review: number, sample: number, split?: string | null) =>
     `${evaluationName(split)} ${ko(photos)}장 중 재검 ${ko(review)}장 + 표본 약 ${estimate(sample)}장`,
-  trial: '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+  trial:
+    '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
   /** 첫 문장: 하루 기준 */
   daily: (toPerson: number, photos: number, afterDesignation = false) =>
     `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장 중 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
@@ -125,6 +132,7 @@ export const routing = {
     `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`,
   classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
+  validationExcluded: '필요한 장수에는 독립 시험 사진만 세며 검증 사진은 포함하지 않습니다.',
   storedLine: (defects: number, minimum: number, missed: number) =>
     `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
   storedNeed: (needed: number) =>

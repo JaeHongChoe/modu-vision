@@ -33,9 +33,11 @@ def read(project, folder, entry, required, compute):
     began = monotonic()
     with _guard:
         saved = _kept.get(key)
-        if saved and version == saved[0] and began - saved[1] < stored_results.SECONDS:
+        if saved and version == saved[0] and (compute is None or began - saved[1] < stored_results.SECONDS):
             _kept.move_to_end(key)
             return deepcopy(saved[2])
+        if compute is None:
+            return None  # Home never ages or evicts an answer. The list refreshes on its own schedule.
         _kept.pop(key, None)
     use = compute()
     if (version and use and all(use.get(field) is not None
@@ -54,6 +56,10 @@ def _dense(request, project, folder, entry):
 
     with evaluation_jobs.only_looking():
         saved = None
+        if project["task"] == "detection" and not (folder / "detection_evaluation.json").is_file():
+            from . import localization_gate, store
+            if not localization_gate._recorded_evaluation(project, folder.name, store.metadata(project)[0]):
+                return None
         if project["task"] == "anomaly":
             # Reading the live policy without saved scores would schedule the held-out evaluation.
             if not (folder / "anomaly-results.json").is_file():
@@ -79,7 +85,8 @@ def fill(request, project, state, mark, pending):
         try:
             if refreshed:
                 entry = stored_results.row(project, folder.name)
-            if (entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or entry.get("deletedAt")
+            if ((item.get("inspectionRefusal") or {}).get("reason") == "evaluation_unreadable"
+                    or entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or entry.get("deletedAt")
                     or model_binding.stopped(project, folder.name, state) or (folder / "patch-results.json").is_file()):
                 continue
             item["modelUse"] = read(project, folder, entry, item["pretrainedRequired"],

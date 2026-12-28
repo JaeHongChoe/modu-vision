@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom';
 import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
+import { record } from '../../messages.record';
 import { classReview, routing as M } from '../../messages.routing';
 import { evidence as E, holdAdvice, routingHold } from '../../messages.evidence';
 import '../../styles/routing.css';
@@ -70,6 +71,13 @@ export function ReviewFigure({
             </span>
           )}
         </span>
+      ) : f?.evaluationOrientation ? (
+        <>
+          <strong className="decision-num">
+            {record.reevaluateFirst(f.evaluationOrientation)}
+          </strong>
+          <span className="decision-sub">{record.reevaluateWhy(f.evaluationOrientation)}</span>
+        </>
       ) : f?.holdReason === 'normal_label_required' ||
         f?.holdReason === 'normal_label_changed' ||
         f?.regionHold === 'inspection_region_normal_changed' ? (
@@ -143,10 +151,13 @@ export function RoutingForecastBlock({
   modelId,
   variant,
   designationBlocked,
+  note,
   afterDesignation,
 }: {
   afterDesignation?: boolean;
   designationBlocked?: string;
+  /** 지정 창의 예상 맨 앞에 더할 한 문장 */
+  note?: string | null;
   projectId: string;
   modelId: string | null | undefined;
   variant: ForecastVariant;
@@ -165,6 +176,7 @@ export function RoutingForecastBlock({
     <ForecastView
       afterDesignation={afterDesignation}
       designationBlocked={designationBlocked}
+      note={note}
       forecast={query.data}
       variant={variant}
       titleId={titleId}
@@ -179,10 +191,13 @@ export function ForecastView({
   titleId,
   projectId,
   designationBlocked,
+  note,
   afterDesignation,
 }: {
   afterDesignation?: boolean;
+  /** 지정할 수 없는 이유. 지정 창은 위에서 이미 말하므로 예상에 다시 적지 않는다. */
   designationBlocked?: string;
+  note?: string | null;
   forecast: RoutingForecast;
   variant: ForecastVariant;
   titleId: string;
@@ -205,6 +220,16 @@ export function ForecastView({
   const allBySampling = all && f.auditPercent === 100;
   const { none, only, dailyRange } = workloadRange(f);
   const dailyText = dailyForecast(f, afterDesignation);
+  // 지정 창은 위에서 같은 말을 이미 한다.
+  const orientationNote = f.evaluationOrientation && variant !== 'dialog' && (
+    <>
+      <strong>{record.reevaluateFirst(f.evaluationOrientation)}.</strong>{' '}
+      {record.reevaluateWhy(f.evaluationOrientation)}
+    </>
+  );
+  // 불량 사진을 더 넣거나 현장에서 더 확인해도 열리지 않는다. 그 안내 대신 이유를 보인다.
+  const learned = f.trainingOrientation;
+  const orientationHold = learned || f.evaluationOrientation;
   const regionNote = (f.regionMismatch || f.regionHold) && (
     <>
       {variant !== 'summary' &&
@@ -222,14 +247,14 @@ export function ForecastView({
     </>
   );
   if (variant === 'summary')
-    return regionNote || dailyText ? (
+    return orientationNote || regionNote || dailyText ? (
       <p className="routing-summary" data-testid="routing-forecast">
         {!regionNote && !none && !gap && daily && (
           <span className="small muted">
             {daily.source === 'recent' ? M.volumeRecent(daily.days) : M.volumeExample} ·{' '}
           </span>
         )}
-        {regionNote ?? dailyText}
+        {orientationNote || regionNote || dailyText}
         {!regionNote &&
           !none &&
           !only &&
@@ -245,10 +270,13 @@ export function ForecastView({
       </p>
     ) : null;
   const compact = variant === 'dialog';
+  const rotated = f.holdReason === 'rotated_pass_not_offered';
   const stored = f.stored;
   const field = f.field;
   const fastest =
-    f.modelUse?.code === 'not_usable' || holdNotice || designationBlocked ? [] : (f.fastest ?? []);
+    orientationHold || f.modelUse?.code === 'not_usable' || holdNotice || designationBlocked
+      ? []
+      : (f.fastest ?? []);
   const tabled = !compact && !!f.progress;
   // 합격 기준을 정하지 못하는 모델은 사진이나 확인을 더해도 열리지 않으므로 모자란 근거를 세지 않는다.
   const missing =
@@ -258,6 +286,13 @@ export function ForecastView({
       <h3 id={titleId} className="h4">
         {M.title}
       </h3>
+      {rotated && (
+        <p className="small">
+          <strong>{holdNotice}</strong>
+        </p>
+      )}
+      {note && <p className="small">{note}</p>}
+      {orientationNote && <p className="routing-daily">{orientationNote}</p>}
       {regionNote ? (
         <p className="routing-daily">{regionNote}</p>
       ) : gap || none || only ? (
@@ -311,7 +346,7 @@ export function ForecastView({
           {allBySampling ? M.samplingInherited : M.sampleSetting(f.auditPercent)}
         </p>
       )}
-      {holdNotice && (
+      {holdNotice && !rotated && (
         <p className="small">
           <strong>{holdNotice}</strong>
           {/* 결과 확인에서는 근거 보기가 이 문장을 말한다 */}
@@ -321,8 +356,15 @@ export function ForecastView({
         </p>
       )}
       {unavailable && variant === 'dialog' && <p className="small">{E.field.deletedReview}</p>}
-      {designationBlocked && <p className="small">{designationBlocked}</p>}
+      {designationBlocked && variant !== 'dialog' && <p className="small">{designationBlocked}</p>}
+      {learned && variant !== 'dialog' && (
+        <p className="small" data-testid="routing-training">
+          <strong>{record.trainingHold(learned)}</strong>
+        </p>
+      )}
       {f.held &&
+        !orientationHold &&
+        f.holdReason !== 'rotated_pass_not_offered' &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
           <div className="routing-missing">
             {/* 결과 화면은 같은 카드의 조건 표(PassProgress)가 남은 근거를 보인다. 두 번 적지 않는다. */}
@@ -332,7 +374,9 @@ export function ForecastView({
             ) : (
               <ul className="routing-list small">
                 {stored &&
-                  (stored.defects === 0 || stored.missed == null ? (
+                  (stored.certification?.reason === 'reevaluated' ? (
+                    <li>{stored.certification.notice}</li>
+                  ) : stored.defects === 0 || stored.missed == null ? (
                     <li>{M.storedUnmeasured(stored.minimum)}</li>
                   ) : (
                     <li>
@@ -341,6 +385,7 @@ export function ForecastView({
                           {classReview.count(stored.misclassifiedDefects)} ·{' '}
                         </strong>
                       )}
+                      {stored.split === 'val' && <>{M.validationExcluded} </>}
                       {M.storedLine(stored.defects, stored.minimum, stored.missed)}
                       {!!stored.missedLocations &&
                         ` · ${M.storedLocations(stored.missedLocations)}`}
@@ -354,7 +399,9 @@ export function ForecastView({
                               ? M.storedMissed
                               : stored.missedLocations
                                 ? M.storedMissedLocations
-                                : M.storedNeed(stored.needed)}
+                                : (stored.certification?.notice ??
+                                  M.storedNeed(stored.needed))}{' '}
+                        {stored.certification?.basis}
                       </span>
                     </li>
                   ))}

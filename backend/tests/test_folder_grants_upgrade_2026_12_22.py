@@ -133,6 +133,8 @@ def test_the_upgrade_tool_keeps_them_and_prints_the_numbers(granted, tmp_path):
     (checkout / "deploy").mkdir()
     tools.mkdir()
     shutil.copy2(REPO / "deploy" / "upgrade", checkout / "deploy")
+    shutil.copy2(REPO / "deploy" / "RELEASE", checkout / "deploy")
+    (checkout / ".gitattributes").write_text("deploy/RELEASE export-subst\n")
 
     def script(path, body):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -158,7 +160,7 @@ def test_the_upgrade_tool_keeps_them_and_prints_the_numbers(granted, tmp_path):
     target = git("rev-parse", "HEAD")
     git("checkout", "-q", "--detach", "HEAD~1")
     env = {key: value for key, value in os.environ.items() if not key.startswith("MODU_INSPECTION")}
-    env.update(MV_DATA=str(data), PATH=f"{tools}:{os.environ['PATH']}")
+    env.update(MV_DATA=str(data), MV_UPGRADE_START_WAIT="0", PATH=f"{tools}:{os.environ['PATH']}")
     env.pop("MV_INSTALL_ENV", None)
     done = subprocess.run([str(checkout / "deploy" / "upgrade"), str(checkout), str(tools / "teamctl"), target],
                           env=env, capture_output=True, text=True, encoding="utf-8", timeout=240)

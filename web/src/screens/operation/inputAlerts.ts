@@ -64,6 +64,8 @@ export function inputAlerts(
       const last = stamp(row.lastPhotoAt);
       if (last) issues.push(A.lastPhoto(last));
     }
+    const copies = row.copiesWaiting;
+    if (copies) issues.push(A.copiesWaiting(copies.name, copies.cause, copies.count));
     if (row.modelMismatch) {
       issues.push(A.mismatch);
       if (row.modelId && modelLabel) issues.push(A.model(modelLabel(row.modelId)));
@@ -82,12 +84,18 @@ export function inputAlerts(
   });
   return [
     ...inputs,
-    ...(status.storageIssues ?? []).map((issue) => ({
-      key: issue,
-      source: undefined,
-      soloMonitor: false,
-      text: A.storage[issue],
-      resume: undefined,
-    })),
+    // 쓰지 못한 사본(copies_not_written)은 위에서 그 검사 입력의 줄에 표시한다.
+    ...(status.storageIssues ?? []).flatMap((issue) =>
+      // 화면은 이 key로 다른 알림이 이미 말한 문제를 뺀다. 폴더마다 한 줄인 것만 폴더를 붙인다.
+      (issue === 'copies_confirm'
+        ? (status.copyQuestions ?? []).map((one) => ({
+            key: `${issue} ${one.output}`,
+            text: A.copyQuestion(one.name, one.count),
+          }))
+        : issue === 'copies_not_written'
+          ? []
+          : [{ key: issue as string, text: A.storage[issue] }]
+      ).map((row) => ({ ...row, source: undefined, soloMonitor: false, resume: undefined })),
+    ),
   ];
 }

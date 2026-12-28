@@ -145,16 +145,16 @@ def test_another_planned_file_that_is_nowhere_is_copied_again(line, monkeypatch,
     """A reject or a re-check reaches its folder at least once: a second copy of it harms nobody."""
     api, project, run, share, _, _ = line
     monkeypatch.setattr(inspection, "watch_copy_label", lambda *args, **kwargs: label)
-    replace, lost = live_copies.os.replace, []
+    replace, lost = live_copies._rename, []
 
-    def cut(source, name, *args, **kwargs):
-        if not lost and kwargs.get("src_dir_fd") is not None and name.endswith("part.png"):
+    def cut(source, src_dir_fd, name, dst_dir_fd, file=None):
+        if not lost and name.endswith("part.png"):
             lost.append(name)
-            live_copies.os.unlink(source, dir_fd=kwargs["src_dir_fd"])
+            live_copies.os.unlink(source, dir_fd=src_dir_fd)
             raise OSError(5, "the drive went away")
-        return replace(source, name, *args, **kwargs)
+        return replace(source, src_dir_fd, name, dst_dir_fd, file)
 
-    monkeypatch.setattr(live_copies.os, "replace", cut)
+    monkeypatch.setattr(live_copies, "_rename", cut)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: lost and not inspection._workers)
     assert shown(api, run) is None

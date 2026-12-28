@@ -189,7 +189,6 @@ function Steps({ v }: { v: UpgradeReadiness }) {
         {M.stepsTitle}
       </h2>
       <p className="small muted">{M.stepsLead}</p>
-      {!v.optionsKnown && <p className="prelabel-note warn">{M.optionsUnknown}</p>}
       {c.upgrade && (
         <Card pad className="stack">
           <h3 className="h4">{M.upgradeTitle}</h3>
@@ -206,7 +205,7 @@ function Steps({ v }: { v: UpgradeReadiness }) {
           <h3 className="h4">{M.rollbackTitle}</h3>
           {c.rollback ? (
             <>
-              <p>{M.rollback(v.rollbackPrevious ?? '', v.rollbackArchive ?? '')}</p>
+              <p>{M.rollback(v.rollbackPrevious ?? '', v.rollbackArchive)}</p>
               <Command text={c.rollback} label={M.rollbackTitle} />
             </>
           ) : (

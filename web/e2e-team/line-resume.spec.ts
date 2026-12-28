@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
 import { operationStamp } from '../src/domain/operationTime';
 
-test.use({ timezoneId: 'Asia/Seoul' });
+test.use({ timezoneId: 'America/New_York' });
 
 test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 운영 현황에서 재개한다', async ({
   page,
@@ -132,7 +132,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     const { timeZone } = await calendar.json();
     await expect(line).toHaveText('마지막 사진 · ' + operationStamp(photo, timeZone));
     await expect(line.locator('xpath=preceding-sibling::dt[1]')).toContainText(
-      '서버 시간대 ' + timeZone,
+      '현장 시간대 ' + timeZone,
     );
     await expect.soft(line).not.toContainText('오늘');
     await expect.soft(line).toContainText('마지막 사진');

@@ -98,6 +98,14 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   await card.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
 }
 
+/** 1366px까지는 도우미가 늘 닫힌 채 열린다. 요청하려는 사람이 연다. */
+async function showPanel(page: Page) {
+  const toggle = page.locator('.assistant-toggle');
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await expect(panelOf(page)).toBeVisible();
+}
+
 async function ask(page: Page, text: string) {
   const panel = panelOf(page);
   await panel.getByLabel('도우미에게 요청').fill(text);
@@ -1367,6 +1375,7 @@ test('작은 화면에서 도우미에게 프로젝트 목록을 요청하면 �
     const before = await projectIds();
     for (const path of ['/', '/admin', `/p/${id}/data`]) {
       await page.goto(path);
+      await showPanel(page);
       const request = panel.getByLabel('도우미에게 요청');
       const send = panel.getByRole('button', { name: '보내기', exact: true });
       await request.fill('[프로젝트 목록] 열 수 있는 프로젝트를 확인해 주십시오.');
@@ -1798,7 +1807,8 @@ test('도우미 입력란에서 F1을 누르면 패널과 그림이 늦게 열�
         const opened = ctx.waitForEvent('page');
         await input.press('F1');
         const popup = await opened;
-        await popup.setViewportSize({ width: 1366, height: 768 });
+        // 열어 둔 도우미가 스스로 다시 열리는 가장 좁은 폭
+        await popup.setViewportSize({ width: 1367, height: 768 });
         const heading = popup.locator('.help-doc h3[id="도우미"]');
         await expect(heading).toBeFocused();
         const unobstructed = async () => {
@@ -1858,9 +1868,7 @@ test('도우미가 요청과 답변의 마지막 조건을 자르지 않고 길�
     page.setDefaultTimeout(10000);
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.goto('/');
-    const toggle = page.locator('.assistant-toggle');
-    await expect(toggle).toBeVisible();
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await showPanel(page);
     const request = panel.getByLabel('도우미에게 요청', { exact: true });
     const answer = panel.getByLabel('답변', { exact: true });
     const sent: string[] = [];
@@ -1954,6 +1962,7 @@ test('도우미 연결이 바뀌면 초안을 다시 확인하고 진행 중인 
     await next(false);
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto('/');
+    await showPanel(page);
     await expect(panel.locator('[data-provider]')).toBeVisible();
     const input = panel.getByLabel('도우미에게 요청');
     const draft = '[질문] 계속할지 확인하십시오.';
@@ -2547,6 +2556,7 @@ test('승인할 값의 기본값과 마지막 사진까지 펼쳐 보고 거절�
     expect(created.status()).toBe(201);
     const project = (await created.json()).id;
     await page.goto('/p/' + project + '/data');
+    await showPanel(page);
     const card = panel.locator('.tl-card.approval');
     const values = card.locator('[data-approval-values]');
     const summary = values.locator('summary');

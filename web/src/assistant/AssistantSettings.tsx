@@ -484,6 +484,7 @@ export function AssistantSettingsScreen() {
             <Button disabled={disabled || dirty || !form} onClick={() => void runTest()}>
               {testing ? M.settings.testing : M.settings.testButton}
             </Button>
+            {data.provider === 'local' && <span className="small muted">{L.testDuration}</span>}
             {dirty && !warning && <span className="small muted">{M.settings.testDirty}</span>}
           </div>
           <div role="status" aria-live="polite" className="as-result">

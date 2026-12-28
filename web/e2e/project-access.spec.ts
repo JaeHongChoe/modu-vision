@@ -67,6 +67,12 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
 });
 
+test('검토 속도는 비운영 검사에서 내린 판정도 포함한다고 알린다', async ({ page }) => {
+  await page.goto(settings('manager'));
+  await page.locator('summary', { hasText: '두 사람 확인' }).click();
+  await expect(page.getByText(/비운영 검사에서 내린 판정도 포함합니다/)).toBeVisible();
+});
+
 test('두 사람 확인: 첫 확인자의 이름과 의견 표시 안 함은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({
   page,
 }) => {

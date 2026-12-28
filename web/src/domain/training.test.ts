@@ -1,3 +1,4 @@
+import { training } from '../messages';
 import { describe, expect, it } from 'vitest';
 import { hasTrainedModel, inspectionTask, supportsCalibration, trainingTask } from './tasks';
 import type { CandidateValidation } from '../api/training';
@@ -743,4 +744,13 @@ it('짧은 학습은 분으로 올리지 않고 후보별 초를 더한 뒤 표�
   expect(training.budgetTotal(20.6)).toContain('약 21초');
   expect(totalSeconds([1, 0])).toBeNull();
   expect(totalSeconds([1, NaN])).toBeNull();
+});
+
+it('지정할 때 시험 사진을 다시 쓰면 그 사실을 알린다', () => {
+  expect(training.holdout.designate(5, false)).toBe(
+    '이 모델을 평가하기 위해 따로 둔 시험 사진 5장을 사용했습니다.',
+  );
+  expect(training.holdout.designate(5, true)).toBe(
+    '이 모델을 평가하기 위해 따로 둔 시험 사진 5장을 다시 사용했습니다.',
+  );
 });

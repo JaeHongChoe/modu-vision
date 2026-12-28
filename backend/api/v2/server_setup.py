@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from backend import pretrained_registry as registry
 from backend.assistant.catalogue import policy
+from . import copy_records
 from .access import person_formatter
 from .errors import ApiV2Error
 
@@ -307,6 +308,13 @@ class RestoreRecord(BaseModel):
         return self
 
 
+class BackupFile(BaseModel):
+    """An archive a person has to look at. ``folder``: below the data folder."""
+    name: str
+    folder: Literal["backups", "backups/scheduled"]
+    bytes: int = Field(ge=0)
+
+
 class BackupFiles(BaseModel):
     """What fills the installation's own backup folder. ``kept``: made by hand, so nothing deletes them but the
     administrator. Archives written elsewhere are not counted."""
@@ -319,6 +327,10 @@ class BackupFiles(BaseModel):
     nextFits: bool | None
     # The backups made before upgrades that go with the next successful scheduled backup.
     upgradesToRemove: list[str] = Field(default_factory=list)
+    # Named like a backup of the schedule or of an upgrade, but no success is on record: nothing deletes them.
+    withoutRecord: list[BackupFile] = Field(default_factory=list)
+    # On record as a success, but the rotation could not read them to their end.
+    damaged: list[BackupFile] = Field(default_factory=list)
 
 
 class BackupOverview(BaseModel):
@@ -328,6 +340,7 @@ class BackupOverview(BaseModel):
     # The recorded success lies ahead of the server clock: the clock was set back after it.
     lastSuccessAhead: bool = False
     # Of the last success, to compare with a copy kept elsewhere and to give to deploy/restore.
+    lastWarnings: list[BackupWarning] = Field(default_factory=list)
     lastArchive: str | None = None
     lastArchiveSha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Do the backups lie on the data's own file system? None: could not be told.
@@ -347,7 +360,7 @@ class BackupOverview(BaseModel):
     # The last scheduled backup ended without a result: the server lost power or the run was stopped by force. Its
     # start, or its end when only systemd saw it.
     scheduledCutAt: datetime | None = None
-    issues: list[Literal["backup_failed", "backup_overdue"]] = Field(default_factory=list)
+    issues: list[Literal["backup_failed", "backup_overdue", "backups_unreadable"]] = Field(default_factory=list)
     history: list[BackupRecord] = Field(default_factory=list)
     historyIncomplete: bool = False
     files: BackupFiles | None = None
@@ -374,6 +387,16 @@ class StorageOverview(BaseModel):
     freeBytes: int
     minimumFreeBytes: int
     lowSpace: bool
+    # Clean-ups that wait for an administrator's answer (copy_records.CopyQuestion).
+    copyQuestions: list[copy_records.OpenQuestion] = Field(default_factory=list)
+
+
+class WaitingCopies(BaseModel):
+    """Copies the live inspections could not write to one output folder (operations_status.CopiesWaiting)."""
+    name: str
+    output: str | None
+    cause: Literal["full", "unavailable"]
+    count: int = Field(ge=1)
 
 
 class AlertProject(BaseModel):
@@ -397,6 +420,8 @@ class AlertsOverview(BaseModel):
     copyNotices: int = Field(0, description="copies that wait for a person or are not where they belong, and places that "
                              "could not be compared")
     stoppedProjects: int = Field(0, description="projects that could not be started, or with an inspection that cannot be read")
+    # Of the projects checked on this page.
+    copiesWaiting: list[WaitingCopies] = Field(default_factory=list)
     projectsWithIssues: int = 0
     projectsChecked: int = 0
     affectedProjects: list[AlertProject] = Field(default_factory=list)
@@ -417,6 +442,7 @@ class PretrainedOverview(BaseModel):
 
 
 class AdminSummary(BaseModel):
+    writeRestriction: Literal["applied", "unrestricted", "disabled", "unknown"] = "unknown"
     users: UsersOverview | None = None
     storage: StorageOverview
     backup: BackupOverview
@@ -437,13 +463,15 @@ def _walk(folder):
 
 def backup_files(root):
     """None when the backup folder cannot be read as a whole: a total that misses files must not look complete."""
-    from backend import backup_schedule
+    from backend import backup_rotation, backup_schedule
 
     folder = root / "backups"
-    rotated, kept = [], []
+    rotated, kept, without_record, damaged = [], [], [], []
     try:
         if folder.is_symlink():
             return None
+        known = backup_rotation.successes(root)
+        bad = {place: backup_rotation.damaged(root, place) for place in (folder, folder / "scheduled")}
         # Path.rglob passes over a folder that cannot be read.
         for path in _walk(folder) if folder.exists() else ():
             if path.suffix == ".json" or path.name in BACKUP_MARKERS:
@@ -455,7 +483,13 @@ def backup_files(root):
             if not stat.S_ISREG(info.st_mode):
                 continue
             name = {folder: backup_schedule.UPGRADE_NAME, folder / "scheduled": backup_schedule.SCHEDULED_NAME}.get(path.parent)
-            (rotated if name and name.fullmatch(path.name) else kept).append(info.st_size)
+            if not name or not name.fullmatch(path.name):
+                kept.append(info.st_size)
+                continue
+            rotated.append(info.st_size)
+            if path.name not in known or path.name in bad[path.parent]:
+                (damaged if path.name in known else without_record).append(BackupFile(
+                    name=path.name, folder=path.parent.relative_to(root).as_posix(), bytes=info.st_size))
         needed = backup_schedule.expected_size(root) or max(rotated + kept, default=0)
         fits = backup_schedule.room(root, needed)[0] if needed else None
         leaving = backup_schedule.upgrades_to_remove(root) if folder.exists() else []
@@ -463,7 +497,8 @@ def backup_files(root):
         return None
     sizes = rotated + kept
     return BackupFiles(count=len(sizes), bytes=sum(sizes), keptCount=len(kept), keptBytes=sum(kept), nextFits=fits,
-                       upgradesToRemove=leaving)
+                       upgradesToRemove=leaving, withoutRecord=sorted(without_record, key=lambda file: file.name),
+                       damaged=sorted(damaged, key=lambda file: file.name))
 
 
 def backup_overview(root, team, now=None, person=str):
@@ -484,8 +519,8 @@ def backup_overview(root, team, now=None, person=str):
         cut = _timestamp(backup_schedule.cut_short(root, schedule))
     except ValueError:
         cut = None
-    issues = [i for i in storage_issues(root, now) if i in ("backup_failed", "backup_overdue")]
-    history, last = [], {}
+    issues = [i for i in storage_issues(root, now) if i in ("backup_failed", "backup_overdue", "backups_unreadable")]
+    history, last, warnings = [], {}, []
     attempts, incomplete = backup_history_info(root)
     for row in attempts[:20]:
         try:
@@ -501,6 +536,9 @@ def backup_overview(root, team, now=None, person=str):
                 raise ValueError
             _timestamp(success.get("finishedAt"))
             last = success
+            if not isinstance(last.get("warnings", []), list):
+                raise ValueError
+            warnings = [BackupWarning.model_validate(item) for item in last.get("warnings", [])]
     except (OSError, ValueError, RecursionError):
         incomplete = True
     digest = last.get("archiveSha256")
@@ -514,7 +552,7 @@ def backup_overview(root, team, now=None, person=str):
     except (OSError, ValueError, OverflowError, RecursionError):
         unreadable = True
     return BackupOverview(
-        teamInstall=team, lastSuccessAt=finished, schedule=schedule.state,
+        teamInstall=team, lastSuccessAt=finished, schedule=schedule.state, lastWarnings=warnings,
         lastSuccessAhead=finished is not None and finished.timestamp() > now + backup_schedule.CLOCK_SLACK,
         lastArchive=last.get("archive") if digest else None, lastArchiveSha256=digest,
         sameFileSystem=backup_schedule.same_file_system(root), upgradeKeep=backup_schedule.UPGRADE_KEEP,
@@ -588,6 +626,9 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             continue
         alerts.projectsChecked += 1
         alerts.stoppedInputs += stopped
+        waiting = [row["copiesWaiting"] for row in current.get("watches", ()) if row.get("copiesWaiting")]
+        for row in waiting:
+            _add_waiting(alerts.copiesWaiting, row)
         alerts.suspendedRejectProjects += int(issues.reject_stopped)
         alerts.failedAlerts += issues.failed
         alerts.retryingAlerts += issues.retrying
@@ -597,7 +638,7 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.copyFolders = sorted({*alerts.copyFolders, *issues.copy_folders})
         alerts.copyNotices += issues.copy_notices
         alerts.stoppedProjects += int(issues.stopped)
-        if stopped or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
+        if stopped or waiting or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
             for field, count in (
                 ("stoppedInputs", stopped), ("stoppedProjects", issues.stopped),
@@ -632,9 +673,12 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
     alerts.projectsWithIssues = len(alerts.affectedProjects)
     files = registry.status()
     needed = [item for item in files["items"] if item["required"]]  # an optional file asks nothing of anybody
+    restriction = os.getenv("MODU_SERVICE_WRITE_RESTRICTION")
     return AdminSummary(
+        writeRestriction=restriction if restriction in ("applied", "unrestricted", "disabled") else "unknown",
         users=users,
-        storage=StorageOverview(totalBytes=total, freeBytes=free, minimumFreeBytes=minimum, lowSpace=free < minimum),
+        storage=StorageOverview(totalBytes=total, freeBytes=free, minimumFreeBytes=minimum, lowSpace=free < minimum,
+                                copyQuestions=copy_records.open_questions(root)),
         backup=backup_overview(root, accounts is not None, person=person_formatter(request)),
         alerts=alerts,
         pretrained=PretrainedOverview(
@@ -643,6 +687,15 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
             states={item["task"]: item["state"] for item in needed},
         ),
     )
+
+
+def _add_waiting(found, row):
+    """Several inspections can write to one output folder: one line for each folder and cause."""
+    for one in found:
+        if (one.name, one.output, one.cause) == (row["name"], row["output"], row["cause"]):
+            one.count += row["count"]
+            return
+    found.append(WaitingCopies(**{key: row[key] for key in WaitingCopies.model_fields}))
 
 
 class _ProjectAlerts(NamedTuple):
@@ -665,7 +718,7 @@ def _copy_notices(found):
     asked = found.get("notCompared") or dict(folders=[], inspections=0)
     folders = tuple(item["folder"] for item in asked["folders"] if item["reason"] != "no_answer")
     copies = sum(found.get(state, 0) for state in ("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere",
-                                                   "foreign", "replaced", "unlisted"))
+                                                   "foreign", "replaced", "unlisted", "noted"))
     return folders, (copies + len(asked["folders"]) - len(folders) + asked["inspections"]
                      + bool(found.get("settingsUnreadSince")))
 

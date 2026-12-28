@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from backend.api.v2 import line_inference, photo_pages, routes, search_jobs, store
+from backend.api.v2 import line_inference, model_binding, photo_pages, routes, search_jobs, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.learnable_photos import coloured, imported_learnable
 from backend.tests.test_api_v2 import save_good_label, create, server, wait  # noqa: F401
@@ -103,6 +103,8 @@ def test_a_training_that_still_runs_when_its_search_ends_becomes_no_model_later(
     _settle(project, jid, "cancelled", "failed")
     assert store.job_entry(project, job)["last_state"] == "running"
     assert _view(ended, project, job)["state"] == "failed"
+    assert store.job_entry(project, job)["last_state"] == "running"
+    routes.record_training(ended.request, project, job)
     assert store.job_entry(project, job)["last_state"] == "failed"
 
 
@@ -113,8 +115,37 @@ def test_no_candidate_waits_for_a_search_that_will_not_answer(ended, gone):
     if gone:
         with photo_pages.connection(project) as db:
             db.execute("DELETE FROM jobs WHERE id=?", (jid,))
+    routes.record_training(ended.request, project, job)
     assert _view(ended, project, job)["state"] == "failed"
     assert store.job_entry(project, job)["last_state"] == "failed"
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_search_records_candidate_duration_without_a_page_and_can_lose_the_estimate(ended, monkeypatch, busy):
+    project, jid, job = ended(durationBasis={"validationOnly": True})
+    root = model_binding.folder(project, job)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "classifier.onnx").write_bytes(b"candidate")
+    with store.edit_job(project, jid) as search:
+        search["candidates"] = [dict(state="failed", options={}), search["candidates"][0]]
+    monkeypatch.setattr(routes, "_job_times", lambda *args: dict(finishedAt="2026-12-28T00:00:00Z", elapsedSeconds=15))
+    monkeypatch.setattr("backend.api.v2.training_options.compare", lambda *args: {"models": [{"modelId": job}]})
+    samples = []
+
+    def record(request, pid, child, basis, seconds):
+        samples.append((child, basis, seconds))
+        if busy:
+            raise OSError("estimate unavailable")
+
+    monkeypatch.setattr(routes.durations, "record", record)
+    assert search_jobs.child_view(ended.request, project, job)["state"] == "done"
+    assert not samples
+    search_jobs.run(ended.request, project, jid, index=1)
+    assert store.job_entry(project, jid)["selectedModelId"] == job
+    assert store.job_entry(project, job).get("durationRecorded", False) is not busy
+    assert model_binding.evaluation_files(project, job, store.job_entry(project, job)).same is True
+    assert _view(ended, project, job)["state"] == "done"
+    assert samples == [(job, {"validationOnly": True}, 15)]
 
 
 def test_a_stop_that_arrives_before_the_scoring_leaves_no_model(ended, monkeypatch):

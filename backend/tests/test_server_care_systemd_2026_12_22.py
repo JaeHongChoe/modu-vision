@@ -5,6 +5,7 @@ only, and are removed at the end. The server runs with the sandbox of its unit (
 manager to apply it, as newer systemd versions do on their own), so this also shows that starting a backup and the
 restore drill need no right the web process did not have. Nothing of another installation is read or touched.
 """
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -16,9 +17,12 @@ import subprocess
 import sys
 import time
 import uuid
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+
+from backend import backup_schedule
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux team server")
 
@@ -54,7 +58,7 @@ class Installation:
         # The installer looks for a server of another installation under the default unit name.
         script(tools / "systemctl", "#!/bin/sh\nexit 0\n")
         env = {**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}", "MV_DATA": str(self.data),
-               "MV_DEVICE": "cpu", "CUDA_VISIBLE_DEVICES": ""}
+               "MV_DEVICE": "cpu", "CUDA_VISIBLE_DEVICES": "", "MV_TIMEZONE": "Asia/Seoul"}
         for name in ("XDG_CONFIG_HOME", "MODU_INSPECTION_ROOTS", "MV_TEAM_UNIT", "VISION_AI_PYTHON"):
             env.pop(name, None)
         self.data.mkdir()
@@ -153,6 +157,8 @@ def test_two_requests_on_the_screen_make_one_backup_and_the_service_comes_back(i
     site = installation
     overview = site.get("/server/backups")
     assert overview["schedule"] == "active" and overview["nextRunAt"] and overview["intervalSeconds"] == 86400
+    # 03:00 of the installation's zone, whatever the clock of this machine is.
+    assert datetime.fromisoformat(overview["nextRunAt"]).astimezone(ZoneInfo("Asia/Seoul")).strftime("%H:%M") == "03:00"
     controls = site.get("/server/backups/controls")
     assert controls["start"]["blockedBy"] is None and controls["scheduleCommands"] == []
     before = site.pid()
@@ -199,3 +205,75 @@ def test_two_requests_on_the_screen_make_one_backup_and_the_service_comes_back(i
     systemctl("kill", "--signal=KILL", site.backup)
     site.until(lambda: systemctl("show", site.backup, "-p", "ActiveState", "--value") == "failed")
     assert site.get("/server/backups")["scheduledCutAt"]
+
+    # As an upgrade does it: the line of the timer changes while the timer runs, and the next run follows.
+    def next_run():
+        shown = systemctl("show", "--timestamp=us+utc", site.timer, "-p", "NextElapseUSecRealtime", "--value")
+        return backup_schedule._stamp(shown)
+
+    timer = site.files[2]
+    text = timer.read_text(encoding="utf-8")
+    assert "OnCalendar=*-*-* 03:00:00 Asia/Seoul\n" in text and next_run().hour == 18
+    timer.write_text(text.replace(" Asia/Seoul", " America/Phoenix"), encoding="utf-8")
+    systemctl("daemon-reload")
+    assert next_run().hour == 10, "03:00 in Phoenix, which has no summer time"
+
+
+# ---------- what the installer and the upgrade say about the timer ----------
+
+@pytest.fixture
+def timer(tmp_path):
+    """A daily timer with a name of its own that starts nothing but ``true``, under the real user manager."""
+    try:
+        state = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        pytest.skip("no systemd user manager on this machine")
+    if state.stdout.strip() not in ("running", "degraded", "starting"):
+        pytest.skip("no systemd user manager on this machine")
+    name = f"mv-test-{uuid.uuid4().hex[:12]}"
+    units = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "systemd" / "user"
+    drop_in = units / f"{name}.timer.d"
+    service, clock = tmp_path / f"{name}.service", tmp_path / f"{name}.timer"
+    service.write_text("[Service]\nType=oneshot\nExecStart=/bin/true\n", encoding="utf-8")
+    clock.write_text("[Timer]\nOnCalendar=*-*-* 03:00:00 Asia/Seoul\n", encoding="utf-8")
+
+    def said():
+        done = subprocess.run(["bash", REPO / "deploy/site-zone", "--backup", "Asia/Seoul"], capture_output=True, text=True,
+                              env={**os.environ, "MV_BACKUP_UNIT": name}, timeout=60)
+        assert done.returncode == 0, done.stderr
+        return done.stdout, done.stderr
+
+    try:
+        systemctl("link", "--runtime", service, clock)
+        systemctl("start", clock.name)
+        yield clock, drop_in, said
+    finally:
+        systemctl("stop", clock.name, check=False)
+        shutil.rmtree(drop_in, ignore_errors=True)
+        systemctl("disable", "--runtime", service.name, clock.name, check=False)
+        systemctl("daemon-reload", check=False)
+        systemctl("reset-failed", clock.name, check=False)
+        left = systemctl("list-unit-files", "--no-legend", name + "*", check=False)
+        assert not left, left
+
+
+def test_the_sentence_about_the_backup_is_the_answer_of_the_real_service_manager(timer):
+    clock, drop_in, said = timer
+    shown, warned = said()
+    assert re.search(r"현장 시간대\(Asia/Seoul\) 03시에 실행합니다\. 다음 실행: \d{4}-\d\d-\d\d 03:00\.", shown), (shown, warned)
+
+    drop_in.mkdir(parents=True)
+    (drop_in / "override.conf").write_text("[Timer]\nOnCalendar=\nOnCalendar=*-*-* 04:30:00 Asia/Seoul\n", encoding="utf-8")
+    systemctl("daemon-reload")
+    shown, warned = said()
+    assert "일정(*-*-* 04:30:00 Asia/Seoul)" in shown and " 04:30(Asia/Seoul)" in shown and "03시" not in shown, (shown, warned)
+
+    systemctl("stop", clock.name)
+    shown, warned = said()
+    assert not shown and "꺼져 있어" in warned and f"systemctl --user enable --now {clock.name}" in warned, (shown, warned)
+
+    shutil.rmtree(drop_in)
+    clock.write_text("[Timer]\nOnCalendar=*-*-* 03:00:00 Asia/Seoull\n", encoding="utf-8")
+    systemctl("daemon-reload")
+    shown, warned = said()
+    assert not shown and "불러오지 못해" in warned and "enable --now" in warned, (shown, warned)

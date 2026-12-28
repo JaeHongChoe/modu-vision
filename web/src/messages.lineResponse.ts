@@ -20,7 +20,7 @@ export const lineResponse = {
   loading: '라인 응답 기록을 불러오는 중…',
   period: '기간',
   periods: { 1: '1시간', 24: '24시간', 168: '7일', 720: '30일' } as Record<number, string>,
-  range: (from: string, to: string, zone: string) => `${from} ~ ${to} · 서버 시간대 ${zone}`,
+  range: (from: string, to: string, zone: string) => `${from} ~ ${to} · 현장 시간대 ${zone}`,
   assumed: {
     label: '기한을 보내지 않은 요청에 가정할 기한(초)',
     apply: '적용',

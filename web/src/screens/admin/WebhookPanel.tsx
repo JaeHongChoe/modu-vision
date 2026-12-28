@@ -12,6 +12,7 @@ import { WarningBox } from '../../components/Warning';
 import { accepted, attemptTime, hasNewRound, useTestReceipt } from './useTestReceipt';
 import { deliveryHistory } from '../../messages.notify';
 import { line as L, webhookRefusal as refusal } from '../../messages.line';
+import { siteZone } from '../../domain/siteTime';
 import { AlertMail } from './AlertMailPanel';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 
@@ -35,7 +36,11 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   useSettingsAnchor('webhook-title', !state.isPending);
   const test = useTestWebhook(projectId);
   const [draft, setDraft] = useState<string | null>(null);
-  const url = draft ?? state.data?.url ?? '';
+  const reentry = state.data?.reentryRequired ?? false;
+  const [saved, setSaved] = useState<{ url: string | null }>();
+  const saving = save.isPending && !save.isError;
+  const reply = saving ? saved : undefined;
+  const url = reply ? (reply.url ?? '') : (draft ?? state.data?.url ?? '');
   const unsaved = url.trim() !== (state.data?.url ?? '');
   const [secret, setSecret] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{
@@ -45,8 +50,13 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
     queueRevision?: string;
   } | null>(null);
   const revision = state.data?.revision;
-  const { stale, accept } = useReviewedRevision(revision, 'stale_webhook', save.error, test.error);
-  const changed = stale && !save.isPending;
+  const { stale, accept } = useReviewedRevision(
+    saving ? undefined : revision,
+    'stale_webhook',
+    save.error,
+    test.error,
+  );
+  const changed = stale && !saving;
   const blocked = state.isError || !state.data || changed || save.isPending || test.isPending;
   const keepDraft = canKeepDraft(state.error);
   const refused = save.isError && !changed ? save.variables?.url : null;
@@ -82,10 +92,12 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   const send = (target: string | null, queueRevision?: string) => {
     if (blocked) return;
     test.reset();
+    setSaved(undefined);
     save.mutate(
       { url: target, revision, queueRevision },
       {
         onSuccess: (r) => {
+          setSaved({ url: target });
           accept(undefined);
           setDraft(null);
           setSecret(r.secret ?? null);
@@ -113,15 +125,23 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
           </div>
         </div>
       )}
-      {state.isSuccess && !state.data.enabled && !changed && (
+      {state.isSuccess && !changed && (reply ? !reply.url : !state.data.enabled) && (
         <>
-          {save.data?.enabled === false && draft === null && (
+          {(reply ? !reply.url : save.data?.enabled === false) && draft === null && (
             <p role="status" className="form-ok">
               {L.webhook.savedOff}
             </p>
           )}
-          {state.data.pendingCount > 0 && (
-            <p className="small warn-text">{L.webhook.held(state.data.pendingCount)}</p>
+          {reentry ? (
+            <WarningBox
+              tone="warn"
+              title={L.webhook.reentryTitle}
+              body={L.webhook.reentryBody(state.data.pendingCount)}
+            />
+          ) : (
+            state.data.pendingCount > 0 && (
+              <p className="small warn-text">{L.webhook.held(state.data.pendingCount)}</p>
+            )
           )}
         </>
       )}
@@ -134,6 +154,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
             if (!state.data) return;
             if (
               state.data.enabled ||
+              reentry ||
               state.data.pendingCount > 0 ||
               (state.data.failedCount ?? 0) > 0
             )
@@ -178,14 +199,14 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
           </div>
           <div className="row">
             <Button type="submit" size="sm" variant="primary" disabled={!url.trim() || blocked}>
-              {save.isPending ? L.webhook.saving : L.webhook.save}
+              {saving && !saved ? L.webhook.saving : L.webhook.save}
             </Button>
             <Button
               size="sm"
-              disabled={blocked || !state.data?.enabled}
+              disabled={blocked || !(state.data?.enabled || reentry)}
               onClick={() => review(null)}
             >
-              {L.webhook.off}
+              {reentry ? L.webhook.end : L.webhook.off}
             </Button>
             {state.data?.enabled && unsaved && (
               <Button
@@ -254,7 +275,13 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
         <>
           <dl className="facts-list">
             <dt>{L.webhook.stateLabel}</dt>
-            <dd>{state.data.enabled ? L.webhook.stateOn : L.webhook.stateOff}</dd>
+            <dd>
+              {state.data.enabled
+                ? L.webhook.stateOn
+                : reentry
+                  ? L.webhook.stateReentry
+                  : L.webhook.stateOff}
+            </dd>
             {state.data.url && (
               <>
                 <dt>{L.webhook.url}</dt>
@@ -325,28 +352,38 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
         onOpenChange={(open) => !open && setConfirm(null)}
         title={
           confirm?.url === null
-            ? L.webhook.confirmOff
-            : !state.data?.enabled
-              ? L.webhook.confirmResume
-              : unsaved
-                ? L.webhook.confirmChange
-                : L.webhook.confirmSame
+            ? reentry
+              ? L.webhook.confirmEnd
+              : L.webhook.confirmOff
+            : reentry
+              ? L.webhook.confirmReentry
+              : !state.data?.enabled
+                ? L.webhook.confirmResume
+                : unsaved
+                  ? L.webhook.confirmChange
+                  : L.webhook.confirmSame
         }
         body={
-          confirm
-            ? L.webhook.confirmNote(
-                projectName,
-                confirm.pending,
-                confirm.failed,
-                state.data?.url ?? null,
-                confirm.url,
-              )
-            : ''
+          !confirm
+            ? ''
+            : reentry
+              ? confirm.url === null
+                ? L.webhook.confirmEndNote(projectName, confirm.pending)
+                : L.webhook.confirmReentryNote(projectName, confirm.pending, confirm.url)
+              : L.webhook.confirmNote(
+                  projectName,
+                  confirm.pending,
+                  confirm.failed,
+                  state.data?.url ?? null,
+                  confirm.url,
+                )
         }
         keepLabel={L.webhook.keep}
         confirmLabel={
           confirm?.url === null
-            ? L.webhook.off
+            ? reentry
+              ? L.webhook.end
+              : L.webhook.off
             : state.data?.enabled
               ? L.webhook.replace
               : L.webhook.save
@@ -360,7 +397,13 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
 }
 
 /** 보내지 않고 내린 결정 통보. 전송 실패가 아니다. */
-const WITHHELD = ['superseded', 'record_missing', 'notice_rewritten', 'notice_unreadable'];
+const WITHHELD = [
+  'superseded',
+  'record_missing',
+  'notice_rewritten',
+  'notice_unreadable',
+  'restored_pass_held',
+];
 const withheld = (a: DeliveryAttempt) => WITHHELD.includes(a.error ?? '');
 
 function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
@@ -375,9 +418,7 @@ function Attempts({ attempts }: { attempts: DeliveryAttempt[] }) {
         <table className="data-table delivery-history">
           <thead>
             <tr>
-              <th scope="col">
-                {L.webhook.attemptTime(Intl.DateTimeFormat().resolvedOptions().timeZone)}
-              </th>
+              <th scope="col">{L.webhook.attemptTime(siteZone())}</th>
               <th scope="col">{L.webhook.attemptKind}</th>
               <th scope="col">{L.webhook.attemptNo}</th>
               <th scope="col">{L.webhook.attemptResult}</th>

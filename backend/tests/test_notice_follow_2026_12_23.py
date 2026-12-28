@@ -790,3 +790,51 @@ def test_who_works_on_what_compares_nothing_again(reviewers, line, monkeypatch):
     assert run_id(case.run) in case.record_id
 
 
+
+
+def test_three_model_passes_wait_for_orientation_at_upgrade(reviewers, line, monkeypatch, tmp_path):  # noqa: F811
+    from backend.api.v2 import evaluation_orientation as orientation, live_copies
+    from threading import Event
+
+    case = photo(Case.automatic)(reviewers, line, monkeypatch)
+    announced(case)
+    many(case, 3)
+    forget(case)
+    directory = case.receiver.directory
+    target = tmp_path / "copies"
+    passed = target / PASS
+    passed.mkdir(parents=True)
+    copies = [(n, f"{n}-part.png", f"part-{n}.png", PASS) for n in range(1, 4)]
+    with decision_records.connection(directory) as db:
+        for _, name, *_ in copies:
+            (passed / name).write_bytes(b"photo")
+        place = target.stat()
+        live_copies.plan(db, run_id(case.run), str(target), copies, snapshot="",
+                          output=f"{place.st_dev}:{place.st_ino}")
+        live_copies.published(db, run_id(case.run), "")
+    assert orientation.idle(60)
+    free, entered = Event(), Event()
+    def pause(*args):
+        entered.set()
+        assert free.wait(60)
+    monkeypatch.setattr(orientation, "check_project", pause)
+    orientation.schedule(case.project)
+    try:
+        assert entered.wait(20)
+        stand._STORED_EVALUATION_PASSES["on"] = False
+        live_copies.starting(case.project)
+        for _ in range(3):
+            notice_follow.follow(directory)
+            assert live_copies._compare_due(case.project) == 0
+        assert str(directory) in live_copies._starting
+        assert len(list(passed.iterdir())) == 3
+        assert not case.receiver.queued() and not numbers(case)
+    finally:
+        stand._STORED_EVALUATION_PASSES["on"] = True
+        free.set()
+        assert orientation.idle(60)
+    drain(case)
+    live_copies._compare_due(case.project)
+    assert str(directory) not in live_copies._starting
+    assert not numbers(case) and told(case) == [PASS]
+    assert len(list(passed.iterdir())) == 3

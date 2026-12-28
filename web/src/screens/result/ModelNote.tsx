@@ -29,6 +29,7 @@ import { modelNumber, modelTitle } from '../../domain/modelNames';
 import { ErrorBlock } from '../../components/StateMessage';
 import { inspection as I, training as T } from '../../messages';
 import { operation as M } from '../../messages.operation';
+import { record as RT } from '../../messages.record';
 import { applyBar as AB } from '../../messages.review';
 
 const H = M.history;
@@ -58,7 +59,7 @@ export function ModelNote({
     lead: string;
     operatingStep?: string;
     caution: boolean;
-    /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 지정은 자세히 안의 보조 단추로만 둔다 */
+    /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 이 모델의 지정 단추는 두지 않는다 */
     forbidden?: boolean;
     action: ReactNode;
     secondary: ReactNode;
@@ -92,6 +93,9 @@ export function ModelNote({
   const newerBlocked = pretrainingBlocks(newer);
   const inspection = inspectionNotice !== undefined;
   const stopped = operatingStopped(project);
+  // 검사할 수 없는 모델은 지정도 서버가 거절한다. 단추를 두지 않고 그 이유를 말한다.
+  const usedRefusal = used?.inspectionRefusal?.message;
+  const newerRefusal = newer?.inspectionRefusal?.message;
   if (models.isLoading) return <>{inspectionNotice}</>;
   if (models.isError)
     return (
@@ -121,8 +125,11 @@ export function ModelNote({
     (i) => i.id !== target?.id && !i.inputFormatBlocked && !pretrainingBlocks(i),
   );
   const canOffer = !activeId || newer !== undefined;
-  const canStart = canOffer && canOperate && !blocked;
   const forbidden = readiness?.forbidden ?? false;
+  const refusal = activeId ? newerRefusal : usedRefusal;
+  const spatial = project.task === 'location' || project.task === 'segmentation';
+  const refused = !!refusal || (!activeId && spatial && forbidden);
+  const canStart = canOffer && canOperate && !blocked && !refused;
   // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
   // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
   // 운영 모델이 있고 새 모델을 권할 때는 접어 둔다: 그때 폴더 검사는 새 모델이 아니라 운영 모델로 돈다.
@@ -142,13 +149,15 @@ export function ModelNote({
             : usedAdvice
           : !canOperate
             ? M.designationLimited
-            : newer
-              ? AB.newerDesignation
-              : readiness?.caution
-                ? sorting
-                  ? readiness.lead
-                  : AB.checkBeforeDesignation(readiness.lead)
-                : AB.canDesignate;
+            : refusal
+              ? refusal
+              : newer
+                ? AB.newerDesignation
+                : readiness?.caution
+                  ? sorting
+                    ? readiness.lead
+                    : AB.checkBeforeDesignation(readiness.lead)
+                  : AB.canDesignate;
   const wasSorting = newer && recordedSorting(newer);
   const unknownMisses =
     newer &&
@@ -159,13 +168,14 @@ export function ModelNote({
       [newer.metrics.test, newer.metrics.val].some((metric) => metric && metric.missed == null));
   const newerMissed =
     newer &&
-    [newer.metrics.test, newer.metrics.val].some(
-      (metric) =>
-        metric &&
-        [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
-          (n) => n != null && n > 0,
-        ),
-    );
+    (newer.evaluationRequired ||
+      [newer.metrics.test, newer.metrics.val].some(
+        (metric) =>
+          metric &&
+          [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
+            (n) => n != null && n > 0,
+          ),
+      ));
   const identity = (
     <>
       {usedName}
@@ -189,7 +199,7 @@ export function ModelNote({
               <p>
                 {M.newer} {modelTitle(newer, catalogue)}
                 <span className="muted"> · {T.modelNumber(modelNumber(newer.id))}</span>{' '}
-                {!readiness && canOperate && !newerBlocked && (
+                {!readiness && canOperate && !newerBlocked && !newerRefusal && (
                   <Button size="sm" onClick={() => setDesignating(newer.id)}>
                     {M.designate}
                   </Button>
@@ -197,7 +207,7 @@ export function ModelNote({
                 {list}
               </p>
               {!canOperate && <p>{M.designationLimited}</p>}
-              <p className="muted">{newerBlocked ? newerAdvice : M.newerNote}</p>
+              <p className="muted">{newerBlocked ? newerAdvice : (newerRefusal ?? M.newerNote)}</p>
             </>
           )}
         </div>
@@ -215,7 +225,7 @@ export function ModelNote({
               </>
             )}
             {usedId === project.latestAutoModelId ? M.autoSelected : M.latest}{' '}
-            {!readiness && canOperate && !usedBlocked && (
+            {!readiness && canOperate && !usedBlocked && !usedRefusal && (
               <Button size="sm" onClick={() => setDesignating(usedId)}>
                 {M.designate}
               </Button>
@@ -225,7 +235,9 @@ export function ModelNote({
           {!canOperate && <p>{M.designationLimited}</p>}
           {!pretrainedBlocked && !(inspection && usedBlocked) && (
             <p className="muted">
-              {usedBlocked ? usedAdvice : sorting ? M.sorting.noOperating : M.noneNote}
+              {usedBlocked
+                ? usedAdvice
+                : (usedRefusal ?? (sorting ? M.sorting.noOperating : M.noneNote))}
             </p>
           )}
         </div>
@@ -280,7 +292,12 @@ export function ModelNote({
                       : null;
                   })
                   .filter(Boolean)
-                  .join(' · ') || (wasSorting ? T.metricSortingUnknown : T.metricUnmeasured)}
+                  .join(' · ') ||
+                  (newer.evaluationRequired
+                    ? RT.reevaluateFirst(newer.evaluationRequired)
+                    : wasSorting
+                      ? T.metricSortingUnknown
+                      : T.metricUnmeasured)}
               </div>
             </div>
           )}

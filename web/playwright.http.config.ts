@@ -4,6 +4,10 @@ import { defineConfig, devices } from '@playwright/test';
 // 백엔드·웹 서버는 e2e-http/global-setup.ts 가 띄우고 끝나면 정리한다.
 const port = Number(process.env.MV_E2E_WEB_PORT ?? 4175);
 
+// 현장 시간대를 정한 서버로 시험한다. 정하지 않으면 모든 관리자 화면에 그 안내가 나온다.
+// 시험 서버는 기본으로 서울 시각을 쓴다. 브라우저와 서버 컴퓨터의 시간대는 그대로 둔다.
+process.env.MV_TIMEZONE ??= 'Asia/Seoul';
+
 export default defineConfig({
   testDir: 'e2e-http',
   testMatch: '*.spec.ts',
@@ -11,6 +15,9 @@ export default defineConfig({
   tsconfig: './tsconfig.browser-specs.json',
   globalSetup: './e2e-http/global-setup.ts',
   timeout: 240_000,
+  // 한 서버에 시험이 만든 프로젝트가 150개까지 쌓이면 '오늘' 목록이 다 그려지는 데 4코어에서 2.4초가 걸리고,
+  // 느린 시험 서버에서는 기본값 5초를 넘긴다. 기다리는 시간만 늘리며, 시간을 재는 시험은 제 기준을 따로 적는다.
+  expect: { timeout: 15_000 },
   workers: 1,
   reporter: [['list']],
   use: {

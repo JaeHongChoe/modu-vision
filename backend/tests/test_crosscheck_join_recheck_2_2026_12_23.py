@@ -153,7 +153,7 @@ def test_delayed_download_rename_after_reject_and_undo(floor, monkeypatch):
 
     part = floor.copied("sorted")
     entered, release = threading.Event(), threading.Event()
-    original = live_copies.os.replace
+    original = live_copies._rename
     monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .3)
     monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
 
@@ -163,7 +163,7 @@ def test_delayed_download_rename_after_reject_and_undo(floor, monkeypatch):
             assert release.wait(40)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(live_copies.os, "replace", delayed)
+    monkeypatch.setattr(live_copies, "_rename", delayed)
     try:
         floor.say(part, "OK")
         assert entered.wait(10)
@@ -171,7 +171,7 @@ def test_delayed_download_rename_after_reject_and_undo(floor, monkeypatch):
         floor.say(part, "NG")
         floor.say(part, None)
         assert floor.said(part) == "재검"
-        assert floor.files(part.run) == [(1, "재검")]
+        assert floor.on_its_way(part)
     finally:
         release.set()
     live_copies.settle(floor.project, wait=None, join=True)
@@ -448,7 +448,7 @@ def test_file_visible_when_a_delayed_rename_lands(floor, monkeypatch):
 
     part = floor.copied("sorted")
     entered, release = threading.Event(), threading.Event()
-    replace, observed = live_copies.os.replace, []
+    replace, observed = live_copies._rename, []
     monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .3)
     monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
 
@@ -461,13 +461,13 @@ def test_file_visible_when_a_delayed_rename_lands(floor, monkeypatch):
         observed.append([p.parent.name for p in floor.out.rglob("*.png")])
         return result
 
-    monkeypatch.setattr(live_copies.os, "replace", slow)
+    monkeypatch.setattr(live_copies, "_rename", slow)
     try:
         floor.say(part, "OK")
         assert entered.wait(10)
         floor.say(part, "NG")
         assert floor.said(part) == "불합격"
-        assert floor.files(part.run) == [(1, "재검")]
+        assert floor.on_its_way(part)
     finally:
         release.set()
     live_copies.settle(floor.project, wait=None, join=True)
@@ -652,7 +652,7 @@ def test_two_slow_renames_of_the_same_download(floor, monkeypatch):
     from backend.tests.test_crosscheck_paths import until
 
     part = floor.copied("sorted")
-    original = live_copies.os.replace
+    original = live_copies._rename
     monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .3)
     monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     observations = []
@@ -667,7 +667,7 @@ def test_two_slow_renames_of_the_same_download(floor, monkeypatch):
             return original(*args, **kwargs)
 
         with monkeypatch.context() as patch:
-            patch.setattr(live_copies.os, "replace", delayed)
+            patch.setattr(live_copies, "_rename", delayed)
             try:
                 floor.say(part, "OK")
                 assert entered.wait(10)

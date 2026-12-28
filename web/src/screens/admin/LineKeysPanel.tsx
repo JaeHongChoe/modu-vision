@@ -168,6 +168,7 @@ export function ProjectLineKeys({
     active && editing && (active.revision !== editing.revision || changed(configure.error));
   const checkIssue = lineChangeUnconfirmed(create.error);
   const checkSettings = lineChangeUnconfirmed(configure.error);
+  const saving = configure.isPending && !configure.isError;
   const checkRevoke = lineChangeUnconfirmed(revoke.error);
   const checkingRevoke = revoke.isPending || (checkRevoke && list.isFetching);
   const issueNotice = nameIssue(name);
@@ -572,7 +573,9 @@ export function ProjectLineKeys({
                           size="sm"
                           aria-describedby={groupId + k.id}
                           disabled={editing !== null || checkingRevoke || !canReview(k)}
+                          aria-disabled={configure.isPending || undefined}
                           onClick={(e) => {
+                            if (configure.isPending) return;
                             opener.current = e.currentTarget;
                             startEditing(k);
                           }}
@@ -584,7 +587,9 @@ export function ProjectLineKeys({
                         size="sm"
                         variant="danger"
                         aria-describedby={groupId + k.id}
-                        disabled={k.revoked || checkingRevoke || editing !== null || !canReview(k)}
+                        disabled={
+                          k.revoked || checkingRevoke || editing !== null || saving || !canReview(k)
+                        }
                         onClick={(e) => {
                           opener.current = e.currentTarget;
                           setMessage(null);
@@ -630,7 +635,7 @@ export function ProjectLineKeys({
               {L.keys.target(projectName, editing.previousName, editing.id)}
             </p>
             {list.isSuccess && !active && <p role="alert">{L.keys.revokedElsewhere}</p>}
-            {list.isSuccess && active && (stale || checkSettings) && !configure.isPending && (
+            {list.isSuccess && active && (stale || checkSettings) && !saving && (
               <div className="stack warn" role="alert">
                 {checkSettings ? (
                   <span>

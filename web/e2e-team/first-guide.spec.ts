@@ -120,7 +120,8 @@ test('작은 화면에서 처음 안내 아래 유형을 선택하면 이름 칸
     await expect(card.getByRole('radio')).toBeChecked();
     if (task !== '양품/불량 분류') {
       const warning = main.getByTestId('pretrained-create-warning');
-      await expect(warning).toContainText('원본 파일을 등록하십시오');
+      // 사전 학습을 꺼 둔 서버에서는 파일이 없어도 설정부터 켜라고 안내한다.
+      await expect(warning).toContainText(/원본 파일을 등록하십시오|사전 학습을 켜십시오/);
       await expect(warning).toBeInViewport({ ratio: 1 });
     }
     await expect(page.getByLabel('프로젝트 이름', { exact: true })).toBeInViewport({ ratio: 1 });

@@ -48,7 +48,7 @@ export interface InferenceKey {
 export type Decision = DecisionRecord;
 
 export interface DecisionQuery {
-  /** 기록과 CSV에 표시할 설치 서버 시간대 */
+  /** 기록과 CSV에 표시할 설치 현장 시간대 */
   timeZone?: string;
   /** UTC ISO. 시작 포함 */
   start?: string;

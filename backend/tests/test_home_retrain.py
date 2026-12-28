@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from backend.api.v2 import store
 from backend.api.v2.home_summary import should_retrain
 
 
@@ -12,7 +13,9 @@ def model(tmp_path, task, **files):
     root.mkdir(parents=True)
     for name, body in files.items():
         (root / name).write_text(json.dumps(body), encoding="utf-8")
-    return dict(task=task, project_dir=str(tmp_path), models_dir=str(tmp_path / "models"))
+    project = dict(task=task, project_dir=str(tmp_path), models_dir=str(tmp_path / "models"))
+    store.v2_dir(project).mkdir()  # where the evaluation of an operating model is kept when its folder has none
+    return project
 
 
 def detection(found, missed, located, defective):
@@ -66,8 +69,8 @@ def rows(located, defective=10, objects=1):
     (rows(0), True),              # 하나도 찾지 못했다
     (rows(8, objects=12), True),  # 사진은 찾았지만 불량 위치는 10% 이하
     ([], False),                  # 평가 행이 없다
-    ([{"split": "val"}], False),  # 읽을 수 없는 행은 검사 시작을 막지 않는다
-    ({"photos": rows(0)}, False),  # 엔진이 쓰지 않는 모양은 평가로 읽지 않는다
+    ([{"split": "val"}], None),   # 읽을 수 없는 행은 결과 확인을 권한다
+    ({"photos": rows(0)}, None),  # 엔진이 쓰지 않는 모양은 평가로 읽지 않는다
 ])
 def test_segmentation_follows_the_result_screen(tmp_path, saved, retrain):
     project = model(tmp_path, "segmentation", **{"model_meta.json": PRETRAINED,

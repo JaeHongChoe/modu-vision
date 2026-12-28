@@ -22,8 +22,8 @@ LISTS = (team_contents.ROOT, team_contents.PROJECTS, team_contents.PROJECT, team
 MODEL, INSPECTION = "projects/p/models/m", "projects/p/v2/inspections/i"
 # Inside a folder that is kept whole: {folder: names}. The folder is checked against the list as well.
 INSIDE = {
-    MODEL: """acceleration.json timing.json *.scores.npy model_meta.json model.onnx detector.onnx patch.onnx
-        orientation.onnx enhancement.onnx tuned.onnx metrics.json recipe.json split.json samples.json pairs.json
+    MODEL: """acceleration.json timing.json *.scores.npy model_meta.json model.onnx classifier.onnx detector.onnx patch.onnx
+        best_model.pt orientation.onnx enhancement.onnx tuned.onnx metrics.json recipe.json split.json samples.json pairs.json
         evaluations.json epoch.txt worker.log worker-input.json getitune-input.json patchcore-input.json photos.json
         anomaly-results.json patch-results.json segmentation-results.json detection_evaluation.json validation_scores.json
         validation-only.json validation-groups.json test-source.json heatmaps patch-heatmaps runtime-check.json
@@ -44,25 +44,29 @@ INSIDE = {
     "thumbs": "v2-*.jpg v2-*-*.png",
     "state/getitune-weights": "*.approval.json",
     "state/getitune-weights/.uploads/u": "data.part meta.json",
+    "server-settings": "copy-retention-confirm.json",
 }
 # Not in the data folder, or gone when the step that wrote it ends: {why: names}.
 NOT_DATA = {
     "in backups/, which LEFT_OUT names": """history.json history-unreadable-*.json last-success.json last-restore.json
-        last-return.json last-scheduled-failure schedule-started scheduled order.json .staging-*.json requested.json
-        upgrade.lock last-drill.json last-upgrade-check.json""",
+        last-scheduled-failure schedule-started scheduled order.json successes.json damaged.json .staging-*.json requested.json
+        upgrade.lock last-drill.json last-upgrade-check.json upgrades""",
+    "in .before-upgrade/, which LEFT_OUT names": "return.json links.jsonl",
     "in tmp/, the folder of a restore drill that is removed when the drill ends": """backup-drill *-removed-* config home
         output.log result.json""",
     "the installation checkout and what its installer notes there": """.git .installed-options .team-backend RELEASE backend deploy
-        team_upgrade_precheck.py product_version.py""",
+        team_upgrade_precheck.py product_version.py inspection_device.py optional-weights.tsv teamctl upgrade bin lib python dist""",
+    "in the installation checkout, what deploy/upgrade keeps for a return": """.team-previous .upgrade-returns tools seal.json
+        web-dist new copies.jsonl""",
     "a project that is being deleted at this moment": ".deleted-*-*",
     "a temporary folder": "data files file certificate sample record.json image.png mask.png preview.png project-*",
     "a package or export that is handed to a person": "metadata.json",
-    "the work folder of a return, in the installation checkout": "aside names newer.json plan.json present stores",
     "the installation: its code, web files and licences": """assets index.html favicon.svg web renderer native-helper build
         node_modules main compiler.tsbuildinfo third_party common_passwords.txt sample_photos dense_patch.py
         inspection_tiles.py oriented_portable.py package_example.py patch_inspection.py photo_format.py region_geometry.py""",
     "pretrained files that are looked up, not written": """hub torch training.safetensors resnet34.a1.safetensors
-        wide_resnet50_2.racm_in1k.safetensors sam2.1_hiera_tiny.*.onnx ppocr-v5-ko""",
+        wide_resnet50_2.racm_in1k.safetensors sam2.1_hiera_tiny.*.onnx ppocr-v5-ko
+        det.onnx server_det.onnx""",
     "the home folder of the account": ".config modu-team env .cache .local share .modu_vision",
     "the single-computer app, which has no team data folder": """AppData Library Local modu-vision-web .tls-generation.lock
         .web-instance.lock localhost-cert.pem localhost-key.pem registrations.sqlite3 backup-jobs.sqlite3""",

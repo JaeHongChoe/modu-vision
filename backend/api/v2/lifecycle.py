@@ -306,7 +306,7 @@ def project_bytes(project, seen, *, include_shared):
     caches = model_cache_files(project, models) if include_shared else ()
     return dict(
         photos=sum(file_bytes(path, seen) for path in (store.photos_dir(project),store.unlabeled_dir(project),root / "originals")),
-        models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "family-inputs",
+        models=sum(file_bytes(path, seen) for path in (Path(project["models_dir"]), root / "manifests", root / "upright", root / "family-inputs",
                                                        *root.glob("model-input-segmentation-*"))),
         runs=sum(file_bytes(path, seen) for path in (inspection.home(project),root / "reports")),
         linePhotos=file_bytes(root / "line-originals", seen) + file_bytes(root / "line-passes", seen),

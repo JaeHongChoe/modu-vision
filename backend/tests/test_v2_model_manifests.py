@@ -517,7 +517,7 @@ def test_reevaluation_pins_current_role_with_the_corrected_answer(tmp_path, monk
     from types import SimpleNamespace
     from backend.api.v2 import moves, routes, training_options
 
-    project = {"project_dir": str(tmp_path), "task": "classification"}
+    project = {"project_dir": str(tmp_path), "models_dir": str(tmp_path / "models"), "task": "classification"}
     store.init_project(project)
     photo = dict(file="part.png", name="part.png", added_at=1, label="흠",
                  sha256=manifests.digest_bytes(b"part"), split="test")
@@ -553,7 +553,7 @@ def test_project_list_uses_pinned_roles_even_after_switch_from_sorting(tmp_path,
     store.init_project(project)
     model = "job_" + "a" * 32
     (tmp_path / "models" / model).mkdir(parents=True)
-    saved = classified(["원형", "흠"], [[1, 0], [2, 0]])
+    saved = dict(classified(["원형", "흠"], [[1, 0], [2, 0]]), readUpright=True)
     with store.transaction(project) as state:
         state.update(labels=["원형", "흠"], normal_label=None, explicit_roles=True)
         digest = manifests.freeze(project, state, {})

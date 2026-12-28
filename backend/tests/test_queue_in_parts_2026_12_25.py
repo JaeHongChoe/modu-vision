@@ -147,11 +147,14 @@ def test_a_folder_known_by_its_number_only_is_one_of_them(line, together):  # no
 def test_a_file_with_other_bytes_records_nothing_and_is_left_to_a_person(floor, together):  # noqa: F811
     recorded_without_folder(floor)
     odd = floor.files[-1]
-    saved_again(odd)
+    inode = saved_again(odd)
     floor.ends()
     for _ in range(2):
         again(floor.project, start=True)
-        assert floor.lies()[PASS] == [] and [state for state, _ in floor.told()] == ["unconfirmed"]
+        # R204/R265: no receipt identifies the original folder. Only the four byte-for-byte copies can move.
+        assert floor.lies() == {PASS: [odd.name], REJECT: [], REVIEW: [part.name for part in floor.files[:-1]]}
+        assert odd.stat().st_ino == inode and odd.read_bytes() == shade(12)
+        assert [state for state, _ in floor.told()] == ["unconfirmed"]
         assert floor.queue("name", "detail")[-1] == (odd.name, copies.PLACE_UNKNOWN)
         assert folders_on_record(floor) == [True] * (PARTS - 1) + [False]
     assert together == [PARTS - 1]

@@ -10,7 +10,6 @@ import {
   type ModelListItem,
 } from '../../api';
 import { Button } from '../../components/Button';
-import { ConfirmDialog } from '../../components/Dialogs';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { numberedModelTitle } from '../../domain/modelNames';
@@ -39,37 +38,22 @@ function Designate({
   item: ModelListItem;
   refresh: () => void;
 }) {
-  const [step, setStep] = useState<'confirm' | 'preview' | null>(null);
+  const [open, setOpen] = useState(false);
   const origin = useRef<HTMLButtonElement>(null);
   const count = unreportedTestCount(item);
   const name = numberedModelTitle(item);
-  const H = training.holdout;
   return (
     <>
-      <Button ref={origin} size="sm" onClick={() => setStep(count ? 'confirm' : 'preview')}>
+      <Button ref={origin} size="sm" onClick={() => setOpen(true)}>
         {O.designate}
       </Button>
-      {step === 'confirm' && (
-        <ConfirmDialog
-          open
-          title={H.title}
-          body={H.designate(name, count, !!item.testPhotoUses?.length) + ' ' + H.caution}
-          keepLabel={H.cancel}
-          confirmLabel={H.preview}
-          onOpenChange={(open) => {
-            // 확인을 누른 뒤에도 첫 창의 닫힘 알림이 옵니다. 이어서 연 지정 창은 유지합니다.
-            if (!open) setStep((current) => (current === 'confirm' ? null : current));
-          }}
-          onConfirm={() => setStep('preview')}
-        />
-      )}
       <DesignateDialog
         origin={origin}
         projectId={projectId}
-        modelId={step === 'preview' ? item.id : null}
+        modelId={open ? item.id : null}
         modelName={name}
         onClose={() => {
-          setStep(null);
+          setOpen(false);
           if (count) refresh();
         }}
       />

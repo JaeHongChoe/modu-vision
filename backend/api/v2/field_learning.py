@@ -560,6 +560,17 @@ def _sent_parts(project, digests, *, index=False):
     with decision_records.connection(directory) as db:
         # A record that cannot be read may name one of these photos, under another number. A list goes on without it.
         # Whoever decides on the answer (an example, the frozen set, a split) is refused, with its name.
+        if index:
+            from .operation_trends import lookup_ready
+            if lookup_ready(db):
+                for body, in db.execute(f"""select body from mes.decisions where id in (
+                        select id from mes.trend_lookup where digest in (select value from json_each(?))
+                        union all select id from mes.trend_lookup where dirty=1)
+                        and not {record_recovery.UNREADABLE}""", (json.dumps(sorted(digests)),)):
+                    row = record_recovery.readable(body)
+                    if row and row.get("source") == "api" and row.get("photoHash") in digests and (part := _part(row)):
+                        found.setdefault(row["photoHash"], set()).add(part)
+                return found
         damaged = None if index else db.execute(
             f"select id from mes.decisions where {record_recovery.UNREADABLE} order by id limit 1").fetchone()
     if damaged:

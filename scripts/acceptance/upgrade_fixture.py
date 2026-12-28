@@ -49,7 +49,7 @@ def installation_zone():
     return "UTC" if zone == timezone.utc else getattr(zone, "key", None) or str(zone)
 
 
-def expected_trial_csv(text, task, row):
+def expected_trial_csv(text, task, row, sorting):
     """Predict the expanded report from the old installation alone, before upgrading it."""
     header, cells = list(csv_module.reader(io.StringIO(text)))
     assert header[:10] == ["번호", "사진", "모델 분류", "확신도", "점수", "자동 판정", "사유", "수정 판정", "검토자", "검토 시각"]
@@ -63,11 +63,14 @@ def expected_trial_csv(text, task, row):
         cells[5] = "분류 · " + cells[2]
     else:
         assert cells[5] == {"REVIEW": "재검", "OK": "합격", "NG": "불합격"}[row["verdict"]]
-    header[10:10] = ["현재 판정", "재검토 사유", "검사 구분"]
+    # What was said at the time stands beside the verdict of now only where they differ, and so does the reason a pass
+    # is none any more: here nobody decided anything. An inspection that only sorts by kind has no verdict to stop.
+    recorded, stopped = ([], []) if sorting else (["당시 판정"], ["지금 합격으로 내보내지 않는 이유"])
+    header[10:10] = ["현재 판정", "재검토 사유", *recorded, "검사 구분", *stopped]
     # The review time column names the zone it is shown in (stored times stay UTC). Without a reader's zone
     # the new installation uses its own zone, which this process shares (same TZ / MV_TIMEZONE).
     header[9] = f"검토 시각({installation_zone()})"
-    cells[10:10] = [cells[5], "", "비운영 검사 · 현장 판정 아님"]
+    cells[10:10] = [cells[5], "", *[""] * len(recorded), "비운영 검사 · 현장 판정 아님", *[""] * len(stopped)]
     if task in ("detection", "segmentation"):
         column, field = ("검출 박스 수", "boxes") if task == "detection" else ("분할 영역 수", "regions")
         header.append(column)
@@ -176,7 +179,9 @@ def run(data, snapshot, seed, expect_undesignated=False, *, expanded_trial_csv=F
                 csv.raise_for_status()
                 item["csv"] = reason_wording_removed(csv.content.decode("utf-8-sig"))
                 if seed and expanded_trial_csv:
-                    item["csv"] = expected_trial_csv(item["csv"], require(api.get(base))["task"], rows[0])
+                    project = require(api.get(base))
+                    item["csv"] = expected_trial_csv(item["csv"], project["task"], rows[0],
+                                                     project["task"] == "classification" and not project.get("normalLabel"))
                 created = require(api.get(inspection_url))["createdAt"]
                 records = require(api.get(base + "/decisions", params={"start": created[:10]}))["items"]
                 item["records"] = [{key: row.get(key) for key in

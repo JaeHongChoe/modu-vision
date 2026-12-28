@@ -5,6 +5,15 @@ export MODU_GETITUNE_PYTHON="$PWD/.team-engine/bin/python"
 export VISION_AI_PYTHON="$PWD/.team-backend/bin/python"
 data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
 export MV_DATA="$data"
+# After a power failure in the middle of an upgrade the machine starts this service by itself. Its verdicts were not
+# compared with those of the release before, and the installation or the data may be half converted.
+kept="$data/.before-upgrade/return.json"
+if grep -qs '"phase": "switching"' "$kept" ||
+        { [[ -e $data/.team-restore-incomplete ]] && grep -qs '"phase": "returning"' "$kept"; }; then
+    echo "끝나지 않은 업그레이드 또는 되돌리기가 있어 시작하지 않았습니다. 다음 명령으로 이전 버전으로 되돌리십시오." >&2
+    echo "  MV_DATA=$(printf %q "$data") $(printf %q "$PWD/.team-previous/tools/upgrade") --return $(printf %q "$PWD") $(printf %q "$PWD/deploy/teamctl")" >&2
+    exit 1
+fi
 # A port another program (often another installation) already answers on: say what to change instead of a traceback.
 previous=
 for argument in "$@"; do
@@ -50,7 +59,8 @@ fi
 if tensorrt=$(compgen -G "$PWD/.team-backend/lib/python3*/site-packages/tensorrt_libs"); then
     export LD_LIBRARY_PATH="$tensorrt${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
-if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device); then
+if device=$(MV_DATA="$data" "$VISION_AI_PYTHON" -m backend.inspection_device probe --data "$data" --print-device) &&
+   [[ $device =~ ^(cpu|cuda:[0-9]+)$ ]]; then
     export MODU_PATCH_ORT_DEVICE="$device"
     if [[ $device == cuda:* ]]; then
         export MODU_PATCH_ORT_SHARED="${MODU_PATCH_ORT_SHARED:-1}"

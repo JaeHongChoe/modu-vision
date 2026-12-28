@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   ApiError,
-  evaluationChartsKey,
   useEvaluationCharts,
   useReviewThreshold,
   type EvaluationCharts,
@@ -43,6 +41,7 @@ import {
 import { focusDomain, FULL_DOMAIN, percentText, tickDecimals } from '../../domain/scoreAxis';
 import { result2 as R2 } from '../../messages.result2';
 import { common } from '../../messages';
+import { record } from '../../messages.record';
 import { operation } from '../../messages.operation';
 import { thresholdPercent as cutoff } from '../../domain/thresholdText';
 import { evalCharts as M } from '../../messages.evalcharts';
@@ -150,7 +149,14 @@ export function ThresholdPreviewCard({
     return data.previewUnavailable && data.previewUnavailable !== 'unsupported_task' ? (
       <Card pad className="threshold-preview" data-testid="threshold-preview">
         <h2>{M.title}</h2>
-        <p className="small muted">{M.unavailable[data.previewUnavailable]}</p>
+        {data.evaluationOrientation ? (
+          <p className="small" role="status">
+            <strong>{record.reevaluateFirst(data.evaluationOrientation)}.</strong>{' '}
+            {record.reevaluateWhy(data.evaluationOrientation)}
+          </p>
+        ) : (
+          <p className="small muted">{M.unavailable[data.previewUnavailable]}</p>
+        )}
       </Card>
     ) : null;
   const preview = (
@@ -231,9 +237,11 @@ function PreviewBody({
   testFacts?: ValidationFacts;
   incomplete: boolean;
 }) {
-  const qc = useQueryClient();
   const toast = useToast();
-  const save = useReviewThreshold(project.id, project.settingsRevision);
+  const save = useReviewThreshold(project.id, project.settingsRevision, {
+    saved: (value) => toast(value === null ? M.resetDone : M.saved),
+    failed: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
+  });
   const [t, setT] = useState(p.currentThreshold);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [confirm, setConfirm] = useState<'save' | 'reset' | null>(null);
@@ -353,12 +361,7 @@ function PreviewBody({
     });
   };
 
-  const submit = (value: number | null) =>
-    save.mutate(value, {
-      onSuccess: () => toast(value === null ? M.resetDone : M.saved),
-      onError: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
-      onSettled: () => void qc.invalidateQueries({ queryKey: evaluationChartsKey(project.id) }),
-    });
+  const submit = (value: number | null) => save.mutate(value);
 
   const tiles: {
     key: string;
@@ -651,6 +654,7 @@ function PreviewBody({
             max={domain.to}
             step="any"
             value={t}
+            disabled={save.isPending}
             aria-valuetext={M.control.value(fmt(t))}
             onChange={(e) => setT(nearestThreshold(selectable, e.target.valueAsNumber) ?? t)}
             onKeyDown={(e) => {

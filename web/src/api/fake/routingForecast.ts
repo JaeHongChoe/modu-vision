@@ -2,9 +2,45 @@ import { binaryEvaluation } from './binaryEvaluation';
 import type { RoutingForecast } from '../generated';
 import type { PassEvidence } from '../passEvidence';
 import type { savedDetectionFacts } from './denseScenes';
+import type { StoredEvidence } from '../generated';
 
 /** 서버 designation.DEFAULT_DEFECT_MINIMUM과 같다: 저장된 평가에 필요한 불량 사진 수 */
 const MINIMUM = 30;
+
+/** 서버 designation.test_defects_missing과 같은 문장 */
+export function testDefectsMissing(defects: number) {
+  return `독립 시험 불량은 ${defects.toLocaleString('ko-KR')}장이며 최소 ${MINIMUM}장이 필요합니다. 시험 사진은 앞으로 추가해 이름표를 확인한 사진으로 채웁니다. 시험 불량이 ${MINIMUM}장 이상 모인 뒤 새로 학습해 주십시오.`;
+}
+
+/** 서버 designation.certification과 같다: 모델 선택에 쓰지 않은 시험 사진만 저장 평가 기준을 충족한다. */
+function certification(
+  split: string,
+  defects: number,
+  missed: number,
+): NonNullable<StoredEvidence['certification']> {
+  if (split === 'val')
+    return {
+      met: false,
+      reason: 'validation_only',
+      notice: `모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. ${testDefectsMissing(0)}`,
+    };
+  const counted = `독립 시험 불량 ${defects.toLocaleString('ko-KR')}장`;
+  if (missed)
+    return {
+      met: false,
+      cohort: 'test',
+      reason: 'missed',
+      notice: `${counted} 중 놓친 불량 ${missed.toLocaleString('ko-KR')}장`,
+    };
+  if (defects < MINIMUM)
+    return {
+      met: false,
+      cohort: 'test',
+      reason: 'too_few',
+      notice: testDefectsMissing(defects),
+    };
+  return { met: true, cohort: 'test' };
+}
 
 /**
  * 가짜 어댑터의 재검 예상량. 서버(backend/api/v2/routing_forecast.py)와 같은 계산을 한다:
@@ -38,7 +74,12 @@ export function fakeRoutingForecast(
     defects: evidence?.defects ?? 0,
     misses: evidence?.misses ?? 0,
   };
-  const storedMet = stored.misses === 0 && !saved?.missedLocations && stored.defects >= MINIMUM;
+  const certified = certification(
+    split,
+    stored.defects,
+    Math.max(stored.misses ?? 0, saved?.missedLocations ?? 0),
+  );
+  const storedMet = stored.misses === 0 && certified.met;
   const labelledDefects = evidence?.onlyGood ? 0 : (labelled ?? stored.defects);
   const field = evidence?.field;
   const fieldMet = !!evidence?.verified || (!evidence?.reason && !evidence?.onlyGood);
@@ -78,8 +119,9 @@ export function fakeRoutingForecast(
             missed: stored.defects ? stored.misses : null,
             missedLocations: saved?.missedLocations,
             minimum: MINIMUM,
-            needed: Math.max(0, MINIMUM - stored.defects),
+            needed: Math.max(0, MINIMUM - (split === 'test' ? stored.defects : 0)),
             met: storedMet,
+            certification: certified,
           },
     field: {
       // 서버처럼 게이트의 독립 불량 수(진행 줄과 같은 수)를 쓴다

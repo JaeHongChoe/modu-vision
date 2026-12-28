@@ -7,7 +7,7 @@ test('최근 학습 뒤에 추가한 사진 수와 다시 학습이 먼저 나�
   await page.goto('/p/' + pid + '/train');
   await expect(page.locator('#retrain-plan')).toContainText('새로 추가한 사진 1장');
   await expect(page.locator('.train-acts button.primary')).toHaveText('다시 학습');
-  await expect(page.locator('.train-acts button').nth(1)).toHaveText('학습 모델 비교');
+  await expect(page.getByTestId('unseen')).toContainText('두 모델이 학습하지 않은 사진 11장');
 });
 
 for (const [width, height] of [
@@ -42,6 +42,7 @@ for (const [width, height] of [
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await expect(wrong).toBeVisible();
     await expect(page.locator('.usebar, .tester')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: '운영 준비로 이동' })).toHaveCount(0);
     await expect(strip).not.toContainText('현재 운영 모델');
     await expect(page.locator('.result-context')).toContainText('사진을 256×256');
     const sizes = await strip

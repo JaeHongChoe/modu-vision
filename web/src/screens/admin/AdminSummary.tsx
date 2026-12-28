@@ -12,6 +12,7 @@ import { ReadFailure } from '../StorageReadNotice';
 import { Pill } from '../../components/Tag';
 import { trainingGpus } from '../../domain/trainingGpus';
 import { formatEventTime } from '../../domain/format';
+import { siteZoneNote } from '../../messages.sitetime';
 import { diskCapacity } from '../../messages.lifecycle';
 import { backups as B, summary as M } from '../../messages.adminSetup';
 import { operatePath } from '../operation/paths';
@@ -251,6 +252,9 @@ function backupTile(b: Summary['backup']): Tile {
   const base = { key: 'backup', title: M.backup.title, to: '/admin/storage#backup-title' };
   if (!b.teamInstall) return { ...base, tone: 'info', value: M.backup.single, details: [] };
   const details = (b.issues ?? []).map((i) => M.alerts.storage[i] ?? i);
+  for (const item of b.lastWarnings ?? []) {
+    details.push(B.linePhotosMissing(item.project, item.count, item.decisions));
+  }
   if (b.files?.nextFits === false) details.push(M.backup.lowSpace);
   if (b.historyIncomplete) details.push(M.backup.damaged);
   if (b.restoreIncomplete) details.push(M.backup.restoreDamaged);
@@ -305,8 +309,7 @@ function backupTile(b: Summary['backup']): Tile {
       details.push(M.backup.resetCount(receipt.resetItems.length));
     }
   }
-  if (last || next || receipt || seen.size)
-    details.push(M.backup.timeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  if (last || next || receipt || seen.size) details.push(siteZoneNote.short());
   return {
     ...base,
     tone: warn ? 'warn' : 'ok',
@@ -363,12 +366,24 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   const st = diskCapacity(s.storage);
   const storageUnknown =
     st.ratio === null || st.lowSpace === null || st.lowSpace !== s.storage.lowSpace;
+  const questions = s.storage.copyQuestions ?? [];
+  const waiting = (changed ? null : s.alerts.copiesWaiting) ?? [];
   tiles.push({
     key: 'storage',
     title: M.storage.title,
-    tone: storageUnknown || st.lowSpace ? 'warn' : 'ok',
+    tone:
+      (team && s.writeRestriction !== 'applied') ||
+      storageUnknown ||
+      st.lowSpace ||
+      questions.length ||
+      waiting.length
+        ? 'warn'
+        : 'ok',
     value: M.storage.value(st.free, st.total),
     details: [
+      ...(team ? [M.storage.restriction[s.writeRestriction ?? 'unknown']] : []),
+      ...questions.map((q) => M.storage.question(q.name, q.count, q.total)),
+      ...waiting.map((w) => M.storage.waiting(w.name, w.cause, w.count)),
       ...(storageUnknown ? [M.storage.incomplete] : []),
       ...(st.lowSpace
         ? [M.storage.low(st.minimum)]
@@ -376,7 +391,9 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
           ? []
           : [M.storage.ok(st.minimum)]),
     ],
-    to: '/admin/storage',
+    ...(questions.length
+      ? { to: '/admin/storage#copy-reports-title', openLabel: M.storage.answer }
+      : { to: '/admin/storage' }),
   });
   tiles.push(backupTile(s.backup));
   tiles.push(gpu);

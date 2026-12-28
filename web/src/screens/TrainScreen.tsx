@@ -1,3 +1,4 @@
+import { UnseenComparison } from './train/UnseenComparison';
 import { retainedProject } from '../api/projectFile';
 import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
@@ -44,6 +45,9 @@ import { PendingLabelChecks } from './train/PendingLabelChecks';
 import {
   DesignationBlockerNote,
   DuplicateConflictNote,
+  EvaluationNote,
+  HeldOutNote,
+  PassLineNote,
   LargePhotoNote,
   StartConfirmation,
   ScratchNote,
@@ -436,6 +440,18 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </Button>
         </div>
       )}
+      {/* 확인란이 있는 안내와 학습 시작 단추 사이를 벌리지 않도록 먼저 적는다 */}
+      <HeldOutNote
+        outlook={plan.data?.heldOutOutlook}
+        anomaly={anomaly}
+        settingsPath={`/p/${projectId}/train/advanced/settings`}
+      />
+      <PassLineNote
+        notice={
+          plan.data?.passLineNotice ??
+          (maxRuns > 1 ? plan.data?.comparisonPassLineNotice : undefined)
+        }
+      />
       {smallStudy}
       {scratch && <ScratchNote facts={scratch} labels={plan.data!.classCount} />}
       {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}
@@ -465,6 +481,13 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   const { activeModelId, latestModelId } = project.data;
   const compareLatest =
     action.compare && (project.data.access?.actions.includes('operate') ?? true);
+  const compareEntry = (
+    <Button
+      onClick={() => navigate(operatePath(projectId, 'model'), { state: { compareLatest: true } })}
+    >
+      {operation.compareEntry}
+    </Button>
+  );
   const retrainFirst = action.primary === 'retrain';
   const viewResult = action.newResult
     ? '새 모델 결과 보기'
@@ -616,6 +639,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             </div>
           )}
       </div>
+      <EvaluationNote sample={plan.data.evaluationSample} />
       <PendingLabelChecks counts={plan.data.labelChecks} onRefresh={() => void plan.refetch()} />
       {anomaly && split && (
         <p className={split.defects ? 'small muted' : 'warn'}>
@@ -642,6 +666,11 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         job={searchJob}
         catalogue={[]}
         recovered={!ownSearch}
+        previousTitle={
+          retrainFirst && searchJob.selectedModelId === latestModelId
+            ? T.previousTraining(action.previousPhotos)
+            : undefined
+        }
         task={task}
       />
     ) : (
@@ -1024,15 +1053,17 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         {alreadyBuilt && !lastEnded ? (
           <>
             {retrainFirst ? startButton : resultButton}
-            {compareLatest && (
-              <Button
-                onClick={() =>
-                  navigate(operatePath(projectId, 'model'), { state: { compareLatest: true } })
-                }
-              >
-                {operation.compareEntry}
-              </Button>
-            )}
+            {compareLatest &&
+              (action.unseen ? (
+                <UnseenComparison
+                  view="training"
+                  projectId={projectId}
+                  models={action.unseen}
+                  fallback={compareEntry}
+                />
+              ) : (
+                compareEntry
+              ))}
             {retrainFirst ? resultButton : startButton}
           </>
         ) : (

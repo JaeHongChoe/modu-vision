@@ -563,9 +563,13 @@ def test_a_start_goes_on_when_the_results_of_one_project_cannot_be_read(team, mo
             raise RuntimeError("something nobody thought of")
         return real(db, project, *args, **kwargs)
 
+    def reconcile(p, *, app=None):
+        reconciled.append(p["project_dir"])
+        return policy(p, app=app)
+
     reconciled_once = []
     monkeypatch.setattr(missed_evidence, "scan", scan)
-    monkeypatch.setattr(designation, "reconcile_pass_policy", lambda p: (reconciled.append(p["project_dir"]), policy(p))[1])
+    monkeypatch.setattr(designation, "reconcile_pass_policy", reconcile)
     with client:
         client.headers.update(login(client, "admin"))
         assert {p["project_dir"] for p in projects} <= set(reconciled), "a step of the pass policy was left out"

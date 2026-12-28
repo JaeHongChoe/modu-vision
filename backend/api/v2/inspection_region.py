@@ -21,6 +21,8 @@ Where the region applies:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import lru_cache
 from math import isfinite
@@ -195,12 +197,27 @@ def hidden(state):
     return geometry.has_mask(state.get(KEY) or {})
 
 
+_in_force = ContextVar("inspection_region_in_force", default=None)
+
+
+@contextmanager
+def using(region):
+    """Every prediction and preview inside this block applies ``region`` (None: the whole photo), read once before it."""
+    token = _in_force.set((region,))
+    try:
+        yield
+    finally:
+        _in_force.reset(token)
+
+
 def for_prediction(project, policy_state=None):
-    """The region a prediction applies: the one frozen with the run, else the current one."""
+    """The region a prediction applies: the one frozen with the run, the one of this answer, else the current one."""
     if project.get("task") not in SUPPORTED:
         return None
     if policy_state is not None and KEY in policy_state:
         return policy_state[KEY]
+    if held := _in_force.get():
+        return held[0]
     return store.metadata(project)[0].get(KEY)
 
 
@@ -798,11 +815,27 @@ def lost_in_search(project, entry):
 
 
 def place_photo(original, dest, region):
-    """Put one training photo into a staged training input: masked when the region masks pixels."""
+    """Put one training photo into a staged training input as a person sees it: upright, and masked when the region
+    masks pixels. A photo without an orientation is the sealed original itself."""
     if region and geometry.has_mask(region):
         _masked_file(original, dest, region)
     else:
-        os.link(original, dest)
+        from .model_manifests import upright_copy
+        os.link(upright_copy(original), dest)
+
+
+def placed(original, staged, region):
+    """Whether a staged file still holds the picture ``place_photo`` puts there for this original."""
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(original) as opened, Image.open(staged) as found:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+            if region and geometry.has_mask(region):
+                image = geometry.mask_image(image, region)
+            return (found.getexif().get(274, 1) == 1 and found.size == image.size
+                    and found.convert("RGB").tobytes() == image.convert("RGB").tobytes())
+    except (OSError, ValueError, SyntaxError):
+        return False
 
 
 def training_source(project, state, source):

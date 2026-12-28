@@ -26,6 +26,7 @@ KEYS = "line-keys.sqlite"
 ASSISTANT = "assistant/assistant.sqlite"
 LEDGER = "v2/line-decisions.sqlite"
 CATALOG = "v2/catalog.sqlite"
+RESOURCES = "state/resource_leases.sqlite3"
 JOBS = "state/jobs/ledger.sqlite3"
 
 
@@ -68,6 +69,10 @@ TABLES = (
     Table("receiver", "판정 통보 주소", LEDGER, "hook", ("id",), {"url": "수신 서버"}, {"secret": "서명 암호"}),
     Table("mail_receiver", "메일 수신자", LEDGER, "mail_route", ("id",), {"recipients": "받는 사람"}, {},
           ("actor", "updated_at")),
+    Table("unlinked_words", "사진과 연결하지 못한 불합격 기록에 따른 합격 보류", LEDGER, "unlinked_words",
+          ("id",), {}, {}, ("run", "pid", "name", "why", "at")),
+    Table("unread_runs", "검사 기록을 읽지 못해 합격 보류", LEDGER, "unread_runs", ("run",), {}, {}, ("at",)),
+    Table("gpu_settings", "GPU 선택과 동시 학습 수", RESOURCES, "gpu_settings", ("id",), {"settings": "학습 제한"}),
     Table("reject_stop", "자동 불합격 중지", LEDGER, "reject_safety", ("model",), {"body": "중지"}),
 )
 FLAGS = {"revoked", "administrator", "disabled", "must_change_password", "approved", "password_login", "pending", "enabled",
@@ -75,6 +80,8 @@ FLAGS = {"revoked", "administrator", "disabled", "must_change_password", "approv
 
 # Every key of a project's settings record is in one of the two. One that is in neither is told as not compared.
 SETTINGS = {
+    "reviewCapacity": "근무조당 확인 가능 수", "unnumberedParts": "번호 없는 사진의 부품 수 확인",
+    "smallestDefectPixels": "찾아야 하는 가장 작은 불량 크기", "partCheckAllowed": "부품 직접 확인 합격",
     "activeModelId": "운영 모델", "designationRemoval": "운영 모델 지정 해제", "passRuleRevision": "자동 합격 기준 번호",
     "review_threshold": "판정 기준", "missRateTarget": "목표 미검률", "targetReviewShare": "확인으로 보낼 양품 비율",
     "autoPassMinimumDefects": "자동 합격에 필요한 확인 불량 수", "autoPassPolicyVersion": "자동 합격 규칙의 판",
@@ -83,7 +90,7 @@ SETTINGS = {
     "minimumReset": "확인 불량 수 초기화", "passesBeforeTightening": "기준을 조이기 전의 합격 모델",
     "calibrations": "판정 기준 보정", "driftThresholds": "변화 감지 기준", "driftWatchSettings": "변화 감지 보류 설정",
     "driftHold": "변화 감지에 따른 자동 합격 보류", "inspectionRegion": "검사 영역과 가릴 영역",
-    "secondCheckPercent": "두 사람 확인 비율", "secondCheckBlind": "첫 판정 가리기",
+    "secondCheckPercent": "두 사람 확인", "secondCheckBlind": "두 번째 확인 화면에서 앞선 판정 가림",
     "fieldAuditPercent": "현장 표본 확인 비율", "fieldPendingHours": "현장 표본 확인 기한",
     "goodOnlyStartingMode": "양품만으로 학습한 모델의 시작 조건", "lineOriginals": "라인 원본 보관 설정",
     "normal_label": "양품 이름표", "normal_aliases": "양품 이름표의 다른 이름", "normalRevision": "양품 이름표 지정 번호",
@@ -92,19 +99,28 @@ SETTINGS = {
     "directionEnabled": "방향 표시", "enhancementRecipe": "화질 개선 설정", "customSplit": "학습·평가 분할 설정",
     "labelAgreementThreshold": "이름표 일치 기준", "defectBook": "불량 종류 설명", "keepRecentModels": "최근 모델 보관 수",
     "projectRoles": "프로젝트 역할", "accessMode": "프로젝트 공개 범위", "teamDefaultRole": "팀 기본 역할",
-    "projectOwner": "프로젝트 소유자",
+    "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }
 RECORDS = {
+    "labelRevision", "criterionEvents", "reviewCapacityAt", "restoreConfirmations", "evaluationSheets",
+    "labelRequests", "labelRenames", "missedAgreements", "modelFiles",
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",
     "labelAgreements", "labelRejections", "labelClaimsReconciled", "expertFlags", "reviewResults", "reviewClaims",
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
-    "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "artifactAudit",
+    "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
     "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted
+    "stateRevision",      # counts the saves
+    "secondCheckFollow",  # what turning the check on still has to do; the setting itself is above
 }
-OTHERS = {"runtime": "모델의 검사 실행 가속", "live": "실시간 검사", "project": "프로젝트", "deleted": "지운 사진과 작업"}
+# Saved on the screen, one file each in server-settings: what they are called and how a number reads.
+SERVER = {"copy-retention-days": ("검사 출력 사본 보관 기한", lambda days: f"{days:,}일" if days else "자동으로 지우지 않음"),
+          "backup-keep": ("예약 백업 보관 개수", lambda count: f"{count:,}개")}
+OTHERS = {"model_changed": "지정한 뒤에 모델 파일이 바뀌어 자동 합격 보류",
+          "runtime": "모델의 검사 실행 가속", "live": "실시간 검사", "project": "프로젝트", "deleted": "지운 사진과 작업"}
 ENTRIES = {**{entry.code: entry.label for entry in TABLES}, **{f"setting:{key}": label for key, label in SETTINGS.items()},
-           **OTHERS}
+           **{f"server:{name}": label for name, (label, _) in SERVER.items()}, **OTHERS}
 
 
 class Unread(Exception):
@@ -177,11 +193,23 @@ def _shown(entry, column, value):
         return words(value, flag=True)
     if entry.code == "reject_stop":
         return words(json.loads(value).get("suspended"), flag=True) if value else NOTHING
+    if entry.code == "gpu_settings":
+        settings = json.loads(value)
+        allowed = settings["allowedGpuIndices"]
+        devices = "모두" if allowed is None else words(allowed)
+        return f"허용한 GPU {devices}, 동시 학습 최대 {words(settings['maxConcurrentJobs'])}건"
     if entry.code == "assistant_key" and value:
         return words(json.loads(value))
     if entry.table == "mail_route" and value and value.startswith("["):
         return words(json.loads(value))
     return words(value)
+
+
+def _second_check(value):
+    """Off or every pass: this release reads each stored value but 0 as every pass, the one before it as a share."""
+    if value is None or type(value) is int and value == 0:
+        return "꺼짐"
+    return "모든 합격" if value == 100 else f"모든 합격(저장된 비율 {plain(value)})"
 
 
 def _row(code, name, now, kept, *, project=None, field=None, identifier=None):
@@ -191,8 +219,9 @@ def _row(code, name, now, kept, *, project=None, field=None, identifier=None):
                 field=field, now=now, kept=kept, id=identifier)
 
 
-def unread(label, why, *, project=None, code=None):
-    return dict(kind=UNREAD, entry=code, label=label, project=project and plain(project), why=plain(why))
+def unread(label, why, *, project=None, code=None, identifier=None):
+    return dict(kind=UNREAD, entry=code, label=label, project=project and plain(project), why=plain(why),
+                **({"id": plain(identifier)} if identifier is not None else {}))
 
 
 def _table_rows(entry, now_path, kept_path, name_of, project=None):
@@ -227,7 +256,10 @@ def _table_rows(entry, now_path, kept_path, name_of, project=None):
         for label in dict.fromkeys(entry.secret.values()):
             columns = [column for column, words_ in entry.secret.items() if words_ == label]
             if any(after[column] != before.get(column) for column in columns):
-                yield _row(entry.code, title, "새 값", "이전 값", project=project, field=label, identifier=identifier)
+                # A copy made from a backup holds no secret at all: nothing comes back in its place.
+                told = (word if any(side.get(column) for column in columns) else NOTHING
+                        for side, word in ((after, "새 값"), (before, "이전 값")))
+                yield _row(entry.code, title, *told, project=project, field=label, identifier=identifier)
 
 
 def _settings(folder):
@@ -246,6 +278,13 @@ def _settings(folder):
 
 
 def _setting_rows(now, kept, title, users):
+    def stopped(state):
+        files = state.get("modelFiles") or {}
+        return files["modelId"] if files.get("changedAt") else None
+
+    model = stopped(now)
+    if model and model != stopped(kept):
+        yield _row("model_changed", model, "보류", "보류 해제", project=title, identifier=model)
     for key in sorted({*now, *kept} - RECORDS):
         after, before = now.get(key), kept.get(key)
         if after == before:
@@ -258,6 +297,9 @@ def _setting_rows(now, kept, title, users):
                 if after.get(user) != before.get(user):
                     yield _row(f"setting:{key}", users.get(user, user), words(after.get(user)), words(before.get(user)),
                                project=title, identifier=user)
+        elif key == "secondCheckPercent":
+            yield _row(f"setting:{key}", SETTINGS[key], _second_check(after), _second_check(before), project=title,
+                       identifier=key)
         else:
             yield _row(f"setting:{key}", SETTINGS[key], *pair(after, before), project=title, identifier=key)
 
@@ -316,6 +358,15 @@ def _title(folder):
         return folder.name
 
 
+def _server_setting(root, name):
+    path = root / "server-settings" / f"{name}.json"
+    if not _present(path):
+        return "서비스 환경의 값"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise Unread("바로 가기")
+    return SERVER[name][1](json.loads(path.read_text(encoding="utf-8"))["value"])
+
+
 def compare(data, kept):
     """One row per difference of ENTRIES between the data folder and the kept copy, and one per entry not compared."""
     rows = []
@@ -367,6 +418,11 @@ def compare(data, kept):
         if not entry.store.startswith("v2/"):
             add(entry.label, lambda entry=entry: list(_table_rows(entry, data / entry.store, kept / entry.store, name_of)),
                 code=entry.code)
+    for name, (label, _) in SERVER.items():
+        def server(name=name, label=label):
+            now, before = _server_setting(data, name), _server_setting(kept, name)
+            return [_row(f"server:{name}", label, now, before, identifier=name)] if now != before else []
+        add(label, server, code=f"server:{name}")
     for name in sorted({*now_projects, *kept_projects}):
         now, before, title = now_projects.get(name), kept_projects.get(name), titles[name]
         if before is None:
@@ -374,6 +430,8 @@ def compare(data, kept):
         if now is None:
             rows.append(_row("project", title, "지움", "다시 나타남", identifier=name))
             continue
+        if (before / "project.json").is_file() and not (now / "project.json").is_file():
+            rows.append(_row("project", _title(before), "설명 파일 없음", "설명 파일 있음", identifier=name))
 
         def settings(now=now, before=before, title=title):
             after, earlier = _settings(now), _settings(before)
@@ -411,7 +469,7 @@ def sentence(row):
     """One line an installer can act on."""
     place = " · ".join(filter(None, (row["label"], row["project"])))
     if row["kind"] == UNREAD:
-        return f"비교하지 못함: {place} ({row['why']})"
+        return f"비교하지 못함: {place}{' · ' + row['id'] if row.get('id') else ''} ({row['why']})"
     name = "" if row["name"] == row["label"] else f" · {row['name']}"
     field = f" · {row['field']}" if row["field"] else ""
     return f"{place}{name}{field}: 지금 {row['now']} → 되돌리면 {row['kept']}"

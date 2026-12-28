@@ -291,7 +291,9 @@ def archive_photo(line, tmp_path_factory):
 
 
 def test_pass_outside_pass_folder(line, tmp_path_factory):
-    item = line.passed(png(50))
+    from backend.tests.test_line_originals_ledger import passing_at_backup
+
+    item = passing_at_backup(line, 50)
     assert photos.drain()
     digest = sha(png(50))
     (line.passes / digest).rename(line.folder / digest)

@@ -6,6 +6,7 @@ import { enhancement as EM } from '../../messages.enhancement';
 import { ModelNote } from './ModelNote';
 import { Button } from '../../components/Button';
 import { apply as M, common, missCounts as MC } from '../../messages';
+import { record } from '../../messages.record';
 import { applyBar as AB } from '../../messages.review';
 import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
@@ -60,10 +61,11 @@ export function ApplyBar({
   const changed = !sorting && (forecast.data?.regionMismatch || forecast.data?.regionHold);
   const measured = forecast.data?.regionEvaluation;
   const hold = forecast.data?.regionHold;
+  const orientation = !sorting && !measured ? forecast.data?.evaluationOrientation : null;
   const errors = evaluationFacts?.misclassifiedDefects;
   const missedSome = checking
     ? false
-    : changed
+    : changed || orientation
       ? (measured?.missed ?? 0) > 0
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
@@ -91,21 +93,23 @@ export function ApplyBar({
       ? operation.sorting.use
       : checking
         ? region.status.checkArea
-        : changed
-          ? hold
-            ? region.status.hold[hold]
-            : region.status.checkPass
-          : errors && missed === 0
-            ? classReview.reviewed
-            : missedSome
-              ? AB.missedShort(missed!, unit)
-              : unverified
-                ? AB.unverifiedLead
-                : held
-                  ? AB.heldLead
-                  : missed === 0
-                    ? AB.cleanLead
-                    : M.readyLead;
+        : orientation
+          ? record.reevaluateWhy(orientation)
+          : changed
+            ? hold
+              ? region.status.hold[hold]
+              : region.status.checkPass
+            : errors && missed === 0
+              ? classReview.reviewed
+              : missedSome
+                ? AB.missedShort(missed!, unit)
+                : unverified
+                  ? AB.unverifiedLead
+                  : held
+                    ? AB.heldLead
+                    : missed === 0
+                      ? AB.cleanLead
+                      : M.readyLead;
   const inspect = (
     <Button
       variant={improving || (!designated && (quiet || missedSome)) ? 'default' : 'primary'}
@@ -161,7 +165,17 @@ export function ApplyBar({
         ) : !sorting && forecast.data?.holdReason === 'normal_label_changed' ? (
           <p className="small">{labelChanged}</p>
         ) : null}
-        {checking || changed ? (
+        {orientation && !checking ? (
+          <p className="small" data-testid="readiness-orientation">
+            <strong>{record.reevaluateFirst(orientation)}</strong>
+            {missed !== undefined && (
+              <>
+                {' · '}
+                {record.earlierRecord} · {AB.missedFigure(missed)}
+              </>
+            )}
+          </p>
+        ) : checking || changed ? (
           <p className="small" data-testid="readiness-region">
             {project?.activeModelId && <>{AB.current} · </>}
             {checking ? (
@@ -202,7 +216,7 @@ export function ApplyBar({
             </>
           )
         )}
-        {!checking && !changed && !!evaluationFacts?.missedLocations && (
+        {!checking && !changed && !orientation && !!evaluationFacts?.missedLocations && (
           <p className="small muted">{MC.locationsNote}</p>
         )}
         {project && (

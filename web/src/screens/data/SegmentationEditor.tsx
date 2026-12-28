@@ -1,3 +1,4 @@
+import { PhotoEvaluationNote } from '../train/StartChecks';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
 import { reviewedAfter } from '../../domain/reviewedState';
@@ -1001,7 +1002,7 @@ export function SegmentationEditor({
         <KeyHelp hidden screen="maskEditor" viewer="editor" rows={keyRows} />
       )}
       <div className="footbar">
-        <span className="why">
+        <div className="why">
           {pendingHidden
             ? M.hiddenSave
             : dirty && (readiness.ready || trySynthesis)
@@ -1013,7 +1014,10 @@ export function SegmentationEditor({
                     ? SY.onlyGood
                     : SY.needClass
                   : (readiness.reason ?? M.ready(done))}
-        </span>
+          {readiness.ready && training.operate && !training.active && (
+            <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
+          )}
+        </div>
         <NextTrainingButton
           variant={training.operate && !training.settings ? 'primary' : 'default'}
           disabled={

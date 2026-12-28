@@ -85,6 +85,30 @@ test.describe('고해상도 화면', () => {
   });
 });
 
+test('다음 사진은 미리 받은 주소 그대로 보여 준다', async ({ page }) => {
+  const run = JSON.parse(await fixture('review_photo_fixture')) as Run;
+  const asked = new Map<string, Set<string>>();
+  page.on('request', (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    const photo = /\/photos\/(\d+)\/view\/base[.]jpg$/.exec(pathname)?.[1];
+    if (photo && searchParams.get('overlay') !== 'true')
+      asked.set(photo, (asked.get(photo) ?? new Set()).add(searchParams.get('content') ?? ''));
+  });
+  await open(page, run, 0);
+  // 보고 있는 사진 뒤의 두 장을 미리 받는다
+  await expect.poll(() => asked.size).toBeGreaterThanOrEqual(3);
+  const name = page.locator('.review-side .name');
+  for (const next of ['sample-1.png', 'sample-2.png']) {
+    await page.locator('.review .zs-viewport').focus();
+    await page.keyboard.press(']');
+    await expect(name).toHaveText(next);
+    await page.waitForFunction(() => document.querySelector('.review[data-confirm-photo]'));
+  }
+  // 주소가 다르면 같은 사진을 두 번 받는다
+  for (const [photo, contents] of asked)
+    expect([...contents], `사진 ${photo}`).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
+});
+
 async function capture(page: Page, name: string) {
   if (!process.env.SB_SHOTS) return;
   await page.waitForTimeout(350);

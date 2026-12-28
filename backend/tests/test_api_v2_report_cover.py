@@ -131,7 +131,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     root = inspection.home(project) / run_id
     root.mkdir(parents=True)
     policy = {"normalLabel": "정상", "reviewThreshold": .4, "automaticPassSuspended": False,
-              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 31, "missed": 0}}}
+              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 31, "missed": 0}}}
     with inspection.connection(root) as db:
         db.execute("create table run(spec text)")
         db.execute("insert into run values(?)", (json.dumps(dict(modelId=model_id, policy=policy,
@@ -303,7 +303,7 @@ def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
 
 
 def test_evidence_chart_marks_the_requirement_and_shows_misses():
-    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"defects": 15, "missed": 1}},
+    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"split": "test", "defects": 15, "missed": 1}},
                               {"independentDefects": 50, "independentMisses": 0, "additionalZeroMissDefectsNeeded": 47})
     svg = rc.chart_svg(chart, 2)
     assert chart.percent_axis and svg.count('class="mark"') == 2
@@ -338,7 +338,7 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
         minimum = misses + needed(misses, misses, target)
         evidence = dict(independentDefects=defects, independentMisses=misses, missRateTarget=target,
                         additionalZeroMissDefectsNeeded=needed(misses, defects, target))
-        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(defects=79, missed=0)), evidence)
+        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(split="test", defects=79, missed=0)), evidence)
         assert minimum < defects and chart.bars[1].scale == minimum
         svg = rc.chart_svg(chart, 1)
         assert f"194 / {minimum}개" in svg
@@ -556,7 +556,7 @@ def test_spreadsheet_distinguishes_saved_cutoff_from_missing_pass_evidence(named
 def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named):
     rows = ([dict(defective=True, verdict="OK")] * 2 + [dict(defective=True, verdict="NG")] * 8
             + [dict(defective=False, verdict="OK")] * 9 + [dict(defective=False, verdict="REVIEW")])
-    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 40, "missed": 0}}
+    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 40, "missed": 0}}
     cover = model_cover(rows, policy={"automaticPassSuspended": True, "passCriterion": criterion},
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}

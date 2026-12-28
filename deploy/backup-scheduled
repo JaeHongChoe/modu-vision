@@ -34,3 +34,6 @@ run env MV_BACKUP_KIND=scheduled deploy/backup --stop-service "$folder/$stamp.ta
 rm -f -- "$failure"
 # Only the names given here and by deploy/upgrade rotate, after a successful backup and never the one just made.
 run "$python" -m backend.backup_schedule rotate "$root" "$keep" "$stamp.tar.gz"
+# The copy kept for a return to the previous release has a period as well.
+"$python" -m backend.upgrade_return expire "$root" "$PWD" ||
+    echo "되돌리기용 사본의 보관 기간을 확인하지 못했습니다. 백업은 끝났습니다." >&2

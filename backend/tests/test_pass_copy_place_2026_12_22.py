@@ -55,20 +55,20 @@ def listen(project):
 
 def stop_at_publication(share, monkeypatch, meanwhile=None):
     """The watch stops right before the staged pass is renamed into the pass folder, as a power cut leaves it."""
-    replace, cut = os.replace, Event()
+    replace, cut = live_copies._rename, Event()
 
-    def cut_off(source, target, *args, **kwargs):
-        if kwargs.get("src_dir_fd") is not None and str(source).startswith(".") and target.endswith("part.png"):
+    def cut_off(source, src_dir_fd, target, dst_dir_fd, file=None):
+        if str(source).startswith(".") and target.endswith("part.png"):
             if meanwhile:
                 meanwhile()
             cut.set()
             raise KeyboardInterrupt
-        return replace(source, target, *args, **kwargs)
+        return replace(source, src_dir_fd, target, dst_dir_fd, file)
 
     def unable(*args, **kwargs):
         raise sqlite3.OperationalError("the service is gone")
 
-    monkeypatch.setattr(os, "replace", cut_off)
+    monkeypatch.setattr(live_copies, "_rename", cut_off)
     monkeypatch.setattr(live_copies, "never_published", unable)
     (share / "in" / "part.png").write_bytes(shade(200))
     assert cut.wait(30)

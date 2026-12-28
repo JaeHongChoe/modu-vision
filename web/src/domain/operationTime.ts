@@ -1,47 +1,24 @@
 import type { OperationDay } from '../api/generated';
-import { formatDay } from './format';
-import { nextMidnight, startOfToday } from './operationToday';
+import { clock, wallText } from './clock';
+import { siteDay, siteZone } from './siteTime';
 
-/** 가짜 서버와 날짜 API가 없는 이전 버전 전용. 현행 서버의 날짜와 섞지 않는다. */
+/** 가짜 서버와 날짜 API가 없는 이전 버전 전용. 현행 서버의 날짜와 섞지 않는다. 날짜는 현장 시간대에서 나눈다. */
 export function browserDay(now = new Date()): OperationDay {
-  const start = startOfToday(now);
+  const timeZone = siteZone();
+  const day = siteDay(now);
   return {
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    day: formatDay(now),
-    start,
-    end: nextMidnight(start),
+    timeZone,
+    day,
+    start: operationBound(day, false, timeZone)!,
+    end: operationBound(day, true, timeZone)!,
     now: now.toISOString(),
-  };
-}
-
-/** 날짜 이름은 서버의 시간대에서 읽는다. 지역 이름이 없는 서버는 고정 오프셋을 돌려준다. */
-function clock(zone: string) {
-  const fixed = /^UTC([+-])(\d{2}):(\d{2})$/.exec(zone);
-  const shift = fixed
-    ? (fixed[1] === '-' ? -1 : 1) * (Number(fixed[2]) * 60 + Number(fixed[3])) * 60_000
-    : 0;
-  const formatter = new Intl.DateTimeFormat('en-GB', {
-    timeZone: fixed ? 'UTC' : zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  });
-  return (instant: number) => {
-    const parts = Object.fromEntries(
-      formatter.formatToParts(instant + shift).map((p) => [p.type, p.value]),
-    );
-    return `${parts.year!.padStart(4, '0')}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
   };
 }
 
 export function operationStamp(iso: string | null | undefined, zone: string, seconds = false) {
   if (!iso || !Number.isFinite(Date.parse(iso))) return null;
   try {
-    return clock(zone)(Date.parse(iso)).slice(0, seconds ? 19 : 16);
+    return wallText(zone, Date.parse(iso), seconds);
   } catch {
     return null;
   }

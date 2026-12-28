@@ -26,6 +26,7 @@ for (const kind of ['anomaly', 'segmentation', 'patch']) {
       });
       api.inspectionPhotoView = async () => ({
         width: 2304,
+        photoContent: 'a'.repeat(64),
         height: 1152,
         tileSize: 1024,
         maxLevel: 2,

@@ -5,7 +5,18 @@ import type { DenseReading } from '../domain/denseReading';
 import type { fieldService } from './field';
 import type { SmartTools } from './smart';
 import type { LabelDraftsApi } from './labelDrafts';
-import type { EvaluationCharts, InputIssues, InputIssueSample, LabelQueue } from './generated';
+import type {
+  EvaluationCharts,
+  EvaluationFilesNotice,
+  EvaluationOrientation,
+  EvaluationRequired,
+  HeldOutOutlook,
+  InputIssues,
+  InputIssueSample,
+  LabelQueue,
+  UnseenPreview,
+  UnseenRequest,
+} from './generated';
 import type { ProjectAccessApi } from './projectAccess';
 import type { SmallestDefectApi } from './smallestDefect';
 import type { LabelQualityApi } from './labelQuality';
@@ -23,6 +34,7 @@ import type {
   TrainingDeviceState,
   TrainingFailure,
   TrainingRun,
+  EvaluationSample,
   TrainingLabelChecks,
 } from './generated';
 export type { TrainingDeviceState, TrainingFailure, TrainingRun };
@@ -512,7 +524,14 @@ export interface TrainingPlan {
   singleReason?: SingleReason;
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
+  /** 첫 학습 전에 시험 사진이 되는 불량 수와 필요한 수 */
+  heldOutOutlook?: HeldOutOutlook;
+  /** 기본 학습이 합격선을 정할 수 없는 모델을 만들 때의 한 문장 */
+  passLineNotice?: string;
+  /** 자동 비교의 다른 후보만 그런 모델일 때의 한 문장 */
+  comparisonPassLineNotice?: string;
   labelChecks?: TrainingLabelChecks;
+  evaluationSample?: EvaluationSample | null;
   initializationWarning?: string;
   /** 검출·영역 분할이 사전 학습 파일 없이 처음부터 학습하는 까닭 */
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';
@@ -628,6 +647,8 @@ export interface WrongPhoto {
   resolution?: string;
   /** 모델이 본 곳을 묻는 주소 (분류 모델이 지도를 만들 수 있을 때만) */
   explanationUrl?: string;
+  /** 모델이 양품으로 답한 사진인지 (서버가 모델의 이름표로 확인한 값). 양품 이름표를 모르면 없다. */
+  answeredGood?: boolean;
 }
 
 /** 모델이 본 곳 (분류). 판정을 돕는 표시일 뿐 판정·점수·재검 순서를 바꾸지 않는다. */
@@ -635,6 +656,10 @@ export interface Explanation {
   available: boolean;
   /** 사진 위에 겹칠 투명 PNG */
   mapUrl?: string | null;
+  /** 지도를 만든 방법. 방법마다 불량 위치와 맞는 정도가 다르다. */
+  method?: 'class_activation' | 'patch_similarity' | 'reciprocam' | null;
+  /** 지도가 뒷받침하는 모델의 답. 다른 답 쪽으로 기여한 곳은 그려지지 않는다. */
+  target?: string | null;
   reasonCode?:
     | 'unsupported_model'
     | 'model_missing'
@@ -644,9 +669,16 @@ export interface Explanation {
     | 'time_limit'
     | 'busy'
     | 'failed'
+    | 'second_check'
+    | 'model_files_changed'
+    | 'photo_changed'
+    | 'unrecorded'
+    | 'answer_changed'
     | null;
-  /** 서버의 설명 (화면은 reasonCode의 문구를 먼저 쓴다) */
+  /** 서버의 설명. 검사 사진과 평가 사진의 사유가 달라 화면은 이 문장을 먼저 쓴다. */
   reason?: string | null;
+  /** 지도를 만든 사진 파일의 SHA-256. 화면의 사진이 다른 파일이면 겹치지 않는다. */
+  photoContent?: string | null;
 }
 
 /** 실험용 패치 모델이 판정한 사진 한 장 (결과 화면). 저장된 위치 후보와 점수 분포는 당시의 사진 위에만 표시한다. */
@@ -714,8 +746,15 @@ export interface ResultOutcome {
   goods: number;
   overcalls: number | null;
 }
+export type { EvaluationFilesNotice, EvaluationOrientation };
 
 export interface Results {
+  /** 저장한 평가가 방향 정보가 있는 사진을 검사와 다르게 읽었을 때만 있다. 다시 평가하면 없어진다. */
+  evaluationOrientation?: EvaluationOrientation | null;
+  /** 저장한 평가가 지금의 모델 파일로 한 것인지 확인되지 않을 때만 있다. */
+  evaluationFiles?: EvaluationFilesNotice | null;
+  /** 저장된 평가의 수치가 검사 성능이 아니다. 다시 평가해 위 안내가 없어진 뒤에도 남는다. */
+  evaluationRequired?: EvaluationRequired | null;
   /** 평가를 읽은 모델과 당시의 운영 여부. 별도로 읽은 목록과 일치해야 함께 표시한다. */
   selection?: InspectionChoice;
   inputFormatBlocked?: boolean;
@@ -885,6 +924,13 @@ export class GoodLabelWaiting extends ApiError {
   }
 }
 
+/** 운영에 지정할 수 없는 모델이 되는 시작을 확인 없이 요청해 거절했다: 확인하고 다시 시작할 수 있다 */
+export class ConfirmationRequired extends ApiError {
+  constructor(readonly blocker: DesignationBlocker) {
+    super('confirmation_required', `${blocker.message} ${blocker.howToRegister}`);
+  }
+}
+
 /* ---------- 학습 자료 기록과 다시 평가 ---------- */
 /** 서버가 비교·다시 평가를 작업으로 넘겼을 때의 단계: 대기열에서 기다림 / 평가 중 */
 export type EvaluationStage = 'waiting' | 'evaluating';
@@ -1004,7 +1050,7 @@ export interface Api {
   /** 결과 화면 모델의 점수 분포·기준값 미리 보기·혼동 행렬 사진 (api/evaluationCharts.ts) */
   evaluationCharts?(projectId: string, modelId?: string): Promise<EvaluationCharts>;
   /** 모델이 본 곳 (분류). 주소는 결과 사진의 explanationUrl 또는 검사 사진의 explanationUrl. 서버가 제공할 때만 있다. */
-  explanation?(url: string): Promise<Explanation>;
+  explanation?(url: string, signal?: AbortSignal): Promise<Explanation>;
   /** 지금 설정이 사람에게 보내는 양과 자동 합격에 남은 근거 (api/routingForecast.ts) */
   routingForecast?(projectId: string, modelId: string): Promise<RoutingForecast>;
   /** 첫날 기준 맞춤과 자동 불합격 중지 (api/calibration.ts). 서버가 제공할 때만 있다. */
@@ -1166,6 +1212,16 @@ export interface Api {
   startSearch(projectId: string, input: SearchInput, key: string): Promise<SearchJob>;
   getSearch(projectId: string, searchId: string): Promise<SearchJob>;
   cancelSearch(projectId: string, searchId: string): Promise<SearchJob>;
+  /** 현재 이름표로 비교한 참고용 결과. 운영 모델의 평가 기록과 분리합니다. */
+  readonly unseen?: {
+    preview(projectId: string, models: string[]): Promise<UnseenPreview>;
+    compare(
+      projectId: string,
+      body: UnseenRequest,
+      wait: (stage: EvaluationStage) => void,
+    ): Promise<unknown>;
+    stop(projectId: string, body: UnseenRequest): Promise<unknown>;
+  };
   /**
    * 모델 비교. 큰 프로젝트는 서버가 작업으로 넘기므로(202) 기다리는 동안 onWait로 단계를 알린다.
    * 시험 사진 구성이 다르면 ApiError('different_split').
@@ -1336,6 +1392,8 @@ export interface Api {
     rowId: number,
     part: 'base' | { level: number; col: number; row: number },
     overlay: boolean,
+    /** 사진 파일의 SHA-256 (사진 보기 정보). 그 사이 파일이 바뀌었으면 서버가 거절한다. */
+    content?: string | null,
   ): string;
   /** 결과 CSV 주소 (Excel용 UTF-8) */
   inspectionCsvUrl(projectId: string, runId: string): string;

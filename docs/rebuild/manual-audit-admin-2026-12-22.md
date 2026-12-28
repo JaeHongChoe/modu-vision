@@ -234,6 +234,8 @@
 
 ## 13. 세 번째 보안 검토와 백업 목록
 
+업그레이드 비교 브랜치와 합친 뒤에는 `deploy/rollback`, `backend/team_rollback.py`와 `backups/last-return.json`이 없습니다. 되돌리기는 `deploy/upgrade --return` 하나이고, 사본의 보관 기간이 지난 뒤에는 `--from-backup`으로 업그레이드 전 백업에서 사본을 다시 만들어 같은 길로 되돌립니다(`backend/return_from_backup.py`). 이 문서에서 `deploy/rollback`이라고 쓴 부분은 합치기 전의 기록입니다. 아래의 보호는 모두 새 경로에 있으며, 소유자 확인은 이제 `deploy/upgrade`의 모든 명령에 적용됩니다.
+
 | 항목 | 고친 내용 | 시험 |
 | --- | --- | --- |
 | SC-au-manual-a-1 | 되돌리기가 백업한 뒤에 바뀐 라인 키, 계정, 역할, 운영 모델, 합격 기준을 동의 전에 이름으로 출력합니다. 서비스를 멈춘 뒤 다시 비교해 새로 바뀐 것이 있으면 한 번 더 묻습니다. 목록은 `backups/last-return.json`에 남깁니다. 비교는 `ft-upgradecmp-1`의 `backend/upgrade_changes.py`를 그대로 가져와 씁니다. | `test_review_security_third_c_au_manual_a_2026_12_23.py`, `test_rollback_set_aside_2026_12_22.py`의 `test_a_key_revoked_after_the_backup_...`, `test_a_key_revoked_while_the_question_was_open_...` |

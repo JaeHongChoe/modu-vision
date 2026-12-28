@@ -5,9 +5,9 @@
  */
 import type { ReentryEvidence } from './api/generated';
 import type { DesignationOrigin, ValidationFacts } from './api/designation';
-import type { FieldAssessment } from './api/generated';
+import type { FieldAssessment, LaterResults } from './api/generated';
 import { particle } from './domain/josa';
-import { formatShortId } from './domain/format';
+import { formatDateTime, formatShortId } from './domain/format';
 import { num } from './domain/num';
 import { designatedModel, type OperatingModel } from './messages.designated';
 import { classReview } from './messages.routing';
@@ -115,6 +115,8 @@ export const operation = {
     againTo: '다시 지정할 모델',
     againEffect:
       '지정한 뒤에 들어오는 사진은 지금 파일로 판정합니다. 이미 재검으로 보낸 사진은 사람이 확인합니다.',
+    /** 검사할 수 없는 모델: 서버의 이유 문장 뒤에 붙인다 */
+    notDesignated: '그래서 운영 모델로 지정할 수 없습니다.',
     rollbackTitle: '이전 모델로 되돌리기',
     loading: '평가 결과를 불러오는 중…',
     failed: '지정 전 확인 내용을 불러오지 못했습니다.',
@@ -164,6 +166,9 @@ export const operation = {
     unmeasured: '미측정',
     count: (n: number) => `${num(n)}장`,
     warnMissedTitle: '평가에서 불량을 놓친 모델입니다',
+    selectionTitle: '검증 사진에서 놓침이 있었습니다',
+    selectionMissed: (n: number) =>
+      `모델 선택에 쓴 검증 사진 중 적어도 ${num(n)}장에서 불량을 놓쳤거나 불량 위치를 찾지 못했습니다.`,
     wrongGoodTitle: '불량을 양품으로 오분류한 모델입니다',
     wrongGood: '확신도가 낮아 재검으로 보낸 오분류도 지정 사유를 적어야 합니다.',
     wrongGoodCount: classReview.count,
@@ -176,7 +181,7 @@ export const operation = {
     unreadAsk:
       '운영 모델로 쓰기 전에 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오. 확인할 때까지 이 모델은 합격 후보를 자동으로 합격시키지 않습니다.',
     passCutoff: (percent: string) =>
-      `판정 기준 ${percent} · 자동 합격 보류 전 · 양품 확신도가 ${percent} 이상이어야 합격 후보가 됩니다.`,
+      `판정 기준 ${percent}는 합격 후보가 되기 위한 최소 양품 확신도입니다. 자동 합격이 보류되면 합격 후보도 사람이 확인합니다.`,
     warnMissedBody: (n: number) =>
       `평가 사진의 불량 중 ${num(n)}장이 합격 후보입니다. 불량은 합격시키면 안 됩니다.`,
     rowLocations: '위치를 찾지 못한 불량 사진',
@@ -195,9 +200,28 @@ export const operation = {
     reasonHint: '지정한 사람과 시각, 사유를 지정 이력에 남깁니다.',
     staleHint: '입력한 사유는 저장하지 않았습니다.',
     blockedHint: '지정할 수 없는 모델은 사유를 입력하거나 저장할 수 없습니다.',
-    reasonMissing: '지정 사유를 적으십시오.',
+    unsuitable: '평가 결과가 검사에 부적합합니다.',
+    discardReason: '지정 사유를 지우고 창을 닫으시겠습니까?',
+    reasonLost: '창을 닫으면 입력한 사유가 사라집니다.',
+    keepReason: '계속 작성',
+    discard: '지우고 닫기',
+    reasonMissing: '지정 사유를 두 글자 이상 적으십시오.',
     separateField:
       '고정한 사진과 시험·검증 사진은 따로 평가합니다. 불량을 놓친 사진을 확인하십시오.',
+    /** 학습한 뒤에 저장한 결과의 놓친 불량. 종류마다 가장 많은 결과 하나다 (서버 later_results.py) */
+    laterResults: ({ evaluation, comparison }: LaterResults) =>
+      [
+        evaluation &&
+          `다시 평가한 기록${evaluation.evaluatedAt ? `(${formatDateTime(evaluation.evaluatedAt)})` : ''}에서 놓친 불량 ${num(evaluation.missed)}장`,
+        comparison &&
+          `모델 비교 기록에서 ${
+            comparison.missed
+              ? `놓친 불량 ${num(comparison.missed)}장`
+              : `불량을 양품으로 오분류 ${num(comparison.misclassifiedDefects ?? 0)}장`
+          }`,
+      ]
+        .filter(Boolean)
+        .join(' · ') + '. 현재 이름표로 센 수입니다.',
     fieldResult: ({
       defects,
       missed,
@@ -230,6 +254,7 @@ export const operation = {
     filesChanged: (earlier: boolean) =>
       (earlier ? '표시한 평가는 바뀌기 전 파일의 결과입니다. ' : '') +
       '다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다.',
+    notUprightTitle: '다시 평가가 필요한 모델입니다',
     confirm: '운영 모델로 지정',
     confirmRollback: '이전 모델로 되돌리기',
     confirming: '지정하는 중…',
@@ -436,6 +461,11 @@ export const overview = {
     blockedTitle: '운영 모델로 지정할 수 있는 모델이 없습니다',
     other:
       '최근에 학습한 모델은 사전 학습 파일의 운영 승인 요건을 충족하지 않습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    otherWeak:
+      '최근에 학습한 모델은 불량을 찾는 비율이 낮아 검사에 쓰거나 운영 모델로 지정할 수 없습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    /** 모든 모델이 검사에 쓸 수 없다: 이유가 모델마다 다를 수 있어 결과 확인으로 이끈다 */
+    noneAllowed:
+      '학습한 모델은 모두 검사에 쓸 수 없습니다. 결과 확인에서 모델마다 이유를 확인하고, 불량 사진과 표시를 보강한 뒤 다시 학습하십시오.',
     body: '결과 확인에서 검증 결과를 확인한 뒤 운영 모델로 지정하십시오. 지정하기 전에 하는 검사는 비운영 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
     bodyLimited:
       '운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다. 지정하면 이곳에 운영 상태와 할 일이 표시됩니다.',
@@ -542,7 +572,7 @@ export const overview = {
     viewTrial: '재검이 남은 최근 비운영 검사 보기',
     startInspection: '폴더 검사 시작',
     samples: (n: number) => `표본 확인 대기 부품 ${ko(n)}개`,
-    samplesDeadline: (at: string) => `가장 이른 기한 ${at} (이 컴퓨터 시각)`,
+    samplesDeadline: (at: string) => `가장 이른 기한 ${at}`,
     samplesNoDeadline: '표본 확인 기한을 알 수 없습니다. 대기 표본을 바로 확인하십시오.',
     samplesUnknown: '표본 확인 대기 여부를 알 수 없습니다. 자동 합격 근거를 다시 확인하십시오.',
     samplesNote: '부품 하나에 여러 사진이 있을 수 있습니다. 기한을 넘기면 자동 합격을 보류합니다.',
@@ -815,6 +845,14 @@ export const overview = {
     unknown: '종류 미확인',
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
+  /** 복원 전의 사진과 복원 뒤 첫 검사 때 폴더에 있던 사진 가운데 사람이 다시 판정할 때까지 합격이나 분류 결과의 통보를 보류한 것 */
+  restoredPasses: {
+    title: '복원 뒤 통보를 보류했습니다',
+    listLabel: '통보를 보류한 사진',
+    item: (name: string | null, id: string) =>
+      name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`,
+    more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
+  },
   upgradeNotices: {
     openAll: '업데이트 알림을 모두 펼치면 한 번에 확인을 기록할 수 있습니다.',
     acknowledge: '위 알림을 확인했습니다',
@@ -831,6 +869,12 @@ export const overview = {
   fieldRecount: {
     title: '현장 확인 결과를 다시 세어 자동 합격을 닫았습니다',
     units: (count: number) => `다시 센 검사 조건은 ${num(count)}개입니다.`,
+  },
+  receiverReentry: {
+    title: '판정 통보 수신 주소 재등록 필요',
+    body: (message: string, held: number, admin: boolean) =>
+      `${message} 새 통보는 보내지 않고 보관하며, 등록하면 접수한 순서대로 보냅니다. 보관 중 ${num(held)}건.${admin ? '' : ' 서버 관리자에게 등록을 요청하십시오.'}`,
+    link: '통보 주소 등록',
   },
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',
@@ -1028,6 +1072,10 @@ export const overview = {
     titleNotCompared: '판정별 복사 폴더의 사본을 아직 확인하지 못했습니다',
     /** 없어진 사본은 없고, 판정에 맞는 폴더로 옮기지 못한 사본만 있을 때 */
     titleWaiting: '현재 판정의 폴더로 옮기지 못한 사본이 있습니다',
+    /** 옮길 사본은 없고, 합격 폴더의 파일이 서버가 저장한 사본과 다를 때 */
+    titleChanged: '합격 폴더의 파일이 서버가 저장한 사본과 다릅니다',
+    /** 없어진 사본도 옮기지 못한 사본도 없고, 폴더에서 사람이 볼 파일만 있을 때 */
+    titleNoted: '판정별 복사 폴더에서 확인할 파일이 있습니다',
     /** 프로젝트 설정을 읽을 수 없어 합격 사본을 모두 재검 폴더로 옮겼을 때 */
     titleUnread: '프로젝트 설정을 읽을 수 없어 합격 사본을 재검 폴더로 옮겼습니다',
     unread: (since: string | null) =>
@@ -1089,6 +1137,30 @@ export const overview = {
     stateElsewhere: '합격 사진의 사본이 다른 폴더에 있음',
     stateForeign: '사진과 내용이 다른 파일',
     stateReplaced: '판정한 사진과 내용이 다른 파일',
+    noted: (count: number) =>
+      `판정별 복사 폴더에서 직접 확인할 항목이 ${num(count)}건 있습니다. 서버는 직접 만들지 않은 파일을 덮어쓰거나 지우지 않습니다.`,
+    stateNoted: '파일 확인 필요',
+    /** 옮기지 못한 까닭. 여기에 없는 까닭은 적지 않는다 */
+    why: {
+      copy_not_on_record: '서버가 만든 사본인지 확인하지 못해 옮기지 않음',
+      copy_name_taken: '옮길 폴더에 이름이 같은 다른 파일이 있음',
+      folder_changed: '사본을 만든 폴더가 아닌 다른 폴더가 연결되어 있음',
+      folder_changed_name_taken:
+        '사본을 만든 폴더가 아닌 다른 폴더가 연결되어 있고, 그 합격 폴더에 이름이 같은 다른 파일이 있음. 파일을 먼저 확인하십시오',
+      replaced: '옮기는 동안 같은 이름으로 다른 파일이 저장되어 그 파일을 그대로 둠',
+      copy_replaced_moved:
+        '옮기는 동안 같은 이름으로 다른 파일이 저장되어 사본 대신 그 파일이 옮겨짐. 두 폴더의 파일을 확인하십시오',
+      timeout: '폴더가 응답하지 않음',
+      PermissionError: '폴더를 읽거나 쓸 권한이 없음',
+    } as Record<string, string>,
+    /** 합격인 사진의 사본이 있어야 할 합격 폴더에 내용이 다른 파일이 있음. 서버는 그 파일을 건드리지 않는다 */
+    changedFile:
+      '합격 폴더에 있는 같은 이름의 파일이 서버가 저장한 사본과 다름. 서버는 이 파일을 옮기거나 지우지 않으니 파일을 확인하십시오',
+    /** 합격 폴더에서 다른 이름으로 옮긴 사본과, 그 이름을 이미 쓰고 있던 파일 */
+    beside: (path: string | null | undefined, taken: string | null | undefined) =>
+      `이름이 같은 다른 파일(${taken})이 있어 합격 폴더의 사본을 다른 이름으로 옮김${path ? `: ${path}` : ''}`,
+    stage: (path: string | null | undefined) =>
+      `중단된 판정별 복사의 준비 폴더(${path})에 서버가 만들지 않은 파일이 있어 지우지 않음`,
     stateUnlisted: '기록에 없는 합격 사본',
     /** 합격 폴더로 옮기지 못하는 까닭 */
     cause: {
@@ -1127,6 +1199,8 @@ export const overview = {
     removalRequired: '사본을 꺼냈는지 확인한 뒤 표시하십시오.',
     askManager:
       '해당 부품을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
+    askManagerNoted:
+      '표시된 부품과 파일을 확인한 뒤 프로젝트 담당자 또는 서버 관리자에게 확인 내용 기록을 요청하십시오. 기록하기 전에는 이 알림이 남습니다.',
     formLabel: '확인 내용 기록',
     unnamed: '이름 없는 사진',
     target: (names: string[], count: number) =>
@@ -1135,9 +1209,10 @@ export const overview = {
         : `${names.slice(0, 3).join(', ')}${count > 3 ? ` 외 ${num(count - 3)}장` : ''}의 사본에 대해 확인한 내용을 기록합니다.`,
     noteLabel: '확인한 내용',
     noteHint:
-      '해당 부품을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 사본은 알림에서 빠집니다.',
+      '해당 부품이나 파일을 어떻게 조치했는지 입력하십시오. 입력한 사람과 시각이 프로젝트 접근 이력에 함께 남으며, 기록하면 이 사본은 알림에서 빠집니다.',
     noteRequired: '확인한 내용을 입력하십시오.',
     submit: '기록',
+    saved: '확인한 내용을 기록했습니다.',
     cancel: '취소',
     saving: '기록하는 중입니다.',
     failed: '확인 내용을 기록하지 못했습니다. 잠시 후 다시 시도하십시오.',
@@ -1154,6 +1229,10 @@ export const overview = {
           : []),
         ...(counts.waiting ? [`${num(counts.waiting)}장은 아직 옮기지 못했습니다.`] : []),
       ].join(' '),
+  },
+  inspectionFallback: {
+    title: '검사 판정 장치 변경',
+    body: (since: string, message: string) => `${since}부터 ${message}`,
   },
   backupSchedule: {
     title: '백업 예약의 자동 실행 설정을 확인하지 못했습니다.',
@@ -1204,6 +1283,7 @@ export const overview = {
       backup_overdue: '백업 기한 초과',
       low_disk_space: '저장 공간 부족',
       daily_rejections: '오늘 검사 불합격 비율 높음',
+      inspection_on_cpu: '검사 판정 장치 변경',
       certificate_ending: '서버 인증서 만료',
       drift_alert: '현장 판정 변화 감지',
       drift_watch: '사진 변화 감지',
@@ -1211,6 +1291,9 @@ export const overview = {
       pass_copy_missing: '거둔 합격의 사본 없음',
       line_pass_withdrawn: '라인 합격의 근거 판정 변경',
       passes_changed: '여러 기록의 합격 변경',
+      copies_confirm: '검사 사본 정리 확인 필요',
+      copies_not_written: '검사 사본 저장 대기',
+      backups_unreadable: '최근 백업을 읽을 수 없음',
     },
     delivery: (id: number) => `전송 번호 ${id}`,
     detail: (at: string, attempts: number, zone: string) =>
@@ -1228,7 +1311,16 @@ export const overview = {
         '운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다. 파일이 바뀐 이유를 확인하고, 운영 → 현황에서 운영 모델을 다시 지정하십시오.',
       backup_overdue: '예정된 시간 안에 백업이 완료되지 않았습니다.',
       low_disk_space: '데이터 디스크의 여유 공간이 부족합니다.',
+      backups_unreadable: '가장 최근 백업을 끝까지 읽을 수 없습니다.',
     },
+    copyQuestion: (name: string, count: number) =>
+      `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${num(count)}장. 관리자가 관리 → 저장 공간에서 답해야 합니다.`,
+    copiesWaiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
+      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+        cause === 'full'
+          ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
+          : '출력 폴더를 열거나 쓸 수 없습니다.'
+      } 기다리는 사본 ${num(count)}장.`,
     resumeLine: '라인 입력 재개',
     resumeFailed: '검사 입력을 재개하지 못했습니다.',
     resumeUnknown: '입력 재개 결과를 확인하지 못했습니다.',
@@ -1264,9 +1356,9 @@ export const overview = {
   today: {
     title: '오늘 검사',
     zone: (zone: string, legacy: boolean) =>
-      legacy ? `이전 서버 · 브라우저 시간대 ${zone}` : `서버 시간대 ${zone}`,
+      legacy ? `이전 서버 · 브라우저 시간대 ${zone}` : `현장 시간대 ${zone}`,
     since: (day: string, zone: string, legacy: boolean) =>
-      `${day} 00:00부터 · ${legacy ? '이전 서버 · 브라우저' : '서버'} 시간대 ${zone}`,
+      `${day} 00:00부터 · ${legacy ? '이전 서버 · 브라우저' : '현장'} 시간대 ${zone}`,
     inspected: '검사',
     pass: '합격',
     fail: '불합격',

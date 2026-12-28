@@ -1,8 +1,9 @@
+import { UnseenComparison } from './UnseenComparison';
 import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
-import { Fragment, useCallback, useId, useRef, useState, type Ref } from 'react';
+import { Fragment, useCallback, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import {
@@ -65,7 +66,7 @@ import { operation as O } from '../../messages.operation';
 import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
-import { DesignationHistory } from '../operation/DesignationHistory';
+import { useDesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
 import { timing as T } from '../../messages.timing';
 import { ModelTimingDetails, TimingCell } from './ModelTimingView';
@@ -82,10 +83,12 @@ export function ModelsPanel({
   catalogue: CatalogueModel[] | undefined;
 }) {
   const [designating, setDesignating] = useState<ModelListItem | null>(null);
-  const [holdout, setHoldout] = useState<
-    { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
-  >(null);
-  const field = useApi().field;
+  const [holdout, setHoldout] = useState<{
+    ids: string[];
+    pendingNumbers: string[];
+    used: boolean;
+  } | null>(null);
+  const { field, unseen: unseenApi } = useApi();
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
   // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
@@ -115,10 +118,26 @@ export function ModelsPanel({
   const manualPick = manual?.key === location.key ? manual.ids : undefined;
   const setPicked = (ids: string[]) => setManual({ key: location.key, ids });
   const [open, setOpen] = useState<string | null>(null);
-  const [hideCandidates, setHideCandidates] = useState(false);
+  const history = useDesignationHistory({
+    projectId: project.id,
+    canDesignate: !project.access || !!project.access.canDesignate,
+  });
+  const key = `mv-hide-candidates:${project.id}`;
+  const [filter, setFilter] = useState<{ key: string; hide: boolean }>();
+  const hideCandidates = filter?.key === key ? filter.hide : savedFilter(key);
+  function setHideCandidates(hide: boolean) {
+    setFilter({ key, hide });
+    try {
+      sessionStorage.setItem(key, hide ? '1' : '0');
+    } catch {
+      // 저장소가 닫혀 있어도 현재 목록에서는 바꿀 수 있다.
+    }
+  }
   const filterHint = useId();
-  const all = models.data?.items ?? [];
   const active = models.data?.activeModelId ?? null;
+  // 이력이 오기 전에 직전 모델을 숨기거나 되돌리기 단추가 뒤늦게 끼어들지 않게 한다.
+  const waitingHistory = !!active && history.loading;
+  const all = waitingHistory ? [] : (models.data?.items ?? []);
   const limit = useFieldLimit(project, active);
   // 목록을 연 뒤 다른 사람이 다시 학습하거나 지정해도 비교할 두 모델은 바꾸지 않습니다.
   const [entry] = useState(() => ({
@@ -142,10 +161,14 @@ export function ModelsPanel({
   const selected = project.latestAutoModelId;
   // 운영·자동 학습에서 고른 모델이나 직접 비교에 넣은 모델은 후보를 숨겨도 남긴다.
   const isOtherCandidate = (m: ModelListItem) =>
-    m.searchId !== null && m.id !== active && m.id !== selected;
+    m.searchId !== null &&
+    m.id !== active &&
+    m.id !== selected &&
+    m.id !== history.previous &&
+    m.id !== history.active;
   const filtered = all.filter((m) => !isOtherCandidate(m) || picked.includes(m.id));
-  const candidateCount = all.length - filtered.length;
-  const items = hideCandidates ? filtered : all;
+  const candidateCount = active && active !== history.active ? 0 : all.length - filtered.length;
+  const items = hideCandidates && (!active || active === history.active) ? filtered : all;
   // 같은 분할 기록(digest)에 기호를 붙인다
   const groups = comparisonGroups(all);
   const comparableGroup = hasComparisonGroup(items);
@@ -191,8 +214,7 @@ export function ModelsPanel({
   const requestDesignation = (model: ModelListItem) => {
     const activeElement = document.activeElement;
     designationOrigin.current = activeElement instanceof HTMLElement ? activeElement : null;
-    if (unreportedTestCount(model)) setHoldout({ model });
-    else setDesignating(model);
+    setDesignating(model);
   };
   const requestComparison = () => {
     const pending = all.filter((item) => picked.includes(item.id) && comparisonTestCount(item));
@@ -214,6 +236,8 @@ export function ModelsPanel({
     catalogue,
     support,
     designated: m.id === active,
+    previous: m.id === history.previous,
+    back: m.id === active && active === history.active ? history.back : null,
     stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
@@ -230,6 +254,26 @@ export function ModelsPanel({
       !project.access || project.access.canDesignate ? () => requestDesignation(m) : undefined,
   });
 
+  if (
+    unseenApi &&
+    picked.length < 2 &&
+    (project.task === 'goodbad' || project.task === 'anomaly')
+  ) {
+    // 학습 입력 기록이 없는 모델은 무엇을 학습했는지 알 수 없어 서버가 이 비교도 하지 않는다.
+    const known = items.filter((m) => usableModel(m) && !isLegacyModel(m));
+    const first = known.find((m) => m.id === picked[0]);
+    if (known.length >= 2 && (first || !picked.length))
+      hint = !first
+        ? '비교 묶음이 달라도 두 모델을 선택하면 학습하지 않은 사진을 확인할 수 있습니다.'
+        : first.splitDigest?.trim()
+          ? '다른 묶음에서 하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.'
+          : '하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.';
+  }
+  const unseen =
+    picked.length === 2 &&
+    (!canCompare ||
+      (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
+    !!unseenApi;
   const comparison = (
     <>
       {multiple && (
@@ -263,15 +307,18 @@ export function ModelsPanel({
               </Button>
             </>
           )}
-          {hint && <span className="small muted">{hint}</span>}
+          {hint && !unseen && <span className="small muted">{hint}</span>}
           {fixedPhotos && (
             <span className="small muted" data-testid="compare-fixed-photos">
-              <Link to={operatePath(project.id, 'model/field')}>{sfResult.fixedPhotos.link}</Link>{' '}
+              <Link to={operatePath(project.id, 'model/field') + '#compare'}>
+                {sfResult.fixedPhotos.link}
+              </Link>{' '}
               {sfResult.fixedPhotos.note}
             </span>
           )}
         </div>
       )}
+      {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
         <p ref={focusFeedback} tabIndex={-1} role="status" className="small muted compare-feedback">
           {compare.stage === 'waiting'
@@ -281,7 +328,7 @@ export function ModelsPanel({
               : stageText(null, M.compareSlow)}
         </p>
       )}
-      {compare.isError && (
+      {compare.isError && !unseen && (
         <p ref={focusFeedback} tabIndex={-1} role="alert" className="form-error compare-feedback">
           {compare.error instanceof ApiError ? compare.error.message : M.compareFailed}
         </p>
@@ -320,20 +367,22 @@ export function ModelsPanel({
       ))}
       {modelInputBlocked(project) && <ModelInputHold project={project} list={false} />}
       {(hiddenGroup || multiple) && <p className="small muted">{lead}</p>}
-      {models.isSuccess && removedPicks > 0 && (
+      {models.isSuccess && !waitingHistory && removedPicks > 0 && (
         <p role="status" className="small warn-text">
           {M.compareRemoved(removedPicks)}
         </p>
       )}
       {compareLatest && comparison}
-      {models.isLoading && <LoadingBlock text={M.modelsLoading} />}
+      {(models.isLoading || waitingHistory) && <LoadingBlock text={M.modelsLoading} />}
       {models.isError && (
         <ErrorBlock
           message={models.error instanceof ApiError ? models.error.message : M.modelsFailed}
           onRetry={() => void models.refetch()}
         />
       )}
-      {models.data && all.length === 0 && <NoInspectionModel project={project} />}
+      {models.data && !waitingHistory && all.length === 0 && (
+        <NoInspectionModel project={project} />
+      )}
       {all.some(isOtherCandidate) && (
         <div className="row small">
           <label className="check">
@@ -394,15 +443,14 @@ export function ModelsPanel({
         <ConfirmDialog
           open
           title={M.holdout.title}
-          body={`${'model' in holdout ? M.holdout.designate(numberedModelTitle(holdout.model, catalogue), unreportedTestCount(holdout.model), !!holdout.model.testPhotoUses?.length) : M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
+          body={`${M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
           keepLabel={M.holdout.cancel}
-          confirmLabel={'model' in holdout ? M.holdout.preview : M.holdout.runCompare}
+          confirmLabel={M.holdout.runCompare}
           onOpenChange={(open) => {
             if (!open) setHoldout(null);
           }}
           onConfirm={() => {
-            if ('model' in holdout) setDesignating(holdout.model);
-            else if (
+            if (
               canCompare &&
               holdout.ids.length === picked.length &&
               holdout.ids.every((id) => picked.includes(id))
@@ -422,15 +470,22 @@ export function ModelsPanel({
           setDesignating(null);
         }}
       />
-      <DesignationHistory
-        projectId={project.id}
-        canDesignate={!project.access || !!project.access.canDesignate}
-      />
+      {history.section}
     </section>
   );
 }
 
+function savedFilter(key: string) {
+  try {
+    return sessionStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface RowProps {
+  previous: boolean;
+  back: ReactNode;
   editor: ModelEditor;
   remove: ReturnType<typeof useDeleteModel>;
   projectId: string;
@@ -570,7 +625,10 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
 }
 
 function Metrics({ item }: { item: ModelListItem }) {
+  if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
+  const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
   const testFirst = (item.metrics.test?.missed ?? -1) >= (item.metrics.val?.missed ?? -1);
@@ -578,6 +636,9 @@ function Metrics({ item }: { item: ModelListItem }) {
   const measured = item.metrics.val?.missed != null || item.metrics.test?.missed != null;
   return (
     <>
+      {again && (
+        <MetricLine warn>{`${R.reevaluateFirst(again)}: ${R.reevaluateWhy(again)}`}</MetricLine>
+      )}
       {(testFirst ? [test, val] : [val, test]).map((line) =>
         line ? <MetricLine key={line}>{line}</MetricLine> : null,
       )}
@@ -587,7 +648,7 @@ function Metrics({ item }: { item: ModelListItem }) {
       {!!item.testPhotoUses?.length && (
         <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
       )}
-      {!measured && (
+      {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
         </span>
@@ -601,6 +662,8 @@ function StateActions({
   item,
   editor,
   designated,
+  previous,
+  back,
   stopped,
   latest,
   expanded,
@@ -608,7 +671,16 @@ function StateActions({
   onActive,
 }: Pick<
   RowProps,
-  'editor' | 'item' | 'designated' | 'stopped' | 'latest' | 'expanded' | 'onToggle' | 'onActive'
+  | 'editor'
+  | 'item'
+  | 'designated'
+  | 'previous'
+  | 'back'
+  | 'stopped'
+  | 'latest'
+  | 'expanded'
+  | 'onToggle'
+  | 'onActive'
 >) {
   return (
     <div className="row">
@@ -619,13 +691,15 @@ function StateActions({
       ) : (
         designated && <OperatingPill stopped={stopped} />
       )}
+      {previous && !designated && <Pill>{M.previousOperating}</Pill>}
+      {back}
       {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
       {usableModel(item) && !designated && !onActive && (
         <span className="small muted">{O.designationLimited}</span>
       )}
       {usableModel(item) && !designated && onActive && (
         <Button size="sm" onClick={onActive}>
-          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
+          {pretrainingBlocks(item) || item.inspectionRefusal ? O.checkRestriction : O.designate}
         </Button>
       )}
       {!expanded && editor.draft && (
@@ -704,6 +778,8 @@ function ModelRow({
   group,
   support,
   designated,
+  previous,
+  back,
   stopped,
   latest,
   checked,
@@ -756,6 +832,8 @@ function ModelRow({
             editor={editor}
             item={item}
             designated={designated}
+            previous={previous}
+            back={back}
             stopped={stopped}
             latest={latest}
             expanded={expanded}

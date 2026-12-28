@@ -11,6 +11,7 @@ import pytest
 from backend.api.v2 import anomaly, classification_gate, sequential_gate, verdict
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.tests.evaluation_record import measured_files
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
@@ -69,14 +70,14 @@ def test_a_defect_group_with_a_failed_prediction_is_not_counted_as_caught():
         groups.append(f"part-{i}")
     rows += [("ng", "ng", .9), ("ng", None, None)]
     groups += ["part-partial", "part-partial"]
-    result = classification_gate.policy(rows, {"ok"}, meta, groups, {}, "model-a")
+    result = classification_gate.policy(rows, {"ok"}, meta, groups, {"photoLabels": []}, "model-a")
     assert result["independentDefects"] == 58
     assert result["reason"] == "miss_bound_exceeded" and result["reviewAllNormal"] is True
 
 
 def _binary_gate(normal, rows, groups):
     meta = {"passGate": {"normalClass": "ok", "cutoff": .5}, "classes": ["ok", "ok-b", "ng"]}
-    return classification_gate.policy(rows, normal, meta, groups, {}, "model-a")
+    return classification_gate.policy(rows, normal, meta, groups, {"photoLabels": []}, "model-a")
 
 
 def test_no_independent_defect_group_keeps_automatic_pass_closed():
@@ -234,15 +235,15 @@ def test_pass_criterion_never_reads_a_stored_exception_or_override():
 
     exception = dict(modelId="m", enabled=True, reason="서면 예외 확인", ruleRevision=0)
     override = dict(modelId="m", enabled=True, writtenReason="서면 예외 확인", ruleRevision=0)
-    for state in (dict(activeModelId="m", autoPassException=exception), dict(activeModelId="m", autoOkOverride=override),
-                  dict(activeModelId="m", autoPassException=dict(exception, reason="")),
-                  dict(activeModelId="m", autoOkOverride=dict(override, modelId="other")),
-                  dict(activeModelId="m", legacyUnverifiedPass="m", goodOnlyStartingMode="pass_while_unverified")):
+    for state in (dict(photoLabels=[], activeModelId="m", autoPassException=exception), dict(photoLabels=[], activeModelId="m", autoOkOverride=override),
+                  dict(photoLabels=[], activeModelId="m", autoPassException=dict(exception, reason="")),
+                  dict(photoLabels=[], activeModelId="m", autoOkOverride=dict(override, modelId="other")),
+                  dict(photoLabels=[], activeModelId="m", legacyUnverifiedPass="m", goodOnlyStartingMode="pass_while_unverified")):
         criterion = designation.pass_criterion(state, "m", None)
         assert criterion["rule"] == "held" and criterion["exceptionEnabled"] is False, state
-    stored = dict(defects=30, missed=0)
-    assert designation.pass_criterion(dict(activeModelId="m"), "m", stored)["rule"] == "stored_evaluation"
-    assert designation.pass_criterion(dict(activeModelId="m"), "m", dict(stored, missed=1))["rule"] == "held"
+    stored = dict(split="test", defects=30, missed=0)
+    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", stored)["rule"] == "stored_evaluation"
+    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", dict(stored, missed=1))["rule"] == "held"
 
 
 def _anomaly_rows(split, defects, *, unscored=0):
@@ -274,7 +275,8 @@ def test_an_unmeasured_held_out_defect_keeps_the_stored_evaluation_unknown(tmp_p
 
     saved = {"photos": _anomaly_rows("val", 60)}
     monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *a, **k: tmp_path)
-    monkeypatch.setattr(store, "job_entry", lambda project, model_id: {})
+    entry = measured_files(tmp_path / "m")
+    monkeypatch.setattr(store, "job_entry", lambda project, model_id: entry)
     monkeypatch.setattr(training_options, "_saved_results", lambda project, folder, entry: saved)
     project = {"task": "anomaly", "models_dir": str(tmp_path)}
     assert designation.stored_pass_facts(project, {"photos": {}}, "m")["defects"] == 60
@@ -575,13 +577,13 @@ def test_an_approval_given_under_an_earlier_pass_rule_no_longer_counts():
     from backend.api.v2 import designation, inspection_region
 
     granted = dict(modelId="m", enabled=True, reason="서면 예외 확인", ruleRevision=1)
-    changed = {"activeModelId": "m", "passRuleRevision": 2, "regionOk": granted, "autoPassException": granted}
+    changed = {"photoLabels": [], "activeModelId": "m", "passRuleRevision": 2, "regionOk": granted, "autoPassException": granted}
     assert inspection_region.approval(changed, "regionOk") is None
     same = dict(changed, passRuleRevision=1)
     assert inspection_region.approval(same, "regionOk") == granted
     for state in (changed, same):
         assert inspection_region.approval(state, "autoPassException") is None
-        assert designation.pass_criterion(state, "m", dict(defects=0, missed=0))["rule"] == "held"
+        assert designation.pass_criterion(state, "m", dict(split="test", defects=0, missed=0))["rule"] == "held"
 
 
 def test_a_confirmed_defect_scored_exactly_at_the_pass_cutoff_raises_it():
@@ -830,7 +832,7 @@ def test_a_folder_pass_whose_score_cannot_count_as_field_evidence_is_held_under_
 
     app, api, pid, project = _prepare(server, monkeypatch, tmp_path, False, False)
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
-        threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL}))
+        threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL, "key": rule}))
     # An open project: any photo that does receive a field draw is an unsampled automatic pass.
     rule = f'["{MODEL}"]'
     monkeypatch.setattr(evidence, "permission", lambda *_: dict(reviewAllNormal=False, reason=None, verified=True))
@@ -879,7 +881,7 @@ def test_an_empty_detection_is_held_while_localization_evidence_is_unverified(tm
             return {}
 
     monkeypatch.setattr(routes, "_model", lambda *_, **__: {})
-    monkeypatch.setattr(localization_gate, "detection_counts", lambda saved: None)
+    monkeypatch.setattr(localization_gate, "detection_counts", lambda saved: {})
     project = dict(task="detection", models_dir=str(tmp_path))
     for unverified, expected in ((False, ("OK", None)), (True, ("REVIEW", "unverified_empty_detection"))):
         monkeypatch.setattr(localization_gate, "policy", lambda *_, held=unverified: dict(reviewAllNormal=held))

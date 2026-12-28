@@ -240,7 +240,7 @@ def collecting_evidence(monkeypatch):
     from backend.api.v2 import designation, model_manifests
     from backend.tests.test_field_evidence import config
 
-    facts = dict(defects=30, missed=0)
+    facts = dict(split="test", defects=30, missed=0)
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: facts)
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     stored = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,

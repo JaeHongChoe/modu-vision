@@ -145,7 +145,7 @@ export function PackageScreen({ project }: { project: Project }) {
             </Card>
           )}
 
-          {build.isPending && (
+          {build.isPending && !build.isError && (
             <Card pad className="stack" aria-busy="true">
               <div role="status" aria-live="polite" className="stack">
                 <h2>{M.building}</h2>
@@ -163,7 +163,7 @@ export function PackageScreen({ project }: { project: Project }) {
           {build.isError && (
             <div role="alert" className="stack">
               <WarningBox tone="warn" title={M.failedTitle} body={error?.message ?? M.failedTitle}>
-                <Button size="sm" onClick={run}>
+                <Button size="sm" disabled={build.isPending} onClick={run}>
                   {M.retry}
                 </Button>
               </WarningBox>

@@ -960,6 +960,11 @@ function Exchange({
           {exporter.isPending && <p role="status">{M.exporting}</p>}
           {exporter.isError && <p role="alert">{exporter.error.message}</p>}
           {exporter.isSuccess && <p role="status">{M.exported(exporter.data.filename)}</p>}
+          {!!exporter.data?.leftOut && (
+            <p className="small" role="note">
+              {M.exportLeftOut(exporter.data.leftOut)}
+            </p>
+          )}
         </section>
       )}
     </div>

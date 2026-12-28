@@ -2,7 +2,6 @@
 
 A round compares the files of the passes for no more than a twentieth of the time. That interval is for a server on which
 nothing happened. A pass that ended lies in the pass folder until the comparison, so a change does not wait for it."""
-import os
 import time
 
 import pytest
@@ -84,20 +83,45 @@ def test_files_replaced_during_the_rename_are_found_in_the_next_round(sorted_pas
     weights(project).write_bytes(b"other files")
     again(project)
     assert held.exists() and not path.exists()
-    replace, done = os.replace, []
+    replace, done = copies._rename, []
 
-    def renamed(src, dst, **kwargs):
-        if str(src) == path.name and not done:
+    def renamed(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if str(dst) == path.name and not done:
             done.append(True)
             weights(project).write_bytes(b"third")
-        replace(src, dst, **kwargs)
+        replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
     weights(project).write_bytes(original)
     with monkeypatch.context() as patch:
-        patch.setattr(copies.os, "replace", renamed)
+        patch.setattr(copies, "_rename", renamed)
         again(project)
     assert done and path.exists()
     key = str(store.v2_dir(project))
     copies._compare_at[key] = time.monotonic() + 3600, copies._compare_at[key][1]
     again(project)
     assert held.exists() and not path.exists()
+
+
+def test_a_line_rejection_withdraws_the_model_pass_of_its_picture_before_the_next_round(sorted_pass):  # noqa: F811
+    import hashlib
+
+    from backend.api.v2 import inspection, line_inference
+    from backend.tests.test_crosscheck_paths import until
+
+    api, project, run, share, _, _, path = sorted_pass
+    api.post(run + "/copy", json={"folder": "검사"}).raise_for_status()
+    exported, = [copy for copy in (share / "out").glob("*/합격/*.png")]
+    base = run.split("/inspections/")[0]
+    data = path.read_bytes()
+    line_inference.record_line(project, dict(
+        decisionId="line-1", source="api", project=project["id"], time="2026-12-23T00:00:00+00:00", modelId="model",
+        modelVersion=None, policyVersion=None, name="line.png", photoHash=hashlib.sha256(data).hexdigest(),
+        linePixels=inspection.carry.pixel_identity(data),
+        overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict=copies.REVIEW, fieldScoreValid=True,
+        modelVerdict="REVIEW"), data=data, region_revision=None, wait_limit=None, deadline=None, answering=False)
+    far_from_due(project)
+    assert path.exists() and exported.exists()
+    api.put(base + "/line-decisions/line-1/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
+    until(lambda: not path.exists() and not exported.exists(), 10)
+    for copy in (path, exported):
+        assert (copy.parents[1] / copies.REVIEW / copy.name).read_bytes() == data

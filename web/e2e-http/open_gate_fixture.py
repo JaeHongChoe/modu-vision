@@ -6,6 +6,11 @@ records what opens it: a saved evaluation that compares enough defect photos wit
 target. The server's own field assignment writes the records under the model's current inspection policy.
 Prints the number of confirmed catches. ``--catches N --days D`` stops short of the target: N catches, spread evenly over
 the last D days, leave the gate held (used by the progress screen). ``--passing`` gives correctly classified good photos a score above the pass cut-off.
+
+The scores it writes carry the same record as real ones (read upright). They are files of the model, so a model that is
+in operation already is recorded with them again, as designating it once more would. The watch for changes would keep
+automatic pass closed until it has seen 200 photos of the input: these specs are not about it, so the project's own
+setting "do not hold" is chosen here. A spec about the watch must not use this fixture.
 """
 import json
 import sys
@@ -13,45 +18,51 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import designation, field_evidence, inspection, model_binding, store
+from backend.api.v2 import designation, drift_watch, field_evidence, inspection, model_binding, store
 from backend.api.v2 import verdict as rule
 from backend.tests.stored_answers import classified
 
 from .evaluation_charts_fixture import project_of
+from .evaluation_fixture import record_files, save_scores
 
 CATCHES = 97
 
 
-def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=False):
+def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=False, audit_all=False):
     project = project_of(project_dir, project_id)
     with store.transaction(project) as state:
         entry = state["jobs"][model]
+        # Keep distinct synthetic test rows. The confusion matrix, their scores and the stored counts must agree.
+        saved = next(entry[k] for k in ("frozenResults", "resultSummary", "evaluation")
+                     if isinstance(entry.get(k), dict) and entry[k].get("confusion"))
+        labels = saved["confusion"]["labels"]
+        normal = rule.project_normal_classes(labels, state)
+        cells = [[0] * len(labels) for _ in labels]
+        for i, name in enumerate(labels):
+            cells[i][i] = 10 if name in normal else 40
+        scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
+        test = [dict(photoId=f"held-{i}", name=f"held-{i}.png", truth=name, prediction=name,
+                     confidence=.97 if name in normal and not passing else .99)
+                for i, (name, _, _) in enumerate(scores)]
+        result = dict(readUpright=True, usedForSelection=False, **classified(labels, cells, "test"))
         for key in ("frozenResults", "resultSummary", "evaluation"):
-            saved = entry.get(key)
-            if not isinstance(saved, dict) or not saved.get("confusion"):
-                continue
-            labels = saved["confusion"]["labels"]
-            normal = rule.project_normal_classes(labels, state)
-            # 10 normal and 40 defect validation photos per class, none missed.
-            cells = [[0] * len(labels) for _ in labels]
-            for i, name in enumerate(labels):
-                cells[i][i] = 10 if name in normal else 40
-            saved.update(classified(labels, cells, "val"))
-            for row in saved.get("predictionRows", []) if passing else ():
-                if row["truth"] == row["prediction"] and row["truth"] in normal:
-                    row["confidence"] = .99
-            # The classification read model replays the model's own validation scores, so they say the same.
-            scores = [[name, name, .99] for i, name in enumerate(labels) for _ in range(cells[i][i])]
-            (Path(project["models_dir"]) / model / "validation_scores.json").write_text(
-                json.dumps(scores), encoding="utf-8")
+            if isinstance(entry.get(key), dict) and entry[key].get("confusion"):
+                entry[key].update(result)
+        entry.setdefault("evaluation", {}).update(result, predictionRows=test)
+        entry.setdefault("splitCounts", {}).update(val=len(scores), test=len(test))
+        save_scores(Path(project["models_dir"]) / model, scores)
+        if audit_all:
+            state["fieldAuditPercent"] = 100
+        state[drift_watch.SETTINGS] = dict(drift_watch.settings(state), holdAt="off")
     # The scores are one of the files that do not change once a model is designated (model_binding). This model stands
     # for one that was designated with them, so the project records its files as they are now.
     files = model_binding.identity(project, model)
     with store.transaction(project) as state:
         assert model_binding.recorded(state, model), "the model is not designated"
         model_binding.record(state, model, files, "designation")
+    record_files(project, model)
     state = store.read_state(project)
-    assert designation.pass_criterion(state, model, designation.stored_pass_facts(project, state, model))["rule"] \
+    assert designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))["rule"] \
         == "stored_evaluation", "the saved evaluation does not meet the minimum"
     config = inspection.run_policy(project, model, state)["fieldConfig"]
     assert config, "no field policy"
@@ -84,7 +95,7 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
 
 if __name__ == "__main__":
     passing = "--passing" in sys.argv
-    rest = [a for a in sys.argv[4:] if a != "--passing"]
+    rest = [a for a in sys.argv[4:] if a not in ("--passing", "--audit-all")]
     options = dict(zip(rest[::2], rest[1::2]))
     print(json.dumps(open_gate(*sys.argv[1:4], catches=int(options.get("--catches", CATCHES)),
-                               days=float(options.get("--days", 0)), passing=passing)))
+                               days=float(options.get("--days", 0)), passing=passing, audit_all="--audit-all" in sys.argv)))

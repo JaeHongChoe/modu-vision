@@ -1022,15 +1022,18 @@ button.ph-zoom:focus-visible {
   font-weight: 600;
 }
 
-/* 결과 화면 맨 위: 이 화면의 숫자가 어느 모델의 것인가 (운영 모델이 아니면 그렇다고 말한다) */
-/* 이름을 읽는 동안에도 운영 모델 표시와 같은 높이를 확보한다. */
 .model-result-link {
   display: inline-block;
   white-space: nowrap;
 }
+/* 결과 화면 맨 위: 이 화면의 숫자가 어느 모델의 것인가 (운영 모델이 아니면 그렇다고 말한다) */
+/* 이름을 읽는 동안에도 운영 모델 표시와 입력 크기 한 줄이 놓일 높이를 확보한다. */
 .result-model-line {
   min-height: 25px;
   margin: 0 0 var(--s-3);
+}
+.result-model-line:has(.result-reading) {
+  min-height: calc(25px + 1lh);
 }
 .region-check-link {
   display: inline-block;
@@ -1045,6 +1048,9 @@ button.ph-zoom:focus-visible {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+.result-notice {
   margin-bottom: var(--s-3);
 }
 .result-context .result-model-line {
@@ -1113,8 +1119,9 @@ button.ph-zoom:focus-visible {
   min-height: 146px;
 }
 /* 분류의 오분류 수와 저장 기준의 놓친 불량을 두 줄로 보이는 결과에서도, 재검 예상량을 읽는 동안과 읽은 뒤의 높이를 같게 둔다. */
+/* 오분류한 불량의 수는 큰 글자로 나온다. 예상량을 읽기 전에도 그 높이를 확보한다. */
 .decision-cards.has-classification .decision-card[data-figure='miss'] {
-  min-height: 168px;
+  min-height: 180px;
 }
 .decision-card.is-ok {
   border-left-color: var(--pass);
@@ -1478,17 +1485,32 @@ button.ph-zoom:focus-visible {
   gap: var(--s-3);
   padding: var(--s-4) var(--s-5);
 }
-/* 낮은 화면에서 내용이 길어도 지정과 취소는 창 아래에 늘 보인다.
-   Tab으로 옮긴 초점이 그 줄에 가리지 않도록 창은 줄의 높이(40px 단추와 위아래 여백)와 초점 테두리만큼 더 스크롤한다. */
-.designation-dialog {
-  --dd-acts-pad: var(--s-2);
-  scroll-padding-bottom: calc(40px + 2 * var(--dd-acts-pad) + var(--s-2));
+/* 사유와 단추는 같은 창의 아래에 남기고, 긴 표와 설명만 스크롤합니다. */
+.designation-dialog form.modal-in {
+  max-height: calc(100dvh - 34px);
+}
+.dd-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-1);
+  margin: calc(-1 * var(--s-1));
+}
+.dd-evidence > *,
+.designation-dialog .field,
+.designation-dialog .modal-acts {
+  flex-shrink: 0;
 }
 .designation-dialog .modal-acts {
-  position: sticky;
-  bottom: 0;
-  padding-block: var(--dd-acts-pad);
-  background: var(--surface);
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+/* 지정 단추가 꺼진 까닭은 단추 옆에 있다. */
+.dd-needed {
+  margin-right: auto;
+  align-self: center;
 }
 /* 표가 제 폭을 다 쓰고도 확인할 양이 옆에 들어갈 때만 나란히 두고, 아니면 표 아래로 내린다. */
 .dd-figures {
@@ -1678,6 +1700,7 @@ button.ph-zoom:focus-visible {
     + .decision
     .decision-cards.has-classification
     .decision-card[data-figure='miss'] {
-    min-height: calc(168px + 3 * 1.35 * var(--fs-lg));
+    /* 합격 후보를 재검으로 보내기 전이라는 설명이 한 줄 더 필요할 수 있다. */
+    min-height: calc(180px + 3 * 1.35 * var(--fs-lg) + 1.55 * var(--fs-sm));
   }
 }

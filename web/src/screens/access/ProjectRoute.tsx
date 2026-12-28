@@ -87,6 +87,7 @@ import { ReadOnlyAnomaly } from '../result/AnomalyReview';
 import { PatchSummary, PatchTable } from '../result/PatchReview';
 import { SegmentationSummary } from '../result/SegmentationReview';
 import { PassEvidencePanel } from '../result/PassEvidence';
+import { EvaluationOrientationNotice } from '../result/EvaluationOrientationNotice';
 import type { InspectionRun } from '../../api';
 import type { InspectionRow } from '../../api/inspection';
 import { Card } from '../../components/Card';
@@ -95,6 +96,7 @@ import { Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { common, inspection, result } from '../../messages';
 import { operation } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { limited as L, roles, type RoleKey } from '../../messages.access';
 import { resultList } from '../../messages.sfRun';
 import './inspector-results.css';
@@ -364,6 +366,9 @@ function ResultView({ project }: { project: Project }) {
   const showEvidence =
     showRegion && project.classificationMode !== 'sorting' && evidence?.modelId === usedId;
 
+  // 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없으면 그 수치와 그 수치로 만든 근거를 보이지 않는다.
+  const again = q.data?.evaluationRequired;
+
   const opening =
     (models.isFetching && !models.isFetchedAfterMount) || (q.isFetching && !q.isFetchedAfterMount);
   const error = models.error ?? (usedId ? q.error : null);
@@ -425,7 +430,20 @@ function ResultView({ project }: { project: Project }) {
               <UseNotice use={forecast.data?.modelUse} />
             )}
             <ResultModelLine project={project} />
-            {showEvidence && evidence && (
+            {q.data.evaluationOrientation && (
+              <EvaluationOrientationNotice
+                projectId={project.id}
+                modelId={usedId}
+                facts={q.data.evaluationOrientation}
+                readOnly
+              />
+            )}
+            {again && q.data.evaluationOrientation?.status !== again.status && (
+              <p className="warn" role="status">
+                <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+              </p>
+            )}
+            {!again && showEvidence && evidence && (
               <PassEvidencePanel project={project} evidence={evidence} />
             )}
             {showRegion && <ResultRegion projectId={project.id} modelId={usedId} />}
@@ -433,13 +451,14 @@ function ResultView({ project }: { project: Project }) {
               <ReportButton projectId={project.id} target={{ kind: 'model', modelId: usedId }} />
             )}
             {showRegion &&
+              !again &&
               (forecast.isFetching ||
                 forecast.isError ||
                 forecast.data?.regionMismatch ||
                 forecast.data?.regionHold) && (
                 <strong>{region.status.originalScope(forecast.data)}</strong>
               )}
-            <StoredEvaluation project={project} data={q.data} />
+            {!again && <StoredEvaluation project={project} data={q.data} />}
           </>
         ) : (
           <p className="muted">{L.result.noModel}</p>
@@ -643,7 +662,9 @@ function ReadOnlyInspectionPhoto({
   const viewUrl = useInspectionViewUrl(project.id, run.id);
   const info = useInspectionPhotoView(project.id, run.id, row.id);
   const view = info.isPending ? undefined : (info.data ?? null);
-  const src = view ? viewUrl(row.id, 'base', false) : (row.previewUrl ?? urls.image(row.id, false));
+  const src = view
+    ? viewUrl(row.id, 'base', false, view.photoContent)
+    : (row.previewUrl ?? urls.image(row.id, false));
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const fit = useRef<HTMLDivElement>(null);
   useFitHeight(fit, { reserve: 16, min: 300 });
@@ -693,7 +714,13 @@ function ReadOnlyInspectionPhoto({
             {state === 'error' ? (
               <div className="stack review-image-failed">
                 <p role="alert">{inspection.photoLoadFailed}</p>
-                <Button size="sm" onClick={() => setState('loading')}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    void info.refetch();
+                    setState('loading');
+                  }}
+                >
                   {common.retry}
                 </Button>
               </div>
@@ -703,7 +730,6 @@ function ReadOnlyInspectionPhoto({
                 overlay={false}
                 view={view}
                 src={src}
-                tiled={!!view}
                 viewUrl={viewUrl}
                 onLoad={() => setState('ready')}
                 onError={() => setState('error')}

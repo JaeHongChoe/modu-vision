@@ -86,7 +86,7 @@ test('GPU 상태를 읽을 수 없으면 이유를 말한다', async ({ page }) 
 test('학습이 장치를 기다리면 이유를 말하고 관리자에게 서버 GPU로 가는 길을 준다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/train?fake=fast,gpu-wait');
+  await page.goto('/p/recent-screw/train?fake=fast,gpu-held');
   await page.getByRole('button', { name: /^(학습 시작|다시 학습)$/ }).click();
   const note = page.locator('.wait-note');
   await expect(note).toContainText('학습이 대기 중입니다');
@@ -183,7 +183,9 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   ).toBeVisible();
   await expect(page.getByText(/이전 판정을 이어받지 못해/)).toHaveCount(0);
   // 머리 문장은 이어받은 판정이 아니라 사람이 판정했던 사진을 다시 판정해야 한다고 말한다
-  await expect(page.getByText(/이전 검사에서 사람이 판정한 사진 4장은/)).toBeVisible();
+  await expect(
+    page.getByText(/\d+장을 확인해야 합니다\. 이 중 4장은 앞선 판정이 있어 다시 판정합니다\./),
+  ).toBeVisible();
   // 재검토가 필요한 사진이 있으면 복사할 수 없다
   await expect(page.getByText(/재검토가 필요한 사진 4장을 다시 판정하기 전에는/)).toBeVisible();
   await expect(page.getByText(/확정 전이어서 재검 폴더로 복사됩니다/)).toHaveCount(0);
@@ -509,7 +511,7 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(items.nth(2)).toContainText('옮기지 못함 · cam2-000517.png');
   await expect(items.nth(2)).toContainText('지금 합격 폴더, 옮길 곳 불합격 폴더');
   await expect(notice).not.toContainText('2라인 입고');
-  await expect(notice).toContainText('서버 시간대');
+  await expect(notice).toContainText('현장 시간대');
   await expect(items.nth(1)).toContainText('검사 번호 run-li · No. 14');
   await expect(items.nth(2)).toContainText('검사 번호 run-li · No. 21');
   await expect(items.nth(1).getByRole('link', { name: '검사 보기' })).toHaveAttribute(
@@ -529,6 +531,40 @@ test('운영 현황은 합격을 거둔 뒤 합격 폴더에서 찾지 못했거
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByText('합격을 거둔 사진의 사본을 확인하십시오')).toHaveCount(0);
   await expect(page.getByText('업데이트하면서 합격 폴더의 사본을 정리했습니다')).toHaveCount(0);
+});
+
+test('다른 이름으로 옮긴 사본은 두 경로를, 옮기지 못한 사본은 까닭을 알린다', async ({ page }) => {
+  const address = '/p/recent-screw/operate?fake=fast&record=pass-copy-missing,pass-copy-noted';
+  await page.goto(address + '&role=manager');
+  const notice = page.getByRole('group', { name: '합격을 거둔 사진의 사본을 확인하십시오' });
+  await expect(notice).toContainText('판정별 복사 폴더에서 직접 확인할 항목이 2건 있습니다.');
+  const item = (name: string) => notice.getByRole('listitem').filter({ hasText: name });
+  await expect(item('cam2-000523.png')).toContainText(
+    '서버가 만든 사본인지 확인하지 못해 옮기지 않음',
+  );
+  await expect(item('cam2-000523.png').getByRole('button')).toHaveCount(0);
+  await expect(item('cam2-000531.png')).toContainText(
+    '이름이 같은 다른 파일(불합격/run-live-3-25-cam2-000531.png)이 있어 합격 폴더의 사본을 다른 이름으로 옮김: 불합격/run-live-3-25-cam2-000531 (보존 4f1c2ab0).png',
+  );
+  await expect(item('cam2-000102.png')).toContainText('서버가 만들지 않은 파일이 있어 지우지 않음');
+  await item('cam2-000531.png').getByRole('button', { name: '확인 내용 기록' }).click();
+  await expect(notice.getByRole('form')).toContainText('No. 25');
+  await notice.getByRole('form').getByRole('button', { name: '취소' }).click();
+  // 원래 폴더에 합격 사본이 남아 있을 수 있어 메모로 대기 항목을 없앨 수 없다.
+  await expect(item('cam2-000127.png')).toContainText(
+    '사본을 만든 폴더가 아닌 다른 폴더가 연결되어 있음',
+  );
+  await expect(item('cam2-000127.png').getByRole('button')).toHaveCount(0);
+  await expect(item('cam2-000128.png').getByRole('button')).toHaveCount(0);
+  await item('cam2-000531.png').getByRole('button', { name: '확인 내용 기록' }).click();
+  await notice.getByRole('form').getByRole('textbox').fill('불합격 폴더에서 두 파일을 확인함');
+  await notice.getByRole('form').getByRole('button', { name: '기록' }).click();
+  await expect(item('cam2-000531.png')).toHaveCount(0);
+  await expect(item('cam2-000127.png')).toHaveCount(1);
+  await expect(item('cam2-000128.png')).toHaveCount(1);
+  await page.goto(address + '&role=inspector');
+  await expect(notice).toContainText('표시된 부품과 파일을 확인한 뒤');
+  await expect(notice.getByRole('button')).toHaveCount(0);
 });
 
 test('합격 폴더에 없던 사본은 담당자가 확인한 내용을 적어야 알림에서 빠지고 검사자는 지울 수 없다', async ({

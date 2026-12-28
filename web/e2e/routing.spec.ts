@@ -47,6 +47,7 @@ test('현장 확인 전에 저장 평가가 모자라면 불량 사진부터 보
   await expect(card).not.toContainText('놓친 불량 0장');
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-moderate,saved-evaluation');
   await expect(card).toContainText('검증 불량 사진 19장 / 필요 30장');
+  await expect(card).toContainText('독립 시험 사진만 세며 검증 사진은 포함하지 않습니다');
   await expect(card).toContainText('위치를 찾지 못한 불량 사진 3장');
   await expect(card).toContainText('다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.');
   await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
@@ -80,7 +81,9 @@ test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 남
   );
   const workload = dialog.getByTestId('designation-daily');
   await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
-  await expect(workload).toContainText('비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.');
+  await expect(workload).toContainText(
+    '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
+  );
   expect((await workload.boundingBox())!.width).toBeGreaterThanOrEqual(228);
   await expect(dialog.getByRole('button', { name: '취소' })).toBeInViewport({ ratio: 1 });
   const box = dialog.getByTestId('routing-forecast');
