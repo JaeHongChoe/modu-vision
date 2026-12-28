@@ -31,7 +31,7 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel
 
 from backend.engine import model_files
-from . import photo_pages, store
+from . import listed_files, photo_pages, store
 from .errors import ApiV2Error
 
 KEY = "modelFiles"
@@ -158,6 +158,8 @@ def threshold_evaluation(project, model_id, cutoff, detector, files):
 def fingerprint(project, model_id):
     """The identity of a model as its files are now (``model_files.fingerprint``), or None when it cannot be said.
     Reads only: it neither designates, nor finishes an evaluation, nor notes a difference in the project record."""
+    if listed_files.active():
+        return model_files.digest_of(listed_files.digests(folder(project, model_id)) or {})
     return model_files.fingerprint(folder(project, model_id))
 
 
@@ -203,20 +205,26 @@ def evaluation_files(project, model_id, entry, present=None):
     the files in force for the photo or the request, otherwise the folder. Reads only. Files that cannot be read now are
     not the ones that were measured."""
     root = folder(project, model_id)
-    if present is None:
-        held = model_files.bundle(root)
-        present = model_files.digests(root) if held is None else held.digests
     from . import stored_results
     entry = stored_results.row(project, model_id, entry)
     evaluation, noted = entry.get("evaluation") or {}, entry.get(NOTED)
+    if not (evaluation.get(EVALUATED) if EVALUATED in evaluation else noted):
+        return EvaluationFiles(None)
+    if present is None:
+        held = model_files.bundle(root)
+        if held is not None:
+            present = held.digests
+        elif listed_files.active():
+            at = evaluation.get("evaluatedAt") if EVALUATED in evaluation else noted.get("at")
+            present = listed_files.digests(root, at, (noted or {}).get("files"))
+            if present is None:
+                return EvaluationFiles(None)
+        else:
+            present = model_files.digests(root)
     if EVALUATED in evaluation:  # a whole-photo classifier says it by itself
         own = evaluation[EVALUATED]
-        if not own:
-            return EvaluationFiles(None)
         return EvaluationFiles(bool(present) and own == model_files.digest_of(present), "evaluation",
                                evaluation.get("evaluatedAt"))
-    if not noted:
-        return EvaluationFiles(None)
     kept = model_files.measured(root)  # an evaluation that was made after the note names its own files
     same = model_files.agree(noted["files"], present) and (kept is None or model_files.agree(kept, present))
     return EvaluationFiles(same, noted["origin"], noted["at"])
@@ -250,7 +258,7 @@ def evaluation_notice(project, model_id, entry, present=None):
     """None when the evaluation is known to have measured the files that the model has now."""
     from . import model_manifests
 
-    if project["task"] not in EVALUATED_TASKS or entry.get("deletedAt"):
+    if listed_files.active() or project["task"] not in EVALUATED_TASKS or entry.get("deletedAt"):
         return None
     if present is None:
         present = model_files.digests(folder(project, model_id))

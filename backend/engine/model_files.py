@@ -11,6 +11,7 @@ comparison loads this file by itself, beside the code of an older release.
 An answer rests on one read. ``using(files)`` puts it in force for a photo or a request: whatever then asks for a
 settings file or a stored score of this model (``stored``) gets the bytes that were hashed, never the folder.
 """
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
@@ -35,7 +36,8 @@ WEIGHTS = {".onnx", ".bin", ".xml", ".pt", ".pth", ".ckpt"}
 # An external tensor names its file in the graph: StringStringEntryProto(key="location", value=<path>).
 _LOCATION = re.compile(rb"\x0a\x08location\x12")
 _names = {}
-_digests = {}
+_digests = OrderedDict()
+DIGEST_LIMIT = 1024
 _guard = threading.Lock()
 # A file changed within this time is read again: its next change could carry the same change time.
 SETTLED_NS = 5 * 10 ** 9
@@ -74,9 +76,9 @@ def _external(path, data=None, digest=None):
             return _names[key]
     names = external_names(path.read_bytes() if data is None else data)
     with _guard:
-        if len(_names) > 512:
-            _names.clear()
         _names[key] = names
+        if len(_names) > DIGEST_LIMIT:
+            del _names[next(iter(_names))]
     return names
 
 
@@ -95,7 +97,7 @@ def _inside(root, name):
     return None if relative.startswith("..") else Path(root) / relative
 
 
-def paths(root):
+def paths(root, *, unscanned=None):
     """Every file under the model folder that a session or its verdict can read, whatever its name."""
     root = Path(root)
     found = set()
@@ -107,7 +109,17 @@ def paths(root):
         if Path(folder) == root:
             folders[:] = [name for name in folders if name not in OUTPUT_FOLDERS]
     for graph in [path for path in found if path.suffix == ".onnx" and path.is_file() and not path.is_symlink()]:
-        for name in _external(graph):
+        if unscanned is None:
+            names = _external(graph)
+        else:
+            # A list must never open a graph, even just for the names of its external tensors.
+            key = (str(graph), *_stamp(graph))
+            with _guard:
+                names = _names.get(key)
+            if names is None:
+                unscanned.add(graph)
+                continue
+        for name in names:
             path = _inside(root, name)
             if path is not None and os.path.lexists(path):
                 found.add(path)
@@ -257,9 +269,10 @@ def _settled(stamp):
 def _keep(path, before, digest):
     if _settled(before) and _stamp(path) == before:
         with _guard:
-            if len(_digests) > 512:
-                _digests.clear()
             _digests[str(path)] = before, digest
+            _digests.move_to_end(str(path))
+            while len(_digests) > DIGEST_LIMIT:
+                _digests.popitem(last=False)
 
 
 def kept_digest(path):

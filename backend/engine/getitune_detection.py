@@ -120,9 +120,9 @@ class Detector:
 
         files = model_files.bundle(self.root)
         if files is not None:
-            if own:
-                # Nothing that was evaluated counts as nothing found: it opens no pass.
-                return valid() or evaluation_jobs.kept(self.project, self.root.name, cutoff) or dict(
+            if own or OWN_EVALUATION not in files.digests:
+                # An older designation without a file uses only an evaluation of these bytes, at either cutoff.
+                return (valid() if own else None) or evaluation_jobs.kept(self.project, self.root.name, cutoff) or dict(
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
@@ -131,20 +131,21 @@ class Detector:
 
         def beside():
             """Whether the evaluation must not become a file of the model."""
-            return own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+            return not finish and not stored.is_file() and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
 
         def have():
-            if path.is_file() and (saved := valid()):
-                return saved
-            return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
+            if beside():
+                return evaluation_jobs.kept(self.project, self.root.name, cutoff)
+            return valid() if path.is_file() else None
 
         def make():
             detector, noted = self, None
             if beside():
                 noted = evaluation_jobs.basis(self.project, self.root.name)
                 detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
-            if beside():
                 result = detector.evaluate(cutoff)
+                if not own:
+                    self._write(path, result, None, lambda: None)
                 evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
                 return result
             with model_files.measuring(self.root, path.name) if own else nullcontext(lambda: None) as written:

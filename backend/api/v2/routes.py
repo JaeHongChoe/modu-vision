@@ -4287,7 +4287,10 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
         training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 이름표로 다시 평가할 수 없습니다.")
     if not job.get("manifestDigest"):
         raise ApiV2Error(409, "model_stale", "기존 모델에는 시험 사진 기록이 없습니다.")
-    if "training" in stored_results.unread(project, model_id, job):
+    # Scoring needs the model's own evidence. A damaged historical copy can still contain
+    # recorded misses: keep it intact and let missed_evidence include those photos below.
+    damaged = stored_results.damaged(project, model_id, job)
+    if "evaluation" in damaged or any(name in stored_results.OWN_FILES for name in damaged):
         raise stored_results.Unread()
     if not isinstance(job.get("evaluations", []), list):
         raise stored_results.Unread()  # There is no list to add the new one to, and the damaged one stays as it is.

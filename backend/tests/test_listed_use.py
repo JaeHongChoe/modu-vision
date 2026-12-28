@@ -58,6 +58,12 @@ def test_change_before_next_list(listed, change):
 
 def test_score_file_without_catalogue_change(listed):
     project, read, calls = listed
+    # An earlier training did not name its files. Even then a new score file invalidates
+    # the cached display answer, without a change of the catalogue between the two reads.
+    with store.edit_job(project, WHOLE) as entry:
+        entry.pop(model_binding.NOTED)
+    calls.clear()
+    assert read()["goodPassed"] == 6 and len(calls) == 1
     path = Path(project["models_dir"]) / WHOLE / "detection_evaluation.json"
     result = json.loads(path.read_bytes())
     for row in result["validationScores"]:
@@ -65,6 +71,20 @@ def test_score_file_without_catalogue_change(listed):
             row[1] = .99
     path.write_text(json.dumps(result), encoding="utf-8")
     assert read()["noGoodPass"] and len(calls) == 2
+
+
+def test_changed_scores_of_a_recorded_model_do_not_judge_its_suitability(listed):
+    from backend.tests.test_crosscheck_paths import until
+
+    project, read, _ = listed
+    path = Path(project["models_dir"]) / WHOLE / "detection_evaluation.json"
+    result = json.loads(path.read_bytes())
+    for row in result["validationScores"]:
+        if not row[0]:
+            row[1] = .99
+    path.write_text(json.dumps(result), encoding="utf-8")
+    until(lambda: (read() or {}).get("name") == "평가 미측정")
+    assert read()["goodPassed"] is None
 
 
 def test_waits_for_complete_rows(listed):

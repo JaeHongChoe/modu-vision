@@ -335,8 +335,11 @@ def test_outsiders_do_not_learn_that_a_project_is_incomplete(team, monkeypatch):
     assert other.get(base).status_code == 404 and other.get(base).json()["code"] == "not_found"
 
 
-def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkeypatch):  # noqa: F811
-    """A timeout was recorded first. The late reject's file is lost before the first opinion."""
+@pytest.mark.parametrize("first", ["timeout", "reject"])
+def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkeypatch, first):  # noqa: F811
+    """The answer was a timeout. Its record and the model's reject are written in either order, and the photo is lost
+    before the first opinion."""
+    from backend.api.v2 import line_inference
     from backend.tests.line_photos import lose
 
     app, owner = team
@@ -353,11 +356,19 @@ def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkey
     timed_out = dict(decisionId="line-1", project=project["id"], time="2026-12-25T00:00:00+00:00", source="api",
                      modelId=JOB, photoHash=hashlib.sha256(data).hexdigest(), name="part.bmp", verdict="재검",
                      reasons=["timeout"], overrideHistory=[], policy={}, regions=[], approximatePart=True)
-    with decision_records.connection(store.v2_dir(project)) as db:
-        decision_records.save(db, timed_out)
     late = dict(modelVerdict="NG", modelWouldPass=False, verdict="불합격", reasons=["NG"], prediction="NG", score=.9,
                 regions=[], policy={}, modelVersion="1", policyVersion="1", modelFingerprint="f" * 64)
-    line_answers.keep_reject(project, timed_out, late, data=data)
+    if first == "timeout":
+        with decision_records.connection(store.v2_dir(project)) as db:
+            decision_records.save(db, timed_out)
+        line_answers.keep_reject(project, timed_out, late, data=data)
+    else:
+        line_answers.keep_reject(project, timed_out, late, key="part", fingerprint="[]", line_key="k", data=data)
+        line_inference.record_line(project, dict(timed_out), data=data, region_revision=0, wait_limit=None, deadline=0.,
+                                   answering=True)
+    with decision_records.connection(store.v2_dir(project)) as db:
+        kept = json.loads(db.execute("select body from mes.decisions where id='line-1'").fetchone()[0])
+    assert kept["lateFinding"] and kept["photoPixels"] == line_answers.picture(data)
     lose(project, timed_out["photoHash"])
     assert other.get(url + ".png").status_code == 200
     owner.put(base + "/line-decisions/line-1/confirmation", json=dict(

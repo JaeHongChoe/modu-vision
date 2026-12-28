@@ -551,3 +551,10 @@ def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch,
     goods = 2 if source == "validation_rows" else 1
     assert (score["defects"], score["goods"], score["missed"], score["rejectedGoods"]) == (1, goods, 1, 0)
     assert search_jobs.learned_nothing(score)
+
+    if source == "live":
+        # If that photo has no answer, no partial count may look like a complete evaluation.
+        monkeypatch.setattr(routes, "_predict", lambda *args, **kwargs: None if args[4] == "miss.png" else answer)
+        failed, = opts._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"]
+        assert failed["total"] == 2 and failed["failed"] == 1 and failed["missed"] is None
+        assert "defects" not in failed and "goods" not in failed

@@ -21,7 +21,7 @@ from backend.engine.finished_model import CHECK_FAILED
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation, missed_evidence, model_description, stored_results
+from . import designation, listed_files, missed_evidence, model_description, stored_results
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -1669,6 +1669,7 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
 
 @router.get("/projects/{project_id}/models", responses=output.json_response(output.ModelsResponse),
             openapi_extra=policy("read"))
+@listed_files.listing()
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
     from . import inspection, listed_use, model_manifests, model_timing, model_use, photo_pages, routes, store
