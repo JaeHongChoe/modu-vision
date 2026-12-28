@@ -292,7 +292,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
     db.create_function("stored_bad", 1, stored_values.bad_record, deterministic=True)
     damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
                         UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
-                       THEN stored_bad(body) ELSE 0 END"""
+                       THEN stored_bad(cast(body as blob)) ELSE 0 END"""
     # An older ledger may never have been opened for writing. Keep its read path read-only.
     held = "0"
     if db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone():
