@@ -41,6 +41,7 @@ export interface ValidationFacts {
  * results_unreadable: 저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량을 셀 수 없음
  * evaluation_not_upright: 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없어 수치를 주지 않음. 다시 평가가 필요함
  * evaluation_other_files: 저장된 평가가 지금과 다른 모델 파일의 결과임
+ * classification_not_usable: 결과 확인에서 검사 부적합으로 표시한 분류 모델
  * evaluation_files_unrecorded: 저장된 평가가 어느 모델 파일의 결과인지 기록이 없음
  */
 export type DesignationWarning =
@@ -52,7 +53,8 @@ export type DesignationWarning =
   | 'results_unreadable'
   | 'evaluation_not_upright'
   | 'evaluation_other_files'
-  | 'evaluation_files_unrecorded';
+  | 'evaluation_files_unrecorded'
+  | 'classification_not_usable';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 

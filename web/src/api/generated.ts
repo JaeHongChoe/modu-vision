@@ -1164,7 +1164,7 @@ export type DesignationEntry = {
   previousModelDisplayName?: string | null;
   reason?: string | null;
   validation?: ValidationFacts | null;
-  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | null;
+  warning?: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   filesChanged?: boolean;
   inspectionRegion?: RegionStamp | null;
 };
@@ -1213,7 +1213,7 @@ export type DesignationPreview = {
   candidateReevaluation?: EvaluationRequired | null;
   currentReevaluation?: EvaluationRequired | null;
   candidateEvaluationFiles?: EvaluationFilesNotice | null;
-  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | null;
+  warning: "missed_defects" | "missed_locations" | "no_defect_comparison" | "held_out_not_recomputed" | "model_files_changed" | "results_unreadable" | "evaluation_not_upright" | "evaluation_other_files" | "evaluation_files_unrecorded" | "classification_not_usable" | null;
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;

@@ -82,9 +82,11 @@ def test_the_first_look_at_a_finished_training_notes_its_files(trained, task):
 def test_an_evaluation_names_its_own_files_even_when_they_changed_before_the_first_look(trained, task):
     project, finish = trained(task)
     root = folder(project, task)
-    measure(root)
+    measured = measure(root)
     (root / WEIGHTS[task]).write_bytes(b"changed overnight, before anybody opened the page")
-    assert finish()[model_binding.NOTED]["origin"] == "evaluation"
+    noted = finish()[model_binding.NOTED]
+    assert noted["origin"] == "evaluation"
+    assert noted["files"][WEIGHTS[task]] == measured[WEIGHTS[task]] != model_files.digests(root)[WEIGHTS[task]]
     assert answer(project).same is False
     (root / WEIGHTS[task]).write_bytes(b"weights")
     assert answer(project)[:2] == (True, "evaluation")
@@ -442,7 +444,8 @@ def test_a_first_designation_on_an_evaluation_of_unknown_or_other_files_asks_why
     assert api.get(path.rsplit("/models/", 1)[0] + "/designations").json()["items"][0]["warning"] == warning
 
 
-def test_files_that_change_between_the_dialog_and_the_designation_are_refused(finished, monkeypatch):
+@pytest.mark.parametrize("reason", [None, "운영 확인"])
+def test_files_that_change_between_the_dialog_and_the_designation_are_refused(finished, monkeypatch, reason):
     api, project, root, path = finished
     identity = model_binding.identity
 
@@ -451,7 +454,7 @@ def test_files_that_change_between_the_dialog_and_the_designation_are_refused(fi
         return identity(*args)
 
     monkeypatch.setattr(model_binding, "identity", swapped)
-    refused = api.put(path + "/active", json={})
+    refused = api.put(path + "/active", json={"reason": reason} if reason else {})
     assert refused.status_code == 409 and refused.json()["code"] == "designation_changed"
     assert store.metadata(project)[0].get("activeModelId") is None
 
@@ -483,6 +486,7 @@ def test_a_complete_evaluation_of_the_present_files_takes_the_warning_away_and_g
     preview = preview_of(api, path)
     assert preview["warning"] is None and not preview["reasonRequired"]
     assert preview["candidateEvaluationFiles"]["reevaluatedAt"]
+    assert preview["passCriterion"].get("facts") is None
     assert facts(project) is None
     assert api.get(path + "/results").json()["evaluationFiles"]["reevaluatedAt"]
 

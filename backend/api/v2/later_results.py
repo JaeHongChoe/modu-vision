@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import evaluation_orientation, inspection_region, model_manifests, stored_results
+from . import evaluation_orientation, inspection_region, missed_evidence, model_manifests, stored_results
 from .errors import ApiV2Error
 
 
@@ -35,7 +35,7 @@ class LaterResults(BaseModel):
 def misses(project, state, model_id):
     """``LaterResults`` as a dict, or None where no later result of the model holds a miss."""
     entry = stored_results.row(project, model_id, state["jobs"].get(model_id) or {})
-    today = _Today(project, state)
+    today = _Today(project, missed_evidence.overlay(project, state))
     found = {}
     for kind, results in (("evaluation", _evaluations(project, entry, today)),
                           ("comparison", _comparisons(project, model_id, entry, today))):

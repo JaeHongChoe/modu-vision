@@ -138,3 +138,24 @@ def test_a_required_reason_has_two_readable_characters(candidate, monkeypatch, r
 def test_a_reason_nobody_asked_for_may_be_short(candidate):
     api, _, path = candidate
     api.put(path + "/active", json=dict(reason="가")).raise_for_status()
+
+
+def test_every_photo_to_review_needs_a_reason_even_without_a_miss(prepared, monkeypatch):  # noqa: F811
+    from backend.tests import test_evaluation_orientation_2026_12_22 as old
+
+    api, project, base = prepared
+    monkeypatch.setattr(old, "TEST", [(truth, prediction, .51) for truth, prediction, _ in old.TEST])
+    model_from_before(project)
+    with store.transaction(project) as state:
+        state.pop("activeModelId")
+        state["designationHistory"] = []
+    started(project)
+    path = f"{base}/models/{MODEL}"
+    use = api.get(path + "/routing-forecast").raise_for_status().json()["modelUse"]
+    assert use["code"] == "not_usable" and use["review"] == len(old.TEST) and use["missed"] == 0
+    preview = api.get(path + "/designation-preview").raise_for_status().json()
+    assert preview["warning"] == "classification_not_usable" and preview["reasonRequired"]
+    assert api.put(path + "/active", json={}).status_code == 422
+    api.put(path + "/active", json=dict(reason="모든 사진을 확인합니다")).raise_for_status()
+    record = api.get(base + "/designations").raise_for_status().json()["items"][0]
+    assert record["warning"] == preview["warning"] and record["reason"] == "모든 사진을 확인합니다"

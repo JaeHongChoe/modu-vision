@@ -1586,7 +1586,7 @@ def recorded_test_photo_uses(entry):
 
 
 def listed_metrics(request, project, folder, entry, facts_state, *, meta, searched):
-    """``(metrics, recorded mode)`` of one model as the model list shows them, one record for each split. The designation
+    """One record for each split, the recorded mode and the evidence used by the model list. The designation
     asks for a reason for every miss in them (``designation.known_misses``).
 
     ``facts_state``: the project without its photos, with every label name. ``searched``: what the search that made the
@@ -1594,21 +1594,26 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
     from . import inspection
 
     entry = stored_results.row(project, folder.name, entry)
-    metrics = recorded_metrics(project, folder, entry)
+    model = folder.name
+    # What cannot be read of one model is unknown in its own row. The other rows do not depend on it.
+    metrics = missed_evidence.or_unknown(project, model, lambda: recorded_metrics(project, folder, entry),
+                                         {"val": None, "test": None})
     # This column is the record made at training, unlike the current-role replay in reports.
     recorded_state = recorded_role_state(project, entry, facts_state)
     # An unreadable snapshot falls back to empty photos. Never infer a past role from today's project.
     recorded_mode = None
     if project["task"] == "classification" and entry.get("manifestDigest") and recorded_state.get("photos"):
-        recorded_mode = inspection.classification_mode(project, folder.name, recorded_state, meta=meta)
+        recorded_mode = inspection.classification_mode(project, model, recorded_state, meta=meta)
     assessment = None
     if project["task"] == "classification" and recorded_mode != "sorting":
         from . import classification_assessment
         # Use the saved project criterion with the good label recorded for this column.
-        assessment = classification_assessment.read(project, facts_state, folder.name, entry,
-                                                    recorded_roles=recorded_state)
+        assessment = missed_evidence.or_unknown(project, model, lambda: classification_assessment.read(
+            project, facts_state, model, entry, recorded_roles=recorded_state))
     replayed = assessment and not assessment.unavailable(entry)
-    test = assessment.facts("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
+    kept = lambda split: missed_evidence.keep_misses(  # noqa: E731
+        project, recorded_state, model, entry, assessment.facts(split), assessment)
+    test = kept("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
     if test and test["total"]:
         metrics["test"] = {**(metrics["test"] or {}), "total": test["total"],
                            "missed": test["missed"],
@@ -1621,7 +1626,9 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
         if metrics["val"]["total"] is None:
             metrics["val"]["total"] = (entry.get("splitCounts") or {}).get("val")
     shown = recorded_summary(request, project, folder, entry, recorded_state)
+    evaluations = {"test": test}
     if shown and shown.get("split") in metrics:
+        evaluations[shown["split"]] = shown
         recorded = dict(metrics[shown["split"]] or {})
         if shown.get("total") is not None:
             recorded["total"] = shown["total"]
@@ -1637,7 +1644,7 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
             metric = metrics.get(split)
             if not metric:
                 continue
-            measured = assessment.facts(split)
+            measured = kept(split)
             problem = assessment.unavailable(entry) if split == "test" else None
             if problem:
                 # Keep the stored figure. Never show it as unmeasured or replace it with a replay.
@@ -1647,13 +1654,15 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
             else:
                 metric["missed"] = measured["missed"] if measured and not metric.get("failed") else None
                 if measured and not metric.get("failed") and measured["total"] == metric["total"]:
+                    evaluations[split] = measured
                     metric["misclassifiedDefects"] = measured["misclassifiedDefects"]
             scores = assessment.scores(split)
             if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
                 metric["wrong"] = sum(truth != pred for truth, pred, _ in scores)
     if project["task"] == "detection":
-        metrics["val"] = detector_history(entry, folder, metrics["val"])
-    return metrics, recorded_mode
+        metrics["val"] = missed_evidence.or_unknown(
+            project, model, lambda: detector_history(entry, folder, metrics["val"], project))
+    return metrics, recorded_mode, recorded_state, assessment, evaluations
 
 
 @router.get("/projects/{project_id}/models", responses=output.json_response(output.ModelsResponse),
@@ -1726,73 +1735,8 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
         meta = missed_evidence.or_unknown(
             project, model, lambda: stored_results.described(project, model, meta_file.name), {}
         ) if not meta_file.is_symlink() else {}
-        # What cannot be read of one model is unknown in its own row. The other rows do not depend on it.
-        metrics = missed_evidence.or_unknown(project, model, lambda: recorded_metrics(project, folder, entry),
-                                             {"val": None, "test": None})
-        # This column is the record made at training, unlike the current-role replay in reports.
-        recorded_state = recorded_role_state(project, entry, facts_state)
-        # An unreadable snapshot falls back to empty photos. Never infer a past role from today's project.
-        recorded_mode = None
-        if project["task"] == "classification" and entry.get("manifestDigest") and recorded_state.get("photos"):
-            recorded_mode = inspection.classification_mode(project, model, recorded_state, meta=meta)
-        assessment = None
-        if project["task"] == "classification" and recorded_mode != "sorting":
-            from . import classification_assessment
-            # Use the saved project criterion with the good label recorded for this column.
-            assessment = missed_evidence.or_unknown(project, model, lambda: classification_assessment.read(
-                project, facts_state, model, entry, recorded_roles=recorded_state))
-        replayed = assessment and not assessment.unavailable(entry)
-        kept = lambda split: missed_evidence.keep_misses(  # noqa: E731
-            project, recorded_state, model, entry, assessment.facts(split), assessment)
-        test = kept("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
-        if test and test["total"]:
-            metrics["test"] = {**(metrics["test"] or {}), "total": test["total"],
-                               "missed": test["missed"],
-                               **({"missedLocations": test["missedLocations"]} if test.get("missedLocations") is not None else {})}
-        if validation := search_metrics.get(model):
-            metrics["val"] = {**(metrics["val"] or {}),
-                              **{k: validation.get(k) for k in ("total", "wrong", "missed", "falseRejects", "review")}}
-            if validation.get("failed"):
-                metrics["val"]["failed"] = validation["failed"]
-            if metrics["val"]["total"] is None:
-                metrics["val"]["total"] = (entry.get("splitCounts") or {}).get("val")
-        shown = recorded_summary(request, project, folder, entry, recorded_state)
-        evaluations = {"test": test}
-        if shown and shown.get("split") in metrics:
-            evaluations[shown["split"]] = shown
-            recorded = dict(metrics[shown["split"]] or {})
-            if shown.get("total") is not None:
-                recorded["total"] = shown["total"]
-            recorded["missed"] = shown["missed"]
-            if shown.get("missedLocations") is not None:
-                recorded["missedLocations"] = shown["missedLocations"]
-            if recorded.get("total") is not None:
-                recorded.setdefault("correct", None)
-                recorded.setdefault("failed", None)
-                metrics[shown["split"]] = recorded
-        if assessment:
-            for split in ("val", "test"):
-                metric = metrics.get(split)
-                if not metric:
-                    continue
-                measured = kept(split)
-                problem = assessment.unavailable(entry) if split == "test" else None
-                if problem:
-                    # Keep the stored figure. Never show it as unmeasured or replace it with a replay.
-                    # The misclassified count needs the same replayed evaluation, so it is not added here.
-                    if metric.get("missed") is not None:
-                        metric["notRecomputed"] = problem["unmatched"]
-                else:
-                    metric["missed"] = measured["missed"] if measured and not metric.get("failed") else None
-                    if measured and not metric.get("failed") and measured["total"] == metric["total"]:
-                        evaluations[split] = measured
-                        metric["misclassifiedDefects"] = measured["misclassifiedDefects"]
-                scores = assessment.scores(split)
-                if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
-                    metric["wrong"] = sum(truth != pred for truth, pred, _ in scores)
-        if project["task"] == "detection":
-            metrics["val"] = missed_evidence.or_unknown(
-                project, model, lambda: detector_history(entry, folder, metrics["val"], project))
+        metrics, recorded_mode, recorded_state, assessment, evaluations = listed_metrics(
+            request, project, folder, entry, facts_state, meta=meta, searched=search_metrics.get(model))
         items.append(
             dict(
                 id=model,

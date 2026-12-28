@@ -22,6 +22,7 @@ import {
   differentNormalRole,
   reasonGiven,
 } from '../../api/designation';
+import { ConfirmDialog } from '../../components/Dialogs';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -69,6 +70,8 @@ export function DesignateDialog({
   /** 지정을 마친 뒤 (창은 닫힌다) */
   onDone?: () => void;
 }) {
+  const reasonField = useRef<HTMLTextAreaElement>(null);
+  const [discarding, setDiscarding] = useState(false);
   const returnFocus = useDialogReturnFocus(modelId !== null, origin);
   // 미리보기가 시험 기록을 남기기 전에 목록에서 이 모델의 첫 사용인지 읽습니다.
   const modelsQuery = useModels(projectId, modelId !== null);
@@ -80,6 +83,12 @@ export function DesignateDialog({
         <AlertDialog.Content
           className="dialog-base modal designation-dialog"
           onCloseAutoFocus={returnFocus}
+          onEscapeKeyDown={(event) => {
+            if (reasonField.current?.value) {
+              event.preventDefault();
+              if (!event.isComposing) setDiscarding(true);
+            }
+          }}
         >
           {preview.data && modelId ? (
             <Body
@@ -91,6 +100,7 @@ export function DesignateDialog({
               ])}
               projectId={projectId}
               modelsQuery={modelsQuery}
+              reasonField={reasonField}
               preview={preview.data}
               fallbackName={modelName}
               onClose={onClose}
@@ -119,6 +129,15 @@ export function DesignateDialog({
               </div>
             </div>
           )}
+          <ConfirmDialog
+            open={discarding}
+            title={M.dialog.discardReason}
+            body={M.dialog.reasonLost}
+            keepLabel={M.dialog.keepReason}
+            confirmLabel={M.dialog.discard}
+            onOpenChange={setDiscarding}
+            onConfirm={onClose}
+          />
         </AlertDialog.Content>
       </AlertDialog.Portal>
     </AlertDialog.Root>
@@ -126,6 +145,7 @@ export function DesignateDialog({
 }
 
 function Body({
+  reasonField,
   modelsQuery,
   projectId,
   preview,
@@ -134,6 +154,7 @@ function Body({
   onDone,
 }: {
   projectId: string;
+  reasonField: RefObject<HTMLTextAreaElement>;
   modelsQuery: ReturnType<typeof useModels>;
   preview: DesignationPreview;
   fallbackName?: string;
@@ -197,7 +218,6 @@ function Body({
   };
   const [reason, setReason] = useState('');
   const reasonId = useId();
-  const reasonField = useRef<HTMLTextAreaElement>(null);
   const name = recordedModelName(preview.modelDisplayName ?? fallbackName, preview.modelId);
   // 검출·분할: 위치를 찾지 못한 불량 사진은 놓친 불량과 다른 줄에 따로 보인다
   const locations = [
@@ -300,6 +320,7 @@ function Body({
       ? `${preview.inspectionRefusal.message} ${M.dialog.notDesignated}`
       : null;
   const filesChangedText = M.dialog.filesChanged(preview.evaluationBeforeChange === true);
+  const unsuitable = preview.warning === 'classification_not_usable';
   const unreadWarning = preview.warning === 'results_unreadable';
   const use =
     forecast.isFetching ||
@@ -317,6 +338,7 @@ function Body({
       : forecast.data?.modelUse;
   const verdictTone =
     refusal ||
+    unsuitable ||
     use?.code === 'not_usable' ||
     use?.code === 'misses' ||
     isModelStop(holdReason) ||
@@ -367,51 +389,55 @@ function Body({
     !classificationErrors;
   const verdictLine = refusal
     ? refusal
-    : sortOnlyWarning
-      ? blocked
-        ? null
-        : M.sorting.explain
-      : preview.warning === 'missed_defects'
-        ? differentCandidate
-          ? sorting
-            ? M.dialog.sortingTraining
-            : M.dialog.roleWarning
-          : fieldMiss
-            ? null
-            : classificationErrors
-              ? M.dialog.wrongGood
-              : R2.verdictMissed(candidateMissed, needsReason)
-        : preview.warning === 'missed_locations'
-          ? R2.verdictLocations(candidateLocations)
-          : unreadWarning
-            ? M.dialog.unreadBody
-            : heldOutWarning || filesChanged
-              ? filesChanged
-                ? filesChangedText
-                : heldOut
-              : notUpright && reevaluate
-                ? `${record.reevaluateWhy(reevaluate)} ${M.dialog.notUprightReason}`
-                : filesWarning && files
-                  ? record.evaluationFiles(files)
-                  : preview.warning === 'no_defect_comparison'
-                    ? failed
-                      ? noneBody
-                      : R2.verdictNone
-                    : sorting || (preview.candidateTest?.missed ?? 0) > 0
-                      ? null
-                      : changed
-                        ? regionHold
-                          ? null
-                          : region.status.checkArea
-                        : holdNotice
-                          ? null
-                          : forecast.isFetching
-                            ? region.status.loading
-                            : forecast.isError
-                              ? region.status.failed
-                              : use
-                                ? null
-                                : R2.verdictOk;
+    : unsuitable
+      ? use?.code === 'not_usable'
+        ? M.dialog.unsuitableReason
+        : M.dialog.unsuitable
+      : sortOnlyWarning
+        ? blocked
+          ? null
+          : M.sorting.explain
+        : preview.warning === 'missed_defects'
+          ? differentCandidate
+            ? sorting
+              ? M.dialog.sortingTraining
+              : M.dialog.roleWarning
+            : fieldMiss
+              ? null
+              : classificationErrors
+                ? M.dialog.wrongGood
+                : R2.verdictMissed(candidateMissed, needsReason)
+          : preview.warning === 'missed_locations'
+            ? R2.verdictLocations(candidateLocations)
+            : unreadWarning
+              ? M.dialog.unreadBody
+              : heldOutWarning || filesChanged
+                ? filesChanged
+                  ? filesChangedText
+                  : heldOut
+                : notUpright && reevaluate
+                  ? `${record.reevaluateWhy(reevaluate)} ${M.dialog.notUprightReason}`
+                  : filesWarning && files
+                    ? record.evaluationFiles(files)
+                    : preview.warning === 'no_defect_comparison'
+                      ? failed
+                        ? noneBody
+                        : R2.verdictNone
+                      : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                        ? null
+                        : changed
+                          ? regionHold
+                            ? null
+                            : region.status.checkArea
+                          : holdNotice
+                            ? null
+                            : forecast.isFetching
+                              ? region.status.loading
+                              : forecast.isError
+                                ? region.status.failed
+                                : use
+                                  ? null
+                                  : R2.verdictOk;
   return (
     <form
       className="modal-in"

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.api.v2 import designation, inspection_region, later_results, routes, store, training_options
+from backend.api.v2 import designation, inspection_region, later_results, missed_evidence, routes, store, training_options
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_designation_reasons_2026_12_25 import candidate, evaluated_again  # noqa: F401
 from backend.tests.test_evaluation_orientation_2026_12_22 import prepared  # noqa: F401
@@ -101,7 +101,15 @@ def later(project):
 def test_the_results_are_read_under_todays_labels(candidate, monkeypatch):  # noqa: F811
     api, project, path = candidate
     missed = a_comparison_with_a_miss(project, monkeypatch)
-    relabel(project, "OK", missed["name"])  # a person corrected it: the model was right
+    relabel(project, "OK", missed["name"])
+    # A change by one person cannot remove the miss. It ends when a second person confirms the correction.
+    assert later(project)["comparison"]["missed"] == 1
+    preview = preview_of(api, path)
+    assert preview["warning"] == "missed_defects" and preview["reasonRequired"]
+    assert api.put(path + "/active", json={}).status_code == 422
+    with store.transaction(project) as state:
+        pid, photo = next((pid, p) for pid, p in state["photos"].items() if p["name"] == missed["name"])
+        missed_evidence.agree(state, "settled", pid, photo, "correction", "requester", "reviewer")
     assert later(project) is None and preview_of(api, path)["warning"] is None
     good = next(p for p in store.read_state(project)["photos"].values()
                 if p["split"] == "val" and p["label"] == "OK" and p["name"] != missed["name"])

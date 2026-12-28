@@ -332,13 +332,12 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     items, uncounted, seen = [], [], []
     from . import carried
     from .carried import CHECK_RUNNING
-    # Only projects that started have a place. A summary can go missing after the page is cut.
+    # Cut the page before omitting a stopped project. Its recovery or loss between requests must not move later rows.
     places = 0
-    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"], include_busy=False))
-    for project in islice(started, offset, offset + limit):
+    for project in islice(visible_projects(request), offset, offset + limit):
         places += 1
-        if project in getattr(request.state, "left_out", ()):
-            continue   # the access check already reported a busy catalogue
+        if unstarted.held(project["project_dir"], include_busy=False) or project in getattr(request.state, "left_out", ()):
+            continue
         try:
             # Counts, passes and the next review are not answered from a project whose inspections are still
             # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.

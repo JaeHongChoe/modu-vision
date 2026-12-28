@@ -35,7 +35,7 @@ WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델�
 Origin = Literal["designation", "rollback", "migration", "reader"]
 Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
                   "model_files_changed", "results_unreadable", "evaluation_not_upright",
-                  "evaluation_other_files", "evaluation_files_unrecorded"]
+                  "evaluation_other_files", "evaluation_files_unrecorded", "classification_not_usable"]
 UNREAD_RESULTS = stored_results.UNREAD
 
 
@@ -648,7 +648,7 @@ def _photo_changed(exc):
     return isinstance(exc.details, dict) and bool(exc.details.get("evaluationPhoto"))
 
 
-def validation_facts(request, project, state, model_id, photo_counts=None) -> dict | None:
+def validation_facts(request, project, state, model_id, photo_counts=None, results=None) -> dict | None:
     """None when there are no counts. A photo of the evaluation that is not the one of the training is told by name."""
     from . import routes
     import logging
@@ -662,6 +662,8 @@ def validation_facts(request, project, state, model_id, photo_counts=None) -> di
             except (KeyError, AttributeError, ValueError, TypeError):
                 # Incomplete legacy rows must not hide any recorded misses or change the reason requirement.
                 pass
+        if results is not None:
+            results.append(result)
         return result.get("evaluationFacts")
     except NotKnownYet:
         raise   # not the same as a model without an evaluation: a manager decides on these counts
@@ -761,7 +763,7 @@ def _listed_metrics(request, project, state, model_id):
         return None
     file = folder / ("patchcore-input.json" if project["task"] == "anomaly" else "model_meta.json")
     try:
-        meta = json.loads(file.read_text(encoding="utf-8")) if file.is_file() and not file.is_symlink() else {}
+        meta = stored_results.described(project, model_id, file.name) if not file.is_symlink() else {}
         return training_options.listed_metrics(
             request, project, folder, entry, dict(state, photos={}, labels=store.all_labels(state)), meta=meta,
             searched=_searched(state, model_id))[0]
@@ -858,6 +860,8 @@ def _preview(request, project, model_id):
     from backend.engine.checkpoint_paths import trusted_job_dir
     from .training_options import held_out_problem, recorded_test_facts
 
+    candidate_results = []
+
     def facts_for(mid, photos):
         if mid != model_id and model_description.unreadable(project, mid):
             return None, None, None, None, True, None
@@ -867,7 +871,7 @@ def _preview(request, project, model_id):
             # Nothing of that evaluation is shown as what the model does now, so nothing of it is returned either.
             return None, None, None, None, False, again
         try:
-            facts = validation_facts(request, project, state, mid, photos)
+            facts = validation_facts(request, project, state, mid, photos, candidate_results if mid == model_id else None)
         except ApiV2Error as exc:
             # Nothing measured the model that is about to be designated, and a reason does not replace that. What the
             # model before it was measured on holds no other model back.
@@ -938,6 +942,12 @@ def _preview(request, project, model_id):
     if warning is None and model_binding.in_doubt(files):
         warning = "evaluation_other_files" if files["status"] == "other" else "evaluation_files_unrecorded"
     mode = classification_mode(project, model_id, state)
+    if warning is None and mode != "sorting" and project["task"] == "classification" and candidate_results:
+        # Ask exactly what the first card asks, reusing the evaluation already read for this preview.
+        from .report_tables import model_rows
+        result, *_ = model_rows(request, project, model_id, recorded_result=candidate_results[0])
+        if (result.get("modelUse") or {}).get("code") == "not_usable":
+            warning = "classification_not_usable"
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
         # Show the stop in the preview itself, even if the separate workload forecast fails.
@@ -1012,6 +1022,7 @@ def designate(request, project, model_id, body: Designation | None):
             raise ApiV2Error(422, "reason_required", "지정 사유를 읽을 수 있는 글자로 두 글자 이상 적으십시오.",
                              details={"warning": preview["warning"]})
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
+                   "classification_not_usable": "평가 결과가 검사에 부적합합니다. 지금 지정하려면 사유를 적으십시오.",
                    "results_unreadable": UNREAD_RESULTS + " 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",

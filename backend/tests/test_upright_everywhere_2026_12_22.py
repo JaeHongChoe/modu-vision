@@ -389,7 +389,7 @@ def test_patch_models_read_the_same_pixels_everywhere(photo, tmp_path, monkeypat
     patch_runtime.evaluate(root, dict(task=task, normal_classes=["OK"]), [[str(photo), target, "val", PID, "turned.png"]])
     monkeypatch.setattr(routes, "_model", lambda *a, **k: {})
     project = dict(id="p", task=task, models_dir=str(tmp_path / "models"), project_dir=str(tmp_path))
-    routes._predict_model(None, project, JOB, photo.read_bytes(), "a.png", policy_state=dict(normal_label="OK", labels=["OK", "NG"]))
+    routes._predict_model(None, project, JOB, photo.read_bytes(), "a.png", policy_state=dict(photos={}, normal_label="OK", labels=["OK", "NG"]))
     evaluation, inspected = seen
     assert "rgb = photo(path)" in (ENGINE / "dense_patch_fit.py").read_text(encoding="utf-8")
     same(training=dense_patch.photo(photo), evaluation=evaluation, inspection=inspected)

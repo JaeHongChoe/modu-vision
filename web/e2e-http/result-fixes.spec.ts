@@ -94,6 +94,13 @@ test('경고가 없는 지정 창은 사유가 선택이라고 말한다', async
   await expect(reason).not.toHaveAttribute('required');
   await reason.scrollIntoViewIfNeeded();
   await shot(page, 'reason-optional-1280');
+  await reason.fill('검증 후 사용');
+  await reason.press('Escape');
+  await page.getByRole('button', { name: '계속 작성' }).click();
+  await expect(reason).toHaveValue('검증 후 사용');
+  await reason.press('Escape');
+  await page.getByRole('button', { name: '지우고 닫기' }).click();
+  await expect(dialog).toBeHidden();
 });
 
 for (const [width, height] of SIZES) {
