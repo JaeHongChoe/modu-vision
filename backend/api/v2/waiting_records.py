@@ -86,7 +86,7 @@ def schema(db):
         id text primary key, kind integer, at text, basis text, person text, digest text,
         revision integer, said text, said_at text, photo integer, differs integer not null) without rowid""")
     db.execute(f"create index if not exists mes.trend_waiting_line on trend_waiting(at,id) where kind={LINE}")
-    db.execute(f"create index if not exists mes.trend_waiting_kind on trend_waiting(kind,id) where kind>{LINE}")
+    db.execute("create index if not exists mes.trend_waiting_kind on trend_waiting(kind)")
     db.execute("create index if not exists mes.trend_waiting_differs on trend_waiting(id) where differs=1")
     # Another number for a record, or none: what stood under the old one is about nothing any more.
     db.execute("""create trigger if not exists mes.trend_waiting_delete after delete on decisions
@@ -194,7 +194,7 @@ def photo_candidates(db, state, own):
 def _agreed(state, identifier, actor, revision, decision, at, photo):
     run, _, pid = identifier.rpartition("-")
     entry = dict(event="decision", actor=actor, revision=revision, decision=decision, at=at, pid=photo)
-    return str(photo) == pid and review_claims.inspection_check_outcome(state, run, entry) == "agreed"
+    return bool(photo) and str(photo) == pid and review_claims.inspection_check_outcome(state, run, entry) == "agreed"
 
 
 def differing(db):

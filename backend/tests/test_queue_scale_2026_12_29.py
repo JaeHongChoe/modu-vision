@@ -41,16 +41,16 @@ def put(db, item):
 
 
 def waits(n, **more):
-    return line(f"w{n:05d}", "재검", **{"answerState": "unconfirmed", "when": NOW, **more})
+    return dict(line(f"w{n:05d}", "재검", answerState="unconfirmed", when=NOW), **more)
 
 
 def photo(n, verdict, history=(), **more):
     item = dict(decisionId=f"{RUN}-{n}", runId=RUN, rowId=n, source="run", time=NOW, project="p", modelId="active",
                 name=f"{n}.png", verdict=verdict, modelVerdict="OK", humanVerdict=None, reasons=[], regions=[],
-                overrideHistory=list(history), **more)
+                overrideHistory=list(history))
     if history and "humanVerdict" not in more:
         item["humanVerdict"] = history[-1].get("decision")
-    return item
+    return dict(item, **more)
 
 
 def said(n, decision, actor="first", revision=1, **more):
@@ -131,16 +131,16 @@ def test_a_claim_costs_the_same_whatever_was_decided_before(plant, steps):
 
 
 def test_the_check_asks_nothing_more_of_what_two_people_agreed_on(plant, steps):
-    files(plant, *range(2000))
+    files(plant, *range(1, 2000))
     state = dict(secondCheckPercent=100, reviewResults={})
-    write(plant, [photo(n, "합격", [said(n, "OK")]) for n in range(100)])
-    state["reviewResults"].update(agreement(n) for n in range(90))
+    write(plant, [photo(n, "합격", [said(n, "OK")]) for n in range(1, 100)])
+    state["reviewResults"].update(agreement(n) for n in range(1, 90))
     few, before = steps(lambda: listed(plant, state))
     write(plant, [photo(n, "합격", [said(n, "OK")]) for n in range(100, 1500)])
     state["reviewResults"].update(agreement(n) for n in range(100, 1500))
     many, after = steps(lambda: listed(plant, state))
     assert before == after and [item["photoId"] for item in after] == [str(n) for n in range(90, 100)]
-    assert many < few * 4, (few, many)   # their answers are looked at (they are in the state), their records are not
+    assert many - few < 1400, (few, many)   # a hundred steps for each answer (the state holds it), and its record is not read
 
 
 def test_photos_that_are_gone_cost_no_statement_each(plant, monkeypatch):
@@ -161,7 +161,8 @@ def test_photos_that_are_gone_cost_no_statement_each(plant, monkeypatch):
         assert plant.api.get(plant.base + "/review?kind=line&summary=true").json()["counts"] == {"lineWithoutPhoto": n}
         return len(made)
 
-    assert ask(200) == ask(10)
+    ask(5)   # the first request of the application opens more
+    assert ask(10) == ask(200)
 
 
 @pytest.fixture
@@ -253,7 +254,7 @@ def states():
             for percent in (0, 100) for results in ({}, answered, {**answered, f"second/inspection/{RUN}-4/1": "damaged"})]
 
 
-PEOPLE = [None, *(dict(username=name, role="admin") for name in ("first", "second", "manager"))]
+PEOPLE = [None, *(dict(username=name, administrator=True) for name in ("first", "second", "manager"))]
 
 
 def compare(plant, monkeypatch, states):
@@ -285,7 +286,7 @@ def test_every_kind_that_waits_is_named(plant, monkeypatch):
         "line nobody can decide", "line that is decided", "photo passed", "skipped photo"}
     # With the check off nothing but the state names these two.
     mine = {item["photoId"]: item.get("reason") for item in listed(plant, states()[1], PEOPLE[1]) if item["kind"] == "inspection"}
-    assert mine["10"] == "deleted_reject" and "7" in {item.get("photoId") for item in listed(plant, states()[1], PEOPLE[2])}
+    assert mine["10"] == review_queue.verdicts.DELETED_REJECT and "7" in {item.get("photoId") for item in listed(plant, states()[1], PEOPLE[2])}
 
 
 def test_a_pass_held_after_a_restore_is_named_by_its_own_table(plant, monkeypatch):
@@ -324,6 +325,7 @@ def test_the_records_of_earlier_versions(plant, monkeypatch):
     everything = [dict(secondCheckPercent=percent, reviewResults=answers) for percent in (0, 100)]
     with ledger.connection(plant.directory) as db:
         db.execute("delete from mes.trend_ready")
+        db.commit()
         assert trends.prepare(db, budget=120) is None
         before = [listed(plant, state, PEOPLE[1]) for state in everything]
         assert not waiting_records.ready(db) and not trends._fill_lookup(db)   # cut in the middle
@@ -379,25 +381,36 @@ def test_another_version_of_the_index_is_not_believed(plant, monkeypatch):
         assert db.execute("select id,done from mes.trend_lookup_fill").fetchall() == [(trends.LOOKUP_REVISION, 0)]
 
 
-def test_a_record_that_is_no_json_stops_no_write_and_no_index(plant, monkeypatch):
-    write(plant, [waits(1), decided(line("d1", "합격", human="OK"))])
-    with closing(sqlite3.connect(plant.directory / ledger.FILE)) as db, db:
-        db.execute("insert into decisions values('broken',?,'{')", (NOW,))
-    outcome = []
-    for _ in range(2):   # as it was written, and once the filling has looked at it
-        def ask():
-            try:
-                return [item["id"] for item in listed(plant)]
-            except sqlite3.OperationalError as exc:
-                return str(exc)
-        outcome.append(ask())
-        assert outcome[-1] == whole(monkeypatch, ask)
-        assert plant.api.get(plant.base + "/review/disagreements").json() == {"items": []}
-        with ledger.connection(plant.directory) as db:
-            trends._fill_lookup(db)
-            assert not trends._dirty_lookup(db)
-            put(db, waits(2))
-    assert outcome[0] == outcome[1]
+def test_a_record_that_is_no_json_stops_no_filling_and_no_list_of_disagreements(plant, monkeypatch):
+    differ = [dict(actor=actor, at=NOW, revision=n, decision=said, previous=None, **more) for n, (actor, said, more) in enumerate(
+        [("first", "NG", {}), ("second", None, dict(event="disagreement", opinion="OK", act=dict(
+            kind="disagree", target=1, verdict="NG", via="decide")))], 1)]
+    write(plant, [waits(1), dict(line("d1", "재검", when=NOW, answerState="unconfirmed"), overrideHistory=differ)])
+
+    def ask(call):
+        try:
+            return call()
+        except sqlite3.OperationalError as exc:
+            return str(exc)
+
+    lists = [lambda: [item["id"] for item in listed(plant)],
+             lambda: [row["item"] for row in review_queue.open_differences(plant.project, {}, set(), {})[0]]]
+    assert [ask(call) for call in lists] == [["line/d1", "line/w00001"], ["d1"]]
+    with closing(sqlite3.connect(":memory:")) as db:   # a damaged file: the ledger's other indexes refuse such a row
+        ledger.record_recovery.as_text(db, plant.directory)
+        db.execute("attach database ? as mes", (str(plant.directory / ledger.FILE),))
+        for name, in db.execute("""select name from mes.sqlite_master where type='index' and tbl_name='decisions'
+                                   and sql like '%json%' and sql not like '%json_valid%'""").fetchall():
+            db.execute(f"drop index mes.{name}")
+        db.execute("insert into mes.decisions values('broken',?,'{')", (NOW,))
+        db.commit()
+        for _ in range(2):   # as it was written, and once the filling has looked at it
+            found = [ask(call) for call in lists]
+            assert found == [whole(monkeypatch, lambda: ask(call)) for call in lists]   # noqa: B023
+            assert found[1] == ["d1"]
+            while not trends._fill_lookup(db):
+                pass
+        assert db.execute("select kind from mes.trend_waiting where id='broken'").fetchone() == (waiting_records.UNREAD,)
 
 
 def test_a_decision_stored_while_the_page_is_made_leaves_no_gap(plant, monkeypatch):
