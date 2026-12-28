@@ -2,7 +2,6 @@
 
 A round compares the files of the passes for no more than a twentieth of the time. That interval is for a server on which
 nothing happened. A pass that ended lies in the pass folder until the comparison, so a change does not wait for it."""
-import os
 import time
 
 import pytest
@@ -84,17 +83,17 @@ def test_files_replaced_during_the_rename_are_found_in_the_next_round(sorted_pas
     weights(project).write_bytes(b"other files")
     again(project)
     assert held.exists() and not path.exists()
-    replace, done = os.replace, []
+    replace, done = copies._rename, []
 
-    def renamed(src, dst, **kwargs):
-        if str(src) == path.name and not done:
+    def renamed(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if str(dst) == path.name and not done:
             done.append(True)
             weights(project).write_bytes(b"third")
-        replace(src, dst, **kwargs)
+        replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
     weights(project).write_bytes(original)
     with monkeypatch.context() as patch:
-        patch.setattr(copies.os, "replace", renamed)
+        patch.setattr(copies, "_rename", renamed)
         again(project)
     assert done and path.exists()
     key = str(store.v2_dir(project))

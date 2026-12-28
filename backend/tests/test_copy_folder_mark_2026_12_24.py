@@ -382,7 +382,7 @@ def test_a_staged_copy_whose_inspection_could_not_be_read_is_still_known_as_neve
             raise OSError("stopped")
         patch.setattr(os, "rename", stopped)
         patch.setattr(inspection, "_publication_stopped", lambda *args: None)
-        patch.setattr(inspection.shutil, "rmtree", lambda *args, **kwargs: None)
+        patch.setattr(copies, "not_published", lambda *args, **kwargs: None)
         with pytest.raises(OSError, match="stopped"):
             export(api, run)
     with decision_records.connection(store.v2_dir(project)) as db:

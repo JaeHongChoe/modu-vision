@@ -161,7 +161,9 @@ class PassCopyIssue(BaseModel):
     name: str | None
     folder: str
     state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced",
-                   "unlisted"]
+                   "unlisted", "noted"]
+    reason: Literal["stage_left", "copy_name_taken", "copy_not_on_record", "folder_changed",
+                    "folder_changed_name_taken", "replaced", "copy_replaced_moved"] | None = None
     at: str
     file: str | None = Field(None, description="the copy's file name in the pass folder; for a per-verdict copy, "
                              "its place below the output folder")
@@ -225,6 +227,7 @@ class PassCopyIssues(BaseModel):
     foreign: int = 0
     replaced: int = 0
     unlisted: int = 0
+    noted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
     inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
                               "in the pass folder")
@@ -958,6 +961,7 @@ def queue_alerts(project, *, now=None):
               for kind, row in stopped_inputs(current)}
     active.update({key: (None, dict(type=kind, project=project["id"], time=timestamp(now), message=message))
                    for key, (kind, message) in _storage_notices(current).items()})
+    active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         _queue_rejections(db, project["id"], now)
         if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {

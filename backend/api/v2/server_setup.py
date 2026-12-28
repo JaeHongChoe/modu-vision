@@ -711,7 +711,7 @@ def _copy_notices(found):
     asked = found.get("notCompared") or dict(folders=[], inspections=0)
     folders = tuple(item["folder"] for item in asked["folders"] if item["reason"] != "no_answer")
     copies = sum(found.get(state, 0) for state in ("missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere",
-                                                   "foreign", "replaced", "unlisted"))
+                                                   "foreign", "replaced", "unlisted", "noted"))
     return folders, (copies + len(asked["folders"]) - len(folders) + asked["inspections"]
                      + bool(found.get("settingsUnreadSince")))
 

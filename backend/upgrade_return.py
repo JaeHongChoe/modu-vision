@@ -651,33 +651,10 @@ for name in ("backend", "backend.api", "backend.api.v2"):
     sys.modules[name].__path__ = [name.replace(".", "/")]
 """
 ASK_OPINIONS = PACKAGES + """
-from contextlib import closing
-from pathlib import Path
-import sqlite3
-from backend.api.v2 import opinions
+from backend.api.v2.return_opinions import stands
 asked = json.load(sys.stdin)
-def stands(record, results, photo=None):
-    state = dict(reviewResults=asked["results"][results])
-    try:
-        if photo is not None:
-            path, run, pid = photo
-            with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                tables = {row[0] for row in db.execute("select name from sqlite_master where type='table'")}
-                if "photos" in tables:
-                    from backend.api.v2 import inspection, inspection_evidence, photo_history
-                    spec = json.loads(db.execute("select spec from run").fetchone()[0])
-                    details, whole = inspection_evidence.stored(db, pid) if "evidence" in tables else (None, True)
-                    row = photo_history.row_of(db, pid)
-                    if not whole or row.get("verdict") is None:
-                        return None
-                    history = photo_history.History(db, pid, row, details, inspection.photo_recipe(db, spec, pid),
-                                                    tables=tables)
-                    events = opinions.with_agreements(history.actions(), run, pid, state, spec.get("trial"))
-                    return opinions.read(opinions.from_fold(events)).defect_counts
-        return opinions.defect_opinion_stands(record, state)
-    except (KeyError, ValueError, TypeError, AttributeError, IndexError, sqlite3.Error, OSError):
-        return None
-print(json.dumps([stands(*pair) for pair in asked["records"]]))
+states = [dict(reviewResults=answers) for answers in asked["results"]]
+print(json.dumps([stands(record, states[index], *photo) for record, index, *photo in asked["records"]]))
 """
 
 
@@ -934,17 +911,18 @@ def _kept_folders(ledger, run):
     copy that they had moved or had not found."""
     found = {}
     if ledger is None or not ledger.is_file():
-        return found
+            # Even a pending entry in the pass folder cannot settle an outstanding withdrawal.
+        for finding in _open_pass_files(db):
+            key = finding["pid"], finding["snapshot"]
+            if finding["run"] == run and found.get(key) not in (REJECT, REVIEW):
+                found[key] = REVIEW
+    return found
     with _reading(ledger) as db:
         columns = {table: {row[1] for row in db.execute(f"pragma table_info({table})")}
                    for table in ("copy_files", "live_copy_returns", "export_copy_returns")}
         if {"run", "pid", "snapshot", "label"} <= columns["copy_files"]:
             found = {(pid, snapshot or ""): label or "" for pid, snapshot, label in db.execute(
                 "select pid,snapshot,label from copy_files where run=?", (run,))}
-        # A kept, unfinished withdrawal still applies even if an older receipt says pass.
-        for finding in _open_pass_files(db):
-            if finding["run"] == run:
-                found[finding["pid"], finding["snapshot"]] = REVIEW
         for table, name in (("live_copy_returns", "publication"), ("export_copy_returns", "snapshot")):
             if not {"run", "pid", "state"} <= columns[table]:
                 continue
@@ -1044,14 +1022,16 @@ def _disputed(passes, state, project=None):
     question the return asks of new records (``_defects``), with the answer of the product to a manager's settlement as well.
     One that cannot be asked about is no pass when a person has a word on it; without one it is the model's."""
     asked, results = list(passes.items()), _reviews(state or {})
+
     def source(run, pid):
-        if project is None or not run or Path(run).name != run or run in (".", ".."):
+        if project is None or not isinstance(run, str) or not run or Path(run).name != run or run in (".", ".."):
             return None
         root = project / "v2" / "inspections"
         path = root / run / "run.sqlite"
         if path.is_file() and path.resolve().is_relative_to(root.resolve()) and not path.is_symlink():
             return str(path), run, pid
         return None  # the inspection is gone, or the earlier release kept only its ledger
+
     photos = [source(*key) for key, _ in asked]
     found = _defects([(body, results) for _, body in asked], photos) or [None] * len(asked)
 

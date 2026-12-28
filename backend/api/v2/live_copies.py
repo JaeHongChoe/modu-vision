@@ -197,7 +197,8 @@ _guard = threading.Lock()
 _waiting = set()
 _withheld = set()  # project stores with a file that goes into the pass folder when their start is made (``begun``)
 _mover = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pass-copy")
-_recorder = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pass-copy-record")   # what can wait until every project's files are out
+_recorder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="offline-copy-record")
+_settlement = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pass-copy-record")   # what can wait until every project's files are out
 _turns = threading.Condition(_guard)   # said when a project's files are out, and when its turn is over
 _leaving = set()   # project stores whose files are leaving the pass folder, or wait for a thread that takes them out
 _left_to_do = {}   # project store -> what ``_carry_out`` left: the files that leave by a move of their own, and what is recorded later
@@ -543,8 +544,9 @@ def abandon(project, run, snapshot, parent_fd):
             visible = False
         with decision_records.connection(store.v2_dir(project)) as db:
             if visible:
-                _receipt_from_list(project, run, snapshot)
                 published(db, run, snapshot)
+                db.commit()
+                _receipt_from_list(project, run, snapshot)
             else:
                 db.execute("delete from mes.copy_files where run=? and snapshot=? and published=0", (run, snapshot))
     except (OSError, sqlite3.Error):
@@ -577,11 +579,18 @@ def call_off(output_fd, stage):
     return False
 
 
-def discard(output_fd, stage):
-    """After the plan was taken back: the staged copy is of no more use."""
+def discard(output_fd, stage, root, pid):
+    """A cancelled watch may remove its staged photo only. A different file keeps its name."""
+    if not stage or not re.fullmatch(r"\.[0-9a-f]{32}", stage):
+        return
+    digests = None
     for name in (stage, stage + _OFF):
         try:
-            os.unlink(name, dir_fd=output_fd)
+            with _held_file(name, output_fd) as file:
+                if digests is None:
+                    digests = _digests(root, pid)
+                if stat.S_ISREG(os.fstat(file).st_mode) and copy_records.digest(file) in digests:
+                    take_away(file, name, output_fd)
         except FileNotFoundError:
             pass
 
@@ -647,9 +656,9 @@ def never_published(db, root, pid, stage):
     photo is sorted (again)."""
     done = db.execute("delete from mes.copy_files where run=? and pid=? and snapshot='' and published=0 and stage is ?",
                       (root.name, pid, stage)).rowcount
-    _unplan(db, root, pid, stage)
     if done:
         db.execute("delete from mes.live_copy_returns where run=? and pid=? and publication=''", (root.name, pid))
+    _unplan(db, root, pid, stage)
 
 
 def _unplan(db, root, pid, stage):
@@ -737,7 +746,7 @@ def finish_earlier_attempt(project, db, root, pid, output_fd):
             take_back(project, db, root, pid, "decision_changed", "server", compared=True)
         db.commit()
     if found[0] == STAGED:
-        discard(output_fd, copy["stage"])
+        discard(output_fd, copy["stage"], root, pid)
     settle(project, wait=0)
     return bool(done)
 
@@ -754,12 +763,13 @@ def record_copy(project, db, root, pid, label, name, *, compared=False):
         _begin(project, db, root)
         now = _planned(db, root, pid)
         if now is not None and now["published"]:   # a decision, or the round of the loop, came first: it says where the file is
-            copied(db, pid, now["label"] or label, now["name"])
+            receipt = now["label"] or label, now["name"]
         else:
-            copied(db, pid, label, name)
+            receipt = label, name
             published(db, root.name, pid=pid)
             db.execute(f"delete from mes.live_copy_returns where {_ROW} and state='{UNCLEAR}'", (root.name, pid, ""))
         queued = (label == PASS or compared) and take_back(project, db, root, pid, "changed_before_copy", compared=True)
+        copied(db, pid, *receipt)
         db.commit()
     if queued:
         settle(project)
@@ -867,11 +877,17 @@ class StagedCopy:
     def _appear(self):
         from . import inspection
 
-        record = self.publication and self.publication.rename([(f"{self.label}/{self.name}", self.written)])
+        files = [(f"{self.label}/{self.name}", self.written)]
+        record = self.publication and self.publication.rename(files)
         with (_own(self.output_fd) as (output,), inspection.child_directory(output, self.label) as dest,
-              record or nullcontext()):
+              record or nullcontext(), _held_file(self.stage, output) as file):
+            if self.written is not None and not self.written.looks_like(os.fstat(file)):
+                raise Replaced()
             may_appear(output, self.opened, self.rests if self.label == PASS else None)
-            _rename(self.stage, output, self.name, dest)
+            number = _rename(self.stage, output, self.name, dest, file)
+            if number and self.written is not None:
+                self.written = replace(self.written, ino=number)
+                files[0] = (files[0][0], self.written)
 
     def __exit__(self, *_):
         if self.published or self.late:
@@ -893,7 +909,7 @@ class StagedCopy:
                 never_published(self.db, self.root, self.pid, self.stage)
                 self.db.commit()
         # Only now: a plan without its staged file means that the copy was published, or that nobody can say.
-        discard(self.output_fd, self.stage)
+        discard(self.output_fd, self.stage, self.root, self.pid)
 
 
 def _copies(db, root, pid):
@@ -1144,7 +1160,7 @@ def _took_by_receipt(project, root, copy, took):
     still, and ``copy["detail"]`` says why."""
     from . import inspection
 
-    row, known = dict(copy, seen={}), copy["label"] == PASS
+    row, known = dict(copy, seen={}, receipt=True), copy["label"] == PASS
     found = _locate(project, row) or _bounded(project, {**row, "target": None}, known)
     if found[0] == FOUND and found[2] == PASS:
         took = True
@@ -1508,13 +1524,13 @@ def _queue(db, copy, now, reason, actor, *, upgrade=False, leaving=False, again=
     if leaving and (state not in (None, MOVED) or copy["label"] not in (None, PASS) or now.label == PASS):
         return False
     if (state not in (PENDING, FAILED) and copy["label"] == now.label and copy["published"] and not copy["entering"]
-            and not (away and judged)):
+            and not (judged and (away or now.label == PASS))):
         db.execute("update mes.copy_files set depends=? where run=? and pid=? and snapshot=? and depends!=?",
                    (int(now.depends), copy["run"], copy["pid"], copy["snapshot"], int(now.depends)))
         return False
     if compared and state in (PENDING, FAILED):
-        db.execute(f"update mes.live_copy_returns set target=? where {_ROW} and target is not ?", (now.label, *_key(copy), now.label))
         db.execute("update mes.copy_files set depends=? where run=? and pid=? and snapshot=?", (int(now.depends), *_key(copy)))
+        db.execute(f"update mes.live_copy_returns set target=? where {_ROW} and target is not ?", (now.label, *_key(copy), now.label))
         return False
     if state == MISSING or (state, detail) == (GONE, REPLACED):   # reported: only looked for again
         return bool(again and db.execute(f"update mes.live_copy_returns set recheck=1 where {_ROW}", _key(copy)).rowcount)
@@ -2424,6 +2440,7 @@ class _Copy:
             self.back(held)
             raise
         held.over = True
+        self.published_aside = held.aside
         _sync_copy(self.output)
         held.done()
         return number, None
@@ -2560,7 +2577,7 @@ def _move_copy(project, row, known_pass):
                     return _return_copy(project, row, copy, places)
                 if target is None:
                     return _look(project, row, copy, places)
-                return (_go_in if target == PASS else _go_out)(project, row, copy, places, known_pass)
+                return (_go_in if target == PASS else _withdraw)(project, row, copy, places, known_pass)
             finally:
                 if copy is not None:
                     copy.close()
@@ -2769,14 +2786,16 @@ def _into(parent, name, places, target):
     sources = [Here.of(place, copy) for place in places if place != target and
                (copy.leaves(place) if place == PASS else copy.proven(place))]
     if not sources:
-        return FAILED, NO_PROOF, places[0], {}
+        # Somebody else's file says nothing about a move and must not change the list or the receipt.
+        return FAILED, NO_PROOF, None, {}
     state, detail, folder, done = _deliver(parent, name, sources, target)
     names = {}
     for before, after in done["renamed"]:
         place, goes = before.partition("/")[0], after.partition("/")[2]
         names[place] = goes
         if not copy.elsewhere:
-            copy_records.renamed(place, name, folder, goes, dict(done["numbers"]).get(after), done["made"])
+            copy_records.renamed(place, name, folder, goes, dict(done["numbers"]).get(after), done["made"],
+                                 getattr(copy, "published_aside", None))
     if state == NOTED:
         state, detail = MOVED, None
     if folder and names:
@@ -2853,6 +2872,8 @@ def _move(project, row, known_pass):
                     return FAILED, "timeout", None
                 places = _places(fd, name, target)
                 original = _original(row, opened, output, _inside(output, row))
+                if original is False and PASS not in places and row.get("seen") is not None:
+                    row["seen"]["absent"] = True
                 if original and PASS not in places and (moved := _went_out(project, row, output, fd, name)):
                     return moved
                 # What a later attempt can decide waits for it. What was never recorded nobody but a person can say.
@@ -2890,8 +2911,21 @@ def _move(project, row, known_pass):
                         places = places[1:]
                         if not places:
                             return FAILED, why if why == NOT_COMPARABLE else NAME_TAKEN, None
+                if target is None and (row.get("receipt") or row.get("label") is None):
+                    # The inspection alone knows this copy. A file of its name neither closes a withdrawal
+                    # nor supplies a missing folder on a receipt. An edited copy still has to leave PASS.
+                    if original is False:
+                        return FAILED, PLACE_CHANGED, None
+                    mine = next((place for place in places if
+                                 (proof.leaves(place) if place == PASS else proof.arrived(place))), None)
+                    if mine is None:
+                        if PASS in places or not original:
+                            return FAILED, NO_PROOF if original else unsure, None
+                        return MISSING, "not_in_any_folder", None
+                    _seen(row, output, mine)
+                    return FOUND, None, mine
                 if target in (None, PASS) and places[0] == PASS and not proof.intact(PASS):
-                    return FAILED, NO_PROOF, PASS
+                    return FAILED, NAMESAKE, PASS
                 if target is None:
                     if original:
                         _seen(row, output, places[0])
@@ -2931,7 +2965,7 @@ def _move(project, row, known_pass):
                     if original and moved[2] not in (None, PASS) and _replaced(project, row, fd, moved[2], name, names):
                         if not row["seen"].get("name"):
                             return MISSING, REPLACED, None
-                    elif moved[2] != PASS and set(names.values()) - {name}:
+                    elif moved[2] not in (None, PASS) and set(names.values()) - {name}:
                         _two_files(project, row, fd, moved[2], name, names)
                 if risky and not original:
                     # Taken out of a folder that is not known to be the original: that one may hold the file as well.
@@ -3128,7 +3162,7 @@ def _went_out(project, row, output, fd, name, *, flushed=False):
             goes = _other_name(directory, name, PASS, there=True)
             if goes is None:
                 return None
-        if goes != name and _same_photo(directory, directory, goes, name):
+        if goes != name and _entry(directory, name) is None:
             _rename(goes, directory, name, directory)   # one file with the bytes of both, as ``_into``
             copy_records.renamed(folder, goes, folder, name)
             goes, flushed = name, False
@@ -3463,8 +3497,8 @@ def _renamed_out(project, first, ways, given_up):
                             if not proof.leaves(PASS):
                                 tried += 1
                                 continue
-                            _rename(row["name"], opened[PASS], goes, opened[folder], proof.file(PASS))
-                        copy_records.renamed(PASS, row["name"], folder, goes)
+                            inode = _rename(row["name"], opened[PASS], goes, opened[folder], proof.file(PASS))
+                        copy_records.renamed(PASS, row["name"], folder, goes, inode)
                         gone.append(row)
                 except FileNotFoundError:
                     pass   # it was taken since
@@ -3567,7 +3601,7 @@ def _discard(project, row, stage):
     def work():
         try:
             with _output(project, row.get("open") or row["folder"]) as opened:
-                discard(opened[1], stage)
+                discard(opened[1], stage, _root(project, row), row["pid"])
         except (ApiV2Error, OSError):
             logging.getLogger(__name__).warning("A staged copy that is not needed any more could not be deleted")
         return FOUND, None, None
@@ -3599,6 +3633,12 @@ def _record(project, db, root, row, moved, known_pass):
     queued = db.execute(f"select state,detail,place,ackAt from mes.live_copy_returns where {_ROW}", _key(row)).fetchone()
     if queued is None:
         return False
+    if (row.get("seen") or {}).pop("absent", False):
+        # An acknowledgement is for the observed file only. If it disappears, a new file under its name
+        # requires a new finding. Keep an unanswered finding visible until a person has seen it.
+        db.execute(f"""update mes.copy_findings set settledAt=? where {_ROW} and kind=? and name=?
+                       and ackAt is not null and settledAt is null""",
+                   (datetime.now(timezone.utc).isoformat(), *_key(row), FOREIGN, row["name"]))
     if apart := (row.get("seen") or {}).pop("apart", None):
         _tell_apart(project, db, row, *apart)
     current = db.execute("select published,stage,label,entering,earlier from mes.copy_files where run=? and pid=? and snapshot=?",
@@ -3655,7 +3695,7 @@ def _record(project, db, root, row, moved, known_pass):
         if row["label"] != PASS and (now.label == PASS or row["label"] is not None):
             db.execute("delete from mes.copy_files where run=? and pid=? and snapshot=?",
                        (row["run"], row["pid"], row["snapshot"]))
-    elif place is not None:
+    elif place is not None and not (state == FAILED and detail in (NO_PROOF, NAMESAKE, REPLACED, ANOTHER)):
         _lies(project, db, root, row, place, now)
     if state in (MISSING, GONE):   # what the look found was gone before it could be moved. A new report says it by itself.
         db.execute(f"update mes.copy_findings set went='',movedAt=?,settledAt=? where {_ROW} and {_NOT_MOVED}",
@@ -3735,7 +3775,7 @@ def _enter(project, db, root, row, known_pass, now):
     moved = _into_pass_folder(project, row, known_pass, given.rests)
     if moved[0] == ELSEWHERE:   # somebody moved it since the look
         return _stays_elsewhere(project, db, root, row, moved[2], now)
-    if moved[0] == PENDING or moved[0] == FAILED and moved[1] not in _NOT_TRIED:
+    if moved[0] == PENDING or moved[0] == FAILED and moved[1] not in (*_NOT_TRIED, NO_PROOF, NAMESAKE):
         row["entering"] = 1   # nobody can say now whether the file got there
         return False if moved[0] == PENDING else moved
     if moved[2] is None:
@@ -3776,7 +3816,6 @@ def _lies(project, db, root, row, place, now):
     seen = row.get("seen") or {}
     if name := seen.pop("name", None):   # another file has the name (``_two_files``)
         row.update(name=name, exact=1)
-        db.execute(f"update mes.live_copy_returns set name=? where {_ROW}", (name, *_key(row)))
     if seen.get("place") == place:
         output, inside = seen["output"], seen["inside"]
     else:
@@ -3786,8 +3825,14 @@ def _lies(project, db, root, row, place, now):
         with _guard:
             _entered.setdefault(str(store.v2_dir(project)), set()).add((row["run"], row["pid"]))
     _put(db, row, place, now)
+    if name:
+        db.execute(f"update mes.live_copy_returns set name=? where {_ROW}", (name, *_key(row)))
     db.execute(f"update mes.live_copy_returns set leaves=null,leftAt=null where {_ROW} and leaves is not null", _key(row))
-    _found_goes(project, db, row, place, now, seen.pop("other", None))
+    other = seen.pop("other", None)
+    if other and not db.execute(f"select 1 from mes.copy_findings where {_ROW} and {_NOT_MOVED}", _key(row)).fetchone():
+        number = _finding(db, NOTED, row, went=place, reason=TAKEN)
+        db.execute("update mes.copy_findings set other=? where id=?", (other, number))
+    _found_goes(project, db, row, place, now, other)
     if root is not None and row["snapshot"]:
         exported(db, row["snapshot"], row["folder"], [(row["pid"], row["name"], place)], registration=row["registration"],
                  output=output, inside={place: inside})
@@ -3846,27 +3891,37 @@ def _there(project, copy):
     return _in_time(copy["open"] or copy["folder"], look, MOVE_SECONDS)
 
 
-def _unstage(project, copy):
-    """The staged folder of a copy that never became visible is of no more use."""
+def not_published(project, run, folder, snapshot, stage, parent_fd, prepared, listed=()):
+    """A per-verdict copy raised before it was visible: the files the server had prepared go (``_clear_stage``), and a
+    folder that holds anything else stays and is shown (``STAGE``). ``listed``: (photo, its name). Raises nothing."""
+    try:
+        if _clear_stage(parent_fd, stage, prepared, seconds=None):
+            return
+        logging.getLogger(__name__).warning("A folder of a copy that was not published holds files of somebody: %s/%s", folder, stage)
+        if project is not None and listed:
+            with decision_records.connection(store.v2_dir(project)) as db:
+                _stage_left(db, run, listed[0][0], snapshot, stage, listed[0][1], folder)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).exception("The prepared files of a copy could not be taken away")
+
+
+def _stage_left(db, run, pid, snapshot, stage, photo, folder):
+    _finding(db, NOTED, dict(run=run, pid=pid, snapshot=snapshot, name=stage, photo=photo, folder=folder),
+             went="", reason=STAGE)
+
+
+def _unstage(project, copy, planned):
+    """After publication was cancelled, remove only files of the plan. A timeout keeps the plan for another try."""
+    stage = copy["stage"] + _OFF
+
     def remove():
         with _output(project, copy["open"] or copy["folder"]) as opened:
-            shutil.rmtree(copy["stage"] + _OFF, dir_fd=opened[1], ignore_errors=True)
-        return FOUND, None, None
+            output = opened[1]
+            if _original(copy, opened, output, _inside(output, copy)) is False:
+                return FAILED, PLACE_CHANGED, None
+            return STAGED, None if _clear_stage(output, stage, planned) else STAGE, None
 
-    _in_time(copy["open"] or copy["folder"], remove, MOVE_SECONDS)
-
-
-def _no_receipt(project, run, snapshot):
-    """The per-verdict copy never became visible: the inspection keeps no receipt of it either (an earlier version
-    wrote one there, and ``_copies`` would follow it)."""
-    from . import inspection
-
-    root = inspection.home(project) / run
-    if root.is_symlink() or not store.run_file(root):
-        return
-    with inspection.connection(root) as db:
-        receipts(db)
-        db.execute("delete from main.export_copies where snapshot=?", (snapshot,))
+    return _in_time(copy["open"] or copy["folder"], remove, MOVE_SECONDS)
 
 
 def unfinished(project):
@@ -3910,12 +3965,26 @@ def _unfinished(project, directory, run, snapshot, folder, stage, at, pid, name)
     if not snapshot:
         return _unfinished_file(project, copy, found)
     if state == STAGED:
-        _no_receipt(project, run, snapshot)
+        with decision_records.connection(directory) as db:
+            plan = _listed(db, mine, values)
+        root = _root(project, copy)
+        found = _unstage(project, copy, [(row["label"], row["name"], root / str(row["pid"])) for row in plan])
+        if found[0] != STAGED:
+            return False
+        # A cancelled publication must not be rediscovered from an earlier release's receipt.
+        # Its list, queue and receipt change together, in that order, in one write transaction.
+        with _open(project, run, write=True, listed=True) as (db, inspection):
+            if not db.execute(f"delete from mes.copy_files where {mine}", values).rowcount:
+                return False
+            if found[1] == STAGE:
+                _stage_left(db, run, copy["pid"], snapshot, stage + _OFF, copy["photo"], folder)
+            db.execute("delete from mes.live_copy_returns where run=? and publication=?", (run, snapshot))
+            if inspection is not None:
+                receipts(db)
+                db.execute("delete from main.export_copies where snapshot=?", (snapshot,))
+        return True
     with store.project_lock(project), decision_records.connection(directory) as db:
         db.execute("begin immediate")
-        if state == STAGED:
-            db.execute(f"delete from mes.copy_files where {mine}", values)
-            db.execute("delete from mes.live_copy_returns where run=? and publication=?", (run, snapshot))
         if state == MISSING:
             # Neither staged nor there: it may have been published and taken as a whole. Its passes stay on record, and a
             # person is told, as for the copy of a watch (``_settle_plan``). One that waits to be withdrawn is reported by that.
@@ -3925,9 +3994,6 @@ def _unfinished(project, directory, run, snapshot, folder, stage, at, pid, name)
                     _cannot_tell(project, db, row, copy.get("path"))
             db.execute(f"delete from mes.copy_files where {mine} and label is not '{PASS}'", values)
         db.execute(f"update mes.copy_files set published=1,stage=null where {mine}", values)
-    if state == STAGED:
-        _unstage(project, copy)
-        return True
     try:
         _receipt_from_list(project, run, snapshot)
     except sqlite3.Error:   # the files follow their records all the same, and the next start writes it (``list_receipts``)
@@ -4486,8 +4552,11 @@ def _taken_out(project, directory, first, copy):
                 source = os.open(PASS, _DIRECTORY, dir_fd=opened[1])
                 try:
                     name = _other_name(dest, copy["name"], PASS)
-                    _rename(copy["name"], source, name, dest)
-                    copy_records.renamed(PASS, copy["name"], REVIEW, name)
+                    with closing(_Copy(project, copy, opened[0], opened[1], opened[1], "", copy["name"])) as proof:
+                        if not proof.leaves(PASS):
+                            return FAILED, NO_PROOF, None
+                        inode = _rename(copy["name"], source, name, dest, proof.file(PASS))
+                    copy_records.renamed(PASS, copy["name"], REVIEW, name, inode)
                     _flush(dest, source)
                     return MOVED, name, REVIEW
                 except FileNotFoundError:
@@ -4875,7 +4944,7 @@ def _passes_of(project, retry, mine, first=True):
                     mine["held"] = True
                     return
             if mine["rest"]:
-                _recorder.submit(_record_on, project, retry, mine)
+                _settlement.submit(_record_on, project, retry, mine)
                 return
             if _over(key, mine):
                 return
@@ -4904,7 +4973,7 @@ def _record_on(project, retry, mine):
         if again:
             _mover.submit(_passes_of, project, retry, mine)
         elif mine["rest"]:
-            _recorder.submit(_record_on, project, retry, mine)
+            _settlement.submit(_record_on, project, retry, mine)
         elif not _over(key, mine):
             _mover.submit(_passes_of, project, mine["mode"], mine)
     except BaseException as exc:
@@ -4935,7 +5004,7 @@ def _go_on(project, mine, *, whole=False):
     mine["whole"] = mine["whole"] or whole
     if mine["held"]:
         mine["held"] = False
-        _recorder.submit(_record_on, project, mine["mode"], mine)
+        _settlement.submit(_record_on, project, mine["mode"], mine)
 
 
 def settle(project, *, retry=False, wait=REQUEST_SECONDS, start=False, join=False):
@@ -5104,12 +5173,19 @@ _SHOWN_AS = f"""case when q.ackAt is not null and (q.state in ('{MISSING}','{UNC
                     when q.state='{PENDING}' and q.leftAt is not null and q.leaves like q.target||'/%' then 'recording'
                     when q.state in ('{FAILED}','{PENDING}') then 'waiting' else q.state end"""
 # ('recording': the file is out of the pass folder and where it belongs; what became of it is written down in its turn.)
-_FOR_A_PERSON = (MISSING, "released", "unconfirmed", UNCLEAR, FOUND, ELSEWHERE, FOREIGN, REPLACED, UNLISTED)
+_FOR_A_PERSON = (MISSING, "released", "unconfirmed", UNCLEAR, FOUND, ELSEWHERE, FOREIGN, REPLACED, UNLISTED, NOTED)
 # The findings of a look that are shown. One whose file is on the list and was not moved yet is shown as what waits.
 _OPEN_FINDINGS = "f.settledAt is null and f.ackAt is null and f.went is not null"
 
 
 _CAUSES = (NAME_TAKEN, OTHER_FILE, NOT_COMPARABLE)
+
+
+def _reason(detail):
+    """The reason for the operator. Never return an exception name or an arbitrary stored string."""
+    if detail in (NO_PROOF, TAKEN, NAMESAKE, OTHER_FOLDER, STAGE, REPLACED, ANOTHER):
+        return detail
+    return {PLACE_CHANGED: OTHER_FOLDER, OTHER_FILE: NO_PROOF, NOT_COMPARABLE: NO_PROOF, NAME_TAKEN: TAKEN}.get(detail)
 
 
 def _lies_now(label, detail, left=None):
@@ -5172,7 +5248,7 @@ def issues(project, *, paths=False, offset=0):
                               left join mes.copy_files c on c.run=q.run and c.pid=q.pid and c.snapshot=q.publication
                               union all select c.run,c.pid,c.photo,c.folder,'waiting',c.at,c.name,null,null,c.snapshot,c.snapshot,c.label,null,null,null,null
                               {open_since}
-                              union all select f.run,f.pid,f.photo,f.folder,f.kind,coalesce(f.movedAt,f.foundAt),f.name,null,null,f.publication,
+                              union all select f.run,f.pid,f.photo,f.folder,f.kind,coalesce(f.movedAt,f.foundAt),f.name,null,f.reason,f.publication,
                                      f.publication,f.went,case when f.kind='{ELSEWHERE}' then '{PASS}' end,f.id,f.other,null
                               from mes.copy_findings f where {_OPEN_FINDINGS}) where shown='waiting' or shown in ({marks})
                               order by shown='waiting', at desc, run, pid, publication, finding limit ? offset ?""",
@@ -5181,8 +5257,9 @@ def issues(project, *, paths=False, offset=0):
                 folderChanged=changed, inPassFolder=inside, moved=counts.get(MOVED, 0), settingsUnreadSince=unread, notCompared=not_compared,
                 next=offset + len(rows) if rows and offset + len(rows) < total else None,
                 items=[dict(run=run, photoId=pid, publication=publication, name=photo, folder=folder, state=state, at=at,
-                            file=name if state == UNLISTED else _file(name, snapshot, label if finding else None),
+                            file=name if state in (UNLISTED, NOTED) and detail != TAKEN else _file(name, snapshot, label if finding else None),
                             path=path if paths else None, folderChanged=state == "waiting" and detail == PLACE_CHANGED,
+                            **(dict(reason=_reason(detail)) if state in (NOTED, "waiting") else {}),
                             **(dict(cause=detail) if state == "waiting" and detail in _CAUSES else {}),
                             **(dict(place=_lies_now(label, detail, out), target=target)
                                if state == "waiting" or finding else {}),

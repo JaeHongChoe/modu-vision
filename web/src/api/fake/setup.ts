@@ -321,6 +321,9 @@ export function createFakeSetup(opts: {
           unrecorded: 0,
           unrecordedAt: now - 1200,
           unrecordedFolders: [],
+          ...(opts.unreadable && {
+            waiting: { '.modu-expired-89cb84e3': '재검/cam2-000103.png' },
+          }),
           question: waits
             ? {
                 ...REMOVAL,

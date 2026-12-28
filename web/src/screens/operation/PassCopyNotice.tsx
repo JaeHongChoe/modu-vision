@@ -25,6 +25,7 @@ const STATE: Record<PassCopyIssue['state'], string> = {
   foreign: M.stateForeign,
   replaced: M.stateReplaced,
   unlisted: M.stateUnlisted,
+  noted: M.stateNoted,
 };
 /** 서버가 옮길 수 없어, 사람이 꺼냈다고 밝혀야 기록할 수 있는 사본 */
 const byHand = (item: PassCopyIssue) =>
@@ -64,13 +65,15 @@ export const passCopyTitle = (issues: PassCopyIssues) =>
             ? M.titleUnclear
             : issues.elsewhere
               ? M.titleElsewhere
-              : issues.waiting
-                ? M.titleWaiting
-                : issues.settingsUnreadSince
-                  ? M.titleUnread
-                  : issues.notCompared
-                    ? M.titleNotCompared
-                    : M.titleWaiting;
+              : issues.noted
+                ? M.titleNoted
+                : issues.waiting
+                  ? M.titleWaiting
+                  : issues.settingsUnreadSince
+                    ? M.titleUnread
+                    : issues.notCompared
+                      ? M.titleNotCompared
+                      : M.titleWaiting;
 export const passCopyCount = (issues: PassCopyIssues) =>
   issues.missing +
   issues.waiting +
@@ -81,7 +84,8 @@ export const passCopyCount = (issues: PassCopyIssues) =>
   (issues.elsewhere ?? 0) +
   (issues.foreign ?? 0) +
   (issues.replaced ?? 0) +
-  (issues.unlisted ?? 0);
+  (issues.unlisted ?? 0) +
+  (issues.noted ?? 0);
 
 /** 판정별 복사로 만든 파일. 복사할 때마다 합격 폴더가 따로 있어 어느 폴더인지 함께 보여야 한다. */
 const ofExport = (item: PassCopyIssue) => !!item.file?.includes('/');
@@ -207,6 +211,7 @@ export function PassCopyNotice({
       {issues.missing > 0 && <p>{M.missing(issues.missing)}</p>}
       {found > 0 && <p>{M.found(found)}</p>}
       {replaced > 0 && <p>{M.replaced(replaced)}</p>}
+      {!!issues.noted && <p>{M.noted(issues.noted)}</p>}
       {unlisted > 0 && <p>{M.unlisted(unlisted)}</p>}
       {foreign > 0 && <p>{M.foreign(foreign)}</p>}
       {unclear > 0 && <p>{M.unclear(unclear)}</p>}
@@ -245,6 +250,10 @@ export function PassCopyNotice({
                 {' · '}
                 {number(item)}
                 {whereabouts(item) && ` · ${whereabouts(item)}`}
+                {item.state === 'waiting' &&
+                  item.reason &&
+                  !item.cause &&
+                  ` · ${item.reason === 'folder_changed_name_taken' && item.target === '합격' ? M.changedFile : M.why[item.reason]}`}
                 {item.cause && ` · ${M.cause[item.cause]}`}{' '}
                 <Link
                   className="link"
@@ -262,24 +271,32 @@ export function PassCopyNotice({
                 </Button>
               </>
             )}
-            {item.finding != null
-              ? item.file &&
-                item.place && (
-                  <div className="small folder-path">
-                    {M.lies(folder(item), item.file)}
-                    {item.other && (
-                      <div>
-                        {item.state === 'replaced' ? M.wasNamed(item.other) : M.other(item.other)}
-                      </div>
-                    )}
-                  </div>
-                )
-              : (byHand(item) || item.state === 'unclear' || ofExport(item)) &&
-                item.file && (
-                  <div className="small folder-path">
-                    {M.file(item.path ?? folder(item), item.file)}
-                  </div>
-                )}
+            {item.state === 'noted' ? (
+              <div className="small folder-path">
+                {item.reason === 'stage_left'
+                  ? M.stage(item.file)
+                  : M.beside(item.file, item.other)}
+              </div>
+            ) : item.finding != null ? (
+              item.file &&
+              item.place && (
+                <div className="small folder-path">
+                  {M.lies(folder(item), item.file)}
+                  {item.other && (
+                    <div>
+                      {item.state === 'replaced' ? M.wasNamed(item.other) : M.other(item.other)}
+                    </div>
+                  )}
+                </div>
+              )
+            ) : (
+              (byHand(item) || item.state === 'unclear' || ofExport(item)) &&
+              item.file && (
+                <div className="small folder-path">
+                  {M.file(item.path ?? folder(item), item.file)}
+                </div>
+              )
+            )}
           </li>
         ))}
       </ul>
@@ -294,7 +311,9 @@ export function PassCopyNotice({
           {M.nextFailed}
         </p>
       )}
-      {forPerson > 0 && !canAcknowledge && <p className="small">{M.askManager}</p>}
+      {forPerson > 0 && !canAcknowledge && (
+        <p className="small">{issues.noted ? M.askManagerNoted : M.askManager}</p>
+      )}
       {canAcknowledge && missing.length > 1 && !target && (
         <Button size="sm" onClick={() => open(missing)}>
           {M.acknowledgeShown(missing.length)}

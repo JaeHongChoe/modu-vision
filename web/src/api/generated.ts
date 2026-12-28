@@ -3907,7 +3907,8 @@ export type PassCopyIssue = {
   publication?: string;
   name: string | null;
   folder: string;
-  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "replaced" | "unlisted";
+  state: "missing" | "waiting" | "released" | "unconfirmed" | "unclear" | "found" | "elsewhere" | "foreign" | "replaced" | "unlisted" | "noted";
+  reason?: "stage_left" | "copy_name_taken" | "copy_not_on_record" | "folder_changed" | "folder_changed_name_taken" | "replaced" | "copy_replaced_moved" | null;
   at: string;
   file?: string | null;
   path?: string | null;
@@ -3930,6 +3931,7 @@ export type PassCopyIssues = {
   foreign?: number;
   replaced?: number;
   unlisted?: number;
+  noted?: number;
   folderChanged?: number;
   inPassFolder?: number;
   moved?: number;

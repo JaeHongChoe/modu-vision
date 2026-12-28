@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from backend.api.v2 import copy_records, decision_records, inspection, inspection_retention, live_copies as live, store
+from backend.api.v2 import copy_records, decision_records, inspection, inspection_folders, inspection_retention, live_copies as live, store
 from backend.tests.output_copies import NAME, publish, site  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
@@ -200,8 +200,8 @@ def saved_at(monkeypatch, moment, path):
         real = inspection.child_directory
         monkeypatch.setattr(inspection, "child_directory", lambda parent, name: (save(), real(parent, name))[1])
     elif moment == "while the record is written":
-        real = copy_records.moving
-        monkeypatch.setattr(copy_records, "moving", lambda *args: (save(), real(*args))[1])
+        real = copy_records.claiming
+        monkeypatch.setattr(copy_records, "claiming", lambda *args: (save(), real(*args))[1])
     elif moment == "in the last moment":
         real, asked = live.is_file, []
 
@@ -556,7 +556,7 @@ def items(floor):  # noqa: F811
 
 def acknowledge(floor, item):  # noqa: F811
     return floor.api.post(floor.base + "/operations-status/pass-copies/acknowledge", json=dict(
-        items=[dict(run=item["run"], photoId=item["photoId"])], note="두 파일을 대조했습니다."))
+        items=[{key: item[key] for key in ("run", "photoId", "publication", "finding") if key in item}], note="두 파일을 대조했습니다."))
 
 
 def settled(floor):  # noqa: F811
@@ -576,7 +576,9 @@ def test_the_status_names_both_files_until_somebody_has_looked(floor, kind):  # 
     floor.say(part, "NG")
     settled(floor)
     item, = items(floor)
-    path, had = floor.out / item["path"], floor.out / item["taken"]
+    path = floor.out / item["file"]
+    had = path.parent / item["other"]
+    assert item["finding"] and item["place"] == REJECT
     assert (item["state"], item["reason"]) == ("noted", live.TAKEN) and had == taken and path.parent == taken.parent
     assert had.read_bytes() == MINE and path.read_bytes() != MINE and not copy.exists()
     assert acknowledge(floor, item).status_code == 200 and items(floor) is None
@@ -672,9 +674,14 @@ def test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there(floo
     floor.say(part, "NG")
     settled(floor)
     for _ in range(2):
-        item, = items(floor)
-        assert (item["place"], item["target"]) == (PASS, REJECT)
-        assert item["reason"] == (live.NAMESAKE if folder == "another" else live.NO_PROOF)
+        if folder == "another":
+            foreign, item = items(floor)
+            assert (foreign["state"], foreign["place"]) == (live.FOREIGN, PASS) and foreign["finding"]
+            assert item.get("place") is None and item["folderChanged"]
+            assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
+        else:
+            item, = items(floor)
+            assert (item["place"], item["target"], item["reason"]) == (PASS, REJECT, live.NO_PROOF)
         assert copy.read_bytes() == MINE and reject.read_bytes() == body
         round_of_the_loop(floor)
 
@@ -692,12 +699,13 @@ def test_a_namesake_in_another_folder_is_not_the_place_of_the_copy(floor, monkey
     namesake = copy.parent.parent / REVIEW / copy.name
     namesake.parent.mkdir(parents=True)
     namesake.write_bytes(MINE)
-    monkeypatch.setattr(live, "_notify", lambda db, project, row, at: told.append(row["pid"]))
+    monkeypatch.setattr(live, "_notify", lambda db, project, row, at, detail=None: told.append(row["pid"]))
     floor.say(part, "NG")
     settled(floor)
     round_of_the_loop(floor)
     item, = items(floor)
-    assert (item["place"], item["target"], item["reason"]) == (PASS, REJECT, live.OTHER_FOLDER) and told == [1]
+    assert item.get("place") is None and item["folderChanged"] and told == [1]
+    assert (item["target"], item["reason"]) == (REJECT, live.OTHER_FOLDER)
     listed, = upgrade_return._listed_passes(store.v2_dir(floor.project) / decision_records.FILE)
     assert listed["name"] == copy.name and listed["sure"]
     assert namesake.read_bytes() == MINE
@@ -738,7 +746,7 @@ def audited(floor):  # noqa: F811
 
 
 @pytest.mark.parametrize("kind", ["watch", "sorted"])
-def test_the_line_of_a_folder_that_is_away_can_be_taken_off_the_list_and_nothing_else(floor, kind):  # noqa: F811
+def test_only_the_foreign_finding_can_be_acknowledged_while_the_original_folder_is_away(floor, kind):  # noqa: F811
     part = floor.copied(kind)
     floor.say(part, "OK")
     settled(floor)
@@ -750,26 +758,24 @@ def test_the_line_of_a_folder_that_is_away_can_be_taken_off_the_list_and_nothing
     floor.say(part, "NG")
     settled(floor)
     # A file with other bytes lies in the pass folder that is connected now: somebody has to look at it first.
-    item, = items(floor)
-    assert (item["place"], item["target"], item["reason"]) == (PASS, REJECT, live.NAMESAKE)
-    assert acknowledge(floor, item).json()["code"] == "pass_copy_changed" and namesake.read_bytes() == MINE
-    namesake.unlink()
-    round_of_the_loop(floor)
-    item, = items(floor)
-    assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
-    assert acknowledge(floor, item).status_code == 200 and items(floor) is None
-    line, = audited(floor)
-    assert line["actor"] and line["at"] and line["note"] == "두 파일을 대조했습니다."
-    # It is still tried. What is new in the connected folder is shown again, and so is the line after that.
-    round_of_the_loop(floor)
-    assert items(floor) is None
-    namesake.write_bytes(MINE)
-    round_of_the_loop(floor)
-    assert [item["reason"] for item in items(floor)] == [live.NAMESAKE]
-    namesake.unlink()
-    round_of_the_loop(floor)
-    item, = items(floor)
-    assert acknowledge(floor, item).status_code == 200 and items(floor) is None
+    for number in range(2):
+        foreign, item = items(floor)
+        assert (foreign["state"], foreign["place"]) == (live.FOREIGN, PASS) and foreign["finding"]
+        assert item["folderChanged"] and item.get("place") is None
+        assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
+        assert acknowledge(floor, item).json()["code"] == "pass_copy_changed" and namesake.read_bytes() == MINE
+        namesake.unlink()
+        assert acknowledge(floor, foreign).status_code == 200
+        assert len(audited(floor)) == number + 1
+        line = audited(floor)[0]
+        assert line["actor"] and line["at"] and line["note"] == "두 파일을 대조했습니다."
+        round_of_the_loop(floor)
+        item, = items(floor)
+        assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
+        assert acknowledge(floor, item).status_code == 409
+        if number == 0:
+            namesake.write_bytes(MINE)
+            round_of_the_loop(floor)
     # The first folder is connected again: the reject is taken out of its pass folder.
     shutil.rmtree(floor.out)
     away.rename(floor.out)
@@ -777,24 +783,24 @@ def test_the_line_of_a_folder_that_is_away_can_be_taken_off_the_list_and_nothing
     assert items(floor) is None and floor.files(part.run) == [(1, REJECT)]
 
 
-def test_a_folder_that_is_silent_for_a_moment_keeps_the_note(floor, monkeypatch):  # noqa: F811
+def test_a_folder_that_is_silent_for_a_moment_keeps_the_warning(floor, monkeypatch):  # noqa: F811
     part = floor.copied("watch")
     floor.say(part, "OK")
     settled(floor)
     floor.out.rename(floor.out.with_name("away"))
     floor.out.mkdir()
     told = []
-    monkeypatch.setattr(live, "_notify", lambda db, project, row, at: told.append(row["pid"]))
+    monkeypatch.setattr(live, "_notify", lambda db, project, row, at, detail=None: told.append(row["pid"]))
     floor.say(part, "NG")
     settled(floor)
     item, = items(floor)
-    assert acknowledge(floor, item).status_code == 200
+    assert acknowledge(floor, item).status_code == 409
     with monkeypatch.context() as patch:
         patch.setattr(live, "_move", lambda *args: (live.FAILED, "timeout", None))
         round_of_the_loop(floor)
-        assert [item["reason"] for item in items(floor)] == ["timeout"]
+        assert [item["reason"] for item in items(floor)] == [live.OTHER_FOLDER]
     round_of_the_loop(floor)
-    assert items(floor) is None and told == [1]   # the part may have moved on: said once
+    assert [item["reason"] for item in items(floor)] == [live.OTHER_FOLDER] and told == [1]   # the part may have moved on: said once
 
 
 def test_a_free_name_given_after_the_time_limit_is_kept(floor, monkeypatch):  # noqa: F811
@@ -832,9 +838,10 @@ def test_the_list_counts_every_line_and_shows_the_newest_first(floor):  # noqa: 
     with decision_records.connection(store.v2_dir(floor.project)) as db:
         db.executemany("""insert into mes.live_copy_returns(run,pid,publication,name,photo,folder,state,at,detail,target,ackAt)
                           values(?,?,'',?,?,'sorted','failed',?,?,?,?)""",
-                       [("b" * 32, n, f"{n}.png", f"{n}.png", f"2026-12-24T01:{n:02d}:00+00:00", live.OTHER_FOLDER, REJECT,
+                       [("b" * 32, n, f"{n}.png", f"{n}.png", f"2026-12-24T01:{n:02d}:00+00:00", live.RELEASED if n > 30 else live.PLACE_CHANGED, REJECT,
                          "2026-12-24T02:00:00+00:00" if n > 30 else None) for n in range(1, 41)])
     found = floor.api.get(floor.base + "/operations-status").raise_for_status().json()["passCopyIssues"]
+    assert found["acknowledged"] == 10 and found["folderChanged"] == 30
     assert found["waiting"] == 30 and [item["photoId"] for item in found["items"]] == list(range(30, 30 - live.SHOWN, -1))
 
 
@@ -871,21 +878,25 @@ def test_an_unfinished_folder_loses_the_files_of_the_plan_only(floor, monkeypatc
     with monkeypatch.context() as patch:
         patch.setattr(live, "not_published", lambda *args, **kwargs: None)   # the server stops: it takes nothing away itself
         a_stopped_copy(floor, monkeypatch, run, False)
-    stage, = floor.out.iterdir()
+    stage, = (path for path in floor.out.iterdir() if path.name != inspection_folders.MARK)
     planned, = (path for path in stage.rglob("*") if path.is_file())
     assert stage.name.startswith(".")
     note, edited = stage / "note.txt", planned.with_name("b.png")
     note.write_bytes(MINE)
     # A second planned file, which a person has changed since.
     with decision_records.connection(store.v2_dir(floor.project)) as db:
-        db.execute("""insert into mes.copy_files select run,2,snapshot,folder,'b.png',exact,photo,label,pixels,published,
+        db.execute("""insert into mes.copy_files(run,pid,snapshot,folder,name,exact,photo,label,pixels,published,
+                      depends,stage,at,earlier) select run,2,snapshot,folder,'b.png',exact,photo,label,pixels,published,
                       depends,stage,at,earlier from mes.copy_files""")
     edited.write_bytes(MINE)
     shutil.copy(inspection.home(floor.project) / run_id(run) / "1", inspection.home(floor.project) / run_id(run) / "2")
     assert live.unfinished(floor.project) == 1
-    assert not planned.exists() and edited.read_bytes() == note.read_bytes() == MINE
+    withdrawn = stage.with_name(stage.name + live._OFF)
+    edited, note = (withdrawn / file.relative_to(stage) for file in (edited, note))
+    assert not stage.exists() and not (withdrawn / planned.relative_to(stage)).exists()
+    assert edited.read_bytes() == note.read_bytes() == MINE
     item, = items(floor)
-    assert (item["state"], item["reason"], item["path"], item["photoId"]) == ("noted", live.STAGE, stage.name, 1)
+    assert (item["state"], item["reason"], item["file"], item["photoId"]) == ("noted", live.STAGE, withdrawn.name, 1)
     assert live.unfinished(floor.project) == 0
     assert acknowledge(floor, item).status_code == 200 and items(floor) is None and note.exists()
 
@@ -895,8 +906,10 @@ def test_an_unfinished_folder_of_the_server_alone_goes_whole(floor, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(live, "not_published", lambda *args, **kwargs: None)
         a_stopped_copy(floor, monkeypatch, run, False)
-    assert len(list(floor.out.iterdir())) == 1
-    assert live.unfinished(floor.project) == 1 and not list(floor.out.iterdir()) and items(floor) is None
+    contents = {file.name for file in floor.out.iterdir()}
+    assert inspection_folders.MARK in contents and len(contents) == 2
+    assert live.unfinished(floor.project) == 1 and items(floor) is None
+    assert {file.name for file in floor.out.iterdir()} == {inspection_folders.MARK}
 
 
 # ---------------------------------------------------------------- the ledger is lost
@@ -1073,7 +1086,7 @@ def test_a_file_that_an_older_ledger_has_in_the_pass_folder_does_not_go_back_by_
     for _ in range(2):
         settled(floor)
         item, = items(floor)
-        assert (item["state"], item["reason"], item["place"], item["target"]) == ("noted", live.ELSEWHERE, REVIEW, PASS)
+        assert item["finding"] and (item["state"], item["place"], item["target"]) == (live.ELSEWHERE, REVIEW, PASS)
         assert floor.said(part) == PASS and floor.files(part.run) == [(1, REVIEW)]
         _restart(floor.project, service=True)
         live.starting(floor.project)

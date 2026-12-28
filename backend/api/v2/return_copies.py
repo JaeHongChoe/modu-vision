@@ -26,8 +26,8 @@ def leave(data, outputs, row, look):
     state, why, place = live_copies._bounded(project, asked, True)
     if state == live_copies.MISSING:
         return dict(state="gone")
-    if state == live_copies.FAILED:
-        return dict(state="stays", why=why, other=asked.get("other"))
+    if state not in (live_copies.MOVED, live_copies.NOTED, live_copies.FOUND):
+        return dict(state="stays", why=why or "timeout", other=asked.get("other"))
     return dict(state="out", place=place, name=asked.get("renamed") or asked["name"])
 
 

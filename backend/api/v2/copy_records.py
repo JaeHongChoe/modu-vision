@@ -262,12 +262,12 @@ def current_output():
     return context[2], context[-1]
 
 
-def renamed(place, name, folder, goes, number=None, made=None):
+def renamed(place, name, folder, goes, number=None, made=None, aside=None):
     """Only carry existing proof. A file somebody else put there never gets a new record."""
     if (context := _current.get()) is not None:
         changes, data, output, registration, root, prefix, _ = context
         before = f"{prefix}{place}/{name}"
-        reservation = (changes.reserved or {}).get(before)
+        reservation = aside or (changes.reserved or {}).get(before)
         changes.append(_Entry(partial(moved, data, output, before, f"{prefix}{folder}/{goes}",
                                       registration, root, reservation, number, made), move=True))
 

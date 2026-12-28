@@ -92,17 +92,17 @@ def floor(line, request):  # noqa: F811
 
 def test_every_file_is_out_before_one_is_read_or_recorded(floor, monkeypatch):
     events, planned = [], []
-    replace, digest, record = os.replace, copies.file_digest, copies._record
+    replace, digest, record = copies._rename, copies.file_digest, copies._record
 
-    def renamed(source, target, **kwargs):
+    def renamed(source, src_dir_fd, target, dst_dir_fd, file=None):
         if source in {path.name for path in floor.files}:
             if not events:
                 planned.extend(floor.queue("leaves", "leftAt"))
             events.append("out")
-        return replace(source, target, **kwargs)
+        return replace(source, src_dir_fd, target, dst_dir_fd, file)
 
     floor.ends()
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     monkeypatch.setattr(copies, "file_digest", lambda *args: events.append("read") or digest(*args))
     monkeypatch.setattr(copies, "_record", lambda *args: events.append("record") or record(*args))
     again(floor.project)
@@ -142,7 +142,7 @@ def cut_at(patch, point):
     elif point == "before the first rename":
         patch.setattr(copies, "_go_out", cut)
     elif point == "among the renames":
-        nth("replace", 3, copies.os)
+        nth("_rename", 3, copies)
     elif point == "before the drive has the renames":
         patch.setattr(copies, "_flush", cut)
     elif point == "before the first record":
@@ -209,14 +209,14 @@ def test_a_name_that_another_file_has_there_keeps_both(floor, monkeypatch, same,
 def test_a_reject_folder_that_takes_nothing_holds_no_file_in_the_pass_folder(floor, monkeypatch):
     floor.reject(monkeypatch)
     (floor.root / REJECT).mkdir(exist_ok=True)
-    replace, closed = os.replace, [True]
+    replace, closed = copies._rename, [True]
 
-    def renamed(source, target, **kwargs):
-        if closed and "dst_dir_fd" in kwargs and os.path.samestat(os.fstat(kwargs["dst_dir_fd"]), os.stat(floor.root / REJECT)):
+    def renamed(source, src_dir_fd, target, dst_dir_fd, file=None):
+        if closed and os.path.samestat(os.fstat(dst_dir_fd), os.stat(floor.root / REJECT)):
             raise PermissionError("no")
-        return replace(source, target, **kwargs)
+        return replace(source, src_dir_fd, target, dst_dir_fd, file)
 
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     again(floor.project)
     names = [path.name for path in floor.files]
     assert floor.lies() == {PASS: [], REJECT: [], REVIEW: names}
@@ -240,15 +240,15 @@ def test_a_pass_that_stands_again_before_its_turn_stays(floor, monkeypatch):
 def test_no_file_leaves_for_a_pass_that_stands_again_before_its_turn(floor, monkeypatch):
     """Not for a moment: whoever takes good parts from the folder just then would miss one."""
     weights = model_binding.folder(floor.project, "model") / "weights.bin"
-    original, go_out, replace, moved, asked = weights.read_bytes(), copies._go_out, os.replace, [], []
+    original, go_out, replace, moved, asked = weights.read_bytes(), copies._go_out, copies._rename, [], []
 
-    def renamed(source, target, **kwargs):
+    def renamed(source, src_dir_fd, target, dst_dir_fd, file=None):
         if source in {path.name for path in floor.files}:
             moved.append(source)
-        return replace(source, target, **kwargs)
+        return replace(source, src_dir_fd, target, dst_dir_fd, file)
 
     floor.ends()
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     monkeypatch.setattr(copies, "_go_out", lambda *args: asked.append(weights.write_bytes(original)) or go_out(*args))
     again(floor.project)
     assert asked and moved == [] and floor.lies()[PASS] == [path.name for path in floor.files]
@@ -282,19 +282,19 @@ def test_a_file_taken_before_its_turn_is_reported_and_the_others_leave(floor, mo
 def test_a_person_sees_how_many_are_left_in_the_pass_folder(floor, monkeypatch):
     """The number falls with the files, not with what is recorded about them; a file that is out and only waits for its record
     is no notice."""
-    seen, replace, together = [], os.replace, copies._record_left
+    seen, replace, together = [], copies._rename, copies._record_left
 
     def told():
         found = copies.issues(floor.project)
         seen.append(found and (found["inPassFolder"], found["waiting"], {item["place"] for item in found["items"]}))
 
-    def renamed(source, target, **kwargs):
+    def renamed(source, src_dir_fd, target, dst_dir_fd, file=None):
         if source == floor.files[0].name:
             told()
-        return replace(source, target, **kwargs)
+        return replace(source, src_dir_fd, target, dst_dir_fd, file)
 
     floor.ends()
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     monkeypatch.setattr(copies, "_record_left", lambda *args: told() or together(*args))
     again(floor.project)
     assert seen[0] == (PARTS, PARTS, {PASS}) and seen[1:] and set(seen[1:]) == {None}, seen
@@ -304,14 +304,14 @@ def test_a_person_sees_how_many_are_left_in_the_pass_folder(floor, monkeypatch):
 def test_a_file_that_waits_in_the_review_folder_is_not_counted_as_in_the_pass_folder(floor, monkeypatch):
     floor.reject(monkeypatch)
     (floor.root / REJECT).mkdir(exist_ok=True)
-    replace = os.replace
+    replace = copies._rename
 
-    def renamed(source, target, **kwargs):
-        if "dst_dir_fd" in kwargs and os.path.samestat(os.fstat(kwargs["dst_dir_fd"]), os.stat(floor.root / REJECT)):
+    def renamed(source, src_dir_fd, target, dst_dir_fd, file=None):
+        if os.path.samestat(os.fstat(dst_dir_fd), os.stat(floor.root / REJECT)):
             raise PermissionError("no")
-        return replace(source, target, **kwargs)
+        return replace(source, src_dir_fd, target, dst_dir_fd, file)
 
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     again(floor.project)
     found = copies.issues(floor.project)
     assert found["waiting"] == PARTS and found["inPassFolder"] == 0

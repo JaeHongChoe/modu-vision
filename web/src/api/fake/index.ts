@@ -551,7 +551,34 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             ),
           )
         : [];
-    return [...few, ...many, ...found, ...replaced, ...leaving].filter(
+    const noted: PassCopyIssue[] = scene.has('pass-copy-noted')
+      ? [
+          {
+            ...copy('noted', 'run-live-3', 25, 'cam2-000531.png', '2026-12-01T05:16:00Z'),
+            finding: 101,
+            reason: 'copy_name_taken',
+            place: '불합격',
+            file: '불합격/run-live-3-25-cam2-000531 (보존 4f1c2ab0).png',
+            other: '불합격/run-live-3-25-cam2-000531.png',
+          },
+          {
+            ...copy('noted', 'run-live-2', 26, 'cam2-000102.png', '2026-12-01T05:15:00Z'),
+            finding: 102,
+            reason: 'stage_left',
+            file: '.a21b7de6',
+          },
+          {
+            ...copy('waiting', 'run-live-3', 23, 'cam2-000523.png', '2026-12-01T05:17:00Z'),
+            reason: 'copy_not_on_record',
+          },
+          ...[27, 28].map((id) => ({
+            ...copy('waiting', 'run-live-2', id, `cam2-0001${id}.png`, '2026-12-01T05:18:00Z'),
+            reason: 'folder_changed' as const,
+            folderChanged: true,
+          })),
+        ]
+      : [];
+    return [...few, ...many, ...found, ...replaced, ...leaving, ...noted].filter(
       (item) => !acknowledgedCopies.has(passCopyKey(item)),
     );
   };
@@ -571,6 +598,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       foreign: count('foreign'),
       replaced: count('replaced'),
       unlisted: count('unlisted'),
+      noted: count('noted'),
+      folderChanged: open.filter((item) => item.folderChanged).length,
       ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
       ...(scene.has('copy-folder-held') && {
         notCompared: {
@@ -2627,6 +2656,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           : {}),
         ...(scene.has('pass-copy-many') ||
         scene.has('pass-copy-found') ||
+        scene.has('pass-copy-noted') ||
         scene.has('long-copies') ||
         scene.has('pass-copy-leaving') ||
         scene.has('copy-folder-held') ||

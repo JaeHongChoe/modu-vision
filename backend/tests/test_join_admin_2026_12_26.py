@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.api.v2 import live_copies as move_files
 from backend.api.v2 import (
     copy_records, decision_records, inspection, inspection_folders, inspection_retention, live_copies, store,
 )
@@ -101,20 +102,20 @@ def test_expiry_follows_the_settings_hold_and_its_end(day, floor, monkeypatch, k
 def test_a_late_pass_taken_out_again_expires(day, floor, monkeypatch, kind):  # noqa: F811
     part = floor.copied(kind)
     path = floor.out / recorded(day, REVIEW)
-    began, resume, landed, replace = Event(), Event(), Event(), os.replace
+    began, resume, landed, replace = Event(), Event(), Event(), move_files._rename
 
-    def late(src, dst, **kw):
-        if src == dst == path.name and not began.is_set():
+    def late(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if dst == path.name and not began.is_set():
             began.set()
             assert resume.wait(30)
-            replace(src, dst, **kw)
+            replace(src, src_dir_fd, dst, dst_dir_fd, file)
             landed.set()
             return
-        replace(src, dst, **kw)
+        replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
     with monkeypatch.context() as patch:
         patch.setattr(live_copies, "LOCKED_SECONDS", .25)
-        patch.setattr(os, "replace", late)
+        patch.setattr(move_files, "_rename", late)
         try:
             floor.say(part, "OK")
             assert began.wait(10)

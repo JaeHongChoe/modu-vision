@@ -228,24 +228,6 @@ def _gone(output, row, inputs):
         os.close(folder)
 
 
-def _forget(db, registration, output, fd, paths):
-    """Drop the records of ``paths`` where nothing lies any more. A copy the server is moving right now, or has moved and
-    not recorded yet, keeps its record: the move writes the new place into it (``copy_records.moving``). The write lock
-    is held, so no move can be recorded between the look and the delete."""
-    db.execute("begin immediate")
-    with db:
-        for path in paths:
-            try:
-                os.stat(path, dir_fd=fd, follow_symlinks=False)
-                continue
-            except (FileNotFoundError, NotADirectoryError):
-                pass
-            except OSError:
-                continue
-            if not copy_records.is_moving(output, path):
-                db.execute("delete from copies where registration=? and path=?", (registration, path))
-
-
 def _remove(output, row, inputs, aside):
     """Remove one expired copy. Raises Kept or Gone when there is nothing to remove."""
     record = copy_records.Written(row["size"], row["mtime_ns"], row["ino"], row["sha256"])
@@ -360,7 +342,7 @@ def sweep(db, registration, output, fd, cutoff, inputs=(), stop=lambda: False, *
         rows = db.execute("""select * from copies where registration=? and output=? and root_ino=?
                              and (written_at>? and written_at<=? or aside is not null) and path>? order by path limit ?""",
                           (*own, root_ino, since, cutoff, after, BATCH)).fetchall()
-        todo = [row for row in rows if not _private(row["path"]) or copy_records.is_moving(output, row["path"])]
+        todo = [row for row in rows if not _private(row["path"]) and not copy_records.is_moving(output, row["path"])]
         names = {row["path"]: ASIDE + uuid.uuid4().hex for row in todo if row["aside"] is None}
         with changes.checking(stop) as current:
             if current is None:
@@ -615,7 +597,8 @@ def forget_missing(db, registration, output, fd, before, stop=lambda: False):
                 try:
                     os.stat(after, dir_fd=fd, follow_symlinks=False)
                 except FileNotFoundError:
-                    missing.append((registration, after, row["ino"], row["written_at"]))
+                    if not copy_records.is_moving(output, after):
+                        missing.append((registration, after, row["ino"], row["written_at"]))
                 except OSError:
                     continue
         with db:
@@ -793,7 +776,7 @@ def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
                     left = {"not_expired": sum(left.values())} if left else {}
                 body.update(removed=done.removed, left=left, waiting=waiting(db, row["id"], output, fd))
                 if survey_due:
-                    count, folders, complete = survey(db, output, fd, stop)
+                    count, folders, complete = survey(db, output, fd, interrupted)
                     if complete:
                         body.update(unrecorded=count, unrecordedAt=at, unrecordedFolders=folders)
                     forget_missing(db, row["id"], output, fd, at - SURVEY_SECONDS, interrupted)

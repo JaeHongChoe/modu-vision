@@ -1,6 +1,5 @@
 """Independent checks of the copy folders. A setup error must never count as a reproduced finding."""
 import json
-import os
 import sqlite3
 from contextlib import closing
 from threading import Event
@@ -42,9 +41,9 @@ def change(api, run, word, version):
 
 def test_hold_committed_before_watch_rename(line, monkeypatch):
     _, project, run, share, _, _ = line
-    replace, seen = os.replace, []
+    replace, seen = copies._rename, []
 
-    def at_rename(src, dst, **kw):
+    def at_rename(src, src_dir_fd, dst, dst_dir_fd, file=None):
         if str(src).startswith(".") and str(dst).endswith("part.png"):
             with closing(sqlite3.connect(store.v2_dir(project) / decision_records.FILE, timeout=.1)) as db:
                 try:
@@ -52,13 +51,13 @@ def test_hold_committed_before_watch_rename(line, monkeypatch):
                     db.commit()
                 except sqlite3.OperationalError as error:
                     assert "locked" in str(error)
-                    return replace(src, dst, **kw)
-            replace(src, dst, **kw)
+                    return replace(src, src_dir_fd, dst, dst_dir_fd, file)
+            replace(src, src_dir_fd, dst, dst_dir_fd, file)
             seen.append((share / "out" / copies.PASS / dst).exists())
             return
-        return replace(src, dst, **kw)
+        return replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
-    monkeypatch.setattr(os, "replace", at_rename)
+    monkeypatch.setattr(copies, "_rename", at_rename)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0])
     if any(seen):
@@ -108,20 +107,20 @@ def test_reader_at_withdrawal(sorted_pass, monkeypatch):
 def test_rejection_while_enter_is_late(sorted_pass, monkeypatch):
     api, project, run, _, _, _, path = sorted_pass
     reject(api, run, project)
-    replace, began, resume, ended, seen = os.replace, Event(), Event(), Event(), []
+    replace, began, resume, ended, seen = copies._rename, Event(), Event(), Event(), []
     monkeypatch.setattr(copies, "LOCKED_SECONDS", .25)
 
-    def slow(src, dst, **kw):
-        if src == dst == path.name and not began.is_set():
+    def slow(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if dst == path.name and not began.is_set():
             began.set()
             assert resume.wait(15)
-            replace(src, dst, **kw)
+            replace(src, src_dir_fd, dst, dst_dir_fd, file)
             seen.append(path.exists())
             ended.set()
             return
-        return replace(src, dst, **kw)
+        return replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
-    monkeypatch.setattr(os, "replace", slow)
+    monkeypatch.setattr(copies, "_rename", slow)
     try:
         change(api, run, "OK", 1)
         assert began.wait(5)
