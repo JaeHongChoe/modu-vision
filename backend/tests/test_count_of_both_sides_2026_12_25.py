@@ -185,7 +185,7 @@ def test_the_kept_photo_of_a_line_is_no_part_of_the_count(sender, known_inputs, 
                 json=dict(revision=0, verdict=word)).raise_for_status()
     record = recorded(project, answer)
     first = counted(project, record)
-    assert first == gives(caught=97, observedPassMiss=int(word == "NG"), confirmedGood=int(word == "OK"))   # (``own_pass``)
+    assert first == gives(caught=97, missed=int(word == "NG"), observedPassMiss=int(word == "NG"), confirmedGood=int(word == "OK"))   # (``own_pass``)
     kept = file_of(project, sha(data))
     assert kept.read_bytes() == data
     for change in (lambda *_: None, damage, lose):

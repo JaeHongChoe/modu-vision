@@ -22,7 +22,13 @@ from backend.tests.test_field_evidence import config, confirm, inspect, opened, 
 from backend.tests.test_review_claude_drift_2026_12_22 import earn, in_pass_folder, records, reference, suspected
 from backend.tests.test_team_server import login, team  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("real_watch")
+# "line_passes": the pass path of a line, which the product does not release yet
+pytestmark = pytest.mark.usefixtures("real_watch", "line_passes")
+
+
+def stopped(reply):
+    """No pass went out: refused, or told as a re-check (what the line route answers since 2026-12-22)."""
+    return reply.status_code == 409 or reply.raise_for_status().json()["verdict"] != "합격"
 
 
 def ready(project, monkeypatch):
@@ -142,7 +148,7 @@ def test_replay_on_another_key(team, monkeypatch):  # noqa: F811
     release(api, base)
     api.cookies.clear()
     earn(project, streams[1])
-    assert send().status_code == 409
+    assert stopped(send())
     reply = send(1)
     require(reply.status_code == 409 or reply.json()["verdict"] != "합격", reply.status_code)
 
@@ -150,7 +156,7 @@ def test_replay_on_another_key(team, monkeypatch):  # noqa: F811
 def test_rotated_key(team, monkeypatch):  # noqa: F811
     _, _, _, _, send = line(team, monkeypatch)
     assert send().json()["verdict"] == "합격"
-    assert send(1).status_code == 409
+    assert stopped(send(1))
     assert send(1, "other").json()["verdict"] == "재검"
 
 
@@ -612,7 +618,7 @@ def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
     first.raise_for_status()
     assert first.json()["verdict"] == "합격" and first.json()["carriedDecision"]
     place(project)
-    assert send(part=False).status_code == 409
+    assert stopped(send(part=False))
     api.headers.update(login(api, "admin"))
     release(api, base)
     api.cookies.clear()

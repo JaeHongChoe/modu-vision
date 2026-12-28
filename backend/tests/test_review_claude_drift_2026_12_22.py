@@ -20,6 +20,7 @@ from backend.api.v2 import (
     designation, drift_gate, drift_watch as watch, field_evidence as field, history_entries, inspection, lifecycle, store,
 )
 from backend.tests import drift_seed
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_drift_2026_12_20 import (  # noqa: F401
     Unsafe, fixed_draw, held_cfg, line_client, release_body, require, shifted, verified_classifier)
@@ -30,6 +31,9 @@ from backend.tests.test_drift_watch import _operating_project, _rows, _save
 from backend.tests.test_field_evidence import config, confirm, inspect, opened, seed_catches
 from backend.tests.test_team_server import login, team  # noqa: F401
 from scripts.rebuild import simulate_drift_watch as sim
+
+# "line_passes": the pass path of a line, which the product does not release yet
+pytestmark = pytest.mark.usefixtures("line_passes")
 
 
 def defect(reason):
@@ -560,7 +564,7 @@ def test_a_refused_resend_leaves_two_records_of_the_same_part(team, monkeypatch)
     first = send().json()
     assert first["verdict"] == "합격"
     hold(project)
-    assert send().status_code == 409
+    assert send().raise_for_status().json()["verdict"] == "재검"
     headers = next(c.cell_contents for c in send.__closure__ if isinstance(c.cell_contents, dict))
     headers["Idempotency-Key"] = "line-request-again"
     second = send().json()
@@ -805,9 +809,10 @@ def test_the_line_waits_for_the_watch_of_its_own_key_and_so_does_a_resend(team, 
     with store.transaction(project) as state:
         assert watch.release(state, SimpleNamespace(state=SimpleNamespace()), NOTE, "one")
     again = infer("third.png", "third.png")
-    assert again.status_code == 409 and again.json()["code"] == "drift_collecting", again.text
+    assert again.status_code == 200 and (again.json()["verdict"], again.json()["reasons"]) == ("재검", ["drift_collecting"]), again.text
     first = next(row for row in records(project) if row.get("name") == "first.png")
     api.cookies.update(session)
+    look_line(api, base, first["decisionId"])
     confirmed = api.put(f"{base}/line-decisions/{first['decisionId']}/confirmation", json=dict(revision=0, verdict="OK"))
     assert confirmed.status_code == 200, confirmed.text
     api.cookies.clear()

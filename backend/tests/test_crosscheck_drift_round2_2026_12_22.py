@@ -29,6 +29,9 @@ from backend.tests.test_field_evidence import config, confirm, inspect, opened, 
 from backend.tests.test_review_claude_drift_2026_12_22 import drifted, earn, held_within, in_pass_folder, reference
 from backend.tests.test_team_server import login, team  # noqa: F401
 
+# "line_passes": the pass path of a line, which the product does not release yet
+pytestmark = pytest.mark.usefixtures("line_passes")
+
 
 def defect(reason):
     return pytest.mark.xfail(raises=Unsafe, strict=True, reason=reason)

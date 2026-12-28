@@ -6,6 +6,7 @@ import pytest
 
 from backend.api.v2 import decision_records as ledger, drift_watch as watch, field_evidence as field, store
 from backend.tests.drift_seed import WATCH_OFF, found
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_assistant_product_journeys import result, session, start_journey, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_drift_round3_2026_12_22 import line, place, ready
@@ -14,7 +15,8 @@ from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in,
 from backend.tests.test_review_claude_drift_2026_12_22 import earn, records, release, watching  # noqa: F401  (fixture)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("real_watch")
+# "line_passes": the pass path of a line, which the product does not release yet
+pytestmark = pytest.mark.usefixtures("real_watch", "line_passes")
 
 
 def test_a_resend_is_asked_with_the_arrival_the_record_kept(team, monkeypatch):  # noqa: F811
@@ -24,15 +26,15 @@ def test_a_resend_is_asked_with_the_arrival_the_record_kept(team, monkeypatch): 
     record, = (row for row in records(project) if row.get("name") == "first.png")
     assert record["intake"] == dict(modelId="model", input=streams[0], driftSeen=dict(held=None, holds=0))
     place(project)
-    held = send()
-    assert (held.status_code, held.json()["code"]) == (409, field.DRIFT_HOLD)
+    held = send()     # a stopped pass is told as a re-check with its reason, like every other stop of a line
+    assert (held.status_code, held.json()["verdict"], held.json()["reasons"]) == (200, "재검", [field.DRIFT_HOLD])
     api.headers.update(login(api, "admin"))
     release(api, base + "/drift/watch")
     api.cookies.clear()
     earn(project, streams[0])                 # the input is confirmed again: a new photo may pass, the old pass may not
     assert send(name="second").json()["verdict"] == "합격"
     again = send()
-    assert (again.status_code, again.json()["code"]) == (409, field.DRIFT_HOLD)
+    assert (again.status_code, again.json()["verdict"], again.json()["reasons"]) == (200, "재검", [field.DRIFT_HOLD])
 
 
 @pytest.mark.parametrize("missing", ["all", "input", "driftSeen", "modelId"])
@@ -44,7 +46,7 @@ def test_a_line_record_that_does_not_say_how_it_came_in_is_not_repeated(team, mo
     with ledger.connection(store.v2_dir(project)) as db:
         db.execute("update mes.line_requests set decision=json_remove(decision,?)", (path,))
         db.execute("update mes.decisions set body=json_remove(body,?)", (path,))
-    assert send().status_code == 409
+    assert send().raise_for_status().json()["verdict"] == "재검"
 
 
 def test_every_photo_of_a_live_folder_keeps_the_arrival_it_had(watching, monkeypatch):  # noqa: F811
@@ -170,8 +172,9 @@ def test_a_persons_pass_of_a_photo_from_an_ended_hold_stands_and_proves_nothing(
         return {name: counted[name] for name in ("confirmedGood", "auditGood", "unsampledGood", "caught", "auditCaught")}
 
     before = favourable()
+    look_line(api, base, answer["decisionId"])
     api.put(f"{base}/line-decisions/{answer['decisionId']}/confirmation",
-            json=dict(revision=0, verdict="OK", visibleMs=800, partChecked=True, note="부품을 직접 확인했습니다.")).raise_for_status()
+            json=dict(revision=0, verdict="OK", visibleMs=800)).raise_for_status()
     record, = (row for row in records(project) if row.get("name") == "first.png")
     assert (record["verdict"], record["humanVerdict"]) == ("합격", "OK")
     assert favourable() == before

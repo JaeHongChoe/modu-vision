@@ -158,12 +158,12 @@ def test_records_that_cannot_be_read_are_named_and_the_others_are_looked_at(serv
     named = [r.getMessage() for r in caplog.records if "cannot read the decision record" in r.getMessage()]
     assert sorted(named) == sorted(f"The drift watch cannot read the decision record {i}; it counts as a photo without a judgement"
                                    for i in ids)
-    # Not in the day's figures: the two that are no record and the one without a time. The one whose measurements cannot
-    # be read counts, and the day has no mean because of it (its status is "unknown" then).
+    # Not in the day's figures: the two that are no record. One with a value that cannot be read counts as a re-check on the
+    # day its row has in the ledger (``stored_values.record``), and the day has no mean because of it (status "unknown").
     day = _day(project, directory)
-    assert day["volume"] == 197 and day["inputs"]["brightness"]["mean"] is None
+    assert day["volume"] == 198 and day["inputs"]["brightness"]["mean"] is None
     _damage(directory, _odd(verdict=7), _odd(decisionId=[1]), after=len(ODD))
-    assert _day(project, directory)["volume"] == 195
+    assert _day(project, directory)["volume"] == 198
     assert server[1].get(f"/api/v2/projects/{project['id']}/drift?days=90").status_code == 200
 
 
@@ -348,24 +348,21 @@ def test_a_change_found_at_the_last_moment_keeps_the_file_out_of_the_pass_folder
     assert found and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
 
 
-def test_a_live_copy_whose_input_closes_at_the_last_check_goes_to_the_review_folder(floor, monkeypatch):  # noqa: F811
-    """The store of the watch does not answer when the copy is about to become visible: it is no pass, and it is copied
-    once."""
+def test_a_live_copy_is_no_pass_while_the_watch_does_not_answer_the_last_check(floor, monkeypatch):  # noqa: F811
+    """The store of the watch does not answer when the copy is about to become visible: nothing appears in the pass folder.
+    The photo is sorted again, and only an answer lets the pass out."""
     stand_in(monkeypatch, model_pass)
     assert allow_exception(floor.api, floor.base).status_code == 200
-    from backend.api.v2 import inspection
+    shut, asked = drift_gate.Commit.shut, []
 
-    published, silent = inspection._publish_watch_copy, []
+    def silent_at_first(self, question):
+        folders = [path for path in floor.out.glob(f"**/{PASS}/*") if path.is_file()]
+        asked.append(len(folders))
+        return True if len(asked) == 1 else shut(self, question)
 
-    def silently(*args):
-        silent.append(1)
-        with monkeypatch.context() as patch:
-            patch.setattr(drift_gate.Commit, "shut", lambda self, question: True)
-            return published(*args)
-
-    monkeypatch.setattr(inspection, "_publish_watch_copy", silently)
+    monkeypatch.setattr(drift_gate.Commit, "shut", silent_at_first)
     part = floor.copied("watch")
-    assert silent and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
+    assert len(asked) > 1 and not any(asked[:2]) and floor.files(part.run) == [(part.pid, PASS)]
 
 
 def test_a_backup_takes_the_store_of_the_watch_between_two_of_its_writes(tmp_path):
@@ -380,7 +377,7 @@ def test_a_backup_takes_the_store_of_the_watch_between_two_of_its_writes(tmp_pat
         journal = directory / (drift_gate.FILE + "-journal")
         assert journal.is_file()
         with tarfile.open(tmp_path / "backup.tar", "w") as tar:
-            withheld, _ = team_restore._archive_tree(tar, tmp_path / "site", tmp_path, "staged-")
+            withheld, *_ = team_restore._archive_tree(tar, tmp_path / "site", tmp_path, "staged-", ([], []))
         writer.execute("rollback")
     with tarfile.open(tmp_path / "backup.tar") as tar:
         names = [Path(name).name for name in tar.getnames()]

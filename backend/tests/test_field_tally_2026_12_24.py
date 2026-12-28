@@ -567,7 +567,8 @@ def test_a_second_person_and_a_settlement_on_such_a_candidate(after_a_catch):
     assert item["verdict"] == "불합격" and said(item) == (1, 1, 0, None)
     assert verdicts.unsettled(verdicts.line(item)["standing"])
     passed = settled(item, "OK")
-    assert said(passed) == ((1, 0, 1, None) if passed["humanVerdict"] == "OK" else (0, 0, 0, FIRST))
+    # The second person's defect opinion outlives the settlement: the part waits for them, and is a miss until then.
+    assert said(passed) == ((1, 0, 1, None) if passed["humanVerdict"] == "OK" else (0, 1, 0, FIRST))
     item = settled(item, "NG")
     assert (item["verdict"], item["humanVerdict"]) == ("불합격", "NG") and said(item) == (1, 1, 0, None)
 
