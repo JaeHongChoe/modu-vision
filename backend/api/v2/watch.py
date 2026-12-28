@@ -484,6 +484,10 @@ def ensure_activity(db):
         db.execute("create table input_activity(last_photo real, resumed real)")
         db.execute("insert into input_activity values(null,null)")
         db.execute("alter table snapshots add column receivedAt real")
+        # The earliest receipts knew neither activity nor pausing. Never overwrite a recorded pause.
+        if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
+            db.execute("create table watch_state(paused integer not null)")
+            db.execute("insert into watch_state values(0)")
     db.commit()
 
 
@@ -579,7 +583,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
     _ensure_publications(db)
     now = time.time()
     quiet = options["quietSeconds"]
-    floor = restored_passes.floor(db) if _with_ledger(db) else 0
+    floor = None  # no query for a listing without a new arrival
     missing = {r["name"] for r in db.execute("""select name from arrivals where done=0
                                                 union all select name from arrivals where done=2""")}
     present = {r["name"] for r in db.execute("""select name from arrivals
@@ -772,6 +776,8 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 seen = _waiting_since(row, quiet) if growing else now
                 if row and not row["done"] and row["returned"] and not atomic:
                     returned = returned or row["previous_digest"]  # it was received, and is still only one file
+                if floor is None:
+                    floor = restored_passes.floor(db) if _with_ledger(db) else 0
                 # A hard link changes the camera file's ctime. Even the next inspection must see it as old.
                 hold = lying is None or info.st_ctime_ns <= lying or bool(growing and _waiting_before_restore(row, floor))
                 kept = secure(root / SPOOL, fd, name, sig, byte_limit, link=not uses_markers and not hold) if atomic else None

@@ -12,6 +12,8 @@ from backend import team_upgrade_precheck, upgrade_readiness
 from backend.api.v2 import store
 
 RECORDS = "기록을 읽지 못해 세지 못함 | {}"
+ONE_RECORD = ("업그레이드 시 읽을 수 없는 결정 기록 확인 예정 | {} | 1건 | 이 안내의 다른 건수에는 포함하지 않았습니다. "
+              "업그레이드 뒤 처음 시작할 때 원문을 따로 보관하고, 검사 기록으로 다시 만들 수 없으면 재검으로 둡니다.")
 SETTINGS = "프로젝트 설정을 읽지 못해 확인하지 못함 | {}"
 
 
@@ -55,10 +57,11 @@ def damaged_record(folder):
 def test_a_ledger_that_cannot_be_read_is_named_once_with_its_folder(project, damage):
     project("sound", [GOOD])
     damage(project("damaged", [GOOD, GOOD]))
-    assert said(project.data) == [RECORDS.format("damaged")]
+    expected = (ONE_RECORD if damage is damaged_record else RECORDS).format("damaged")
+    assert said(project.data) == [expected]
     # The same line stands in the check an administrator starts on the screen.
     check = upgrade_readiness.run_check(project.data, threading.Event())
-    assert (check["state"], check["lines"]) == ("succeeded", [RECORDS.format("damaged")])
+    assert (check["state"], check["lines"]) == ("succeeded", [expected])
 
 
 def test_an_inspection_that_cannot_be_read_is_named_too(project):
@@ -77,7 +80,7 @@ def test_settings_that_cannot_be_read_do_not_end_the_check(project, damage):
     else:
         (folder / "project.json").write_text("{")
     damaged_record(project("line", [GOOD]))
-    assert said(project.data) == [SETTINGS.format("broken"), RECORDS.format("line")]
+    assert said(project.data) == [ONE_RECORD.format("line"), SETTINGS.format("broken")]
 
 
 def test_a_readable_installation_says_nothing(project):

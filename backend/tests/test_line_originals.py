@@ -595,19 +595,15 @@ def test_a_pass_that_people_need_again_moves_to_the_photos_that_are_protected(li
     assert all(line.original(item)["state"] == "kept" for item in (rejected, same, again))
 
 
-def test_passes_are_not_in_the_backup_and_the_restored_record_says_so(tmp_path):
+def test_passes_are_not_in_the_backup_and_the_restored_record_says_so(line, tmp_path_factory):
     from backend import team_restore
-    from backend.main import create_app
-    from backend.tests.test_api_v2 import create
-    from backend.tests.test_crosscheck_verdict import project_of
+    from backend.tests.test_line_originals_ledger import passing_at_backup
 
-    root = tmp_path / "source"
-    app = create_app(project_dir=str(root / "projects"))
-    with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
-        project = project_of(app, create(api))
-        item = record_pass(project, "a", png(100))
-        path = file_of(project, sha(png(100)))
-        assert path.parent.name == "line-passes" and path.exists()
+    tmp_path = tmp_path_factory.mktemp("backup")
+    root = line.folder.parents[3]
+    item = passing_at_backup(line, 100)
+    path = file_of(line.project, sha(png(100)))
+    assert path.parent.name == "line-passes" and path.exists()
     archive, target = tmp_path / "backup.tar.gz", tmp_path / "restored"
     team_restore.migrate(root, str(root))
     team_restore.backup(root, archive)

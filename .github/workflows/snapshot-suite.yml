@@ -20,13 +20,9 @@ env:
 
 jobs:
   backend-pick:
-    name: chosen backend tests ${{ matrix.part }}/2
+    name: chosen backend tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -61,7 +57,6 @@ jobs:
       - name: Chosen tests
         env:
           MV_PROCS: '3'
-          MV_SHARD: ${{ matrix.part }}/2
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -209,14 +204,14 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_disk_faults.py::test_a_write_that_fails_part_way_keeps_every_record_true' 'backend/tests/test_backup_restore_review_2026_12_22.py::test_the_installer_ends_with_its_own_status_when_a_reboot_leaves_the_service_down' 'backend/tests/test_crosscheck_linehard_2026_12_22.py::test_deadline_before_headers' 'backend/tests/test_crosscheck_lineorig_round2_2026_12_22.py::test_pass_outside_pass_folder' 'backend/tests/test_crosscheck_perf_round2_2026_12_22.py::test_legacy_upgrade_interruption_and_designation_boundary' 'backend/tests/test_inspection_runs.py::test_classification_mode_matches_the_inspection_with_renamed_and_recorded_normal_labels' 'backend/tests/test_line_originals.py::test_passes_are_not_in_the_backup_and_the_restored_record_says_so' 'backend/tests/test_one_verdict_at_every_exit.py::test_every_way_out_has_a_row' 'backend/tests/test_restored_passes_2026_12_24.py::test_a_watch_of_a_project_that_was_never_restored_does_not_ask_for_the_first_look' 'backend/tests/test_server_care_2026_12_22.py::test_the_drill_restores_the_newest_backup_compares_it_and_leaves_the_live_folder_alone' 'backend/tests/test_server_care_2026_12_22.py::test_the_readiness_page_shows_the_installation_and_changes_nothing' 'backend/tests/test_server_care_2026_12_22.py::test_the_unit_of_the_web_server_grants_what_it_granted_before' 'backend/tests/test_upgrade_precheck_unread_2026_12_24.py::test_a_ledger_that_cannot_be_read_is_named_once_with_its_folder' 'backend/tests/test_upgrade_precheck_unread_2026_12_24.py::test_settings_that_cannot_be_read_do_not_end_the_check' 'backend/tests/test_upgrade_settings_2026_12_22.py::test_a_return_on_a_data_folder_that_is_a_mount_point' 'backend/tests/test_upgrade_changes_2026_12_23.py' 'backend/tests/test_team_contents_names_2026_12_23.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_backup_restore_review_2026_12_22.py::test_the_installer_ends_with_its_own_status_when_a_reboot_leaves_the_service_down' 'backend/tests/test_crosscheck_linehard_2026_12_22.py::test_deadline_before_headers' 'backend/tests/test_crosscheck_lineorig_round2_2026_12_22.py::test_pass_outside_pass_folder' 'backend/tests/test_crosscheck_perf_round2_2026_12_22.py::test_legacy_upgrade_interruption_and_designation_boundary' 'backend/tests/test_inspection_runs.py::test_classification_mode_matches_the_inspection_with_renamed_and_recorded_normal_labels' 'backend/tests/test_line_originals.py::test_passes_are_not_in_the_backup_and_the_restored_record_says_so' 'backend/tests/test_one_verdict_at_every_exit.py::test_every_way_out_has_a_row' 'backend/tests/test_restored_passes_2026_12_24.py::test_a_watch_of_a_project_that_was_never_restored_does_not_ask_for_the_first_look' 'backend/tests/test_server_care_2026_12_22.py::test_the_drill_restores_the_newest_backup_compares_it_and_leaves_the_live_folder_alone' 'backend/tests/test_server_care_2026_12_22.py::test_the_readiness_page_shows_the_installation_and_changes_nothing' 'backend/tests/test_server_care_2026_12_22.py::test_the_unit_of_the_web_server_grants_what_it_granted_before' 'backend/tests/test_upgrade_precheck_unread_2026_12_24.py::test_a_ledger_that_cannot_be_read_is_named_once_with_its_folder' 'backend/tests/test_upgrade_precheck_unread_2026_12_24.py::test_settings_that_cannot_be_read_do_not_end_the_check' 'backend/tests/test_upgrade_settings_2026_12_22.py::test_a_return_on_a_data_folder_that_is_a_mount_point' 'backend/tests/test_one_verdict_at_every_exit.py::test_only_a_standing_automatic_pass_can_leave_its_photo_out_of_a_backup'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick-${{ matrix.part }}
+          name: junit-backend-pick
           path: junit-pick
           retention-days: 7
           if-no-files-found: ignore

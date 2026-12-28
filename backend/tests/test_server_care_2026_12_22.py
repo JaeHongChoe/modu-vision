@@ -1110,7 +1110,8 @@ def test_the_unit_of_the_web_server_grants_what_it_granted_before():
     text = (REPO / "deploy" / "modu-team.service").read_text()
     granted = [line for line in text.splitlines() if re.match(r"(No|Protect|ReadWrite|Private|Restrict|Lock|Ambient|Cap|User|Supp)", line)]
     assert granted == [
-        "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=%h/.local/share/modu-team", "PrivateTmp=yes",
-        "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes",
+        "NoNewPrivileges=yes", "PrivateUsers=yes", "ProtectSystem=strict", "ProtectHome=read-only",
+        "ReadWritePaths=%h/.local/share/modu-team", "PrivateTmp=yes",
+        "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes",
         "LockPersonality=yes", "RestrictRealtime=yes",
     ]

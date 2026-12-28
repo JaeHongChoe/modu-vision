@@ -1118,14 +1118,21 @@ def _snapshot(path, folder, prefix):
     with tempfile.NamedTemporaryFile(dir=folder, prefix=prefix, suffix=".sqlite") as output:
         copy = Path(output.name)
         try:
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source, \
+            # A read-only handle can leave an empty WAL and shared index on a closed store.
+            # Let SQLite close its journal normally, but allow no application writes to the source.
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as source, \
                     closing(sqlite3.connect(copy)) as target:
+                source.execute("pragma query_only=on")
                 source.backup(target)
                 use_rollback_journal(target)
         except sqlite3.DatabaseError as exc:
             if getattr(exc, "sqlite_errorcode", None) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
                 raise
             copy = None
+        finally:
+            # A full disk can interrupt the journal-mode switch. Both private handles have closed.
+            for suffix in ("-shm", "-wal", "-journal"):
+                Path(output.name + suffix).unlink(missing_ok=True)
         yield copy
 
 
