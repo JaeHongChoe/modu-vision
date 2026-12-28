@@ -129,8 +129,21 @@ def the_hold_cannot_be_read(site):
     site.monkeypatch.setattr(drift_watch, "closed_since_intake", broken)
 
 
+def no_look(site):
+    """The loop makes no look of its own, which would answer again or store what was found."""
+    site.monkeypatch.setattr(drift_watch, "tick", lambda *args, **more: None)
+
+
 def the_look_failed(site):
+    """For longer than a moment: in the first round of such a silence no file moves (``drift_watch.momentary``)."""
+    no_look(site)
+    site.monkeypatch.setitem(drift_watch._silent, drift_watch._folder_key(site.directory), 2)
     drift_gate.fail(site.directory, drift_gate.number(site.directory), "model")
+
+
+def a_change_was_found(site):
+    no_look(site)
+    drift_seed.found(site.project)
 
 
 def the_input_is_not_confirmed_any_more(site):
@@ -200,7 +213,7 @@ CASES = {
     evidence.DRIFT_HOLD: (nothing, lambda site: hold(site.project)),
     drift_watch.NO_REFERENCE: (nothing, setting(**{drift_watch.REFERENCE: None})),
     drift_watch.FAILED: (nothing, the_look_failed),
-    drift_watch.WRITING: (nothing, lambda site: drift_seed.found(site.project)),
+    drift_watch.WRITING: (nothing, a_change_was_found),
     drift_watch.COLLECTING: (nothing, the_input_is_not_confirmed_any_more),
     evidence.REENTRY_REASON: (judged_after_the_second_designation, the_new_sample_is_incomplete_again),
     model_binding.REASON: (nothing, lambda site: weights(site.project).write_bytes(b"other files")),

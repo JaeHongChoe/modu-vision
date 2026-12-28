@@ -750,33 +750,34 @@ def _window(directory, model_id, start, size=WINDOW, stream=None):
     with decision_records.connection(directory) as db:
         ordered(db, directory)
         # The records of the model, and those that name none, each newest first and read only as far as the window goes.
-        cursor = heapq.merge(*(db.execute(
+        # Closed before the connection: a reading broken off at a full window would keep the ledger locked behind it.
+        with closing(heapq.merge(*(db.execute(
             "select o.seq,o.id,d.body from mes.drift_order o cross join mes.decisions d on d.id=o.id "
             f"where o.model {named} {'' if stream is None else 'and o.stream=:stream '}and o.seq>:first and o.aside=0 "
             "and case when json_valid(d.body) then coalesce(json_extract(d.body,'$.trial'),0)=0 "
             "and json_extract(d.body,'$.verdict') is not '건너뜀' "
             "and coalesce(json_extract(d.body,'$.sorting'),0)=0 else 1 end order by o.seq desc",
             dict(model=model_id, stream=stream, first=start["seq"] or 0)) for named in ("=:model", "is null")),
-                             key=lambda row: -row[0])
-        for seq, identifier, body in cursor:
-            row = _as_record(identifier, body)
-            if row is None:
-                skipped += 1
-                continue
-            if boundary is not None:
-                received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
-                if (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary:
+                                 key=lambda row: -row[0])) as cursor:
+            for seq, identifier, body in cursor:
+                row = _as_record(identifier, body)
+                if row is None:
+                    skipped += 1
                     continue
-            decision_records.restore_sorting(row, directory, modes)
-            if row.get("sorting"):
-                continue
-            latest = latest or row.get("time")
-            if ledger_call(row) is None:
-                skipped += 1
-                continue
-            rows.append(dict(row, seq=seq))
-            if len(rows) >= size:
-                break
+                if boundary is not None:
+                    received = row.get("receivedAt", field_evidence.assigned(row).get("receivedAt"))
+                    if (received if received is not None else datetime.fromisoformat(row["time"]).timestamp()) <= boundary:
+                        continue
+                decision_records.restore_sorting(row, directory, modes)
+                if row.get("sorting"):
+                    continue
+                latest = latest or row.get("time")
+                if ledger_call(row) is None:
+                    skipped += 1
+                    continue
+                rows.append(dict(row, seq=seq))
+                if len(rows) >= size:
+                    break
     return rows, skipped, latest
 
 

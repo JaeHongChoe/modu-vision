@@ -320,6 +320,8 @@ def test_second_process_during_rename(watching, monkeypatch):  # noqa: F811
             published.append(watch.held(store.read_state(project), "model"))
         return rename(source, dest, **kwargs)
 
+    from backend.api.v2 import live_copies
+    monkeypatch.setattr(live_copies, "LOCKED_SECONDS", 60)   # the second process takes longer than a folder may
     monkeypatch.setattr(os, "rename", racing)
     result = api.post(run + "/copy", json={"folder": "sorted"})
     assert result.status_code in (200, 409), result.text

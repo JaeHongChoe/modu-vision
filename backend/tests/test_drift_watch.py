@@ -3,6 +3,9 @@ automatic-pass gate (safe direction only), the routes, and persistence across re
 import json
 import math
 import random
+import sqlite3
+import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -363,6 +366,19 @@ def test_a_shifted_stream_holds_automatic_pass_and_an_unshifted_one_does_not(ser
     watch.tick(directory, force=True)
     shown = api.get(base).json()
     assert shown["state"] == "held" and shown["recovered"] is True and shown["level"] == 0
+
+
+def test_a_look_that_ends_at_a_full_window_leaves_the_ledger_free(tmp_path, monkeypatch):
+    """The reading stops at the last photo of the window. Nothing of it may stay open behind the closed connection: the
+    ledger would be locked for the notice of this very look and for every inspection."""
+    _save(tmp_path, _rows(21, "none", 250))
+    left = []
+    monkeypatch.setattr(sys, "unraisablehook", left.append)
+    assert len(watch.window(tmp_path, "active", None)) == watch.WINDOW
+    with closing(sqlite3.connect(tmp_path / ledger.FILE, timeout=0, isolation_level=None)) as other:
+        other.execute("begin exclusive")
+        other.execute("rollback")
+    assert not left, left
 
 
 def test_a_caution_warns_and_holds_only_when_configured(server, request):  # noqa: F811
