@@ -1521,10 +1521,14 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
 
 def _follow_word(db, project, item, out, acted):
     """The record's word on its picture, and what that takes back elsewhere: repeats of a pass on the same picture
-    and the passes people gave to it."""
+    and the passes people or a model gave to it."""
     pixels = keep_line_word(db, item, out, acted)
-    if pixels and _queue_unsupported(db, project, None, None, pixels, None, lambda: _deleted(project)):
-        _queued(project)
+    if pixels:
+        from . import live_copies
+
+        if _queue_unsupported(db, project, None, None, pixels, None, lambda: _deleted(project)):
+            _queued(project)
+        live_copies.line_word_changed(project, db, pixels)
 
 
 def settle_line(db, project, item, *, deleted=(), contradicted=False, alert=True, source=None, task=None):

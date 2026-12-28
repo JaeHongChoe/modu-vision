@@ -100,3 +100,28 @@ def test_files_replaced_during_the_rename_are_found_in_the_next_round(sorted_pas
     copies._compare_at[key] = time.monotonic() + 3600, copies._compare_at[key][1]
     again(project)
     assert held.exists() and not path.exists()
+
+
+def test_a_line_rejection_withdraws_the_model_pass_of_its_picture_before_the_next_round(sorted_pass):  # noqa: F811
+    import hashlib
+
+    from backend.api.v2 import inspection, line_inference
+    from backend.tests.test_crosscheck_paths import until
+
+    api, project, run, share, _, _, path = sorted_pass
+    api.post(run + "/copy", json={"folder": "검사"}).raise_for_status()
+    exported, = [copy for copy in (share / "out").glob("*/합격/*.png")]
+    base = run.split("/inspections/")[0]
+    data = path.read_bytes()
+    line_inference.record_line(project, dict(
+        decisionId="line-1", source="api", project=project["id"], time="2026-12-23T00:00:00+00:00", modelId="model",
+        modelVersion=None, policyVersion=None, name="line.png", photoHash=hashlib.sha256(data).hexdigest(),
+        linePixels=inspection.carry.pixel_identity(data),
+        overrideHistory=[], policy={}, regions=[], reasons=["low_confidence"], verdict=copies.REVIEW, fieldScoreValid=True,
+        modelVerdict="REVIEW"), data=data, region_revision=None, wait_limit=None, deadline=None, answering=False)
+    far_from_due(project)
+    assert path.exists() and exported.exists()
+    api.put(base + "/line-decisions/line-1/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
+    until(lambda: not path.exists() and not exported.exists(), 10)
+    for copy in (path, exported):
+        assert (copy.parents[1] / copies.REVIEW / copy.name).read_bytes() == data

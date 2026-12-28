@@ -1695,6 +1695,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
                     change.pop("seen", None)
         answer = dict(_told_a_person(request, project, state, db, item), revision=len(history),
                       notStored=sent if body.verdict == "NG" else [])
+    inspection.after_decision(project)
     if event.get("event") != "undo":   # after one's own undo the record is undecided again: a claim taken for it stays
         _claim_ends(project, state, decision_id, user)
     return answer
@@ -1763,6 +1764,7 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
                                             task=project.get("task"))
         repeats.store_line(db, project, item, out, alert=returned is not None, was_pass=was_pass)
         answer = _told_a_person(request, project, state, db, item)
+    inspection.after_decision(project)
     _claim_ends(project, state, decision_id, event["actor"])
     return answer
 

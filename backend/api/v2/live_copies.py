@@ -1495,6 +1495,25 @@ def _names(output, snapshot):
     return found
 
 
+def line_word_changed(project, db, pixels):
+    """A line decision is durable with the withdrawal of every affected pass copy on this picture.
+
+    An inspection calls take_back with its own run and photo. The line has no inspection to call it for.
+    Only the indexed picture is read here. The folder is contacted after the commit, by after_decision.
+    """
+    copies = _listed(db, "pixels=? and (label=? or entering=1 or label is null)", (pixels, PASS))
+    if not copies:
+        return
+    state, answers = _settings(project), {}
+    for copy in copies:
+        key = copy["run"], copy["pid"]
+        if key not in answers:
+            answers[key] = verdict_now(project, db, state, *key)
+        now = answers[key]
+        if now.label != PASS and _queue(db, copy, now, now.why or "decision_changed", "server", compared=True):
+            _wait_for(project)
+
+
 def _same_picture(db, body, run, pid):
     try:
         pixels = json.loads(body).get("pixels")
