@@ -136,7 +136,15 @@ def evaluated(project, task, scores):
         pretrainedWeights=dict(used=True, reason=None))))
     if task == "segmentation":
         segmentation_runtime.evaluate(root, recipe, threading.Event())
-    digest = model_manifests.freeze(project, dict(photos={}, labels=[]), {})
+    originals = {}
+    if task == "detection":
+        for path, boxes, split, pid, name in listed:
+            source = Path(path)
+            row = dict(id=pid, revision=1, name=name, file=name, sha256=store.sha256_file(source), width=32, height=32,
+                       reviewed=True, split=split, boxes=boxes)
+            model_manifests.preserve(project, row, source=source)
+            originals[pid] = row
+    digest = model_manifests.freeze(project, dict(photos=originals, labels=classes), {})
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done", signature="s", manifestDigest=digest,
                       splitCounts=dict(val=len(listed), test=0))

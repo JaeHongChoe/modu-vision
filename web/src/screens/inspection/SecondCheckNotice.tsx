@@ -4,11 +4,7 @@ import { useApi, type InspectionRow, type InspectionRun } from '../../api';
 import { Button } from '../../components/Button';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import {
-  decisionStatus,
-  rowVerdict,
-  secondCheckText,
-} from '../../domain/inspection';
+import { decisionStatus, rowVerdict, secondCheckText } from '../../domain/inspection';
 import { common, inspection as M } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { reviewLeft as RL } from '../../messages.reviewleft';

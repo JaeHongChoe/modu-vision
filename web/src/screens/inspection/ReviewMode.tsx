@@ -601,7 +601,9 @@ export function ReviewMode({
     ? ''
     : view
       ? viewUrl(row.id, 'base', false, view.photoContent)
-      : view === undefined && tiled ? '' : shown(row, view === null && showOverlay ? 'lines' : false, urls, ask);
+      : view === undefined && tiled
+        ? ''
+        : shown(row, view === null && showOverlay ? 'lines' : false, urls, ask);
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
@@ -1778,7 +1780,8 @@ export function ReviewImage({
               tileSize: view.tileSize,
               maxLevel: view.maxLevel,
             },
-            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, false, view.photoContent),
+            url: (t) =>
+              viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, false, view.photoContent),
           }
         : null,
     [view, viewUrl, row.id],
@@ -1812,7 +1815,10 @@ export function ReviewImage({
       src={src}
       paintSrc={paint}
       paintTile={
-        paint ? (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, true, view.photoContent) : undefined
+        paint
+          ? (t) =>
+              viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, true, view.photoContent)
+          : undefined
       }
       baseLongSide={view.baseLongSide}
       tiles={tiles}

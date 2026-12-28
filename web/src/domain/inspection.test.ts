@@ -1246,7 +1246,7 @@ it('두 번째 사람을 기다리는 합격은 그 표시를 받은 사람에�
 
 it('머리글의 수는 그 문장이 말하는 사진의 수다', () => {
   expect(runReviewLead(run({ needsReviewCount: 1, reviewCount: 6 }), [])).toBe(
-    '목록에서 사진별 재검토 사유를 확인하십시오. 재검 6장 가운데 1장은 다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
+    '6장을 확인해야 합니다. 이 중 1장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. 다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
   );
   expect(runReviewLead(run({ needsReviewCount: 6, reviewCount: 6 }), [])).toBe(
     '사진 6장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. 다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
@@ -1255,8 +1255,9 @@ it('머리글의 수는 그 문장이 말하는 사진의 수다', () => {
     run({ needsReviewCount: 3, invalidatedReviewCount: 1, reviewCount: 6 }),
     [],
   );
-  expect(mixed).toContain('그 밖의 사진 2장을 다시 판정해야 합니다.');
-  expect(mixed).toContain('재검 6장 가운데 3장은');
+  expect(mixed).toContain('6장을 확인해야 합니다.');
+  expect(mixed).toContain('사진 1장을 온전히 읽지 못해');
+  expect(mixed).toContain('이 중 2장을 다시 판정해야 합니다.');
 });
 
 it('재검토 사유가 섞였거나 아직 다 읽지 않았으면 전체 사유를 단정하지 않는다', () => {

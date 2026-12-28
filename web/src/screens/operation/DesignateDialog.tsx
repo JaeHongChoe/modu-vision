@@ -309,7 +309,9 @@ function Body({
     differentCandidate ||
     heldOutWarning ||
     filesChanged ||
-    notUpright || filesWarning || unreadWarning ||
+    notUpright ||
+    filesWarning ||
+    unreadWarning ||
     blocked
       ? null
       : forecast.data?.modelUse;
@@ -353,7 +355,9 @@ function Body({
                 ? record.evaluationFilesTitle(files)
                 : preview.warning === 'no_defect_comparison'
                   ? noneTitle
-                  : unreadWarning ? M.dialog.unreadTitle : null;
+                  : unreadWarning
+                    ? M.dialog.unreadTitle
+                    : null;
   const candidateLocations = preview.candidateMisses?.missedLocations ?? 0;
   const fieldMiss = (fieldResult?.missed ?? 0) > 0;
   const missedSummary =
@@ -379,31 +383,35 @@ function Body({
               : R2.verdictMissed(candidateMissed, needsReason)
         : preview.warning === 'missed_locations'
           ? R2.verdictLocations(candidateLocations)
-          : unreadWarning ? M.dialog.unreadBody : heldOutWarning || filesChanged
-            ? filesChanged
-              ? filesChangedText
-              : heldOut
-            : notUpright && reevaluate
-              ? `${record.reevaluateWhy(reevaluate)} ${M.dialog.notUprightReason}`
-              : filesWarning && files
-                ? record.evaluationFiles(files)
-                : preview.warning === 'no_defect_comparison'
-                  ? failed
-                    ? noneBody
-                    : R2.verdictNone
-                  : sorting || (preview.candidateTest?.missed ?? 0) > 0
-                    ? null
-                    : changed
-                      ? regionHold
-                        ? null
-                        : region.status.checkArea
-                      : holdNotice
-                        ? null
-                        : forecast.isFetching
-                          ? region.status.loading
-                          : forecast.isError
-                            ? region.status.failed
-                            : use ? null : R2.verdictOk;
+          : unreadWarning
+            ? M.dialog.unreadBody
+            : heldOutWarning || filesChanged
+              ? filesChanged
+                ? filesChangedText
+                : heldOut
+              : notUpright && reevaluate
+                ? `${record.reevaluateWhy(reevaluate)} ${M.dialog.notUprightReason}`
+                : filesWarning && files
+                  ? record.evaluationFiles(files)
+                  : preview.warning === 'no_defect_comparison'
+                    ? failed
+                      ? noneBody
+                      : R2.verdictNone
+                    : sorting || (preview.candidateTest?.missed ?? 0) > 0
+                      ? null
+                      : changed
+                        ? regionHold
+                          ? null
+                          : region.status.checkArea
+                        : holdNotice
+                          ? null
+                          : forecast.isFetching
+                            ? region.status.loading
+                            : forecast.isError
+                              ? region.status.failed
+                              : use
+                                ? null
+                                : R2.verdictOk;
   return (
     <form
       className="modal-in"

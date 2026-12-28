@@ -65,12 +65,11 @@ for (const [width, height] of [
     await expect(dialog).not.toContainText(/놓친 불량 0장|0장 놓침/);
     await look('unread-choice');
     // 사유 없이는 지정하지 않는다.
-    await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
-    await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toHaveAttribute(
-      'aria-invalid',
-      'true',
-    );
-    await expect(dialog).toContainText('지정 사유를 적으십시오.');
+    await expect(
+      dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+    ).toBeDisabled();
+    await dialog.getByRole('button', { name: '지정 사유를 두 글자 이상 적으십시오.' }).click();
+    await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toBeFocused();
     await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
     await expect(
       dialog.getByText(/서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오/),

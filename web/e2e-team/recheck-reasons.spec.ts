@@ -48,6 +48,16 @@ async function upload(page: Page, path: string, name: string, data: string) {
   );
 }
 
+async function look(page: Page, photo: string) {
+  const status = await page.evaluate(async (path) => {
+    const response = await fetch(`/api/v2${path}/image?view=${Date.now()}`);
+    await response.arrayBuffer();
+    return response.status;
+  }, photo);
+  expect(status).toBe(200);
+  await page.waitForTimeout(600);
+}
+
 async function login(page: Page, username: string, password: string) {
   await page.goto('/');
   await page.getByLabel('로그인 아이디').fill(username);
@@ -56,7 +66,7 @@ async function login(page: Page, username: string, password: string) {
 }
 
 const UNDONE = '사람의 확정을 되돌린 사진이므로 다시 판정합니다.';
-const WAITS = '한 사람이 합격으로 판정했습니다. 다른 사람이 확인할 때까지 재검입니다.';
+const WAITS = '합격 의견을 냈습니다 · 두 번째 확인을 기다립니다';
 
 test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검인지 말한다', async ({
   page,
@@ -138,6 +148,7 @@ test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검
     };
 
     await test.step('되돌린 합격: 목록과 한 장씩 확인이 되돌렸다고 말한다', async () => {
+      await look(page, run + '/photos/1');
       expect((await pass(0)).status).toBe(200);
       const query = new URLSearchParams({ revision: '1', policyRevision });
       expect((await send(page, `${run}/photos/1/decision?${query}`, 'DELETE')).status).toBe(200);
@@ -148,14 +159,17 @@ test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검
       await expect(side).toContainText('처음 재검한 이유');
     });
     await test.step('다시 말한 합격: 무엇을 기다리는지 먼저 말한다', async () => {
+      await look(page, run + '/photos/1');
       expect((await pass(2)).status).toBe(200);
       await open();
       await expect(row).not.toContainText(UNDONE);
       await row.getByRole('button').first().click();
       await expect(side).toContainText(WAITS);
-      await expect(side).toContainText('처음 재검한 이유');
+      await expect(side).not.toContainText('확정함:');
+      await expect(side).toContainText('재검으로 온 이유');
       await expect(status).toContainText('두 사람 확인 대기');
-      await expect(status).toContainText('의견이 갈리면 재검으로 남습니다.');
+      await expect(status).toContainText('두 번째 확인은 다른 사람이 해야 하므로');
+      await expect(side.getByRole('checkbox', { name: '모델이 본 곳 표시' })).not.toBeChecked();
     });
     await test.step('아직 두 번째로 확인할 수 있는 사람에게는 평소의 재검이다', async () => {
       await second.goto(`/p/${id}/operate/inspect/${sent.value.id}`);
@@ -163,6 +177,7 @@ test('되돌린 확정과 두 번째 사람을 기다리는 합격은 왜 재검
       await expect(second.locator('body')).not.toContainText(UNDONE);
       await second.getByRole('button', { name: '확인 시작', exact: true }).click();
       await expect(second.locator('.review-side')).toBeVisible();
+      await expect(second.getByRole('checkbox', { name: '모델이 본 곳 표시' })).toHaveCount(0);
       for (const hidden of [UNDONE, WAITS, '당시 판정'])
         await expect(second.locator('.review-side')).not.toContainText(hidden);
     });

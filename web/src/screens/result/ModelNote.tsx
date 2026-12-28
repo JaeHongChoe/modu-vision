@@ -126,7 +126,8 @@ export function ModelNote({
   const canOffer = !activeId || newer !== undefined;
   const forbidden = readiness?.forbidden ?? false;
   const refusal = activeId ? newerRefusal : usedRefusal;
-  const refused = !!refusal || (!activeId && forbidden);
+  const spatial = project.task === 'location' || project.task === 'segmentation';
+  const refused = !!refusal || (!activeId && spatial && forbidden);
   const canStart = canOffer && canOperate && !blocked && !refused;
   // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
   // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.

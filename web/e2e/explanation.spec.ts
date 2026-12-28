@@ -152,9 +152,7 @@ test.describe('모델이 본 곳', () => {
     await expect(heading).toContainText('No. 10');
   });
 
-  test('재검 화면: 모델의 답과 관계없이 다음 사진은 표시 없이 열린다', async ({
-    page,
-  }) => {
+  test('재검 화면: 모델의 답과 관계없이 다음 사진은 표시 없이 열린다', async ({ page }) => {
     const open = async () => {
       await page.goto('/p/recent-screw/operate/inspect?fake=fast&record=auto-pass-open');
       await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });

@@ -11,7 +11,7 @@ from backend.api.v2 import (
     carried, decision_records, explanation_access, explanations, image_cache, inspection, line_answers, model_binding, store,
 )
 from backend.engine import project_labelsets
-from backend.tests.test_api_v2 import png, server  # noqa: F401
+from backend.tests.test_api_v2 import png, save_good_label, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, inspected
 from backend.tests.test_crosscheck_explain_round2_2026_12_22 import local_cache, same_photo  # noqa: F401
 from backend.tests.test_crosscheck_verdict import decide, project_of
@@ -296,7 +296,7 @@ def test_reads_say_what_is_missing_and_write_nothing(server, monkeypatch):  # no
     project_labelsets.activate_labelset(root, selected)
     api.get(base).raise_for_status()   # a read answers for the new selection without storing it
     assert selected not in (root / "project.json").read_text()
-    api.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(api, base, "OK").raise_for_status()
     assert selected in (root / "project.json").read_text()
     kept = (root / "labelsets.json").read_bytes()
     (root / "labelsets.json").unlink()
@@ -327,7 +327,7 @@ def test_outsiders_do_not_learn_that_a_project_is_incomplete(team, monkeypatch):
     other = join(app, owner, base, "inspector")
     root = Path(project["project_dir"])
     project_labelsets.activate_labelset(root, project_labelsets.create_labelset(root, "검토용")["id"])
-    owner.patch(base, json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(owner, base, "OK").raise_for_status()
     (root / "labelsets.json").unlink()
     assert other.get(base).json()["code"] == owner.get(base).json()["code"] == "project_incomplete"
     with store.transaction(project) as state:
