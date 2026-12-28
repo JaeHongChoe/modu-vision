@@ -126,7 +126,12 @@ def test_masks(server):
         reviewed=True,
         strokes=[dict(kind="brush", cls="pit", points=[[80, 80]], diameter=3)],
     )
-    api.put(mask, json=body).raise_for_status()
+    changed = api.put(mask, json=body)
+    changed.raise_for_status()
+    pixels = changed.json()["photo"]["defectPixels"]
+    assert pixels == api.get(path + "/photos").json()["items"][0]["defectPixels"]
+    # The default edit starts from an empty mask. Only the brush tip remains.
+    assert pixels == {"pit": 9}
     assert api.put(mask, json=body).status_code == 409
     assert api.get(mask, params={"expectedRevision": 0}).status_code == 409
     assert api.get(mask, params={"expectedRevision": 1}).status_code == 200
@@ -193,7 +198,7 @@ def test_engine_journey(daemon):
     files = [item for i in range(20) for item in sample(i)]
     job = api.post(path + "/imports", files=files).json()
     assert wait(api, pid, job["id"])["state"] == "done"
-    started = api.post(path + "/training", json={"speed": "fast"})
+    started = api.post(path + "/training", json={"speed": "fast", "confirmations": ["pretrained_required"]})
     assert started.status_code == 202, started.text
     wait(
         api,
@@ -265,9 +270,9 @@ def test_engine_journey(daemon):
                                            cwd=directory, encoding="utf-8", timeout=60)
         assert json.loads(external) == {
             "regions": pred["regions"], "verdict": pred["verdict"],
-            "trial": True, "trialNotice": "시험 검사 · 현장 판정 아님",
+            "trial": True, "trialNotice": "비운영 검사 · 현장 판정 아님",
         }
-    again = api.post(path + "/training", json={"speed": "precise"}).json()
+    again = api.post(path + "/training", json={"speed": "precise", "confirmations": ["pretrained_required"]}).json()
     api.post(path + "/jobs/" + again["id"] + "/cancel").raise_for_status()
     assert wait(api, pid, again["id"])["state"] == "stopped"
 
@@ -296,7 +301,7 @@ def test_default_gpu_admission_and_training(daemon):
     preflight = api.post(path + "/training/preflight", json={})
     assert preflight.ok and preflight.json()["status"] == "fits", preflight.text
     print(preflight.json())
-    started = api.post(path + "/training", json={})
+    started = api.post(path + "/training", json={"confirmations": ["pretrained_required"]})
     assert started.status_code == 202, started.text
     job = wait(api, pid, started.json()["id"], timeout=480, while_moving=True)
     assert job["state"] == "done", job
@@ -343,13 +348,20 @@ def test_erase_last_area_needs_explicit_good_confirmation(server):
     job = api.post(path + "/imports", files=sample(1)).json()
     assert wait(api, pid, job["id"])["state"] == "done"
     photo, = api.get(path + "/photos").json()["items"]
+    stroke = dict(kind="brush", cls="pit", points=[[80, 80]], diameter=3)
+    added = api.put(photo["maskUrl"], json=dict(
+        revision=photo["revision"], base="current", reviewed=True, strokes=[stroke],
+    )).json()["photo"]
+    assert added["defectPixels"] == {"pit": 35 * 35 + 9}
     erase = dict(kind="rectangle", cls=None, points=[[0, 0], [95, 95]])
-    body = dict(revision=photo["revision"], base="current", reviewed=True, strokes=[erase])
+    body = dict(revision=added["revision"], base="current", reviewed=True, strokes=[erase])
     removed = api.put(photo["maskUrl"], json=body).json()
+    assert removed["photo"]["defectPixels"] == {}
     assert removed["photo"]["reviewed"] is False
     assert removed["counts"]["roleCounts"] == dict(good=0, defect=0, unreviewed=1)
     saved = api.put(photo["maskUrl"], json={
         **body, "revision": removed["photo"]["revision"], "strokes": []
     }).json()
     assert saved["photo"]["reviewed"] is True
+    assert saved["photo"]["defectPixels"] == {}
     assert saved["counts"]["roleCounts"] == dict(good=1, defect=0, unreviewed=0)

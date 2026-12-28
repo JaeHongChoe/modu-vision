@@ -177,7 +177,7 @@ def test_cancel_after_last_batch_skips_validation_and_checkpoint(tmp_path):
     callback = AbortAfterStep()
     trainer = UnifiedAutoMLTrainer(
         task="segmentation", dataset_path=data, output_dir=tmp_path / "model",
-        device="cpu", callback=callback, config_overrides={"epochs": 1, "image_size": 64},
+        device="cpu", callback=callback, config_overrides={"epochs": 1, "image_size": 64, "pretrained": False},
     )
     callback.trainer = trainer
     result = trainer.train(job_id="cancel_final_batch")
