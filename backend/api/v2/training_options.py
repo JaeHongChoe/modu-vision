@@ -14,6 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.engine import model_files
 from backend.engine.dense_backbones import BACKBONES
 from backend.engine.anomalib_recipes import RECIPES as ANOMALY_RECIPES
 from backend.engine.training_recipes import SOURCES
@@ -755,7 +756,8 @@ def compare(request, project, models, split=None, policy_snapshot=None):
             # Scores belong to the pixels the model saw and to what may pass under them.
             cache_key += "-region-" + inspection_region.digest_of(region)
         # Scores belong to the model files that gave them. Where these cannot be named the key does not say so.
-        files = model_binding.fingerprint(project, model) if project.get("models_dir") else None
+        before = model_files.digests(model_binding.folder(project, model)) if project.get("models_dir") else None
+        files = model_files.digest_of(before or {})
         if files:
             cache_key += "-files-" + files
         if project.get("models_dir") and (Path(project["models_dir"]) / model / "patch.onnx").is_file():
@@ -779,10 +781,11 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                 cached["reviewThresholdOverride"] = override
             if at_saved_criterion:
                 cached["classificationCriterion"] = criterion
-            if files and not model_binding.matches(project, model, files):
-                from backend.engine import model_files
+            now = files and model_binding.after_measuring(project, model, before)
+            if files and not now:
                 raise model_files.changed_during_evaluation()
-            if isinstance(kept, dict) and (files or not project.get("models_dir")):
+            # Not kept when the score had to make the stored evaluation first: the key names the files without it.
+            if isinstance(kept, dict) and (files or not project.get("models_dir")) and now == files:
                 with store.edit_job(project,model) as entry:
                     entry.setdefault("comparisonScores", {})[cache_key] = cached
         if at_saved_criterion:

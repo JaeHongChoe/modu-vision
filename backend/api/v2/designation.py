@@ -954,10 +954,12 @@ def classification_training(project, state, model_id, entry):
                           evaluation=summarize(project, trained, saved))
     from . import classification_assessment
     same_role = bool(record.get("normal") and record["normal"] == record["designationNormal"])
-    if same_role and type(missed) is int and missed >= 0:
+    # The selection count belongs to the good class of then. After another choice the scores are replayed under
+    # today's class, or the validation answer stays unknown. Where nobody recorded that class, the miss stays known.
+    if record and not same_role:
+        missed = None
+    if type(missed) is int and missed >= 0:
         record["validationMissed"] = missed
-    # The selection count belongs to the earlier good class. Replay the scores
-    # under today's class or leave the validation answer unknown.
     assessment = classification_assessment.read(project, state, model_id, entry)
     if assessment:
         val = assessment.facts("val")
@@ -965,7 +967,7 @@ def classification_training(project, state, model_id, entry):
         record["validationMissed"] = val["missed"] if val else None
         # Retain the stricter warning measured by the selection job even if no
         # score survived. Never publish absence of evidence as a measured zero.
-        errors = [n for n in (missed if same_role else None, (val or {}).get("misclassifiedDefects")) if type(n) is int and n >= 0]
+        errors = [n for n in (missed, (val or {}).get("misclassifiedDefects")) if type(n) is int and n >= 0]
         record["validationMisclassifiedDefects"] = max(errors, default=None)
         measured = assessment.facts(saved.get("split"))
         if same_role and (measured is not None or saved.get("split") != "test" or not assessment.unavailable(entry)):

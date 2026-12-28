@@ -4379,14 +4379,11 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
             from backend.engine.getitune_runtime import classifier
             model = classifier(model_id, Path(project["models_dir"])) if project["task"] == "classification" else None
             files = _files_to_measure(model)
-            root = model_binding.folder(project, model_id)
-            read = None if files else model_files.digests(root)
+            before = files.digests if files else model_files.digests(model_binding.folder(project, model_id))
             scores = training_options._score(request, project, [model_id], "test", state, bound=model,
                                               limits=limits)["models"][0]
-            measured = files and files.digest
-            if files is None:
-                measured = model_files.digest_of(read or {})
-            if not model_binding.matches(project, model_id, measured):
+            measured = model_binding.after_measuring(project, model_id, before)
+            if measured is None:
                 raise model_files.changed_during_evaluation()
     # Coverage counts successfully scored inputs. Keep failures identifiable even on a large
     # cohort where the remaining photos would otherwise clear the 90% ranking threshold.

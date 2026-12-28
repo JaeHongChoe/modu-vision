@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -176,6 +177,56 @@ def test_the_comparison_key_names_the_good_role(two, monkeypatch):
         state.update(normal_label="NG", normalRevision=2)
     training_options.compare(None, here, [WHOLE])
     assert set(store.job_entry(here, WHOLE)["comparisonScores"]) > keys
+
+
+def scored(here, task, monkeypatch, *, another):
+    """Scoring a candidate of a search first makes the stored evaluation that it has not had yet."""
+    root = Path(here["models_dir"]) / WHOLE
+    evidence = root / model_files.EVIDENCE[task]
+    body = evidence.read_bytes()
+    evidence.unlink()
+
+    def score(*_a, **_kw):
+        evidence.write_bytes(body)
+        if another:
+            (root / "exchanged.onnx").write_bytes(b"replacement")
+        return {"models": [None if "bound" in _kw else dict(modelId=WHOLE)]}
+
+    monkeypatch.setattr(training_options, "_score", score)
+    return root
+
+
+@pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
+@pytest.mark.parametrize("another", [False, True], ids=["evaluation only", "another file too"])
+def test_the_first_comparison_of_a_candidate_makes_its_evaluation(two, monkeypatch, task, another):
+    _, _, here = two(task)
+    scored(here, task, monkeypatch, another=another)
+    if another:
+        with pytest.raises(ApiV2Error) as refused:
+            training_options.compare(None, here, [WHOLE])
+        assert refused.value.code == "evaluation_files_changed"
+        assert not store.job_entry(here, WHOLE).get("comparisonScores")
+        return
+    assert training_options.compare(None, here, [WHOLE])["models"]
+    # The score names the files without the evaluation, so it is not kept. The next one is.
+    assert not store.job_entry(here, WHOLE).get("comparisonScores")
+    training_options.compare(None, here, [WHOLE])
+    assert len(store.job_entry(here, WHOLE)["comparisonScores"]) == 1
+
+
+@pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
+@pytest.mark.parametrize("another", [False, True], ids=["evaluation only", "another file too"])
+def test_the_first_new_evaluation_of_a_candidate_makes_its_stored_one(two, monkeypatch, task, another):
+    _, _, here = two(task, with_test=True)
+    root = scored(here, task, monkeypatch, another=another)
+    request = SimpleNamespace(headers={}, state=SimpleNamespace())
+    if another:
+        with pytest.raises(ApiV2Error) as refused:
+            routes._reevaluate(request, here, WHOLE)
+        assert refused.value.code == "evaluation_files_changed" and not store.job_entry(here, WHOLE).get("evaluations")
+        return
+    report = routes._reevaluate(request, here, WHOLE)
+    assert report[model_binding.EVALUATED] == model_files.fingerprint(root)
 
 
 def test_no_candidate_zero_after_a_role_change(two, monkeypatch):

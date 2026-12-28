@@ -123,6 +123,14 @@ def _finish(project, model_id, *, designating=False):
         _finish_detection(project, model_id)
 
 
+def after_measuring(project, model_id, before):
+    """The identity of the model now that it was measured, or None when it is not the model that the measurement began
+    with. ``before``: the digests of its files then. Scoring a candidate of a search first makes the stored evaluation
+    that it has not had yet: one more file of the same model."""
+    now = model_files.digests(folder(project, model_id))
+    return model_files.digest_of(now) if model_files.agree(before, now) else None
+
+
 def finish_evaluation(project, model_id):
     """Before the stamp of the folder is taken for a photo: a model without a recorded identity gets its evaluation
     now, so that writing it does not look like a change of the model."""
