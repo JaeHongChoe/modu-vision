@@ -2630,7 +2630,22 @@ def follow_training(request, project, job_id):
     from backend.api.routes_training import training_job_manager
     # Keep only the project scope, never the original upload, cookies or credentials.
     scoped = training_history._scoped(inspection.project_request(request.app, project), project)
-    training_job_manager.observe_training(job_id, lambda: record_training(scoped, project, job_id))
+    def publish():
+        # Legacy checkpoint lookup and evaluation read their roots from context variables.
+        # A worker or restart runs without the middleware that normally sets them.
+        from backend.contracts.context import current_project_context
+        from backend.engine.annotation_storage import (set_request_annotation_root, set_request_project_root,
+                                                       set_request_shared_scope)
+        from backend.engine.dataset_loaders import set_request_split_root
+        current_project_context.set(scoped.state.project_context)
+        set_request_project_root(Path(project["project_dir"]))
+        set_request_shared_scope(False)
+        set_request_annotation_root(Path(project["annotations_dir"]))
+        set_request_split_root(Path(project["dataset_dir"]) / "splits")
+        return record_training(scoped, project, job_id)
+
+    from contextvars import Context
+    training_job_manager.observe_training(job_id, lambda: Context().run(publish))
 
 
 def record_training(request, project, job_id):
@@ -2648,6 +2663,18 @@ def record_training(request, project, job_id):
         times = _job_times(job_id, state)
         if state in training_history.TERMINAL and times["createdAt"] and not times["finishedAt"]:
             return False  # reservation release and the final ledger event still follow
+        if (state == "done" and entry.get("manifestDigest") and project["task"] in ("classification", "detection")
+                and not entry.get("evaluation") and not entry.get("validationOnly")
+                and not (Path(project["models_dir"]) / job_id / "patch.onnx").is_file()):
+            # Store the small evaluation or start the shared results job before publishing done.
+            # A results page coming next joins that job, and never runs a second comparison.
+            try:
+                with evaluation_jobs.only_looking():
+                    _evaluate(request, project, job_id)
+            except NotKnownYet:
+                pass
+            except Exception:
+                logging.getLogger(__name__).exception("v2 evaluation of %s at completion failed", job_id)
         cancel = view.get("cancel") or {}
         changed = cancel.get("requested") and cancel != entry.get("cancel")
         if entry.get("last_state") != state or changed:
@@ -2664,15 +2691,6 @@ def record_training(request, project, job_id):
         # A completed candidate is the search's to publish in the transaction that scores it.
         return bool(entry.get("comparison") and view["stage"] == "finishing" and view.get("engineStage") == "completed")
     training_curves.observe(project, job_id, _engine(get_training_status, job_id=job_id, request=request))
-    if (state == "done" and entry.get("manifestDigest") and project["task"] in ("classification", "detection")
-            and not entry.get("evaluation") and not entry.get("validationOnly")
-            and not (Path(project["models_dir"]) / job_id / "patch.onnx").is_file()):
-        try:
-            _evaluate(request, project, job_id)
-        except NotKnownYet:
-            pass
-        except ApiV2Error as exc:
-            logging.getLogger(__name__).warning("v2 evaluation of %s at completion failed: %s", job_id, exc.message)
     model_timing.after_training(request, project, job_id, entry, state)
     return True
 

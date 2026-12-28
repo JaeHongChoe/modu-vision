@@ -132,10 +132,12 @@ def probe(environ=None):
         if session.get_providers()[0] != "CUDAExecutionProvider":
             return _finish(result, "provider_failed", "CUDA 실행 제공자를 열지 못했습니다(라이브러리 또는 드라이버).")
         gpu_out = session.run(None, {"x": sample})[0]
+        if session.get_providers()[0] != "CUDAExecutionProvider":
+            return _finish(result, "provider_failed", "검사 도중 CPU로 전환되었습니다.")
         cpu_out = ort.InferenceSession(graph, providers=["CPUExecutionProvider"]).run(None, {"x": sample})[0]
     except Exception as exc:  # ONNX Runtime raises several unrelated types for provider failures.
         return _finish(result, "provider_failed", str(exc).splitlines()[0][:200])
-    if float(abs(gpu_out - cpu_out).max()) > TOLERANCE:
+    if not float(abs(gpu_out - cpu_out).max()) <= TOLERANCE:
         return _finish(result, "mismatch")
     physical, name = gpus[index]
     # Keep the runtime binding and stored gpuIndex logical. The administrator uses the inventory number.

@@ -1002,11 +1002,12 @@ def _ledger_maintenance_tick(manager: TrainingJobManager, store: JobStore) -> bo
             recover_local_jobs(manager)  # observe its workers first, then reconcile and sweep
         else:
             JobScheduler(store, manager._leases).sweep_orphaned_reservations()
-            with manager._lock:
-                retry = [jid for jid in manager._observers if (record := manager._jobs.get(jid))
-                         and record.status not in (*manager.ACTIVE_STATES, "queued")]
-            for jid in retry:
-                manager._notify_project(jid)
+            if getattr(manager, "_observers", None):
+                with manager._lock:
+                    retry = [jid for jid in manager._observers if (record := manager._jobs.get(jid))
+                             and record.status not in (*manager.ACTIVE_STATES, "queued")]
+                for jid in retry:
+                    manager._notify_project(jid)
     except _LEDGER_ERRORS as exc:
         logger.warning("Job ledger maintenance failed: %s", exc)
     return True

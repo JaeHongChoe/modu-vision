@@ -236,6 +236,10 @@ def test_restoration_progress_survives_status_poll_and_interrupted_cleanup(serve
             "restoration", 2, 3, "training")
     finally:
         enhancement._running.pop(model)
+    from backend.api.v2 import routes
+    assert api.get(base + "/jobs/" + model).json()["state"] == "running"
+    routes.recover_trainings(server[0], project)
+    assert store.job_entry(project, model)["last_state"] == "failed"
     response = api.get(base + "/jobs/" + model).json()
     assert response["state"] == "failed" and response["finishedAt"] is not None
 

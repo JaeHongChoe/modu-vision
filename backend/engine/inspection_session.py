@@ -378,7 +378,7 @@ class Session:
             output = self._sessions["reference"].run(*args, **kwargs)
             if gpu_index() is not None:
                 from backend import inspection_device
-                inspection_device.judged(self.path, self._sessions["reference"].get_providers())
+                inspection_device.judged(str(self.path), self._sessions["reference"].get_providers())
             with _guard:
                 _usage[str(self.root)]["reference"] += 1
             return output

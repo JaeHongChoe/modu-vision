@@ -185,12 +185,13 @@ def cancel(project, model):
 
 
 def run_worker(cmd, stop):
-    with subprocess.Popen(
+    from backend.engine.training_exit import missing_from_log
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
         cmd,
         cwd=Path(__file__).resolve().parents[3],
         env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=errors,
         **session_isolation(),
     ) as proc:
         deadline = time.monotonic() + 3600
@@ -202,6 +203,8 @@ def run_worker(cmd, stop):
                     raise InterruptedError
                 raise TimeoutError
         if proc.returncode:
+            if proc.returncode == 1 and (message := missing_from_log(errors)):
+                raise ApiV2Error(409, "training_package_missing", message)
             raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 

@@ -147,8 +147,9 @@ def test_a_shared_inspection_gpu_stays_open_for_training(monkeypatch, tmp_path):
     assert gpu_pool.claim(ResourceLeases(tmp_path / "shared"), "job", spec)[0]["selector"] == "0"
 
 
-def test_probe_rejects_reduced_precision(monkeypatch):
-    fake_ort(monkeypatch, drift=0.0002)
+@pytest.mark.parametrize("drift", [0.0002, float("nan")])
+def test_probe_rejects_reduced_precision(monkeypatch, drift):
+    fake_ort(monkeypatch, drift=drift)
     gpus(monkeypatch, ["RTX A"])
     assert device.probe({})["reason"] == "mismatch"
 
@@ -178,4 +179,21 @@ def test_continuing_fallback_and_recovery(tmp_path, monkeypatch):
     device.judged("one", ["CPUExecutionProvider"])
     assert first and device.fallback() == first
     device.judged("one", ["CUDAExecutionProvider"])
+    assert device.fallback() is None
+
+
+def test_session_reports_the_provider_that_returned_the_answer(tmp_path, monkeypatch):
+    from backend.engine import inspection_session
+    ort = fake_ort(monkeypatch)
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cuda:0")
+    monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    monkeypatch.setattr(device, "_cpu_graphs", {})
+    engine = FakeSession(ort, ["CUDAExecutionProvider"])
+    monkeypatch.setattr(inspection_session, "_reference", lambda *_: engine)
+    session = inspection_session.session(tmp_path / "model.onnx")
+    engine.cuda = False
+    session.run(None, {})
+    assert device.fallback()
+    engine.cuda = True
+    session.run(None, {})
     assert device.fallback() is None

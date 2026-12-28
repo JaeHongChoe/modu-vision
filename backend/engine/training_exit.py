@@ -49,6 +49,19 @@ def explain_exit(text):
     return killed_message(int(match[1]))
 
 
+def missing_package(line):
+    match = re.match(r"ModuleNotFoundError: No module named ['\"]([\w.]+)['\"]", line)
+    if match:
+        return f"학습 환경에서 필요한 모듈을 찾을 수 없습니다. 누락된 모듈: {match[1]}"
+
+
+def missing_from_log(log):
+    """Only the final exception, never the arguments or paths in the traceback."""
+    log.seek(max(0, log.seek(0, 2) - 8192))
+    lines = log.read().decode("utf-8", errors="replace").rstrip().splitlines()
+    return missing_package(lines[-1]) if lines else None
+
+
 class MemoryEvidence:
     def __init__(self):
         self.before = oom_kills()
@@ -60,8 +73,7 @@ class MemoryEvidence:
 
     def read(self, line):
         if line.startswith("ModuleNotFoundError:"):
-            match = re.match(r"ModuleNotFoundError: No module named ['\"]([\w.]+)['\"]", line)
-            self.missing_module = match[1] if match else None
+            self.missing_module = missing_package(line)
         if ENGINE_OOM.search(line):
             self.engine_oom = True
 
@@ -77,7 +89,7 @@ class MemoryEvidence:
         if self.engine_oom:
             return f"학습 엔진이 메모리를 할당하지 못했습니다. 메모리가 부족했습니다 (종료 코드 {code}). {LOG}"
         if code == 1 and self.missing_module:
-            return f"학습 환경에서 필요한 모듈을 찾을 수 없습니다. 누락된 모듈: {self.missing_module}"
+            return self.missing_module
         if code not in KILLED:
             return None
         after = oom_kills()

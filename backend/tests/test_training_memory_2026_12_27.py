@@ -288,3 +288,15 @@ def test_missing_worker_package():
         failure = training_history.explain(evidence.failure(1))
         assert failure["code"] == "training_package_missing"
         assert name in failure["detail"]
+
+
+def test_isolated_ocr_worker_names_only_missing_import():
+    import sys
+    import threading
+    from backend.api.v2 import ocr_learning
+    from backend.api.v2.errors import ApiV2Error
+
+    with pytest.raises(ApiV2Error) as caught:
+        ocr_learning.run_worker([sys.executable, "-I", "-c", "import absent_training_package"], threading.Event())
+    assert caught.value.code == "training_package_missing"
+    assert "absent_training_package" in caught.value.message and "Traceback" not in caught.value.message

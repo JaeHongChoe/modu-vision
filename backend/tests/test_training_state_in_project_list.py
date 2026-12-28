@@ -1,4 +1,4 @@
-"""The project list brings a training's recorded state up to date as the project's own page does.
+"""The project list shows the state that the worker or startup recovered, without writing it.
 
 The list names no project in its path, so its request carries no project scope. No worker runs here: the engine's own
 records are written directly, and nothing between the list and those records is replaced.
@@ -9,7 +9,7 @@ import time
 import pytest
 
 from backend.api import routes_training
-from backend.api.v2 import photo_pages, store
+from backend.api.v2 import photo_pages, routes, store
 from backend.tests.test_team_server import login, team as team_server  # noqa: F401  (fixture)
 
 JOB = "job_" + "a" * 32
@@ -29,7 +29,8 @@ def site(ledger_folder, team_server):  # noqa: F811
     ids = [client.post("/api/v2/projects", headers=headers, json={"name": name, "task": "classification"}).json()["id"]
            for name in ("학습한 프로젝트", "다른 프로젝트")]
     root = next(core.state.project_dir.glob("*-" + ids[0]))
-    project = {"id": ids[0], "project_dir": str(root), "task": "classification"}
+    from backend.api.routes_project import _load_project_unfenced
+    project = _load_project_unfenced(root)
 
     def last_seen(state):
         with store.project_lock(project), photo_pages.connection(project) as db:
@@ -50,16 +51,16 @@ def site(ledger_folder, team_server):  # noqa: F811
                           {"task": "classification", "dataset_path": str(root)}, JOB, job_id=JOB, output_dir=str(output))
         return jobs, ref
 
-    return project, last_seen, listed, ledger_job
+    return project, last_seen, listed, ledger_job, lambda: routes.recover_trainings(core, project)
 
 
 def quiet(caplog):
-    return not [r for r in caplog.records if "Could not refresh the latest training" in r.getMessage()]
+    return not [r for r in caplog.records if "Could not update the project training record" in r.getMessage()]
 
 
 @pytest.mark.parametrize("engine, seen_before", [("queued", "queued"), ("running", "queued")])
 def test_a_waiting_or_running_training_is_read_without_an_error(site, monkeypatch, caplog, tmp_path, engine, seen_before):
-    _, last_seen, listed, ledger_job = site
+    _, last_seen, listed, ledger_job, recover = site
     output = tmp_path / "output"
     ledger_job(output)
     last_seen(seen_before)
@@ -67,6 +68,8 @@ def test_a_waiting_or_running_training_is_read_without_an_error(site, monkeypatc
                                        output_dir=str(output), status=engine)
     monkeypatch.setitem(routes_training.training_job_manager._jobs, JOB, record)
     with caplog.at_level(logging.WARNING):
+        assert listed()["state"] == seen_before
+        recover()
         last = listed()
     assert (last["id"], last["state"]) == (JOB, engine)
     assert quiet(caplog), caplog.text
@@ -77,7 +80,7 @@ def test_a_training_that_only_the_ledger_knows_gives_its_own_cause(site, monkeyp
     """Before, the list wrote "no record of this training" over the real cause, and the project page kept that."""
     from backend.api.routes_project import get_current_project
 
-    project, last_seen, listed, ledger_job = site
+    project, last_seen, listed, ledger_job, recover = site
     jobs, ref = ledger_job(tmp_path / "output")
     ref = jobs.transition(ref.id, ref.revision, "start")
     jobs.transition(ref.id, ref.revision, event, {"reason": "CUDA error: out of memory"})
@@ -90,8 +93,11 @@ def test_a_training_that_only_the_ledger_knows_gives_its_own_cause(site, monkeyp
 
     monkeypatch.setattr(routes_training, "_completed_receipt_record", receipt)
     with caplog.at_level(logging.WARNING):
+        recover()
+        assert asked and set(asked) == {project["id"]}
+        asked.clear()
         last = listed()
     assert (last["id"], last["state"], last["failure"]["code"]) == (JOB, "failed", "out_of_memory")
     assert "학습 기록을 찾을 수 없습니다" not in store.job_entry(project, JOB)["error"]
-    assert asked == [project["id"]]  # the model folder looked into is this project's, not the last opened one's
+    assert not asked  # the list never asks the engine to settle the receipt
     assert quiet(caplog), caplog.text

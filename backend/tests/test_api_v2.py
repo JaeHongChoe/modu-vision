@@ -205,6 +205,8 @@ def trained(server):
     current = _project(app, project)
     until(lambda: store.job_entry(current, model)["last_state"] in ("done", "failed"), 180)
     assert store.job_entry(current, model)["last_state"] == "done"
+    from backend.api.v2 import routes
+    until(lambda: routes._kept_evaluation(current, model) is not None, 60)
     done = wait(api, project, model)
     assert done["state"] == "done" and done["modelId"] == model and done["device"] == "cpu", done
     return project, model
@@ -986,12 +988,6 @@ def test_duration_estimate_uses_finished_matching_run(server, trained):
     assert api.get(base+"/training/estimate?speed=precise").json()["basis"] is None
 
 
-class MissingTrainingDuration(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(strict=True, raises=MissingTrainingDuration,
-                   reason="The API reports done before the ledger commits and the next estimate loses that run.")
 def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
     from backend.api.routes_training import TrainingLedgerLink
 
@@ -1020,24 +1016,22 @@ def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
         submitted.set()
         assert entered.wait(180), f"{jid} did not reach ledger completion"
         first = api.get(base + "/jobs/" + jid).raise_for_status().json()
-        # Measuring prediction speed also reads the job. Let that read precede the commit too.
+        assert first["state"] == "running" and first["stage"] == "finishing", first
+        assert not first.get("modelId")
         wait_for_model_timings()
     finally:
         release.set()
     assert committed.wait(60), f"{jid} did not finish writing the ledger"
-    if first["state"] != "done":
-        # A server that defers done until the commit will be polled again.
-        first = wait(api, project, jid)
+    first = wait(api, project, jid)
     assert first["state"] == "done", first
     estimate = api.get(base + "/training/estimate").raise_for_status().json()
-    # Reading the finished job again currently repairs the missing sample.
+    # No further read should be needed to record the sample.
     job = api.get(base + "/jobs/" + jid).raise_for_status().json()
     assert job["finishedAt"] and job["elapsedSeconds"] > 0, job
     sample = {"jobId": jid, "seconds": job["elapsedSeconds"]}
     again = api.get(base + "/training/estimate").raise_for_status().json()
     assert sample in again["basis"]["samples"], again
-    if sample not in (estimate["basis"] or {}).get("samples", []):
-        raise MissingTrainingDuration(f"{sample} absent after done: {estimate}")
+    assert sample in estimate["basis"]["samples"], estimate
 
 
 def test_classification_model_list_reads_only_jobs_and_metadata(server, monkeypatch):
