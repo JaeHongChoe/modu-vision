@@ -160,6 +160,7 @@ export interface SegmentationPrediction {
   threshold: number;
   verdictAtThreshold: SegmentationVerdict;
   verdict: SegmentationVerdict;
+  reason?: string | null;
   /** 예측 마스크의 투명 PNG */
   overlayUrl: string;
 }

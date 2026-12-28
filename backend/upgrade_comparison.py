@@ -1,0 +1,888 @@
+"""Judge the same photos with the installed release and with the new one, before the new one may judge parts.
+
+deploy/upgrade runs this one file twice, with the service stopped: once on the installed code (``capture``) and once on
+the new code after its migration (``compare``). New code cannot run old code, so what the old release answers is
+written down first, with the hashes of the photos, the model files and the criterion used.
+
+    check    DATA NEXT              before anything stops: which photos, and is any model without a comparison
+    capture  DATA NEXT OUT          answers of the code on PYTHONPATH
+    compare  DATA BEFORE            the same photos again; writes the report
+    missing  DATA NEXT KIND         a run that ended without an answer is a missing comparison too
+    note     DATA NEXT OUTCOME      what became of the upgrade, in its latest report
+    approve  DATA REPORT            an administrator goes on in spite of the report (terminal only)
+
+``--cause FILE``: check, capture and compare write there why they failed, and ``missing`` puts it into the report.
+
+Exit status: 0 goes on, 4 blocks the switch, anything else is a failure of the run itself.
+
+What is compared is the model's answer under the criterion in force: verdict, score, and reasons that come from the
+picture. Holds are set aside, because after an upgrade the watch on input change may hold every input until it has seen
+enough photos: read as answered, every photo would then be a re-check and the comparison would pass without comparing
+anything. For the same reason a photo without a model verdict on the new side counts as not compared, and that blocks.
+
+Only ``Answers`` uses the product's code, over the predict request that every release has. The rest is the standard
+library reading the stores directly, so it means the same on both sides.
+"""
+
+import argparse
+from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+
+REPORTS = Path("backups") / "upgrades"      # a return leaves the backups folder alone, so reports survive it
+REFERENCES = "upgrade-comparison.json"      # the administrator's pinned inspections, part of every backup
+RECENT = 100       # most recently judged photos per model in use
+NOT_PASSED = 100   # and as many of the latest rejects and re-checks that are not among them
+LEAST = .9         # share of the photos that must have been compared
+KEEP_REPORTS = 20
+LISTED = 500       # rows without effect on the switch that a report keeps
+STALLED = 900      # seconds without progress after which a project's check of its records counts as hanging
+BLOCKED = 4
+
+# Reasons that hold a pass because of the inputs seen so far, not because of the photo or the criterion.
+WATCH_HOLDS = {"drift_hold", "drift_no_reference", "drift_calculation_failed", "drift_collecting"}
+# Reasons of a re-check that is the answer itself: read from the picture, set by the criterion, or given together with
+# what the model made of the photo. A re-check for any other reason is a hold this file does not know. It is never set
+# aside as if the photo passed, and where the answer does not say what the model made of the photo, there is no verdict
+# to compare (``meaning``). A reason missing here can block an upgrade too many, not hide a new pass.
+TOLD = {
+    "low_confidence", "box_limit", "unverified_empty_detection", "outside_inspection_region", "suspected_capture_fault",
+    "anomaly_review_band", "anomaly_no_reject", "region_count_changed", "reference_size_changed",
+    "learned_enhancement_requires_review", "normal_label_required", "miss_bound_exceeded", "independent_defect_missed",
+    "no_independent_defect_check", "insufficient_good_score_variation", "calibration_defect_missed",
+    "calibration_processing_failed", "stored_evaluation_required", "automatic_pass_suspended",
+    "automatic_pass_override_revoked", "pass_candidate_held", "unverifiable_inputs",
+    "redesignation_confirmation_required", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit",
+    "inspection_region_changed", "inspection_region_incomplete", "inspection_region_missed",
+    "inspection_region_normal_changed"}
+# Answers about the picture itself: no model verdict can exist, in any release.
+PICTURE = {"unreadable", "too_large", "unsupported_depth", "multiple_frames"}
+KINDS = {
+    "new_pass": "불합격이나 재검이던 사진이 합격으로 바뀜",
+    "pass_released": "자동 합격 보류가 풀림",
+    "not_compared": "새 버전이 모델 판정을 내지 못한 사진",
+    "too_few": "모델 판정을 대조한 사진이 부족함",
+    "no_photos": "대조할 사진이 없는 운영 모델",
+    "reference_missing": "고정한 기준 자료를 읽을 수 없음",
+    "model_changed": "운영 모델이 바뀜",
+    "capture_failed": "이전 버전의 답을 기록하지 못함",
+    "comparison_failed": "새 버전에서 대조를 마치지 못함",
+}
+# Findings that say there was no comparison at all. Approving one switches without any: no photo is looked at again.
+WITHOUT = ("capture_failed", "comparison_failed")
+WITHOUT_TEXT = ("이 결과를 승인하면 대조 없이 전환합니다. 다시 실행할 때도 대조하지 못하면 어느 프로젝트에서 사진이 합격으로 바뀌어도 "
+                "알리거나 막지 않습니다. 먼저 원인을 해결하고 업그레이드를 다시 실행하십시오.")
+LABEL = {"OK": "합격", "NG": "불합격", "REVIEW": "재검", None: "판정 없음"}
+# As deploy/run gives them to the server: the interpreter of each optional runtime, and weights kept in the data folder.
+INTERPRETERS = {"VISION_AI_PYTHON": ".team-backend", "MODU_GETITUNE_PYTHON": ".team-engine",
+                "MODU_ANOMALY_PYTHON": ".team-anomaly", "MODU_OCR_TRAIN_PYTHON": ".team-ocr-train",
+                "MODU_RFDETR_OBB_PYTHON": ".team-rfdetr-obb", "MODU_ENHANCEMENT_PYTHON": ".team-enhancement"}
+WEIGHTS = {"MODU_ANOMALY_WEIGHTS": "resnet18.a1.safetensors", "MODU_RFDETR_OBB_WEIGHTS": "rfdetr/LibreRFDETRn-obb.pt",
+           "MODU_REALESRNET_ONNX": "realesrnet/RealESRNet.onnx"}
+SETTINGS = ("CUDA_VISIBLE_DEVICES", "MV_DEVICE", "MODU_PATCH_ORT_SHARED", "MODU_OCR_WEIGHTS", "MODU_REALESRNET_ONNX_SHA256",
+            "PRETRAINED_WEIGHTS_CACHE_DIR", "OMP_NUM_THREADS", *WEIGHTS, *list(INTERPRETERS)[2:])
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    scratch = path.with_name(path.name + ".tmp")
+    with scratch.open("w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, allow_nan=False)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(scratch, path)
+
+
+def readonly(path):
+    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+
+
+def tables(db):
+    return {name for name, in db.execute("select name from sqlite_master where type='table'")}
+
+
+# ---------- which photos ----------
+
+# What reading one damaged record or settings file can raise.
+DAMAGED = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError)
+
+
+def _operating(folder):
+    """The project of this folder when it has an operating model, or None."""
+    catalogue, legacy = folder / "v2" / "catalog.sqlite", folder / "v2" / "state.json"
+    if folder.is_symlink() or not (folder / "project.json").is_file() or not legacy.is_file():
+        return None
+    project = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+    state = None
+    if catalogue.is_file():
+        with readonly(catalogue) as db:
+            row = db.execute("select body from meta where id=1").fetchone() if "meta" in tables(db) else None
+            state = json.loads(row[0]) if row else None
+    if state is None:
+        state = json.loads(legacy.read_text(encoding="utf-8"))
+    return dict(project=project["id"], name=project.get("name") or project["id"], folder=folder, task=project.get("task"),
+                model=state["activeModelId"], state=state) if state.get("activeModelId") else None
+
+
+def in_use(data, unread=None):
+    """[{project, name, folder, task, model, state}] of every project with an operating model.
+
+    Every project whose settings cannot be read is named: in ``unread``, the list of a caller that goes on without it,
+    or in the ValueError that stops a comparison, which must not leave out a model in use."""
+    found, failed = [], []
+    projects = data / "projects"
+    for folder in sorted(projects.iterdir()) if projects.is_dir() else ():
+        try:
+            target = _operating(folder)
+        except DAMAGED as exc:
+            failed.append((folder.name, type(exc).__name__))
+            continue
+        if target:
+            found.append(target)
+    if failed and unread is None:
+        raise ValueError(f"프로젝트 폴더 {', '.join(name for name, _ in failed)}의 설정을 읽지 못했습니다"
+                         f"({', '.join(sorted({why for _, why in failed}))}).")
+    if failed:
+        unread.extend(name for name, _ in failed)
+    return found
+
+
+def references(data):
+    try:
+        return json.loads((data / REFERENCES).read_text(encoding="utf-8")).get("references") or {}
+    except FileNotFoundError:
+        return {}
+
+
+def photo_bytes(folder, source):
+    """The original, by where it is stored. None when it is not there any more."""
+    kind, key = source[0], source[-1]
+    if kind == "line":
+        path = folder / "v2" / "line-decisions.sqlite"
+        with readonly(path) as db:
+            row = db.execute("select data from field_images where digest=?", (key,)
+                             ).fetchone() if "field_images" in tables(db) else None
+        return bytes(row[0]) if row else None
+    path = (folder / "v2" / "inspections" / source[1] / str(key) if kind == "run" else
+            folder / "v2" / "originals" / key[:2] / key)
+    return path.read_bytes() if path.is_file() and not path.is_symlink() else None
+
+
+def _deleted(state):
+    return {run for run, entry in (state.get("archivedInspections") or {}).items()
+            if isinstance(entry, dict) and entry.get("deletedAt")}
+
+
+def _stored(body):
+    """What the record said at the time (``recordedVerdict``): it picks and counts photos, and no verdict is compared
+    with it. It is not the current verdict: what stops a pass now (``pass_stops``) is worked out by the product, and
+    this runs on both releases without it. A line record that carries its waiting second check counts as a re-check."""
+    reasons = body.get("reasons") or []
+    waiting = "second_check_pending" in reasons or (body.get("lineSecondCheck") or {}).get("state") == "pending"
+    verdict = {"합격": "OK", "불합격": "NG", "재검": "REVIEW"}.get(body.get("verdict"))
+    return dict(recordedVerdict="REVIEW" if waiting else verdict, reasons=reasons, score=body.get("score"),
+                model=body.get("modelVerdict"), at=body.get("time"), **({"waiting": True} if waiting else {}))
+
+
+def _each(target, rows, read):
+    """What ``read`` makes of every record. One that cannot be read is left out and named in ``target``."""
+    for identifier, body in rows:
+        try:
+            found = read(json.loads(body))
+        except DAMAGED:
+            target.setdefault("unread", set()).add(
+                identifier.decode("utf-8", "replace") if isinstance(identifier, bytes) else str(identifier))
+            continue
+        if found:
+            yield found
+
+
+def judged(target, model):
+    """Records with a kept original, newest first: (source, name, digest, stored answer)."""
+    path = target["folder"] / "v2" / "line-decisions.sqlite"
+    if not path.is_file():
+        return
+    deleted = _deleted(target["state"])
+    with readonly(path) as db:
+        known = tables(db)
+        if "decisions" not in known:
+            return
+
+        def read(item):
+            digest, run = item.get("photoHash"), item.get("runId")
+            if model and item.get("modelId") != model or not digest or item.get("verdict") == "건너뜀" or run in deleted:
+                return None
+            if not isinstance(digest, str):
+                raise TypeError("photoHash")
+            if run:
+                row = item.get("rowId") or item["decisionId"].rsplit("-", 1)[-1]
+                source = ["run", run, str(row)]
+                if not (target["folder"] / "v2" / "inspections" / run / str(row)).is_file():
+                    return None
+            elif "field_images" in known and db.execute("select 1 from field_images where digest=?", (digest,)).fetchone():
+                source = ["line", digest]
+            else:
+                return None
+            return source, item.get("name") or "photo", digest, _stored(item)
+
+        # A record that is no JSON has no model to ask for, and one that is no text ends the whole reading: both are
+        # taken as they are and come to ``read``.
+        db.text_factory = bytes
+        where, values = (("where case when json_valid(body) then coalesce(json_extract(body,'$.modelId')=?, 1) else 1 end",
+                          (model,)) if model else ("", ()))
+        yield from _each(target, db.execute(f"select id,body from decisions {where} order by at desc,id desc", values), read)
+
+
+def registered(target):
+    """Photos of the project itself, newest first, for a model that has no judged photo with a kept original."""
+    path = target["folder"] / "v2" / "catalog.sqlite"
+    if not path.is_file():
+        return
+
+    def read(photo):
+        digest = photo.get("sha256") or ""
+        if (target["folder"] / "v2" / "originals" / digest[:2] / digest).is_file() and digest:
+            return ["photo", digest], photo.get("file") or "photo", digest, None
+
+    with readonly(path) as db:
+        if "photos" in tables(db):
+            db.text_factory = bytes
+            yield from _each(target, db.execute("select id,body from photos order by added desc,id desc"), read)
+
+
+def _take(rows, recent, held):
+    """The newest ``recent`` photos, then the newest ``held`` others that were not passed. One row per picture."""
+    chosen, seen = [], set()
+    for source, name, digest, stored in rows:
+        if digest in seen:
+            continue
+        passed = stored is None or stored["recordedVerdict"] == "OK"
+        if recent > 0:
+            recent -= 1
+        elif passed or held <= 0:
+            if held <= 0:
+                break
+            continue
+        else:
+            held -= 1
+        seen.add(digest)
+        chosen.append(dict(source=source, name=name, sha256=digest, stored=stored))
+    return chosen
+
+
+def _pinned_run(target, run):
+    """Folder of an inspection of this project that still exists, or None."""
+    folder = target["folder"] / "v2" / "inspections" / run
+    return folder if (re.fullmatch("[a-f0-9]{32}", run) and run not in _deleted(target["state"])
+                      and (folder / "run.sqlite").is_file()) else None
+
+
+def pinned_size(target, run):
+    """Photos of the inspection, 0 when the run is gone, cannot be read, or one of its originals is gone."""
+    folder = _pinned_run(target, run)
+    if folder is None:
+        return 0
+    try:
+        with readonly(folder / "run.sqlite") as db:
+            photos = [str(pid) for pid, in db.execute("select id from photos")]
+    except sqlite3.Error:
+        return 0
+    return len(photos) if all((folder / pid).is_file() and not (folder / pid).is_symlink() for pid in photos) else 0
+
+
+def pinned(target, reference):
+    """Every photo of the pinned inspection, or None when one of them cannot be read any more."""
+    run = reference["runId"]
+    folder = _pinned_run(target, run)
+    if folder is None or pinned_size(target, run) != reference["photos"]:
+        return None
+    stored = {source[2]: row for source, _, _, row in judged(target, None) if source[0] == "run" and source[1] == run}
+    chosen = []
+    with readonly(folder / "run.sqlite") as db:
+        for pid, name in db.execute("select id,name from photos order by id"):
+            with (folder / str(pid)).open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            chosen.append(dict(source=["run", run, str(pid)], name=name, sha256=digest, stored=stored.get(str(pid))))
+    return chosen
+
+
+def limit():
+    value = os.environ.get("MV_COMPARE_PHOTOS", "").strip()
+    if not value:
+        return RECENT, NOT_PASSED
+    if not value.isdecimal() or not 10 <= int(value) <= 5000:
+        raise ValueError("MV_COMPARE_PHOTOS에는 운영 모델마다 대조할 최근 사진 수를 10부터 5000까지의 수로 지정하십시오.")
+    return int(value), int(value)
+
+
+def select(data):
+    """(models with their photos, blocks). Read only, and possible while the service runs."""
+    chosen, blocks, pins = [], [], references(data)
+    recent, held = limit()
+    for target in in_use(data):
+        basis = "recent"
+        if target["project"] in pins:
+            basis, photos = "pinned", pinned(target, pins[target["project"]])
+            if photos is None:
+                blocks.append(block("reference_missing", target))
+                photos = []
+        else:
+            photos = _take(judged(target, target["model"]), recent, held)
+            if not photos:
+                basis, photos = "other_model", _take(judged(target, None), recent, held)
+            if not photos:
+                basis, photos = "registered", _take(registered(target), recent, 0)
+            if not photos:
+                blocks.append(block("no_photos", target))
+        stored = [photo["stored"] or {} for photo in photos]
+        chosen.append(dict(
+            project=target["project"], name=target["name"], task=target["task"], model=target["model"],
+            folder=target["folder"].name, basis=basis, photos=photos,
+            notPassed=sum(row.get("recordedVerdict") in ("NG", "REVIEW") for row in stored),
+            waiting=sum(bool(row.get("waiting")) for row in stored), unread=sorted(target.get("unread", ()))))
+    return chosen, blocks
+
+
+def block(kind, target, photo=None, before=None, after=None):
+    return dict(kind=kind, project=target["project"], projectName=target["name"], model=target["model"],
+                **({"photo": photo["sha256"], "name": photo["name"]} if photo else {}),
+                **({"before": before, "after": after} if before or after else {}))
+
+
+# ---------- the product's answers ----------
+
+def files_digest(folder):
+    """What the model is: its weights and settings, not the pictures and results drawn from it."""
+    names = {".pt", ".pth", ".onnx", ".bin", ".xml", ".safetensors", ".ckpt", ".npz", ".data"}
+    content = hashlib.sha256()
+    for path in sorted(folder.rglob("*")) if folder.is_dir() else ():
+        if path.is_file() and (path.suffix.lower() in names or path.name in ("model_meta.json", "recipe.json")):
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            content.update(f"{path.relative_to(folder).as_posix()}\0{digest}\n".encode())
+    return content.hexdigest()
+
+
+def criterion(state):
+    """The settings that turn a score into a verdict."""
+    region = state.get("inspectionRegion") or {}
+    return dict(reviewThreshold=state.get("review_threshold"), normalLabel=state.get("normal_label"),
+                normalLabels=state.get("normal_aliases"), calibrations=state.get("calibrations"),
+                region=region.get("digest"), goodOnlyStartingMode=state.get("goodOnlyStartingMode"))
+
+
+class CheckNotDone(ValueError):
+    """The new release could not bring the records of a project up to date with its rules."""
+
+
+def ask(client, method, project, path, **sent):
+    """(reply, its body) of the release on PYTHONPATH, also for ``compare_readings``. A release may first bring the
+    records of a project up to date with its own rules and answer nothing for it meanwhile. That is waited for: it is no
+    answer about a photo. CheckNotDone when that check fails or stands still for ``STALLED`` seconds."""
+    since, seen, failed = time.monotonic(), None, 0
+    while True:
+        with redirect_stdout(sys.stderr):
+            reply = client.request(method, f"/api/v2/projects/{project}{path}", **sent)
+        try:
+            body = reply.json()
+        except ValueError:
+            body = {}
+        code = body.get("code") if isinstance(body, dict) else None
+        if code == "upgrade_check_failed":
+            failed += 1
+        elif code != "upgrade_check_running":
+            return reply, body if isinstance(body, dict) else {}
+        elif body.get("details") != seen:
+            since, seen = time.monotonic(), body.get("details")
+        if failed >= 3 or time.monotonic() - since > STALLED:
+            far = f"(검사 기록 {seen.get('done')}/{seen.get('total')}건)" if seen else ""
+            raise CheckNotDone(f"프로젝트 {project}의 이전 기록을 이 버전의 규칙으로 확인하는 일이 "
+                               + ("실패했습니다." if failed >= 3 else f"{STALLED // 60}분 동안 진행되지 않았습니다{far}."))
+        time.sleep(6 if code == "upgrade_check_failed" else 1)
+
+
+class Answers:
+    """The release on PYTHONPATH, asked photo by photo. No loop, input or delivery of the server is started."""
+
+    def __init__(self, data):
+        for variable, folder in (("VISION_AI_STUDIO_USER_DATA_DIR", "state"), ("MODU_FLOW_TEMPLATE_DIR", "flows"),
+                                 ("MODU_SPLIT_MANIFEST_DIR", "splits"), ("MODU_THUMBNAIL_CACHE_DIR", "thumbs")):
+            os.environ[variable] = str(data / folder)
+        with redirect_stdout(sys.stderr):
+            from fastapi.testclient import TestClient
+            from backend.api.routes_training import training_job_manager
+            from backend.engine.local_training_worker import recover_local_jobs
+            from backend.main import create_app
+
+            self.recover = lambda model: recover_local_jobs(training_job_manager, job_id=model)
+            app = create_app(project_dir=str(data / "projects"))
+        app.state.device_preference = os.environ.get("MV_DEVICE") or "cpu"
+        self.client = TestClient(app, headers={"X-Vision-Token": app.state.api_token}, raise_server_exceptions=False)
+        self.device = os.environ.get("MODU_PATCH_ORT_DEVICE") or "cpu"
+
+    def prepare(self, model):
+        with redirect_stdout(sys.stderr):
+            self.recover(model)
+
+    def photo(self, project, model, name, image):
+        reply, body = ask(self.client, "POST", project, f"/models/{model}/predict", files={"file": (name, image)})
+        if not reply.is_success:
+            return dict(kind="picture" if body.get("code") in PICTURE else "none",
+                        reason=body.get("code") or str(reply.status_code))
+        return meaning(body)
+
+    def passes(self, project, model):
+        """May this model pass photos by its stored evaluation? None where the release does not say."""
+        reply, body = ask(self.client, "GET", project, f"/models/{model}/designation-preview")
+        rule = ((body.get("passCriterion") or {}) if reply.is_success else {}).get("rule")
+        return None if rule is None else rule != "held"
+
+
+def meaning(result):
+    """One answer, holds set aside.
+
+    ``verdict`` is what the criterion in force makes of the photo. ``candidate`` is whether the model alone would let
+    it pass, before the evidence for its automatic passes is asked for; None when the answer does not tell."""
+    reason = result.get("processingError") or result.get("reason")
+    if result.get("processingError"):
+        return dict(kind="picture" if reason in PICTURE else "none", reason=reason)
+    verdict = "OK" if result.get("verdict") == "REVIEW" and reason in WATCH_HOLDS else result.get("verdict")
+    label = result.get("prediction") if isinstance(result.get("prediction"), str) else None
+    if label is None and isinstance(result.get("readings"), list):
+        label = json.dumps([row.get("text") for row in result["readings"] if isinstance(row, dict)], ensure_ascii=False)
+    if verdict not in ("OK", "NG", "REVIEW"):
+        # A model that only sorts by kind has no verdict in either release. Its label is compared.
+        return dict(kind="label", label=label) if label is not None else dict(kind="none", reason="no_verdict")
+    if (verdict == "REVIEW" and reason and reason not in TOLD
+            and result.get("verdictAtThreshold") is None and not result.get("heldModelGood")):
+        return dict(kind="none", reason=reason)
+    if reason == "learned_enhancement_requires_review":
+        candidate = None
+    elif "verdictAtThreshold" in result:
+        candidate = result["verdictAtThreshold"] == "OK"
+    else:
+        candidate = bool(verdict == "OK" or result.get("heldModelGood") or reason == "unverified_empty_detection")
+    score = result.get("confidence") if result.get("confidence") is not None else result.get("score")
+    regions = result.get("boxes") if isinstance(result.get("boxes"), list) else result.get("regions")
+    if score is None and isinstance(regions, list):
+        score = max((row["confidence"] for row in regions if isinstance(row.get("confidence"), (int, float))), default=0.)
+    return dict(kind="verdict", verdict=verdict, candidate=candidate, label=label,
+                score=score if isinstance(score, (int, float)) else None,
+                reason=reason if reason not in WATCH_HOLDS else None)
+
+
+def differs(before, after):
+    """new_pass, not_compared, both_none, lost_pass, changed or same."""
+    if after["kind"] == "none" or (after["kind"] == "picture") != (before["kind"] == "picture") and after["kind"] == "picture":
+        return "both_none" if before["kind"] == "none" else "not_compared"
+    if before["kind"] == "verdict" and after["kind"] == "label":
+        return "not_compared"
+    if after["kind"] == "verdict":
+        if after["verdict"] == "OK" and before.get("verdict") != "OK":
+            return "new_pass"
+        if after["candidate"] and before.get("candidate", False) is False:
+            return "new_pass"
+    if before.get("verdict") == "OK" and after.get("verdict") != "OK":
+        return "lost_pass"
+    keys = ("kind", "verdict", "candidate", "label", "reason")
+    return "same" if all(before.get(key) == after.get(key) for key in keys) else "changed"
+
+
+def shown(answer):
+    if answer["kind"] == "label":
+        return f"분류 · {answer['label']}"
+    text = LABEL.get(answer.get("verdict"), "판정 없음")
+    if answer["kind"] == "verdict" and answer["verdict"] != "OK" and answer["candidate"]:
+        text += "(모델은 합격 후보)"
+    return text
+
+
+# ---------- the two runs ----------
+
+def capture(data, following):
+    chosen, blocks = select(data)
+    ask = Answers(data) if any(target["photos"] for target in chosen) else None
+    states = {target["project"]: target for target in in_use(data)}
+    for target in chosen:
+        folder = data / "projects" / target["folder"]
+        target["criterion"] = criterion(states[target["project"]]["state"])
+        target["modelSha256"] = files_digest(folder / "models" / target["model"])
+        if not target["photos"]:
+            continue
+        ask.prepare(target["model"])
+        target["passes"] = ask.passes(target["project"], target["model"])
+        for photo in target["photos"]:
+            image = photo_bytes(folder, photo["source"])
+            photo["answer"] = (ask.photo(target["project"], target["model"], photo["name"], image)
+                               if image is not None and hashlib.sha256(image).hexdigest() == photo["sha256"]
+                               else dict(kind="none", reason="original_unavailable"))
+        print(f"이전 버전의 답 기록 · {target['name']} · 사진 {len(target['photos'])}장", flush=True)
+    return dict(version=1, next=following, capturedAt=now(), device=ask.device if ask else None, blocks=blocks,
+                models=chosen)
+
+
+def compare(data, before):
+    ask = Answers(data) if any(target["photos"] for target in before["models"]) else None
+    current = {target["project"]: target for target in in_use(data)}
+    blocks, models, rows = list(before["blocks"]), [], []
+    for target in before["models"]:
+        folder = data / "projects" / target["folder"]
+        active = current.get(target["project"])
+        if active and active["model"] != target["model"]:
+            blocks.append(block("model_changed", target))
+        counts = dict.fromkeys(("same", "changed", "lost_pass", "new_pass", "not_compared", "both_none"), 0)
+        moved, judged_both = [], 0
+        if target["photos"]:
+            ask.prepare(target["model"])
+            if target["passes"] is False and ask.passes(target["project"], target["model"]):
+                blocks.append(block("pass_released", target))
+        for photo in target["photos"]:
+            image = photo_bytes(folder, photo["source"])
+            old = photo["answer"]
+            new = (ask.photo(target["project"], target["model"], photo["name"], image)
+                   if image is not None and hashlib.sha256(image).hexdigest() == photo["sha256"]
+                   else dict(kind="none", reason="original_unavailable"))
+            what = differs(old, new)
+            counts[what] += 1
+            judged_both += old["kind"] in ("verdict", "label") and new["kind"] in ("verdict", "label")
+            if old.get("score") is not None and new.get("score") is not None and what in ("same", "changed"):
+                delta = abs(new["score"] - old["score"])
+                if delta > 0:
+                    moved.append(delta)
+            if what in ("new_pass", "not_compared"):
+                blocks.append(block(what, target, photo, shown(old), shown(new)))
+            if what != "same":
+                rows.append(dict(what=what, project=target["project"], projectName=target["name"], photo=photo["sha256"],
+                                 name=photo["name"], before=old, after=new, stored=photo["stored"]))
+        if target["photos"] and judged_both < LEAST * len(target["photos"]):
+            blocks.append(block("too_few", target))
+        models.append(dict(
+            {key: target[key] for key in ("project", "name", "folder", "task", "model", "basis", "notPassed", "waiting",
+                                          "modelSha256", "criterion")},
+            photos=len(target["photos"]), judged=judged_both, unchanged=counts["same"], newPass=counts["new_pass"],
+            lostPass=counts["lost_pass"], changed=counts["changed"], notCompared=counts["not_compared"],
+            unread=target.get("unread", []), neitherJudged=counts["both_none"], scoreMoved=len(moved), scoreMovedMost=max(moved, default=0),
+            modelFilesChanged=files_digest(folder / "models" / target["model"]) != target["modelSha256"],
+            criterionChanged=bool(active) and criterion(active["state"]) != target["criterion"],
+            undesignated=active is None))
+        print(f"새 버전과 대조 · {target['name']} · 사진 {len(target['photos'])}장", flush=True)
+    weight = {"new_pass": 0, "not_compared": 1, "both_none": 2, "lost_pass": 3, "changed": 4}
+    rows.sort(key=lambda row: weight[row["what"]])
+    keep = sum(row["what"] in ("new_pass", "not_compared") for row in rows)
+    return dict(models=models, blocks=blocks, rows=rows[:max(keep, LISTED)], rowsTotal=len(rows),
+                capturedAt=before["capturedAt"], deviceBefore=before["device"], deviceAfter=ask.device if ask else None)
+
+
+# ---------- report and approval ----------
+
+def key(item):
+    """What an approval covers. The verdicts belong to it: a photo that now goes further is a new finding."""
+    return json.dumps([item.get(name) for name in ("kind", "project", "model", "photo", "before", "after")],
+                      ensure_ascii=False)
+
+
+def approval_for(data, following, blocks):
+    """The newest approval of the same release that covers every finding."""
+    needed = {key(item) for item in blocks}
+    for path in sorted((data / REPORTS).glob("*.approval.json"), reverse=True):
+        found = json.loads(path.read_text(encoding="utf-8"))
+        if found["next"] == following and needed <= set(found["covers"]):
+            return found
+    return None
+
+
+def finish(data, following, facts):
+    """Write the report and say what it means. Returns the exit status."""
+    folder = data / REPORTS
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
+    result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
+    identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
+    report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
+                  approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
+    write_json(folder / f"{identifier}.json", report)
+    for old in report_files(data)[KEEP_REPORTS:]:
+        old.unlink()
+    print("\n".join(summary(report)))
+    if result == "blocked":
+        print(f"보고서: {folder / (identifier + '.json')}")
+    return BLOCKED if result == "blocked" else 0
+
+
+def unread_records(report):
+    """[{project, name, folder, records}]: the judgements a report says nothing about, because they cannot be read. A
+    check that blocks has no models in its report and names them by themselves."""
+    return [*(report.get("unread") or ()), *(
+        dict(project=model["project"], name=model["name"], folder=model.get("folder"), records=model["unread"])
+        for model in report["models"] if model.get("unread"))]
+
+
+def records_text(records):
+    return f"읽을 수 없어 제외한 기록 {len(records)}건({', '.join(records[:3])}{' …' if len(records) > 3 else ''})"
+
+
+def basis_text(model):
+    text = {"pinned": "고정한 기준 자료", "recent": "최근 판정한 사진", "other_model": "다른 모델로 최근 판정한 사진",
+            "registered": "프로젝트에 등록한 사진"}[model["basis"]]
+    unread = model.get("unread") or []
+    return f"{text} {model['photos']}장(당시 판정이 불합격·재검인 사진 {model['notPassed']}장)" + (
+        f" · {records_text(unread)}" if unread else "")
+
+
+def summary(report):
+    lines = [f"업그레이드 전후 판정 대조 · {report['next'][:12]}"]
+    if not report["models"] and not report["blocks"]:
+        lines.append("운영 모델을 지정한 프로젝트가 없어 대조할 판정이 없습니다.")
+    for row in report.get("unread") or ():
+        lines.append(f"- {row['name']} · {records_text(row['records'])}")
+    for model in report["models"]:
+        lines.append(f"- {model['name']} · {basis_text(model)}")
+        if "judged" not in model:
+            continue
+        lines.append(f"  새로 합격 {model['newPass']}장 · 합격에서 재검·불합격 {model['lostPass']}장 · 그 밖의 변화 "
+                     f"{model['changed']}장 · 같음 {model['unchanged']}장 · 대조하지 못함 {model['notCompared']}장")
+        if model["scoreMoved"]:
+            lines.append(f"  판정이 같은 사진 가운데 점수가 움직인 사진 {model['scoreMoved']}장 · 가장 큰 차이 {model['scoreMovedMost']:.4f}")
+        if model["neitherJudged"]:
+            lines.append(f"  두 버전 모두 모델 판정을 내지 못한 사진 {model['neitherJudged']}장")
+        if not model["notPassed"] and model["photos"]:
+            lines.append("  확인 필요 · 당시 판정이 불합격이나 재검인 사진이 없어 새로 생긴 합격을 찾기 어렵습니다.")
+        for field, text in (("modelFilesChanged", "모델 파일이 바뀌었습니다."), ("criterionChanged", "판정 기준 설정이 바뀌었습니다."),
+                            ("undesignated", "운영 모델 지정이 해제되었습니다.")):
+            if model[field]:
+                lines.append(f"  확인 필요 · {text}")
+    if report.get("deviceBefore") != report.get("deviceAfter") and report.get("deviceAfter"):
+        lines.append(f"확인 필요 · 판정 장치가 {report['deviceBefore']}에서 {report['deviceAfter']}(으)로 바뀌었습니다.")
+    if any(model["photos"] for model in report["models"]):
+        lines.append("모델의 답만 대조했습니다. 자동 합격 보류와 사람의 판정은 넣지 않았으므로 두 번째 사람의 확인을 기다리는 합격도 "
+                     "합격의 근거로 쓰지 않았습니다.")
+        lines.append("사진 수에 적은 당시 판정은 기록할 때의 판정이며, 지금의 판정 보류나 두 번째 확인을 기다리는지는 반영하지 "
+                     "않습니다.")
+    for kind, text in KINDS.items():
+        found = [item for item in report["blocks"] if item["kind"] == kind]
+        if found:
+            lines.append(f"전환 차단 · {text} {len(found)}건")
+            lines += [f"    {item['projectName']}" + (f" · {item['name']} · {item['before']} → {item['after']}"
+                                                      if item.get("before") else "")
+                      + (f" · 원인: {item['cause']}" if item.get("cause") else "") for item in found[:10]]
+            if len(found) > 10:
+                lines.append(f"    … 나머지 {len(found) - 10}건은 보고서에 있습니다.")
+    if report["result"] == "blocked" and without_comparison(report):
+        lines.append(WITHOUT_TEXT)
+    if report["result"] == "blocked" and unread_records(report):
+        lines.append("읽을 수 없는 기록은 대조하지 않았으므로 이 결과를 승인해도 확인한 것이 아닙니다.")
+    if report["result"] == "overridden":
+        lines.append(f"관리자가 승인해 계속합니다. {report['approval']['by']} · {report['approval']['at']} · "
+                     f"{report['approval']['reason']}")
+        if without_comparison(report):
+            lines.append("어느 프로젝트의 판정도 대조하지 않았습니다. 합격으로 바뀐 사진이 있는지 알 수 없습니다.")
+    elif report["result"] == "passed" and report["models"]:
+        lines.append("불합격이나 재검이던 사진 가운데 합격으로 바뀐 사진이 없습니다.")
+    return lines
+
+
+def without_comparison(report):
+    """[{kind, cause}] of the findings that say there was no comparison."""
+    return [dict(kind=item["kind"], cause=item.get("cause")) for item in report["blocks"] if item["kind"] in WITHOUT]
+
+
+def load(data, identifier):
+    if not re.fullmatch(r"\d{8}T\d{12}Z-[0-9a-f]{7,12}", identifier):
+        raise ValueError("보고서 번호를 확인하십시오.")
+    try:
+        return json.loads((data / REPORTS / f"{identifier}.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError("해당 보고서가 없습니다. 보고서 번호를 확인하십시오.") from None
+
+
+def report_files(data):
+    """Newest first."""
+    return sorted((path for path in (data / REPORTS).glob("*.json") if not path.name.endswith(".approval.json")),
+                  reverse=True)
+
+
+def recent(data):
+    """Reports, newest first. An unreadable one is left out here and stays on disk."""
+    found = []
+    for path in report_files(data):
+        try:
+            found.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def approval(data, identifier):
+    try:
+        return json.loads((data / REPORTS / f"{identifier}.approval.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def approve(data, identifier, by, reason):
+    """Record that an administrator, who has just proved the password, accepts exactly these findings, and what the
+    report could not say: the records nobody could read, and that nothing was compared at all."""
+    report, reason = load(data, identifier), " ".join(reason.split())
+    if len(reason) < 10 or len(reason) > 1000:
+        raise ValueError("승인 사유를 10자 이상 1,000자 이하로 적으십시오.")
+    if report["result"] != "blocked":
+        raise ValueError("전환을 막은 보고서만 승인할 수 있습니다.")
+    if approval(data, identifier):
+        raise ValueError("이미 승인한 보고서입니다.")
+    found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
+                 covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
+                 withoutComparison=without_comparison(report))
+    write_json(data / REPORTS / f"{identifier}.approval.json", found)
+    return found
+
+
+def audit(accounts, actor, found):
+    """In the account store's own audit trail as well, next to the other actions that ask for the password."""
+    with accounts._db() as db:
+        accounts._audit(db, actor, "upgrade.comparison.override", None, "allowed", report=found["report"],
+                        next=found["next"], findings=len(found["covers"]), reason=found["reason"],
+                        unreadRecords=sum(len(row["records"]) for row in found["unread"]),
+                        withoutComparison=bool(found["withoutComparison"]))
+
+
+def approve_in_terminal(data, identifier):
+    import getpass
+
+    from backend.engine.shared_accounts import AccountError, AccountStore
+
+    report = load(data, identifier)
+    print("\n".join(summary(report)))
+    if not sys.stdin.isatty():
+        raise ValueError("승인은 서버 터미널에서 관리자가 직접 하십시오.")
+    accounts = AccountStore(data / "accounts" / "accounts.sqlite")
+    name = input("관리자 로그인 아이디 > ").strip()
+    password = getpass.getpass("비밀번호 > ")
+    with accounts._db() as db:
+        row = db.execute("select id from users where username=? and administrator=1 and disabled=0", (name,)).fetchone()
+    try:
+        if row is None:
+            raise AccountError("invalid_current_password", "")
+        accounts.verify_password(row["id"], password, "local-console")
+    except AccountError as exc:
+        raise ValueError("비밀번호를 여러 번 틀렸습니다. 잠시 뒤 다시 시도하십시오." if exc.code == "rate_limited"
+                         else "사용 중인 관리자 계정과 비밀번호를 확인하십시오.") from None
+    found = approve(data, identifier, name, input("승인 사유(10자 이상) > "))
+    audit(accounts, row["id"], found)
+    print("승인을 기록했습니다. 같은 버전으로 업그레이드를 다시 실행하십시오. " + (
+        "그때도 대조하지 못하면 대조 없이 전환합니다." if found["withoutComparison"]
+        else "대조한 사진에서 승인한 항목 밖의 변화가 나오면 다시 막습니다."))
+
+
+# ---------- running like the service ----------
+
+def environment(data, checkout):
+    """The settings deploy/run gives the server, so that both runs judge on the service's device and weights."""
+    import service_environment
+
+    found = dict(os.environ)
+    found.update(service_environment.service_settings(data, SETTINGS))
+    found.setdefault("MV_DEVICE", "cpu")
+    for name, folder in INTERPRETERS.items():
+        python = checkout / folder / "bin" / "python"
+        if name in ("VISION_AI_PYTHON", "MODU_GETITUNE_PYTHON"):
+            found[name] = str(python)
+        elif os.access(python, os.X_OK):
+            found.setdefault(name, str(python))
+    for name, file in WEIGHTS.items():
+        path = data / "weights" / file
+        if path.is_file() and name != "MODU_REALESRNET_ONNX":
+            found.setdefault(name, str(path))
+    enhancement = data / "weights" / WEIGHTS["MODU_REALESRNET_ONNX"]
+    digest = enhancement.with_name(enhancement.name + ".sha256")
+    if not found.get("MODU_REALESRNET_ONNX") and enhancement.is_file() and digest.is_file() and digest.stat().st_size:
+        found.update(MODU_REALESRNET_ONNX=str(enhancement),
+                     MODU_REALESRNET_ONNX_SHA256=digest.read_text(encoding="utf-8").split()[0])
+    readings = data / "weights" / "ppocr-v5-ko"
+    if (readings / "det.onnx").is_file() or (readings / "server_det.onnx").is_file():
+        found.setdefault("MODU_OCR_WEIGHTS", str(readings))
+    found.setdefault("XDG_CACHE_HOME", str(data / "cache"))
+    if libraries := next((checkout / ".team-backend" / "lib").glob("python3*/site-packages/tensorrt_libs"), None):
+        found["LD_LIBRARY_PATH"] = ":".join(filter(None, [str(libraries), found.get("LD_LIBRARY_PATH")]))
+    found["MODU_PATCH_ORT_DEVICE"] = "cpu"
+    if (checkout / "backend" / "inspection_device.py").is_file():
+        probe = subprocess.run([sys.executable, "-m", "backend.inspection_device", "probe", "--data", str(data),
+                                "--print-device"], cwd=checkout, env=found, stdout=subprocess.PIPE,
+                               encoding="utf-8", errors="replace")
+        if probe.returncode == 0 and probe.stdout.strip():
+            found["MODU_PATCH_ORT_DEVICE"] = probe.stdout.split()[-1]
+    if found["MODU_PATCH_ORT_DEVICE"].startswith("cuda"):
+        found.setdefault("MODU_PATCH_ORT_SHARED", "1")
+    found["MODU_UPGRADE_COMPARISON"] = "1"
+    return found
+
+
+def cause_of(exc):
+    """One line for the report. The message of a plain ValueError is this file's own and says enough."""
+    text = " ".join(str(exc).split()) if type(exc) is ValueError else " ".join(f"{type(exc).__name__}: {exc}".split())
+    return "".join(ch if ch.isprintable() else "?" for ch in text)[:500]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["check", "capture", "compare", "missing", "note", "approve"])
+    parser.add_argument("data", type=Path)
+    parser.add_argument("rest", nargs="+")
+    parser.add_argument("--cause", type=Path)
+    args = parser.parse_args()
+    os.umask(0o077)
+    data, rest = args.data.resolve(), args.rest
+    try:
+        if args.action in ("capture", "compare") and "MODU_UPGRADE_COMPARISON" not in os.environ and in_use(data):
+            # The library path only counts when a process starts.
+            os.execve(sys.executable, [sys.executable, *sys.argv], environment(data, Path.cwd()))
+        if args.action == "check":
+            chosen, blocks = select(data)
+            for target in chosen:
+                if target["unread"] or not blocks:
+                    print(f"대조할 사진 · {target['name']} · {basis_text(dict(target, photos=len(target['photos'])))}")
+            if blocks:
+                return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0,
+                                                  unread=unread_records(dict(models=chosen))))
+        elif args.action == "capture":
+            write_json(Path(rest[1]), capture(data, rest[0]))
+        elif args.action == "compare":
+            before = json.loads(Path(rest[0]).read_text(encoding="utf-8"))
+            return finish(data, before["next"], compare(data, before))
+        elif args.action == "missing":
+            try:
+                cause = args.cause.read_text(encoding="utf-8")
+            except (AttributeError, FileNotFoundError):  # no such option, or a run that was ended from outside
+                cause = "대조 도구가 이유를 남기지 않고 끝났습니다. 업그레이드 출력을 확인하십시오."
+            blocks = [dict(kind=rest[1], project=None, projectName="전체 프로젝트", model=None, cause=cause)]
+            return finish(data, rest[0], dict(models=[], blocks=blocks, rows=[], rowsTotal=0))
+        elif args.action == "note":
+            for report in recent(data):
+                if report["next"] == rest[0]:
+                    write_json(data / REPORTS / f"{report['id']}.json", dict(report, outcome=rest[1], outcomeAt=now()))
+                    break
+        else:
+            approve_in_terminal(data, rest[0])
+    except Exception as exc:
+        if args.cause and args.action != "missing":
+            args.cause.write_text(cause_of(exc), encoding="utf-8")
+        if not isinstance(exc, (ValueError, OSError, sqlite3.Error)):
+            raise
+        print(f"업그레이드 전후 판정 대조 실패 · {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

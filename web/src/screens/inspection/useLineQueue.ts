@@ -34,6 +34,11 @@ export function useLineQueue(project: Project, focus?: string) {
   const items = enabled ? (query.data?.items.filter((item) => item.kind === 'line') ?? []) : [];
   const first = items.find((item) => item.claimedBy) ?? items[0];
   const current = items.find((item) => item.id === focus);
-  const total = first?.group?.total ?? items.length;
-  return { query, canInspect, enabled, shared, open, first, current, total };
+  // 사진이 있는 묶음과 사진 없는 묶음을 합한 수
+  const total = items.reduce((sum, item) => sum + (item.group?.total ?? 1), 0);
+  const withoutPhoto = items.reduce(
+    (sum, item) => sum + (item.photoAvailable === false ? (item.group?.total ?? 1) : 0),
+    0,
+  );
+  return { query, canInspect, enabled, shared, open, first, current, total, withoutPhoto };
 }

@@ -7,6 +7,8 @@ const port = Number(process.env.MV_E2E_WEB_PORT ?? 4175);
 export default defineConfig({
   testDir: 'e2e-http',
   testMatch: '*.spec.ts',
+  // 시험이 가져오는 '@playwright/test'를 e2e-http/shared-test.ts로 잇는다 (모든 창에 공통인 준비).
+  tsconfig: './tsconfig.browser-specs.json',
   globalSetup: './e2e-http/global-setup.ts',
   timeout: 240_000,
   workers: 1,

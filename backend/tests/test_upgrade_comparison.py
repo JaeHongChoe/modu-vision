@@ -1,0 +1,429 @@
+"""The rules of the comparison before and after an upgrade, its approval, and the administrator's screen for it."""
+from contextlib import closing
+import hashlib
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from backend import upgrade_comparison as comparison, upgrade_return
+from backend.api.v2 import line_inference
+from backend.tests.test_api_v2 import png
+from backend.tests.test_api_v2_lifecycle import routes_project
+from backend.tests.test_crosscheck_verdict import goodbad, model_pass, stand_in, terminal, upload
+from backend.tests.test_team_server import PASSWORD, login, team  # noqa: F401  (fixture)
+
+NEXT = "a" * 40
+
+
+def answer(verdict="NG", **fields):
+    return comparison.meaning(dict(verdict=verdict, score=.9, **fields))
+
+
+HELD = answer("REVIEW", reason="automatic_pass_suspended", verdictAtThreshold="OK")
+NONE = comparison.meaning(dict(processingError="processing_failed"))
+
+
+@pytest.mark.parametrize("before,after,what", [
+    (answer("NG"), answer("OK"), "new_pass"),
+    (answer("REVIEW"), answer("OK"), "new_pass"),
+    (answer("NG"), HELD, "new_pass"),                                       # only the missing evidence stops it now
+    (answer("REVIEW", verdictAtThreshold="NG"), HELD, "new_pass"),
+    (NONE, answer("OK"), "new_pass"),                                       # nothing says it used to pass
+    (HELD, answer("OK"), "new_pass"),
+    (answer("OK"), answer("NG"), "lost_pass"),
+    (answer("OK"), answer("REVIEW", reason="low_confidence"), "lost_pass"),
+    (answer("NG"), answer("REVIEW"), "changed"),
+    (answer("NG"), answer("NG"), "same"),
+    (answer("NG"), NONE, "not_compared"),
+    (answer("NG"), comparison.meaning(dict(processingError="unreadable")), "not_compared"),
+    (NONE, NONE, "both_none"),
+    (answer("NG"), comparison.meaning(dict(prediction="scratch")), "not_compared"),
+    (comparison.meaning(dict(prediction="a")), comparison.meaning(dict(prediction="b")), "changed"),
+])
+def test_only_the_direction_towards_a_pass_or_a_missing_answer_blocks(before, after, what):
+    assert comparison.differs(before, after) == what
+
+
+@pytest.mark.parametrize("reason", sorted(comparison.WATCH_HOLDS))
+def test_a_hold_for_input_change_is_set_aside_on_both_sides(reason):
+    held = comparison.meaning(dict(verdict="REVIEW", reason=reason, heldModelGood=True, score=.1))
+    assert held["verdict"] == "OK"
+    assert comparison.differs(held, answer("OK", heldModelGood=False)) == "same"
+    # An installation that holds everything after an upgrade must not hide a photo that is let through now.
+    assert comparison.differs(answer("NG"), held) == "new_pass"
+
+
+def test_a_hold_the_tool_does_not_know_never_hides_a_pass_and_never_counts_as_one():
+    """Later releases bring reasons this file does not list."""
+    silent = answer("REVIEW", reason="a_reason_of_a_later_release")
+    denied = answer("REVIEW", reason="a_reason_of_a_later_release", heldModelGood=False)
+    for held in (silent, denied):       # what the model made of the photo is not told
+        for before in (answer("NG"), answer("REVIEW", reason="low_confidence"), answer("OK")):
+            assert comparison.differs(before, held) == "not_compared"
+        assert comparison.differs(held, answer("OK")) == "new_pass"
+    for told in (dict(heldModelGood=True), dict(verdictAtThreshold="OK")):
+        held = answer("REVIEW", reason="a_reason_of_a_later_release", **told)
+        assert held["verdict"] == "REVIEW"
+        assert comparison.differs(answer("NG"), held) == "new_pass"
+        assert comparison.differs(held, answer("OK")) == "new_pass"
+    assert comparison.differs(answer("NG"), answer("REVIEW", reason="a_reason_of_a_later_release",
+                                                   verdictAtThreshold="NG")) == "changed"
+
+
+def rows(*verdicts):
+    return [(["run", "r", str(i)], f"{i}.png", f"{i:064x}", dict(recordedVerdict=verdict)) for i, verdict in enumerate(verdicts)]
+
+
+def test_the_default_set_adds_the_latest_rejects_beyond_the_recent_photos():
+    judged = rows("OK", "OK", "OK", "NG", "OK", "REVIEW", "NG")
+    chosen = comparison._take(judged, 2, 2)
+    assert [row["name"] for row in chosen] == ["0.png", "1.png", "3.png", "5.png"]
+    assert len(comparison._take([judged[0]] * 5, 3, 3)) == 1  # one photo judged often is one photo
+
+
+def finding(name="1.png", photo="1" * 64, after="합격"):
+    target = dict(project="p", name="프로젝트", model="m")
+    return comparison.block("new_pass", target, dict(sha256=photo, name=name), "불합격", after)
+
+
+def report(data, *blocks, following=NEXT):
+    status = comparison.finish(data, following, dict(models=[], blocks=list(blocks), rows=[], rowsTotal=0))
+    return status, comparison.recent(data)[0]
+
+
+def test_an_approval_covers_the_same_findings_of_the_same_release_only(tmp_path):
+    status, blocked = report(tmp_path, finding())
+    assert status == comparison.BLOCKED and blocked["result"] == "blocked"
+    with pytest.raises(ValueError):
+        comparison.approve(tmp_path, blocked["id"], "admin", "짧은 사유")
+    comparison.approve(tmp_path, blocked["id"], "admin", "사진을 직접 확인하고 승인합니다.")
+    with pytest.raises(ValueError):
+        comparison.approve(tmp_path, blocked["id"], "admin", "사진을 직접 확인하고 승인합니다.")
+    status, passed = report(tmp_path, finding())
+    assert status == 0 and passed["result"] == "overridden" and passed["approval"]["by"] == "admin"
+    with pytest.raises(ValueError):
+        comparison.approve(tmp_path, passed["id"], "admin", "사진을 직접 확인하고 승인합니다.")
+    for blocks, following in (([finding(), finding("2.png", "2" * 64)], NEXT), ([finding()], "b" * 40),
+                              ([finding(after="재검(모델은 합격 후보)")], NEXT)):
+        assert report(tmp_path, *blocks, following=following)[0] == comparison.BLOCKED
+    assert report(tmp_path)[0] == 0
+
+
+def kept(data, checkout, **fields):
+    (data / upgrade_return.KEPT).mkdir(parents=True)
+    (checkout / upgrade_return.RUNTIMES).mkdir(parents=True)
+    (data / "backups").mkdir()
+    facts = dict(version=1, previous="b" * 40, next=NEXT, checkout=str(checkout), keptAt=comparison.now(),
+                 phase="opened", openedAt=comparison.now(), **fields)
+    upgrade_return.write_record(data, checkout, facts, tools={}, links=None)
+    return facts
+
+
+def test_the_copy_expires_only_after_the_upgrade_went_through(tmp_path):
+    data, checkout = tmp_path / "data", tmp_path / "checkout"
+    kept(data, checkout)
+    assert not upgrade_return.expire(data, checkout, 14)
+    old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    upgrade_return.mark(data, checkout, openedAt=old, phase="returning")
+    assert not upgrade_return.expire(data, checkout, 14) and upgrade_return.record(data)
+    upgrade_return.mark(data, checkout, phase="opened")
+    assert upgrade_return.expire(data, checkout, 14)
+    assert not (data / upgrade_return.KEPT).exists() and not (checkout / upgrade_return.RUNTIMES).exists()
+
+
+def test_an_unfinished_upgrade_refuses_the_next_one(tmp_path):
+    data, checkout = tmp_path / "data", tmp_path / "checkout"
+    kept(data, checkout)
+    upgrade_return.mark(data, checkout, phase="switching")
+    with pytest.raises(upgrade_return.Refused, match="끝나지 않은 업그레이드"):
+        upgrade_return.room(data, checkout)
+    with pytest.raises(upgrade_return.Refused):
+        upgrade_return.discard(data, checkout, opened_only=True)
+    assert upgrade_return.record(data)
+
+
+@pytest.fixture
+def judged(team, monkeypatch):  # noqa: F811
+    """A project with an operating model and one inspection: a pass candidate and a reject."""
+    app, client = team[0].state.core, team[1]
+    client.headers.update(login(client, "admin"))
+    pid, base, project = goodbad(app, client, "업그레이드 대조")
+    stand_in(monkeypatch, model_pass)
+    run = upload(client, base, ["a.png", "ng.png"])
+    terminal(client, run)
+    return app, client, pid, base, run.rsplit("/", 1)[-1]
+
+
+def data_of(app):
+    return comparison.Path(app.state.project_dir).resolve().parent
+
+
+def test_an_administrator_pins_an_inspection_and_the_comparison_uses_it(judged):
+    app, client, pid, base, run = judged
+    data = data_of(app)
+    shown = client.get("/api/v2/server/upgrade-comparisons").json()
+    assert shown["references"][0]["runId"] is None and shown["kept"] is None
+    chosen, blocks = comparison.select(data)
+    assert [(row["basis"], len(row["photos"])) for row in chosen] == [("recent", 2)] and not blocks
+
+    changed = client.put(base + "/upgrade-reference", json={"runId": run})
+    assert changed.status_code == 200, changed.text
+    row, = changed.json()["references"]
+    assert (row["runId"], row["photos"], row["pinnedBy"], row["readable"]) == (run, 2, "admin", True)
+    chosen, blocks = comparison.select(data)
+    assert [(row["basis"], len(row["photos"])) for row in chosen] == [("pinned", 2)] and not blocks
+    assert client.put(base + "/upgrade-reference", json={"runId": "0" * 32}).status_code == 409
+
+    # A reference that lost a photo does not quietly become the default set.
+    photo, = data.glob(f"projects/*/v2/inspections/{run}/1")
+    photo.unlink()
+    assert client.get("/api/v2/server/upgrade-comparisons").json()["references"][0]["readable"] is False
+    assert [item["kind"] for item in comparison.select(data)[1]] == ["reference_missing"]
+    assert client.put(base + "/upgrade-reference", json={"runId": None}).json()["references"][0]["runId"] is None
+
+
+def test_the_photo_of_a_line_record_is_found_with_its_bytes(judged):
+    """Written by the product's own line record, wherever that keeps the photo."""
+    app, _, pid, *_ = judged
+    data, picture = data_of(app), png(41)
+    digest = hashlib.sha256(picture).hexdigest()
+    project = routes_project(next(app.state.project_dir.glob(f"*-{pid}")))
+    line_inference.record_line(project, dict(
+        decisionId="line-1", source="api", project=pid, time=comparison.now(), modelId="model", modelVersion=None,
+        policyVersion=None, name="line.png", photoHash=digest, overrideHistory=[], policy={}, regions=[],
+        reasons=["low_confidence"], verdict="재검", fieldScoreValid=True, modelVerdict="REVIEW"), data=picture)
+    (chosen,), blocks = comparison.select(data)
+    photo, = [row for row in chosen["photos"] if row["sha256"] == digest]
+    assert not blocks and len(chosen["photos"]) == 3
+    assert (photo["name"], photo["stored"]["recordedVerdict"]) == ("line.png", "REVIEW")
+    assert comparison.photo_bytes(data / "projects" / chosen["folder"], photo["source"]) == picture
+
+
+def tool(data, action, *rest):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.argv", ["upgrade_comparison.py", action, str(data), *map(str, rest)])
+        patch.setattr(comparison.os, "umask", lambda _: None)
+        return comparison.main()
+
+
+def check(data, *options):
+    """As deploy/upgrade asks before anything stops."""
+    return tool(data, "check", NEXT, *options)
+
+
+def ledger(data):
+    path, = data.glob("projects/*/v2/line-decisions.sqlite")
+    return closing(sqlite3.connect(path, isolation_level=None))
+
+
+@pytest.mark.parametrize("body", ["{", b'{"modelId":"MODEL","name":"\xff"}', "[]", None,
+                                  '{"modelId":"MODEL","photoHash":["a"],"runId":"b"}',
+                                  '{"modelId":"MODEL","photoHash":"a","runId":"b"}'],
+                         ids=["no json", "no text", "no record", "nothing", "a wrong hash", "no photo number"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["recent", "pinned"])
+def test_a_damaged_record_is_named_and_the_other_photos_are_compared(judged, capsys, body, pinned):
+    app, client, _, base, run = judged
+    data = data_of(app)
+    if pinned:
+        assert client.put(base + "/upgrade-reference", json={"runId": run}).status_code == 200
+    model = comparison.in_use(data)[0]["model"]
+    if body:
+        body = body.replace("MODEL", model) if isinstance(body, str) else body.replace(b"MODEL", model.encode())
+    with ledger(data) as db:
+        # The damage of a disk comes after the write. An index over the JSON would refuse it here.
+        for name, in db.execute("select name from sqlite_master where type='index' and sql like '%json_%'").fetchall():
+            db.execute(f'drop index "{name}"')
+        db.execute("insert into decisions(id,at,body) values('damaged-1','9999',cast(? as text))", (body,))
+    (chosen,), blocks = comparison.select(data)
+    assert not blocks and {photo["name"] for photo in chosen["photos"]} == {"a.png", "ng.png"}
+    assert chosen["unread"] == ["damaged-1"]
+    assert check(data) == 0
+    assert "읽을 수 없어 제외한 기록 1건(damaged-1)" in capsys.readouterr().out
+
+
+REASON = "읽지 못한 기록을 따로 확인했습니다."
+
+
+def test_an_approval_names_the_records_nobody_could_read(judged, capsys):
+    app, client, pid, *_ = judged
+    data = data_of(app)
+    ids = [f"damaged-{number}" for number in range(5)]
+    with ledger(data) as db:
+        for name, in db.execute("select name from sqlite_master where type='index' and sql like '%json_%'").fetchall():
+            db.execute(f'drop index "{name}"')
+        db.executemany("insert into decisions(id,at,body) values(?,'9999','{')", [(name,) for name in ids])
+
+    # Before anything stops: the report of a check that blocks has no table of projects.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(comparison, "_take", lambda rows, *_: list(rows) and [])  # no photo of them can be judged
+        assert check(data) == comparison.BLOCKED
+    told = capsys.readouterr().out
+    assert "읽을 수 없어 제외한 기록 5건" in told and "승인해도 확인한 것이 아닙니다" in told
+    shown, = client.get("/api/v2/server/upgrade-comparisons").json()["reports"]
+    assert (shown["models"], shown["withoutComparison"]) == ([], False)
+    assert [(row["projectId"], row["total"], row["records"]) for row in shown["unreadRecords"]] == [(pid, 5, ids)]
+
+    # After the comparison: the same, beside the row of the project.
+    (chosen,), _ = comparison.select(data)
+    target = dict(chosen, photos=[], criterion=None, modelSha256="", passes=None)
+    before = dict(models=[target], blocks=[finding()], capturedAt=comparison.now(), device="cpu")
+    assert comparison.finish(data, NEXT, comparison.compare(data, before)) == comparison.BLOCKED
+    shown = client.get("/api/v2/server/upgrade-comparisons").json()["reports"][0]
+    assert [row["projectId"] for row in shown["models"]] == [pid]
+    assert [(row["projectId"], row["total"], row["records"]) for row in shown["unreadRecords"]] == [(pid, 5, ids)]
+    path = f"/api/v2/server/upgrade-comparisons/{shown['id']}/approval"
+    assert client.post(path, json={"reason": REASON, "password": PASSWORD}).status_code == 200
+    found = comparison.approval(data, shown["id"])
+    assert [(row["project"], row["records"]) for row in found["unread"]] == [(pid, ids)]
+    assert found["withoutComparison"] == []
+    with app.state.team_accounts._db() as db:
+        (details,), = db.execute("select details from audit where action='upgrade.comparison.override'").fetchall()
+    assert (json.loads(details)["unreadRecords"], json.loads(details)["withoutComparison"]) == (5, False)
+
+
+@pytest.mark.parametrize("kind", comparison.WITHOUT)
+def test_an_approval_without_any_comparison_says_so_and_why(judged, tmp_path, capsys, kind):
+    app, client, *_ = judged
+    data, cause = data_of(app), tmp_path / "cause"
+    for name in ("line-b-0badc0de", "line-c-0badc0df"):
+        (data / "projects" / name / "v2").mkdir(parents=True)
+        (data / "projects" / name / "project.json").write_text('{"id":"0badc0de","name":"B"}')
+        (data / "projects" / name / "v2" / "state.json").write_text("{")
+    before = tmp_path / "before.json"
+    before.write_text(json.dumps(dict(models=[], blocks=[], next=NEXT, capturedAt=comparison.now(), device=None)))
+    failed = check(data, "--cause", cause) if kind == "capture_failed" else tool(data, "compare", before, "--cause", cause)
+    assert failed == 1 and not (data / comparison.REPORTS).exists()
+    assert tool(data, "missing", NEXT, kind, "--cause", cause) == comparison.BLOCKED
+    told = capsys.readouterr().out
+    assert "원인: 프로젝트 폴더 line-b-0badc0de, line-c-0badc0df의 설정을 읽지 못했습니다" in told
+    assert comparison.WITHOUT_TEXT in told
+
+    shown, = client.get("/api/v2/server/upgrade-comparisons").json()["reports"]
+    assert shown["withoutComparison"] is True and "line-b-0badc0de" in shown["findings"][0]["cause"]
+    path = f"/api/v2/server/upgrade-comparisons/{shown['id']}/approval"
+    assert client.post(path, json={"reason": REASON, "password": PASSWORD}).status_code == 200
+    held, = comparison.approval(data, shown["id"])["withoutComparison"]
+    assert held["kind"] == kind and "line-c-0badc0df" in held["cause"]
+    with app.state.team_accounts._db() as db:
+        (details,), = db.execute("select details from audit where action='upgrade.comparison.override'").fetchall()
+    assert json.loads(details)["withoutComparison"] is True
+
+    # The run that goes on with it says that nothing was compared.
+    assert tool(data, "missing", NEXT, kind, "--cause", cause) == 0
+    assert "어느 프로젝트의 판정도 대조하지 않았습니다" in capsys.readouterr().out
+
+
+def test_a_comparison_that_was_ended_from_outside_has_a_cause_too(tmp_path):
+    assert tool(tmp_path, "missing", NEXT, "comparison_failed", "--cause", tmp_path / "cause") == comparison.BLOCKED
+    assert "이유를 남기지 않고 끝났습니다" in comparison.recent(tmp_path)[0]["blocks"][0]["cause"]
+
+
+def test_a_report_of_an_earlier_release_is_still_shown_and_approved(judged):
+    """Written before the report named a cause and unread records."""
+    app, client, *_ = judged
+    data = data_of(app)
+    _, blocked = report(data, dict(kind="capture_failed", project=None, projectName="전체 프로젝트", model=None))
+    shown, = client.get("/api/v2/server/upgrade-comparisons").json()["reports"]
+    assert (shown["withoutComparison"], shown["unreadRecords"], shown["findings"][0]["cause"]) == (True, [], None)
+    assert comparison.approve(data, blocked["id"], "admin", REASON)["withoutComparison"] == [
+        dict(kind="capture_failed", cause=None)]
+
+
+def test_a_project_that_cannot_be_read_is_named_and_the_page_still_answers(judged, capsys):
+    app, client, pid, base, _ = judged
+    data = data_of(app)
+    broken = data / "projects" / "line-b-0badc0de"
+    (broken / "v2").mkdir(parents=True)
+    (broken / "project.json").write_text('{"id":"0badc0de","name":"B"}')
+    (broken / "v2" / "state.json").write_text("{")
+    shown = client.get("/api/v2/server/upgrade-comparisons")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["unreadableProjects"] == ["line-b-0badc0de"]
+    assert [row["projectId"] for row in shown.json()["references"]] == [pid]
+    assert client.put(base + "/upgrade-reference", json={"runId": None}).status_code == 200
+    # The comparison itself stops: it must not go on without a model that may be in use.
+    assert check(data) == 1
+    assert "line-b-0badc0de" in capsys.readouterr().err
+
+
+def test_a_pinned_inspection_with_a_damaged_ledger_is_a_missing_reference(judged):
+    app, client, _, base, run = judged
+    data = data_of(app)
+    assert client.put(base + "/upgrade-reference", json={"runId": run}).status_code == 200
+    path, = data.glob(f"projects/*/v2/inspections/{run}/run.sqlite")
+    for rest in path.parent.glob("run.sqlite-*"):
+        rest.unlink()
+    path.write_bytes(b"no database at all" * 100)
+    row, = client.get("/api/v2/server/upgrade-comparisons").json()["references"]
+    assert row["readable"] is False
+    assert [item["kind"] for item in comparison.select(data)[1]] == ["reference_missing"]
+
+
+def test_a_damaged_pin_is_named_and_the_page_still_answers(judged):
+    app, client, pid, *_ = judged
+    data = data_of(app)
+    comparison.write_json(data / comparison.REFERENCES, dict(version=1, references={pid: {"runId": "a" * 32}}))
+    shown = client.get("/api/v2/server/upgrade-comparisons")
+    assert shown.status_code == 200 and shown.json()["references"] == []
+    assert [name.rsplit("-", 1)[-1] for name in shown.json()["unreadableProjects"]] == [pid]
+
+
+def test_the_override_needs_the_password_and_a_reason_and_is_recorded(judged):
+    app, client, *_ = judged
+    data = data_of(app)
+    _, blocked = report(data, finding())
+    path = f"/api/v2/server/upgrade-comparisons/{blocked['id']}/approval"
+    reason = "사진 한 장을 직접 확인했습니다."
+    assert client.post(path, json={"reason": reason}).json()["code"] == "reauthentication_required"
+    assert client.post(path, json={"reason": reason, "password": "wrong"}).json()["code"] == "reauthentication_failed"
+    assert client.post(path, json={"reason": "짧음", "password": PASSWORD}).status_code == 422
+    assert comparison.approval(data, blocked["id"]) is None
+    done = client.post(path, json={"reason": reason, "password": PASSWORD})
+    assert done.status_code == 200, done.text
+    shown = done.json()["reports"][0]
+    assert shown["approval"]["by"] == "admin" and shown["approval"]["reason"] == reason
+    assert shown["findings"][0]["photoName"] == "1.png"
+    with app.state.team_accounts._db() as db:
+        (details,), = db.execute("select details from audit where action='upgrade.comparison.override'").fetchall()
+    assert json.loads(details)["reason"] == reason and PASSWORD not in details
+    assert client.post(path, json={"reason": reason, "password": PASSWORD}).status_code == 409
+
+
+def test_the_kept_copy_is_shown_with_its_command_and_damaged_reports_are_counted(judged, tmp_path):
+    app, client, *_ = judged
+    data = data_of(app)
+    kept(data, tmp_path / "check out")
+    (data / comparison.REPORTS).mkdir(parents=True)
+    (data / comparison.REPORTS / "20261222T000000000000Z-aaaaaaaaaaaa.json").write_text("{")
+    shown = client.get("/api/v2/server/upgrade-comparisons").json()
+    assert shown["unreadable"] == 1 and shown["reports"] == []
+    assert "--return" in shown["kept"]["command"] and "'" in shown["kept"]["command"]
+    assert shown["kept"]["expiresAt"] > shown["kept"]["openedAt"]
+
+
+def test_only_administrators_reach_the_comparison(judged):
+    _, client, _, base, run = judged
+    headers = login(client, "member")
+    assert client.get("/api/v2/server/upgrade-comparisons", headers=headers).status_code == 403
+    assert client.put(base + "/upgrade-reference", json={"runId": run}, headers=headers).status_code == 403
+
+
+def test_the_copy_expires_without_a_scheduled_backup(tmp_path):
+    """The server removes the part with the photos by itself; the runtimes go with the next backup or upgrade."""
+    data, checkout = tmp_path / "data", tmp_path / "checkout"
+    kept(data, checkout)
+    (data / upgrade_return.KEPT / "data").mkdir()
+    (data / upgrade_return.KEPT / "data" / "deleted photo.png").write_bytes(b"photo")
+    assert not upgrade_return.expire_data(data, 14)
+    old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
+    upgrade_return.mark(data, checkout, openedAt=old, phase="starting")
+    assert not upgrade_return.expire_data(data, 14)
+    upgrade_return.mark(data, checkout, phase="opened")
+    with (data / "backups" / "upgrade.lock").open("ab") as lock:
+        upgrade_return.fcntl.flock(lock, upgrade_return.fcntl.LOCK_EX)
+        assert not upgrade_return.expire_data(data, 14)
+    assert upgrade_return.expire_data(data, 14)
+    assert not (data / upgrade_return.KEPT).exists() and (checkout / upgrade_return.RUNTIMES).exists()
+    assert upgrade_return.expire(data, checkout, 14) and not (checkout / upgrade_return.RUNTIMES).exists()
