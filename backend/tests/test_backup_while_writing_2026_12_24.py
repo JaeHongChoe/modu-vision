@@ -463,3 +463,37 @@ def test_an_unreadable_ordinary_database_is_named_and_copied(tmp_path, capsys):
     assert path.name in capsys.readouterr().err
     with tarfile.open(archive) as tar:
         assert tar.extractfile(path.name).read() == path.read_bytes()
+
+
+def test_the_journal_of_attached_stores_disappears_at_the_copy(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    folder = data / "projects" / "example" / "v2" / "inspections" / ("a" * 32)
+    folder.mkdir(parents=True)
+    path = folder / "run.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("create table witness(value); insert into witness values(7)")
+    # The transaction across the inspection and the attached decision ledger ends after the listing.
+    journal = folder / "run.sqlite-mj8D72C29FB"
+    journal.write_bytes(b"pending")
+    other = folder / "run.sqlite-mj-notes"
+    other.write_bytes(b"keep")
+    walk = os.walk
+
+    def listed(*args, **kwargs):
+        for here, dirs, files in walk(*args, **kwargs):
+            if Path(here) == folder and journal.name in files:
+                journal.unlink()
+            yield here, dirs, files
+
+    monkeypatch.setattr(os, "walk", listed)
+    archive = tmp_path / "copy.tar"
+    with tarfile.open(archive, "w") as tar:
+        team_restore._archive_tree(tar, data, tmp_path, ".copy-", ([], []))
+    assert not journal.exists()
+    with tarfile.open(archive) as tar:
+        assert journal.relative_to(data).as_posix() not in tar.getnames()
+        assert tar.extractfile(other.relative_to(data).as_posix()).read() == b"keep"
+        restored = tmp_path / "restored"
+        restored.write_bytes(tar.extractfile(path.relative_to(data).as_posix()).read())
+    with closing(sqlite3.connect(restored)) as db:
+        assert db.execute("select value from witness").fetchall() == [(7,)]

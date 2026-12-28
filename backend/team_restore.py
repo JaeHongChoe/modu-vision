@@ -1220,6 +1220,11 @@ def _archive_tree(tar, root, folder, prefix, settings):
             if any(name.endswith(suffix) and name.removesuffix(suffix) in snapshots
                    for suffix in ("-wal", "-shm", "-journal")):
                 continue
+            # A commit across attached databases also creates a short-lived SQLite super-journal.
+            if snapshots and "-mj" in name:
+                store, _, nonce = name.rpartition("-mj")
+                if store in snapshots and re.fullmatch(r"[0-9A-Fa-f]{6}9[0-9A-Fa-f]{2}", nonce):
+                    continue
             if _in_flight(Path(relative)):
                 continue
             sidecar = next((relative.removesuffix(suffix) for suffix in ("-wal", "-shm", "-journal")
