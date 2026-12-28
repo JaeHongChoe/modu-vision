@@ -2,9 +2,14 @@
 
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
+from pathlib import Path
 
-from . import legacy_inputs, review_claims, store
+from . import record_wait
+from . import duplicate_labels, legacy_inputs, review_claims, store
+
+PIXELS = "json_extract(body,'$.pixelSha256')"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(id INTEGER PRIMARY KEY, body TEXT, counts TEXT);
@@ -22,29 +27,147 @@ CREATE INDEX IF NOT EXISTS active_jobs ON jobs(active);
 CREATE INDEX IF NOT EXISTS pending_jobs ON jobs(pending);
 """
 
+# R6-4. The project state carries a revision. Every write of the state row checks it inside the write: a body
+# made from an older read is refused, whichever process wrote the newer one (a per-process lock cannot see another
+# interpreter). A write that keeps the revision it read is counted here; write_metadata counts its own.
+REVISION = "stateRevision"
+STALE = "project_changed"
+REVISION_SCHEMA = f"""
+CREATE TRIGGER IF NOT EXISTS meta_stale BEFORE UPDATE OF body ON meta
+WHEN coalesce(json_extract(NEW.body,'$.{REVISION}'),0) NOT IN
+     (coalesce(json_extract(OLD.body,'$.{REVISION}'),0), coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
+BEGIN SELECT RAISE(ABORT,'{STALE}'); END;
+DROP TRIGGER IF EXISTS meta_revision;
+CREATE TRIGGER meta_revision AFTER UPDATE OF body ON meta
+WHEN coalesce(json_extract(NEW.body,'$.{REVISION}'),0) = coalesce(json_extract(OLD.body,'$.{REVISION}'),0)
+BEGIN UPDATE meta SET body=json_set(json_remove(body,'$.photoLabels'),'$.{REVISION}',coalesce(json_extract(OLD.body,'$.{REVISION}'),0)+1)
+      WHERE id=NEW.id; END;
+"""
+
+
+def stale():
+    return store.ApiV2Error(409, STALE, "다른 곳에서 프로젝트가 먼저 바뀌어 저장하지 않았습니다. "
+                                        "최신 내용을 다시 불러온 뒤 다시 시도하십시오.")
+
+
+def next_revision(db, body):
+    """Check the revision the body was read at against the stored one, in the write transaction, and count it."""
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    row = db.execute(f"SELECT coalesce(json_extract(body,'$.{REVISION}'),0) FROM meta WHERE id=1").fetchone()
+    if row is None:
+        # A new catalogue has no row yet: the body it receives (a legacy state, a copy, a first state) is no change
+        # anyone could have read before, so it keeps its own revision and the next save from it is counted.
+        body[REVISION] = body.get(REVISION) or 0
+        return body[REVISION]
+    if (body.get(REVISION) or 0) != row[0]:
+        raise stale()
+    body[REVISION] = row[0] + 1
+    return body[REVISION]
+
+
+def complete(db):
+    """Whether every table exists and the first row is in. `pending_jobs` is the last thing SCHEMA creates."""
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='pending_jobs'").fetchone()
+                and db.execute("SELECT 1 FROM meta").fetchone())
+
+
+WAIT_SECONDS = 30
+
+
+def upgrade(db, done, make, script=""):
+    """Carry out a step of the catalogue's creation or upgrade in one transaction, unless another connection has.
+
+    It never takes the project lock. The order is project lock, ledger, catalogue: whoever opens the catalogue may
+    hold the ledger already, and the owner of the project lock may be waiting for that ledger, or for a thread that
+    opens the catalogue. The transaction alone keeps two connections apart. Whoever holds it may be past this step
+    and wait for the ledger too, so the step is looked at again between short waits.
+    """
+    deadline = time.monotonic() + WAIT_SECONDS
+    while not done():
+        db.execute("PRAGMA busy_timeout=50")
+        try:
+            db.executescript("BEGIN IMMEDIATE;" + script)
+        except sqlite3.OperationalError as error:
+            if db.in_transaction or "locked" not in str(error) or time.monotonic() > deadline:
+                raise
+            continue
+        finally:
+            db.execute(f"PRAGMA busy_timeout={WAIT_SECONDS * 1000}")
+        with db:
+            if not done():
+                make()
+        return
+
+
+def create(db, project):
+    """Create and fill the catalogue in one transaction, so that nobody ever opens part of one.
+
+    Versions that created it statement by statement left part of one behind when the process stopped in between.
+    Such a catalogue is completed here, and one from before the revision triggers gets them. An existing first row
+    is never replaced.
+    """
+    def done():
+        return complete(db) and db.execute("SELECT 1 FROM sqlite_master WHERE name='meta_revision' AND instr(sql,'photoLabels')").fetchone()
+
+    def fill():
+        replace(db, project, store.read_legacy(project), first=True)
+
+    upgrade(db, done, fill, SCHEMA + REVISION_SCHEMA)
+    # Include projects that never receive another import. Use the same short lock waits as for the tables.
+    upgrade(db, lambda: db.execute("SELECT 1 FROM sqlite_master WHERE name='photo_pixels'").fetchone(),
+            lambda: db.execute(f"CREATE INDEX IF NOT EXISTS photo_pixels ON photos({PIXELS})"))
+
+
+@contextmanager
+def preview_connection(project):
+    """Use a read-only catalogue, with missing work tables local to this connection."""
+    from . import photo_tags, photo_work
+    path = store.v2_dir(project) / "catalog.sqlite"
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro" if path.exists() else ":memory:", uri=True)
+    try:
+        store.register_search(db)
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not complete(db):
+            if path.exists():
+                raise store.ApiV2Error(409, "catalog_unavailable", "사진 목록을 다시 확인하십시오.")
+            db.executescript(SCHEMA)
+            replace(db, project, store.read_legacy(project), first=True)
+        for sql in (photo_tags.SCHEMA + photo_work.SCHEMA + photo_tags.ASSIGN_SCHEMA).split(";"):
+            statement = sql.strip()
+            if statement.startswith("CREATE TABLE") and statement.split("(")[0].split()[-1] not in tables:
+                db.execute(statement.replace("CREATE TABLE", "CREATE TEMP TABLE", 1))
+        yield db
+    finally:
+        db.close()
+
 
 @contextmanager
 def connection(project):
-    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=30)
+    from .approval_revision import previewing
+    if previewing.get():
+        with preview_connection(project) as db:
+            yield db
+        return
+    db = sqlite3.connect(store.v2_dir(project) / "catalog.sqlite", timeout=record_wait.seconds(store.v2_dir(project), WAIT_SECONDS))
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
-            db.executescript(SCHEMA)
-        if not db.execute("SELECT 1 FROM meta").fetchone():
-            with store.project_lock(project):
-                if not db.execute("SELECT 1 FROM meta").fetchone():
-                    replace(db, project, store.read_legacy(project))
-                    db.commit()
+        create(db, project)
         legacy_inputs.ensure_index(db, project)
         if project.get("task") == "detection":
-            ensure_reviewed_boxes(db, project)
+            ensure_reviewed_boxes(db)
         store.register_search(db)
-        yield db
+        try:
+            yield db
+        except sqlite3.IntegrityError as error:
+            if str(error) == STALE:
+                raise stale() from error
+            raise
         db.commit()
     finally:
         db.close()
 
 
-def ensure_reviewed_boxes(db, project):
+def ensure_reviewed_boxes(db):
     """Repair earlier imports that counted unreviewed boxes toward training."""
     from .detection import readiness_counts
 
@@ -52,12 +175,7 @@ def ensure_reviewed_boxes(db, project):
         return db.execute("""SELECT 1 FROM meta WHERE json_type(counts, '$.reviewedBoxesPerClass') IS NULL
                               AND json_type(counts, '$.boxesPerClass') = 'object'""").fetchone()
 
-    if not needs_recount():
-        return
-    with store.project_lock(project), db:
-        db.execute("BEGIN IMMEDIATE")
-        if not needs_recount():
-            return
+    def recount():
         counts = json.loads(db.execute("SELECT counts FROM meta").fetchone()[0])
         reviewed = dict.fromkeys(counts["boxesPerClass"], 0)
         reviewed.update(db.execute("""
@@ -69,6 +187,8 @@ def ensure_reviewed_boxes(db, project):
         counts["reviewedBoxesPerClass"] = reviewed
         counts.update(readiness_counts(counts["reviewed"], reviewed))
         db.execute("UPDATE meta SET counts=?", (json.dumps(counts),))
+
+    upgrade(db, lambda: not needs_recount(), recount)
 
 
 def insert_photos(db, photos):
@@ -89,7 +209,9 @@ def insert_photos(db, photos):
     )
 
 
-def insert_jobs(db, jobs):
+def insert_jobs(db, jobs, project=None, meta=None):
+    """Write job rows. With a project, the misses their results show are appended to the record in the same commit."""
+    raw = {jid: json.dumps(j) for jid, j in jobs.items()}
     db.executemany(
         "INSERT INTO jobs VALUES(?,?,?,?)",
         (
@@ -97,14 +219,17 @@ def insert_jobs(db, jobs):
                 jid,
                 j.get("last_state") not in ("done", "stopped", "failed"),
                 j["kind"] == "import" and not j.get("finalized"),
-                json.dumps(j),
+                raw[jid],
             )
             for jid, j in jobs.items()
         ),
     )
+    if project is not None:
+        from . import missed_evidence
+        missed_evidence.scan(db, project, metadata(db)[0] if meta is None else meta, jobs, raw)
 
 
-def replace(db, project, state):
+def replace(db, project, state, *, first=False):
     db.execute("DELETE FROM photos")
     db.execute("DELETE FROM jobs")
     insert_photos(db, state["photos"])
@@ -112,18 +237,48 @@ def replace(db, project, state):
         from .anomaly import part_groups
 
         db.execute("DELETE FROM parts")
-        for group in part_groups(state["photos"]):
+        for group in part_groups(state["photos"], state):
             db.executemany(
                 "INSERT INTO parts VALUES(?,?)", ((pid, group[0]) for pid in group)
             )
-    insert_jobs(db, state["jobs"])
-    write_metadata(db, project, state)
+    insert_jobs(db, state["jobs"], project, state)
+    write_metadata(db, project, state, first=first)
 
 
-def write_metadata(db, project, state):
+def _label_names(state, counts):
+    return {*state.get("labels", []), *(counts.get("labels") or {})}
+
+
+def _stamp_labels(db, state, counts):
+    """Count every creation, renaming and deletion of a label. The names alone are not enough: after three renamings
+    two labels can have exchanged their names, and an answer about the names would then mean other photos."""
+    row = db.execute("SELECT body,counts FROM meta").fetchone()
+    if row is None:
+        return
+    before = json.loads(row[0])
+    # The stored number is never lowered by a caller that writes an older copy of the state.
+    number = max(before.get("labelRevision", 0), state.get("labelRevision", 0))
+    if _label_names(before, json.loads(row[1])) != _label_names(state, counts):
+        number += 1
+    if number:
+        state["labelRevision"] = number
+
+
+def write_metadata(db, project, state, *, first=False):
+    """``first``: the catalogue of a project of an earlier version is made. Its good label is looked at by ``designation.migrate``."""
     from .routes import _counts, _duplicates
 
-    review_claims.reconcile_label_claims(db, state)
+    if not first:
+        # Every write of the photos passes here. One that takes the last photo from a good label which is in no list (a photo
+        # folder that is read again) ends the role as well.
+        store.end_missing_role(project, state, store.all_labels(state),
+                               lambda: any(job.get("kind") == "training" for job in state["jobs"].values()))
+    review_claims.reconcile_label_claims(db, state, project["task"])
+    from .label_requests import settle
+    settle(db, state)
+    if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
+        from . import model_manifests
+        model_manifests.compare_inputs(project, state, db)
     counts = _counts(state, project)
     bins = {}
     for photo in state["photos"].values():
@@ -131,21 +286,32 @@ def write_metadata(db, project, state):
             row = bins.setdefault(photo["label"], dict(train=0, val=0, test=0))
             row[photo["split"]] += 1
     counts["_label_splits"] = bins
+    from .label_order import keep; keep(db, state, counts)
     counts["_duplicates"] = len(_duplicates(state))
-    meta = {k: v for k, v in state.items() if k not in ("photos", "jobs")}
-    db.execute(
-        "INSERT OR REPLACE INTO meta VALUES(1,?,?)",
-        (json.dumps(meta), json.dumps(counts)),
-    )
+    _stamp_labels(db, state, counts)
+    meta = {k: v for k, v in state.items() if k not in ("photos", "jobs", "photoLabels")}
+    state[REVISION] = next_revision(db, meta)
+    if not db.execute("UPDATE meta SET body=?,counts=? WHERE id=1", (json.dumps(meta), json.dumps(counts))).rowcount:
+        db.execute("INSERT INTO meta VALUES(1,?,?)", (json.dumps(meta), json.dumps(counts)))
 
 
 def metadata(db):
     raw, counts = db.execute("SELECT body,counts FROM meta").fetchone()
     from .access import DEFAULT_ROLE
-    state = json.loads(raw)
+    body = json.loads(raw)
+    if not isinstance(body, dict):
+        raise ValueError("the project's settings are no object")   # an empty list would read as settings without any entry
+    state = store.State(body)
+    if isinstance(state.get("reviewResults"), dict):
+        state["reviewResults"] = review_claims.Answers(state["reviewResults"])
+    file = next((row[2] for row in db.execute("PRAGMA database_list").fetchall() if row[1] == "main"), "")
+    state.directory = Path(file).parent if file else None
     review_claims.reconcile_label_claims(db, state)
     state.setdefault("teamDefaultRole", DEFAULT_ROLE)
-    return state, json.loads(counts)
+    counts = json.loads(counts)
+    # Derived on every read. The revision trigger drops it on settings-only writes.
+    state["photoLabels"] = store.photo_labels(counts)
+    return state, counts
 
 
 def view_counts(db, project, counts):
@@ -178,7 +344,13 @@ def records(db, table, where=""):
     }
 
 
-def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=()):
+def finished_trainings(db):
+    """What the settings revision reads of the jobs, without loading their results (counts are read often)."""
+    return {jid: dict(kind="training", last_state="done") for jid, in db.execute(
+        "SELECT id FROM jobs WHERE json_extract(body,'$.kind')='training' AND json_extract(body,'$.last_state')='done'")}
+
+
+def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=None, where=(), order="added"):
     """One page of photo views. `where` adds (SQL condition on alias p, arguments) pairs (see photo_tags)."""
     from .access import can_delete_photo, role as access_role
     from .routes import _photo_view
@@ -186,7 +358,8 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
 
     with store.project_lock(project), connection(project) as db:
         state, counts = metadata(db)
-        if state.get("partitionsPending"):
+        from .approval_revision import previewing
+        if state.get("partitionsPending") and not previewing.get():
             finish_partitions(db, project, state)
             _, counts = metadata(db)
         counts.pop("_label_splits", None)
@@ -225,13 +398,33 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
                     filters.append(exists if role == "defect" else "NOT " + exists)
             else:
                 raise store.ApiV2Error(422, "invalid_role", "사진 역할을 확인하십시오.")
-        first = "(SELECT d.id FROM photos d WHERE d.digest=p.digest ORDER BY d.added,d.id LIMIT 1)"
         if duplicate is not None:
-            filters.append("id " + ("!=" if duplicate else "=") + first)
+            # Review and removal must agree even for a copy saved in another format.
+            from .routes import _duplicates
+            indexed = _linked(db, None, state, parts=False)
+            duplicates = _duplicates(dict(state, photos=indexed))
+            counts["_duplicates"] = len(duplicates)
+            filters.append("id " + ("IN" if duplicate else "NOT IN") + " (SELECT value FROM json_each(?))")
+            args.append(json.dumps(list(duplicates)))
+        by_name = order == "name"
+        if by_name:
+            # The original filename (case-folded) is already kept up to date on every catalogue write.
+            # Use the same index for initial loads and subsequent editor pages, including old projects.
+            db.execute("CREATE INDEX IF NOT EXISTS photo_name_order ON photos(filename,id)")
         offset = 0
         if cursor:
             try:
-                if cursor.startswith("p_"):
+                if by_name and cursor.startswith("name:"):
+                    # Keep filenames out of URLs. A deleted anchor invalidates the page, never silently restarts it.
+                    pid = cursor[5:]
+                    if not store.PHOTO_ID.fullmatch(pid):
+                        raise ValueError
+                    anchor = db.execute("SELECT filename FROM photos WHERE id=?", (pid,)).fetchone()
+                    if not anchor:
+                        raise ValueError
+                    filters.append("(filename,id)>(?,?)")
+                    args.extend([anchor[0], pid])
+                elif not by_name and cursor.startswith("p_"):
                     pid, added = cursor.split("~")
                     if not store.PHOTO_ID.fullmatch(pid):
                         raise ValueError
@@ -247,15 +440,16 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
                 ) from None
         where = " WHERE " + " AND ".join(filters) if filters else ""
         rows = db.execute(
-            "SELECT id,json_set(body,'$.split',split),"
-            + first
-            + " FROM photos p"
+            "SELECT id,json_set(body,'$.split',split) FROM photos p"
             + where
-            + " ORDER BY added,id LIMIT ? OFFSET ?",
+            + (" ORDER BY filename,id" if by_name else " ORDER BY added,id")
+            + " LIMIT ? OFFSET ?",
             (*args, limit + 1, offset),
         ).fetchall()
-        photos = {pid: json.loads(body) for pid, body, _ in rows[:limit]}
-        duplicates = {pid: d for pid, _, d in rows if d and d != pid}
+        photos = {pid: json.loads(body) for pid, body in rows[:limit]}
+        if duplicate is None:
+            from .routes import _duplicates
+            duplicates = _duplicates(dict(state, photos=_linked(db, photos, state, parts=False))) if counts["_duplicates"] else {}
         reviews = {}
         if duplicate and project["task"] in ("classification", "anomaly"):
             from .photo_duplicates import review_page
@@ -279,70 +473,136 @@ def page(project, cursor, limit, label, split, duplicate, role=None, *, actor=No
         if state.get("fieldCandidates"):
             from .field_learning import annotate_pending
             annotate_pending(project, state, items, photos)
+        next_cursor = None
+        if len(rows) > limit:
+            last = rows[limit - 1][0]
+            next_cursor = "name:" + last if by_name else last + "~" + float(photos[last]["added_at"]).hex()
         return dict(
             items=items,
-            nextCursor=(
-                rows[limit - 1][0]
-                + "~"
-                + float(photos[rows[limit - 1][0]]["added_at"]).hex()
-            )
-            if len(rows) > limit
-            else None,
+            nextCursor=next_cursor,
             duplicateCount=counts.pop("_duplicates"),
             counts=view_counts(db, project, counts),
         )
 
 
+def _record(db, state, photos):
+    """The split record of ``splits.record`` without loading every job."""
+    from . import splits
+
+    jobs = {} if state.get("frozenTrainingSplits") else {
+        jid: dict(kind="training", inputReference=reference) for jid, reference in db.execute(
+            "SELECT id,json_extract(body,'$.inputReference') FROM jobs WHERE json_extract(body,'$.kind')='training'")}
+    return splits.record(dict(state, photos=photos, jobs=jobs))
+
+
+def _repeated(db, column):
+    # Selecting the JSON expression directly with GROUP BY makes SQLite fetch every photo body.
+    # Keep the grouping inside the index, then read one row per repeated value.
+    rows = db.execute(f"""SELECT {column} FROM photos WHERE rowid IN
+                          (SELECT min(rowid) FROM photos GROUP BY {column} HAVING count(*) > 1)""")
+    return {v for v, in rows if v}
+
+
+def _linked(db, photos, state, *, parts=True):
+    """Imports need parts too. Lists need just picture groups, seeded by one page or all repeated identities."""
+    upright = (state.get(duplicate_labels.UPRIGHT) or {}).get("hashes") or {}
+    if photos is None:
+        # An old hash can be unique in the index yet equal to another picture when turned upright.
+        digests = _repeated(db, "digest") | upright.keys()
+        pictures = _repeated(db, PIXELS) | set(upright.values())
+    else:
+        digests = {p["sha256"] for p in photos.values() if p.get("sha256")}
+        pictures = {pixel for p in photos.values() if (pixel := duplicate_labels.picture(state, p))}
+    found = {}
+    if parts:
+        keys = {p["groupKey"] for p in photos.values() if p.get("groupKey")}
+        digests.update(digest for digest, pixel in upright.items() if pixel in pictures)
+        for column, values in (("digest", digests), (PIXELS, pictures), ("json_extract(body,'$.groupKey')", keys)):
+            if not values:
+                continue
+            for pid, label, split, digest, pixels, key, added in db.execute(
+                f"""SELECT id,label,split,digest,{PIXELS},json_extract(body,'$.groupKey'),added
+                    FROM photos WHERE {column} IN (SELECT value FROM json_each(?))""", (json.dumps(list(values)),)):
+                found[pid] = dict(label=label, split=split, sha256=digest, pixelSha256=pixels, groupKey=key, added_at=added)
+        return found
+
+    # A row without pixels can lead by bytes to one with pixels, then to an older file.
+    seen_files, seen_pixels = set(), set()
+    while digests or pictures:
+        digests.update(d for d, pixel in upright.items() if pixel in pictures and d not in seen_files)
+        seen_files.update(digests)
+        seen_pixels.update(pictures)
+        pending = (("digest", digests), (PIXELS, pictures))
+        digests, pictures = set(), set()
+        for column, values in pending:
+            if not values:
+                continue
+            for pid, digest, pixel, added in db.execute(
+                    f"SELECT id,digest,{PIXELS},added FROM photos WHERE {column} IN (SELECT value FROM json_each(?))",
+                    (json.dumps(list(values)),)):
+                if pid in found:
+                    continue
+                row = found[pid] = dict(sha256=digest, pixelSha256=pixel, added_at=added)
+                if photos is None:  # All repeated identities are already in the two index results.
+                    continue
+                if digest and digest not in seen_files:
+                    digests.add(digest)
+                if (picture := duplicate_labels.picture(state, row)) and picture not in seen_pixels:
+                    pictures.add(picture)
+    return found
+
+
 def append(db, project, state, counts):
     """Commit new photo rows and their job receipt in one transaction."""
-    import random
-    from . import detection
+    from . import detection, splits
 
     photos = state.pop("photos")
     jobs = state.pop("jobs")
     totals = counts.pop("_label_splits", {})
     is_classification = project["task"] == "classification"
     labeled = sum(bool(p["label"]) for p in photos.values())
-    large = counts.get("total", 0) - counts.get("unlabeled", 0) + labeled >= 30
-    ratios = (
-        {"val": 0.15, "test": 0.15, "train": 0.70}
-        if large
-        else {"val": 0.25, "train": 0.75}
-    )
-    per_label = {}
-    for pid, p in photos.items():
-        per_label.setdefault(p["label"], []).append(pid)
-    prior = {}
-    seen = set()
-    for label, ids in sorted(per_label.items(), key=lambda it: it[0] or ""):
-        ids.sort()
-        random.Random(f"{store.SPLIT_SEED}:{label}").shuffle(ids)
-        for pid in ids:
-            photo = photos[pid]
-            digest = photo["sha256"]
-            if digest not in seen:
-                row = db.execute(
-                    "SELECT split FROM photos WHERE digest=? ORDER BY split IS NULL,added,id LIMIT 1",
-                    (digest,),
-                ).fetchone()
-                if row:
-                    seen.add(digest)
-                    if row[0]:
-                        prior[digest] = row[0]
-            counts["_duplicates"] += int(digest in seen)
-            seen.add(digest)
-            if is_classification and label:
-                bins = totals.setdefault(label, dict(train=0, val=0, test=0))
-                n = sum(bins.values()) + 1
-                split = prior.setdefault(
-                    digest, max(ratios, key=lambda k: ratios[k] * n - bins[k])
-                )
-                photo["split"] = split
-                bins[split] += 1
-                counts[split] += 1
-                counts["labels"][label] = counts["labels"].get(label, 0) + 1
-            elif is_classification:
+    db.execute("CREATE INDEX IF NOT EXISTS photo_part_keys ON photos(json_extract(body,'$.groupKey'))")
+    linked = _linked(db, photos, state)
+    known = {p["sha256"] for p in linked.values()}
+    pictures = {duplicate_labels.picture(state, p) for p in linked.values()}
+    for photo in photos.values():
+        pixel = duplicate_labels.picture(state, photo)
+        counts["_duplicates"] += int(photo["sha256"] in known or bool(pixel and pixel in pictures))
+        known.add(photo["sha256"])
+        pictures.add(pixel)
+    if is_classification:
+        everything = {**linked, **photos}
+        kept = _record(db, state, linked)
+        fresh, groups = {}, []
+        for ids in splits.part_groups(everything, state):
+            # Even an original that lost its label still has its training record.
+            sides = [(p["sha256"] not in kept, p["added_at"], pid, side) for pid in ids
+                     if (p := linked.get(pid)) and (side := kept.get(p["sha256"]) or p["split"])]
+            mine = [pid for pid in ids if pid in photos]
+            side = min(sides)[-1] if sides else None
+            fresh.update({pid: dict(photos[pid], split=side) for pid in mine})
+            groups.append(mine)
+        total = counts.get("total", 0) - counts.get("unlabeled", 0) + labeled
+        custom = splits.chosen("classification", state, total=total)
+        # A saved seed orders all the new batches together. Finish that draw once when the catalogue
+        # is next read, as for anomaly projects. Recorded files already have their final side.
+        if custom and any(digest not in kept for digest, in db.execute("SELECT digest FROM photos")):
+            state["partitionsPending"] = True
+        assigned = splits.assign("classification", fresh, kept, sticky=True,
+                                 groups=groups, placed=totals, total=total, **(custom or dict(seed=store.SPLIT_SEED)))
+        # Keep existing number keys. Folders first seen together used to be appended in name order,
+        # independently of the order of the photos in the upload or the split draw.
+        for label in sorted({p["label"] for p in photos.values() if p["label"]}):
+            counts["labels"].setdefault(label, 0)
+        for pid, photo in photos.items():
+            label = photo["label"]
+            if not label:
                 counts["unlabeled"] += 1
+                continue
+            split = photo["split"] = assigned[pid]
+            totals.setdefault(label, dict(train=0, val=0, test=0))[split] += 1
+            counts[split] += 1
+            counts["labels"][label] += 1
     counts["total"] += len(photos)
     counts["_label_splits"] = totals
     if project["task"] == "segmentation":
@@ -367,49 +627,74 @@ def append(db, project, state, counts):
         )
     if project["task"] == "anomaly":
         state["partitionsPending"] = True
-        groups = {}
-        for pid, photo in photos.items():
-            digest = photo["sha256"]
-            if digest not in groups:
-                parent = db.execute(
-                    "SELECT gid FROM photos JOIN parts USING(id) WHERE digest=? LIMIT 1",
-                    (digest,),
-                ).fetchone()
-                groups[digest] = parent[0] if parent else pid
-            db.execute("INSERT INTO parts VALUES(?,?)", (pid, groups[digest]))
+        for ids in splits.part_groups({**linked, **photos}, state):
+            mine = [pid for pid in ids if pid in photos]
+            if not mine:
+                continue
+            gids = sorted({db.execute("SELECT gid FROM parts WHERE id=?", (pid,)).fetchone()[0]
+                           for pid in ids if pid in linked})
+            gid = gids[0] if gids else mine[0]
+            for other in gids[1:]:  # the new photo shows that two groups are one part
+                db.execute("UPDATE parts SET gid=? WHERE gid=?", (gid, other))
+            db.executemany("INSERT INTO parts VALUES(?,?)", ((pid, gid) for pid in mine))
     insert_photos(db, photos)
     from .photo_tags import record_capture
     record_capture(db, project, photos)
     insert_jobs(db, jobs)
+    _stamp_labels(db, state, counts)
     db.execute(
-        "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
+        "UPDATE meta SET body=?,counts=?", (json.dumps({k: v for k, v in state.items() if k != "photoLabels"}), json.dumps(counts))
     )
+
+
+def _finish_classification(db, state):
+    from . import splits
+
+    photos = records(db, "photos")
+    custom = splits.chosen("classification", dict(state, photos=photos))
+    _, counts = metadata(db)
+    if custom:
+        assigned = splits.assign("classification", photos, _record(db, state, photos), state=state, **custom)
+        moves = [(side, pid) for pid, side in assigned.items() if side != photos[pid]["split"]]
+        db.executemany("UPDATE photos SET split=? WHERE id=?", moves)
+        for side, pid in moves:
+            previous = photos[pid]["split"]
+            bins = counts["_label_splits"].setdefault(photos[pid]["label"], dict.fromkeys(splits.SPLITS, 0))
+            if previous:
+                counts[previous] -= 1
+                bins[previous] -= 1
+            counts[side] += 1
+            bins[side] += 1
+    return counts
+
+
+def _finish_anomaly(db, state):
+    from . import anomaly, splits
+
+    photos, groups = {}, {}
+    for gid, pid, label, digest, split in db.execute(
+            """SELECT gid,id,label,digest,split FROM parts JOIN photos USING(id)
+               WHERE label IN ('good','defect') ORDER BY id"""):
+        photos[pid] = dict(label=label, sha256=digest, split=split)
+        groups.setdefault(gid, []).append(pid)
+    assigned = splits.assign("anomaly", photos, _record(db, state, photos),
+                             groups=list(groups.values()), **(splits.chosen("anomaly", state, total=len(photos)) or {}))
+    db.executemany("UPDATE photos SET split=? WHERE id=?",
+                   ((split, pid) for pid, split in assigned.items() if split != photos[pid]["split"]))
+    train = sum(split == "train" for split in assigned.values())
+    held = sum(split == "val" and photos[pid]["label"] == "good" for pid, split in assigned.items())
+    defects = sum(p["label"] == "defect" for p in photos.values())
+    _, counts = metadata(db)
+    counts.update(anomaly.readiness_counts(counts["total"], train, held, defects))
+    return counts
 
 
 def finish_partitions(db, project, state):
     if state.pop("partitionsPending", False):
-        from . import anomaly
-
-        strata = {"good": [], "defect": []}
-        rows = db.execute("""SELECT gid,COUNT(*) FILTER(WHERE label='good'),COUNT(*) FILTER(WHERE label='defect')
-                           FROM parts JOIN photos USING(id) GROUP BY gid ORDER BY MIN(id)""")
-        held = train = defects = 0
-        for gid, good, defect in rows:
-            if good or defect:
-                strata["defect" if defect else "good"].append((gid, good, defect))
-        for (gid, good, defect), split in anomaly.stratified_splits(strata):
-            train += (good + defect) if split == "train" else 0
-            held += good if split == "val" else 0
-            defects += defect
-            db.execute(
-                """UPDATE photos SET split=? WHERE id IN (SELECT id FROM parts WHERE gid=?)
-                        AND label IN ('good','defect') AND split IS NOT ?""",
-                (split, gid, split),
-            )
-        _, counts = metadata(db)
-        counts.update(anomaly.readiness_counts(counts["total"], train, held, defects))
+        counts = _finish_classification(db, state) if project["task"] == "classification" else _finish_anomaly(db, state)
+        next_revision(db, state)
         db.execute(
-            "UPDATE meta SET body=?,counts=?", (json.dumps(state), json.dumps(counts))
+            "UPDATE meta SET body=?,counts=?", (json.dumps({k: v for k, v in state.items() if k != "photoLabels"}), json.dumps(counts))
         )
 
 

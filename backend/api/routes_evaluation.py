@@ -213,10 +213,8 @@ def _matches_source_dataset(
         return True
     receipt = completed_job_receipt(output_dir) or {}
     meta_path = output_dir / "model_meta.json"
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
-    except (OSError, ValueError):
-        meta = {}
+    from backend.api.v2 import model_description
+    meta = model_description.optional(meta_path)
     if source_task and (receipt.get("task") or meta.get("task")) != source_task:
         return False
     if not source_dataset_path:
@@ -275,10 +273,8 @@ def _source_mismatch_detail(output_dir: Path, source_dataset_path: Optional[str]
     fails only because the folder's images, labels or split changed after training; say that, and how to get back."""
     from backend.engine.data_changes import data_changed_message
     receipt = completed_job_receipt(output_dir) or {}
-    try:
-        meta = json.loads((output_dir / "model_meta.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        meta = {}
+    from backend.api.v2 import model_description
+    meta = model_description.optional(output_dir / "model_meta.json")
     original = receipt.get("source_dataset_path") or recorded_source or (meta.get("source_dataset_path") if isinstance(meta, dict) else None)
     task = receipt.get("task") or (meta.get("task") if isinstance(meta, dict) else None)
     try:
@@ -393,13 +389,8 @@ def _resolve_job_artifacts(
         raise HTTPException(status_code=404, detail=f"{out_dir}에 학습한 모델 파일(best_model.pt)이 없습니다. 학습을 먼저 끝내세요.")
 
     meta_p = out_dir / "model_meta.json"
-    meta: Dict[str, Any] = {}
-    if meta_p.is_file():
-        try:
-            with open(meta_p, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-        except Exception:
-            pass
+    from backend.api.v2 import model_description
+    meta = model_description.checkpoint(meta_p) if meta_p.is_file() else {}
 
     task = task_hint or meta.get("task", "classification")
     from backend.engine.model_tasks import REMOVED_TRAINING_FAMILIES, removed_family_message
@@ -519,7 +510,7 @@ def _evaluate_classification(
             cname = val_ds.classes[sample_label]  # the folder class, or the class chosen for this image in step 2
             target_idx = class_to_idx.get(cname, 0)
 
-            rgb = _read_image_rgb(img_path)
+            rgb = _read_image_rgb(img_path, upright=True)
             resized = prepare_input(rgb, input_recipe, image_size=img_size)[0] if input_recipe else resize_model_input(rgb, img_size)
             img_t = torch.from_numpy(resized.transpose(2, 0, 1)).float().unsqueeze(0) / 255.0
             img_t = img_t.to(device)
@@ -1292,6 +1283,8 @@ def run_or_load_evaluation(
         "confusion_matrix": res["confusion_matrix"],
         "test_predictions": res["test_predictions"],
         "evaluated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        # Written only here, where the photos were just read. A result kept by an earlier version has none.
+        "read_upright": True,
     }
     if "dataset_provenance" in res:
         payload["dataset_provenance"] = res["dataset_provenance"]
@@ -1369,7 +1362,8 @@ def get_defect_heatmap(
     task = "classification"
     meta_path = model_file.parent / "model_meta.json"
     if meta_path.is_file():
-        task = json.loads(meta_path.read_text(encoding='utf-8')).get('task', 'classification')
+        from backend.api.v2 import model_description
+        task = model_description.checkpoint(meta_path).get('task', 'classification')
     from backend.engine.score_contract import resolve_inference_score
     try:
         requested_spec = json.loads(score_spec) if isinstance(score_spec, str) else None
@@ -1377,16 +1371,6 @@ def get_defect_heatmap(
     except (ValueError, TypeError, KeyError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
-
-    task = "classification"
-    meta_path = model_file.parent / "model_meta.json"
-    if meta_path.is_file():
-        try:
-            with open(meta_path, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-                task = meta.get("task", "classification")
-        except Exception:
-            pass
 
     try:
         res = infer(
