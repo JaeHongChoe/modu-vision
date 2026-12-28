@@ -42,8 +42,6 @@ export const routingReasons: Record<string, string> = {
     '운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다. 합격 후보는 사람이 확인합니다.',
   drift_calculation_failed:
     '변화 감지가 최근 사진을 확인하지 못했습니다. 확인을 마칠 때까지 합격 후보는 사람이 확인합니다.',
-  stop_unconfirmed:
-    '자동 합격 보류나 사람의 불합격을 저장하는 중이었거나, 합격으로 답할 수 있는지 확인하지 못했습니다. 사진을 확인하고 판정을 확정하십시오.',
   drift_collecting:
     '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 그때까지 합격 후보는 사람이 확인합니다.',
   drift_recheck:

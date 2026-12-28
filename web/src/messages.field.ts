@@ -75,7 +75,8 @@ export const drift = {
     pixels: '사진 크기 변화',
   } satisfies Record<Metric, string>,
   help: {
-    reviewRate: '검사 당시 재검으로 보낸 비율입니다. 자동 합격을 보류해 보낸 사진과 이후 확정한 사진도 포함합니다.',
+    reviewRate:
+      '검사 당시 재검으로 보낸 비율입니다. 자동 합격을 보류해 보낸 사진과 이후 확정한 사진도 포함합니다.',
     passToFailRate:
       '모델이 합격으로 본 사진을 사람이 다시 확인한 경우 중 불합격으로 바꾼 비율입니다.',
     brightness: '학습 사진 평균과의 차이',
