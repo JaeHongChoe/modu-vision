@@ -270,11 +270,16 @@ def test_reviewed_photo_pages_match_full_sort(tmp_path, monkeypatch):
             else:
                 item["overrideHistory"][0]["at"] = "2026-01-02T00:00:00+00:00"
             put(db, item)
-        db.execute("insert into mes.decisions values('broken','0','{')")
         expected = [did for did, in db.execute(old)]
         assert len(expected) > 1000
     ledger.forget(tmp_path)
     with ledger.connection(tmp_path) as db:
+        # Test the actual DDL in isolation: unrelated legacy indexes cannot accept broken JSON.
+        ddl, = db.execute("select sql from mes.sqlite_master where name='reviewed_photo_page'").fetchone()
+        db.execute("create table main.decisions(id text primary key, at text, body text)")
+        db.execute("insert into main.decisions values('broken','0','{')")
+        db.execute(ddl)
+        db.execute("insert into main.decisions values('also-broken','0','{')")
         monkeypatch.setattr(ledger.routes, "_project", lambda _: {})
         monkeypatch.setattr(ledger, "decision_answer", lambda req, project, read, *a, **kw: read(db))
         req = SimpleNamespace(state=SimpleNamespace())
@@ -352,7 +357,7 @@ def test_sheet_limit_matches_fixed_at_and_full_read(tmp_path, monkeypatch):
         monkeypatch.setattr(sheets, "current_basis", lambda *_: ("active", criterion))
         monkeypatch.setattr(field, "excluded_inputs", lambda *_: (set(), set(), True))
         monkeypatch.setattr(sheets, "read_records", lambda *_: pytest.fail("read whole ledger"))
-        with pytest.raises(sheets.ApiV2Error, match=".*") as refused:
+        with pytest.raises(sheets.ApiV2Error) as refused:
             sheets.figures(project, state, now=now)
         assert refused.value.code == "evaluation_sheet_too_large"
         assert 21 <= len(visited) < 50
@@ -363,3 +368,72 @@ def test_sheet_limit_matches_fixed_at_and_full_read(tmp_path, monkeypatch):
         assert not sheets._too_many(db, state, "active", criterion, None, None, now)
         assert trends._fill_lookup(db)
         assert not sheets._too_many(db, state, "active", criterion, None, None, now)
+
+
+def test_part_pages_match_prefix_index_and_border(mixed, monkeypatch):
+    from types import SimpleNamespace
+
+    project = dict(project_dir=mixed.parent)
+    monkeypatch.setattr(trends.routes, "_project", lambda _: project)
+    monkeypatch.setattr(trends.store, "metadata", lambda _: ({}, None))
+    monkeypatch.setattr(trends, "PART_WINDOW", 150)
+    monkeypatch.setattr(trends, "HELD_WINDOW", 150)
+    request = SimpleNamespace(state=SimpleNamespace())
+    sql = []
+    with ledger.connection(mixed) as db:
+        comparisons = []
+
+        def by_part(a, b):
+            comparisons.append(a)
+            return (a.lower() > b.lower()) - (a.lower() < b.lower())
+
+        db.create_collation("nocase", by_part)
+
+        def answer(request, project, read, *args):
+            db.set_trace_callback(sql.append)
+            try:
+                return [item["decisionId"] for item, _ in read(db)]
+            finally:
+                db.set_trace_callback(None)
+                db.rollback()
+
+        monkeypatch.setattr(ledger, "decision_answer", answer)
+        for prefix, options in (("part-", {}), ("part-1", {}), ("part-3199", {}),
+                                ("part-", dict(modelId="active", verdict="합격")),
+                                ("part-", dict(held=True)), ("part-", dict(defectType="")),
+                                ("PART-", dict(start="2000-01-01T00:00:00Z", end="2099-01-01T00:00:00Z"))):
+            after = ""
+            while True:
+                args = dict(q=prefix, field="part", after=after, limit=67, held=False, modelId=None,
+                            change=None, defectType=None) | options
+                with monkeypatch.context() as slow:
+                    slow.setattr(trends, "_part_page", lambda *_: None)
+                    expected = trends.search_decisions("p", request, **args)
+                sql.clear()
+                comparisons.clear()
+                found = trends.search_decisions("p", request, **args)
+                assert found == expected
+                if not after and not options:
+                    statements = [q for q in sql if q.startswith("select d.body")]
+                    plans = [str(list(db.execute("explain query plan " + q))) for q in statements]
+                    if prefix == "part-":
+                        assert 68 <= len(comparisons) < 400
+                        assert len(plans) == 1 and "trend_facts_at" in plans[0] and "TEMP B-TREE" not in plans[0]
+                        assert "limit 1 offset 149" in " ".join(sql)
+                    if prefix == "part-1":
+                        assert len(plans) == 2 and "trend_facts_part" in plans[-1]
+                    if prefix == "part-3199":
+                        assert len(plans) == 1 and "trend_facts_part" in plans[0]
+                if len(found) <= 67:
+                    break
+                after = found[66]
+
+
+def test_sweep_reads_real_audit_default(monkeypatch):
+    from backend.api.v2 import field_settings
+    from backend.tests import bench_scale_2026_12_28 as bench
+
+    expected = field_settings.snapshot({})
+    monkeypatch.setattr(bench, "line_fixture", lambda mp, ready: mp.setattr(field, "DEFAULT_AUDIT_PERCENT", 0))
+    bench.sweep_fixture(monkeypatch)
+    assert field_settings.snapshot({}) == expected

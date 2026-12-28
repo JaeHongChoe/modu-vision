@@ -519,7 +519,8 @@ def _too_many(db, state, model, criterion, first, last, now):
     if not operation_trends.lookup_ready(db) or operation_trends._dirty_lookup(db):
         return False
     # read_records treats a missing ledger time as unreadable, even when the body has one.
-    if db.execute("select 1 from mes.decisions where at is null or at='' limit 1").fetchone():
+    if (db.execute("select 1 from mes.decisions where at is null or at='' limit 1").fetchone()
+            or db.execute("select 1 from mes.decisions where id is null limit 1").fetchone()):
         return False
     fixed = max((at for at, _ in criterion_events(state, model)), default=datetime.min.replace(tzinfo=timezone.utc))
     start, end, _ = _bounds(first, last, fixed, now)

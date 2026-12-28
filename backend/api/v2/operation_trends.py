@@ -837,6 +837,29 @@ def _prefix_range(text):
     return text, text + "\U0010ffff"
 
 
+# Bound the speculative walk even for a prefix with only old hits. Checking a held
+# verdict can open the decision body, so use a shorter walk for those searches.
+PART_WINDOW = 2048
+HELD_WINDOW = 512
+
+
+def _part_page(db, filters, args, bounds, times, size, window):
+    """None means use the original prefix search. Never join two partial pages."""
+    if not db.execute("""select 1 from mes.trend_facts indexed by trend_facts_part
+                         where part>=? and part<? limit 1 offset ?""", (*args[:2], size)).fetchone():
+        return None
+    # Find the edge using only the covering time index, including any incoming cursor.
+    where = " where " + " and ".join(bounds) if bounds else ""
+    edge = db.execute("select f.at,f.id from mes.trend_facts f indexed by trend_facts_at" + where
+                      + " order by f.at desc,f.id desc limit 1 offset ?", (*times, window - 1)).fetchone()
+    floor = " and (f.at,f.id)>=(?,?)" if edge else ""
+    rows = db.execute(
+        "select d.body from mes.trend_facts f indexed by trend_facts_at cross join mes.decisions d on d.id=f.id where "
+        + " and ".join(filters) + floor + " order by f.at desc,f.id desc limit ?",
+        (*args, *(edge or ()), size)).fetchall()
+    return rows if not edge or len(rows) == size else None
+
+
 @router.get("/decision-search", openapi_extra=policy("read"), response_model=DecisionSearchPage,
             responses={200: {"content": {"text/csv": {"schema": {"type": "string"}},
                                          "application/x-ndjson": {"schema": {"type": "string"}}}}})
@@ -902,6 +925,7 @@ def search_decisions(project_id: str, request: Request,
     if change is not None:
         filters.append("f.id in (select id from mes.notice_change_items where change=?)")
         args.append(change)
+    time_filter, time_arg = len(filters), len(args)
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
             filters.append("f.at " + operator + " ?")
@@ -924,8 +948,14 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        return [(item, body) for (body,) in db.execute(
-            "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
-            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
+        rows = None
+        if field == "part" and text and text.isascii():
+            rows = _part_page(db, filters, args, filters[time_filter:], args[time_arg:], limit + 1,
+                              HELD_WINDOW if verdict in ("재검", "합격") else PART_WINDOW)
+        if rows is None:
+            rows = db.execute(
+                "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
+                + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))
+        return [(item, body) for (body,) in rows if (item := readable(body))]
 
     return decision_records.decision_answer(request, project, read, limit, format)

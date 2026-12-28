@@ -1003,7 +1003,7 @@ def decisions(project_id: str, request: Request,
     if lower and upper and lower >= upper:
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦어야 합니다.")
     # A row that is no record keeps the others from nobody: the trends count it, the operation status names it.
-    filters, args = [f"not {record_recovery.UNREADABLE}"], []
+    filters, args = [], []
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
             filters.append("at " + operator + " ?")
@@ -1018,12 +1018,6 @@ def decisions(project_id: str, request: Request,
         order = LINE_PAGE_ORDER
 
     def read(db):
-        if reviewedOnly and (blind := getattr(request.state, "blind_reader", None)):
-            # A list of what people decided would tell when somebody did.
-            state = store.metadata(project)[0]
-            db.create_function("hidden_review", 1, lambda body: int(
-                (record := record_recovery.readable(body)) is None or hidden_review(record, state, blind)))
-            filters.append("not hidden_review(body)")
         if after:
             cursor = db.execute(f"select {order},id from mes.decisions where id=?",(after,)).fetchone()
             if not cursor:
@@ -1031,7 +1025,15 @@ def decisions(project_id: str, request: Request,
             comparison = "<" if descending else ">"
             filters.append(f"({order},id) {comparison} (?,?)")
             args.extend(cursor)
-        where = " where " + " and ".join(filters) if filters else ""
+        # Test the indexed cursor before decoding a body, including a tie on review time.
+        filters.append(f"not {record_recovery.UNREADABLE}")
+        if reviewedOnly and (blind := getattr(request.state, "blind_reader", None)):
+            # A list of what people decided would tell when somebody did.
+            state = store.metadata(project)[0]
+            db.create_function("hidden_review", 1, lambda body: int(
+                (record := record_recovery.readable(body)) is None or hidden_review(record, state, blind)))
+            filters.append("not hidden_review(body)")
+        where = " where " + " and ".join(filters)
         return [(stored_values.record(json.loads(body)), body) for (body,) in db.execute(
             "select body from mes.decisions" + where + f" order by {order}{direction},id{direction} limit ?",
             (*args,limit+1))]
