@@ -227,7 +227,8 @@ def follow(directory):
     lost = _lost(directory)
     if not lost and pass_stops.starting(project):
         return   # a pass that is one again is told when the start of the project is made
-    if carried.checking(project):
+    from . import evaluation_orientation
+    if carried.checking(project) or evaluation_orientation.checking(project):
         return
     # Where the passes are lost nothing has to be compared to say so: the project may never have come to its comparison.
     if not lost and (not (directory / "catalog.sqlite").is_file() or not carried.ready(project)):

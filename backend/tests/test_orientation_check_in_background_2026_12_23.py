@@ -272,6 +272,8 @@ def test_the_report_of_a_model_that_is_not_checked_says_that(prepared, seeded): 
     fast_model_from_before(project)
     report = report_of(seeded[0], project)
     first = dict(report[0].rows)
+    assert "데이터 변경" in first
+    assert "이 보고서의 평가 수치는" not in str(report.cover.rows())
     assert first["놓친 불량"] == "방향 확인 중" and first["방향 확인 중"] == orientation.CHECKING
 
 
@@ -315,3 +317,22 @@ def test_the_model_list_has_only_figures_that_stand(prepared, evaluation):  # no
     else:
         assert "evaluationRequired" not in item or item["evaluationRequired"] is None
         assert test["missed"] == 0 and test["wrong"] == 0
+
+
+def test_reference_waits_for_the_same_models_check(prepared, seeded, monkeypatch):
+    from backend.api.v2 import drift_reference, drift_watch, inspection
+    _, project, _ = prepared
+    fast_model_from_before(project)
+    rows = [dict(defective=False, prediction="OK", confidence=.95, verdictAtThreshold="OK")]
+    monkeypatch.setattr(report_tables, "model_rows",
+                        lambda *_: ({}, {}, {}, {"normalLabel": "OK"}, rows, True))
+    request = inspection.project_request(seeded[0], project)
+    reference = drift_reference.build(request, project, MODEL)
+    assert reference["notes"] == ["orientation_check"] and not reference["score"] and not reference["calls"]
+    with store.transaction(project) as state:
+        state["activeModelId"] = MODEL
+        drift_watch.designated(state, MODEL, reference)
+    drift_reference.resume_if_waiting(request, project, reference)
+    assert orientation.idle(60)
+    updated = store.metadata(project)[0][drift_watch.REFERENCE]
+    assert updated["notes"] == [] and updated["score"]["m"] == updated["calls"]["m"] == 1

@@ -4,7 +4,7 @@ import argparse
 from datetime import datetime, timezone
 
 from backend.engine.runtime_process_control import atomic_private_json
-from backend.engine.training_recipes import (PINNED_WEIGHTS, RFDETR_OBB_WEIGHTS, dense_cache, rotated_weight_state,
+from backend.engine.training_recipes import (registration_files, dense_cache, rotated_weight_state,
                                              weight_state)
 from backend.pretrained_registry import RegistryError, approval_lock
 from backend.team_upgrade_precheck import readable_review
@@ -26,7 +26,7 @@ def main():
     if not note or len(note) > 1000:
         parser.error("라이선스와 승인 근거를 읽을 수 있는 문자로 1~1,000자 입력하십시오.")
     cache = dense_cache()
-    for recipe, (filename, digest) in {**PINNED_WEIGHTS, "rfdetr_nano_obb": RFDETR_OBB_WEIGHTS}.items():
+    for recipe, (filename, digest) in registration_files().items():
         if digest != args.sha256:
             continue
         if recipe == "rfdetr_nano_obb":  # A server may use no other approved file, so the folder may not exist yet.

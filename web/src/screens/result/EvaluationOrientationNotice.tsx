@@ -34,7 +34,9 @@ export function EvaluationOrientationNotice({
       {facts.training && !(facts.checking && facts.training.checking) && (
         <p>{M.orientationTraining(facts.training)}</p>
       )}
-      {again && !readOnly && facts.canReevaluate && <Reevaluate projectId={projectId} modelId={modelId} />}
+      {again && !readOnly && facts.canReevaluate && (
+        <Reevaluate projectId={projectId} modelId={modelId} />
+      )}
     </div>
   );
 }

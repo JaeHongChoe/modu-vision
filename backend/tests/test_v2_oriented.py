@@ -87,12 +87,10 @@ def test_oriented_export_import(tmp_path, fmt):
 
 def pin_weights(monkeypatch, path, digest):
     """A small file in place of the rotated detector's own one."""
-    from backend import team_pretrained
     from backend.engine import training_recipes
 
     monkeypatch.setenv("MODU_RFDETR_OBB_WEIGHTS", str(path))
-    for module in (training_recipes, team_pretrained):
-        monkeypatch.setattr(module, "RFDETR_OBB_WEIGHTS", (path.name, digest))
+    monkeypatch.setattr(training_recipes, "RFDETR_OBB_WEIGHTS", (path.name, digest))
 
 
 def register_weights(monkeypatch, digest):

@@ -347,6 +347,7 @@ function Details({ project, w }: { project: Project; w: DriftWatch }) {
         </table>
       )}
       <p className="small muted">{D.method}</p>
+      {w.reference?.orientationNote && <p className="small">{w.reference.orientationNote}</p>}
       {w.reference && (
         <p className="small muted">
           {D.referenceInfo(

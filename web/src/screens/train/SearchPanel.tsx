@@ -185,7 +185,7 @@ function SearchForm({
   busy,
   ready,
   error,
-  refused,
+  refused: confirmationNote,
   starting,
   onStart,
 }: {
@@ -433,8 +433,8 @@ function SearchForm({
         </Button>
         {busy && !starting && <span className="small muted">{M.budgetBlocked}</span>}
       </div>
-      {refused}
-      {error && !refused && (
+      {confirmationNote}
+      {error && !confirmationNote && (
         <div role="alert">
           <WarningBox tone="warn" title={M.searchFailed} body={error.message} />
         </div>

@@ -168,13 +168,14 @@ export function ModelNote({
       [newer.metrics.test, newer.metrics.val].some((metric) => metric && metric.missed == null));
   const newerMissed =
     newer &&
-    [newer.metrics.test, newer.metrics.val].some(
-      (metric) =>
-        metric &&
-        [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
-          (n) => n != null && n > 0,
-        ),
-    );
+    (newer.evaluationRequired ||
+      [newer.metrics.test, newer.metrics.val].some(
+        (metric) =>
+          metric &&
+          [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
+            (n) => n != null && n > 0,
+          ),
+      ));
   const identity = (
     <>
       {usedName}

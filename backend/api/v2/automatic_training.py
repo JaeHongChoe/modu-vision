@@ -201,7 +201,9 @@ def evaluation_rows(project, entry, *, splits=None):
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
     from .missed_evidence import flag
     # Recorded misses that left the project are scored by comparisons and re-evaluations, from their originals.
-    state = model_manifests.read(project, digest)["state"]
+    manifest = model_manifests.read(project, digest)
+    staged = manifest.get(model_manifests.PIXELS) == model_manifests.UPRIGHT
+    state = manifest["state"]
     region = state.get(inspection_region.APPLIED)
     photos = [p for p in state["photos"].values() if not flag(p, "carried")]
     if splits is None:
@@ -213,7 +215,7 @@ def evaluation_rows(project, entry, *, splits=None):
         path = source / store.photo_folder(photo) / photo["file"]
         there = path.resolve() == path and path.is_relative_to(source) and path.is_file()
         try:
-            changed = model_manifests.frozen_difference(project, photo, path, region) if there else "photo"
+            changed = model_manifests.frozen_difference(project, photo, path, region, staged=staged) if there else "photo"
         except (ValueError, TypeError, KeyError, AttributeError):
             raise ApiV2Error(409, "manifest_integrity", model_manifests.UNREADABLE_REGION) from None
         if changed:

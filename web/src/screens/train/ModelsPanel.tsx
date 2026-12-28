@@ -571,6 +571,8 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
 
 function Metrics({ item }: { item: ModelListItem }) {
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
+  if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);

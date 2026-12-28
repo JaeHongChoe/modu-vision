@@ -2379,7 +2379,7 @@ export type InspectionReceipt = {
 };
 
 export type InspectionRefusal = {
-  reason: "box_limit" | "few_located" | "few_photos";
+  reason: "box_limit" | "few_located" | "few_photos" | "evaluation_unreadable";
   message: string;
 };
 
@@ -6418,6 +6418,7 @@ export type WatchReference = {
   builtAt: string;
   evaluationPhotos: number;
   scorePhotos: number;
+  orientationNote?: string | null;
   inputPhotos: number;
   inputSource: "training" | "evaluation" | null;
 };

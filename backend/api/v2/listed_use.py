@@ -81,7 +81,8 @@ def fill(request, project, state, mark, pending):
         try:
             if refreshed:
                 entry = stored_results.row(project, folder.name)
-            if (entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or entry.get("deletedAt")
+            if ((item.get("inspectionRefusal") or {}).get("reason") == "evaluation_unreadable"
+                    or entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or entry.get("deletedAt")
                     or model_binding.stopped(project, folder.name, state) or (folder / "patch-results.json").is_file()):
                 continue
             item["modelUse"] = read(project, folder, entry, item["pretrainedRequired"],

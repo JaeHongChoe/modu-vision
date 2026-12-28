@@ -213,7 +213,7 @@ def original(project, photo):
 _painted = {}  # both files of a painted copy with their stamps, and what it was painted with -> the answer
 
 
-def frozen_difference(project, photo, path, region, *, upright=False):
+def frozen_difference(project, photo, path, region, *, upright=False, staged=False):
     """Whether the frozen file at ``path`` is the photo that its manifest names: None, or what is not as it was,
     "photo" or "original". ``region``: the one of that manifest (``APPLIED``), never the project's of today.
 
@@ -225,6 +225,15 @@ def frozen_difference(project, photo, path, region, *, upright=False):
     from PIL import Image
     from .inspection_region import geometry, masked_photo
 
+    if staged and (not region or not geometry.has_mask(region)):
+        # Only tagged originals are staged as copies. A replacement of an unturned photo still fails by digest.
+        from .evaluation_orientation import turned
+        try:
+            if store.sha256_file(path) == photo["sha256"]:
+                return None
+            upright = turned(object_path(project, photo["sha256"]))
+        except (OSError, ValueError, SyntaxError):
+            return "photo"
     if not upright and (not region or not geometry.has_mask(region)):
         try:
             return None if store.sha256_file(path) == photo["sha256"] else "photo"
@@ -267,8 +276,9 @@ def recorded_photos(project, model_id):
         digest = json.loads(row[0]).get("manifestDigest") if row else None
         if not digest:
             return None
-        state = read(project, digest)["state"]
-        return state["photos"], state.get(APPLIED)
+        manifest = read(project, digest)
+        state = manifest["state"]
+        return state["photos"], state.get(APPLIED), manifest.get(PIXELS) == UPRIGHT
     except (ApiV2Error, OSError, ValueError, KeyError, sqlite3.Error):
         raise training_files.UnreadableRecord(
             "학습 입력 기록이 없거나 손상되어 평가하지 않았습니다. 다시 학습하십시오.") from None
@@ -302,7 +312,7 @@ def prove(project, model_id, pictures, listed=None):
             raise training_files.ChangedPicture(*changed)
         _refused.pop(key, None)
     known = recorded_photos(project, model_id)
-    photos, region = known or ({}, None)
+    photos, region, staged = known or ({}, None, False)
     by_file = {(store.photo_folder(photo), photo["file"]): photo for photo in photos.values() if photo.get("label")}
     listed = listed or {}
     for path, pid, name in pictures:
@@ -322,7 +332,7 @@ def prove(project, model_id, pictures, listed=None):
         upright = project["task"] == "segmentation" or (
             project["task"] == "detection" and written not in (None, photo["sha256"]))
         try:
-            changed = frozen_difference(project, photo, path, region, upright=upright)
+            changed = frozen_difference(project, photo, path, region, upright=upright, staged=staged)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise training_files.UnreadableRecord(UNREADABLE_REGION) from None
         if changed:

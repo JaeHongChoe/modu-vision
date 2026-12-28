@@ -375,7 +375,9 @@ function Body({
           : filesChanged
             ? M.dialog.filesChangedTitle
             : notUpright
-              ? reevaluate?.checking ? record.reevaluateFirst(reevaluate) : M.dialog.notUprightTitle
+              ? reevaluate?.checking
+                ? record.reevaluateFirst(reevaluate)
+                : M.dialog.notUprightTitle
               : filesWarning && files
                 ? record.evaluationFilesTitle(files)
                 : preview.warning === 'no_defect_comparison'

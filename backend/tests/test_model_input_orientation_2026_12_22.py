@@ -92,7 +92,7 @@ def test_a_classifier_trained_on_tagged_photos_answers_the_same_at_evaluation_an
     subprocess.run([os.environ["MODU_ANOMALY_PYTHON"], "-I", str(ENGINE / "frozen_classifier_fit.py"), str(recipe)],
                    check=True, timeout=600, env=dict(os.environ, CUDA_VISIBLE_DEVICES=""))
     model = Classifier(root)
-    evaluated = {row["file_name"]: row["predicted_class"] for row in model.evaluate(source)["test_predictions"]}
+    evaluated = {row["file_name"]: row["predicted_class"] for row in model.evaluate(source, project_dir=project["project_dir"])["test_predictions"]}
     monkeypatch.setattr(routes, "_model", lambda *a, **k: {})
     monkeypatch.setattr(routes, "_field_policy", lambda *a, **k: None)
     state = dict(normal_label="OK", labels=["OK", "NG"], photos={})
@@ -185,7 +185,7 @@ class Family:
             monkeypatch.setattr(segmentation, "model_root", lambda *a: self.root)
         elif self.task == "anomaly":
             self.meta.update(tileSize=96, overlap=0)
-            (self.root / "patchcore-input.json").write_text(json.dumps(dict(tileSize=96, overlap=0)))
+            (self.root / "patchcore-input.json").write_text(json.dumps(dict(paths=["original.png"], tileSize=96, overlap=0)))
             monkeypatch.setattr(patchcore_runtime, "session", lambda root: self.given)
             monkeypatch.setattr(routes, "_anomaly_data", lambda *a, **k: (
                 self.root, [], dict(threshold=.5, reason=None, autoOkOverride=None, onlyGoodCalibration=False)))
@@ -237,7 +237,7 @@ class Family:
             source = detection.snapshot(self.project, state, {pid: split for split, pid in PIDS.items()})
             return {split: next((source / "images" / split).iterdir()) for split in PIDS}
         source = segmentation.snapshot(self.project, state, {pid: split for split, pid in PIDS.items()})
-        self.samples = json.loads((source / "samples.json").read_text())
+        self.samples = segmentation.samples(source)
         return {row[2]: Path(row[0]) for row in self.samples["rows"]}
 
 
@@ -265,7 +265,7 @@ def training_picture(family, data, tmp):
 
 def text_crops(family, data):
     """The line crops the fine-tuning of a text reader is given, for training and for its reported accuracy."""
-    photos = {f"{key:064x}": dict(name="a.png") for key in range(4)}
+    photos = {f"{key:064x}": dict(name="a.png", sha256=hashlib.sha256(data).hexdigest()) for key in range(4)}
     source = Path(family.project["project_dir"]) / "photo.png"
     source.write_bytes(data)
     crops = []
@@ -546,8 +546,9 @@ def test_the_held_out_evaluation_of_a_search_accepts_the_staged_copies_and_still
     path = Path(rows[1][0])
     path.unlink()
     path.write_bytes(saved(scene()[::-1]))
-    with pytest.raises(ApiV2Error, match="원본"):
+    with pytest.raises(ApiV2Error, match="학습 이후 사진이 없어졌거나 바뀌어 평가하지 않았습니다") as failed:
         evaluation_rows(project, entry)
+    assert failed.value.code == "photo_integrity" and failed.value.details["evaluationPhoto"] == "1.png"
 
 
 # ---------------------------------------------------------------- a model from before (decision 4)
@@ -565,7 +566,10 @@ def fast_model_from_before(project, *, turned=0, evaluation=(), engine="frozen_c
     photos.update({f"p_{'a' * 31}{index}": photo for index, photo in enumerate(training.values())})
     digest = model_manifests.freeze(project, dict(photos=photos, labels=["NG", "OK"], normal_label="OK"), {})
     root = Path(project["models_dir"]) / MODEL
-    (root / "model_meta.json").write_text(json.dumps(dict(classes=["NG", "OK"], engine=engine)))
+    from backend.tests.model_fixture import write_model
+    (root / "classifier.onnx").write_bytes(b"stand-in graph")
+    write_model(root, "frozen_classifier" if engine == "frozen_classifier" else "classification",
+                engine=engine, passGate=dict(normalClass="OK", cutoff=.6))
     earlier.staged_as_before(project, digest)
     digest = earlier.recorded_as_before(project, digest)
     source = model_manifests.directory(project, digest) / "photos"

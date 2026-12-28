@@ -178,3 +178,21 @@ def test_the_sentence_is_the_one_of_the_result_page():
         verdict, why = message.split(". ", 1)
         assert f"'{verdict}'" in page and f"'{why}'" in page
     assert f"'{designation.NOT_DESIGNATED}'" in dialog
+
+
+@pytest.mark.parametrize("task", DENSE)
+def test_unreadable_evaluation_advises_review_and_holds_passes(model, monkeypatch, task):
+    api, project, base = model(task, *ENOUGH)
+    read = Path.read_text
+    def unavailable(path, *args, **kwargs):
+        if path.name in ("segmentation-results.json", "detection_evaluation.json"):
+            raise OSError("unavailable")
+        return read(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", unavailable)
+    state = store.read_state(project)
+    assert home_summary.model_action(project, state, MODEL, MODEL, MODEL) == "review_model"
+    listed, = api.get(base + "/models").raise_for_status().json()["items"]
+    assert listed["inspectionRefusal"]["reason"] == "evaluation_unreadable"
+    assert not listed.get("modelUse")
+    config = dict(key=json.dumps([MODEL, .5, None, "spatial-v2"]))
+    assert localization_gate.with_refusal(project, config)["baseReason"] == localization_gate.WEAK

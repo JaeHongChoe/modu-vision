@@ -113,8 +113,11 @@ def recorded_refusal(project, model_id, state=None):
     """``inspection_refusal`` from the saved evaluations only, for the pages that never run a model.
 
     ``state``: answer for the review threshold in force, and None when no saved evaluation was made at it."""
-    return inspection_refusal(project.get("task"), _recorded_evaluation(project, model_id, state),
-                              store.review_threshold(state or {}))
+    try:
+        saved = _recorded_evaluation(project, model_id, state)
+    except (OSError, ValueError):
+        return dict(reason="evaluation_unreadable", message="저장된 평가를 읽지 못했습니다. 결과 확인 화면에서 다시 확인하십시오.")
+    return inspection_refusal(project.get("task"), saved, store.review_threshold(state or {}))
 
 
 def _recorded_evaluation(project, model_id, state):
@@ -125,12 +128,13 @@ def _recorded_evaluation(project, model_id, state):
 
     def saved(name):
         path = Path(project["models_dir"]) / model_id / name
-        if not path.is_file() or path.is_symlink():
-            return None
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            path.lstat()
+        except FileNotFoundError:
             return None
+        if path.is_symlink() or not path.is_file():
+            raise OSError("Unreadable evaluation")
+        return json.loads(path.read_text(encoding="utf-8"))
 
     if task == "segmentation":
         # The engine saves the photo rows as a list; the result screen reads the same rows.
@@ -162,7 +166,11 @@ def with_refusal(project, config):
     if json.loads(config["key"])[3:4] == ["spatial-v2"] and config.get("baseReason") != WEAK:
         model_id, cutoff = json.loads(config["key"])[:2]
         state = dict(review_threshold=cutoff)
-        if _recorded_evaluation(project, model_id, state) is None or recorded_refusal(project, model_id, state):
+        try:
+            result = _recorded_evaluation(project, model_id, state)
+        except (OSError, ValueError):
+            result = None
+        if result is None or inspection_refusal(project.get("task"), result, store.review_threshold(state)):
             return dict(config, baseReason=WEAK)
     return config
 

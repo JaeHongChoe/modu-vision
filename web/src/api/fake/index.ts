@@ -669,7 +669,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         message:
           '승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 지정할 수 없습니다. 학습은 시작할 수 있지만 결과는 시험용으로만 볼 수 있습니다.',
         howToRegister:
-          '서버 관리자가 서버에서 deploy/register-pretrained 명령으로 회전 박스 모델의 사전 학습 파일을 등록하면 운영에 지정할 수 있습니다.',
+          '서버 관리자가 관리 → 사전 학습 파일 화면이나 deploy/register-pretrained 명령으로 회전 박스 모델의 사전 학습 파일을 승인하면 운영에 지정할 수 있습니다.',
       });
   };
   const training = new FakeTraining(

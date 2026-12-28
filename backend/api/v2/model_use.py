@@ -157,7 +157,8 @@ def display(project, state, model_id, result, policy, rows, known):
     from . import model_binding
     from .sample_project import sample_owner
 
-    if model_binding.stopped(project, model_id, state):
+    from . import evaluation_orientation
+    if model_binding.stopped(project, model_id, state) or not evaluation_orientation.stands(project, model_id):
         return None
     return from_evaluation(project, result, policy, rows, known,
                            sample=bool(project.get("project_dir") and sample_owner(project)))
@@ -173,7 +174,8 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
     model = folder.name
     try:
         if project["task"] == "classification":
-            if (state.get("normalLabelRequired") or store.normal_names(state) != store.normal_names(recorded)
+            from . import evaluation_orientation
+            if (not evaluation_orientation.stands(project, model, entry) or state.get("normalLabelRequired") or store.normal_names(state) != store.normal_names(recorded)
                     or inspection_region.digest_of(state.get(inspection_region.KEY)) !=
                     inspection_region.digest_of(recorded.get(inspection_region.APPLIED))):
                 return None

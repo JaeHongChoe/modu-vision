@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 SOURCES = {
+    "rfdetr_nano_obb": "https://huggingface.co/LibreYOLO/LibreRFDETRn-obb/resolve/98f79153b6fe4b17d997af88729c6f4113d0afd7/LibreRFDETRn-obb.pt",
     "efficientnet_b0": "https://github.com/osmr/imgclsmob/releases/download/v0.0.364/efficientnet_b0-0752-0e386130.pth.zip",
     "efficientnet_b3": "https://download.pytorch.org/models/efficientnet_b3_rwightman-b3899882.pth",
     "yolox_tiny": "https://storage.openvinotoolkit.org/repositories/openvino_training_extensions/models/object_detection/v2/yolox_tiny_8x8.pth",
@@ -34,6 +35,11 @@ PINNED_WEIGHTS = {
 # The rotated detector starts from this file only. It stays where MODU_RFDETR_OBB_WEIGHTS points, not in the cache;
 # its approval is recorded in the cache like the others.
 RFDETR_OBB_WEIGHTS = ("LibreRFDETRn-obb.pt", "3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2")
+
+
+def registration_files():
+    """The rotated engine reads a configured file outside the upload cache."""
+    return {**PINNED_WEIGHTS, "rfdetr_nano_obb": RFDETR_OBB_WEIGHTS}
 
 
 def dense_cache():

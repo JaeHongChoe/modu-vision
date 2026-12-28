@@ -3786,6 +3786,9 @@ def _compare_due(project):
     the passes are compared at once, whatever that costs: a pass that ended stays readable in the pass folder until then."""
     from . import pass_stops, unstarted
 
+    from . import evaluation_orientation
+    if evaluation_orientation.checking(project):
+        return 0  # keep the first comparison due until the orientation check ends
     key, state = str(store.v2_dir(project)), _settings(project)
     with _guard:
         starting = key in _starting

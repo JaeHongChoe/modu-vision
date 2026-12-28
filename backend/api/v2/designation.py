@@ -159,7 +159,7 @@ class DesignationPhotoCounts(BaseModel):
 
 class InspectionRefusal(BaseModel):
     """Why a model may not inspect, by its own evaluation (``localization_gate.inspection_refusal``)."""
-    reason: Literal["box_limit", "few_located", "few_photos"]
+    reason: Literal["box_limit", "few_located", "few_photos", "evaluation_unreadable"]
     message: str
 
 
@@ -430,7 +430,7 @@ def migrate_all(app) -> None:
                 # gave stands, and the steps below are still made.
                 logging.getLogger(__name__).exception("The model files of %s could not be recorded at the start", directory.name)
             initialize_pass_policy(project)
-            reconcile_pass_policy(project)
+            reconcile_pass_policy(project, app=app)
             from . import missed_evidence
             missed_evidence.refresh_at_start(project)
             if ((hasattr(app.state, "team_accounts") and undesignate_unapproved(project))
@@ -1078,6 +1078,7 @@ def designate(request, project, model_id, body: Designation | None):
                                    training=preview.get("candidateTraining"), candidate_field=preview.get("candidateField"),
                                    files=files)
         drift_watch.designated(fresh, model_id, reference)
+    drift_reference.resume_if_waiting(request, project, reference)
     from . import session_reuse
     session_reuse.schedule(project, model_id)
     return dict(activeModelId=model_id, entry=entry)
@@ -1625,7 +1626,7 @@ def reset_low_minimum(project):
         message=lambda previous: MINIMUM_RESET.format(floor=MINIMUM_FLOOR, previous=previous))
 
 
-def reconcile_pass_policy(project):
+def reconcile_pass_policy(project, *, app=None):
     """Bring the stored automatic-pass policy in line with the rules in force. Idempotent and cheap when nothing is
     stale. Runs when the server starts, when a project is opened or restored, and whenever the facts a stored release or
     target depended on change (a new evaluation, a changed criterion, a new designation)."""
@@ -1635,7 +1636,7 @@ def reconcile_pass_policy(project):
     released = withdraw_unavailable_exceptions(project)
     reset = reset_loose_miss_target(project)
     raised = reset_low_minimum(project)
-    evaluation_orientation.schedule(project)   # in the background: no start and no opening waits for photos
+    evaluation_orientation.schedule(project, app=app)   # in the background: no start and no opening waits for photos
     return bool(released or reset is not None or raised is not None)
 
 

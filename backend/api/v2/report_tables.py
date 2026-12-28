@@ -607,13 +607,15 @@ def _unproven_model(info, again, policy, sources, *, sorting, result, zone, lear
                               ["놓친 불량", facts.get("missed") if facts.get("defects") else "미측정"]]),
         ["정답과 같게 분류한 사진", result.get("correct")], ["사용 제한", reason]])
     tables = Tables([info, record])
-    bare = {k: v for k, v in result.items() if k not in ("evaluationFacts", "confusion", "photos", "mistakes")}
+    # Apply the change note after replacing the KPIs. No wording about training-time figures when none are shown.
+    from . import report_first_page
+    bare = {k: v for k, v in result.items() if k not in ("evaluationFacts", "confusion", "photos", "mistakes", "sinceTraining")}
     cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
                                      sources=sources, learned=learned)
     cover.kpis = [report_cover.Kpi(name, head, reason, "review")
                   for name in (figures if sorting else ("놓친 불량", "재검률", "과검출"))]
     cover.notes = [f"저장된 평가: {note}"] + ([f"{report_cover.LEARNED}: {learned}"] if learned else [])
-    tables.cover = cover
+    tables.cover = report_first_page.of_training_time(cover, result.get("sinceTraining"))
     return tables
 
 

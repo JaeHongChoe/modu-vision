@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { ConfirmationRequired, type TrainingOptions } from '../../api/types';
-import { DesignationBlockerNote } from './StartChecks';
+import { DesignationBlockerNote, StartConfirmation } from './StartChecks';
 
 /**
  * 고른 설정으로는 운영에 지정할 수 없는 모델이 되어 서버가 시작을 거절했을 때, 같은 확인 상자를 보인다.
@@ -15,11 +15,13 @@ export function useRefusedStart(error: Error | null): {
   const confirmed = agreed === error;
   return {
     note: (
-      <DesignationBlockerNote
-        blocker={error.blocker}
-        confirmed={confirmed}
-        onConfirm={(value) => setAgreed(value ? error : null)}
-      />
+      <DesignationBlockerNote blocker={error.blocker}>
+        <StartConfirmation
+          titled
+          confirmed={confirmed}
+          onConfirm={(value) => setAgreed(value ? error : null)}
+        />
+      </DesignationBlockerNote>
     ),
     confirmations: confirmed ? [error.blocker.code] : undefined,
   };

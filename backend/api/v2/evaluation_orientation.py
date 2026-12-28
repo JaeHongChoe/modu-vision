@@ -162,7 +162,7 @@ def stands(project, model_id, entry=None):
         return True
     try:
         return all(_answers(project, model_id, store.job_entry(project, model_id) if entry is None else entry))
-    except (ApiV2Error, OSError, ValueError):
+    except (ApiV2Error, OSError, ValueError, AttributeError, TypeError):
         return False
 
 
@@ -422,14 +422,26 @@ _running = None      # (project, the event that ends its check)
 _worker = None
 
 
-def schedule(project):
+def checking(project):
+    """A pending or running pass over this catalogue. A failed pass ends this wait as well."""
+    directory = str(project["project_dir"])
+    with _work:
+        return bool((_running and str(_running[0]["project_dir"]) == directory)
+                    or any(str(item["project_dir"]) == directory for item in _waiting))
+
+
+def schedule(project, *, app=None):
     """Have the project's models examined in the background. Costs the same whatever the project holds."""
     global _worker
     if project.get("task") != "classification":
         return
     with _work:
-        if not any(queued["project_dir"] == project["project_dir"] for queued in _waiting):
-            _waiting.append(dict(project))
+        queued = next((item for item in _waiting if item["project_dir"] == project["project_dir"]), None)
+        if queued is None:
+            queued = dict(project)
+            _waiting.append(queued)
+        if app is not None:
+            queued["_orientation_app"] = app
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_background, name="PhotoOrientation", daemon=True)
             _worker.start()
@@ -446,7 +458,11 @@ def _background():
                 _work.wait()
             project, stop = _running = _waiting.popleft(), threading.Event()
         try:
+            app = project.pop("_orientation_app", None)
             check_project(project, stop)
+            if app is not None and not stop.is_set():
+                from . import drift_reference
+                drift_reference.after_orientation(app, project)
         except Exception:
             logging.getLogger(__name__).exception("The orientation of the photos of a project could not be checked")
 
@@ -489,7 +505,7 @@ def _readable(project, model_id, entry):
     """``_answers``, or for a record that cannot be read: figures that do not stand, and nothing about the training."""
     try:
         return _answers(project, model_id, entry)
-    except (ApiV2Error, OSError, ValueError):
+    except (ApiV2Error, OSError, ValueError, AttributeError, TypeError):
         return False, True
 
 
