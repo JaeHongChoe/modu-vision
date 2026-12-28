@@ -133,6 +133,8 @@ router.include_router(server_setup_router)
 from .server_certificate import router as server_certificate_router; router.include_router(server_certificate_router)
 from .server_care import router as server_care_router
 router.include_router(server_care_router)
+from .upgrade_comparisons import router as upgrade_comparisons_router
+router.include_router(upgrade_comparisons_router)
 
 from .photo_pixels import router as photo_pixels_router; router.include_router(photo_pixels_router)
 from .anomaly_flagged import router as anomaly_flagged_router; router.include_router(anomaly_flagged_router)

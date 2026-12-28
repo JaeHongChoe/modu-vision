@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from backend import disk_space, service_environment, team_restore
+from backend import backup_schedule, disk_space, service_environment, team_restore
 from backend.api.v2 import (copy_records, inspection, inspection_retention as retention, lifecycle, operations_status,
                             server_setup)
 from backend.tests import test_acceptance_rollback_2026_12_22 as rollback
@@ -166,7 +166,7 @@ def test_batch_with_class_prefix(tmp_path):
 
 def test_period_off_staging_links_and_restart(tmp_path):
     unrecorded = publish(tmp_path, recorded=False)
-    stage = publish(tmp_path, name=".stage")
+    stage = publish(tmp_path, recorded=False, name=".stage")  # a batch is recorded once it has its name
     (tmp_path / "합격").symlink_to(stage.parent, target_is_directory=True)
     (tmp_path / "별칭_복사 2026-12-01_120000").symlink_to(stage.parents[1], target_is_directory=True)
     fresh = publish(tmp_path, name="작업")
@@ -397,43 +397,36 @@ def test_refusal_starts_previous_https_installation(installation):
     assert s.health() == 200
 
 
-def prepare_rollback(s):
-    archive = s.data / "backups" / "before.tar.gz"
-    archive.parent.mkdir(exist_ok=True)
-    s.run("deploy/backup", archive)
-    (s.data / "new-only").touch()
-    return dict(MV_RELEASE=s.previous, MV_PREVIOUS=s.previous, MV_BACKUP_NAME=archive.name)
-
-
-def revert(s, values, option="", **extra):
-    command = rollback.rollback_commands()
-    assert command.count('modu-rollback" "$MV_RELEASE"') == 1
-    command = command.replace('modu-rollback" "$MV_RELEASE"', f'modu-rollback" --accept-set-aside {option} "$MV_RELEASE"')
-    return s.run("bash", "-c", command, check=False, **values, **extra)
-
-
 def test_rollback_key_in_custom_directory(installation):
     s = installation
     (s.data / "tls").rename(s.data / "인증 자료")
     rollback.script(s.checkout / "deploy/teamctl", rollback.TEAMCTL.replace("/tls/", "/인증 자료/"))
     s.previous = s.commit()
-    values = prepare_rollback(s)
+    rollback.long_ago(s)
     s.run("deploy/teamctl", "start")
     assert s.health() == 200
-    result = revert(s, values)
-    assert result.returncode == 0 and s.head() == s.previous
+    result = rollback.follow(s)[-1]
+    assert result.returncode == 0 and s.head() == s.previous, result.stderr
     if not (s.data / "인증 자료/server.key").exists():
         raise Mismatch("Rollback reported success but HTTPS did not start")
-    assert s.health() == 200 and "서버 응답 확인" in result.stdout
+    assert s.health() == 200 and "되돌리고 서비스를 시작했습니다" in result.stdout
+
+
+def from_backup(s, archive, *options, **extra):
+    """The first of the two steps with the option of the document, then the command it prints."""
+    first = s.run("deploy/upgrade", "--return", "--from-backup", archive.name, *options, s.checkout,
+                  s.checkout / "deploy/teamctl", check=False, **extra)
+    command = [line.strip() for line in first.stdout.splitlines() if line.startswith("  MV_DATA=")]
+    return [first, *(rollback.follow(s, command[0], **extra) if first.returncode == 3 else [])]
 
 
 @pytest.mark.parametrize("recorded", [True, False], ids=["", "backup of an earlier release"])
 def test_rollback_after_certificate_rotation(installation, recorded):
     """R2. The pair of the backup or a refusal with nothing changed; the present pair only when it is asked for."""
     s = installation
-    values = prepare_rollback(s)
+    archive = rollback.long_ago(s)
     if not recorded:
-        without_record(s.data / "backups" / values["MV_BACKUP_NAME"], "tls")
+        without_record(archive, "tls")
     earlier = (s.data / "tls/server.key").read_bytes()
     for name in ("server.crt", "server.key"):
         (s.data / "tls" / name).unlink()
@@ -441,26 +434,28 @@ def test_rollback_after_certificate_rotation(installation, recorded):
     renewed = {name: (s.data / "tls" / name).read_bytes() for name in ("server.crt", "server.key")}
     assert renewed["server.crt"] != s.certificate
     s.run("deploy/teamctl", "start")
-    before = s.calls()
+    before, release = s.calls(), s.head()
 
-    refused = revert(s, values)
-    assert refused.returncode != 0 and "--keep-current-certificate" in refused.stderr
-    assert s.calls() == before and (s.data / "new-only").exists()
-    assert not list(s.data.parent.glob("team data.*"))
+    refused, = from_backup(s, archive)
+    assert refused.returncode == 1 and "--keep-current-certificate" in refused.stderr
+    assert s.calls() == before and (s.data / "new only").exists()
+    assert not list(s.data.parent.glob("team data.*")) and not (s.data / ".before-upgrade").exists()
 
-    kept = revert(s, values, option="--keep-current-certificate")
+    kept = from_backup(s, archive, "--keep-current-certificate")[-1]
     assert kept.returncode == 0, kept.stderr
     assert {name: (s.data / "tls" / name).read_bytes() for name in renewed} == renewed
     s.certificate = renewed["server.crt"]
-    assert s.health() == 200 and not (s.data / "new-only").exists()
+    assert s.health() == 200 and not (s.data / "new only").exists()
 
     # With the earlier key back in its place the pair of the backup returns.
     saved, = s.data.parent.glob("team data.after-upgrade-*")
     s.run("deploy/teamctl", "stop")
+    (s.data / "backups").rename(saved / "backups")
     s.data.rename(s.data.parent / "first return")
     saved.rename(s.data)
+    s.run("git", "checkout", "-q", "--detach", release)
     (s.data / "tls/server.key").write_bytes(earlier)
-    assert revert(s, values).returncode == 0
+    assert from_backup(s, archive)[-1].returncode == 0
     ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(s.data / "tls/server.crt", s.data / "tls/server.key")
     assert (s.data / "tls/server.key").read_bytes() == earlier
 
@@ -486,87 +481,89 @@ def double_commands(s):
     rollback.script(s.checkout / "deploy/teamctl", '#!/bin/sh\necho "$1" >> "$SERVICE_LOG"\n[ "$1" != "$FAIL" ]\n')
     rollback.script(s.checkout / "deploy/install", '#!/bin/sh\n[ "$FAIL" != install ]\n')
     s.previous = s.commit()
-    for name, failing in (("mv", ""), ("cp", "-aT"), ("git", "checkout")):
-        rollback.script(s.checkout.parent / "bin" / name,
-                        f'#!/bin/sh\ncase "$1" in {failing or "*"}) [ "$FAIL" != {name} ] || exit 12;; esac\n'
-                        f'exec /usr/bin/{name} "$@"\n')
-    rollback.script(s.checkout.parent / "bin" / "systemctl", "#!/bin/sh\nexit 0\n")
+    rollback.script(s.checkout.parent / "bin/git", '#!/bin/sh\n'
+                    'if [ "$1" = checkout ] && [ "$FAIL" = git ]; then exit 12; fi\nexec /usr/bin/git "$@"\n')
 
 
-def newer_release(s, values):
-    rollback.script(s.checkout / "deploy/install", "#!/bin/sh\nexit 23\n")
-    values["MV_RELEASE"] = s.commit()
-    return values["MV_RELEASE"]
+STEPS = {"mv": ("upgrade_return.py", "        os.rename(source, live / name)\n"),
+         "cp": ("return_from_backup.py", "    source, target = data / name, copy / name\n")}
 
 
-@pytest.mark.parametrize("again", ["the same command", "after moving the folder back"])
-@pytest.mark.parametrize("step", ["stop", "archive", "damaged archive", "mv", "restore", "cp", "git", "install", "start"])
-def test_rollback_failures_keep_a_recoverable_copy(installation, step, again):
+@pytest.mark.parametrize("step", ["archive", "damaged archive", "restore", "cp", "git", "mv", "install", "start"])
+def test_rollback_failures_keep_a_recoverable_copy(installation, step):
+    """Whatever fails: the data of the newer release is whole, and the same commands end in the earlier one."""
     s = installation
     double_commands(s)
-    values = prepare_rollback(s)
-    new = newer_release(s, values)
-    archive = s.data / "backups" / values["MV_BACKUP_NAME"]
-    whole = archive.read_bytes()
-    if step == "damaged archive":
+    if step in STEPS:
+        helper, at = STEPS[step]
+        text = (s.checkout / "backend" / helper).read_text()
+        assert text.count(at) == 1
+        indent = at[:len(at) - len(at.lstrip())]
+        (s.checkout / "backend" / helper).write_text(
+            text.replace(at, f"{indent}if os.environ.get('FAIL') == {step!r}: raise OSError('no space left')\n{at}"))
+        s.previous = s.commit()
+    archive = rollback.long_ago(s)
+    new, whole = s.head(), archive.read_bytes()
+    if step == "archive":
+        archive.unlink()
+    elif step == "damaged archive":
         archive.write_bytes(whole[:len(whole) // 2])
     elif step == "restore":
         # Readable to the end, but not what it says it holds: found only when the restored data is compared.
         without_record(archive, projects={"missing": dict(photos=1)})
-    result = revert(s, {**values, **({"MV_BACKUP_NAME": "missing"} if step == "archive" else {})}, FAIL=step)
-    assert result.returncode != 0 and "멈춘 단계" in result.stderr
-    assert s.head() == (new if step in {"stop", "archive", "damaged archive", "git"} else s.previous)
+    result = from_backup(s, archive, FAIL=step, MV_UPGRADE_START_WAIT="0")[-1]
+    assert result.returncode not in (0, 3) and result.stderr.strip()
     saved = list(s.data.parent.glob("team data.after-upgrade-*"))
-    if step in {"stop", "archive", "damaged archive", "git", "install", "mv"}:
-        assert not saved and (s.data / "new-only").exists()
-        assert s.log.exists() == (step not in {"archive", "damaged archive"})  # refused before anything stopped
+    if step in {"archive", "damaged archive", "restore", "cp"}:  # refused while the service runs, and nothing is left
+        assert s.head() == new and not s.log.exists() and not saved and (s.data / "new only").exists()
+        assert not (s.data / ".before-upgrade").exists() and not (s.checkout / ".team-previous").exists()
+    elif step == "git":
+        assert s.head() == new and not saved and (s.data / "new only").exists()
+        assert (s.data / team_restore.INCOMPLETE).exists()
     else:
-        assert len(saved) == 1 and (saved[0] / "new-only").exists()
-        if again != "the same command":
-            if s.data.exists():
-                s.data.rename(s.data.parent / "failed-restore")
-            saved[0].rename(s.data)
-    (archive if archive.exists() else saved[0] / "backups" / archive.name).write_bytes(whole)
-    done = revert(s, values)
-    assert done.returncode == 0, done.stderr
-    assert s.head() == s.previous and not (s.data / "new-only").exists()
+        assert s.head() == s.previous and len(saved) == 1
+        assert (s.data / team_restore.INCOMPLETE).exists() == (step == "mv")
+        assert (saved[0] / "new only").exists() or (s.data / "new only").exists()
+    archive.write_bytes(whole)
+    done = rollback.follow(s, None if s.head() == new and not s.log.exists() else
+                           f'"{s.checkout}/.team-previous/tools/upgrade" --return "$PWD" "$PWD/deploy/teamctl"',
+                           MV_UPGRADE_START_WAIT="0")[-1]
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert s.head() == s.previous and not (s.data / "new only").exists()
     assert (s.data / "tls/server.key").read_bytes() == s.key and s.calls()[-1] == "start"
     kept, = s.data.parent.glob("team data.after-upgrade-*")
-    assert (kept / "new-only").exists() and not (s.data.parent / "team data.rollback").exists()
+    assert (kept / "new only").exists() and not (s.data / ".before-upgrade").exists()
 
 
 def test_retry_after_older_install_failed(installation):
     """R3. The release that comes back has neither this script nor its helpers."""
     s = installation
     double_commands(s)
-    values = prepare_rollback(s)
-    names = ["deploy/rollback", "backend/team_rollback.py", "backend/key_material.py", "backend/service_environment.py"]
+    names = ["deploy/upgrade", "backend/return_from_backup.py", "backend/upgrade_return.py", "backend/key_material.py",
+             "backend/service_environment.py", "backend/product_version.py"]
     contents = {name: (s.checkout / name).read_bytes() for name in names}
     for name in names:
         (s.checkout / name).unlink()
-    values["MV_PREVIOUS"] = s.commit()
+    s.previous = s.commit()
     for name, content in contents.items():
-        (s.checkout / name).write_bytes(content)
-    values["MV_RELEASE"] = s.commit()
-    assert revert(s, values, FAIL="install").returncode != 0
-    assert s.head() == values["MV_PREVIOUS"] and not (s.checkout / names[0]).exists()
-    retry = revert(s, values)
+        rollback.script(s.checkout / name, content.decode())
+    rollback.long_ago(s)
+    failed = rollback.follow(s, FAIL="install", steps=3, MV_UPGRADE_START_WAIT="0")[-1]
+    assert failed.returncode == 1 and s.head() == s.previous and not (s.checkout / names[0]).exists()
+    command = [line for line in failed.stderr.splitlines() if line.startswith("  MV_DATA=")][0].strip()
+    retry, = rollback.follow(s, command, MV_UPGRADE_START_WAIT="0")
     assert retry.returncode == 0, retry.stderr
-    assert not (s.data / "new-only").exists() and (s.data / "tls/server.key").exists()
+    assert not (s.data / "new only").exists() and (s.data / "tls/server.key").exists()
 
 
 def test_rollback_ends_with_an_error_when_the_server_does_not_answer(installation):
     """The service control reports a start that worked; the server behind it never opens its port."""
     s = installation
     double_commands(s)
-    values = prepare_rollback(s)
-    rollback.script(s.checkout.parent / "bin" / "systemctl",
-                    '#!/bin/sh\necho "ExecStart={ argv[]=/run --port $SERVICE_PORT --cert /x ; }"\n')
-    helper = s.checkout / "backend/team_rollback.py"
-    helper.write_text(helper.read_text().replace("START_SECONDS = 180", "START_SECONDS = 2"))
-    values["MV_RELEASE"] = s.commit()
-    done = revert(s, values)
-    assert done.returncode != 0 and "멈춘 단계: 서비스 시작" in done.stderr and "되돌리기 완료" not in done.stdout
+    rollback.long_ago(s)
+    done = rollback.follow(s, steps=3, MV_UPGRADE_START_WAIT="2")[-1]
+    assert done.returncode == 1 and "서비스의 시작을 확인하지 못했습니다" in done.stderr
+    assert "서비스를 시작했습니다" not in done.stdout
 
 
 def test_documented_external_upgrade_command_propagates_exit_code(installation):
@@ -619,6 +616,35 @@ def test_clock_correction_after_backup(tmp_path, monkeypatch):
     issues = operations_status.storage_issues(tmp_path, now + 93601)
     if not set(issues) & {"backup_failed", "backup_overdue"}:
         raise Mismatch("Neither warning was raised")
+
+
+@pytest.mark.parametrize("named_by", ["the last success", "the copy a return needs", "a record that cannot be read"])
+def test_a_clean_up_never_deletes_the_upgrade_backup_that_is_still_needed(tmp_path, named_by):
+    """The clock was set back: the newest backup has the oldest name, and three others were made before upgrades."""
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    names = [f"2026120{day}T000000Z-0123456789ab-abcdef01.tar.gz" for day in range(1, 6)]
+    for name in names:
+        # Only a backup that opens and is on record as a success counts among those that are kept.
+        with tarfile.open(folder / name, "w:gz") as tar:
+            tar.addfile(tarfile.TarInfo("snapshot"))
+        team_restore.record_backup(tmp_path, dict(result="succeeded", kind="upgrade", archive=name,
+                                                  sizeBytes=(folder / name).stat().st_size))
+    assert backup_schedule.upgrades_to_remove(tmp_path) == [names[1], names[0]]
+    if named_by == "the last success":
+        (folder / team_restore.BACKUP_STATUS).write_text(json.dumps(dict(archive=names[0], sizeBytes=2**62)))
+    elif named_by == "the copy a return needs":
+        (tmp_path / ".before-upgrade").mkdir()
+        (tmp_path / ".before-upgrade/return.json").write_text(json.dumps(dict(archive=str(folder / names[0]))))
+    else:
+        (folder / team_restore.BACKUP_STATUS).write_text("{")
+    left = [names[1]] if named_by != "a record that cannot be read" else []
+    assert backup_schedule.upgrades_to_remove(tmp_path) == left
+    if left:
+        (folder / "scheduled").mkdir()
+        # Before a backup, when there is no room for it.
+        assert backup_schedule.rotate(tmp_path, 7, None) == [folder / names[1]]
+        assert sorted(path.name for path in folder.glob("*.tar.gz")) == [names[0], *names[2:]]
 
 
 def test_partial_legacy_backup(tmp_path, monkeypatch):

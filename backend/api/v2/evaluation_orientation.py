@@ -21,7 +21,6 @@ photo enhancement and the patch models, so only whole-photo classification witho
 """
 import hashlib
 import io
-import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,7 +30,7 @@ from pydantic import BaseModel
 
 from backend.engine.checkpoint_paths import trusted_job_dir
 
-from . import store
+from . import store, stored_results
 from .errors import ApiV2Error
 
 KEY = "evaluationOrientation"
@@ -104,7 +103,9 @@ def stands(project, model_id, entry=None):
     if project.get("task") != "classification":
         return True
     try:
-        entry = store.job_entry(project, model_id) if entry is None else entry
+        entry = stored_results.row(project, model_id, entry)
+        if "training" in stored_results.kinds(entry.damaged):
+            return False
         root = _folder(project, model_id)
         if not _applies(project, entry, root) or not any(_pending(entry, root)):
             return True
@@ -164,7 +165,7 @@ def _examine(project, entry, root, seen):
             wanted |= cohort
             unread += 0 if cohort else max(1, evaluation.get("total") or 0)
     if scores_pending:
-        scores = json.loads((root / "validation_scores.json").read_text(encoding="utf-8"))
+        scores = stored_results.file(project, root.name, "validation_scores.json")
         cohort = {pid for pid, photo in photos.items() if photo.get("split") == "val"}
         wanted |= cohort
         # Without a frozen record it is unknown which photos these scores came from.
@@ -206,7 +207,9 @@ def _examine(project, entry, root, seen):
 
 def check(project, model_id, *, seen=None):
     """Read this model's evaluation photos once and keep the answer with the model."""
-    entry = store.job_entry(project, model_id)
+    entry = stored_results.row(project, model_id)
+    if "training" in stored_results.kinds(entry.damaged):
+        return
     if entry.get("kind") != "training" or entry.get("deletedAt") or project.get("task") != "classification":
         return
     root = _folder(project, model_id)
@@ -220,7 +223,8 @@ def check(project, model_id, *, seen=None):
         return
     with store.edit_job(project, model_id) as current:
         # An evaluation saved meanwhile is examined by its own request.
-        if _evaluated_at(current) == record["evaluatedAt"]:
+        checked = stored_results.row(project, model_id, current)
+        if "evaluation" not in checked.damaged and _evaluated_at(checked) == record["evaluatedAt"]:
             current[KEY] = dict(record, checkedAt=datetime.now(timezone.utc).isoformat())
 
 
@@ -248,8 +252,8 @@ def required(project, model_id, entry=None):
     current."""
     if project.get("task") != "classification":
         return None
-    entry = store.job_entry(project, model_id) if entry is None else entry
-    if stands(project, model_id, entry):
+    entry = stored_results.row(project, model_id, entry)
+    if "training" in stored_results.kinds(entry.damaged) or stands(project, model_id, entry):
         return None
     from . import model_manifests
 

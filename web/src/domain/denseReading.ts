@@ -77,7 +77,9 @@ export interface DenseInput {
    * 서버가 이 모델로 검사하지 못하게 하는 이유. null이면 허용한다. 운영 모델 지정도 같은 답으로 거절한다.
    * undefined(가짜 서버)일 때만 아래의 insufficientLocalization과 사진 비율로 이 화면이 판단한다.
    */
-  inspectionRefusal?: { reason: 'box_limit' | 'few_located' | 'few_photos' } | null;
+  inspectionRefusal?: {
+    reason: 'box_limit' | 'few_located' | 'few_photos' | 'evaluation_unreadable';
+  } | null;
   pretrainedWeights?: { used: boolean; reason?: string | null } | null;
   /** 이전 서버: 학습 설정의 pretrained (false면 사전 학습 없이) */
   legacyPretrained?: unknown;

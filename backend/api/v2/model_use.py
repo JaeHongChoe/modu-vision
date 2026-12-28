@@ -153,10 +153,22 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                   pretrained=pretrained, blocked=blocked)
 
 
+def other_files(project, model_id, entry=None):
+    """An evaluation of different files says nothing about this model, even when a list has cached its answer."""
+    from . import model_binding, model_manifests, store
+    if not model_binding.other_files(project, model_id, entry):
+        return None
+    redo = model_manifests.can_reevaluate(project, entry if entry is not None else store.job_entry(project, model_id))
+    return dict(answer({}), sentence="저장된 평가는 현재 모델과 다른 파일로 진행했습니다.",
+                action="다시 평가하십시오." if redo else "다시 학습하십시오.")
+
+
 def display(project, state, model_id, result, policy, rows, known):
     from . import model_binding
     from .sample_project import sample_owner
 
+    if use := other_files(project, model_id):
+        return use
     if model_binding.stopped(project, model_id, state):
         return None
     return from_evaluation(project, result, policy, rows, known,
@@ -171,6 +183,8 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
     if entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
         return None
     model = folder.name
+    if use := other_files(project, model, entry):
+        return use
     try:
         if project["task"] == "classification":
             if (state.get("normalLabelRequired") or store.normal_names(state) != store.normal_names(recorded)

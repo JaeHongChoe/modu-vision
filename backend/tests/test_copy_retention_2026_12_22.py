@@ -100,12 +100,17 @@ def left(report):
     return {reason: count for reason, count in report.left.items() if count}
 
 
+@pytest.fixture
+def label():
+    return "나사"
+
+
 @pytest.fixture(params=[False, True], ids=["operating", "trial"])
-def batch(server, sorting_folders, monkeypatch, request):  # noqa: F811
+def batch(server, sorting_folders, monkeypatch, request, label):  # noqa: F811
     """A folder made with the button on the result screen. Returns (installation, output folder, copy folder)."""
     app, api = server
     base = "/api/v2/projects/" + create(api)
-    api.post(base + "/labels", json={"name": "나사"}).raise_for_status()
+    api.post(base + "/labels", json={"name": label}).raise_for_status()
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(sorting_folders / "folders.json"))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
     if not request.param:
@@ -118,7 +123,7 @@ def batch(server, sorting_folders, monkeypatch, request):  # noqa: F811
 
     monkeypatch.setattr(inspection.routes, "_model", model)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *_, **__: dict(
-        prediction="나사", confidence=1.0, verdict=None))
+        prediction=label, confidence=1.0, verdict=None))
     started = api.post(base + "/models/test/inspections/folder", json={"folder": "camera"})
     assert started.status_code == 202, started.text
     run = base + "/inspections/" + started.json()["id"]
@@ -144,6 +149,25 @@ def test_an_expired_copy_folder_is_removed_whole(batch):
     assert report.removed == 2 and not left(report)
     assert not folder.exists() and not installation.recorded()
     assert files(output / "input") == originals
+
+
+@pytest.mark.parametrize("changed", [0, 1])
+@pytest.mark.parametrize("label", [".name", "..."])
+def test_copies_of_a_class_that_begins_with_a_dot_expire_like_any_other(batch, label, changed):
+    installation, output, folder = batch
+    assert len(files(folder / label)) == 2
+    if changed:
+        (folder / label / files(folder / label)[0]).write_bytes(b"a person's")
+    confirmed, _ = inspection_retention.existing_copies(installation.request, 2**40, lambda at: True)
+    assert confirmed == 2 - changed
+    assert left(installation.sweep("out", 0)) == {"not_expired": 2}
+    report = installation.sweep("out")
+    assert report.removed == confirmed and left(report) == ({"changed": 1} if changed else {})
+    assert folder.exists() == bool(changed) and len(installation.recorded()) == changed
+    if changed:  # with its record gone it is one of the copies a person has to remove, and it is named
+        with copy_records.connection(installation.data) as db, db:
+            db.execute("delete from copies")
+        assert installation.survey("out") == (1, [folder.name], True)
 
 
 def test_what_a_person_moved_copied_or_added_stays(batch):
@@ -305,8 +329,37 @@ def test_a_clean_up_stopped_in_the_middle_is_finished_by_the_next_one(live, monk
         with pytest.raises(KeyboardInterrupt):
             installation.sweep()
     assert any(name.startswith(".modu-expired-") for name in files(output))
-    assert installation.sweep(cutoff=0).removed == 1, "it had expired already"
-    assert installation.sweep().removed == 1 and not files(output) and not installation.recorded()
+    # By the clock of the next check nothing is due any more: the clock was set right, or the period became longer.
+    assert not installation.sweep(cutoff=0).removed and len(files(output)) == 2
+    assert not any(name.startswith(".modu-expired-") for name in files(output))
+    assert installation.sweep().removed == 2 and not files(output) and not installation.recorded()
+
+
+def test_a_file_under_a_private_name_keeps_its_record_until_its_folder_is_back(live, monkeypatch):
+    """The check was cut between the new name and the comparison, so the file can be a customer's: here it is one."""
+    installation, output, _ = live
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
+    path = installation.recorded()[0]
+    first = output / path
+    kept = first.stat()
+    customers = b"x" * kept.st_size
+    first.write_bytes(customers)
+    os.utime(first, ns=(kept.st_atime_ns, kept.st_mtime_ns))
+    installation.in_force()
+    interrupted(installation, output, monkeypatch)
+    private, = output.glob(".modu-expired-*")
+    away = first.parent.rename(output.with_name("folder taken away"))
+    monkeypatch.setattr(inspection_retention.time, "time", lambda: 2**33)
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert private.read_bytes() == customers and path in installation.recorded()
+    assert left(report)["unavailable"] == 1 and report.waiting == {private.name: path}
+
+    away.rename(first.parent)
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert first.read_bytes() == customers and not private.exists()
+    assert left(report)["changed"] == 1 and not report.waiting
 
 
 def test_another_folder_at_the_same_path_is_left_alone(live):
@@ -346,6 +399,86 @@ def test_a_copy_the_server_moved_to_review_still_expires(tmp_path, snapshot):
     assert installation.sweep().removed == 1 and not files(output)
 
 
+FOLDERS = "합격", "불합격", "재검"
+SNAPSHOT = "예시_복사 2026-12-22_090000"
+
+
+class Copied:
+    """One recorded copy of a watch, or of a per-verdict copy, and the mover of ``live_copies``."""
+
+    def __init__(self, folder, snapshot, before):
+        self.installation = Installation(folder / "data" / "projects")
+        self.project = self.installation.data / "projects" / "example"
+        self.project.mkdir(parents=True)
+        self.output, self.within, self.snapshot = folder / "output", f"{snapshot}/" if snapshot else "", snapshot
+        (self.output / self.within / before).mkdir(parents=True)
+        self.installation.register("보관함", output=self.output)
+        self.source, self.name = folder / "source", f"{RUN}-1-사진.jpg"
+        self.source.write_bytes(b"photo")
+        own = [(snapshot, (self.output / snapshot).stat().st_ino),
+               (f"{snapshot}/{before}", (self.output / snapshot / before).stat().st_ino)] if snapshot else []
+        with opened(self.output) as fd, opened(self.output / self.within / before) as dest:
+            self.installation.records("보관함", fd).wrote(
+                [(self.path(before), inspection.copy_file(self.source, dest, self.name))], own)
+
+    def path(self, folder):
+        return f"{self.within}{folder}/{self.name}"
+
+    def move(self, target, **row):
+        row = dict(folder="보관함", name=self.name, run=RUN, pid=1, snapshot=self.snapshot, target=target, **row)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(live_copies, "_output", lambda *_: _nested(self.output))
+            moved = live_copies._move(dict(project_dir=str(self.project)), row, True)
+        live_copies._recorder.submit(lambda: None).result(30)
+        return moved
+
+
+@pytest.mark.parametrize("snapshot", ["", SNAPSHOT], ids=["live", "per-verdict"])
+@pytest.mark.parametrize("before, after", [(a, b) for a in FOLDERS for b in FOLDERS if a != b])
+def test_a_copy_the_server_moved_still_expires_at_its_new_place(tmp_path, snapshot, before, after):
+    """Every direction. The period deletes the moved file and nothing else, and a folder of the server's own goes whole."""
+    copied = Copied(tmp_path, snapshot, before)
+    neighbour = copied.output / copied.within / "사람이 넣은 파일.jpg"
+    neighbour.write_bytes(b"photo")
+    assert copied.move(after) == (live_copies.MOVED, None, after)
+    assert copied.installation.recorded() == [copied.path(after)]
+    assert files(copied.output) == sorted([copied.path(after), f"{copied.within}{neighbour.name}"])
+    assert copied.installation.sweep().removed == 1 and files(copied.output) == [f"{copied.within}{neighbour.name}"]
+    neighbour.unlink()
+    copied.installation.sweep()
+    assert sorted(path.name for path in copied.output.iterdir()) == ([] if snapshot else sorted({before, after}))
+
+
+@pytest.mark.parametrize("snapshot", ["", SNAPSHOT], ids=["live", "per-verdict"])
+@pytest.mark.parametrize("after, asked", [("재검", "재검"), ("불합격", "불합격"), ("합격", None)])
+def test_a_move_that_was_cut_before_its_record_is_told_by_the_next_look(tmp_path, monkeypatch, snapshot, after, asked):
+    """The file lies where it belongs already; a file whose record passes is only looked for (``target`` None)."""
+    copied = Copied(tmp_path, snapshot, before := "재검" if after == "합격" else "합격")
+    with monkeypatch.context() as patch:
+        patch.setattr(copy_records, "moved_files", lambda *_: None)
+        copied.move(after)
+    assert copied.installation.recorded() == [copied.path(before)]
+    assert copied.move(asked)[2] == after
+    assert copied.installation.recorded() == [copied.path(after)] and copied.installation.sweep().removed == 1
+
+
+def test_a_reject_that_can_only_reach_the_review_folder_is_recorded_there(tmp_path):
+    copied = Copied(tmp_path, "", "합격")
+    (copied.output / "불합격").write_bytes(b"in the place of the folder")
+    state, _, place = copied.move("불합격")
+    assert (state, place) == (live_copies.FAILED, "재검") and copied.installation.recorded() == [copied.path("재검")]
+
+
+def test_a_copy_that_is_only_found_elsewhere_keeps_its_record(tmp_path):
+    """A person moved it. The server did not, and its period does not follow the file."""
+    copied = Copied(tmp_path, "", "합격")
+    (copied.output / "불합격").mkdir()
+    (copied.output / copied.path("합격")).rename(copied.output / copied.path("불합격"))
+    assert copied.move(None) == (live_copies.FOUND, None, "불합격")
+    assert copied.installation.recorded() == [copied.path("합격")]
+    assert not copied.installation.sweep().removed and files(copied.output) == [copied.path("불합격")]
+
+
 @contextmanager
 def _nested(output):
     with opened(output) as fd:
@@ -381,6 +514,24 @@ def test_the_hourly_check_writes_nothing_where_no_folder_is_registered(tmp_path,
     monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "0")
     run_loop(SimpleNamespace(data=tmp_path / "data"), monkeypatch)
     assert [path.name for path in (tmp_path / "data").iterdir()] == ["projects"]
+
+
+def test_a_move_does_not_wait_for_the_record_of_its_copy(tmp_path, monkeypatch):
+    """The record serves the clean-up weeks later. A store that is busy must not hold up the move of a rejected part."""
+    import threading
+
+    busy, written = threading.Event(), []
+    monkeypatch.setattr(copy_records, "moved_files", lambda *told: (busy.wait(30), written.append(told)))
+    copied = Copied(tmp_path, "", "합격")
+    with monkeypatch.context() as patch:
+        patch.setattr(live_copies, "_output", lambda *_: _nested(copied.output))
+        row = dict(folder="보관함", name=copied.name, run=RUN, pid=1, snapshot="", target="불합격")
+        try:
+            assert live_copies._move(dict(project_dir=str(copied.project)), row, True)[0] == live_copies.MOVED and not written
+        finally:
+            busy.set()
+    live_copies._recorder.submit(lambda: None).result(30)
+    assert written == [(copied.installation.data, str(copied.output), [(copied.path("합격"), copied.path("불합격"))], [], [])]
 
 
 @pytest.mark.parametrize("days", ["2", "0"])
@@ -659,3 +810,24 @@ def test_the_number_of_earlier_copies_is_what_the_period_could_delete(live):
         (installation.data / copy_records.FILE).write_bytes(b"no store" * 1000)
         with pytest.raises(inspection_retention.CopiesUnknown):
             count_of()
+
+
+def test_copy_report_explains_output_outside_allowed_roots(live, monkeypatch):
+    installation, output, _ = live
+    before = files(output)
+    monkeypatch.delenv("MODU_INSPECTION_ROOTS", raising=False)
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert report.outsideRoots
+    assert "허용한 경로 밖" in report.error
+    assert "사본을 세거나 지우지 않습니다" in report.error
+    assert "선택하십시오" not in report.error
+    assert report.unrecorded is None and not report.removed and files(output) == before
+    with copy_records.connection(installation.data) as db:
+        copy_records.save_report(db, "id-보관함", "보관함", output, {"error": copy_records._OLD_OUTSIDE_ROOTS})
+    previous, = copy_records.copy_reports(installation.request).items
+    assert previous.outsideRoots and previous.error == report.error
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert not report.outsideRoots and report.error is None

@@ -7,6 +7,8 @@ once. What a reader does with ``NotKnownYet``:
 
 - It only shows a state (``only_looking``): it says that the state is not known, and after a job that failed that the
   passes are held, until an evaluation is there.
+- A list (``listed_files``) leaves even a small one to the job. While it does not know the files of a model yet, it
+  starts none.
 - A person waits for the answer (``answered``): five seconds, then the receipt of the job.
 - Every other page: the receipt of the job, from the handler of ``errors``.
 - A thread behind a page is no page (``behind_the_page``) or waits for the job (``after_its_job``).
@@ -27,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import record_wait
-from . import model_manifests, store
+from . import listed_files, model_manifests, store
 from .approval_revision import previewing
 from .errors import NotKnownYet, not_found
 
@@ -80,6 +82,7 @@ class _Work:
     def __call__(self, fn, args):
         # The context is a copy of the one that asked: this is neither its page nor its preview of the assistant.
         _page.set(None)
+        listed_files.leave()
         record_wait.background()
         previewing.set(False)
         try:
@@ -223,6 +226,7 @@ def behind_the_page():
     at its page starts again makes the evaluation it needs."""
     context = contextvars.copy_context()
     context.run(_page.set, None)
+    context.run(listed_files.leave)
     context.run(record_wait.background)
     return context
 
@@ -277,10 +281,12 @@ def evaluated(project, model_id, what, have, make, *, job=None):
         return found
     page = _page.get()
     if page is None:
+        if listed_files.active():
+            raise NotKnownYet(None)
         return make()
     entry = store.job_entry(project, model_id)
     photos = model_manifests.compared(project, entry)
-    if page.photos + photos <= model_manifests.MANY:
+    if page.photos + photos <= model_manifests.MANY and not listed_files.active():   # a list runs no model itself
         page.photos += photos
         return make()
     shared = str(project["project_dir"]), model_id, entry.get("manifestDigest"), what
@@ -301,7 +307,9 @@ def evaluated(project, model_id, what, have, make, *, job=None):
 def basis(project, model_id):
     """What an evaluation rests on. Changes with the record of the training and with every file of the model."""
     from . import model_binding
-    files = model_binding.fingerprint(project, model_id)
+    from backend.engine import model_files
+    held = model_files.bundle(model_binding.folder(project, model_id))
+    files = held.digest if held is not None else model_binding.fingerprint(project, model_id)
     return files and json.dumps([store.job_entry(project, model_id).get("manifestDigest"), files])
 
 
@@ -314,7 +322,17 @@ def kept(project, model_id, threshold):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='kept'").fetchone():
             return None
         row = db.execute("SELECT basis, body FROM kept WHERE model=? AND threshold=?", (model_id, threshold)).fetchone()
-    return json.loads(row[1]) if row and row[0] == basis(project, model_id) else None
+    if not row:
+        return None
+    now = basis(project, model_id)
+    if now is None and listed_files.active():
+        from . import model_binding
+        if listed_files.awaited(model_binding.folder(project, model_id)):
+            raise NotKnownYet(None)   # neither "none" nor a reason to evaluate again
+    if row[0] == now:
+        from . import stored_results
+        return stored_results.kept_detector(project, row[1], threshold)
+    return None
 
 
 def keep(project, model_id, threshold, evaluation, noted):

@@ -24,6 +24,7 @@ import sqlite3
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
@@ -39,6 +40,7 @@ from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id, trends
+from backend.tests.test_copy_retention_2026_12_22 import Installation, opened
 from backend.tests.test_crosscheck_paths import today
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
@@ -461,10 +463,16 @@ def followed_copy(case):
     starts, run = (PASS, REVIEW), case.root.name
     original = case.root / "1"   # only the photo that was judged goes into the pass folder
     photo = original.read_bytes() if original.is_file() else b"photo"
+    # As ``sorted_copy`` publishes a copy: written by the product, and on record in the registered folder.
+    site = Installation(Path(case.project["project_dir"]).resolve().parent)
+    if "followed" not in {row["name"] for row in site.folders()}:
+        site.register("followed", output=target)
     with mock.patch.object(live_copies, "_output", output):
         for start in starts:
             (target / f"from-{start}" / start).mkdir(parents=True)
-            (target / f"from-{start}" / start / "1-followed.png").write_bytes(photo)
+            with opened(target) as top, opened(target / f"from-{start}" / start) as folder:
+                site.records("followed", top).wrote([(
+                    f"from-{start}/{start}/1-followed.png", inspection.copy_file(original, folder, "1-followed.png"))])
             with decision_records.connection(store.v2_dir(case.project)) as db:
                 db.execute("begin immediate")
                 # As every publication writes it: a file goes into the pass folder only of the folder it was put in.

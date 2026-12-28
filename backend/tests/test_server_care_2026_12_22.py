@@ -7,6 +7,7 @@ scripts, the restore of the drill and the pre-upgrade check are the real ones.
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -275,9 +276,21 @@ def archive(folder, at, content=b"old"):
     return path
 
 
+def succeeded(root, path, kind="scheduled"):
+    """``path`` becomes a backup that opens and is on record. Only such a one counts among the backups that are kept."""
+    import tarfile
+
+    with tarfile.open(path, "w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("snapshot"))
+    team_restore.record_backup(root, dict(result="succeeded", kind=kind, archive=path.name, sizeBytes=path.stat().st_size))
+    return path
+
+
 def test_the_count_saved_on_the_screen_wins_over_the_environment(timer):
     now = datetime.now(timezone.utc)
     old = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 6)]
+    for path in reversed(old):
+        succeeded(timer.data, path)
     server_settings.save(timer.data, backup_schedule.KEEP, 3, "admin")
     done = timer.run(MV_BACKUP_KEEP="1")
     assert done.returncode == 0, done.stderr
@@ -331,6 +344,8 @@ def test_the_backup_just_made_survives_a_clock_that_was_set_back(timer):
     now = datetime.now(timezone.utc)
     future = [archive(timer.folder, now + timedelta(days=n)) for n in range(1, 4)]
     past = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 4)]
+    for path in (*future, *past[::-1]):   # those of the clock that ran ahead were made first
+        succeeded(timer.data, path)
     done = timer.run(MV_BACKUP_KEEP="3")
     assert done.returncode == 0, done.stderr
     left = {path.name for path in timer.folder.glob("*.tar.gz")}
@@ -345,6 +360,8 @@ def test_the_clock_set_forward_does_not_delete_more_than_the_count(tmp_path):
     names = [f"202012{day:02}T030000000000000Z.tar.gz" for day in range(10, 20)]
     for name in names + ["notes.txt", "20201220T03.tar.gz"]:
         (folder / name).touch()
+    for name in names:
+        succeeded(tmp_path, folder / name)
     assert backup_rotation.success_order(tmp_path, None) == names[::-1]
     assert [path.name for path in backup_schedule.rotate(tmp_path, 8, None)] == names[1::-1]
 
@@ -845,7 +862,7 @@ def copied(server, monkeypatch, tmp_path):
         inspection_retention.check(request, data, row, [], inspection_retention.rule(data))
         return [path.exists() for path in (old, new, plain)]
 
-    yield SimpleNamespace(output=output, old=old, new=new, plain=plain, swept=swept, data=data, record=record,
+    yield SimpleNamespace(request=request, row=row, output=output, old=old, new=new, plain=plain, swept=swept, data=data, record=record,
                           save=lambda **body: admin.put("/api/v2/server/copy-retention",
                                                         json=dict(password=PASSWORD, **body)),
                           view=lambda: admin.get("/api/v2/server/copy-retention").json(),
@@ -940,6 +957,42 @@ def test_a_period_of_the_environment_covers_what_is_written_after_the_first_star
     assert server_settings.load(copied.data, inspection_retention.ENVIRONMENT) is None
 
 
+@pytest.mark.parametrize("period", ["saved", "of the environment"])
+def test_a_restore_deletes_no_copy_by_its_period_until_the_period_is_saved_again(copied, monkeypatch, tmp_path, period):
+    """The backup is older than the decision to keep the copies longer."""
+    from backend.api.v2 import copy_records, inspection_retention
+
+    monkeypatch.setenv("MODU_INSPECTION_COPY_RETENTION_DAYS", "30")
+    if period == "saved":
+        server_settings.save(copied.data, inspection_retention.SETTING, 30, "admin", after=0)
+    else:
+        server_settings.save(copied.data, inspection_retention.ENVIRONMENT, 30, "", after=0)
+    archive, restored = tmp_path / "b.tar.gz", tmp_path / "restored"
+    team_restore.backup(copied.data, archive)
+    assert copied.save(days=90, includeEarlier=False).status_code == 200
+    team_restore.restore(restored, archive)
+    inspection_retention.note_environment(restored)  # the restored server starts
+    found = inspection_retention.rule(restored)
+    assert (found.days, found.since) == (30, math.inf)
+    body = inspection_retention.check(copied.request, restored, copied.row, [], found)
+    assert body["removed"] == 0 and body["left"] == {"before_period": 2}
+    assert "보관 기한을 다시 저장하십시오" in body["error"] and copied.old.exists()
+
+    # The screen of a server in this state: the period saved again counts as a new one (ruling on retention).
+    server_settings.save(copied.data, inspection_retention.SETTING, 30, "admin", after=0)
+    inspection_retention.ask_again(copied.data)
+    assert copied.swept() == [True, True, True] and copied.view()["appliesAfter"] is None
+    assert copied.save(days=30).json()["code"] == "earlier_copies_undecided"
+    days = 30 if period == "saved" else None
+    again = copied.save(days=days, includeEarlier=False).json()
+    assert again["days"] == 30 and again["appliesAfter"] and again["uncoveredCopies"] == 2
+    assert not inspection_retention.rule(copied.data).unknown and copied.swept() == [True, True, True]
+    assert copied.save(days=days, includeEarlier=True, earlierCopies=2,
+                       countedAt=copied.view()["countedAt"]).status_code == 200
+    assert copied.swept() == [False, True, True]
+    assert copy_records.FILE in {path.name for path in restored.iterdir()}
+
+
 def test_a_period_saved_on_the_running_server_deletes_expired_copies(copied):
     assert copied.save(days=30, includeEarlier=True, earlierCopies=2).status_code == 200
     for _ in range(100):
@@ -983,16 +1036,17 @@ def test_the_readiness_page_shows_the_installation_and_changes_nothing(server, m
     monkeypatch.setenv("MV_RUNNING_REVISION", "b" * 40)
     used(admin)
     made = backed_up(data)
-    (data / "backups" / "20261220T010203Z-0123456789ab-Abcdefgh.tar.gz").write_bytes(b"x")
+    archive = data / "backups" / "20261220T010203Z-0123456789ab-Abcdefgh.tar.gz"
+    archive.write_bytes(b"x")
     before = tree(data, without=("accounts",))
     view = admin.get("/api/v2/server/upgrade-readiness").json()
     assert (view["checkout"], view["localChanges"], view["installedRevision"], view["runningRevision"]) == (
         True, 2, "a" * 40, "b" * 40)
-    assert view["rollbackPrevious"] == "0123456789ab"
+    assert (view["rollbackPrevious"], view["rollbackArchive"]) == ("0123456789ab", archive.name)
     commands = view["commands"]
     assert f"export MV_BACKUP_NAME=scheduled/{made.name}\n" in commands["restore"]
     assert f"export MV_BACKUP_SHA256={team_restore.digest(made)}\n" in commands["restore"]
-    assert "export MV_PREVIOUS=0123456789ab\n" in commands["rollback"] and f"export MV_DATA={data}\n" in commands["upgrade"]
+    assert commands["rollback"].endswith(upgrade_readiness.ROLLBACK) and f"export MV_DATA={data}\n" in commands["upgrade"]
     for text in filter(None, commands.values()):
         assert subprocess.run(["bash", "-n"], input=text, text=True, capture_output=True).returncode == 0, text
     assert tree(data, without=("accounts",)) == before
@@ -1000,12 +1054,12 @@ def test_the_readiness_page_shows_the_installation_and_changes_nothing(server, m
 
 def test_the_rollback_on_the_screen_is_the_one_of_the_document():
     text = (REPO / "docs" / "deploy.md").read_text(encoding="utf-8")
-    block, = [found for found in re.findall(r"```bash\n(.*?)```", text, re.S) if "$MV_PREVIOUS" in found]
-    assert upgrade_readiness.ROLLBACK == block
+    block, = [found for found in re.findall(r"```bash\n(.*?)```", text, re.S) if "--return" in found]
+    assert block.endswith(upgrade_readiness.ROLLBACK)
 
 
 def test_an_offline_bundle_gets_no_upgrade_command(tmp_path):
-    found = upgrade_readiness.commands(tmp_path, False, [], None, False)
+    found = upgrade_readiness.commands(tmp_path, False, None, None, False)
     assert "upgrade" not in found and "rollback" not in found and "inventory.py" in found["bundleCheck"]
 
 

@@ -163,13 +163,14 @@ def upgrade(site, tmp_path):
             assert done.returncode == 0, done.stderr
         return run([*git, "rev-parse", "HEAD"], env).stdout.strip()
 
-    def start(old_backup, install="#!/bin/sh\nexit 0\n"):
+    def start(old_backup, install="#!/bin/sh\nexit 0\n", wrap=()):
         script(checkout / "deploy" / "install", "#!/bin/sh\nexit 0\n")
         (checkout / ".gitignore").write_text(".team-backend\n")
         if old_backup:
             script(checkout / "deploy" / "backup", old_backup)
         run(["git", "init", "-q", checkout], env)
         previous = commit()
+        shutil.copy2(REPO / "deploy" / "RELEASE", checkout / "deploy" / "RELEASE")
         shutil.copytree(REPO / "backend", checkout / "backend", ignore=shutil.ignore_patterns("tests", "__pycache__"))
         script(checkout / "deploy" / "install", install)
         shutil.copy2(REPO / "deploy" / "RELEASE", checkout / "deploy")
@@ -180,8 +181,10 @@ def upgrade(site, tmp_path):
         script(checkout / ".team-backend" / "bin" / "python",
                f'#!/bin/sh\nif [ "$1" = -P ]; then test -s "${{PYTHONPATH%%:*}}/deploy/RELEASE" || exit 77; fi\n'
                f'exec "{sys.executable}" "$@"\n')
-        done = run([REPO / "deploy" / "upgrade", checkout, tmp_path / "teamctl", release], env)
-        return done, (tmp_path / "teamctl.log").read_text().split(), list((data / "backups").glob("*.tar.gz"))
+        done = run([*wrap, REPO / "deploy" / "upgrade", checkout, tmp_path / "teamctl", release],
+                   {**env, "MV_UPGRADE_START_WAIT": "0"})  # the controller here starts nothing
+        calls = tmp_path / "teamctl.log"
+        return done, calls.read_text().split() if calls.exists() else [], list((data / "backups").glob("*.tar.gz"))
 
     return start
 

@@ -19,6 +19,7 @@ ROOT = {
     "projects", "state", "flows", "splits", "thumbs", "cache", "weights", "accounts", "assistant", "tls",
     "inspection-folders.sqlite", "inspection-copies.sqlite", "line-decisions.sqlite", "line-keys.sqlite", "server-settings",
     ".team-data-root.json", "line-timing.sqlite",
+    "upgrade-comparison.json",
 }
 # Beside the projects themselves.
 PROJECTS = {"deleted-projects.jsonl", ".context.sqlite3", "dataset_index.sqlite3", "inspection_run_index.sqlite3", "flowcharts",
@@ -56,9 +57,10 @@ STATE = {
 # Only the names deploy/self-signed-cert and the guide use. A certificate under any other name is recognised by content.
 TLS = {"server.crt", "server.key"}
 
-# A data folder that is a mount point cannot be renamed. deploy/rollback then keeps the data it set aside inside it, and
-# for a while the scratch folder of the installer. Neither belongs to the data: no backup takes them and no restore touches them.
-RETURN_WORK, SET_ASIDE = ".rollback", ".after-upgrade-"
+# upgrade_return.py keeps the data of the previous release beside the live data, for a return. A data folder that is a mount
+# point holds the data of the newer release as well, once a return has set it aside. Neither belongs to the data: no backup
+# takes them and no restore touches them.
+KEPT, SET_ASIDE = ".before-upgrade", ".after-upgrade-"
 
 # Written by the product and left out on purpose. test_team_contents_names_2026_12_23.py asks for one or the other.
 LEFT_OUT = {
@@ -66,7 +68,7 @@ LEFT_OUT = {
     "admin-password": "the first password, until it is read once", "secrets": "secret files stay with the installation",
     "assistant-subscriptions": "personal sign-ins (assistant/); each member signs in again",
     ".team-backup.json": "the list inside an archive", ".team-restore-incomplete": "the mark of an unfinished restore",
-    RETURN_WORK: "scratch folder of the installer during a return", SET_ASIDE + "*": "data that a return set aside",
+    KEPT: "the data of the previous release, kept for a return", SET_ASIDE + "*": "data that a return set aside",
 }
 
 LEVELS = {("accounts",): ACCOUNTS, ("assistant",): ASSISTANT, ("state",): STATE, ("tls",): TLS}
@@ -74,7 +76,7 @@ LEVELS = {("accounts",): ACCOUNTS, ("assistant",): ASSISTANT, ("state",): STATE,
 
 def beside_the_data(name):
     """An entry at the top of the data folder that is not part of the data."""
-    return name in (RETURN_WORK, "lost+found") or name.startswith(SET_ASIDE)
+    return name in (KEPT, "lost+found") or name.startswith(SET_ASIDE)
 
 
 def _names(parent):

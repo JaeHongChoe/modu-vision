@@ -13,13 +13,11 @@ import sys
 import threading
 import time
 
-from backend import backup_schedule, team_restore
+from backend import backup_schedule, team_restore, upgrade_return
 from backend.engine.process_isolation import session_isolation
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 RECORD = "last-upgrade-check.json"
-OPTIONS = ("MV_ENABLE_ANOMALY", "MV_ENABLE_RFDETR_OBB", "MV_ENABLE_OCR_TRAIN", "MV_ENABLE_ENHANCEMENT",
-           "MV_ENABLE_OCR", "MV_ENABLE_OCR_SERVER")
 MAX_LINES = 500
 # What stays out of a backup is asked before anything moves: afterwards the settings name files that are not there.
 RESTORE = """\
@@ -42,8 +40,7 @@ RESTORE = """\
 """
 # docs/deploy.md has the same block; backend/tests/test_server_care_2026_12_22.py compares them.
 ROLLBACK = """\
-git show "${MV_RELEASE}:deploy/rollback" > "$HOME/modu-rollback" &&
-  bash "$HOME/modu-rollback" "$MV_RELEASE" "$MV_PREVIOUS" "$MV_BACKUP_NAME"
+deploy/upgrade --return "$PWD" "$PWD/deploy/teamctl"
 """
 UPGRADE = """\
 (
@@ -80,26 +77,22 @@ def source():
     return True, revision and revision.strip(), None if changes is None else len(changes.splitlines())
 
 
-def upgrade_backups(root):
-    """Backups made by deploy/upgrade, newest first, with the start of the commit each one belongs to."""
-    folder, found = root / "backups", []
-    if folder.is_symlink() or not folder.is_dir():
-        return found
-    for path in folder.iterdir():
-        name = backup_schedule.UPGRADE_NAME.fullmatch(path.name)
-        if name and path.is_file() and not path.is_symlink():
-            found.append(dict(archive=path.name, previous=name[2], bytes=path.stat().st_size))
-    return sorted(found, key=lambda row: row["archive"], reverse=True)
-
-
-def installed_options():
-    """The choices of the installation, as deploy/install recorded them. An upgrade has to repeat them."""
+def way_back(root):
+    """(commit, backup or None) a return would go to: the copy kept by the last upgrade, else the newest backup made
+    before an upgrade. None when there is neither."""
     try:
-        device, *flags = (REPOSITORY / ".team-backend" / ".installed-options").read_text(encoding="utf-8").strip().split(":")
-    except (OSError, ValueError):
-        return [f"MV_DEVICE={shlex.quote(os.environ.get('MV_DEVICE') or 'cpu')}"], False
-    return ([f"MV_DEVICE={shlex.quote(device)}"]
-            + [f"{name}=1" for name, flag in zip(OPTIONS, flags) if flag == "1"]), True
+        kept = upgrade_return.record(root)
+        if kept:
+            return kept["previous"][:12], None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # deploy/upgrade says what is wrong with it
+    folder, installed = root / "backups", source()[1] or ""
+    if folder.is_symlink() or not folder.is_dir():
+        return None
+    names = [name for path in folder.iterdir() if (name := backup_schedule.UPGRADE_NAME.fullmatch(path.name))
+             and path.is_file() and not path.is_symlink() and not installed.startswith(name[2])]
+    newest = max(names, key=lambda name: name[0], default=None)
+    return newest and (newest[2], newest[0])
 
 
 def serve_arguments():
@@ -131,11 +124,10 @@ def schedule_commands(root, state):
     return []
 
 
-def commands(root, checkout, backups, latest, needs_acknowledgement, sha256=None):
+def commands(root, checkout, returns, latest, needs_acknowledgement, sha256=None):
     timer = f"{backup_schedule.unit_name()}.timer"
-    options, _ = installed_options()
     enter = "\n".join([f"cd {shlex.quote(str(REPOSITORY))}", f"export MV_DATA={shlex.quote(str(root))}",
-                       "export " + " ".join(options), f"export MV_TEAM_UNIT={shlex.quote(backup_schedule.team_unit())}"])
+                       f"export MV_TEAM_UNIT={shlex.quote(backup_schedule.team_unit())}"])
     named = shlex.quote(latest) if latest else "백업_파일_이름"
     checksum = f"# 다른 백업을 쓰면 SHA-256도 그 백업의 값으로 바꾸십시오.\nexport MV_BACKUP_SHA256={sha256}\n" if sha256 else ""
     found = dict(
@@ -145,11 +137,9 @@ def commands(root, checkout, backups, latest, needs_acknowledgement, sha256=None
     )
     if checkout:
         acknowledge = "--ack-pretrained-removal " if needs_acknowledgement else ""
-        previous = backups[0] if backups else None
         found.update(
             upgrade=f"{enter}\nexport MV_RELEASE=새_커밋_SHA\ngit fetch origin\n{UPGRADE % acknowledge}",
-            rollback=(f"{enter}\nexport MV_RELEASE=$(git rev-parse HEAD)\nexport MV_PREVIOUS={previous['previous']}\n"
-                      f"export MV_BACKUP_NAME={shlex.quote(previous['archive'])}\n{ROLLBACK}") if previous else None,
+            rollback=f"{enter}\n{ROLLBACK}" if returns else None,
         )
     found["bundleCheck"] = ("sha256sum modu-vision-*.tar.gz\n"
                             "tar --same-permissions -xzf modu-vision-COMMIT-SELECTION.tar.gz\n"

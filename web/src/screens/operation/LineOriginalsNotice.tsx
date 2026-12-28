@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useLineOriginalStatus } from '../../api/lineOriginalsHooks';
 import { WarningBox } from '../../components/Warning';
-import { lineOriginals as M } from '../../messages.lineOriginals';
+import { lineLimitBody, lineOriginals as M } from '../../messages.lineOriginals';
 
 /**
  * 새 라인 사진을 보관하지 못하거나 곧 못하게 될 때의 알림. 저장 공간 화면을 열지 않는 사람도 알아야 한다.
@@ -14,7 +14,8 @@ export function useLineOriginalsNotice({
   projectId: string;
   admin: boolean;
 }) {
-  const level = useLineOriginalStatus(projectId).data?.level;
+  const status = useLineOriginalStatus(projectId).data;
+  const level = status?.level;
   if (level !== 'filling' && level !== 'full' && level !== 'disk_low') return null;
   return {
     title: M.levels[level].title,
@@ -23,7 +24,7 @@ export function useLineOriginalsNotice({
       <WarningBox
         tone="warn"
         title={compact ? '' : M.levels[level].title}
-        body={M.levels[level].body}
+        body={lineLimitBody(level, status?.daysToLimit)}
       >
         {admin && (
           <Link

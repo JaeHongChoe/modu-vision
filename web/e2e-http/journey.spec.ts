@@ -24,6 +24,7 @@ import type {
 } from '../src/api/http/serverTypes';
 import { expect, test, type Page } from '@playwright/test';
 import { partImage, png, writeFolder } from './images';
+import { waitForMarks } from './label-photos';
 import { chooseTask, openMoreTasks } from '../e2e/home';
 import {
   answerNormal,
@@ -1241,7 +1242,9 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   for (let i = 1; i < 8; i++) await draw(i);
   for (const name of samples.slice(10).map((s) => s.name)) {
     await page.getByRole('button', { name, exact: true }).click();
-    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    await expect(stage).toHaveAccessibleName(new RegExp('^' + name));
+    await expect(stage).toHaveAttribute('aria-busy', 'false');
+    await waitForMarks(page); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await button('불량 없음').click();
     await expect(page.getByRole('button', { name: `${name}, 확인됨`, exact: true })).toBeVisible();
   }

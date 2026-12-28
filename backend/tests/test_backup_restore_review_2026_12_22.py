@@ -18,7 +18,7 @@ from backend import backup_schedule, server_settings, team_restore
 from backend.tests.test_crosscheck_security_2026_12_17 import rewrite_archive
 from backend.tests.test_installer_first_day import free_port, run as install, site  # noqa: F401
 from backend.tests.test_server_care_2026_12_22 import (  # noqa: F401
-    archive, backed_up, finished, PASSWORD, server, shown, success, timer, units, with_photo,
+    archive, backed_up, finished, PASSWORD, server, shown, succeeded, success, timer, units, with_photo,
 )
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux team server")
@@ -76,6 +76,8 @@ def test_backups_left_by_upgrades_are_kept_by_number_too(timer):
     now = datetime.now(timezone.utc)
     root = timer.data / "backups"
     left = [upgrade_archive(root, now - timedelta(days=30 * n)) for n in range(1, 6)]
+    for path in left[::-1]:
+        succeeded(timer.data, path, kind="upgrade")
     by_hand = root / "before-the-audit.tar.gz"
     by_hand.write_bytes(b"mine")
     done = timer.run()
@@ -88,6 +90,8 @@ def test_lowering_the_number_frees_the_space_the_next_backup_needs(timer, monkey
     """Otherwise a full disk stops every backup, and rotation, which comes after a backup, never runs again."""
     now = datetime.now(timezone.utc)
     old = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 6)]
+    for path in old[::-1]:
+        succeeded(timer.data, path)
     success(timer.data, now - timedelta(days=1), sizeBytes=2**62)
     server_settings.save(timer.data, backup_schedule.KEEP, 2, "admin")
     assert timer.run().returncode != 0

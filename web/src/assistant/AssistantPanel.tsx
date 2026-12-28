@@ -178,6 +178,8 @@ export function AssistantPanel({
       if (event.key !== 'Escape' || !document.querySelector<HTMLElement>('.ap-scrim')?.offsetWidth)
         return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      // 머리글은 막 위에 있다. 펴 둔 계정 메뉴에서 누른 Esc는 그 메뉴를 닫는다.
+      if (event.target instanceof Element && event.target.closest('.account-menu[open]')) return;
       event.stopImmediatePropagation();
       if (event.isComposing || event.keyCode === 229) return;
       event.preventDefault();

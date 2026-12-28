@@ -729,6 +729,7 @@ export const assistantLocal = {
   toolsYes: '도구 호출을 지원합니다. 도우미가 승인을 받아 제품 작업을 할 수 있습니다.',
   toolsNo:
     '이 연결에서는 도구 호출을 확인하지 못했습니다. 도우미는 설명만 합니다. 작업을 맡기려면 모델 서버의 도구 호출 설정을 확인한 뒤 다시 시험하십시오.',
+  testDuration: '최대 30초',
   testLeadLocal:
     '저장된 주소와 모델로 짧은 요청 두 번(일반 응답, 도구 호출)을 보내고 서버가 제공하는 모델 목록을 읽습니다.',
   testOk: (model: string, answer: string) => `연결되었습니다. 모델(${model})의 응답: "${answer}"`,
@@ -772,6 +773,8 @@ export const assistantLocal = {
       '사내 모델 서버에 연결하지 못했습니다. 모델 서버가 켜져 있는지, 주소·포트와 방화벽을 확인하십시오.',
     assistant_local_tls:
       '모델 서버의 인증서를 확인하지 못했습니다. 사내 인증 기관 인증서를 넣거나 인증서의 서버 이름을 확인하십시오.',
+    assistant_local_probe_timeout:
+      '사내 모델 서버가 30초 안에 응답하지 않았습니다. 서버 부하를 확인한 뒤 다시 시험하십시오.',
     assistant_local_timeout:
       '사내 모델 서버가 제한 시간 안에 응답하지 않았습니다. 서버 부하를 확인하십시오.',
     assistant_local_key_confirm: '저장된 키를 새 주소에서도 사용할지 확인하십시오.',

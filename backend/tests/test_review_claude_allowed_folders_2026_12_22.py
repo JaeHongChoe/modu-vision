@@ -325,7 +325,11 @@ def withdrawn_pass(api, share):
     project = dict(id=pid, project_dir=str(directory), task="classification")
     name = "a" * 32 + "-1-part.png"
     (share / "out" / "합격").mkdir()
-    (share / "out" / "합격" / name).write_bytes(png())
+    # Before the file list, the inspection's stored photo proves this is the copy that must leave.
+    original = inspection.home(project) / ("a" * 32) / "1"
+    original.parent.mkdir(parents=True)
+    original.write_bytes(png())
+    (share / "out" / "합격" / name).write_bytes(original.read_bytes())
 
     def record():
         # The tests say when the server tries again. On a busy machine its own round came in the middle of one.

@@ -520,6 +520,36 @@ test('사내 모델 시험에서 잘린 목록과 빈 목록, 조회 실패를 �
   }
 });
 
+test('사내 모델 연결 시험이 시간 초과로 끝나면 입력한 설정을 다시 편집할 수 있다', async ({
+  browser,
+}) => {
+  const { ctx, page } = await signIn(browser, 'admin', 1366);
+  try {
+    await prepareReplyModel(page);
+    const probe = page.getByRole('button', { name: '연결 시험', exact: true });
+    await expect(page.locator('.as-test')).toContainText('최대 30초');
+    await page.route('**/assistant/settings/test', (route) =>
+      route.fulfill({
+        status: 502,
+        json: { code: 'assistant_local_probe_timeout', message: '연결 시험 시간 초과' },
+      }),
+    );
+    await probe.click();
+    await expect(page.locator('.as-result')).toContainText('30초 안에 응답하지 않았습니다.');
+    await expect(probe).toBeEnabled();
+    const address = page.getByLabel('주소', { exact: true });
+    const model = page.getByLabel('모델 이름', { exact: true });
+    await expect(address).toHaveValue(STUB());
+    await expect(address).toBeEditable();
+    await expect(model).toHaveValue('stub-notools');
+    await expect(page.getByLabel('키 (선택)')).toBeEditable();
+    await model.fill('stub-tools');
+    await expect(page.getByRole('button', { name: '설정 저장' })).toBeEnabled();
+  } finally {
+    await ctx.close();
+  }
+});
+
 async function prepareReplyModel(page: Page) {
   await page.goto('/admin/assistant');
   await page.getByRole('radio', { name: /^사내 설치 모델/ }).check();

@@ -26,6 +26,7 @@ from backend.key_material import private_key as _private_key
 from backend.kept_line_photos import DIGEST as LINE_PHOTO, FOLDERS as LINE_FOLDERS
 from backend import restored_access, service_environment
 from backend.team_contents import beside_the_data
+from backend.upgrade_return import mount_points
 
 MANIFEST = ".team-backup.json"
 # 2: names the version that wrote it. Releases from before that read only 1, so they refuse it instead of dropping
@@ -49,7 +50,6 @@ SECRET_STORES = {
 BACKUP_STATUS = "last-success.json"
 BACKUP_HISTORY = "history.json"
 RESTORE_STATUS = "last-restore.json"
-RETURN_STATUS = "last-return.json"  # deploy/rollback: what a return undid (team_rollback.record)
 BACKUP_HISTORY_LIMIT = 50
 BACKUP_KINDS = ("manual", "scheduled", "upgrade")
 BINDING = ".team-data-root.json"
@@ -63,7 +63,7 @@ GRANTS_WAITING = dict(
     copied="승인 대기 · 허용 경로를 승인한 데이터 폴더가 아닙니다. ",
     unrecorded="승인 대기 · 이전 버전이 허용 경로와 함께 데이터 폴더를 기록하지 않았습니다. ",
 )
-SKIP = {"backups", "tmp", "admin-password", MANIFEST}
+SKIP = {"backups", "tmp", "admin-password", MANIFEST}  # and everything beside_the_data
 # Personal assistant subscription credentials, one folder per member (see assistant/subscription_sandbox.py).
 SUBSCRIPTIONS = "assistant-subscriptions"
 # A model file is written under one of these names first and then renamed. A detached training goes on while the server
@@ -327,10 +327,12 @@ def _unreadable_store(root, path):
     return f"재확인 필요 · 저장소를 읽을 수 없습니다 · {'/'.join(parts)}"
 
 
-def migrate(root, old, restore=False):
+def migrate(root, old, restore=False, place=None):
+    """``place``: where the folder will lie when somebody moves it afterwards (return_from_backup.py)."""
     from backend.engine.model_files import is_setting
 
-    new = str(root)
+    place = place or root
+    new = str(place)
     if old != new and (not Path(old).is_absolute() or old == "/"):
         raise ValueError("잘못된 원본 데이터 경로")
     versions = {}
@@ -343,7 +345,7 @@ def migrate(root, old, restore=False):
             original = Path(old) / project.relative_to(root)
             immutable.extend(project_archive._immutable_package_roots(project))
             versions[project] = project_archive._rebind_versions(
-                project, original, project, None, None, {}, use_version_source=True
+                project, original, place / project.relative_to(root), None, None, {}, use_version_source=True
             )
     specs = {}
     dataset_keys = {}
@@ -388,7 +390,7 @@ def migrate(root, old, restore=False):
             if isinstance(value, dict) and "evidence_sha256" in value and path.parent.name == "evaluations":
                 project = path.parents[2]
                 updated = project_archive._rebind_evaluation(
-                    value, Path(old) / project.relative_to(root), project, None, None
+                    value, Path(old) / project.relative_to(root), place / project.relative_to(root), None, None
                 )
             else:
                 updated = translate(value, old, new)
@@ -417,7 +419,8 @@ def migrate(root, old, restore=False):
                     )
     for project, previous in versions.items():
         if previous:
-            project_archive._rebind_training_version_aliases(project, previous, keep=is_setting)
+            project_archive._rebind_training_version_aliases(project, previous, keep=is_setting,
+                                                             final_target=place / project.relative_to(root))
     for folder, (before, after) in specs.items():
         for path in [folder / name for name in ("local_job.json", "status.json", "terminal_status.json")] + [
             root / "state/local_jobs" / (folder.name + ".json")
@@ -431,7 +434,7 @@ def migrate(root, old, restore=False):
             v2 = project / "v2"
             previous = Path(old) / v2.relative_to(root)
             old_scope = hashlib.sha256(f"{previous}:{folder.name}".encode()).hexdigest()
-            new_scope = hashlib.sha256(f"{v2}:{folder.name}".encode()).hexdigest()
+            new_scope = hashlib.sha256(f"{place / v2.relative_to(root)}:{folder.name}".encode()).hexdigest()
             for cache in (root / "thumbs").glob(f"v2-{old_scope}-*.png"):
                 cache.rename(cache.with_name(cache.name.replace(old_scope, new_scope, 1)))
     for parent in (root / "projects").rglob("by_dataset") if dataset_keys else ():
@@ -468,12 +471,21 @@ def migrate(root, old, restore=False):
                     continue
                 for row, location in db.execute(f"select rowid,path from {table}").fetchall():
                     directory = Path(location)
-                    if directory.parent == root / "projects":
+                    if directory.parent == place / "projects":
                         db.execute(f"update {table} set path=? where rowid=?", (directory.name, row))
     if restore:
         settle(root)
+        _ask_for_the_copy_period(root)
     if not (root / BINDING).exists() or old != new:
         write_json(root / BINDING, {"root": new})
+
+
+def _ask_for_the_copy_period(root):
+    from backend.api.v2 import copy_records, inspection_retention
+
+    inspection_retention.ask_again(root)
+    if (root / copy_records.FILE).exists():
+        print("재확인 필요 · 검사 출력 사본 보관 기한 · 관리 → 저장 공간에서 보관 기한을 다시 저장할 때까지 사본을 자동으로 지우지 않습니다.")
 
 
 def settle(root):
@@ -1287,7 +1299,7 @@ def backup(root, archive, kind="manual", *, started=None, requested_by=None):
     if archive.is_relative_to(root) and not archive.is_relative_to(root / "backups"):
         raise ValueError("백업 파일은 데이터 외부 또는 backups 안에 저장하십시오.")
     if archive.parent == root / "backups" and archive.name in {
-        BACKUP_HISTORY, BACKUP_STATUS, RESTORE_STATUS, RETURN_STATUS, "last-scheduled-failure", "schedule-started", "upgrade.lock",
+        BACKUP_HISTORY, BACKUP_STATUS, RESTORE_STATUS, "last-scheduled-failure", "schedule-started", "upgrade.lock",
         "requested.json", "last-drill.json", "last-upgrade-check.json",
     }:
         raise ValueError("백업 기록과 다른 파일 이름을 지정하십시오.")
@@ -1683,15 +1695,6 @@ def _clear_stage(folder):
     # The service never opens this retired name.
     _empty(folder)
     folder.rmdir()
-
-
-def mount_points():
-    """Also a folder bound from the same file system, which os.path.ismount does not see."""
-    try:
-        lines = os.fsdecode(Path("/proc/self/mountinfo").read_bytes()).split("\n")
-    except OSError:
-        return set()
-    return {re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), line.split(" ")[4]) for line in lines if line}
 
 
 def is_mount(folder):

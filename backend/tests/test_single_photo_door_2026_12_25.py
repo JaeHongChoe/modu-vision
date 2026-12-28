@@ -154,6 +154,9 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
                 path = root / "model_meta.json"
                 meta = json.loads(path.read_text())
                 path.write_text(json.dumps({k: meta[k] for k in ("classes", "initialWeightsSha256", "pretrained")}))
+            # The evaluation matches the remaining files. Only the identity of the network is missing.
+            from backend.tests.evaluation_record import with_measured_files
+            with_measured_files(project, WHOLE)
         change(project, dict(fieldAuditPercent=0, secondCheckPercent=0))
         if task == "anomaly":
             assessed = anomaly.assessment

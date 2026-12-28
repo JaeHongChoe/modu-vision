@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, evaluation_jobs, inspection, model_binding, model_description, photo_pages, review_counts, routes, store
+from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
 from . import operations_status, unstarted
 
@@ -120,7 +120,8 @@ def should_retrain(project, model_id, *, approval_missing=False, state=None):
         return True
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
-    return recorded_refusal(project, model_id, state) is not None
+    refusal = recorded_refusal(project, model_id, state)
+    return bool(refusal and refusal["reason"] != "evaluation_unreadable")
 
 
 def review_queue(runs):
@@ -181,6 +182,9 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     job = state["jobs"][model_id]
     if model_description.unreadable(project, model_id) or job.get("inputFormatBlocked") and not designated:
         return "retrain_model"
+    from . import model_binding, stored_results
+    if "training" in stored_results.unread(project, model_id, job) or model_binding.other_files(project, model_id, job):
+        return "review_model"
     required = needs_pretrained_file(project, model_id)
     if should_retrain(project, model_id, approval_missing=required, state=state):
         return "retrain_model"
@@ -195,6 +199,7 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
     return "start_inspection"
 
 
+@listed_files.listing()
 def summarize(project, actor=None):
     from . import field_evidence
     from .model_kind import project_model_kind

@@ -58,6 +58,10 @@ export const lineOriginals = {
   recentRemoved: (n: number) =>
     `공간을 확보하려고 보관 기간이 남은 사진 ${num(n)}장을 먼저 삭제했습니다.`,
   reason: (message: string, n: number) => `${message} (${num(n)}장)`,
+  estimate: (days: number) =>
+    days < 1
+      ? '하루 안에 한도에 도달합니다.'
+      : `지금 속도로 약 ${num(days)}일 후에 한도에 도달합니다.`,
   levels: {
     near: {
       title: '라인 사진 보관 한도에 가깝습니다',
@@ -127,3 +131,10 @@ export const lineOriginals = {
     records: '결정 기록 보기',
   },
 } as const;
+
+export function lineLimitBody(level: keyof typeof lineOriginals.levels, days?: number | null) {
+  const { body } = lineOriginals.levels[level];
+  return (level === 'near' || level === 'filling') && days != null
+    ? `${lineOriginals.estimate(days)} ${body}`
+    : body;
+}

@@ -89,6 +89,10 @@ main:has(> .data-screen .det) {
 .data-screen .det + .footbar {
   padding-top: var(--s-1);
 }
+/* 안내가 길어도 다음 단추를 아랫줄로 밀지 않고 남은 폭 안에서 줄을 바꾼다. */
+.data-screen .det + .footbar .why {
+  flex: 1 1 0;
+}
 
 /* 머리글: 도우미 단추가 있는 좁은 화면에서는 `단축키` 글자를 숨긴다 (도우미·도움말 단추와 겹치지 않게) */
 @media (max-width: 1700px) {

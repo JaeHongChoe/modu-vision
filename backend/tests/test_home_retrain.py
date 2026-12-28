@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from backend.api.v2 import store
 from backend.api.v2.home_summary import should_retrain
 
 
@@ -12,7 +13,9 @@ def model(tmp_path, task, **files):
     root.mkdir(parents=True)
     for name, body in files.items():
         (root / name).write_text(json.dumps(body), encoding="utf-8")
-    return dict(task=task, project_dir=str(tmp_path), models_dir=str(tmp_path / "models"))
+    project = dict(task=task, project_dir=str(tmp_path), models_dir=str(tmp_path / "models"))
+    store.v2_dir(project).mkdir()  # where the evaluation of an operating model is kept when its folder has none
+    return project
 
 
 def detection(found, missed, located, defective):

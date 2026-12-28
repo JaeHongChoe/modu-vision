@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend.api.v2 import live_copies as move_files
 from backend.api.v2 import (
     copy_records, decision_records, inspection, inspection_folders, inspection_retention, live_copies, store,
 )
@@ -30,7 +31,8 @@ def day(floor, monkeypatch):  # noqa: F811
 def check(day, patch, stop=lambda: False):
     row, = [entry for entry in day.folders() if entry["output"]]
     with patch.context() as later:
-        later.setattr(inspection_retention, "time", SimpleNamespace(time=lambda: time.time() + 2 * 86400))
+        later.setattr(inspection_retention, "time", SimpleNamespace(time=lambda: time.time() + 2 * 86400,
+                                                                    monotonic=time.monotonic))
         return inspection_retention.check(day.request, day.data, row, [], inspection_retention.rule(day.data), stop)
 
 
@@ -43,7 +45,8 @@ def stop_while_busy(day, patch):
         return len(calls) >= 3
 
     report = check(day, patch, stop)
-    assert len(calls) >= 3 and not report["removed"] and not report["left"]
+    assert len(calls) >= 3 and not report["removed"]
+    assert report["left"] == ({"unconfirmed": 1} if report.get("question") else {})
 
 
 def recorded(day, folder):
@@ -59,7 +62,16 @@ def expires(day, floor, folder, patch):
     other = path.with_name("다른 사진.png")
     other.write_bytes(path.read_bytes())
     kept = {p: p.read_bytes() for p in floor.out.rglob("*") if p.is_file() and p != path}
-    assert check(day, patch)["removed"] == 1
+    report = check(day, patch)
+    if question := report.get("question"):
+        # The clock jumped by two whole periods. Nothing goes until the administrator confirms.
+        assert not report["removed"] and report["left"] == {"unconfirmed": 1}
+        assert question["count"] == 1 and path.is_file()
+        row, = [entry for entry in day.folders() if entry["output"]]
+        with copy_records.connection(day.data) as db:
+            copy_records.answer(db, row["id"], row["output"], question, "admin")
+        report = check(day, patch)
+    assert report["removed"] == 1, report
     assert not path.exists() and day.recorded() == []
     assert {p: p.read_bytes() for p in floor.out.rglob("*") if p.is_file()} == kept
 
@@ -101,26 +113,27 @@ def test_expiry_follows_the_settings_hold_and_its_end(day, floor, monkeypatch, k
 def test_a_late_pass_taken_out_again_expires(day, floor, monkeypatch, kind):  # noqa: F811
     part = floor.copied(kind)
     path = floor.out / recorded(day, REVIEW)
-    began, resume, landed, replace = Event(), Event(), Event(), os.replace
+    began, resume, landed, replace = Event(), Event(), Event(), move_files._rename
 
-    def late(src, dst, **kw):
-        if src == dst == path.name and not began.is_set():
+    def late(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if dst == path.name and not began.is_set():
             began.set()
             assert resume.wait(30)
-            replace(src, dst, **kw)
+            replace(src, src_dir_fd, dst, dst_dir_fd, file)
             landed.set()
             return
-        replace(src, dst, **kw)
+        replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
     with monkeypatch.context() as patch:
         patch.setattr(live_copies, "LOCKED_SECONDS", .25)
-        patch.setattr(os, "replace", late)
+        patch.setattr(move_files, "_rename", late)
         try:
             floor.say(part, "OK")
             assert began.wait(10)
-            # A check in the second thread must not move this file to its private name.
+            # The comparison holds the copy under its private name. A check must leave it there.
+            assert floor.on_its_way(part)
             stop_while_busy(day, patch)
-            assert path.exists()
+            assert not path.exists() and floor.on_its_way(part)
             floor.say(part, "NG")
         finally:
             resume.set()
@@ -195,7 +208,8 @@ def test_a_late_publication_keeps_its_original_write_time(day, floor, monkeypatc
     expires(day, floor, REVIEW, monkeypatch)
 
 
-def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("replaced", [False, True], ids=["original", "same bytes under a new file number"])
+def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, monkeypatch, replaced):  # noqa: F811
     part = floor.copied("sorted")
     path = floor.out / recorded(day, REVIEW)
     # A second copy under a different snapshot. The first one stays where the inspection put it.
@@ -209,6 +223,10 @@ def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, m
         with copy_records.Publication(records, output[1]) as publication:
             live_copies.show(output[1], "sorted", stage, snapshot, None, output, None,
                              publication.rename([(f"{snapshot}/{PASS}/{path.name}", written)]))
+            if replaced:
+                from backend.tests.test_replaced_copy_2026_12_25 import saved_again
+                other = saved_again(floor.out / snapshot / PASS / path.name, path.read_bytes())
+                assert other != written.ino
             row = dict(folder="sorted", snapshot=snapshot, name=path.name, run=part.id, pid=part.pid, label=PASS,
                        output=live_copies.identity(output[1]), inside=live_copies.identity(fd), target=REVIEW)
             assert live_copies._move(floor.project, row, True) == (live_copies.MOVED, None, REVIEW)
@@ -216,7 +234,23 @@ def test_the_record_follows_a_move_between_publication_and_receipt(day, floor, m
     copy_records._writer.submit(lambda: None).result(30)
     moved = floor.out / snapshot / REVIEW / path.name
     assert moved.read_bytes() == path.read_bytes()
-    assert check(day, monkeypatch)["removed"] == 1
+    if replaced:
+        # The bytes justify moving this file out of pass. The pending receipt belongs to a different file.
+        assert moved.stat().st_ino == other
+        assert str(moved.relative_to(floor.out)) not in day.recorded()
+        assert not check(day, monkeypatch)["removed"]
+        assert moved.read_bytes() == path.read_bytes()
+        return
+    assert day.recorded() == sorted(str(file.relative_to(floor.out)) for file in (moved, path))
+    report = check(day, monkeypatch)
+    if question := report.get("question"):
+        assert not report["removed"] and report["left"] == {"unconfirmed": 1}
+        assert question["count"] == 1 and moved.is_file() and path.is_file()
+        row, = [entry for entry in day.folders() if entry["output"]]
+        with copy_records.connection(day.data) as db:
+            copy_records.answer(db, row["id"], row["output"], question, "admin")
+        report = check(day, monkeypatch)
+    assert report["removed"] == 1, report
     assert not moved.exists() and path.is_file()
     assert day.recorded() == [str(path.relative_to(floor.out))]
 
@@ -245,6 +279,10 @@ def old_copies(day, floor, count):
         records = copy_records.Output(day.request, "sorted", *output, output.registration)
         names = [f"{n:04}-photo.png" for n in range(count)]
         records.wrote([(f"{REVIEW}/{name}", replace(inspection.copy_file(source, dest, name), at=old)) for name in names])
+    # The administrator has approved the expired batch. The tests exercise cleanup during publication.
+    if count >= inspection_retention.MANY:
+        with copy_records.connection(day.data) as db:
+            copy_records.answer(db, output.registration, floor.out, dict(until=old, count=count), "admin")
     return source
 
 

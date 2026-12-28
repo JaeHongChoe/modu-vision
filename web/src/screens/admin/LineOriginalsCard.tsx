@@ -11,7 +11,7 @@ import { LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { formatUnix } from '../../domain/format';
 import { diskRate, diskSize } from '../../messages.lifecycle';
-import { lineOriginals as M } from '../../messages.lineOriginals';
+import { lineLimitBody, lineOriginals as M } from '../../messages.lineOriginals';
 import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { useSettingsAnchor } from './useSettingsAnchor';
@@ -97,7 +97,11 @@ export function LineOriginalsCard({
       {s && !status.isError && (
         <>
           {s.level !== 'ok' && (
-            <WarningBox tone="warn" title={M.levels[s.level].title} body={M.levels[s.level].body} />
+            <WarningBox
+              tone="warn"
+              title={M.levels[s.level].title}
+              body={lineLimitBody(s.level, s.daysToLimit)}
+            />
           )}
           {s.check && !s.check.ledgerRead && (
             <WarningBox
