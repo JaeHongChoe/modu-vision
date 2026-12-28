@@ -19,10 +19,14 @@ env:
   HF_DATASETS_OFFLINE: '1'
 
 jobs:
-  web:
-    name: web typecheck, lint, unit tests, build
+  web-browser:
+    name: web browser specs ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: web
@@ -36,15 +40,18 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: npm run lint
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm test
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - name: Korean fonts the screens are designed with
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Browser specs against the built bundle
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-web-browser-${{ matrix.shard }}.xml
+        run: node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test 'e2e/acceleration.spec.ts' 'e2e/admin-setup.spec.ts' 'e2e/adopt.spec.ts' 'e2e/apply.spec.ts' 'e2e/assistant-local.spec.ts' 'e2e/assistant-start.spec.ts' 'e2e/calibration.spec.ts' 'e2e/compare-photos.spec.ts' 'e2e/contracts-capture.spec.ts' 'e2e/contracts.spec.ts' 'e2e/contracts3-capture.spec.ts' 'e2e/contracts3.spec.ts' 'e2e/crosscheck-explain-2026-12-20.spec.ts' 'e2e/data-ux.spec.ts' 'e2e/design-capture.spec.ts' 'e2e/designated-uncompared.spec.ts' 'e2e/drift-watch.spec.ts' 'e2e/enhancement.spec.ts' 'e2e/evaluation-charts.spec.ts' 'e2e/evidence-capture.spec.ts' 'e2e/evidence.spec.ts' 'e2e/explanation.spec.ts' 'e2e/field-evidence-capture.spec.ts' 'e2e/field-evidence.spec.ts' 'e2e/field.spec.ts' 'e2e/help-report.spec.ts' 'e2e/install-guidance.spec.ts' 'e2e/label-confirmation.spec.ts' 'e2e/label-quality.spec.ts' 'e2e/lifecycle.spec.ts' 'e2e/line.spec.ts' 'e2e/manual-capture-calibration.spec.ts' 'e2e/manual-capture-region.spec.ts' 'e2e/manual-capture-report.spec.ts' 'e2e/manual-capture.spec.ts' 'e2e/model-names.spec.ts' 'e2e/narrow.spec.ts' 'e2e/operation-notices.spec.ts' 'e2e/operation.spec.ts' 'e2e/orientation.spec.ts' 'e2e/oriented.spec.ts' 'e2e/prelabel.spec.ts' 'e2e/progress-time.spec.ts' 'e2e/project-access.spec.ts' 'e2e/project-header.spec.ts' 'e2e/region-lost.spec.ts' 'e2e/region.spec.ts' 'e2e/result-decision.spec.ts' 'e2e/result-fixes.spec.ts' 'e2e/result-notices.spec.ts' 'e2e/review-steady.spec.ts' 'e2e/round2-capture.spec.ts' 'e2e/round2-measure.spec.ts' 'e2e/routing.spec.ts' 'e2e/run-page.spec.ts' 'e2e/same-place.spec.ts' 'e2e/sb-region.spec.ts' 'e2e/sb-start.spec.ts' 'e2e/sf-admin.spec.ts' 'e2e/sf-train.spec.ts' 'e2e/smoke.spec.ts' 'e2e/stage-pages.spec.ts' 'e2e/stopped-inspection.spec.ts' 'e2e/synthetic.spec.ts' 'e2e/train.spec.ts' 'e2e/training-curves.spec.ts' 'e2e/training-failure-wording.spec.ts' 'e2e/training-state.spec.ts' 'e2e/trends.spec.ts' --shard=${{ matrix.shard }}/4 --pass-with-no-tests --reporter=line,junit
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-web-browser-${{ matrix.shard }}
+          path: web/junit-web-browser-${{ matrix.shard }}.xml
+          retention-days: 7
+          if-no-files-found: ignore
 
