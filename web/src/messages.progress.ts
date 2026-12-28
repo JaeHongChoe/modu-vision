@@ -1,7 +1,7 @@
 /**
  * 학습·자동 학습·후보 시험·검사의 지난 시간, 남은 시간, 처리 속도.
  * 값은 모두 서버가 잰다 (backend/api/v2/progress_estimate.py). 화면은 계산하지 않고 이 문장으로만 옮긴다.
- * 근거가 없으면 숫자를 지어내지 않고 "계산 중"이라고 말한다. 어조는 합니다체, 용어는 messages.ts 첫머리의 용어집을 따른다.
+ * 근거가 없으면 남은 시간 대신 확인된 단계와 작업량을 말한다.
  */
 const ko = (n: number) => n.toLocaleString('ko-KR');
 
@@ -20,6 +20,16 @@ export const progress = {
           : `약 ${ko(Math.floor(minutes / 60))}시간 ${ko(minutes % 60)}분 남음`,
   estimating: '남은 시간 계산 중',
   finishing: '마무리하는 중',
+  preparing: '남은 시간 미정 · 첫 학습 기록을 기다립니다.',
+  measuringRounds: '남은 시간 미정 · 회차별 진행 기록이 더 필요합니다.',
+  waitingCandidates: '전체 남은 시간 미정 · 다음 후보의 소요 시간을 아직 알 수 없습니다.',
+  awaitingProgress: '예상 시간 경과 · 다음 진행 기록을 기다립니다.',
+  validating: '모델 검증·저장 중 · 남은 시간 미정',
+  comparing: '후보 검증 결과 확인 중 · 남은 시간 미정',
+  roundsOnly: '최종 검증·저장 시간 제외',
+  batch: (step: number, steps: number) => `이번 회차 ${ko(step)} / ${ko(steps)}묶음 처리`,
+  /** 사진을 한 번 읽고 마지막 단계에서 대부분의 시간을 쓰는 학습: 진행 속도로 끝을 알 수 없다 */
+  unmeasured: '남은 시간은 추정하지 않습니다',
   stopping: '중지하는 중',
   basis: {
     pace: '지금까지의 진행 속도 기준',

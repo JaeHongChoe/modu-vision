@@ -4,6 +4,7 @@ import uuid
 
 from backend.api.v2 import inspection, lifecycle, routes, store
 from backend.engine.job_store import ledger
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, imported, server, train
 
 
@@ -387,7 +388,7 @@ def test_storage_subtotal_identifies_unreadable_projects(server, monkeypatch):
 
 
 def test_admin_registration_never_trims_a_linux_folder_path(server, tmp_path, monkeypatch):
-    _, api = server
+    api = admin_client(server[0])
     endpoint = "/api/v2/server/inspection-folders"
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     source, output = (tmp_path / "검사,  앞 ", tmp_path / "보관 ")
@@ -416,7 +417,7 @@ def test_admin_registration_never_trims_a_linux_folder_path(server, tmp_path, mo
 
 
 def test_stale_admin_folder_rename_and_removal_leave_the_reviewed_registration_intact(server, tmp_path, monkeypatch):
-    _, api = server
+    api = admin_client(server[0])
     source = tmp_path / "originals"
     output = tmp_path / "copies"
     source.mkdir()

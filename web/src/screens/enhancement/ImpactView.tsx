@@ -137,7 +137,7 @@ function Report({ audit, projectId }: { audit: EnhancementAudit; projectId: stri
         {reading.contradiction && <p className="small">{M.contradiction}</p>}
       </div>
 
-      {/* 새로 놓친 불량을 가장 먼저 보인다 */}
+      {/* 미검 위험이 커진 불량을 가장 먼저 보인다 */}
       <section className={`enh-new${newTotal > 0 ? ' some' : ''}`} aria-labelledby="enh-new-title">
         <h3 id="enh-new-title" className="h4">
           {M.impactNewTitle}

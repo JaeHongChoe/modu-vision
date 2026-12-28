@@ -384,7 +384,7 @@ describe('foldEvents: 질문·승인·끝맺음', () => {
     expect(approval.tool).toBe('patch_project');
     expect(describeApproval(approval, pending)).toEqual([
       '프로젝트 설정 변경 작업을 실행합니다.',
-      '정상 이름표: 정상',
+      '양품 이름표: 정상',
     ]);
     const complete = foldEvents(pending, [
       { type: 'decision', requestId: 'a1', approved: false, text: '결정을 받았습니다.' },
@@ -495,7 +495,7 @@ describe('평이한 문장', () => {
     steps(foldEvents(emptyTimeline(), events))[index] as StepItem;
   const labels = foldEvents(emptyTimeline(), [], { 양품: A.good, 불량: A.bad });
 
-  it('정상 이름표 설정과 실제로 등록된 이름표를 구분한다', () => {
+  it('양품 이름표 설정과 실제로 등록된 이름표를 구분한다', () => {
     const project = { photoCount: 0, modelCount: 0, normalLabel: A.good };
     for (const registered of [[], [A.bad]]) {
       const step = stepOf([
@@ -505,7 +505,7 @@ describe('평이한 문장', () => {
       expect(describeStep(step, labels)).toMatchObject({
         lines: [
           `사진 0장 · 모델 0개 · 이름표 ${registered.length}개`,
-          '정상 이름표 설정: 양품 · 등록된 이름표 목록에 없습니다.',
+          '양품 이름표 설정: 양품 · 등록된 이름표 목록에 없습니다.',
         ],
         warningLines: [1],
       });
@@ -515,7 +515,7 @@ describe('평이한 문장', () => {
       ok('get_project', { ...project, labels: [A.good] }),
     ]);
     expect(describeStep(current, labels)).toMatchObject({
-      lines: ['사진 0장 · 모델 0개 · 이름표 1개', '정상 이름표: 양품'],
+      lines: ['사진 0장 · 모델 0개 · 이름표 1개', '양품 이름표: 양품'],
       warningLines: [],
     });
   });
@@ -533,7 +533,7 @@ describe('평이한 문장', () => {
       expect(describeStep(step, labels)).toMatchObject({
         lines: [
           '사진 5장 · 모델 수 미확인 · 이름표 수 미확인',
-          '정상 이름표 설정: 양품 · 등록 여부를 확인할 수 없습니다.',
+          '양품 이름표 설정: 양품 · 등록 여부를 확인할 수 없습니다.',
         ],
         warningLines: [0, 1],
       });
@@ -571,7 +571,7 @@ describe('평이한 문장', () => {
       ok('model_results', { total: 9, correct: 8, usedForSelection: 1, mistakes: [{}] }),
     ]);
     expect(describeStep(results, labels).lines).toEqual([
-      '검증 사진 9장 중 8장을 맞혔습니다 (89%).',
+      '검증 사진 9장 중 8장을 맞혔습니다.',
       '틀린 사진 1장',
       '모델 선정에 쓴 검증 사진이므로 실제보다 좋게 보일 수 있습니다.',
     ]);

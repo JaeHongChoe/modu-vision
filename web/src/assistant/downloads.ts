@@ -1,3 +1,4 @@
+import { ownFetch } from '../api/ownSignIn';
 import { Http } from '../api/http/client';
 import type { StepItem, Timeline } from './timeline';
 import { ApiError } from '../api/types';
@@ -189,7 +190,7 @@ export function pageAfter(file: AssistantFile, value: string): AssistantFile | n
 export async function receiveFile(file: AssistantFile, signal: AbortSignal) {
   const http = new Http({
     fetch: (path, options) =>
-      fetch(path, {
+      ownFetch(path, {
         ...options,
         signal,
         cache: 'no-store',
