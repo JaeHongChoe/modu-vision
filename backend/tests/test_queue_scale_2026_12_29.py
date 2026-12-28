@@ -111,11 +111,14 @@ def decisions(first, last):
                                   "/review?kind=line&summary=true&focus=line/w00025", "/review/disagreements"])
 def test_a_page_costs_the_same_whatever_was_decided_before(plant, steps, path):
     write(plant, [*(waits(n) for n in range(60)), *decisions(0, 200)])
+    plant.api.get(plant.base + path)   # the first request of the application opens more than its page
     few, before = steps(lambda: plant.api.get(plant.base + path).json())
     write(plant, decisions(200, 3000))
     many, after = steps(lambda: plant.api.get(plant.base + path).json())
     assert after == before and (before["items"] or "disagreements" in path)
-    assert many < few * 1.5 + 20, (few, many)
+    # Today reads every project of this application, and each case of this file leaves one.
+    projects = len(list(plant.directory.parent.parent.glob("*/v2"))) if "Other" in path else 1
+    assert many < few * 1.5 + 20 and many < 400 * projects, (few, many, projects)   # more than 1,000 when all is read
 
 
 def test_a_claim_costs_the_same_whatever_was_decided_before(plant, steps):
@@ -124,6 +127,7 @@ def test_a_claim_costs_the_same_whatever_was_decided_before(plant, steps):
     def claim(n):
         assert plant.api.post(plant.base + "/review/actions", json=dict(item=f"line/w{n:05d}", action="claim")).is_success
 
+    claim(1)   # the first request of the application opens more
     few, _ = steps(lambda: claim(3))
     write(plant, decisions(200, 3000))
     many, _ = steps(lambda: claim(40))
