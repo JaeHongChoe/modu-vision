@@ -24,7 +24,7 @@ export function useLineOriginalsNotice({
       <WarningBox
         tone="warn"
         title={compact ? '' : M.levels[level].title}
-        body={lineLimitBody(level, status.daysToLimit)}
+        body={lineLimitBody(level, status?.daysToLimit)}
       >
         {admin && (
           <Link
