@@ -4,12 +4,20 @@ Every screen shows these values as the server gives them, so the training screen
 inspection screen agree. A remaining time is given only when there is data for it; otherwise ``basis`` is
 ``"estimating"`` and ``remainingSeconds`` is None. Nothing is invented.
 
+- A single-pass training (anomaly detection reads each photo once, then spends most of its time on a final stage
+  that reports nothing) has no honest remaining time. Measured on this server with three real trainings (12 photos
+  of 2400x1800, 12 of 4000x3000, 24 of 2400x1800; 28, 75 and 58 seconds, sampled each second), the pace estimate
+  gave a number in only 6, 34 and 29 of 27, 74 and 57 samples and was within a factor of two of the time actually
+  left in 0, 16 and 18 of them (as little as 0.04 of it early on); the same job size varied by about 35 percent
+  between two runs, so an earlier run is no better. It shows elapsed time and ``"unmeasured"`` (no number) while
+  it runs, and ``"finishing"`` in its last stage.
+- The final stage of a training (finishing) has no progress of its own: its remaining time comes from the median of
+  earlier trainings with the same basis, or the answer is ``"finishing"`` with no number.
 - One training: from the pace this server has observed for this run (completed epochs and steps per second between
   the first and the latest progress it saw), or, before any progress, from the median duration of earlier successful
   trainings with the same basis on this server (``durations.py``).
-- Automatic training and candidate searches: the running candidate's remaining time plus, for each candidate still
-  waiting, the median wall time of candidates already finished in this search, else the same server history, else
-  the running candidate's projected total.
+- Automatic training and candidate searches: only extend a pace to candidates with the same settings. A quick
+  baseline cannot time the next, different recipe. Keep the current candidate's own time available separately.
 - Inspection of uploaded photos or a folder: photos per minute since the run started processing and the time for the
   photos left at that pace. Live inspection: photos per minute over the last minutes and the time to clear the queue.
 
@@ -33,7 +41,7 @@ WATCH_WINDOW = 300.0
 WATCH_MIN_SECONDS = 20.0
 _MAX_TRACKED = 512
 
-Basis = Literal["pace", "history", "estimating", "finishing", "stopping", "done"]
+Basis = Literal["pace", "history", "estimating", "unmeasured", "finishing", "stopping", "done"]
 PaceBasis = Literal["measured", "estimating", "idle"]
 
 
@@ -86,7 +94,10 @@ def forget(key):
 
 
 def fraction_of(view):
-    """Share of the training done: completed epochs plus the share of steps in the current epoch."""
+    """Share of the training done: completed epochs plus the share of steps in the current epoch.
+
+    ``epoch`` is already the number of finished epochs (the training view takes the round under way out of it), so
+    the steps of the round under way are the share on top of it."""
     epochs = view.get("epochs") or 0
     if not epochs:
         return None
@@ -105,8 +116,11 @@ def paced_remaining(first, latest, now):
     return max(0.0, (1.0 - f1) * per_unit - (now - t1))
 
 
-def training(view, history_seconds=None, key=None, now=None):
-    """The estimate for one training job view (routes._training_view plus the ledger times)."""
+def training(view, history_seconds=None, key=None, now=None, *, single_pass=False):
+    """The estimate for one training job view (routes._training_view plus the ledger times).
+
+    ``single_pass``: the job reads its photos once and then runs a long final stage (anomaly detection). Its progress
+    covers only a small part of the time, so no remaining time is given (see the module note)."""
     now = time.monotonic() if now is None else now
     elapsed = view.get("elapsedSeconds")
     state, stage = view.get("state"), view.get("stage")
@@ -116,7 +130,14 @@ def training(view, history_seconds=None, key=None, now=None):
         return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="stopping")
     if state == "queued":
         return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="estimating")
+    if single_pass and state == "running":
+        return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="finishing" if stage == "finishing" else "unmeasured")
     if stage == "finishing":
+        # The last stage (saving, and for some models scoring the photos) reports no progress of its own. Earlier
+        # trainings with the same basis on this server give a time; without one only "finishing" is honest.
+        left = history_seconds - (elapsed or 0) if history_seconds else 0
+        if left > 0:
+            return dict(elapsedSeconds=elapsed, remainingSeconds=round(left, 1), basis="history")
         return dict(elapsedSeconds=elapsed, remainingSeconds=None, basis="finishing")
     fraction = fraction_of(view) if state == "running" else None
     if fraction is not None and key is not None and fraction > 0:
@@ -158,34 +179,35 @@ def search(entry, rows_progress, now_wall=None, history_seconds=None):
         return dict(base, remainingSeconds=None, basis="done")
     if state == "stopping":
         return dict(base, remainingSeconds=None, basis="stopping")
-    walls = [row["finishedAt"] - row["startedAt"] for row in rows
-             if row["state"] == "done" and row.get("startedAt") and row.get("finishedAt")]
     waiting = sum(row["state"] == "queued" for row in rows)
     current = next((i for i, row in enumerate(rows) if row["state"] == "training"), None)
-    current_left = 0.0
-    current_total = None
-    if state == "queued" or (current is not None and (rows[current].get("progress") or {}).get("state") == "queued"):
+    if state == "queued" or (waiting and current is None):
         return dict(base, remainingSeconds=None, basis="estimating")
-    if current is not None:
-        child = rows_progress.get(current) or {}
-        if child.get("remainingSeconds") is None:
-            if child.get("basis") not in ("finishing", "done"):
-                return dict(base, remainingSeconds=None, basis="estimating")
-            if not waiting:
-                # Saving or scoring the last candidate: no honest number of seconds, but nearly done.
-                return dict(base, remainingSeconds=None, basis="finishing")
-            current_left = 0.0
-        else:
-            current_left = child["remainingSeconds"]
-            row = rows[current]
-            started = row.get("startedAt")
-            current_total = ((now_wall - started) if started is not None else (child.get("elapsedSeconds") or 0)) + current_left
+    if current is None:
+        return dict(base, remainingSeconds=None, basis="finishing")
+    row = rows[current]
+    if (row.get("progress") or {}).get("state") == "queued" or any(
+        other["state"] == "queued" and other.get("options") != row.get("options") for other in rows
+    ):
+        return dict(base, remainingSeconds=None, basis="estimating")
+    child = rows_progress.get(current) or {}
+    current_left = child.get("remainingSeconds")
+    if current_left is None:
+        final = not waiting and child.get("basis") in ("finishing", "done")
+        return dict(base, remainingSeconds=None, basis="finishing" if final else "estimating")
+    # A duration measured for training rounds does not predict how long scoring and saving will take.
+    if current_left <= 0:
+        return dict(base, remainingSeconds=None, basis="estimating")
+    walls = [other["finishedAt"] - other["startedAt"] for other in rows
+             if other["state"] == "done" and other.get("options") == row.get("options")
+             and other.get("startedAt") is not None and other.get("finishedAt") is not None]
+    started = row.get("startedAt")
+    current_total = ((now_wall - started) if started is not None else (child.get("elapsedSeconds") or 0)) + current_left
     per_candidate = median(walls) if walls else history_seconds or current_total
     if waiting and not per_candidate:
         return dict(base, remainingSeconds=None, basis="estimating")
     remaining = current_left + waiting * (per_candidate or 0)
-    basis = "pace" if current is not None and (rows_progress.get(current) or {}).get("basis") == "pace" else (
-        "pace" if walls else "history")
+    basis = "pace" if child.get("basis") == "pace" or (waiting and walls) else "history"
     return dict(base, remainingSeconds=round(remaining, 1), basis=basis)
 
 
@@ -205,7 +227,9 @@ def inspection(job_id, status, now=None):
         return None
     processed, total = status.get("processed") or 0, status.get("total") or 0
     if status.get("watch"):
-        return _watch(job_id, processed, status.get("queueLength"), state, now)
+        # A photo that was replaced before it was read took no inspection time.
+        judged = max(0, processed - (status.get("replacedPhotos") or {}).get("count", 0))
+        return _watch(job_id, judged, status.get("queueLength"), state, now)
     started = _started_ns(job_id)
     now_ns = time.time_ns() if now is None else int(now * 1e9)
     elapsed = (now_ns - started) / 1e9 if started else None
