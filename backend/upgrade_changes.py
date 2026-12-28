@@ -110,6 +110,9 @@ RECORDS = {
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
     "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "driftHoldNumber",    # how many holds there ever were: it only goes up; the hold itself is above
+    "driftWatchStart",    # from which record on the watch compares
+    "driftNotices",       # notices of the watch that are not queued yet
     "evaluationInputs",  # current photo contents and confirmed labels against each training manifest
     "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted
     "stateRevision",      # counts the saves

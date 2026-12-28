@@ -34,7 +34,7 @@ def decided(item, word, at):
     """``word`` None: the last decision is taken back."""
     history = item["overrideHistory"]
     act = dict(kind="decide", verdict=word) if word else dict(kind="undo", target=len(history))
-    entry = dict(event="decision" if word else "undo", revision=len(history) + 1, pid=1, actor="a", at=at, decision=word,
+    entry = dict(event="decision" if word else "undo", revision=len(history) + 1, pid=item["rowId"], actor="a", at=at, decision=word,
                  previous=item.get("humanVerdict"), act=act)
     return dict(item, overrideHistory=[*history, entry], humanVerdict=word,
                 verdict={"OK": "합격", "NG": "불합격", None: "재검"}[word])
@@ -43,7 +43,8 @@ def decided(item, word, at):
 def of_line(item, *, withheld=False, unproven=False):
     """The same input as a line record that waits for a person: ``withheld``: the model's pass was not given to the line;
     ``unproven``: the line said that nothing proves which part its photo shows."""
-    item = dict(item, source="api", modelVerdict="OK", partId=f"part-{item['decisionId']}")
+    saw = withheld or item["fieldAssignment"]["wouldPass"]   # the two never contradict each other in what a version writes
+    item = dict(item, source="api", modelVerdict="OK" if saw else "NG", partId=f"part-{item['decisionId']}")
     if unproven:
         item["capture"] = "unproven"
     if withheld:
@@ -129,7 +130,7 @@ COUNTS = dict(missed=0, observedPassMiss=0, confirmedGood=0, auditGood=0, auditP
 @pytest.mark.parametrize("stream", ["audit", "unsampled"])
 def test_a_reject_of_a_pass_the_line_was_not_given_is_a_miss_of_that_pass(tmp_path, stream):
     """The model passed the part by itself, whoever was told so. Beside it the same photo without such a pass, which is a miss
-    of the pass only where it was drawn at random. Outside the sample it is charged as a missed defect: the model answered good."""
+    of the pass only where it was drawn at random. Each is a miss in the number, wherever it was found."""
     cfg, audit = config(n=0), int(stream == "audit")
     with decision_records.connection(tmp_path) as db:
         for number, withheld in ((1, True), (2, False)):
@@ -140,7 +141,7 @@ def test_a_reject_of_a_pass_the_line_was_not_given_is_a_miss_of_that_pass(tmp_pa
             assert shown(db, cfg["key"]) == dict(COUNTS, auditPending=audit)
             item = acted(item, "a", "NG")
             decision_records.save(db, item)
-            assert shown(db, cfg["key"]) == dict(COUNTS, missed=int(audit or not withheld), observedPassMiss=int(withheld or audit))
+            assert shown(db, cfg["key"]) == dict(COUNTS, missed=1, observedPassMiss=int(withheld or audit))
             decision_records.save(db, acted(item, "a", None))
             assert shown(db, cfg["key"]) == dict(COUNTS, auditPending=audit)
             db.execute("delete from mes.decisions")
@@ -402,7 +403,7 @@ NOT_JUDGED = frozenset((
 # A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's
 # word: whatever stopped the pass, or sent the record back, gives nothing and takes nothing away.
 COUNTED = frozenset((
-    "evidence_check_running",
+    "evidence_check_running", "drift_no_reference", "drift_calculation_failed", "drift_collecting", "drift_recheck",
     "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "drift_hold", "unverifiable_inputs",
     "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "inherited_review", "reject_suspended",
     "reject_sample", "audit_sample", "trial_run", "normal_label_required", "normal_label_changed", "label_added_after_training",
@@ -529,12 +530,13 @@ def test_a_candidate_outside_the_sample_holds_a_later_catch_and_its_defect_is_mi
 
 
 @pytest.mark.parametrize("what, missed, stops", [
-    ("candidate", 1, False), ("withheld", 0, True), ("passed", 0, True), ("audit", 1, True), ("drift hold", 1, True),
+    ("candidate", 1, False), ("withheld", 1, True), ("passed", 1, True), ("audit", 1, True), ("drift hold", 1, True),
     ("unproven", 1, True), ("model's reject", 0, False)])
 def test_what_a_found_defect_is_charged_as(tmp_path, what, missed, stops):
-    """``missed`` is a number, ``observedPassMiss`` says that the rule has to stop: nothing adds the two. Outside the sample a
-    good answer is charged in exactly one of them. A drawn photo is measured, so it is a miss of the pass and in the number;
-    so are a defect found under a drift hold and one on a photo that nothing ties to its part."""
+    """``missed`` is a number, ``observedPassMiss`` says that the rule has to stop: nothing adds the two. Every
+    good answer that a person rejects is in the number, wherever it was found (since the drift branch; before, a pass outside the
+    sample was only a reason to stop). The rule stops where the model passed the part by itself, where the photo was drawn, under
+    a drift hold, and where nothing ties the photo to its part."""
     cfg = config(n=0)
     item = candidate(cfg, 1, wouldPass=what != "model's reject")
     if what == "audit":
@@ -578,7 +580,7 @@ def test_an_automatic_pass_waits_for_nobody_until_the_line_is_refused_it(after_a
     assert counted == (1, 0, 0, None)
     line_answers.not_passed(item, verdicts.CONFLICT)
     assert said(item) == (0, 0, 0, FIRST)
-    assert said(acted(item, "a", "NG")) == (1, 0, 0, None)
+    assert said(acted(item, "a", "NG")) == (1, 1, 0, None)
     assert field_evidence.read(db, cfg["key"])["observedPassMiss"] and field_evidence.read(db, cfg["key"])["unmeasuredPassMiss"]
 
 

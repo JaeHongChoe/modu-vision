@@ -1553,6 +1553,7 @@ export type DriftDay = {
   sortingCount?: number;
   sortedByPerson?: number;
   reviewRate: number | null;
+  reviewJudged?: boolean;
   reviewed: number;
   overrideRate: number | null;
   passToFailRate: number | null;
@@ -1583,6 +1584,7 @@ export type DriftWatch = {
   state: "normal" | "caution" | "held" | "collecting" | "no_reference" | "no_model" | "incomplete";
   issues?: Array<"calculation" | "notice" | "missing" | "unscored">;
   unscored?: number;
+  dailyRejections?: string | null;
   modelId: string | null;
   input?: string | null;
   inputName?: string | null;

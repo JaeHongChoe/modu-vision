@@ -173,6 +173,9 @@ function StateMark({ state }: { state: MetricState }) {
   );
 }
 
+/** 값은 있지만 자동 합격을 보류한 날뿐이라 허용 범위와 비교하지 않는 항목 */
+const closed = (m: MetricSummary) => m.closedDays > 0 && m.closedDays === m.knownDays;
+
 /** 정상 범위 · 벗어남 · 아직 알 수 없음. 판정색을 쓰지 않고 모양과 굵기로 구별한다. */
 function StateBadge({ m }: { m: MetricSummary }) {
   if (m.state === 'out')
@@ -189,7 +192,7 @@ function StateBadge({ m }: { m: MetricSummary }) {
         {M.state.ok}
       </span>
     );
-  return <span className="pill quiet">{M.state.unknown}</span>;
+  return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
 function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone: string }) {
@@ -371,7 +374,10 @@ function MetricTable({
                 <td className="val">{M.limit(limitPercent(m.limit))}</td>
                 <td>
                   <StateBadge m={m} />
-                  {m.state === 'unknown' && <span className="why">{why(m.metric)}</span>}
+                  {m.state === 'unknown' && !closed(m) && (
+                    <span className="why">{why(m.metric)}</span>
+                  )}
+                  {m.closedDays > 0 && <span className="why">{M.closed(m.closedDays)}</span>}
                   {m.missingDays > 0 && m.knownDays > 0 && (
                     <span className="why">{M.missing(m.missingDays)}</span>
                   )}

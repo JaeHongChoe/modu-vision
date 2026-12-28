@@ -433,7 +433,7 @@ def _confirmation(photo=None):
                 decision="NG", visibleMs=1000)
 
 
-AFTER_ALL = dict(photoHash=None, humanVerdict="NG", overrideHistory=[_confirmation()],
+AFTER_ALL = dict(photoHash=None, humanVerdict="NG", modelVerdict="NG", overrideHistory=[_confirmation()],
                  fieldAssignment=dict(bundle="after every photo", group=None, linkedBundles=[], stream="held", config={},
                                       excluded=False, approximate=False, automaticPass=False, wouldPass=False,
                                       suspended=True), source="watch")

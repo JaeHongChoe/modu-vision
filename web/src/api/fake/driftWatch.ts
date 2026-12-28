@@ -8,6 +8,7 @@ import { ApiError } from '../types';
  *   held         자동 합격 보류: 모델 점수와 밝기가 크게 달라져 보류, 담당자가 확인 후 해제
  *   recovered    자동 합격 보류 중이지만 측정값은 범위로 돌아옴
  *   collecting   판단 전: 사진 37장
+ *   rejected     입력은 정상 범위인데 오늘 검사한 사진이 거의 모두 불합격
  * 사진은 라인 하나와 올린 사진으로 들어오며, 달라지는 것은 라인의 사진이다.
  *   no-reference 비교 기준 없음 (지정 때 기준을 만들지 못한 모델)
  * `role=team`이면 보류 해제와 보류 시점 변경 단추가 없다.
@@ -191,6 +192,10 @@ export function createFakeWatch(deps: FakeWatchDeps) {
             ? 'drift_no_reference'
             : null,
       issues: [],
+      dailyRejections:
+        scene === 'rejected'
+          ? '오늘 검사한 20장 중 18장이 불합격입니다. 촬영 조건과 모델을 확인하십시오.'
+          : null,
       unscored: scene === 'no-reference' ? 0 : 1,
       photos: n,
       required: 100,

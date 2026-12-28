@@ -116,13 +116,13 @@ def drift_watch_already_satisfied(request, monkeypatch):
     from backend.tests.drift_seed import baseline, confirm_inputs
     shipped, write, based = watch.unwatched, photo_pages.write_metadata, set()
 
-    def with_baseline(db, project, state):
+    def with_baseline(db, project, state, **more):
         model, key = state.get('activeModelId'), (str(project['project_dir']), state.get('activeModelId'))
         if model and watch.START not in state and key not in based:
             based.add(key)
             if (state.get(watch.REFERENCE) or {}).get('modelId') != model:
                 state[watch.REFERENCE] = baseline(model)
-        return write(db, project, state)
+        return write(db, project, state, **more)
 
     def unwatched(state, model_id, stream, *, ledger=None, gate=None):
         reason = shipped(state, model_id, stream, ledger=ledger, gate=gate)

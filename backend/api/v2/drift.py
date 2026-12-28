@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 import io
 import json
 import logging
+import time
 from statistics import fmean, median
 from typing import Literal
 
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, record_recovery, routes, store, stored_values, verdicts
+from . import alert_mail, decision_records, field_evidence, record_recovery, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
 
@@ -70,6 +71,9 @@ class DriftDay(BaseModel):
     sortingCount: int = 0
     sortedByPerson: int = 0
     reviewRate: float | None
+    # False: automatic pass was closed all day, so every pass candidate went to a person. That share says nothing about the
+    # model or the photos, and it is not compared with the allowance.
+    reviewJudged: bool = True
     reviewed: int
     overrideRate: float | None
     passToFailRate: float | None
@@ -136,6 +140,18 @@ def _measured(row, key):
     return value if isinstance(value, (int, float)) else None
 
 
+def _passes_closed(rows):
+    """Did automatic pass stay closed for all these photos: the model passed none by itself, and at least one that it saw
+    as good was held for a person? Where the model held them all by its own judgement, nothing was closed."""
+    held = False
+    for row in rows:
+        if field_evidence.passed_automatically(row) or row.get("verdict") == "합격" and not row.get("humanVerdict"):
+            return False
+        held = held or (row.get("modelVerdict") == "REVIEW" and field_evidence.model_passed(row) is True
+                        and field_evidence.assigned(row).get("stream") != "audit")
+    return held
+
+
 def summarize(rows, baseline, limits):
     mix = Counter(r["verdict"] for r in rows)
     # A class called OK or NG is not a pass or reject. Evidence holds and
@@ -160,7 +176,9 @@ def summarize(rows, baseline, limits):
     def check(metric, value, threshold, witnesses):
         if value is not None and value > threshold:
             alerts.append(dict(metric=metric, value=value, threshold=threshold, evidence=[evidence(r) for r in witnesses]))
-    check("reviewRate", review_rate, limits.reviewRate, reviews)
+    judged = not _passes_closed(rows)
+    if judged:
+        check("reviewRate", review_rate, limits.reviewRate, reviews)
     check("passToFailRate", pass_fail_rate, limits.passToFailRate, pass_fail)
     inputs = {}
     for key in FEATURES:
@@ -170,9 +188,9 @@ def summarize(rows, baseline, limits):
         relative = abs(avg-ref)/max(abs(ref), 1) if ref is not None and avg is not None else None
         inputs[key] = dict(mean=avg, trainingMean=ref, relativeChange=relative)
         check(key, relative, limits.inputRelativeChange, rows)
-    status = ("alert" if alerts else "unknown" if review_rate is None or pass_fail_rate is None
+    status = ("alert" if alerts else "unknown" if review_rate is None or not judged or pass_fail_rate is None
               or len(scores) != len(rows) or any(v["relativeChange"] is None for v in inputs.values()) else "within_thresholds")
-    return dict(status=status, volume=len(rows), verdictMix=dict(mix), reviewRate=review_rate, reviewed=len(reviewed),
+    return dict(status=status, volume=len(rows), verdictMix=dict(mix), reviewRate=review_rate, reviewJudged=judged, reviewed=len(reviewed),
                 sortingCount=len(sorting), sortedByPerson=sorted_by_person,
                 overrideRate=sum(r["humanVerdict"] != r["modelVerdict"] for r in reviewed)/len(reviewed) if reviewed else None,
                 passToFailRate=pass_fail_rate, passReviewed=len(passes), passToFail=len(pass_fail), failToPass=len(fail_pass),
@@ -467,6 +485,9 @@ class DriftWatch(BaseModel):
     state: Literal["normal", "caution", "held", "collecting", "no_reference", "no_model", "incomplete"]
     issues: list[Literal["calculation", "notice", "missing", "unscored"]] = []
     unscored: int = 0
+    # Today's photos are nearly all rejected (``operations_status.daily_rejections``). The watch compares inputs, so it
+    # can call such a day normal.
+    dailyRejections: str | None = None
     modelId: str | None
     # The input the figures below speak about; every input is in ``inputs``.
     input: str | None = None
@@ -539,6 +560,17 @@ def _recovered(watch, hold, results):
     return bool(causes) and all(map(back, causes))
 
 
+def _daily_rejections(project):
+    from .operations_status import daily_rejections
+    try:
+        with decision_records.reading(store.v2_dir(project)) as db:
+            return daily_rejections(db, time.time())[1]
+    except Exception:
+        # The overview's own first line says it too; what the watch itself found is not withheld for it.
+        logger.exception("Daily rejections unavailable")
+        return None
+
+
 def _watch(project, request, state):
     from . import drift_gate, drift_watch as watch
     from .approval_revision import previewing
@@ -591,7 +623,7 @@ def _watch(project, request, state):
     inputs = (reference or {}).get("inputs") or {}
     events = [e for e in watch.history(state) if e.get("modelId") == model][-5:]
     return dict(
-        state=status, modelId=model, input=(result or {}).get("input"), inputName=(result or {}).get("name"),
+        state=status, modelId=model, dailyRejections=_daily_rejections(project), input=(result or {}).get("input"), inputName=(result or {}).get("name"),
         inputs=lines, passHold=None if hold else watch.unwatched(state, model, watch.ANY_INPUT), level=level if photos >= watch.MIN_WINDOW else None, photos=photos,
         issues=issues, unscored=sum(each["unscored"] for each in used),
         required=watch.MIN_WINDOW, window=watch.WINDOW, windowFrom=window_from,

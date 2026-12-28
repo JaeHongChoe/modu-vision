@@ -919,7 +919,7 @@ function Body({
               {preview.passCriterion.reason &&
                 ` ${overview.passCriterion.reason}: ${preview.passCriterion.reason}`}
               <br />
-              {driftWatch.earning.none(200)}
+              {driftWatch.earning.none(100, 200)}
             </p>
           )}
           <p className="small muted">{M.dialog.validationNote}</p>

@@ -18,6 +18,7 @@ import {
   judgement,
   measureDetail,
   nextAction,
+  rejectedDay,
 } from '../../domain/driftWatch';
 import { driftWatch as M } from '../../messages.drift';
 import { helpPath } from '../help/manual';
@@ -82,13 +83,16 @@ function WatchBody({ project, w }: { project: Project; w: DriftWatch }) {
   const top = headlineMeasure(w);
   const sentence = changeSentence(top, w.reference?.inputSource ?? null);
   const action = nextAction(w);
-  const tone = TONE[w.state as keyof typeof TONE];
+  const rejected = rejectedDay(w);
+  const shown = rejected ? 'incomplete' : w.state;
+  const tone = TONE[shown as keyof typeof TONE];
   return (
     <>
-      <div className="drift-watch-state" data-state={w.state}>
-        <Pill {...(tone ? { tone } : {})}>{M.states[w.state] ?? w.state}</Pill>
-        <p>{headline(w, sentence)}</p>
+      <div className="drift-watch-state" data-state={shown}>
+        <Pill {...(tone ? { tone } : {})}>{M.states[shown] ?? shown}</Pill>
+        <p>{rejected ?? headline(w, sentence)}</p>
       </div>
+      {!rejected && w.dailyRejections && <p className="small form-error">{w.dailyRejections}</p>}
       {w.issues?.map((issue) => (
         <p key={issue} className="small form-error" role="alert">
           {issue === 'unscored' ? M.issues.unscored(w.unscored ?? 0) : M.issues[issue]}
@@ -140,7 +144,9 @@ function headline(w: DriftWatch, sentence: string | null): string {
     case 'no_reference':
       return w.reference ? M.headline.smallReference : M.headline.noReference;
     case 'collecting':
-      return M.headline.collecting(w.photos, w.required);
+      return earningSentences(w).length
+        ? M.headline.gathering
+        : M.headline.collecting(w.photos, w.required);
     case 'normal':
       return M.headline.normal(w.photos);
     case 'held':

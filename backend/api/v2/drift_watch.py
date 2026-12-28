@@ -870,7 +870,7 @@ def input_name(key, name=None):
 def _summary(measure, n, source=None):
     """One plain Korean sentence for the alert mail and webhook (the screen composes its own)."""
     names = dict(score="모델 점수 분포", brightness="밝기", contrast="대비", sharpness="선명도", pixels="사진 크기",
-                 reviewRate="재검 비율", rejectRate="불합격 후보 비율")
+                 reviewRate="재검 후보 비율", rejectRate="불합격 후보 비율")
     name = names.get(measure["key"], measure["key"])
     n = measure.get("n", n)
     origin = {"training": "학습", "evaluation": "평가"}.get(source, "기준")

@@ -264,6 +264,8 @@ def fact(item, *, sent=None):
     final = FINAL.get(verdict, "R")
     if final == "P" and unproven:
         final = "R"   # no pass, whatever an earlier version stored
+    if final == "P" and human is None and _unsupported_pass(item):
+        final = "R"   # its row reads re-check at every exit, and nothing but the record itself says so
     if sorting:
         # Category assignments have no yield. Keep outstanding reviews searchable.
         final = "Q" if verdict == "재검" else "S"
@@ -279,6 +281,16 @@ def fact(item, *, sent=None):
                 held=int(routed and passed is True and not audit), human=human,
                 miss=None if miss is None else int(miss), part=part,
                 name=name, types=json.dumps(defect_types(item, passed), ensure_ascii=False), disputed=_disputed(item, verdict))
+
+
+def _unsupported_pass(item):
+    """Is this a pass of the model (or one it repeats) whose own record cannot be read as a pass? Every row, search and
+    export shows it as re-check (``decision_records.pass_held``). Without a person's good that answer depends on nothing
+    but the record, so it is kept with it; the passes of people are asked anew each time (``_waiting_passes``)."""
+    try:
+        return decision_records.pass_held(item, {}) is not None
+    except decision_records.ODD:
+        return True
 
 
 def _disputed(item, verdict):
@@ -405,7 +417,8 @@ def record(db, item):
 # Reconcile the older indexes. Revision 5 truncated long labels, revision 6 did not distinguish historical sorting runs
 # from yield decisions, revision 7 let an undo change the first verdict and took values of another form as they stood, and
 # revisions 8 and 9 were made by two versions of which each lacked what the other counts: the first verdict of a photo, and
-# the defect that one person found and another one passed (``miss``).
+# the defect that one person found and another one passed (``miss``). Revision 10 counts a pass of the model whose record
+# cannot be read as one with the photos that wait, as its row says.
 FILL_REVISION = 10
 # Raise when pass_held on a line changes (PASS_CONDITIONS, verdicts.line or stored_values.record).
 LOOKUP_REVISION = 1

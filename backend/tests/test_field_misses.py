@@ -202,7 +202,7 @@ def test_a_pass_once_given_stays_known_whatever_took_it_back():
     assert not field.passed_automatically(dict(row, initialVerdict="재검"))
     # The very first version did not write ``automaticPass``: what the model saw as good passed there, outside a hold.
     for stream, passed, given in (("unsampled", True, True), ("audit", True, True), ("held", True, False), ("unsampled", False, False)):
-        assert field.passed_automatically(dict(source="run", fieldAssignment=dict(stream=stream, wouldPass=passed))) is given
+        assert field.passed_automatically(dict(source="run", fieldAssignment=sample(stream=stream, wouldPass=passed))) is given
     item = dict(decisionId="x", source="api", verdict="합격", reasons=[], fieldAssignment=dict(automaticPass=True))
     carried.keep_line_base(item)
     assert item["initialVerdict"] == "합격"

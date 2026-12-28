@@ -16,7 +16,13 @@ export function headlineMeasure(w: DriftWatch): WatchMeasure | null {
   return [...raised].sort((a, b) => rank(b) - rank(a))[0] ?? null;
 }
 
+/** 오늘 검사한 사진이 거의 모두 불합격이면 그 문장이 정상·판단 전의 문장을 대신한다 */
+export function rejectedDay(w: DriftWatch): string | null {
+  return w.state === 'normal' || w.state === 'collecting' ? (w.dailyRejections ?? null) : null;
+}
+
 export function nextAction(w: DriftWatch): NextAction {
+  if (rejectedDay(w)) return 'camera';
   if (w.state === 'no_model') return 'none';
   if (w.state === 'no_reference') return w.reference ? 'none' : 'reference';
   if (w.state === 'incomplete') return 'collect';
@@ -39,7 +45,7 @@ export function inputLabel(key: string, name: string | null | undefined): string
   return M.inputs.line(name ?? null);
 }
 
-/** 보류가 없는데도 합격 후보를 사람이 확인하는 입력마다 한 문장 (지정하거나 해제한 뒤 200장을 확인하는 동안) */
+/** 보류가 없는데도 합격 후보를 사람이 확인하는 입력마다 한 문장 (변화를 판단하는 장수와 자동 합격 전에 확인하는 장수를 함께) */
 export function earningSentences(w: DriftWatch): string[] {
   if (
     w.passHold === 'drift_no_reference' ||
@@ -49,12 +55,12 @@ export function earningSentences(w: DriftWatch): string[] {
     return [M.earning[w.passHold]];
   const measured = ['normal', 'caution', 'collecting', 'incomplete'].includes(w.state);
   if (!measured || w.settings.holdAt === 'off' || !w.modelId) return [];
-  if (!w.inputs?.length) return w.passHold ? [M.earning.none(w.window)] : [];
+  if (!w.inputs?.length) return w.passHold ? [M.earning.none(w.required, w.window)] : [];
   return w.inputs
     .filter((i) => !i.cleared)
     .map((i) =>
       i.photos < w.window
-        ? M.earning.count(inputLabel(i.key, i.name), i.photos, w.window)
+        ? M.earning.count(inputLabel(i.key, i.name), i.photos, w.required, w.window)
         : M.earning.range(inputLabel(i.key, i.name), w.window),
     );
 }

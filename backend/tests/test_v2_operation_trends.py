@@ -894,6 +894,28 @@ def test_search_matches_canonical_spellings_without_merging_records(server, upgr
         assert db.execute("select count(*) from mes.trend_line_reviews").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("item", (
+    dict(line("run-1", "합격"), source="run", fieldAssignment=dict(key="no model")),
+    dict(line("run-1", "합격"), source="watch", overrideHistory=["nobody can read this"]),
+    dict(line("run-1", "합격"), overrideHistory=["nobody can read this"]),
+), ids=("odd assignment", "odd history", "odd line history"))
+def test_a_pass_of_the_model_that_its_record_cannot_support_is_counted_and_found_as_its_row_reads(server, item):
+    """R41: one verdict at every exit. Nobody decided on the photo, and what the record says of it cannot be read."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    with ledger.connection(directory) as db:
+        for one in (item, line("run-2", "합격")):
+            db.execute("insert or replace into mes.decisions values(?,?,?)", (one["decisionId"], one["time"], json.dumps(one)))
+            trends.record(db, one)
+    base = f"/api/v2/projects/{pid}"
+    shown = {row["decisionId"]: row["verdict"] for row in api.get(base + "/decisions").raise_for_status().json()["items"]}
+    found = {verdict: [row["decisionId"] for row in api.get(base + "/decision-search", params=dict(q="run", verdict=verdict)
+                                                             ).raise_for_status().json()["items"]] for verdict in ("합격", "재검")}
+    totals = api.get(base + "/operation-trends").raise_for_status().json()["totals"]
+    assert shown["run-1"] == "재검" and found == {"합격": ["run-2"], "재검": ["run-1"]}
+    assert (totals["passed"], totals["pending"], totals["total"]) == (1, 1, 2)
+
+
 def test_search_by_part_name_type_and_held(server):
     app, api = server
     pid, _, directory, ledger = seed(app, api)

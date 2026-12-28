@@ -948,6 +948,11 @@ def _stopped(db):
             db.execute("select kind,id,last_photo from mes.input_stopped")}
 
 
+# A day of nothing but rejects: from how many photos, and from which share of them (percent). The first line of the
+# overview, its two messages a day and the change watch all read ``daily_rejections``.
+REJECT_DAY_PHOTOS, REJECT_DAY_PERCENT = 20, 90
+
+
 def daily_rejections(db, now):
     """Use the same production days and all-model totals as operation trends."""
     from datetime import timedelta
@@ -960,7 +965,7 @@ def daily_rejections(db, now):
     total, failed = db.execute(
         "select sum(total), sum(fail) from mes.trend_totals where q>=? and q<?",
         (utc_bound(day, zone), utc_bound(day + timedelta(days=1), zone))).fetchone()
-    if total and total >= 20 and failed * 100 >= total * 90:
+    if total and total >= REJECT_DAY_PHOTOS and failed * 100 >= total * REJECT_DAY_PERCENT:
         return day, f"오늘 검사한 {total:,}장 중 {failed:,}장이 불합격입니다. 촬영 조건과 모델을 확인하십시오."
     return day, None
 

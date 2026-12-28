@@ -525,6 +525,7 @@ def test_gateway_retry_over_release(team, monkeypatch, real_watch):  # noqa: F81
     monkeypatch.setitem(sys.modules, "modu_line", modu_line)
     monkeypatch.setitem(sys.modules, "line_platform", line_platform)
     monkeypatch.setitem(sys.modules, "protocols", SimpleNamespace(INITIAL=[], transport=None))
+    monkeypatch.syspath_prepend(str(Path(line_platform.__file__).parent))   # the gateway's own modules beside it
     gateway = runpy.run_path(str(Path(line_platform.__file__).with_name("gateway.py")))
     _, api = team
     project, send = line_client(team, monkeypatch)

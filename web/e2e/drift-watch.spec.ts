@@ -24,6 +24,17 @@ test('정상: 최근 사진이 평가 사진과 같은 범위이고 할 일이 �
   );
 });
 
+test('오늘 사진이 거의 모두 불합격이면 정상 대신 확인이 필요하다고 말한다', async ({ page }) => {
+  await open(page, 'rejected');
+  const c = card(page);
+  await expect(c.locator('.drift-watch-state')).toContainText('확인 필요');
+  await expect(c.locator('.drift-watch-state')).toContainText(
+    '오늘 검사한 20장 중 18장이 불합격입니다. 촬영 조건과 모델을 확인하십시오.',
+  );
+  await expect(c).not.toContainText('평가 사진과 같은 범위에 있습니다.');
+  await expect(c.getByRole('group', { name: '다음 할 일' })).toContainText('카메라 위치');
+});
+
 test('주의: 무엇이 언제부터 몇 장에서 바뀌었는지와 카메라·조명 점검을 알린다', async ({ page }) => {
   await open(page, 'caution');
   const c = card(page);
@@ -72,9 +83,11 @@ test('자동 합격 보류: 담당자가 확인한 내용을 적어 해제하고
   await form.getByLabel('확인한 내용').fill('조명을 교체하고 같은 조건으로 다시 촬영함');
   await confirm.click();
   await expect(c.locator('.drift-watch-state')).toContainText('판단 전');
-  await expect(c).toContainText('판단에 필요한 사진 100장 중 37장을 받았습니다.');
+  await expect(c).toContainText('변화를 판단할 사진을 모으고 있습니다.');
   await expect(c.getByRole('status').filter({ hasText: '보류를 해제했습니다' })).toBeVisible();
-  await expect(c).toContainText('라인 검사대 1: 사진 200장 중 37장을 비교했습니다.');
+  await expect(c).toContainText(
+    '라인 검사대 1: 사진 37장을 비교했습니다. 변화는 100장부터 판단하고, 합격 후보는 200장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.',
+  );
   await c.getByText('자세히').click();
   await expect(c).toContainText('admin 계정이 해제: 조명을 교체하고 같은 조건으로 다시 촬영함');
 });

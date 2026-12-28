@@ -13,17 +13,18 @@ import pytest
 
 from backend import team_restore
 from backend.api.v2 import carried, decision_records as ledger, drift, drift_gate, drift_watch as watch, live_copies
-from backend.api.v2 import inspection, notice_follow, store, unstarted
+from backend.api.v2 import inspection, notice_follow, pass_stops, store, unstarted
 from backend.tests import drift_seed
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import PASS, REVIEW, a_round_of_the_loop, floor  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evaluation_pass: autouse fixture)
-    allow_exception, model_pass, stand_in, stored_evaluation_pass,
+    allow_exception, decide, model_pass, stand_in, stored_evaluation_pass,
 )
 from backend.tests.test_drift_gate import reason, watched
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
+from backend.tests.test_line_prerequisites_2026_12_22 import own_pass, recorded  # noqa: F401  (own_pass: fixture)
 from backend.tests.test_notice_follow_2026_12_23 import (  # noqa: F401  (line: fixture)
     OWN, a_defect_was_missed, announced, drain, line, many, rejected_elsewhere, told,
 )
@@ -428,6 +429,27 @@ def test_a_silent_watch_does_not_hide_a_persons_reject_from_the_receiver(reviewe
     assert watch.momentary(store.metadata(case.project)[0], watch.FAILED)
     drain(case)
     assert told(case, before) == [REVIEW]
+
+
+def test_a_silent_watch_excuses_no_line_pass_that_a_person_rejected_elsewhere(own_pass):  # noqa: F811
+    """A line record is asked like a photo: the watch stands first in the list of questions, and a person's reject of the
+    same picture does not wait until the silence is over."""
+    other, run, summary, project, send = own_pass
+    answer = send("silent").raise_for_status().json()
+    record = recorded(project, answer)
+    assert record["source"] == "api" and record["verdict"] == PASS
+    _age(project, drift_gate.STALL + 5)
+
+    def asked():
+        with ledger.connection(store.v2_dir(project)) as db:
+            stops = pass_stops.Stops(project, store.metadata(project)[0], db)
+            return stops.reason(record), stops.momentary(record, watch.FAILED), stops.momentary(record, watch.COLLECTING)
+
+    assert asked() == (watch.FAILED, True, False)
+    decide(other, run, summary, 1, "NG", 0).raise_for_status()
+    _age(project, drift_gate.STALL + 5)
+    said, momentary, _ = asked()
+    assert said and not momentary
 
 
 def left(case):

@@ -8,6 +8,7 @@ import {
   inputLabel,
   measureDetail,
   nextAction,
+  rejectedDay,
 } from './driftWatch';
 
 function watch(over: Partial<DriftWatch>): DriftWatch {
@@ -96,6 +97,19 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     ).toBe('collect');
   });
 
+  it('오늘 사진이 거의 모두 불합격이면 정상이라고 하지 않고 촬영 조건부터 보게 한다', () => {
+    const dailyRejections = '오늘 검사한 20장 중 18장이 불합격입니다.';
+    for (const state of ['normal', 'collecting'] as const) {
+      expect(rejectedDay(watch({ state, dailyRejections }))).toBe(dailyRejections);
+      expect(nextAction(watch({ state, dailyRejections }))).toBe('camera');
+    }
+    // 이미 다른 이유를 말하는 상태는 그 문장과 할 일을 그대로 둔다
+    expect(rejectedDay(watch({ state: 'caution', dailyRejections }))).toBeNull();
+    expect(nextAction(watch({ state: 'no_reference', reference: null, dailyRejections }))).toBe(
+      'reference',
+    );
+  });
+
   it('해상도만 바뀌면 되돌리거나 다시 학습하도록 말한다', () => {
     const w = watch({ state: 'held', measures: [m('pixels', 2)] });
     expect(nextAction(w)).toBe('size');
@@ -117,7 +131,7 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     });
     const folder = line({ key: 'run', name: null, photos: 200, cleared: true });
     expect(earningSentences(watch({ inputs: [line({}), folder] }))).toEqual([
-      '라인 서쪽: 사진 200장 중 150장을 비교했습니다. 200장이 평가 사진과 같은 범위에 있을 때까지 합격 후보는 사람이 확인합니다.',
+      '라인 서쪽: 사진 150장을 비교했습니다. 변화는 100장부터 판단하고, 합격 후보는 200장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.',
     ]);
     expect(earningSentences(watch({ inputs: [line({ photos: 200 })] }))[0]).toContain(
       '모두 평가 사진과',
@@ -158,7 +172,7 @@ describe('변화 감지의 상태 하나와 다음 할 일 하나', () => {
     );
     expect(changeSentence(m('score', 2, { value: 0.4, direction: 'up' }))).toContain('불량 쪽으로');
     expect(changeSentence(m('reviewRate', 1, { value: 0.12, reference: 0.03 }))).toBe(
-      '최근 사진 200장의 재검 비율이 12%로, 평가 때의 3%보다 높습니다.',
+      '최근 사진 200장의 재검 후보 비율이 12%로, 평가 때의 3%보다 높습니다.',
     );
     expect(changeSentence(m('score', null))).toBeNull();
   });

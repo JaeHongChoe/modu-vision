@@ -40,6 +40,8 @@ export const driftWatch = {
       '보류 원인이 된 항목의 범위 복귀 여부를 판단할 수 없습니다. 보류를 유지하고 측정 상태를 확인하십시오.',
     incomplete: '정상 여부를 판단할 수 없습니다. 다음 검사 주기에 다시 확인합니다.',
     normal: (n: number) => `최근 사진 ${num(n)}장이 평가 사진과 같은 범위에 있습니다.`,
+    /** 입력마다의 문장이 장수와 두 조건을 함께 말할 때 */
+    gathering: '변화를 판단할 사진을 모으고 있습니다.',
     collecting: (n: number, required: number) =>
       `판단에 필요한 사진 ${num(required)}장 중 ${num(n)}장을 받았습니다. 그 전에는 판단하지 않습니다.`,
     noReference:
@@ -58,7 +60,7 @@ export const driftWatch = {
       contrast: '대비',
       sharpness: '선명도',
       pixels: '사진 크기',
-      reviewRate: '재검 비율',
+      reviewRate: '재검 후보 비율',
       rejectRate: '불합격 후보 비율',
     } as Record<Key, string>,
     score: (n: number, up: boolean) =>
@@ -111,12 +113,13 @@ export const driftWatch = {
       '최근 사진의 확인을 마칠 때까지 합격 후보를 모두 사람이 확인합니다. 서버를 시작한 직후라면 곧 풀립니다. 계속되면 서버 관리자에게 알리십시오.',
     stop_unconfirmed:
       '최근 사진이 평가 사진과 달라져 자동 합격 보류를 저장하는 중입니다. 합격 후보는 모두 사람이 확인합니다.',
-    count: (name: string, n: number, window: number) =>
-      `${name}: 사진 ${num(window)}장 중 ${num(n)}장을 비교했습니다. ${num(window)}장이 평가 사진과 같은 범위에 있을 때까지 합격 후보는 사람이 확인합니다.`,
+    /** 두 조건이 다르다: required장부터 변화를 판단하고, window장이 범위 안이어야 자동 합격을 허용한다 */
+    count: (name: string, n: number, required: number, window: number) =>
+      `${name}: 사진 ${num(n)}장을 비교했습니다. 변화는 ${num(required)}장부터 판단하고, 합격 후보는 ${num(window)}장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.`,
     range: (name: string, window: number) =>
       `${name}: 최근 사진 ${num(window)}장이 모두 평가 사진과 같은 범위에 들어올 때까지 합격 후보는 사람이 확인합니다.`,
-    none: (window: number) =>
-      `입력마다 사진 ${num(window)}장이 평가 사진과 같은 범위에 있을 때까지 합격 후보는 사람이 확인합니다.`,
+    none: (required: number, window: number) =>
+      `입력마다 변화는 사진 ${num(required)}장부터 판단하고, 합격 후보는 ${num(window)}장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.`,
   },
   since: (at: string) => `${at}부터 이 상태입니다.`,
   numberLost:
@@ -211,7 +214,7 @@ export const driftWatch = {
       `범위 밖 ${pct(share)} (변화가 없을 때 약 ${pct(expected)})`,
     rate: (rate: number, reference: number) => `${pct(rate)} (평가 때 ${pct(reference)})`,
     method:
-      '모델 점수는 평가 사진의 양품을 기준으로 분포 차이(PSI)와 두 표본 검정(콜모고로프-스미르노프)을 함께 봅니다. 밝기·대비·선명도·사진 크기는 기준 사진의 가운데 98% 범위를 벗어난 사진의 비율을, 재검·불합격 후보 비율은 평가 때 비율과의 차이를 봅니다. 입력마다 따로 비교하며 최근 사진이 100장 미만인 입력은 판단하지 않습니다. 재검·불합격 후보 비율의 최고 단계는 주의입니다.',
+      '모델 점수는 평가 사진의 양품을 기준으로 분포 차이(PSI)와 두 표본 검정(콜모고로프-스미르노프)을 함께 봅니다. 밝기·대비·선명도·사진 크기는 기준 사진의 가운데 98% 범위를 벗어난 사진의 비율을, 재검 후보 비율과 불합격 후보 비율은 평가 때 비율과의 차이를 봅니다. 자동 합격을 보류해 재검으로 보낸 합격 후보는 재검 후보로 세지 않으므로, 실제로 재검으로 보낸 비율인 재검률보다 낮을 수 있습니다. 입력마다 따로 비교하며 최근 사진이 100장 미만인 입력은 판단하지 않습니다. 두 비율의 최고 단계는 주의입니다.',
     referenceInfo: (at: string, score: number, input: number, training: boolean) =>
       `비교 기준: ${at}에 만듦 · 양품 평가 사진 ${num(score)}장의 점수 · ${training ? '학습' : '평가'} 사진 ${num(input)}장의 밝기·대비·선명도·크기`,
     history: '보류 기록',
