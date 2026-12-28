@@ -1,5 +1,16 @@
+import type { Page } from '@playwright/test';
 import { png } from './images';
 import { api } from './site-helpers';
+
+/** 새 표시가 그려진 뒤부터 페이지 시계로 0.4초를 센다. */
+export async function waitForMarks(page: Page) {
+  const painted = await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return performance.now();
+  });
+  await page.waitForFunction((at) => performance.now() - at >= 400, painted);
+}
 
 /** 라벨 초안 시험과 라벨링 시간 측정의 합성 사진 (240×160). */
 export const W = 240;

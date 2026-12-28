@@ -116,6 +116,10 @@
   flex-direction: column;
   gap: var(--s-2);
 }
+.tp-confirm-test {
+  display: block;
+  margin-top: var(--s-3);
+}
 .tp-cost h3 {
   margin: 0;
   font-size: var(--fs-md);

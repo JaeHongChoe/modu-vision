@@ -31,6 +31,10 @@ PINNED_WEIGHTS = {
     "yolox_s": ("yolox_s_8x8_300e_coco_20211121_095711-4592a793.pth", "4592a793b95f18f62fd73fbb6cfe61dd445f71a8e072366e114e7134d4492760"),
 }
 
+# The rotated detector starts from this file only. It stays where MODU_RFDETR_OBB_WEIGHTS points, not in the cache;
+# its approval is recorded in the cache like the others.
+RFDETR_OBB_WEIGHTS = ("LibreRFDETRn-obb.pt", "3d259462916d07ec32c0c777eae8f48986497df625e8830070e80ab4fb1bccf2")
+
 
 def dense_cache():
     import os
@@ -66,13 +70,21 @@ def _approval_check():
 
 def weight_state(model, cache=None, *, refresh=False, require_approval=None):
     import os
-    weight_approved = _approval_check()
-
     filename, expected = PINNED_WEIGHTS[model]
     cache = cache or dense_cache()
     if require_approval is None:
         require_approval = model in DENSE_WEIGHTS or os.environ.get("MODU_REQUIRE_DENSE_REGISTRATION") == "1"
-    path = cache / filename
+    return _file_state(cache / filename, expected, cache if require_approval else None, refresh)
+
+
+def rotated_weight_state(*, refresh=False, require_approval=True):
+    """The same answer for the rotated detector's file, which stays where the server settings point."""
+    import os
+    path = Path(os.environ.get("MODU_RFDETR_OBB_WEIGHTS", "")).resolve()   # the worker follows a link as well
+    return _file_state(path, RFDETR_OBB_WEIGHTS[1], dense_cache() if require_approval else None, refresh)
+
+
+def _file_state(path, expected, approvals, refresh):
     try:
         if not path.is_file() or path.is_symlink():
             return "missing"
@@ -85,7 +97,7 @@ def weight_state(model, cache=None, *, refresh=False, require_approval=None):
         return "invalid"
     if digest != expected:
         return "invalid"
-    if require_approval and not weight_approved(cache, expected):
+    if approvals is not None and not _approval_check()(approvals, expected):
         return "missing"
     return "verified"
 

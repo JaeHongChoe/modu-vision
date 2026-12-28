@@ -1,0 +1,76 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 모델 (가짜 어댑터의 record 장면).
+ * turned-learned: 학습 사진만. 평가 수치는 검사 성능이지만 새로 학습할 때까지 자동 합격이 없다.
+ * turned-photos: 평가 사진만. 수치를 지금의 성능으로 보이지 않는다. turned-checking: 서버가 아직 확인하고 있다.
+ */
+const HOLD =
+  '학습 사진 12장을 검사와 다른 방향으로 학습한 모델입니다. 평가 수치와 관계없이 새로 학습할 때까지 자동 합격을 보류하고 합격 후보는 사람이 확인합니다.';
+const LEARNED =
+  '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.';
+
+async function openDesignation(page: Page, record: string) {
+  await page.goto(`/p/recent-screw/operate/model?fake=fast&record=${record}`);
+  await page
+    .getByRole('button', { name: /운영 모델로 지정/ })
+    .first()
+    .click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByLabel(/지정 사유/)).toBeVisible();
+  return dialog;
+}
+
+test('지정 창: 학습 사진의 방향으로 인한 보류를 단추보다 먼저 알리고 기준 미충족이라고 하지 않는다', async ({
+  page,
+}) => {
+  const dialog = await openDesignation(page, 'turned-learned');
+  const reason = dialog.getByTestId('designation-learned');
+  await expect(reason).toHaveText(HOLD);
+  const button = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+  expect((await reason.boundingBox())!.y).toBeLessThan((await button.boundingBox())!.y);
+  await dialog.locator('summary').click();
+  await expect(dialog).toContainText('학습 사진의 방향으로 인한 보류');
+  await expect(dialog).not.toContainText('기준 미충족');
+});
+
+test('지정 창: 확인이 끝나지 않은 모델은 다시 평가가 아니라 확인 중이라고 알린다', async ({
+  page,
+}) => {
+  const dialog = await openDesignation(page, 'turned-checking');
+  await expect(dialog).toContainText('방향 확인 중');
+  await expect(dialog).toContainText('확인은 자동으로 진행');
+  await expect(dialog).not.toContainText('다시 평가');
+});
+
+test('보기 전용 결과: 학습 사진만 돌아간 모델은 문장과 수치를 함께 보이고 단추는 없다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast&role=viewer&record=turned-learned');
+  const notice = page.getByTestId('evaluation-orientation');
+  await expect(notice.getByRole('paragraph')).toHaveText([LEARNED]);
+  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('#main .facts li').first()).toBeVisible();
+});
+
+test('보기 전용 결과: 평가 사진이 돌아간 모델은 수치도 다시 평가 단추도 보이지 않는다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/result?fake=fast&role=viewer');
+  await expect(page.locator('#main .lead')).toBeVisible();
+  await page.goto('/p/recent-screw/result?fake=fast&role=viewer&record=turned-photos');
+  const notice = page.getByTestId('evaluation-orientation');
+  await expect(notice).toContainText('이 평가의 수치는 검사 성능을 나타내지 않습니다.');
+  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('#main .lead')).toHaveCount(0);
+  await expect(page.locator('#main .facts li')).toHaveCount(0);
+});
+
+test('모델 목록: 검사 성능이 아닌 평가의 수치는 장수만 남기고 이유를 보인다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/model?fake=fast&record=turned-photos');
+  const main = page.locator('#main');
+  await expect(main.getByText(/다시 평가 필요/).first()).toBeVisible();
+  await expect(
+    main.locator('.metric-line').filter({ hasText: /(놓친 불량|정답|오분류) \d/ }),
+  ).toHaveCount(0);
+});
