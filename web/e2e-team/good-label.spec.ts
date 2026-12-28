@@ -134,8 +134,13 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   const grouped = Number(/([\d,]+)장/.exec(await group.locator('.count').innerText())![1]);
   expect(grouped).toBeGreaterThanOrEqual(missed.length);
   await expect(page.getByText(`불량을 양품으로 오분류 ${grouped}장`).first()).toBeVisible();
-  // 새 양품 이름표의 사진이 모두 놓친 불량으로 남으면 시험 사진에 양품이 없다고 말한다
-  await expect(page.getByText(/^시험 (\d+장 중 재검|사진에 양품이 없어)/)).toBeVisible();
+  // 이름표를 바꾸기 전의 평가로는 운영을 예상하지 않고, 다시 평가해야 한다고 말한다
+  const forecast = page.getByText(/^시험 (\d+장 중 재검|사진에 양품이 없어)/);
+  const summary = page.getByRole('region', { name: '판단 요약' });
+  await expect(
+    summary.getByText('평가한 뒤 양품 이름표가 바뀌었습니다. 결과 확인에서 다시 평가하십시오.'),
+  ).toHaveCount(2);
+  await expect(forecast).toHaveCount(0);
   await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);
   for (const size of SIZES) {
     await page.setViewportSize(size);
@@ -147,5 +152,14 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
     await expect(group.locator('img').first()).toBeVisible();
     await capture(page, 'good-label-4-result-groups');
   }
+
+  // 다시 평가하면 새 이름표로 예상한다. 새 양품 이름표의 사진이 모두 놓친 불량으로 남으면 시험 사진에 양품이 없다고 말한다
+  await page
+    .getByTestId('evaluation-orientation')
+    .getByRole('button', { name: '현재 이름표로 다시 평가' })
+    .click();
+  await expect(forecast).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByText(/^시험 양품 .*불합격 후보입니다/)).toHaveCount(0);
+  await expect(page.getByText(`불량을 양품으로 오분류 ${grouped}장`).first()).toBeVisible();
   expect(errors).toEqual([]);
 });

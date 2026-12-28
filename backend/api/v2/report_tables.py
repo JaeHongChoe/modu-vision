@@ -456,8 +456,14 @@ def make_model(request, project, model_id, generated, job_id=None):
     if not deleted and (fresh := result.get("currentEvaluation")):
         scores = fresh["metrics"]
         date = local_timestamp(fresh["evaluatedAt"], zone)
-        numbers = [("시험 사진", fresh["evaluated"]), ("정답과 같게 분류한 사진", scores.get("correct")),
-                   ("놓친 불량", scores.get("missed")), ("재검", scores.get("review"))]
+        judged = scores.get("goods") is not None or scores.get("defects") is not None   # as in model_use.retested
+        numbers = [("시험 사진", fresh["evaluated"])]
+        if scores.get("wrong") is not None:
+            numbers.append(("정답과 같게 분류한 사진", fresh["evaluated"] - scores["wrong"]))
+        # Without a good label there is no reject and no missed defect.
+        if judged or scores.get("wrong") is None:
+            numbers.append(("놓친 불량", scores.get("missed")))
+        numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
         info.rows.extend([["현재 이름표로 다시 평가", date]] +
                          [[name, value if value is not None else "미측정"] for name, value in numbers])
         tables = Tables([info])

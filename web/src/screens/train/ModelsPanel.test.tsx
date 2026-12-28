@@ -80,3 +80,50 @@ it('운영 모델이 합격 기준을 정하지 못했으면 모델 목록에도
   );
   expect(html).toContain('이 버전에서는 합격 후보를 모두 사람이 확인합니다');
 });
+
+it('다시 평가한 모델에도 시험 사진을 모델 비교에 썼다고 알린다', () => {
+  const items = [false, true].map((again, i) => ({
+    id: 'job_test_' + i,
+    name: '모델 ' + i,
+    model: null,
+    createdAt: 1000 + i,
+    searchId: null,
+    metrics: { val: null, test: null },
+    splitDigest: 'one',
+    testPhotoUses: ['comparison'],
+    currentEvaluation: again
+      ? {
+          id: 'e',
+          evaluatedAt: '2026-12-29T00:00:00Z',
+          evaluated: 20,
+          originalTotal: 20,
+          metrics: { total: 20, wrong: 1, goods: 12, defects: 8, missed: 1, review: 2 },
+        }
+      : null,
+  })) as unknown as ModelListItem[];
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiProvider api={{ site: {} } as Api}>
+        <MemoryRouter>
+          <ModelsPanel
+            project={{ id: 'sample' } as Project}
+            models={
+              {
+                data: { items, activeModelId: null },
+                isSuccess: true,
+              } as unknown as UseQueryResult<ModelList>
+            }
+            catalogue={undefined}
+          />
+        </MemoryRouter>
+      </ApiProvider>
+    </QueryClientProvider>,
+  );
+  const rows = html
+    .split('<tbody>')[1]!
+    .split('</tr>')
+    .slice(0, 2)
+    .map((row) => row.replace(/<[^>]+>/g, ''));
+  expect(rows.filter((row) => row.includes('재평가 ·'))).toHaveLength(1);
+  for (const row of rows) expect(row).toContain('시험 사진 사용 · 모델 비교');
+});

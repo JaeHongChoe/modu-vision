@@ -341,12 +341,8 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await operator.goto(`/p/${id}/operate`);
   await expect(operator.getByText(/현재 검사 영역으로 평가하기 전에는/).first()).toBeVisible();
   await expect(operator.getByText(/학습 당시의 저장 평가는 현재 검사 영역/)).toBeVisible();
-  // 분류는 같은 평가의 '불량을 양품으로 오분류' 수를 저장 평가 앞에 보인다.
-  await expect(
-    operator.getByText(
-      /학습 당시 검사 영역 · (불량을 양품으로 오분류 [^·]+ · )?저장 평가 · 비교한 불량 사진/,
-    ),
-  ).toBeVisible();
+  // 이전 영역에서 센 수는 현재 영역의 조건 옆에 놓지 않는다.
+  await expect(operator.getByText(/저장 평가 · 비교한 불량 사진/)).toHaveCount(0);
   await expect(operator.getByText(/현장에서 확인한 불량 부품이 아직 없습니다/)).toBeVisible();
   await expect(operator.getByText(/현장에서 확인한 불량 부품이 아직 없습니다/)).not.toContainText(
     '미측정입니다. ·',

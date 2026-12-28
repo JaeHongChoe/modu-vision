@@ -51,13 +51,13 @@ def test_what_is_left_of_an_assignment_holds_up_nothing_once_a_person_rejected(r
     api, _, base, project = reviewers
     url, _ = line
     percent(api, base, 0)
-    state = store.metadata(project)[0]
-    revision = 0
+    state = store.read_state(project)
+    good, revision = store.normal_label(state), 0
     if before == "a person had rejected it":
         look_line(api, base, "line-pass")
         api.put(url, json=dict(revision=revision, verdict="NG")).raise_for_status()
         revision = 1
-    body = dict(line_record(project), prediction=store.normal_label(state), score=.6)
+    body = dict(line_record(project), prediction=good, score=.6)
     lose_part(body)
     write(project, body)
     digest = body["photoHash"]
@@ -70,7 +70,7 @@ def test_what_is_left_of_an_assignment_holds_up_nothing_once_a_person_rejected(r
             told = error.code
         conflicts = set()
         with decision_records.connection(store.v2_dir(project)) as db:
-            rows, _ = calibration.confirmed_rows(db, body["modelId"], {store.normal_label(state)}, state, conflicts=conflicts)
+            rows, _ = calibration.confirmed_rows(db, body["modelId"], {good}, state, conflicts=conflicts)
         return told, conflicts, [row["truth"] for row in rows]
 
     assert asked() == ("record_damaged", {digest} if revision else set(), [])
