@@ -79,6 +79,7 @@ def test_backup_refuses_an_archive_path_that_leaves_the_data_folder(site, outsid
     app = create_app(project_dir=str(data / "projects"))
     with TestClient(app, headers={"X-Vision-Token": app.state.api_token}) as api:
         create(api)
+    site[1]["MODU_SERVICE_ENV"] = "/dev/null"  # this checkout has no installed service
     plant(site, name, outside / target)
     reply = run(site, "backup", str(data / "backups/scheduled/a.tar.gz"), VISION_AI_PYTHON=str(real_python(site)))
     assert untouched(outside)

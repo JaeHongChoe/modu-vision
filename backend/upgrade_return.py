@@ -1883,6 +1883,7 @@ def put_back(data, checkout, accepted=None):
         _exchange(kept / "data", data, aside, facts["entries"], entries(data))
         # A prepared backup and a kept copy get the very same exchange clock. A cut here leaves the
         # unfinished marker in place. Repeating the step can only move the numbers farther ahead.
+        exchanged = datetime.now(timezone.utc)
         restore_notices.apply(data, damaged)
         if facts["ended"]:
             _end_sessions(data)
@@ -1901,7 +1902,10 @@ def put_back(data, checkout, accepted=None):
         if receipt.is_file() and not receipt.is_symlink():
             # Written there, not moved: the backups can lie on a volume of their own.
             try:
-                write_json(data / "backups" / RESTORED, json.loads(receipt.read_bytes()))
+                restored = json.loads(receipt.read_bytes())
+                restored["finishedAt"] = exchanged.isoformat()
+                write_json(data / "backups" / RESTORED, restored)
+                notes.append(restore_notices.clock_notice(exchanged.astimezone().strftime("%Y-%m-%d %H:%M:%S (UTC%z)")))
                 receipt.unlink()
             except ValueError:
                 notes.append("마지막 복원의 기록을 읽을 수 없어 되돌리지 않았습니다. 지금의 기록을 그대로 둡니다.")

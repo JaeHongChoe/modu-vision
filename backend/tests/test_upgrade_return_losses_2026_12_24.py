@@ -337,3 +337,20 @@ def test_exchange_marks_the_kept_decisions_and_raises_both_numbers(site, monkeyp
         assert db.execute("select id,agreed from restored_records").fetchall() == [("old", 0)]
         assert db.execute("select floor from restored_revision").fetchone()[0] >= 2_000_000_000_000 + clock.AHEAD
         assert db.execute("insert into outbox(body) values('{}')").lastrowid > 42 + clock.NUMBERS_AHEAD
+
+
+def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa: F811
+    from datetime import datetime, timezone
+
+    data, checkout = site
+    receipt = data / upgrade_return.KEPT / "data/backups" / upgrade_return.RESTORED
+    receipt.parent.mkdir(exist_ok=True)
+    receipt.write_text(json.dumps(dict(finishedAt="2001-01-01T00:00:00+00:00", snapshotAt="2000-12-01T00:00:00+00:00")))
+    upgrade_return.mark(data, checkout, phase="opened")
+    before = datetime.now(timezone.utc)
+    _, notes = upgrade_return.put_back(data, checkout, upgrade_return.loss_digest(upgrade_return.losses(data)))
+    restored = json.loads((data / "backups" / upgrade_return.RESTORED).read_bytes())
+    assert restored["snapshotAt"] == "2000-12-01T00:00:00+00:00"
+    exchanged = datetime.fromisoformat(restored["finishedAt"])
+    assert before <= exchanged <= datetime.now(timezone.utc)
+    assert any(exchanged.astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:%M:%S") in line for line in notes)

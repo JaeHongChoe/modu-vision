@@ -205,6 +205,10 @@ def _tell_again(root, damaged=()):
             raise ValueError("재확인 필요 · 다시 보낼 판정 통보를 기록하지 못했습니다.") from exc
 
 
+def clock_notice(shown):
+    return f"이 서버의 시각은 {shown}입니다. 실제 시각과 다르면 서비스를 시작하지 말고, 시각을 맞춘 뒤 새 폴더에 다시 복원하십시오."
+
+
 def apply(root, damaged=()):
     _mark_restored(root, damaged)
     _renumber_notices(root, damaged)

@@ -800,7 +800,9 @@ def test_a_weight_folder_inside_the_data_folder_needs_no_answer(dense, tmp_path,
     monkeypatch.delenv("PRETRAINED_WEIGHTS_CACHE_DIR")
     monkeypatch.setenv("MODU_SERVICE_ENV", str(settings))
     moved(source, tmp_path)
-    assert "데이터 폴더 밖에" not in capsys.readouterr().out
+    notices = capsys.readouterr().out
+    assert team_restore.REENTER_OUTSIDE in notices
+    assert "데이터 폴더 밖에" not in notices.replace(team_restore.REENTER_OUTSIDE, "")
 
 
 def test_an_archive_cannot_bring_the_waiting_mark(tmp_path):

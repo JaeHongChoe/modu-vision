@@ -407,9 +407,14 @@ def _new_photo(root, db, name, result):
     return db.execute("insert into photos(id,name,result) values(?,?,?)", (number, name, result)).lastrowid
 
 
+def _waiting_before_restore(row, floor):
+    # 1 is held. A release belongs only to the restore in which the file arrived (-floor, or 0 before
+    # the first restore). A spool copy that survived another restore may be all that remains of the photo.
+    return row["restore_hold"] == 1 or bool(floor and row["restore_hold"] != -floor)
+
+
 def _register_hold(root, db, row, pid):
-    # Rows from an older backup have no answer. Their copy may be all that remains of the original.
-    if _with_ledger(db) and (row["restore_hold"] or row["restore_hold"] is None and restored_passes.floor(db)):
+    if _with_ledger(db) and _waiting_before_restore(row, restored_passes.floor(db)):
         restored_passes.wait_for_a_person(db, root.name, [pid])
 
 
@@ -574,6 +579,7 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
     _ensure_publications(db)
     now = time.time()
     quiet = options["quietSeconds"]
+    floor = restored_passes.floor(db) if _with_ledger(db) else 0
     missing = {r["name"] for r in db.execute("""select name from arrivals where done=0
                                                 union all select name from arrivals where done=2""")}
     present = {r["name"] for r in db.execute("""select name from arrivals
@@ -767,14 +773,14 @@ def _scan(root, db, folder, options, suffixes, byte_limit, dir_fd, may_admit, re
                 if row and not row["done"] and row["returned"] and not atomic:
                     returned = returned or row["previous_digest"]  # it was received, and is still only one file
                 # A hard link changes the camera file's ctime. Even the next inspection must see it as old.
-                hold = lying is None or info.st_ctime_ns <= lying or bool(growing and row["restore_hold"])
+                hold = lying is None or info.st_ctime_ns <= lying or bool(growing and _waiting_before_restore(row, floor))
                 kept = secure(root / SPOOL, fd, name, sig, byte_limit, link=not uses_markers and not hold) if atomic else None
                 spool, digest, linked, cause = kept or (None, None, None, None)
                 db.execute("""insert or replace into
                               arrivals(name,signature,due,attempts,done,previous_digest,seen,spool,digest,linked,cause,
                               mark,returned,access,restore_hold) values(?,?,?,0,0,?,?,?,?,?,?,?,?,?,?)""",
                            (relative, encoded, now + quiet, returned or (row["previous_digest"] if row else None), seen,
-                            spool, digest, linked, cause, mark, returned and 1, access, hold))
+                            spool, digest, linked, cause, mark, returned and 1, access, 1 if hold else -floor))
                 try:
                     _unless_paused(db)
                 except Paused:

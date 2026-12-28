@@ -774,19 +774,19 @@ def _check_clock(manifest, acknowledged):
                          "다시 실행하십시오.")
 
 
-def _newer_decisions(snapshot_at):
+def _newer_decisions(snapshot_at, *, for_return=False):
     """What nobody can see in the restored data: the decisions made after the backup."""
     try:
         since = f"이 백업은 {_shown_time(datetime.fromisoformat(snapshot_at))}의 기록입니다."
     except (TypeError, ValueError, OverflowError):
         since = "이 백업에는 기준 시각이 기록되어 있지 않습니다. 백업 파일을 만든 시각을 기준으로 삼으십시오."
-    return (f"확인 필요 · {since} 그 뒤에 내린 판정은 불합격을 포함해 이 서버에 없습니다. 판정 통보나 라인 응답을 받는 시스템에 "
+    advice = (f"확인 필요 · {since} 그 뒤에 내린 판정은 불합격을 포함해 이 서버에 없습니다. 판정 통보나 라인 응답을 받는 시스템에 "
             "그 뒤의 판정이 남아 있으면 그 판정이 더 새로운 것입니다. 그때부터 판정한 부품은 그 시스템의 기록으로 확인하십시오. "
             "그 부품의 사진은 이 서버에서 검사를 시작하기 전에 입력 폴더 밖으로 옮기고, 다시 올리거나 라인에서 다시 보내지 마십시오. "
             "이 서버에서 합격으로 나와도 그 시스템의 불합격은 그대로 유효합니다. "
             "복원한 뒤 입력 폴더마다 처음 검사를 시작할 때 이미 들어 있던 사진은 모두 사람의 확인을 기다립니다. "
-            "그 뒤에 복사하거나 이름을 바꿔 넣은 사진 파일은 새 사진으로 보고 판정과 통보를 합니다. "
-            f"이 서버의 시각은 {_shown_time(_now())}입니다. 실제 시각과 다르면 서비스를 시작하지 말고, 시각을 맞춘 뒤 새 폴더에 다시 복원하십시오.")
+            "그 뒤에 복사하거나 이름을 바꿔 넣은 사진 파일은 새 사진으로 보고 판정과 통보를 합니다.")
+    return advice if for_return else advice + " " + restore_notices.clock_notice(_shown_time(_now()))
 
 
 PRETRAINED_CACHE = "PRETRAINED_WEIGHTS_CACHE_DIR"
@@ -1508,6 +1508,8 @@ def backup(root, archive, kind="manual", *, started=None, requested_by=None):
         raise ValueError("백업 기록과 다른 파일 이름을 지정하십시오.")
     if archive.exists():
         raise ValueError("백업 파일이 이미 있습니다. 다른 이름을 지정하십시오.")
+    if archive.parent == root / "backups":
+        _backup_folder(root)  # a first backup, including the documented container command
     _keep_room(root, archive.parent)
     # Persist the start before taking inventory. Forced termination can't run a signal handler.
     record_backup(root, dict(result="unconfirmed", kind=kind, startedAt=started.isoformat()))
@@ -1830,7 +1832,7 @@ def restore_legacy(root, archive_sha256, *, acknowledged=False, for_return=False
         print(
             f"{pid} 열림 · 사진 {item['photos']} · 이름표 {item['labels']} · 모델 {item['models']} · 판정 {item['decisions']}"
         )
-    notices = [*_unreadable_records(root), _newer_decisions(None), *restored_access.told(access), *_reenter(None, dropped)]
+    notices = [*_unreadable_records(root), _newer_decisions(None, for_return=for_return), *restored_access.told(access), *_reenter(None, dropped)]
     _review_pretrained(root, archive_sha256, None, acknowledged, notices)
     return notices
 
@@ -2156,7 +2158,7 @@ def _restore_locked(root, archive, expected_sha256, *, acknowledged=False, earli
                         photos_verified=photos_verified, snapshot_at=snapshot_at, decisions_verified=decisions_verified,
                         stores_verified=altered is not None, newer=newer)
         notices = [*restored_access.told(access), *_reenter(excluded, dropped),
-                   *_unreadable_records(root), _newer_decisions(snapshot_at)]
+                   *_unreadable_records(root), _newer_decisions(snapshot_at, for_return=for_return)]
         if waiting:
             notices.append(f"판정 통보 보관 · 프로젝트 {len(waiting)}개의 새 통보는 주소와 서명 암호를 다시 등록할 때까지 보내지 않고 "
                            "보관하며, 등록하면 차례로 보냅니다. 더 이상 통보하지 않는 프로젝트는 판정 통보 화면에서 통보를 끝내십시오.")

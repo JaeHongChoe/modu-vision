@@ -1,4 +1,5 @@
 from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -195,11 +196,12 @@ def test_large_replay_reads_one_photo_at_a_time(tmp_path):
 
 def test_one_record_that_is_no_text_does_not_stop_the_comparison(tmp_path):
     (tmp_path / "v2").mkdir()
-    good = json.dumps(dict(decisionId="line-2", name="part.png", modelId="old", modelVerdict="OK", verdict="합격", photoHash="d"))
+    digest = hashlib.sha256(b"synthetic").hexdigest()
+    good = json.dumps(dict(decisionId="line-2", name="part.png", modelId="old", modelVerdict="OK", verdict="합격", photoHash=digest))
     with sqlite3.connect(tmp_path / "v2" / "line-decisions.sqlite") as db:
         db.execute("create table decisions(id text primary key,at text,body text)")
         db.execute("create table field_images(digest text,data blob)")
-        db.execute("insert into field_images values('d',?)", (b"synthetic",))
+        db.execute("insert into field_images values(?,?)", (digest, b"synthetic"))
         db.execute("insert into decisions values('line-1','1',cast(? as text))", (b'{"name": "\xff"}',))
         db.execute("insert into decisions values('line-2','2',?)", (good,))
     reports = []

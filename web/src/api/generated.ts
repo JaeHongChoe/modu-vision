@@ -61,6 +61,7 @@ export type AddedRange = {
 };
 
 export type AdminSummary = {
+  writeRestriction?: "applied" | "unrestricted" | "disabled" | "unknown";
   users?: UsersOverview | null;
   storage: StorageOverview;
   backup: BackupOverview;
@@ -413,6 +414,7 @@ export type BackupOverview = {
   teamInstall: boolean;
   lastSuccessAt?: string | null;
   lastSuccessAhead?: boolean;
+  lastWarnings?: Array<BackupWarning>;
   lastArchive?: string | null;
   lastArchiveSha256?: string | null;
   sameFileSystem?: boolean | null;
@@ -5192,6 +5194,7 @@ export type RestoredKey = {
 export type RestoredPass = {
   decisionId: string;
   name?: string | null;
+  line?: boolean;
 };
 
 export type RestoredPasses = {

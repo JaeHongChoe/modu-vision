@@ -119,7 +119,7 @@ def test_a_volume_that_holds_anything_is_refused_and_a_failed_restore_can_be_rep
         team_restore.restore(volume, good)  # an ordinary folder, even an empty one, as before
     monkeypatch.setattr(team_restore.os.path, "ismount", lambda path: Path(path) == volume)
     (volume / "something").touch()
-    with pytest.raises(ValueError, match="이미 있습니다"):
+    with pytest.raises(ValueError, match="복원 대상에 이미 자료가 있습니다"):
         team_restore.restore(volume, good)
     assert (volume / "something").exists()
     (volume / "something").unlink()

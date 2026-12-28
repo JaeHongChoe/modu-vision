@@ -150,7 +150,8 @@ def test_a_re_check_of_the_backup_that_reads_as_a_pass_is_held(arrived, case):
     _restart(case.project, upgrade=True)
     drain(case)
     with decision_records.connection(case.receiver.directory) as db:
-        assert db.execute("select done,standing from mes.notice_changes").fetchall() == [(1, 0)]
+        assert sorted(db.execute("select change,done,standing from mes.notice_changes")) == sorted(
+            (name, 1, 0) for name in notice_follow.CHANGES)
     assert since(case, before) == [] and numbered(case) == revision
     is_held(case)
     assert all(held_by_receiver(case, **kind) == REJECT for kind in KINDS)
@@ -815,7 +816,8 @@ def test_the_pass_that_waited_still_leaves_as_itself_and_is_not_on_the_list(case
 
 def sorted_photo(case):
     """An inspection that sorts: no class of the project is the good one."""
-    case.api.patch(case.base, json=dict(normalLabel=None)).raise_for_status()
+    from backend.tests.test_api_v2 import seen
+    case.api.patch(case.base, headers=seen(case.api, case.base), json=dict(normalLabel=None)).raise_for_status()
     stand_in(case.monkeypatch, lambda name: dict(prediction="OK", confidence=.99, verdict=None))
     case.run = stand.upload(case.api, case.base, ["part.png"])
     assert terminal(case.api, case.run)["mode"] == "sorting"

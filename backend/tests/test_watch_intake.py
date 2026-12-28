@@ -911,3 +911,27 @@ def test_a_pause_drops_only_the_copy_not_yet_registered(tmp_path, monkeypatch):
             watch.scan(tmp_path, db, folder, options, {".jpg"}, 4096)
         assert [p.name for p in (tmp_path / watch.SPOOL).iterdir()] == [spool]
         assert [r[0] for r in db.execute("select name from arrivals")] == ["first.jpg"]
+
+
+@pytest.mark.parametrize("earlier", [None, 0, -50])
+def test_a_copy_waiting_at_the_time_of_a_restore_stays_held_when_the_watch_stops(tmp_path, earlier):
+    import sqlite3
+    from contextlib import closing
+    from backend.api.v2 import decision_records, restored_passes, watch
+
+    folder, root = tmp_path / "input", tmp_path / "run"
+    folder.mkdir()
+    root.mkdir()
+    (folder / "part.jpg").write_bytes(jpeg())
+    options = dict(watch.Watch(folder="camera", publication="rename").model_dump(), quietSeconds=0)
+    with closing(sqlite3.connect(root / "receipt")) as db:
+        db.row_factory = sqlite3.Row
+        watch.initialize(db)
+        db.execute("create table photos(id integer primary key,name text,result text)")
+        decision_records.attach(db, tmp_path)
+        watch.scan(root, db, folder, options, {".jpg"}, 4096)
+        db.execute("update arrivals set restore_hold=?", (earlier,))
+        db.execute("insert into mes.restored_revision values(1,100)")
+        db.commit()
+        watch.admit_stopped(root, db, options, 4096, None)
+        assert restored_passes.marked(db, "run-1")
