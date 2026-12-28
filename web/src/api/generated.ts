@@ -6360,6 +6360,51 @@ export type UnreadableRequest = {
   photoName?: string | null;
 };
 
+export type UnseenCounts = {
+  missed: number;
+  rejected: number;
+  review: number;
+  bound: string | null;
+};
+
+export type UnseenDifference = {
+  photoId: string;
+  name: string;
+  defect: boolean;
+  answers: {
+    [key: string]: "OK" | "NG" | "REVIEW";
+  };
+};
+
+export type UnseenPreview = {
+  revision: string;
+  good: number;
+  defects: number;
+  minimum: number;
+  excluded: {
+    [key: string]: number;
+  };
+  processingFailed: Array<string>;
+  stale: boolean;
+  result: UnseenResult | null;
+};
+
+export type UnseenReceipt = {
+  revision: string;
+};
+
+export type UnseenRequest = {
+  models: Array<string>;
+  revision: string;
+};
+
+export type UnseenResult = {
+  counts: {
+    [key: string]: UnseenCounts;
+  };
+  differences: Array<UnseenDifference>;
+};
+
 export type UpgradeApproval = {
   by: string;
   at: string;
@@ -8430,6 +8475,40 @@ export interface Operations {
     responses: {
       "200": ComparisonResponse;
       "202": EvaluationPending;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/models/unseen": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      first: string;
+      second: string;
+    };
+    responses: {
+      "200": UnseenPreview;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/models/unseen": {
+    path: {
+      project_id: string;
+    };
+    body: UnseenRequest;
+    responses: {
+      "200": UnseenReceipt;
+      "202": EvaluationPending;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/models/unseen/stop": {
+    path: {
+      project_id: string;
+    };
+    body: UnseenRequest;
+    responses: {
+      "200": UnseenReceipt;
       "422": HTTPValidationError;
     };
   };

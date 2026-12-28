@@ -430,6 +430,7 @@ class Copied:
             patch.setattr(live_copies, "_output", lambda *_: _nested(self.output))
             moved = live_copies._move(dict(project_dir=str(self.project)), row, True)
         live_copies._recorder.submit(lambda: None).result(30)
+        copy_records._writer.submit(lambda: None).result(30)
         return moved
 
 

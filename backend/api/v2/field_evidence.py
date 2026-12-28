@@ -1073,8 +1073,8 @@ def word(row):
             a.get("photoScore") is None or type(a.get("wouldPass")) is not bool)),
         approximate=bool(a.get("approximate", not a["group"])),
         passMiss=miss and (drift or a["stream"] != "held" and (audit or _model_passed(a))),
-        deadline=(a.get("auditDeadline") or a.get("assignedAt", 0) + 86400) if audit else None,
-        assigned=a.get("assignedAt", 0) if audit else None,
+        deadline=field_tally.instant(a.get("auditDeadline") or a.get("assignedAt", 0) + 86400) if audit else None,
+        assigned=field_tally.instant(a.get("assignedAt", 0)) if audit else None,
         changed=(row.get("secondCheckedAt") or changed_at(history) or None) if history else None)
 
 
@@ -1174,7 +1174,7 @@ def received_since(rows, since):
     # adding a view of an old part never supplies a new independent bundle.
     canonical = unified_bundles(rows)
     old = {canonical[row["fieldAssignment"]["bundle"]] for row in rows
-           if row["fieldAssignment"].get("receivedAt", row["fieldAssignment"].get("assignedAt", 0)) < since}
+           if field_tally._received(row) < since}
     return [row for row in rows if canonical[row["fieldAssignment"]["bundle"]] not in old]
 
 
@@ -1289,6 +1289,23 @@ def _behind(db, key, identifier="", missed=False):
                   set missed=max(missed,excluded.missed)""", (key, identifier, int(missed)))
 
 
+def recovered(db):
+    """set_aside writes directly, before save() or any of the indexes are available.
+
+    Capture the old membership before an inspection can replace the placeholder.
+    Look at unresolved entries even after an interrupted start.
+    """
+    for identifier, raw in db.execute("""select d.id,d.body from mes.damaged_decisions x
+            join mes.decisions d on d.id=x.id where x.restored is null and json_valid(d.body)"""):
+        item = json.loads(raw)
+        keys = {key for key, in db.execute("""select key from mes.field_tallies t where exists
+                (select 1 from mes.field_tally_rows r where r.rule=t.rule and r.id=?)""", (identifier,))}
+        if isinstance(item, dict):
+            keys.update(rules_of(db, item.get("fieldAssignment"), item.get("modelId")))
+        for key in keys:
+            _behind(db, key, identifier)
+
+
 def _since(db, key, fallback=None):
     config = db.execute("select config from mes.field_policy where key=?", (key,)).fetchone()
     return (json.loads(config[0]) if config else fallback or {}).get("reentryAt")
@@ -1354,10 +1371,14 @@ def finish(db, *, verify=True):
             behind.setdefault(key, []).append((identifier, missed))
         else:
             rebuild.add(key)
-    keys = evidence_check.keys(db) if verify else set(behind) | rebuild
+    keys = set(behind) | rebuild
     if verify:
+        keys.update(evidence_check.keys(db))
         db.execute("delete from mes.field_tally_delta")
-    before = {key: read(db, key) for key in keys}
+    # A change to one rule can stop another rule for the same model, also on
+    # an inspection-only retry that does not need a new proof.
+    prior = keys | {key for key, in db.execute("select key from mes.field_policy") if _names_a_model(key)}
+    before = {key: read(db, key) for key in prior}
     current = db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone()
     changed, check = set(), {}
     for key in sorted(keys):

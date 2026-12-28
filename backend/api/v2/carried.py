@@ -100,6 +100,9 @@ LINE_RECOVERED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.
 # A pass of a person on a line record: at each start those are derived again whose own history does not support it.
 LINE_GOOD = ("json_extract(body,'$.source')='api' and json_extract(body,'$.humanVerdict')='OK' "
              "and json_extract(body,'$.verdict')='합격'")
+# Only an inspected photo with a person's word can be missing from the inspection index.
+INSPECTED = """case when json_valid(body) then json_extract(body,'$.source') in ('run','watch')
+               and json_extract(body,'$.humanVerdict') is not null end"""
 # Every photo record that still says it took a pass over from another record (``end_carried_passes``).
 PHOTO_REPEAT = ("json_extract(body,'$.source') in ('run','watch') and json_extract(body,'$.decisionSourceRun') is not null "
                 "and json_extract(body,'$.verdict') not in ('불합격','재검')")
@@ -132,6 +135,8 @@ CHECK_RUNNING = "upgrade_check_running"
 CHECK_MESSAGE = ("업그레이드 확인을 진행하는 중입니다. 이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다 "
                  "(검사 기록 {done}/{total}건). 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않습니다. "
                  "잠시 뒤 다시 시도하십시오.")
+START_MESSAGE = ("서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. "
+                 "확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.")
 CHECK_FAILED = "upgrade_check_failed"
 CHECK_FAILED_MESSAGE = ("이 프로젝트의 검사 기록과 판정을 대조하지 못했습니다. 대조를 마칠 때까지 검사와 판정을 표시하지 않습니다. "
                         "잠시 뒤 다시 시도하고, 계속되면 서버 관리자에게 알리십시오.")
@@ -219,9 +224,7 @@ def schema(db):
             db.execute(f"create index if not exists mes.decisions_line_rejected on decisions(id) where {LINE_REJECTED}")
             db.execute(f"create index if not exists mes.decisions_line_recovered on decisions(id) where {LINE_RECOVERED}")
             db.execute(f"create index if not exists mes.decisions_line_good on decisions(id) where {LINE_GOOD}")
-            db.execute("""create index if not exists mes.decisions_inspected on decisions(id)
-                where json_extract(case when json_valid(body) then body end,'$.source') in ('run','watch')
-                  and json_extract(case when json_valid(body) then body end,'$.humanVerdict') is not null""")
+            db.execute(f"create index if not exists mes.decisions_inspected_words on decisions(id) where {INSPECTED}")
             db.execute(f"create index if not exists mes.decisions_photo_repeat on decisions(id) where {PHOTO_REPEAT}")
         except sqlite3.OperationalError:
             # A record that cannot be read as JSON. The same records are then found by reading them all.
@@ -2363,7 +2366,7 @@ def require_compared(project):
 
 def _refuse():
     state = dict(done=0, total=0)
-    raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state), details=state)
+    raise ApiV2Error(503, CHECK_RUNNING, START_MESSAGE, details=state)
 
 
 def _require_for_pass(db, item):
@@ -2449,7 +2452,7 @@ def require_ready(project, *, named=False, line=False):
         from .lifecycle import DISK_MESSAGE
         raise ApiV2Error(507, "disk_nearly_full", DISK_MESSAGE) from exc
     if state:
-        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state),
+        raise ApiV2Error(503, CHECK_RUNNING, CHECK_MESSAGE.format(**state) if state["total"] else START_MESSAGE,
                          details=dict(state, project=project["id"]) if named else state)
     if isinstance(exc, ApiV2Error):
         raise exc
@@ -2515,6 +2518,7 @@ def ensure(project, *, stop=None, announce=False):
                 gaps = ()
                 if (store.v2_dir(project) / decision_records.FILE).is_file():
                     with decision_records.connection(store.v2_dir(project)) as db:
+                        decision_records.field_evidence.recovered(db)
                         gaps = index_gaps(db, deleted) | (_not_entered(db, state) - set(deleted))
                 pending = None
                 try:
@@ -2575,11 +2579,9 @@ def index_gaps(db, deleted=()):
     pictures of a photo (JR2); a ledger row that could not be read is
     not written again yet, or a reject cannot be linked to its picture yet (``record_recovery``). One pass over the
     ledger. A record that cannot be read says nothing here: ``record_recovery.set_aside`` named its inspection."""
-    found = {run for (run,) in db.execute("""
+    found = {run for (run,) in db.execute(f"""
         select distinct json_extract(d.body,'$.runId')
-        from (select case when json_valid(body) then body end as body from mes.decisions) d
-        where json_extract(d.body,'$.source') in ('run','watch')
-          and json_extract(d.body,'$.humanVerdict') is not null
+        from mes.decisions d where {INSPECTED}
           and json_extract(d.body,'$.decisionSourceRun') is null
           and json_extract(d.body,'$.verdict') != '재검'
           and (coalesce(json_type(d.body,'$.overrideHistory'),'null')='null' or json_extract(d.body,'$.overrideHistory')='[]'
@@ -2898,6 +2900,12 @@ def start_check(project, *, stop=None, wait=None):
     reading. The service then starts without waiting for it, and the project answers ``require_ready``
     until the thread ends. What the comparison raised is raised here, and kept in ``failure`` of the thread: a project
     whose records cannot be compared did not start."""
+    from . import evidence_check
+    folder = store.v2_dir(project)
+    previous = evidence_check.proof_thread(folder)
+    if previous and previous.stop and previous.stop():
+        # A second service in the same process must resume the interrupted proof.
+        ask_again(folder, "ledger")
     left = threading.Event()
     key = _key(project)
     with _guard:

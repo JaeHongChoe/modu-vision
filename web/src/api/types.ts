@@ -14,6 +14,8 @@ import type {
   InputIssues,
   InputIssueSample,
   LabelQueue,
+  UnseenPreview,
+  UnseenRequest,
 } from './generated';
 import type { ProjectAccessApi } from './projectAccess';
 import type { SmallestDefectApi } from './smallestDefect';
@@ -1210,6 +1212,16 @@ export interface Api {
   startSearch(projectId: string, input: SearchInput, key: string): Promise<SearchJob>;
   getSearch(projectId: string, searchId: string): Promise<SearchJob>;
   cancelSearch(projectId: string, searchId: string): Promise<SearchJob>;
+  /** 현재 이름표로 비교한 참고용 결과. 운영 모델의 평가 기록과 분리합니다. */
+  readonly unseen?: {
+    preview(projectId: string, models: string[]): Promise<UnseenPreview>;
+    compare(
+      projectId: string,
+      body: UnseenRequest,
+      wait: (stage: EvaluationStage) => void,
+    ): Promise<unknown>;
+    stop(projectId: string, body: UnseenRequest): Promise<unknown>;
+  };
   /**
    * 모델 비교. 큰 프로젝트는 서버가 작업으로 넘기므로(202) 기다리는 동안 onWait로 단계를 알린다.
    * 시험 사진 구성이 다르면 ApiError('different_split').

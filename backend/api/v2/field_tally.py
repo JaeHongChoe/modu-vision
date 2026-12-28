@@ -80,6 +80,7 @@ def _place(row):
 
 def drop(db, key):
     if found := db.execute("select rule from mes.field_tallies where key=?", (key,)).fetchone():
+        _delta(db, found[0], 0, "{}", 0)   # the rule number can be reused by the replacement
         for table in TABLES:
             db.execute(f"delete from mes.{table} where rule=?", found)
 
@@ -153,9 +154,16 @@ def build(db, key, since, rows, *, stream=False):
     return _totals(db, rule, sums, since)
 
 
+def instant(value):
+    """Use the same SQLite-representable time for the definition and its stored parts."""
+    if type(value) is int and not -(2**63) <= value < 2**63:
+        return float(max(-1e300, min(1e300, value)))
+    return value
+
+
 def _received(row):
     a = row["fieldAssignment"]
-    return a.get("receivedAt", a.get("assignedAt", 0))
+    return instant(a.get("receivedAt", a.get("assignedAt", 0)))
 
 
 def _next(db, space):

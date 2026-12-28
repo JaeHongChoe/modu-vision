@@ -5955,6 +5955,51 @@ export type UnreadableRequest = {
   photoName?: string | null;
 };
 
+export type UnseenCounts = {
+  missed: number;
+  rejected: number;
+  review: number;
+  bound: string | null;
+};
+
+export type UnseenDifference = {
+  photoId: string;
+  name: string;
+  defect: boolean;
+  answers: {
+    [key: string]: "OK" | "NG" | "REVIEW";
+  };
+};
+
+export type UnseenPreview = {
+  revision: string;
+  good: number;
+  defects: number;
+  minimum: number;
+  excluded: {
+    [key: string]: number;
+  };
+  processingFailed: Array<string>;
+  stale: boolean;
+  result: UnseenResult | null;
+};
+
+export type UnseenReceipt = {
+  revision: string;
+};
+
+export type UnseenRequest = {
+  models: Array<string>;
+  revision: string;
+};
+
+export type UnseenResult = {
+  counts: {
+    [key: string]: UnseenCounts;
+  };
+  differences: Array<UnseenDifference>;
+};
+
 export type UpdateRow = {
   image_path: string;
   state: "pending" | "running" | "OK" | "NG" | "REVIEW" | "error" | "skipped";
@@ -6578,6 +6623,8 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineSettlement;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettingsChange;
   "POST /api/v2/projects/{project_id}/models/compare": Comparison;
+  "POST /api/v2/projects/{project_id}/models/unseen": UnseenRequest;
+  "POST /api/v2/projects/{project_id}/models/unseen/stop": UnseenRequest;
   "PATCH /api/v2/projects/{project_id}/models/{model_id}": ModelDescription;
   "PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration": ApplyRequest;
   "POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks": CheckRequest;
@@ -6991,6 +7038,9 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettings;
   "GET /api/v2/projects/{project_id}/line-originals/{decision_id}": LineOriginal;
   "GET /api/v2/projects/{project_id}/line-response": LineResponse;
+  "GET /api/v2/projects/{project_id}/models/unseen": UnseenPreview;
+  "POST /api/v2/projects/{project_id}/models/unseen": UnseenReceipt;
+  "POST /api/v2/projects/{project_id}/models/unseen/stop": UnseenReceipt;
   "DELETE /api/v2/projects/{project_id}/models/{model_id}": DeletedModel;
   "GET /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;
   "PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;

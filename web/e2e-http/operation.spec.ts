@@ -1038,7 +1038,7 @@ test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지�
   await compare.first().check();
   await compare.last().check();
   await expect(models.getByRole('button', { name: '선택한 모델 비교' })).toBeDisabled();
-  await expect(models.getByText('비교 묶음이 다른 모델은 함께 비교할 수 없습니다.')).toBeVisible();
+  await expect(models.getByTestId('unseen')).toContainText('두 모델이 학습하지 않은 사진');
   await models.getByRole('button', { name: '운영 모델로 지정…' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('columnheader', { name: '지금 운영 모델' })).toBeVisible();

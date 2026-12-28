@@ -11,13 +11,15 @@ test('업그레이드 확인 중인 프로젝트는 머리글에 진행 정도�
     name: '업그레이드 확인 안내',
     task: 'classification',
   });
-  const check = { running: true, done: 2 };
+  const check = { running: true, done: 0, total: 0 };
+  const starting =
+    '서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. 확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.';
   await page.route(new RegExp(`/api/v2/projects/${id}(/|\\?|$)`), async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/start-check'))
       return route.fulfill({
         json: check.running
-          ? { running: true, done: check.done, total: 7 }
+          ? check
           : { running: false, done: null, total: null },
       });
     if (check.running)
@@ -25,15 +27,21 @@ test('업그레이드 확인 중인 프로젝트는 머리글에 진행 정도�
         status: 503,
         json: {
           code: 'upgrade_check_running',
-          message:
-            '업그레이드 확인을 진행하는 중입니다. 이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다 (검사 기록 2/7건). 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.',
-          details: { done: 2, total: 7 },
+          message: check.total
+            ? '업그레이드 확인을 진행하는 중입니다. 이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다 (검사 기록 2/7건). 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.'
+            : starting,
+          details: { done: check.done, total: check.total },
         },
       });
     return route.continue();
   });
 
   await page.goto(`/p/${id}/data`);
+  const early = page.getByRole('status').filter({ hasText: starting });
+  await expect(early).toHaveText(starting);
+  await expect(early.getByRole('progressbar')).toHaveCount(0);
+  check.total = 7;
+  check.done = 2;
   const notice = page
     .getByRole('status')
     .filter({ hasText: '업그레이드 확인을 진행하는 중입니다.' });

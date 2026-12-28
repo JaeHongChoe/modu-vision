@@ -1,7 +1,8 @@
 """Compare the stored sample count with its inputs, without holding up new decisions.
 
 The sources and the kept rows are merged in id order. Each slice sees a single
-read transaction, closed before the reader rests. A normal write preserves the invariant for everything it touches.
+read transaction, closed before the reader rests. A normal write preserves the
+invariant for everything it touches.
 Only a difference still present on the writing connection is repaired.
 """
 from contextlib import closing
@@ -15,7 +16,7 @@ import threading
 import time
 from weakref import WeakValueDictionary
 
-from . import field_evidence as evidence, field_tally as tally, stored_values
+from . import field_evidence as evidence, field_tally as tally, record_wait, stored_values
 
 INLINE = 5_000
 SLICE = .040   # leave room for closing the cursors and transaction
@@ -70,12 +71,20 @@ def belongs(db, key, identifier):
                            (identifier, key, json.loads(key)[0])).fetchone())
 
 
-def _rows(db, rules, after, exact=False):
+def _rows(db, rules, after, exact=False, *, inline=False):
     """Interleave rules to share the existing id index. No sort or separate pass over the decisions per rule."""
     op = "=" if exact else ">"
 
     def decisions():
-        for raw, _, identifier in db.execute(f"select {evidence._READ} where id{op}? and json_valid(body) order by id", (after,)):
+        # A large inspection ledger may have only a handful of sampling records.
+        # Only materialize this set of ids when large() has bounded its size.
+        candidates = f"""and id in (
+            select id from mes.decisions indexed by field_records
+            where json_extract(body,'$.fieldAssignment.key') is not null
+            union all select id from mes.decisions indexed by field_no_rule where {evidence._UNNAMED}
+        )""" if inline else ""
+        query = f"select {evidence._READ} where id{op}? {candidates} and json_valid(body) order by id"
+        for raw, _, identifier in db.execute(query, (after,)):
             yield identifier, None, raw
 
     def members(key, rule):
@@ -151,7 +160,7 @@ def _unit(db, unit, *, repair=False):
             db.execute("delete from mes.field_tally_units where unit=?", (unit,))
             if expected:
                 db.execute("insert into mes.field_tally_units values(?,?,?,?,?,?,?,?,?,?,?,?,?)", expected)
-        return True
+        return not repair   # no link moved, so continue at the next unit
     return False
 
 
@@ -169,9 +178,9 @@ def _repair(db, rules, identifier, units):
     return False
 
 
-def _slice(db, rules, units, after):
+def _slice(db, rules, units, after, *, inline=False):
     end = time.monotonic() + SLICE
-    rows = ((unit, _unit(db, unit)) for unit in _unit_ids(db, after)) if units else _rows(db, rules, after)
+    rows = ((unit, _unit(db, unit)) for unit in _unit_ids(db, after)) if units else _rows(db, rules, after, inline=inline)
     for pos, different in rows:
         if different or time.monotonic() >= end:
             return pos, bool(different)
@@ -187,6 +196,8 @@ def _sum(db, totals, last, mark, *, final=False):
     end = time.monotonic() + SLICE
     for mark, rule, unit, raw, sign in db.execute(
             "select rowid,* from mes.field_tally_delta where rowid>? order by rowid", (mark,)):
+        if not sign:
+            raise Rebuilt
         if rule in totals and unit <= last:
             tally._add(totals[rule], json.loads(raw), sign)
     for last, rule, raw in db.execute("select unit,rule,sums from mes.field_tally_units where unit>? order by unit", (last,)):
@@ -197,6 +208,32 @@ def _sum(db, totals, last, mark, *, final=False):
     return last, mark, True
 
 
+class Rebuilt(Exception):
+    """A valid replacement needs a fresh comparison, not a project restart."""
+
+
+class MissingParts(Exception):
+    """Only the startup conversion can rebuild absent or obsolete parts."""
+
+
+class Cancelled(Exception):
+    pass
+
+
+def _rules(db):
+    tables = {row[0] for row in db.execute("select name from mes.sqlite_master where type='table'")}
+    if not set(tally.TABLES) <= tables or "field_repairs" not in tables or not db.execute(
+            "select 1 from mes.field_repairs where name='unit_receipts'").fetchone():
+        raise MissingParts
+    result = {}
+    for key in keys(db):
+        row = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
+        if not row or not current(row[1]):
+            raise MissingParts
+        result[key] = row[0]
+    return result
+
+
 def _summary(db, rules, totals, *, repair):
     before = {key: evidence.read(db, key) for key in rules}
     changed = set()
@@ -205,7 +242,9 @@ def _summary(db, rules, totals, *, repair):
         value = tally._totals(db, rule, totals[rule], since)
         raw = db.execute("select since,sums from mes.field_tallies where rule=? and key=?", (rule, key)).fetchone()
         if not raw:
-            raise RuntimeError("A sample rule was rebuilt during comparison")
+            raise Rebuilt
+        if not current(raw[1]):
+            raise MissingParts
         if raw[0] != since or json.loads(raw[1]) != totals[rule]:
             if not repair:
                 return True
@@ -226,7 +265,7 @@ def verify_here(db, rules):
     for units in (False, True):
         pos = 0 if units else ""
         while True:
-            pos, different = _slice(db, rules, units, pos)
+            pos, different = _slice(db, rules, units, pos, inline=True)
             if pos is None:
                 break
             if different and _repair(db, rules, pos, units):
@@ -289,71 +328,117 @@ class Proof(threading.Thread):
         return True
 
     def rest(self, start):
-        self.cancel.wait(time.monotonic() - start)
+        duration = time.monotonic() - start
+        if duration > .2:   # a slow disk or a busy retry must not hold up service shutdown
+            self._wait(duration)
+        else:
+            self.cancel.wait(duration)
+
+    def pause(self, seconds):
+        self._wait(seconds)
+
+    def _wait(self, seconds):
+        until = time.monotonic() + seconds
+        while self.active() and (left := until - time.monotonic()) > 0:
+            self.cancel.wait(min(.2, left))
+
+    def transaction(self, db, action, *, write=False):
+        """Retry only this transaction. Neither a failed read nor a failed commit advances a cursor."""
+        delay = .05
+        while self.active():
+            try:
+                with db:
+                    db.execute("begin immediate" if write else "begin")
+                    if write and not self.active():
+                        raise Cancelled
+                    return action()
+            except sqlite3.OperationalError as exc:
+                if not record_wait.busy(exc):
+                    raise
+                self.pause(delay)
+                delay = min(5, delay * 2)
+        raise Cancelled
 
     def check(self, db):
         for units in (False, True):
             pos = 0 if units else ""
-            while self.active():
+            while True:
                 start = time.monotonic()
-                with db:
-                    db.execute("begin")
-                    pos, different = _slice(db, self.rules, units, pos)
+                pos, different = self.transaction(db, lambda: _slice(db, self.rules, units, pos))
                 self.rest(start)
                 if pos is None:
                     break
-                if different and self.active():
+                if different:
                     start = time.monotonic()
-                    with db:
-                        db.execute("begin immediate")
-                        if not self.active():
-                            return False
-                        if _repair(db, self.rules, pos, units):
-                            pos = 0
+                    if self.transaction(db, lambda: _repair(db, self.rules, pos, units), write=True):
+                        pos = 0
                     self.rest(start)
-            else:
-                return False
+
+        def register():
+            # Wait out any writer which could have changed a unit without recording a delta.
+            # The next writer cannot begin until the mark is visible.
+            tally.summing[self.path] = self
+            return db.execute("select coalesce(max(rowid),0) from mes.field_tally_delta").fetchone()[0]
+
+        def advance(final=False):
+            # An exception (including at commit) discards all changes to this slice's totals.
+            updated = {rule: sums.copy() for rule, sums in totals.items()}
+            end, cursor, done = _sum(db, updated, last, mark, final=final)
+            different = done and _summary(db, self.rules, updated, repair=final)
+            return updated, end, cursor, done, different
 
         totals = _empty(self.rules)
-        last = mark = 0
-        tally.summing[self.path] = self
+        last = 0
         try:
-            while self.active():
+            mark = self.transaction(db, register, write=True)
+            while True:
                 start = time.monotonic()
-                with db:
-                    db.execute("begin")
-                    last, mark, done = _sum(db, totals, last, mark)
-                    if done and not _summary(db, self.rules, totals, repair=False):
-                        return True
-                self.rest(start)
-                if done and self.active():
-                    with db:
-                        db.execute("begin immediate")
-                        if not self.active():
-                            return False
-                        _sum(db, totals, last, mark, final=True)
-                        _summary(db, self.rules, totals, repair=True)
+                totals, last, mark, done, different = self.transaction(db, advance)
+                if done and not different:
                     return True
-            return False
+                self.rest(start)
+                if done:
+                    self.transaction(db, lambda: advance(True), write=True)
+                    return True
         finally:
             if tally.summing.get(self.path) is self:
                 del tally.summing[self.path]
 
     def run(self):
-        from . import carried, record_recovery
-        try:
-            with closing(sqlite3.connect(":memory:", uri=True, timeout=.5)) as db:
-                record_recovery.as_text(db, self.directory)
-                db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
-                if not self.check(db) or not self.active():
-                    if not self.cancel.is_set():
-                        carried.ask_again(self.directory, "ledger")
+        from . import carried, decision_records, record_recovery
+
+        refresh, delay, opening = False, 60, .05
+        while self.active():
+            try:
+                with closing(sqlite3.connect(":memory:", uri=True, timeout=.5)) as db:
+                    record_recovery.as_text(db, self.directory)
+                    db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
+                    if refresh:
+                        self.rules = self.transaction(db, lambda: _rules(db))
+                    if self.check(db) and self.active():
+                        with _lock:
+                            if _jobs.get(self.path) is self:
+                                del _jobs[self.path]
                     return
-                with _lock:
-                    if _jobs.get(self.path) is self:
-                        del _jobs[self.path]
-        except Exception as exc:
-            self.failure = exc
-            logging.getLogger(__name__).exception("Sample counts could not be checked")
-            if self.active():
-                carried.ask_again(self.directory, "ledger")
+            except Cancelled:
+                return
+            except MissingParts:
+                if self.active():
+                    decision_records.forget(self.directory)
+                    carried.ask_again(self.directory, "ledger")
+                return
+            except Rebuilt:
+                refresh = True
+                self.pause(1)
+            except Exception as exc:
+                if not self.active():
+                    return
+                if record_wait.busy(exc):  # even attaching the file may have to wait
+                    self.pause(opening)
+                    opening = min(5, opening * 2)
+                    continue
+                refresh = True
+                logging.getLogger(__name__).error("Sample count comparison failed (%s). Retrying in %d s.",
+                                                  type(exc).__name__, delay)
+                self.pause(delay)
+                delay = min(1800, delay * 2)

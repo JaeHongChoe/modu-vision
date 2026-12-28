@@ -397,7 +397,7 @@ for (const [width, height] of SIZES) {
     await expect(picks).toHaveCount(2);
     await picks.first().check();
     await picks.last().check();
-    await expect(page.getByText('비교 묶음이 다른 모델은 함께 비교할 수 없습니다.')).toBeVisible();
+    await expect(page.getByTestId('unseen')).toContainText('두 모델이 학습하지 않은 사진');
     const way = page.getByTestId('compare-fixed-photos');
     await expect(way).toContainText('평가 사진을 고정한 뒤 학습한 모델만 나타납니다.');
     await shot(page, `mixed-${width}`);

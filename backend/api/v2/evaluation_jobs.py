@@ -73,8 +73,8 @@ def status(project, jid):
 class _Work:
     """One evaluation. It gets a receipt as soon as someone stops waiting for it."""
 
-    def __init__(self, project, kind, shared):
-        self.project, self.shared = project, shared
+    def __init__(self, project, kind, shared, ended=None):
+        self.project, self.shared, self.ended = project, shared, ended
         self.future, self.guard, self.polling = Future(), threading.Lock(), False
         self.view = dict(id="eval_" + uuid.uuid4().hex, projectId=project["id"], kind=kind,
                          state="running", stage="waiting")
@@ -110,6 +110,9 @@ class _Work:
                     self.future.set_exception(exc)
 
     def _leave(self, exc):
+        ended, self.ended = self.ended, None   # once, also when the receipt of a finished job cannot be written
+        if ended:
+            ended()
         with _shared_lock:
             if _shared.get(self.shared) is self:
                 del _shared[self.shared]
@@ -147,8 +150,9 @@ _failed = {}
 AGAIN_SECONDS, ASKED_AGAIN_SECONDS = 60, 5
 
 
-def run(project, kind, fn, *args, wait=None):
-    work = _Work(project, kind, None)
+def run(project, kind, fn, *args, wait=None, ended=None):
+    """``ended`` is called before anybody learns that the job is over, also when it failed before ``fn`` began."""
+    work = _Work(project, kind, None, ended)
     _workers.submit(contextvars.copy_context().run, work, fn, args)
     return work.answer(WAIT_SECONDS if wait is None else wait)
 

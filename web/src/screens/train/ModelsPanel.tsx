@@ -1,3 +1,4 @@
+import { UnseenComparison } from './UnseenComparison';
 import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
@@ -87,7 +88,7 @@ export function ModelsPanel({
     pendingNumbers: string[];
     used: boolean;
   } | null>(null);
-  const field = useApi().field;
+  const { field, unseen: unseenApi } = useApi();
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
   // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
@@ -253,6 +254,22 @@ export function ModelsPanel({
       !project.access || project.access.canDesignate ? () => requestDesignation(m) : undefined,
   });
 
+  if (
+    unseenApi &&
+    multiple &&
+    picked.length < 2 &&
+    (project.task === 'goodbad' || project.task === 'anomaly')
+  ) {
+    hint =
+      picked.length === 1
+        ? '다른 묶음에서 하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.'
+        : '비교 묶음이 달라도 두 모델을 선택하면 학습하지 않은 사진을 확인할 수 있습니다.';
+  }
+  const unseen =
+    picked.length === 2 &&
+    (!canCompare ||
+      (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
+    !!unseenApi;
   const comparison = (
     <>
       {multiple && (
@@ -286,7 +303,7 @@ export function ModelsPanel({
               </Button>
             </>
           )}
-          {hint && <span className="small muted">{hint}</span>}
+          {hint && !unseen && <span className="small muted">{hint}</span>}
           {fixedPhotos && (
             <span className="small muted" data-testid="compare-fixed-photos">
               <Link to={operatePath(project.id, 'model/field') + '#compare'}>
@@ -297,6 +314,7 @@ export function ModelsPanel({
           )}
         </div>
       )}
+      {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
         <p ref={focusFeedback} tabIndex={-1} role="status" className="small muted compare-feedback">
           {compare.stage === 'waiting'
@@ -306,7 +324,7 @@ export function ModelsPanel({
               : stageText(null, M.compareSlow)}
         </p>
       )}
-      {compare.isError && (
+      {compare.isError && !unseen && (
         <p ref={focusFeedback} tabIndex={-1} role="alert" className="form-error compare-feedback">
           {compare.error instanceof ApiError ? compare.error.message : M.compareFailed}
         </p>

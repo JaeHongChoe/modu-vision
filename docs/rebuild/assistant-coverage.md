@@ -154,6 +154,9 @@
 | `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
+| `GET /api/v2/projects/{project_id}/models/unseen` | 직접 사용 | read | — | 구성원 | operate | 두 모델이 학습하지 않은 사진의 수와 판정 차이는 담당자가 비교 화면에서 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/models/unseen` | 직접 사용 | compute | — | 구성원 | operate | 두 모델이 학습하지 않은 사진의 수와 판정 차이는 담당자가 비교 화면에서 직접 확인합니다. |
+| `POST /api/v2/projects/{project_id}/models/unseen/stop` | 직접 사용 | compute | — | 구성원 | operate | 두 모델이 학습하지 않은 사진의 수와 판정 차이는 담당자가 비교 화면에서 직접 확인합니다. |
 | `DELETE /api/v2/projects/{project_id}/models/{model_id}` | `delete_model` | destructive | 필수 | 관리자 | manage | — |
 | `PATCH /api/v2/projects/{project_id}/models/{model_id}` | `describe_model` | write | 필수 | 구성원 | operate | — |
 | `GET /api/v2/projects/{project_id}/models/{model_id}/acceleration` | `acceleration_status` | read | — | 구성원 | read | — |
@@ -343,5 +346,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 338개 중 도구 182개.
+전체 341개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

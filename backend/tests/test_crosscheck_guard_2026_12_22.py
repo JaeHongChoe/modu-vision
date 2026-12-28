@@ -20,7 +20,7 @@ from backend.tests.test_review_claude_guard_2026_12_22 import line_records  # no
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_api_v2 import imported, photos
 from backend.tests.test_crosscheck_review_guard_2026_12_20 import known, require
-from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
+from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, stand_in, terminal, upload
 from backend.tests.test_review_pace_2026_12_20 import act, period, second_item
 from backend.tests.test_team_server import ORIGIN, PASSWORD, http_routes, login
 
@@ -114,7 +114,7 @@ class Copy:
         admin = account(app, "admin")
         self.people = {"admin": admin, "inspector": account(app, "member")}
         pid, self.base, project = goodbad(app.state.core, admin, "가림 비교")
-        self.root = Path(project["project_dir"])
+        self.project, self.root = project, Path(project["project_dir"])
         assert tmp in self.root.parents
         for name, role in (("first", "inspector"), ("manager", "manager"), ("member", "inspector")):
             if name == "member":
@@ -161,6 +161,10 @@ class Copy:
         self.people["admin"].put(self.base + "/access/assignment", json=dict(userId=uid, role=role)).raise_for_status()
 
     def reset(self, world, source=None):
+        # On a slow machine a comparison of the records goes on after its request was answered. Without its files it would
+        # fail, and every request of the next seconds would be refused.
+        if running := carried._comparing.get(carried._key(self.project)):
+            running[0].join(60)
         for left in range(40, -1, -1):  # the server's own periodic check may be writing a file right now
             try:
                 shutil.rmtree(self.root)
@@ -171,11 +175,12 @@ class Copy:
                 time.sleep(.05)
         shutil.copytree(source or self.seed, self.root)
         # Another ledger is in place under a running server. It can get the file number of the one before; then only the
-        # first write notices the exchange and is refused once (``carried.require_compared``). Said here instead, so that
-        # the next request compares the records first.
-        folder = store.v2_dir(project_of(self.app.state.core, self.names["project_id"]))
+        # first write notices the exchange and is refused once (``carried.require_compared``). Said here instead, and the
+        # records are compared here, however long it takes: no request below meets a comparison that still runs.
+        folder = store.v2_dir(self.project)
         decision_records.forget(folder)
         carried.ledger_exchanged(folder)
+        carried.ensure(self.project)
         if world == "empty":
             return
         said = decide(self.author, self.run, self.summary, 1, "NG" if world == "undo" else world,

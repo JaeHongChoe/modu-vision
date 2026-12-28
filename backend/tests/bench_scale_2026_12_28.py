@@ -2,7 +2,7 @@
 ROOT must be a new directory. Use separate invocations for independent fixtures.
 8  --records 1000000   project GETs (optional --filter, --after, --exclude, --repeats)
 9  --records 10000 --count 200 or 2000   kept review pictures
-10 --records 100000 or 1000000   startup, index, alerts, copies (--filter start or index)
+10 --records 100000 or 1000000   startup, index, alerts, copies (--filter start, ordinary or index)
 11 model list    12 home    13 --count 200 or 2000   proof before evaluation
 14 follow-up     15 --count 10, 100 or 1000   first read of misses
 16 --count 1000 or 100000   unchanged round and removal
@@ -416,7 +416,9 @@ def line_fixture(mp, ready):
     folder = store.v2_dir(project)
     line = SimpleNamespace(project=project, base="/api/v2/projects/" + project["id"], api=api)
     with decision_records.connection(folder) as db:
-        assert db.execute("select count(*) from mes.decisions where json_extract(body,'$.source')='api'").fetchone()[0] == N
+        size, = db.execute("select count(*) from mes.decisions where json_extract(body,'$.source')='api'").fetchone()
+        # The last concurrent line photo in the baseline can have received a verdict.
+        assert size == N or (FILTER == "ordinary" and size == N + 1)
     # Match seed(): startup finished before the bulk inserts. Part 10 invalidates this mark.
     carried._built.add(str(folder))
     from backend.api.v2 import model_binding
@@ -559,7 +561,94 @@ def line_answer(i):
                          headers={"Authorization": "Bearer " + line.key, "Idempotency-Key": str(i)})
 
 
+def ordinary(mp):
+    """Part 10, timing the whole restart with a populated ledger, from the first call."""
+    import faulthandler
+    from collections import Counter
+    from itertools import count
+    from backend.api.v2 import carried, field_evidence, record_recovery, evidence_check
+    line_fixture(mp, False)
+    ids = count(50000)
+    costs = Counter()
+    def wrap(fn):
+        def clocked(*args, **kw):
+            t = clock()
+            try:
+                return fn(*args, **kw)
+            finally:
+                costs[fn.__name__] += clock() - t
+        return clocked
+    for module, names in [(carried, ['end_carried_passes','index_gaps','_not_entered','_words_that_differ','_restate']),
+                          (record_recovery, ['set_aside']), (field_evidence, ['finish'])]:
+        for name in names:
+            mp.setattr(module, name, wrap(getattr(module, name)))
+
+    def rss():
+        return int(Path('/proc/self/statm').read_text().split()[1]) / 256
+
+    def measure():
+        restart()
+        costs.clear()
+        carried._built.discard(str(folder))
+        sample_load()
+        assert LOAD < 24
+        waits, pages, statuses, verdicts = [], [], Counter(), []
+        loads = [LOAD]
+        done = threading.Event()
+        samples = [rss()]
+        def monitor():
+            while not done.wait(.05):
+                samples.append(rss())
+        def operations():
+            for _ in range(10):
+                elapsed, reply = timed(lambda: line.api.get(line.base+'/operations-status'))
+                pages.append((round(elapsed, 4), reply.status_code))
+        def photos():
+            while not done.is_set() or not waits:
+                faulthandler.dump_traceback_later(.95)
+                elapsed, reply = timed(lambda: line_answer(next(ids)))
+                faulthandler.cancel_dump_traceback_later()
+                waits.append(elapsed)
+                statuses[reply.status_code] += 1
+                if reply.status_code == 200:
+                    verdicts.append(elapsed)
+                loads.append(os.getloadavg()[0])
+                if elapsed > .5:
+                    print('slow', elapsed, reply.status_code, clock()-start, flush=True)
+                done.wait(.25)
+        with ThreadPoolExecutor(3) as pool:
+            mem = pool.submit(monitor)
+            try:
+                start = clock()
+                worker = carried.start_check(line.project, wait=0)
+                lines = pool.submit(photos)
+                if worker:
+                    worker.join()
+                    assert not worker.failure, worker.failure
+                ready = clock()-start
+                print("ready", ready, costs, "load", LOAD)
+                if proof := evidence_check.proof_thread(folder):
+                    page_task = pool.submit(operations)
+                    proof.join()
+                    assert not proof.failure, proof.failure
+                    page_task.result()
+                end = clock()-start
+            finally:
+                done.set()
+            lines.result()
+            mem.result()
+        samples.append(rss())
+        print('MEASURE', N, 'ready', ready, 'proof', end-ready, 'line', max(waits), statuses,
+              'judged', max(verdicts, default=None), 'rss', samples[0], max(samples), samples[-1],
+              'pages', pages, 'load', LOAD, max(loads), os.getloadavg()[0], flush=True)
+
+    for _ in range(4 if REPEATS else 1):
+        measure()
+
+
 def ledger_work(mp):
+    if FILTER == "ordinary":
+        return ordinary(mp)
     from itertools import count
     from collections import Counter
     from backend.api.v2 import carried, field_evidence, operation_trends, live_copies, drift
@@ -614,10 +703,11 @@ def ledger_work(mp):
 
     started = threading.Event()
     finish = field_evidence.finish
-    def measured(db):
+    def measured(db, **kw):
         started.set()
-        elapsed, _ = timed(lambda: finish(db))
+        elapsed, check = timed(lambda: finish(db, **kw))
         show("finish", [elapsed])
+        return check
 
     def start():
         carried.ask_again(folder, "ledger")
@@ -625,6 +715,10 @@ def ledger_work(mp):
         if worker:
             worker.join()
             assert not worker.failure, worker.failure
+        from backend.api.v2 import evidence_check
+        if proof := evidence_check.proof_thread(folder):
+            proof.join()
+            assert not proof.failure, proof.failure
     if FILTER not in ("index", "daily"):
         with patch.object(field_evidence, "finish", measured):
             for attempt in range(3 if REPEATS else 1):
@@ -1059,7 +1153,7 @@ def main():
         with pytest.MonkeyPatch.context() as mp:
             subprocess.run(["uptime"], check=True)
             LOAD = os.getloadavg()[0]
-            NEED_COUNT = bool({4, 5, 6} & set(args.parts))
+            NEED_COUNT = bool({4, 5, 6} & set(args.parts)) or (10 in args.parts and FILTER not in ("index", "daily"))
             if min(args.parts) <= 7:
                 seed(mp, 3 in args.parts, 5 not in args.parts)
             for part in args.parts:

@@ -1,3 +1,4 @@
+import { UnseenComparison } from '../train/UnseenComparison';
 import { ModelReading } from '../result/ModelReading';
 import { recordedPretraining } from '../../domain/denseReading';
 import { usePretrainedNeedsText } from '../../components/PretrainedPath';
@@ -635,6 +636,15 @@ function Body({
               </tbody>
             )}
           </table>
+          {other &&
+            !sorting &&
+            (comparisonNote || project?.task === 'goodbad' || project?.task === 'anomaly') && (
+              <UnseenComparison
+                view="dialog"
+                projectId={projectId}
+                models={[other, preview.modelId]}
+              />
+            )}
           {preview.candidateTraining?.passThreshold != null && (
             <p className="small">
               {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}

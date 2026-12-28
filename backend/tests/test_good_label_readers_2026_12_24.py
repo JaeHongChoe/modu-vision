@@ -9,6 +9,7 @@ NAMES = {"normal_names", "project_normal_classes", "normal_label"}
 CALLERS = {
     "asks the record of misses, or its photos carry the mark of the record": """
         api/v2/automatic_training.py:candidates
+        api/v2/unseen_comparison.py:roles
         api/v2/enhancement_audit.py:cohort
         api/v2/inspection_region.py:evaluation_answers
         api/v2/label_requests.py:_changes_between
