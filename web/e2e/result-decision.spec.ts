@@ -187,3 +187,44 @@ test('운영 모델 지정 창: 숫자와 한 줄 판정이 먼저, 자세한 �
   await expect(needed).toHaveCount(0);
   await expect(dialog).toBeVisible();
 });
+
+test('운영 모델 유무와 관계없이 지정 사유와 단추가 긴 표와 따로 보인다', async ({ page }) => {
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const operating of [true, false]) {
+      await page.goto(
+        operating
+          ? '/p/recent-screw/operate/model?fake=fast&record=turned-checking'
+          : '/p/sample-detection/result?fake=fast&record=dense-moderate,saved-evaluation',
+      );
+      await page.getByRole('button', { name: '운영 모델로 지정…', exact: true }).first().click();
+      const dialog = page.getByRole('alertdialog');
+      const field = dialog.getByLabel('지정 사유 (필수)');
+      const label = dialog.locator('label', { hasText: '지정 사유 (필수)' });
+      const confirm = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+      await expect(dialog.getByRole('columnheader', { name: /지금 운영 모델/ })).toHaveCount(
+        operating ? 1 : 0,
+      );
+      const visible = async () => {
+        for (const part of [label, field, confirm]) await expect(part).toBeInViewport({ ratio: 1 });
+        const box = (await field.boundingBox())!;
+        expect(box.y + box.height).toBeLessThanOrEqual(
+          (await dialog.locator('.modal-acts').boundingBox())!.y,
+        );
+      };
+      await visible();
+      await expect(confirm).toBeDisabled();
+      await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
+      await dialog.getByTestId('routing-forecast').scrollIntoViewIfNeeded();
+      await visible();
+      await dialog.getByText('지정 사유를 두 글자 이상 적으십시오.').click();
+      await expect(field).toBeFocused();
+      await field.fill('확인');
+      await expect(confirm).toBeEnabled();
+      await visible();
+    }
+  }
+});

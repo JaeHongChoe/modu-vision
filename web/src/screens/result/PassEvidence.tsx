@@ -266,7 +266,7 @@ export function PassEvidencePanel({
               title={
                 e.reason === 'label_added_after_training'
                   ? holdAdvice(e.reason)
-                  : lineRetrain?.advice ?? ACTION[action].after
+                  : (lineRetrain?.advice ?? ACTION[action].after)
               }
             >
               {ACTION[action].label}
@@ -678,7 +678,11 @@ function ProjectHeldFromDetail({
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string, remedy?: CutoffRemedy, passLine?: PassEvidence['passLine']): string {
+export function refusalReason(
+  reason: string,
+  remedy?: CutoffRemedy,
+  passLine?: PassEvidence['passLine'],
+): string {
   if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
   const refusal = M.actions.releaseRefused;
   if (passLine) return `${passLine.advice} ${refusal.other}`;

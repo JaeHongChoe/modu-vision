@@ -500,7 +500,6 @@ def append(db, project, state, counts):
     totals = counts.pop("_label_splits", {})
     is_classification = project["task"] == "classification"
     labeled = sum(bool(p["label"]) for p in photos.values())
-    labeled = sum(bool(p["label"]) for p in photos.values())
     linked = _linked(db, photos)
     known = {p["sha256"] for p in linked.values()}
     for photo in photos.values():

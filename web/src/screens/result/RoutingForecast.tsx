@@ -263,6 +263,7 @@ export function ForecastView({
       </p>
     ) : null;
   const compact = variant === 'dialog';
+  const rotated = f.holdReason === 'rotated_pass_not_offered';
   const stored = f.stored;
   const field = f.field;
   const fastest =
@@ -278,6 +279,12 @@ export function ForecastView({
       <h3 id={titleId} className="h4">
         {M.title}
       </h3>
+      {rotated && (
+        <p className="small">
+          <strong>{holdNotice}</strong>
+        </p>
+      )}
+      {compact && designationBlocked && <p className="small">{designationBlocked}</p>}
       {orientationNote && <p className="routing-daily">{orientationNote}</p>}
       {regionNote ? (
         <p className="routing-daily">{regionNote}</p>
@@ -332,7 +339,7 @@ export function ForecastView({
           {allBySampling ? M.samplingInherited : M.sampleSetting(f.auditPercent)}
         </p>
       )}
-      {holdNotice && (
+      {holdNotice && !rotated && (
         <p className="small">
           <strong>{holdNotice}</strong>
           {/* 결과 확인에서는 근거 보기가 이 문장을 말한다 */}

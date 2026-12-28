@@ -340,3 +340,17 @@ def test_reference_waits_for_the_same_models_check(prepared, seeded, monkeypatch
     assert orientation.idle(60)
     updated = store.metadata(project)[0][drift_watch.REFERENCE]
     assert updated["notes"] == [] and updated["score"]["m"] == updated["calls"]["m"] == 1
+
+
+def test_report_keeps_a_split_change_visible_while_orientation_is_open(prepared, seeded, monkeypatch):
+    from backend.api.v2 import report_first_page
+
+    _, project, _ = prepared
+    fast_model_from_before(project)
+    changed = dict(word="있음", change=dict(count=2, added=0, removed=0, edited=2, splitOnly=2),
+                   evaluated=0, again=None, changed=True)
+    monkeypatch.setattr(report_first_page, "since_training", lambda *_: changed)
+    report = report_of(seeded[0], project)
+    first = dict(report[0].rows)
+    assert first["데이터 변경"] == "있음" and first["놓친 불량"] == "방향 확인 중"
+    assert "사진 2장의 학습·평가 배정만 바뀌었습니다." in dict(report.cover.rows())["학습 후 변경"]

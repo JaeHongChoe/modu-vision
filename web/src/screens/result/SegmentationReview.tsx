@@ -1,3 +1,4 @@
+import { REGION_MATCH_IOU } from '../../api/generated';
 import { JudgeError } from './JudgeError';
 import { useNamedModel, useResultModel } from './useResultModel';
 import { permission } from '../../messages.access';
@@ -367,6 +368,7 @@ export function SegmentationSummary({
             </PageHeading>
           </>
         )}
+        <p className="small muted">{M.regionMatch(REGION_MATCH_IOU * 100)}</p>
         {!w && facts.recallFirstSorting && (
           <p>{W.sorting(facts.recallFirstSorting, 'segmentation')}</p>
         )}

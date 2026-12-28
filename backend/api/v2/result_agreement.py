@@ -87,12 +87,19 @@ def _detection(result):
                   == Counter(box["cls"] for row in rows for box in row.get(key) or ()), f"{key} boxes")
     lost = [row for row in rows if row.get("missed")]
     _named(lost)
-    defects, hit, scores = (result.get(key) for key in ("defectivePhotos", "photosWithMatchedDefect", "validationScores"))
+    defects, hit = result.get("defectivePhotos"), result.get("photosWithMatchedDefect")
     if type(defects) is type(hit) is int:  # No box of these photos was found, so each of them has a row.
         _must(0 <= defects - hit <= len(lost), "photos without a found defect")
-    if scores is not None:
-        _told(result, dict(totalPhotos=len(scores), defectivePhotos=sum(bool(row[0]) for row in scores)),
-              "totalPhotos", "defectivePhotos")
+    if "validationScores" in result or "testScores" in result or "validation" in result:
+        from .localization_gate import shown_scores, validation_part
+        test = result.get("split") == "test"
+        _must("validationScores" in result and test == ("testScores" in result) == ("validation" in result), "cohorts")
+        if test:
+            _must(result["validation"].get("split") == "val", "selection split")
+        for part in ([result, validation_part(result)] if test else [result]):
+            scores = shown_scores(part)
+            _told(part, dict(totalPhotos=len(scores), defectivePhotos=sum(bool(row[0]) for row in scores)),
+                  "totalPhotos", "defectivePhotos")
 
 
 def segmented(row):
@@ -131,6 +138,9 @@ def _segmentation(result):
                              falsePasses=sum(row.get("verdictAtThreshold") == "OK" for row in defects)),
               "defectiveValidationPhotos", "falsePasses")
     if recall := (result.get("validationRecall") or {}).get("photo"):
+        # Pass evidence always describes validation. Recall describes the displayed cohort.
+        if result.get("split") == "test":
+            defects = [row for row in rows if row["defective"] and row.get("split") == "test"]
         _told(recall, dict(total=len(defects), hit=sum(any(c["found"] for c in (row.get("perClass") or {}).values()) for row in defects)),
               "total", "hit")
 

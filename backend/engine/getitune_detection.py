@@ -269,6 +269,12 @@ class Detector:
     def _recipe(self):
         return json.loads((self.root / INPUT).read_text(encoding="utf-8"))
 
+    def evaluation_rows(self, cohort):
+        """Only the list frozen before fitting can identify the photos of either cohort."""
+        recipe = self._recipe()
+        rows = recipe.get("heldOutRows", []) if cohort == "test" else recipe["rows"]
+        return dict(recipe, rows=[row for row in rows if row[2] == cohort])
+
     def finish_evaluation(self):
         """The evaluation at the model's own threshold, made and kept when there is none yet."""
         return self.saved_evaluation(finish=True)
@@ -295,10 +301,7 @@ class Detector:
         classes = self.meta["classes"]
         counts = {c: dict(found=0, missed=0, false=0) for c in classes}
         mistakes = []
-        stored = self._recipe()
-        if cohort == "test":
-            stored = dict(stored, rows=stored.get("heldOutRows", []))
-        recipe = training_files.recipe(self.project["project_dir"], stored, (cohort,))
+        recipe = training_files.recipe(self.project["project_dir"], self.evaluation_rows(cohort), (cohort,))
         rows = recipe["rows"]
         from backend.api.v2.model_manifests import prove
         prove(self.project, self.root.name, [(row[0], row[3], row[4]) for row in rows], recipe.get("snapshotDigests"))

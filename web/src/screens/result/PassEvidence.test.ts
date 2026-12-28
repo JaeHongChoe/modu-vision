@@ -35,9 +35,9 @@ it('자동 합격 예외를 허용하지 않는 이유와 해결 경로를 설�
   const advice =
     '‘분류 경량형’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않습니다. 학습 설정에서 ‘빠른 분류’를 선택해 다시 학습하십시오.';
   const line = { cause: 'model_kind' as const, retrain: true, advice };
-  expect(refusalReason('no_training_pass_cutoff', line)).toContain(advice);
+  expect(refusalReason('no_training_pass_cutoff', undefined, line)).toContain(advice);
   for (const text of [
-    refusalReason('no_training_pass_cutoff', line),
+    refusalReason('no_training_pass_cutoff', undefined, line),
     refusalReason('no_training_pass_cutoff'),
     M.summary.held.no_training_pass_cutoff,
     M.reason.no_training_pass_cutoff,

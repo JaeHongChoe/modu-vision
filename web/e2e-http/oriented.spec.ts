@@ -398,7 +398,11 @@ test('회전 박스: 그리고 돌리고 머리 방향을 정하고, 내보내�
     dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
   ).toBeDisabled();
   await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
-  await expect(dialog.getByTestId('routing-forecast')).toContainText('사전 학습을 지원하지 않아');
+  const forecast = dialog.getByTestId('routing-forecast');
+  await expect(forecast).toContainText('사전 학습을 지원하지 않아');
+  await expect(forecast.locator('p').first()).toContainText(
+    '회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.',
+  );
   await expect(dialog).not.toContainText(/가장 빠른 방법|사유를 적으십시오|파일을 등록한 뒤/);
   expect(errors).toEqual([]);
 });

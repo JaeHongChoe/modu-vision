@@ -663,7 +663,7 @@ export const board = {
       ? '새 검사에는 변경한 양품 이름표를 적용하며 다른 종류는 모두 불량으로 봅니다. 학습한 종류에 이 이름표가 없으면 합격과 불합격을 판정하지 않습니다. '
       : '새 검사에서는 종류만 분류하고 합격과 불합격을 판정하지 않습니다. ') +
     '실시간 검사를 사용 중이면 변경 뒤 검사 상태를 확인하십시오.',
-  splitNote: '학습용과 검증용 분할은 자동으로 수행됩니다.',
+  splitNote: '학습·검증·시험에 쓸 사진을 자동으로 나눕니다.',
   next: '다음: 학습',
   trainingActive: '이번 학습에는 시작할 때 저장한 사진과 이름표를 사용합니다.',
   trainingRestricted: '학습 권한 필요',
@@ -2491,6 +2491,8 @@ export const segResult = {
   validationOvercalls: (n: number) => `과검출 ${num(n)}장`,
   validationOvercallScope: (n: number) => `검증 양품 ${num(n)}장 중 불합격으로 판정한 수입니다.`,
   validationNoReal: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
+  regionMatch: (percent: number) =>
+    `정답과 예측 영역을 합친 넓이 중 겹치는 부분이 ${num(percent)}% 이상이면 불량 영역을 찾은 것으로 셉니다.`,
   headlineValidation: (defects: number, found: number) =>
     `검증 불량 ${num(defects)}장 중 ${num(found)}장에서 불량 영역을 찾았습니다`,
   factValidation: (defects: number, found: number) =>

@@ -145,6 +145,9 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
         facts = stored_values.evaluation(facts)
         if stored_values.marks(facts):
             facts = None   # no favourable count rests on an unreadable comparison
+    certified = designation.certification(facts, designation.minimum_defects(state))
+    if certified.get("reason") in ("validation_only", "other_criterion", "no_evaluation"):
+        facts = None
     compared = (facts or {}).get("defects") or 0
     rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo"))
     # No defect photo was compared: zero misses would be a claim nobody measured.
@@ -152,6 +155,8 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     for key, name in (("stored_misclassified", "misclassifiedDefects"), ("stored_locations", "missedLocations")):
         if facts and facts.get(name) is not None:
             rows.append(count(key, 0, facts[name] if compared else None, "photo", limit=True))
+    if facts and facts.get("selectionMissed"):
+        rows.append(fact("other", certified["notice"], blocked=True))
     region = applied.get("regionHold")
     if region or state.get(inspection_region.KEY):
         rows.append(fact("region", region))

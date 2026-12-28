@@ -529,7 +529,7 @@ def _percent(value):
 
 def not_measured_here(criterion):
     """The stored evaluation speaks for another criterion and nobody measured the same photos at the present one."""
-    return (f"저장 평가는 판정 기준 {_percent(criterion['measured'])}에서 측정했고 현재 판정 기준은 {_percent(criterion['inUse'])}입니다. "
+    return (f"이 기준에서 측정하지 않음 · 저장 평가는 판정 기준 {_percent(criterion['measured'])}에서 측정했고 현재 판정 기준은 {_percent(criterion['inUse'])}입니다. "
             "현재 기준에서 같은 시험 사진을 측정하기 전에는 자동 합격 근거로 인정하지 않습니다.")
 
 
@@ -548,6 +548,10 @@ def certification(facts, minimum, *, reevaluated=False) -> dict:
     photos. A result measured on validation photos is shown but never certifies, however good it is. A defect missed
     in either cohort keeps the pass closed. The counts must speak for the criterion in use (``criterion``).
     """
+    if facts is not None:
+        facts = stored_values.evaluation(facts)
+        if stored_values.marks(facts):
+            facts = None
     criterion = (facts or {}).get("criterion")
     again = dict(basis=COUNTED_AGAIN) if criterion and criterion["counted"] else {}
 
@@ -560,7 +564,7 @@ def certification(facts, minimum, *, reevaluated=False) -> dict:
         return closed("no_evaluation", "자동 합격 기준에 쓸 평가 기록이 없습니다.")
     if facts.get("split") == "test":
         defects = facts.get("defects") or 0
-    elif facts.get("heldOutDefects") is not None:
+    elif facts.get("heldOutDefects") == 0:
         defects = facts["heldOutDefects"]
     else:
         return closed("validation_only", VALIDATION_ONLY + test_defects_missing(0, minimum))
@@ -576,7 +580,7 @@ def certification(facts, minimum, *, reevaluated=False) -> dict:
             return closed("no_evaluation", "놓친 불량 수를 확인할 수 없는 평가 기록입니다.", "test")
     if facts.get("selectionMissed"):
         return closed("missed", f"모델 선택에 쓴 검증 사진 중 놓친 불량 {facts['selectionMissed']:,}장", "test")
-    if defects < minimum:
+    if facts.get("split") != "test" or defects < minimum:
         return closed("too_few", test_defects_missing(defects, minimum), "test")
     return dict(met=True, cohort="test", reason=None, notice=None, **again)
 
@@ -1539,6 +1543,7 @@ def model_criterion(project, state, model_id, facts):
 def held_reason(criterion):
     if criterion["rule"] == "held":
         return "label_added_after_training" if criterion["reason"] == "label_added_after_training" else "pass_candidate_held"
+
 
 def reevaluated(project, model_id):
     """Whether the model was evaluated again on corrected labels, which ends the use of its stored evaluation."""

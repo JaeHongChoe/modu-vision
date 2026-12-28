@@ -41,7 +41,7 @@ class Site:
         self.settings(**state or {})
         # The stored evaluation and the inputs as the job of the model has them; the stand-in model has neither.
         monkeypatch.setattr(designation, "stored_pass_facts", lambda project, state, model: (
-            None if store.job_entry(project, model).get("evaluations") else dict(defects=1000, missed=0, missedLocations=0)))
+            None if store.job_entry(project, model).get("evaluations") else dict(split="test", defects=1000, missed=0, missedLocations=0)))
         monkeypatch.setattr(evidence, "excluded_inputs", lambda project, model: (
             set(), set(), "inputsLost" not in store.job_entry(project, model)))
         _STORED_EVALUATION_PASSES["on"] = False

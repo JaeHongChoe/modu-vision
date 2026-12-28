@@ -196,7 +196,7 @@ def test_classification_exception_is_refused_at_both_api_routes_and_not_offered(
     pid, project = _classification_project(app, api, "분류 예외")
     base = f"/api/v2/projects/{pid}"
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *args, **kw: dict(
-        split="val", total=200, defects=100, missed=0, overcalls=0, missedLocations=None))
+        split="test", total=200, defects=100, missed=0, overcalls=0, missedLocations=None))
     status = api.get(base + "/operations-status").json()
     assert status["passCriterion"]["exceptionAvailable"] is False
     assert "합격시킬 수 없습니다" in status["passCriterion"]["exceptionNotice"]

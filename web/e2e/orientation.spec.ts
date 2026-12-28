@@ -84,7 +84,9 @@ for (const scene of ['turned-checking', 'turned-learned', 'turned-photos']) {
     await expect(page.getByTestId('evaluation-orientation')).toBeVisible();
     await expect(evidence.getByTestId('routing-forecast')).toBeVisible();
     if (scene !== 'turned-learned')
-      await expect(page.getByTestId('threshold-preview')).toContainText(/방향 확인 중|다시 평가 필요/);
+      await expect(page.getByTestId('threshold-preview')).toContainText(
+        /방향 확인 중|다시 평가 필요/,
+      );
     await expect(evidence).not.toContainText('자동 합격이 열립니다');
     await expect(evidence.getByTestId('pass-progress-line')).toHaveCount(0);
     await evidence.getByRole('button', { name: /근거 보기/ }).click();

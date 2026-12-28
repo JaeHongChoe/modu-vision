@@ -347,7 +347,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
             values["splitRatios"] = custom["ratios"]
         elif task == "classification" and model not in PATCH_MODELS:
             total = sum(bool(p.get("label")) for p in state["photos"].values())
-            values["splitRatios"] = [.7, .15, .15] if total >= 30 else [.75, .25, 0]
+            values["splitRatios"] = list(splits.default_ratios(total))
         values["pretrained"] = model == "rfdetr_nano_obb" or anomaly or model in PATCH_MODELS or starts_from_file(model)
         values["warmStart"] = None
         if model in PATCH_MODELS or task == "segmentation":

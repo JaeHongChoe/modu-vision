@@ -365,7 +365,7 @@ def test_a_changed_file_holds_the_pass_at_the_single_photo(asked, answering, mon
     counted = field_evidence.read
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *args: (set(), set(), True))
-    client, base, project = asked("segmentation")
+    client, base, project = asked("segmentation", with_test=True)
     root = Path(project["models_dir"]) / WHOLE
     meta = json.loads((root / "model_meta.json").read_text())
     monkeypatch.setitem(localization_gate.PINNED_WEIGHTS, meta.get("recipe"), ("", meta["initialWeightsSha256"]))

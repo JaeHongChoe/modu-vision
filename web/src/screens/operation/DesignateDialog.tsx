@@ -274,6 +274,12 @@ function Body({
     ? preview.holdReason
     : (forecast.data?.holdReason ?? preview.holdReason);
   const holdNotice = routingHold(holdReason);
+  // 사전 학습을 지원하지 않는 회전 모델은 지정도 할 수 없다. 승인 가능한 회전 모델과 구분한다.
+  const blockedForecast = preview.pretrainedRequired
+    ? pretraining === 'unsupported' && holdReason !== 'rotated_pass_not_offered'
+      ? `${routingHold('rotated_pass_not_offered')} ${pretrainedAdvice}`
+      : pretrainedAdvice
+    : (refusal ?? undefined);
   const regionHold = sorting
     ? null
     : (preview.passCriterion?.regionHold ?? forecast.data?.regionHold);
@@ -443,15 +449,8 @@ function Body({
                                 : use
                                   ? null
                                   : R2.verdictOk;
-  return (
-    <form
-      className="modal-in"
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
+  const evidencePanel = (
+    <div className="dd-evidence">
       <AlertDialog.Title asChild>
         <h2>{title}</h2>
       </AlertDialog.Title>
@@ -753,31 +752,6 @@ function Body({
         </p>
       )}
 
-      <div className="field">
-        <label className="flabel" htmlFor={reasonId}>
-          {needsReason
-            ? M.dialog.reasonRequired
-            : blocked
-              ? M.dialog.reason
-              : sfResult.reasonOptional}
-        </label>
-        <textarea
-          ref={reasonField}
-          id={reasonId}
-          className="input"
-          rows={blocked ? 1 : 2}
-          maxLength={500}
-          disabled={blocked}
-          required={needsReason}
-          aria-describedby={`${reasonId}-hint${missing ? ` ${reasonId}-needed` : ''}`}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-        <span id={`${reasonId}-hint`} className="hint">
-          {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
-        </span>
-      </div>
-
       <Fold summary={R2.details}>
         <div className="stack dd-details">
           {sortOnlyWarning ? (
@@ -897,7 +871,13 @@ function Body({
                 <>
                   <br />
                   {overview.passCriterion.minimum(preview.passCriterion.minimumDefects)}
-                  {!learned && <> {preview.passCriterion.certification?.notice} {preview.passCriterion.certification?.basis}</>}
+                  {!learned && (
+                    <>
+                      {' '}
+                      {preview.passCriterion.certification?.notice}{' '}
+                      {preview.passCriterion.certification?.basis}
+                    </>
+                  )}
                 </>
               )}
               {preview.passCriterion.reason &&
@@ -910,13 +890,47 @@ function Body({
               projectId={projectId}
               modelId={preview.modelId}
               variant="dialog"
-              designationBlocked={
-                preview.pretrainedRequired ? pretrainedAdvice : (refusal ?? undefined)
-              }
+              designationBlocked={blockedForecast}
             />
           )}
         </div>
       </Fold>
+    </div>
+  );
+  return (
+    <form
+      className="modal-in"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      {evidencePanel}
+      <div className="field">
+        <label className="flabel" htmlFor={reasonId}>
+          {needsReason
+            ? M.dialog.reasonRequired
+            : blocked
+              ? M.dialog.reason
+              : sfResult.reasonOptional}
+        </label>
+        <textarea
+          ref={reasonField}
+          id={reasonId}
+          className="input"
+          rows={blocked ? 1 : 2}
+          maxLength={500}
+          disabled={blocked}
+          required={needsReason}
+          aria-describedby={`${reasonId}-hint${missing ? ` ${reasonId}-needed` : ''}`}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+        <span id={`${reasonId}-hint`} className="hint">
+          {stale ? M.dialog.staleHint : blocked ? M.dialog.blockedHint : M.dialog.reasonHint}
+        </span>
+      </div>
 
       {designate.isError && (
         <p className="form-error" role="alert">
@@ -925,15 +939,12 @@ function Body({
       )}
       <div className="modal-acts">
         {missing && (
-          // 창이 길면 사유 칸은 화면 밖에 있다. 이 문장은 늘 보이고, 누르면 그 칸으로 간다.
+          // 사유가 부족할 때 단추 옆의 안내를 누르면 사유 칸으로 초점을 옮긴다.
           <button
             type="button"
             id={`${reasonId}-needed`}
             className="link dd-needed"
-            onClick={() => {
-              reasonField.current?.focus({ preventScroll: true });
-              reasonField.current?.scrollIntoView({ block: 'center' });
-            }}
+            onClick={() => reasonField.current?.focus()}
           >
             {M.dialog.reasonMissing}
           </button>

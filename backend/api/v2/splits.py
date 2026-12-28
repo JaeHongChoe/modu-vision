@@ -62,7 +62,9 @@ def photos_for(task, state, split, count):
 
 
 def part_groups(photos):
-    """[[photo id, ...]] of photos that must share a split, in the order of their smallest id."""
+    """[[photo id, ...]] of photos that must share a split, in the same order as a project draw."""
+    from . import store
+    ordered = store.draw_order(photos)
     parent = {pid: pid for pid in photos}
 
     def root(pid):
@@ -72,13 +74,14 @@ def part_groups(photos):
         return pid
 
     seen = {}
-    for pid, photo in sorted(photos.items()):
+    for pid in ordered:
+        photo = photos[pid]
         for field in ("sha256", "pixelSha256", "groupKey"):
             if value := photo.get(field):
                 first = seen.setdefault((field, value), pid)
                 parent[root(pid)] = root(first)
     groups = defaultdict(list)
-    for pid in sorted(photos):
+    for pid in ordered:
         groups[root(pid)].append(pid)
     return list(groups.values())
 
@@ -188,7 +191,11 @@ def assign(task, photos, kept, *, ratios=None, seed=SEED, sticky=False, groups=N
     An import adds photos without reading the whole catalogue: it passes the ``groups`` it found, how many photos each
     label already has in each split (``placed``) and how many labelled photos there are in ``total``."""
     custom = ratios is not None
-    groups = part_groups(photos) if groups is None else groups
+    if groups is None:
+        groups = part_groups(photos)
+    else:
+        from . import store
+        groups = [store.draw_order(photos, [pid for pid in ids if pid in photos]) for ids in groups]
     groups = [ids for ids in ([pid for pid in ids if pid in photos and takes_part(task, photos[pid])] for ids in groups)
               if ids]
     shares = ratios or default_ratios(total if total is not None else sum(map(len, groups)))
@@ -227,7 +234,10 @@ def assign(task, photos, kept, *, ratios=None, seed=SEED, sticky=False, groups=N
             pending.add(index)
 
     def order(index):
-        return hashlib.sha256(f"{seed}:{groups[index][0]}".encode()).hexdigest()
+        # A fresh import changes the id. The same bytes keep the same place in a seeded draw.
+        pid = groups[index][0]
+        key = photos[pid].get("sha256") or photos[pid].get("file") or pid
+        return hashlib.sha256(f"{seed}:{key}".encode()).hexdigest()
 
     def give(index, split):
         put(index, split)
@@ -304,7 +314,7 @@ class HeldOutOutlook(BaseModel):
     (``designation.test_defects_missing``), with the number the coming training would have."""
 
 
-def held_out_outlook(task, state):
+def held_out_outlook(task, state, *, sample=None):
     """The numbers a person needs before the first training fixes the shares, or None when defects cannot be told
     from good photos. It runs the routine that will split the photos, and recommends nothing.
 
@@ -324,7 +334,7 @@ def held_out_outlook(task, state):
                      if (photo["label"] == "defect" if task == "anomaly" else _names(task, photo))}
     else:
         return None
-    kept, groups = record(state), part_groups(photos)
+    kept, groups = record(state), part_groups(state["photos"])
 
     def split(ratios=None, seed=SEED):
         assigned = assign(task, photos, kept, ratios=ratios, seed=seed, groups=groups,
@@ -339,10 +349,16 @@ def held_out_outlook(task, state):
             validationDefects=count("val", defective), testDefects=count("test", defective))
 
     custom = chosen(task, state)
-    _, now = split(custom["ratios"], custom["seed"]) if custom else split()
+    assigned, now = split(custom["ratios"], custom["seed"]) if custom else split()
+    if sample is not None and assigned and not state.get("normalLabelRequired"):
+        # The judgement and the independent-test outlook must describe this very same draw.
+        if not custom or {key for key, share in zip(SPLITS, custom["ratios"]) if share} == set(assigned.values()):
+            side = "test" if "test" in assigned.values() else "val"
+            bad = now.testDefects if side == "test" else now.validationDefects
+            sample.update(split=side, defects=bad, good=sum(s == side for s in assigned.values()) - bad)
     minimum = designation.minimum_defects(state)
     changeable = not any(job["kind"] == "training" and job_model_kind(job) == "inspection"
-                         for job in state["jobs"].values())
+                         for job in state.get("jobs", {}).values())
     out = HeldOutOutlook(defects=len(defective), minimum=minimum, changeable=changeable, now=now)
     if not changeable:
         if now.testDefects < minimum:

@@ -10377,3 +10377,5 @@ export interface Operations {
     };
   };
 }
+
+export const REGION_MATCH_IOU = 0.1;

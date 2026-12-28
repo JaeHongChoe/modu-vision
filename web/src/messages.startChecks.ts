@@ -46,6 +46,8 @@ export const startChecks = {
       `이 비율에서는 다른 쪽 사진 수가 달라집니다. ${change('학습 양품 사진', ...good)}, ${change('판정 기준을 정하는 검증 불량 사진', ...validation)}`,
     tooFew: (defects: number, minimum: number) =>
       `불량 사진이 모두 ${num(defects)}장이어서 어느 비율에서도 시험 불량 사진이 ${num(minimum)}장이 되지 않습니다.`,
+    needAtDefault: (need: number, minimum: number, defects: number) =>
+      `사진 30장부터 적용되는 기본 비율로 시험 불량 사진 ${num(minimum)}장을 확보하려면 불량 사진이 모두 ${num(need)}장 필요합니다. 지금은 ${num(defects)}장입니다.`,
     /** 지금 비율을 그대로 두고 불량 사진을 더 모으는 길 */
     need: (need: number, minimum: number, defects: number) =>
       `지금 비율로는 불량 사진이 모두 ${num(need)}장 있어야 시험 불량 사진 ${num(minimum)}장이 됩니다. 지금은 ${num(defects)}장입니다.`,

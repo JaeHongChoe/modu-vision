@@ -211,9 +211,12 @@ RESULT = {**_each(COUNT, "total", "correct", "missed", "falseRejects", "review",
 RESULT_SURE = {"perClass": Named(FOUND), **_each(Rows(_row()), "photos", "mistakes", "predictionRows")}
 DETECTOR = _form({}, {**RESULT, **_each(SHARE, "confidenceThreshold", "defaultThreshold"), **_each(NUMBER, "iouThreshold"),
                       **_each(COUNT, "totalPhotos", "defectivePhotos", "photosWithMatchedDefect", "truncatedPhotos", "boxLimit"),
-                      "countsComplete": FLAG},
+                      "countsComplete": FLAG, "selectionMissed": COUNT},
                  {**RESULT_SURE, "inclusiveCutoff": Value(Literal[True]), "mistakes": Rows(WRONG_BOXES),
-                  "validationScores": Value(list[_triple(bool, float | None, float | None)])})
+                  "validation": Record({}, {**_each(COUNT, "totalPhotos", "defectivePhotos", "photosWithMatchedDefect",
+                                                     "truncatedPhotos"), "split": SPLIT, "countsComplete": FLAG},
+                                       {"perClass": Named(FOUND)}),
+                  **_each(Value(list[_triple(bool, float | None, float | None)]), "validationScores", "testScores")})
 
 
 def _result_form(more=None, **rows):

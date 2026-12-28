@@ -7,6 +7,8 @@ from PIL import Image
 from backend.api.v2 import designation, localization_gate, report_cover, routes, routing_forecast, store
 from backend.engine import checkpoint_paths
 from backend.engine.getitune_detection import Detector
+from backend.tests.evaluation_record import measured_files
+from backend.tests.stored_answers import classified, found_or_lost
 from backend.tests.test_getitune_journey import daemon  # noqa: F401
 
 
@@ -19,7 +21,7 @@ VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 
 COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
 REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
                "새로 학습하면 다시 판단합니다.")
-STATE = dict(activeModelId="m", photos={})
+STATE = dict(activeModelId="m", photos={}, photoLabels=[])
 
 
 def stored(tmp_path, monkeypatch, task, result, state=STATE, **entry):
@@ -27,7 +29,8 @@ def stored(tmp_path, monkeypatch, task, result, state=STATE, **entry):
     folder = tmp_path / "m"
     folder.mkdir(exist_ok=True)
     monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *_, **__: folder)
-    monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result, **entry))
+    receipt = measured_files(folder)
+    monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result, **receipt, **entry))
     monkeypatch.setattr(designation.inspection_region, "pass_context", lambda *_: {})
     from backend.api.v2 import exception_policy
     monkeypatch.setattr(exception_policy, "describe", lambda *_: {})
@@ -49,9 +52,9 @@ def mask_rows(val, test, missed_val=0, missed_test=0):
     for split, count, missed in (("val", val, missed_val), ("test", test, missed_test)):
         for i in range(count):
             hit = i >= missed
-            rows.append(dict(photoId=f"{split}{i}", split=split, defective=True, score=.9 if hit else 0,
+            rows.append(dict(photoId=f"{split}{i}", split=split, score=.9 if hit else 0,
                              verdictAtThreshold="NG" if hit else "OK",
-                             perClass={"pit": dict(found=int(hit), missed=int(not hit), intersection=1, union=1)}))
+                             **found_or_lost(True, not hit)))
     return dict(photos=rows, threshold=.6, splitCounts=dict(val=val, test=test))
 
 
@@ -93,8 +96,7 @@ def test_detection_and_classification_follow_the_same_rule(tmp_path, monkeypatch
     boxes = dict(split=split, usedForSelection=split == "val", defectivePhotos=60, photosWithMatchedDefect=60, totalPhotos=80,
                  passEvidence=dict(falsePasses=0), validationPolicy=dict(counts=dict(rejected=0, total=80)),
                  perClass={"pit": dict(found=60, missed=0, false=0)})
-    names = dict(split=split, usedForSelection=split == "val", readUpright=True,
-                 confusion=dict(labels=["OK", "NG"], cells=[[20, 0], [0, 60]]))
+    names = dict(classified(["OK", "NG"], [[20, 0], [0, 60]], split), usedForSelection=split == "val", readUpright=True)
     for task, result in (("detection", boxes), ("classification", names)):
         criterion = stored(tmp_path, monkeypatch, task, result)
         assert criterion["rule"] == rule, task
@@ -163,12 +165,13 @@ def test_a_detector_is_held_until_the_same_photos_are_measured_at_the_criterion_
     project = dict(id="p", task="detection", models_dir=str(made.root.parent), project_dir=str(tmp_path))
     result = routes._detection_results(project, "model", {}, made.saved_evaluation(), suspend=True)
     monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *_, **__: made.root)
-    monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result))
+    receipt = measured_files(made.root)
+    monkeypatch.setattr(store, "job_entry", lambda *_: dict(kind="training", frozenResults=result, **receipt))
 
     def at(cutoff):
         state = dict(STATE, activeModelId="model", review_threshold=cutoff)
         facts = designation.stored_pass_facts(project, state, "model")
-        return designation.pass_criterion(state, "model", facts)
+        return designation.model_criterion(project, state, "model", facts)
     measured = at(None)
     assert measured["rule"] == "stored_evaluation" and measured["facts"]["defects"] == 35 and "criterion" not in measured["facts"]
 
@@ -326,7 +329,9 @@ def test_a_one_button_detection_training_stores_what_it_measured_on_its_test_pho
     used = {p["id"]: p["split"] for p in api.get(base + "/photos", params=dict(limit=60)).json()["items"]}
     test = {photo for photo, side in used.items() if side == "test"}
     assert len(test) >= 4 and set(used.values()) == {"train", "val", "test"}
-    results = api.get(f"{base}/models/{job['modelId']}/results").json()
+    response = api.get(f"{base}/models/{job['modelId']}/results")
+    assert response.status_code == 200, response.text
+    results = response.json()
     assert results["split"] == "test" and results["usedForSelection"] is False and results["totalPhotos"] == len(test)
     assert {m["photoId"] for m in results["mistakes"]} <= test
     forecast = api.get(f"{base}/models/{job['modelId']}/routing-forecast").json()

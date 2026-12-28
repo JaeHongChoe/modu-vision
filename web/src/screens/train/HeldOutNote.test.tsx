@@ -35,6 +35,12 @@ describe('첫 학습 전의 시험 불량 수', () => {
     expect(text).not.toMatch(/권장|추천|정하십시오/);
     expect(text).toContain('학습·검증·시험 비율 정하기');
   });
+  it('시험 비율이 0일 때는 사진을 더 모은 뒤의 비율을 구분한다', () => {
+    const text = view(fakeHeldOut(29, 15));
+    expect(text).toContain('사진 30장부터 적용되는 기본 비율');
+    expect(text).toContain('불량 사진이 모두 200장 필요합니다');
+    expect(text).not.toContain('지금 비율로는 불량 사진이 모두');
+  });
   it('이상 영역은 불량으로 학습하지 않으므로 양품과 검증 불량의 변화를 적는다', () => {
     const text = view(fakeHeldOut(200, 45, true), true);
     expect(text).toContain('불량 사진 22장이 시험 사진이 됩니다');

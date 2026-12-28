@@ -161,9 +161,7 @@ def detection_rows(project, model_id, result, *, suspended=False):
     evaluation = stored_results.detector(project, model_id, result["validationPolicy"]["effectiveThreshold"])
     from .localization_gate import shown_scores
     raw = shown_scores(evaluation)
-    recipe = json.loads((Detector(project, model_id).root/"getitune-input.json").read_text(encoding="utf-8"))
-    samples = (recipe.get("heldOutRows", []) if evaluation.get("split") == "test" else
-               [r for r in recipe["rows"] if r[2] == "val"])
+    samples = Detector(project, model_id).evaluation_rows(evaluation.get("split") or "val")["rows"]
     if len(raw) != len(samples):
         return []
     policy = result["validationPolicy"]

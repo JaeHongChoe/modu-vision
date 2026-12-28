@@ -121,7 +121,8 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     fast = next(m for m in api.get(base + "/catalogue").json()["models"] if m["model"] == "frozen_resnet18")
     assert fast["ranges"] == dict(splitRatios=[0, 1]) and fast["defaults"]["splitRatios"] == [.7, .15, .15]
     # More photos than the fast classifier is the default for: it can still be chosen.
-    monkeypatch.setattr(training_options, "FROZEN_BINARY_MAX_TRAIN_PHOTOS", 41)
+    monkeypatch.setattr(training_options, "FROZEN_MAX_TRAIN_PHOTOS", 41)
+    monkeypatch.setattr(training_options, "starts_from_file", lambda model: model == "efficientnet_b0")
     notice, comparison = shown()
     assert FINE_TUNED in notice and FAST in notice and comparison is None
     # A third label leaves no kind with a pass line.
@@ -136,7 +137,7 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
 
 
 def held(recipe, labels=("OK", "NG")):
-    state = project_state("classification", 3, 3, labels=[])
+    state = project_state("classification", 3, 3, labels=[], photoLabels=list(labels))
     for number, photo in enumerate(state["photos"].values()):
         photo["label"] = labels[number % len(labels)]
     meta = dict(classes=list(labels), recipe=recipe, passGate=dict(cutoff=None, normalClass="OK"))
@@ -148,7 +149,8 @@ def test_the_advice_for_a_missing_pass_line_names_its_cause_and_never_more_defec
 
     monkeypatch.setattr(training_options, "frozen_available", lambda: True)
     works, none, fast = held("efficientnet_b0"), held("efficientnet_b0", ("OK", "NG", "SCRATCH")), held("frozen_resnet18")
-    assert all(facts["reason"] == "no_training_pass_cutoff" for facts in (works, none, fast))
+    assert all(facts["reason"] == "no_training_pass_cutoff" for facts in (works, fast))
+    assert none["reason"] == "more_than_two_labels" and none["reviewAllNormal"]
     assert works["passLine"]["cause"] == none["passLine"]["cause"] == "model_kind"
     assert works["passLine"]["retrain"] and FINE_TUNED in works["passLine"]["advice"] and FAST in works["passLine"]["advice"]
     assert not none["passLine"]["retrain"] and "이름표가 3개 이상이어서" in none["passLine"]["advice"]

@@ -234,7 +234,9 @@ def policy(project, model_id, state, evaluation):
         from .verdict import detection_threshold
         threshold = detection_threshold(meta, state.get("review_threshold"))
     recall = _measured_recall(task, evaluation, threshold)
-    if not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold):
+    if (not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold)
+            or any(not measured or not measured["object"]["total"]
+                   for measured in (_measured_recall(task, part, threshold) for part in list(cohorts(task, evaluation))[1:]))):
         reason = WEAK
     else:
         reason = ("rotated_pass_not_offered" if meta.get("recipe") == "rfdetr_nano_obb" else

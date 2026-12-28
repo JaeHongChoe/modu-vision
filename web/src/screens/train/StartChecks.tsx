@@ -129,7 +129,11 @@ export function HeldOutNote({
       </p>
       <p className="small">{H.now(now.testDefects, minimum)}</p>
       {now.testDefects < minimum && need != null && (
-        <p className="small">{H.need(need, minimum, defects)}</p>
+        <p className="small">
+          {now.ratios[2] === 0 && !anomaly
+            ? H.needAtDefault(need, minimum, defects)
+            : H.need(need, minimum, defects)}
+        </p>
       )}
       {enough ? (
         <p className="small">

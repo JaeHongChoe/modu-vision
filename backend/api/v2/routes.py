@@ -2108,10 +2108,9 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     from . import duplicate_labels
     init = initialization(project["task"])
     return dict(durations.estimate(request, project_id, basis, lambda: _duration_device(request, project)), **init,
-                trainingDevice=device, fromNothing=scratch, evaluationSample=model_use.evaluation_sample(project, state),
+                trainingDevice=device, fromNothing=scratch, **model_use.evaluation_plan(project, state),
                 singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(project["task"]),
                 largePhotos=_large_photos(project, state),
-                heldOutOutlook=splits.held_out_outlook(project["task"], state),
                 **(pass_line.before_default(state) if project["task"] == "classification"
                    and _training_profile(request) not in ("legacy", "smoke") else {}),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
@@ -2206,11 +2205,12 @@ def _preflight(request, project, body):
             memory = training_options.memory_estimate(project["task"], batch, size, device, model)
     from backend.engine.training_recipes import initialization
     init = initialization(project["task"], options)
+    from . import model_use
     host = training_device.frozen_memory(state, defaults)
     return dict(**init, device=device, memory=memory, **({"serverMemory": host} if host else {}), fromNothing=scratch_recipe.facts(state, defaults, options),
                 designationBlocker=_designation_blocker(project["task"], options),
                 largePhotos=_large_photos(project, state, options),
-                heldOutOutlook=splits.held_out_outlook(project["task"], state),
+                heldOutOutlook=model_use.evaluation_plan(project, state)["heldOutOutlook"],
                 passLineNotice=pass_line.before_training(state, (options or {}).get("model") or defaults.get("backbone"))
                 if project["task"] == "classification" else None,
                 status="insufficient" if host and not host["fits"] else
@@ -3237,12 +3237,14 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     unread = missed_evidence.unreadable(project, model_id, None)
     if unread:
         result = dict(result, unreadResults=unread)
+    # Keep both cohorts for the refusal even after removing raw scores from the public answer.
+    spatial = None
     if project["task"] in ("detection", "segmentation") and not result.get("family") == "patch" and "perClass" in result:
         from .localization_gate import detection_counts, located_at, policy, segmentation_counts, validation_recall
         state = store.metadata(project)[0]
         if project["task"] == "detection" and entry.get("manifestDigest") and "training" not in unread:
-            evaluation = _evaluate(request, project, model_id, state.get("review_threshold"))
-            result.update(_detection_results(project, model_id, state, evaluation))
+            spatial = _evaluate(request, project, model_id, state.get("review_threshold"))
+            result.update(_detection_results(project, model_id, state, spatial))
         result = model_manifests.evaluation_labels(project, entry.get("manifestDigest"), result)
         if "training" in unread:
             measured, counts = result, {}
@@ -3257,8 +3259,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
             result["recallFirstSorting"] = recall_first_sorting(
                 (p["defective"], p["score"]) for p in result.get("photos", [])
                 if p.get("split") == "val" and "score" in p)
-        facts = policy(project, model_id, state, {} if "training" in unread else
-                       evaluation if project["task"] == "detection" and entry.get("manifestDigest") else result)
+        facts = policy(project, model_id, state, {} if "training" in unread else spatial or result)
         if "training" in unread:
             facts = dict(facts, reason="model_evidence_unavailable", reviewAllNormal=True)
         if state.get("activeModelId") == model_id:
@@ -3303,7 +3304,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     if project["task"] in ("detection", "segmentation"):
         from .localization_gate import inspection_refusal
         result = dict(result, pretrainedRequired=needs_pretrained_file(project, model_id),
-                      inspectionRefusal=inspection_refusal(project["task"], result, store.review_threshold(state)))
+                      inspectionRefusal=inspection_refusal(project["task"], spatial or result, store.review_threshold(state)))
     if inspection_region.lost_in_search(project, entry):
         result = dict(result, regionLostInTraining=True)
     from . import field_learning

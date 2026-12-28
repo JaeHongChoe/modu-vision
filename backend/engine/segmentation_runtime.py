@@ -12,6 +12,9 @@ from backend.api.v2.verdict import detection_pass_evidence, detection_verdict
 from backend.engine.segmentation_geometry import components, run_mask
 
 
+REGION_MATCH_IOU = 0.1
+
+
 def compare(truth, pred, classes, confidence):
     t, targets = components(truth, classes)
     p, regions = components(pred, classes, confidence)
@@ -26,7 +29,7 @@ def compare(truth, pred, classes, confidence):
         i -= 1
         j -= 1
         iou = n / (targets[i]["area"] + regions[j]["area"] - n)
-        if iou >= 0.1:
+        if iou >= REGION_MATCH_IOU:
             candidates.append((iou, i, j))
     hits, used = set(), set()
     for _, i, j in sorted(candidates, reverse=True):

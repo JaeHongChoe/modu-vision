@@ -157,7 +157,7 @@ def policy(rows, normal, meta, groups, state, model_id):
                 normalLabelChanged=not same_role, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
                 **({"passLine": pass_line.after_training(meta, len(store.all_labels({"photos": {}, **state})))}
-                   if reason == "no_training_pass_cutoff" else {}),
+                   if reason == "no_training_pass_cutoff" or (reason in NO_CUTOFF_FAMILY and pass_line.without_line(meta.get("recipe"))) else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,
