@@ -911,12 +911,7 @@ def _kept_folders(ledger, run):
     copy that they had moved or had not found."""
     found = {}
     if ledger is None or not ledger.is_file():
-            # Even a pending entry in the pass folder cannot settle an outstanding withdrawal.
-        for finding in _open_pass_files(db):
-            key = finding["pid"], finding["snapshot"]
-            if finding["run"] == run and found.get(key) not in (REJECT, REVIEW):
-                found[key] = REVIEW
-    return found
+        return found
     with _reading(ledger) as db:
         columns = {table: {row[1] for row in db.execute(f"pragma table_info({table})")}
                    for table in ("copy_files", "live_copy_returns", "export_copy_returns")}
@@ -934,6 +929,11 @@ def _kept_folders(ledger, run):
                 waits = state in ("pending", "failed") and (target or found.get(key) == PASS)
                 if waits or not found.get(key) and (first or state == "moved"):
                     found[key] = target or REVIEW
+        # Even a pending entry in the pass folder cannot settle an outstanding withdrawal.
+        for finding in _open_pass_files(db):
+            key = finding["pid"], finding["snapshot"]
+            if finding["run"] == run and found.get(key) not in (REJECT, REVIEW):
+                found[key] = REVIEW
     return found
 
 

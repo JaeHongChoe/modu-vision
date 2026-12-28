@@ -8,6 +8,7 @@ from backend.api.v2 import live_copies as live
 
 def test_entering_and_unsettled_findings_are_each_checked_once(tmp_path):
     path = tmp_path / "ledger"
+    assert undo._kept_folders(path, "run") == {}
     with closing(sqlite3.connect(":memory:")) as db, db:
         db.execute("attach database ? as mes", (str(path),))
         live.schema(db)

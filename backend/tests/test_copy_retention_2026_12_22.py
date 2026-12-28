@@ -455,7 +455,7 @@ def test_a_move_that_was_cut_before_its_record_is_told_by_the_next_look(tmp_path
     """The file lies where it belongs already; a file whose record passes is only looked for (``target`` None)."""
     copied = Copied(tmp_path, snapshot, before := "재검" if after == "합격" else "합격")
     with monkeypatch.context() as patch:
-        patch.setattr(copy_records, "moved", lambda *_: None)
+        patch.setattr(copy_records, "moved_files", lambda *_: None)
         copied.move(after)
     assert copied.installation.recorded() == [copied.path(before)]
     assert copied.move(asked)[2] == after
@@ -521,7 +521,7 @@ def test_a_move_does_not_wait_for_the_record_of_its_copy(tmp_path, monkeypatch):
     import threading
 
     busy, written = threading.Event(), []
-    monkeypatch.setattr(copy_records, "moved", lambda *told: (busy.wait(30), written.append(told)))
+    monkeypatch.setattr(copy_records, "moved_files", lambda *told: (busy.wait(30), written.append(told)))
     copied = Copied(tmp_path, "", "합격")
     with monkeypatch.context() as patch:
         patch.setattr(live_copies, "_output", lambda *_: _nested(copied.output))

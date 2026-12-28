@@ -2523,7 +2523,7 @@ def _tell_record(project, output, within, name, renamed=(), found=None, made=Non
     before, path now) of what was moved, below ``within``. ``found``: the folder the file belongs in and lies in already,
     where an attempt that was cut short may have put it without saying so. ``made``: (path, file number) of the folder
     the move made inside a per-verdict copy; it is the server's own and goes with its last file. ``done``: what
-    ``copy_records.moving`` returned before the rename. ``numbers``: (path now, file number) of what was copied. Not waited
+    ``copy_records.claiming`` returned before the rename. ``numbers``: (path now, file number) of what was copied. Not waited
     for, and never an error of the move."""
     paths = [(within + before, within + now) for before, now in renamed]
     lies = [(f"{within}{other}/{name}", f"{within}{found}/{name}") for other in FOLDERS if other != found] if found else []
