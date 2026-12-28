@@ -1118,6 +1118,7 @@ export type DecisionRecord = {
   publication?: string | null;
   discovery?: string | null;
   trial?: boolean | null;
+  inspectionDeleted?: boolean | null;
   partId?: string | null;
   handled?: { [key: string]: unknown } | null;
   alignment?: { [key: string]: unknown } | null;
@@ -1142,6 +1143,8 @@ export type DecisionSummary = {
     [key: string]: string;
   };
   unreadable?: Array<string>;
+  uncounted?: number;
+  uncountedRecords?: Array<string>;
 };
 
 export type DefectBookView = {
@@ -3925,6 +3928,7 @@ export type OperationsStatus = {
   legacyHistoryHeld?: LegacyHistoryHeld | null;
   unlinkedRejects?: UnlinkedRejects | null;
   displacedRejects?: DisplacedRejects | null;
+  unmatchedPasses?: UnmatchedPasses | null;
   passesChanged?: Array<PassesChanged>;
   stopped?: StoppedProject | null;
   omittedInspectionCount?: number;
@@ -5382,6 +5386,14 @@ export type RetryingAlert = {
 export type ReturnedInheritedDecisions = {
   count: number;
   at: string | null;
+  items?: Array<ReturnedPhoto>;
+};
+
+export type ReturnedPhoto = {
+  run: string;
+  photoId: number;
+  name: string | null;
+  at: string;
 };
 
 export type Review = {
@@ -6346,6 +6358,19 @@ export type UnlinkedReject = {
 export type UnlinkedRejects = {
   count: number;
   items: Array<UnlinkedReject>;
+};
+
+export type UnmatchedPass = {
+  decisionId: string;
+  run: string | null;
+  photoId: number | null;
+  name: string | null;
+  at: string;
+};
+
+export type UnmatchedPasses = {
+  count: number;
+  items: Array<UnmatchedPass>;
 };
 
 export type UnnumberedParts = {

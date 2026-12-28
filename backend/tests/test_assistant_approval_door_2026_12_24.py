@@ -18,7 +18,7 @@ from backend.assistant import decision_preview, own_page, project_creation, tool
 from backend.assistant.runtime import Runtime
 from backend.assistant.catalogue import catalogue
 from backend.tests.photo_shown import look
-from backend.tests.test_api_v2 import server  # noqa: F401
+from backend.tests.test_api_v2 import save_good_label, server  # noqa: F401
 from backend.tests.test_assistant_cards_match_writes_2026_12_22 import line_record
 from backend.tests.test_assistant_decision_preview import inspection_project  # noqa: F401
 from backend.tests.test_assistant_photo_edits import two_photos  # noqa: F401
@@ -47,7 +47,7 @@ def no_card(session, project, prompt, *steps, **place):  # noqa: F811
     rid, end = propose(session, project, prompt, *steps)
     events = session[1].get(f"{BASE}/runs/{rid}/events").json()["events"]
     assert not [event for event in events if event["type"] == "approval"], events
-    assert (end["type"], end["status"], end["reason"], end["tool"], end["place"]) == (
+    assert tuple(end.get(key) for key in ("type", "status", "reason", "tool", "place")) == (
         "error", 409, own_page.REASON, steps[-1][0], place), end
     return end["text"]
 
@@ -64,7 +64,7 @@ def missed(session, project, ids):  # noqa: F811
     base = f"{API}/{project}"
     for pid, label in zip(ids, ["OK", "NG"]):
         client.patch(f"{base}/photos/{pid}", json=dict(label=label, revision=0)).raise_for_status()
-    client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+    save_good_label(client, base, "OK").raise_for_status()
     directory = project_of(app.state.core, project)
     with store.transaction(directory) as state:
         store.add_job(state, "model", "training", last_state="done", validationOnly=True)
@@ -257,7 +257,7 @@ def test_naming_the_normal_label_has_no_card_and_brings_no_held_pass_back(sessio
     if held:
         assert client.get(base + "/decisions").json()["items"][0]["verdict"] == "재검"
     no_card(session, pid, "양품 이름표를 OK로 정하십시오.", choose, screen="data")
-    client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+    save_good_label(client, base, "OK").raise_for_status()
     if held:
         row = client.get(base + "/decisions").json()["items"][0]
         assert (row["verdict"], row["reasons"]) == ("재검", ["normal_label_changed"])
@@ -348,7 +348,7 @@ def test_a_good_label_is_named_by_a_card_only_before_there_is_a_result(session, 
 
     if trained:
         assert "양품 이름표" in no_card(session, pid, "양품 이름표를 OK로 정하십시오.", step("OK"), screen="data")
-        client.patch(base, json=dict(normalLabel="OK")).raise_for_status()
+        save_good_label(client, base, "OK").raise_for_status()
     else:
         rid, card = propose(session, pid, "양품 이름표를 OK로 정하십시오.", step("OK"))
         approve(session, rid, card)
@@ -479,6 +479,8 @@ WORDS_OF_A_PERSON = {
     ("flag_expert", "reason"): "no card",
     ("review_inspection", "closureReason"): "no card",
     ("review_action", "note"): "not required; left out",
+    # Another person reads it before they answer. The label does not change by the request.
+    ("ask_label_confirmation", "reason"): "what the user said; the card shows it in full",
     ("review_action", "reasons"): "only with an opinion, which has no card",
     ("confirm_line", "note"): "only of a part checked by hand, which has no card",
     ("describe_model", "note"): "not required: the text itself is what is written, and the card shows it",

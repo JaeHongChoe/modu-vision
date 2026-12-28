@@ -129,7 +129,7 @@ def test_the_assistant_says_why_a_model_never_passes(inspected, monkeypatch, cau
     row = photo(client, run)
     assert (row["reasonCode"], row["passHoldReason"]) == ("pass_candidate_held", cause), row
     calls = call_every(session, pid, [("inspection_results", dict(project_id=pid, jid=run_id(run))),
-                                      ("search_decisions", dict(project_id=pid))])
+                                      ("search_decisions", dict(project_id=pid, q="held.png"))])
     seen, = calls["inspection_results"]["result"]["items"]
     told = next(item for item in calls["search_decisions"]["result"]["items"] if "passHoldReason" in item)
     assert seen["reasonCode"] == cause and told["reasons"] == [cause], (seen, told)

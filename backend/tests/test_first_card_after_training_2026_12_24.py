@@ -7,7 +7,7 @@
 import pytest
 
 from backend.api.v2 import approval_revision, store
-from backend.tests.test_api_v2 import imported, png
+from backend.tests.test_api_v2 import imported, png, save_good_label
 from backend.tests.test_assistant_approval_delivery import second_window
 from backend.tests.test_assistant_product_journeys import API, approve, respond, result, start_journey
 from backend.tests.test_crosscheck_verdict import project_of
@@ -21,7 +21,7 @@ def first_card(session, tool):  # noqa: F811
     app, client = session
     pid = client.post(API, json={"name": "학습 직후"}).json()["id"]
     imported(client, pid, per_label=20)
-    client.patch(f"{API}/{pid}", json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(client, f"{API}/{pid}", "OK").raise_for_status()
     handles, more = [], {}
     if tool == "inspect_uploaded":
         staged = client.post(BASE + "/uploads", params={"project": pid, "purpose": tool},

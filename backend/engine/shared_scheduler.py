@@ -52,9 +52,12 @@ class ResourceLeases:
 
     @contextmanager
     def reading(self, timeout=10):
-        """For a reader: a writable connection that is the last one to close moves a log that was left into the file."""
+        """For a reader. A writable connection that is the last one to close moves a log that was left into the file, and
+        a read-only one leaves the log that it made itself: read-only where a log lies there, writable where none does."""
+        path = self.path.resolve()
         with store_admission(self.path, wait=self.cooperative):
-            conn = sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro', uri=True, timeout=timeout); conn.row_factory = sqlite3.Row
+            mode = 'ro' if path.with_name(path.name+'-wal').exists() else 'rw'
+            conn = sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=timeout); conn.row_factory = sqlite3.Row
             try:yield conn
             finally:conn.close()
 

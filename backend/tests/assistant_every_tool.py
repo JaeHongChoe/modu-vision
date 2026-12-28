@@ -221,6 +221,8 @@ class Everything:
         body = {
             "activate_model": dict(reason="평가 확인"),
             "apply_photo_info": dict(selection=dict(ids=self.photos[:1]), addTags=["재확인"]),
+            "ask_label_confirmation": dict(photos=[dict(photoId=self.photo["id"], revision=self.photo["revision"])],
+                                           proposal=dict(kind="revise"), reason="표시의 위치가 다릅니다"),
             "assign_photos": dict(selection=dict(ids=self.photos[:1]), person="member"),
             "assign_role": dict(userId=self.member, role="viewer"),
             "bulk_move": dict(ids=self.photos[:1], label="crack"),

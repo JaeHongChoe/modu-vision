@@ -910,7 +910,7 @@
 - **지켜야 할 줄은 여섯이 아니라 아홉입니다.** `AccountSecurity.tsx`와 `HelpButton.tsx`가 먼저 듣는 것, `ZoomStage.tsx`가 만드는 `KeyboardEvent`가 더 있습니다. 병합한 머리에 모두 남아 있고 `activity.test.ts`가 셋을 이름으로 봅니다.
 - **W3(도우미 표시).** 판정을 기록하는 곳은 묶음에서도 둘(`change_decision`, `confirm_line`)입니다. 위치에 대한 답(`review_region`)이 셋째였고 이제 표시를 남깁니다. `close_handled`는 판정이 아니며 도구가 없습니다. `line_answer_not_delivered`는 설비의 경로이고, `carried.enter_differences`는 서버가 시작할 때의 일입니다.
 - 묶음의 새 읽기 경로 가운데 첫 사람의 의견을 말하는 것은 없습니다.
-- 알아 둘 것: 라인 기록을 되돌리는 동안에는 그 경로가 스스로 멈춤을 알립니다. 그래서 되돌린 뒤의 답이 재검과 `stop_unconfirmed`인데 목록은 곧 합격으로 보일 수 있습니다. 재검 쪽이므로 그대로 두었습니다.
+- (2026-12-29에 바로잡음) 이 자리에는 라인 기록을 되돌린 뒤의 답이 `stop_unconfirmed`인데 목록은 곧 합격으로 보일 수 있다고 적었습니다. 확인자가 그렇게 되는 경로를 찾지 못했으므로 그 문장을 거둡니다. 합격이 되는지 확인할 수 없는 되돌리기는 이제 화면으로 보냅니다(`passes_unconfirmed`, R307).
 
 ### 첫 의견을 듣지 못한 사람의 되돌리기
 

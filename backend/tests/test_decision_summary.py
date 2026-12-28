@@ -101,13 +101,13 @@ def test_a_damaged_record_of_the_day_is_named_and_keeps_the_others_from_nobody(s
         assert (counts["inspected"], counts["passed"], counts["failed"], counts["waiting"], counts["confirmed"]) == (1, 1, 0, 0, 0)
 
 
-@pytest.mark.parametrize("body", ["not json", "[]", "7"])
+@pytest.mark.parametrize("body", [b'{"name": "\xff"}', b"[]", b"7"], ids=["damaged byte", "list", "number"])
 def test_a_row_of_the_day_that_is_no_record_is_named_too(server, body):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
     with ledger.connection(directory) as db:
         ledger.save(db, line("valid", "불합격", when=FIRST))
-        db.execute("insert into mes.decisions values(?,?,?)", ("no-record", FIRST, body))
+        db.execute("insert into mes.decisions values(?,?,cast(? as text))", ("no-record", FIRST, body))
     counts = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY).raise_for_status().json()
     assert (counts["inspected"], counts["failed"], counts["uncounted"], counts["uncountedRecords"]) == (1, 1, 1, ["no-record"])
 

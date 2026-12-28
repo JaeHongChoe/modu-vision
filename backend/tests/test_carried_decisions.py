@@ -252,7 +252,7 @@ def test_upgrade_returns_stale_stored_copies_once_and_reports_the_count(server, 
     assert status["returnedInheritedDecisions"]["count"] == 3 and status["returnedInheritedDecisions"]["at"]
     # S60. Each of the three photos is named with its inspection.
     assert {(item["run"], item["photoId"], item["name"]) for item in status["returnedInheritedDecisions"]["items"]} == {
-        (run_id(run), 1, "part.png") for run in copies + [kept_copy]}
+        *((run_id(run), 1, "part.png") for run in copies), (run_id(kept_copy), 1, "other.png")}
     for run in copies + [kept_copy]:
         row = photo(api, run)
         assert passed(api, run) == 0 and row["needsReview"] and row["returnedFor"] == "carried_pass_ended", row

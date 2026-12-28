@@ -1306,12 +1306,14 @@ def recovered(db):
     Capture the old membership before an inspection can replace the placeholder.
     Look at unresolved entries even after an interrupted start.
     """
+    from . import record_recovery
     for identifier, raw in db.execute("""select d.id,d.body from mes.damaged_decisions x
             join mes.decisions d on d.id=x.id where x.restored is null and json_valid(d.body)"""):
-        item = json.loads(raw)
+        # SQLite takes a text with a damaged byte for valid JSON. Python cannot read it, and it names no rule.
+        item = record_recovery.readable(raw)
         keys = {key for key, in db.execute("""select key from mes.field_tallies t where exists
                 (select 1 from mes.field_tally_rows r where r.rule=t.rule and r.id=?)""", (identifier,))}
-        if isinstance(item, dict):
+        if item is not None:
             keys.update(rules_of(db, item.get("fieldAssignment"), item.get("modelId")))
         for key in keys:
             _behind(db, key, identifier)

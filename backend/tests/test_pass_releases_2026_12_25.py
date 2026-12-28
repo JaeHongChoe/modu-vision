@@ -12,7 +12,7 @@ import pytest
 
 from backend.api.v2 import (
     carried, decision_records, designation, field_evidence, inspection, lifecycle, line_inference, model_binding,
-    pass_releases, pass_stops, record_recovery, store, verdicts,
+    pass_releases, pass_stops, record_recovery, review_claims, store, verdicts,
 )
 from backend.assistant import decision_preview, own_page
 from backend.tests.test_assistant_approval_door_2026_12_24 import approve, missed, no_card, propose
@@ -249,9 +249,9 @@ def test_a_stop_that_lasts_is_named_before_one_that_ends(session, monkeypatch): 
     """A second reject of the same picture goes on holding the other pass, whether the ledger is behind or not."""
     it = scene(session, monkeypatch, "undo_inspection", runs=2)
     other, rejecting = it.others
-    it.give(other)
     summary = terminal(session[1], rejecting)
     decide(session[1], rejecting, summary, 1, "NG", 0).raise_for_status()
+    it.give(other)   # after both rejects: one that comes later makes the stored pass itself a re-check
     ends_by_itself(monkeypatch, record_recovery.BEHIND)
     state, ident = store.metadata(it.project)[0], f"{it.step[1]['jid']}-1"
     with decision_records.connection(store.v2_dir(it.project)) as db:
@@ -268,7 +268,9 @@ def test_a_card_for_a_claimed_line_record_leaves_the_claim(session, monkeypatch)
     _, client = session
     it = scene(session, monkeypatch, "confirm_line")
     item = "line/" + "a" * 32
-    client.post(it.base + "/review/actions", json=dict(item=item, action="claim")).raise_for_status()
+    # A record with a verdict is no longer in the list, so nobody takes it anew. A claim of before may still be there.
+    with store.transaction(it.project) as state:
+        state.setdefault("reviewClaims", {})[item] = dict(owner="admin", at=review_claims.utc_now().isoformat())
     claim = lambda: store.read_state(it.project).get("reviewClaims", {}).get(item)  # noqa: E731
     held = claim()
     assert held and held["owner"]

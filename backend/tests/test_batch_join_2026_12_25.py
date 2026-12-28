@@ -1,5 +1,6 @@
 """Where the assistant's questions meet the line path: what is asked before a card stays right while a decision is being
 stored, for records of more than one time, and for a model whose files are bound to the project record."""
+from contextlib import nullcontext
 import json
 from types import SimpleNamespace
 
@@ -79,24 +80,21 @@ def test_what_cannot_be_read_after_a_change_is_yes_rather_than_no(sender, monkey
 @pytest.mark.parametrize("reading", [True, False], ids=["card", "page"])
 def test_a_card_measures_the_operating_detector_and_keeps_nothing(sender, monkeypatch, reading):  # noqa: F811
     """At another threshold than its own the counts of the operating detector are kept in the project record. A reading
-    for the assistant gets the same counts and leaves the record as it was."""
+    for the assistant leaves the record as it was."""
     _, _, project, _, _ = sender
     with store.transaction(project) as state:
         model = state["activeModelId"]
         model_binding.record(state, model, dict(digest="files", files={}), "designation")
+    monkeypatch.setattr(model_binding, "matches", lambda *_: True)
     before = store.metadata(project)[0]
-    counts = {"NG": dict(found=3, missed=1, false=0)}
-    detector = SimpleNamespace(files=object(), evaluate=lambda cutoff: dict(
-        perClass=counts, countsComplete=True, confidenceThreshold=cutoff, inclusiveCutoff=True))
-
-    def ask():
-        return model_binding.threshold_evaluation(project, model, .7, detector, SimpleNamespace(digest="files"))
-
+    measured = dict(perClass={"NG": dict(found=3, missed=1, false=0)}, countsComplete=True, confidenceThreshold=.7,
+                    inclusiveCutoff=True, defectivePhotos=4, photosWithMatchedDefect=3)
+    with read_form.reading() if reading else nullcontext():
+        model_binding.note_measurement(project, model, "evaluation", measured)
+    after = store.metadata(project)[0]
     if reading:
-        with read_form.reading():
-            found = ask()
-        assert store.metadata(project)[0] == before
+        assert after == before
     else:
-        found = ask()
-        assert json.loads(json.dumps(store.metadata(project)[0][model_binding.KEY]["thresholdEvaluation"])) == found
-    assert found["confidenceThreshold"] == .7 and found["perClass"]["NG"]["missed"] == 1
+        kept = after[model_binding.KEY]
+        assert kept["measurement"] == "evaluation" and kept["thresholdEvaluation"]["confidenceThreshold"] == .7
+        assert kept["thresholdEvaluation"]["perClass"]["NG"]["missed"] == 1
