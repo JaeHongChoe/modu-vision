@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { Reevaluation } from '../../api';
+import type { ManifestEvaluation } from '../../api/generated';
+import { reevaluationFromServer } from '../../api/http/evaluationHttp';
 import { record } from '../../messages.record';
 import { canReevaluate, summaryOf, TrainingHistoryNote } from './ModelRecord';
 
@@ -95,4 +97,25 @@ it('시험에 불량이 없으면 정답 수나 놓침 0장으로 바꾸지 않�
   expect(s).toContain('과검출 22장');
   expect(s).toContain('재검 22장');
   expect(s).not.toContain('정답');
+});
+
+it('양품을 가릴 수 없는 평가를 시험 사진에 불량이 없는 경우와 구분한다', () => {
+  const saved = (missed: boolean | null, defects: number) =>
+    summaryOf(
+      reevaluationFromServer({
+        ...run,
+        exclusions: {},
+        metrics: {
+          total: 1,
+          missed: null,
+          falseRejects: 0,
+          wrong: 0,
+          defects,
+          photos: [{ missed }],
+        },
+      } as unknown as ManifestEvaluation),
+    );
+  expect(saved(null, 1)).toContain('다시 학습하십시오');
+  expect(saved(null, 1)).not.toContain('불량 이름표를 확인');
+  expect(saved(false, 0)).toContain('불량 이름표를 확인');
 });

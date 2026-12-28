@@ -7,8 +7,13 @@ const port = Number(process.env.MV_E2E_WEB_PORT ?? 4175);
 export default defineConfig({
   testDir: 'e2e-http',
   testMatch: '*.spec.ts',
+  // 시험이 가져오는 '@playwright/test'를 e2e-http/shared-test.ts로 잇는다 (모든 창에 공통인 준비).
+  tsconfig: './tsconfig.browser-specs.json',
   globalSetup: './e2e-http/global-setup.ts',
   timeout: 240_000,
+  // 한 서버에 시험이 만든 프로젝트가 150개까지 쌓이면 '오늘' 목록이 다 그려지는 데 4코어에서 2.4초가 걸리고,
+  // 느린 시험 서버에서는 기본값 5초를 넘긴다. 기다리는 시간만 늘리며, 시간을 재는 시험은 제 기준을 따로 적는다.
+  expect: { timeout: 15_000 },
   workers: 1,
   reporter: [['list']],
   use: {

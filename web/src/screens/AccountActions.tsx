@@ -5,6 +5,7 @@ import { storageText } from '../messages.lifecycle';
 import { account as M } from '../messages.team';
 import { sso as S } from '../messages.notify';
 import { StorageLink } from './StorageReadNotice';
+import { leave, openToday, tellOtherTabs } from './signInKeeping';
 
 type Action = 'logout' | 'everywhere' | 'unlink';
 export type AccountFailure = { action: Action; message: string; storage: boolean };
@@ -38,7 +39,12 @@ export function useAccountAction(report: (problem: AccountFailure | null) => voi
               )
             )?.logged_out;
       if (confirmed === true) {
-        window.location.reload();
+        if (action === 'unlink') window.location.reload();
+        else {
+          leave();
+          tellOtherTabs();
+          openToday();
+        }
         return;
       }
       report(failure(action, null));

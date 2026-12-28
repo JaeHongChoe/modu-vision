@@ -499,7 +499,7 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     await page.goto(path);
     if (path.endsWith('line-keys')) {
       await page.getByRole('combobox').selectOption(id);
-      await expect(page.getByRole('button', { name: '통보 끄기' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: '통보 끄기', exact: true })).toBeDisabled();
     }
     const retry = page
       .getByRole('button', { name: '다시 시도' })
@@ -515,7 +515,9 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
       await retry.first().click();
       await expect(retry).toHaveCount(n - 1);
     }
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    // 저장 공간에는 앞선 시험이 남긴 복사 폴더의 안내가 그대로 있을 수 있다. 여기서 끊은 조회의 안내만 본다.
+    for (const message of messages)
+      await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
   }
   await page.route('**/server/admin-summary', async (route) => {
     const response = await route.fetch();
@@ -556,8 +558,8 @@ test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 �
   await api('/projects', { name: '두 번째 공정', task: 'classification' });
   const base = '/admin/line-keys?project=' + one.id;
   for (const [anchor, text] of [
-    ['webhook-title', '웹훅 설정'],
-    ['alert-mail-title', '메일 설정'],
+    ['webhook-title', '통보(웹훅)'],
+    ['alert-mail-title', '통보(메일)'],
   ] as const) {
     await page.goto(base + '#' + anchor);
     await expect(page.getByRole('combobox')).toHaveValue(one.id);
@@ -602,7 +604,7 @@ test('프로젝트 목록 연결이 끊긴 동안은 라인 설정을 숨기고 
   await expect(page.getByRole('alert')).toContainText('프로젝트 목록을 불러오지 못했습니다.');
   await expect(page.getByRole('button', { name: '키 발급' })).toHaveCount(0);
   await expect(page.getByText(/프로젝트가 없습니다/)).toHaveCount(0);
-  await page.unroute(pattern);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(page.getByRole('combobox')).toHaveValue(id);
   await expect(page.locator('#webhook-title')).toBeFocused();
@@ -643,8 +645,7 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
   await expect(reload).toHaveCount(1);
   const retry = page.getByRole('button', { name: '다시 시도', exact: true }).or(reload);
   await expect(retry).toHaveCount(4);
-  await page.unroute(pattern);
-  await page.unroute(models);
+  await page.unrouteAll({ behavior: 'wait' });
   for (let n = 4; n > 0; n--) {
     await retry.first().click();
     await expect(retry).toHaveCount(n - 1);
