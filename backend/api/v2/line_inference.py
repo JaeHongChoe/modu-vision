@@ -1637,7 +1637,9 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
         if body.verdict == "OK" and item and stored_values.marks(stored_values.record(item)):
             raise ApiV2Error(409, stored_values.UNREADABLE, stored_values.MESSAGE)
         # A withdrawn pass can be decided even when its photo was not kept: the part itself was checked.
-        basis = confirmation_basis(item)
+        from . import restored_passes
+        restored = item.get("source") == "api" and restored_passes.held(db, decision_id)
+        basis = confirmation_basis(item) or ("part" if restored else None)
         if basis is None:
             raise not_found("현장 검사")
         history = item["overrideHistory"]
@@ -1667,7 +1669,7 @@ def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, requ
             basis, unreadable = decision_basis(db, item)
         # Nobody saw a photo of this part. Turning it into a pass says that the part itself was checked, and
         # how. Confirming a pass the line was already given makes nothing more lenient and needs no statement.
-        asked = basis == "part" and body.verdict == "OK" and item.get("verdict") != "합격"
+        asked = basis == "part" and body.verdict == "OK" and (restored or item.get("verdict") != "합격")
         if sent and body.verdict == "OK" and not asked and not (basis == "part" and stated):
             raise part_check_not_available(item)   # with a photo to decide on, and an incomplete one that nobody asked for
         # A pass on a kept photo rests on that photo, sent to this account. Without one it rests on the statement, which

@@ -340,6 +340,7 @@ class BackupOverview(BaseModel):
     # The recorded success lies ahead of the server clock: the clock was set back after it.
     lastSuccessAhead: bool = False
     # Of the last success, to compare with a copy kept elsewhere and to give to deploy/restore.
+    lastWarnings: list[BackupWarning] = Field(default_factory=list)
     lastArchive: str | None = None
     lastArchiveSha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Do the backups lie on the data's own file system? None: could not be told.
@@ -441,6 +442,7 @@ class PretrainedOverview(BaseModel):
 
 
 class AdminSummary(BaseModel):
+    writeRestriction: Literal["applied", "unrestricted", "disabled", "unknown"] = "unknown"
     users: UsersOverview | None = None
     storage: StorageOverview
     backup: BackupOverview
@@ -518,7 +520,7 @@ def backup_overview(root, team, now=None, person=str):
     except ValueError:
         cut = None
     issues = [i for i in storage_issues(root, now) if i in ("backup_failed", "backup_overdue", "backups_unreadable")]
-    history, last = [], {}
+    history, last, warnings = [], {}, []
     attempts, incomplete = backup_history_info(root)
     for row in attempts[:20]:
         try:
@@ -534,6 +536,9 @@ def backup_overview(root, team, now=None, person=str):
                 raise ValueError
             _timestamp(success.get("finishedAt"))
             last = success
+            if not isinstance(last.get("warnings", []), list):
+                raise ValueError
+            warnings = [BackupWarning.model_validate(item) for item in last.get("warnings", [])]
     except (OSError, ValueError, RecursionError):
         incomplete = True
     digest = last.get("archiveSha256")
@@ -547,7 +552,7 @@ def backup_overview(root, team, now=None, person=str):
     except (OSError, ValueError, OverflowError, RecursionError):
         unreadable = True
     return BackupOverview(
-        teamInstall=team, lastSuccessAt=finished, schedule=schedule.state,
+        teamInstall=team, lastSuccessAt=finished, schedule=schedule.state, lastWarnings=warnings,
         lastSuccessAhead=finished is not None and finished.timestamp() > now + backup_schedule.CLOCK_SLACK,
         lastArchive=last.get("archive") if digest else None, lastArchiveSha256=digest,
         sameFileSystem=backup_schedule.same_file_system(root), upgradeKeep=backup_schedule.UPGRADE_KEEP,
@@ -668,7 +673,9 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
     alerts.projectsWithIssues = len(alerts.affectedProjects)
     files = registry.status()
     needed = [item for item in files["items"] if item["required"]]  # an optional file asks nothing of anybody
+    restriction = os.getenv("MODU_SERVICE_WRITE_RESTRICTION")
     return AdminSummary(
+        writeRestriction=restriction if restriction in ("applied", "unrestricted", "disabled") else "unknown",
         users=users,
         storage=StorageOverview(totalBytes=total, freeBytes=free, minimumFreeBytes=minimum, lowSpace=free < minimum,
                                 copyQuestions=copy_records.open_questions(root)),

@@ -251,6 +251,9 @@ function backupTile(b: Summary['backup']): Tile {
   const base = { key: 'backup', title: M.backup.title, to: '/admin/storage#backup-title' };
   if (!b.teamInstall) return { ...base, tone: 'info', value: M.backup.single, details: [] };
   const details = (b.issues ?? []).map((i) => M.alerts.storage[i] ?? i);
+  for (const item of b.lastWarnings ?? []) {
+    details.push(B.linePhotosMissing(item.project, item.count, item.decisions));
+  }
   if (b.files?.nextFits === false) details.push(M.backup.lowSpace);
   if (b.historyIncomplete) details.push(M.backup.damaged);
   if (b.restoreIncomplete) details.push(M.backup.restoreDamaged);
@@ -368,9 +371,10 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   tiles.push({
     key: 'storage',
     title: M.storage.title,
-    tone: storageUnknown || st.lowSpace || questions.length || waiting.length ? 'warn' : 'ok',
+    tone: (team && s.writeRestriction !== 'applied') || storageUnknown || st.lowSpace || questions.length || waiting.length ? 'warn' : 'ok',
     value: M.storage.value(st.free, st.total),
     details: [
+      ...(team ? [M.storage.restriction[s.writeRestriction ?? 'unknown']] : []),
       ...questions.map((q) => M.storage.question(q.name, q.count, q.total)),
       ...waiting.map((w) => M.storage.waiting(w.name, w.cause, w.count)),
       ...(storageUnknown ? [M.storage.incomplete] : []),

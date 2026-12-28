@@ -53,7 +53,11 @@ installed() {
 # start. The fetch fills the package cache, so the installation after it does not need the network again.
 replace_build() {  # requirements file, distribution to install, distributions it replaces
     local requirements=$1 name=$2 stage cached=("${wheels[@]}")
+    local repair=()
     shift 2
+    if [[ " $* " == *" nvidia-cudnn-cu12 "* ]]; then
+        repair=(--reinstall-package nvidia-cudnn-cu13)
+    fi
     rm -rf -- "$PWD"/.team-backend/.fetch.*  # left by a killed run; the lock is held
     stage=$(mktemp -d "$PWD/.team-backend/.fetch.XXXXXXXX")
     if ! uv pip install --python "$python" "${wheels[@]}" --target "$stage" --no-deps --require-hashes \
@@ -63,17 +67,17 @@ replace_build() {  # requirements file, distribution to install, distributions i
         exit 1
     fi
     rm -rf -- "$stage"
-    uv pip uninstall --python "$python" "$@" >/dev/null 2>&1 || true
+    uv pip uninstall --python "$python" "$@"
     ((${#cached[@]})) || cached=(--offline)
-    uv pip install --python "$python" "${cached[@]}" --no-deps --require-hashes --reinstall-package "$name" \
+    uv pip install --python "$python" "${cached[@]}" --no-deps --require-hashes --reinstall-package "$name" "${repair[@]}" \
         -r "$requirements" 2>/dev/null ||
-        uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes --reinstall-package "$name" \
+        uv pip install --python "$python" "${wheels[@]}" --no-deps --require-hashes --reinstall-package "$name" "${repair[@]}" \
             -r "$requirements"
 }
 
 lock_entry() {  # one requirement block of the backend lock, with its hashes
     awk -v name="$1==" 'index($0, name) == 1 {p = 1} p && /^[a-z]/ && index($0, name) != 1 {p = 0} p && !/^ *#/' \
-        build/ci/requirements-ubuntu-py313-cpu.lock
+        "${2:-build/ci/requirements-ubuntu-py313-cpu.lock}"
 }
 
 terms() {  # name, licence, link, source
@@ -119,6 +123,15 @@ install_cpu() {
 }
 
 install_gpu() {
+    local lock=deploy/backend-ort-gpu.lock owner=nvidia-cudnn-cu12 remove=()
+    # CUDA training and inference share nvidia/cudnn/lib. Keep the distribution torch requires.
+    if installed nvidia-cudnn-cu13; then
+        owner=nvidia-cudnn-cu13
+        lock=.team-backend/.onnxruntime-gpu.txt
+        awk '/^[a-z]/ {omit = /^nvidia-cudnn-cu12==/} !omit' deploy/backend-ort-gpu.lock > "$lock"
+        lock_entry "$owner" deploy/backend-cuda.lock >> "$lock"
+        if installed nvidia-cudnn-cu12; then remove=(nvidia-cudnn-cu12); fi
+    fi
     echo "검사 판정용 GPU 실행 환경을 설치합니다. 아래 구성품을 PyPI에서 받습니다(제품에 포함하지 않음)."
     terms "ONNX Runtime GPU 1.26.0" "MIT" "https://github.com/microsoft/onnxruntime/blob/main/LICENSE" \
         "https://pypi.org/project/onnxruntime-gpu/"
@@ -126,9 +139,11 @@ install_gpu() {
         "NVIDIA CUDA Toolkit 최종 사용자 사용권 계약" "https://docs.nvidia.com/cuda/eula/index.html" \
         "https://pypi.org/user/nvidia/"
     terms "NVIDIA cuDNN 9" "NVIDIA cuDNN 소프트웨어 사용권 계약" \
-        "https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html" "https://pypi.org/project/nvidia-cudnn-cu12/"
+        "https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html" "https://pypi.org/project/$owner/"
     echo
-    replace_build deploy/backend-ort-gpu.lock onnxruntime-gpu onnxruntime onnxruntime-openvino
+    replace_build "$lock" onnxruntime-gpu onnxruntime onnxruntime-openvino "${remove[@]}"
+    "$python" -c 'import sys; from backend.inspection_device import check_cudnn; check_cudnn(sys.argv[1])' \
+        "$(awk -v name="$owner==" 'index($0, name) == 1 {print $1}' "$lock")"
     record gpu install 0
 }
 

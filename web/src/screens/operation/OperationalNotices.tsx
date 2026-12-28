@@ -342,7 +342,9 @@ export function OperationalNotices({
       key: 'restored',
       title: M.restoredPasses.title,
       count: restored.count,
-      render: () => <RestoredPasses held={restored} />,
+      render: (compact) => (
+        <RestoredPasses projectId={project.id} held={restored} compact={compact} />
+      ),
     },
     heldNotices && {
       key: 'held',

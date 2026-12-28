@@ -42,6 +42,7 @@ SHOWN = 20
 class RestoredPass(BaseModel):
     decisionId: str
     name: str | None = None
+    line: bool = False
 
 
 class RestoredPasses(BaseModel):
@@ -183,7 +184,9 @@ def listed(db):
         return None
     count, = db.execute("select count(*) from mes.restored_records where held=1").fetchone()
     return dict(count=count, message=MESSAGE.format(count), items=[
-        dict(decisionId=identifier, name=name if isinstance(name, str) else None) for identifier, name in db.execute(
-            """select r.id,json_extract(case when json_valid(d.body) then d.body end,'$.name')
+        dict(decisionId=identifier, name=name if isinstance(name, str) else None, line=source == "api")
+        for identifier, name, source in db.execute(
+            """select r.id,json_extract(case when json_valid(d.body) then d.body end,'$.name'),
+                      json_extract(case when json_valid(d.body) then d.body end,'$.source')
                from mes.restored_records r left join mes.decisions d using(id)
                where r.held=1 order by d.at desc,r.id limit ?""", (SHOWN,))]) if count else None

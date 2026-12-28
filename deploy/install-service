@@ -248,11 +248,13 @@ confinement() {
         try() { file=$(mktemp "$1/.team-sandbox-probe.XXXXXXXX.log" 2>/dev/null) && rm -f -- "$file" && echo "$2"; }
         try "$1" data; try "$2" outside; echo asked' _ "$data" "$root" < /dev/null 2>/dev/null) || status=$?
     case $status:${answer//$'\n'/ } in
-        0:"data asked") echo "쓰기 제한 확인: 서비스는 데이터 폴더와 지정한 검사 폴더에만 쓸 수 있습니다.";;
+        0:"data asked") restriction=applied; echo "쓰기 제한 확인: 서비스는 데이터 폴더와 지정한 검사 폴더에만 쓸 수 있습니다.";;
         0:*outside*)
+            restriction=unrestricted
             echo "경고: 이 서버의 systemd가 쓰기 제한을 적용하지 않습니다($(systemctl --version 2>/dev/null | head -n 1))." >&2
             echo "  서비스가 데이터 폴더 밖에도 쓸 수 있습니다. docs/deploy.md 3절의 '쓰기 제한'을 확인하십시오." >&2;;
         0:asked|2[0-4][0-9]:*)   # 200 to 245: systemd could not start it with these settings (218: capabilities)
+            restriction=disabled
             # A server that does not start helps nobody. The restriction goes, in plain sight.
             sed -E '/^(PrivateUsers|PrivateTmp|Protect[A-Za-z]+|ReadWritePaths)=/d' "$units/modu-team.service" > "$units/modu-team.service.tmp"
             mv -f -- "$units/modu-team.service.tmp" "$units/modu-team.service"
@@ -261,7 +263,12 @@ confinement() {
         *) echo "주의: 시험 서비스를 시작하지 못해 쓰기 제한이 적용되는지 확인하지 못했습니다. 서비스 계정으로 로그인한 터미널에서 이 명령을 다시 실행하십시오." >&2;;
     esac
 }
+restriction=unknown
 confinement
+# Keep the trial with the unit it describes, including after a replacement registration.
+sed "/^\[Service\]$/a Environment=MODU_SERVICE_WRITE_RESTRICTION=$restriction" \
+    "$units/modu-team.service" > "$units/modu-team.service.tmp"
+mv -f -- "$units/modu-team.service.tmp" "$units/modu-team.service"
 
 restarts() { systemctl --user show modu-team.service -p NRestarts --value 2>/dev/null || true; }
 

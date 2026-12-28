@@ -332,6 +332,8 @@ journalctl --user -u modu-team -n 100 --no-pager
 
 ### 쓰기 제한
 
+서비스를 시작한 뒤 `관리` → `요약`의 `저장 공간`에서 서비스 등록 당시의 쓰기 제한 시험 결과를 확인합니다. 설정을 바꿨다면 서비스를 다시 등록하고 재시작한 뒤 결과를 확인하십시오.
+
 등록한 서비스는 데이터 폴더, `MODU_INSPECTION_ROOTS`로 지정한 검사 폴더, 데이터 폴더 밖에 둔 `PRETRAINED_WEIGHTS_CACHE_DIR`에만 쓸 수 있습니다. 나머지 경로는 이 체크아웃과 서비스 계정의 홈 폴더까지 읽기 전용입니다. 유닛의 `PrivateUsers=yes`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths`가 함께 있어야 성립하므로 한 줄도 빼지 마십시오. 사용자 서비스에서는 `PrivateUsers=yes`가 없으면 systemd 249가 나머지 설정을 알리지 않고 무시하고, `ProtectHome`이 없으면 `/home`이 쓰기 가능으로 남습니다.
 
 | 확인한 시스템 | 서비스 시작 | 쓰기 제한 |

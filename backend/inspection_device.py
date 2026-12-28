@@ -98,6 +98,26 @@ def preload():
             pass
 
 
+def check_cudnn(pin):
+    """Check the library selected by the same loader as inspection, including system overrides."""
+    import ctypes
+    from importlib.metadata import version
+
+    owner, expected = pin.split("==")
+    major, minor, patch = map(int, expected.split(".")[:3])
+    preload()
+    try:
+        get_version = ctypes.CDLL("libcudnn.so.9").cudnnGetVersion
+        get_version.restype = ctypes.c_size_t
+        loaded = get_version()
+    except (OSError, AttributeError) as exc:
+        raise SystemExit(f"검사용 cuDNN을 불러오지 못했습니다. {exc}") from exc
+    if version(owner) != expected or loaded != major * 10000 + minor * 100 + patch:
+        raise SystemExit(f"검사용 cuDNN 버전이 다릅니다. 설치 기준 {pin}, 불러온 버전 번호 {loaded}. "
+                         "라이브러리 검색 경로를 확인한 뒤 다시 설치하십시오.")
+    print(f"검사용 cuDNN 확인 완료 ({owner} {expected}, 버전 번호 {loaded})")
+
+
 def probe(environ=None):
     """Return the inspection device decision: dict(device, reason, message, fix, gpuName, onnxruntime)."""
     environ = os.environ if environ is None else environ

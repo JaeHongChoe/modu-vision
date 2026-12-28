@@ -142,7 +142,7 @@ case " $* " in
     *" venv "*) for last; do :; done; mkdir -p "$last/bin"; printf '#!/bin/sh\\nexit 0\\n' > "$last/bin/python"
         chmod +x "$last/bin/python"; exit 0;;
     *" pip show "*) for last; do :; done; [ -e "$UV_ENV/$last" ];  exit;;
-    *" pip uninstall "*) for word; do case $word in onnxruntime*) rm -f "$UV_ENV/$word";; esac; done; exit 0;;
+    *" pip uninstall "*) for word; do case $word in onnxruntime*|nvidia-cudnn-*) rm -f "$UV_ENV/$word";; esac; done; exit 0;;
     *" pip install "*)
         [ -z "$UV_WAIT" ] || { touch "$UV_WAIT.reached"; while [ -e "$UV_WAIT" ]; do sleep .05; done; }
         for word; do [ "$previous" != -r ] || requirements=$word; previous=$word; done
@@ -396,3 +396,38 @@ def test_a_finished_backup_leaves_nothing_for_the_unit_to_do(service):
     assert (tmp / "state").read_text() == "active\n"
     assert sorted(p.name for p in (tmp / "data/backups").iterdir()) == ["upgrade.lock"]
     assert not (root / ".team-service-stopped.log").exists()
+
+
+@linux
+@pytest.mark.parametrize("old", [False, True])
+def test_gpu_install_keeps_only_the_cudnn_required_by_training(site, old):
+    root, _, tmp = site
+    (root / ".team-backend/bin").mkdir(parents=True)
+    executable(root / ".team-backend/bin/python", STUB)
+    (tmp / "installed/nvidia-cudnn-cu13").touch()
+    if old:
+        (tmp / "installed/nvidia-cudnn-cu12").touch()
+    done = run(site, "install-runtime", "gpu")
+    assert done.returncode == 0, done.stderr
+    lock = (root / ".team-backend/.onnxruntime-gpu.txt").read_text()
+    assert re.findall(r"(?m)^nvidia-cudnn-cu(\d+)==", lock) == ["13"]
+    assert "nvidia-cublas-cu12==" in lock and "onnxruntime-gpu==" in lock
+    assert installed(site) == {"onnxruntime-gpu", "nvidia-cudnn-cu13"}
+    assert ("--reinstall-package nvidia-cudnn-cu13" in (tmp / "uv.log").read_text()) == old
+
+
+def test_the_installer_checks_the_loaded_cudnn_not_just_the_package(monkeypatch):
+    import ctypes
+    from importlib import metadata
+    from types import SimpleNamespace
+
+    from backend import inspection_device as device
+
+    monkeypatch.setattr(device, "preload", lambda: None)
+    monkeypatch.setattr(metadata, "version", lambda name: "9.13.0.50")
+    library = SimpleNamespace(cudnnGetVersion=lambda: 92900)
+    monkeypatch.setattr(ctypes, "CDLL", lambda name: library)
+    with pytest.raises(SystemExit, match="92900"):
+        device.check_cudnn("nvidia-cudnn-cu13==9.13.0.50")
+    library.cudnnGetVersion = lambda: 91300
+    device.check_cudnn("nvidia-cudnn-cu13==9.13.0.50")

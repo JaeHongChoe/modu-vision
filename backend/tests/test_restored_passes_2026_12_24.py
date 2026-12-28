@@ -102,7 +102,7 @@ def held_names(case):
 
 def is_held(case, name="part.png"):
     assert held(case) == dict(count=1, reason="restored_pass_held", message=SENTENCE,
-                              items=[dict(decisionId=case.id, name=name)])
+                              items=[dict(decisionId=case.id, name=name, line=False)])
 
 
 def since(case, before):
@@ -964,3 +964,27 @@ def test_a_clock_before_the_time_of_the_backup_stops_the_restore_before_it_begin
     accepted = command("--ack-pretrained-removal", "--ack-earlier-clock")
     assert accepted.returncode == 0, accepted.stderr
     assert "복원 완료" in accepted.stdout and "이 서버의 시각은 " in accepted.stdout and (place / "data/projects").is_dir()
+
+
+def test_a_line_pass_waiting_after_restore_is_listed_and_can_be_rejected(two_projects, tmp_path):  # noqa: F811
+    from backend.tests.test_restore_followup import client, moved
+
+    source, pid, _, _ = two_projects
+    root = moved(source, tmp_path)
+    with decision_records.connection(store_of(root, pid)) as db:
+        item = dict(decisionId="part9", source="api", time="2026-06-04T01:01:02+00:00", name="part.png",
+                    modelId="a", modelVerdict="OK", verdict="합격", initialVerdict="합격", reasons=[],
+                    policy={}, overrideHistory=[], regions=[], partId="9")
+        db.execute("insert into mes.decisions values(?,?,?)", ("part9", item["time"], json.dumps(item)))
+        db.execute("insert into mes.restored_records(id,said,held) values('part9','[]',1)")
+        assert restored_passes.listed(db)["items"] == [dict(decisionId="part9", name="part.png", line=True)]
+    base = f"/api/v2/projects/{pid}"
+    with client(root) as api:
+        for query in ("", "?kind=line&summary=true&focus=line/part9"):
+            rows = api.get(base + "/review" + query).raise_for_status().json()["items"]
+            row, = [r for r in rows if r["id"] == "line/part9"]
+            assert row["photoAvailable"] is False and row["reason"] == restored_passes.HELD
+        path = base + "/line-decisions/part9/confirmation"
+        assert api.put(path, json={"revision": 0, "verdict": "OK"}).status_code == 422
+        api.put(path, json={"revision": 0, "verdict": "NG"}).raise_for_status()
+        assert not api.get(base + "/review?kind=line").json()["items"]

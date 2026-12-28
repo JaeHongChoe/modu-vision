@@ -1110,6 +1110,25 @@ def _scrubbed_copy(path, statements, folder, prefix):
         yield copy, removed
 
 
+@contextmanager
+def _snapshot(path, folder, prefix):
+    """A committed image including the WAL. VACUUM would renumber implicit row IDs."""
+    from backend.engine.sqlite_wal import use_rollback_journal
+
+    with tempfile.NamedTemporaryFile(dir=folder, prefix=prefix, suffix=".sqlite") as output:
+        copy = Path(output.name)
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source, \
+                    closing(sqlite3.connect(copy)) as target:
+                source.backup(target)
+                use_rollback_journal(target)
+        except sqlite3.DatabaseError as exc:
+            if getattr(exc, "sqlite_errorcode", None) not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise
+            copy = None
+        yield copy
+
+
 class Skipped:
     """Entries in the data folder that the product did not write. They stay out of the backup and are named in its result."""
 
@@ -1186,10 +1205,14 @@ def _archive_tree(tar, root, folder, prefix, settings):
             if linked.is_symlink():
                 tar.add(linked, arcname=str(linked.relative_to(root)), recursive=False)
         # An interrupted checkpoint may leave only the journal. Never archive its old pages.
-        orphaned = set()
+        orphaned, snapshots = set(), set()
         for name in known(here, relative_dir, files):
             path = here / name
             relative = str(relative_dir / name) if relative_dir != Path(".") else name
+            # Sorted names put the main file first. Never look up a transient journal after its snapshot.
+            if any(name.endswith(suffix) and name.removesuffix(suffix) in snapshots
+                   for suffix in ("-wal", "-shm", "-journal")):
+                continue
             if _in_flight(Path(relative)):
                 continue
             sidecar = next((relative.removesuffix(suffix) for suffix in ("-wal", "-shm", "-journal")
@@ -1234,6 +1257,21 @@ def _archive_tree(tar, root, folder, prefix, settings):
                 tar.add(path, arcname=relative, recursive=False)
                 copied.link(root, path, relative)
                 continue
+            if relative.endswith(STORE_SUFFIXES):
+                with _snapshot(path, folder, prefix) as copy:
+                    if copy is not None:
+                        if private_key(copy):
+                            raise ValueError(f"보관할 파일 {relative}에 개인 키가 있습니다. 내용을 점검한 뒤 다시 백업하십시오.")
+                        info = tar.gettarinfo(str(copy), arcname=relative)
+                        source = path.stat()
+                        info.mode, info.mtime = source.st_mode & 0o7777, int(source.st_mtime)
+                        with copy.open("rb") as stream:
+                            read = _Hashed(stream)
+                            tar.addfile(info, read)
+                        stores[relative] = copied.files[relative] = read.sha256.hexdigest()
+                        snapshots.add(name)
+                        continue
+                    print(f"재확인 필요 · {relative} 저장소를 읽지 못해 일반 파일로 백업합니다.", file=sys.stderr)
             if line_photo or not copied.add(tar, path, relative):
                 if path.suffix.lower() in {".db", ".sqlite", ".sqlite3"} or relative_dir.parts[:1] in {
                     ("projects",), ("weights",),
@@ -1572,7 +1610,12 @@ def lost_line_photos(root, changed=None):
         except (OSError, sqlite3.Error):
             missing = None
         if missing is None or missing:
-            warnings.append(dict(kind="line_photos_missing", project=home.parent.name,
+            try:
+                manifest = json.loads((home.parent / "project.json").read_bytes())
+                project = f"{manifest['name']} ({manifest['id']})"
+            except (OSError, ValueError, KeyError, TypeError):
+                project = home.parent.name
+            warnings.append(dict(kind="line_photos_missing", project=project,
                                  count=None if missing is None else len(missing), decisions=(missing or [])[:100]))
     return warnings
 

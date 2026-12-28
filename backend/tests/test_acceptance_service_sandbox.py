@@ -113,6 +113,7 @@ def test_the_server_loads_when_its_install_folder_is_read_only(tmp_path):
 
 def test_the_installer_confirms_a_restriction_that_holds(tmp_path):
     done, unit, data = install(tmp_path, systemd_run='printf "%s\\n" "$@" > "$0.log"; echo data; echo asked')
+    assert "Environment=MODU_SERVICE_WRITE_RESTRICTION=applied" in unit.read_text()
     assert done.returncode == 0 and "쓰기 제한 확인" in done.stdout and "쓰기 제한" not in done.stderr
     asked = (tmp_path / "bin/systemd-run.log").read_text(encoding="utf-8")
     for line in ("PrivateUsers=yes", "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths={data} "):
@@ -121,6 +122,7 @@ def test_the_installer_confirms_a_restriction_that_holds(tmp_path):
 
 def test_the_installer_says_plainly_that_the_restriction_does_not_hold(tmp_path):
     done, unit, _ = install(tmp_path, systemd_run="echo data; echo outside; echo asked")
+    assert "Environment=MODU_SERVICE_WRITE_RESTRICTION=unrestricted" in unit.read_text()
     assert done.returncode == 0 and "쓰기 제한 확인" not in done.stdout
     assert "경고" in done.stderr and "데이터 폴더 밖에도 쓸 수 있습니다" in done.stderr
     assert "ProtectSystem=strict" in unit.read_text(encoding="utf-8")
@@ -129,6 +131,7 @@ def test_the_installer_says_plainly_that_the_restriction_does_not_hold(tmp_path)
 @pytest.mark.parametrize("answer", ["exit 226", "exit 217", "exit 218", "echo asked"])
 def test_a_machine_that_cannot_start_a_restricted_service_gets_one_that_starts(tmp_path, answer):
     done, unit, _ = install(tmp_path, systemd_run=answer)
+    assert "Environment=MODU_SERVICE_WRITE_RESTRICTION=disabled" in unit.read_text()
     assert done.returncode == 0 and "경고" in done.stderr and "제한 없이 등록했습니다" in done.stderr
     found = settings(unit.read_text(encoding="utf-8"))
     assert not [key for key in found if re.match("Private|Protect|ReadWritePaths", key)]
@@ -137,6 +140,7 @@ def test_a_machine_that_cannot_start_a_restricted_service_gets_one_that_starts(t
 
 def test_a_restriction_nobody_could_check_is_not_called_confirmed(tmp_path):
     done, unit, _ = install(tmp_path, systemd_run="exit 1")
+    assert "Environment=MODU_SERVICE_WRITE_RESTRICTION=unknown" in unit.read_text()
     assert done.returncode == 0 and "확인하지 못했습니다" in done.stderr and "쓰기 제한 확인" not in done.stdout
     assert "ProtectSystem=strict" in unit.read_text(encoding="utf-8")
 

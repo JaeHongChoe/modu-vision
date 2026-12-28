@@ -36,6 +36,12 @@ export const summary = {
   },
   storage: {
     title: '저장 공간',
+    restriction: {
+      applied: '서비스 등록 시 쓰기 제한이 적용되었습니다.',
+      unrestricted: '서비스 등록 시 쓰기 제한이 적용되지 않았습니다. 데이터 폴더 밖에도 쓸 수 있습니다.',
+      disabled: '쓰기 제한을 켜면 서비스가 시작되지 않아 제한 없이 등록했습니다.',
+      unknown: '서비스 등록 시 쓰기 제한이 적용되었는지 확인할 수 없습니다.',
+    },
     incomplete: '저장 공간을 확인할 수 없습니다. 저장 공간을 열어 다시 확인하십시오.',
     value: (free: string, total: string) => `여유 ${free} · 전체 ${total}`,
     low: (minimum: string) =>

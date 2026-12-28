@@ -620,7 +620,9 @@ def test_a_backup_follows_the_decision_and_names_what_is_missing(line, tmp_path_
     team_restore.migrate(root, str(root))
     report = team_restore.backup(root, output / "copy.tar.gz")
     warning, = report["warnings"]
-    assert warning["count"] == 3 and warning["project"] == Path(line.project["project_dir"]).name
+    assert warning["count"] == 3 and warning["project"] == f"{line.project['name']} ({line.project['id']})"
+    from backend.api.v2.server_setup import backup_overview
+    assert [item.model_dump() for item in backup_overview(root, True).lastWarnings] == [warning]
     assert set(warning["decisions"]) == {item["decisionId"] for item in (gone, *lost)}
     assert "3건" in team_restore.warning_text(warning) and gone["decisionId"] in team_restore.warning_text(warning)
     team_restore.restore(output / "restored", output / "copy.tar.gz")
@@ -738,3 +740,18 @@ def test_a_project_that_cannot_be_read_keeps_no_other_from_its_retention_period(
     assert Path(odd.project["project_dir"]).name in caplog.text and "retention period" in caplog.text
     for index, one in enumerate(lines):
         assert kept_line_photos.file_of(store.v2_dir(one.project), sha(png(60 + index)))
+
+
+def test_a_stop_in_force_at_backup_keeps_the_automatic_pass_photo(line, monkeypatch):
+    passed = line.passed(png(85))
+    assert photos.drain()
+    home = store.v2_dir(line.project)
+    calls = []
+
+    def stop(self, record, **kwargs):
+        calls.append(record["decisionId"])
+        return "model_not_designated"
+
+    monkeypatch.setattr(pass_stops.Stops, "reason", stop)
+    assert photos.left_out(home) == set()
+    assert calls == [passed["decisionId"]]

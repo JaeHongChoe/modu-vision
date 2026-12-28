@@ -291,14 +291,19 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
     damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
                         UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
                        THEN stored_bad(body) ELSE 0 END"""
+    # An older ledger may never have been opened for writing. Keep its read path read-only.
+    held = "0"
+    if db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone():
+        held = "id in (select id from mes.restored_records where held=1)"
+    line_waits = f"({_LINE_WAITS}) OR (source='api' AND restored)"
     if only_line:
         db.execute(f"""CREATE TEMP TABLE review_items AS
             SELECT id, at, json_extract(body,'$.source') AS source,
                    json_array_length(body,'$.overrideHistory') AS revision,
                    json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
-                   {_LINE_COLUMNS}, {damaged} AS damaged
+                   {_LINE_COLUMNS}, {damaged} AS damaged, {held} AS restored
             FROM mes.decisions
-            WHERE {_LINE_WAITS} OR (source='api' AND basis IS NOT NULL AND damaged)""")
+            WHERE {line_waits} OR (source='api' AND basis IS NOT NULL AND damaged)""")
         _unreadable_photos(db)
         db.execute("DETACH DATABASE mes")
         return
@@ -316,7 +321,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
                         WHERE CASE WHEN type='object' THEN json_extract(value,'$.stands') END ORDER BY key DESC LIMIT 1) END,
                         json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
                json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
-               {_LINE_COLUMNS}, {damaged} AS damaged,
+               {_LINE_COLUMNS}, {damaged} AS damaged, {held} AS restored,
                json_extract(body,{paths}) AS summary,
                -- A pass that is looked at with its whole record: one with an entry nobody can read
                -- (decision_records.unmatched), whether the two-person check is on or off; with the check off, one a second
@@ -330,7 +335,7 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
                                    WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
                     THEN body END AS whole
         FROM mes.decisions
-        WHERE ({_LINE_WAITS}) OR (damaged AND (source!='api' OR basis IS NOT NULL))
+        WHERE ({line_waits}) OR (damaged AND (source!='api' OR basis IS NOT NULL))
            OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
                OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?))))""",
@@ -443,9 +448,9 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                  only_line=only_line, own_rejects=own_rejects)
             # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
             for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
-                 opinion, body, judged, damaged) in db.execute(
+                 opinion, body, judged, damaged, restored) in db.execute(
                     """SELECT id, name, revision, at, part, first, basis, automatic, reason, sender, sender_name,
-                              disputed, opinion, said, judged, damaged
+                              disputed, opinion, said, judged, damaged, restored
                        FROM review_items WHERE source='api' ORDER BY basis!='photo', at, id"""):
                 if first is not None and first == actor:
                     # Their own pass waits for a different person: it is not theirs to confirm again.
@@ -464,6 +469,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                                   **({"photoUnreadable": True} if basis == UNREADABLE else {}),
                                   **({"secondCheckOn": True} if review_claims.checking(state) else {}),
                                   **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
+                if restored:
+                    fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격 통보를 보류했습니다. 부품과 판정 기록을 확인하십시오.")
                 if damaged:
                     fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
                 yield row("line", did, **fields)

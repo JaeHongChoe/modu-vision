@@ -109,6 +109,13 @@ uv pip install --python .team-backend/bin/python --require-hashes -r <(
 )
 if [[ $engine == cuda ]]; then
     uv pip install --python .team-backend/bin/python --require-hashes -r deploy/backend-cuda.lock
+    # A previous inference-only install shares files with the CUDA training wheel.
+    # Repair them even when inspection was explicitly set to CPU.
+    if uv pip show --python .team-backend/bin/python nvidia-cudnn-cu12 >/dev/null 2>&1; then
+        uv pip uninstall --python .team-backend/bin/python nvidia-cudnn-cu12
+        uv pip install --python .team-backend/bin/python --require-hashes --reinstall-package nvidia-cudnn-cu13 \
+            -r deploy/backend-cuda.lock
+    fi
 fi
 MV_DATA="$data" deploy/install-runtime auto
 uv venv --allow-existing --python 3.13 .team-engine
