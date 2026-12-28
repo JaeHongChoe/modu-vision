@@ -1,4 +1,3 @@
-import json
 import re
 from pathlib import Path
 
@@ -34,10 +33,8 @@ def decision_threshold(job_id: str, request: Request):
     checkpoint, meta_path = model_dir / "best_model.pt", model_dir / "model_meta.json"
     if not checkpoint.is_file() or not meta_path.is_file():
         raise HTTPException(404, "완료된 모델을 찾을 수 없습니다.")
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise HTTPException(422, "모델 정보를 읽지 못했습니다.") from exc
+    from backend.api.v2 import model_description
+    meta = model_description.checkpoint(meta_path)
     decision = resolve_export_threshold(checkpoint, meta, meta.get("task"), meta.get("classes"))
     return {"job_id": job_id, "threshold": round(float(decision["threshold"]), 4),
             "source": decision["threshold_source"], "calibrated": bool(decision["calibrated"]),

@@ -107,7 +107,8 @@ def generate():
     # forwarded to its core app. Use one schema registry for unambiguous component refs.
     install(app, app, data, "https://localhost")
     app.openapi_schema = None
-    return render(app.openapi())
+    from backend.engine.segmentation_runtime import REGION_MATCH_IOU
+    return render(app.openapi()) + f"\nexport const REGION_MATCH_IOU = {REGION_MATCH_IOU};\n"
 
 
 if __name__ == "__main__":

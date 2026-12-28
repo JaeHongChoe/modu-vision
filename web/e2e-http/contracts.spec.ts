@@ -4,7 +4,17 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { partImage } from './images';
 import type { ManifestEvaluation, PhotoResponse } from '../src/api/generated';
-import { api, call, resultWhileMoving, shot, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  confirmScratchStart,
+  resultWhileMoving,
+  shot,
+  trainFast,
+  until,
+  upload,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드로 걷는 새 계약: 서버가 알리는 샘플 프로젝트로 학습부터 결과까지, 학습 중에 이름표를 고치고
@@ -91,6 +101,7 @@ test('샘플로 시작: 서버가 알리면 첫 화면에 보이고, 이 서버�
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page.locator('.guide-card')).toContainText('양품 12장과 불량 12장');
   await shots(page, 'contracts-3-sample-train');
+  await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);
   await resultWhileMoving(page, 600_000);
@@ -165,7 +176,9 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   const changeNotice = page.locator('.training-history-note');
   await expect(changeNotice).toContainText('학습 후 사진 2장의 이름표나 파일이 바뀌었습니다.');
   await expect(page.locator('.verdict-hero .eyebrow')).toContainText('학습 당시 이름표');
-  await expect(page.locator('.verdict-hero .score .cap')).toContainText('학습 당시 이름표');
+  await expect(page.locator('.verdict-hero .score .cap').first()).toContainText(
+    '학습 당시 검사 영역과 이름표',
+  );
   await expect(page.getByRole('heading', { name: /학습 당시 이름표 · 오판정 사진/ })).toBeVisible();
   await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await bar.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
@@ -288,14 +301,7 @@ test('종류 분류에서 다시 평가한 오분류 사진은 그 기록의 원
   });
   const base = `/projects/${id}`;
   const names = ['합격', 'REVIEW'];
-  await upload(
-    id,
-    Array.from({ length: 40 }, (_, i) => ({
-      name: `photo-${i}.png`,
-      path: `${names[Number(i >= 20)]}/photo-${i}.png`,
-      buffer: partImage(900 + i, i >= 20),
-    })),
-  );
+  await uploadGoodAndBad(id, '합격', 'REVIEW');
   const model = await trainFast(id);
   const path = `${base}/models/${model}`;
   const initial = await api<ManifestEvaluation>(path + '/evaluations', {});

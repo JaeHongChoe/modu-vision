@@ -65,7 +65,19 @@ def draft_store(request):
         raise ApiV2Error(403, "session_required", "초안을 사용하려면 사용자 계정으로 로그인하십시오.")
     if project["task"] != "text_reading":
         raise not_found("문자 읽기 프로젝트")
-    with closing(sqlite3.connect(store.v2_dir(project) / "reading-drafts.sqlite", timeout=30)) as db, db:
+    from .approval_revision import previewing
+    path = store.v2_dir(project) / "reading-drafts.sqlite"
+    if previewing.get():
+        now = _now()
+        if not path.exists():
+            yield None, actor["id"], now, None
+            return
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            row = db.execute("select revision,expires,body from drafts where user_id=? and expires>?",
+                             (actor["id"], now)).fetchone()
+            yield db, actor["id"], now, row
+        return
+    with closing(sqlite3.connect(path, timeout=30)) as db, db:
         db.execute("begin immediate")
         db.execute("""create table if not exists drafts(
                    user_id text primary key, revision text not null, expires real not null, body text not null)""")
