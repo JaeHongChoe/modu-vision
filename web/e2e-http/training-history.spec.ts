@@ -1,21 +1,17 @@
-import { execFileSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { confirmScratchStart, fixture } from './site-helpers';
 
-function seed() {
-  const raw = execFileSync(
-    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    ['-m', 'web.e2e-http.training_history_fixture', join(process.env.MV_E2E_TMP!, 'projects')],
-    { cwd: resolve('..'), encoding: 'utf8' },
-  );
+async function seed() {
+  const raw = await fixture('training_history_fixture');
   return (JSON.parse(raw) as { project: string }).project;
 }
 
 test('실패한 후보를 성능 비교에 넣지 않고, 세 번째 쪽의 이전 학습과 곡선까지 연다', async ({
   page,
 }) => {
-  const id = seed();
+  const id = await seed();
   await page.goto(`/p/${id}/train/advanced/search`);
+  await confirmScratchStart(page);
   const results = page.locator('.search-progress');
   await expect(results).toContainText('후보 2개 중 1개 학습 완료');
   await expect(results).toContainText('결과로 남은 후보');

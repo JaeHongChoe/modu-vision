@@ -19,6 +19,9 @@ from torch import nn
 from safetensors.torch import load_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 from anomalib_recipes import RECIPES, verify_weights
 from dense_backbones import BACKBONES
 from patchcore_tiles import tiles
