@@ -2661,6 +2661,9 @@ def _return_copy(project, row, copy, places):
     """For ``return_copies``: only out of the pass folder. With ``row["look"]`` it says what would happen."""
     if PASS not in places:
         found = next(filter(copy.arrived, places), None)
+        if found and not row["look"] and copy.proven(found):
+            # The previous attempt may have stopped after the rename, before writing either record.
+            _tell_record(project, copy.registered, copy.within, copy.name, found=found)
         return (MOVED, "already_there", str(found)) if found else _nowhere(copy)
     if not row["look"]:
         return _withdraw(project, row, copy, [place for place in places if place in (PASS, row["target"])], True)
@@ -2721,8 +2724,9 @@ def _moved(project, row, copy, places, target, *, stays=False):
             row["other"] = done["other"]
         elif "look" in row and done["renamed"] and PASS in places:
             # A return also checks the bytes after withdrawal, even if the inspection is gone.
-            digests = _digests(_root(project, row), row["pid"]) or {
-                record.item.sha256 for record in copy.records if record.path == copy.path(PASS)}
+            digests = _digests(copy.photo.parent, row["pid"]) if copy.photo and isinstance(row["pid"], int) else set()
+            if not digests:
+                digests = {record.item.sha256 for record in copy.records if record.path == copy.path(PASS)}
             names = {PASS: done["free"] or name}
             if _replaced(project, row, copy.parent, folder, name, names, digests=digests):
                 _, went, _ = row["seen"]["replaced"]
