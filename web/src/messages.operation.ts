@@ -1355,7 +1355,7 @@ export const overview = {
     zone: (zone: string, legacy: boolean) =>
       legacy ? `이전 서버 · 브라우저 시간대 ${zone}` : `현장 시간대 ${zone}`,
     since: (day: string, zone: string, legacy: boolean) =>
-      `${day} 00:00부터 · ${legacy ? '이전 서버 · 브라우저' : '서버'} 시간대 ${zone}`,
+      `${day} 00:00부터 · ${legacy ? '이전 서버 · 브라우저' : '현장'} 시간대 ${zone}`,
     inspected: '검사',
     pass: '합격',
     fail: '불합격',

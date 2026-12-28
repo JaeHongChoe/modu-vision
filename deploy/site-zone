@@ -20,7 +20,9 @@ unknown() { echo "알 수 없는 시간대 이름입니다: $1 (예: Asia/Seoul)
 
 # As systemd reads the file: blanks before the name and before the sign do not count.
 line='^[[:blank:]]*MV_TIMEZONE[[:blank:]]*='
-value() { sed -n "s/$line//p" "$1" | tail -n 1 | tr -d "\"' \r"; }
+value() {
+    sed -n "s/$line//p" "$1" | tail -n 1 | tr -d "\"'\r" | sed 's/^[[:blank:]]*//;s/[[:blank:]]*$//'
+}
 
 machine() {  # the rule of backend/api/v2/operation_time.py: TZ, then /etc/localtime
     local name=${TZ-}
@@ -40,6 +42,12 @@ machine() {  # the rule of backend/api/v2/operation_time.py: TZ, then /etc/local
 # The file of the timer is not asked: a drop-in (systemctl --user edit), a stopped timer or a refused file decide too.
 backup() {
     local zone=$1 unit=${MV_BACKUP_UNIT:-modu-team-backup}.timer clock="서버 시계" answer load active next calendar
+    # An upgrade can keep an old, misspelled setting. A missing zone database is a different problem.
+    if [[ -n $zone && ! -f /usr/share/zoneinfo/$zone ]] && known UTC && ! known "$zone"; then
+        unknown "$zone"
+        echo "  서비스 환경 파일의 MV_TIMEZONE을 고친 뒤 서비스를 다시 시작하십시오." >&2
+        zone=
+    fi
     # systemctl writes times in TZ. A zone without a file on this machine would silently be UTC.
     if [[ -n $zone && -f /usr/share/zoneinfo/$zone ]]; then export TZ=$zone; clock=$zone; fi
     answer=$(LC_ALL=C systemctl --user show "$unit" -p LoadState -p ActiveState -p NextElapseUSecRealtime \

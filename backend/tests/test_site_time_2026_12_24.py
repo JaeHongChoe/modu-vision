@@ -243,6 +243,17 @@ def test_one_instant_has_one_clock_on_papers_files_names_and_pages(server, seoul
     assert datetime.fromisoformat(day["start"]) == datetime(2026, 12, 23, 15, tzinfo=UTC)
 
 
+def test_retention_and_restore_show_the_site_time_but_keep_the_original_instant(seoul, caplog):
+    from backend import team_restore
+    from backend.api.v2 import inspection_retention
+
+    body = {"left": {}, "removed": 1, "checkedAt": AT.timestamp() + 86400}
+    inspection_retention._tell("보관함", body, 1)
+    assert "기준 시각 2026-12-24 06:08:00" in caplog.text
+    assert body["checkedAt"] == AT.timestamp() + 86400
+    assert team_restore._shown_time(AT) == "2026-12-24 06:08:00 (UTC+0900)"
+
+
 def test_places_of_later_batches_still_show_another_clock(seoul):
     """Named, not skipped: each of these lines fails when its batch repairs the place, and is then removed."""
     # Batch 3: an alert mail shows the clock of the host.

@@ -43,7 +43,7 @@ describe('관리 화면의 날짜 형식', () => {
     expect(parseDay(' 2026-02-28 ')?.getUTCMonth()).toBe(1);
     expect(parseDay('2026-02-30')).toBeNull();
     expect(parseDay('2026-02-29')).toBeNull();
-    expect(parseDay('2024-02-29')?.getDate()).toBe(29);
+    expect(parseDay('2024-02-29')?.toISOString()).toBe('2024-02-29T00:00:00.000Z');
     expect(parseDay('2024-2-29')).toBeNull();
     expect(parseDay('12/02/2026')).toBeNull();
     expect(parseDay('')).toBeNull();

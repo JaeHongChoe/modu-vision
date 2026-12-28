@@ -4,6 +4,7 @@ container requires it, and the daily backup runs at 03:00 of that zone.
 Most rented and virtual servers have a clock in UTC. An installation that took it cut its days at 09:00 in Korea and
 stopped for its backup at noon. The scripts are the real ones; the package tools and systemd are stand-ins.
 """
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import pty
@@ -47,7 +48,8 @@ def at_terminal(command, cwd, env, answers, timeout=240):
     end = time.monotonic() + timeout
     try:
         while True:
-            if not select.select([terminal], [], [], max(0, end - time.monotonic()))[0]:
+            remaining = end - time.monotonic()
+            if remaining <= 0 or not select.select([terminal], [], [], remaining)[0]:
                 wrong = f"not finished after {timeout} seconds"
                 break
             try:
@@ -63,13 +65,14 @@ def at_terminal(command, cwd, env, answers, timeout=240):
                     break
                 os.write(terminal, answers.pop(0).encode() + b"\n")
                 asked += 1
-        status = ended(pid, 0 if wrong else 10)
+        status = ended(pid, 0 if wrong else min(10, max(0, end - time.monotonic())))
         if status is None:
             wrong = wrong or "closed its terminal and did not end"
-            os.kill(pid, signal.SIGKILL)  # not reaped yet, so the number is still this child's
-            ended(pid, 10)
     finally:
         os.close(terminal)
+        if status is None and ended(pid, 0) is None:
+            os.kill(pid, signal.SIGKILL)  # not reaped yet, so the number is still this child's
+            os.waitpid(pid, 0)
     shown = shown.decode("utf-8", "replace").replace("\r\n", "\n")
     if wrong:
         pytest.fail(f"{command}: {wrong}. Shown:\n{shown}")
@@ -111,6 +114,30 @@ def test_a_command_that_never_ends_is_ended(tmp_path):
     with pytest.raises(pytest.fail.Exception, match="not finished after 2 seconds") as failed:
         at_terminal(["/bin/bash", "-c", "echo pid $$; exec sleep 600"], tmp_path, {"PATH": "/usr/bin:/bin"}, [], timeout=2)
     assert gone(int(re.search(r"pid (\d+)", str(failed.value).split("Shown:")[1])[1]))
+
+
+def test_a_child_with_a_readable_terminal_cannot_outlive_the_deadline(tmp_path, monkeypatch):
+    # Always ready, including at the deadline. An extra select at zero would keep an endless writer alive.
+    def ready(read, write, errors, delay):
+        assert delay > 0
+        return read, [], []
+
+    monkeypatch.setattr(select, "select", ready)
+    with pytest.raises(pytest.fail.Exception, match="not finished after") as failed:
+        at_terminal(["/bin/bash", "-c", "echo pid $$; while true; do echo x; sleep 0.01; done"],
+                    tmp_path, {"PATH": "/usr/bin:/bin"}, [], timeout=1)
+    assert gone(int(re.search(r"pid (\d+)", str(failed.value).split("Shown:")[1])[1]))
+
+
+def test_a_failed_answer_reaps_the_child(tmp_path, monkeypatch):
+    def broken(*args):
+        raise OSError("terminal closed")
+
+    monkeypatch.setattr(os, "write", broken)
+    with pytest.raises(OSError, match="terminal closed"):
+        at_terminal(["/bin/bash", "-c", 'echo $$ > pid; printf "현장 시간대를 입력하십시오 [] "; read answer'],
+                    tmp_path, {"PATH": "/usr/bin:/bin"}, ["UTC"], timeout=3)
+    assert gone(int((tmp_path / "pid").read_text()))
 
 
 # ---------- deploy/install-service ----------
@@ -252,6 +279,17 @@ def test_a_value_is_read_as_systemd_reads_it_and_never_replaced(new, written):
     assert environment.read_text(encoding="utf-8") == f"MV_DATA={new[1]['MV_DATA']}\nMV_TIMEZONE=Asia/Seoul\n"
 
 
+@pytest.mark.parametrize("value", ["Asia/ Seoul", '"Asia/ Seoul"', "Asia/\tSeoul"])
+def test_a_space_inside_a_name_is_not_removed(new, value):
+    register(new, MV_TIMEZONE="Asia/Seoul").check_returncode()
+    environment, timer = new.files
+    environment.write_text(f"MV_DATA={new[1]['MV_DATA']}\nMV_TIMEZONE={value}\n", encoding="utf-8")
+    before = environment.read_bytes(), timer.read_bytes()
+    reply = register(new, MV_TIMEZONE="Asia/Seoul")
+    assert reply.returncode == 2 and "알 수 없는 시간대 이름" in reply.stderr
+    assert (environment.read_bytes(), timer.read_bytes()) == before
+
+
 def test_a_machine_without_zone_data_is_told_so_and_no_name_is_called_unknown(new, tmp_path):
     (tmp_path / "bare").mkdir()
     (tmp_path / "bare/sitecustomize.py").write_text("import sys\nsys.modules['tzdata'] = None\n", encoding="utf-8")
@@ -262,6 +300,23 @@ def test_a_machine_without_zone_data_is_told_so_and_no_name_is_called_unknown(ne
     for code, said in ((given.returncode, given.stderr), (status, shown)):
         assert code == 2 and "시간대 자료(tzdata)가 없어" in said and "알 수 없는" not in said and "입력하십시오" not in said
     assert not any(path.exists() for path in new.files)
+
+
+def test_the_install_lock_and_renewed_certificate_use_the_service_zone(new):
+    root, env, _ = new
+    (root / "backend").mkdir()
+    shutil.copy2(REPO / "backend/site_time.py", root / "backend/site_time.py")
+    register(new, MV_TIMEZONE="Asia/Seoul").check_returncode()
+    env.update(TZ="UTC", MV_TIMEZONE="America/New_York")
+    seoul = timezone(timedelta(hours=9))
+    before = datetime.now(seoul).replace(microsecond=0)
+    subprocess.run(["bash", "-c", ". deploy/install-lock"], cwd=root, env=env, timeout=10, check=True)
+    run(new, "self-signed-cert", "--renew").check_returncode()
+    after = datetime.now(seoul)
+    held = (root / ".team-install-lock.log").read_text().strip().partition("시작 ")[2]
+    old, = (Path(env["MV_DATA"]) / "tls").glob("server.crt.*")
+    assert before <= datetime.strptime(held, "%Y-%m-%d %H:%M:%S").replace(tzinfo=seoul) <= after
+    assert before <= datetime.strptime(old.suffix, ".%Y%m%d-%H%M%S").replace(tzinfo=seoul) <= after
 
 
 def test_the_installer_and_the_server_read_the_same_clock(new):
@@ -280,6 +335,12 @@ MANAGER = """#!/bin/sh
 unit="$HOME/.config/systemd/user/modu-team-backup.timer"
 [ -e "$HOME/loaded" ] || cp "$unit" "$HOME/loaded" 2>/dev/null
 case "$*" in
+    *"enable --now modu-team.service"*)
+        .team-backend/bin/python -c 'import os, socket
+with socket.create_server(("127.0.0.1", int(os.environ["TEST_PORT"]))) as listener:
+    listener.settimeout(10)
+    listener.accept()[0].close()' </dev/null >/dev/null 2>&1 & ;;
+    *"show modu-team.service -p ActiveState"*) echo active;;
     *daemon-reload*) [ -e "$HOME/reload-fails" ] && exit 1; cp "$unit" "$HOME/loaded";;
     *"show modu-team-backup.timer"*)
         if [ -e "$HOME/answer" ]; then cat "$HOME/answer"; exit 0; fi
@@ -326,6 +387,30 @@ def test_an_upgrade_without_a_terminal_leaves_an_empty_value_and_says_so_at_its_
     after = said[said.index(LEFT_EMPTY) + 1:]
     assert after[0].startswith(SERVER_CLOCK) and "deploy/install-service를 다시 실행" in after[1] and len(after) == 2
     assert old.environment.read_bytes() == before and calendar(old.timer) == "*-*-* 03:00:00"
+
+
+def test_backup_choices_show_the_site_time_and_keep_the_utc_archive_name(old):
+    old.environment.write_text(old.environment.read_text(encoding="utf-8") + "MV_TIMEZONE=Asia/Seoul\n", encoding="utf-8")
+    folder = old.data / "backups"
+    folder.mkdir(exist_ok=True)
+    archive = "20261223T210800Z-123456789abc-abcdef01.tar.gz"
+    (folder / archive).touch()
+    done = old.run("deploy/upgrade", "--return", old.checkout, old.checkout / "deploy/teamctl", check=False)
+    assert done.returncode == 1
+    assert "2026-12-24 06:08:00 (UTC+0900) · 이전 버전 123456789abc" in done.stderr
+    assert f"--from-backup {archive} " in done.stderr
+
+
+def test_upgrade_names_a_misspelled_zone_instead_of_prescribing_tzdata(old):
+    old.environment.write_text(old.environment.read_text(encoding="utf-8") + "MV_TIMEZONE=Asia/Seoull\n", encoding="utf-8")
+    before = old.environment.read_bytes()
+    done = upgrade(old, old.next, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "알 수 없는 시간대 이름입니다: Asia/Seoull" in done.stderr
+    assert "서비스 환경 파일의 MV_TIMEZONE을 고친 뒤" in done.stderr
+    assert "tzdata 패키지를 설치" not in done.stdout + done.stderr
+    assert SERVER_CLOCK in done.stdout and old.environment.read_bytes() == before
+    assert calendar(old.timer) == "*-*-* 03:00:00"
 
 
 def test_an_upgrade_at_a_terminal_asks_before_the_service_stops(old):
@@ -388,8 +473,11 @@ def test_the_installer_says_of_the_backup_only_what_the_service_manager_answers(
     script(tmp / "bin/systemctl", MANAGER.replace("$HOME/.config", "$XDG_CONFIG_HOME"))
     if shown is not None:
         (Path(env["HOME"]) / "answer").write_text(shown, encoding="utf-8")
-    reply = run(new, "install-service", "--port", free_port(), "--self-signed", extra={"MV_TIMEZONE": "Asia/Seoul"})
+    port = free_port()
+    reply = run(new, "install-service", "--port", port, "--self-signed",
+                extra={"MV_TIMEZONE": "Asia/Seoul", "TEST_PORT": port})
     assert reply.returncode == 0, reply.stderr
+    assert "서버가 응답합니다." in reply.stdout
     assert said in reply.stdout + reply.stderr
     assert (AT_THREE in reply.stdout) == (shown is None)
 

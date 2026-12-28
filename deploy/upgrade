@@ -313,6 +313,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 if [[ $mode != upgrade ]]; then
+    zone_file=${MODU_SERVICE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env}
+    if [[ -f $zone_file && -x deploy/site-zone ]]; then
+        zone=$(deploy/site-zone --value "$zone_file")
+        if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
+    fi
     if [[ -n $from ]]; then
         if [[ -n $(git status --porcelain) ]]; then
             echo "설치 폴더에 직접 고친 파일이 있습니다. 옮기거나 되돌린 뒤 다시 실행하십시오." >&2
@@ -326,14 +331,14 @@ if [[ $mode != upgrade ]]; then
         echo "되돌리기용 사본이 없습니다." >&2
         [[ $mode == return ]] || exit 1
         unpack HEAD
-        backups=$(of_release backend.return_from_backup list "$data" "$checkout")
+        backups=$(of_release backend.return_from_backup list "$data" "$checkout" --display)
         if [[ -z $backups ]]; then
             echo "이전 버전으로 되돌릴 수 있는 업그레이드 전 백업도 없습니다: $data/backups" >&2
             exit 1
         fi
         echo "업그레이드 전 백업에서 사본을 다시 만들 수 있습니다. 서비스는 멈추지 않습니다. 다음 중 하나를 실행하십시오." >&2
-        while read -r name at revision; do
-            echo "  $at UTC · 이전 버전 $revision"
+        while read -r name revision at; do
+            echo "  $at · 이전 버전 $revision"
             echo "  MV_DATA=$(printf %q "$data") $(printf %q "$self") --return --from-backup $name $(printf %q "$checkout") $(printf %q "$controller")"
         done <<< "$backups" >&2
         exit 1
@@ -351,11 +356,6 @@ if [[ $mode != upgrade ]]; then
     cp -- "$way/tools/"*.py "$tools/"
     tool upgrade_return.py verify "$data" "$checkout"
     if [[ -f $way/tools/settings ]]; then use_settings "$(<"$way/tools/settings")"; fi
-    zone_file=${MODU_SERVICE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env}
-    if [[ -f $zone_file && -x deploy/site-zone ]]; then
-        zone=$(deploy/site-zone --value "$zone_file")
-        if [[ -n $zone ]]; then export MV_TIMEZONE=$zone; fi
-    fi
     if [[ $mode == discard ]]; then
         tool upgrade_return.py discard "$data" "$checkout"
         echo "되돌리기용 사본을 지웠습니다. 이전 버전으로 돌아가려면 업그레이드 전 백업을 복원해야 합니다."
