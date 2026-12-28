@@ -46,7 +46,13 @@ const engineName = (id: string) =>
 const HR = heroes.reading;
 
 /** 4. 확인하고 쓰기 (문자 읽기): 리더의 기준, 사진 읽어 보기, 전사 확정, 폴더 검사·패키지로 */
-export function ReadingResult({ project }: { project: Project }) {
+export function ReadingResult({
+  project,
+  requestedId,
+}: {
+  project: Project;
+  requestedId?: string;
+}) {
   const navigate = useNavigate();
   usePageTitle(R.title, project.name);
   const markStep = useMarkStep(project.id);
@@ -58,7 +64,7 @@ export function ReadingResult({ project }: { project: Project }) {
     }
   }, [project.reached, markStep]);
   const [params] = useSearchParams();
-  const requested = params.get('reader');
+  const requested = requestedId ?? params.get('reader');
   const readers = useReaders(project.id);
   const activeId = readers.data?.activeModelId;
   const selected = requested ?? activeId ?? project.latestModelId ?? null;
@@ -94,6 +100,17 @@ export function ReadingResult({ project }: { project: Project }) {
   if (!reader.data || photos.isPending) return <LoadingBlock text={common.loading} />;
   const rec = reader.data;
   const active = activeId === modelId;
+  if (requestedId) {
+    return (
+      <section className="screen reading-result" key={modelId}>
+        <ReadingHero project={project} rec={rec} />
+        <ReaderSummary rec={rec} active={active} activeId={activeId} />
+        {activeId && (
+          <Button onClick={() => navigate(`/p/${project.id}/result`)}>{R.openActive}</Button>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="screen reading-result" key={modelId}>

@@ -28,7 +28,17 @@ export function orderTrainingAlerts<T extends Pick<ProjectSummary, 'lastTraining
 
 /** 프로젝트가 어디까지 왔는지에 따른 다음 할 일과 여는 곳. 서버 요약이 있으면 그것을 따른다. */
 export function nextStep(
-  p: Pick<ProjectSummary, 'id' | 'task' | 'access' | 'badge' | 'resumeAt' | 'normalLabelRequired'>,
+  p: Pick<
+    ProjectSummary,
+    | 'id'
+    | 'task'
+    | 'access'
+    | 'badge'
+    | 'resumeAt'
+    | 'normalLabelRequired'
+    | 'latestModelId'
+    | 'activeModelId'
+  >,
   next: HomeState['next'],
 ): { text: string; path: string } {
   const base = `/p/${p.id}`;
@@ -51,8 +61,21 @@ export function nextStep(
       return label ? { text: H.resume.action[entry.action], path: photos.path } : photos;
     case 'train_model':
       return operate ? { text: H.resume.action.train_model, path: `${base}/train` } : photos;
+    case 'review_model':
+      if (!operate) return { text: H.resume.next.result, path: `${base}/result` };
+      return {
+        text: H.resume.action.review_model,
+        path:
+          p.activeModelId && p.latestModelId
+            ? `${base}/operate/model?compare=${p.activeModelId},${p.latestModelId}`
+            : `${base}/result`,
+      };
     case 'start_inspection':
     case 'retrain_model':
+      if (entry.latestRunId && operate && p.task !== 'enhancement')
+        return entry.action === 'start_inspection'
+          ? { text: H.resume.startInspection, path: `${base}/operate/inspect` }
+          : { text: H.resume.retrainModel, path: `${base}/train` };
       return {
         text:
           operate && p.task !== 'enhancement'

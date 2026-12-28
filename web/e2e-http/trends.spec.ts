@@ -219,7 +219,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(kpis.nth(3).locator('b')).toHaveText(count(trends.totals.failed));
   await expect(kpis.nth(4).locator('b')).toHaveText(count(trends.totals.pending));
   await expect(kpis.first()).toContainText(
-    `확정 ${count(trends.totals.passed + trends.totals.failed)}`,
+    `판정이 정해진 ${count(trends.totals.passed + trends.totals.failed)} 중 합격 ${count(trends.totals.passed)}`,
   );
   await expect(kpis.nth(2)).toContainText(`전체 11장 중 ${count(review.length)}`);
   const scale = page.getByRole('checkbox', {
@@ -474,7 +474,10 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   );
   await expect(fortnight).toContainText('확인 대기 ' + rate(trends.totals.pending / 11));
   await expect(fortnight).toContainText(
-    '확정 ' + count(11 - trends.totals.pending) + ' 중 합격 ' + count(trends.totals.passed),
+    '판정이 정해진 ' +
+      count(11 - trends.totals.pending) +
+      ' 중 합격 ' +
+      count(trends.totals.passed),
   );
   await expect(fortnight).toContainText('대기 ' + count(trends.totals.pending));
   await expect(fortnight.getByRole('alert')).toHaveCount(0);

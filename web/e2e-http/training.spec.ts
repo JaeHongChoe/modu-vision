@@ -331,7 +331,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     .getByRole('navigation', { name: /단계/ })
     .getByRole('button', { name: '학습', exact: true })
     .click();
-  await expect(page.getByRole('button', { name: '운영 모델 결과 보기' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '새 모델 결과 보기' })).toBeVisible();
   await page.getByRole('button', { name: '학습 모델 비교' }).click();
   await expect(operating.getByRole('checkbox')).toBeChecked();
   await expect(
@@ -391,10 +391,13 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByText('이전 모델에서 이어 학습').click();
   await advanced(page).getByLabel('이어 학습할 모델').selectOption(advancedModel);
   await advanced(page).getByRole('button', { name: '이 설정으로 학습' }).click();
-  await resultWhileMoving(page, 600_000);
-  await expect(page).toHaveURL(/\/result$/);
+  await expect(page).toHaveURL(/\/result\/model\/[^/]+$/, { timeout: 600_000 });
   const third = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(third).toHaveLength(second.length + 1);
+  expect(new URL(page.url()).pathname).toBe(`/p/${projectId}/result/model/${third[0]?.id}`);
+  expect((await api<{ activeModelId: string }>(`/projects/${projectId}`)).activeModelId).toBe(
+    older,
+  );
   const warmRecord = await api<{ trainingOptions: { warmStart?: string } }>(
     `/projects/${projectId}/models/${third[0]?.id}/results`,
   );

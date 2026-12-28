@@ -209,7 +209,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     total: number;
     usedForSelection: boolean;
     mistakes: unknown[];
-    evaluationFacts: { defects: number; missed: number } | null;
+    evaluationFacts: { defects: number; missed: number; misclassifiedDefects?: number } | null;
   }>(`/projects/${projectId}/models/${project.latestModelId}/results`);
   expect(ev.total).toBeGreaterThan(0);
   const h1 = page.getByRole('heading', { level: 1 });
@@ -226,7 +226,11 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   const bound = modelUse?.bound;
   const facts = ev.evaluationFacts;
   if (bound && facts?.missed === 0 && facts.defects === modelUse?.defects)
-    await expect(score.locator('.num .score-bound')).toContainText(bound);
+    await expect(
+      score
+        .locator(facts.misclassifiedDefects ? '.cap' : '.num .score-bound')
+        .filter({ hasText: bound }),
+    ).toHaveCount(1);
   expect((await score.textContent())?.replace(bound ?? '', '')).not.toContain('%');
   await expect(score).toContainText(`${ev.correct} / ${ev.total}`);
   if (ev.usedForSelection)
@@ -1136,10 +1140,12 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   await expect(button('찍힘')).toHaveCount(0);
 
   for (let i = 0; i < 10; i++) {
+    // 사진이 화면에 나온 뒤 0.4초가 지나기 전의 누름과 0.5초 안의 두 번째 클릭은 받지 않는다.
+    await expect(stage).toHaveAccessibleName(new RegExp('^' + samples[i]!.name));
+    await expect(stage).toHaveAttribute('aria-busy', 'false');
+    await page.waitForTimeout(800);
     await button('불량 없음').click();
     await expect(page.getByText(`확인한 사진 ${i + 1} / 12`)).toBeVisible();
-    // 같은 단추를 0.5초 안에 다시 누르면 두 번 클릭이고, 두 번 클릭은 한 장만 확인한다.
-    await page.waitForTimeout(600);
   }
   await expect(
     page.getByText('학습하려면 확인한 사진 중 불량 박스가 있는 사진이 한 장 이상 필요합니다.'),

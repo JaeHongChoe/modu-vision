@@ -373,9 +373,6 @@ def list_projects(request: Request, limit: Limit = 100, offset: Offset = 0):
         try:
             state = store.read_state(project)
             if role(state, actor):
-                if training_history.needs_refresh(project, state):
-                    training_history.refresh_latest(request, project)
-                    state = store.read_state(project)
                 rows.append(_project_view(project, state, actor, request=request))
         except sqlite3.DatabaseError as exc:   # it is left out of the list; the first page names it
             unstarted.say(store.v2_dir(project), "The project list goes on without a project", exc)
@@ -467,18 +464,22 @@ def project_start_check(project_id: str, request: Request) -> StartCheck:
 
 
 @router.get("/projects/{project_id}", responses=output.json_response(output.ProjectResponse), openapi_extra=policy('read'))
-def get_project(project_id: str, request: Request, response: Response):
+def get_project(project_id: str, request: Request, response: Response, latestInputs: bool = False):
     project = _project(request)
     preview = request.headers.get("x-mv-approval-preview") == "1"
     if not preview:
         _finalize_imports(request, project)
         from . import designation
         designation.migrate(project)
-        training_history.refresh_latest(request, project)
     with store.project_lock(project):
         state = store.preview_state(project) if preview else store.read_state(project)
         view = _project_view(_project(request), state, getattr(request.state, "team_actor", None), request=request)
-        view["inputChanges"] = model_manifests.changes(project, state, view["activeModelId"] or view["latestModelId"])
+        used = view["activeModelId"] or view["latestModelId"]
+        compare = view["latestModelId"] if latestInputs else used
+        view["inputChanges"] = model_manifests.changes(project, state, compare)
+        if compare != used:
+            for change in view["inputChanges"]:
+                change["active"] = change["modelId"] == used
         view["lastTraining"] = training_history.with_retry_settings(
             view["lastTraining"], state["jobs"], view["access"]["actions"])
         response.headers["etag"] = _policy_revision(state)
@@ -2068,7 +2069,7 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     scratch = _scratch_facts(request, project, state, speed)
     basis = _duration_basis(request, project, state, speed, scratch)
     from backend.engine.training_recipes import initialization
-    from . import review_queue, task_availability, training_device
+    from . import model_use, review_queue, task_availability, training_device
     # The training screen states an unusable GPU before anyone presses start (same sentence as the preflight).
     device = training_device.problem(request) if project["task"] in ("classification", "detection", "segmentation", "anomaly") else None
     device = task_availability.engine_problem(project, request) or device
@@ -2078,7 +2079,7 @@ def training_estimate(project_id: str, request: Request, speed: Literal["fast","
     from . import duplicate_labels
     init = initialization(project["task"])
     return dict(durations.estimate(request, project_id, basis, lambda: _duration_device(request, project)), **init,
-                trainingDevice=device, fromNothing=scratch,
+                trainingDevice=device, fromNothing=scratch, evaluationSample=model_use.evaluation_sample(project, state),
                 singleReason=automatic_training.single_reason(request, project, state), **checks, designationBlocker=_designation_blocker(init, project["task"]),
                 largePhotos=_large_photos(project, state),
                 conflictingDuplicates=duplicate_labels.conflicts(project, state))
@@ -2480,6 +2481,7 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
     with store.edit_job(project,job_id) as entry:
         cancelled = entry.get("last_state") == "stopping"
         entry.pop("preparing",None)
+    follow_training(request, project, job_id)
     if cancelled:
         _engine(routes_training.stop_training,routes_training.TrainingStopRequest(job_id=job_id),request)
     return _job_view(request, project, job_id, store.job_entry(project, job_id))
@@ -2488,7 +2490,6 @@ def _start_training(request: Request, project: dict, speed: str, advanced=None, 
 def _training_view(request: Request, project: dict, job_id: str) -> dict:
     from backend.api.routes_training import get_training_status
     status = _engine(get_training_status, job_id=job_id, request=request)
-    training_curves.observe(project, job_id, status)
     raw = status.get("status")
     cancel = ((status.get("observation") or {}).get("cancel") or {})
     requested = bool(cancel.get("requested_at")) or raw in ("stopping", "aborted", "cancelled", "stopped")
@@ -2624,8 +2625,131 @@ def _job_times(job_id: str, state: str) -> dict:
             "elapsedSeconds": round((end - started) / 1e9, 1) if started else None}
 
 
-def _job_view(request: Request, project: dict, job_id: str, entry: dict, *, evaluate_on_completion=False) -> dict:
-    view = _job_state_view(request, project, job_id, entry, evaluate_on_completion=evaluate_on_completion)
+def follow_training(request, project, job_id):
+    from . import inspection
+    from backend.api.routes_training import training_job_manager
+    # Keep only the project scope, never the original upload, cookies or credentials.
+    scoped = training_history._scoped(inspection.project_request(request.app, project), project)
+    def publish():
+        # Legacy checkpoint lookup and evaluation read their roots from context variables.
+        # A worker or restart runs without the middleware that normally sets them.
+        from backend.contracts.context import current_project_context
+        from backend.engine.annotation_storage import (set_request_annotation_root, set_request_project_root,
+                                                       set_request_shared_scope)
+        from backend.engine.dataset_loaders import set_request_split_root
+        current_project_context.set(scoped.state.project_context)
+        set_request_project_root(Path(project["project_dir"]))
+        set_request_shared_scope(False)
+        set_request_annotation_root(Path(project["annotations_dir"]))
+        set_request_split_root(Path(project["dataset_dir"]) / "splits")
+        return record_training(scoped, project, job_id)
+
+    from contextvars import Context
+    training_job_manager.observe_training(job_id, lambda: Context().run(publish))
+
+
+def _record_training_duration(request, project, job_id, current, times):
+    """The worker that accepts a finished run owns its estimate sample, including a search candidate."""
+    if (current.get("durationRecorded") or not current.get("durationBasis")
+            or not times.get("elapsedSeconds") or not times.get("finishedAt")):
+        return
+    try:
+        durations.record(request, project["id"], job_id, current["durationBasis"], times["elapsedSeconds"])
+        current["durationRecorded"] = True
+    except Exception:
+        logging.getLogger(__name__).exception("Could not record training duration for %s", job_id)
+
+
+def record_training(request, project, job_id):
+    """Worker handoff, cancellation, end or recovery. Only this transition owns completion work."""
+    from backend.api.routes_training import get_training_status
+    with store.project_lock(project):
+        entry = store.job_entry(project, job_id)
+        if entry.get("last_state") in training_history.TERMINAL or entry.get("deletedAt"):
+            return True
+        view = _training_view(request, project, job_id)
+        view = search_jobs.hold(project, entry, view)
+        state = view["state"]
+        if entry.get("last_state") == "stopping" and state in ("running", "queued"):
+            return False
+        times = _job_times(job_id, state)
+        if state in training_history.TERMINAL and times["createdAt"] and not times["finishedAt"]:
+            return False  # reservation release and the final ledger event still follow
+    if (state == "done" and entry.get("manifestDigest") and project["task"] in ("classification", "detection")
+            and not entry.get("evaluation") and not entry.get("validationOnly")
+            and not (Path(project["models_dir"]) / job_id / "patch.onnx").is_file()):
+        # Store the small evaluation or start the shared results job before publishing done.
+        # A results page coming next joins that job, and never runs a second comparison.
+        try:
+            with evaluation_jobs.only_looking():
+                _evaluate(request, project, job_id)
+        except NotKnownYet:
+            pass
+        except Exception:
+            logging.getLogger(__name__).exception("v2 evaluation of %s at completion failed", job_id)
+    with store.project_lock(project):
+        entry = store.job_entry(project, job_id)
+        if entry.get("last_state") in training_history.TERMINAL or entry.get("deletedAt"):
+            return True
+        if entry.get("last_state") == "stopping" and state in ("running", "queued"):
+            return False
+        cancel = view.get("cancel") or {}
+        changed = cancel.get("requested") and cancel != entry.get("cancel")
+        if entry.get("last_state") != state or changed:
+            with store.edit_job(project, job_id) as current:
+                current["last_state"] = state
+                if changed:
+                    current["cancel"] = cancel
+                if state == "failed":
+                    current.update(error=view.get("error"), failureCause=view.get("failureCause"))
+                if state == "done":
+                    _record_training_duration(request, project, job_id, current, times)
+        if state in training_history.TERMINAL:
+            # Readers that see done must find the measurement already queued.
+            try:
+                model_timing.after_training(request, project, job_id, entry, state)
+            except Exception:
+                logging.getLogger(__name__).exception("Could not queue model timing for %s", job_id)
+    if state not in training_history.TERMINAL:
+        # A completed candidate is the search's to publish in the transaction that scores it.
+        return bool(entry.get("comparison") and view["stage"] == "finishing" and view.get("engineStage") == "completed")
+    try:
+        training_curves.observe(project, job_id, _engine(get_training_status, job_id=job_id, request=request))
+    except Exception:
+        logging.getLogger(__name__).exception("Could not record final training curve for %s", job_id)
+    return True
+
+
+def recover_trainings(app, project):
+    """The engine has already recovered the attempts it still owns before the project starts."""
+    from . import inspection, training_preparation
+    with photo_pages.connection(project) as db:
+        jobs = photo_pages.records(db, "jobs", "WHERE active=1 AND json_extract(body,'$.kind')='training'")
+    for jid in jobs:
+        with store.project_lock(project):
+            entry = store.job_entry(project, jid)
+            if entry.get("last_state") not in TRAINING_ACTIVE:
+                continue
+            if entry.get("preparing"):
+                if entry["preparing"] == training_preparation.INSTANCE:
+                    continue
+                training_preparation.path(project, entry["inputReference"]).unlink(missing_ok=True)
+                if entry.get("stage") != "starting":
+                    training_preparation.update(project, jid, last_state="failed", stage="failed",
+                                                error="준비 중 서버가 다시 시작되었습니다.")
+                    continue
+                with store.edit_job(project, jid) as current:
+                    current.pop("preparing", None)
+            if entry.get("ocrTune") or entry.get("enhancementFit"):
+                from . import enhancement, ocr_learning
+                engine = ocr_learning if entry.get("ocrTune") else enhancement
+                engine.recover(project, jid)
+                continue
+        follow_training(inspection.project_request(app, project), project, jid)
+
+
+def _job_view(request: Request, project: dict, job_id: str, entry: dict) -> dict:
+    view = _job_state_view(request, project, job_id, entry)
     # Only the frozen training receipt describes this job. The project remains
     # editable and its current counts may still describe an earlier split.
     if entry.get("kind") == "training" and entry.get("splitCounts") is not None:
@@ -2643,7 +2767,7 @@ def _job_view(request: Request, project: dict, job_id: str, entry: dict, *, eval
     return training_history.visible_job(view, getattr(request.state, "team_actor", None))
 
 
-def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *, evaluate_on_completion=False) -> dict:
+def _job_state_view(request: Request, project: dict, job_id: str, entry: dict) -> dict:
     if entry.get("preparing"):
         from .training_preparation import status
         return status(project,job_id,entry)
@@ -2685,7 +2809,6 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         view.update(state="failed", stage="failed", error=entry.get("error"))
         view.pop("modelId", None)
     held = search_jobs.hold(project, entry, view)
-    kept_state = held["state"] if held["state"] != view["state"] else None  # what the lists read
     if not search_jobs.works_on(job_id):
         view = held
     view.update({k:entry[k] for k in ("initialization", "weightFile", "weightsSha256", "initializationWarning") if k in entry})
@@ -2700,11 +2823,6 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
                     finishedAt=_iso(entry["finished_ns"]), elapsedSeconds=(entry["finished_ns"]-entry["started_ns"])/1e9)
     else:
         view.update(_job_times(job_id, view["state"]))
-    if (not approval_revision.previewing.get() and entry.get("durationBasis") and view["state"] == "done" and view["finishedAt"]
-            and view["elapsedSeconds"] and not entry.get("durationRecorded")):
-        durations.record(request,project["id"],job_id,entry["durationBasis"],view["elapsedSeconds"])
-        with store.edit_job(project,job_id) as current:
-            current["durationRecorded"] = True
     # Release evidence can arrive just before the ledger commits its terminal event.
     if (not saved_outcome and entry["kind"] == "training" and view["state"] == "stopped"
             and view["createdAt"] and not view["finishedAt"]):
@@ -2715,30 +2833,18 @@ def _job_state_view(request: Request, project: dict, job_id: str, entry: dict, *
         view["timeEstimate"] = progress_estimate.training(
             view, progress_estimate.history(request, project["id"], entry) if active else None,
             key=(project["project_dir"], job_id), single_pass=project["task"] == "anomaly")
-    cancel = view.get("cancel") or {}
-    updated_cancel = cancel.get("requested") and cancel != entry.get("cancel")
-    kept_state = kept_state or view["state"]
-    if not approval_revision.previewing.get() and (entry.get("last_state") != kept_state or updated_cancel):
-        with store.edit_job(project,job_id) as current:
-            current["last_state"] = kept_state
-            if updated_cancel:
-                current["cancel"] = cancel
-            if view["state"] == "failed" and entry["kind"] == "training":
-                # Kept for the training history and the project's last-run line (the engine record may go).
-                current["error"] = view.get("error")
-                current["failureCause"] = view.get("failureCause")
-        if (evaluate_on_completion and entry.get("manifestDigest") and project["task"] in ("classification", "detection")
-                and entry["kind"] == "training" and view["state"] == "done" and not entry.get("evaluation")
-                and not entry.get("validationOnly") and not (Path(project["models_dir"])/job_id/"patch.onnx").is_file()):
-            # Evaluate once while the data is exactly the training data, before any later photo change can
-            # make the engine refuse (results keep this copy; see _evaluate).
-            try:
-                _evaluate(request, project, job_id)
-            except NotKnownYet:
-                pass   # a job makes it: this page asks for the state of the training only
-            except ApiV2Error as exc:
-                logging.getLogger(__name__).warning("v2 evaluation of %s at completion failed: %s", job_id, exc.message)
-        model_timing.after_training(request, project, job_id, entry, view["state"])
+        # The worker has saved its receipt but may still be releasing the device and
+        # committing the catalogue. A done response must already be usable by a comparison.
+        if (entry.get("inputReference") and entry.get("last_state") in TRAINING_ACTIVE
+                and view["state"] in training_history.TERMINAL and not entry.get("comparison")):
+            with store.project_lock(project):
+                current = store.job_entry(project, job_id)
+            if current.get("last_state") in TRAINING_ACTIVE:
+                view.update(state="stopping" if current["last_state"] == "stopping" else "running", stage="finishing")
+                view.pop("modelId", None)
+    elif not approval_revision.previewing.get() and entry.get("last_state") != view["state"]:
+        with store.edit_job(project, job_id) as current:
+            current["last_state"] = view["state"]
     return view
 
 
@@ -2760,7 +2866,7 @@ def get_job(project_id: str, job_id: str, request: Request):
         if not approval_revision.previewing.get() and entry["kind"] == "import" and not entry.get("finalized"):
             _finalize_imports(request, project)
             entry = store.job_entry(project, job_id)
-    return _job_view(request, project, job_id, entry, evaluate_on_completion=True)
+    return _job_view(request, project, job_id, entry)
 
 
 @router.post("/projects/{project_id}/jobs/{job_id}/cancel", status_code=202, responses=output.json_response(output.JobResponse, 202), openapi_extra=policy('destructive'))

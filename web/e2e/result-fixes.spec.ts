@@ -112,4 +112,21 @@ test('모델 비교 표의 이름 칸은 도우미를 연 1366 화면에서도 �
     (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize),
   );
   expect(em).toBeGreaterThanOrEqual(13.9);
+  const choose = page
+    .locator('.comparison-summary')
+    .getByRole('button', { name: '운영 모델로 지정…' })
+    .first();
+  await expect(choose).toBeVisible();
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(choose).toBeInViewport({ ratio: 1 });
+    expect(await choose.evaluate((el) => el.closest('.table-scroll')!.scrollLeft)).toBe(0);
+    if (process.env.MV_CAPTURE_DIR)
+      await page.screenshot({ path: process.env.MV_CAPTURE_DIR + '/' + width + '-compare.png' });
+  }
+  await name.getByRole('link').first().click();
+  await expect(page).toHaveURL(/\/result\/model\//);
 });

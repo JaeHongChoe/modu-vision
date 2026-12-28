@@ -158,6 +158,9 @@ export type AlertsOverview = {
   projectsWithIssues?: number;
   projectsChecked?: number;
   affectedProjects?: Array<AlertProject>;
+  projectIdsByAlert?: {
+    [key: string]: Array<string>;
+  };
   unavailableProjects?: Array<AlertProject>;
   nextOffset?: number | null;
   beforeDigest?: string | null;
@@ -1905,14 +1908,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -2403,7 +2406,7 @@ export type HomeProject = {
   projectId: string;
   name: string;
   stage: "photos" | "labels" | "model" | "inspection";
-  nextAction: "add_photos" | "label_photos" | "train_model" | "start_inspection" | "retrain_model" | "open_inspection" | "review_inspection";
+  nextAction: "add_photos" | "label_photos" | "train_model" | "start_inspection" | "retrain_model" | "review_model" | "open_inspection" | "review_inspection";
   latestRun: HomeRun | null;
   reviewRunId: string | null;
   reviewRun: HomeRun | null;
@@ -2567,6 +2570,11 @@ export type InspectionDevice = {
   checkedAt?: string | null;
 };
 
+export type InspectionFallback = {
+  since: string;
+  message: string;
+};
+
 export type InspectionFolders = {
   input: Array<string>;
   inputs?: Array<InspectionInput>;
@@ -2612,6 +2620,13 @@ export type InspectionRegionState = {
   labelConflicts: Array<LabelConflict>;
   labelConflictCount: number;
   canEdit: boolean;
+};
+
+export type InspectionTime = {
+  photos: number;
+  seconds: number;
+  secondsPerPhoto: number;
+  trial: boolean;
 };
 
 export type KeepChange = {
@@ -3498,6 +3513,22 @@ export type ModelDraftOrigin = {
   backup_version_id?: string | null;
 };
 
+export type ModelInputSize = {
+  width: number;
+  height: number;
+  tile: number | null;
+  combined: boolean;
+  reduces: boolean;
+  smallerThanPixel: number | null;
+};
+
+export type ModelInputSizes = {
+  complete: boolean;
+  items: {
+    [key: string]: ModelInputSize;
+  };
+};
+
 export type ModelTiming = {
   modelId: string;
   measuredAt: string;
@@ -3522,6 +3553,7 @@ export type ModelTiming = {
 };
 
 export type ModelTimingStatus = {
+  recentInspections?: Array<InspectionTime>;
   modelId: string;
   timing: ModelTiming | null;
   measuring: boolean;
@@ -3629,6 +3661,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
@@ -4785,7 +4818,7 @@ export type RetentionTrashRequest = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5596,7 +5629,7 @@ export type TrainingDeviceState = {
 };
 
 export type TrainingFailure = {
-  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "unknown";
+  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "training_package_missing" | "unknown";
   detail?: string | null;
 };
 
@@ -5746,7 +5779,7 @@ export type UnnumberedPartsChange = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -6742,6 +6775,7 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/review/settings/raise": RaisePreview;
   "GET /api/v2/projects/{project_id}/smallest-defect": SmallestDefect;
   "PUT /api/v2/projects/{project_id}/smallest-defect": SmallestDefect;
+  "GET /api/v2/projects/{project_id}/smallest-defect/model-inputs": ModelInputSizes;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs": SmartEmbeddingJob;
   "GET /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}": SmartEmbeddingJob;
   "POST /api/v2/projects/{project_id}/smart-embedding-jobs/{jid}/cancel": SmartEmbeddingJob;

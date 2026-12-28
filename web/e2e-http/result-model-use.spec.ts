@@ -105,6 +105,8 @@ for (const [width, height] of [
       await expect(line).toContainText(use.sentence);
       await expect(strip).toHaveCount(0);
       await capture('viewer');
+      // 화면이 프로젝트를 다시 읽는 중에 시험이 끝나면 진행 중이던 요청이 실패로 남는다.
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
     }
   });
 }

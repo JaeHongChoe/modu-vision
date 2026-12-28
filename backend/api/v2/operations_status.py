@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
+from backend import inspection_device
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
@@ -382,7 +383,13 @@ class LedgerLoss(BaseModel):
     missingSince: str | None = None
 
 
+class InspectionFallback(BaseModel):
+    since: str
+    message: str
+
+
 class OperationsStatus(BaseModel):
+    inspectionFallback: InspectionFallback | None = None
     dailyRejections: str | None = None
     ledgerLoss: LedgerLoss | None = None
     activeModelId: str | None
@@ -602,10 +609,13 @@ def _copies_of_stopped(project):
 def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if stopped := getattr(request.state, "project_stopped", None):
         return OperationsStatus(activeModelId=None, watches=[], lineKeys=[], stopped=stopped,
-                                passCopyIssues=_copies_of_stopped(request.state.scoped_project))
+                                passCopyIssues=_copies_of_stopped(request.state.scoped_project) if stopped.projectId else None)
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
+    actor = getattr(request.state, "team_actor", None)
+    if not actor or actor["administrator"]:
+        result["inspectionFallback"] = inspection_device.fallback()
     result["ledgerLoss"] = ledger_mark.read(store.v2_dir(project)).get("loss")
     model = result["activeModelId"]
     criterion, result["passCriterionRevision"] = designation.reviewed_criterion(project, state, model)
@@ -914,6 +924,9 @@ def queue_alerts(project, *, now=None):
     active.update({("storage", issue): (None, dict(
         type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
     )) for issue in current["storageIssues"]})
+    if fallback := inspection_device.fallback():
+        active["inspection", "cpu"] = (fallback["since"], dict(
+            type="inspection_on_cpu", project=project["id"], time=fallback["since"], message=fallback["message"]))
     active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
         _queue_rejections(db, project["id"], now)

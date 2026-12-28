@@ -1,3 +1,4 @@
+import { ModelReading } from './ModelReading';
 import { Link } from 'react-router-dom';
 import { useTrainingCatalogue, type Project } from '../../api';
 import { useResultModel } from './useResultModel';
@@ -25,6 +26,8 @@ export function ResultModelLine({ project }: { project: Project }) {
       <p className="small muted result-model-line" role="status">
         {shownId && <>{T.modelNumber(modelNumber(shownId))} · </>}
         {models.isLoading ? M.modelLoading : M.modelMissing}
+        {/* 이름을 읽은 뒤에 나오는 입력 크기 한 줄의 자리 */}
+        {models.isLoading && <span className="result-reading" />}
       </p>
     );
   }
@@ -69,6 +72,12 @@ export function ResultModelLine({ project }: { project: Project }) {
             {items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}
           </span>
         ))}
+      {shown.speed && T.speedWord[shown.speed] && (
+        <span> · 학습 강도 {T.speedWord[shown.speed]}</span>
+      )}
+      <span className="result-reading">
+        <ModelReading projectId={project.id} modelId={shownId} task={project.task} />
+      </span>
       {shown.learningCheckFailed && (
         <span className="warn-text">
           <br />

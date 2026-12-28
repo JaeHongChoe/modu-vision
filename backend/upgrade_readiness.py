@@ -172,7 +172,7 @@ class Check:
         return self.thread is not None and self.thread.is_alive()
 
     def record(self):
-        if self.running():
+        if self.running() or self.current and self.current["state"] != "running":
             return dict(self.current)
         try:
             row = team_restore.read_backup_metadata(self.root, RECORD)
@@ -200,11 +200,11 @@ class Check:
         if result is None:
             return
         done = dict(self.current, **result, finishedAt=datetime.now(timezone.utc).isoformat())
-        self.current = done
         try:
             _write_record(self.root, done)
         except OSError:
-            pass
+            pass  # this server still tells the result
+        self.current = done  # only now: a result is told once its record stands
 
 
 def run_check(root, stop, timeout=1800):

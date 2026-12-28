@@ -508,7 +508,9 @@ test('첫날처럼 확인 대기가 많으면 확정분 수율과 함께 확인 
   await expect(card.getByText('확정분 수율 (14일)')).toBeVisible();
   // 18 ÷ (18 + 58) = 23.7%. 확인 대기 274 ÷ 350 = 78.3%
   await expect(card.locator('.op-stats > div').first()).toContainText('23.7%');
-  await expect(card.locator('.op-stats > div').first()).toContainText('확정 76장 중 합격 18장');
+  await expect(card.locator('.op-stats > div').first()).toContainText(
+    '판정이 정해진 76장 중 합격 18장',
+  );
   await expect(card.locator('.op-stats > div').nth(1)).toContainText('전체 350장 중 292장');
   await expect(card).toContainText('대기 274장');
   await expect(card).toContainText('나중에 확정한');

@@ -149,7 +149,7 @@ test('검출·분할 프로젝트를 만들 때 승인된 파일이 없으면 �
   await page.goto('/?fake=fast,no-pretrained');
   await chooseTask(page, '불량 영역 분할');
   const warning = page.getByTestId('pretrained-create-warning');
-  await expect(warning).toContainText('승인된 사전 학습 파일이 없습니다');
+  await expect(warning).toContainText('사전 학습 파일 · 설치되지 않음');
   await expect(warning).toContainText('영역 분할에 필요한');
   await warning.getByRole('link', { name: '사전 학습 파일 등록' }).click();
   await expect(page).toHaveURL(/\/admin\/pretrained/);

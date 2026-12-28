@@ -49,3 +49,24 @@ describe('관리 요약의 할 일', () => {
     expect(go.storage('designation_removed', '해제')).toBe('해제');
   });
 });
+
+it('종류마다 해당하는 프로젝트만 열고 여러 곳이면 그 목록만 보인다', () => {
+  const go = alertLinks({
+    projectsWithIssues: 3,
+    affectedProjects: [
+      ...one.affectedProjects,
+      { id: 'p2', name: '검사' },
+      { id: 'p3', name: '기록' },
+    ],
+    projectIdsByAlert: { failedAlerts: ['p1', 'p3'], stoppedInputs: ['p2'] },
+  });
+  expect(go.inputs('중지')).toEqual({ text: '중지', to: '/p/p2/operate#op-status' });
+  expect(go.notices('실패', 'failedAlerts')).toEqual({
+    text: '실패',
+    choose: true,
+    targets: [
+      { name: '점검', to: '/p/p1/operate#op-notices' },
+      { name: '기록', to: '/p/p3/operate#op-notices' },
+    ],
+  });
+});

@@ -8,6 +8,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 
@@ -1339,6 +1340,17 @@ def finish(db):
             _announce(db, item, before[key], read(db, key), missed=bool(missed))
             before[key] = read(db, key)   # what changed is told once
         sampled.update({item["modelId"]: item for item, _ in whole if item["fieldAssignment"].get("rejected") and item.get("modelId")})
+    # A repair can remove evidence with no surviving decision to announce it.
+    # For a delayed decision above, before[key] already holds its new count.
+    for model in changed:
+        for key, raw, gate in db.execute("""select key,config,gate from mes.field_policy
+                                           where json_extract(key,'$[0]')=?""", (model,)):
+            if key not in before:
+                continue
+            prior, now = permission(json.loads(raw), before[key]), json.loads(gate)
+            if not prior["reviewAllNormal"] and now["reviewAllNormal"]:
+                _queue_field_notice(db, key, dict(type="field_gate_closed", time=datetime.now(timezone.utc).isoformat(),
+                                                  modelId=model, decisionId="", gate=now, previousGate=prior))
     from .calibration import refresh_safety
     for item in sampled.values():
         refresh_safety(db, item)
@@ -1416,9 +1428,13 @@ def _announce(db, item, before, totals, *, missed, reviewed_at=None):
                          goodOnlyUnverified=unverified,
                          goodOnlyFirstMiss=kind == "field_pass_miss" and first_miss,
                          gate=now, previousGate=prior)
-            body = json.dumps(event)
-            db.execute("insert into mes.field_notices(key,body) values(?,?)", (a["key"], body))
-            db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)", (body,))
+            _queue_field_notice(db, a["key"], event)
+
+
+def _queue_field_notice(db, key, event):
+    body = json.dumps(event)
+    db.execute("insert into mes.field_notices(key,body) values(?,?)", (key, body))
+    db.execute("insert into mes.outbox(body) select ? where exists(select 1 from mes.hook)", (body,))
 
 
 def apply(project, model_id, state, facts):

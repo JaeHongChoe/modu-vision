@@ -80,6 +80,11 @@ export const trainingState = {
       admin:
         '서버 관리의 저장 공간 화면에서 이 프로젝트의 사진 원본을 확인한 뒤 다시 학습하십시오.',
     },
+    training_package_missing: {
+      reason: '학습 환경에 필요한 패키지가 없습니다.',
+      member: '서버 관리자에게 학습 환경 점검을 요청하십시오.',
+      admin: '해당 학습 엔진의 실행 환경에 필요한 패키지를 설치한 뒤 다시 학습하십시오.',
+    },
     setup_missing: {
       reason: '서버에 학습 환경이 설정되어 있지 않습니다.',
       member: '관리자에게 학습 환경 설정을 요청하십시오.',

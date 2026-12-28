@@ -164,25 +164,26 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         <ErrorBlock message={M.runsFailed} onRetry={() => void listing.refetch()} />
       )}
       {!model.blocked && hasModel && active && (
-        <WarningBox
-          tone="info"
-          title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
-            .filter(Boolean)
-            .join(' · ')}
-          body={[
-            runStateText(active),
-            active.watch
+        <div className="warn info running-inspection">
+          <b>
+            <span title={runSource(active) ?? undefined}>{runSource(active)}</span>
+            {RS.runIdTitle(formatShortId(active.id))}
+          </b>
+          <p>
+            {runStateText(active)} ·{' '}
+            {active.watch
               ? watchHistory.processed(active.processed)
-              : M.runProgress(active.processed, active.total),
-          ].join(' · ')}
-        >
-          <Button
-            size="sm"
-            onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
-          >
-            {M.runOpen}
-          </Button>
-        </WarningBox>
+              : M.runProgress(active.processed, active.total)}
+          </p>
+          <div className="acts">
+            <Button
+              size="sm"
+              onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
+            >
+              {M.runOpen}
+            </Button>
+          </div>
+        </div>
       )}
       {model.blocked ? (
         <ModelInputHold project={project} />

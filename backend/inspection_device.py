@@ -20,9 +20,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 STATE = "inspection-device.json"
-TOLERANCE = 1e-3
+TOLERANCE = 1e-4
 
 MESSAGES = {
     "gpu": "검사 판정은 GPU {index}({name})에서 실행합니다. 서버 프로세스의 CUDA 번호는 {logical}입니다.",
@@ -71,16 +72,16 @@ def _graph():
     from onnx import TensorProto, helper
 
     rng = np.random.default_rng(7)
-    weight = helper.make_tensor("w", TensorProto.FLOAT, [8, 3, 3, 3], rng.random(216, dtype=np.float32).tolist())
+    weight = helper.make_tensor("w", TensorProto.FLOAT, [8, 16, 3, 3], rng.random(8 * 16 * 9, dtype=np.float32).tolist())
     graph = helper.make_graph(
         [helper.make_node("Conv", ["x", "w"], ["c"], pads=[1, 1, 1, 1]), helper.make_node("Relu", ["c"], ["r"]),
          helper.make_node("ReduceMean", ["r"], ["y"], axes=[2, 3], keepdims=0)],
         "inspection-device-probe",
-        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 64, 64])],
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 16, 64, 64])],
         [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 8])], [weight])
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
     model.ir_version = 8
-    return model.SerializeToString(), rng.random((1, 3, 64, 64), dtype=np.float32)
+    return model.SerializeToString(), rng.random((1, 16, 64, 64), dtype=np.float32)
 
 
 def preload():
@@ -127,14 +128,16 @@ def probe(environ=None):
     graph, sample = _graph()
     try:
         session = ort.InferenceSession(graph, providers=[
-            ("CUDAExecutionProvider", {"device_id": index, "gpu_mem_limit": 512 * 1024**2}), "CPUExecutionProvider"])
+            ("CUDAExecutionProvider", {"device_id": index, "use_tf32": 0, "gpu_mem_limit": 512 * 1024**2}), "CPUExecutionProvider"])
         if session.get_providers()[0] != "CUDAExecutionProvider":
             return _finish(result, "provider_failed", "CUDA 실행 제공자를 열지 못했습니다(라이브러리 또는 드라이버).")
         gpu_out = session.run(None, {"x": sample})[0]
+        if session.get_providers()[0] != "CUDAExecutionProvider":
+            return _finish(result, "provider_failed", "검사 도중 CPU로 전환되었습니다.")
         cpu_out = ort.InferenceSession(graph, providers=["CPUExecutionProvider"]).run(None, {"x": sample})[0]
     except Exception as exc:  # ONNX Runtime raises several unrelated types for provider failures.
         return _finish(result, "provider_failed", str(exc).splitlines()[0][:200])
-    if float(abs(gpu_out - cpu_out).max()) > TOLERANCE:
+    if not float(abs(gpu_out - cpu_out).max()) <= TOLERANCE:
         return _finish(result, "mismatch")
     physical, name = gpus[index]
     # Keep the runtime binding and stored gpuIndex logical. The administrator uses the inventory number.
@@ -168,7 +171,42 @@ def read(data=None):
     return value if isinstance(value, dict) and value.get("device") else None
 
 
+_lock = threading.Lock()
+_cpu_graphs = {}
+
+
+def judged(graph, providers):
+    """ORT can switch providers during run(). A different model cannot clear that fallback."""
+    with _lock:
+        if "CUDAExecutionProvider" in providers:
+            _cpu_graphs.pop(graph, None)
+        elif graph not in _cpu_graphs:
+            _cpu_graphs[graph] = datetime.now(timezone.utc).isoformat()
+
+
+def fallback():
+    if os.getenv("MV_INSPECTION_DEVICE") == "cpu":
+        return None
+    record = read() or {}
+    since = record.get("cpuSince")
+    reason = record.get("reason")
+    if os.getenv("MODU_PATCH_ORT_DEVICE", "cpu").startswith("cuda:"):
+        with _lock:
+            since = min(_cpu_graphs.values(), default=None)
+        reason = "provider_failed"
+    if not since or reason not in FIX:
+        return None
+    return dict(since=since, message="GPU 대신 CPU에서 판정하여 검사가 느려질 수 있습니다. " + FIX[reason])
+
+
 def write(data, result):
+    previous = read(data) or {}
+    expected = (str(previous.get("device")).startswith("cuda:") or previous.get("cpuSince")
+                or os.getenv("MODU_PATCH_ORT_DEVICE", "").startswith("cuda:")
+                or os.getenv("MV_INSPECTION_DEVICE") in ("gpu", "cuda"))
+    if expected and result["device"] == "cpu" and result["reason"] in FIX:
+        result = dict(result, cpuSince=previous.get("cpuSince") or result["checkedAt"])
+
     path = state_path(data)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     scratch = path.with_suffix(".tmp")

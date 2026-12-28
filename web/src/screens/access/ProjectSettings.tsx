@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
 import { RegionCard } from '../data/RegionCard';
@@ -130,13 +131,14 @@ export function ProjectSettings() {
     </div>
   );
   if (project.isPending) return <LoadingBlock />;
-  if (project.error)
+  if (project.error && !retainedProject(project))
     return (
       <>
         {ownResult}
         <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />
       </>
     );
+  if (!project.data) return <LoadingBlock />;
   if (!manage)
     return (
       <section className="screen page-md">
@@ -246,17 +248,12 @@ export function ProjectSettings() {
             {api.passCopyHistory && (
               <PassCopyHistory key={'copies-' + id} id={id} read={api.passCopyHistory} />
             )}
-            <Connections id={id} api={api} admin={access?.role === 'admin'} />
-            {access?.role !== 'admin' && (
-              <details className="adv line-settings">
-                <summary>
-                  {M.connections.keys} <span className="muted small">{M.connections.setup}</span>
-                </summary>
-                <div className="body">
-                  <ProjectLineKeys key={id} projectId={id} projectName={project.data.name} />
-                </div>
-              </details>
-            )}
+            <Connections
+              id={id}
+              name={project.data.name}
+              api={api}
+              admin={access?.role === 'admin'}
+            />
           </>
         ))}
     </section>
@@ -1794,7 +1791,17 @@ function ReviewPace({
   );
 }
 
-function Connections({ id, api, admin }: { id: string; api: ProjectAccessApi; admin: boolean }) {
+function Connections({
+  id,
+  name,
+  api,
+  admin,
+}: {
+  id: string;
+  name: string;
+  api: ProjectAccessApi;
+  admin: boolean;
+}) {
   const person = usePersonName();
   const [open, setOpen] = useState(false);
   // 연동 양식과 같은 프로젝트별 조회를 쓴다. 저장·발급·회수 직후 요약도 함께 갱신된다.
@@ -1818,7 +1825,7 @@ function Connections({ id, api, admin }: { id: string; api: ProjectAccessApi; ad
   };
   const whoKeys = [...new Set(keys.map((k) => person(k.createdBy)).filter(Boolean))].join(', ');
   return (
-    <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="adv line-settings" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         {M.connections.summary} <span className="muted small">{M.connections.note}</span>
       </summary>
@@ -1856,22 +1863,19 @@ function Connections({ id, api, admin }: { id: string; api: ProjectAccessApi; ad
           </table>
         )}
         <div className="row">
-          {admin ? (
+          {admin && (
             <Link
               className="btn sm"
               to={`/admin/line-keys?project=${encodeURIComponent(id)}#line-key-title`}
             >
               {M.connections.manage}
             </Link>
-          ) : (
-            <Link className="btn sm" to="#line-key-title">
-              {M.connections.edit}
-            </Link>
           )}
           <Link className="link small" to={`/p/${id}/operate`}>
             {M.connections.overview}
           </Link>
         </div>
+        {!admin && <ProjectLineKeys key={id} projectId={id} projectName={name} />}
       </div>
     </details>
   );

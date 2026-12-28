@@ -10,7 +10,7 @@ from .evaluation_jobs import EvaluationPending  # noqa: F401  (output.Evaluation
 from .inspection_contract import PatchCandidate
 from .enhancement_options import ResolvedEnhancementRecipe
 from .model_kind import ModelKind
-from .model_use import ModelUse
+from .model_use import EvaluationSample, ModelUse
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
 from .synthesis_options import Synthesis
@@ -30,7 +30,7 @@ class Extensible(BaseModel):
 
 FailureCode = Literal["gpu_unavailable", "out_of_memory", "disk_full", "worker_stopped", "server_restarted",
                       "pretrained_missing", "data_changed", "setup_missing", "synthesis_empty", "synthesis_no_donor",
-                      "nothing_learned", "unknown"]
+                      "nothing_learned", "training_package_missing", "unknown"]
 RunKind = Literal["quick", "advanced", "automatic", "search", "unrecorded"]
 
 
@@ -387,6 +387,7 @@ class TrainingLabelChecks(BaseModel):
 
 
 class TrainingEstimateResponse(Extensible):
+    evaluationSample: EvaluationSample | None = None
     conflictingDuplicates: DuplicateConflicts | None = None
     designationBlocker: DesignationBlocker | None = None
     largePhotos: LargePhotoEstimate | None = None

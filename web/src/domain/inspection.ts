@@ -407,6 +407,7 @@ export function runReviewLead(run: InspectionRun, rows: readonly InspectionRow[]
     run.invalidatedReviewCount,
     run.modelInputReviewCount,
     changed,
+    run.reviewCount,
   );
 }
 

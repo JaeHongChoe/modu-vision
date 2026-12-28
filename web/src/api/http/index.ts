@@ -525,10 +525,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     projectId: string,
     expected?: InspectionChoice,
     changedMessage?: string,
+    requestedId?: string,
   ) {
     const p = await freshProject(projectId);
     // 사용자가 지정한 모델이 있으면 그것을, 없으면 가장 최근에 학습한 모델을 쓴다.
-    const id = p.activeModelId ?? p.latestModelId;
+    const id = requestedId ?? p.activeModelId ?? p.latestModelId;
     if (
       expected &&
       !sameInspectionChoice(expected, {
@@ -1203,9 +1204,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
       };
-      const known = estimate?.labelChecks
-        ? { ...time, ...checks, labelChecks: estimate.labelChecks }
-        : { ...time, ...checks };
+      const known = {
+        ...time,
+        ...checks,
+        ...(estimate?.labelChecks ? { labelChecks: estimate.labelChecks } : {}),
+        ...(estimate?.evaluationSample ? { evaluationSample: estimate.evaluationSample } : {}),
+      };
       if ('boxesPerClass' in counts) {
         return {
           ...(estimate?.initializationWarning
@@ -1448,8 +1452,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     evaluations: createHttpEvaluations(http, pollMs),
-    async getInputChanges(projectId) {
-      return inputChangesFromServer((await fetchProject(projectId)).inputChanges) ?? [];
+    async getInputChanges(projectId, latest) {
+      const p = latest
+        ? await http.get<ServerProject>(`/projects/${projectId}?latestInputs=true`)
+        : await fetchProject(projectId);
+      return inputChangesFromServer(p.inputChanges) ?? [];
     },
 
     async getDeletedModelSummary(projectId, modelId) {
@@ -1479,10 +1486,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async getResults(projectId, onWait) {
-      const { modelId, trial, task, canExport } = await latestModel(projectId);
+    async getResults(projectId, onWait, requestedId) {
+      const { modelId, trial, task, canExport } = await latestModel(
+        projectId,
+        undefined,
+        undefined,
+        requestedId,
+      );
       const selection = { modelId, trial };
-      const path = `/projects/${projectId}/models/${modelId}/results`;
+      const path = `/projects/${projectId}/models/${encodeURIComponent(modelId)}/results`;
       // 실험용 패치 모델의 결과는 어느 작업에서나 같은 경로에서 다른 모양으로 온다 (family: 'patch').
       const raw = await settledResults<unknown>(
         http,
@@ -1495,7 +1507,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       if ((raw as { deletedAt?: string }).deletedAt)
         throw new ApiError('model_deleted', friendlyMessage('model_deleted', ''));
       // 평가를 읽는 사이 운영 지정이나 최신 후보가 바뀌었는지 목록 전체를 기다리지 않고 확인합니다.
-      await latestModel(projectId, selection, R.modelChanged);
+      if (!requestedId) await latestModel(projectId, selection, R.modelChanged);
+      const returnedId = (raw as { modelId?: string }).modelId;
+      if (requestedId && returnedId != null && returnedId !== requestedId)
+        throw new ApiError('inspection_policy_changed', R.modelChanged);
       const {
         evaluationFacts,
         inputFormatBlocked,
@@ -1550,7 +1565,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         const ev = frozen
           ? (raw as DetectionEvaluation)
           : await http.get<DetectionEvaluation>(path);
-        if (dataset) await latestModel(projectId, selection, R.modelChanged);
+        if (dataset && !requestedId) await latestModel(projectId, selection, R.modelChanged);
         const passEvidence = passEvidenceFromOperating(
           (raw as { operatingEvidence?: unknown }).operatingEvidence,
         );

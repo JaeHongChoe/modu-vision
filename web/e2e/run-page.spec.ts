@@ -220,8 +220,8 @@ for (const viewport of [
       const decided = () => page.evaluate(() => document.body.dataset.decided ?? '');
       /**
        * 안내의 역할이 바뀌어 그려진 바로 그때, 멈춰 있는 포인터의 자리를 누른다. 손이 떨려 2픽셀 움직인 것으로 한다.
-       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번, 0.5초 뒤에 한 번 누른다. 처음 자리에 있던 단추의
-       * 이름을 돌려준다.
+       * `then`이 있으면 이어서 그 이름의 단추로 옮겨 곧바로 한 번 누르고, 0.5초마다 받을 때까지 다시 누른다. 느린
+       * 기계에서는 안내가 그려진 뒤 0.4초를 재기 시작하는 때가 늦다. 처음 자리에 있던 단추의 이름을 돌려준다.
        */
       const pressWhen = (
         role: 'alert' | 'status',
@@ -246,7 +246,12 @@ for (const viewport of [
                   const box = other.getBoundingClientRect();
                   const aim = () => press(other, box.x + box.width / 2, box.y + box.height / 2);
                   aim();
-                  setTimeout(aim, 500);
+                  const again = () => {
+                    if (document.body.dataset.decided) return;
+                    aim();
+                    setTimeout(again, 500);
+                  };
+                  setTimeout(again, 500);
                 }
                 resolve(at.closest('button')?.getAttribute('aria-label') ?? '');
               };
@@ -976,6 +981,7 @@ test('없는 검사는 두 역할이 같은 문장과 목록으로 가는 단추
   for (const role of ['admin', 'inspector']) {
     await openFaultApp(page, `/p/recent-screw/operate/inspect/run-none?fake=fast&role=${role}`);
     const block = page.getByRole('alert').filter({ hasText: '불러오지 못했습니다' });
+    await expect(page.getByRole('heading', { name: '검사 번호 run-no' })).toBeVisible();
     await expect(block).toContainText('이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오.');
     await expect(block.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
     await block.getByRole('link', { name: '검사 목록', exact: true }).click();
@@ -1375,8 +1381,8 @@ for (const role of ['admin', 'manager'] as const)
       });
 
 /**
- * 확인을 바로 여는 단추가 있는 두 화면. 첫 화면에서는 담당자의 자동 합격 줄에 있다. 예시 서버는 첫 화면 요약을 주는
- * 장면(학습 장치 없음)에서만 이 줄을 보인다. 맡을 사진을 나누어 주는 목록의 단추는 정한 사진 한 장을 연다.
+ * 확인을 바로 여는 단추가 있는 두 화면. 첫 화면은 맡을 사진을 나누지 않는 설치의 재검 목록이다.
+ * 사진을 나누는 설치의 단추는 이미 정한 사진 한 장을 연다.
  */
 const ENTRIES = {
   '첫 화면': ['admin', ',gpu-off'],
@@ -1393,7 +1399,12 @@ async function leaveEnding(page: Page, from: keyof typeof ENTRIES) {
   await expect(page.getByRole('button', { name: '확인 시작', exact: true })).toBeEnabled();
   const path = await page.evaluate(() => location.pathname);
   if (from !== '첫 화면') await page.getByRole('link', { name: '현황', exact: true }).click();
-  else await page.locator('header a[href="/"]').first().click();
+  else {
+    await page.evaluate(() => {
+      delete window.runFaults.api.projectAccess;
+    });
+    await page.locator('header a[href="/"]').first().click();
+  }
   const open = page.getByRole('button', { name: /재검 \d+장 확인 시작$/ });
   await expect(open).toBeVisible();
   return {

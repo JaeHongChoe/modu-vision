@@ -61,3 +61,41 @@
   > .select {
   margin-bottom: calc(var(--fs-sm) * 1.55 + var(--s-2));
 }
+
+.warn.running-inspection > b {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+}
+@media (min-width: 960px) and (max-height: 768px) {
+  main:has(.inspection > .running-inspection) {
+    padding-top: var(--s-2);
+  }
+  :is(.op-area, .inspection):has(.running-inspection) {
+    gap: var(--s-2);
+  }
+  .inspection:has(> .running-inspection) > div:first-child .lead {
+    max-width: none;
+  }
+  .running-inspection ~ .inspect-start > .card {
+    padding-block: var(--s-3);
+    gap: var(--s-2);
+  }
+  .inspection > .running-inspection {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    padding-block: var(--s-2);
+    white-space: nowrap;
+  }
+  .warn.running-inspection > b {
+    min-width: 0;
+  }
+  .warn.running-inspection > b span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .warn.running-inspection > :is(p, .acts) {
+    margin: 0;
+  }
+}

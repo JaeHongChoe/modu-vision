@@ -307,7 +307,7 @@ def started(project):
 @contextmanager
 def logged(directory, what):
     """One step of a loop that comes back every few moments, for one project (``directory``: its store). What it raises
-    ends the step and no other; it is in the log once, and again when it is another failure or the step had worked."""
+    ends the step and no other. Log changes immediately and an ongoing failure once a day."""
     try:
         yield
     except Exception as exc:
@@ -325,11 +325,18 @@ def say(directory, what, exc):
     """``logged`` for a step that does more than end when it raises (and ``works`` when it does not)."""
     key, said = (str(directory), what), f"{type(exc).__name__}: {exc}"
     with _guard:
-        before, _failing[key] = _failing.get(key), said
+        now = time.monotonic()
+        before, since, next_log = _failing.get(key, (None, None, 0))
+        tell = before != said or now >= next_log
+        if tell:
+            if before != said:
+                since = _now()
+            _failing[key] = said, since, now + 86400
     record_wait.remember(directory, exc)
     suspect(key[0], exc)
-    if before != said:
-        logging.getLogger(__name__).error("%s (%s)", what, Path(directory).parent.name.rsplit("-", 1)[-1], exc_info=exc)
+    if tell:
+        logging.getLogger(__name__).error("%s (%s), since %s", what, Path(directory).parent.name.rsplit("-", 1)[-1],
+                                          since, exc_info=exc)
 
 
 def held(directory, *, include_busy=True):

@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { keepsPage, missingRun } from '../inspection/keepRead';
 import { Card } from '../../components/Card';
 import { sbStart } from '../../messages.sbStart';
@@ -82,7 +83,11 @@ export function OperationScreen() {
   const field = useApi().field;
   const tab = tabOf(sub);
   const keptRun = sub.startsWith('inspect/') && sub !== 'inspect/watch';
-  if (project.error && !(keptRun && project.data && keepsPage(project.error)))
+  if (
+    project.error &&
+    !retainedProject(project) &&
+    !(keptRun && project.data && keepsPage(project.error))
+  )
     return (
       <ErrorBlock
         message={project.error.message}

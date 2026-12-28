@@ -20,7 +20,9 @@ import logging
 import os
 import platform
 import re
+import sqlite3
 import statistics
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -91,7 +93,76 @@ class ModelTiming(BaseModel):
     measuredBy: str | None = None
 
 
+# A batch can stay "running" across a restart without a second start event. Only this
+# server lifetime proves continuity. A live watch can idle or pause, so never time it.
+_SERVER_START = time.time()
+
+
+class InspectionTime(BaseModel):
+    photos: int
+    seconds: float
+    secondsPerPhoto: float
+    trial: bool
+
+
+def _batch_seconds(spec, events):
+    if spec.get("watch") or [e for e, _ in events] != ["submit", "start", "complete"]:
+        return None
+    received = spec.get("receivedAt")
+    if type(received) not in (float, int):
+        return None
+    submitted, started, finished = [at / 1e9 for _, at in events]
+    if not _SERVER_START <= received <= submitted <= started < finished <= time.time():
+        return None
+    return finished - received
+
+
+def recent_inspections(project, model_id):
+    """Read the original receipt and the ledger's completion, independent of later human decisions."""
+    from backend.engine.job_store import ledger
+    from . import inspection
+
+    candidates = []
+    try:
+        with ledger()._connect() as jobs:
+            records = jobs.execute("""SELECT id, spec_json FROM jobs
+                WHERE project_key=? AND kind='inspection' AND state='completed' AND created_ns>=?
+                ORDER BY updated_ns DESC LIMIT 50""", (str(project["project_dir"]), int(_SERVER_START * 1e9)))
+            for jid, raw in records:
+                try:
+                    spec = json.loads(raw)
+                    if (not isinstance(spec, dict) or spec.get("modelId") != model_id or spec.get("watch")
+                            or not re.fullmatch(r"[a-zA-Z0-9_-]+", jid)):
+                        continue
+                    events = list(jobs.execute("SELECT event, at_ns FROM events WHERE job_id=? ORDER BY seq LIMIT 4",
+                                               (jid,)))
+                    if (seconds := _batch_seconds(spec, events)) is not None:
+                        candidates.append((jid, seconds, bool(spec.get("trial"))))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+    except (OSError, sqlite3.Error):
+        return []
+
+    recent = []
+    for jid, seconds, trial in candidates:
+        try:
+            root = inspection.home(project) / jid
+            path = root / "run.sqlite"
+            if root.is_symlink() or path.is_symlink() or not path.is_file():
+                continue
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+                total, done = db.execute("SELECT sum(n),sum(processed*n) FROM status_counts").fetchone()
+            if total and total == done:
+                recent.append(dict(photos=total, seconds=seconds, secondsPerPhoto=seconds / total, trial=trial))
+                if len(recent) == 3:
+                    break
+        except (OSError, sqlite3.Error, TypeError, ValueError):
+            continue
+    return recent
+
+
 class ModelTimingStatus(BaseModel):
+    recentInspections: list[InspectionTime] = []
     modelId: str
     timing: ModelTiming | None
     measuring: bool
@@ -366,6 +437,7 @@ def after_training(request: Request, project: dict, job_id: str, entry: dict, st
 def status(project: dict, model_id: str) -> dict:
     measurable = project["task"] in TASKS
     return dict(modelId=model_id, timing=read(project, model_id) if measurable else None,
+                recentInspections=recent_inspections(project, model_id) if measurable else [],
                 measuring=(str(project.get("project_dir")), model_id) in _running, measurable=measurable,
                 reason=None if measurable else "not_supported")
 

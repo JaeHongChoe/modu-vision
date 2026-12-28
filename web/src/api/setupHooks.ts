@@ -62,6 +62,11 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
   const first = pages[0]!;
   if (pages.length === 1) return first;
   const list = pages.map((page) => page.alerts);
+  const projectIdsByAlert: Record<string, string[]> = {};
+  for (const page of list) {
+    for (const [kind, ids] of Object.entries(page.projectIdsByAlert ?? {}))
+      (projectIdsByAlert[kind] ??= []).push(...ids);
+  }
   const unavailable = list.flatMap((page) => page.unavailableProjects ?? []);
   const total = (
     field:
@@ -95,6 +100,9 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       heldNotices: total('heldNotices'),
       suspendedRejectProjects: total('suspendedRejectProjects'),
       blockedMailProjects: total('blockedMailProjects'),
+      projectIdsByAlert: list.every((page) => page.projectIdsByAlert)
+        ? projectIdsByAlert
+        : undefined,
       affectedProjects: list.flatMap((page) => page.affectedProjects ?? []),
       unavailableProjects: unavailable,
       unreadableFolders: list.at(-1)?.unreadableFolders ?? 0,

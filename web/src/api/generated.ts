@@ -137,6 +137,9 @@ export type AlertsOverview = {
   projectsWithIssues?: number;
   projectsChecked?: number;
   affectedProjects?: Array<AlertProject>;
+  projectIdsByAlert?: {
+    [key: string]: Array<string>;
+  };
   unavailableProjects?: Array<AlertProject>;
   nextOffset?: number | null;
   beforeDigest?: string | null;
@@ -1560,6 +1563,13 @@ export type EvaluationPending = {
   modelId?: string | null;
 };
 
+export type EvaluationSample = {
+  split: "val" | "test";
+  good: number;
+  defects: number;
+  minimum: number;
+};
+
 export type EvaluationSheet = {
   basis: SheetBasis;
   selection: SheetSelection;
@@ -1739,14 +1749,14 @@ export type FacetCount = {
 
 export type FailedAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
 };
 
 export type FailedMail = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections";
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections";
   failedAt: string;
   attempts: number;
   partial?: boolean;
@@ -2067,7 +2077,7 @@ export type HomeProject = {
   projectId: string;
   name: string;
   stage: "photos" | "labels" | "model" | "inspection";
-  nextAction: "add_photos" | "label_photos" | "train_model" | "start_inspection" | "retrain_model" | "open_inspection" | "review_inspection";
+  nextAction: "add_photos" | "label_photos" | "train_model" | "start_inspection" | "retrain_model" | "review_model" | "open_inspection" | "review_inspection";
   latestRun: HomeRun | null;
   reviewRunId: string | null;
   reviewRun: HomeRun | null;
@@ -2195,6 +2205,11 @@ export type InspectionDevice = {
   fix?: string | null;
   gpuName?: string | null;
   checkedAt?: string | null;
+};
+
+export type InspectionFallback = {
+  since: string;
+  message: string;
 };
 
 export type InspectionFolders = {
@@ -2395,6 +2410,13 @@ export type InspectionStatus = {
   deletedAt?: string | null;
   cleanupPending?: boolean;
   [key: string]: unknown;
+};
+
+export type InspectionTime = {
+  photos: number;
+  seconds: number;
+  secondsPerPhoto: number;
+  trial: boolean;
 };
 
 export type InspectionWaits = {
@@ -3379,6 +3401,22 @@ export type ModelDescriptionResponse = {
   note: string | null;
 };
 
+export type ModelInputSize = {
+  width: number;
+  height: number;
+  tile: number | null;
+  combined: boolean;
+  reduces: boolean;
+  smallerThanPixel: number | null;
+};
+
+export type ModelInputSizes = {
+  complete: boolean;
+  items: {
+    [key: string]: ModelInputSize;
+  };
+};
+
 export type ModelMetric = {
   total?: number | null;
   correct?: number | null;
@@ -3517,6 +3555,7 @@ export type ModelTiming = {
 };
 
 export type ModelTimingStatus = {
+  recentInspections?: Array<InspectionTime>;
   modelId: string;
   timing: ModelTiming | null;
   measuring: boolean;
@@ -3685,6 +3724,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
@@ -5136,7 +5176,7 @@ export type RetentionStatus = {
 
 export type RetryingAlert = {
   deliveryId: number;
-  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
+  type: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | null;
   attempts: number;
   partial?: boolean;
 };
@@ -5914,6 +5954,7 @@ export type TrainingDeviceState = {
 };
 
 export type TrainingEstimateResponse = {
+  evaluationSample?: EvaluationSample | null;
   conflictingDuplicates?: DuplicateConflicts | null;
   designationBlocker?: DesignationBlocker | null;
   largePhotos?: LargePhotoEstimate | null;
@@ -5932,7 +5973,7 @@ export type TrainingEstimateResponse = {
 };
 
 export type TrainingFailure = {
-  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "unknown";
+  code: "gpu_unavailable" | "out_of_memory" | "disk_full" | "worker_stopped" | "server_restarted" | "pretrained_missing" | "data_changed" | "setup_missing" | "synthesis_empty" | "synthesis_no_donor" | "nothing_learned" | "training_package_missing" | "unknown";
   detail?: string | null;
 };
 
@@ -6092,7 +6133,7 @@ export type UnnumberedPartsChange = {
 export type UnreadNotice = {
   deliveryId: number;
   channel: "webhook" | "mail";
-  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "certificate_ending" | "daily_rejections" | null;
+  type?: "input_stopped" | "frozen_camera" | "backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "drift_alert" | "reject_suspended" | "pass_copy_missing" | "line_pass_withdrawn" | "drift_watch" | "passes_changed" | "inspection_on_cpu" | "certificate_ending" | "daily_rejections" | null;
   decisionId?: string | null;
   foundAt: string;
 };
@@ -6629,6 +6670,9 @@ export interface Operations {
   "GET /api/v2/projects/{project_id}": {
     path: {
       project_id: string;
+    };
+    query: {
+      latestInputs?: boolean;
     };
     responses: {
       "200": ProjectResponse;
@@ -9503,6 +9547,15 @@ export interface Operations {
     body: StatedDefect;
     responses: {
       "200": SmallestDefect;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/smallest-defect/model-inputs": {
+    path: {
+      project_id: string;
+    };
+    responses: {
+      "200": ModelInputSizes;
       "422": HTTPValidationError;
     };
   };

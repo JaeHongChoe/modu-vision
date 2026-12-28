@@ -442,6 +442,10 @@ for (const { width, height, panel } of [
     await page.getByRole('button', { name: '← 검사 목록' }).click();
     const running = page.locator('.screen > .warn.info').filter({ hasText: LONG });
     await allInView([running], '진행 중인 검사');
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await expect(running).toHaveCSS('display', 'flex');
+    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await allInView([running, input(page)], '진행 중인 검사와 폴더 선택');
     expect((await running.boundingBox())!.y).toBeLessThan(
       (await page.locator('.inspect-start > .card').first().boundingBox())!.y,
     );

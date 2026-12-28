@@ -28,6 +28,9 @@ for (const role of ['admin', 'manager', 'team', 'labeller', 'inspector', 'viewer
     } else {
       await expect(page.getByRole('alert')).toContainText('프로젝트 설정은 담당자가 바꿉니다');
       await expect(page.getByRole('alert')).toContainText(
+        '소유자의 역할을 복구하려면 서버 관리자에게 요청하십시오.',
+      );
+      await expect(page.getByRole('alert')).toContainText(
         role === 'team'
           ? '팀원'
           : { labeller: '라벨러', inspector: '검사자', viewer: '보기 전용' }[role]!,
@@ -62,6 +65,12 @@ test('설정의 입력과 단추는 페이지 폭으로 늘어나지 않고, 저
     page.getByRole('status').filter({ hasText: '두 사람 확인을 켰습니다' }),
   ).toBeVisible();
   await expect(page.getByText('저장했습니다.')).toHaveCount(0);
+});
+
+test('검토 속도는 비운영 검사에서 내린 판정도 포함한다고 알린다', async ({ page }) => {
+  await page.goto(settings('manager'));
+  await page.locator('summary', { hasText: '두 사람 확인' }).click();
+  await expect(page.getByText(/비운영 검사에서 내린 판정도 포함합니다/)).toBeVisible();
 });
 
 test('두 사람 확인: 첫 확인자의 이름과 의견 표시 안 함은 확인 설정 옆에서 켜고 끄며, 담당자는 사람별 검토 속도를 본다', async ({

@@ -679,6 +679,7 @@ def start_project(app, directory, waiting=None):
     pass_stops.beginning(str(directory / "v2"))
     try:
         project = _load_project_unfenced(directory)
+        routes.recover_trainings(app, project)
         runs = (directory / "v2" / "inspections").is_dir()
         if runs:
             recover_staging(project)
@@ -1020,6 +1021,24 @@ def _watch_failure(root, exc):
     return "운영 모델을 불러오거나 검사 입력을 읽을 수 없습니다."
 
 
+@contextmanager
+def _commit_state(project, jid, stopping):
+    """Keep the prediction while a catalogue upgrade finishes. Wait without holding either write lock."""
+    while not stopping.is_set():
+        with store.project_lock(project):
+            try:
+                state = store.without_photos(*store.metadata(project))
+            except sqlite3.OperationalError as exc:
+                if not record_wait.busy(exc):
+                    raise
+                unstarted.wait(project, jid, exc)
+            else:
+                yield state
+                return
+        stopping.wait(STOP_RETRY_SECONDS)
+    raise InspectionStopped()
+
+
 def work(request, project, root):
     jid = root.name
     writes = request.app.state.inspection_writes
@@ -1211,11 +1230,6 @@ def work(request, project, root):
                     # What the model said, once and before any hold: the count asks for this, not for what stands later.
                     candidate = bool(result.get(field_evidence.ANSWER)) or pass_candidate(result, recipe)
                     result[field_evidence.ANSWER] = field_evidence.model_answer(result, recipe)
-                    override = recipe["policyState"].get("autoOkOverride")
-                    if override and result.get("verdict") == "OK":
-                        current = store.metadata(project)[0].get("autoOkOverride")
-                        if current != override:
-                            result.update(verdict="REVIEW", reason="automatic_pass_override_revoked")
                     if result.get("processingError"):
                         result.update(verdict="REVIEW", reason=result["processingError"])
                     if result.get("boxes"):
@@ -1232,6 +1246,8 @@ def work(request, project, root):
                     # The photo itself is sound: a person can pass or reject it.
                     result = dict(verdict="REVIEW", reason=exc.code, heldModelGood=False)
                 except Exception as exc:
+                    if record_wait.busy(exc):
+                        raise
                     result = dict(
                         verdict="REVIEW",
                         reason=getattr(exc, "code", "processing_failed"),
@@ -1263,11 +1279,13 @@ def work(request, project, root):
                     prior = by_name
                 # Order decision commits against an operating-model change.
                 # Admission and shutdown share a lock. A refused photo stays pending for the next start.
-                with store.project_lock(project), writes.store(jid, db):
+                with _commit_state(project, jid, stopping) as current_state, writes.store(jid, db):
                     decision_records.begin_run_write(db, root)
                     if recipe.get("watch"):
                         carried.require_compared(project)
-                    current_state = store.without_photos(*store.metadata(project))
+                    override = recipe["policyState"].get("autoOkOverride")
+                    if override and result.get("verdict") == "OK" and current_state.get("autoOkOverride") != override:
+                        result.update(verdict="REVIEW", reason="automatic_pass_override_revoked")
                     if model_binding.stopped(project, recipe["modelId"], current_state):
                         # The stop was recorded after this photo was judged and before its result is stored.
                         unproven = True
@@ -1420,7 +1438,7 @@ def work(request, project, root):
             _unread.add(root)  # a stop stays open, a live inspection goes on
             again = True
             return
-        if (moment and recipe.get("watch") and (comparing or not carried.ready(project))
+        if (moment and recipe.get("watch") and (record_wait.busy(exc) or comparing or not carried.ready(project))
                 and ledger().get(jid).state == "running"):
             unstarted.wait(project, jid, exc)
             again = True

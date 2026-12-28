@@ -169,8 +169,9 @@ class AccountStore:
         public['password_change_required']=bool(row['must_change_password'])
         return public
 
-    # Written into audit records for a request without a session. An account that has the name already keeps it.
-    RESERVED=frozenset({'anonymous'})
+    # Names that the records use for no person: a request without a session, the server's own acts and the
+    # installation without sign-in. An account that has the name already keeps it.
+    RESERVED=frozenset({'anonymous','process-token','server'})
 
     @staticmethod
     def _check_username(username):

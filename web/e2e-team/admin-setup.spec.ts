@@ -86,12 +86,12 @@ test('사용자 목록과 새 계정의 공간 부족을 구별하고 입력을 
   const field = first.locator('input[name="display_name"]');
   await field.fill('저장 전 이름');
   await first.getByRole('button', { name: '이름 저장' }).click();
-  await expect(alert).toContainText('설치 관리자에게 공간 확보를 요청하십시오.');
-  await expect(alert).toContainText('목록 새로 고침');
-  await expect(disk).toHaveAttribute('href', '/admin/storage');
+  await expect(first.getByRole('alert')).toContainText('설치 관리자에게 공간 확보를 요청하십시오.');
+  await expect(first.getByRole('alert')).toContainText('목록 새로 고침');
+  await expect(first.getByRole('link')).toHaveAttribute('href', '/admin/storage');
   await page.getByRole('button', { name: '목록 새로 고침' }).click();
   await expect(checked).toContainText('사용자 목록만 다시 읽었습니다.');
-  await expect(alert).toHaveCount(0);
+  await expect(first.getByRole('alert')).toHaveCount(0);
   await expect(header).toHaveText(original, { useInnerText: true });
   expect(await header.locator('.team-user-line').allTextContents()).toEqual(lines);
   await expect(field).toHaveValue('저장 전 이름');
@@ -231,7 +231,8 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
     await route.fulfill({ response, json: {} });
   });
   const verify = async (count: number, detail: string) => {
-    await expect(update.getByRole('alert')).toContainText(detail);
+    await expect(row.getByRole('alert')).toContainText(username);
+    await expect(row.getByRole('alert')).toContainText(detail);
     await expect(update).not.toContainText('저장했습니다.');
     await expect(suspend).toBeDisabled();
     await reload.click();
@@ -257,6 +258,17 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   await expect(row).toContainText('사용 중지됨');
   await expect(row.getByRole('button', { name: '사용 재개' })).toBeEnabled();
 
+  await page.route(
+    '**/api/session/users/' + user.id,
+    (route) => route.fulfill({ status: 409, json: {} }),
+    { times: 1 },
+  );
+  await row.getByRole('button', { name: '이름 저장' }).click();
+  await expect(row.getByRole('alert')).toContainText(username);
+  await page.locator('#new-user').fill('draft');
+  await expect(row.getByRole('alert')).toContainText(username);
+  await row.getByRole('textbox').first().fill('다시 입력');
+  await expect(row.getByRole('alert')).toHaveCount(0);
   await page.unroute('**/api/session/users/' + user.id + '**');
   await row.locator('input[name=password]').fill(randomBytes(20).toString('hex'));
   await row.getByRole('button', { name: '비밀번호 재설정' }).click();
@@ -1236,14 +1248,14 @@ test('프로젝트 목록을 못 읽은 첫 안내는 역할을 단정하지 않
     await expect(
       member.getByText('프로젝트 목록을 불러오지 못했습니다.', { exact: true }),
     ).toBeVisible();
-    const retry = member.getByRole('button', { name: '프로젝트 목록 다시 읽기', exact: true });
+    const retry = member.getByRole('button', { name: '다시 읽기', exact: true });
     await expect(retry).toBeEnabled();
     const alert = member.getByRole('alert').filter({ has: retry });
     const today = member.getByRole('heading', { name: '오늘', level: 1 });
     await expect
       .poll(async () => {
         const [message, title] = await Promise.all([alert.boundingBox(), today.boundingBox()]);
-        return message && title ? title.y - message.y - message.height : -1;
+        return message && title ? message.y - title.y - title.height : -1;
       })
       .toBeGreaterThanOrEqual(16);
 

@@ -1538,6 +1538,15 @@ def configure(request, project, source, state, advanced, config, validation_only
         defaults["pretrained_weights"] = dict(used=False, reason="disabled")
 
 
+def recorded_strength(entry, search, model):
+    """Automatic searches keep the requested budget on the parent, not on the trained child."""
+    if search and search.get("automatic") and model == search.get("selectedModelId"):
+        if search.get("singleReason"):
+            return None
+        return {1: "fast", 2: "normal", 4: "precise"}.get(search.get("maxRuns"))
+    return entry.get("speed")
+
+
 def recorded_options(meta):
     """Attach the model's class order to positional weights without changing the saved options."""
     options = meta.get("trainingOptions") or meta.get("advanced") or None
@@ -1729,7 +1738,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),
-                speed=entry.get("speed"),
+                speed=recorded_strength(entry, state["jobs"].get(entry.get("searchId") or legacy_searches.get(model)), model),
                 createdAt=entry["created_at"],
                 splitDigest=entry.get("splitDigest"), manifestDigest=entry.get("manifestDigest"), legacyModel=not bool(entry.get("manifestDigest")),
                 warmStart=(not entry.get("inputFormatBlocked") and supports_warm_start(project["task"], meta.get("recipe"))

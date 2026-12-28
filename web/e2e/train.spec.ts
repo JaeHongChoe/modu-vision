@@ -60,6 +60,8 @@ test('다시 학습을 누르기 전에 현재 강도와 후보 수, 이전 고�
   await page.goto('/p/recent-screw/train?fake=fast');
   const again = page.getByRole('button', { name: '다시 학습', exact: true });
   const note = page.getByText(/^다시 학습 · /);
+  await expect(page.locator('.train-acts button').nth(1)).toHaveText('학습 모델 비교');
+  await expect(page.locator('.train-acts button.primary')).toHaveText('운영 모델 결과 보기');
   await expect(note).toBeVisible();
   await expect(again).toHaveAccessibleDescription(
     /보통.*후보를 최대 2개.*고급 학습 조건을 자동으로 불러오지 않습니다/,
@@ -89,8 +91,12 @@ test('운영 모델을 둔 채 다시 학습하면 최근 모델과 운영 모�
   await page.getByRole('button', { name: '다시 학습', exact: true }).click();
   const models = page.getByRole('button', { name: '학습 모델 비교' });
   await expect(models).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/결과 확인에는 운영 모델의 평가가 표시됩니다/)).toBeVisible();
-  await expect(page.getByRole('button', { name: '운영 모델 결과 보기' })).toBeVisible();
+  await expect(page.getByText(/운영 모델은 지정할 때까지 바뀌지 않습니다/)).toBeVisible();
+  await expect(page.locator('.train-acts button.primary')).toHaveText('새 모델 결과 보기');
+  await expect(models).not.toHaveClass(/primary/);
+  await page.getByRole('button', { name: '새 모델 결과 보기' }).click();
+  await expect(page.locator('.result-model-line')).toContainText('학습 강도 보통');
+  await page.goBack();
   await models.click();
   const picks = page
     .getByRole('table', { name: '완료한 모델' })
@@ -252,7 +258,8 @@ test('범위를 벗어난 값은 보내지 않고, 서버가 GPU 메모리를 �
   await start.click();
   await expect(page).toHaveURL(/\/train$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 학습 중');
-  await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/result\/model\//, { timeout: 20_000 });
+  await expect(page.locator('.result-model-line')).toContainText('운영 모델이 아닙니다');
 });
 
 test('이어 학습: 가중치가 있는 모델에서 시작하고, 계약이 다르면 서버의 이유를 보인다', async ({

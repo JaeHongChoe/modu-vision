@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { UseNotice } from '../result/ModelUse';
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
@@ -157,7 +158,7 @@ function WorkingPage({
   } | null;
   const labelQuality = Boolean(useApi().labelQuality);
   const keptRun = path[1] === 'inspect' && path[2] && !['watch', 'line'].includes(path[2]);
-  if (p.error && !(keptRun && p.data && keepsPage(p.error))) {
+  if (p.error && !retainedProject(p) && !(keptRun && p.data && keepsPage(p.error))) {
     const warning = training && storageWarning(p.error);
     if (!warning)
       return (
@@ -222,7 +223,8 @@ function WorkingPage({
     ) : (
       <PhotoView id={id} target={assignment?.photoId} />
     );
-  if (path[0] === 'result' && path[1] === 'package') return <>{children}</>;
+  if (path[0] === 'result' && (path[1] === 'package' || (path[1] === 'model' && path.length === 3)))
+    return <>{children}</>;
   if (path[0] === 'train') return <TrainRefused project={p.data} />;
   if (path[0] === 'operate') {
     // 검사 상세까지 운영 탭을 유지한다. 운영 화면이 역할에 따라 읽기·확인과 검사 시작을 나눈다.
@@ -565,7 +567,7 @@ export function InspectionDetail({ project, runId }: { project: Project; runId: 
   if (checking) return <LoadingBlock />;
   const retry = () => void q.refetch();
   if (q.error && !(q.data && keepsPage(q.error)))
-    return <RunReadError projectId={project.id} error={q.error} onRetry={retry} />;
+    return <RunReadError runId={runId} projectId={project.id} error={q.error} onRetry={retry} />;
   if (!q.data) return <LoadingBlock />;
   return (
     <>
@@ -607,7 +609,7 @@ function ClaimedInspection({
     if (q.error) void q.refetch();
   };
   if (error && !(run.data && q.data && keepsPage(error)))
-    return <RunReadError projectId={project.id} error={error} onRetry={retry} />;
+    return <RunReadError runId={runId} projectId={project.id} error={error} onRetry={retry} />;
   if (!run.data || !q.data) return <LoadingBlock />;
   const row = q.data.items.find((r) => r.id === photo);
   if (!row) return <ErrorBlock message={L.rows.linkNotFound} />;

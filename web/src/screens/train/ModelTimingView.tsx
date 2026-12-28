@@ -6,6 +6,7 @@ import {
   type ModelTiming,
   type Project,
 } from '../../api';
+import type { InspectionTime } from '../../api/generated';
 import { sfTrain as SF } from '../../messages.sfTrain';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
@@ -42,7 +43,13 @@ export function TimingCell({
 }
 
 /** 잰 기록의 모든 조건 */
-export function TimingFacts({ timing }: { timing: ModelTiming }) {
+export function TimingFacts({
+  timing,
+  recent,
+}: {
+  timing: ModelTiming;
+  recent?: InspectionTime[];
+}) {
   return (
     <>
       <dl className="timing-facts">
@@ -50,6 +57,16 @@ export function TimingFacts({ timing }: { timing: ModelTiming }) {
         <dd>
           <b>{T.ms(timing.medianMs)}</b> <span className="small muted">{SF.leftOut}</span>
         </dd>
+        {!!recent?.length && (
+          <>
+            <dt>{T.recent}</dt>
+            <dd>
+              {recent.map((run, i) => (
+                <div key={i}>{T.inspection(run)}</div>
+              ))}
+            </dd>
+          </>
+        )}
         <dt>{T.p95}</dt>
         <dd>
           {T.ms(timing.p95Ms)} <span className="small muted">{T.p95Hint}</span>
@@ -125,7 +142,7 @@ export function ModelTimingDetails({
       {status.isError && <p className="small form-error">{T.loadFailed}</p>}
       {data?.timing ? (
         <>
-          <TimingFacts timing={data.timing} />
+          <TimingFacts timing={data.timing} recent={data.recentInspections} />
           <p className="small muted">
             {L.fromModel} <LineResponseLink projectId={project.id} />
           </p>

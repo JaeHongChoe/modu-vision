@@ -177,6 +177,7 @@ test('관리 요약의 할 일은 그 일을 하는 화면의 칸을 바로 연�
   const one = await api<{ id: string }>('/projects', { name: '첫 공정', task: 'classification' });
   const two = await api<{ id: string }>('/projects', { name: '둘째 공정', task: 'classification' });
   let affected = [{ id: one.id, name: '첫 공정' }];
+  let grouped = false;
   await page.route(/\/server\/admin-summary(?:\?.*)?$/, async (route) => {
     const response = await route.fetch();
     const summary = await response.json();
@@ -190,6 +191,14 @@ test('관리 요약의 할 일은 그 일을 하는 화면의 칸을 바로 연�
       blockedMailProjects: 1,
       stoppedInputs: 1,
       affectedProjects: affected,
+      projectIdsByAlert: grouped
+        ? {
+            failedAlerts: [one.id, two.id],
+            heldAlerts: [two.id],
+            blockedMailProjects: [one.id],
+            stoppedInputs: [two.id],
+          }
+        : undefined,
     };
     await route.fulfill({ response, json: { ...summary, alerts } });
   });
@@ -244,6 +253,23 @@ test('관리 요약의 할 일은 그 일을 하는 화면의 칸을 바로 연�
   await tile.getByRole('button', { name: '전송하지 못한 운영 알림 2건' }).click();
   await expect(list.locator('summary')).toBeFocused();
   await expect(list.getByRole('link', { name: '둘째 공정 운영 현황' })).toBeVisible();
+
+  // 종류별로 알려 주는 서버에서는 해당하는 현장으로만 이어진다.
+  grouped = true;
+  await page.reload();
+  await expect(
+    tile.getByRole('link', { name: '웹훅 전송을 보류한 운영 알림 1건' }),
+  ).toHaveAttribute('href', `/admin/line-keys?project=${two.id}#webhook-title`);
+  await expect(tile.getByRole('link', { name: /메일 중계 서버 설정 확인/ })).toHaveAttribute(
+    'href',
+    `/admin/line-keys?project=${one.id}#alert-mail-title`,
+  );
+  await tile.getByRole('button', { name: '전송하지 못한 운영 알림 2건' }).click();
+  for (const project of affected)
+    await expect(tile.getByRole('link', { name: project.name, exact: true })).toHaveAttribute(
+      'href',
+      `/p/${project.id}/operate#op-notices`,
+    );
 });
 
 test('라인 연동의 예제는 접혀 있고 적은 만큼 높아지는 칸에는 안쪽 스크롤이 없다', async ({

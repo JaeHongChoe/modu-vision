@@ -198,6 +198,15 @@ def trained(server):
     started = api.post(f"/api/v2/projects/{project}/training", json={"speed": "fast"})
     assert started.status_code == 202, started.text
     model = started.json()["id"]
+    # No status request settles this run. The worker must publish it by itself.
+    from backend.api.v2 import store
+    from backend.tests.test_crosscheck_paths import until
+    from backend.tests.test_operating_model import _project
+    current = _project(app, project)
+    until(lambda: store.job_entry(current, model)["last_state"] in ("done", "failed"), 180)
+    assert store.job_entry(current, model)["last_state"] == "done"
+    from backend.api.v2 import routes
+    until(lambda: routes._kept_evaluation(current, model) is not None, 60)
     done = wait(api, project, model)
     assert done["state"] == "done" and done["modelId"] == model and done["device"] == "cpu", done
     return project, model
@@ -979,12 +988,6 @@ def test_duration_estimate_uses_finished_matching_run(server, trained):
     assert api.get(base+"/training/estimate?speed=precise").json()["basis"] is None
 
 
-class MissingTrainingDuration(AssertionError):
-    pass
-
-
-@pytest.mark.xfail(strict=True, raises=MissingTrainingDuration,
-                   reason="The API reports done before the ledger commits and the next estimate loses that run.")
 def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
     from backend.api.routes_training import TrainingLedgerLink
 
@@ -1013,24 +1016,22 @@ def test_estimate_after_done_before_the_ledger_commits(server, monkeypatch):
         submitted.set()
         assert entered.wait(180), f"{jid} did not reach ledger completion"
         first = api.get(base + "/jobs/" + jid).raise_for_status().json()
-        # Measuring prediction speed also reads the job. Let that read precede the commit too.
+        assert first["state"] == "running" and first["stage"] == "finishing", first
+        assert not first.get("modelId")
         wait_for_model_timings()
     finally:
         release.set()
     assert committed.wait(60), f"{jid} did not finish writing the ledger"
-    if first["state"] != "done":
-        # A server that defers done until the commit will be polled again.
-        first = wait(api, project, jid)
+    first = wait(api, project, jid)
     assert first["state"] == "done", first
     estimate = api.get(base + "/training/estimate").raise_for_status().json()
-    # Reading the finished job again currently repairs the missing sample.
+    # No further read should be needed to record the sample.
     job = api.get(base + "/jobs/" + jid).raise_for_status().json()
     assert job["finishedAt"] and job["elapsedSeconds"] > 0, job
     sample = {"jobId": jid, "seconds": job["elapsedSeconds"]}
     again = api.get(base + "/training/estimate").raise_for_status().json()
     assert sample in again["basis"]["samples"], again
-    if sample not in (estimate["basis"] or {}).get("samples", []):
-        raise MissingTrainingDuration(f"{sample} absent after done: {estimate}")
+    assert sample in estimate["basis"]["samples"], estimate
 
 
 def test_classification_model_list_reads_only_jobs_and_metadata(server, monkeypatch):
@@ -1046,3 +1047,75 @@ def test_classification_model_list_reads_only_jobs_and_metadata(server, monkeypa
 
     monkeypatch.setattr(photo_pages, "records", records)
     assert api.get(f"/api/v2/projects/{project}/models").json() == {"items": [], "activeModelId": None}
+
+
+def test_worker_evaluates_once_without_holding_the_project(server, monkeypatch, caplog):
+    from backend.api import routes_training
+    from backend.api.v2 import durations, model_timing, routes, store, training_curves
+    from backend.assistant.comparison_preview import preview_comparison
+    from backend.tests.test_operating_model import _project
+
+    app, api = server
+    pid = create(api, "학습 종료와 조회")
+    imported(api, pid, offset=1750)
+    project = _project(app, pid)
+    entered, release, queued, resume, curve = (threading.Event() for _ in range(5))
+    calls = []
+    evaluate = routes._evaluate
+
+    def held(request, current, mid, *args, **kwargs):
+        if current["id"] == pid:
+            calls.append(mid)
+            entered.set()
+            assert release.wait(60)
+        return evaluate(request, current, mid, *args, **kwargs)
+
+    def measure(*args):
+        calls.append("timing")
+        queued.set()
+        assert resume.wait(60)
+        raise RuntimeError("timing unavailable")
+
+    def final_curve(*args):
+        calls.append("curve")
+        curve.set()
+        raise OSError("curve unavailable")
+
+    def unavailable(*args):
+        calls.append("duration")
+        raise OSError("estimate unavailable")
+
+    monkeypatch.setattr(routes, "_evaluate", held)
+    monkeypatch.setattr(durations, "record", unavailable)
+    monkeypatch.setattr(model_timing, "after_training", measure)
+    monkeypatch.setattr(training_curves, "observe", final_curve)
+    base = f"/api/v2/projects/{pid}"
+    started = api.post(base + "/training", json={"speed": "fast"}).raise_for_status()
+    mid = started.json()["id"]
+    lock = store.project_lock(project)
+    try:
+        assert entered.wait(180)
+        assert lock.acquire(timeout=5), "evaluation held the project lock"
+        lock.release()
+        assert api.get(base).raise_for_status().json()["id"] == pid
+        manager, jobs = routes_training.training_job_manager, routes_training.job_ledger()
+        assert routes_training._own_data_folder(jobs.path.parent)
+        routes_training._ledger_maintenance_tick(manager, jobs)
+        assert calls == [mid]
+        release.set()
+        assert queued.wait(60)
+        if lock.acquire(blocking=False):
+            lock.release()
+            pytest.fail("done was visible before timing was queued")
+    finally:
+        release.set()
+        resume.set()
+    assert curve.wait(60)
+    from backend.tests.test_crosscheck_paths import until
+    until(lambda: f"Could not record final training curve for {mid}" in caplog.text)
+    assert wait(api, pid, mid)["state"] == "done"
+    assert store.job_entry(project, mid)["last_state"] == "done"
+    assert preview_comparison(project, {"administrator": True}, [mid])["comparisonSplit"] == "val"
+    assert calls == [mid, "duration", "timing", "curve"]
+    for what in ("record training duration", "queue model timing", "record final training curve"):
+        assert f"Could not {what} for {mid}" in caplog.text

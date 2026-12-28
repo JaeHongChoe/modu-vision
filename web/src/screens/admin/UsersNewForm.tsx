@@ -133,7 +133,10 @@ export function NewUserForm({
     setPending(true);
     onSaving(true);
     try {
-      if (!(await ownSignIn())) return;
+      if (!(await ownSignIn())) {
+        await onDone({ ok: false, created: false, text: U.identityFailed });
+        return;
+      }
       let request;
       try {
         request = roleRequest(review, chosen, {

@@ -78,7 +78,7 @@ def _reference(path, options):
         raise ValueError("설정한 검사 전용 GPU를 사용할 수 없습니다.")
     _preload_cuda()
     engine = ort.InferenceSession(source, options, providers=[
-        ("CUDAExecutionProvider", {"device_id":int(index), "gpu_mem_limit":2 * 1024**3}),
+        ("CUDAExecutionProvider", {"device_id":int(index), "use_tf32":0, "gpu_mem_limit":2 * 1024**3}),
         "CPUExecutionProvider"])
     if "CUDAExecutionProvider" not in engine.get_providers():
         raise RuntimeError("검사 GPU 초기화에 실패했습니다.")
@@ -376,6 +376,9 @@ class Session:
         measured = _forced.get()
         if not measured:
             output = self._sessions["reference"].run(*args, **kwargs)
+            if gpu_index() is not None:
+                from backend import inspection_device
+                inspection_device.judged(str(self.path), self._sessions["reference"].get_providers())
             with _guard:
                 _usage[str(self.root)]["reference"] += 1
             return output

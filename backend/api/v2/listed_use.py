@@ -33,9 +33,11 @@ def read(project, folder, entry, required, compute):
     began = monotonic()
     with _guard:
         saved = _kept.get(key)
-        if saved and version == saved[0] and began - saved[1] < stored_results.SECONDS:
+        if saved and version == saved[0] and (compute is None or began - saved[1] < stored_results.SECONDS):
             _kept.move_to_end(key)
             return deepcopy(saved[2])
+        if compute is None:
+            return None  # Home never ages or evicts an answer. The list refreshes on its own schedule.
         _kept.pop(key, None)
     use = compute()
     if (version and use and all(use.get(field) is not None

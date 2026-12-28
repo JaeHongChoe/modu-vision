@@ -52,7 +52,8 @@ function guard() {
     }
     // 끝난 로그인은 요청의 답으로 알리게 둔다 (로그인 화면과 저장되지 않은 작업의 안내).
     if (response.status === 401) return !closed;
-    const person = response.ok ? ((await response.json()) as { id?: string }).id : undefined;
+    const answer = response.ok ? await response.json().catch(() => null) : null;
+    const person = typeof answer?.id === 'string' ? answer.id : undefined;
     if (closed || token !== signInToken() || person === undefined) return false;
     if (person !== own?.person) {
       window.dispatchEvent(new Event(OTHER_PERSON));

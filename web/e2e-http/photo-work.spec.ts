@@ -294,7 +294,7 @@ test('오늘의 요약보다 먼저 새 검사를 열어도 고른 유형과 이
   let before: number;
   try {
     await expect(resume).toHaveAttribute('aria-busy', 'true');
-    await page.getByRole('button', { name: '새 검사 만들기', exact: true }).click();
+    await page.getByRole('button', { name: '새 프로젝트', exact: true }).click();
     await expect(page.locator('#home-create')).toBeFocused();
     await page.locator('.taskcard').filter({ hasText: '양품/불량 분류' }).click();
     await name.fill('기다리지 않고 작성');

@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type {
+  Dataset,
   DesignationBlocker,
   DuplicateConflicts,
   LargePhotoEstimate,
   TrainingFromNothing,
 } from '../../api/types';
-import { useCanAdminister } from '../../api';
+import type { EvaluationSample } from '../../api/generated';
+import { useCanAdminister, usePhotoEvaluationSample } from '../../api';
 import { modelName } from '../../domain/modelNames';
 import { startChecks as C } from '../../messages.startChecks';
 import { rounds as R } from '../../messages.rounds';
@@ -48,17 +50,33 @@ export function StartConfirmation({
   titled?: boolean;
 }) {
   return (
-    <label className="check start-confirm">
-      <input
-        type="checkbox"
-        checked={confirmed}
-        onChange={(event) => onConfirm(event.target.checked)}
-      />
-      <span>
-        {titled && <b>{C.blocker.title}. </b>}
-        {C.blocker.confirm}
-      </span>
-    </label>
+    <div className="start-confirm">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(event) => onConfirm(event.target.checked)}
+        />
+        <span>
+          {titled && <b>{C.blocker.title}. </b>}
+          {C.blocker.confirm}
+        </span>
+      </label>
+      {!titled && (
+        <a
+          className="link small"
+          href="#designation-reason"
+          onClick={(event) => {
+            event.preventDefault();
+            const reason = document.getElementById('designation-reason');
+            reason?.focus({ preventScroll: true });
+            reason?.scrollIntoView({ block: 'center' });
+          }}
+        >
+          {C.blocker.reason}
+        </a>
+      )}
+    </div>
   );
 }
 
@@ -180,4 +198,21 @@ export function ShortScratchNote({ epochs, needed }: { epochs: number; needed: n
       <p>{R.scratch.short(epochs, needed)}</p>
     </div>
   );
+}
+
+export function PhotoEvaluationNote({
+  projectId,
+  dataset,
+}: {
+  projectId: string;
+  dataset: Dataset;
+}) {
+  const sample = usePhotoEvaluationSample(projectId, dataset);
+  return <EvaluationNote sample={sample} />;
+}
+
+export function EvaluationNote({ sample }: { sample?: EvaluationSample | null }) {
+  if (!sample) return null;
+  const missing = sample.defects < sample.minimum || sample.good < sample.minimum;
+  return <p className={missing ? 'small warn-text' : 'small muted'}>{C.evaluation(sample)}</p>;
 }

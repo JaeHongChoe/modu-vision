@@ -400,6 +400,7 @@ class AlertsOverview(BaseModel):
     projectsWithIssues: int = 0
     projectsChecked: int = 0
     affectedProjects: list[AlertProject] = Field(default_factory=list)
+    projectIdsByAlert: dict[str, list[str]] = Field(default_factory=dict)
     unavailableProjects: list[AlertProject] = Field(default_factory=list)
     nextOffset: int | None = None
     beforeDigest: str | None = None
@@ -598,6 +599,15 @@ def admin_summary(request: Request, alertOffset: int = Query(default=0, ge=0, le
         alerts.stoppedProjects += int(issues.stopped)
         if stopped or any(issues) or {"designation_removed", "model_files_changed"} & set(current["storageIssues"]):
             alerts.affectedProjects.append(AlertProject(id=project["id"], name=project["name"]))
+            for field, count in (
+                ("stoppedInputs", stopped), ("stoppedProjects", issues.stopped),
+                ("suspendedRejectProjects", issues.reject_stopped), ("failedAlerts", issues.failed),
+                ("retryingAlerts", issues.retrying), ("heldAlerts", issues.held),
+                ("heldNotices", issues.held_notices), ("blockedMailProjects", issues.blocked_mail),
+                ("copyFolders", issues.copy_folders), ("copyNotices", issues.copy_notices),
+            ):
+                if count:
+                    alerts.projectIdsByAlert.setdefault(field, []).append(project["id"])
     if alerts.nextOffset is None:
         # Admin-only. A broken manifest can be skipped before it has an ID or
         # a display name. Count managed folders, never return filesystem paths.

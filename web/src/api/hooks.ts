@@ -643,6 +643,37 @@ export function useSaveAnnotation(projectId: string) {
 }
 
 /* ---------- 만들기 ---------- */
+/** 사진 편집 중에는 마지막 숫자를 유지하고, 저장된 변경만 10초마다 모아 다시 읽습니다.
+ * 학습 화면은 이 답을 사용하지 않고 시작 전에 자체 점검을 합니다. */
+export function usePhotoEvaluationSample(projectId: string, dataset: Dataset) {
+  const api = useApi();
+  const { data, refetch } = useQuery({
+    queryKey: ['photoEvaluationSample', projectId],
+    queryFn: async () => (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+  const last = useRef<{ id: string; dataset: Dataset; at: number }>();
+  useEffect(() => {
+    if (last.current?.id !== projectId) {
+      last.current = { id: projectId, dataset, at: Date.now() };
+      return;
+    }
+    if (last.current.dataset === dataset) return;
+    const timer = window.setTimeout(
+      () => {
+        last.current = { id: projectId, dataset, at: Date.now() };
+        void refetch();
+      },
+      Math.max(0, last.current.at + 10_000 - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [projectId, dataset, refetch]);
+  return data;
+}
+
 export function useTrainingPlan(projectId: string, speed: Speed) {
   const api = useApi();
   const query = useQuery({
@@ -754,19 +785,23 @@ export function useCancelTraining(projectId: string) {
 }
 
 /* ---------- 결과 ---------- */
-export function useResults(projectId: string, enabled = true) {
+export function useResults(projectId: string, enabled = true, modelId?: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useQuery({
-    queryKey: keys.results(projectId),
+    queryKey: modelId ? [...keys.results(projectId), 'model', modelId] : keys.results(projectId),
     queryFn: () => {
       let checked = false;
       const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
       return api
-        .getResults(projectId, () => {
-          checked = true;
-          checking(true);
-        })
+        .getResults(
+          projectId,
+          () => {
+            checked = true;
+            checking(true);
+          },
+          modelId,
+        )
         .finally(() => {
           checking(false);
           if (!checked) return;
@@ -819,9 +854,10 @@ export function useResolveWrongPhoto(projectId: string) {
   });
 }
 
-export function useTestSamples(projectId: string) {
+export function useTestSamples(projectId: string, enabled = true) {
   const api = useApi();
   return useQuery({
+    enabled,
     queryKey: keys.samples(projectId),
     queryFn: () => api.listTestSamples(projectId),
   });
@@ -1430,11 +1466,12 @@ export function useDescribeModel(projectId: string) {
 }
 
 /** 운영 모델 지정 이력. 프로젝트의 모든 역할(검사자 포함)이 읽는다. */
-export function useDesignations(projectId: string) {
+export function useDesignations(projectId: string, enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: keys.designations(projectId),
     queryFn: () => api.listDesignations(projectId),
+    enabled,
   });
 }
 

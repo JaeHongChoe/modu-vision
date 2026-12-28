@@ -22,7 +22,8 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
 
   // 같은 사진은 언제나 같게 나뉘어 같은 결과가 나오므로, 다시 준비할 때는 다른 사진을 쓴다.
-  let turn = 0;
+  // 잘못 고른 이름표 쪽으로 판정한 사진이 한 장도 없던 네 묶음 다음부터 준비한다.
+  let turn = 4;
   const images = (prefix: string, n: number, seed: number, defect: boolean) =>
     Array.from({ length: n }, (_, i) => ({
       name: `${prefix}-${i}.png`,

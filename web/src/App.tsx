@@ -9,6 +9,8 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { retainedProject } from './api/projectFile';
+import { RetryNotice } from './components/StateMessage';
 import { ToastProvider } from './components/Toast';
 import { useCanAdminister, useProject } from './api';
 import { useNarrow } from './useNarrow';
@@ -70,7 +72,8 @@ function Shell() {
   const onAttention = useCallback((a: Attention) => setAttention(a), []);
   const match = useMatch('/p/:projectId/*');
   const projectId = match?.params.projectId;
-  const { data: project, isError: projectUnavailable } = useProject(projectId);
+  const reading = useProject(projectId);
+  const { data: project, isError: projectUnavailable } = reading;
   const current = stepFromPath(pathname);
   const [trainingLink, shareTrainingLink] = useState<TrainingLink>(null);
   const [dataReady, setDataReady] = useState(true);
@@ -245,6 +248,9 @@ function Shell() {
       <div className={`shell${assistantOn && dock.open ? ' dock-open' : ''}`}>
         <main id="main">
           <FirstGuide />
+          {retainedProject(reading) && reading.error && (
+            <RetryNotice message={reading.error.message} onRetry={() => void reading.refetch()} />
+          )}
           <ErrorBoundary key={pathname}>
             <Routes>
               <Route path="/help/:page?" element={<HelpScreen />} />

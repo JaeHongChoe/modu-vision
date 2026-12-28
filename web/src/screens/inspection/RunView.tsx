@@ -126,7 +126,7 @@ export function RunView({ project, runId }: { project: Project; runId: string })
   const { data, error } = query;
   const retry = () => void query.refetch();
   if (error && !(data && keepsPage(error)))
-    return <RunReadError projectId={project.id} error={error} onRetry={retry} />;
+    return <RunReadError runId={runId} projectId={project.id} error={error} onRetry={retry} />;
   if (!data) return <LoadingBlock />;
   return (
     <>

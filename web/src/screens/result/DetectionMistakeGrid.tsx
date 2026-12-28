@@ -1,3 +1,4 @@
+import { useNamedModel } from './useResultModel';
 import { useMemo, useState } from 'react';
 import type { Mark, Photo, Results } from '../../api';
 import { Button } from '../../components/Button';
@@ -55,6 +56,7 @@ export function DetectionMistakeGrid({
   const [cls, setCls] = useState<string>('');
   const [page, setPage] = useState(0);
   const [zoom, setZoom] = useState<number | null>(null);
+  const pinned = useNamedModel();
   const { latest } = useLabelRequests(projectId);
   const classes = useMemo(() => mistakeClasses(mistakes), [mistakes]);
   const list = useMemo(() => filterMistakes(mistakes, kind, cls || null), [mistakes, kind, cls]);
@@ -191,7 +193,7 @@ export function DetectionMistakeGrid({
           onClose={() => setZoom(null)}
           controls={(p) => (
             <>
-              <PhotoLabelRequest projectId={projectId} photoId={p.id} />
+              {!pinned && <PhotoLabelRequest projectId={projectId} photoId={p.id} />}
               {controls}
               {currentLabels && <p className="small">{M.legacy}</p>}
             </>

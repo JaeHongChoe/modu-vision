@@ -299,7 +299,7 @@ export function DecisionStrip({
           <ReviewFigure query={query} trial={!project.activeModelId} fallback={reviewFallback} />
         </div>
       </div>
-      {verdict === 'improve' && !use && (
+      {verdict === 'improve' && !use && (project.access?.actions.includes('operate') ?? true) && (
         <div
           className={trialOnly ? 'decision-improve is-trial' : 'decision-improve'}
           data-testid="improve-actions"

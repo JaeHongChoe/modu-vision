@@ -176,7 +176,9 @@ def test_setting_change_during_claim_and_cached_agreement(blind):
 
 def test_named_reviewer_is_still_counted(team, monkeypatch):
     app, api = team
-    user = app.state.accounts.create_user("server", PASSWORD)
+    with monkeypatch.context() as earlier:  # an account of a version that did not reserve the name
+        earlier.setattr(type(app.state.accounts), "RESERVED", frozenset())
+        user = app.state.accounts.create_user("server", PASSWORD)
     api.headers.update(login(api, "admin"))
     _, base, run, summary, _ = held_run(app.state.core, api, monkeypatch, "실제 확인자", ["a.png"])
     api.put(base + "/access/assignment", json={"userId": user["id"], "role": "inspector"}).raise_for_status()

@@ -10,6 +10,7 @@ import type {
   LastTraining,
   TrainingDeviceState,
   TrainingFailure,
+  EvaluationSample,
   TrainingLabelChecks,
 } from '../generated';
 import type { EffectiveAccess, InputIssueSample, InputIssues } from '../generated';
@@ -130,6 +131,7 @@ export interface ServerEstimate {
   fromNothing?: TrainingFromNothing | null;
   singleReason?: SingleReason | null;
   largePhotos?: LargePhotoEstimate | null;
+  evaluationSample?: EvaluationSample | null;
   labelChecks?: TrainingLabelChecks | null;
   initializationWarning?: string;
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled' | null;

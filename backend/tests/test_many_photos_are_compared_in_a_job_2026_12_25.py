@@ -127,11 +127,13 @@ def test_no_job_where_nothing_takes_long(nobody_looked, monkeypatch, why):
 
 
 def test_the_progress_page_does_not_wait_for_the_first_evaluation(nobody_looked, held):
-    """The first look at a training that ended evaluates its model."""
+    """Recovery starts the shared evaluation. A progress read does not have to start or wait for it."""
     api, project, base, model, _ = nobody_looked
     go, asked = held
     with store.edit_job(project, model) as entry:
         entry["last_state"] = "running"
+    routes.recover_trainings(api.app, project)
+    assert store.job_entry(project, model)["last_state"] == "done"
     assert api.get(f"{base}/jobs/{model}").json()["state"] == "done"
     deadline = time.monotonic() + 10
     while not asked and time.monotonic() < deadline:

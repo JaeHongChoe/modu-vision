@@ -28,7 +28,7 @@ export const trends = {
   lead: '운영 검사만 집계합니다. 비운영 검사와 양품 이름표 없이 종류만 분류한 검사는 세지 않습니다. 삭제한 검사의 결정 기록도 포함합니다. 판정 번호가 다르면 같은 사진도 따로 셉니다. 확정분 수율은 합격과 불합격으로 확정한 사진 중 합격 비율입니다. 재검률은 전체 검사 중 처음에 재검으로 보낸 비율로, 이후 확정한 사진도 포함합니다.',
   confirmed: (passed: number, failed: number) =>
     passed + failed
-      ? `확정 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
+      ? `판정이 정해진 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
       : '확정 전 · 수율 계산 불가',
   routed: (routed: number, total: number) => `전체 ${n(total)}장 중 ${n(routed)}장`,
   back: '운영 현황으로',

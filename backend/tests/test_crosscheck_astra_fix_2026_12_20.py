@@ -360,7 +360,7 @@ def test_unrelated_job_read_does_not_refuse_a_rename(session, monkeypatch):
     assert store.job_entry(project, "job_old")["last_state"] == "running"
     with second_window(client) as peer:
         peer.get(f"{API}/{pid}/jobs/job_old").raise_for_status()
-    assert store.job_entry(project, "job_old")["last_state"] == "failed"
+    assert store.job_entry(project, "job_old")["last_state"] == "running"
     end = finish(client, rid, card)
     if end["events"][-1].get("status") == 412:
         raise Mismatch(end["events"][-1]["text"])

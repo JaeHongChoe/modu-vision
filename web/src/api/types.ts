@@ -23,6 +23,7 @@ import type {
   TrainingDeviceState,
   TrainingFailure,
   TrainingRun,
+  EvaluationSample,
   TrainingLabelChecks,
 } from './generated';
 export type { TrainingDeviceState, TrainingFailure, TrainingRun };
@@ -513,6 +514,7 @@ export interface TrainingPlan {
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;
+  evaluationSample?: EvaluationSample | null;
   initializationWarning?: string;
   /** 검출·영역 분할이 사전 학습 파일 없이 처음부터 학습하는 까닭 */
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';
@@ -1178,10 +1180,14 @@ export interface Api {
   /** 현재 이름표로 다시 평가한 기록과 새 평가. 서버가 제공할 때만 있다. */
   readonly evaluations?: EvaluationApi;
   /** 학습 자료와 지금 사진·이름표의 차이. 서버가 제공할 때만 있다. */
-  getInputChanges?(projectId: string): Promise<InputChange[]>;
+  getInputChanges?(projectId: string, latest?: boolean): Promise<InputChange[]>;
 
   /** 처음 여는 큰 모델은 서버가 사진을 확인하고 평가하는 동안 onWait로 알린다. */
-  getResults(projectId: string, onWait?: (stage: EvaluationStage) => void): Promise<Results>;
+  getResults(
+    projectId: string,
+    onWait?: (stage: EvaluationStage) => void,
+    modelId?: string,
+  ): Promise<Results>;
   getDeletedModelSummary?(projectId: string, modelId: string): Promise<DeletedModelSummary>;
   resolveWrongPhoto(
     projectId: string,

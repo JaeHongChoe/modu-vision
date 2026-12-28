@@ -129,6 +129,25 @@ export async function until<T>(
 }
 
 /**
+ * 시험의 `finally`에서 입력 폴더의 등록을 지운다. 본문이 도중에 실패했으면(run이 있다) 실시간 검사가 아직 폴더를 쓰므로,
+ * 멈추고 끝나기를 기다린 뒤에 지운다. 그때 난 정리 오류는 적기만 한다: 던지면 본문의 오류 대신 "사용 중인 폴더"가 남는다.
+ */
+export async function releaseFolder(folder: string, run = '') {
+  try {
+    if (run) {
+      const state = async () => (await api<{ state: string }>(run)).state;
+      if (['accepted', 'running', 'paused'].includes(await state())) await api(`${run}/cancel`, {});
+      const ended = ['aborted', 'completed', 'failed', 'needs_review'];
+      await until('실시간 검사의 끝', state, (s) => ended.includes(s), 60_000);
+    }
+    await api(`/server/inspection-folders/${folder}`, undefined, 'DELETE');
+  } catch (e) {
+    if (!run) throw e;
+    console.error('본문이 실패한 뒤 입력 폴더를 정리하지 못했습니다.', String(e));
+  }
+}
+
+/**
  * 실제 CPU 학습을 기다린다. 학습 속도는 서버 부하를 따르므로, 기한(ms)이 지나도 작업이 2분 안에 새 상태·단계·회차·스텝을
  * 보고하는 동안에는 기한의 4배까지 더 기다린다. 멈춘 작업은 기한에 실패한다 (backend/tests의 wait(while_moving)와 같은 규칙).
  */

@@ -1,3 +1,4 @@
+import { useNamedModel } from './useResultModel';
 import { operatingStep } from './ModelUse';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, useProject, type Project } from '../../api';
@@ -46,13 +47,14 @@ export function ApplyBar({
   /** 놓친 불량 수의 단위. 제목과 같다 */
   unit?: string;
 }) {
+  const pinned = useNamedModel();
   const hasSite = Boolean(useApi().site);
   const project = useProject(projectId).data;
   const navigate = useNavigate();
   const caps = useCapabilities();
   const forecast = useRoutingForecast(
     projectId,
-    sorting ? null : (project?.activeModelId ?? project?.latestModelId),
+    sorting || pinned ? null : (project?.activeModelId ?? project?.latestModelId),
   );
   const checking = forecast.isFetching || forecast.isError;
   const changed = !sorting && (forecast.data?.regionMismatch || forecast.data?.regionHold);
@@ -80,6 +82,7 @@ export function ApplyBar({
     checking,
   });
   const needsPretrained = usePretrainedNeedsText(inspectionNeedsPretrained);
+  if (pinned) return null;
   const lead = forbidden
     ? block === 'pretrainedFile'
       ? needsPretrained

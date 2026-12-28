@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -723,6 +724,37 @@ def test_a_drill_ends_early_and_the_server_keeps_its_space(tmp_path, monkeypatch
     assert not list((tmp_path / "tmp").glob("backup-drill*"))
 
 
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("work", ["drill", "check"])
+def test_a_result_is_told_once_its_record_stands_and_also_when_it_cannot_be_written(tmp_path, monkeypatch, work, stored):
+    backed_up(tmp_path)
+    if work == "drill":
+        module, job = backup_drill, backup_drill.Drill(tmp_path, lambda path: (2**61, 2**60, 0))
+        monkeypatch.setattr(job, "_attempt", lambda *_: dict(state="succeeded"))
+        start = lambda: job.start("admin")[1]
+    else:
+        module, job = upgrade_readiness, upgrade_readiness.Check(tmp_path)
+        monkeypatch.setattr(upgrade_readiness, "run_check", lambda *_: dict(state="ready", lines=[]))
+        start = lambda: job.start("admin", "a" * 40)
+    write, reached, go_on = module._write_record, threading.Event(), threading.Event()
+
+    def held(root, row):
+        if row["state"] == "running":
+            return write(root, row)
+        reached.set()
+        assert go_on.wait(30)
+        if not stored:
+            raise OSError("no space left on the device")
+        write(root, row)
+
+    monkeypatch.setattr(module, "_write_record", held)
+    thread = start()
+    assert reached.wait(30) and job.record()["state"] == "running"
+    go_on.set()
+    thread.join(30)
+    assert not thread.is_alive() and job.record()["state"] in ("succeeded", "ready")
+
+
 def test_a_drill_cut_by_a_restart_is_marked_and_removed(tmp_path):
     scratch = tmp_path / "tmp" / "backup-drill" / "abc" / "data"
     scratch.mkdir(parents=True)
@@ -1005,8 +1037,6 @@ def test_the_upgrade_check_runs_the_installed_release_and_changes_nothing(server
     ("raise SystemExit('읽을 수 없습니다')", dict(state="failed", error="읽을 수 없습니다", lines=[])),
 ])
 def test_what_the_upgrade_check_answers(tmp_path, monkeypatch, script, expected):
-    import threading
-
     (tmp_path / "backend").mkdir()
     (tmp_path / "backend" / "team_upgrade_precheck.py").write_text("import sys\n" + script)
     monkeypatch.setattr(upgrade_readiness, "REPOSITORY", tmp_path)

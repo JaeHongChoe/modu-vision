@@ -317,25 +317,30 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   const number = '번호 ' + model.replace(/^job_browser_saved_/, '').slice(0, 6);
   await expect(line).toContainText(number);
   await expect(line).toContainText('모델의 이름을 확인하는 중');
-  const { x: left, y: before } = (await details.boundingBox())!;
+  // 단추를 누르려고 화면을 내린 만큼은 밀린 것이 아니므로 문서에서의 자리를 잰다.
+  const place = async () => {
+    const { x, y } = (await details.boundingBox())!;
+    return { x, y: y + (await page.evaluate(() => window.scrollY)) };
+  };
+  const { x: left, y: before } = await place();
   await capture('waiting');
   modelsReady();
   await expect(line).toContainText(number);
   await expect(page.locator('.result-model-line')).toContainText('운영 모델');
-  expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
+  expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   fail();
   await expect(strip).toContainText('재검 예상량을 계산하지 못했습니다');
   await expect(page.getByTestId('result-region')).toContainText('검사 영역 확인 실패');
   await capture('failed');
-  expect(Math.abs((await details.boundingBox())!.x - left)).toBeLessThan(8);
-  expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
+  expect(Math.abs((await place()).x - left)).toBeLessThan(8);
+  expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   await card.getByRole('button', { name: '다시 시도' }).click();
   // 양품의 최고 점수도 모델 기준에 미달한다. 연결이 돌아와도 확인량 숫자로 성능을 대신하지 않는다.
   await expect(strip).toContainText('양품을 가리지 못합니다');
   await expect(card.getByTestId('routing-forecast')).toContainText('양품을 가리지 못합니다');
   await capture('ready');
-  expect(Math.abs((await details.boundingBox())!.x - left)).toBeLessThan(8);
-  expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
+  expect(Math.abs((await place()).x - left)).toBeLessThan(8);
+  expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   const change = page.locator('#result-history-note');
   await expect(change).toContainText('학습 후 사진 12장의 학습·평가 배정만 바뀌었습니다.');
   await page.getByRole('link', { name: /학습 당시 이름표 · 변경·평가 기록/ }).click();

@@ -144,7 +144,8 @@ export const carryNotice = {
   photo: (run: string, id: number, previous: boolean) =>
     `${previous ? '이전' : '이번'} 검사 ${run} · 사진 ${num(id)}번`,
   readOnly: '비교 전용 · 긴 변 최대 2,560픽셀',
-  runLead: (n: number, invalid = 0, model = 0, changed = 0) =>
+  runLead: (n: number, invalid = 0, model = 0, changed = 0, waiting = n) =>
+    (waiting > n ? `${num(waiting)}장을 확인해야 합니다. ` : '') +
     (invalid > 0
       ? `이전 버전에서 사진 ${num(invalid)}장을 온전히 읽지 못해 기존 판정을 사용할 수 없습니다. 처리 불가 사유를 적어 불합격으로 마감하고, 사진 형식을 바꾼 뒤 다시 검사하십시오. `
       : '') +
@@ -152,9 +153,11 @@ export const carryNotice = {
       ? `학습 또는 평가 사진을 온전히 읽지 못한 모델의 사용을 중지했습니다. 이 모델로 검사한 사진 ${num(model)}장은 원본을 직접 확인하고 판정하십시오. `
       : '') +
     (n > invalid + model
-      ? changed === n - invalid - model
-        ? `이전 검사에서 사람이 판정한 사진 ${num(changed)}장은 이번 검사의 판정 근거가 달라 다시 판정해야 합니다. `
-        : `사진 ${num(n - invalid - model)}장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. `
+      ? waiting > n && changed === n
+        ? `이 중 ${num(n)}장은 앞선 판정이 있어 다시 판정합니다. 이번 검사의 판정 근거가 달라졌습니다. `
+        : changed === n - invalid - model
+          ? `이전 검사에서 사람이 판정한 사진 ${num(changed)}장은 이번 검사의 판정 근거가 달라 다시 판정해야 합니다. `
+          : `${waiting > n ? '이 중 ' : '사진 '}${num(n - invalid - model)}장을 다시 판정해야 합니다. 목록에서 사진별 재검토 사유를 확인하십시오. `
       : '') +
     '다시 판정하기 전에는 검사가 끝난 것으로 보지 않습니다.',
 } as const;

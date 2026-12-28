@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmdirSync, utimesSync, writeFileSyn
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
-import { api, trainFast, upload } from './site-helpers';
+import { api, releaseFolder, trainFast, upload } from './site-helpers';
 import type { InspectionRow, InspectionRun } from '../src/api/inspection';
 
 async function folderProject(name: string) {
@@ -280,11 +280,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     await download.click();
     expect((await ready).suggestedFilename()).toBe('model-' + short(second) + '.zip');
   } finally {
-    if (run && ['accepted', 'running', 'paused'].includes((await api<InspectionRun>(run)).state)) {
-      await api(run + '/cancel', {}, 'POST');
-      await expect.poll(async () => (await api<InspectionRun>(run)).state).toBe('aborted');
-    }
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+    await releaseFolder(registered.id, run);
   }
 });
 
@@ -426,7 +422,10 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     await expect(panel).toContainText('마지막으로 폴더를 확인했을 때');
     writeFileSync(join(input, 'other.png'), partImage(815, false));
     await expect(panel.getByText(/완료 표시 대기 .*마지막 확인 기준/)).toBeVisible();
-    expect(await read()).toMatchObject({ state: 'paused', waitingForMarker: 1, processed: 0 });
+    // 누르는 순간 돌던 폴더 확인 한 번은 끝까지 간다: 그 확인이 새 파일까지 보았으면 2개다. 판정은 하지 않는다.
+    const paused = await read();
+    expect(paused).toMatchObject({ state: 'paused', processed: 0 });
+    expect([1, 2]).toContain(paused.waitingForMarker);
     await panel.getByRole('button', { name: '다시 시작' }).click();
     await expect(markers).toHaveText('2');
     writeFileSync(file + '.ready', '');
@@ -462,8 +461,7 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
     });
     run = '';
   } finally {
-    if (run) await api(run + '/cancel', {}).catch(() => undefined);
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+    await releaseFolder(registered.id, run);
   }
 });
 
@@ -537,8 +535,7 @@ test('같은 사진은 건너뜀으로 기록하고 세 장 연속이면 카메�
     await expect(skipped).toContainText('같은 내용이라 건너뜀 3장');
     run = '';
   } finally {
-    if (run) await api(run + '/cancel', {}).catch(() => undefined);
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+    await releaseFolder(registered.id, run);
   }
 });
 
@@ -624,10 +621,6 @@ test('검사하기 전에 덮어쓴 사진을 재검으로 남기고 처리 내�
     if (process.env.MV_E2E_SHOTS)
       await page.screenshot({ path: join(process.env.MV_E2E_SHOTS, 'result.png'), fullPage: true });
   } finally {
-    if (run && ['accepted', 'running', 'paused'].includes((await api<InspectionRun>(run)).state)) {
-      await api(run + '/cancel', {}, 'POST');
-      await expect.poll(async () => (await api<InspectionRun>(run)).state).toBe('aborted');
-    }
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
+    await releaseFolder(registered.id, run);
   }
 });

@@ -297,6 +297,17 @@ export function OperationalNotices({
           {M.returnedInherited.link}
         </Link>,
       ),
+    admin &&
+      current?.inspectionFallback &&
+      warning(
+        'inspectionFallback',
+        M.inspectionFallback.title,
+        1,
+        M.inspectionFallback.body(
+          formatDateTime(current.inspectionFallback.since) ?? current.inspectionFallback.since,
+          current.inspectionFallback.message,
+        ),
+      ),
     originals && { key: 'originals', ...originals },
     admin &&
       current?.backupScheduleRequired &&

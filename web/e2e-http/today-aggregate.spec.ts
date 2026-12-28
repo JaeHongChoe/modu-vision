@@ -108,3 +108,60 @@ test('오늘은 여러 프로젝트의 확인 수와 첫 사진을 한 번에 �
     .click();
   await expect(page.getByRole('dialog').locator('.lb-title')).toContainText('확인-0.png');
 });
+
+test('담당자에게 확인할 사진, 이어하기, 자동 합격 순으로 보이고 확인한 보류만 묶는다', async ({
+  page,
+}) => {
+  const projects: { id: string; name: string }[] = [];
+  for (let i = 0; i < 5; i++) {
+    const name = `작업 순서 ${i} ${Date.now().toString(36)}`;
+    projects.push(
+      await api<{ id: string; name: string }>('/projects', { name, task: 'classification' }),
+    );
+  }
+  await page.route(
+    (url) => url.pathname.endsWith('/projects') || url.pathname.endsWith('/home'),
+    async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const home = new URL(route.request().url()).pathname.endsWith('/home');
+      data.items = data.items.filter((item: { id: string; projectId: string }) =>
+        projects.some((p) => p.id === (home ? item.projectId : item.id)),
+      );
+      for (const item of home ? data.items : []) {
+        const index = projects.findIndex((p) => p.id === item.projectId);
+        item.automaticPassHeld = index < 0 || index === 4 ? null : index < 3;
+        item.automaticPassUnknown = index === 4;
+        if (index === 0)
+          item.passCriterion = {
+            rule: 'held',
+            minimumDefects: 60,
+            facts: { defects: 3, missed: 0 },
+          };
+      }
+      await route.fulfill({ response, json: data });
+    },
+  );
+  await page.goto('/');
+  const summary = page.getByText('자동 합격 보류 · 프로젝트 3개', { exact: true });
+  await expect(summary).toBeVisible();
+  await expect(page.locator('.recent-row .primary')).toHaveCount(1);
+  await expect(page.locator('.queue-row')).toHaveCount(0);
+  for (const [i, project] of projects.slice(0, 2).entries())
+    await upload(project.id, [{ name: '확인.png', buffer: partImage(900 + i, false) }]);
+  await page.reload();
+  await expect(page.locator('.queue-row')).toHaveCount(2);
+  await expect(page.locator('.queue-row .primary')).toHaveCount(1);
+  await expect(page.locator('.recent-row .primary, .pass-line .primary')).toHaveCount(0);
+  await expect(page.locator('.pass-line.is-open')).toContainText(projects[3]!.name);
+  await expect(page.locator('.pass-line:visible')).toHaveCount(2);
+  await expect(page.locator('.pass-line:visible .unknown')).toHaveText('자동 합격 상태 미확인');
+  await expect(page.locator('.queue-row, #home-resume, #home-pass').last()).toHaveId('home-pass');
+  await summary.click();
+  await expect(page.locator('details .pass-line')).toHaveCount(3);
+  const row = page.locator('.pass-line', { hasText: projects[0]!.name });
+  await expect(row).toContainText('저장 평가의 불량 사진 3장 · 기준 60장 이상');
+  await expect(row.getByRole('link', { name: /근거 보기/ })).toBeVisible();
+  await row.getByRole('link', { name: projects[0]!.name, exact: true }).click();
+  await expect(page).toHaveURL(new RegExp('/p/' + projects[0]!.id + '/'));
+});

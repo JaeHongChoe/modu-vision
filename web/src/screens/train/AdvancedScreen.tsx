@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { storageWarning } from '../../api/errors';
 import { useState } from 'react';
 import {
@@ -34,7 +35,12 @@ import { MovedTo } from '../../components/MovedTo';
 import { operatePath } from '../operation/paths';
 import { SearchPanel } from './SearchPanel';
 import { SettingsView, useSettingsDraft } from './SettingsView';
-import { DesignationBlockerNote, DuplicateConflictNote, StartConfirmation } from './StartChecks';
+import {
+  DesignationBlockerNote,
+  DuplicateConflictNote,
+  EvaluationNote,
+  StartConfirmation,
+} from './StartChecks';
 
 // 모델 목록(비교·운영 모델 지정·지정 이력)은 운영 → 모델로 옮겼다. 이 구역 줄의 그 칸은 운영 → 모델로 간다.
 // 이전 주소(/train/advanced/models)도 그쪽으로 넘긴다.
@@ -69,7 +75,7 @@ export function AdvancedScreen() {
     storageWarning(training.error) ?? storageWarning(search.error) ?? storageWarning(plan.error);
   const trainingBusy = job?.status === 'running' || job?.status === 'stopping';
 
-  if (project.isError)
+  if (project.isError && !retainedProject(project))
     return (
       <ErrorBlock
         message={storageWarning(project.error) ?? TR.loadFailed}
@@ -167,7 +173,13 @@ export function AdvancedScreen() {
         <p role="status">{M.budgetBlocked}</p>
       )}
       {!progressError && !trainingBusy && !searchActive && (
-        <PendingLabelChecks counts={plan.data?.labelChecks} onRefresh={() => void plan.refetch()} />
+        <>
+          <EvaluationNote sample={plan.data?.evaluationSample} />
+          <PendingLabelChecks
+            counts={plan.data?.labelChecks}
+            onRefresh={() => void plan.refetch()}
+          />
+        </>
       )}
       {!progressError && (
         <Routes>

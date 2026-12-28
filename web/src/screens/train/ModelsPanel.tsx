@@ -1,3 +1,4 @@
+import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
@@ -81,9 +82,11 @@ export function ModelsPanel({
   catalogue: CatalogueModel[] | undefined;
 }) {
   const [designating, setDesignating] = useState<ModelListItem | null>(null);
-  const [holdout, setHoldout] = useState<
-    { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
-  >(null);
+  const [holdout, setHoldout] = useState<{
+    ids: string[];
+    pendingNumbers: string[];
+    used: boolean;
+  } | null>(null);
   const field = useApi().field;
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
@@ -190,8 +193,7 @@ export function ModelsPanel({
   const requestDesignation = (model: ModelListItem) => {
     const activeElement = document.activeElement;
     designationOrigin.current = activeElement instanceof HTMLElement ? activeElement : null;
-    if (unreportedTestCount(model)) setHoldout({ model });
-    else setDesignating(model);
+    setDesignating(model);
   };
   const requestComparison = () => {
     const pending = all.filter((item) => picked.includes(item.id) && comparisonTestCount(item));
@@ -205,6 +207,7 @@ export function ModelsPanel({
   };
   const rowProps = (m: ModelListItem): RowProps => ({
     projectId: project.id,
+    task: project.task,
     item: m,
     editor: editorFor(m),
     remove,
@@ -392,15 +395,14 @@ export function ModelsPanel({
         <ConfirmDialog
           open
           title={M.holdout.title}
-          body={`${'model' in holdout ? M.holdout.designate(numberedModelTitle(holdout.model, catalogue), unreportedTestCount(holdout.model), !!holdout.model.testPhotoUses?.length) : M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
+          body={`${M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
           keepLabel={M.holdout.cancel}
-          confirmLabel={'model' in holdout ? M.holdout.preview : M.holdout.runCompare}
+          confirmLabel={M.holdout.runCompare}
           onOpenChange={(open) => {
             if (!open) setHoldout(null);
           }}
           onConfirm={() => {
-            if ('model' in holdout) setDesignating(holdout.model);
-            else if (
+            if (
               canCompare &&
               holdout.ids.length === picked.length &&
               holdout.ids.every((id) => picked.includes(id))
@@ -432,6 +434,7 @@ interface RowProps {
   editor: ModelEditor;
   remove: ReturnType<typeof useDeleteModel>;
   projectId: string;
+  task: Project['task'];
   item: ModelListItem;
   catalogue: CatalogueModel[] | undefined;
   group: string | null;
@@ -470,11 +473,13 @@ function FreshSessionNote({ projectId, modelId }: { projectId: string; modelId: 
 
 function NameCell({
   projectId,
+  task,
   item,
   catalogue,
   designated,
 }: {
   projectId: string;
+  task: Project['task'];
   item: ModelListItem;
   designated: boolean;
   catalogue: CatalogueModel[] | undefined;
@@ -496,6 +501,15 @@ function NameCell({
         )}
       </span>
       <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>
+      {item.speed && M.speedWord[item.speed] && (
+        <ModelFact>{`학습 강도 ${M.speedWord[item.speed]}`}</ModelFact>
+      )}{' '}
+      <Link
+        className="link small model-result-link"
+        to={`/p/${projectId}/result/model/${encodeURIComponent(item.id)}`}
+      >
+        {designated ? '운영 모델 결과 보기' : '이 모델 결과 보기'}
+      </Link>
       {item.name && item.model && <span className="small muted"> · {recipe}</span>}
       {item.searchId !== null && !designated && (
         <>
@@ -510,6 +524,9 @@ function NameCell({
           {' '}
           <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
         </>
+      )}
+      {!item.filesUnreadable && (
+        <ModelReading projectId={projectId} modelId={item.id} task={task} />
       )}
       {item.modelUse && !item.filesUnreadable && (
         <p className={useStyle} data-model-use={item.modelUse.code}>
@@ -527,7 +544,6 @@ function NameCell({
         </p>
       )}
       {item.note && <span className="small muted note-line">{item.note}</span>}
-      {item.speed && <ModelFact>{M.speedWord[item.speed] ?? item.speed}</ModelFact>}
       {typeof item.trainingOptions?.trainingSeconds === 'number' && (
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
@@ -630,6 +646,7 @@ function ModelCard(props: RowProps) {
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
         <NameCell
+          task={props.task}
           projectId={props.projectId}
           item={item}
           catalogue={catalogue}
@@ -679,6 +696,7 @@ function ModelCard(props: RowProps) {
 
 function ModelRow({
   projectId,
+  task,
   editor,
   remove,
   item,
@@ -712,6 +730,7 @@ function ModelRow({
         </td>
         <th scope="row">
           <NameCell
+            task={task}
             projectId={projectId}
             item={item}
             catalogue={catalogue}

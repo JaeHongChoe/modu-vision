@@ -6,6 +6,7 @@ import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
 import { ApiError, type ProjectSummary } from './types';
+import { home } from '../messages.home';
 import { overview } from '../messages.operation';
 import { reviewQueue, waitsToStore } from '../domain/inspection';
 import { fieldNotice, type FieldNotice } from '../domain/fieldNotice';
@@ -31,6 +32,21 @@ export interface ReviewEntry {
 
 /** 서버 요약의 다음 할 일 (이어하기 줄의 문장과 여는 곳) */
 export type NextAction = HomeProject['nextAction'];
+
+function heldReason(item: HomeProject) {
+  const rule = item.passCriterion;
+  if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
+    return null;
+  if (rule.reason) return rule.reason;
+  if (rule.regionHold) return overview.passCriterion.differentArea;
+  const facts = rule.facts;
+  if (!facts) return overview.passCriterion.unmeasured;
+  if (facts.missed) return overview.passCriterion.measured(facts.defects, facts.missed);
+  if (facts.missedLocations) return home.heldLocations(facts.missedLocations);
+  if (facts.defects < rule.minimumDefects && Number.isSafeInteger(rule.minimumDefects))
+    return home.heldMinimum(facts.defects, rule.minimumDefects);
+  return null;
+}
 
 /**
  * 프로젝트별 자동 합격 보류 여부 (요약의 automaticPassHeld). null은 평가 중이라 아직 모르는 상태다.
@@ -104,6 +120,17 @@ export function useFieldNotice(projectId: string): FieldNotice | null {
   return item ? fieldNotice(item.latestFieldNotice) : null;
 }
 
+export function summaryProjectCount(current: {
+  items: { projectId: string }[];
+  uncounted?: { projectId: string }[];
+  stoppedProjects?: { projectId: string | null }[];
+}) {
+  const ids = new Set(current.items.map((item) => item.projectId));
+  for (const item of current.uncounted ?? []) ids.add(item.projectId);
+  for (const item of current.stoppedProjects ?? []) if (item.projectId) ids.add(item.projectId);
+  return ids.size;
+}
+
 // 오늘 요약은 15초마다 오지만 프로젝트 목록은 모든 사진의 상태를 읽으므로 매번 다시 받지 않는다.
 // 요약의 프로젝트·이름·역할·단계가 달라졌거나 진행 중인 학습을 표시할 때만 함께 갱신한다.
 function useProjectChanges(current: HomeOverview | undefined, updatedAt: number) {
@@ -118,7 +145,7 @@ function useProjectChanges(current: HomeOverview | undefined, updatedAt: number)
     const byId = new Map(projects.map((p) => [p.id, p]));
     const earlier = new Map(previous?.items.map((p) => [p.projectId, p]));
     const changed =
-      current.items.length + (current.uncounted?.length ?? 0) !== projects.length ||
+      summaryProjectCount(current) !== projects.length ||
       current.items.some((item) => {
         const row = byId.get(item.projectId);
         if (!row || row.name !== item.name) return true;
@@ -211,6 +238,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
           ? overview.passCriterion[item.passCriterion.rule]
           : null,
         item.passReason ? `사유 ${item.passReason}` : null,
+        heldReason(item),
       ]
         .filter(Boolean)
         .join(' · ');

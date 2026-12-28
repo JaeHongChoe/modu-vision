@@ -250,7 +250,22 @@ export const pretrained = {
 
 /** 새 검사·결과 화면에서 사전 학습 파일이 없을 때의 안내와 관리 화면으로 가는 길 */
 export const pretrainedPath = {
-  title: '승인된 사전 학습 파일이 없습니다',
+  title: (state: Exclude<FileState, 'approved'>) => '사전 학습 파일 · ' + pretrained.state[state],
+  action: {
+    invalid: [
+      '게시자의 원본 파일을 올려 바꾸십시오.',
+      '서버 관리자에게 원본 파일로 교체를 요청하십시오.',
+    ],
+    unapproved: [
+      '사용 조건을 검토하고 승인 근거를 기록한 뒤 승인하십시오.',
+      '서버 관리자에게 사용 조건 검토와 승인을 요청하십시오.',
+    ],
+    missing: [
+      '관리 → 사전 학습 파일에서 원본 파일을 등록하십시오.',
+      '서버 관리자에게 사전 학습 파일 등록을 요청하십시오.',
+    ],
+  },
+  ready: '사진 정리와 라벨링은 지금 시작할 수 있습니다.',
   disabledTitle: '이 서버는 사전 학습 파일을 쓰지 않도록 설정되어 있습니다',
   disabled: '승인한 파일이 있어도 이 설정으로 학습한 모델은 운영 검사에 쓸 수 없습니다.',
   disabledAction:
@@ -259,10 +274,6 @@ export const pretrainedPath = {
     '학습 전에 서버 실행 설정에서 사전 학습을 켜십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
   create: (task: 'detection' | 'segmentation') =>
     `${task === 'detection' ? '불량 위치 검출' : '불량 영역 분할'}에 필요한 파일 없이 학습한 모델은 운영 검사에 쓸 수 없습니다.`,
-  admin:
-    '사진 정리와 라벨링은 지금 시작할 수 있습니다. 학습 전에 관리 → 사전 학습 파일에서 파일을 등록하십시오.',
-  member:
-    '관리자에게 사전 학습 파일 등록을 요청하십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
   adminAfter: '관리 → 사전 학습 파일에서 승인한 파일을 등록한 뒤 다시 학습하십시오.',
   /** messages.weak의 inspectionNeedsPretrained를 관리자에게 보일 때: 요청할 사람이 아니라 갈 곳을 말한다 */
   needsAdmin:
