@@ -17,7 +17,8 @@ import pytest
 from backend.api.v2 import explanations, image_cache, inspection, store
 from backend.engine import inspection_session as runtime, model_files, project_labelsets
 from backend.tests.test_acceleration import apply_record, fake_openvino, no_criterion  # noqa: F401
-from backend.tests.test_api_v2 import png, server  # noqa: F401
+from backend.tests.photo_shown import look
+from backend.tests.test_api_v2 import png, save_good_label, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, graph, inspected, saved_result, seed
 from backend.tests.test_crosscheck_verdict import decide, terminal
 from backend.tests.test_review_claude_explain_2026_12_22 import facts, join
@@ -87,7 +88,7 @@ def test_pending_and_undo(team, monkeypatch, role):  # noqa: F811
         plain.raise_for_status()
         encoded = io.BytesIO()
         with Image.open(io.BytesIO(plain.content)) as original:
-            original.save(encoded, "JPEG", quality=90)
+            original.save(encoded, "JPEG", quality=90, subsampling=0)
         for path in ("image", "view/base.jpg", "view/0/0/0.jpg"):
             image = url.removesuffix("explanation") + path
             painted = other.get(image, params={"overlay": True})
@@ -108,6 +109,7 @@ def test_dispute_new_decision_and_agreement(team, monkeypatch):  # noqa: F811
         item = second_item(other, base)
         act(other, base, item, "claim").raise_for_status()
         hidden(other, url)
+        look(other, run, 1)
         act(other, base, item, "decide", verdict=opinion, visibleMs=900, note="사진 전체 확인").raise_for_status()
         assert other.get(url + ".png").is_success and first.get(url).json()["available"]
 
@@ -277,7 +279,7 @@ def test_no_repair_of_incomplete_project_on_map_read(server, monkeypatch):  # no
     project_labelsets.activate_labelset(root, selected)
     # Persist a normal selection (a write: reads no longer store it), then simulate a partial restore while the
     # service is up.
-    server[1].patch(url.split("/inspections/")[0], json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(server[1], url.split("/inspections/")[0], "OK").raise_for_status()
     manifest = root / "project.json"
     before = json.loads(manifest.read_text())
     assert selected in before["annotations_dir"]
@@ -293,7 +295,7 @@ def test_no_repair_of_incomplete_project_on_map_read(server, monkeypatch):  # no
 def test_three_stored_targets(server, monkeypatch, method):  # noqa: F811
     project, model, _, _, url = saved_result(*server, monkeypatch, "plain")
     labels = ["NG", "OK", "흠집"]
-    meta = dict(model.metadata, classes=labels, recipe="dinov2" if method == "patch_similarity" else "")
+    meta = dict(model.metadata, classes=labels, recipe="dinov2" if method == "patch_similarity" else "efficientnet_b0")
     if method == "reciprocam":
         graph(model.root, reciprocal=True)
     (model.root / "model_meta.json").write_text(json.dumps(meta))
@@ -312,7 +314,10 @@ def test_three_stored_targets(server, monkeypatch, method):  # noqa: F811
         job["evaluation"]["modelFiles"] = model_files.fingerprint(model.root)
     for index, label in enumerate(labels):
         with store.edit_job(project, JOB) as job:
-            job["evaluation"]["predictionRows"][0]["prediction"] = label
+            evaluation = job["evaluation"]
+            row = evaluation["predictionRows"][0]
+            row["prediction"] = label
+            evaluation["mistakes"] = [] if label == row["truth"] else [dict(row)]
         for _ in range(2):
             answer = server[1].get(url).json()
             assert answer["available"] and answer["target"] == label and answer["method"] == method

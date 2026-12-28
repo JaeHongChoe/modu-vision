@@ -832,7 +832,7 @@ def test_a_folder_pass_whose_score_cannot_count_as_field_evidence_is_held_under_
 
     app, api, pid, project = _prepare(server, monkeypatch, tmp_path, False, False)
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
-        threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL}))
+        threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL, "key": rule}))
     # An open project: any photo that does receive a field draw is an unsampled automatic pass.
     rule = f'["{MODEL}"]'
     monkeypatch.setattr(evidence, "permission", lambda *_: dict(reviewAllNormal=False, reason=None, verified=True))

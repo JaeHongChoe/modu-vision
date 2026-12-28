@@ -58,6 +58,8 @@ def test_the_evaluation_of_the_training(candidate):  # noqa: F811
         row = next(row for row in entry["evaluation"]["predictionRows"] if row["truth"] == "NG")
         row["prediction"] = "OK"
         entry["evaluation"]["confusion"]["cells"][0] = [30, 1]
+        entry["evaluation"]["correct"] -= 1
+        entry["evaluation"]["mistakes"] = [dict(row)]
     preview = preview_of(api, path)
     assert preview["warning"] == "missed_defects" and "candidateLaterResults" not in preview
 

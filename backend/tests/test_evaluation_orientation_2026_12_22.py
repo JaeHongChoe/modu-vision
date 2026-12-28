@@ -58,7 +58,7 @@ def model_from_before(project, *, turned=(), region=None):
     root = Path(project["models_dir"]) / MODEL
     root.mkdir(parents=True)
     (root / "classifier.onnx").touch()
-    (root / "model_meta.json").write_text(json.dumps(dict(classes=["NG", "OK"])))
+    (root / "model_meta.json").write_text(json.dumps(dict(classes=["NG", "OK"], passGate=dict(normalClass="OK", cutoff=.6))))
     (root / "validation_scores.json").write_text(json.dumps(scores))
     (root / "getitune-input.json").write_text(json.dumps(dict(rows=[])))
     bad = sum(truth == "NG" for truth, _, _ in TEST)

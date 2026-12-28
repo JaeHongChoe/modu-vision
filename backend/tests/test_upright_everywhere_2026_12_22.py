@@ -243,7 +243,7 @@ def test_segmentation_reads_the_same_pixels_everywhere(server, photo, monkeypatc
                                       maskPng=base64.b64encode(stream.getvalue()).decode())
     pids = {"p_" + "1" * 32: "train", "p_" + "2" * 32: "val"}
     source = segmentation.snapshot(project, dict(photos={pid: dict(row) for pid in pids}, labels=["pit"]), pids)
-    recipe = json.loads((source / "samples.json").read_text())
+    recipe = segmentation.samples(source)
     with Image.open(next(r[0] for r in recipe["rows"] if r[2] == "train")) as image:
         assert image.getexif().get(274, 1) == 1
         training = np.asarray(image)
@@ -285,7 +285,7 @@ def test_anomaly_reads_the_same_pixels_everywhere(photo, tmp_path, monkeypatch, 
     root = tmp_path / "models" / JOB
     root.mkdir(parents=True)
     size = 96
-    (root / "patchcore-input.json").write_text(json.dumps(dict(tileSize=size, overlap=0)))
+    (root / "patchcore-input.json").write_text(json.dumps(dict(paths=[str(photo)], tileSize=size, overlap=0)))
     seen = []
 
     class Session:
@@ -371,7 +371,9 @@ def test_patch_models_read_the_same_pixels_everywhere(photo, tmp_path, monkeypat
     root = tmp_path / "models" / JOB
     root.mkdir(parents=True)
     (root / "patch.onnx").touch()
-    meta = dict(task=task, classes=["NG", "OK"], normalClasses=["OK"], patchSize=96, stride=96, cellSize=8, threshold=.5)
+    from backend.tests.model_fixture import description
+    meta = description("patch", task=task, classes=["NG", "OK"], normalClasses=["OK"], patchSize=96,
+                       stride=96, cellSize=8, threshold=.5)
     (root / "model_meta.json").write_text(json.dumps(meta))
     seen = []
 
@@ -387,7 +389,7 @@ def test_patch_models_read_the_same_pixels_everywhere(photo, tmp_path, monkeypat
     patch_runtime.evaluate(root, dict(task=task, normal_classes=["OK"]), [[str(photo), target, "val", PID, "turned.png"]])
     monkeypatch.setattr(routes, "_model", lambda *a, **k: {})
     project = dict(id="p", task=task, models_dir=str(tmp_path / "models"), project_dir=str(tmp_path))
-    routes._predict_model(None, project, JOB, photo.read_bytes(), "a.png")
+    routes._predict_model(None, project, JOB, photo.read_bytes(), "a.png", policy_state=dict(normal_label="OK", labels=["OK", "NG"]))
     evaluation, inspected = seen
     assert "rgb = photo(path)" in (ENGINE / "dense_patch_fit.py").read_text(encoding="utf-8")
     same(training=dense_patch.photo(photo), evaluation=evaluation, inspection=inspected)

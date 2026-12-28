@@ -507,7 +507,10 @@ def test_a_miss_is_named_first_and_the_files_beside_it(finished):
     replace_weights(root)
     with store.edit_job(project, MODEL) as entry:
         entry["evaluation"]["confusion"]["cells"] = [[30, 1], [0, 3]]
-        entry["evaluation"]["predictionRows"][0]["prediction"] = "OK"
+        row = entry["evaluation"]["predictionRows"][0]
+        row["prediction"] = "OK"
+        entry["evaluation"]["correct"] -= 1
+        entry["evaluation"]["mistakes"] = [dict(row)]
     preview = preview_of(api, path)
     assert preview["warning"] == "missed_defects" and preview["candidateEvaluationFiles"]["status"] == "other"
 

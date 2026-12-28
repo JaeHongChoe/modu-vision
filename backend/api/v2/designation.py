@@ -686,7 +686,12 @@ def figures_before_the_change(request, project, state, model_id) -> bool:
     if measured is None:
         return True   # the evaluation of these tasks is one of the designated files, or was stored with the results
     designated = model_binding.recorded(state, model_id)["at"]
-    return datetime.fromisoformat(measured) <= datetime.fromisoformat(designated)
+
+    def instant(value):
+        when = datetime.fromisoformat(value)
+        return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+    return instant(measured) <= instant(designated)
 
 
 def inspection_refusal(request, project, model_id):

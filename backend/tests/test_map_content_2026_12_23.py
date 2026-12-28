@@ -62,7 +62,10 @@ def test_only_a_complete_evaluation_with_the_same_answer_opens_an_unrecorded_one
         job["evaluations"] = [dict(
             manifestDigest=job["manifestDigest"], readUpright=True, partial=said == "partial",
             modelFiles=model_files.fingerprint(model.root),
-            metrics=dict(photos=[dict(photoId=PID, prediction="another" if said == "other" else answer)]))]
+            id="next", modelId=JOB, trainingManifestDigest=job["manifestDigest"], label="다시 평가",
+            evaluatedAt=1., evaluatedBy="local", originalTotal=1, evaluated=1, excluded=0, exclusions={},
+            coverage=1., rankingAllowed=False,
+            metrics=dict(modelId=JOB, photos=[dict(photoId=PID, prediction="another" if said == "other" else answer)]))]
     after = server[1].get(url).json()
     assert (after["available"], after["reasonCode"]) == (reason is None, reason)
 

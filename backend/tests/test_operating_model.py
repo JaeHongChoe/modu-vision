@@ -703,7 +703,10 @@ def test_scratch_model_cannot_be_designated(server, monkeypatch, task):
     model = "scratch"
     root = Path(project["models_dir"]) / model
     root.mkdir(parents=True)
-    (root / "model_meta.json").write_text(json.dumps({"pretrainedWeights": {"used": False, "reason": "file_missing"}}))
+    from backend.tests.model_fixture import write_model
+    write_model(root, task, pretrainedWeights=dict(used=False, reason="file_missing"))
+    with store.transaction(project) as state:
+        store.add_job(state, model, "training", last_state="done")
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(designation, "validation_facts", lambda *args: None)
     path = f"/api/v2/projects/{pid}/models/{model}"
@@ -917,8 +920,14 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
     facts = response.json()["evaluationFacts"]
     assert (facts["missed"] if facts else None) == (misses if defects else None)
     assert api.get(path + "/designation-preview").json()["candidate"] == facts
-    assert api.put(path + "/active", json={"reason": "평가 결과 확인"}).is_success
-    assert api.get(base + "/designations").json()["items"][0]["validation"] == facts
+    designation_reply = api.put(path + "/active", json={"reason": "평가 결과 확인"})
+    if task == "segmentation" and misses:
+        assert response.json()["inspectionRefusal"]["reason"] == "few_located"
+        assert designation_reply.status_code == 409 and designation_reply.json()["code"] == "model_may_not_inspect"
+        assert api.get(base + "/designations").json()["items"] == []
+    else:
+        designation_reply.raise_for_status()
+        assert api.get(base + "/designations").json()["items"][0]["validation"] == facts
     files(api, api.post(path + "/reports"), expected_missed=misses if defects else "미측정")
 
 

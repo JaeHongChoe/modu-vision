@@ -275,14 +275,17 @@ def test_a_result_photo_says_whether_the_model_answered_good(server, monkeypatch
     frozen = model_manifests.model_state(project, JOB)
 
     def answered(answer, **labels):
-        state = dict(frozen, photos=dict(frozen["photos"]), jobs=json.loads(json.dumps(frozen["jobs"])), **labels)
+        state = dict(frozen, photos=dict(frozen["photos"]), jobs=json.loads(json.dumps(frozen["jobs"]))) | labels
         state["jobs"][JOB]["evaluation"]["predictionRows"][0]["prediction"] = answer
         return api_maps.result_photos(project, model, JOB, state)[0]["answeredGood"]
 
     good, bad = "OK", next(name for name in model.metadata["classes"] if name != "OK")
     assert answered(good, normal_label="OK") is True
     assert answered(bad, normal_label="OK") is False
-    assert answered(good, normal_label="양품", normal_aliases=["OK"]) is True
+    assert answered(good, normal_label="양품", normal_aliases=["OK"]) is None  # OK is still another label's
+    renamed = dict(photos={pid: dict(photo, label="양품") for pid, photo in frozen["photos"].items()},
+                   labels=["양품", bad], labelRenames=[["OK", "양품"]])
+    assert answered(good, normal_label="양품", normal_aliases=["OK"], **renamed) is True
     assert answered(good, normal_label=None, explicit_roles=True) is None
 
 

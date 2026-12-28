@@ -18,7 +18,7 @@ from backend.api.v2 import (carried, evaluation_orientation, explanations, inspe
 from backend.engine import dataset_loaders, inspection_session, project_labelsets
 from backend.engine.evaluation_history import evaluation_model_context
 from backend.tests.test_acceleration import apply_record, fake_openvino, no_criterion  # noqa: F401
-from backend.tests.test_api_v2 import server  # noqa: F401
+from backend.tests.test_api_v2 import save_good_label, server  # noqa: F401
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, graph, inspected, saved_result
 from backend.tests.test_crosscheck_explain_round2_2026_12_22 import (
     check, defect, hidden, local_cache, same_photo,  # noqa: F401
@@ -114,7 +114,7 @@ def test_display_time_is_not_inference_time(server, monkeypatch):
     predict = url.split("/explanations/")[0] + "/predict"
     files = {"file": ("a.png", path.read_bytes(), "image/png")}
     clock = [100.0]
-    monkeypatch.setattr(routes, "time", SimpleNamespace(time=routes.time.time, monotonic=lambda: clock[0]))
+    monkeypatch.setattr(routes, "time", SimpleNamespace(**{**vars(routes.time), "monotonic": lambda: clock[0]}))
     draw = explanations.single
 
     def delayed(*args, **kwargs):
@@ -304,7 +304,7 @@ def test_load_partial_registry_keeps_selection(server, monkeypatch):
     project_labelsets.activate_labelset(root, selected)
     marker = project_labelsets.labelset_root(root, selected) / "a.json"
     marker.write_text("{}")
-    server[1].patch(url.split("/inspections/")[0], json={"normalLabel": "OK"}).raise_for_status()
+    save_good_label(server[1], url.split("/inspections/")[0], "OK").raise_for_status()
     manifest = root / "project.json"
     assert selected in json.loads(manifest.read_text())["annotations_dir"]
     (root / "labelsets.json").unlink()
@@ -417,7 +417,7 @@ def test_frozen_good_answer_can_coexist_with_sorting(prepared):
         entry["evaluation"]["confusion"]["cells"][0] = [30, 1]
     graph(Path(project["models_dir"]) / MODEL)
     api.get(result).raise_for_status()
-    reply = api.patch(base, json={"normalLabel": None})
+    reply = save_good_label(api, base, None)
     reply.raise_for_status()
     assert reply.json()["classificationMode"] == "sorting"
     data = api.get(result).json()
