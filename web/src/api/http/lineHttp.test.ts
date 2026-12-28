@@ -157,9 +157,13 @@ describe('생산 라인 어댑터', () => {
     const { line, calls } = setup((key) =>
       key.includes('format=') ? new Response('item') : { items: [], nextCursor: null },
     );
-    const after = { after: 'row-3', newestFirst: true };
+    const after = { after: 'row-3', newestFirst: true, timeZone: 'Asia/Seoul' };
     await line.listDecisions('p1', after);
     await line.exportDecisions('p1', after, 'csv');
+    expect(calls.map((r) => r.headers.get('X-Modu-Timezone'))).toEqual([
+      'Asia/Seoul',
+      'Asia/Seoul',
+    ]);
     expect(calls.map((r) => r.url)).toEqual([
       '/projects/p1/decisions?after=row-3&newestFirst=true',
       '/projects/p1/decisions?format=csv&after=row-3&newestFirst=true',

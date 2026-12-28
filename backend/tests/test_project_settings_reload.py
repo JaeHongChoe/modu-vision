@@ -1,14 +1,16 @@
 """The project settings form should reload the same goals it saved."""
 import pytest
 
-from backend.tests.test_team_assistant import session
+from backend.tests.test_api_v2 import installed_optional_task_engines  # noqa: F401
+from backend.tests.test_team_assistant import session  # noqa: F401
 
 pytest_plugins = ["backend.tests.test_team_server"]
 API = "/api/v2/projects"
 
 
 @pytest.mark.parametrize("task", ["classification", "anomaly", "detection", "segmentation"])
-def test_settings_reload_preserves_the_selected_miss_rate_on_every_supported_task(session, task):
+def test_settings_reload_preserves_the_selected_miss_rate_on_every_supported_task(session,  # noqa: F811
+                                                                                  installed_optional_task_engines, task):
     _, client = session
     created = client.post(API, json={"name": "기준 확인", "task": task, "missRateTarget": .02})
     created.raise_for_status()

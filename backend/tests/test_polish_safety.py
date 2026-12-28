@@ -6,7 +6,7 @@ import os
 
 from backend.api.v2 import decision_records, field_evidence, inspection, inspection_counts, inspection_region
 from backend.api.v2.errors import ApiV2Error
-from backend.tests.test_field_evidence import confirm, inspect
+from backend.tests.test_field_evidence import confirm, inspect, say
 from backend.tests.test_inspection_region import LEFT_HALF, png
 from backend.tests.test_api_v2 import server
 
@@ -28,9 +28,13 @@ def test_lowering_minimum_from_stale_region_must_not_open_saved_gate(server, mon
     assert put(api, base, 0, include=[LEFT_HALF], outside="mask", outsideReason="확인").is_success
     assert put(api, base, 1).is_success
     assert designation.operating_criterion(project,store.metadata(project)[0],model)["rule"] == "held"
+    # The minimum never goes below 30: it is raised first, so that the change under test is a relaxation.
+    api.put(base+"/pass-criterion",json=dict(
+        expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"],
+        expectedModelId=model, minimumDefects=90, reason="먼저 높임")).raise_for_status()
     result = api.put(base+"/pass-criterion",json=dict(
         expectedRevision=api.get(base + "/operations-status").json()["passCriterionRevision"], confirmation="기준 완화",
-        expectedModelId=model, expectedRegionRevision=1, minimumDefects=1, reason="가린 범위에 대한 결정"))
+        expectedModelId=model, expectedRegionRevision=1, minimumDefects=40, reason="가린 범위에 대한 결정"))
     assert result.status_code == 409, (result.status_code, result.json())
 
 
@@ -65,10 +69,9 @@ def test_calibration_must_use_most_recent_confirmation_not_intake(tmp_path):
     from backend.api.v2 import calibration
     with decision_records.connection(tmp_path) as db:
         for i, when, truth in ((2, 3, "OK"), (1, 4, "NG")):
-            decision_records.save(db, dict(
+            decision_records.save(db, say(dict(
                 decisionId=str(i), modelId="m", time=f"2026-01-01T00:0{i}:00Z", photoHash="same",
-                humanVerdict=truth, modelVerdict="REVIEW", prediction="good", score=.999,
-                overrideHistory=[dict(at=f"2026-01-01T00:0{when}:00Z", decision=truth)]))
+                modelVerdict="REVIEW", prediction="good", score=.999), truth, f"2026-01-01T00:0{when}:00Z"))
         if hasattr(calibration, "_same_region"):
             rows, _ = calibration.confirmed_rows(db, "m", {"good"}, {})
         else:  # Baseline contract
@@ -105,10 +108,10 @@ def test_failed_defect_prediction_is_not_a_complete_reassessment(tmp_path, monke
     from backend.api.v2 import model_manifests, model_timing, routes, training_options
     project = dict(task="anomaly", project_dir=tmp_path, models_dir=tmp_path)
     region = dict(include=[LEFT_HALF], outside="mask", revision=1)
-    photo = dict(name="a.png", split="test", sha256="digest", label="defect")
-    state = dict(photos={"a": photo}, inspectionRegion=region, jobs={"m": {}})
     source = tmp_path / "a.png"
     source.write_bytes(png())
+    photo = dict(name="a.png", split="test", sha256=model_manifests.digest_bytes(png()), label="defect")
+    state = dict(photos={"a": photo}, inspectionRegion=region, jobs={"m": {}})
     monkeypatch.setattr(model_manifests, "object_path", lambda *_: source)
     monkeypatch.setattr(model_timing, "record_comparison", lambda *_: None)
     monkeypatch.setattr(training_options, "finish_evidence", lambda *_: None)
@@ -138,7 +141,7 @@ def test_compare_after_normal_rename_counts_raw_pass_as_miss(tmp_path, monkeypat
     from backend.engine import getitune_runtime
     project = dict(task="classification", models_dir=tmp_path)
     evaluation = dict(split="test", confusion=dict(labels=["원형","흠"]),
-                      predictionRows=[dict(photoId="a",prediction="원형",confidence=.99)])
+                      predictionRows=[dict(photoId="a",truth="흠",prediction="원형",confidence=.99)])
     state = dict(normal_label="원판", normal_aliases=["원형"], labels=["원판","흠"],
                  jobs={"m":dict(evaluation=evaluation)}, photos={"a":dict(label="흠", split="test")})
     monkeypatch.setattr(inspection_region, "same_as_training", lambda *_: True)
@@ -225,7 +228,7 @@ def snapshot(root):
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         if hasattr(inspection.display_names, "export_scope"):
-            return inspection.sorted_copy(root,"out",fd,project_name="검사",unprocessed=0)
+            return inspection.sorted_copy(root,"out",fd,project_name="검사",unprocessed=0,opened=None)
         return inspection.sorted_copy(root, "run", "out", fd)
     finally:
         os.close(fd)

@@ -1,0 +1,147 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useApi } from './context';
+import type {
+  EvaluationSheet,
+  EvaluationSheetList,
+  Restore,
+  RestoreConfirmation,
+  ReviewCapacity,
+  ReviewCapacityChange,
+  SheetFigures,
+  SheetHold,
+  SheetRequest,
+  UnnumberedParts,
+  UnnumberedPartsChange,
+} from './generated';
+import type { Http } from './http/client';
+
+/**
+ * 품목 평가표: 고정한 모델과 기준을 새 부품으로 평가한 기록. 서버 계약: backend/api/v2/evaluation_sheets.py
+ * 평가표는 만든 뒤 바뀌지 않는다. 미리 보기만 지금 기록으로 다시 계산한다.
+ */
+export type {
+  EvaluationSheet,
+  EvaluationSheetList,
+  Restore,
+  ReviewCapacity,
+  SheetFigures,
+  SheetHold,
+  UnnumberedParts,
+};
+
+export interface SheetPeriod {
+  firstDay: string;
+  lastDay: string;
+}
+
+export interface EvaluationSheetsApi {
+  sheets(projectId: string): Promise<EvaluationSheetList>;
+  sheet(projectId: string, sheetId: string): Promise<EvaluationSheet>;
+  previewSheet(projectId: string, period: SheetPeriod | null): Promise<SheetFigures>;
+  createSheet(projectId: string, input: SheetRequest): Promise<EvaluationSheet>;
+  setReviewCapacity(projectId: string, input: ReviewCapacityChange): Promise<ReviewCapacity>;
+  /** 번호 없이 찍은 사진이 부품 하나에 한 장인지는 프로젝트에 한 번 정한다 (unnumbered_parts.py). */
+  setUnnumberedParts(projectId: string, input: UnnumberedPartsChange): Promise<UnnumberedParts>;
+  /** 백업에서 복원한 상태를 담당자가 한 번 확인한다 (restored_state.py). */
+  confirmRestore(projectId: string, input: RestoreConfirmation): Promise<Restore>;
+}
+
+export function createHttpEvaluationSheets(http: Http): EvaluationSheetsApi {
+  const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+  const send = <T>(path: string, method: 'POST' | 'PUT', body: unknown) =>
+    http.json<T>(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  return {
+    sheets: (p) => http.get<EvaluationSheetList>(`${base(p)}/evaluation-sheets`),
+    sheet: (p, id) =>
+      http.get<EvaluationSheet>(`${base(p)}/evaluation-sheets/${encodeURIComponent(id)}`),
+    previewSheet: (p, period) =>
+      http.get<SheetFigures>(
+        `${base(p)}/evaluation-sheet-preview${period ? `?${new URLSearchParams({ ...period })}` : ''}`,
+      ),
+    createSheet: (p, input) => send(`${base(p)}/evaluation-sheets`, 'POST', input),
+    setReviewCapacity: (p, input) => send(`${base(p)}/evaluation-sheet-capacity`, 'PUT', input),
+    setUnnumberedParts: (p, input) => send(`${base(p)}/unnumbered-parts`, 'PUT', input),
+    confirmRestore: (p, input) => send(`${base(p)}/restored-state`, 'PUT', input),
+  };
+}
+
+const listKey = (projectId: string) => ['evaluationSheets', projectId, 'list'] as const;
+const previewKey = (projectId: string) => ['evaluationSheets', projectId, 'preview'] as const;
+const sheetKey = (projectId: string, id: string) =>
+  ['evaluationSheets', projectId, 'sheet', id] as const;
+
+export function useEvaluationSheets(projectId: string) {
+  const api = useApi().evaluationSheets;
+  return useQuery<EvaluationSheetList>({
+    queryKey: listKey(projectId),
+    queryFn: () => api!.sheets(projectId),
+    enabled: Boolean(api),
+    retry: false,
+  });
+}
+
+export function useSheetPreview(projectId: string, period: SheetPeriod | null, enabled: boolean) {
+  const api = useApi().evaluationSheets;
+  return useQuery<SheetFigures>({
+    queryKey: [...previewKey(projectId), period?.firstDay ?? null, period?.lastDay ?? null],
+    queryFn: () => api!.previewSheet(projectId, period),
+    enabled: Boolean(api && enabled),
+    retry: false,
+  });
+}
+
+export function useEvaluationSheet(projectId: string, sheetId: string) {
+  const api = useApi().evaluationSheets;
+  return useQuery<EvaluationSheet>({
+    queryKey: sheetKey(projectId, sheetId),
+    queryFn: () => api!.sheet(projectId, sheetId),
+    enabled: Boolean(api),
+    retry: false,
+  });
+}
+
+export function useCreateSheet(projectId: string) {
+  const api = useApi().evaluationSheets;
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SheetRequest) => api!.createSheet(projectId, input),
+    onSuccess: (made) => qc.setQueryData(sheetKey(projectId, made.id), made),
+    // 거절되었으면 모델·기준이 바뀐 것이므로 미리 보기도 다시 읽는다.
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['evaluationSheets', projectId] }),
+  });
+}
+
+/** 결론을 바꾸는 프로젝트 설정. 거절되어도 새 값과 새 결론을 다시 읽는다. */
+function useSheetSetting<Input, Saved>(
+  projectId: string,
+  save: (api: EvaluationSheetsApi, input: Input) => Promise<Saved>,
+) {
+  const api = useApi().evaluationSheets;
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Input) => save(api!, input),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: listKey(projectId) });
+      void qc.invalidateQueries({ queryKey: previewKey(projectId) });
+    },
+  });
+}
+
+export const useSetReviewCapacity = (projectId: string) =>
+  useSheetSetting(projectId, (api, input: ReviewCapacityChange) =>
+    api.setReviewCapacity(projectId, input),
+  );
+
+export const useSetUnnumberedParts = (projectId: string) =>
+  useSheetSetting(projectId, (api, input: UnnumberedPartsChange) =>
+    api.setUnnumberedParts(projectId, input),
+  );
+
+export const useConfirmRestore = (projectId: string) =>
+  useSheetSetting(projectId, (api, input: RestoreConfirmation) =>
+    api.confirmRestore(projectId, input),
+  );

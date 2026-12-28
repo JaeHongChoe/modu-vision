@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { keys } from './hooks';
 import type { LabelExportFormat, LabelImportOptions, LabelSource } from './exchange';
@@ -24,6 +24,18 @@ export function usePreviewLabels(projectId: string) {
     onSettled: (_data, _error, input) => {
       if (input.source.kind === 'upload') void qc.invalidateQueries({ queryKey: ['allowances'] });
     },
+  });
+}
+
+/** 등록 폴더마다 하위 폴더가 있는지. 분류에서 등록 폴더가 있을 때만 묻는다. */
+export function useLabelFolders(projectId: string, enabled: boolean) {
+  const site = useSiteApi();
+  return useQuery({
+    queryKey: ['label-folders', projectId],
+    queryFn: () => site.labelFolders(projectId),
+    enabled,
+    staleTime: 0,
+    retry: false,
   });
 }
 

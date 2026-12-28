@@ -16,12 +16,14 @@ import secrets
 import shutil
 import threading
 
-from backend.engine.training_recipes import DENSE_WEIGHTS, SOURCES, _file_hash, dense_cache, weight_state
+from backend.engine.training_recipes import DENSE_WEIGHTS, PINNED_WEIGHTS, SOURCES, _file_hash, dense_cache, weight_state
 from backend.team_upgrade_precheck import readable_review
 
 # Publisher, official download location and licence terms as recorded in docs/rebuild/licence-decisions.md
 # ("Pretrained weights"). The product shows them next to the pinned SHA-256; it never downloads the files.
 # The administrator still records the licence review.
+# The files themselves are PINNED_WEIGHTS, the list that deploy/register-pretrained approves from. DENSE_WEIGHTS are the
+# ones an installation needs: without them a detection or segmentation model cannot be used in operation.
 RECIPES = {
     "yolox_tiny": dict(
         task="detection", model="YOLOX-Tiny", publisher="OpenVINO",
@@ -30,6 +32,13 @@ RECIPES = {
                 "상업 현장에 쓰기 전에 법률 검토가 필요합니다.",
         licenceUrl="https://github.com/Megvii-BaseDetection/YOLOX/blob/main/LICENSE",
         sourcePage="https://github.com/open-edge-platform/training_extensions"),
+    "yolox_s": dict(
+        task="detection", model="YOLOX-S", publisher="OpenMMLab",
+        notice="OpenMMLab 코드 Apache-2.0. 이 PyTorch 파일의 직접 재배포 고지는 확인되지 않았습니다.",
+        licence="OpenMMLab 코드 Apache-2.0. 이 파일 자체의 이용 허락은 따로 게시되지 않았고 COCO로 학습한 파일입니다. "
+                "상업 현장에 쓰기 전에 법률 검토가 필요합니다.",
+        licenceUrl="https://github.com/open-mmlab/mmdetection/blob/main/LICENSE",
+        sourcePage="https://github.com/open-mmlab/mmdetection/tree/main/configs/yolox"),
     "segnext_t": dict(
         task="segmentation", model="SegNeXt-T (MSCAN-T)", publisher="OpenMMLab",
         notice="SegNeXt 컬렉션 Apache-2.0. 백본 파일의 직접 재배포 고지는 확인되지 않았습니다.",
@@ -72,14 +81,14 @@ def file_state(recipe, cache=None):
     state = weight_state(recipe, cache, require_approval=False)
     if state != "verified":
         return state
-    return "approved" if _receipt(cache, DENSE_WEIGHTS[recipe][1]) else "unapproved"
+    return "approved" if _receipt(cache, PINNED_WEIGHTS[recipe][1]) else "unapproved"
 
 
 def status(*, cache=None):
     cache = cache or dense_cache()
     enabled = os.environ.get("MODU_GETITUNE_PRETRAINED") != "0"
     items = []
-    for recipe, (filename, digest) in DENSE_WEIGHTS.items():
+    for recipe, (filename, digest) in PINNED_WEIGHTS.items():
         receipt = _receipt(cache, digest) or {}
         state = file_state(recipe, cache)
         if state == "approved":
@@ -98,6 +107,7 @@ def status(*, cache=None):
             licenceNote=receipt.get("licenceNote"), approvedAt=receipt.get("approvedAt"),
             approvedBy=receipt.get("approvedBy"), approvedVia=receipt.get("approvedVia"),
             pendingUpload=None if state == "approved" else pending_upload(recipe, cache),
+            required=recipe in DENSE_WEIGHTS,  # for the server's own counts; the response model leaves it out
         ))
     return dict(enabled=enabled, installDir=str(cache), items=items)
 
@@ -110,15 +120,15 @@ def _note(note):
 
 
 def _recipe(recipe):
-    if recipe not in DENSE_WEIGHTS:
+    if recipe not in PINNED_WEIGHTS:
         raise RegistryError(404, "not_found", "지원하는 레시피의 사전 학습 파일이 아닙니다.")
-    return DENSE_WEIGHTS[recipe]
+    return PINNED_WEIGHTS[recipe]
 
 
 def write_receipt(cache, recipe, note, actor, via):
     from backend.engine.runtime_process_control import atomic_private_json
 
-    filename, digest = DENSE_WEIGHTS[recipe]
+    filename, digest = PINNED_WEIGHTS[recipe]
     atomic_private_json(cache / f"{digest}.approval.json", dict(
         sha256=digest, file=filename, licenceNote=note, approvedBy=actor, approvedVia=via,
         approvedAt=datetime.now(timezone.utc).isoformat(),

@@ -96,7 +96,17 @@ def _activate_project(request: Request, project: Dict[str, Any]) -> Dict[str, An
         return _activate_project_locked(request, project)
 
 
+def _reconcile_pass_policy(project: Dict[str, Any]) -> None:
+    """A project opened or restored may carry automatic-pass releases or a looser target stored by an earlier version."""
+    try:
+        from backend.api.v2 import designation
+        designation.reconcile_pass_policy(project)
+    except Exception:
+        logging.getLogger(__name__).exception("Pass policy reconciliation failed for %s", project.get("id"))
+
+
 def _activate_project_locked(request: Request, project: Dict[str, Any]) -> Dict[str, Any]:
+    _reconcile_pass_policy(project)
     account=getattr(request.state,'account_user',None)
     accounts=getattr(request.app.state,'accounts',None)
     local_registry=getattr(request.app.state,'local_projects',None)
@@ -614,9 +624,10 @@ def project_setup_template(request: Request):
 
 
 def _retention_action(request, action):
+    from backend.api.v2 import model_binding
     from backend.engine.artifact_retention import ArtifactRetention
     project=get_current_project(request)
-    try:return action(ArtifactRetention(project['project_dir']),project)
+    try:return action(ArtifactRetention(project['project_dir'],changing=lambda:model_binding.changing(project)),project)
     except (ValueError,OSError,KeyError,sqlite3.Error) as exc:raise HTTPException(409,str(exc)) from exc
 
 

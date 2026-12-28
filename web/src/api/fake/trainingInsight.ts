@@ -315,6 +315,14 @@ export function createFakeTrainingInsight(deps: FakeInsightDeps): FakeTrainingIn
       records.set(k, timing(task, modelId, 'measurement', base(task, modelId) * drift, 30));
       return status(projectId, modelId);
     },
+    async getMeasuredTimes(projectId) {
+      // 분류 기본형만 잰 기록이 있다. 나머지 모델은 기록이 없을 때의 카탈로그 값을 보인다.
+      const task = deps.task(projectId);
+      if (task !== 'goodbad' && task !== 'kinds') return {};
+      return {
+        efficientnet_b3: timing(task, 'measured-before', 'measurement', TIMING_MS[task], 30),
+      };
+    },
     timingOf(projectId, modelId) {
       // 목록을 읽어도 서버처럼 잰 적 없는 모델의 측정이 시작된다
       return deps.model(projectId, modelId) ? status(projectId, modelId).timing : null;

@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BeforeDesignation } from './BeforeDesignation';
-import { common } from '../../messages';
 import { ApiError, useApi, useDesignations, type Project } from '../../api';
 import {
   useApplyCalibration,
@@ -29,9 +28,9 @@ import { RejectSafetyNotice } from './RejectSafetyNotice';
 import '../../styles/calibration.css';
 
 /**
- * 운영 → 모델 → 첫날 기준 맞춤. 사람이 확인한 현장 사진으로 맞춘 불합격·합격 후보 기준과, 같은 사진에서의 전후 비교.
+ * 운영 → 모델 → 첫날 기준 맞춤. 사람이 확인한 현장 사진으로 불합격 기준과 판정 기준을 맞추고 같은 사진에서 전후를 비교한다.
  * 적용과 되돌리기는 운영 모델을 지정하는 사람(관리자, 프로젝트 소유자)이 사유와 함께 한다. 기록은 지정 이력에 남는다.
- * 합격 후보 기준은 올리기만 하고, 자동 합격은 기존 근거 규칙이 정한다(backend/api/v2/calibration.py).
+ * 판정 기준은 올리기만 하고, 자동 합격은 기존 근거 규칙이 정한다(backend/api/v2/calibration.py).
  */
 export function CalibrationPanel({ project }: { project: Project }) {
   usePageTitle(M.title, project.name);
@@ -602,11 +601,6 @@ function Actions({
       <h2 id={`${id}-apply`} className="h3">
         {M.applyTitle}
       </h2>
-      {canChange && project.passEvidence?.passCriterion?.exceptionEnabled && (
-        <p className="small" role="note">
-          {common.revokePassException}
-        </p>
-      )}
       {apply.isSuccess && <ActionNotice message={M.applied} />}
       {rollback.isSuccess && <ActionNotice message={M.rolledBack} />}
       {!canChange && c.changed && mayEdit && <p className="small muted">{M.applyForbidden}</p>}

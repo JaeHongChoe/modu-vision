@@ -87,6 +87,10 @@
 }
 
 /* 판정별 수 */
+.replaced-photos,
+.skipped-frames {
+  overflow-wrap: anywhere;
+}
 .run-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -222,13 +226,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.line-pending .line-separator {
-  display: none;
-}
-.line-pending .line-number {
-  display: block;
-}
 .line-number {
+  display: block;
   white-space: nowrap;
 }
 .line-pending th:last-child {
@@ -246,6 +245,28 @@
   display: grid;
   gap: var(--s-3);
   outline: none;
+}
+/* 한 장씩 확인의 머리 줄. 검사가 도는 동안의 진행 안내(.review-progress)는 검사가 끝나면 사라진다.
+   그 안내 때문에 줄이 바뀌면 검사가 끝나는 순간 머리 줄이 한 줄 줄어 사진과 확정 단추가 움직인다.
+   그래서 진행 안내는 줄 바꿈을 일으키지 않고 남은 폭 안에서 줄여 쓴다 (전체 문장은 title). */
+.review-head > .row:first-child {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+.review-head > .row:last-child {
+  margin-left: auto;
+}
+.review-progress {
+  flex: 1 1 0;
+  min-width: min(100%, 12ch);
+}
+.review-progress > .pill {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 .review-grid {
   display: grid;
@@ -339,6 +360,16 @@
   padding: var(--s-2) var(--s-3);
   border-radius: var(--r-sm);
   background: var(--surface-2);
+}
+/* 두 사람 확인: 다음 사진이 열린 동안 옆 칸의 어디를 보고 있어도 방금 기록한 답과 되돌리기가 보인다 */
+.review-last.check-last {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 0;
 }
 .review-last.review-key-help {
   padding: 0;
@@ -648,12 +679,31 @@ span[role='alert']:not([class]) {
 .compare-feedback {
   scroll-margin-top: calc(2 * var(--header-h) + var(--s-3));
 }
+/* 모델 이름이 한 자씩 접히지 않게 한다. 넘치는 폭은 표의 틀 안에서 가로로 넘긴다. */
+.comparison-summary th:first-child {
+  min-width: 14em;
+  word-break: keep-all;
+}
 .comparison-summary th.num {
   word-break: keep-all;
   overflow-wrap: normal;
 }
 .comparison-summary td.num {
   white-space: nowrap;
+}
+.compare-class-count {
+  display: grid;
+  gap: var(--s-1);
+  justify-items: start;
+  min-width: 15em;
+  max-width: 20em;
+  white-space: normal;
+  word-break: keep-all;
+}
+.compare-class-count.warn-text {
+  padding: var(--s-2);
+  background: var(--review-bg);
+  border-inline-start: 3px solid var(--review);
 }
 .comparison-summary .diff,
 .comparison-summary .comparison-timing {
@@ -696,12 +746,18 @@ span[role='alert']:not([class]) {
 }
 
 /* 검사 실행: 확인할 사진이 먼저, 나머지는 접힘 */
+/* 안내의 길이가 바뀌어도 ‘확인 시작’은 오른쪽 위 같은 자리에 있다. 긴 안내는 단추 옆에서 줄을 바꾼다. */
 .review-start {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: var(--s-4);
-  flex-wrap: wrap;
+}
+.review-start > div {
+  flex: 1;
+  min-width: 0;
+}
+.review-start > .btn {
+  flex: none;
 }
 .run-fold > .body {
   display: grid;
@@ -853,6 +909,11 @@ span[role='alert']:not([class]) {
   border: 1px solid var(--pass);
   border-radius: var(--r);
   background: var(--pass-bg);
+}
+/* 재검이 남은 마침 안내: 끝났다는 색을 쓰지 않는다 */
+.review-done.waiting {
+  border-color: var(--review);
+  background: var(--review-bg);
 }
 .review-done p {
   margin: var(--s-1) 0 0;

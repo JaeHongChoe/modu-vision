@@ -11,6 +11,11 @@ import { Button, LinkButton } from '../../components/Button';
 import { Fold } from '../../components/Fold';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { DesignateDialog } from '../operation/DesignateDialog';
+import {
+  FilesChangedNotice,
+  OperatingPill,
+  operatingStopped,
+} from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { useResultModel } from './useResultModel';
 import { ReportButton, useRequestedReport } from './ReportButton';
@@ -51,6 +56,7 @@ export function ModelNote({
   pretrainedBlocked?: boolean;
   readiness?: {
     lead: string;
+    operatingStep?: string;
     caution: boolean;
     /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 지정은 자세히 안의 보조 단추로만 둔다 */
     forbidden?: boolean;
@@ -85,6 +91,7 @@ export function ModelNote({
   const usedBlocked = pretrainedBlocked || pretrainingBlocks(used);
   const newerBlocked = pretrainingBlocks(newer);
   const inspection = inspectionNotice !== undefined;
+  const stopped = operatingStopped(project);
   if (models.isLoading) return <>{inspectionNotice}</>;
   if (models.isError)
     return (
@@ -116,6 +123,10 @@ export function ModelNote({
   const canOffer = !activeId || newer !== undefined;
   const canStart = canOffer && canOperate && !blocked;
   const forbidden = readiness?.forbidden ?? false;
+  // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
+  // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
+  // 운영 모델이 있고 새 모델을 권할 때는 접어 둔다: 그때 폴더 검사는 새 모델이 아니라 운영 모델로 돈다.
+  const actionFirst = canStart && !forbidden && !activeId;
   // 승인된 사전 학습 파일 없이 학습해 운영 모델로 지정할 수 없는 모델: 평가 숫자가 좋아도 이 줄은 폴더 검사를 권하지 않는다.
   // "운영 검사에 사용할 수 없습니다" 바로 아래에 검사 시작 단추가 놓이지 않게, 관리자에게 갈 곳(파일 등록)만 둔다.
   const unusable = canOffer && blocked;
@@ -139,14 +150,22 @@ export function ModelNote({
                   : AB.checkBeforeDesignation(readiness.lead)
                 : AB.canDesignate;
   const wasSorting = newer && recordedSorting(newer);
+  const unknownMisses =
+    newer &&
+    !wasSorting &&
+    (!!newer.unreadResults?.length ||
+      newer.validationOnly ||
+      ![newer.metrics.test, newer.metrics.val].some((metric) => metric?.missed != null) ||
+      [newer.metrics.test, newer.metrics.val].some((metric) => metric && metric.missed == null));
   const newerMissed =
     newer &&
-    Math.max(
-      newer.metrics.test?.missed ?? 0,
-      newer.metrics.val?.missed ?? 0,
-      newer.metrics.test?.missedLocations ?? 0,
-      newer.metrics.val?.missedLocations ?? 0,
-    ) > 0;
+    [newer.metrics.test, newer.metrics.val].some(
+      (metric) =>
+        metric &&
+        [metric.missed, metric.misclassifiedDefects, metric.missedLocations].some(
+          (n) => n != null && n > 0,
+        ),
+    );
   const identity = (
     <>
       {usedName}
@@ -159,7 +178,7 @@ export function ModelNote({
         <div className={readiness || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection ? (
             <p role="status">
-              <b>{M.label}</b> {identity} <Pill tone="ok">{M.current}</Pill> {!newer && list}
+              <b>{M.label}</b> {identity} <OperatingPill stopped={stopped} /> {!newer && list}
             </p>
           ) : (
             !newer && list
@@ -239,6 +258,7 @@ export function ModelNote({
   );
   return (
     <>
+      {!record && <FilesChangedNotice project={project} />}
       {readiness ? (
         <div className="model-note stack">
           {newer && canOperate && (
@@ -268,7 +288,7 @@ export function ModelNote({
             className={readiness.caution || (canOffer && !canStart) ? 'use-verdict bad' : undefined}
             role="status"
           >
-            {verdict}
+            {(!newer && readiness.operatingStep) || verdict}
           </p>
           {unusable && !forbidden ? (
             targetCause === 'approval_missing' && canOperate ? (
@@ -294,9 +314,15 @@ export function ModelNote({
             )
           ) : (
             <div className="row">
+              {actionFirst && readiness.action}
               {canStart && !forbidden ? (
                 <Button
-                  variant={readiness.caution || newerMissed ? 'default' : 'primary'}
+                  size={actionFirst ? 'big' : undefined}
+                  variant={
+                    actionFirst || readiness.caution || newerMissed || unknownMisses
+                      ? 'default'
+                      : 'primary'
+                  }
                   onClick={() => setDesignating(target?.id ?? usedId)}
                 >
                   {M.designate}
@@ -304,18 +330,19 @@ export function ModelNote({
               ) : (
                 readiness.action
               )}
+              {!newer && readiness.operatingStep && readiness.secondary}
             </div>
           )}
           <Fold summary={AB.details} open={requestedReport || undefined}>
             {details}
             <div className="row">
-              {canStart && !forbidden && readiness.action}
+              {canStart && !forbidden && !actionFirst && readiness.action}
               {canStart && forbidden && (
                 <Button size="sm" onClick={() => setDesignating(target?.id ?? usedId)}>
                   {M.designate}
                 </Button>
               )}
-              {!unusable && readiness.secondary}
+              {!unusable && (newer || !readiness.operatingStep) && readiness.secondary}
             </div>
           </Fold>
         </div>
@@ -328,7 +355,7 @@ export function ModelNote({
             ) : inspectionState === 'blocked' ? (
               <Pill tone="warn">{I.gateBlockedTag}</Pill>
             ) : activeId ? (
-              <Pill tone="ok">{M.current}</Pill>
+              <OperatingPill stopped={stopped} />
             ) : (
               <Pill tone="warn">{M.none}</Pill>
             )}

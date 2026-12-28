@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from backend.tests.test_api_v2 import create, png, server
+from backend.tests.test_getitune_journey import unlearned_is_kept
 
 
 def test_aligned_crop_refuses_missing_geometry_and_large_upload(server, monkeypatch):
@@ -85,7 +86,7 @@ def test_oriented_export_import(tmp_path, fmt):
 
 
 @pytest.mark.parametrize(("recipe", "size"), [("oriented_yolox_tiny", 320), ("rfdetr_nano_obb", 384)])
-def test_oriented_worker_journey(tmp_path, recipe, size, monkeypatch):
+def test_oriented_worker_journey(unlearned_is_kept, tmp_path, tmp_path_factory, recipe, size, monkeypatch):
     import json
     import time
     import io
@@ -103,11 +104,12 @@ def test_oriented_worker_journey(tmp_path, recipe, size, monkeypatch):
         pytest.skip("requires isolated RF-DETR OBB worker")
     if native:
         monkeypatch.delenv("MODU_GETITUNE_PYTHON", raising=False)
-        camera = tmp_path / "camera"
+        camera = tmp_path_factory.mktemp("share") / "camera"
         camera.mkdir()
         config = tmp_path / "folders.json"
         config.write_text(json.dumps({"input": {"camera": str(camera)}}), encoding="utf-8")
         monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+        monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(camera))
     from contextlib import ExitStack
     with ExitStack() as stack:
         if native:
