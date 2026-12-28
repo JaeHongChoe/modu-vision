@@ -157,6 +157,21 @@ export function AssistantPanel({
     }
   }, [timeline, state, pastOpen, providerBlocked, changedConnection]);
 
+  // 실행 결과를 보고 있을 때 창을 줄여도 마지막 안내와 해결 단추가 가려지지 않게 한다.
+  // 앞선 기록을 읽거나 승인 대상을 대조하는 동안에는 읽던 위치를 그대로 둔다.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || !state || active || pastOpen) return;
+    let height = el.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const next = el.clientHeight;
+      if (next < height && stick.current) el.scrollTop = el.scrollHeight;
+      height = next;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [state, active, pastOpen]);
+
   const pending = view && pendingRequest(view.timeline, view.state);
   const waiting = pending && !run.checkingRemoval ? 1 : 0;
   const trainingJob =
@@ -170,7 +185,7 @@ export function AssistantPanel({
 
   return (
     <>
-      {/* 1180 px 미만에서는 패널이 화면 위에 뜨므로 뒤를 가리는 막을 둔다. 누르면 닫힌다. */}
+      {/* 1366 px 이하에서는 패널이 화면 위에 뜨므로 뒤를 가리는 막을 둔다. 누르면 닫힌다. */}
       <div
         className={`ap-scrim${editorOpen ? ' over-editor' : ''}`}
         aria-hidden="true"
@@ -355,9 +370,9 @@ export function AssistantPanel({
                   followNext();
                   return run.answer(id, text);
                 }}
-                onDecide={(id, accept) => {
+                onDecide={(id, accept, visibleMs) => {
                   followNext();
-                  return run.decide(id, accept);
+                  return run.decide(id, accept, visibleMs);
                 }}
                 onAttach={(id, handles) => {
                   followNext();
