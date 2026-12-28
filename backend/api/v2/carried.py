@@ -2529,6 +2529,8 @@ def ensure(project, *, stop=None, announce=False):
                     check = decision_records.field_evidence.finish(db, verify=verify)
                 if check:
                     evidence_check.start(store.v2_dir(project), check, stop)
+                elif verify:
+                    evidence_check.completed(store.v2_dir(project))
             if pending:
                 full, named = False, pending.runs
                 with _guard:

@@ -1,7 +1,7 @@
 """Compare the stored sample count with its inputs, without holding up new decisions.
 
 The sources and the kept rows are merged in id order. Each slice sees a single
-WAL snapshot. A normal write preserves the invariant for everything it touches.
+read transaction, closed before the reader rests. A normal write preserves the invariant for everything it touches.
 Only a difference still present on the writing connection is repaired.
 """
 from contextlib import closing
@@ -73,8 +73,9 @@ def belongs(db, key, identifier):
 def _rows(db, rules, after, exact=False):
     """Interleave rules to share the existing id index. No sort or separate pass over the decisions per rule."""
     op = "=" if exact else ">"
+
     def decisions():
-        for raw, _, identifier in db.execute(f"select {evidence._READ} where id{op}? order by id", (after,)):
+        for raw, _, identifier in db.execute(f"select {evidence._READ} where id{op}? and json_valid(body) order by id", (after,)):
             yield identifier, None, raw
 
     def members(key, rule):
@@ -136,15 +137,15 @@ def _unit(db, unit, *, repair=False):
                 (select 1 from mes.field_tally_rows r where r.unit=field_tally_names.unit and r.rule=? and instr(r.names,?))""",
                        (rule, name, rule, name))
         for rule, rows in groups.items():
-            for keys, _, identifier in tally._joined(rows):
+            for keys, identifier in rows:
                 target, gone = tally._unit_of(db, rule, 1, keys)
                 for other in gone:
                     db.execute("update mes.field_tally_rows set unit=? where unit=?", (target, other))
                 db.execute("update mes.field_tally_rows set unit=? where rule=? and id=?", (target, rule, identifier))
         return True
     kept = db.execute("select * from mes.field_tally_units where unit=?", (unit,)).fetchone()
-    measured = tally._measured(db, "unit=?", (unit,)) if members else []
-    expected = tally._values(db, members[0][0], measured[0])[0] if measured else None
+    measured = next(tally._measured(db, "unit=?", (unit,)), None) if members else None
+    expected = tally._values(db, members[0][0], measured)[0] if measured else None
     if expected != kept:
         if repair:
             db.execute("delete from mes.field_tally_units where unit=?", (unit,))
@@ -202,7 +203,9 @@ def _summary(db, rules, totals, *, repair):
     for key, rule in rules.items():
         since = evidence._since(db, key)
         value = tally._totals(db, rule, totals[rule], since)
-        raw = db.execute("select since,sums from mes.field_tallies where rule=?", (rule,)).fetchone()
+        raw = db.execute("select since,sums from mes.field_tallies where rule=? and key=?", (rule, key)).fetchone()
+        if not raw:
+            raise RuntimeError("A sample rule was rebuilt during comparison")
         if raw[0] != since or json.loads(raw[1]) != totals[rule]:
             if not repair:
                 return True
@@ -241,8 +244,15 @@ def proof_thread(directory):
 def cancel(directory):
     from .decision_records import FILE
     with _lock:
-        if job := _jobs.pop(str(Path(directory) / FILE), None):
-            job.cancel.set()
+        if job := _jobs.get(str(Path(directory) / FILE)):
+            job.cancel.set()  # retain the hold until the replacement is checked
+
+
+def completed(directory):
+    from .decision_records import FILE
+    with _lock:
+        if old := _jobs.pop(str(directory / FILE), None):
+            old.cancel.set()
 
 
 def start(directory, rules, stop):
@@ -257,6 +267,7 @@ def start(directory, rules, stop):
         job.start()
         if app:
             decision_records.background(app, job)
+    return job
 
 
 class Proof(threading.Thread):
@@ -305,7 +316,7 @@ class Proof(threading.Thread):
 
         totals = _empty(self.rules)
         last = mark = 0
-        tally.summing.add(self.path)
+        tally.summing[self.path] = self
         try:
             while self.active():
                 start = time.monotonic()
@@ -325,7 +336,8 @@ class Proof(threading.Thread):
                     return True
             return False
         finally:
-            tally.summing.discard(self.path)
+            if tally.summing.get(self.path) is self:
+                del tally.summing[self.path]
 
     def run(self):
         from . import carried, record_recovery
@@ -334,6 +346,8 @@ class Proof(threading.Thread):
                 record_recovery.as_text(db, self.directory)
                 db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
                 if not self.check(db) or not self.active():
+                    if not self.cancel.is_set():
+                        carried.ask_again(self.directory, "ledger")
                     return
                 with _lock:
                     if _jobs.get(self.path) is self:

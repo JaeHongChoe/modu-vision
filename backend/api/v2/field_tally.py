@@ -1,7 +1,7 @@
 """The count of one rule's evidence, kept by its parts, so that one decision changes it by what it changes (R117).
 
 ``field_evidence.summarize`` says what the count is: a pure function of all the records of a rule. It stays the one
-definition, and every start compares with it. What is kept here gives the same numbers after one record changed without
+definition. A start verifies the individual inputs and each step of the count. What is kept here gives the same numbers after one record changed without
 reading the others again:
 
 - ``field_tally_rows``: what the count reads of one record.
@@ -31,7 +31,7 @@ def schema(db):
     kept = {name for _, name, *_ in db.execute("pragma mes.table_info(field_tally_rows)")}
     # A partial restore can leave the sums but lose the members or the names.
     tables = {row[0] for row in db.execute("select name from mes.sqlite_master where type='table'")}
-    incomplete = "field_tallies" in tables and not set(TABLES) <= tables
+    incomplete = bool(set(TABLES) & tables) and not set(TABLES) <= tables
     if not incomplete and kept >= set(FACTS[:-1]) and "received" not in kept:
         db.execute("alter table mes.field_tally_rows add column received")
     elif incomplete or kept and not kept >= set(FACTS):   # of a version that read less of a record: every rule is counted anew (``change``)
@@ -131,11 +131,21 @@ def confirmed_parts(db, key, since, received=0):
     return count, first
 
 
-def build(db, key, since, rows):
+def build(db, key, since, rows, *, stream=False):
     """Keep the parts of ``rows``, all the records of the rule in their order."""
     drop(db, key)
     rule = db.execute("insert into mes.field_tallies(key,since,sums) values(?,?,'{}')", (key, since)).lastrowid
-    _load(db, rule, rows)
+    if stream:
+        # On an upgrade, link the records on disk. No list of all assignments or all units.
+        for row, word in rows:
+            if word["seen"]:
+                names = _names(row)
+                unit, gone = _unit_of(db, rule, 1, names)
+                for other in gone:
+                    db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
+                _put(db, rule, row, word, unit, names)
+    else:
+        _load(db, rule, rows)
     sums = dict.fromkeys(ADDED, 0) | {"receipts": True}
     for unit in _measured(db, "rule=?", (rule,)):
         _add(sums, _store(db, rule, unit), 1)
@@ -190,7 +200,7 @@ def _measured(db, where, args):
             max(stream=1), max(stream=1 and good), max(stream=1 and defect), max(stream=1 and missed), max(stream=1 and pending),
             max(stream>0), max(pending), max(stream>0 and defect), max(missed), max(good), max(defect),
             min(deadline), max(assigned), max(barred), max(heldMiss)
-        from mes.field_tally_rows where {where} and counted=1 group by unit""", args).fetchall()
+        from mes.field_tally_rows where {where} and counted=1 group by unit""", args)
 
 
 def _store(db, rule, measured):
@@ -274,6 +284,13 @@ def _waiting(db, unit):
     return dict(runId=run, rowId=row, decisionId=identifier, **({"secondCheck": True} if second else {}))
 
 
+def _put(db, rule, row, word, unit, names):
+    identifier = row["decisionId"]
+    facts = _facts(row, word)
+    db.execute(f"insert or replace into mes.field_tally_rows values({','.join('?' * (5 + len(FACTS)))})", (
+        rule, identifier, _place(row), unit, b"".join(names), *(facts[name] for name in FACTS)))
+
+
 def change(db, key, since, row, word, fetch):
     """The sums after one record was written, or None when they have to be counted anew. ``fetch(ids)``: those records as
     the count reads them."""
@@ -300,9 +317,7 @@ def change(db, key, since, row, word, fetch):
                 _forget(db, sums, other)
                 db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
             units -= gone
-        facts = _facts(row, word)
-        db.execute(f"insert or replace into mes.field_tally_rows values({','.join('?' * (5 + len(FACTS)))})", (
-            rule, identifier, _place(row), unit, b"".join(names), *(facts[name] for name in FACTS)))
+        _put(db, rule, row, word, unit, names)
         units.add(unit)
     for unit in units:
         _forget(db, sums, unit)
@@ -314,7 +329,7 @@ def change(db, key, since, row, word, fetch):
 
 # While a reader sums the units in slices, changes to units it already read have to travel with
 # the writer's commit (or roll back with it). No work is recorded outside that short phase.
-summing = set()
+summing = {}
 
 
 def _delta(db, rule, unit, raw, sign):

@@ -20,9 +20,13 @@ env:
 
 jobs:
   backend-pick:
-    name: chosen backend tests
+    name: chosen backend tests ${{ matrix.part }}/2
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
@@ -57,6 +61,7 @@ jobs:
       - name: Chosen tests
         env:
           MV_PROCS: '3'
+          MV_SHARD: ${{ matrix.part }}/2
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -204,14 +209,14 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_start_count_2026_12_29.py' 'backend/tests/test_field_tally_2026_12_24.py' 'backend/tests/test_notice_fields_2026_12_23.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_answer_of_the_model_2026_12_25.py' 'backend/tests/test_camera_preview_upgrade.py' 'backend/tests/test_count_of_both_sides_2026_12_25.py' 'backend/tests/test_crosscheck_drift_2026_12_20.py' 'backend/tests/test_crosscheck_evalsheet_2026_12_22.py' 'backend/tests/test_crosscheck_fixes.py' 'backend/tests/test_crosscheck_followup_2026_12_19.py' 'backend/tests/test_crosscheck_join_3c_2026_12_24.py' 'backend/tests/test_crosscheck_join_recheck_3_2026_12_23.py' 'backend/tests/test_crosscheck_join_recheck_4_2026_12_24.py' 'backend/tests/test_crosscheck_join_recheck_6_2026_12_24.py' 'backend/tests/test_crosscheck_mutation_2026_12_17.py' 'backend/tests/test_crosscheck_resultcounts_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_round6_2026_12_22.py' 'backend/tests/test_crosscheck_verdict_second_2026_12_19.py' 'backend/tests/test_day_one_calibration.py' 'backend/tests/test_day_one_routing.py' 'backend/tests/test_drift_watch.py' 'backend/tests/test_evaluation_orientation_2026_12_22.py' 'backend/tests/test_evaluation_sheet_basis.py' 'backend/tests/test_evaluation_sheets.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_evidence_outlook.py' 'backend/tests/test_field_evidence.py' 'backend/tests/test_field_tally_2026_12_24.py' 'backend/tests/test_first_opinion_reader_2026_12_23.py' 'backend/tests/test_first_opinion_unseen_2026_12_22.py' 'backend/tests/test_good_label_change_waits_for_nobody_2026_12_24.py' 'backend/tests/test_good_label_unread_2026_12_25.py' 'backend/tests/test_held_files_2026_12_27.py' 'backend/tests/test_history_entries_2026_12_24.py' 'backend/tests/test_inspection_carry.py' 'backend/tests/test_legacy_decision_projection.py' 'backend/tests/test_line_capture_evidence.py' 'backend/tests/test_line_commissioning.py' 'backend/tests/test_line_inference.py' 'backend/tests/test_line_join_2026_12_23.py' 'backend/tests/test_line_prerequisites_2026_12_22.py' 'backend/tests/test_missed_evidence.py' 'backend/tests/test_misses_before_good_label_2026_12_24.py' 'backend/tests/test_model_without_the_good_class_2026_12_26.py' 'backend/tests/test_notice_fields_2026_12_23.py' 'backend/tests/test_one_project_stops_no_start_2026_12_23.py' 'backend/tests/test_one_verdict_at_every_exit.py' 'backend/tests/test_only_the_learned_good_class_passes_2026_12_26.py' 'backend/tests/test_operating_model.py' 'backend/tests/test_pass_progress.py' 'backend/tests/test_result_agreement_2026_12_25.py' 'backend/tests/test_review_claude_guard_2026_12_22.py' 'backend/tests/test_review_gemini_recheck_guidance_2026_12_22.py' 'backend/tests/test_review_realdata_fixes_2026_12_18.py' 'backend/tests/test_review_verdict_fourth_2026_12_19.py' 'backend/tests/test_review_verdict_third_2026_12_19.py' 'backend/tests/test_scale_requests_2026_12_29.py' 'backend/tests/test_start_count_2026_12_29.py' 'backend/tests/test_unclear_answers_hold_2026_12_25.py' 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_unreadable_action_2026_12_25.py' 'backend/tests/test_unreadable_files_2026_12_24.py' 'backend/tests/test_unsupported_good_2026_12_24.py' 'backend/tests/test_v2_model_kinds.py' 'backend/tests/test_verdict_enumeration.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-pick
+          name: junit-backend-pick-${{ matrix.part }}
           path: junit-pick
           retention-days: 7
           if-no-files-found: ignore

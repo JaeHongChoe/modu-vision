@@ -30,6 +30,9 @@ def original(tmp_path_factory):
                 a.update(stream=("audit", "held", "rejected", "unsampled")[n % 4],
                          auditDeadline=9e9 if n % 4 == 0 else None, excluded=n % 17 == 0,
                          linkedBundles=[f"unit-{n-1}"] if n % 11 == 0 else [])
+                if n == 111:
+                    a.update(wouldPass=True, automaticPass=True)
+                    item.update(verdict="합격")
                 if n % 3:
                     item = decided(item, "OK" if n % 2 else "NG", AT)
             db.execute("insert into mes.decisions values(?,?,?)",
@@ -43,7 +46,7 @@ def original(tmp_path_factory):
 DAMAGE = {
     "lost": "update mes.decisions set body=json_remove(body,'$.fieldAssignment') where id='p-000003'",
     "unreadable": "update mes.decisions set body=json_set(body,'$.fieldAssignment',42) where id='p-000003'",
-    "verdict": "update mes.decisions set body=json_set(body,'$.verdict','재검') where id='p-000003'",
+    "verdict": "update mes.decisions set body=json_set(body,'$.verdict','재검') where id='p-000111'",
     "answer": "update mes.decisions set body=json_set(body,'$.humanVerdict','OK') where id='p-000003'",
     "history": "update mes.decisions set body=json_remove(body,'$.overrideHistory') where id='p-000003'",
     "hash": "update mes.decisions set body=json_set(body,'$.photoHash','photo-1') where id='p-000003'",
@@ -98,8 +101,7 @@ def test_proof_gives_the_full_count(original, tmp_path, monkeypatch, damage):
         monkeypatch.setattr(field, "_count_again", lambda *_: pytest.fail("read the rule again"))
         rules = field.finish(db)
         assert rules
-    check.start(tmp_path, rules, None)
-    join(check.proof_thread(tmp_path))
+    join(check.start(tmp_path, rules, None))
     with ledger.connection(tmp_path) as db:
         assert result(db) == expected
         assert not any(bad for _, bad in check._rows(db, rules, ""))
@@ -114,17 +116,25 @@ def pause(monkeypatch, phase="_slice"):
     original = getattr(check, phase)
     reached, resume = threading.Event(), threading.Event()
 
-    def held(*args, **kw):
+    visited = threading.Event()
+    rest = check.Proof.rest
+
+    def visited_slice(*args, **kw):
         out = original(*args, **kw)
-        if not reached.is_set() and threading.current_thread().name == "SampleEvidence":
-            reached.set()
-            assert resume.wait(30)
+        visited.set()
         return out
 
+    def after_commit(self, start):
+        if visited.is_set() and not reached.is_set():
+            reached.set()
+            assert resume.wait(30)
+        return rest(self, start)
+
     with monkeypatch.context() as patch:
-        patch.setattr(check, phase, held)
+        patch.setattr(check, phase, visited_slice)
+        patch.setattr(check.Proof, "rest", after_commit)
         patch.setattr(check, "INLINE", 1)
-        patch.setattr(check, "SLICE", .0005)
+        patch.setattr(check, "SLICE", 0 if phase == "_sum" else .0005)
         try:
             yield reached
         finally:
@@ -147,8 +157,7 @@ def launch(folder, stop=None):
     with ledger.connection(folder) as db:
         rules = field.finish(db)
     assert rules
-    check.start(folder, rules, stop)
-    return check.proof_thread(folder)
+    return check.start(folder, rules, stop)
 
 
 def test_only_new_passes_wait_and_a_real_closure_is_told(tmp_path, monkeypatch):
@@ -190,6 +199,7 @@ def test_a_decision_on_either_side_is_counted_once(tmp_path, monkeypatch, phase)
     join(worker)
     with ledger.connection(folder) as db:
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
+        assert not check.running(db)
 
 
 def test_two_projects_stop_exchange_and_start_again(tmp_path, monkeypatch):
@@ -251,3 +261,62 @@ def test_service_announces_the_check_before_ensure(tmp_path, monkeypatch):
     finally:
         done.set()
         join(worker)
+
+
+def test_exact_record_boundary_and_an_earlier_ledger(original, tmp_path, monkeypatch):
+    from backend.tests.test_scale_requests_2026_12_29 import earlier, put
+
+    cfg = config(n=0)
+    shutil.copyfile(original / ledger.FILE, tmp_path / ledger.FILE)
+    with ledger.connection(tmp_path) as db:
+        for n in range(2401, 5001):
+            put(db, caught(cfg, n))
+        assert not check.large(db)
+        put(db, caught(cfg, 5001))
+        assert check.large(db)
+        earlier(db)
+        db.execute("drop table mes.field_tallies")
+        db.execute("delete from mes.field_repairs where name='unit_receipts'")
+    ledger.forget(tmp_path)
+    with ledger.connection(tmp_path) as db:
+        expected = {key: field._recount(db, key, field._since(db, key)) for key in check.keys(db)}
+        monkeypatch.setattr(field, "summarize", lambda *_: pytest.fail("read an entire large rule"))
+        assert not field.finish(db)
+        assert db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone()
+        assert result(db)[0] == expected
+
+
+def test_the_file_changes_between_two_slices(tmp_path, monkeypatch):
+    folder, spare = tmp_path / "v2", tmp_path / "replacement"
+    cfg = prepare(folder)
+    prepare(spare)
+    with ledger.connection(spare) as db:
+        db.execute("update mes.field_summary set body=json_set(body,'$.caught',777)")
+    with pause(monkeypatch) as reached:
+        old = launch(folder)
+        assert reached.wait(10)
+        (spare / ledger.FILE).replace(folder / ledger.FILE)
+    join(old)
+    assert old.cancel.is_set()
+    with ledger.connection(folder) as db:
+        assert field.read(db, cfg["key"])["caught"] == 777
+    monkeypatch.setattr(check, "INLINE", 1)
+    join(launch(folder))
+    with ledger.connection(folder) as db:
+        assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
+
+
+def test_request_waits_are_bounded_from_the_same_start(tmp_path, monkeypatch):
+    project = dict(project_dir=str(tmp_path), id="p")
+    folder = store.v2_dir(project)
+    waits = []
+
+    class Worker:
+        def join(self, seconds):
+            waits.append(seconds)
+
+    monkeypatch.setitem(carried._comparing, str(folder), (Worker(), 10 + carried.START_WAIT_SECONDS))
+    monkeypatch.setattr(carried.time, "monotonic", lambda: 10.125)
+    assert carried.compare(project, line=True)
+    assert carried.compare(project)
+    assert waits == [.375, 1.375]

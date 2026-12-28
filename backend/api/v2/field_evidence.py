@@ -1230,6 +1230,10 @@ def _totals(rows, since):
 
 def _count_again(db, key, since):
     """The same, and its parts are kept from here on (``field_tally``), unless they say something else."""
+    from . import evidence_check
+    if evidence_check.large(db):
+        rows = ((row, word(row)) for row in _records(db, key))
+        return field_tally.build(db, key, since, rows, stream=True)
     rows = list(_records(db, key))
     totals = _totals(rows, since)
     if field_tally.build(db, key, since, [(row, word(row)) for row in rows]) != totals:
