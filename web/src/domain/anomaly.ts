@@ -65,6 +65,37 @@ export function previewAnomalyCounts(
 const isValidScore = (score: number | null): score is number =>
   score !== null && Number.isFinite(score) && score >= 0 && score <= 1;
 
+/**
+ * 담당자가 정한 기준을 지웠을 때 서버가 쓰는 합격 후보 기준 (backend/api/v2/anomaly.py assessment와 같은 계산).
+ * 경계가 하나인 이전 모델은 검증에서 정한 값이다. 계산할 근거가 결과에 없으면 null: 모르는 값을 지어내지 않는다.
+ */
+export function automaticPassThreshold(
+  facts: AnomalyResults & { targetReviewShare?: number | null },
+): number | null {
+  if (facts.failThreshold === undefined) return facts.calibration.threshold;
+  const share = facts.targetReviewShare;
+  if (share == null) return null;
+  const scores = (label: AnomalyPhoto['label']) =>
+    facts.photos
+      .filter((p) => p.split === 'val' && p.label === label)
+      .map((p) => p.score)
+      .filter(isValidScore)
+      .sort((a, b) => a - b);
+  const good = scores('good');
+  const cut = good[Math.min(good.length - 1, Math.floor((1 - share) * good.length))] ?? 0;
+  return Math.min(cut, scores('defect')[0] ?? cut);
+}
+
+/** 기준을 from에서 to로 올리면 새로 합격 후보가 되는 저장된 사진 (점수가 기준 미만이면 합격 후보) */
+export function addedPassPhotos(photos: readonly AnomalyPhoto[], from: number, to: number) {
+  const added = photos.filter((p) => isValidScore(p.score) && p.score >= from && p.score < to);
+  return {
+    total: photos.length,
+    photos: added.length,
+    defects: added.filter((p) => p.label === 'defect').length,
+  };
+}
+
 /** 점수 없는 사진을 잡아낸 불량이나 과검출된 양품에 더하지 않는다. */
 export function scoredAnomalyCounts(counts: AnomalyCounts, photos: readonly AnomalyPhoto[]) {
   if (!counts.processingFailures) return counts;
@@ -118,17 +149,51 @@ export function groupAnomalyPhotos(photos: readonly AnomalyPhoto[], threshold: n
   return groups.filter((g) => g.items.length > 0);
 }
 
-/**
- * 점수를 보여 줄 자릿수. 이상 점수는 0~1이지만 사진끼리 차이가 작아(예: 0.956~0.966)
- * 소수 셋째 자리에서 갈리는 일이 많다. 점수 폭이 좁으면 넷째 자리까지 보인다.
- */
-export function scoreDigits(scores: readonly number[]): 3 | 4 {
-  const valid = scores.filter(isValidScore);
-  if (valid.length < 2) return 3;
-  return Math.max(...valid) - Math.min(...valid) < 0.05 ? 4 : 3;
+/** 사진이 많아도 점수 전체를 함수의 인수로 넘기지 않는다. */
+function scoreRange(scores: readonly number[]) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  let count = 0;
+  for (const score of scores) {
+    if (!isValidScore(score)) continue;
+    lo = Math.min(lo, score);
+    hi = Math.max(hi, score);
+    count++;
+  }
+  return { lo, hi, count };
+}
+
+/** 점수 폭이 좁거나 사진과 경계가 반올림 때문에 같아 보이면 넷째 자리까지 표시한다. */
+export function scoreDigits(
+  scores: readonly number[],
+  thresholds: readonly (number | null | undefined)[] = [],
+): 3 | 4 {
+  const { lo, hi, count } = scoreRange(scores);
+  if (count >= 2 && hi - lo < 0.05) return 4;
+  for (const threshold of thresholds) {
+    if (!isValidThreshold(threshold)) continue;
+    const shown = formatScore(threshold, 3);
+    if (
+      scores.some(
+        (s) =>
+          isValidScore(s) &&
+          s !== threshold &&
+          Math.abs(s - threshold) <= 0.001 &&
+          formatScore(s, 3) === shown,
+      )
+    )
+      return 4;
+  }
+  return 3;
 }
 
 export const formatScore = (score: number, digits: number): string => score.toFixed(digits);
+
+/** 반올림한 표기가 같을 때만 원래 점수와 경계의 관계를 함께 읽는다. */
+export function scoreRelation(score: number | null, threshold: number, fmt: (n: number) => string) {
+  if (!isValidScore(score) || fmt(score) !== fmt(threshold)) return '';
+  return score === threshold ? M.scoreEqual : score < threshold ? M.scoreBelow : M.scoreAbove;
+}
 
 /** 나란히 설명하는 두 경계가 반올림 때문에 같은 값으로 보이지 않게 한다. */
 export function thresholdFormatter(digits: number, thresholds: (number | null | undefined)[]) {
@@ -155,10 +220,8 @@ export interface ThresholdRange {
  * 그래야 막대를 조금 움직여도 미리 보기가 바뀐다.
  */
 export function thresholdRange(scores: readonly number[], ...thresholds: number[]): ThresholdRange {
-  const values = [...scores.filter(isValidScore), ...thresholds.filter(isValidScore)];
-  if (values.length === 0) return { min: 0, max: 1, step: 0.001 };
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
+  const { lo, hi, count } = scoreRange([...scores, ...thresholds]);
+  if (count === 0) return { min: 0, max: 1, step: 0.001 };
   const pad = Math.max((hi - lo) * 0.15, 0.002);
   const digits = hi - lo < 0.05 ? 4 : 3;
   const unit = 10 ** -digits;

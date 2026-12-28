@@ -1,6 +1,7 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
-import type { ModelTiming, TrainingFailure } from './generated';
+import type { InspectionRefusal, ModelTiming, ModelUse, TrainingFailure } from './generated';
+import type { SingleReason, TrainingFromNothing } from './types';
 
 export type LicenceStatus = 'approved' | 'unresolved' | string;
 
@@ -36,6 +37,14 @@ export interface CatalogueModel {
    * 그때만 화면이 "서버가 정함"이라고 한다. 분할 비율은 [학습, 검증, 시험] 배열이다.
    */
   defaults?: Record<string, DefaultValue> | null;
+  /** 분류 모델만: 사전 학습 없이 시작할 때 서버가 정하는 길이 (backend/api/v2/scratch_recipe.py) */
+  fromNothing?: {
+    photos: number;
+    labels: number;
+    rounds: number;
+    batchSize: number;
+    minimumSteps: number;
+  } | null;
   typicalUse: string;
   engineAvailable: boolean;
   trainable: boolean;
@@ -63,6 +72,8 @@ export interface TrainingCatalogue {
   task: string;
   default: string;
   models: CatalogueModel[];
+  /** 후보를 정하지 않은 후보 시험을 서버가 받지 않을 때 그 까닭과 할 일 */
+  searchRefusal?: string | null;
 }
 
 /** 고급 설정. 보내는 값만 서버가 바꾸고 나머지는 기본값이다. */
@@ -102,15 +113,21 @@ export interface MetricSummary {
   correct?: number | null;
   failed?: number | null;
   wrong?: number | null;
+  /** 불량을 양품으로 오분류한 사진. 재검으로 보낸 사진도 포함한다. */
+  misclassifiedDefects?: number | null;
   /** 놓친 불량: 모델이 합격으로 볼 불량 사진 */
   missed?: number | null;
   /** 검출·분할만: 불량 위치를 찾지 못한 불량 사진 (놓친 불량과 따로 센다) */
   missedLocations?: number | null;
   falseRejects?: number | null;
   review?: number | null;
+  /** 시험 사진 기록을 다시 계산하지 못한 경우 대조하지 못한 사진 수. 이때 숫자는 저장된 기록이다. */
+  notRecomputed?: number | null;
 }
 
 export interface ModelListItem {
+  modelUse?: ModelUse | null;
+  filesUnreadable?: boolean | null;
   inputFormatBlocked?: boolean;
   id: string;
   /** 서버가 지은 표시 이름(사용자가 붙인 이름 우선, 기본은 레시피 이름과 학습 시각). 이전 서버는 없다. */
@@ -133,6 +150,11 @@ export interface ModelListItem {
   /** 후보 시험이 만든 모델이면 그 시험의 번호. validationOnly이면 검증 사진으로만 평가한 후보다. */
   searchId: string | null;
   validationOnly: boolean;
+  /** 놓친 불량으로 기록되었으나 학습 때 프로젝트에 없던 사진 수. 첫 결과에는 없고 비교와 다시 평가에는 들어간다. null: 세지 않았다 */
+  recordedMissesLeftOut?: number | null;
+  learningCheckFailed?: boolean;
+  /** 읽을 수 없는 부분이 있는 저장된 평가. 결과 화면의 unreadResults와 같다 */
+  unreadResults?: ('training' | 'reevaluation' | 'comparison')[] | null;
   /** 학습 당시 저장한 양품 역할입니다. 현재 프로젝트 설정만으로 추정하지 않습니다. */
   recordedClassificationMode?: 'sorting' | 'inspection' | null;
   /** 현재 양품 역할을 이 모델에 적용한 결과입니다. 시험 사진은 채점하지 않습니다. */
@@ -145,6 +167,8 @@ export interface ModelListItem {
   legacyModel?: boolean;
   /** 사전 학습 사용 여부와 별개로 운영 승인 기록을 확인하지 못한 경우입니다. */
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
   /** 검출·영역 분할: 사전 학습 파일을 썼는지와 쓰지 못한 이유. 이전 서버·다른 작업은 없다 */
   pretrainedWeights?: {
     used: boolean;
@@ -174,6 +198,10 @@ export interface CandidateValidation {
   sufficientLocalization?: boolean | null;
   /** 검출 박스 한도 초과로 점수를 매길 수 없던 사진 */
   failed?: number | null;
+  /** 양불 모델 비교에 쓴 학습 당시 정답에 따른 불량 사진 수 */
+  defects?: number | null;
+  /** 양품으로 오분류한 불량 사진 수. 확신도가 낮아 재검한 사진도 포함한다. */
+  misclassifiedDefects?: number | null;
   missed: number | null;
   falseRejects: number | null;
   review: number;
@@ -200,8 +228,10 @@ export interface ComparedCall {
   /** 원본 패치 모델은 후보 안의 최고 점수와 별도로 사진 점수를 기준과 비교한다. */
   patchScore?: number | null;
   patchThreshold?: number | null;
-  /** 분류가 양품인 실제 불량은 확신도가 낮아 재검을 해도 놓친 불량에 속한다. */
+  /** 저장한 판정 기준에서 자동 합격 보류 전에 합격 후보가 된 불량 */
   missed?: boolean | null;
+  /** 판정 기준과 관계없이 양품으로 오분류한 불량 */
+  misclassifiedDefect?: boolean | null;
   prediction?: string | null;
   boxes?:
     | {
@@ -260,7 +290,7 @@ export interface SearchCandidate {
 export interface SearchTimeEstimate {
   elapsedSeconds?: number | null;
   remainingSeconds?: number | null;
-  basis: 'pace' | 'history' | 'estimating' | 'finishing' | 'stopping' | 'done';
+  basis: 'pace' | 'history' | 'estimating' | 'unmeasured' | 'finishing' | 'stopping' | 'done';
   finishedCandidates?: number | null;
   totalCandidates?: number | null;
 }
@@ -280,6 +310,8 @@ export interface SearchJob {
   failure?: TrainingFailure | null;
   /** 순위는 항상 검증 사진으로만 정한다 */
   usedForSelection: boolean;
+  /** 자동 학습의 후보가 하나뿐인 까닭 (분류). 이전 기록과 다른 까닭에는 없다. */
+  singleReason?: SingleReason | null;
   /** 시작부터 지금(끝났으면 끝날 때)까지 */
   elapsedSeconds?: number | null;
   timeEstimate?: SearchTimeEstimate | null;
@@ -289,10 +321,12 @@ export interface SearchInput {
   automatic?: boolean;
   maxRuns: number;
   candidates?: AdvancedOptions[];
+  confirmations?: 'pretrained_required'[];
 }
 
 /** 학습 시작 전 점검 (POST /training/preflight). 메모리를 예약하거나 학습 작업을 만들지 않는다. */
 export interface TrainingPreflight {
+  fromNothing?: TrainingFromNothing | null;
   initializationWarning?: string | null;
   device: string;
   /**
@@ -300,6 +334,7 @@ export interface TrainingPreflight {
    * fits: 남은 메모리에 들어간다, insufficient: 들어가지 않는다 (시작하면 서버가 거절한다)
    */
   status: 'cpu' | 'not_estimated' | 'fits' | 'insufficient';
+  serverMemory?: TrainingPreflight['memory'];
   memory: {
     estimatedBytes: number;
     availableBytes: number;
@@ -311,7 +346,20 @@ export interface TrainingPreflight {
 /** 후보 한 개의 학습 시간 어림 (POST /training/estimate?validationOnly=true) */
 export interface CandidateEstimate {
   estimatedSeconds: number | null;
-  basis: object | null;
+  /** samples: 이 서버에서 같은 조건으로 끝난 학습. 다른 프로젝트의 학습이면 jobId가 null이다 */
+  basis: { samples: readonly { jobId?: string | null; seconds?: number }[] } | null;
+  /** 이 후보가 사전 학습 파일 없이 처음부터 학습할 때만: 단일 학습의 시작 전 안내와 같은 사실 */
+  fromNothing?: TrainingFromNothing | null;
+}
+
+/**
+ * 자동 학습 전체의 시간 어림 (POST /training/estimate?automaticRuns=N). 서버가 이번에 돌릴 후보를 정하고,
+ * 모든 후보에 같은 조건의 기록이 있을 때만 더한다. 하나라도 없으면 null이다.
+ */
+export interface AutomaticEstimate {
+  estimatedSeconds: number | null;
+  /** automaticRuns: 더한 후보의 수 */
+  basis: { automaticRuns: number } | null;
 }
 
 export type { ModelDescription as ModelDescriptionPatch } from './generated';

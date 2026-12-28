@@ -182,7 +182,7 @@ function RetryQueue({
   );
 }
 
-export function DeliveryFailures({
+export function useDeliveryFailures({
   projectId,
   admin,
   channel,
@@ -249,7 +249,9 @@ export function DeliveryFailures({
     !reason &&
     !(admin && retry.isError)
   )
-    return readError;
+    return readError
+      ? { title: mail.failures.unavailable, count: 1, render: () => readError }
+      : null;
   const title = failures.length
     ? copy.title
     : reason
@@ -259,74 +261,88 @@ export function DeliveryFailures({
         : pending.length
           ? copy.retrying
           : copy.title;
-  return (
-    <Card pad className="stack" role="region" aria-labelledby={heading}>
-      <h2 id={heading} className="h3">
-        {title}
-      </h2>
-      {readError}
-      {unavailable && <p className="small muted">{M.lastKnown}</p>}
-      {reason && <p className="warn">{reason}</p>}
-      <p className="small">
-        {!reason && failures.length > 0 && (admin ? copy.lead : copy.request)}{' '}
-        {!reason && pending.length > 0 && (admin ? M.check : M.report)}{' '}
-        {admin && (
-          <Link
-            className="link"
-            to={'/admin/line-keys?project=' + encodeURIComponent(projectId) + hash}
-          >
-            {copy.settings}
-          </Link>
+  return {
+    title,
+    count: failures.length + receipts.length + pending.length || 1,
+    render: (compact: boolean) => (
+      <Card
+        pad
+        className="stack"
+        role="region"
+        aria-labelledby={compact ? undefined : heading}
+        aria-label={compact ? title : undefined}
+      >
+        {!compact && (
+          <h2 id={heading} className="h3">
+            {title}
+          </h2>
         )}
-      </p>
-      {admin && retry.isError && (
-        <p role="alert">
-          {copy.retryFailed} {retry.error.message}
-        </p>
-      )}
-      {failures.map((item) => (
-        <div key={item.deliveryId} className="warn stack">
-          <p>
-            <strong>{types[item.type] ?? copy.unknown}</strong> · {copy.delivery(item.deliveryId)}
-          </p>
-          <p className="small">
-            {copy.detail(
-              formatEventTime(item.failedAt) ?? item.failedAt,
-              item.attempts,
-              Intl.DateTimeFormat().resolvedOptions().timeZone,
-            )}
-          </p>
-          {isMail && 'partial' in item && item.partial === true && (
-            <p className="small">{mail.failures.partial}</p>
-          )}
+        {readError}
+        {unavailable && <p className="small muted">{M.lastKnown}</p>}
+        {reason && <p className="warn">{reason}</p>}
+        <p className="small">
+          {!reason && failures.length > 0 && (admin ? copy.lead : copy.request)}{' '}
+          {!reason && pending.length > 0 && (admin ? M.check : M.report)}{' '}
           {admin && (
-            <div>
-              <Button
-                size="sm"
-                disabled={retry.isPending || unavailable || !!blocked}
-                onClick={() =>
-                  retry.mutate(item.deliveryId, {
-                    onSuccess: () =>
-                      setRequested((previous) => [
-                        item,
-                        ...previous.filter((r) => r.deliveryId !== item.deliveryId),
-                      ]),
-                  })
-                }
-              >
-                {copy.retry}
-              </Button>
-            </div>
+            <Link
+              className="link"
+              to={'/admin/line-keys?project=' + encodeURIComponent(projectId) + hash}
+            >
+              {copy.settings}
+            </Link>
           )}
-        </div>
-      ))}
-      {retry.isSuccess && receipts.some((item) => item.deliveryId === retry.variables) && (
-        <p role="status">{copy.queued}</p>
-      )}
-      {receipts.length > 0 && <Receipts projectId={projectId} channel={channel} items={receipts} />}
-      {pending.length > 0 && (
-        <RetryQueue items={pending} channel={channel} label={queueLabel(pending.length)} />
-      )}
-    </Card>
-  );
+        </p>
+        {admin && retry.isError && (
+          <p role="alert">
+            {copy.retryFailed} {retry.error.message}
+          </p>
+        )}
+        {failures.map((item) => (
+          <div key={item.deliveryId} className="warn stack">
+            <p>
+              <strong>{types[item.type] ?? copy.unknown}</strong> · {copy.delivery(item.deliveryId)}
+            </p>
+            <p className="small">
+              {copy.detail(
+                formatEventTime(item.failedAt) ?? item.failedAt,
+                item.attempts,
+                Intl.DateTimeFormat().resolvedOptions().timeZone,
+              )}
+            </p>
+            {isMail && 'partial' in item && item.partial === true && (
+              <p className="small">{mail.failures.partial}</p>
+            )}
+            {admin && (
+              <div>
+                <Button
+                  size="sm"
+                  disabled={retry.isPending || unavailable || !!blocked}
+                  onClick={() =>
+                    retry.mutate(item.deliveryId, {
+                      onSuccess: () =>
+                        setRequested((previous) => [
+                          item,
+                          ...previous.filter((r) => r.deliveryId !== item.deliveryId),
+                        ]),
+                    })
+                  }
+                >
+                  {copy.retry}
+                </Button>
+              </div>
+            )}
+          </div>
+        ))}
+        {retry.isSuccess && receipts.some((item) => item.deliveryId === retry.variables) && (
+          <p role="status">{copy.queued}</p>
+        )}
+        {receipts.length > 0 && (
+          <Receipts projectId={projectId} channel={channel} items={receipts} />
+        )}
+        {pending.length > 0 && (
+          <RetryQueue items={pending} channel={channel} label={queueLabel(pending.length)} />
+        )}
+      </Card>
+    ),
+  };
 }

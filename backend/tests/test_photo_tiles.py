@@ -4,6 +4,7 @@ The viewer asks for a reduced base picture, then for 1024 px tiles only where th
 Tiles must be exact crops of the upright original, outlines are drawn by the browser, and nothing may change
 the stored photo or what the model sees.
 """
+import hashlib
 import io
 import time
 
@@ -84,7 +85,7 @@ def test_tile_pyramid_is_upright_exact_and_bounded(server, monkeypatch):
 
     view = api.get(photo + "/view")
     assert view.status_code == 200, view.text
-    assert view.json() == {"width": H, "height": W, "tileSize": 1024, "maxLevel": 2, "baseLongSide": 2048}
+    assert view.json() == {"photoContent": hashlib.sha256(jpeg(source, orientation=6)).hexdigest(), "width": H, "height": W, "tileSize": 1024, "maxLevel": 2, "baseLongSide": 2048}
 
     base = decode(api.get(photo + "/view/base.jpg").content)
     assert max(base.size) == 2048 and abs(base.width / base.height - H / W) < 0.01
@@ -240,3 +241,29 @@ def test_listed_tiles_need_no_decision_read_and_keep_checks(server, monkeypatch)
     with inspection.connection(root) as db:
         db.execute("create table photos(id, result)")
     assert api.get(photo + "/view").status_code == 404
+
+
+def test_display_colour_and_old_cache(server, monkeypatch):
+    from backend.api.v2 import image_cache
+
+    _, api = server
+    source = Image.new("RGB", (256, 256), (128, 128, 128))
+    source.putpixel((128, 128), (210, 86, 128))
+    data = io.BytesIO()
+    source.save(data, "PNG")
+    photo = inspected(api, monkeypatch, data.getvalue())
+    project, jid = photo.split("/")[4:7:2]
+    for path, suffix in (("base", "base"), ("0/0/0", "0-0-0")):
+        old = f"inspection-view/{project}/{jid}/1-{suffix}-0"
+        image_cache.cached(old, lambda: b"old")
+        response = api.get(photo + f"/view/{path}.jpg")
+        assert response.content != b"old"
+        image = decode(response.content)
+        assert image.getpixel((128, 128))[0] - image.getpixel((124, 128))[0] >= 40
+
+
+def test_single_colour_pixel_survives_display_encoding():
+    source = Image.new("RGB", (256, 256), (128, 128, 128))
+    source.putpixel((128, 128), (210, 86, 128))
+    image = decode(photo_tiles._jpeg(source))
+    assert image.getpixel((128, 128))[0] - image.getpixel((124, 128))[0] >= 40

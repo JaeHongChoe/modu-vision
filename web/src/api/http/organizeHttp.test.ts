@@ -69,8 +69,8 @@ describe('자료 정리 어댑터', () => {
     expect(Object.keys(match.photos)).toEqual(['p1', 'p2', 'p3']);
     expect(match.photos.p1).toMatchObject({ file: 'p1.png', revision: 2 });
     expect(calls.map((c) => c.body)).toEqual([
-      { filter: { tags: ['긁힘'] }, cursor: null, limit: 500, withIds: true },
-      { filter: { tags: ['긁힘'] }, cursor: 'c1', limit: 500, withIds: false },
+      { order: 'name', filter: { tags: ['긁힘'] }, cursor: null, limit: 500, withIds: true },
+      { order: 'name', filter: { tags: ['긁힘'] }, cursor: 'c1', limit: 500, withIds: false },
     ]);
   });
 
@@ -87,7 +87,7 @@ describe('자료 정리 어댑터', () => {
     expect(match.ids).toEqual(['p4']);
     expect(match.photos).toEqual({});
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.body).toMatchObject({ limit: 0, withIds: true });
+    expect(calls[0]?.body).toMatchObject({ order: 'name', limit: 0, withIds: true });
   });
 
   it('편집·스냅샷·CSV는 서버가 정한 주소로 보내고 내려받은 파일 이름을 머리글에서 읽는다', async () => {
@@ -144,9 +144,9 @@ describe('자료 정리 어댑터', () => {
     ]);
     expect(await organize.binIds('p1', { q: 'a' }, 'unlabeled')).toEqual(['p9']);
     expect(calls.map((c) => c.body)).toEqual([
-      { filter: { q: 'a' }, limit: 0, bins: true },
-      { filter: { q: 'a' }, bin: '양품', cursor: null, limit: 60 },
-      { filter: { q: 'a' }, bin: '', limit: 0, withIds: true },
+      { order: 'name', filter: { q: 'a' }, limit: 0, bins: true },
+      { order: 'name', filter: { q: 'a' }, bin: '양품', cursor: null, limit: 60 },
+      { order: 'name', filter: { q: 'a' }, bin: '', limit: 0, withIds: true },
     ]);
     expect(await organize.people('p1')).toBeNull();
   });

@@ -1,7 +1,8 @@
 import { JudgeError } from './JudgeError';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { permission } from '../../messages.access';
 import { denseReading } from '../../domain/denseReading';
+import { heldReason } from '../../domain/heldReason';
 import { DenseReadingView } from './DenseReading';
 import { weak as W } from '../../messages.weak';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +26,8 @@ import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { MaskCompare, useMaskLayers, type CompareShow } from '../../components/MaskCompare';
 import { PageHeading } from '../../components/PageHeading';
+import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
+import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { record as R } from '../../messages.record';
 import { useToast } from '../../components/Toast';
@@ -44,7 +47,7 @@ import {
 import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
-import { app, common, segResult as M, verdictWord } from '../../messages';
+import { app, common, result, segResult as M, verdictWord } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
 import { MistakeNote } from '../../components/MistakeNote';
@@ -69,12 +72,16 @@ export function SegmentationReview({
   project,
   facts,
   evidence,
+  partial,
 }: {
   evidence?: Results['passEvidence'];
+  /** 저장된 평가의 일부를 읽을 수 없다 */
+  partial?: boolean;
   project: Project;
   facts: SegmentationResults;
 }) {
   usePageTitle(app.steps.result, project.name);
+  const pinned = useNamedModel();
   const dataset = useDataset(project.id, undefined, !facts.manifestDigest);
   const classes = useMemo(
     () =>
@@ -112,6 +119,7 @@ export function SegmentationReview({
       <SegmentationSummary
         project={project}
         facts={facts}
+        partial={partial}
         showLegacyBound={!evidence}
         holdReason={pass?.reason}
       />
@@ -123,6 +131,7 @@ export function SegmentationReview({
           noDefects: !!onlyGood || facts.evaluationFacts?.defects === 0,
           held,
         })}
+        holdReason={pass?.reason}
         trialOnly={serverTrialOnly(reading)}
         pretraining={reading?.pretrained}
         pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
@@ -141,7 +150,7 @@ export function SegmentationReview({
                 : missedFigure(segMissed, undefined, '장', null)
         }
       />
-      {evidence ? (
+      {pinned ? null : evidence ? (
         <PassEvidencePanel project={project} evidence={evidence} />
       ) : (
         <PassNotice facts={facts} />
@@ -151,16 +160,24 @@ export function SegmentationReview({
         <div className="s4-grid">
           <div className="stack">
             <ClassTable facts={facts} />
-            <Photos facts={facts} classes={classes} maskClasses={maskClasses} sizeOf={sizeOf} />
-          </div>
-          <div className="s4-side">
-            <PolicyCard
-              key={`${facts.modelId}:${facts.threshold}`}
-              project={project}
+            <Photos
+              projectId={project.id}
               facts={facts}
+              classes={classes}
+              maskClasses={maskClasses}
+              sizeOf={sizeOf}
             />
-            <Judge project={project} classes={classes} blocked={forbidden} />
           </div>
+          {!pinned && (
+            <div className="s4-side">
+              <PolicyCard
+                key={`${facts.modelId}:${facts.threshold}`}
+                project={project}
+                facts={facts}
+              />
+              <Judge project={project} classes={classes} blocked={forbidden} />
+            </div>
+          )}
         </div>
       </Fold>
       <ApplyBar
@@ -201,6 +218,7 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
     validationGood: facts.recallFirstSorting?.good,
     pretrainedWeights: facts.pretrainedWeights,
     pretrainedRequired: facts.pretrainedRequired,
+    inspectionRefusal: facts.inspectionRefusal,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
@@ -215,12 +233,14 @@ export function SegmentationSummary({
   embedded = false,
   project,
   facts,
+  partial = false,
   showLegacyBound,
   holdReason,
 }: {
   project: Project;
   facts: SegmentationResults;
   embedded?: boolean;
+  partial?: boolean;
   showLegacyBound: boolean;
   /** 자동 합격 근거의 보류 사유. insufficient_localization이면 서버가 위치 부족을 판단했다 */
   holdReason?: string | null;
@@ -316,7 +336,10 @@ export function SegmentationSummary({
             <p className="eyebrow">
               {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
             </p>
-            <PageHeading>{headline}</PageHeading>
+            <PageHeading>
+              {partial && result.readableOnly}
+              {headline}
+            </PageHeading>
           </>
         )}
         {!w && facts.recallFirstSorting && (
@@ -487,16 +510,20 @@ function photoOf(p: SegmentationPhoto): Photo {
 }
 
 function Photos({
+  projectId,
   facts,
   classes,
   maskClasses,
   sizeOf,
 }: {
+  projectId: string;
   facts: SegmentationResults;
   classes: readonly string[];
   maskClasses: (p: SegmentationPhoto) => string[];
   sizeOf: (p: SegmentationPhoto) => { width: number; height: number } | undefined;
 }) {
+  const pinned = useNamedModel();
+  const { latest } = useLabelRequests(projectId);
   const groups = groupSegmentationPhotos(facts.photos);
   const flat = groups.flatMap((g) => g.items);
   const testCount = flat.filter((p) => p.split === 'test').length;
@@ -539,6 +566,7 @@ function Photos({
           group={g}
           startIndex={((index += g.items.length), index - g.items.length)}
           shown={shown}
+          requests={latest}
           onZoom={(p) => setZoom(flat.indexOf(p))}
         />
       ))}
@@ -558,27 +586,36 @@ function Photos({
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} />}
           controls={(_, ready) => (
-            <CompareControls
-              hasMask={Boolean(row.maskUrl)}
-              legacy={legacy}
-              classColors={classColors}
-              onClassColors={setClassColors}
-              ready={ready}
-              noAreas={
-                row.defective === false &&
-                row.score === 0 &&
-                row.foundRegions?.length === 0 &&
-                row.falseRegions.length === 0 &&
-                row.missedRegions.length === 0
-              }
-              notice={ready ? layers.notice : null}
-              hasPrediction={Boolean(row.predictionUrl)}
-              hasFound={Boolean(row.foundRegions)}
-              show={show}
-              opacity={opacity}
-              onShow={setShow}
-              onOpacity={setOpacity}
-            />
+            <>
+              {!pinned && (
+                <PhotoLabelRequest
+                  projectId={projectId}
+                  photoId={row.photoId}
+                  mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
+                />
+              )}
+              <CompareControls
+                hasMask={Boolean(row.maskUrl)}
+                legacy={legacy}
+                classColors={classColors}
+                onClassColors={setClassColors}
+                ready={ready}
+                noAreas={
+                  row.defective === false &&
+                  row.score === 0 &&
+                  row.foundRegions?.length === 0 &&
+                  row.falseRegions.length === 0 &&
+                  row.missedRegions.length === 0
+                }
+                notice={ready ? layers.notice : null}
+                hasPrediction={Boolean(row.predictionUrl)}
+                hasFound={Boolean(row.foundRegions)}
+                show={show}
+                opacity={opacity}
+                onShow={setShow}
+                onOpacity={setOpacity}
+              />
+            </>
           )}
           image={(photo) => {
             const p = row;
@@ -609,9 +646,11 @@ function PhotoGroup({
   group,
   startIndex,
   shown,
+  requests,
   onZoom,
 }: {
   group: SegmentationGroup;
+  requests: ReadonlyMap<string, LabelRequestView>;
   startIndex: number;
   shown: number;
   onZoom: (p: SegmentationPhoto) => void;
@@ -670,6 +709,7 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} />
+                <PhotoRequestState request={requests.get(p.photoId)} />
               </div>
             </article>
           );
@@ -860,7 +900,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
   const manage = project.access?.actions.includes('manage') ?? true;
   const busy = !manage || save.isPending || project.status === 'training';
   const wider = reviewFloor(t) > reviewFloor(current);
-  const revokes = project.passEvidence?.passCriterion?.exceptionEnabled;
   const submit = () => {
     if (busy || !changed) return;
     save.mutate(t, {
@@ -904,11 +943,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           : M.policyPreviewNone}
         {c.missedDefects > 0 && <strong> {M.policyRisk}</strong>}
       </p>
-      {changed && revokes && (
-        <p className="small" role="note">
-          {common.revokePassException}
-        </p>
-      )}
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -918,7 +952,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           c.missedDefects > 0
             ? M.policyPreview(c.split, c.defects, c.missedDefects, c.good, c.flaggedGood)
             : '',
-          revokes ? common.revokePassException : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -931,7 +964,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           size="sm"
           variant="primary"
           disabled={!changed || busy}
-          onClick={() => (wider || c.missedDefects > 0 || revokes ? setConfirm(true) : submit())}
+          onClick={() => (wider || c.missedDefects > 0 ? setConfirm(true) : submit())}
         >
           {M.policySave}
         </Button>
@@ -1062,6 +1095,7 @@ function JudgeResultView({
             {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
           </p>
         )}
+        {heldReason(p.reason) && <p className="small">{heldReason(p.reason)}</p>}
         <JudgmentNotice judged={result} project={project} blocked={blocked} />
       </div>
       <JudgmentPhoto
