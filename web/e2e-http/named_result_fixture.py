@@ -8,7 +8,7 @@ import sys
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import store
 from backend.tests.model_fixture import write_model
-from .evaluation_fixture import MODEL, PEER
+from .evaluation_fixture import MODEL, PEER, record_files, save_scores
 from .model_use_fixture import seed
 
 
@@ -18,7 +18,7 @@ def pair(directory, changed=False):
     project = _load_project_unfenced(folder)
     root = Path(project["models_dir"]) / PEER
     write_model(root, classes=["OK", "NG"], passGate=dict(cutoff=.6, normalClass="OK"))
-    (root / "validation_scores.json").write_text(json.dumps([["OK", "OK", .99], ["NG", "NG", .99]]))
+    save_scores(root, [["OK", "OK", .99], ["NG", "NG", .99]])
     with store.transaction(project) as state:
         state["jobs"][MODEL]["speed"] = "precise"
         older = deepcopy(state["jobs"][MODEL])
@@ -42,6 +42,7 @@ def pair(directory, changed=False):
             state["photos"]["p_" + "f" * 32] = added
             # Only the operating model has seen the additional photo.
             older["manifestDigest"] = model_manifests.freeze(project, state, {})
+    record_files(project, PEER)
     return dict(pid=pid, active=PEER, latest=MODEL, photo=row["photoId"])
 
 

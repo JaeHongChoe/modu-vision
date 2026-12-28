@@ -40,10 +40,16 @@ for (const [width, height] of [
         await expect(dialog.getByTestId('designation-daily')).toContainText('95% 범위');
         await expect(dialog.getByTestId('designation-daily')).not.toContainText('약 500장');
       }
-      if (code === 'not_usable')
+      if (code === 'not_usable') {
         await expect(dialog.getByTestId('designation-daily')).toContainText(
           '양품을 가리지 못합니다',
         );
+        const warning = dialog.locator('.dd-verdict');
+        await expect(warning).toContainText(use.sentence);
+        expect((await warning.innerText()).match(/지정하려면 사유를 적으십시오\./g)).toHaveLength(1);
+        await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toBeVisible();
+        await expect(dialog.getByRole('button', { name: '운영 모델로 지정' })).toBeDisabled();
+      }
       await capture('dialog');
       await page.goto(`/p/${id}/result`);
       const strip = page.getByTestId('decision-strip');

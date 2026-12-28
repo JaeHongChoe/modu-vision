@@ -391,7 +391,7 @@ function Body({
     ? refusal
     : unsuitable
       ? use?.code === 'not_usable'
-        ? M.dialog.unsuitableReason
+        ? null
         : M.dialog.unsuitable
       : sortOnlyWarning
         ? blocked
@@ -416,7 +416,7 @@ function Body({
                   ? filesChangedText
                   : heldOut
                 : notUpright && reevaluate
-                  ? `${record.reevaluateWhy(reevaluate)} ${M.dialog.notUprightReason}`
+                  ? record.reevaluateWhy(reevaluate)
                   : filesWarning && files
                     ? record.evaluationFiles(files)
                     : preview.warning === 'no_defect_comparison'

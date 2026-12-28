@@ -11,7 +11,7 @@ from backend.api.v2 import model_manifests, store
 from backend.main import create_app
 from backend.tests.model_fixture import write_model
 from backend.tests.stored_result_models import DEFECTS, pictures
-from .evaluation_fixture import MODEL
+from .evaluation_fixture import MODEL, record_files, save_scores
 
 
 def seed(directory, good, defects, missed, rejected):
@@ -26,7 +26,7 @@ def seed(directory, good, defects, missed, rejected):
     ids = pictures(project, "classification")
     root = Path(project["models_dir"]) / MODEL
     write_model(root, classes=["OK", "NG"], passGate=dict(cutoff=.6, normalClass="OK"))
-    (root / "validation_scores.json").write_text(json.dumps([["OK", "OK", .99], ["NG", "NG", .99]]))
+    save_scores(root, [["OK", "OK", .99], ["NG", "NG", .99]])
     with store.transaction(project) as state:
         selected = ids[:defects] + ids[DEFECTS:DEFECTS+good]
         rows = []
@@ -41,11 +41,12 @@ def seed(directory, good, defects, missed, rejected):
             rows.append(dict(photoId=key, name=photo["name"], truth=photo["label"], prediction=pred, confidence=.99))
         mistakes = [dict(r, summary="시험 사진입니다.") for r in rows if r["truth"] != r["prediction"]]
         evaluation = dict(split="test", usedForSelection=False, total=len(rows), correct=len(rows)-len(mistakes),
-                          predictionRows=rows, mistakes=mistakes, evaluatedAt="2026-12-12T00:00:00+00:00",
+                          readUpright=True, predictionRows=rows, mistakes=mistakes, evaluatedAt="2026-12-12T00:00:00+00:00",
                           confusion=dict(labels=["OK", "NG"], cells=[[good-rejected, rejected], [missed, defects-missed]]))
         store.add_job(state, MODEL, "training", last_state="done", evaluation=evaluation,
                       splitCounts=dict(train=len(ids)-len(rows), val=0, test=len(rows)),
                       manifestDigest=model_manifests.freeze(project, state, {}))
+    record_files(project, MODEL)
     return pid
 
 

@@ -197,8 +197,7 @@ export const operation = {
     reasonHint: '지정한 사람과 시각, 사유를 지정 이력에 남깁니다.',
     staleHint: '입력한 사유는 저장하지 않았습니다.',
     blockedHint: '지정할 수 없는 모델은 사유를 입력하거나 저장할 수 없습니다.',
-    unsuitable: '평가 결과가 검사에 부적합합니다. 지금 지정하려면 사유를 적으십시오.',
-    unsuitableReason: '지금 지정하려면 사유를 적으십시오.',
+    unsuitable: '평가 결과가 검사에 부적합합니다.',
     discardReason: '지정 사유를 지우고 창을 닫으시겠습니까?',
     reasonLost: '창을 닫으면 입력한 사유가 사라집니다.',
     keepReason: '계속 작성',
@@ -253,7 +252,6 @@ export const operation = {
       (earlier ? '표시한 평가는 바뀌기 전 파일의 결과입니다. ' : '') +
       '다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다.',
     notUprightTitle: '다시 평가가 필요한 모델입니다',
-    notUprightReason: '지금 지정하려면 사유를 적으십시오.',
     confirm: '운영 모델로 지정',
     confirmRollback: '이전 모델로 되돌리기',
     confirming: '지정하는 중…',

@@ -53,7 +53,7 @@ def record_files(project, model):
 def evaluation(method, cohort, model=MODEL):
     defects = int(cohort != "unmeasured")
     misses = int(cohort in ("missed", "legacy"))
-    if method == "segmentation" and misses:
+    if method in ("detection", "segmentation") and misses:
         # One miss in four: a model that locates a defect in fewer than 70 % of the defect photos is not designated.
         defects = 4
     total = max(2, defects + 1)
@@ -64,10 +64,10 @@ def evaluation(method, cohort, model=MODEL):
         cells[0][0], cells[1][0], cells[1][1] = 2-defects, misses, defects-misses
         return dict(result, readUpright=True, **classified(labels, cells, "val"))
     if method == "detection":
-        return dict(result, totalPhotos=2, defectivePhotos=defects, mistakes=[lost_box("photo-0")] * misses,
+        return dict(result, totalPhotos=total, defectivePhotos=defects, mistakes=[lost_box("photo-0")] * misses,
                     photosWithMatchedDefect=defects-misses,
                     perClass={"scratch": dict(found=defects-misses, missed=misses, false=0)})
-    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i >= max(defects, 1) else .2 if i < misses else .8,
+    rows = [dict(photoId=f"photo-{i}", name=f"sample-{i}.png", split="val", score=.1 if i >= defects else .2 if i < misses else .8,
                  defective=i < defects, label="defect" if i < defects else "good",
                  verdict="REVIEW", verdictAtThreshold="NG" if misses <= i < defects else "OK",
                  perClass={}, missedRegions=[], falseRegions=[], originalUrl=None, heatmapUrl=None, polygons=[])
@@ -77,9 +77,7 @@ def evaluation(method, cohort, model=MODEL):
         # including explicit zeroes on good photos, and the recorded split sizes.
         for row in rows:
             target, hit = row["defective"], row["verdictAtThreshold"] == "NG"
-            row["perClass"] = {"scratch": dict(found=int(target and hit), missed=int(target and not hit), false=0)}
-            if not target:
-                row["score"] = .1
+            row.update(found_or_lost(target, not hit))
         return dict(result, photos=rows, threshold=.5, splitCounts={"val": len(rows), "test": 0},
                     validationRecall={"photo": {"total": defects, "hit": defects-misses}},
                     perClass={"scratch": dict(found=defects-misses, missed=misses, false=0, pixelIoU=None)}, passEvidence=dict(allowAutomaticPass=False,
