@@ -6,10 +6,14 @@ import {
   type ModelTiming,
   type Project,
 } from '../../api';
+import type { InspectionTime } from '../../api/generated';
+import { sfTrain as SF } from '../../messages.sfTrain';
 import { Button } from '../../components/Button';
 import { useToast } from '../../components/Toast';
 import { formatDateTime } from '../../domain/format';
 import { timing as T } from '../../messages.timing';
+import { lineResponse as L } from '../../messages.lineResponse';
+import { LineResponseLink } from '../operation/LineResponseScreen';
 import '../../styles/curves.css';
 
 /** 작업 권한(학습·모델 지정)이 있는 사람만 다시 잰다 */
@@ -39,14 +43,30 @@ export function TimingCell({
 }
 
 /** 잰 기록의 모든 조건 */
-export function TimingFacts({ timing }: { timing: ModelTiming }) {
+export function TimingFacts({
+  timing,
+  recent,
+}: {
+  timing: ModelTiming;
+  recent?: InspectionTime[];
+}) {
   return (
     <>
       <dl className="timing-facts">
         <dt>{T.median}</dt>
         <dd>
-          <b>{T.ms(timing.medianMs)}</b>
+          <b>{T.ms(timing.medianMs)}</b> <span className="small muted">{SF.leftOut}</span>
         </dd>
+        {!!recent?.length && (
+          <>
+            <dt>{T.recent}</dt>
+            <dd>
+              {recent.map((run, i) => (
+                <div key={i}>{T.inspection(run)}</div>
+              ))}
+            </dd>
+          </>
+        )}
         <dt>{T.p95}</dt>
         <dd>
           {T.ms(timing.p95Ms)} <span className="small muted">{T.p95Hint}</span>
@@ -121,7 +141,12 @@ export function ModelTimingDetails({
       {lead && data?.timing && <p className="small muted">{lead}</p>}
       {status.isError && <p className="small form-error">{T.loadFailed}</p>}
       {data?.timing ? (
-        <TimingFacts timing={data.timing} />
+        <>
+          <TimingFacts timing={data.timing} recent={data.recentInspections} />
+          <p className="small muted">
+            {L.fromModel} <LineResponseLink projectId={project.id} />
+          </p>
+        </>
       ) : data && !busy ? (
         <p className="small muted">
           {data.reason === 'not_supported'

@@ -171,7 +171,7 @@ for (const role of [
       }
       if (role === 'viewer' || role === 'labeller') {
         const screen = person.locator('.op-overview');
-        await expect(screen).toContainText('검사 기록과 남은 재검 수를 볼 수 있습니다.');
+        await expect(screen).toContainText('검사 기록과 확인 대기 장수를 볼 수 있습니다.');
         await expect(screen).not.toContainText('재검할 사진을 확인할 수 있습니다');
         expect(effective.actions).toContain('read');
         expect(effective.actions).not.toContain('inspect');
@@ -201,7 +201,7 @@ for (const role of [
           await expect(todo).toContainText('현재 역할로는 판정을 확정할 수 없습니다.');
           await expect(todo.getByRole('button', { name: /확인 시작/ })).toHaveCount(0);
           const link = todo.getByRole('link', {
-            name: trial ? '재검이 남은 최근 시험 검사 보기' : '재검이 남은 최근 운영 검사 보기',
+            name: trial ? '재검이 남은 최근 비운영 검사 보기' : '재검이 남은 최근 운영 검사 보기',
             exact: true,
           });
           await expect(link).toBeVisible();
@@ -278,19 +278,22 @@ for (const role of [
       await person.unroute(models);
       if (role === 'owner') {
         await person.goto(`/p/${id}/settings`);
-        await person.locator('summary').filter({ hasText: '웹훅과 메일 알림' }).click();
-        await expect(person.getByRole('heading', { name: '메일 알림', exact: true })).toBeVisible();
         const card = person
           .locator('details')
-          .filter({ has: person.locator('summary').filter({ hasText: '현장 연결' }) });
-        await card.locator('summary').click();
-        await expect(card.getByRole('table')).toBeVisible();
+          .filter({ has: person.locator('summary').filter({ hasText: '라인 연동' }) });
+        await card.locator(':scope > summary').click();
+        await expect(card.getByRole('table').first()).toBeVisible();
         await expect(card).not.toContainText('관리 화면에서');
-        const jump = card.getByRole('link', { name: '라인 키와 알림 설정' });
+        await expect(card.getByRole('heading', { name: '통보(메일)', exact: true })).toBeVisible();
+        const jump = card.getByRole('link', { name: '라인 키', exact: true });
         await jump.click();
         await expect(person.locator('#line-key-title')).toBeFocused();
         await expect(person.locator('#line-key-title')).toBeInViewport();
-        const line = card.getByRole('row').filter({ hasText: '라인 키' });
+        const line = card
+          .getByRole('table')
+          .first()
+          .getByRole('row')
+          .filter({ hasText: '라인 키' });
         await expect(line).toContainText('없음');
         await person.getByLabel('라인 키 이름', { exact: true }).fill('입고 카메라');
         await person.getByRole('button', { name: '키 발급', exact: true }).click();
@@ -509,14 +512,23 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await quality.audit.fill('90');
     await quality.save.click();
     await expect(quality.card).toContainText('저장했습니다: 표본 확인 비율.');
-    await admin.miss.fill('10');
+    // 기본값 5%보다 느슨한 목표는 입력에서 막히므로 더 엄격한 2%로 충돌을 만든다.
+    await admin.miss.fill('2');
     await admin.audit.fill('20');
-    const blocked = page.waitForResponse((r) => r.status() === 409 && r.url().includes(path));
+    await expect(admin.save).toBeEnabled();
+    const blocked = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith('/api/v2' + path),
+    );
     await admin.save.click();
-    await blocked;
+    const response = await blocked;
+    expect(response.status()).toBe(409);
+    expect(response.request().postDataJSON()).toMatchObject({
+      missRateTarget: 0.02,
+      fieldSettings: { fieldAuditPercent: 20, expected: { fieldAuditPercent: 5 } },
+    });
     expect((await send(page, path)).value.missRateTarget).toBe(0.05);
     expect((await send(page, path + '/review/field-settings')).value.fieldAuditPercent).toBe(90);
-    await expect(admin.miss).toHaveValue('10');
+    await expect(admin.miss).toHaveValue('2');
     await expect(admin.audit).toHaveValue('20');
     await expect(admin.save).toBeDisabled();
     const refresh = admin.card.getByRole('button', { name: '입력을 지우고 현재 기준 불러오기' });
@@ -525,7 +537,7 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await expect(admin.card).toContainText(
       '현재 기준을 불러오지 못했습니다. 입력은 그대로 남아 있습니다.',
     );
-    await expect(admin.miss).toHaveValue('10');
+    await expect(admin.miss).toHaveValue('2');
     await expect(admin.audit).toHaveValue('20');
     await expect(admin.save).toBeDisabled();
     await refresh.click();
@@ -569,7 +581,7 @@ test('표본 설정을 불러오지 못하면 목표를 보존하고 설정 카�
   await expect(save).toBeEnabled();
 });
 
-test('현장 연결에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
+test('라인 연동에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
   page,
 }) => {
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
@@ -590,9 +602,9 @@ test('현장 연결에서 열던 프로젝트를 관리 화면으로 넘기고 �
   await page.goto(`/p/${id}/settings`);
   const card = page
     .locator('details')
-    .filter({ has: page.locator('summary').filter({ hasText: '현장 연결' }) });
-  await card.locator('summary').click();
-  await expect(card.getByRole('alert')).toContainText('현장 연결 상태를 읽지 못했습니다.');
+    .filter({ has: page.locator('summary').filter({ hasText: '라인 연동' }) });
+  await card.locator(':scope > summary').click();
+  await expect(card.getByRole('alert')).toContainText('라인 연동 상태를 읽지 못했습니다.');
   await expect(card.getByRole('table')).toHaveCount(0);
   await page.unroute(path);
   await card.getByRole('button', { name: '다시 시도' }).click();
