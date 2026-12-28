@@ -1,5 +1,6 @@
 """Independent checks of the copy folders. A setup error must never count as a reproduced finding."""
 import json
+import os
 import sqlite3
 from contextlib import closing
 from threading import Event
@@ -334,15 +335,16 @@ def test_premerge_pass_folder_identity(sorted_pass):
 @pytest.mark.parametrize("kind", ["watch", "export"])
 def test_unbounded_rename_under_project_lock(line, monkeypatch, kind):
     api, project, run, share, _, _ = line
-    call = "replace" if kind == "watch" else "rename"
-    rename, owned = getattr(os, call), []
+    module, call = (copies, "_rename") if kind == "watch" else (os, "rename")
+    rename, owned = getattr(module, call), []
 
-    def observe(src, dst, **kw):
+    def observe(src, *args, **kw):
+        dst = args[1 if kind == "watch" else 0]
         if str(src).startswith(".") and (str(dst).endswith("part.png") or "_복사 " in str(dst)):
             owned.append(store.project_lock(project)._is_owned())
-        return rename(src, dst, **kw)
+        return rename(src, *args, **kw)
 
-    monkeypatch.setattr(os, call, observe)
+    monkeypatch.setattr(module, call, observe)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0])
     if kind == "export":

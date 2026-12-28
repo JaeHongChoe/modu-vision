@@ -195,16 +195,17 @@ def test_a_decision_is_stored_while_the_folder_does_not_take_a_new_copy(line, mo
     api, project, run, share, *_ = line
     first = deliver(share)
     monkeypatch.setattr(copies, "LOCKED_SECONDS", .3)
-    call = "replace" if kind == "watch" else "rename"
-    original, began, answer = getattr(os, call), Event(), Event()
+    module, call = (copies, "_rename") if kind == "watch" else (os, "rename")
+    original, began, answer = getattr(module, call), Event(), Event()
 
-    def silent(src, dst, **kw):
+    def silent(src, *args, **kw):
+        dst = args[1 if kind == "watch" else 0]
         if str(src).startswith(".") and (str(dst).endswith("next.png") or "_복사 " in str(dst)):
             began.set()
             assert answer.wait(60)
-        return original(src, dst, **kw)
+        return original(src, *args, **kw)
 
-    monkeypatch.setattr(os, call, silent)
+    monkeypatch.setattr(module, call, silent)
     replies = []
     if kind == "watch":
         (share / "in" / "next.png").write_bytes(shade(210))
@@ -392,7 +393,7 @@ def test_a_staged_copy_whose_inspection_could_not_be_read_is_still_known_as_neve
         raise sqlite3.DatabaseError("damaged")
 
     with monkeypatch.context() as patch:
-        patch.setattr(copies, "_no_receipt", damaged)
+        patch.setattr(copies, "receipts", damaged)
         for _ in range(2):
             again(project)
             assert copies.issues(project)["waiting"] == 1

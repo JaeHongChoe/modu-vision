@@ -38,7 +38,7 @@ def stop_at_the_rename(api, run, monkeypatch, *, before):
     with monkeypatch.context() as patch:
         patch.setattr(inspection.os, "rename", stopped)
         patch.setattr(inspection, "_publication_stopped", lambda *args: None)
-        patch.setattr(inspection.shutil, "rmtree", lambda *args, **kwargs: None)   # a stop leaves the staged folder as well
+        patch.setattr(live_copies, "not_published", lambda *args, **kwargs: None)   # a stop leaves the staged folder as well
         try:
             api.post(run + "/copy", json={"folder": "sorted"})
         except OSError:

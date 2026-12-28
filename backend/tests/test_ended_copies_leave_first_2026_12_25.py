@@ -110,7 +110,9 @@ def test_every_file_is_out_before_one_is_read_or_recorded(floor, monkeypatch):
     # What a stop from here on needs was on the disk before the first rename, for all of them.
     assert planned == [(f"{REVIEW}/{path.name}", None) for path in floor.files]
     assert floor.lies() == {PASS: [], REJECT: [], REVIEW: [path.name for path in floor.files]}
-    assert floor.labels() == ([REVIEW] * PARTS,) * 2 and floor.told() == []
+    assert floor.labels() == ([REVIEW] * PARTS,) * 2
+    assert floor.told() == ([] if same else [("noted", REVIEW)])
+    assert (floor.root / REVIEW / mine.name).read_bytes() == (others if same else shade(12))
     assert floor.queue("state", "leaves", "leftAt") == [("moved", None, None)] * PARTS
 
 

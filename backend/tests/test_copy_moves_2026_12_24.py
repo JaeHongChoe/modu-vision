@@ -656,7 +656,7 @@ def test_the_line_of_a_file_that_was_saved_during_the_move(floor, monkeypatch, k
 
 
 @pytest.mark.parametrize("kind", ["watch", "sorted"])
-@pytest.mark.parametrize("folder", ["the same", "another"])
+@pytest.mark.parametrize("folder", ["the same", "another", "without records"])
 def test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there(floor, kind, folder):  # noqa: F811
     part = floor.copied(kind)
     floor.say(part, "OK")
@@ -668,6 +668,8 @@ def test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there(floo
         copy.parent.mkdir(parents=True)
     else:
         copy.rename(floor.out / "taken")
+        if folder == "without records":
+            (store.v2_dir(floor.project).parent.parent.parent / copy_records.FILE).unlink()
     copy.write_bytes(MINE)
     reject.parent.mkdir(exist_ok=True)
     reject.write_bytes(body)
@@ -679,6 +681,13 @@ def test_a_reject_is_named_in_the_pass_folder_while_another_file_lies_there(floo
             assert (foreign["state"], foreign["place"]) == (live.FOREIGN, PASS) and foreign["finding"]
             assert item.get("place") is None and item["folderChanged"]
             assert (item["state"], item["target"], item["reason"]) == ("waiting", REJECT, live.OTHER_FOLDER)
+        elif folder == "the same":
+            item, = items(floor)
+            assert (item["state"], item["place"], item["other"]) == (live.REPLACED, REJECT, copy.name)
+            assert not copy.exists() and (floor.out / item["file"]).read_bytes() == MINE
+            assert reject.read_bytes() == body
+            round_of_the_loop(floor)
+            continue
         else:
             item, = items(floor)
             assert (item["place"], item["target"], item["reason"]) == (PASS, REJECT, live.NO_PROOF)

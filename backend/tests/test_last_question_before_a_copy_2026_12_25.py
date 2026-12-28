@@ -283,7 +283,7 @@ def test_a_rename_into_the_pass_folder_that_nobody_asked_for_is_not_made(tmp_pat
             copies._into(fd, "a.png", [copies.REVIEW], copies.PASS)
     finally:
         os.close(fd)
-    assert (tmp_path / copies.REVIEW / "a.png").exists() and not list((tmp_path / copies.PASS).iterdir())
+    assert (tmp_path / copies.REVIEW / "a.png").exists() and not (tmp_path / copies.PASS).exists()
 
 
 def test_the_question_of_one_move_is_gone_after_it(sorted_pass, monkeypatch):  # noqa: F811

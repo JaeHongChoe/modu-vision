@@ -706,11 +706,11 @@ def _settle_plan(project, db, root, copy, found, *, passed=None):
         db.execute(f"delete from mes.live_copy_returns where {_ROW}", (run, pid, copy["snapshot"]))
         _unplan(db, root, pid, copy["stage"])
         return False
+    if passed is not False:
+        _cannot_tell(project, db, copy)
     if root is not None and not copy["snapshot"]:   # the watch is done with this photo; the staged name beside the mark says that there is no receipt
         run_columns(db)
         db.execute("update main.snapshots set copied=1 where pid=? and copiedStage is ?", (pid, copy["stage"]))
-    if passed is not False:
-        _cannot_tell(project, db, copy)
     return False
 
 
@@ -1941,23 +1941,6 @@ class _NotFlushed(OSError):
         self.folder = folder
 
 
-def _same_photo(one, other, name, called=None):
-    """Are the files of this name (in the second folder ``called``) in two folders the same file, or two with the same bytes?
-    What cannot be read is not."""
-    def of(directory, name):
-        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory), "rb") as stream:
-            return stat.S_ISREG(os.fstat(stream.fileno()).st_mode) and file_digest(stream, "sha256").hexdigest()
-
-    called = called or name
-    first, second = _entry(one, name), _entry(other, called)
-    if first is None or second is None or os.path.samestat(first, second):
-        return True   # nothing would be lost
-    try:
-        return first.st_size == second.st_size and bool(found := of(one, name)) and found == of(other, called)
-    except OSError:
-        return False
-
-
 def _other_name(directory, name, place, *, there=False):
     """A free name for a file from the folder ``place`` whose own name another file has. The number of its inspection
     and photo stays in front. ``there``: the last such name that a file has already, or None."""
@@ -2172,7 +2155,8 @@ def _give(place, name, source, dest):
             return new, None
     for _ in range(5) if place == PASS else ():
         try:
-            return (free := _free_name(name, dest)), _rename(name, source, free, dest, file)
+            free = _other_name(dest, name, PASS) if getattr(_question, "copy", None) is place.copy else _free_name(name, dest)
+            return free, _rename(name, source, free, dest, file)
         except FileExistsError:
             continue
     return None, None
@@ -2286,18 +2270,21 @@ class _Copy:
     inspection keeps. Every answer about a folder is about one file, which is held open from the first question to the end
     of the move (``file``, ``close``)."""
 
-    def __init__(self, project, row, registered, output, parent, within, name):
+    def __init__(self, project, row, registered, output, parent, within, name, *, previous=None):
         from . import inspection
 
         self.data, self.registered, self.output, self.parent = _data(project), registered, output, parent
         self.within, self.name, self.given_up, self.files = within, name, row.get("given_up"), {}
-        self._read_records()
+        self._read_records(previous)
         self.photo = None
         if row.get("run") and row.get("pid") is not None and plain(str(row["run"])):
             self.photo = inspection.home(project) / row["run"] / str(row["pid"])
 
-    def _read_records(self):
-        self.records = copy_records.written_to(self.data, self.registered, [self.path(folder) for folder in FOLDERS])
+    def _read_records(self, previous=None):
+        paths = [self.path(folder) for folder in FOLDERS]
+        if previous:
+            paths.append(previous)
+        self.records = copy_records.written_to(self.data, self.registered, paths)
         root = os.fstat(self.output)
         # Of the folder with the same number, and of those the ones on the same device. A network drive can get a new
         # device each time it is connected, and the top of every drive has the same number: there the file itself has to
@@ -2740,7 +2727,7 @@ def _release(project, row):
     _in_time(row.get("open") or row["folder"], back, MOVE_SECONDS)
 
 
-def _clear_stage(output, stage, planned, seconds=MOVE_SECONDS / 2):
+def _clear_stage(output, stage, planned, seconds=MOVE_SECONDS / 2, *, keep_root=False):
     """Take away what the server had prepared: the ``planned`` files ``(verdict folder, name, stored photo)`` whose bytes
     are those of their photo, and the folders that are empty then. Is the whole folder gone? A file in this folder with the
     name and the bytes of the plan is the server's, whoever wrote it last; anything else is somebody's.
@@ -2772,6 +2759,9 @@ def _clear_stage(output, stage, planned, seconds=MOVE_SECONDS / 2):
             finally:
                 os.close(source)
             _remove_empty(label, folder)
+        if keep_root:
+            # The empty folder proves cancellation even when the inspection cannot record it yet.
+            return not os.listdir(folder)
     finally:
         os.close(folder)
     return _remove_empty(stage, output)
@@ -2801,13 +2791,24 @@ def _remove_empty(name, parent):
         raise
 
 
+def _named_pass(row, name, inside):
+    """The recorded name in the original pass folder may be withdrawn, never deleted or published on name alone.
+    The caller checks the registered output, excludes other inspections' copies and asks for the writing record.
+    A watch file found by the inspection number at startup is reported separately (see _taken_out).
+    """
+    if row.get("label") != PASS or not row.get("published") or _same_folder(row.get("inside"), inside) not in ("same", "inode"):
+        return False
+    return name.startswith(f"{row['pid']}-" if row.get("snapshot") else f"{row['run']}-{row['pid']}-")
+
+
 def _into(parent, name, places, target):
     """Move the open files that were compared. A collision is reported through the existing findings."""
     copy = _question.copy
     held = getattr(_question, "held", None)
     sources = ([Here.of(held.place, copy, held)] if held else
                [Here.of(place, copy) for place in places if place != target and
-                (copy.leaves(place) if place == PASS else copy.proven(place))])
+                ((getattr(_question, "named", False) and copy._stat(place) is not None or copy.leaves(place))
+                 if place == PASS else copy.proven(place))])
     if not sources:
         # Somebody else's file says nothing about a move and must not change the list or the receipt.
         return FAILED, NO_PROOF, None, {}
@@ -3001,6 +3002,9 @@ def _move(project, row, known_pass):
                         return FAILED, RELEASED, None  # released while the folder did not answer
                     if target == PASS:
                         _question.last = partial(may_appear, output, opened, row["rests"])
+                    elif original and PASS in places:
+                        _question.named = (bool(proof.near) and getattr(opened, "mark", None) == "confirmed"
+                                           and _named_pass(row, name, _inside(output, row, PASS)))
                     try:
                         *moved, names = _into(fd, name, places, target)
                     finally:
@@ -3206,10 +3210,23 @@ def _went_out(project, row, output, fd, name, *, flushed=False):
             goes = _other_name(directory, name, PASS, there=True)
             if goes is None:
                 return None
-        if goes != name and _entry(directory, name) is None:
-            _rename(goes, directory, name, directory)   # one file with the bytes of both, as ``_into``
-            copy_records.renamed(folder, goes, folder, name)
-            goes, flushed = name, False
+        if goes != name:
+            # The recorder can still know the copy under its old name. A stop after withdrawal
+            # is no permission to remove a namesake. Keep the file that was already at the destination.
+            within = row["snapshot"] + "/" if row["snapshot"] else ""
+            registered, _ = copy_records.current_output()
+            with closing(_Copy(project, row, registered, output, fd, within, goes, previous=f"{within}{PASS}/{name}")) as proof:
+                before = proof._stat(folder)
+                if before and proof.proven(folder):
+                    file = proof.file(folder)
+                    if _entry(directory, name) is None:
+                        _rename(goes, directory, name, directory, file)
+                        copy_records.renamed(folder, goes, folder, name)
+                        goes, flushed = name, False
+                    elif _same_bytes(file, name, directory) and _unchanged(before, os.fstat(file), read=True):
+                        if not take_away(file, goes, directory):
+                            raise Replaced(goes)
+                        goes, flushed = name, False
         if not flushed:
             try:
                 _flush(directory)
@@ -3440,7 +3457,7 @@ def _put_in(project, first):
                 yield None   # it was taken as a whole
                 return
         try:
-            yield fd if _original(first, opened, output, _inside(output, first)) else None
+            yield fd if opened.mark == "confirmed" and _original(first, opened, output, _inside(output, first)) else None
         finally:
             if fd != output:
                 os.close(fd)
@@ -3542,6 +3559,11 @@ def _renamed_out(project, first, ways, given_up):
             if fd is None:
                 return FAILED, PLACE_CHANGED, None
             opened[PASS] = os.open(PASS, _DIRECTORY, dir_fd=fd)
+            output, top = copy_records.current_output()
+            within = first["snapshot"] + "/" if first["snapshot"] else ""
+            paths = [f"{within}{PASS}/{row['name']}" for row, _, _ in ways]
+            root = os.fstat(top).st_ino
+            recorded = {entry.path for entry in copy_records.written_to(_data(project), output, paths) if entry.root_ino == root}
             refused = False
             for row, folder, goes in ways:
                 if given_up.is_set() or time.monotonic() - began > MOVE_SECONDS / 4:
@@ -3551,13 +3573,20 @@ def _renamed_out(project, first, ways, given_up):
                         with inspection.child_directory(fd, folder) as directory:
                             opened[folder] = os.dup(directory)
                     if _entry(opened[folder], goes) is None:   # else somebody has just put a file there: its own move sees to it
-                        # Batch withdrawals share the directory handles. Each file still needs its own proof.
-                        output, top = copy_records.current_output()
-                        with closing(_Copy(project, row, output, top, fd, row["snapshot"] + "/" if row.get("snapshot") else "", row["name"])) as proof:
-                            if not proof.leaves(PASS):
-                                tried += 1
-                                continue
-                            inode = _rename(row["name"], opened[PASS], goes, opened[folder], proof.file(PASS))
+                        # Entries with shared names are never in this batch. For the original pass folder
+                        # the recorded name is enough to withdraw first and compare later (R204).
+                        if f"{within}{PASS}/{row['name']}" in recorded and _named_pass(row, row["name"], opened[PASS]):
+                            with _held_file(row["name"], opened[PASS]) as file:
+                                if not stat.S_ISREG(os.fstat(file).st_mode):
+                                    tried += 1
+                                    continue
+                                inode = _rename(row["name"], opened[PASS], goes, opened[folder], file)
+                        else:
+                            with closing(_Copy(project, row, output, top, fd, within, row["name"])) as proof:
+                                if not proof.leaves(PASS):
+                                    tried += 1
+                                    continue
+                                inode = _rename(row["name"], opened[PASS], goes, opened[folder], proof.file(PASS))
                         copy_records.renamed(PASS, row["name"], folder, goes, inode)
                         gone.append(row)
                 except FileNotFoundError:
@@ -3640,9 +3669,10 @@ def _settle_file(project, row):
         found = _bounded(project, {**row, "target": None}, known_pass)
         if found[0] == FOUND and found[2] != PASS:
             with _open(project, row["run"], write=True) as (db, root):
-                _lies(project, db, root, row, found[2], now)
+                _lies(project, db, row, found[2], now)
                 for table, column in (("copy_files", "snapshot"), ("live_copy_returns", "publication")):
                     db.execute(f"delete from mes.{table} where run=? and pid=? and {column}=?", _key(row))
+                _move_receipt(db, root, row)
             return False
     # Out of the pass folder, or between the other two: without any lock. Into the pass folder: only look, here.
     prove = now.label == PASS and not row["earlier"] and _enters(project)
@@ -3724,14 +3754,16 @@ def _record(project, db, root, row, moved, known_pass):
     risky = row["label"] in (None, PASS) or bool(row["entering"])   # the file may be, or have been, in the pass folder
     if row["earlier"] and now.label == PASS and place not in (None, PASS):
         # It passes again before the file was moved: an earlier version left it there, and nobody judged its photo since.
-        _lies(project, db, root, row, place, now)
+        _lies(project, db, row, place, now)
         db.execute(f"update mes.live_copy_returns set state=?,settledAt=?,detail=null,target=?,place=null,recheck=0 where {_ROW}",
                    (MOVED, datetime.now(timezone.utc).isoformat(), place, *_key(row)))
+        _move_receipt(db, root, row)
         return False
     if now.label == PASS and place != PASS and not _enters(project):
         return False
     if state in (FOUND, MOVED) and place != now.label:
-        _lies(project, db, root, row, place, now)
+        _lies(project, db, row, place, now)
+        _move_receipt(db, root, row)  # _enter commits this observation before trying to publish
         if now.label != PASS:
             return True
         entered = _enter(project, db, root, row, known_pass, now)
@@ -3749,9 +3781,11 @@ def _record(project, db, root, row, moved, known_pass):
         _settle_plan(project, db, root, row, moved, passed=held)
         if state == STAGED or row["label"] != PASS or held:
             return False
+    receipt = False
     if state == MISSING and row["entering"]:
         # A stop came during a rename into the pass folder: it may have got there and been taken as the pass it was.
-        _lies(project, db, root, row, PASS, now)
+        _lies(project, db, row, PASS, now)
+        receipt = True
     if state == MISSING and detail == NO_PASS_FOLDER and now.quiet and not reported:
         state = FAILED   # the drive may come back with the file: it waits, and then leaves the pass folder
     told = detail == REPLACED and bool(row["published"])   # a person sees where the file went that had its name: that is one line
@@ -3763,17 +3797,25 @@ def _record(project, db, root, row, moved, known_pass):
             db.execute("delete from mes.copy_files where run=? and pid=? and snapshot=?",
                        (row["run"], row["pid"], row["snapshot"]))
     elif place is not None and not (state == FAILED and detail in (NO_PROOF, NAMESAKE, REPLACED, ANOTHER)):
-        _lies(project, db, root, row, place, now)
+        _lies(project, db, row, place, now)
+        receipt = True
+    _finish_move_queue(project, db, row, queued, now, at, state, detail, reported, risky)
+    if receipt:
+        _move_receipt(db, root, row)
+    return False
+
+
+def _finish_move_queue(project, db, row, queued, now, at, state, detail, reported, risky):
     if state in (MISSING, GONE):   # what the look found was gone before it could be moved. A new report says it by itself.
         db.execute(f"update mes.copy_findings set went='',movedAt=?,settledAt=? where {_ROW} and {_NOT_MOVED}",
                    (at, at if state == MISSING and not queued[3] else None, *_key(row)))
     if state == FOUND:
         state = MOVED
     placed = state == FAILED and detail in (RELEASED, PLACE_CHANGED, PLACE_UNKNOWN)
-    if placed and not reported:
-        if now.label == PASS and row["label"] == PASS and row["published"] and not row.get("leaves"):
+    if not reported and (placed or state == FAILED and detail in ("folder_unavailable", "folder_missing")):
+        if now.label == PASS and row["label"] == PASS and row["published"] and not row.get("leaves") and not row["entering"]:
             db.execute(f"delete from mes.live_copy_returns where {_ROW}", _key(row))
-            return False   # it lies where it belongs, as far as anybody knows, and nothing has to be moved
+            return   # a person affirmed the existing pass and there is no outstanding move
         if detail == RELEASED and not risky:
             state = GONE   # not in a pass folder, and nothing the server could do about it
     path = row.get("path") if state == FAILED and detail in _BY_HAND else None
@@ -3782,13 +3824,13 @@ def _record(project, db, root, row, moved, known_pass):
         db.execute(f"update mes.live_copy_returns set recheck=?,detail=? where {_ROW}",
                    (int(state == FAILED), detail if state == MISSING and REPLACED not in (detail, queued[1]) else queued[1],
                     *_key(row)))
-        return False
+        return
     if state == queued[0] == FAILED and (
             tuple(queued[1:3]) == (detail, path) and placed
             or detail != RELEASED and queued[1] in (PLACE_CHANGED, PLACE_UNKNOWN)   # it does not answer now, and is still not known
             or queued[1] == RELEASED and row.get("owner") is None):   # a registry without its history says less
         db.execute(f"update mes.live_copy_returns set target=? where {_ROW}", (now.label, *_key(row)))
-        return False
+        return
     db.execute(f"update mes.live_copy_returns set state=?,settledAt=?,detail=?,target=?,place=?,recheck=0 where {_ROW}",
                (state, at, detail, now.label, path, *_key(row)))
     if state != FAILED:   # a file that is only not found now may be where it was to go when the folder answers
@@ -3798,15 +3840,15 @@ def _record(project, db, root, row, moved, known_pass):
         _notify(db, project, row, at, detail)
     if state == FAILED:
         logging.getLogger(__name__).warning("A copied file could not be moved to the folder of its verdict (%s)", detail)
-    return False
 
 
 def _stays_elsewhere(project, db, root, row, place, now):
     """A move that waited found the file of a pass in another folder than the list says: it is not carried out."""
     told = _lies_elsewhere(db, row, row["label"], place, now)
-    _lies(project, db, root, row, place, now)
+    _lies(project, db, row, place, now)
     db.execute(f"update mes.live_copy_returns set state=?,settledAt=?,detail=null,target=?,place=null,recheck=0 where {_ROW}",
                (MOVED, datetime.now(timezone.utc).isoformat(), place, *_key(row)))
+    _move_receipt(db, root, row)
     _say_where(project, told)
     return False
 
@@ -3878,8 +3920,8 @@ def _tell_replaced(project, db, row, folder, went, name):
         project["id"], row["run"], _file(name, row["snapshot"], PASS), PASS, _file(went, row["snapshot"], folder))
 
 
-def _lies(project, db, root, row, place, now):
-    """The list and the receipt of the inspection say where the file lies, and which folders these are."""
+def _lies(project, db, row, place, now):
+    """Record the file on the list, then in its queue. Write the receipt after the queue has its final state."""
     seen = row.get("seen") or {}
     if name := seen.pop("name", None):   # another file has the name (``_two_files``)
         row.update(name=name, exact=1)
@@ -3900,6 +3942,10 @@ def _lies(project, db, root, row, place, now):
         number = _finding(db, NOTED, row, went=place, reason=TAKEN)
         db.execute("update mes.copy_findings set other=? where id=?", (other, number))
     _found_goes(project, db, row, place, now, other)
+
+
+def _move_receipt(db, root, row):
+    place, output, inside = row["label"], row["output"], row["inside"]
     if root is not None and row["snapshot"]:
         exported(db, row["snapshot"], row["folder"], [(row["pid"], row["name"], place)], registration=row["registration"],
                  output=output, inside={place: inside})
@@ -3986,7 +4032,7 @@ def _unstage(project, copy, planned):
             output = opened[1]
             if _original(copy, opened, output, _inside(output, copy)) is False:
                 return FAILED, PLACE_CHANGED, None
-            return STAGED, None if _clear_stage(output, stage, planned) else STAGE, None
+            return STAGED, None if _clear_stage(output, stage, planned, keep_root=True) else STAGE, None
 
     return _in_time(copy["open"] or copy["folder"], remove, MOVE_SECONDS)
 
@@ -4040,7 +4086,7 @@ def _unfinished(project, directory, run, snapshot, folder, stage, at, pid, name)
             return False
         # A cancelled publication must not be rediscovered from an earlier release's receipt.
         # Its list, queue and receipt change together, in that order, in one write transaction.
-        with _open(project, run, write=True, listed=True) as (db, inspection):
+        with _open(project, run, write=True) as (db, inspection):
             if not db.execute(f"delete from mes.copy_files where {mine}", values).rowcount:
                 return False
             if found[1] == STAGE:
@@ -4049,6 +4095,14 @@ def _unfinished(project, directory, run, snapshot, folder, stage, at, pid, name)
             if inspection is not None:
                 receipts(db)
                 db.execute("delete from main.export_copies where snapshot=?", (snapshot,))
+        if found[1] is None:
+            def tidy():
+                with _output(project, copy["open"] or copy["folder"]) as opened:
+                    if _original(copy, opened, opened[1], _inside(opened[1], copy)) is not False:
+                        _remove_empty(stage + _OFF, opened[1])
+                return STAGED, None, None
+
+            _in_time(copy["open"] or copy["folder"], tidy, MOVE_SECONDS)
         return True
     with store.project_lock(project), decision_records.connection(directory) as db:
         db.execute("begin immediate")
@@ -4620,7 +4674,11 @@ def _taken_out(project, directory, first, copy):
                 try:
                     name = _other_name(dest, copy["name"], PASS)
                     with closing(_Copy(project, copy, opened[0], opened[1], opened[1], "", copy["name"])) as proof:
-                        if not proof.leaves(PASS):
+                        # A name of this watch inside the same marked pass folder is itself a pass signal.
+                        # Never transfer this exception to a replacement folder or a per-verdict export.
+                        named = (opened.mark == "confirmed" and _original(copy, opened, opened[1], source)
+                                 and _named_pass(copy, copy["name"], source))
+                        if not (named and proof._stat(PASS) is not None or proof.leaves(PASS)):
                             return FAILED, NO_PROOF, None
                         inode = _rename(copy["name"], source, name, dest, proof.file(PASS))
                     copy_records.renamed(PASS, copy["name"], REVIEW, name, inode)
