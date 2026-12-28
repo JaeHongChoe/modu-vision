@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import {
   api,
@@ -219,7 +219,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(kpis.nth(3).locator('b')).toHaveText(count(trends.totals.failed));
   await expect(kpis.nth(4).locator('b')).toHaveText(count(trends.totals.pending));
   await expect(kpis.first()).toContainText(
-    `확정 ${count(trends.totals.passed + trends.totals.failed)}`,
+    `판정이 정해진 ${count(trends.totals.passed + trends.totals.failed)} 중 합격 ${count(trends.totals.passed)}`,
   );
   await expect(kpis.nth(2)).toContainText(`전체 11장 중 ${count(review.length)}`);
   const scale = page.getByRole('checkbox', {
@@ -422,7 +422,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await page.goto(`/p/${id}/operate/records`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(
-    page.getByText(`서버 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
+    page.getByText(`현장 시간대 ${zone} · 매일 0시 기준`, { exact: false }),
   ).toBeVisible();
   const search = page.getByRole('search');
   await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
@@ -474,7 +474,10 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   );
   await expect(fortnight).toContainText('확인 대기 ' + rate(trends.totals.pending / 11));
   await expect(fortnight).toContainText(
-    '확정 ' + count(11 - trends.totals.pending) + ' 중 합격 ' + count(trends.totals.passed),
+    '판정이 정해진 ' +
+      count(11 - trends.totals.pending) +
+      ' 중 합격 ' +
+      count(trends.totals.passed),
   );
   await expect(fortnight).toContainText('대기 ' + count(trends.totals.pending));
   await expect(fortnight.getByRole('alert')).toHaveCount(0);
@@ -580,7 +583,8 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     data.passCriterion = {
       ...data.passCriterion,
       rule: 'stored_evaluation',
-      facts: { defects: 120, missed: 0 },
+      facts: { split: 'test', defects: 120, missed: 0 },
+      certification: { met: true, cohort: 'test', reason: null, notice: null },
     };
     await route.fulfill({ response, json: data });
   });
@@ -605,7 +609,12 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
         exceptionReason: '다른 기준',
       },
     },
-    { passCriterion: { rule: 'stored_evaluation', facts: { defects: 121, missed: 0 } } },
+    {
+      passCriterion: {
+        rule: 'stored_evaluation',
+        facts: { split: 'test', defects: 121, missed: 0 },
+      },
+    },
     {
       reason: 'miss_bound_exceeded',
       autoOkOverride: { actor: '담당자', at: 1, writtenReason: '시험' },
@@ -695,7 +704,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   ]);
   expect(pages).toBe(10);
   const todayBounds = [clock.start, clock.end];
-  await expect(today).toContainText(`${clock.day} 00:00부터 · 서버 시간대 ${zone}`);
+  await expect(today).toContainText(`${clock.day} 00:00부터 · 현장 시간대 ${zone}`);
   expect(bounds).toEqual(Array(10).fill(todayBounds));
   await expect(page.getByRole('region', { name: '상태', exact: true })).toContainText(
     '기준 미충족 · 합격 후보 재검',

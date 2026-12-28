@@ -18,7 +18,7 @@ from backend.api.v2 import model_binding, store
 from backend.main import create_app
 
 from .evaluation_charts_fixture import classification, project_of
-from .evaluation_fixture import MODEL
+from .evaluation_fixture import MODEL, record_files, save_scores
 
 
 def batch():
@@ -56,23 +56,25 @@ def deleted_review(project, now, receipt):
 
 
 def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, paused=False, conflict=False,
-         deleted=False, caught=False):
+         deleted=False, caught=False, one_pass=False, held_out=False):
     from backend.tests.test_operating_model import mark_designated
 
     app = create_app(project_dir=project_dir)
     api = TestClient(app, headers={"X-Vision-Token": app.state.api_token})
     try:
-        project_id = classification(api, project_dir, caught=caught)
+        project_id = classification(api, project_dir, caught=caught, held_out=held_out)
     finally:
         api.close()
     project = project_of(project_dir, project_id)
     meta = Path(project["models_dir"]) / MODEL / "model_meta.json"
-    write_model(meta.parent, passGate={"normalClass": "OK", "cutoff": 1. if perfect else .98})
+    # Highest good score is .97. Keep one candidate before the project hold when testing workload ranges.
+    write_model(meta.parent, passGate={"normalClass": "OK", "cutoff": 1. if perfect else .96 if one_pass else .98})
     if perfect:
         scores = meta.with_name("validation_scores.json")
         labels = [row[0] for row in json.loads(scores.read_text())]
         # The score immediately below 1 must not appear among automatic passes.
-        scores.write_text(json.dumps([[label, label, 1. if i else .999999999] for i, label in enumerate(labels)]))
+        save_scores(meta.parent, [[label, label, 1. if i else .999999999] for i, label in enumerate(labels)])
+    record_files(project, MODEL)
     mark_designated(project_dir, project_id, MODEL)
     # This fixture has real model files. Save the same identity as designation before the field rows arrive.
     files = model_binding.identity(project, MODEL)
@@ -118,4 +120,5 @@ elif __name__ == "__main__":
                                        only_good="--good" in sys.argv, perfect="--perfect" in sys.argv,
                                        deleted="--deleted-review" in sys.argv,
                                        paused="--paused" in sys.argv, conflict="--conflict" in sys.argv,
-                                       caught="--caught" in sys.argv), model=MODEL)))
+                                       held_out="--held-out" in sys.argv, caught="--caught" in sys.argv,
+                                       one_pass="--one-pass" in sys.argv), model=MODEL)))

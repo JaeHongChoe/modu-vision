@@ -13,7 +13,7 @@ export const STEP_LABELS: [JourneyStep, string][] = [
 ];
 
 interface JourneyHeaderProps {
-  current: JourneyStep;
+  current: JourneyStep | null;
   /** 지금까지 가 본 단계 (운영은 결과 확인까지 왔으면 열린다) */
   reached: ReadonlySet<JourneyStep>;
   /** 학습이 진행 중이면 '학습' 단계는 누를 수 없다 */

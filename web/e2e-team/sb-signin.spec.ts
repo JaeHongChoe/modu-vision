@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 
 test('로그인이 거절되면 계정 상태를 단정하지 않고 관리자에게 문의하도록 안내합니다', async ({
   page,

@@ -1,3 +1,4 @@
+import { useNamedModel } from './useResultModel';
 import { usePersonName } from '../TeamSession';
 import {
   ApiError,
@@ -15,6 +16,7 @@ import { FormError } from '../../components/FormError';
 import { Pill } from '../../components/Tag';
 import { formatStampSeconds } from '../../domain/format';
 import type { LabelChanges } from '../../api/labelRequests';
+import { threshold } from '../../messages.evaluation';
 import { changes as LC, recorded as RM } from '../../messages.labelRequests';
 import { record as M } from '../../messages.record';
 import { result as R } from '../../messages';
@@ -90,10 +92,14 @@ const recordTarget = (id: string) => `model-evaluation-${id}`;
 export function TrainingHistoryNote({
   model,
   history,
+  anomaly,
 }: {
   model: Pick<ModelListItem, 'id' | 'manifestDigest' | 'legacyModel'>;
   history: ReturnType<typeof useTrainingHistory>;
+  /** 이상 탐지 프로젝트: 기준이 확률이 아니라 이상 점수이다 */
+  anomaly?: boolean;
 }) {
+  const pinned = useNamedModel();
   const { changed, latest, failed, changesFailed } = history;
   if (!history.known || isLegacyModel(model) || (!changed && !latest && !failed && !changesFailed))
     return null;
@@ -105,7 +111,7 @@ export function TrainingHistoryNote({
             {M.lastReview} · {evaluatedAt(latest)}
           </b>{' '}
           <span>
-            {M.testUse(latest.evaluated, latest.originalTotal)} · {summaryOf(latest)}
+            {M.testUse(latest.evaluated, latest.originalTotal)} · {summaryOf(latest, anomaly)}
             {latest.partial ? ` · ${M.partial}` : ''}
           </span>
         </>
@@ -117,7 +123,7 @@ export function TrainingHistoryNote({
       )}
       {changesFailed && <span>{M.changesFailed}</span>}
       <ReloadHistory history={history} />
-      {(latest || (!failed && !changesFailed)) && (
+      {!pinned && (latest || (!failed && !changesFailed)) && (
         <a href={`#${recordTarget(model.id)}`} className="link">
           {latest ? M.reviewDetails : M.checkRecord}
         </a>
@@ -134,8 +140,11 @@ export function ModelRecord({
   projectId,
   model,
   compact,
+  anomaly,
 }: {
   projectId: string;
+  /** 이상 탐지 프로젝트: 기준이 확률이 아니라 이상 점수이다 */
+  anomaly?: boolean;
   /** 이전 서버(학습 자료 기록을 모르는 서버)는 undefined로 둔다: 아무것도 그리지 않는다 */
   model: ModelListItem;
   /** 모델 목록의 펼친 행: 기록 한 줄 없이 다시 평가와 기록만 */
@@ -218,7 +227,7 @@ export function ModelRecord({
           <summary>
             {M.history(items.length)}{' '}
             <span className="muted small">
-              — {evaluatedAt(latest)} · {summaryOf(latest)}
+              — {evaluatedAt(latest)} · {summaryOf(latest, anomaly)}
               {latest.partial ? ` · ${M.partial}` : ''}
             </span>
           </summary>
@@ -261,7 +270,7 @@ export function ModelRecord({
                         <LabelChangeCell changes={e.labelChanges ?? null} />
                       </td>
                       <td>
-                        {summaryOf(e)}{' '}
+                        {summaryOf(e, anomaly)}{' '}
                         {!hasFailures(e) && (
                           <EvaluationMisses
                             projectId={projectId}
@@ -350,7 +359,17 @@ function hasFailures(e: Reevaluation): boolean {
   return Boolean(e.metrics?.failed) || Object.values(e.exclusions).includes('processing_failed');
 }
 
-export function summaryOf(e: Reevaluation): string {
+/** 이상 점수는 확률이 아니므로 `anomaly`이면 백분율로 바꾸지 않는다. */
+export function summaryOf(e: Reevaluation, anomaly = false): string {
+  const limits =
+    e.passThreshold == null
+      ? ''
+      : ` · 평가 당시 합격선 ${threshold(e.passThreshold, anomaly)}` +
+        (e.failThreshold == null ? '' : ` · 불합격선 ${threshold(e.failThreshold, anomaly)}`);
+  return countsOf(e) + limits;
+}
+
+function countsOf(e: Reevaluation): string {
   if (hasFailures(e)) return M.unscored;
   const m = e.metrics;
   if (!m || !m.total) return M.noneLeft;

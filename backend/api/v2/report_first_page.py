@@ -470,7 +470,8 @@ def of_training_time(cover, since):
     whether something changed (‘미측정’ in the tables), one line says so. Otherwise as it was."""
     if not since:
         return cover
-    if not any(kpi.value not in ("미측정", "기록 없음", "—") and not kpi.label.endswith("평가 사진")
+    from . import evaluation_orientation
+    if not any(kpi.value not in ("미측정", "기록 없음", "—", evaluation_orientation.WAITING, evaluation_orientation.AGAIN) and not kpi.label.endswith("평가 사진")
                and not kpi.label.startswith("재평가") for kpi in cover.kpis) and not any(
             bar.segments for chart in cover.charts if not chart.percent_axis for bar in chart.bars):
         # There are photo facts but no training-time figures to qualify.

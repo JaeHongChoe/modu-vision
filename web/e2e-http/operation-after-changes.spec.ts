@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type { OperationTrends } from '../src/api/generated';
 import { partImage } from './images';
 import { api, call, fixture, openPhotos, trainFast, until, upload } from './site-helpers';

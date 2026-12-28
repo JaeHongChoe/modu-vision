@@ -3,7 +3,7 @@ import { ledgerFileName } from './ledgerFile';
 import { operationBound } from './operationTime';
 
 const zone = 'Asia/Seoul';
-const at = new Date(2026, 11, 24, 7, 1);
+const at = new Date('2026-12-24T07:01:00+09:00');
 const chosen = (from?: string, to?: string) => ({
   timeZone: zone,
   ...(from ? { start: operationBound(from, false, zone) } : {}),

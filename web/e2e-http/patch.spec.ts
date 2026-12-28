@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { partImage, writeSegmentationSet } from './images';
@@ -376,8 +376,10 @@ for (const task of ['classification', 'segmentation'] as const) {
           dialog.getByRole('row', { name: new RegExp('^' + label) }).getByRole('cell'),
         ).toHaveText(text);
       }
-      await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
-      await expect(dialog).toContainText('지정 사유를 적으십시오.');
+      await expect(
+        dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+      ).toBeDisabled();
+      await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
       await dialog.getByRole('button', { name: '취소' }).click();
       expect(await api(path)).toMatchObject({ activeModelId: null });
     } else {

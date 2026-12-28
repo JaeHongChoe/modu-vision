@@ -127,6 +127,7 @@ def test_real_classification_restart_predict_and_cancel(daemon, tmp_path):
     assert done["stage"] == "done" and done["engineStage"] and done["elapsedSeconds"] > 0
     assert json.loads(journal_path.read_text())["owner_pid"] == owner
     results = api.get(f"{base}/models/{job}/results").json()
+    assert "evaluationFiles" not in results  # the evaluation names the files that it measured, and they are here
     test_count = api.get(base + "/photos").json()["counts"]["test"]
     assert test_count > 0 and results["total"] == test_count and results["split"] == "test"
     assert sum(map(sum, results["confusion"]["cells"])) == test_count
@@ -216,8 +217,12 @@ def test_killed_inner_engine_fails_without_breaking_project(daemon, tmp_path):
 
     failed = wait(api, project, job)
     assert failed["state"] == "failed", failed
-    assert failed["failure"]["code"] == "out_of_memory"
-    assert "가능성이 높습니다" in failed["failure"]["detail"]
+    # A kill by itself says nothing about memory. Memory is named only when the machine really had little left.
+    told = failed["failure"]["detail"]
+    assert "학습 엔진이 서버에서 강제 종료되었습니다 (종료 코드 -9)" in told and "가능성이 높습니다" not in told
+    short = "메모리가 부족했을 수 있습니다." in told
+    assert short or "원인을 알 수 없습니다." in told
+    assert failed["failure"]["code"] == ("out_of_memory" if short else "worker_stopped")
     for path in ("", "/photos", "/models", "/trainings"):
         response = api.get(base + path)
         assert response.status_code == 200, (path, response.text)

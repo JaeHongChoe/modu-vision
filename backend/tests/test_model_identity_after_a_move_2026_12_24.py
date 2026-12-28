@@ -22,7 +22,7 @@ FORMS = ("today", "older")
 PLACES = ("another folder", "the same folder")
 
 
-def moved(source, target, form):
+def moved(source, target, form, *, acknowledged=False):
     """Back up ``source`` in one of the two forms, take it away, and restore the archive to ``target``."""
     archive = source.parent / f"{form}.tar.gz"
     if form == "today":
@@ -31,7 +31,7 @@ def moved(source, target, form):
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(source, arcname=".")
     source.rename(source.parent / "taken away")
-    team_restore.restore(target, archive)
+    team_restore.restore(target, archive, acknowledged=acknowledged)
 
 
 def opened(root, pid):
@@ -252,7 +252,10 @@ def test_a_trained_model_judges_the_same_after_the_move(unlearned_is_kept, tmp_p
     identity = recorded(project)
     shutil.copytree(source, tmp_path / "copy", symlinks=True)
 
-    moved(source, target, "today")
+    # The engine of these runs trains from nothing, so nobody approved a weight file for the model: the restore asks
+    # before a start takes such a designation away. The question here is only what became of the files.
+    asked = task in ("detection", "segmentation")
+    moved(source, target, "today", acknowledged=asked)
     project = opened(target, pid)
     assert recorded(project) == identity and model_binding.load(project, model).digests == before.digests
     (target / "state").rename(target / "data")
@@ -268,7 +271,7 @@ def test_a_trained_model_judges_the_same_after_the_move(unlearned_is_kept, tmp_p
     (tmp_path / "taken away").rename(tmp_path / "taken before")
     (tmp_path / "copy").rename(source)
     shutil.rmtree(target)
-    moved(source, target, "older")
+    moved(source, target, "older", acknowledged=asked)
     project = opened(target, pid)
     assert recorded(project) == identity and model_binding.load(project, model).digests == before.digests
 

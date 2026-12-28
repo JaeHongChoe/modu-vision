@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { blobPhoto } from './label-photos';
 import { api, upload } from './site-helpers';
 

@@ -41,7 +41,7 @@ from typing import Callable
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, stored_values, verdicts,
+    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, record_recovery, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
@@ -543,13 +543,18 @@ def _answered(stops, photo):
     return record, decision_records.held_by_answer(record, stops.state) if record else None
 
 
+def unlinked_holds(db, deleted):
+    return [(run, pid) for run, pid in db.execute(
+        "select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
+
+
 def _unlinked_reject(stops, given):
     """A reject that nobody can say the photo of could be about this very part."""
     def found():
         from . import inspection
 
         deleted = stops.once("deleted", lambda: inspection.deleted_run_ids(stops.state))
-        return [(run, pid) for run, pid in stops.ledger.execute("select run,case when instr(id,'#')=0 then pid end from mes.unlinked_words") if run not in deleted]
+        return unlinked_holds(stops.ledger, deleted)
 
     others = [photo for photo in stops.once("unlinked", found) if photo != given.photo]
     return record_recovery.UNLINKED if others else None
@@ -656,7 +661,7 @@ def _being_written(stops, given):
 def _stored_evaluation(stops, given):
     def held():
         facts = stops.evidence(given.model, "evaluation", lambda: designation.stored_pass_facts(stops.project, stops.state, given.model))
-        return "pass_candidate_held" if designation.pass_criterion(stops.state, given.model, facts)["rule"] == "held" else None
+        return designation.held_reason(designation.model_criterion(stops.project, stops.state, given.model, facts))
 
     return stops.once(("evaluation", given.model), held)
 
@@ -672,7 +677,8 @@ def _field(stops, given):
         return None
 
     def closed():
-        config = dict(field_evidence.current_controls(given.config, stops.state, enforce_designation=True),
+        config = dict(localization_gate.with_refusal(stops.project, field_evidence.current_controls(
+                          given.config, stops.state, enforce_designation=True)),
                       inputsKnown=stops.evidence(given.model, "inputs",
                                                  lambda: field_evidence.excluded_inputs(stops.project, given.model)[2]))
         gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))
@@ -763,7 +769,7 @@ REASONS = {
         inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
         field_evidence.DRIFT_HOLD, field_evidence.REENTRY_REASON,
         model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
-        "pass_candidate_held",                                                 # its stored evaluation
+        "pass_candidate_held", "label_added_after_training",                    # evaluation and labels
         *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since
         record_recovery.UNLINKED), EVERY),
     **dict.fromkeys((record_recovery.UNAVAILABLE, record_recovery.BEHIND), INSPECTION),
@@ -775,7 +781,7 @@ REASONS = {
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "unverified_source", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
-        "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run", "label_added_after_training",
+        field_evidence.CHECK_RUNNING, "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run",
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",
         "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",

@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend import site_time
 from backend.api.v2 import display_names, operation_time
 
 
@@ -11,7 +12,7 @@ from backend.api.v2 import display_names, operation_time
 def fresh(monkeypatch):
     monkeypatch.delenv("MV_TIMEZONE", raising=False)
     yield
-    operation_time._named.cache_clear()
+    site_time._named.cache_clear()
 
 
 def test_site_zone_overrides_server_clock(monkeypatch):
@@ -27,11 +28,13 @@ def test_site_zone_overrides_server_clock(monkeypatch):
     assert display_names.local_timestamp(stored.isoformat()) == "2026-12-19 08:30"
 
 
-def test_unknown_site_zone_is_ignored(monkeypatch):
+def test_unknown_site_zone_is_reported(monkeypatch):
+    """The server starts on the zone of the host, and the setting is named to every administrator."""
     monkeypatch.setenv("TZ", "UTC")
-    for name in ("Mars/Olympus", "../etc", " "):
+    for name, kind in (("Mars/Olympus", "unknown"), ("../etc", "unknown"), (" ", "unset")):
         monkeypatch.setenv("MV_TIMEZONE", name)
         assert operation_time.server_zone() == timezone.utc
+        assert site_time.problem() == (kind, name.strip(), "UTC")
 
 
 def test_site_zone_wins_over_reader_zone(monkeypatch):

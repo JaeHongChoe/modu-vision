@@ -21,7 +21,7 @@ from backend.engine.finished_model import CHECK_FAILED
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation, missed_evidence, model_description, stored_results
+from . import designation, listed_files, missed_evidence, model_description, splits, stored_results
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -321,7 +321,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
         model = entry["model"]
         entry["displayName"] = DISPLAY_NAMES[model]
         values = dict.fromkeys(entry["ranges"])
-        custom = state.get("customSplit")
+        custom = splits.chosen(task, state)
         if model in PATCH_MODELS:
             values.update(patchSize=256, stride=128, unfreezeBlocks=0, patience=6, epochs=36, seed=42)
             if not custom and not has_inspection_training:
@@ -347,7 +347,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
             values["splitRatios"] = custom["ratios"]
         elif task == "classification" and model not in PATCH_MODELS:
             total = sum(bool(p.get("label")) for p in state["photos"].values())
-            values["splitRatios"] = [.7, .15, .15] if total >= 30 else [.75, .25, 0]
+            values["splitRatios"] = list(splits.default_ratios(total))
         values["pretrained"] = model == "rfdetr_nano_obb" or anomaly or model in PATCH_MODELS or starts_from_file(model)
         values["warmStart"] = None
         if model in PATCH_MODELS or task == "segmentation":
@@ -389,11 +389,15 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                         "이름표가 3개 이상이면 합격 기준을 정하지 않으므로 자동 합격을 보류합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
-                            trainable=installed, ranges={}, defaults={}, pretrainedAvailable=available("resnet18.a1_in1k"),
+                            trainable=installed, ranges=dict(splitRatios=[0, 1]),
+                            defaults=dict(splitRatios=entries[0]["defaults"]["splitRatios"]), pretrainedAvailable=available("resnet18.a1_in1k"),
                             pretrainedChoices=[True], warmStart=False, augmentationLevels=None, measurement=None,
                             codeLicence=dict(status="approved", name="Apache-2.0 / BSD-3-Clause",
                                              source="https://github.com/scikit-learn/scikit-learn/blob/main/COPYING"),
                             weightLicence=dict(status="approved", name="Apache-2.0", source=SOURCES["resnet18.a1_in1k"])))
+        from . import pass_line
+        for entry in entries:
+            entry["passLineNotice"] = pass_line.before_training(state, entry["model"])
         _, search_refusal = automatic_training.picked(request, project, state, search_choices(project, state), 2)
     return dict(task=task, default=default, models=entries, searchRefusal=search_refusal)
 
@@ -464,6 +468,30 @@ def rfdetr_ranges():
     return dict(inputSize=[384], epochs=[1, 200], batchSize=[2, 32], splitRatios=[0, 1])
 
 
+def keeps_default(task, advanced):
+    """Whether this request trains exactly what a start without options trains: it names no option, or only the shares
+    of the split. Shares place photos; they never choose the kind of model. The seed of a classification split goes
+    with its shares; in the other tasks a seed also starts the training itself and stays an option of its own."""
+    given = set(advanced.model_dump(exclude_none=True))
+    if not given:
+        return task == "detection"  # an empty set in a detection search is the one-button setting (dense_auto)
+    return "splitRatios" in given and given <= ({"splitRatios", "seed"} if task == "classification" else {"splitRatios"})
+
+
+def trains_plainly(task, advanced, defaults):
+    """Whether the request adds nothing to ``defaults``, the engine settings of the default training. A seed given with
+    the shares still starts a fine-tuned classifier; the frozen one has nothing to start."""
+    return keeps_default(task, advanced) and (advanced.seed is None or bool(defaults.get("frozen_backbone")))
+
+
+def requested_model(task, advanced):
+    """The ``model`` of ``routes._training_request``: None asks for the default kind, "recipe" for the first recipe of
+    the task, which is what every other option without a named model trains."""
+    if advanced is None or keeps_default(task, advanced):
+        return None
+    return advanced.model or "recipe"
+
+
 def _validate_model_name(task, model):
     if model in catalogue_recipes(task) or (task != "anomaly" and model in PATCH_MODELS):
         return
@@ -477,9 +505,15 @@ def resolve(task, options, defaults, device, *, enforce_memory=True):
     model = values.pop("model", None) or (default_network() if task == "classification" else MODELS[task][0])
     _validate_model_name(task, model)
     if model == "frozen_resnet18" and task == "classification":
-        if values not in ({}, {"pretrained": True}) or not frozen_available():
-            invalid("동결 분류기는 서버 가중치가 필요하며 학습 옵션을 지원하지 않습니다.")
-        return dict(model=model, pretrained=True)
+        # The shares place photos and leave this classifier as it is; the seed belongs to them.
+        if (set(values) - {"pretrained", "splitRatios", "seed"} or values.get("pretrained") is False
+                or ("seed" in values and "splitRatios" not in values) or not frozen_available()):
+            invalid("빠른 분류는 서버 가중치가 필요하며 분할 비율 외의 학습 설정을 지원하지 않습니다.")
+        for key, (low, high) in dict(splitRatios=[0, 1], seed=[0, 2147483647]).items():
+            given = values.get(key, low)
+            if any(not low <= item <= high for item in (given if isinstance(given, list) else [given])):
+                invalid(f"{key}: 허용 범위 {low}–{high}")
+        return dict(values, model=model, pretrained=True)
     if model == "oriented_yolox_tiny" and values.get("warmStart"):
         invalid("회전 모델은 처음부터 학습합니다.")
     native_obb = model == "rfdetr_nano_obb" and task == "detection"
@@ -659,7 +693,7 @@ def comparison_cohort(state, split=None):
 
 
 def compare(request, project, models, split=None, policy_snapshot=None):
-    from . import inspection_region, model_manifests, routes, store, verdict
+    from . import evaluation_orientation, inspection_region, model_binding, model_manifests, routes, store, verdict
 
     if len(models) != len(set(models)):
         invalid("비교할 모델을 서로 다르게 선택하십시오.")
@@ -700,7 +734,13 @@ def compare(request, project, models, split=None, policy_snapshot=None):
             cache_key += "-detector-cutoff-v4"
         cache_key += "-scored-v2"
         if project["task"] == "classification":
-            cache_key += "-roles-v5"   # v4: answers of now were held without field evidence, and kept ones were not
+            # The cohort has the labels of training. A comparison is valid only
+            # for those roles and the current designation of the good class.
+            roles = dict(trained=sorted(normal), current=sorted(verdict.project_normal_classes(
+                store.all_labels(state), dict(settings, photos={}))), revision=settings.get("normalRevision"),
+                label=settings.get("normal_label"), required=settings.get("normalLabelRequired"),
+                manifest=digest)
+            cache_key += "-roles-v6-" + model_manifests.digest_bytes(model_manifests.encoded(roles))
         if at_saved_criterion:
             # Keep the recorded photos and label roles, and replay the current criterion.
             # A user comparison is distinct from the more conservative selection ranking.
@@ -714,11 +754,20 @@ def compare(request, project, models, split=None, policy_snapshot=None):
         if region:
             # Scores belong to the pixels the model saw and to what may pass under them.
             cache_key += "-region-" + inspection_region.digest_of(region)
+        # Scores belong to the model files that gave them. Where these cannot be named the key does not say so.
+        files = model_binding.fingerprint(project, model) if project.get("models_dir") else None
+        if files:
+            cache_key += "-files-" + files
         if project.get("models_dir") and (Path(project["models_dir"]) / model / "patch.onnx").is_file():
             # Older patch comparisons only kept the highest local score.
             cache_key += "-patch-photo"
+        if not evaluation_orientation.stands(project, model, job):
+            # Kept scores may repeat an evaluation that read turned photos as stored.
+            cache_key += "-upright"
         kept = job.get("comparisonScores", {})
         cached = stored_results.comparison(stored_results.row(project, model, job), cache_key)
+        if project.get("models_dir") and not files:
+            cached = None
         if at_saved_criterion and cached and cached.get("classificationCriterion") != criterion:
             cached = None
         if project["task"] == "detection" and cached and cached.get("reviewThresholdOverride") != override:
@@ -730,7 +779,10 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                 cached["reviewThresholdOverride"] = override
             if at_saved_criterion:
                 cached["classificationCriterion"] = criterion
-            if isinstance(kept, dict):  # A damaged record of earlier comparisons stays as it is, and is named with the model.
+            if files and not model_binding.matches(project, model, files):
+                from backend.engine import model_files
+                raise model_files.changed_during_evaluation()
+            if isinstance(kept, dict) and (files or not project.get("models_dir")):
                 with store.edit_job(project,model) as entry:
                     entry.setdefault("comparisonScores", {})[cache_key] = cached
         if at_saved_criterion:
@@ -951,9 +1003,20 @@ def classification_comparison(state):
     return normal, misclassified
 
 
-def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False):
+def _retest_cutoff(runtime, normal, own, policy, limits):
+    """A hold at 1 is not a measured pass line. Without its own line count every defect called good."""
+    gate = (getattr(runtime, "metadata", None) or {}).get("passGate") or {}
+    if (limits is None or not own or gate.get("normalClass") not in normal
+            or gate.get("cutoff") is None or policy.get("effectiveThreshold") is None):
+        return False
+    limits.update(passThreshold=policy["effectiveThreshold"], failThreshold=policy.get("effectiveDefectThreshold"))
+    return True
+
+
+def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False, bound=None, limits=None):
+    """``bound``: the one classifier of ``models``, opened from files whose identity the caller records."""
     import time
-    from . import inspection_region, model_manifests, model_timing, routes, store, verdict
+    from . import evaluation_orientation, inspection_region, model_binding, model_manifests, model_timing, routes, store, verdict
     from .missed_evidence import flag
     from backend.engine.getitune_runtime import classifier
     from backend.engine.getitune_detection import Detector
@@ -988,7 +1051,11 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         entry = stored_results.row(project, model, state["jobs"].get(model, {}))
         evaluation = entry.get("evaluation") or {}
         if (task == "classification" and evaluation.get("split") == split and not entry.get("enhancement")
-                and inspection_region.same_as_training(project, model, state)):
+                and inspection_region.same_as_training(project, model, state)
+                and evaluation_orientation.stands(project, model, entry)
+                # Not one that is known to have measured other files than the model has now.
+                and (model_binding.evaluation_files(project, model, entry).same is not False if bound is None else
+                     model_binding.evaluation_files(project, model, entry, bound.files.digests)[:2] == (True, "evaluation"))):
             predictions = {r["photoId"]: r for r in evaluation.get("predictionRows", [])
                            if _scorable(task, r)}
             if predictions.keys() >= set(ids) and not (root / "patch.onnx").exists():
@@ -997,6 +1064,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 stored_results.require(project, model, "validation_scores.json")
                 policy = routes._validation_policy(runtime, state) or {}
                 threshold = store.review_threshold(state)
+                at_cutoff = _retest_cutoff(runtime, policy_normal, own, policy, limits)
                 missed = rejected = review = wrong = flagged_good = 0
                 calls, answers = [], ([], [])
                 for pid in ids:
@@ -1010,13 +1078,15 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                         decision = "REVIEW"
                     # Ranking and safety checks still count every defect classified as good.
                     recorded = bool(state["photos"][pid].get("recordedMiss"))
-                    miss = (recorded or truth not in normal) and (raw == "OK" if comparison and not ranking_candidates
+                    miss = (recorded or truth not in normal) and (raw == "OK" if (comparison or at_cutoff) and not ranking_candidates
                                                                   else pred in policy_normal)
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
                                                       verdict=decision), raw, missed=miss if normal and one else None))
                     missed += miss
                     answers[truth in normal and not recorded].append("OK" if pred in policy_normal else "NG")
-                    flagged_good += not recorded and truth in normal and decision != "OK"
+                    # A held pass is not a false alarm of the model. Keep the operational
+                    # verdict on the photo for the workload forecast.
+                    flagged_good += not recorded and truth in normal and (raw if limits is not None else decision) != "OK"
                     rejected += not recorded and truth in normal and decision == "NG"
                     review += decision == "REVIEW"
                     wrong += miss or misclassified(truth, pred)
@@ -1034,7 +1104,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         runtime = load(root)
         patch = (root / "patch.onnx").is_file()
         if runtime is None and task == "classification":
-            runtime = classifier(model, root.parent)
+            runtime = bound or classifier(model, root.parent)
         policy_normal, one, own = _good_role(project, runtime, evaluation, state)
         if runtime is None and task == "detection":
             runtime = Detector(project, model)
@@ -1045,6 +1115,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         if not proven:
             model_manifests.prove_originals(project, photos)
             proven = True
+        at_cutoff = False
+        if limits is not None and task == "classification" and not patch:
+            at_cutoff = _retest_cutoff(runtime, policy_normal, own, routes._validation_policy(runtime, state) or {}, limits)
         oriented_rows = []
         location_hits = 0
         missed = rejected = review = wrong = flagged_good = 0
@@ -1081,6 +1154,12 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 review += 1
                 calls.append(photo_call(pid, dict(verdict="REVIEW"), None))
                 continue
+            if limits is not None and task != "classification" and not limits:
+                if task == "anomaly":
+                    limits.update(passThreshold=result.get("passThreshold", result.get("threshold")),
+                                  failThreshold=result.get("failThreshold", result.get("threshold")))
+                elif result.get("threshold") is not None:
+                    limits.update(passThreshold=result["threshold"])
             durations.append(time.perf_counter() - begin)
             sizes.append(model_timing.photo_size(data))
             if result.get("alignment") is not None:
@@ -1103,13 +1182,13 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             ) or bool(photo.get("recordedMiss"))
             raw = model_verdict(result)
             # Keep the per-photo flags and model totals tied to the same recorded decision.
-            miss = defect and (raw == "OK" if task == "classification" and comparison and not ranking_candidates
+            miss = defect and (raw == "OK" if task == "classification" and (comparison or at_cutoff) and not ranking_candidates
                                else pass_candidate(result, task, policy_normal))
             calls.append(photo_call(pid, result, raw, anomaly=task == "anomaly", patch=patch,
                                     missed=miss if task != "classification" or normal and one else None))
             missed += miss
             answers[not defect].append(answer_of(result, task, policy_normal))
-            flagged_good += not defect and decision != "OK"
+            flagged_good += not defect and (raw if limits is not None else decision) != "OK"
             rejected += not defect and decision == "NG"
             review += decision == "REVIEW"
             wrong += task == "classification" and (miss or misclassified(photo["label"], result["prediction"]))
@@ -1122,7 +1201,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             from .localization_gate import detection_counts, sufficient_localization
             extra["locationHits"] = location_hits
             if isinstance(runtime, Detector):
-                evaluation = stored_results.detector(project, model, state.get("review_threshold"))
+                # The search still compares candidates: it must not open the test photos.
+                evaluation = runtime.evaluate_split("val", state.get("review_threshold"))
                 extra["sufficientLocalization"] = sufficient_localization(detection_counts(evaluation))
         if oriented_rows and not failed:
             from backend.engine.oriented_metrics import summarize
@@ -1247,65 +1327,14 @@ async def search_models(project_id: str, request: Request, body: Search):
 
 
 def apply_split(project, state, ratios, seed):
-    """Stratify whole exact-duplicate/part groups before any crops or tiles exist."""
-    import random
-    from collections import defaultdict
-    from .anomaly import part_groups
-
-    task = project["task"]
-    photos = {
-        pid: p
-        for pid, p in state["photos"].items()
-        if (
-            p.get("reviewed")
-            if task in ("segmentation", "detection")
-            else p.get("label")
-        )
-    }
-    groups = defaultdict(list)
-    for ids in part_groups(photos):
-        if task in ("classification", "anomaly"):
-            names = sorted({photos[pid]["label"] for pid in ids})
-        elif task == "detection":
-            names = sorted({b["cls"] for pid in ids for b in photos[pid]["boxes"]})
-        else:
-            names = sorted({c for pid in ids for c in photos[pid]["defectPixels"]})
-        groups[tuple(names)].append(ids)
-    rng = random.Random(seed)
-    assigned = {}
-    frozen = state.get("frozenTrainingSplits", {})
-    prior = any(j["kind"] == "training" for j in state["jobs"].values())
-    for names, items in sorted(groups.items()):
-        rng.shuffle(items)
-        targets = list(ratios)
-        if task == "anomaly" and "defect" in names:
-            targets[0] = 0
-        counts = [0, 0, 0]
-        splits = ("train", "val", "test")
-        pending = []
-        for ids in items:
-            existing = {frozen[photos[pid]["sha256"]] for pid in ids
-                        if photos[pid].get("sha256") in frozen}
-            if prior and not frozen:
-                existing.update(photos[pid]["split"] for pid in ids if photos[pid].get("split"))
-            if not existing:
-                pending.append(ids)
-                continue
-            if len(existing) != 1 or not targets[splits.index(next(iter(existing)))]:
-                invalid("기존 학습에 사용한 사진 그룹의 분할과 충돌합니다.")
-            split = existing.pop()
-            counts[splits.index(split)] += 1
-            assigned.update(dict.fromkeys(ids, split))
-        for ids in pending:
-            n = sum(counts) + 1
-            best = max(
-                (i for i in range(3) if targets[i]),
-                key=lambda i: n * targets[i] / sum(targets) - counts[i],
-            )
-            if n == 1 and targets[0] > 0:
-                best = 0
-            counts[best] += 1
-            assigned.update(dict.fromkeys(ids, splits[best]))
+    """The person's own shares, stratified over whole picture and part groups before any crops or tiles exist."""
+    photos = state["photos"]
+    kept = splits.record(state)
+    assigned = splits.assign(project["task"], photos, kept, ratios=ratios, seed=seed, state=state)
+    shares = dict(zip(splits.SPLITS, ratios))
+    if any(len({assigned[pid] for pid in ids if pid in assigned}) > 1 for ids in splits.part_groups(photos, state)) or any(
+            not shares[split] for split in assigned.values()):
+        invalid("기존 학습에 사용한 사진 그룹의 분할과 충돌합니다.")
     if not all(
         split in assigned.values()
         for split, r in zip(("train", "val", "test"), ratios)
@@ -1454,6 +1483,10 @@ def configure(request, project, source, state, advanced, config, validation_only
     defaults = config.config_overrides or {}
     if defaults.get("engine") not in ("getitune", "anomalib"):
         invalid("제품 엔진에서만 고급 학습을 사용할 수 있습니다.")
+    if trains_plainly(project["task"], advanced, defaults):
+        # Shares alone, or the one-button setting of a detection search (dense_auto): the default training as it is.
+        defaults.update(validation_only=validation_only, advanced={})
+        return
     resolved = resolve(project["task"], advanced, defaults, defaults["getitune_device"], enforce_memory=False)
     if project["task"] == "classification":
         names = sorted(
@@ -1514,28 +1547,23 @@ def configure(request, project, source, state, advanced, config, validation_only
             or contract["tileSize"] != tile
         ):
             invalid("이전 모델의 클래스 순서, 레시피 또는 입력 계약이 다릅니다.")
-    from .anomaly import part_groups
-
-    frozen = state.get("frozenTrainingSplits", {})
-    for photo in state["photos"].values():
-        before = frozen.get(photo.get("sha256"))
-        if before and photo.get("split") and photo["split"] != before:
-            invalid("이전에 학습한 사진의 분할이 바뀌었습니다. 새 프로젝트에서 학습하십시오.")
-    for ids in part_groups(state["photos"]):
-        subsets = {state["photos"][pid].get("split") for pid in ids} - {None}
-        if len(subsets) > 1:
-            invalid(
-                "같은 부품 또는 중복 사진이 분할을 넘습니다. 그룹을 묶은 분할 비율을 선택하십시오."
-            )
     defaults["validation_only"] = validation_only
-    # An empty request in a detection search keeps the measured one-button setting (dense_auto)
-    # instead of fixing the recipe's defaults as explicit options.
-    one_button = project["task"] == "detection" and not advanced.model_dump(exclude_none=True)
-    defaults["advanced"] = {} if one_button else resolved
+    defaults["advanced"] = resolved
     if "pretrained_weights" in defaults and not resolved["pretrained"] and (
         advanced.pretrained is False or advanced.warmStart or resolved["model"] not in ("yolox_tiny", "segnext_t")
     ):
         defaults["pretrained_weights"] = dict(used=False, reason="disabled")
+
+
+def recorded_strength(entry, search, model):
+    """Automatic searches keep the requested budget on the parent, not on the trained child."""
+    if search and search.get("automatic"):
+        if search.get("singleReason"):
+            return None
+        return {1: "fast", 2: "normal", 4: "precise"}.get(search.get("maxRuns"))
+    if search is not None or entry.get("searchId"):
+        return None  # A candidate's own speed describes its recipe, not a chosen strength.
+    return entry.get("speed")
 
 
 def recorded_options(meta):
@@ -1564,11 +1592,92 @@ def recorded_test_photo_uses(entry):
     return uses
 
 
+def listed_metrics(request, project, folder, entry, facts_state, *, meta, searched):
+    """One record for each split, the recorded mode and the evidence used by the model list. The designation
+    asks for a reason for every miss in them (``designation.known_misses``).
+
+    ``facts_state``: the project without its photos, with every label name. ``searched``: what the search that made the
+    model recorded for it on the validation photos."""
+    from . import inspection
+
+    entry = stored_results.row(project, folder.name, entry)
+    model = folder.name
+    # What cannot be read of one model is unknown in its own row. The other rows do not depend on it.
+    metrics = missed_evidence.or_unknown(project, model, lambda: recorded_metrics(project, folder, entry),
+                                         {"val": None, "test": None})
+    # This column is the record made at training, unlike the current-role replay in reports.
+    recorded_state = recorded_role_state(project, entry, facts_state)
+    # An unreadable snapshot falls back to empty photos. Never infer a past role from today's project.
+    recorded_mode = None
+    if project["task"] == "classification" and entry.get("manifestDigest") and recorded_state.get("photos"):
+        recorded_mode = inspection.classification_mode(project, model, recorded_state, meta=meta)
+    assessment = None
+    if project["task"] == "classification" and recorded_mode != "sorting":
+        from . import classification_assessment
+        # Use the saved project criterion with the good label recorded for this column.
+        assessment = missed_evidence.or_unknown(project, model, lambda: classification_assessment.read(
+            project, facts_state, model, entry, recorded_roles=recorded_state))
+    replayed = assessment and not assessment.unavailable(entry)
+    kept = lambda split: missed_evidence.keep_misses(  # noqa: E731
+        project, recorded_state, model, entry, assessment.facts(split), assessment)
+    test = kept("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
+    if test and test["total"]:
+        metrics["test"] = {**(metrics["test"] or {}), "total": test["total"],
+                           "missed": test["missed"],
+                           **({"missedLocations": test["missedLocations"]} if test.get("missedLocations") is not None else {})}
+    if validation := searched:
+        metrics["val"] = {**(metrics["val"] or {}),
+                          **{k: validation.get(k) for k in ("total", "wrong", "missed", "falseRejects", "review")}}
+        if validation.get("failed"):
+            metrics["val"]["failed"] = validation["failed"]
+        if metrics["val"]["total"] is None:
+            metrics["val"]["total"] = (entry.get("splitCounts") or {}).get("val")
+    shown = recorded_summary(request, project, folder, entry, recorded_state)
+    evaluations = {"test": test}
+    if shown and shown.get("split") in metrics:
+        evaluations[shown["split"]] = shown
+        recorded = dict(metrics[shown["split"]] or {})
+        if shown.get("total") is not None:
+            recorded["total"] = shown["total"]
+        recorded["missed"] = shown["missed"]
+        if shown.get("missedLocations") is not None:
+            recorded["missedLocations"] = shown["missedLocations"]
+        if recorded.get("total") is not None:
+            recorded.setdefault("correct", None)
+            recorded.setdefault("failed", None)
+            metrics[shown["split"]] = recorded
+    if assessment:
+        for split in ("val", "test"):
+            metric = metrics.get(split)
+            if not metric:
+                continue
+            measured = kept(split)
+            problem = assessment.unavailable(entry) if split == "test" else None
+            if problem:
+                # Keep the stored figure. Never show it as unmeasured or replace it with a replay.
+                # The misclassified count needs the same replayed evaluation, so it is not added here.
+                if metric.get("missed") is not None:
+                    metric["notRecomputed"] = problem["unmatched"]
+            else:
+                metric["missed"] = measured["missed"] if measured and not metric.get("failed") else None
+                if measured and not metric.get("failed") and measured["total"] == metric["total"]:
+                    evaluations[split] = measured
+                    metric["misclassifiedDefects"] = measured["misclassifiedDefects"]
+            scores = assessment.scores(split)
+            if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
+                metric["wrong"] = sum(truth != pred for truth, pred, _ in scores)
+    if project["task"] == "detection":
+        metrics["val"] = missed_evidence.or_unknown(
+            project, model, lambda: detector_history(entry, folder, metrics["val"], project))
+    return metrics, recorded_mode, recorded_state, assessment, evaluations
+
+
 @router.get("/projects/{project_id}/models", responses=output.json_response(output.ModelsResponse),
             openapi_extra=policy("read"))
+@listed_files.listing()
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
-    from . import inspection, model_manifests, model_timing, photo_pages, routes, store
+    from . import evaluation_orientation, inspection, listed_use, model_binding, model_manifests, model_timing, model_use, photo_pages, routes, store
     from backend.engine.checkpoint_paths import trusted_job_dir
 
     project = routes._project(request)
@@ -1583,6 +1692,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
     if kind not in available_model_kinds(project):
         return dict(items=[], activeModelId=None)
     items = []
+    pending_use = []
     legacy_searches = {}
     search_metrics = {}
     for jid, entry in state["jobs"].items():
@@ -1595,6 +1705,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                         search_metrics[child] = candidate["validation"]
     from backend.engine.training_recipes import recorded_pretrained_status
     from .display_names import display_zone, model_reference
+    from .localization_gate import recorded_refusal
 
     zone = display_zone(request)
     ordered = sorted(state["jobs"].items(), key=lambda item: item[1].get("created_at", 0), reverse=True)
@@ -1632,70 +1743,22 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
         meta = missed_evidence.or_unknown(
             project, model, lambda: stored_results.described(project, model, meta_file.name), {}
         ) if not meta_file.is_symlink() else {}
-        # What cannot be read of one model is unknown in its own row. The other rows do not depend on it.
-        metrics = missed_evidence.or_unknown(project, model, lambda: recorded_metrics(project, folder, entry),
-                                             {"val": None, "test": None})
-        # This column is the record made at training, unlike the current-role replay in reports.
-        recorded_state = recorded_role_state(project, entry, facts_state)
-        # An unreadable snapshot falls back to empty photos. Never infer a past role from today's project.
-        recorded_mode = None
-        if project["task"] == "classification" and entry.get("manifestDigest") and recorded_state.get("photos"):
-            recorded_mode = inspection.classification_mode(project, model, recorded_state, meta=meta)
-        assessment = None
-        if project["task"] == "classification" and recorded_mode != "sorting":
-            from . import classification_assessment
-            # Use the saved project criterion with the good label recorded for this column.
-            assessment = missed_evidence.or_unknown(project, model, lambda: classification_assessment.read(
-                project, facts_state, model, entry, recorded_roles=recorded_state))
-        replayed = assessment and not assessment.unavailable(entry)
-        kept = lambda split: missed_evidence.keep_misses(  # noqa: E731
-            project, recorded_state, model, entry, assessment.facts(split), assessment)
-        test = kept("test") if replayed else recorded_test_facts(project, folder, entry, recorded_state)
-        if test and test["total"]:
-            metrics["test"] = {**(metrics["test"] or {}), "total": test["total"],
-                               "missed": test["missed"],
-                               **({"missedLocations": test["missedLocations"]} if test.get("missedLocations") is not None else {})}
-        if validation := search_metrics.get(model):
-            metrics["val"] = {**(metrics["val"] or {}),
-                              **{k: validation.get(k) for k in ("total", "wrong", "missed", "falseRejects", "review")}}
-            if validation.get("failed"):
-                metrics["val"]["failed"] = validation["failed"]
-            if metrics["val"]["total"] is None:
-                metrics["val"]["total"] = (entry.get("splitCounts") or {}).get("val")
-        shown = recorded_summary(request, project, folder, entry, recorded_state)
-        if shown and shown.get("split") in metrics:
-            recorded = dict(metrics[shown["split"]] or {})
-            if shown.get("total") is not None:
-                recorded["total"] = shown["total"]
-            recorded["missed"] = shown["missed"]
-            if shown.get("missedLocations") is not None:
-                recorded["missedLocations"] = shown["missedLocations"]
-            if recorded.get("total") is not None:
-                recorded.setdefault("correct", None)
-                recorded.setdefault("failed", None)
-                metrics[shown["split"]] = recorded
-        if assessment:
-            for split in ("val", "test"):
-                metric = metrics.get(split)
-                if not metric:
-                    continue
-                measured = kept(split)
-                problem = assessment.unavailable(entry) if split == "test" else None
-                if problem:
-                    # Keep the stored figure. Never show it as unmeasured or replace it with a replay.
-                    # The misclassified count needs the same replayed evaluation, so it is not added here.
-                    if metric.get("missed") is not None:
-                        metric["notRecomputed"] = problem["unmatched"]
-                else:
-                    metric["missed"] = measured["missed"] if measured and not metric.get("failed") else None
-                    if measured and not metric.get("failed") and measured["total"] == metric["total"]:
-                        metric["misclassifiedDefects"] = measured["misclassifiedDefects"]
-                scores = assessment.scores(split)
-                if scores and len(scores) == metric["total"] and not metric.get("failed") and metric.get("wrong") is None:
-                    metric["wrong"] = sum(truth != pred for truth, pred, _ in scores)
-        if project["task"] == "detection":
-            metrics["val"] = missed_evidence.or_unknown(
-                project, model, lambda: detector_history(entry, folder, metrics["val"], project))
+        metrics, recorded_mode, recorded_state, assessment, evaluations = listed_metrics(
+            request, project, folder, entry, facts_state, meta=meta, searched=search_metrics.get(model))
+        again = evaluation_orientation.required(project, model, entry, state=state)
+        latest = model_binding.current_evaluation(project, model, entry, state)
+        if latest:
+            metrics = dict(val=None, test=latest["metrics"])
+        elif not entry.damaged and (listed_files.awaited(folder) or
+                                    not again and not model_binding.listed_evaluation(project, model, entry)):
+            saved = entry.get("evaluation") or entry.get("frozenResults") or {}
+            checking = listed_files.awaited(folder)
+            again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
+                         canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
+        if again:
+            # These counts describe a previous measurement.
+            metrics = {split: metric and dict(total=metric.get("total"), correct=None, failed=None)
+                       for split, metric in metrics.items()}
         items.append(
             dict(
                 id=model,
@@ -1710,6 +1773,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 trainingOptions=recorded_options(meta),
                 pretrainedWeights=recorded_pretrained_status(meta) if project["task"] in ("detection", "segmentation") else None,
                 pretrainedRequired=designation.needs_pretrained_file(project, model),
+                inspectionRefusal=recorded_refusal(project, model, state),
                 splitCounts=entry.get("splitCounts"),
                 **({"inputFormatBlocked": True} if entry.get("inputFormatBlocked") else {}),
                 canReevaluate=not entry.get("inputFormatBlocked") and model_manifests.can_reevaluate(project, entry),
@@ -1721,10 +1785,14 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                                        else 0),
                 **({"unreadResults": stored_results.kinds(entry.damaged)} if entry.damaged else {}),
                 metrics=metrics,
+                **({"currentEvaluation": latest} if latest else {}),
+                modelUse=model_use.retested(latest) if latest else (model_use.other_files(project, model, entry) if again else model_use.listed(
+                    project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations)),
+                **({"evaluationRequired": again} if again else {}),
                 recordedClassificationMode=recorded_mode,
                 currentClassificationMode=inspection.classification_mode(project, model, facts_state, meta=meta),
                 testPhotoUses=recorded_test_photo_uses(entry),
-                speed=entry.get("speed"),
+                speed=recorded_strength(entry, state["jobs"].get(entry.get("searchId") or legacy_searches.get(model)), model),
                 createdAt=entry["created_at"],
                 splitDigest=entry.get("splitDigest"), manifestDigest=entry.get("manifestDigest"), legacyModel=not bool(entry.get("manifestDigest")),
                 warmStart=(not entry.get("inputFormatBlocked") and supports_warm_start(project["task"], meta.get("recipe"))
@@ -1738,8 +1806,12 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 recipe = json.loads(recipe_file.read_text(encoding="utf-8"))
                 items[-1].update(automatic=recipe.get("automatic"), parent=recipe.get("parent"),
                                  recognizer=recipe.get("recognizer"))
+        if project["task"] in ("detection", "segmentation", "anomaly"):
+            if not latest and not again and items[-1]["modelUse"] is None:
+                pending_use.append((items[-1], folder, entry))
         if len(items) == limit:
             break
+    listed_use.fill(request, project, facts_state, mark, pending_use)
     from .lifecycle import pending_model_cleanup
     deleted = {mid: entry for mid, entry in ordered
                if entry["kind"] == "training" and entry.get("deletedAt") and job_model_kind(entry) == kind}

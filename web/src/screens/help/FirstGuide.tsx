@@ -52,15 +52,10 @@ function Guide({ user }: { user: User }) {
   const projects = useProjects();
   const [closed, setClosed] = useState(false);
   if (closed || guideSeen(user.id)) return null;
-  if (projects.isPending) return null;
-  if (!user.administrator && projects.isError)
-    return (
-      <section className="first-guide-error card pad notice row" role="alert">
-        <span>{M.projectsFailed}</span>
-        <Button size="sm" disabled={projects.isFetching} onClick={() => void projects.refetch()}>
-          {M.projectsRetry}
-        </Button>
-      </section>
+  if (projects.isError) return null;
+  if (projects.isPending)
+    return user.administrator && guideSeen(firstModelGuide(user.id)) ? null : (
+      <div className="first-guide-space" aria-hidden="true" />
     );
   const role = guideRole(!!user.administrator, projects.data);
   const seenAs = role === 'adminFirst' ? firstModelGuide(user.id) : user.id;

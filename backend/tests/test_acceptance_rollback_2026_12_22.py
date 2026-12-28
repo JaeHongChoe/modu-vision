@@ -1,13 +1,13 @@
-"""Acceptance: a failed upgrade leaves the service stopped, and the rollback of docs/deploy.md brings the old one back.
+"""Acceptance: the one command of docs/deploy.md for a return brings the old release back, from the backup made before the
+upgrade as well, once the upgrade's own copy is gone. test_upgrade_return_2026_12_22 covers the copy.
 
-The commands of the document run exactly as written, in scratch folders: a small checkout of this repository, a data
+The command of the document runs exactly as written and every further one exactly as printed, in scratch folders: a small checkout of this repository, a data
 folder with its own certificate, and the real server behind it. The backup carries no private key, so the restored
 folder starts without one. scripts/acceptance/upgrade_rehearsal.sh cannot see that: it keeps using the certificate of
 the original folder. The package installer, uv, Node.js, npm and systemd are stand-ins; nothing outside the test folder is
 touched.
 """
 import os
-import pty
 import re
 import shutil
 import socket
@@ -34,7 +34,7 @@ if [[ $1 == stop && -f $SERVICE_PID ]]; then
     for _ in {1..300}; do kill -0 "$pid" 2>/dev/null || break; sleep .1; done
     rm -f "$SERVICE_PID"
 elif [[ $1 == start ]]; then
-    .team-backend/bin/python -m backend.team_server serve --data "$MV_DATA" --port "$SERVICE_PORT" \\
+    MV_RUNNING_REVISION=$(git rev-parse HEAD) .team-backend/bin/python -m backend.team_server serve --data "$MV_DATA" --port "$SERVICE_PORT" \\
         --origin "https://localhost:$SERVICE_PORT" --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key" \\
         > "$SERVICE_LOG.server" 2>&1 < /dev/null &
     echo $! > "$SERVICE_PID"
@@ -53,11 +53,32 @@ def script(path, text):
     path.chmod(0o755)
 
 
-def rollback_commands():
+def documented():
+    """The one command for a return."""
     text = (REPO / "docs" / "deploy.md").read_text(encoding="utf-8")
-    blocks = [block for block in re.findall(r"```bash\n(.*?)```", text, re.S) if "$MV_PREVIOUS" in block]
-    assert len(blocks) == 1
-    return blocks[0]
+    block, = [block for block in re.findall(r"```bash\n(.*?)```", text, re.S) if "--return" in block]
+    return block
+
+
+def follow(site, command=None, steps=5, run=None, **values):
+    """As a person does it: run the command, read what it says, run the command it prints. Returns all runs."""
+    command, runs = command or documented(), []
+    while command and len(runs) < steps:
+        runs.append((run or site.run)("bash", "-c", command, check=False, **values))
+        said = [line.strip() for line in (runs[-1].stdout + runs[-1].stderr).splitlines() if line.startswith("  MV_DATA=")]
+        command = said[0] if runs[-1].returncode in (1, 3) and said else None
+    return runs
+
+
+def long_ago(site):
+    """A later release is installed, the copy its upgrade kept is gone, and the backup made before it is there."""
+    archive = site.data / "backups" / f"20261201T000000Z-{site.previous[:12]}-abcdef01.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    site.run("deploy/backup", archive, MV_BACKUP_KIND="upgrade")
+    (site.data / "new only").write_text("written after the backup")
+    (site.checkout / "deploy" / "later").write_text("")
+    site.commit()
+    return archive
 
 
 class Site:
@@ -66,9 +87,7 @@ class Site:
         self.log, self.pid = tmp / "service.log", tmp / "service.pid"
         for name in ("uv", "npm"):
             script(tools / name, "#!/bin/sh\nexit 0\n")
-        # What systemd prints of the unit that TEAMCTL stands in for.
-        script(tools / "systemctl", '#!/bin/sh\ncase "$*" in *ExecStart*) echo "ExecStart={ path=/run ; argv[]=/run '
-                                    '--port $SERVICE_PORT --cert /server.crt ; }";; esac\n')
+        script(tools / "systemctl", "#!/bin/sh\nexit 0\n")  # no unit is installed: the usual settings file counts
         script(tools / "node", "#!/bin/sh\necho 24\n")
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -86,6 +105,7 @@ class Site:
         (self.checkout / "web" / "dist" / "assets").mkdir(parents=True)
         (self.checkout / "web" / "dist" / "index.html").write_text("frontend")
         (self.checkout / ".gitignore").write_text(".team-backend\n__pycache__\nweb/dist\n")
+        (self.checkout / ".gitattributes").write_text("deploy/RELEASE export-subst\n")
         self.run("git", "init", "-q", ".")
         self.previous = self.commit()
         script(self.checkout / ".team-backend" / "bin" / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
@@ -146,18 +166,6 @@ class Site:
         return self.log.read_text().split()
 
 
-def typed(site, command, answer, **values):
-    """Run a command of the document with a terminal and type an answer."""
-    keyboard, terminal = pty.openpty()
-    try:
-        os.write(keyboard, (answer + "\n").encode())
-        return subprocess.run(["bash", "-c", command], cwd=site.checkout, env={**site.env, **values}, stdin=terminal,
-                              capture_output=True, text=True, timeout=240)
-    finally:
-        os.close(keyboard)
-        os.close(terminal)
-
-
 @pytest.fixture
 def site(tmp_path):
     made = Site(tmp_path)
@@ -172,52 +180,31 @@ def upgrade(site, release, **options):
     return site.run(REPO / "deploy" / "upgrade", site.checkout, site.checkout / "deploy" / "teamctl", release, **options)
 
 
-@pytest.mark.parametrize("name,text", [
-    ("deploy/install", "#!/bin/sh\necho no packages >&2\nexit 7\n"),
-    ("backend/team_restore.py", MIGRATION_FAILS),
-], ids=["install fails", "migration fails"])
-def test_an_upgrade_that_fails_after_its_backup_leaves_the_service_stopped(site, name, text):
-    release = site.release(name, text)
-    done = upgrade(site, release, check=False)
-    assert done.returncode != 0
-    assert "Verified pre-upgrade backup: " in done.stdout and "started" not in done.stdout
-    assert site.calls() == ["stop"] and site.head() == release
-
-
-def test_an_installer_that_does_not_read_the_password_does_not_stop_the_rollback(site):
-    """The first installer of a release may end before the password for its scratch folder is even written."""
-    script(Path(site.env["PATH"].split(":")[0]) / "od", '#!/bin/sh\nsleep 2\nexec /usr/bin/od "$@"\n')
-    archive = site.data / "backups" / "before.tar.gz"
-    archive.parent.mkdir(exist_ok=True)
-    site.run("deploy/backup", archive)
-    back = typed(site, rollback_commands(), "rollback", MV_RELEASE=site.previous, MV_PREVIOUS=site.previous,
-                 MV_BACKUP_NAME=archive.name)
-    assert back.returncode == 0, back.stderr
-
-
-@pytest.mark.parametrize("install,upgraded", [("#!/bin/sh\nexit 7\n", False), ("#!/bin/sh\nexit 0 # new\n", True)],
-                         ids=["after a failed upgrade", "after an upgrade that ran"])
-def test_the_rollback_of_the_document_starts_the_previous_release_with_its_own_data(site, install, upgraded):
-    release = site.release("deploy/install", install)
+def test_the_command_of_the_document_starts_the_previous_release_with_its_own_data(site):
+    release = site.release("deploy/install", "#!/bin/sh\nexit 0 # new\n")
     site.run("deploy/teamctl", "start")
     assert site.health() == 200
     done = upgrade(site, release, check=False)
-    assert (done.returncode == 0) == upgraded, done.stderr
-    assert (site.health() == 200) == upgraded
+    assert done.returncode == 0, done.stderr
+    assert site.health() == 200
     (site.data / "after the upgrade").write_text("only in the kept folder")
     backup = Path(re.search(r"Verified pre-upgrade backup: (.+)", done.stdout).group(1)).name
+    site.run("deploy/upgrade", "--discard-previous", site.checkout)
 
-    back = typed(site, rollback_commands(), "rollback", MV_RELEASE=release, MV_PREVIOUS=site.previous,
-                 MV_BACKUP_NAME=backup)
-    assert back.returncode == 0, back.stderr
-    assert "서버 응답 확인" in back.stdout
+    runs = follow(site)
+    assert [run.returncode for run in runs] == [1, 3, 0], [(run.stdout, run.stderr) for run in runs]
+    assert f"--from-backup {backup} " in runs[0].stderr and site.previous in runs[1].stdout
+    assert f"이전 버전으로 되돌리고 서비스를 시작했습니다: {site.previous}" in runs[2].stdout
 
     assert site.head() == site.previous
-    assert site.health() == 200, (back.stdout, site.log.with_name("service.log.server").read_text()[-2000:])
+    assert site.health() == 200, (runs[2].stdout, site.log.with_name("service.log.server").read_text()[-2000:])
     kept, = site.data.parent.glob("team data.after-upgrade-*")
     assert (kept / "after the upgrade").exists() and not (site.data / "after the upgrade").exists()
     key = site.data / "tls" / "server.key"
     assert key.read_bytes() == site.key and key.stat().st_mode & 0o777 == 0o600
     assert (site.data / "mail password").read_text() == "mail-relay-secret"
     assert (site.data / "secrets" / "note").read_text() == "kept in secrets"
-    assert "재설정 필요 · 개인 키 tls/server.key" in back.stdout
+    # What came along needs no new entry; what no backup holds is said before and after.
+    for run in runs[1:]:
+        assert "실시간 검사를 다시 시작하십시오" in run.stdout and "tls/server.key" not in run.stdout
+    assert not (site.data / ".before-upgrade").exists() and not (site.checkout / ".team-previous").exists()

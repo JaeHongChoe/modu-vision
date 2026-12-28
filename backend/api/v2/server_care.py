@@ -6,6 +6,7 @@ the installer registered, writes inside the data folder, and reads. Restoring ov
 back stay in the shell; this module only shows their commands. docs/rebuild/admin-server-care-2026-12-22.md
 """
 from datetime import datetime, timezone
+import logging
 import math
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from backend import backup_drill, backup_schedule, server_settings, upgrade_readiness
 from backend.assistant.catalogue import policy
-from . import inspection_folders, inspection_retention
+from . import copy_records, inspection_folders, inspection_retention
 from .access import person_formatter
 from .errors import ApiV2Error
 
@@ -137,6 +138,14 @@ class CopyRetentionChange(BaseModel):
     countedAt: datetime | None = None
 
 
+class CopyRemoval(BaseModel):
+    """The answer to CopyReport.question of the output folder ``name``. An installation without a team has no accounts:
+    whoever sits at it answers, and no password is asked for."""
+    password: str = Field(default="", max_length=1024)
+    name: str = Field(min_length=1, max_length=200)
+    count: int = Field(ge=1, strict=True)
+
+
 class UpgradeCheck(BaseModel):
     state: Literal["running", "succeeded", "failed"]
     startedAt: str
@@ -167,7 +176,6 @@ class UpgradeReadiness(BaseModel):
     runningRevision: str | None = None
     installedRevision: str | None = None
     localChanges: int | None = None
-    optionsKnown: bool
     freeBytes: int
     minimumFreeBytes: int
     lastBackupAt: datetime | None = None
@@ -258,6 +266,27 @@ class _Action:
     def refuse(self, status, code, message, **details):
         self.record("denied", reason=code)
         raise ApiV2Error(status, code, message, details=details or None)
+
+
+class _LocalAction:
+    """The same in an installation without a team: there is one person and no account. The server's log keeps the record."""
+    username = "process-token"
+
+    def __init__(self, name):
+        self.name = name
+
+    def record(self, decision="allowed", **details):
+        logging.getLogger(__name__).warning("%s · %s · %s", self.name, decision, details)
+
+    def refuse(self, status, code, message, **details):
+        self.record("denied", reason=code)
+        raise ApiV2Error(status, code, message, details=details or None)
+
+
+def _action_here(request, name, password):
+    if getattr(request.app.state, "team_accounts", None) is None:
+        return _LocalAction(name)
+    return _Action(request, name, password)
 
 
 def running_work():
@@ -487,13 +516,14 @@ def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyReten
         action.refuse(409, "copy_retention_unavailable", "검사 사본 자동 삭제는 Linux 서버에서만 지원합니다.")
     # A period that stays as it is keeps the copies it covers. Any other one covers what is written from now on.
     same = days == before.days and rule.after != math.inf
-    scope = dict(after=rule.after, included=rule.included) if same else dict(after=time.time())
+    scope = dict(after=rule.after, included=rule.included, answeredAt=rule.answered) if same else dict(after=time.time())
     if days:
         scope = _earlier_copies(request, action, body, rule, same) or scope
     if body.days is None and days:
         # Before the saved period goes: a stop in between leaves that one in force.
         server_settings.save(root, inspection_retention.ENVIRONMENT, days, action.username, **scope)
     server_settings.save(root, inspection_retention.SETTING, body.days, action.username, **(scope if body.days else {}))
+    server_settings.save(root, inspection_retention.CONFIRM, None, action.username)  # last: until here nothing is deleted
     action.record(previous=before.days, days=days, saved=body.days is not None,
                   **(dict(includedCopies=scope.get("included")) if days else {}))
     inspection_retention.check_now(request.app)
@@ -514,11 +544,33 @@ def _earlier_copies(request, action, body, rule, same):
             action.refuse(409, "earlier_copies_unknown", f"{error} 이미 있는 사본은 모두 셀 수 있을 때만 포함할 수 있습니다.")
         if body.earlierCopies != count:
             action.refuse(409, "earlier_copies_changed", f"이미 있는 사본이 {count:,}장입니다. 현재 수를 다시 확인하십시오.")
-        return dict(after=None, included=count)
+        return dict(after=None, included=count, answeredAt=time.time())
     if body.includeEarlier is None and not same and count != 0:
         found = "이미 있는 사본의 수를 확인하지 못했습니다." if count is None else f"이미 있는 사본이 {count:,}장입니다."
         action.refuse(409, "earlier_copies_undecided", f"{found} 새 보관 기한을 적용할지 선택하십시오.")
     return None
+
+
+@router.post("/server/copy-reports/confirm", openapi_extra=policy("direct", CopyRemoval, role="admin"))
+def confirm_copy_removal(request: Request, body: CopyRemoval) -> copy_records.CopyReports:
+    """Let the clean-up go on that waits because it would remove most copies of an output folder at once."""
+    action, root = _action_here(request, "server.copy_removal", body.password), data_root(request)
+    with inspection_folders.registry(request) as db:
+        folder = db.execute("select id,output from folders where name=? and output is not null", (body.name,)).fetchone()
+    if folder is None:
+        action.refuse(404, "output_folder_not_found", "등록한 출력 폴더를 찾을 수 없습니다.")
+    question, rule = None, inspection_retention.rule(root)
+    if (root / copy_records.FILE).is_file():
+        with copy_records.connection(root) as db:
+            question = copy_records.report_of(db, folder["id"], folder["output"]).get("question")
+            if question and rule.days and not rule.unknown and question["count"] == body.count:
+                copy_records.answer(db, folder["id"], folder["output"], question, action.username)
+                action.record(folder=body.name, count=body.count)
+                inspection_retention.check_now(request.app)
+                return copy_records.copy_reports(request)
+    if question is None or not rule.days or rule.unknown:
+        action.refuse(409, "copy_removal_not_waiting", "확인을 기다리는 사본 정리가 없습니다. 현재 상태를 다시 확인하십시오.")
+    action.refuse(409, "copy_removal_changed", f"한 번에 지울 사본이 {question['count']:,}장입니다. 현재 수를 다시 확인하십시오.")
 
 
 # ---------- before an upgrade ----------
@@ -529,7 +581,7 @@ def server_upgrade_readiness(request: Request) -> UpgradeReadiness:
 
     root, person = data_root(request), person_formatter(request)
     checkout, installed, changes = upgrade_readiness.source()
-    backups = upgrade_readiness.upgrade_backups(root)
+    returns = upgrade_readiness.way_back(root)
     last = _last_backup(root)
     row = _check(request.app).record()
     try:
@@ -550,12 +602,11 @@ def server_upgrade_readiness(request: Request) -> UpgradeReadiness:
     return UpgradeReadiness(
         checkout=checkout, folder=str(upgrade_readiness.REPOSITORY), dataFolder=str(root),
         runningRevision=os.environ.get("MV_RUNNING_REVISION") or None, installedRevision=installed, localChanges=changes,
-        optionsKnown=upgrade_readiness.installed_options()[1], freeBytes=free, minimumFreeBytes=minimum,
+        freeBytes=free, minimumFreeBytes=minimum,
         lastBackupAt=backup_finished_at(root), lastBackupBytes=_number(last.get("sizeBytes")), runningWork=running_work(),
         maintenanceRunning=backup_schedule.lock_held(root / "backups" / "upgrade.lock"),
-        rollbackPrevious=backups[0]["previous"] if backups else None,
-        rollbackArchive=backups[0]["archive"] if backups else None, check=check,
-        commands=upgrade_readiness.commands(root, checkout, backups, latest, bool(check and check.needsAcknowledgement), sha256),
+        rollbackPrevious=returns and returns[0], rollbackArchive=returns and returns[1], check=check,
+        commands=upgrade_readiness.commands(root, checkout, bool(returns), latest, bool(check and check.needsAcknowledgement), sha256),
     )
 
 

@@ -346,6 +346,7 @@ select:not([class]),
 /* 운영에 지정할 수 없는 모델이 된다는 확인 상자: 상자와 문장이 한 줄에 놓인다 */
 .start-confirm {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
   margin-top: 6px;

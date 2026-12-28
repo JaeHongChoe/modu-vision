@@ -18,6 +18,8 @@ from fastapi.testclient import TestClient
 from backend.api.v2 import (designation, field_evidence, inspection, label_names, missed_evidence, model_manifests, routes,
                             store, verdict)
 from backend.tests.stored_answers import classified
+from backend.tests.model_fixture import write_model
+from backend.engine import model_files
 from backend.tests.test_api_v2 import create, move_photos, photos, png
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import project_of, terminal
@@ -27,6 +29,15 @@ NFC, NFD = "양품", unicodedata.normalize("NFD", "양품")
 PAIRS = [pytest.param(NFC, NFD, id="approved composed"), pytest.param(NFD, NFC, id="approved decomposed")]
 CRACK, MODEL, DOORS = "균열", "job_deleted_twin", ("upload", "folder", "live", "line", "line by number", "single")
 HELD, PASSES = dict.fromkeys(DOORS, "REVIEW"), dict.fromkeys(DOORS, "OK")
+
+
+def evaluated_classifier(root, meta, answers, result):
+    """Record the validation scores and the files used for this evaluation, also after retraining."""
+    write_model(root, **meta)
+    data = json.dumps(answers).encode()
+    (root / "validation_scores.json").write_bytes(data)
+    (root / "validation-scores-upright.json").write_text(json.dumps(dict(sha256=hashlib.sha256(data).hexdigest())))
+    result.update(readUpright=True, modelFiles=model_files.fingerprint(root))
 
 
 class Site:
@@ -180,12 +191,10 @@ def site(tmp_path, monkeypatch, line_passes):
                 for i, (truth, said, score) in enumerate(answers)])
             root = Path(project["models_dir"]) / MODEL
             root.mkdir(parents=True)
-            (root / "classifier.onnx").touch()
             meta = dict(classes=classes)
             if pass_line:
                 meta["passGate"] = dict(cutoff=.9, normalClass=good)
-            (root / "model_meta.json").write_text(json.dumps(meta), encoding="utf-8")
-            (root / "validation_scores.json").write_text(json.dumps(answers), encoding="utf-8")
+            evaluated_classifier(root, meta, answers, result)
             with store.transaction(project) as state:
                 store.add_job(state, MODEL, "training", last_state="done", evaluation=result,
                               splitCounts=dict(train=0, val=0, test=len(kinds)),

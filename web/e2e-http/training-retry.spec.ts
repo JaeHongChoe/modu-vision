@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { writeSegmentationSet } from './images';
 import { api, confirmScratchStart, seedDetection, until, upload } from './site-helpers';
 

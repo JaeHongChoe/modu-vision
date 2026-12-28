@@ -200,7 +200,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(section).toContain('시험 메일은 새 전송 번호로 저장된 주소 모두에 보냅니다.');
     expect(section).toContain('같은 메일이 두 번 도착할 수 있습니다.');
     expect(section).toContain('`프로젝트 설정`');
-    expect(section).toContain('`라인 키`');
+    expect(section).toContain('`라인 연동`을 펼칩니다.');
+    expect(section).toContain('`통보(메일)`에서 `받을 주소`');
     expect(guide).toContain(`**${trends.fixScale}**`);
     expect(guide).toContain('판정 번호별로 마지막 판정만 셉니다.');
     expect(guide).toContain('한 판정을 두 번 수정해도 1장입니다.');
@@ -2161,7 +2162,7 @@ describe('화면 안의 사용 설명서', () => {
       backups.archive,
       backups.verified,
       ...Object.values(backups.result),
-      '브라우저 시간대로 초까지',
+      '현장 시간대로 초까지',
       '모델 폴더의 전체 파일 수',
       '시작 시각',
       '중단된 파일을 복구에 쓰지 마십시오.',
@@ -2385,7 +2386,7 @@ describe('화면 안의 사용 설명서', () => {
     const report = read('reports');
     expect(read('quality')).toContain(assistant.endings.webhookChanged.link);
     expect(read('quality')).toContain('기존 서명 암호를 유지합니다');
-    expect(report).toContain('보관 · 보고서 · 결과 저장');
+    expect(report).toContain('보고서 · 결과 파일 저장 · 보관');
     expect(report).toContain('제목 아래');
     expect(report).not.toContain('`검사 보관`의');
     expect(read('quality')).not.toContain('`GPU`의 `검출·분할 사전 학습 파일`');

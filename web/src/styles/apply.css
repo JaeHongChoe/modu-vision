@@ -91,6 +91,18 @@
 .skipped-frames {
   overflow-wrap: anywhere;
 }
+.run-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.run-summary .run-counts {
+  flex: 1 1 480px;
+}
+.run-fold {
+  scroll-margin-top: calc(2 * var(--header-h));
+}
 .run-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

@@ -116,7 +116,7 @@ class Drill:
         return self.thread is not None and self.thread.is_alive()
 
     def record(self):
-        return dict(self.current) if self.running() and self.current else read_record(self.root)
+        return dict(self.current) if self.current else read_record(self.root)
 
     def recover(self):
         """At server start nothing of an earlier drill can still run: note the cut attempt, remove what it left."""
@@ -192,11 +192,11 @@ class Drill:
             except OSError as exc:
                 result["leftover"] = str(exc)[:300]
         done = dict(row, **result, finishedAt=_now(), durationSeconds=round(time.monotonic() - clock, 1))
-        self.current = done
         try:
             _write_record(self.root, done)
         except OSError:
-            pass
+            pass  # this server still tells the result; the next one marks the attempt as interrupted
+        self.current = done  # only now: a result is told once its record stands
 
     def _attempt(self, scratch, archive, claimed, content, minimum):
         if (self.root / "tmp").is_symlink() or scratch.parent.is_symlink():

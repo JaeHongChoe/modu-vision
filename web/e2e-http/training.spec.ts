@@ -2,7 +2,7 @@ import { resultInspection } from '../e2e/result-actions';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type { ModelComparison, ModelList, SearchJob } from '../src/api/training';
 import { colourImage, writeFolder } from './images';
 import { designate } from '../e2e/designate';
@@ -116,6 +116,8 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await expect(candidates).toHaveCount(1);
   await expect(reveal).toBeVisible();
   await expect(candidates).toContainText([`번호 ${older.replace(/^job_/, '').slice(0, 6)}`]);
+  await page.reload();
+  await expect(hideCandidates).toBeChecked();
   await hideCandidates.uncheck();
   await expect(candidates).toHaveCount(2);
   await expect(reveal).toHaveCount(0);
@@ -331,7 +333,7 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
     .getByRole('navigation', { name: /단계/ })
     .getByRole('button', { name: '학습', exact: true })
     .click();
-  await expect(page.getByRole('button', { name: '운영 모델 결과 보기' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '새 모델 결과 보기' })).toBeVisible();
   await page.getByRole('button', { name: '학습 모델 비교' }).click();
   await expect(operating.getByRole('checkbox')).toBeChecked();
   await expect(
@@ -391,10 +393,19 @@ test('고급 학습: 설정으로 학습하고, 이어 학습의 거절 이유�
   await advanced(page).getByText('이전 모델에서 이어 학습').click();
   await advanced(page).getByLabel('이어 학습할 모델').selectOption(advancedModel);
   await advanced(page).getByRole('button', { name: '이 설정으로 학습' }).click();
-  await resultWhileMoving(page, 600_000);
-  await expect(page).toHaveURL(/\/result$/);
+  // 모델 없이 끝나면 기다리지 않고 화면이 적은 이유로 실패한다
+  const outcome = async () =>
+    /\/result\/model\/[^/]+$/.test(new URL(page.url()).pathname)
+      ? 'result'
+      : (await page.locator('#main .training-cause').allInnerTexts()).join(' ') || 'waiting';
+  await expect.poll(outcome, { timeout: 600_000 }).not.toBe('waiting');
+  expect(await outcome()).toBe('result');
   const third = (await api<ModelList>(`/projects/${projectId}/models`)).items;
   expect(third).toHaveLength(second.length + 1);
+  expect(new URL(page.url()).pathname).toBe(`/p/${projectId}/result/model/${third[0]?.id}`);
+  expect((await api<{ activeModelId: string }>(`/projects/${projectId}`)).activeModelId).toBe(
+    older,
+  );
   const warmRecord = await api<{ trainingOptions: { warmStart?: string } }>(
     `/projects/${projectId}/models/${third[0]?.id}/results`,
   );

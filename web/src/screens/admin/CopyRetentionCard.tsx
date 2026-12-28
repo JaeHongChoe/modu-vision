@@ -150,41 +150,43 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
               </div>
               {days === null && <FormError>{M.invalid}</FormError>}
               {asks && (
-                <fieldset className="stack">
+                <fieldset>
                   <legend>{M.earlier}</legend>
-                  <p className="small muted">{M.earlierLead(earlier)}</p>
-                  <label className="radio-line">
-                    <input
-                      type="radio"
-                      name="copy-retention-earlier"
-                      checked={!includes}
-                      onChange={edit}
-                    />
-                    <span>{M.earlierKeep}</span>
-                  </label>
-                  <label className="radio-line">
-                    <input
-                      type="radio"
-                      name="copy-retention-earlier"
-                      checked={includes}
-                      disabled={earlier == null}
-                      onChange={() => {
-                        edit();
-                        setInclude(true);
-                      }}
-                    />
-                    <span>{M.earlierInclude}</span>
-                  </label>
-                  {includes && (
-                    <label className="check">
+                  <div className="stack-sm">
+                    <p className="small muted">{M.earlierLead(earlier)}</p>
+                    <label className="radio-line">
                       <input
-                        type="checkbox"
-                        checked={confirmed}
-                        onChange={(event) => setConfirmed(event.target.checked)}
+                        type="radio"
+                        name="copy-retention-earlier"
+                        checked={!includes}
+                        onChange={edit}
                       />
-                      <span>{M.earlierConfirm(earlier)}</span>
+                      <span>{M.earlierKeep}</span>
                     </label>
-                  )}
+                    <label className="radio-line">
+                      <input
+                        type="radio"
+                        name="copy-retention-earlier"
+                        checked={includes}
+                        disabled={earlier == null}
+                        onChange={() => {
+                          edit();
+                          setInclude(true);
+                        }}
+                      />
+                      <span>{M.earlierInclude}</span>
+                    </label>
+                    {includes && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={confirmed}
+                          onChange={(event) => setConfirmed(event.target.checked)}
+                        />
+                        <span>{M.earlierConfirm(earlier)}</span>
+                      </label>
+                    )}
+                  </div>
                 </fieldset>
               )}
               {s.source === 'saved' && Boolean(s.environmentDays) && (

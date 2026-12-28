@@ -6,7 +6,7 @@ import { FieldComparisonResult, comparisonComplete } from './FieldComparisonResu
 import { CandidateReview } from './CandidateReview';
 import { WaitingTruths } from './WaitingTruths';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api/context';
 import { useModels, useProject } from '../../api/hooks';
@@ -682,6 +682,15 @@ function CompareSection({
   const pickId = useId();
   const [model, setModel] = useState('');
   const [open, setOpen] = useState(false);
+  const { hash } = useLocation();
+  const fold = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (hash !== '#compare' || !fold.current) return;
+    fold.current.open = true;
+    const summary = fold.current.querySelector('summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'center' });
+  }, [hash]);
   const models = useModels(id, open && !!activeModelId && holdout !== null);
   const api = useApi();
   const [confirm, setConfirm] = useState(false);
@@ -720,7 +729,12 @@ function CompareSection({
   const frozenAt = holdout?.frozenAt && formatUnix(holdout.frozenAt);
   const back = <Link to={`/p/${id}/operate/model`}>{M.compare.models}</Link>;
   return (
-    <details className="adv" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details
+      id="compare"
+      ref={fold}
+      className="adv"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary>
         {M.compare.summary}{' '}
         <span className="muted small">

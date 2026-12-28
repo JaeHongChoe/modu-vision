@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from './late';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -89,7 +89,7 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(page.getByText('서버 관리자가 되지 않습니다.', { exact: false })).toBeVisible();
     // 비어 있는 성공 응답을 승인으로 볼 수 없다. 신청은 그대로 남고 조회만 다시 한다.
     let intercepted = 0;
-    const update = page.locator('.team-user-update');
+    const update = row.locator('.team-user-update');
     const reload = update.getByRole('button', { name: '목록 새로 고침' });
     await page.route(
       '**/api/session/users/*',
@@ -105,7 +105,9 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(update).not.toContainText('저장했습니다.');
     await expect(row.getByRole('button', { name: '승인', exact: true })).toBeDisabled();
     await reload.click();
-    await expect(update).toContainText('변경을 다시 요청하지 않았습니다.');
+    await expect(page.getByRole('status').filter({ hasText: person })).toContainText(
+      '변경을 다시 요청하지 않았습니다.',
+    );
     await expect(row).toContainText('승인 대기 (사내 계정 신청)');
     expect(intercepted).toBe(1);
 
@@ -126,6 +128,11 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
       password_login: false,
     });
     expect(Boolean(signedIn.body.administrator)).toBe(false);
+    const tab = await guest.context().newPage();
+    await tab.goto('/admin/users');
+    await expect(tab.getByRole('heading', { name: '오늘', level: 1 })).toBeVisible();
+    await expect(tab).toHaveURL('/');
+    await tab.close();
     // 비밀번호가 없는 계정: 비밀번호 바꾸기와 연결 해제가 메뉴에 없다. 연결된 사내 계정 이름은 보인다
     await guest.getByLabel(/계정 메뉴/).click();
     await expect(guest.getByText('사내 계정 연결됨')).toBeVisible();
@@ -197,7 +204,9 @@ test('사내 계정: 취소, 승인 대기, 관리자 승인 뒤 로그인. 관�
     await expect(update.getByRole('alert')).toContainText('사내 계정 연결 여부를 확인하십시오.');
     await expect(update).not.toContainText('사내 계정 연결을 해제했습니다.');
     await reload.click();
-    await expect(update).toContainText('변경을 다시 요청하지 않았습니다.');
+    await expect(page.getByRole('status').filter({ hasText: person })).toContainText(
+      '변경을 다시 요청하지 않았습니다.',
+    );
     await expect(row).toContainText('연결: ' + person);
     expect(intercepted).toBe(2);
 

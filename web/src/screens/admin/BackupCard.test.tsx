@@ -57,6 +57,24 @@ describe('백업 파일 전체 크기', () => {
     expect(html).toContain('20261201T010203Z-0123456789ab-Abcdefgh.tar.gz');
   });
 
+  it('기록이 없는 백업과 끝까지 읽을 수 없는 백업은 위치와 크기를 보이고 할 일을 알린다', () => {
+    expect(page()).not.toContain('성공한 기록이 없는');
+    const [plain, broken] = ['20261201T010203Z-0123456789ab-Abcdefgh', '20261202T030000000000000Z'];
+    data.files!.withoutRecord = [
+      { name: `${plain}.tar.gz`, folder: 'backups', bytes: 2 * 1024 ** 3 },
+    ];
+    data.files!.damaged = [
+      { name: `${broken}.tar.gz`, folder: 'backups/scheduled', bytes: 5 * 1024 ** 3 },
+    ];
+    data.issues = ['backups_unreadable'];
+    const html = page();
+    expect(html).toContain(M.withoutRecord(1));
+    expect(html).toContain(`backups/${plain}.tar.gz</bdi> · 2.0 GiB`);
+    expect(html).toContain(M.damagedFiles(1));
+    expect(html).toContain(`backups/scheduled/${broken}.tar.gz</bdi> · 5.0 GiB`);
+    expect(html).toContain(M.issue.backups_unreadable);
+  });
+
   it('폴더를 읽지 못하면 크기를 0으로 보이지 않는다', () => {
     data.files = null;
     expect(page()).toContain(M.filesUnknown);

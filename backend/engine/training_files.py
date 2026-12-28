@@ -62,8 +62,10 @@ def recipe(project_dir, stored, splits):
     def place(name):
         path = present(project_dir, name)
         if path is None or not path.is_file() or not path.resolve().is_relative_to(root):
-            raise MissingPicture("학습에 사용한 사진 파일이 이 프로젝트에 없어 평가를 시작하지 않았습니다: "
-                                 + os.fspath(name).replace(os.sep, "/").split("/")[-1] + ". 다시 학습하십시오.")
+            error = MissingPicture("학습에 사용한 사진 파일이 이 프로젝트에 없어 평가를 시작하지 않았습니다: "
+                                   + os.fspath(name).replace(os.sep, "/").split("/")[-1] + ". 다시 학습하십시오.")
+            error.inputs = (path,) if path and path.resolve().is_relative_to(root) else ()
+            raise error
         names[name] = str(path)
         return names[name]
 

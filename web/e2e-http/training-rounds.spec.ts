@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from './late';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ModelComparison, SearchJob } from '../src/api/training';
 import { training } from '../src/messages';
 import { progress } from '../src/messages.progress';

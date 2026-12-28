@@ -221,6 +221,7 @@ export function summaryFromServer(
               )
             : task,
     statusText,
+    photoCount: p.photoCount,
     ...(p.normalLabelRequired ? { normalLabelRequired: true } : {}),
     ...(p.createdBy ? { createdBy: p.createdBy } : {}),
     ...(p.latestJob?.createdBy ? { latestTrainingBy: p.latestJob.createdBy } : {}),
@@ -562,7 +563,7 @@ export function resultsFromServer(
   const word = splitWord(e.split);
   const outcome = outcomeOf(e.split, e.total, facts);
   const accuracy = accuracyText(e);
-  const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p.explanationUrl]));
+  const explained = new Map((e.explanationPhotos ?? []).map((p) => [p.photoId, p]));
   const wrong = e.mistakes.map((m) => {
     const w = wrongFromMistake(
       m,
@@ -570,8 +571,9 @@ export function resultsFromServer(
       resolved[wrongId(m)],
       e.currentLabels && m.photo ? (e.currentLabels[m.photo.id] ?? null) : undefined,
     );
-    const url = m.photo ? explained.get(m.photo.id) : undefined;
-    if (url) w.explanationUrl = url;
+    const map = m.photo ? explained.get(m.photo.id) : undefined;
+    if (map) w.explanationUrl = map.explanationUrl;
+    if (typeof map?.answeredGood === 'boolean') w.answeredGood = map.answeredGood;
     return w;
   });
   const empty = e.total === 0;

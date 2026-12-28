@@ -74,8 +74,8 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     from backend.api.v2 import designation
 
     release = dict(modelId="m", enabled=True, reason="저장 평가 확인", ruleRevision=0)
-    state = dict(activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
-    stored = dict(defects=35, missed=0, missedLocations=0)
+    state = dict(photoLabels=[], activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
+    stored = dict(split="test", defects=35, missed=0, missedLocations=0)
     facts = dict(threshold=.6, dense=True, reason="miss_bound_exceeded", missRateUpper95=None)
     cfg = evidence.configuration("m", facts, state)
     assert designation.pass_criterion(state, "m", stored)["rule"] == "held"
@@ -100,6 +100,7 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
 
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"task": "detection", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(store, "job_entry", lambda _, model: dict(id=model, kind="training"))
     facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
                  reason="miss_bound_exceeded")
     state = {"archivedInspections": {"run": {"at": "old"}}}
@@ -115,7 +116,7 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
 
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, {"automaticPassSuspended": True}, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: state)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: read())
     assert "finish_pass_candidates" in routing_forecast.forecast(None, project, "m")["fastest"]
     state["archivedInspections"]["run"].update(deletedAt="deleted")
@@ -431,6 +432,8 @@ def test_audit_miss_notice_close_and_reopen(tmp_path):
         miss = inspect(db, cfg, "001", passed=True)
         assert miss["fieldAssignment"]["stream"] == "audit"
         confirm(db, miss, "NG")
+        from backend.api.v2.home_summary import miss_source
+        assert miss_source(db, miss) == "audit"
         assert evidence.permission(cfg, evidence.read(db,cfg["key"]))["reviewAllNormal"]
         assert db.execute("select count(*) from mes.outbox where json_extract(body,'$.type')='field_pass_miss'").fetchone()[0] == 1
         for i in range(2, 43):
@@ -609,14 +612,15 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
     from backend.api.v2 import localization_gate
     from backend.engine.training_recipes import YOLOX_TINY_SHA256
     import json
-    project = {"project_dir": str(tmp_path), "models_dir":str(tmp_path)}
+    project = {"project_dir": str(tmp_path), "models_dir":str(tmp_path), "task": "detection"}
     folder = tmp_path / "m"
     folder.mkdir()
     metadata = folder / "model_meta.json"
-    metadata.write_text(json.dumps(dict(recipe="yolox_tiny", pretrained=True, initialWeightsSha256=YOLOX_TINY_SHA256)), encoding="utf-8")
-    good = {"defect": {"found": 90, "missed": 10}}
+    metadata.write_text(json.dumps(dict(classes=["defect"], recipe="yolox_tiny", pretrained=True, initialWeightsSha256=YOLOX_TINY_SHA256)), encoding="utf-8")
+    # The gate takes the evaluation now, not the counts alone: it asks of it whether the model may inspect (R289).
+    good = dict(perClass={"defect": {"found": 90, "missed": 10}})
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *args: (set(), set(), True))
-    initial = localization_gate.policy(project, "m", {}, good)
+    initial = localization_gate.policy(project, "m", {"photoLabels": []}, good)
     assert initial["reviewAllNormal"] and initial["independentDefects"] == 0
     cfg = initial["fieldConfig"]
     assert cfg["dense"]
@@ -625,21 +629,50 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
             confirm(db, inspect(db, evidence.configuration("m", dict(
                 threshold=.6, missRateUpper95=None, independentDefects=0,
                 independentMisses=0, reason="miss_bound_exceeded"), {}), f"{i:03}", group=f"group-{i}"), "NG")
-    assert localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": []}, good)["reviewAllNormal"]
     with ledger.connection(field_dir) as db:
         seed_catches(db, cfg, 97)
-    assert not localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
-    assert localization_gate.policy(project, "m", {"review_threshold": .8}, good)["reviewAllNormal"]
-    bad = localization_gate.policy(project, "m", {}, {"defect": {"found": 1, "missed": 9}})
+    assert not localization_gate.policy(project, "m", {"photoLabels": []}, good)["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": [], "review_threshold": .8}, good)["reviewAllNormal"]
+    bad = localization_gate.policy(project, "m", {"photoLabels": []}, dict(perClass={"defect": {"found": 1, "missed": 9}}))
     assert bad["reviewAllNormal"] and bad["reason"] == "insufficient_localization"
-    metadata.write_text(json.dumps(dict(recipe="yolox_tiny", pretrained=False)), encoding="utf-8")
-    scratch = localization_gate.policy(project, "m", {}, good)
+    metadata.write_text(json.dumps(dict(classes=["defect"], recipe="yolox_tiny", pretrained=False)), encoding="utf-8")
+    scratch = localization_gate.policy(project, "m", {"photoLabels": []}, good)
     assert scratch["reviewAllNormal"] and scratch["reason"] == "scratch_initialization"
     record = dict(enabled=True, reason="scratch_initialization", threshold=.6, modelId="m",
                   independentDefects=59, independentMisses=0, missRateTarget=.05)
     # A manager release cannot invent a miss bound the model never recorded.
-    assert localization_gate.policy(project, "m", {"autoOkOverride":record}, good)["reviewAllNormal"]
-    assert localization_gate.policy(project, "m", {"autoOkOverride":record}, {})["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": [], "autoOkOverride":record}, good)["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": [], "autoOkOverride":record}, {})["reviewAllNormal"]
+
+
+def test_a_rotated_detector_is_held_for_its_kind_and_a_scratch_model_for_its_missing_file(tmp_path, monkeypatch):
+    import json
+    from backend.api.v2 import designation, localization_gate, store
+    from backend.engine import rfdetr_fit
+
+    monkeypatch.setattr(store, "v2_dir", lambda project: tmp_path)
+    monkeypatch.setattr(evidence, "excluded_inputs", lambda *args: (set(), set(), True))
+    project = {"project_dir": str(tmp_path), "models_dir": str(tmp_path), "task": "detection"}
+    good = dict(perClass={"defect": {"found": 90, "missed": 10}}, defectivePhotos=100, photosWithMatchedDefect=90)
+    rotated = rfdetr_fit.record(dict(classes=["part"], advanced={}), 300)
+    assert rotated["pretrained"] and rotated["initialWeightsSha256"]
+    for name, meta, reason in (("rotated", rotated, "rotated_pass_not_offered"),
+                               ("scratch", dict(classes=["defect"], recipe="yolox_tiny", pretrained=False), "scratch_initialization"),
+                               ("turned", dict(classes=["defect"], recipe="oriented_yolox_tiny", pretrained=False), "scratch_initialization")):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "model_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        facts = localization_gate.policy(project, name, {"photoLabels": []}, good)
+        assert facts["reviewAllNormal"] and facts["reason"] == reason
+        # Evidence that opens another detector does not open this one, and neither does an exception.
+        with ledger.connection(tmp_path) as db:
+            seed_catches(db, facts["fieldConfig"], 97)
+        released = dict(autoOkOverride=dict(enabled=True, reason=reason, threshold=.6, modelId=name))
+        for state in ({}, released):
+            again = localization_gate.policy(project, name, dict(state, photoLabels=[]), good)
+            assert again["reviewAllNormal"] and again["reason"] == reason
+        moved = designation.describe_field_policy(again, dict(rule="held", regionHold="inspection_region_changed"))
+        assert moved["reason"] == reason
 
 
 def test_dense_empty_predictions_are_valid_field_observations():
@@ -789,6 +822,8 @@ def test_unsampled_miss_stops_even_a_previously_verified_model(tmp_path):
         gate = evidence.permission(cfg, data)
         assert gate["reviewAllNormal"] and not gate["verified"]
         assert gate["reason"] == "unmeasured_pass_miss"
+        from backend.api.v2.home_summary import miss_source
+        assert miss_source(db, out) == "automatic"
         assert evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")["rowId"] == out["rowId"]
         confirm(db, out, "OK")
         assert not evidence.stop_notice(db, "m", .05, "unmeasured_pass_miss")
@@ -910,7 +945,8 @@ def test_repeated_pending_photos_do_not_recount_the_whole_inspection(tmp_path, m
         assert not recounts
         cfg["reentryAt"] = other["fieldAssignment"]["assignedAt"]
         add(30, "000f", rejected=True)
-        assert recounts   # what is kept was counted for another date
+        assert evidence.read(db, cfg["key"])["reentryEvidence"]["since"] == cfg["reentryAt"]
+        assert not recounts  # the first receipt of each unit also answers for the new date
 
 
 def test_matching_keeps_exact_then_visual_priority_and_scope_after_index_upgrade(tmp_path):

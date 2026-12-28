@@ -1,3 +1,6 @@
+import { UnseenComparison } from './train/UnseenComparison';
+import { retainedProject } from '../api/projectFile';
+import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
 import { accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
@@ -42,6 +45,9 @@ import { PendingLabelChecks } from './train/PendingLabelChecks';
 import {
   DesignationBlockerNote,
   DuplicateConflictNote,
+  EvaluationNote,
+  HeldOutNote,
+  PassLineNote,
   LargePhotoNote,
   StartConfirmation,
   ScratchNote,
@@ -149,6 +155,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   const cancelSearch = useCancelSearch(projectId);
   const qc = useQueryClient();
 
+  const action = useTrainingAction(project.data);
   const caps = useCapabilities();
   const admin = useCanAdminister();
   const defaultSpeed = caps.speeds.includes('보통') ? '보통' : (caps.speeds[0] ?? '보통');
@@ -259,13 +266,20 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
       (!project.data?.activeModelId || project.data.activeModelId === searchJob.selectedModelId);
     if (progressError || (!finishedHere && !automaticDone)) return;
     const t = setTimeout(() => {
-      navigate(`/p/${projectId}/result`);
+      const completed = automaticDone ? searchJob?.selectedModelId : (job?.sourceId ?? job?.id);
+      navigate(
+        project.data?.activeModelId && completed && completed !== project.data.activeModelId
+          ? `/p/${projectId}/result/model/${encodeURIComponent(completed)}`
+          : `/p/${projectId}/result`,
+      );
       // 결과 화면 자체가 완료를 보여 준다. 읽기 프로그램에만 이동을 알린다.
       toast(M.doneToast, undefined, 'announce');
     }, 1400);
     return () => clearTimeout(t);
   }, [
     finishedHere,
+    job?.sourceId,
+    job?.id,
     navigate,
     ownSearch,
     progressError,
@@ -275,7 +289,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     toast,
   ]);
 
-  if (project.isError && !projectWarning)
+  if (project.isError && !retainedProject(project) && !projectWarning)
     return (
       <TrainingPage
         projectId={projectId}
@@ -426,6 +440,18 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </Button>
         </div>
       )}
+      {/* 확인란이 있는 안내와 학습 시작 단추 사이를 벌리지 않도록 먼저 적는다 */}
+      <HeldOutNote
+        outlook={plan.data?.heldOutOutlook}
+        anomaly={anomaly}
+        settingsPath={`/p/${projectId}/train/advanced/settings`}
+      />
+      <PassLineNote
+        notice={
+          plan.data?.passLineNotice ??
+          (maxRuns > 1 ? plan.data?.comparisonPassLineNotice : undefined)
+        }
+      />
       {smallStudy}
       {scratch && <ScratchNote facts={scratch} labels={plan.data!.classCount} />}
       {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}
@@ -436,17 +462,42 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           body={W.fewPhotos.body(fewest.name, labelSize(fewest))}
         />
       )}
-      {initializationWarning}
-      {blocker && !plan.data?.initializationReason && <DesignationBlockerNote blocker={blocker} />}
+      {blocker ? (
+        <div id="designation-reason" tabIndex={-1}>
+          {plan.data?.initializationReason ? (
+            initializationWarning
+          ) : (
+            <DesignationBlockerNote blocker={blocker} />
+          )}
+        </div>
+      ) : (
+        initializationWarning
+      )}
+      {blocker && !plan.data?.initializationReason && initializationWarning}
       {plan.data?.largePhotos && <LargePhotoNote estimate={plan.data.largePhotos} />}
     </>
   );
   const hasModel = hasTrainedModel(project.data);
   const { activeModelId, latestModelId } = project.data;
-  const differentModel = Boolean(activeModelId && latestModelId && activeModelId !== latestModelId);
   const compareLatest =
-    differentModel && (project.data.access?.actions.includes('operate') ?? true);
-  const viewResult = differentModel ? M.activeResult : M.viewResult;
+    action.compare && (project.data.access?.actions.includes('operate') ?? true);
+  const compareEntry = (
+    <Button
+      onClick={() => navigate(operatePath(projectId, 'model'), { state: { compareLatest: true } })}
+    >
+      {operation.compareEntry}
+    </Button>
+  );
+  const retrainFirst = action.primary === 'retrain';
+  const viewResult = action.newResult
+    ? '새 모델 결과 보기'
+    : activeModelId
+      ? M.activeResult
+      : M.viewResult;
+  const resultPath =
+    action.newResult && latestModelId
+      ? `/p/${projectId}/result/model/${encodeURIComponent(latestModelId)}`
+      : `/p/${projectId}/result`;
   const modelNote = hasModel ? S.earlierModel(Boolean(project.data.activeModelId)) : S.noModel;
   const startNotice = startError && (
     <div role="alert">
@@ -485,6 +536,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         : onlyDefault
           ? M.onlyDefault.again
           : M.retrainPlan(speed, maxRuns)}
+      {action.added > 0 && (
+        <strong> · 새로 추가한 사진 {action.added.toLocaleString('ko-KR')}장</strong>
+      )}
     </p>
   );
   const retryActions = (integrity = false) => (
@@ -506,9 +560,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         >
           {pending ? M.starting : settings ? newTraining : M.retrain}
         </Button>
-        {hasModel && (
-          <LinkButton onClick={() => navigate(`/p/${projectId}/result`)}>{viewResult}</LinkButton>
-        )}
+        {hasModel && <LinkButton onClick={() => navigate(resultPath)}>{viewResult}</LinkButton>}
         {!dataProblem && (
           <LinkButton onClick={() => navigate(`/p/${projectId}/data`)}>{M.backToData}</LinkButton>
         )}
@@ -587,6 +639,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             </div>
           )}
       </div>
+      <EvaluationNote sample={plan.data.evaluationSample} />
       <PendingLabelChecks counts={plan.data.labelChecks} onRefresh={() => void plan.refetch()} />
       {anomaly && split && (
         <p className={split.defects ? 'small muted' : 'warn'}>
@@ -613,6 +666,11 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         job={searchJob}
         catalogue={[]}
         recovered={!ownSearch}
+        previousTitle={
+          retrainFirst && searchJob.selectedModelId === latestModelId
+            ? T.previousTraining(action.previousPhotos)
+            : undefined
+        }
         task={task}
       />
     ) : (
@@ -904,6 +962,33 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   // 새 학습이 실패·중지됐으면 "학습된 모델이 있습니다"로 가리지 않는다. 이전 모델이 계속 쓰인다고 말한다.
   const lastEnded = !searchActive && !startedJobId && unfinished(last) ? last : null;
   const showRetrain = lastEnded ? !settings : alreadyBuilt;
+  const resultButton = (
+    <Button
+      variant={retrainFirst ? 'default' : 'primary'}
+      size={retrainFirst ? undefined : 'big'}
+      onClick={() => navigate(resultPath)}
+    >
+      {viewResult}
+    </Button>
+  );
+  const startButton = (
+    <Button
+      variant={(lastEnded ? settings : alreadyBuilt && !retrainFirst) ? 'default' : 'primary'}
+      size={(lastEnded ? settings : alreadyBuilt && !retrainFirst) ? undefined : 'big'}
+      disabled={pending || searchActive || cannotStart}
+      aria-busy={pending}
+      aria-describedby={showRetrain ? 'retrain-plan' : undefined}
+      onClick={() => begin()}
+    >
+      {pending
+        ? M.starting
+        : lastEnded && settings
+          ? newTraining
+          : alreadyBuilt || lastEnded
+            ? M.retrain
+            : M.start}
+    </Button>
+  );
   return (
     <TrainingPage
       projectId={projectId}
@@ -932,7 +1017,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                   : M.readyLead}
           </p>
         )}
-        {alreadyBuilt && !lastEnded && differentModel && <p role="note">{M.differentModel}</p>}
+        {alreadyBuilt && !lastEnded && action.newResult && <p role="note">{M.differentModel}</p>}
       </div>
       {lastEnded && (
         <LastTrainingNote
@@ -964,47 +1049,28 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
       {/* 안내가 길어져도 시작 단추와 그것을 여는 확인란은 늘 화면 안에 있다 */}
       <div className="center train-acts" data-bottom-bar="">
         {confirmation}
-        {alreadyBuilt && !lastEnded && (
-          <>
-            {compareLatest && (
-              <Button
-                variant="primary"
-                size="big"
-                onClick={() =>
-                  navigate(operatePath(projectId, 'model'), { state: { compareLatest: true } })
-                }
-              >
-                {operation.compareEntry}
-              </Button>
-            )}
-            <Button
-              variant={compareLatest ? 'default' : 'primary'}
-              size={compareLatest ? undefined : 'big'}
-              onClick={() => navigate(`/p/${projectId}/result`)}
-            >
-              {viewResult}
-            </Button>
-          </>
-        )}
         {lastEnded && checkSettings}
-        <Button
-          variant={(lastEnded ? settings : alreadyBuilt) ? 'default' : 'primary'}
-          size={(lastEnded ? settings : alreadyBuilt) ? undefined : 'big'}
-          disabled={pending || searchActive || cannotStart}
-          aria-busy={pending}
-          aria-describedby={showRetrain ? 'retrain-plan' : undefined}
-          onClick={() => begin()}
-        >
-          {pending
-            ? M.starting
-            : lastEnded && settings
-              ? newTraining
-              : alreadyBuilt || lastEnded
-                ? M.retrain
-                : M.start}
-        </Button>
+        {alreadyBuilt && !lastEnded ? (
+          <>
+            {retrainFirst ? startButton : resultButton}
+            {compareLatest &&
+              (action.unseen ? (
+                <UnseenComparison
+                  view="training"
+                  projectId={projectId}
+                  models={action.unseen}
+                  fallback={compareEntry}
+                />
+              ) : (
+                compareEntry
+              ))}
+            {retrainFirst ? resultButton : startButton}
+          </>
+        ) : (
+          startButton
+        )}
         {alreadyBuilt && lastEnded && (
-          <LinkButton onClick={() => navigate(`/p/${projectId}/result`)}>{viewResult}</LinkButton>
+          <LinkButton onClick={() => navigate(resultPath)}>{viewResult}</LinkButton>
         )}
         {!alreadyBuilt && !confirmation && <span className="hint">{M.startHint}</span>}
       </div>

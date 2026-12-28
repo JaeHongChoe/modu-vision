@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { resultInspection } from '../e2e/result-actions';
 import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, backend, confirmScratchStart, sleep, token, upload } from './site-helpers';

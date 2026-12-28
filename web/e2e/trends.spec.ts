@@ -385,7 +385,7 @@ test('검색 결과의 다음 파일은 이어지는 행만 별도 이름으로 
   page,
 }) => {
   // 최근 24일 중 14일을 조회한다. 첫 번째 카메라는 하루 18장으로 252건이다.
-  await page.clock.setFixedTime(new Date(2026, 5, 24, 18));
+  await page.clock.setFixedTime(new Date('2026-06-24T18:00:00+09:00'));
   await page.goto('/p/recent-screw/operate/records?fake=fast&from=2026-06-11&to=2026-06-24');
   await page.getByRole('searchbox', { name: '검색어' }).fill('cam1_');
   await page.getByRole('button', { name: '검색', exact: true }).click();
@@ -508,7 +508,9 @@ test('첫날처럼 확인 대기가 많으면 확정분 수율과 함께 확인 
   await expect(card.getByText('확정분 수율 (14일)')).toBeVisible();
   // 18 ÷ (18 + 58) = 23.7%. 확인 대기 274 ÷ 350 = 78.3%
   await expect(card.locator('.op-stats > div').first()).toContainText('23.7%');
-  await expect(card.locator('.op-stats > div').first()).toContainText('확정 76장 중 합격 18장');
+  await expect(card.locator('.op-stats > div').first()).toContainText(
+    '판정이 정해진 76장 중 합격 18장',
+  );
   await expect(card.locator('.op-stats > div').nth(1)).toContainText('전체 350장 중 292장');
   await expect(card).toContainText('대기 274장');
   await expect(card).toContainText('나중에 확정한');

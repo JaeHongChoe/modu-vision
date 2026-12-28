@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import {
   DEFECT,

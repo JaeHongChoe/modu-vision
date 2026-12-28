@@ -115,7 +115,12 @@ chmod -- 600 "$key.new"
 chmod -- 644 "$cert.new"
 former=
 if ((renew)); then
-    former=$cert.$(date +%Y%m%d-%H%M%S)
+    stamp=$("$(dirname "$0")/site-zone" --stamp --certificate 2>/dev/null) || stamp=
+    if [[ -n $stamp && ! -e $cert.$stamp && ! -L $cert.$stamp ]]; then
+        former=$cert.$stamp
+    else
+        former=$(mktemp -- "$cert.XXXXXXXX")
+    fi
     thumbprint=$(field 'fingerprint' | tr -d ':')
     cp -p -- "$cert" "$former"
 fi

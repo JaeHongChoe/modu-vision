@@ -1,15 +1,22 @@
 """Serve the single-image GetiTune ONNX contract in the backend."""
 from functools import cached_property
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.engine import training_files
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.engine.model_files import stored, using
+
+
+def upright(path):
+    """The photo as inspection hands it to a model: EXIF orientation applied."""
+    with Image.open(path) as image:
+        return ImageOps.exif_transpose(image).convert("RGB")
 
 
 def classifier(job_id, models_dir):
@@ -36,6 +43,13 @@ class Classifier:
         self.root = root
         self.metadata = model_description.file(root / "model_meta.json", required=True)
 
+    @classmethod
+    def held(cls, files):
+        """The model in ``files``. Nothing is opened yet, and nothing is ever read from its folder."""
+        model = cls.__new__(cls)
+        model.root, model.files, model.metadata = files.root, files, files.json("model_meta.json")
+        return model
+
     def load_files(self, files):
         """Judge from these bytes only: settings, scores and every session are taken from them now."""
         from backend.api.v2 import model_description
@@ -48,27 +62,23 @@ class Classifier:
     @cached_property
     def session(self):
         from .inspection_session import session
+        if self.files is not None:
+            return self.files.session("classifier.onnx")
         return session(self.root / "classifier.onnx")
 
     @cached_property
     def cam_session(self):
-        path = self.root / "classifier-cam.onnx"
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("판정 근거를 제공하는 분류 모델이 아닙니다.")
+        from .class_activation import graph
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
-        import hashlib
-        data = path.read_bytes()
-        expected = getattr(self, "map_digests", {}).get(path.name)
-        if expected and hashlib.sha256(data).hexdigest() != expected:
-            raise ValueError("표시용 모델 파일이 바뀌었습니다.")
+        data, _ = graph(self, "classifier-cam.onnx")
         return ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
 
     @cached_property
     def enhancement(self):
-        from .enhancement_runtime import for_model
-        return for_model(self.root, self.metadata)
+        from .enhancement_runtime import for_model, from_files
+        return for_model(self.root, self.metadata) if self.files is None else from_files(self.files, self.metadata)
 
     def predict(self, image):
         if self.enhancement is not None:
@@ -83,10 +93,26 @@ class Classifier:
         scores = []
         for path, truth, split in rows:
             if split == "val":
-                with Image.open(path) as image:
-                    prediction, confidence = self.predict(image)
+                prediction, confidence = self.predict(upright(path))
                 scores.append([truth, prediction, round(confidence, 4)])
-        (self.root / "validation_scores.json").write_text(json.dumps(scores), encoding="utf-8")
+        data = json.dumps(scores).encode()
+        (self.root / "validation_scores.json").write_bytes(data)
+        # Scores written before this receipt existed read the photos as stored.
+        (self.root / "validation-scores-upright.json").write_text(
+            json.dumps(dict(sha256=hashlib.sha256(data).hexdigest())), encoding="utf-8")
+
+    @staticmethod
+    def scores_read_upright(root):
+        """True without scores, or when their receipt says that every photo was read upright."""
+        scores, receipt = root / "validation_scores.json", root / "validation-scores-upright.json"
+        if not scores.exists() and not scores.is_symlink():
+            return True
+        try:
+            return (not scores.is_symlink() and not receipt.is_symlink()
+                    and json.loads(receipt.read_text(encoding="utf-8"))["sha256"]
+                    == hashlib.sha256(scores.read_bytes()).hexdigest())
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
 
     def validation_scores(self):
         with using(self.files):
@@ -116,8 +142,7 @@ class Classifier:
             path = Path(name).resolve()
             if not path.is_relative_to(source):
                 raise ValueError("학습 분할에 프로젝트 외부 사진이 있습니다.")
-            with Image.open(path) as image:
-                prediction, confidence = self.predict(image)
+            prediction, confidence = self.predict(upright(path))
             cells[labels.index(truth)][labels.index(prediction)] += 1
             predictions.append(dict(file_path=str(path), file_name=path.name, ground_truth=truth,
                                     predicted_class=prediction, confidence=confidence, is_correct=prediction == truth))

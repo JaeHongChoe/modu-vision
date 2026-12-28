@@ -39,6 +39,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     stand_in_weights(project, MODEL)
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
+    stand_in_weights(project, MODEL)  # a pass names the files that judged it
     mark_designated(app.state.project_dir, pid, MODEL)
     monkeypatch.setattr(inspection.routes, "_model", lambda *_, **kw: {})
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())
@@ -46,7 +47,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     # The detector's own gate is open, so only the pass criterion and the region decide here.
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(threshold=.5, reviewAllNormal=False))
     monkeypatch.setattr(designation, "stored_pass_facts",
-                        lambda *_: dict(defects=10 if criterion_held else 30, missed=0))
+                        lambda *_: dict(split="test", defects=10 if criterion_held else 30, missed=0))
     monkeypatch.setattr(inspection_region, "held", lambda *_: region_changed)
     monkeypatch.setattr(inspection.routes, "_predict", lambda *_, **kw: dict(verdict="OK", boxes=[]))
     return app, api, pid, _project(app, pid)
@@ -146,7 +147,7 @@ def test_forecast_reports_field_evidence_only_for_a_gate_that_counts_it(monkeypa
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: (dict(split="test"), None, None, dict(automaticPassSuspended=True), rows, True))
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda project: None)
-    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(defects=1, missed=0))
+    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: gate)
     out = routing_forecast.forecast(None, dict(task="detection"), "m")
     assert ("field" in out) is reported and out["fastest"] == steps

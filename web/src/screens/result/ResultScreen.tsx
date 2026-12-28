@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { home as H } from '../../messages.home';
@@ -13,6 +14,7 @@ import {
 } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
+import { record } from '../../messages.record';
 import { operation } from '../../messages.operation';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
@@ -20,8 +22,10 @@ import { canTrain } from '../../domain/resumeStep';
 import { modelInputBlocked, trainingInProgress } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
+import { EvaluationFilesNotice, EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { usePageTitle } from '../../usePageTitle';
 import type { Project } from '../../api';
+import { NamedResult } from './NamedResult';
 import { AnomalyReview } from './AnomalyReview';
 import { PackageScreen } from './PackageScreen';
 import { MovedTo } from '../../components/MovedTo';
@@ -50,6 +54,16 @@ export function ResultScreen() {
   const moved = movedFromResult(projectId, sub);
   if (moved && project.isPending) return <LoadingBlock text={M.loading} />;
   if (project.data && moved && !(enhancement && sub === 'package')) return <MovedTo to={moved} />;
+  const selected = /^model\/([^/]+)$/.exec(sub)?.[1];
+  if (selected && project.data?.task === 'enhancement')
+    return <EnhancementResult project={project.data} requestedId={selected} />;
+  if (selected && project.data?.task === 'reading')
+    return <ReadingResult project={project.data} requestedId={selected} />;
+  if (selected && project.isPending) return <LoadingBlock text={M.loading} />;
+  if (selected)
+    return (
+      <NamedResult key={projectId + '/' + selected} projectId={projectId} modelId={selected} />
+    );
   const deleted = project.data && lastDeletedModel(project.data);
   if (!sub && project.data && deleted && !project.isError) {
     if (project.isFetching && !project.isFetchedAfterMount)
@@ -134,7 +148,7 @@ function GenericResultScreen() {
   )
     return <HeldResult project={project.data} />;
 
-  if (project.isError || (!apply && results.isError))
+  if ((project.isError && !retainedProject(project)) || (!apply && results.isError))
     return (
       <ErrorBlock
         message={
@@ -199,6 +213,8 @@ function GenericResultScreen() {
   ) : (
     <ReviewView key="review" project={project.data} results={data} />
   );
+  const evaluatedModelId =
+    data.selection?.modelId ?? project.data.activeModelId ?? project.data.latestModelId ?? null;
   // 결과 아래 "결과가 만족스럽지 않으면": 고급 학습·화질 개선으로 가는 입구 하나
   return (
     <div
@@ -231,6 +247,35 @@ function GenericResultScreen() {
           title={operation.dialog.unreadTitle}
           body={M.unreadResults(data.unreadResults)}
         />
+      )}
+      {data.evaluationOrientation && (
+        <EvaluationOrientationNotice
+          projectId={projectId}
+          modelId={evaluatedModelId}
+          facts={data.evaluationOrientation}
+        />
+      )}
+      {!data.currentEvaluation && data.evaluationFiles && (
+        <EvaluationFilesNotice
+          projectId={projectId}
+          modelId={evaluatedModelId}
+          facts={data.evaluationFiles}
+          reevaluate={!data.evaluationOrientation}
+        />
+      )}
+      {data.currentEvaluation && (
+        <p role="status" className="training-history-note" data-testid="current-evaluation">
+          <strong>{record.currentEvaluation(data.currentEvaluation)}</strong>
+        </p>
+      )}
+      {(data.currentEvaluation ||
+        data.evaluationRequired?.status === 'inputs' ||
+        data.evaluationRequired?.status === 'files') && (
+        <h2 className="small muted" data-testid="previous-evaluation">
+          {record.previousEvaluation(
+            data.evaluationRequired?.evaluatedAt ?? data.trainingEvaluatedAt,
+          )}
+        </h2>
       )}
       {view}
       <div className="result-improve">

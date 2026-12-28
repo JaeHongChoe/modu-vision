@@ -480,6 +480,7 @@
 | 코드 | 문장 | 풀리는 방법과 나온 곳 |
 | --- | --- | --- |
 | `miss_bound_exceeded` | `지금까지의 현장 근거로는 놓칠 수 있는 비율(95% 신뢰)이 목표 이내라고 확인할 수 없습니다.` | 현장 불량 부품을 더 확정함. 필요한 수는 `additionalZeroMissDefectsNeeded` |
+| `evidence_check_running` | `서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.` | 대조가 끝나면 현재 합격 조건을 다시 표시합니다. |
 | `stored_evaluation_required` | `모델 선택에 쓰지 않은 시험 사진으로 저장 평가 기준을 충족하지 못했습니다.` | 결정 (a). 시험 불량이 있는 새 학습. 까닭은 `fx-evalsplit-1`의 `certification.notice`를 뒤에 붙임 |
 | `redesignation_confirmation_required` | `운영 모델을 다시 지정했으므로 그 뒤에 들어온 부품만으로 필요한 불량 수를 다시 채워야 하며, 놓친 불량이 없고 확정한 양품이 1개 이상 있어야 합니다.` | 재지정 뒤의 부품만 셈(`reentryEvidence`). 불량 수, 놓친 불량 0, 양품 1개의 세 조건 |
 | `model_not_designated` | `이 모델은 현재 운영 모델이 아닙니다.` | 운영 모델로 지정함 |
@@ -497,6 +498,7 @@
 | `inspection_region_incomplete` | `현재 검사 영역에서 시험 사진 전체를 평가한 결과를 확인할 수 없습니다.` | 시험 사진 전체를 다시 평가함 |
 | `inspection_region_missed` | `현재 검사 영역으로 다시 평가했을 때 놓친 불량이 있습니다.` | 놓친 사진의 이름표와 영역을 확인함 |
 | `insufficient_localization` | `평가에서 위치를 찾은 불량이 전체의 10% 이하입니다.` | 위치 관문. 위치를 표시한 학습 사진을 보강해 다시 학습함 |
+| `rotated_pass_not_offered` | `회전 박스 모델에는 자동 합격을 제공하지 않으므로 합격 후보도 사람이 확인합니다.` | 회전 박스의 합격 후보는 사람이 확인함 |
 | `scratch_initialization` | `승인된 사전 학습 파일로 학습한 모델이 아닙니다.` | 위치 관문. 승인된 파일을 설치한 뒤 다시 학습함 |
 | `no_training_pass_cutoff` | `이 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.` | G4 |
 | `trained_from_nothing` | `사전 학습 파일 없이 만든 모델이라 합격선이 없으며, 어떤 사진도 합격 후보가 되지 않습니다.` | G4 |

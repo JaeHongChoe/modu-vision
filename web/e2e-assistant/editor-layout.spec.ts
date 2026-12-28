@@ -82,7 +82,8 @@ async function seed(page: Page, task: 'detection' | 'segmentation', name: string
   return id;
 }
 
-test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉넉하다', async ({ browser }) => {
+// 1366px까지는 도우미가 화면 위에 겹치므로, 옆에 서는 가장 좁은 폭(1367px)에서 잰다.
+test('도우미 창을 옆에 둔 1367·1920 화면에서 편집기 사진 칸이 넉넉하다', async ({ browser }) => {
   test.setTimeout(300_000);
   const { ctx, page } = await signIn(browser, false, 1366, 768);
   // 도우미 단추는 키가 있어야 보인다. 끝에 지워 다른 시험(키 없음)에 영향을 주지 않는다.
@@ -97,7 +98,7 @@ test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉�
     const seg = await seed(page, 'segmentation', title);
     await ctx.close();
     for (const [w, h] of [
-      [1366, 768],
+      [1367, 768],
       [1920, 1080],
     ] as const) {
       const { ctx: c, page: p } = await signIn(browser, true, w, h);
@@ -112,6 +113,7 @@ test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉�
         if (kind === 'assist') await p.getByRole('button', { name: '보조 도구' }).click();
         const ok = p.getByRole('button', { name: '확인했습니다' });
         if (await ok.isVisible()) await ok.click();
+        await expect(p.locator('#assistant-panel')).toBeVisible();
         const v = p.locator(sel).first();
         await expect(v).toBeVisible();
         await p.waitForTimeout(500);
@@ -162,7 +164,7 @@ test('도우미 창을 연 1366·1920 화면에서 편집기 사진 칸이 넉�
           `${w} ${route}`,
         ).toBeLessThanOrEqual(1);
       }
-      if (w === 1366) {
+      if (w === 1367) {
         // 도우미가 연결된 상태에서 단축키까지 있는 편집기를 확인한다.
         await p.goto(`/p/${seg}/data`);
         await expect(p.locator('.det-main .zs-viewport').first()).toBeVisible();

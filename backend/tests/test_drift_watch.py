@@ -195,10 +195,10 @@ def _config(model="m"):
 def verify_watch_gate():
     """Every statistical or lifecycle scenario must run with both safety connections intact."""
     from backend.api.v2 import designation
-    state = dict(activeModelId="m", driftHold=dict(modelId="m"))
+    state = dict(photoLabels=[], activeModelId="m", driftHold=dict(modelId="m"))
     assert evidence.permission(evidence.current_controls(_config(), state),
                                dict(evidence.empty(), caught=97))["reason"] == evidence.DRIFT_HOLD
-    assert designation.pass_criterion(state, "m", {"defects": 10000, "missed": 0})["reason"] == watch.CRITERION_REASON
+    assert designation.pass_criterion(state, "m", {"split": "test", "defects": 10000, "missed": 0})["reason"] == watch.CRITERION_REASON
 
 
 def _random_field(rng):

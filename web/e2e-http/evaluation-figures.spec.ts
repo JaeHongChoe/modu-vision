@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
 import type { OperationsStatus, ValidationFacts } from '../src/api/generated';
 import { fixture } from './site-helpers';
@@ -65,12 +65,11 @@ for (const [width, height] of [
     await expect(dialog).not.toContainText(/놓친 불량 0장|0장 놓침/);
     await look('unread-choice');
     // 사유 없이는 지정하지 않는다.
-    await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
-    await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toHaveAttribute(
-      'aria-invalid',
-      'true',
-    );
-    await expect(dialog).toContainText('지정 사유를 적으십시오.');
+    await expect(
+      dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }),
+    ).toBeDisabled();
+    await dialog.getByRole('button', { name: '지정 사유를 두 글자 이상 적으십시오.' }).click();
+    await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toBeFocused();
     await dialog.getByText('자세히: 바뀌는 것과 판정 기준').click();
     await expect(
       dialog.getByText(/서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오/),
@@ -414,11 +413,12 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
           expect(expectedHeld).toBe(true);
           expect(card.automaticPassHeld).toBe(expectedHeld);
           await page.goto('/');
-          // 담당자 첫 화면은 보류를 맨 위 자동 합격 줄에서 한 번만 말하고, 이어하기 줄은 되풀이하지 않는다
+          // 담당자 첫 화면은 보류를 자동 합격 목록에서 한 번만 말하고, 이어하기 줄은 되풀이하지 않는다
           await expect(page.locator('.recent-open').first()).toBeVisible();
           // 단일 모드의 사용자는 모든 프로젝트의 담당자이므로 자동 합격 줄이 반드시 뜬다
           const line = page.locator('.pass-line').filter({ hasText: project.name });
-          await expect(line.locator('.pass-flag.held')).toContainText('보류');
+          await page.locator('summary', { hasText: '자동 합격 보류 · 프로젝트' }).click();
+          await expect(line.locator('.pass-flag.held')).toBeVisible();
           await expect(
             page.locator('.recent-open').filter({ hasText: project.name }),
           ).not.toContainText('자동 합격 보류');

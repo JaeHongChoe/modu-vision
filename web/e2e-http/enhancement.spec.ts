@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type {
   EnhancementAuditResponse,
   EvaluationCharts,
@@ -8,6 +8,7 @@ import { colourImage, partImage } from './images';
 import {
   api,
   confirmScratchStart,
+  fixture,
   resultWhileMoving,
   seedDetection,
   shot,
@@ -69,17 +70,28 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
     (
       await api<{
         items: {
+          id: string;
           validationOnly: boolean;
+          unreadResults?: string[];
           splitCounts: { test: number };
-          metrics: { test: unknown };
+          metrics: { test: { total: number } | null };
           testPhotoUses?: string[];
         }[];
       }>(base + '/models')
     ).items;
+  const current = await models();
+  expect(current).toHaveLength(2);
+  for (const item of current) {
+    expect(item.metrics.test?.total).toBe(8);
+    expect(item.testPhotoUses ?? []).toEqual([]);
+  }
+  // 이전 버전은 시험 사진을 따로 두어도 검증 성적만 보관했다. 이런 모델은 첫 사용 전에 묻는다.
+  await fixture('legacy_detection_fixture', id, ...current.map((item) => item.id));
   const before = await models();
   expect(before).toHaveLength(2);
   for (const item of before) {
     expect(item.validationOnly).toBe(false);
+    expect(item.unreadResults ?? []).toEqual([]);
     expect(item.splitCounts.test).toBe(8);
     expect(item.metrics.test).toBeNull();
     expect(item.testPhotoUses ?? []).toEqual([]);
@@ -161,6 +173,12 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     testPhotoUses?: string[];
   };
   const list = async () => (await api<{ items: Item[] }>(base + '/models')).items;
+  const { latestSearchId } = await api<{ latestSearchId: string }>(base);
+  const search = await api<{
+    candidates: { jobId: string; state: string; error?: string; validation: { missed: number } }[];
+  }>(`${base}/jobs/${latestSearchId}`);
+  // 모델 없이 끝난 후보가 있으면 서버가 적은 이유를 시험 결과에 남긴다
+  expect(search.candidates.map((c) => c.error ?? c.state)).toEqual(['done', 'done']);
   const first = await list();
   expect(first).toHaveLength(2);
   const candidate = first.find((m) => !m.metrics.test)!;
@@ -207,10 +225,6 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
   for (const i of [0, 1]) await expect(times.nth(i)).toHaveText(/^[\d,]+\.\d ms( 미만)?$/);
   await expect(times.last()).toHaveText('추천 기준에서 제외');
   expect(candidate.metrics.val.total).toBeGreaterThan(0);
-  const { latestSearchId } = await api<{ latestSearchId: string }>(base);
-  const search = await api<{ candidates: { jobId: string; validation: { missed: number } }[] }>(
-    `${base}/jobs/${latestSearchId}`,
-  );
   const misclassified = search.candidates.find((c) => c.jobId === candidateId)!.validation.missed;
   // 결과 화면을 새로 열어 시험 사진을 평가하지 않고 기존 검증 사진의 판정 기준을 대조한다.
   const { preview } = await api<EvaluationCharts>(

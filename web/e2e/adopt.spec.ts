@@ -323,6 +323,9 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     await expect(page.getByText('이름과 메모를 저장했습니다.')).toBeVisible();
     await expect(table.getByText('라인 2 시험 모델')).toBeVisible();
     await expect(table.locator('.note-line', { hasText: '조명을 바꾼 뒤 학습' })).toBeVisible();
+    await page.goBack();
+    await page.goForward();
+    await expect(hide).toBeChecked();
   });
 
   test('후보 시험의 예산에 후보별 시간 어림을 쓴다 (기록이 없는 후보가 있으면 합계를 말하지 않는다)', async ({
@@ -444,13 +447,18 @@ test.describe('실험용 패치 모델', () => {
     await expect(page.getByText('기본값: 256')).toBeVisible();
     await expect(page.getByLabel('최대 회차')).toHaveAttribute('placeholder', '36');
     await page.getByRole('button', { name: '이 설정으로 학습' }).click();
-    await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
-    // 다시 학습해도 운영 모델은 그대로다: 결과 화면이 새 모델의 숫자를 보이도록 운영 모델로 지정한다
+    await expect(page).toHaveURL(/\/result\/model\//, { timeout: 30_000 });
+    const line = page.locator('.result-model-line');
+    await expect(line).toContainText('운영 모델이 아닙니다');
+    await expect(page.getByRole('table', { name: '실험용 모델이 판정한 사진' })).toBeVisible();
+    await expect(page.locator('#patchdrop')).toHaveCount(0);
     await designate(
       page,
-      page.locator('.usebar .model-note').getByRole('button', { name: '운영 모델로 지정…' }),
+      line.getByRole('button', { name: '운영 모델로 지정…' }),
       '실험용 패치 모델 시험',
     );
+    await expect(line).toContainText('운영 중');
+    await line.getByRole('link', { name: '운영 모델 결과 보기' }).click();
   }
 
   test('결과: 실험용이라고 말하고, 자동 합격을 보류하며, 새 사진에서 후보와 점수 분포를 끄고 켠다', async ({
@@ -549,3 +557,25 @@ for (const [name, path] of WIDE_PAGES) {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+test('다른 후보를 숨겨도 직전 운영 모델을 남기고 운영 행에서 복귀한다', async ({ page }) => {
+  await page.goto('/p/recent-screw/train/advanced/search?fake=fast');
+  await page.getByRole('button', { name: '후보 시험 시작' }).click();
+  await expect(page.getByRole('heading', { name: '후보 시험을 마쳤습니다' })).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole('link', { name: '모델 목록과 비교' }).click();
+  const table = page.locator('.model-table');
+  const rows = table.getByRole('row').filter({ has: page.getByText('후보', { exact: true }) });
+  await designate(page, rows.first().getByRole('button', { name: '운영 모델로 지정…' }));
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('checkbox', { name: '다른 후보 숨기기' }).check();
+  const original = await table.locator('.in-use .model-title').innerText();
+  await designate(page, table.getByRole('button', { name: '운영 모델로 지정…' }).first());
+  await expect(rows).toContainText(['직전 운영 모델']);
+  await designate(
+    page,
+    table.locator('.in-use').getByRole('button', { name: '이전 모델로 되돌리기…' }),
+  );
+  await expect(table.locator('.in-use .model-title')).toHaveText(original);
+});

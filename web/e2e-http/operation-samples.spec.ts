@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import type { FieldSettings } from '../src/api/generated';
 import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -82,21 +82,14 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
   const todo = page.getByRole('region', { name: '지금 할 일' });
   await page.clock.install();
   await page.goto(home);
-  const due = await page.evaluate((at) => {
-    const date = new Date(at * 1000);
-    const pad = (x: number) => String(x).padStart(2, '0');
-    return (
-      date.getFullYear() +
-      '-' +
-      pad(date.getMonth() + 1) +
-      '-' +
-      pad(date.getDate()) +
-      ' ' +
-      pad(date.getHours()) +
-      ':' +
-      pad(date.getMinutes())
-    );
-  }, audit.pendingDeadline);
+  const due = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: process.env.MV_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(audit.pendingDeadline * 1000));
   await expect(todo).toContainText('재검 8장');
   await expect.soft(todo).toContainText('표본 확인 대기 부품 ' + audit.auditPending + '개');
   await expect.soft(todo).toContainText('가장 이른 기한 ' + due);

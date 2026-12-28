@@ -346,17 +346,17 @@ def test_symlink_is_not_proof_of_a_move(sorted_pass, tmp_path):
 
 def test_full_output_retries_and_blocks_release_during_move(sorted_pass, monkeypatch):
     api, project, run, _, _, registration, copy = sorted_pass
-    original = os.replace
+    original = live_copies._rename
     blocked = []
 
-    def full(src, dst, *args, **kwargs):
-        if src == copy.name and kwargs.get("src_dir_fd") is not None:
+    def full(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if src == copy.name:
             blocked.append(api.delete(registration).status_code)
             raise OSError(errno.ENOSPC, "full")
-        return original(src, dst, *args, **kwargs)
+        return original(src, src_dir_fd, dst, dst_dir_fd, file)
 
     with monkeypatch.context() as patch:
-        patch.setattr(os, "replace", full)
+        patch.setattr(live_copies, "_rename", full)
         reject(api, run, project)
         assert copy.exists() and live_copies.issues(project)["waiting"] == 1
     assert blocked and set(blocked) == {409}

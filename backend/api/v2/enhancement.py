@@ -24,7 +24,7 @@ from backend.engine.enhancement_runtime import LEARNED, Processor
 from backend.engine.enhancement_train import DEGRADATION_VERSION
 from backend.engine.process_isolation import session_isolation
 from backend.engine.runtime_deadline import _terminate_owned
-from . import routes, store
+from . import duplicate_labels, routes, store
 from .enhancement_options import EnhancementRecipe, ResolvedEnhancementRecipe, Strict, RestorationTraining
 from .errors import ApiV2Error
 from .response_models import CatalogueResponse, JobResponse, json_response
@@ -246,6 +246,8 @@ def split_pairs(project, state, opts):
         rows.append(dict(groupKeys=group_keys, highPhotoId=item.highPhotoId, lowPhotoId=item.lowPhotoId, seed=opts.seed + i,
                          highName=high["name"], lowName=low["name"] if low else None,
                          highSha256=high["sha256"], lowSha256=low["sha256"] if low else None,
+                         highPixels=duplicate_labels.picture(state, high),
+                         lowPixels=duplicate_labels.picture(state, low) if low else None,
                          high=str(store.photo_path(project, high)), low=str(store.photo_path(project, low)) if low else None))
     keys = sorted(groups)
     if len(keys) < 6:
@@ -266,7 +268,7 @@ def completed_epochs(project, model, entry):
         return entry.get("epoch")
 
 
-def status(project, model):
+def recover(project, model):
     from . import training_preparation
     with store.project_lock(project):
         entry = store.job_entry(project, model)
@@ -274,6 +276,11 @@ def status(project, model):
                 and not (entry["last_state"] == "stopping" and entry.get("cancelOwner") == training_preparation.INSTANCE)):
             with store.edit_job(project,model) as entry:
                 entry.update(last_state="failed", error="학습 서버가 중단되었습니다.", finished_ns=time.time_ns())
+
+
+def status(project, model):
+    with store.project_lock(project):
+        entry = store.job_entry(project, model)
     state = entry["last_state"]
     epoch = completed_epochs(project, model, entry)
     epochs = entry.get("epochs")
@@ -336,7 +343,7 @@ def train_worker(project, model, rows, opts, python, stop):
                     snapshot.append(copy)
                 inputs.write_text(json.dumps(dict(options=settings, pairs=snapshot), ensure_ascii=False),
                                   encoding="utf-8")
-                with (root / "worker.log").open("wb") as log, subprocess.Popen(
+                with (root / "worker.log").open("w+b") as log, subprocess.Popen(
                     [python, "-m", "backend.engine.enhancement_train", str(inputs), "cpu", "--owned"],
                     cwd=Path(__file__).resolve().parents[3], env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
                     stdin=subprocess.PIPE, stdout=log, stderr=log, **session_isolation(),
@@ -346,6 +353,9 @@ def train_worker(project, model, rows, opts, python, stop):
                             if stop.wait(.2):
                                 raise InterruptedError
                         if proc.returncode:
+                            from backend.engine.training_exit import missing_from_log
+                            if proc.returncode == 1 and (message := missing_from_log(log)):
+                                raise ApiV2Error(409, "training_package_missing", message)
                             raise RuntimeError(f"enhancement worker exited {proc.returncode}")
                     finally:
                         if proc.poll() is None:
@@ -361,7 +371,7 @@ def train_worker(project, model, rows, opts, python, stop):
                 raise InterruptedError
             entry.update(last_state="done", epoch=opts.epochs, finished_ns=time.time_ns())
         ready = True
-    except Exception:
+    except Exception as exc:
         if stop.is_set():
             with store.edit_job(project, model) as entry:
                 entry["epoch"] = completed_epochs(project, model, entry)
@@ -371,7 +381,8 @@ def train_worker(project, model, rows, opts, python, stop):
             entry.update(last_state="failed",
                                         epoch=completed_epochs(project, model, entry),
                                         finished_ns=time.time_ns(),
-                                        error="사진 쌍 복원 학습에 실패했습니다.")
+                                        error=exc.message if isinstance(exc, ApiV2Error) and exc.code == "training_package_missing"
+                                        else "사진 쌍 복원 학습에 실패했습니다.")
     finally:
         if created and not ready:
             shutil.rmtree(root, ignore_errors=True)
@@ -474,7 +485,11 @@ def check_held_out(project, state, spec):
     rows = json.loads((root / "pairs.json").read_text(encoding="utf-8"))["pairs"]
     trained = {r[f"{side}Sha256"] for r in rows if r["split"] == "train" for side in ("high", "low")}
     trained_groups = {group for r in rows if r["split"] == "train" for group in r["groupKeys"]}
+    pixels = {duplicate_labels.picture(state, dict(pixelSha256=r.get(side + "Pixels")), r[side + "Sha256"])
+              for r in rows if r["split"] == "train" for side in ("high", "low")}
+    pixels.update(duplicate_labels.picture(state, p) for p in state["photos"].values() if p.get("sha256") in trained)
+    pixels.discard(None)
     if any(p.get("split") in ("val", "test") and
-           (p["sha256"] in trained or p.get("groupKey") in trained_groups)
+           (p["sha256"] in trained or p.get("groupKey") in trained_groups or duplicate_labels.picture(state, p) in pixels)
            for p in state["photos"].values()):
         raise ApiV2Error(422, "enhancement_split_overlap", "판정 검증·시험 사진을 복원 학습에 사용했습니다.")

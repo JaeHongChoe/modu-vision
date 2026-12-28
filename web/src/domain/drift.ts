@@ -1,4 +1,5 @@
 import type { DriftAlert, DriftDay, Thresholds } from '../api/generated';
+import { dayText } from './siteTime';
 
 /**
  * 변화 감지 요약: 서버가 날마다 준 값(DriftDay)을 최근 n일 하나로 묶는다.
@@ -202,16 +203,9 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
 
 /** 이미 서버에서 나눈 날짜다. 브라우저 시간대에 따라 전날로 밀리지 않게 한다. */
 export function dayLabel(day: string, style: 'long' | 'short' = 'long'): string {
-  const d = new Date(day + 'T00:00:00Z');
-  if (Number.isNaN(d.getTime())) return day;
   return style === 'short'
-    ? d.toLocaleDateString('ko-KR', { timeZone: 'UTC', month: 'numeric', day: 'numeric' })
-    : d.toLocaleDateString('ko-KR', {
-        timeZone: 'UTC',
-        month: 'long',
-        day: 'numeric',
-        weekday: 'short',
-      });
+    ? dayText(day, { month: 'numeric', day: 'numeric' })
+    : dayText(day, { month: 'long', day: 'numeric', weekday: 'short' });
 }
 
 function roundedPercent(value: number) {

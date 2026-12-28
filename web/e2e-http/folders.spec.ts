@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { serverFolders } from '../src/messages.inspect';
 import { api, shot } from './site-helpers';
 

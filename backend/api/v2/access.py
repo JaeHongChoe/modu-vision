@@ -94,7 +94,7 @@ def enforce(request: Request):
         # may run on the event loop. ``_project`` refuses the request when the comparison is not finished.
         from . import carried, designation
         repaired = designation.repair_once(project)
-        if carried.compare(project) or repaired:
+        if carried.compare(project, line=route_name == "infer") or repaired:
             with connection(project) as db:
                 state, _ = metadata(db)
     if route_name in CREATING_ROUTES and not may_create_project(request, actor):
@@ -462,14 +462,29 @@ def _check_review(request, state, current=None):
 
 
 PERCENT_EVENT = "second_check_percent"
+# Entries a full history may lose, the first kind first: notes that anyone who inspects can cause at will (written here
+# by an earlier version; now they have a list of their own, explanation_access.NOTES), then the review assignments a
+# manager changes in daily work. Every other entry stays, also one a later version adds:
+# a change of role or of a setting is never pushed out. Line keys have their own record (line_keys.KEY_EVENTS).
+ORDINARY_EVENTS = ("map_during_second_check", "review_release", "review_takeover")
+
+
+def _trim(history):
+    """Drop the oldest ordinary entries of a full history, never the entry just written."""
+    for ordinary in ORDINARY_EVENTS:
+        excess = len(history) - HISTORY_LIMIT
+        if excess <= 0:
+            return
+        oldest = set([i for i, entry in enumerate(history[:-1])
+                      if isinstance(entry, dict) and entry.get("event") == ordinary][:excess])
+        history[:] = [entry for i, entry in enumerate(history) if i not in oldest]
 
 
 def audit(state, request, event, **details):
     history = state.setdefault("accessHistory", [])
     history.append(dict(event=event, at=datetime.now(timezone.utc).isoformat(),
         actor=getattr(request.state, "team_actor", {}).get("username", "process-token"), **details))
-    if len(history) > HISTORY_LIMIT:
-        del history[:len(history) - HISTORY_LIMIT]
+    _trim(history)
 
 
 def check_new_user_projects(app, administrator, expected):
@@ -548,7 +563,11 @@ def project_access(project_id: str, request: Request, preview: Mode = "assigned"
     from .photo_pages import connection, metadata
     with connection(_project(request)) as db:
         state, _ = metadata(db)
-    return {**snapshot(request,state,preview,limit,offset), "history":state.get("accessHistory",[])[offset:offset+limit]}
+    from .explanation_access import noted
+    history = state.get("accessHistory", [])
+    if notes := noted(state):
+        history = sorted(history + notes, key=lambda entry: entry["at"])
+    return {**snapshot(request,state,preview,limit,offset), "history":history[offset:offset+limit]}
 
 
 @router.put("/access", openapi_extra=policy("destructive", AccessChange))
@@ -641,10 +660,11 @@ ROUTES = {
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
     "server_backups": "admin", "admin_summary": "admin",
     "server_certificate": "admin",
+    "upgrade_comparisons": "admin", "approve_upgrade_comparison": "admin", "set_upgrade_reference": "admin",
     "copy_reports": "admin",
     "backup_controls": "admin", "start_backup": "admin", "set_backup_keep": "admin",
     "start_backup_drill": "admin", "cancel_backup_drill": "admin",
-    "copy_retention": "admin", "set_copy_retention": "admin",
+    "copy_retention": "admin", "set_copy_retention": "admin", "confirm_copy_removal": "admin",
     "server_upgrade_readiness": "admin", "check_upgrade_readiness": "admin",
     "server_original_transfers": "admin",
     "member_allowances": "read",
@@ -693,6 +713,7 @@ ROUTES = {
     "review_prelabel": "label",
     "archive_inspection": "manage",
     "artifact_audit": "manage",
+    "removal_holds": "manage",
     "assign_role": "manage",
     "transfer_ownership": "admin",
     "delete_inspection": "manage",

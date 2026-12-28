@@ -38,6 +38,10 @@ EVERY = [(task, name) for task in TASKS for name in DAMAGES[task]]
 def listed(client, base, task):
     response = client.get(f"{base}/models")
     assert response.status_code == 200, response.text
+    if any((item.get("evaluationRequired") or {}).get("checking") for item in response.json()["items"]):
+        from backend.api.v2 import listed_files
+        listed_files._reader.submit(lambda: None).result(timeout=10)
+        response = client.get(f"{base}/models").raise_for_status()
     items = {item["id"]: item for item in response.json()["items"]}
     assert items.keys() == {WHOLE, HARMED}
     known = [(items[HARMED]["metrics"][split] or {}).get("missed") for split in ("test", "val")]

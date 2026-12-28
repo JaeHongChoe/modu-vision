@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EvaluationSheetList, SheetFigures } from '../src/api/generated';

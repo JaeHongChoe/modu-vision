@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { api, call, fixture } from './site-helpers';
 
 // 라인 응답 시간: 진짜 백엔드가 요청 기록을 읽어 보인다. 기록은 팀 서버가 쓰는 것과 같은 기록기로 만든다

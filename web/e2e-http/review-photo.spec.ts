@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { api, fixture } from './site-helpers';
 
 type Run = { project: string; run: string };
@@ -35,7 +35,8 @@ test.describe('고해상도 화면', () => {
   test('맞춤에서 필요한 원본 조각을 기다리는 동안 첫 합격과 확정 기록', async ({ page }) => {
     const run = JSON.parse(await fixture('review_photo_fixture')) as Run;
     await page.setViewportSize({ width: 1920, height: 1080 });
-    for (const [i, delay] of [100, 300, 1000, Infinity].entries()) {
+    // 4초: 느린 기기에서도 두 번째 누름까지 원본이 오지 않는다 (1초이면 그 사이에 도착할 때가 있다)
+    for (const [i, delay] of [100, 300, 4000, Infinity].entries()) {
       const tile = new RegExp(`/photos/${i + 1}/view/0/1/0[.]jpg`);
       let started!: (at: number) => void;
       const base = new Promise<number>((done) => (started = done));
@@ -82,6 +83,30 @@ test.describe('고해상도 화면', () => {
       await page.unrouteAll({ behavior: 'wait' });
     }
   });
+});
+
+test('다음 사진은 미리 받은 주소 그대로 보여 준다', async ({ page }) => {
+  const run = JSON.parse(await fixture('review_photo_fixture')) as Run;
+  const asked = new Map<string, Set<string>>();
+  page.on('request', (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    const photo = /\/photos\/(\d+)\/view\/base[.]jpg$/.exec(pathname)?.[1];
+    if (photo && searchParams.get('overlay') !== 'true')
+      asked.set(photo, (asked.get(photo) ?? new Set()).add(searchParams.get('content') ?? ''));
+  });
+  await open(page, run, 0);
+  // 보고 있는 사진 뒤의 두 장을 미리 받는다
+  await expect.poll(() => asked.size).toBeGreaterThanOrEqual(3);
+  const name = page.locator('.review-side .name');
+  for (const next of ['sample-1.png', 'sample-2.png']) {
+    await page.locator('.review .zs-viewport').focus();
+    await page.keyboard.press(']');
+    await expect(name).toHaveText(next);
+    await page.waitForFunction(() => document.querySelector('.review[data-confirm-photo]'));
+  }
+  // 주소가 다르면 같은 사진을 두 번 받는다
+  for (const [photo, contents] of asked)
+    expect([...contents], `사진 ${photo}`).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/)]);
 });
 
 async function capture(page: Page, name: string) {

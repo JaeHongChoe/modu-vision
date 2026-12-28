@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import type { RoutingForecast } from '../src/api/generated';
 import { call, fixture } from './site-helpers';
@@ -10,7 +10,10 @@ const card = (page: Page) => page.getByRole('region', { name: '자동 합격', e
 const row = (page: Page, key: string) => page.locator(`[data-condition="${key}"]`);
 
 const seed = async (...args: string[]) =>
-  JSON.parse(await fixture('calibration_fixture', ...args)) as { project: string; model: string };
+  JSON.parse(await fixture('calibration_fixture', '--held-out', ...args)) as {
+    project: string;
+    model: string;
+  };
 const catches = (
   s: { project: string; model: string },
   n: number,
@@ -80,7 +83,7 @@ test('남은 조건과 예상값을 서버의 수 그대로 보이고, 조건을
   await expect(page.getByTestId('pass-pace')).toContainText('허용한다는 뜻이 아닙니다');
   await expect(page.getByTestId('pass-opened')).toContainText(/허용 후 약 [\d,]+장\(예상\)/);
   await expect(page.getByTestId('pass-opened')).toContainText('자동 합격 허용 가정');
-  await expect(page.getByTestId('pass-opened')).toContainText('검증 사진 16장');
+  await expect(page.getByTestId('pass-opened')).toContainText('시험 사진 50장');
   await expect(card(page)).toContainText('0개부터 다시 셉니다');
   // 충족한 조건은 접어 두며 펼치면 같은 표로 보인다.
   await page.getByText(`충족한 조건 ${met}개`).click();
@@ -96,12 +99,15 @@ test('남은 조건과 예상값을 서버의 수 그대로 보이고, 조건을
 
 test('불량 부품이 모자라면 예상 시점을 자료 부족으로 표시한다', async ({ page }) => {
   const s = await seed('--caught');
-  await catches(s, 2, 10);
+  await catches(s, 2, 10, '--passing', '--audit-all');
+  const f = await forecast(s);
+  expect(f.auditPercent).toBe(100);
+  expect(f.progress!.opened!.personShare).toBe(f.evaluation!.personShare);
   expect((await forecast(s)).progress!.pace).toMatchObject({ status: 'not_enough', parts: 2 });
   await open(page, s.project);
   await expect(page.getByTestId('pass-pace')).toContainText('자료 부족');
   await expect(page.getByTestId('pass-pace')).not.toContainText(/약 [\d,]+일/);
-  // 이 모델은 합격 후보가 적다. 허용해도 줄지 않는다는 예상을 숨기지 않는다.
+  // 표본 확인이 100%이면 자동 합격을 허용해도 확인할 양이 줄지 않는다.
   await expect(page.getByTestId('pass-opened')).toContainText('지금 판정 기준에서는 줄지 않습니다');
   await capture(page, 'not-enough');
 });

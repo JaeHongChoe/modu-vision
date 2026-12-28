@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type { InspectionPage } from '../src/api/generated';
 import type { InspectionRun } from '../src/api/inspection';
 import { thresholdPercent } from '../src/domain/thresholdText';
@@ -41,9 +41,11 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
 
   await page.goto(`/p/${ids.missed}/result`);
   await expect(usebar(page)).toContainText('놓친 불량 1장');
+  // 비교한 불량 한 장을 놓쳤으므로 재학습을 먼저 권한다.
+  await expect(page.getByTestId('decision-strip')).toContainText('불량 1장 중 1장을 놓쳤습니다.');
   await expect
     .poll(() => visibleActions(page))
-    .toEqual(['사진 추가 후 다시 학습', '운영 모델로 지정…']);
+    .toEqual(['고급 학습으로 다시 학습', '운영 모델로 지정…']);
   await usebar(page).scrollIntoViewIfNeeded();
   await capture(page, '1-result-missed');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -63,18 +65,15 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
   // 이미 지정했으면 지정 단추 없이 검사만 권한다
   await api(`/projects/${ids.zero}/models/${MODEL}/active`, { reason: '첫 운영 시험' }, 'PUT');
   await page.goto(`/p/${ids.zero}/result`);
-  await expect(usebar(page)).toContainText('운영 모델로 지정되어 있습니다');
+  await expect(usebar(page)).toContainText('현재 운영 모델입니다. 폴더 검사를 시작하십시오.');
   await expect.poll(() => visibleActions(page)).toEqual(['폴더 검사 시작']);
 });
 
 test('불량 위치를 찾지 못한 모델은 결과와 현황 어디에서도 폴더 검사를 권하지 않는다', async ({
   page,
 }) => {
-  const ids = JSON.parse(await fixture('evaluation_fixture', 'segmentation')) as Record<
-    string,
-    string
-  >;
-  await page.goto(`/p/${ids.missed}/result`);
+  const id = (await fixture('evaluation_fixture', 'no-location')).trim();
+  await page.goto(`/p/${id}/result`);
   await expect(usebar(page)).toContainText('놓친 불량 1장');
   await expect(page.getByRole('button', { name: /검사 시작/ })).toHaveCount(0);
   await expect(
@@ -86,9 +85,9 @@ test('불량 위치를 찾지 못한 모델은 결과와 현황 어디에서도 
   await capture(page, '1-result-forbidden');
 
   const results = page.waitForResponse(
-    (r) => r.url().includes(ids.missed!) && /\/results(\?|$)/.test(r.url()),
+    (r) => r.url().includes(id) && /\/results(\?|$)/.test(r.url()),
   );
-  await page.goto(`/p/${ids.missed}/operate`);
+  await page.goto(`/p/${id}/operate`);
   await results;
   await expect(page.getByRole('button', { name: '결과 확인으로' })).toBeVisible();
   await expect(page.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
@@ -385,12 +384,10 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
   const { main, bar, question, next, normal, saved } = normalQuestion(page);
   const id = await goodbadProject({ 원형: 5, 긁힘: 5, 찍힘: 5 });
   await page.goto(`/p/${id}/data`);
-  await expect(question.getByRole('button')).toHaveText([
-    '긁힘 · 5장',
-    '원형 · 5장',
-    '찍힘 · 5장',
-    '종류만 분류',
-  ]);
+  await expect(main.locator('.title-row .eyebrow')).toHaveText(
+    '양품/불량 분류 · 양품 이름표 지정 필요',
+  );
+  await expect(question.getByRole('button')).toHaveText(['긁힘 · 5장', '원형 · 5장', '찍힘 · 5장']);
   await expect(next).toHaveCount(0);
   await expect(bar).toContainText('나머지 이름표는 모두 불량으로 봅니다.');
   await expect(bar).not.toContainText('제안합니다');
@@ -416,7 +413,9 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
   // 종류만 분류를 고르면 다시 묻지 않는다
   const kinds = await goodbadProject({ 원형: 5, 사각: 5 });
   await page.goto(`/p/${kinds}/data`);
-  await question.getByRole('button', { name: '종류만 분류' }).click();
+  await main.getByRole('button', { name: '종류 분류로 변경…' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '양품 이름표 변경' }).click();
+  await expect(main.locator('.title-row .eyebrow')).toHaveText('종류 분류');
   await expect(next).toBeEnabled();
   expect(await saved(kinds)).toMatchObject({ normalLabel: null, normalLabelCleared: true });
   await page.reload();
@@ -490,11 +489,7 @@ test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하�
   const id = await goodbadProject({ 원형: 6, 찍힘: 8 });
   const root = `/projects/${id}`;
   await page.goto(`/p/${id}/data`);
-  await expect(question.getByRole('button')).toHaveText([
-    '원형 · 6장',
-    '찍힘 · 8장',
-    '종류만 분류',
-  ]);
+  await expect(question.getByRole('button')).toHaveText(['원형 · 6장', '찍힘 · 8장']);
   for (const [from, to] of [
     ['원형', '원형 부품'],
     ['찍힘', '원형'],
@@ -506,11 +501,7 @@ test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하�
   await expect(bar.getByRole('alert')).toContainText(
     '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다.',
   );
-  await expect(question.getByRole('button')).toHaveText([
-    '원형 부품 · 6장',
-    '원형 · 8장',
-    '종류만 분류',
-  ]);
+  await expect(question.getByRole('button')).toHaveText(['원형 부품 · 6장', '원형 · 8장']);
   await expect(next).toHaveCount(0);
   expect(await saved(id)).toMatchObject({ normalLabel: null, normalLabelCleared: false });
   await capture(page, '5-changed');

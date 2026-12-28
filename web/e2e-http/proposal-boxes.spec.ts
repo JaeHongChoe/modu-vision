@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from './late';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { png } from './images';
 import { SIDE, padPhoto, photosOf } from './label-photos';
 import { api, fixture, upload } from './site-helpers';

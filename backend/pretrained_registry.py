@@ -16,7 +16,8 @@ import secrets
 import shutil
 import threading
 
-from backend.engine.training_recipes import DENSE_WEIGHTS, PINNED_WEIGHTS, SOURCES, _file_hash, dense_cache, weight_state
+from backend.engine.training_recipes import (DENSE_WEIGHTS, PINNED_WEIGHTS, SOURCES, _file_hash, dense_cache,
+                                             registration_files, rotated_weight_state, weight_state)
 from backend.team_upgrade_precheck import readable_review
 
 # Publisher, official download location and licence terms as recorded in docs/rebuild/licence-decisions.md
@@ -24,7 +25,14 @@ from backend.team_upgrade_precheck import readable_review
 # The administrator still records the licence review.
 # The files themselves are PINNED_WEIGHTS, the list that deploy/register-pretrained approves from. DENSE_WEIGHTS are the
 # ones an installation needs: without them a detection or segmentation model cannot be used in operation.
+ROTATED = "rfdetr_nano_obb"
 RECIPES = {
+    ROTATED: dict(
+        task="detection", model="RF-DETR Nano (회전 박스)", publisher="LibreYOLO",
+        notice="회전 박스용 선택 파일입니다. 서버에서 지정한 위치에 설치하십시오.",
+        licence="CC BY 4.0. 출처와 변경 내역을 표시하십시오. 기반 가중치의 이용 조건도 검토하십시오.",
+        licenceUrl="https://huggingface.co/LibreYOLO/LibreRFDETRn-obb/blob/98f79153b6fe4b17d997af88729c6f4113d0afd7/LICENSE",
+        sourcePage="https://huggingface.co/LibreYOLO/LibreRFDETRn-obb"),
     "yolox_tiny": dict(
         task="detection", model="YOLOX-Tiny", publisher="OpenVINO",
         notice="원본 YOLOX Apache-2.0. 이 PyTorch 파일의 직접 재배포 고지는 확인되지 않았습니다.",
@@ -78,22 +86,23 @@ def _receipt(cache, digest):
 def file_state(recipe, cache=None):
     """missing, invalid (hash differs), unapproved (hash matches, no review recorded) or approved."""
     cache = cache or dense_cache()
-    state = weight_state(recipe, cache, require_approval=False)
+    state = (rotated_weight_state(require_approval=False) if recipe == ROTATED else
+             weight_state(recipe, cache, require_approval=False))
     if state != "verified":
         return state
-    return "approved" if _receipt(cache, PINNED_WEIGHTS[recipe][1]) else "unapproved"
+    return "approved" if _receipt(cache, registration_files()[recipe][1]) else "unapproved"
 
 
 def status(*, cache=None):
     cache = cache or dense_cache()
     enabled = os.environ.get("MODU_GETITUNE_PRETRAINED") != "0"
     items = []
-    for recipe, (filename, digest) in PINNED_WEIGHTS.items():
+    for recipe, (filename, digest) in registration_files().items():
         receipt = _receipt(cache, digest) or {}
         state = file_state(recipe, cache)
         if state == "approved":
             _discard_uploads(cache, recipe)
-        path = cache / filename
+        path = Path(os.environ.get("MODU_RFDETR_OBB_WEIGHTS", "")).resolve() if recipe == ROTATED else cache / filename
         try:
             size = path.stat().st_size if path.is_file() and not path.is_symlink() else None
         except OSError:
@@ -128,7 +137,7 @@ def _recipe(recipe):
 def write_receipt(cache, recipe, note, actor, via):
     from backend.engine.runtime_process_control import atomic_private_json
 
-    filename, digest = PINNED_WEIGHTS[recipe]
+    filename, digest = registration_files()[recipe]
     atomic_private_json(cache / f"{digest}.approval.json", dict(
         sha256=digest, file=filename, licenceNote=note, approvedBy=actor, approvedVia=via,
         approvedAt=datetime.now(timezone.utc).isoformat(),
@@ -161,10 +170,11 @@ def _require_unapproved(recipe, cache):
 def approve_installed(recipe, note, actor, *, cache=None, via="server_path", if_unapproved=False):
     """Approve a file the administrator already copied into the install directory, after a full hash."""
     cache = cache or dense_cache()
-    filename, digest = _recipe(recipe)
+    filename, digest = registration_files()[recipe] if recipe == ROTATED else _recipe(recipe)
     note = _note(note)
     with approval_lock(cache, digest):
-        state = weight_state(recipe, cache, refresh=True, require_approval=False)
+        state = (rotated_weight_state(refresh=True, require_approval=False) if recipe == ROTATED else
+                 weight_state(recipe, cache, refresh=True, require_approval=False))
         if state == "missing":
             raise RegistryError(409, "file_missing", f"설치 폴더에 {filename} 파일이 없습니다. 파일을 복사한 뒤 다시 확인하십시오.",
                                 installDir=str(cache))

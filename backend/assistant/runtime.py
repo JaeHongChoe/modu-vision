@@ -402,7 +402,22 @@ def evaluation_summary(raw):
     if raw.get("task") in ("text_reading", "image_enhancement") or raw.get("restorationMetrics"):
         return out
     facts = raw.get("evaluationFacts")
+    latest = raw.get("currentEvaluation") or {}
+    if isinstance(latest, dict) and isinstance(latest.get("metrics"), dict):
+        out.pop("mistakeCount", None)
+        facts = dict(latest["metrics"], split="test")
     out["evaluationFacts"] = None
+    notice = raw.get("evaluationOrientation") or {}
+    if learned := notice.get("training"):
+        # The figures below may stand. The model learned from turned photos all the same: only a new training helps.
+        out["newTrainingRequired"] = {key: learned[key] for key in ("status", "photos", "unread", "checking") if key in learned}
+    again = raw.get("evaluationRequired") or (notice if notice.get("status", "unaffected") != "unaffected" else None)
+    if again:
+        # The stored evaluation did not measure what inspection judges: say so, and give none of its counts.
+        out.pop("mistakeCount", None)
+        out["reevaluationRequired"] = {key: again[key] for key in (
+            "status", "photos", "unread", "canReevaluate", "checking", "reevaluatedAt") if again.get(key) is not None}
+        return out
     if not isinstance(facts, dict):
         return out
     defects, missed, total = (facts.get(key) for key in ("defects", "missed", "total"))

@@ -53,6 +53,8 @@ export function reevaluationFromServer(e: ManifestEvaluation): Reevaluation {
     id: e.id,
     modelId: e.modelId,
     evaluatedAt: e.evaluatedAt,
+    passThreshold: e.passThreshold,
+    failThreshold: e.failThreshold,
     evaluatedBy: e.evaluatedBy,
     originalTotal: e.originalTotal,
     evaluated: e.evaluated,

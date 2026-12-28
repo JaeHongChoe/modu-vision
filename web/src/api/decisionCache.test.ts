@@ -4,6 +4,7 @@ import {
   patchInspectionRows,
   settleDecision,
   shareInspectionData,
+  shareInspectionHistory,
   shareInspectionRows,
 } from './hooks';
 import type { InspectionRow, InspectionRowPage } from './inspection';
@@ -20,6 +21,21 @@ const row = (id: number, over: Partial<InspectionRow> = {}): InspectionRow => ({
 });
 
 describe('새로 읽은 종류별 수', () => {
+  it('읽지 못한 번호와 __proto__를 포함한 검사 목록은 각각 바뀔 때만 교체한다', () => {
+    const read = (count = 2) => ({
+      items: [{ counts: { ['__proto__']: count } }],
+      unreadable: ['one'],
+    });
+    const before = read();
+    expect(shareInspectionHistory(before, read())).toBe(before);
+    const changed = shareInspectionHistory(before, read(3)) as typeof before;
+    expect(changed.items).not.toBe(before.items);
+    expect(changed.items[0]!.counts['__proto__']).toBe(3);
+    expect(changed.unreadable).toBe(before.unreadable);
+    const other = shareInspectionHistory(before, { ...read(), unreadable: [] }) as typeof before;
+    expect(other.items).toBe(before.items);
+  });
+
   it.each([false, true])('진행 중 갱신해도 모든 종류를 센다 (목록 %s)', (list) => {
     const qc = new QueryClient({
       defaultOptions: { queries: { structuralSharing: shareInspectionData } },

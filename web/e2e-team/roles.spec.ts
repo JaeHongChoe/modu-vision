@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { permission } from '../src/messages.access';
 
@@ -278,19 +278,22 @@ for (const role of [
       await person.unroute(models);
       if (role === 'owner') {
         await person.goto(`/p/${id}/settings`);
-        await person.locator('summary').filter({ hasText: '웹훅과 메일 알림' }).click();
-        await expect(person.getByRole('heading', { name: '메일 알림', exact: true })).toBeVisible();
         const card = person
           .locator('details')
-          .filter({ has: person.locator('summary').filter({ hasText: '현장 연결' }) });
-        await card.locator('summary').click();
-        await expect(card.getByRole('table')).toBeVisible();
+          .filter({ has: person.locator('summary').filter({ hasText: '라인 연동' }) });
+        await card.locator(':scope > summary').click();
+        await expect(card.getByRole('table').first()).toBeVisible();
         await expect(card).not.toContainText('관리 화면에서');
-        const jump = card.getByRole('link', { name: '라인 키와 알림 설정' });
+        await expect(card.getByRole('heading', { name: '통보(메일)', exact: true })).toBeVisible();
+        const jump = card.getByRole('link', { name: '라인 키', exact: true });
         await jump.click();
         await expect(person.locator('#line-key-title')).toBeFocused();
         await expect(person.locator('#line-key-title')).toBeInViewport();
-        const line = card.getByRole('row').filter({ hasText: '라인 키' });
+        const line = card
+          .getByRole('table')
+          .first()
+          .getByRole('row')
+          .filter({ hasText: '라인 키' });
         await expect(line).toContainText('없음');
         await person.getByLabel('라인 키 이름', { exact: true }).fill('입고 카메라');
         await person.getByRole('button', { name: '키 발급', exact: true }).click();
@@ -578,7 +581,7 @@ test('표본 설정을 불러오지 못하면 목표를 보존하고 설정 카�
   await expect(save).toBeEnabled();
 });
 
-test('현장 연결에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
+test('라인 연동에서 열던 프로젝트를 관리 화면으로 넘기고 연결 조회 중단을 복구한다', async ({
   page,
 }) => {
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
@@ -599,9 +602,9 @@ test('현장 연결에서 열던 프로젝트를 관리 화면으로 넘기고 �
   await page.goto(`/p/${id}/settings`);
   const card = page
     .locator('details')
-    .filter({ has: page.locator('summary').filter({ hasText: '현장 연결' }) });
-  await card.locator('summary').click();
-  await expect(card.getByRole('alert')).toContainText('현장 연결 상태를 읽지 못했습니다.');
+    .filter({ has: page.locator('summary').filter({ hasText: '라인 연동' }) });
+  await card.locator(':scope > summary').click();
+  await expect(card.getByRole('alert')).toContainText('라인 연동 상태를 읽지 못했습니다.');
   await expect(card.getByRole('table')).toHaveCount(0);
   await page.unroute(path);
   await card.getByRole('button', { name: '다시 시도' }).click();

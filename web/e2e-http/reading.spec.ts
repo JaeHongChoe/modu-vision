@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { openMoreTasks } from '../e2e/home';
 import { api, call } from './site-helpers';
 

@@ -176,7 +176,9 @@ def detector(server, monkeypatch):
 
     def evaluate(self, cutoff=None):
         made.append(cutoff)
-        return dict(inclusiveCutoff=True, confidenceThreshold=cutoff,
+        return dict(inclusiveCutoff=True, confidenceThreshold=cutoff, defaultThreshold=.5, mistakes=[],
+                    countsComplete=True, truncatedPhotos=0, totalPhotos=1, defectivePhotos=1,
+                    photosWithMatchedDefect=1, validationScores=[[True, .95, None]],
                     perClass=dict(NG=dict(found=len(made), missed=0, false=0)), seconds=len(made))
 
     monkeypatch.setattr(Detector, "evaluate", evaluate)

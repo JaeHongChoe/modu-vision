@@ -54,7 +54,7 @@ import { ro } from './messages.access';
 import { recheckPart } from './messages.inspect';
 import { allowance, durationText, record } from './messages.record';
 import { regionReasons } from './messages.region';
-import { routingErrors, routingReasons } from './messages.routing';
+import { rotatedPassNotOffered, routingErrors, routingReasons } from './messages.routing';
 import { scorePercentText } from './domain/thresholdText';
 import { confidencePercent, num } from './domain/num';
 
@@ -217,6 +217,8 @@ export const errors = {
     engine_error: '모델이 이 사진을 판정하지 못했습니다. 다른 사진으로 다시 시도하십시오.',
     record_file_in_use:
       '다른 프로그램이 이 프로젝트의 기록 파일을 사용하고 있어 지금 읽거나 저장할 수 없습니다. 잠시 후 다시 시도하십시오. 계속되면 관리자가 서버에서 이 파일을 사용하는 프로그램을 확인하십시오.',
+    evaluation_files_changed:
+      '평가 중 모델 파일이 바뀌어 결과를 저장하지 않았습니다. 파일을 확인한 뒤 다시 평가하십시오.',
     evaluation_not_made:
       '평가를 완료하지 못했습니다. 이전 평가가 있으면 그대로 유지됩니다. 다시 평가하십시오. 계속되면 관리자가 서버 로그를 확인하십시오.',
     model_description_conflict:
@@ -458,6 +460,7 @@ export const data = {
     '양품 폴더는 따로 선택해 전체를 양품으로 지정하십시오. 해당 사진은 불량 없음으로 확인됩니다. LabelMe 파일이 있으면 이름표를 미리 보고 가져옵니다.',
   confirmImport: '가져오기',
   importAllGood: '이 사진 전체를 양품으로 가져오기',
+  normalNeeded: '양품/불량 분류 · 양품 이름표 지정 필요',
   normalPending: '양품 이름표 저장 중',
   classificationConflict: (count: number, changed: boolean, label?: string) =>
     `${changed ? '다른 편집자가 사진을 수정했습니다. ' : ''}보관한 변경 사항 · 사진 ${num(count)}장 · ${label ? `‘${label}’ 지정` : '이름표 지우기'}`,
@@ -549,6 +552,8 @@ export const upload = {
 } as const;
 
 export const board = {
+  checkDuplicates: '중복 확인',
+  duplicateCount: (n: number) => `중복 ${num(n)}쌍`,
   markedNone: (position: number) => `${num(position)}번 사진을 불량 없음으로 표시했습니다.`,
   moved: (n: number, name: string) => `이름표 변경 완료 · ${name} · 사진 ${num(n)}장`,
   movedUnlabeled: (n: number) => `${num(n)}장의 이름표를 해제했습니다.`,
@@ -627,8 +632,7 @@ export const board = {
   normalUnset: '지정하지 않으면 모델이 판단한 이름표만 표시되며 합격 / 불합격은 표시되지 않습니다.',
   /** 학습 전에 한 번 묻는다 (양품/불량 분류인데 양품 이름표가 없을 때) */
   normalAsk: '어느 이름표가 양품입니까?',
-  normalAskRest:
-    '나머지 이름표는 모두 불량으로 봅니다. 종류만 분류하면 합격과 불합격을 판정하지 않습니다.',
+  normalAskRest: '나머지 이름표는 모두 불량으로 봅니다.',
   /** 이름이 양품처럼 보이는 이름표가 하나일 때의 제안. 확인하기 전에는 저장하지 않는다 */
   normalSuggest: (name: string) =>
     `이름으로 보아 ‘${name}’${particle(name, '을/를')} 제안합니다. 사진이 양품인지 확인한 뒤 누르십시오.`,
@@ -637,7 +641,8 @@ export const board = {
     '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다. 지금의 이름표와 사진 수를 보고 다시 고르십시오.',
   normalAskPick: '이름표 선택',
   normalAskSave: '양품으로 지정',
-  normalAskKinds: '종류만 분류',
+  normalAskKinds: '종류 분류로 변경…',
+  changeToKinds: '종류만 분류하도록 변경합니다. 새 검사에서는 합격과 불합격을 판정하지 않습니다.',
   normalAsked: (name: string, others: string[]) =>
     `양품은 ‘${name}’, 불량은 ${
       others.length > 4
@@ -663,7 +668,7 @@ export const board = {
       ? '새 검사에는 변경한 양품 이름표를 적용하며 다른 종류는 모두 불량으로 봅니다. 학습한 종류에 이 이름표가 없으면 합격과 불합격을 판정하지 않습니다. '
       : '새 검사에서는 종류만 분류하고 합격과 불합격을 판정하지 않습니다. ') +
     '실시간 검사를 사용 중이면 변경 뒤 검사 상태를 확인하십시오.',
-  splitNote: '학습용과 검증용 분할은 자동으로 수행됩니다.',
+  splitNote: '학습·검증·시험에 쓸 사진을 자동으로 나눕니다.',
   next: '다음: 학습',
   trainingActive: '이번 학습에는 시작할 때 저장한 사진과 이름표를 사용합니다.',
   trainingRestricted: '학습 권한 필요',
@@ -872,7 +877,7 @@ export const train = {
   recapPhotos: '학습·검증·시험용 사진',
   recapReviewed: '확인한 사진',
   firstSplitLead:
-    '기본 학습은 검증 사진만 따로 둡니다. 별도 시험이 필요하면 아래 ‘학습 방식’을 펼치십시오.',
+    '확인한 사진이 30장 이상이면 시험 사진도 따로 둡니다. 비율은 첫 학습 전에 아래 ‘학습 방식’에서 정할 수 있습니다.',
   checkingPlan: '현재 사진 수와 학습 조건을 확인하고 있습니다.',
   recheckPlan: '학습 조건 다시 확인',
   pendingLabels: (n: number) => `두 사람 확인이 끝나지 않은 사진 ${num(n)}장`,
@@ -933,8 +938,7 @@ export const train = {
   builtTitle: '학습된 모델이 있습니다',
   readyTitle: '학습 시작',
   builtLead: '현재 사진으로 다시 학습할 때의 구성입니다. 기존 모델의 결과는 바뀌지 않습니다.',
-  differentModel:
-    '운영 모델과 최근에 학습한 모델이 다릅니다. 결과 확인에는 운영 모델의 평가가 표시됩니다.',
+  differentModel: '새 모델의 평가를 확인하십시오. 운영 모델은 지정할 때까지 바뀌지 않습니다.',
   activeResult: '운영 모델 결과 보기',
   readyLead: '학습 설정은 사진에 맞게 자동으로 지정됩니다.',
   start: '학습 시작',
@@ -948,7 +952,7 @@ export const train = {
   startFailed: '학습을 시작하지 못했습니다. 잠시 후 다시 시도하십시오.',
   advancedSummary: '학습 방식',
   advancedNote: '— 학습 강도·사진 크기·장치. 바꾸지 않아도 됩니다',
-  firstSplitNote: '— 학습 강도 · 시험 사진을 따로 두려면 첫 학습 전에 비율을 정하십시오.',
+  firstSplitNote: '— 학습 강도 · 사진을 나누는 비율은 첫 학습 전에만 정할 수 있습니다.',
   firstSplit: '학습·검증·시험 비율 정하기',
   firstSplitHint:
     '화질 개선의 검사 영향 확인에는 검증과 시험에 각각 양품과 불량 사진이 필요합니다. 비율을 정한 뒤에는 ‘이 설정으로 학습’을 누르십시오.',
@@ -973,6 +977,8 @@ const unreadResults = {
 } as const;
 
 export const result = {
+  temperatureAtBound:
+    '이 모델의 점수는 다른 학습의 점수와 비교할 수 없습니다. 점수 보정값이 허용 범위의 한계에 도달했습니다.',
   filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',
@@ -1056,7 +1062,7 @@ export const result = {
   wrongTitle: '오판정 사진',
   openWrong: '사진 열기',
   missedBasis: (split: string, line: string) =>
-    `${split === 'test' ? '시험' : '검증'} 불량 · 자동 합격 보류 전 · ${line}`,
+    `${split === 'test' ? '시험' : '검증'} 불량 · 합격 후보를 재검으로 보내기 전의 판정 · ${line}`,
   wrongLead: '정답과 모델 판정을 한 문장으로 표시합니다. 사진을 누르면 크게 볼 수 있습니다.',
   noWrong: '평가한 사진을 모두 맞혔습니다.',
   noWrongOriginal: (scope: string) =>
@@ -2490,6 +2496,8 @@ export const segResult = {
   validationOvercalls: (n: number) => `과검출 ${num(n)}장`,
   validationOvercallScope: (n: number) => `검증 양품 ${num(n)}장 중 불합격으로 판정한 수입니다.`,
   validationNoReal: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
+  regionMatch: (percent: number) =>
+    `정답과 예측 영역을 합친 넓이 중 겹치는 부분이 ${num(percent)}% 이상이면 불량 영역을 찾은 것으로 셉니다.`,
   headlineValidation: (defects: number, found: number) =>
     `검증 불량 ${num(defects)}장 중 ${num(found)}장에서 불량 영역을 찾았습니다`,
   factValidation: (defects: number, found: number) =>
@@ -2760,6 +2768,8 @@ export const inspection = {
   folderNotFound:
     '서버에 등록된 폴더를 찾을 수 없습니다. 폴더가 지워졌거나 등록이 바뀌었을 수 있으니 목록을 다시 불러오십시오.',
   reloadFolders: '폴더 목록 다시 불러오기',
+  unreadableRun: (id: string) =>
+    `지금 읽을 수 없는 검사 · 번호 ${id} · 담당자에게 검사 파일 확인을 요청하십시오.`,
   runsTitle: '검사 기록',
   runsEmpty: '아직 검사한 기록이 없습니다.',
   runsEmptyAvailable: '보관 전이나 보관함에 표시할 검사가 없습니다.',
@@ -3046,6 +3056,7 @@ export const inspection = {
     unverifiable_inputs:
       '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류했습니다.',
     scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
+    rotated_pass_not_offered: rotatedPassNotOffered,
     insufficient_localization:
       '검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못해 자동 합격을 보류했습니다.',
   } as Record<string, string>,
@@ -3218,6 +3229,8 @@ export const inspection = {
   notReview: '이미 확정한 사진입니다. 바꾸려면 먼저 확정을 되돌리십시오.',
   recording: '서버에 기록하는 중입니다.',
   photoLoadFailed: '사진을 불러오지 못했습니다.',
+  missingOriginal:
+    '재검으로 남겨 두고 부품을 따로 보관한 뒤 담당자에게 알려 원본을 복원하거나 새 검사에서 다시 촬영하십시오.',
   photoDecisionBlocked: '사진을 확인하기 전에는 판정을 확정할 수 없습니다.',
   photoLoading: '사진을 불러오는 중…',
   /* 결과 파일·복사 */
@@ -3577,6 +3590,7 @@ export const training = {
   },
   /* 설정 */
   settingsFold: '학습 설정 바꾸기',
+  noPassLine: '합격선 없음',
   fixedSettings: '이 모델은 학습 설정이 고정되어 있습니다.',
   selectedTrainingModel: (model: string) => `선택한 모델 · ${model}`,
   experimentalFold: (n: number) => `실험용 모델 ${num(n)}개 보기`,
@@ -3665,7 +3679,7 @@ export const training = {
     combined: '전체와 조각을 모두 보고 큰 점수를 씁니다. 가장 느립니다.',
   } as Record<string, string>,
   splitExample:
-    '예를 들어 학습 70%, 검증 15%, 시험 15%로 정할 수 있습니다. 세 칸을 모두 비우면 기본 설정을 씁니다.',
+    '예를 들어 학습 70%, 검증 15%, 시험 15%로 정할 수 있습니다. 세 칸을 모두 비우면 기본 설정을 씁니다. 사진이 30장 이상이면 시험 비율은 0보다 커야 합니다.',
   splitFixed:
     '첫 학습에서 정한 사진 분할을 유지합니다. 다른 비율을 쓰려면 새 프로젝트를 만드십시오.',
   splitLabel: ['학습', '검증', '시험'],
@@ -3687,7 +3701,7 @@ export const training = {
     choice: '허용값 중에서 고르십시오.',
     range: (lo: number, hi: number) => `${lo} ~ ${hi} 사이로 입력하십시오.`,
     split:
-      '세 칸에 각각 0 이상의 숫자를 입력하십시오. 시험 사진을 두지 않으려면 시험에 0을 입력하십시오.',
+      '세 칸에 각각 0 이상의 숫자를 입력하십시오. 사진이 30장 미만이고 시험 사진을 두지 않으려면 시험에 0을 입력하십시오.',
     splitSum: '학습·검증 비율은 0보다 크고 세 비율의 합은 100이어야 합니다.',
   },
   fixErrors: '표시된 칸을 고친 뒤 시작하십시오.',
@@ -3773,7 +3787,9 @@ export const training = {
   candidateTagNote:
     '자동 학습 또는 후보 시험으로 만든 모델입니다. 기록된 평가에서 검증 및 시험 결과를 구별하십시오.',
   hideCandidates: '다른 후보 숨기기',
-  keepSelected: '운영 모델과 자동 학습에서 선택한 모델, 비교에 넣은 모델은 남습니다.',
+  previousOperating: '직전 운영 모델',
+  keepSelected:
+    '운영 모델과 자동 학습에서 선택한 모델, 직전 운영 모델, 비교에 넣은 모델은 남습니다.',
   candidatesHidden: (n: number) => `후보 모델 ${num(n)}개를 숨겼습니다.`,
   metricUnmeasured: '놓친 불량 미측정',
   metricSorting: '학습 당시 종류 분류',
@@ -3789,7 +3805,7 @@ export const training = {
   metricReview: (n: number) => `재검 ${num(n)}장`,
   metricFailed: (n: number) => `판정 실패 ${num(n)}장`,
   metricNote:
-    '같은 사진·이름표·분할로 학습한 모델에는 같은 비교 묶음 기호(A, B…)가 붙습니다. 숫자는 모델마다 학습할 때 고정한 사진과 이름표로 낸 값이며 그 뒤 이름표를 고쳐도 바뀌지 않습니다. 검증 숫자는 모델을 고르는 데 쓰였습니다.',
+    '같은 사진·이름표·분할로 학습한 모델에는 같은 비교 묶음 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다.',
   renameOpen: '이름·메모 바꾸기',
   renameTitle: '이름과 메모',
   renameName: '이름',
@@ -3822,7 +3838,7 @@ export const training = {
   supportModelId: '모델 식별자',
   supportRecipe: '레시피 식별자',
   supportPreviousId: '이전 모델 식별자',
-  speedWord: { fast: '빠르게', precise: '꼼꼼하게' } as Record<string, string>,
+  speedWord: { fast: '빠르게', normal: '보통', precise: '꼼꼼하게' } as Record<string, string>,
   splitGroup: (letter: string) => `묶음 ${letter}`,
   splitUnknown: '묶음 기록 없음',
   latest: '최근 학습',
@@ -3905,6 +3921,8 @@ export const training = {
   searchRunning: '후보 시험 진행 중',
   searchStopping: '후보 시험을 중지하는 중',
   searchDone: '후보 시험을 마쳤습니다',
+  previousTraining: (photos: number | null) =>
+    photos == null ? '이전 학습' : `이전 학습 · 사진 ${num(photos)}장`,
   automaticDone: '학습을 마쳤습니다',
   candidateBaseline: '기본 설정',
   candidateSynthesis: (target?: string | null) =>
@@ -4025,12 +4043,11 @@ export const training = {
     title: '따로 둔 시험 사진을 사용하시겠습니까?',
     compare: (numbers: string[], used: boolean) =>
       `선택한 모델 중 ${num(numbers.length)}개는 목록에 ${used ? '저장된 시험 성적' : '시험 기록'}이 없습니다. 비교하면 따로 둔 시험 사진으로 ${numbers.join(', ')} 모델을 평가할 수 있습니다.`,
-    designate: (name: string, count: number, used: boolean) =>
-      `‘${name}’ 모델은 목록에 ${used ? '저장된 시험 성적' : '시험 기록'}이 없습니다. 지정하기 전에 시험 사진 ${num(count)}장으로 평가할 수 있습니다. 이 단계에서 운영 모델을 바꾸지는 않습니다.`,
+    designate: (count: number, used: boolean) =>
+      `이 모델을 평가하기 위해 따로 둔 시험 사진 ${num(count)}장을 ${used ? '다시 ' : ''}사용했습니다.`,
     caution:
       '시험 결과를 보고 모델이나 보정 방법을 고르거나 기준값을 바꾸면 같은 사진을 독립적인 최종 성능 근거로 다시 쓸 수 없습니다.',
     cancel: '취소',
-    preview: '시험 사진을 사용해 지정 검토',
     runCompare: '시험 사진을 사용해 비교',
   },
   msNone: '이 비교의 처리 시간 기록 없음',

@@ -11,6 +11,7 @@ export type DecisionVerdict = 'ready' | 'caution' | 'held' | 'improve';
 export function decisionVerdict(input: {
   /** 이 모델로 검사하지 말아야 한다 (domain/nextStep.inspectionBlock이 null이 아님, 또는 약한 결과) */
   forbidden: boolean;
+  modelUse?: RoutingForecast['modelUse'];
   /** 검증에서 놓친 불량 수 (모르면 undefined) */
   missed: number | undefined;
   /** 자동 합격 보류 중 */
@@ -18,7 +19,8 @@ export function decisionVerdict(input: {
   /** 비교할 검증 불량이 없다 */
   noDefects?: boolean;
 }): DecisionVerdict {
-  if (input.forbidden) return 'improve';
+  if (input.forbidden || input.modelUse?.code === 'not_usable') return 'improve';
+  if (input.modelUse && input.modelUse.code !== 'usable') return 'caution';
   if ((input.missed ?? 0) > 0 || input.noDefects) return 'caution';
   if (input.held || input.missed === undefined) return 'held';
   return 'ready';

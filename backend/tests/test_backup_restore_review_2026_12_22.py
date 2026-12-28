@@ -16,9 +16,9 @@ import pytest
 
 from backend import backup_schedule, server_settings, team_restore
 from backend.tests.test_crosscheck_security_2026_12_17 import rewrite_archive
-from backend.tests.test_installer_first_day import free_port, run as install, site  # noqa: F401
+from backend.tests.test_installer_first_day import MANAGER, free_port, run as install, site, stand_in  # noqa: F401
 from backend.tests.test_server_care_2026_12_22 import (  # noqa: F401
-    archive, backed_up, finished, PASSWORD, server, shown, success, timer, units, with_photo,
+    archive, backed_up, finished, PASSWORD, server, shown, succeeded, success, timer, units, with_photo,
 )
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux team server")
@@ -76,6 +76,8 @@ def test_backups_left_by_upgrades_are_kept_by_number_too(timer):
     now = datetime.now(timezone.utc)
     root = timer.data / "backups"
     left = [upgrade_archive(root, now - timedelta(days=30 * n)) for n in range(1, 6)]
+    for path in left[::-1]:
+        succeeded(timer.data, path, kind="upgrade")
     by_hand = root / "before-the-audit.tar.gz"
     by_hand.write_bytes(b"mine")
     done = timer.run()
@@ -88,6 +90,8 @@ def test_lowering_the_number_frees_the_space_the_next_backup_needs(timer, monkey
     """Otherwise a full disk stops every backup, and rotation, which comes after a backup, never runs again."""
     now = datetime.now(timezone.utc)
     old = [archive(timer.folder, now - timedelta(days=n)) for n in range(1, 6)]
+    for path in old[::-1]:
+        succeeded(timer.data, path)
     success(timer.data, now - timedelta(days=1), sizeBytes=2**62)
     server_settings.save(timer.data, backup_schedule.KEEP, 2, "admin")
     assert timer.run().returncode != 0
@@ -161,11 +165,14 @@ def test_a_run_killed_before_it_wrote_anything_is_a_failure_without_a_result(ser
 def test_the_installer_ends_with_its_own_status_when_a_reboot_leaves_the_service_down(site, linger, code):  # noqa: F811
     root, env, tmp = site
     shutil.copy2(REPO / "deploy" / "teamctl", root / "deploy" / "teamctl")
-    for name, text in (("systemctl", 'case "$*" in *is-enabled*) echo enabled;; esac'), ("loginctl", f"echo {linger}")):
-        (tmp / "bin" / name).write_text(f"#!/bin/sh\n{text}\nexit 0\n")
-        (tmp / "bin" / name).chmod(0o755)
+    stand_in(site, "loginctl", f"echo {linger}")
     assert install(site, "install").returncode == 0
     port = free_port()
+    # The installer requires a real connection after enable. Answer once and close.
+    listen = (f"{sys.executable} -c 'import socket; s = socket.create_server((\"127.0.0.1\", {port})); "
+              "s.settimeout(20); s.accept()[0].close(); s.close()' >/dev/null 2>&1 &")
+    manager = MANAGER.replace("*enable*)", "*is-enabled*) echo enabled;;\n    *enable*)")
+    stand_in(site, "systemctl", manager.format(started=listen, state="active", step=0))
     done = install(site, "install-service", "--port", port, "--self-signed")
     assert done.returncode == code, done.stdout + done.stderr
     assert ("재부팅한 뒤에는 서비스와 예약 백업이 자동으로 시작되지 않습니다" in done.stderr) == (code == 3)

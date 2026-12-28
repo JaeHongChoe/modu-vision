@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, evaluation_jobs, inspection, model_binding, model_description, photo_pages, review_counts, routes, store
+from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
 from . import operations_status, unstarted
 
@@ -44,16 +44,18 @@ class FieldNotice(BaseModel):
     lineDecisionId: str | None = None
     goodOnlyUnverified: bool | None = None
     goodOnlyFirstMiss: bool | None = None
+    missSource: Literal["audit", "automatic", "held"] | None = None
     gate: dict
     previousGate: dict
 
 
 class HomeProject(BaseModel):
+    currentEvaluation: model_binding.CurrentEvaluation | None = None
     access: access.EffectiveAccess
     projectId: str
     name: str
     stage: Literal["photos", "labels", "model", "inspection"]
-    nextAction: Literal["add_photos", "label_photos", "train_model", "start_inspection", "retrain_model", "open_inspection", "review_inspection"]
+    nextAction: Literal["add_photos", "label_photos", "train_model", "start_inspection", "retrain_model", "review_model", "open_inspection", "review_inspection"]
     latestRun: HomeRun | None
     reviewRunId: str | None
     reviewRun: HomeRun | None
@@ -101,21 +103,17 @@ class HomeSummary(BaseModel):
     stoppedProjects: list[unstarted.StoppedProject] = []
 
 
-# The result screen says not to inspect with a spatial model whose validation photos were mostly not located.
-PHOTO_LOCATION_TARGET = .7
-
-
-def should_retrain(project, model_id, *, approval_missing=False):
+def should_retrain(project, model_id, *, approval_missing=False, state=None):
     """Whether the result screen tells the user not to inspect with this detection or segmentation model.
 
-    Reads only saved evaluation files, so the home screen never runs a model. The reasons are the result
+    None means the file could not be read. Reads only saved evaluation files, so the home screen never runs a model. The reasons are the result
     screen's: no approved pretrained file (missing or switched off on the server), or too few defects located.
     """
     if project.get("task") not in ("detection", "segmentation") or not project.get("models_dir"):
         return False
     from backend.engine.training_recipes import recorded_pretrained_status
     from . import missed_evidence, stored_results
-    from .localization_gate import segmentation_counts, sufficient_localization, validation_recall
+    from .localization_gate import recorded_refusal
 
     status = recorded_pretrained_status(missed_evidence.or_unknown(
         project, model_id, lambda: stored_results.described(project, model_id, "model_meta.json"), {})) or {}
@@ -123,25 +121,10 @@ def should_retrain(project, model_id, *, approval_missing=False):
         return True
     if status.get("used") is False and status.get("reason") in ("file_missing", "server_disabled"):
         return True
-    detection = project["task"] == "detection"
-    # A damaged result says neither yes nor no. The list of models names it.
-    result = missed_evidence.or_unknown(project, model_id, lambda: stored_results.file(
-        project, model_id, "detection_evaluation.json" if detection else "segmentation-results.json"))
-    if not result:
-        return False
-    if not detection:
-        result = {"photos": result}  # The engine saves the photo rows as a list; the result screen reads the same rows.
-    counts = result.get("perClass") if detection else segmentation_counts(result["photos"])
-    if not counts:
-        return False
-    recall = validation_recall(project["task"], result, counts)
-    if recall is None:
-        return True
-    located = recall["object"]
-    if located["total"] and (located["hit"] == 0 or not sufficient_localization(counts)):
-        return True
-    photo = recall.get("photo")
-    return bool(photo and photo.get("total") and (photo.get("rate") or 0) < PHOTO_LOCATION_TARGET)
+    refusal = recorded_refusal(project, model_id, state)
+    if refusal and refusal["reason"] == "evaluation_unreadable":
+        return None
+    return refusal is not None
 
 
 def review_queue(runs):
@@ -167,6 +150,64 @@ class _UnknownInspection(Exception):
     """The fault is already logged with its inspection number."""
 
 
+def miss_source(db, notice):
+    """Older notices did not keep the intake assignment. Do not guess from the current gate."""
+    from . import field_evidence, record_recovery
+    row = db.execute("select body from mes.decisions where id=?", (notice.get("decisionId"),)).fetchone()
+    item = record_recovery.readable(row[0]) if row else None
+    if not item:
+        return None
+    assignment = field_evidence.assigned(item)
+    if assignment.get("stream") == "audit":
+        return "audit"
+    if assignment.get("automaticPass"):
+        return "automatic"
+    if assignment.get("wouldPass") or assignment.get("passWithheld"):
+        return "held"
+    return None
+
+
+def model_action(project, state, model_id, designated, latest, last_inspected=None):
+    """An outstanding new result precedes advice about the operating model. Never request an evaluation."""
+    from . import designation, listed_use
+
+    reference = designated or last_inspected
+    if latest and reference and latest != reference:
+        candidate = state["jobs"][latest]
+        previous = state["jobs"].get(reference, {}).get("created_at")
+        newer = previous is not None and candidate.get("created_at") is not None and candidate["created_at"] > previous
+        scores = candidate.get("comparisonScores") or {}
+        compared = (latest in (state.get("fieldComparisons") or {}) or
+                    isinstance(scores, dict) and any(not key.startswith("selection-") and value
+                                                     for key, value in scores.items()))
+        if newer and not compared and not any(item.get("modelId") == latest for item in designation.history(state)):
+            return "review_model"
+    job = state["jobs"][model_id]
+    if model_description.unreadable(project, model_id) or job.get("inputFormatBlocked") and not designated:
+        return "retrain_model"
+    from . import model_binding, model_manifests, stored_results
+    latest_test = model_binding.current_evaluation(project, model_id, job, state)
+    if ("training" in stored_results.unread(project, model_id, job) or not latest_test and (
+            model_binding.other_files(project, model_id, job) or model_manifests.inputs_changed(state, job))):
+        return "review_model"
+    required = needs_pretrained_file(project, model_id)
+    retrain = should_retrain(project, model_id, approval_missing=required, state=state)
+    if retrain is None:
+        return "review_model"
+    if retrain:
+        return "retrain_model"
+    if project.get("models_dir") and job.get("manifestDigest"):
+        try:
+            entry = store.job_entry(project, model_id)
+            use = listed_use.read(project, Path(project["models_dir"]) / model_id, entry, required, None)
+        except (ApiV2Error, OSError, TypeError, ValueError):
+            use = None  # An unreadable cache identity says nothing about the evaluation.
+        if use and use["code"] == "not_usable":
+            return "retrain_model"
+    return "start_inspection"
+
+
+@listed_files.listing()
 def summarize(project, actor=None):
     from . import field_evidence
     from .model_kind import project_model_kind
@@ -214,15 +255,16 @@ def summarize(project, actor=None):
     blocked = sum(run["needsReviewCount"] for run in runs)
     awaiting = sum(run["reviewCount"] for run in runs)
     designated = routes.active_model(project, state)
-    model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
-    if latest:
-        stage, action = "inspection", "review_inspection" if review_run else "open_inspection"
-    elif model_id and (model_description.unreadable(project, model_id)
-                       or state["jobs"][model_id].get("inputFormatBlocked") and not designated):
-        stage, action = "model", "retrain_model"
+    newest = routes._latest_model(state, kind=project_model_kind(project))
+    model_id = designated or newest
+    if review_run:
+        stage, action = "inspection", "review_inspection"
+    elif latest and (not model_id or latest["state"] not in ("completed", "aborted")
+                     or "operate" not in access.allowed_actions(access.role(state, actor))):
+        stage, action = "inspection", "open_inspection"
     elif model_id:
-        retrain = should_retrain(project, model_id, approval_missing=needs_pretrained_file(project, model_id))
-        stage, action = "model", "retrain_model" if retrain else "start_inspection"
+        stage = "inspection" if latest else "model"
+        action = model_action(project, state, model_id, designated, newest, latest and latest["modelId"])
     elif not counts["total"]:
         stage, action = "photos", "add_photos"
     elif not _ready_for_training(project["task"], counts):
@@ -256,6 +298,8 @@ def summarize(project, actor=None):
                 notice = json.loads(last[0]) if last else None
                 if facts.get("fieldReason") in field_evidence.MODEL_STOPS:
                     notice = field_evidence.stop_notice(db, designated, config["target"], facts["fieldReason"])
+                if notice and notice.get("type") == "field_pass_miss":
+                    notice["missSource"] = miss_source(db, notice)
         # Show the operating classifier's current role. A category-only run
         # never issues pass/fail decisions, even if a previous role left a
         # hold in the field evidence. Keep historical notices and run counts.
@@ -287,7 +331,8 @@ def summarize(project, actor=None):
         loss = ledger_mark.read(store.v2_dir(project)).get("loss")
         why = {folder["reason"] for folder in (live_copies.open_questions(project) or {"folders": ()})["folders"]}
         hold = next((reason for reason in ("unconfirmed", "missing", "other") if reason in why), None)
-    return dict(ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
+    fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
+    return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
                 passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
@@ -301,13 +346,12 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     items, uncounted, seen = [], [], []
     from . import carried
     from .carried import CHECK_RUNNING
-    # Only projects that started have a place. A summary can go missing after the page is cut.
+    # Cut the page before omitting a stopped project. Its recovery or loss between requests must not move later rows.
     places = 0
-    started = (project for project in visible_projects(request) if not unstarted.held(project["project_dir"], include_busy=False))
-    for project in islice(started, offset, offset + limit):
+    for project in islice(visible_projects(request), offset, offset + limit):
         places += 1
-        if project in getattr(request.state, "left_out", ()):
-            continue   # the access check already reported a busy catalogue
+        if unstarted.held(project["project_dir"], include_busy=False) or project in getattr(request.state, "left_out", ()):
+            continue
         try:
             # Counts, passes and the next review are not answered from a project whose inspections are still
             # being compared after an upgrade or a restore (as every route of the project): 503 with its progress.

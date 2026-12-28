@@ -1,62 +1,16 @@
 """Normal-reference data partitions and threshold calibration."""
 
 import math
-import random
 from collections import defaultdict
 
-from . import store
+from . import splits, store
+from .splits import part_groups
 
 
-def part_groups(photos):
-    parent = {pid: pid for pid in photos}
-
-    def root(pid):
-        while pid != parent[pid]:
-            parent[pid] = parent[parent[pid]]
-            pid = parent[pid]
-        return pid
-
-    seen = {}
-    ordered = store.draw_order(photos)
-    for pid in ordered:
-        photo = photos[pid]
-        for field in ("sha256", "pixelSha256", "groupKey"):
-            if value := photo.get(field):
-                first = seen.setdefault((field, value), pid)
-                parent[root(pid)] = root(first)
-    groups = defaultdict(list)
-    for pid in ordered:
-        groups[root(pid)].append(pid)
-    return list(groups.values())
-
-
-def partitions(photos, seed=42):
-    strata = defaultdict(list)
-    for ids in part_groups(photos):
-        roles = {photos[pid]["label"] for pid in ids}
-        if "defect" in roles:
-            strata["defect"].append(ids)
-        elif "good" in roles:
-            strata["good"].append(ids)
-    return {pid: split for ids, split in stratified_splits(strata,seed)
-            for pid in ids if photos[pid]["label"] in ("good","defect")}
-
-
-def stratified_splits(strata, seed=42):
-    rng = random.Random(seed)
-    for role, entries in sorted(strata.items()):
-        rng.shuffle(entries)
-        n = len(entries)
-        if role == "defect":
-            splits = ["val"] * ((n + 1) // 2) + ["test"] * (n // 2)
-        else:
-            hold = min(max(0, n - 1), max(2, round(0.3 * n)))
-            splits = (
-                ["train"] * (n - hold)
-                + ["val"] * ((hold + 1) // 2)
-                + ["test"] * (hold // 2)
-            )
-        yield from zip(entries, splits, strict=True)
+def partitions(photos, kept=None, *, state=None):
+    """Defects are only measured (half validation, half test); good photos are learned, calibrated on and tested."""
+    custom = splits.chosen("anomaly", state) if state else None
+    return splits.assign("anomaly", photos, kept or {}, state=state, **(custom or {}))
 
 
 def valid_score(value):
@@ -103,8 +57,8 @@ def calibrate(rows):
     }
 
 
-def readiness(photos):
-    assignments = partitions(photos)
+def readiness(photos, kept=None, *, state=None):
+    assignments = partitions(photos, kept, state=state)
     train = sum(s == "train" for s in assignments.values())
     held_good = sum(
         s == "val" and photos[p]["label"] == "good" for p, s in assignments.items()
@@ -365,8 +319,8 @@ def snapshot(project, state, assigned=None):
     photos = state["photos"]
     rows = []
     sources = []
-    part_ids = {pid: min(ids) for ids in part_groups(photos) for pid in ids}
-    for pid, split in sorted((assigned or partitions(photos)).items()):
+    part_ids = {pid: min(ids) for ids in part_groups(photos, state) for pid in ids}
+    for pid, split in sorted((assigned or partitions(photos, splits.record(state), state=state)).items()):
         photo = photos[pid]
         photo["split"] = split
         source = preserve(project, photo)

@@ -71,11 +71,11 @@ def mask_the_right_edge(api, pid):
         outsideReason="배경")).raise_for_status()
 
 
-def splits_by_number(photos, assigned=None, *, masks=False):
-    """The product divides the photos by ids that differ from run to run. Here both sorts of photo, those stored
-    upright and those stored on their side, are always among the ones that are evaluated."""
+def splits_by_number(photos, assigned=None, *, masks=False, kept=None, groups=None):
+    """Put both stored directions in validation on the first training, before any split has been frozen."""
     for pid, photo in photos:
-        photo["split"] = assigned[pid] if assigned else "val" if int(photo["name"].split(".")[0]) >= 15 else "train"
+        side = "val" if int(photo["name"].split(".")[0]) >= 15 else "train"
+        photo["split"] = assigned[pid] if assigned else (kept or {}).get(photo["sha256"], side)
 
 
 @pytest.fixture(scope="module")

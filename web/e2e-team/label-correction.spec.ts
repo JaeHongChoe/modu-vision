@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from './late';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { png } from '../e2e-http/images';
 import { detectionImage } from '../e2e-http/site-helpers';
@@ -163,15 +163,13 @@ for (const task of ['detection', 'segmentation'] as const)
         return runs.sort((a, b) => b.evaluatedAt - a.evaluatedAt)[0]!;
       };
 
-      // 나눈 몫은 사진 번호에 따라 달라지므로, 화면에 나온 오판정 가운데 필요한 몫의 사진을 고른다.
-      const wanted = task === 'detection' ? 'val' : 'test';
-      const scored = wanted === 'test' ? 1 : 0;
+      // 검출과 영역 분할 모두 시험 사진으로 평가한다. 화면에 나온 오판정이 그 몫에 속하는지 확인한다.
       const splits = (await send(page, project + '/photos?limit=100')).value.items as {
         id: string;
         split: string;
       }[];
       const pick = splits
-        .filter((p) => p.split === wanted)
+        .filter((p) => p.split === 'test')
         .map((p) => `[data-photo="${p.id}"]`)
         .join(',');
       let photo = '';
@@ -269,10 +267,10 @@ for (const task of ['detection', 'segmentation'] as const)
         await expect(confirm).toBeEnabled();
         await shot(second, `team-${task}-6-corrected`);
         const run = await reevaluate();
-        expect(run.labelChanges).toMatchObject({ changed: 0, openRequests: scored });
+        expect(run.labelChanges).toMatchObject({ changed: 0, openRequests: 1 });
       });
 
-      await test.step('확정하면 원래 표시와 두 사람을 남기고, 시험 사진이면 새 평가에 바뀐 표시가 들어간다', async () => {
+      await test.step('확정하면 원래 표시와 두 사람을 남기고, 새 평가에 시험 사진의 바뀐 표시가 들어간다', async () => {
         await confirm.click();
         await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
         const { items } = (await send(page, project + '/label-requests')).value;
@@ -293,18 +291,16 @@ for (const task of ['detection', 'segmentation'] as const)
         else expect(originalRecord.defectPixels).toEqual(original.defectPixels);
         const run = await reevaluate();
         expect(run.labelChanges).toMatchObject({
-          changed: scored,
+          changed: 1,
           openRequests: 0,
-          people: scored ? [{ changedBy: 'admin', confirmedBy: username, count: 1 }] : [],
+          people: [{ changedBy: 'admin', confirmedBy: username, count: 1 }],
         });
         await page.goto(`/p/${id}/result`);
         await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
         const history = page.locator('.record-history');
         await history.locator('summary').first().click();
         await expect(history.locator('tbody tr')).toHaveCount(2);
-        await expect(history).toContainText(
-          scored ? `admin 요청 · ${username} 확정 1장` : /0 \/ \d+장/,
-        );
+        await expect(history).toContainText(`admin 요청 · ${username} 확정 1장`);
         await history.scrollIntoViewIfNeeded();
         await shot(page, `team-${task}-7-history`);
       });

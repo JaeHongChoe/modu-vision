@@ -66,9 +66,14 @@ export function detectionResults(
     model: e.trainingOptions?.model,
     incomplete,
     validationRecall: e.validationRecall,
-    validationGood: e.recallFirstSorting?.good,
+    split: e.split,
+    validationGood:
+      e.split === 'test' && typeof e.defectivePhotos === 'number'
+        ? e.totalPhotos - e.defectivePhotos
+        : e.recallFirstSorting?.good,
     pretrainedWeights: e.pretrainedWeights,
     pretrainedRequired: e.pretrainedRequired,
+    inspectionRefusal: e.inspectionRefusal,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
@@ -199,7 +204,7 @@ export function detectionJudgment(
           ? null
           : j.heldModelGood
             ? [server.judgeHeld, heldReason(j.reason)].filter(Boolean).join(' ')
-            : j.reason === 'unverified_empty_detection'
+            : j.reason === 'unverified_empty_detection' || j.reason === 'pass_candidate_held'
               ? M.judgeUnverified
               : M.judgeCheck,
     ]

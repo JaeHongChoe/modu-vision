@@ -8,6 +8,7 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 from functools import partial
+import errno
 import hashlib
 import io
 import json
@@ -38,7 +39,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import carried, copy_verdict, doubted_values, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, review_counts, shown, verdicts
+from . import carried, copy_verdict, doubted_values, inspection_counts, inspection_evidence as carry, live_copies, localization_gate, opinions, pass_stops, photo_history, review_claims, review_counts, shown, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, label_names, missed_evidence, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
@@ -55,7 +56,7 @@ from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
 from . import folder_facts, model_description
 from .verdict import one_good_class, own_good_class, project_normal_classes
-from . import display_names
+from . import display_names, restored_passes
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
 from .decision_reasons import never_opens, reason_message
 
@@ -367,10 +368,12 @@ def crossed_learned_labels(state, recipe):
     """Did a defect label that the model never learned come to a photo, or go from the last one, since the policy was frozen
     (``label_added_after_training``)? A label that only got another name is the same label by the log: it costs nothing."""
     from .classification_gate import unlearned_defect
-    if recipe.get("task") != "classification" or recipe.get("mode") == "sorting":
+    spatial = recipe.get("task") in ("detection", "segmentation")
+    if not spatial and (recipe.get("task") != "classification" or recipe.get("mode") == "sorting"):
         return False
     classes = recipe.get("classes") or ()
-    return unlearned_defect(recipe.get("policyState") or {}, classes) != unlearned_defect(state, classes)
+    return unlearned_defect(recipe.get("policyState") or {}, classes, spatial=spatial) != unlearned_defect(
+        state, classes, spatial=spatial)
 
 
 def watch_policy_changed(state, recipe):
@@ -415,7 +418,17 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
             db.execute("create index if not exists pending_arrivals on arrivals(name) where done=0")
             db.execute("create index if not exists pending_photos on photos(id) where result is null")
             watch.clean_spool(root, db)
-    loaded = False
+    loaded, restored = False, options and restored_passes.floor(db)
+    lying, key = 0, None   # (``restored_passes.lying``, ``restored_passes.folder_key``)
+
+    def look(fd):
+        nonlocal lying, key
+        found = restored_passes.folder_key(fd)
+        if key not in (None, found):
+            logging.warning("The input folder %s is not the one of the last look (another volume or another folder): "
+                            "what lay in it at the first look waits for a person", recipe["folder"])
+        key, lying = found, restored_passes.lying(db, recipe["folder"], fd)
+
     while True:
         pending = ("select photos.id,photos.name,snapshots.receivedAt from photos "
                    "left join snapshots on snapshots.pid=photos.id where result is null order by photos.id"
@@ -428,6 +441,9 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                 continue
             # A persisted batch belongs to the model that admitted it, including after a restart.
             if not db.execute(pending + " limit 1").fetchone():
+                if restored and not loaded:   # before the model is loaded: what arrives meanwhile is new
+                    with registry.registered(request, "input", recipe["folder"]) as (_, fd):
+                        look(fd)
                 state = store.without_photos(*store.metadata(project))
                 if watch_policy_changed(state, recipe):
                     model, revision = watch_designation(state)
@@ -468,6 +484,7 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                     loaded = True
                 from .lifecycle import check_space
                 check_space(root)
+
                 with ExitStack() as opened:
                     # Opening can also update the registry. Ask again before scanning a slow share.
                     with writes.store(root.name):
@@ -477,10 +494,15 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
                     if identity and identity != [st.st_dev, st.st_ino]:
                         raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
                     with writes.store(root.name, db):
-                        watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
-                                   may_admit=lambda: not watch_policy_changed(store.without_photos(*store.metadata(project)), recipe),
-                                   record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
-                                   check=registry.own_folders(request).refuse)
+                        if restored:   # in every round: another volume can be mounted there under a running watch
+                            look(fd)
+                        try:
+                            watch.scan(root, db, ".", options, SUFFIXES, routes.MAX_FILE_BYTES, dir_fd=fd,
+                                       may_admit=lambda: not watch_policy_changed(store.without_photos(*store.metadata(project)), recipe),
+                                       record_skip=lambda *args: decision_records.skipped_frame(db, root, recipe, *args),
+                                       check=registry.own_folders(request).refuse, lying=lying)
+                        except watch.Paused:
+                            pass   # what was stored before the pause still gets its record below
             elif not loaded:
                 load_model(recipe)
                 loaded = True
@@ -499,39 +521,88 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
         if not options or stopping.is_set():
             return
         if options.get("copyTo"):
-            with ExitStack() as opened:
-                with writes.store(root.name):
-                    output = opened.enter_context(registry.registered(request, "output", options["copyTo"]))
-                fd, st = output[1], os.fstat(output[1])
-                # A share that went away leaves an empty folder at the same path, and another file system can be
-                # connected there. A copy written there is on record as sorted, and nobody downstream ever sees it.
-                # An earlier version recorded only the inode, which two file systems can share.
-                # The mark in the folder tells it (``registry.MARK``); a share has another device number after a reconnect.
-                identity = recipe.get("watchCopyIdentity")
-                if output.mark != registry.CONFIRMED and (identity not in (None, [st.st_dev, st.st_ino]) or (
-                        identity is None and recipe.get("watchCopyInode") not in (None, st.st_ino))):
-                    raise ApiV2Error(409, "folder_changed", "판정별 복사 폴더가 바뀌었습니다. 공유 폴더 연결을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
-                live_copies.closed(project, options["copyTo"], None if output.mark == registry.CONFIRMED else output.mark)
-                if output.mark != registry.CONFIRMED:   # the photos are judged; their copies stay due and are shown
-                    stopping.wait(1)
-                    continue
-                try:
-                    with writes.store(root.name, db):
-                        copy_watch_results(root, db, fd, recipe=recipe, project=project,
-                                           registration=getattr(output, "registration", None), opened=output,
-                                           records=copy_records.Output(request, options["copyTo"], output[0], fd, output.registration))
-                        live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
-                except registry.FolderNotConfirmed as exc:   # since it was opened: as above
-                    live_copies.closed(project, options["copyTo"], exc.mark)
-                    stopping.wait(1)
-                    continue
-                except ApiV2Error as exc:
-                    if exc.code not in ("disk_nearly_full", "copy_folder_no_answer"):
-                        raise
-                    logging.warning("%s", exc.message)
-                    stopping.wait(10)
-                    continue
+            done = write_watch_copies(request, project, root, db, recipe)
+            if not done:
+                stopping.wait(1 if done is None else 10)
+                continue
         stopping.wait(.25)
+
+
+def write_watch_copies(request, project, root, db, recipe):
+    """Copy what is judged into the output folder of the watch. A full volume is waited for (False). A folder that cannot
+    be opened or written stops the watch, as any other fault of it. Both are written down until the copies are there."""
+    options, writes = recipe["watch"], request.app.state.inspection_writes
+    name, path = options["copyTo"], None
+    try:
+        with ExitStack() as opened:
+            with writes.store(root.name):
+                output = opened.enter_context(registry.registered(request, "output", options["copyTo"]))
+            path = output[0]
+            fd, st = output[1], os.fstat(output[1])
+            # A share that went away leaves an empty folder at the same path, and another file system can be
+            # connected there. A copy written there is on record as sorted, and nobody downstream ever sees it.
+            # An earlier version recorded only the inode, which two file systems can share.
+            # The mark in the folder tells it (``registry.MARK``); a share has another device number after a reconnect.
+            identity = recipe.get("watchCopyIdentity")
+            if output.mark != registry.CONFIRMED and (identity not in (None, [st.st_dev, st.st_ino]) or (
+                    identity is None and recipe.get("watchCopyInode") not in (None, st.st_ino))):
+                raise ApiV2Error(409, "folder_changed", "판정별 복사 폴더가 바뀌었습니다. 공유 폴더 연결을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
+            live_copies.closed(project, options["copyTo"], None if output.mark == registry.CONFIRMED else output.mark)
+            if output.mark != registry.CONFIRMED:   # the photos are judged; their copies stay due and are shown
+                return None
+            try:
+                with writes.store(root.name, db):
+                    copy_watch_results(root, db, fd, recipe=recipe, project=project,
+                                       registration=getattr(output, "registration", None), opened=output,
+                                       records=copy_records.Output(request, options["copyTo"], output[0], fd, output.registration))
+                    live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
+            except registry.FolderNotConfirmed as exc:   # since it was opened: as above
+                live_copies.closed(project, options["copyTo"], exc.mark)
+                return None
+    except (ApiV2Error, OSError) as exc:
+        refused = isinstance(exc, ApiV2Error)
+        full = exc.code == "disk_nearly_full" if refused else exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        if full or path is None or not refused or exc.code in ("copy_folder_no_answer", "folder_changed"):
+            with writes.store(root.name, db):
+                _copies_wait(request, db, name, path, "full" if full else "unavailable")
+        if full or refused and exc.code == "copy_folder_no_answer":
+            logging.warning("%s", exc.message if refused else exc)
+            return False
+        if refused:
+            raise
+        raise ApiV2Error(503, "output_unavailable", f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오.") from exc
+    if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
+            "select 1 from copy_wait").fetchone():
+        with writes.store(root.name, db):
+            db.execute("delete from copy_wait")
+            db.commit()
+    return True
+
+
+def _copies_wait(request, db, name, path, cause):
+    if db.in_transaction:
+        db.rollback()
+    if path is None:
+        with registry.registry(request) as folders:
+            row = folders.execute("select output from folders where name=?", (name,)).fetchone()
+        path = row["output"] if row else None
+    db.execute("create table if not exists copy_wait(name text, output text, cause text, at text)")
+    if (before := db.execute("select name,output,cause from copy_wait").fetchone()) is None or tuple(before) != (
+            name, path and str(path), cause):
+        db.execute("delete from copy_wait")
+        db.execute("insert into copy_wait values(?,?,?,?)", (name, path and str(path), cause,
+                                                             datetime.now(timezone.utc).isoformat()))
+    db.commit()
+
+
+def waiting_copies(db):
+    """The copies a watch could not write yet: {name, output, cause, since, count}, or None."""
+    if not db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone():
+        return None
+    row = db.execute("select name,output,cause,at from copy_wait").fetchone()
+    count = db.execute("""select count(*) from photos join snapshots on photos.id=snapshots.pid
+                          where result is not null and copied=0""").fetchone()[0]
+    return dict(name=row[0], output=row[1], cause=row[2], since=row[3], count=count) if row and count else None
 
 
 def copy_photo_name(dest, prefix, original):
@@ -649,6 +720,8 @@ def _copy_folder(output_fd, label, name, written):
 
 
 def recover_watches(app):
+    from . import evidence_check
+    evidence_check.service(app)
     if not hasattr(app.state, "inspection_writes") or app.state.inspection_shutdown.is_set():
         inspection_writes.start(app)
     app.state.unlinked_inspections = {}
@@ -679,6 +752,7 @@ def start_project(app, directory, waiting=None):
     pass_stops.beginning(str(directory / "v2"))
     try:
         project = _load_project_unfenced(directory)
+        routes.recover_trainings(app, project)
         runs = (directory / "v2" / "inspections").is_dir()
         if runs:
             recover_staging(project)
@@ -925,10 +999,11 @@ def hold_pass(result, project, recipe, state, field_config, files):
     elif state.get("activeModelId") and state["activeModelId"] != model_id:
         result.update(verdict="REVIEW", reason="model_not_designated")
     else:
-        criterion = designation.pass_criterion(state, model_id, designation.stored_pass_facts(project, state, model_id))
+        criterion = designation.model_criterion(project, state, model_id, designation.stored_pass_facts(project, state, model_id))
         result["passCriterion"] = criterion
-        if criterion["rule"] == "held":
-            result.update(verdict="REVIEW", reason="pass_candidate_held", heldModelGood=True)
+        if reason := designation.held_reason(criterion):
+            field_evidence.hold_new_label(result.get("fieldAssignment"), reason)
+            result.update(verdict="REVIEW", reason=reason, heldModelGood=True)
         elif inspection_region.run_held(project, recipe, state):
             result.update(verdict="REVIEW", reason=inspection_region.CHANGED_REASON, heldModelGood=True)
 
@@ -1018,6 +1093,24 @@ def _watch_failure(root, exc):
         return ("검사 기록이나 프로젝트의 판정 기록을 읽거나 저장하지 못했습니다. "
                 "관리자가 서버의 저장 공간과 기록 파일의 권한을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
     return "운영 모델을 불러오거나 검사 입력을 읽을 수 없습니다."
+
+
+@contextmanager
+def _commit_state(project, jid, stopping):
+    """Keep the prediction while a catalogue upgrade finishes. Wait without holding either write lock."""
+    while not stopping.is_set():
+        with store.project_lock(project):
+            try:
+                state = store.without_photos(*store.metadata(project))
+            except sqlite3.OperationalError as exc:
+                if not record_wait.busy(exc):
+                    raise
+                unstarted.wait(project, jid, exc)
+            else:
+                yield state
+                return
+        stopping.wait(STOP_RETRY_SECONDS)
+    raise InspectionStopped()
 
 
 def work(request, project, root):
@@ -1211,11 +1304,6 @@ def work(request, project, root):
                     # What the model said, once and before any hold: the count asks for this, not for what stands later.
                     candidate = bool(result.get(field_evidence.ANSWER)) or pass_candidate(result, recipe)
                     result[field_evidence.ANSWER] = field_evidence.model_answer(result, recipe)
-                    override = recipe["policyState"].get("autoOkOverride")
-                    if override and result.get("verdict") == "OK":
-                        current = store.metadata(project)[0].get("autoOkOverride")
-                        if current != override:
-                            result.update(verdict="REVIEW", reason="automatic_pass_override_revoked")
                     if result.get("processingError"):
                         result.update(verdict="REVIEW", reason=result["processingError"])
                     if result.get("boxes"):
@@ -1232,6 +1320,8 @@ def work(request, project, root):
                     # The photo itself is sound: a person can pass or reject it.
                     result = dict(verdict="REVIEW", reason=exc.code, heldModelGood=False)
                 except Exception as exc:
+                    if record_wait.busy(exc):
+                        raise
                     result = dict(
                         verdict="REVIEW",
                         reason=getattr(exc, "code", "processing_failed"),
@@ -1255,6 +1345,11 @@ def work(request, project, root):
                 if data:
                     try:
                         details = carry.evidence(data, recipe, result, None if failed(result) else judged_by)
+                        if files is not None and project["task"] == "classification":
+                            # The bytes this photo was judged from, whatever the folder holds by now.
+                            details["mapModel"] = files.digest
+                        if project["task"] == "classification":
+                            details["photoContent"] = hashlib.sha256(data).hexdigest()
                     except (ValueError, OSError, Image.DecompressionBombError):
                         pass
                 prior = previous.get(("pixels", details["pixels"])) if details else None
@@ -1263,11 +1358,13 @@ def work(request, project, root):
                     prior = by_name
                 # Order decision commits against an operating-model change.
                 # Admission and shutdown share a lock. A refused photo stays pending for the next start.
-                with store.project_lock(project), writes.store(jid, db):
+                with _commit_state(project, jid, stopping) as current_state, writes.store(jid, db):
                     decision_records.begin_run_write(db, root)
                     if recipe.get("watch"):
                         carried.require_compared(project)
-                    current_state = store.without_photos(*store.metadata(project))
+                    override = recipe["policyState"].get("autoOkOverride")
+                    if override and result.get("verdict") == "OK" and current_state.get("autoOkOverride") != override:
+                        result.update(verdict="REVIEW", reason="automatic_pass_override_revoked")
                     if model_binding.stopped(project, recipe["modelId"], current_state):
                         # The stop was recorded after this photo was judged and before its result is stored.
                         unproven = True
@@ -1307,7 +1404,8 @@ def work(request, project, root):
                         group = recipe.get("bundleId")
                         if not group and recipe.get("folder") and parent != ".":
                             group = next((part for part in reversed(Path(parent).parts) if part in groups), Path(parent).name)
-                        config = field_evidence.current_controls(field_config, current_state, enforce_designation=True)
+                        config = localization_gate.with_refusal(project, field_evidence.current_controls(
+                            field_config, current_state, enforce_designation=True))
                         config["inputsKnown"] = known
                         config["driftHeld"] = drift_held or config.get("driftHeld", False)
                         field_evidence.sync_reviews(db, current_state)
@@ -1420,7 +1518,7 @@ def work(request, project, root):
             _unread.add(root)  # a stop stays open, a live inspection goes on
             again = True
             return
-        if (moment and recipe.get("watch") and (comparing or not carried.ready(project))
+        if (moment and recipe.get("watch") and (record_wait.busy(exc) or comparing or not carried.ready(project))
                 and ledger().get(jid).state == "running"):
             unstarted.wait(project, jid, exc)
             again = True
@@ -1542,8 +1640,8 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
         passRuleRevision=state.get("passRuleRevision", 0),
         explicit_roles=store.explicit_roles(state),
     )
-    if project["task"] == "classification":
-        frozen.update(photoLabels=store.photo_labels(counts), labelRenames=state.get("labelRenames", []))
+    if project["task"] in ("classification", "detection", "segmentation"):
+        frozen.update(photoLabels=state["photoLabels"], labelRenames=state.get("labelRenames", []))
     if state.get("normalLabelRequired"):
         frozen["normalLabelRequired"] = True
     if others := label_names.of_others(store.without_photos(state, counts)):  # Only there if there are any: evidence is bound to this policy.
@@ -1553,6 +1651,8 @@ def freeze_policy(project, model_id, folder=None, *, defer=False):
     mode = "inspection"
     if project["task"] == "classification":
         classes, mode = _classification_plan(project, model_id, frozen, labels=classes)
+    elif project["task"] in ("detection", "segmentation"):
+        classes = model_description.require(project, model_id).get("classes") or []
     return dict(
         modelId=model_id,
         holdCountRecorded=True,
@@ -1608,6 +1708,16 @@ def _stage_photos(db, stage, sources):
 def is_trial(project, model_id):
     """A one-off inspection with any model but the operating one is a trial (비운영 검사)."""
     return model_id != model_kind.active_model(project, store.read_state(project))
+
+
+def pass_hold(facts):
+    """Why a photo that the model would pass goes to a person by the policy of its model (``policy_view``), or None.
+
+    A held pass criterion names the photo a held pass candidate. The region is the reason only when it alone holds."""
+    if facts and facts.get("automaticPassSuspended") is False:
+        return None
+    region_only = facts and facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
+    return inspection_region.CHANGED_REASON if region_only else "pass_candidate_held"
 
 
 def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,
@@ -1815,8 +1925,17 @@ def _receive_folder(request, db, root, recipe, identity):
     """Publish one complete batch. No inference or visible photo rows before the final commit."""
     if db.execute("select 1 from photos limit 1").fetchone():
         raise RuntimeError("Folder intake already has committed photos")
-    published = 0
+    published, waiting = 0, []
     recipe.pop("stopReason", None)
+    decision_records.attach(db, root.parent.parent)
+
+    def sources(fd):
+        lying = restored_passes.lying(db, recipe["folder"], fd)
+        for number, (name, stream) in enumerate(folder_sources(fd, registry.own_folders(request).refuse), 1):
+            if lying is None or os.fstat(stream.fileno()).st_ctime_ns <= lying:
+                waiting.append(number)
+            yield name, stream
+
     try:
         with TemporaryDirectory(prefix=".receiving-", dir=root) as temporary:
             stage = Path(temporary)
@@ -1824,13 +1943,14 @@ def _receive_folder(request, db, root, recipe, identity):
                 st = os.fstat(fd)
                 if [st.st_dev, st.st_ino] != identity:
                     raise ApiV2Error(409, "folder_changed", "등록한 검사 폴더가 변경되었습니다.")
-                count = _stage_photos(db, stage, folder_sources(fd, registry.own_folders(request).refuse))
+                count = _stage_photos(db, stage, sources(fd))
                 if not count:
                     raise ApiV2Error(422, "no_files", "검사할 사진이 없습니다.")
             for number in range(1, count + 1):
                 (stage / str(number)).replace(root / str(number))
                 published = number
         db.execute("UPDATE run SET spec=?", (json.dumps(recipe),))
+        restored_passes.wait_for_a_person(db, root.name, waiting)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -1914,6 +2034,9 @@ def _only_watch(request, source, identity):
         yield
 
 
+RESTORED_WATCH = "복원 또는 데이터 폴더 이동 뒤 중지되었습니다. 폴더 승인을 다시 받은 뒤 시작하십시오."
+
+
 @router.post("/models/{model_id}/inspections/watch", status_code=202, response_model=InspectionReceipt,
              openapi_extra=policy("destructive", watch.Watch))
 def start_watch(project_id: str, model_id: str, request: Request, body: watch.Watch):
@@ -1937,24 +2060,66 @@ def start_watch(project_id: str, model_id: str, request: Request, body: watch.Wa
                      last_look=lambda: _only_watch(request, source, identity))
 
 
+@contextmanager
+def _restored_input(request, root):
+    """A person starts a watch again that a restore or a move of the data folder stopped (team_restore.settle)."""
+    with connection(root) as db:
+        spec = json.loads(db.execute("select spec from run").fetchone()[0])
+    if not spec.get("watch"):
+        raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
+    with ExitStack() as folders:
+        try:
+            use = dict(project=routes._project(request)["project_dir"], watch=True)
+            output = spec["watch"].get("copyTo")
+            reserve = [("output", output)] if output else []
+            source, fd = opened = folders.enter_context(
+                registry.registered(request, "input", spec["folder"], use=use, reserve=reserve))
+            identity = folders.enter_context(_watch_input(request, source, fd))
+            copy_identity = None
+            if output:
+                dest, out = copies = folders.enter_context(registry.registered(request, "output", output, use=use))
+                registry.overlap(source, dest)
+                registry.confirmed(copies)
+                st = os.fstat(out)
+                copy_identity = [st.st_dev, st.st_ino]
+            folders.enter_context(_only_watch(request, source, identity))
+        except ApiV2Error as exc:
+            if exc.code == "folder_outside_roots":
+                raise ApiV2Error(409, "watch_folder_unapproved", RESTORED_WATCH) from exc
+            raise
+        yield identity, copy_identity, opened.registration
+
+
 @router.post("/inspections/{jid}/watch/{action}", responses={200: {"model": InspectionStatus}},
              openapi_extra=policy("destructive"))
 @folder_facts.with_own_output
 def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"], request: Request):
     root = context(request, jid)
     project = routes._project(request)
-    with _guard, connection(root) as db:
+    with ExitStack() as stack:
+        identity = None
+        if action == "resume" and ledger().get(jid).state == "interrupted":
+            identity = stack.enter_context(_restored_input(request, root))
+        stack.enter_context(_guard)
+        db = stack.enter_context(connection(root))
         if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
             raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
-        if ledger().get(jid).state not in ("accepted", "running"):
+        if identity is None and ledger().get(jid).state not in ("accepted", "running"):
             raise ApiV2Error(409, "job_finished", "종료되는 실시간 검사는 변경할 수 없습니다.")
         watch.ensure_activity(db)
         if action == "resume":
             watch_schema(db)
             db.execute("delete from watch_error")
             db.execute("update input_activity set resumed=?", (time.time(),))
+        if identity is not None:
+            # The same folder can have another device and file number on this server or after the move.
+            source, copy, registration = identity
+            db.execute("""update run set spec=json_set(spec,'$.watchFolderIdentity',json(?),
+                          '$.watchCopyIdentity',json(?),'$.folderId',?)""", (json.dumps(source), json.dumps(copy), registration))
         db.execute("update watch_state set paused=?", (action == "pause",))
         db.commit()
+        if identity is not None:
+            transition(jid, "resume")
         if action == "resume":
             launch(request, project, root)
     return _status_for_reader(status(root, project=project, check_state=getattr(request.state, "inspection_check_state", None),
@@ -2147,7 +2312,7 @@ def policy_view(project, model_id, state):
     elif designation.reentry_at(current_state, model_id) is not None:
         suspended = True
         field_policy["fieldReason"] = REENTRY_REASON
-    criterion = designation.pass_criterion(current_state, model_id, designation.stored_pass_facts(project, state, model_id))
+    criterion = designation.model_criterion(project, current_state, model_id, designation.stored_pass_facts(project, state, model_id))
     if "fieldConfig" in field_policy:
         field_policy["fieldConfig"]["storedPassFacts"] = criterion["facts"]
     from .verdict import NO_CUTOFF_FAMILY
@@ -2218,14 +2383,15 @@ def _waiting_passes(buckets, number):
     return [entry for entry in [*buckets, dict(bucket="REVIEW", pending=1, n=number)] if entry["n"] > 0]
 
 
-def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None):
+def status(root, *, project=None, model_entries=None, model_names=None, check_state=None, tell_waiting=True, reader=None, held_passes=None, detail=False):
     """``reader``: who asks (``actor``). ``held_passes``: ``carried.held_passes`` of the project, where many inspections are asked."""
     # The worker commits per-photo results and evidence before publishing its
     # terminal ledger state. Observe that state before opening the snapshot.
     state = registered_job(project, root.name)["state"] if project else ledger().get(root.name).state
-    if state == "interrupted":
-        # Restoring a backup leaves the old watch stopped. Use the existing
-        # stopped inspection state so operators can open it and start a new watch.
+    restored = state == "interrupted"
+    if restored:
+        # A restore or a move of the data folder stopped it. A watch can be started again (below);
+        # any other inspection stays as a stopped one that operators can open.
         state = "aborted"
     inspection_counts.ensure(root)
     with connection(root) as db:
@@ -2320,6 +2486,9 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             error = watch_error(db)
             if root in _unread:
                 error = UNREAD_MESSAGE
+
+            if restored:
+                state, recipe["stopReason"] = "failed", RESTORED_WATCH
             if state == "running" and error:
                 state = "failed"
                 recipe["stopReason"] = error
@@ -2339,6 +2508,14 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
                 review_count += n
             if recipe["mode"] != "sorting" or not pending:
                 counts[bucket] = counts.get(bucket, 0) + n
+        if detail and not review_count and recipe["mode"] != "sorting" and counts.get("NG"):
+            # Only on a finished review. No list scan, no inference from a partially loaded page.
+            n, first = db.execute("""
+                select count(*), min(p.id) from status_items s join photos p on p.id=s.id
+                where s.processed=1 and s.bucket=json_quote('NG') and p.decision is null
+            """).fetchone()
+            if n:
+                recipe["uncheckedRejects"] = dict(count=n, first=first)
         if waiting and tell_waiting:
             # The part of reviewCount that nobody has to decide first. A person who decides photos is not told: the
             # number would say how many of them had been passed.
@@ -2391,7 +2568,7 @@ def _status_at_one_moment(request, project, root):
     moment, so they are read again afterwards and a change starts the reading again. Returns (status, settings)."""
     state = getattr(request.state, "inspection_check_state", None) or {}
     for _ in range(3):
-        summary = status(root, project=project, check_state=state,
+        summary = status(root, project=project, check_state=state, detail=True,
                          tell_waiting=getattr(request.state, "tell_waiting", True), reader=actor(request))
         latest, _ = store.metadata(project)
         if review_counts.check_settings(latest, root.name) == review_counts.check_settings(state, root.name):
@@ -2426,7 +2603,7 @@ def list_inspections(project_id: str, request: Request,
 def _inspection_page(project, request, state, archive, modelId, limit, offset):
     archives = state.get("archivedInspections", {})
     zone = display_names.display_zone(request)
-    items, held = [], None
+    items, held, unreadable = [], None, []
     remaining = offset
     with ledger()._connect() as jobs:
         for jid, initial in jobs.execute(
@@ -2440,27 +2617,40 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
             category = "deleted" if info.get("deletedAt") else "archived" if info else "active"
             if archive != "all" and archive != category and not (archive == "available" and category != "deleted"):
                 continue
+            if len(items) + len(unreadable) == limit:
+                break
             root = home(project) / jid
-            if category == "deleted":
-                if "summary" not in info:
+            if category == "deleted" and "summary" not in info:
+                continue
+            # Only a watch whose initial model differs needs its switch history to decide membership.
+            if modelId is not None and initial != modelId:
+                if category == "deleted":
+                    saved = info["summary"]
+                    if saved.get("modelId") != modelId and not any(
+                        item.get("previousModelId") == modelId for item in saved.get("modelSwitches") or []
+                    ):
+                        continue
+                elif root.is_symlink() or not store.run_file(root):
                     continue
-            elif root.is_symlink() or not store.run_file(root):
+                else:
+                    try:
+                        if not uses_model(root, modelId):
+                            continue
+                    except ApiV2Error:
+                        raise
+                    except Exception as exc:
+                        if unstarted.passing(exc):
+                            raise
+                        if not unstarted.inspection_unreadable(project, jid, exc):
+                            unstarted.omitted(project, jid)
+                        continue
+            if remaining:
+                remaining -= 1
+                continue
+            if category != "deleted" and (root.is_symlink() or not store.run_file(root)):
+                unreadable.append(jid)
                 continue
             try:
-                # The job only records the first designation. Apply the filter before
-                # paging, including when only the archived summary still exists.
-                if modelId is not None and initial != modelId:
-                    if category == "deleted":
-                        saved = info["summary"]
-                        if saved.get("modelId") != modelId and not any(
-                            item.get("previousModelId") == modelId for item in saved.get("modelSwitches") or []
-                        ):
-                            continue
-                    elif not uses_model(root, modelId):
-                        continue
-                if remaining:
-                    remaining -= 1
-                    continue
                 if category == "deleted":
                     summary = info["summary"]
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
@@ -2479,6 +2669,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
             except ApiV2Error:
                 if store.run_file(root):
                     raise
+                unreadable.append(jid)
                 continue
             except Exception as exc:
                 if store.run_file(root):
@@ -2486,12 +2677,11 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                         raise
                     if not unstarted.inspection_unreadable(project, jid, exc):
                         unstarted.omitted(project, jid)
+                unreadable.append(jid)
                 continue
             summary = _status_for_reader(summary, zone, state)
             items.append(dict(summary, archivedAt=info.get("at"), deletedAt=info.get("deletedAt"),
                               cleanupPending=category == "deleted" and deleted_run_files_remain(project, jid)))
-            if len(items) == limit:
-                break
     candidates = {row["id"] for row in items if row["archivedAt"] and not row["deletedAt"] and row["reviewCount"]}
     if candidates:
         from . import field_evidence
@@ -2499,7 +2689,7 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
         for row in items:
             if row["id"] in required:
                 row["pendingFieldReview"] = True
-    return {"items": items}
+    return {"items": items, **({"unreadable": unreadable} if unreadable else {})}
 
 
 @router.get("/inspections/{jid}", responses={200: {"model": InspectionStatus}}, openapi_extra=policy("read"))
@@ -2534,6 +2724,9 @@ def cancel_inspection(project_id: str, jid: str, request: Request):
             transition(jid, "abort")
         elif state == "running":
             transition(jid, "stop")
+        elif state == "interrupted" and json.loads(registered_job(project, jid)["spec_json"]).get("watch"):
+            transition(jid, "resume")  # the ledger ends an interrupted job only from its accepted state
+            transition(jid, "abort")
     return _status_for_reader(_status_at_one_moment(request, project, root)[0], display_names.display_zone(request))
 
 
@@ -2554,6 +2747,11 @@ def attach_undo_records(db, request, jid, items):
     for item in items:
         if item.get("decision") is None or item["id"] in unread:   # an undo there is refused (``change_decision``)
             item["undoRecords"] = None
+            # Said here, where a first opinion that is hidden from this reader still stands (``current_verdicts`` takes it
+            # out afterwards): from the row alone it could not be told from a decision that was taken back.
+            if (item["id"] not in unread and item.get("verdict") == "REVIEW" and (item.get("decisionRevision") or 0) >= 2
+                    and not (item.get("needsReview") or item.get("returnedForDisagreement") or item.get("handled"))):
+                item["undoneToRecheck"] = True
         elif item.get("secondCheck") == "agreed" and review_queue.own_agreement(
                 db, state, jid, item["id"], user, agreed=True):
             item["undoRecords"] = "undo"
@@ -2865,7 +3063,7 @@ def inspection_results(
     limit: int = Query(100, ge=1, le=500),
 ):
     root = context(request, jid)
-    from . import photo_tiles
+    from . import explanation_access, photo_tiles
     inspection_counts.ensure(root)
 
     def page(rows):
@@ -2880,6 +3078,7 @@ def inspection_results(
         attach_undo_records(db, request, jid, items)
         attach_earlier(db, request, jid, items)
         current_verdicts(db, routes._project(request), jid, items, asked_for=awaitingSecond, reader=actor(request))
+        explanation_access.withhold(db, request, jid, items)
         return items
 
     with connection(root) as db:
@@ -3144,7 +3343,8 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
 )
 def inspection_image(
     project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
-    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False, paint: bool = True
+    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False, paint: bool = True,
+    content: str | None = Query(None, pattern="^[0-9a-f]{64}$"),
 ):
     root = context(request, jid)
     from .photo_tiles import display_item
@@ -3160,12 +3360,15 @@ def inspection_image(
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
-    from .image_cache import cached
+    from .image_cache import cached, pinned, read_as
+    path = root / str(item["id"])
+    now = pinned(path, content)
     # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
     variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
-    key = f"inspection-v3/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
+    key = f"inspection-v3/{project_id}/{jid}/{pid}-{now}-{size}-{variant}.jpg"
     return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
-                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint)),
+                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint, data=read_as(path, now))),
+                                content=now,
                                 counts=size >= shown.MIN_SIDE and not region)
 
 
@@ -3191,9 +3394,9 @@ def review_mask(mask, item, width, height):
     return mask
 
 
-def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True):
+def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True, data=None):
     try:
-        with Image.open(root / str(item["id"])) as source:
+        with Image.open(root / str(item["id"]) if data is None else io.BytesIO(data)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
     except (ValueError, OSError, Image.DecompressionBombError):
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
@@ -4038,13 +4241,21 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
                            records=copy_records.Output(request, body.folder, output[0], output[1], output.registration))
 
 
+class OpenFolder(int):
+    """An open folder: its descriptor, and whether ``child_directory`` made the folder."""
+    made = False
+
+
 @contextmanager
 def child_directory(parent_fd, name):
+    """The folder, made when it is not there. ``made`` of the descriptor: this call made it, and nobody else."""
     try:
         os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        made = True
     except FileExistsError:
-        pass
-    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        made = False
+    child = OpenFolder(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd))
+    child.made = made
     try:
         yield child
     finally:
@@ -4053,8 +4264,6 @@ def child_directory(parent_fd, name):
 
 def copy_file(source, dest_fd, name):
     """Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
-    import errno
-
     from .lifecycle import DISK_MESSAGE, check_space
 
     content, at = hashlib.sha256(), time.time()
@@ -4062,10 +4271,18 @@ def copy_file(source, dest_fd, name):
         check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
-            with os.fdopen(handle, "wb") as output:
-                while chunk := stream.read(1 << 20):
-                    content.update(chunk)
-                    output.write(chunk)
+            made = os.dup(handle)   # held until the end, so that no other file can get its number
+            try:
+                with os.fdopen(handle, "wb") as output:
+                    while chunk := stream.read(1 << 20):
+                        content.update(chunk)
+                        output.write(chunk)
+            except BaseException:
+                if not live_copies.take_away(made, name, dest_fd):   # half a photo, and nobody else's
+                    logging.warning("A copy could not be written, and somebody saved a file under its name: %s stays", name)
+                raise
+            finally:
+                os.close(made)
             info = os.stat(name, dir_fd=dest_fd, follow_symlinks=False)
             return copy_records.Written(info.st_size, info.st_mtime_ns, info.st_ino, content.hexdigest(), at)
         except OSError as exc:
@@ -4182,7 +4399,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
-    late = False
+    late, snapshot = False, None
     try:
         from .lifecycle import check_space
 
@@ -4273,9 +4490,12 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 # From here on every file follows its record (``live_copies.take_back``). What became a pass while the
                 # files were written was not listed yet when it did.
                 live_copies.compare(project, "c.run=? and c.snapshot=?", (root.name, snapshot))
-    finally:
+    except BaseException:
         if not late:
-            shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
+            live_copies.not_published(project, root.name, folder, snapshot or stage, stage, parent_fd,
+                                      [(label, file, root / str(pid)) for pid, file, _, label in files],
+                                      [(pid, name) for pid, _, name, _ in files])
+        raise
     if listed:
         live_copies.settle(project)
     return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held)

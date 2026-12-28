@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Calibration, RoutingForecast } from '../src/api/generated';
@@ -9,7 +9,14 @@ import { api, call, expectLedgerName, fixture, trainFast, upload } from './site-
 // 사유와 함께 적용하고, 지정 이력에서 확인하고, 되돌린다. 확인 없이 불합격되는 양품은 줄고, 합격 후보가 되는 불량은 0장이다.
 
 const seed = async (
-  option?: '--hold' | '--good' | '--perfect' | '--conflict' | '--deleted-review' | '--caught',
+  option?:
+    | '--hold'
+    | '--good'
+    | '--perfect'
+    | '--conflict'
+    | '--deleted-review'
+    | '--caught'
+    | '--one-pass',
   paused = false,
 ) =>
   JSON.parse(
@@ -310,24 +317,31 @@ test('재검 예상량을 기다리는 중과 연결 실패를 구별하며 같�
   const number = '번호 ' + model.replace(/^job_browser_saved_/, '').slice(0, 6);
   await expect(line).toContainText(number);
   await expect(line).toContainText('모델의 이름을 확인하는 중');
-  const { x: left, y: before } = (await details.boundingBox())!;
+  // 단추를 누르려고 화면을 내린 만큼은 밀린 것이 아니므로 문서에서의 자리를 잰다.
+  const place = async () => {
+    const { x, y } = (await details.boundingBox())!;
+    return { x, y: y + (await page.evaluate(() => window.scrollY)) };
+  };
+  const { x: left, y: before } = await place();
   await capture('waiting');
   modelsReady();
   await expect(line).toContainText(number);
   await expect(page.locator('.result-model-line')).toContainText('운영 모델');
-  expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
+  expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   fail();
   await expect(strip).toContainText('재검 예상량을 계산하지 못했습니다');
   await expect(page.getByTestId('result-region')).toContainText('검사 영역 확인 실패');
   await capture('failed');
-  expect(Math.abs((await details.boundingBox())!.x - left)).toBeLessThan(8);
-  expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
+  expect(Math.abs((await place()).x - left)).toBeLessThan(8);
+  expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   await card.getByRole('button', { name: '다시 시도' }).click();
-  await expect(strip).toContainText('1,000장 중');
-  await expect(card.getByTestId('routing-forecast')).toContainText('장을 사람이 확인합니다');
+  // 양품의 최고 점수도 모델 기준에 미달한다. 연결이 돌아와도 확인량 숫자로 성능을 대신하지 않는다.
+  await expect(strip).toContainText('양품을 가리지 못합니다');
+  await expect(card.getByTestId('routing-forecast')).toContainText('양품을 가리지 못합니다');
+  await expect(card).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
   await capture('ready');
-  expect(Math.abs((await details.boundingBox())!.x - left)).toBeLessThan(8);
-  expect(Math.abs((await details.boundingBox())!.y - before)).toBeLessThan(8);
+  expect(Math.abs((await place()).x - left)).toBeLessThan(8);
+  expect(Math.abs((await place()).y - before)).toBeLessThan(8);
   const change = page.locator('#result-history-note');
   await expect(change).toContainText('학습 후 사진 12장의 학습·평가 배정만 바뀌었습니다.');
   await page.getByRole('link', { name: /학습 당시 이름표 · 변경·평가 기록/ }).click();
@@ -367,9 +381,10 @@ test('두 사람 확인 기록을 대조할 수 없으면 첫날 집계와 예�
 test('결과 화면의 예측이 시험 사진의 대표성과 95% 범위, 현장 기준 숫자를 밝힌다', async ({
   page,
 }) => {
-  const { project, model } = await seed();
+  const { project, model } = await seed('--one-pass');
   expect(await api(`/projects/${project}/models/${model}/routing-forecast`)).toMatchObject({
     held: true,
+    modelUse: { goodPassed: 1 },
     evaluation: { split: 'val', photos: 16, review: 9 },
   });
   await page.goto(`/p/${project}/result`);

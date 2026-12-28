@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import { api, call, trainFast, upload } from './site-helpers';
 

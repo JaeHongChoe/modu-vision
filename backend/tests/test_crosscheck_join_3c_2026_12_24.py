@@ -50,6 +50,7 @@ def test_history_and_catalogue_of_the_published_version():
 
 def compare_count(plant, stage):
     with book(plant.project) as db:
+        db.execute("begin")   # one state of the ledger: a photo that is settled in the background may be written in between
         rules = db.execute("select key,body from mes.field_summary").fetchall()
         assert rules, stage
         for rule, body in rules:
@@ -197,7 +198,7 @@ def test_a_comparison_that_stops_before_the_last_count(plant, request, monkeypat
     line_api = request.getfixturevalue("line")
     reached, leave = Event(), Event()
 
-    def hold(db):
+    def hold(db, *, verify=True):
         reached.set()
         if not leave.wait(45):
             raise AssertionError("the caller did not return")
@@ -225,7 +226,7 @@ def test_a_comparison_that_stops_before_the_last_count(plant, request, monkeypat
         assert not carried.ready(plant.project)
         assert all(r.status_code == 503 for r in during)
         # Hold the next comparison at its entrance. Nobody may see the preceding totals yet.
-        paused.setattr(carried, "compare", lambda project: False)
+        paused.setattr(carried, "compare", lambda project, *, line=False: False)
         assert all(r.status_code == 503 for r in run_requests())
     _restart(plant.project, service=True)
     assert carried.ready(plant.project)

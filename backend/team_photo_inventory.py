@@ -110,7 +110,7 @@ def _photos(db, project, labels, checked, inventory):
         # The split column is authoritative even when the cached body predates a repartition.
         identity = [key, photo["file"], photo.get("storageFolder"), label, split, photo.get("reviewed"), content, present]
         inventory.update(model_manifests.encoded(identity))
-        for part in model_manifests.truth(photo):
+        for part in model_manifests.truth(photo, stored=True):
             inventory.update(part)
         if project["task"] == "classification" and label:
             labels.add(label)

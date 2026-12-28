@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { onlineManager } from '@tanstack/react-query';
 import { disconnected, newerVerdict, Unsaved } from './unsaved';
 import { UnsavedNotice } from './UnsavedNotice';
@@ -68,6 +69,7 @@ import {
   decisionWord,
   watchPeriods,
   rowVerdict,
+  undoneToRecheck,
   saidDecision,
   isAuditSample,
   inspectionOutlines,
@@ -157,6 +159,7 @@ export function ReviewMode({
   run,
   rows: supplied,
   linkedError,
+  checkingRejects = false,
   startId,
   prepended: startsApart = false,
   ranked = false,
@@ -173,6 +176,7 @@ export function ReviewMode({
   run: InspectionRun;
   rows: InspectionRow[];
   linkedError?: unknown;
+  checkingRejects?: boolean;
   startId: number;
   /** 목록에 아직 없는 사진 한 장을 먼저 열었다. */
   prepended?: boolean;
@@ -383,6 +387,9 @@ export function ReviewMode({
     events,
   });
   const remaining = tally.total;
+  const unchecked = !remaining && run.uncheckedRejects;
+  const checkedReject =
+    checkingRejects && saved.has(startId) && run.uncheckedRejects?.first !== startId;
   const loadMore = more?.loadMore;
   // 다음 쪽은 한 쪽 앞서 읽어 둔다: 앞으로 갈 재검 대기 사진이 한 쪽보다 적어지면(그 쪽을 확정하기 시작하면)
   // 바로 읽는다. 빠르게 확정하면 기록 요청이 서버에 줄을 서므로, 끝에 가까워서야 읽으면 그 요청이 줄 뒤에서
@@ -522,12 +529,15 @@ export function ReviewMode({
     const count = tiled ? Math.max(6, lookahead) : 2;
     rows.slice(at + 1, at + 1 + count).forEach((r, index) => {
       if (unsupportedPhoto(r)) return;
-      const src = tiled ? viewUrl(r.id, 'base', false) : shown(r, false, urls, ask);
-      if (index < 2) prepare(src);
-      if (tiled)
-        void prefetchView(r.id).then((info) => {
-          if (index >= 2 && index < reviewPrefetchCount(info)) prepare(src);
-        });
+      if (!tiled) {
+        if (index < 2) prepare(shown(r, false, urls, ask));
+        return;
+      }
+      // 화면이 쓰는 주소와 같아야 미리 받은 사진을 다시 쓴다. 주소에는 사진 내용의 표식이 들어간다.
+      void prefetchView(r.id).then((info) => {
+        if (index < 2 || index < reviewPrefetchCount(info))
+          prepare(viewUrl(r.id, 'base', false, info?.photoContent));
+      });
     });
     upcoming.current = next;
     return () => {
@@ -559,9 +569,11 @@ export function ReviewMode({
       ? RF.returned
       : row?.needsReview && !blind && !independent && !check
         ? previousDecisionLine(row, 'row', sorting)
-        : null;
+        : row && !check && undoneToRecheck(row)
+          ? previousDecisionLine(row, 'row', sorting)
+          : null;
   const [mapOn, setMapOn] = useState(false);
-  const [mapOpacity, setMapOpacity] = useState(60);
+  const [mapOpacity, setMapOpacity] = useState(100);
   const mapShown = !check && !blind && !independent && Boolean(row?.explanationUrl);
   const marks = useReviewMarks(blind || independent ? undefined : row, mapShown, mapOn, setMapOn);
   const { available: hasOverlay, outlines: showOverlay, painted, toggle, clearPaint } = marks;
@@ -569,14 +581,32 @@ export function ReviewMode({
     setHighlight(null);
     toggle();
   }, [toggle]);
-  const map = useExplanation(row?.explanationUrl, mapShown && mapOn);
-  const mapUrl = mapShown && mapOn && map.data?.available ? (map.data.mapUrl ?? null) : null;
+  // 확정이나 되돌리기로 판정 상태가 바뀌면 받아 둔 지도를 쓰지 않고 볼 수 있는지 다시 묻는다.
+  const map = useExplanation(row?.explanationUrl, mapShown && mapOn, row?.decisionRevision);
+  // 지도는 그 지도를 만든 사진 위에만 겹친다. 화면의 사진 주소는 파일의 식별값을 담아 다른 파일을 받지 않는다.
+  const mapContent = map.data?.available ? map.data.photoContent : null;
+  const otherPhoto = Boolean(view !== undefined && mapContent && mapContent !== view?.photoContent);
+  const mapUrl =
+    mapShown && mapOn && map.data?.available && view !== undefined && !otherPhoto
+      ? (map.data.mapUrl ?? null)
+      : null;
+  // 받아 둔 사진 정보가 오래되었을 수 있다. 지도를 만든 파일마다 한 번만 다시 묻는다.
+  const askedAgain = useRef('');
+  const { refetch: readViewAgain } = photoView;
+  useEffect(() => {
+    const pair = `${row?.id}/${mapContent}`;
+    if (!otherPhoto || askedAgain.current === pair) return;
+    askedAgain.current = pair;
+    void readViewAgain();
+  }, [otherPhoto, row?.id, mapContent, readViewAgain]);
   // 원본 크기를 받지 못하면 화면이 테두리를 겹칠 수 없으므로, 서버가 테두리를 그린 사진을 받는다.
   const imageSrc = !row
     ? ''
-    : view || (view === undefined && tiled)
-      ? viewUrl(row.id, 'base', false)
-      : shown(row, view === null && showOverlay ? 'lines' : false, urls, ask);
+    : view
+      ? viewUrl(row.id, 'base', false, view.photoContent)
+      : view === undefined && tiled
+        ? ''
+        : shown(row, view === null && showOverlay ? 'lines' : false, urls, ask);
   const forCurrentImage =
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
@@ -1062,28 +1092,54 @@ export function ReviewMode({
         )}
       </div>
 
-      {!check && !more?.syncError && !undoing && reviewClosing(run, tally, inFlight, events) && (
-        <div className={remaining ? 'review-done waiting' : 'review-done'} role="status">
-          <div>
-            <b>{remaining ? RL.closeTitle : RF.doneTitle}</b>
-            {remaining > 0 ? (
-              <ReviewWaits tally={tally} manager={manager} />
-            ) : (
-              <p className="small">
-                {returnToToday
-                  ? RF.doneToday
-                  : project.access && !project.access.actions.includes('operate')
-                    ? RF.doneInspector
-                    : RF.doneNext}
-                {team && ' ' + RF.doneTeam}
-              </p>
-            )}
+      {!check &&
+        !more?.syncError &&
+        !undoing &&
+        reviewClosing(run, tally, inFlight, events, checkedReject) && (
+          <div
+            className={remaining || unchecked ? 'review-done waiting' : 'review-done'}
+            role="status"
+          >
+            <div>
+              <b>
+                {remaining
+                  ? RL.closeTitle
+                  : unchecked
+                    ? RF.unchecked(unchecked.count)
+                    : RF.doneTitle}
+              </b>
+              {remaining > 0 ? (
+                <ReviewWaits tally={tally} manager={manager} />
+              ) : unchecked ? (
+                <p>
+                  <Link
+                    className="link"
+                    to={`/p/${project.id}/operate/inspect/${run.id}`}
+                    state={{
+                      review: true,
+                      photoId: String(unchecked.first),
+                      checkingRejects: true,
+                    }}
+                  >
+                    {RF.checkRejects}
+                  </Link>
+                </p>
+              ) : (
+                <p className="small">
+                  {returnToToday
+                    ? RF.doneToday
+                    : project.access && !project.access.actions.includes('operate')
+                      ? RF.doneInspector
+                      : RF.doneNext}
+                  {team && ' ' + RF.doneTeam}
+                </p>
+              )}
+            </div>
+            <Button variant="primary" onClick={onClose}>
+              {returnToToday ? M.reviewToday : RF.doneBack}
+            </Button>
           </div>
-          <Button variant="primary" onClick={onClose}>
-            {returnToToday ? M.reviewToday : RF.doneBack}
-          </Button>
-        </div>
-      )}
+        )}
       <div className="review-grid" ref={fit}>
         <div
           ref={confirmGate.viewport}
@@ -1102,12 +1158,14 @@ export function ReviewMode({
               <p role="alert" className="small">
                 {withoutPhoto
                   ? RF.handled.title
-                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked}`}
+                  : `${M.photoLoadFailed} ${processFailed ? M.checkSource : M.photoDecisionBlocked + ' ' + M.missingOriginal}`}
               </p>
               {!withoutPhoto && (
                 <Button
                   size="sm"
                   onClick={() => {
+                    // 보관된 사진이 바뀌었으면 그 파일의 정보부터 다시 받는다.
+                    void photoView.refetch();
                     setImageResult(null);
                     setArmed(null);
                   }}
@@ -1124,13 +1182,12 @@ export function ReviewMode({
               paint={
                 painted && !mapShown
                   ? view
-                    ? viewUrl(row.id, 'base', true)
+                    ? viewUrl(row.id, 'base', true, view?.photoContent)
                     : shown(row, true, urls, ask)
                   : undefined
               }
               highlightedRegion={highlightedRegion}
               view={view}
-              tiled={tiled === true}
               src={imageSrc}
               viewUrl={viewUrl}
               layer={mapUrl ? <ExplanationLayer src={mapUrl} opacity={mapOpacity} /> : null}
@@ -1174,6 +1231,7 @@ export function ReviewMode({
                 opacity={mapOpacity}
                 onOpacity={setMapOpacity}
                 state={map}
+                otherPhoto={otherPhoto}
               />
             )}
             <RecordedVerdict row={row} reason={!rejectOnly} />
@@ -1693,7 +1751,6 @@ export function ReviewImage({
   viewUrl,
   onLoad,
   onError,
-  tiled,
   layer = null,
   sight,
 }: {
@@ -1704,8 +1761,6 @@ export function ReviewImage({
   /** 사진 위에 겹치는 그림 (모델이 본 곳). 사진을 불러오는 것과 따로 그린다. */
   layer?: ReactNode;
   highlightedRegion?: number | null;
-  /** 앞 사진에서 조각을 주는 서버임을 알았다 (정보를 기다리는 동안에도 바탕을 바로 보인다) */
-  tiled: boolean;
   /** undefined는 아직 묻는 중, null은 조각을 주지 않는 서버 */
   view: InspectionPhotoView | null | undefined;
   src: string;
@@ -1714,6 +1769,7 @@ export function ReviewImage({
     rowId: number,
     part: 'base' | { level: number; col: number; row: number },
     overlay: boolean,
+    content?: string | null,
   ) => string;
   onError: () => void;
 }) {
@@ -1727,12 +1783,13 @@ export function ReviewImage({
               tileSize: view.tileSize,
               maxLevel: view.maxLevel,
             },
-            url: (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, false),
+            url: (t) =>
+              viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, false, view.photoContent),
           }
         : null,
     [view, viewUrl, row.id],
   );
-  if (view === undefined && !tiled) return <div className="review-image-wait" aria-busy="true" />;
+  if (view === undefined) return <div className="review-image-wait" aria-busy="true" />;
   if (!view)
     return (
       <ZoomStage
@@ -1745,7 +1802,7 @@ export function ReviewImage({
         name={row.name}
         resetKey={`${row.id}`}
         adjustScope="inspection-review"
-        pixels={view === null ? null : pixelsFor(viewUrl(row.id, 'base', false), null)}
+        pixels={null}
         onImageLoad={onLoad}
         onImageError={onError}
       >
@@ -1761,11 +1818,14 @@ export function ReviewImage({
       src={src}
       paintSrc={paint}
       paintTile={
-        paint ? (t) => viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, true) : undefined
+        paint
+          ? (t) =>
+              viewUrl(row.id, { level: t.level, col: t.col, row: t.row }, true, view.photoContent)
+          : undefined
       }
       baseLongSide={view.baseLongSide}
       tiles={tiles}
-      pixels={pixelsFor(viewUrl(row.id, 'base', false), size, {
+      pixels={pixelsFor(viewUrl(row.id, 'base', false, view.photoContent), size, {
         fullResolution: view.baseLongSide >= Math.max(view.width, view.height),
       })}
       alt={row.name}

@@ -10,7 +10,7 @@ test('새 검사는 세 카드이고, 다른 유형은 접혀 있으며, 고른 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘');
   const main = page.locator('#main');
   await page.setViewportSize({ width: 1366, height: 768 });
-  const jump = main.getByRole('button', { name: '새 검사 만들기', exact: true });
+  const jump = main.getByRole('button', { name: '새 프로젝트', exact: true });
   await expect(jump).toBeInViewport();
   await jump.click();
   await expect(main.locator('#home-create')).toBeFocused();
@@ -84,7 +84,7 @@ test('재검이 남은 검사가 있으면 첫 블록이 재검이고, 확인 �
   const blocks = page.locator('#main .home-block h2');
   // 재검 확인이 먼저, 이름표 확인은 따로. 프로젝트가 다섯 개 이하이면 위에 나온 프로젝트도 이어하기에 남는다.
   await expect(blocks.first()).toHaveText('재검 확인');
-  await expect(blocks).toHaveText(['재검 확인', '이름표 확인', '이어하기', '새 검사']);
+  await expect(blocks).toHaveText(['재검 확인', '이름표 확인', '이어하기', '새 프로젝트']);
   await expect(page.locator('.recent-row', { hasText: '2라인 나사 검사' })).toHaveCount(1);
   const item = page
     .locator('.queue-row', { hasText: '2라인 나사 검사' })

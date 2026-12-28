@@ -36,11 +36,27 @@ export const summary = {
   },
   storage: {
     title: '저장 공간',
+    restriction: {
+      applied: '서비스 등록 시 쓰기 제한이 적용되었습니다.',
+      unrestricted:
+        '서비스 등록 시 쓰기 제한이 적용되지 않았습니다. 데이터 폴더 밖에도 쓸 수 있습니다.',
+      disabled: '쓰기 제한을 켜면 서비스가 시작되지 않아 제한 없이 등록했습니다.',
+      unknown: '서비스 등록 시 쓰기 제한이 적용되었는지 확인할 수 없습니다.',
+    },
     incomplete: '저장 공간을 확인할 수 없습니다. 저장 공간을 열어 다시 확인하십시오.',
     value: (free: string, total: string) => `여유 ${free} · 전체 ${total}`,
     low: (minimum: string) =>
       `여유 공간이 최소 ${minimum}보다 적어 가져오기·학습·검사를 받지 않습니다.`,
     ok: (minimum: string) => `최소 여유 ${minimum} 아래로 내려가면 새 작업을 받지 않습니다.`,
+    question: (name: string, count: number, total: number) =>
+      `출력 폴더 ‘${name}’의 사본 정리가 확인을 기다립니다. 지울 사본 ${ko(count)}장 · 폴더에 있는 사본 ${ko(total)}장. 저장 공간 화면의 검사 사본 정리에서 답하십시오.`,
+    waiting: (name: string, cause: 'full' | 'unavailable', count: number) =>
+      `출력 폴더 ‘${name}’에 검사 사본을 쓰지 못했습니다. ${
+        cause === 'full'
+          ? '출력 폴더가 있는 디스크의 여유 공간이 부족합니다.'
+          : '출력 폴더를 열거나 쓸 수 없습니다.'
+      } 기다리는 사본 ${ko(count)}장.`,
+    answer: '사본 정리 확인',
   },
   backup: {
     title: '백업',
@@ -132,6 +148,9 @@ export const summary = {
       low_disk_space: '데이터 디스크 여유 공간 부족',
       designation_removed: '운영 모델 지정 해제',
       model_files_changed: '운영 모델 파일 변경',
+      copies_confirm: '검사 사본 정리가 관리자의 확인을 기다림',
+      copies_not_written: '출력 폴더에 검사 사본을 쓰지 못함',
+      backups_unreadable: '가장 최근 백업을 끝까지 읽을 수 없음',
     } as Record<string, string>,
   },
   pretrained: {
@@ -250,7 +269,22 @@ export const pretrained = {
 
 /** 새 검사·결과 화면에서 사전 학습 파일이 없을 때의 안내와 관리 화면으로 가는 길 */
 export const pretrainedPath = {
-  title: '승인된 사전 학습 파일이 없습니다',
+  title: (state: Exclude<FileState, 'approved'>) => '사전 학습 파일 · ' + pretrained.state[state],
+  action: {
+    invalid: [
+      '게시자의 원본 파일을 올려 바꾸십시오.',
+      '서버 관리자에게 원본 파일로 교체를 요청하십시오.',
+    ],
+    unapproved: [
+      '사용 조건을 검토하고 승인 근거를 기록한 뒤 승인하십시오.',
+      '서버 관리자에게 사용 조건 검토와 승인을 요청하십시오.',
+    ],
+    missing: [
+      '관리 → 사전 학습 파일에서 원본 파일을 등록하십시오.',
+      '서버 관리자에게 사전 학습 파일 등록을 요청하십시오.',
+    ],
+  },
+  ready: '사진 정리와 라벨링은 지금 시작할 수 있습니다.',
   disabledTitle: '이 서버는 사전 학습 파일을 쓰지 않도록 설정되어 있습니다',
   disabled: '승인한 파일이 있어도 이 설정으로 학습한 모델은 운영 검사에 쓸 수 없습니다.',
   disabledAction:
@@ -259,10 +293,6 @@ export const pretrainedPath = {
     '학습 전에 서버 실행 설정에서 사전 학습을 켜십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
   create: (task: 'detection' | 'segmentation') =>
     `${task === 'detection' ? '불량 위치 검출' : '불량 영역 분할'}에 필요한 파일 없이 학습한 모델은 운영 검사에 쓸 수 없습니다.`,
-  admin:
-    '사진 정리와 라벨링은 지금 시작할 수 있습니다. 학습 전에 관리 → 사전 학습 파일에서 파일을 등록하십시오.',
-  member:
-    '관리자에게 사전 학습 파일 등록을 요청하십시오. 사진 정리와 라벨링은 지금 시작할 수 있습니다.',
   adminAfter: '관리 → 사전 학습 파일에서 승인한 파일을 등록한 뒤 다시 학습하십시오.',
   /** messages.weak의 inspectionNeedsPretrained를 관리자에게 보일 때: 요청할 사람이 아니라 갈 곳을 말한다 */
   needsAdmin:
@@ -278,10 +308,15 @@ export const pretrainedPath = {
 /** 저장 공간: 출력 폴더의 검사 사본 정리 결과. 서버가 기록한 사본만 자동으로 지운다. */
 export const copyReports = {
   title: '검사 사본 정리',
+  lowSpace: (count: number) =>
+    `지울 사본 ${ko(count)}장이 관리자의 확인을 기다리고 있습니다. 확인하면 공간이 늘어납니다.`,
+  lowSpaceLink: '검사 사본 정리에서 확인',
   lead: '서버가 출력 폴더에 직접 기록한 사본만 보관 기한이 지나면 지웁니다. 기록이 없는 사본은 자동으로 지우지 않으므로 필요 없으면 서버에서 직접 지우십시오.',
   loading: '검사 사본 정리 결과를 읽는 중입니다.',
   failed: '검사 사본 정리 결과를 읽지 못했습니다.',
   empty: '등록한 출력 폴더가 없습니다.',
+  serverFolders: '관리 → 서버 폴더',
+  unchecked: '확인하지 못함',
   days: '보관 기한',
   daysValue: (days: number) => (days ? `${ko(days)}일` : '자동으로 지우지 않음'),
   checked: '마지막 점검',
@@ -301,13 +336,34 @@ export const copyReports = {
     input: '입력 폴더 안에 있음',
     folder_changed: '출력 폴더가 다른 폴더로 바뀜',
     unavailable: '읽거나 지울 수 없음',
+    unconfirmed: '관리자의 확인을 기다림',
   } as Record<string, string>,
   leftValue: (reason: string, count: number) => `${reason} ${ko(count)}장`,
   unrecorded: '기록이 없는 사본',
   unrecordedValue: (count: number | null, when: string | null) =>
     count === null ? '아직 세지 않음' : `${ko(count)}장${when ? ` · ${when} 확인` : ''}`,
   unrecordedNote:
-    '이전 버전이 만들었거나 사람이 옮긴 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+    '이전 버전이 만들었거나, 사람이 옮겼거나, 서버가 저장하거나 옮기는 도중에 멈춰 기록하지 못한 사본입니다. 자동으로 지우지 않습니다. 필요 없는 사본은 아래 위치에서 확인한 뒤 직접 지우십시오.',
+  question: {
+    title: '한 번에 지울 사본 확인',
+    lead: (count: number, total: number) =>
+      `이번 점검이 이 출력 폴더의 사본 ${ko(total)}장 중 ${ko(count)}장을 한 번에 지우게 되어 지우지 않고 기다립니다. 서버 날짜가 잘못되면 기한이 지나지 않은 사본도 지워집니다. 서버 날짜가 맞는지 먼저 확인하십시오.`,
+    count: '지울 사본',
+    countValue: (count: number) => `${ko(count)}장`,
+    serverTime: '서버 날짜',
+    newest: '가장 최근 사본의 날짜',
+    confirm: (count: number) =>
+      `서버 날짜를 확인했습니다. 사본 ${ko(count)}장을 지우며 되돌릴 수 없습니다.`,
+    submit: '사본 지우기',
+    keep: '지우지 않으려면 확인하지 말고 서버 날짜를 바로잡거나 보관 기한을 늘리십시오.',
+    done: (when: string | null) =>
+      `관리자가 확인했습니다${when ? ` · ${when}` : ''}. 사본을 지우는 중입니다.`,
+    waits:
+      '확인하면 다음 점검이 이 사본을 지웁니다. 확인하지 않으면 사본은 그대로 남고, 기한이 지난 사본이 없어질 때까지 계속 묻습니다.',
+  },
+  waitingNote:
+    '점검이 도중에 끊겨 임시 이름으로 남은 파일입니다. 원래 폴더가 돌아오면 다음 점검에서 원래 이름으로 되돌리거나 기한이 지난 사본을 지웁니다. 폴더를 되돌릴 수 없으면 파일을 확인한 뒤 직접 옮기십시오.',
+  waitingPath: (path: string) => (path ? `원래 위치 ${path}` : '원래 위치 기록 없음'),
   folders: (names: string[], more: boolean) => `위치: ${names.join(', ')}${more ? ' 등' : ''}`,
 };
 
@@ -343,6 +399,10 @@ export const backups = {
     `이 중 직접 만든 백업 ${ko(count)}개 · ${size}는 자동으로 지우지 않습니다. 필요한 백업을 다른 디스크에 옮겨 확인한 뒤 서버에서 정리하십시오.`,
   upgradesToRemove: (names: string[]) =>
     `다음 예약 백업이 성공하면 업그레이드 전 백업 ${ko(names.length)}개를 지웁니다. 필요하면 그 전에 다른 위치로 복사하십시오. ${names.join(', ')}`,
+  withoutRecord: (count: number) =>
+    `성공한 기록이 없는 백업 파일이 ${ko(count)}개 있습니다. 보관 개수에 넣지 않고 자동으로 지우지도 않습니다. 필요 없는 파일은 서버에서 직접 지우십시오.`,
+  damagedFiles: (count: number) =>
+    `끝까지 읽을 수 없는 백업 파일이 ${ko(count)}개 있습니다. 보관 개수에 넣지 않습니다. 이 파일로는 복원할 수 없으므로 새 백업을 실행하십시오.`,
   filesScope: '서버의 기본 백업 폴더만 셉니다. 다른 위치에 만든 백업은 따로 확인하십시오.',
   firstSize:
     '아직 백업이 없어 필요한 공간을 미리 알 수 없습니다. 첫 백업을 시작할 때 데이터 크기와 여유 공간을 비교합니다.',
@@ -362,6 +422,8 @@ export const backups = {
   issue: {
     backup_failed: '마지막 예약 백업이 실패했습니다. 실패 사유를 확인하십시오.',
     backup_overdue: '예정된 시간 안에 백업이 끝나지 않았습니다. 예약과 서버 상태를 확인하십시오.',
+    backups_unreadable:
+      '가장 최근 백업을 끝까지 읽을 수 없습니다. 읽을 수 있는 백업을 확인할 때까지 이전 백업을 지우지 않습니다.',
   } as Record<string, string>,
   empty: '아직 백업 기록이 없습니다. 첫 백업 후 이곳에서 성공 시각과 사진·판정 수를 확인하십시오.',
   historyTitle: '최근 백업',
@@ -463,6 +525,135 @@ export const backups = {
     const t = Math.round(s);
     return t >= 60 ? `${Math.floor(t / 60)}분 ${t % 60}초` : `${t}초`;
   },
+};
+
+/** 저장 공간 화면: 업그레이드 전후에 같은 사진의 판정을 대조한 결과, 기준 자료, 막힌 전환의 승인. */
+export const upgradeComparison = {
+  title: '업그레이드 전후 판정 대조',
+  lead: '서버를 업그레이드할 때 같은 사진을 이전 버전과 새 버전으로 판정해 대조합니다. 불합격이나 재검이던 사진이 합격으로 바뀌거나 대조하지 못하면 전환을 막고 이전 버전으로 되돌립니다.',
+  treatment:
+    '모델의 답만 대조합니다. 자동 합격 보류와 사람의 판정은 넣지 않으므로 두 번째 사람의 확인을 기다리는 합격도 합격의 근거로 쓰지 않습니다. 사진 수에 적은 당시 판정은 기록할 때의 판정이며, 지금의 판정 보류나 두 번째 확인을 기다리는지는 반영하지 않습니다.',
+  loading: '업그레이드 대조 기록을 읽는 중입니다.',
+  failed: '업그레이드 대조 기록을 읽지 못했습니다.',
+  unreadable: (n: number) =>
+    `읽지 못한 대조 보고서가 ${ko(n)}건 있습니다. 서버의 backups/upgrades 폴더를 확인하십시오.`,
+  unreadableProjects: (folders: string[]) =>
+    `설정이나 기준 자료의 기록을 읽지 못한 프로젝트가 ${ko(folders.length)}개 있습니다(${folders.join(', ')}). 서버의 projects 폴더에서 해당 프로젝트를 확인하십시오. 설정을 읽지 못하면 다음 업그레이드는 판정을 대조하지 못해 멈춥니다. 멈춘 결과를 승인하면 어느 프로젝트도 대조하지 않고 전환합니다.`,
+  empty: '아직 업그레이드 전후를 대조한 기록이 없습니다.',
+  latest: '마지막 대조',
+  earlier: '이전 대조',
+  earlierCount: (n: number) => `이전 대조 ${ko(n)}건`,
+  release: (sha: string) => `새 버전 ${sha.slice(0, 12)}`,
+  result: {
+    passed: '새로 합격한 사진 없음',
+    blocked: '전환 차단',
+    overridden: '관리자 승인 후 계속',
+  },
+  outcome: {
+    opened: '새 버전으로 전환했습니다.',
+    returned: '이전 버전의 코드와 데이터로 자동으로 되돌렸습니다.',
+    kept: '새 버전이 이미 기록을 남겼거나 이전 데이터를 읽을 수 없어 자동으로 되돌리지 않았습니다. 되돌릴지 담당자가 정해야 합니다.',
+    return_failed:
+      '자동으로 되돌리지 못했습니다. 서버에서 업그레이드 출력과 서비스 상태를 확인하십시오.',
+    returned_by_person: '담당자가 이전 버전으로 되돌렸습니다.',
+  },
+  notSwitched: '전환하지 않았습니다.',
+  finding: {
+    new_pass: '불합격이나 재검이던 사진이 합격으로 바뀜',
+    pass_unknown: '자동 합격을 허용하는지 확인하지 못했습니다.',
+    pass_released: '자동 합격 보류가 풀림',
+    not_compared: '새 버전이 모델 판정을 내지 못한 사진',
+    too_few: '모델 판정을 대조한 사진이 부족함',
+    no_photos: '대조할 사진이 없는 운영 모델',
+    reference_missing: '고정한 기준 자료를 읽을 수 없음',
+    model_changed: '운영 모델이 바뀜',
+    capture_failed: '이전 버전의 답을 기록하지 못함',
+    comparison_failed: '새 버전에서 대조를 마치지 못함',
+  },
+  findingsTitle: '전환을 막은 항목',
+  photosTitle: '판정이 바뀐 사진',
+  change: {
+    new_pass: '새로 합격',
+    not_compared: '대조하지 못함',
+    both_none: '두 버전 모두 판정 없음',
+    lost_pass: '합격에서 재검·불합격',
+    changed: '그 밖의 변화',
+  },
+  shown: (shown: number, total: number) =>
+    `${ko(total)}건 가운데 ${ko(shown)}건을 표시합니다. 전체 목록은 서버의 보고서에 있습니다.`,
+  modelCols: [
+    '프로젝트',
+    '대조한 사진',
+    '새로 합격',
+    '합격에서 재검·불합격',
+    '그 밖의 변화',
+    '대조하지 못함',
+    '점수 이동',
+  ],
+  photoCols: ['프로젝트', '사진', '이전 버전', '새 버전', '변화'],
+  photos: (judged: number, photos: number) => `${ko(judged)} / ${ko(photos)}장`,
+  notPassed: (n: number) =>
+    n ? `당시 판정이 불합격·재검 ${ko(n)}장` : '당시 판정이 불합격·재검인 사진 없음',
+  count: (n: number) => `${ko(n)}장`,
+  score: (n: number, most: number) => (n ? `${ko(n)}장 · 최대 ${most.toFixed(4)}` : '없음'),
+  basis: {
+    pinned: '고정한 기준 자료',
+    recent: '최근 판정한 사진',
+    other_model: '다른 모델로 최근 판정한 사진',
+    registered: '프로젝트에 등록한 사진',
+  },
+  approvedBy: (by: string, when: string) => `승인 ${by} · ${when}`,
+  approve: '이 결과를 승인하고 전환 허용…',
+  approveTitle: '막힌 전환 승인',
+  approveBody:
+    '표시된 항목만 승인합니다. 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 그때 대조한 사진에서 승인하지 않은 변화가 나오면 다시 막습니다. 승인한 사람과 사유는 기록에 남습니다.',
+  withoutComparison:
+    '이 결과를 승인하면 대조 없이 전환합니다. 다시 실행할 때도 대조하지 못하면 어느 프로젝트에서 사진이 합격으로 바뀌어도 알리거나 막지 않습니다. 먼저 원인을 해결하고 업그레이드를 다시 실행하십시오.',
+  withoutBody:
+    '대조하지 않고 전환하기로 정했으면 승인한 뒤 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오. 승인한 사람과 사유는 기록에 남습니다.',
+  withoutReasonHint: '대조 없이 전환하는 이유를 10자 이상 적으십시오.',
+  cause: (text: string) => `원인: ${text}`,
+  unread: (n: number) => `읽을 수 없어 제외한 기록 ${ko(n)}건`,
+  unreadNames: (names: string[], total: number) =>
+    names.join(', ') + (total > names.length ? ` 외 ${ko(total - names.length)}건` : ''),
+  unreadApproval: '다음 기록은 읽을 수 없어 대조하지 않았습니다. 승인해도 확인한 것이 아닙니다.',
+  reason: '승인 사유',
+  reasonHint: '확인한 사진과 판단 근거를 10자 이상 적으십시오.',
+  password: '본인 비밀번호',
+  submit: '승인',
+  submitting: '승인하는 중',
+  cancel: '취소',
+  approveFailed: '승인하지 못했습니다. 잠시 뒤 다시 시도하십시오.',
+  approved: '승인을 기록했습니다. 서버에서 같은 버전으로 업그레이드를 다시 실행하십시오.',
+  referenceTitle: '대조할 기준 자료',
+  referenceLead: (recent: number, notPassed: number) =>
+    `고정하지 않으면 운영 모델마다 최근 판정한 사진 ${ko(recent)}장과, 그 밖의 불합격·재검 사진을 최근 순으로 ${ko(notPassed)}장까지 대조합니다. 불량 사진이 들어 있는 검사를 고정하면 업그레이드마다 같은 사진으로 대조합니다.`,
+  noModels: '운영 모델을 지정한 프로젝트가 없습니다.',
+  defaultSet: '최근 판정한 사진',
+  pinnedSet: (photos: number, when: string | null, by: string | null) =>
+    `고정한 검사 · 사진 ${ko(photos)}장${when ? ` · ${when}` : ''}${by ? ` · ${by}` : ''}`,
+  referenceUnreadable:
+    '고정한 검사의 사진을 모두 읽을 수 없습니다. 이대로 업그레이드하면 전환이 막힙니다. 다른 검사를 고정하십시오.',
+  referenceCols: ['프로젝트', '기준 자료', '작업'],
+  choose: '검사 선택…',
+  chooseAria: (name: string) => `${name} 기준 자료로 쓸 검사 선택`,
+  chooseLabel: '기준 자료로 쓸 검사',
+  chooseLoading: '검사 목록을 읽는 중입니다.',
+  chooseFailed: '검사 목록을 읽지 못했습니다.',
+  chooseEmpty: '끝난 검사가 없습니다.',
+  run: (when: string | null, total: number, notPassed: number) =>
+    `${when ?? '시각 미확인'} · 사진 ${ko(total)}장 · 불합격·재검 ${ko(notPassed)}장`,
+  pin: '기준 자료로 고정',
+  unpin: '고정 해제',
+  unpinAria: (name: string) => `${name} 기준 자료 고정 해제`,
+  referenceFailed: '기준 자료를 바꾸지 못했습니다. 잠시 뒤 다시 시도하십시오.',
+  keptTitle: '되돌리기용 사본',
+  kept: (previous: string, when: string | null) =>
+    `이전 버전 ${previous.slice(0, 12)}의 코드와 데이터를 ${when ?? '확인하지 못한 시각'}까지 보관합니다.`,
+  keptOpen:
+    '라인 입력을 다시 연 뒤에는 자동으로 되돌리지 않습니다. 서버에서 아래 명령을 실행하면 먼저 사라질 판정, 놓침, 보류와 취소될 권한·설정 변경의 목록을 표시하고, 그 목록을 확인한 사람이 다시 실행해야 되돌립니다.',
+  keptUnfinished:
+    '끝나지 않은 업그레이드의 사본입니다. 서버에서 아래 명령으로 이전 버전으로 되돌린 뒤 다시 업그레이드하십시오.',
 };
 
 /** GPU 화면: 학습 장치가 GPU가 아닐 때 한 번만 말하고, 쓸 수 없는 설정은 감춘다. */

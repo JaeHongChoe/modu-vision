@@ -141,7 +141,7 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
 
     def build(task, *, weights=True):
-        client, base, project = two(task)
+        client, base, project = two(task, with_test=task != "classification")
         if not weights and task in ("anomaly", "segmentation"):
             # A bound engine must have an identity, even when the network response is a stand-in.
             # Leave only scores and provenance. A declared but missing ONNX graph fails before binding.
@@ -154,6 +154,9 @@ def doors(two, server, answering, monkeypatch, line_passes):  # noqa: F811
                 path = root / "model_meta.json"
                 meta = json.loads(path.read_text())
                 path.write_text(json.dumps({k: meta[k] for k in ("classes", "initialWeightsSha256", "pretrained")}))
+            # The evaluation matches the remaining files. Only the identity of the network is missing.
+            from backend.tests.evaluation_record import with_measured_files
+            with_measured_files(project, WHOLE)
         change(project, dict(fieldAuditPercent=0, secondCheckPercent=0))
         if task == "anomaly":
             assessed = anomaly.assessment

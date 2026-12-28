@@ -12,6 +12,7 @@ export const result2 = {
   decision: {
     label: '판단 요약',
     use: '이 모델을 쓸 수 있는가',
+    prepare: '운영 준비로 이동',
     miss: '무엇을 놓치는가',
     review: '사람이 얼마나 확인하는가 · 운영 검사 예상',
     verdict: {
@@ -39,6 +40,7 @@ export const result2 = {
     /** 합격 기준을 정하지 못하는 모델 */
     verdictWhyNeverOpens: '이 모델은 사진을 늘려도 자동 합격이 열리지 않습니다.',
     /** 평가 사진에 불량이 없어 조건부일 때의 이유 */
+    activeNoDefects: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
     verdictWhyNoDefects:
       '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다. 지정하려면 사유를 남겨야 합니다.',
     missedValue: (missed: number, total: number, unit: string) =>

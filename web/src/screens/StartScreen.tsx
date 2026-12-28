@@ -1,15 +1,20 @@
+import { record } from '../messages.record';
+import { useRemovalHolds } from '../api/lifecycleHooks';
+import { FEW_PHOTOS } from '../domain/resultOutcome';
+import { readingHolds, removalWarning } from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
 import { FilesChangedLine, operatingStopped } from './operation/FilesChangedNotice';
 import { StoppedNotice } from './operation/StoppedNotice';
 import { accounts } from '../messages';
+import { HomeReadFailure, RowPicture } from './HomeReading';
 import { permission, roles } from '../messages.access';
 import { useAccount, usePersonName } from './TeamSession';
 import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
-import { ExpertAnswers } from './access/ExpertAnswers';
+import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
 import { TodayQueue, useQueueRows } from './access/TodayQueue';
 import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
@@ -35,7 +40,7 @@ import {
   type ReviewEntry,
   type TaskKind,
 } from '../api';
-import { Button, LinkButton } from '../components/Button';
+import { Button } from '../components/Button';
 import { FormError } from '../components/FormError';
 import { Card } from '../components/Card';
 import { MenuButton } from '../components/MenuButton';
@@ -92,6 +97,13 @@ export function StartScreen() {
   const hasSummary = Boolean(site?.getHome);
   const queue = useHome(projects.data);
   const reviewQueue = useQueueRows(access ? (projects.data ?? []) : []);
+  const answers = useExpertAnswers(projects.data ?? []);
+  const readFailed = projects.isError || queue.failed || answers.isError;
+  const combined =
+    readFailed &&
+    reviewQueue.failed &&
+    !reviewQueue.loaded &&
+    reviewQueue.missing.every((item) => !item.noPhoto && !item.checking);
   const hasProjects = (projects.data?.length ?? 0) > 0;
   const account = useAccount();
   const teamSettings = Boolean(useCapabilities().teamSettings);
@@ -108,7 +120,7 @@ export function StartScreen() {
   if (createAt === null && projects.isSuccess && (!hasProjects || !pending)) {
     setCreateAt('end');
   }
-  // 담당자: 관리하는 프로젝트마다 자동 합격 상태 한 줄 (요약의 보류 여부가 있는 프로젝트만, 알림이 없어도)
+  // 관리하는 프로젝트에서 확인한 보류만 묶는다.
   const passRows = passLineProjects(projects.data ?? [], queue.held);
   // 위 확인 목록에 이미 나온 프로젝트는 이어하기에서 접어 둔다 (모두 보기를 누르면 보인다).
   const listed = new Set([
@@ -157,30 +169,14 @@ export function StartScreen() {
       {firstPage && createAt !== 'top' && (
         <FirstProjects projects={firstPage} pending={opening || pending} />
       )}
-      {projects.isError && (
-        <div className="row small" role="alert">
-          <span className="form-error">{projects.data ? H.resume.stale : H.resume.failed}</span>
-          <LinkButton disabled={projects.isFetching} onClick={() => void projects.refetch()}>
-            {H.resume.retry}
-          </LinkButton>
-        </div>
-      )}
-      {queue.failed && hasSummary && (
-        <div className="warn row between" role="alert">
-          <div>
-            <b>{queue.unreachable ? H.summaryUnreachable : H.summaryFailed}</b>
-            <p>{H.summaryCaution}</p>
-          </div>
-          <Button size="sm" onClick={queue.retry}>
-            {H.retrySummary}
-          </Button>
-        </div>
-      )}
-      {queue.failed && !hasSummary && (
-        <div className="row small" role="alert">
-          <span className="form-error">{H.review.failed}</span>
-          <LinkButton onClick={queue.retry}>{H.retrySummary}</LinkButton>
-        </div>
+      {readFailed && (
+        <HomeReadFailure
+          projects={projects}
+          queue={queue}
+          answers={answers}
+          hasSummary={hasSummary}
+          reviews={combined ? reviewQueue : null}
+        />
       )}
       {projects.data?.map((project) =>
         project.unlinkedInspections ? (
@@ -231,49 +227,36 @@ export function StartScreen() {
           {queue.storageWarning.message}
         </div>
       )}
-      <TrainingAlerts
-        projects={projects.data ?? []}
-        primary={
-          !pending &&
-          passRows.length === 0 &&
-          reviewQueue.rows.length === 0 &&
-          queue.entries.length === 0
-        }
-      />
-      {passRows.length > 0 && (
-        <PassLines
-          rows={passRows}
-          held={queue.held}
-          authority={queue.passAuthority}
-          reasons={queue.passReasons}
-          entries={queue.entries}
-        />
-      )}
-      {access ? (
-        <TodayQueue
-          queue={reviewQueue}
-          inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
-          {...(queue.summarized
-            ? { held: queue.held, uncounted: queue.uncounted }
-            : hasSummary && queue.failed
-              ? { held: null }
-              : {})}
-          primary={passRows.length === 0}
-        />
-      ) : (
-        queue.entries.length > 0 && (
-          <ReviewBlock
-            entries={queue.entries}
-            {...(queue.summarized ? { held: queue.held } : {})}
-          />
-        )
-      )}
-      <ExpertAnswers projects={projects.data ?? []} />
+      <TrainingAlerts projects={projects.data ?? []} />
+      {access
+        ? !combined && (
+            <TodayQueue
+              queue={reviewQueue}
+              inspectionTotals={queue.summarized && !teamSettings ? queue.entries : []}
+              {...(queue.summarized
+                ? { held: queue.held, uncounted: queue.uncounted }
+                : hasSummary && queue.failed
+                  ? { held: null }
+                  : {})}
+            />
+          )
+        : queue.entries.length > 0 && (
+            <ReviewBlock
+              entries={queue.entries}
+              {...(queue.summarized ? { held: queue.held } : {})}
+            />
+          )}
+      <ExpertAnswers answers={answers} />
       <TrainingAlerts projects={projects.data ?? []} readOnly />
-      {projects.isPending && (
-        <p className="muted small" role="status">
-          {common.loading}
-        </p>
+      {projects.isPending && !firstPage && (
+        <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
+          <div className="home-head">
+            <h2 id="home-resume">{H.resume.title}</h2>
+          </div>
+          <p className="muted small" role="status">
+            {common.loading}
+          </p>
+        </section>
       )}
       {hasProjects && (
         <ResumeBlock
@@ -288,6 +271,14 @@ export function StartScreen() {
           waiting={queue.waiting}
           listed={listed}
           passShown={new Set(passRows.map((p) => p.id))}
+        />
+      )}
+      {passRows.length > 0 && (
+        <PassLines
+          rows={passRows}
+          held={queue.held}
+          authority={queue.passAuthority}
+          reasons={queue.passReasons}
         />
       )}
       {/* 목록을 받은 뒤에 그린다. 먼저 그리면 이어하기가 들어오며 카드가 아래로 밀린다. */}
@@ -342,11 +333,9 @@ function FirstProjects({ projects, pending }: { projects: ProjectSummary[]; pend
 function TrainingAlerts({
   projects,
   readOnly = false,
-  primary = false,
 }: {
   projects: ProjectSummary[];
   readOnly?: boolean;
-  primary?: boolean;
 }) {
   const navigate = useNavigate();
   const {
@@ -358,7 +347,7 @@ function TrainingAlerts({
     projects.filter((p) => unfinished(p.lastTraining) && canTrain(p) !== readOnly),
   );
   if (!ordered.length) return null;
-  const list = (rows: ProjectSummary[], highlight = false) => (
+  const list = (rows: ProjectSummary[]) => (
     <ul className="training-rows">
       {rows.map((p) => {
         const run = p.lastTraining as NonNullable<ProjectSummary['lastTraining']>;
@@ -388,7 +377,6 @@ function TrainingAlerts({
               <div className="acts">
                 <Button
                   size="sm"
-                  variant={highlight ? 'primary' : 'default'}
                   aria-label={TS.home.openAria(p.name)}
                   onClick={() => navigate(`/p/${p.id}/train`)}
                 >
@@ -407,7 +395,7 @@ function TrainingAlerts({
       <div className="home-head">
         <h2 id="home-training">{TS.home.title}</h2>
       </div>
-      {list(ordered.slice(0, 1), primary)}
+      {list(ordered.slice(0, 1))}
       {rest.length > 0 && <Fold summary={TS.home.more(otherFailures, stopped)}>{list(rest)}</Fold>}
     </section>
   );
@@ -466,7 +454,7 @@ function FieldNoticeLine({
       role="status"
     >
       <p>
-        {E.notice[n.kind](name)}
+        {E.notice[n.kind](name, n.missSource)}
         {n.basis && E.notice.openedBasis(n.basis.defects, n.basis.misses)}
         {when && <span className="muted">{E.notice.at(when)}</span>}{' '}
         <Link className="link" to={evidencePath(shown.projectId)}>
@@ -500,80 +488,60 @@ function FieldNoticeLine({
   );
 }
 
-/* ---------- 재검 대기 ---------- */
-/**
- * 담당자 첫 화면 맨 위: 관리하는 프로젝트마다 자동 합격 상태 하나와 다음 행동 하나(재검이 남았으면 재검, 아니면 결과).
- * 알림이 없어도 요약의 보류 여부로 만든다. 이름표 확인은 아래 목록이다. 권하는 단추(주 단추)는 첫 줄 하나다.
- */
 function PassLines({
   rows,
   held,
   authority,
   reasons,
-  entries,
 }: {
   rows: ProjectSummary[];
   held: PassHolds;
-  /** 열린 방식 (현장 검증, 담당자 조기 허용, 불량 검증 없이 허용). 이전 서버는 없다 */
   authority: HomeState['passAuthority'];
   reasons: HomeState['passReasons'];
-  entries: ReviewEntry[];
 }) {
-  const navigate = useNavigate();
-  const review = new Map(entries.map((e) => [e.project.id, e]));
+  const holds = rows.filter((p) => held.get(p.id) === true);
+  const visible = rows.filter((p) => held.get(p.id) !== true);
+  const list = (projects: ProjectSummary[]) => (
+    <ul className="review-queue">
+      {projects.map((p) => {
+        const hold = held.get(p.id);
+        return (
+          <li
+            key={p.id}
+            className={`card review-item pass-line${hold === false ? ' is-open' : ''}`}
+          >
+            <PassFlag held={hold} authority={authority.get(p.id)} />
+            <span className="meta">
+              <Link className="nm" to={`/p/${p.id}/${p.resumeAt}`}>
+                {p.name}
+              </Link>
+              <span className="st">
+                {TASKS[p.task].title}
+                {hold
+                  ? ` · ${reasons.get(p.id) ?? overview.passCriterion.held}`
+                  : reasons.has(p.id) && ` · ${reasons.get(p.id)}`}
+              </span>
+            </span>
+            <Link className="btn" aria-label={H.pass.resultAria(p.name)} to={evidencePath(p.id)}>
+              {H.pass.result}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
   return (
     <section className="home-block" aria-labelledby="home-pass">
-      <div className="home-head">
-        <h2 id="home-pass">{H.pass.title}</h2>
-      </div>
-      <ul className="review-queue">
-        {rows.map((p, index) => {
-          const hold = held.get(p.id);
-          const entry = review.get(p.id);
-          return (
-            <li
-              key={p.id}
-              className={`card review-item pass-line${hold === false ? ' is-open' : ''}`}
-            >
-              <PassFlag held={hold} authority={authority.get(p.id)} />
-              <span className="meta">
-                <span className="nm">{p.name}</span>
-                <span className="st">
-                  {TASKS[p.task].title}
-                  {entry ? ` · ${H.review.count(entry.total)}` : ''}
-                  {entry &&
-                    entry.runCount !== null &&
-                    entry.runCount < entry.total &&
-                    ` · ${H.review.latestRun(formatShortId(entry.runId), entry.runCount, entry.trialCount === entry.total)}`}
-                  {!!entry?.trialCount && ` · ${O.trial.count(entry.trialCount)}`}
-                  {reasons.has(p.id) && ` · ${reasons.get(p.id)}`}
-                </span>
-              </span>
-              {entry ? (
-                <Button
-                  variant={index === 0 ? 'primary' : 'default'}
-                  aria-label={H.review.openAria(p.name, entry.total)}
-                  onClick={() =>
-                    navigate(`/p/${p.id}/operate/inspect/${entry.runId}`, {
-                      state: reviewEntryState,
-                    })
-                  }
-                >
-                  {H.review.open}
-                </Button>
-              ) : (
-                <Button
-                  variant={index === 0 ? 'primary' : 'default'}
-                  aria-label={H.pass.resultAria(p.name)}
-                  onClick={() => navigate(evidencePath(p.id))}
-                >
-                  {H.pass.result}
-                </Button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      <h2 className="sr" id="home-pass">
+        {H.pass.title}
+      </h2>
+      {visible.length > 0 && list(visible)}
+      {holds.length > 0 && (
+        <details className="pass-holds">
+          <summary className="card">{H.pass.holds(holds.length)}</summary>
+          {list(holds)}
+        </details>
+      )}
     </section>
   );
 }
@@ -586,7 +554,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
         <h2 id="home-review">{H.review.title}</h2>
       </div>
       <ul className="review-queue">
-        {entries.map((e) => {
+        {entries.map((e, index) => {
           const when = formatDateTime(e.runCreatedAt);
           const runLabel = e.runName ?? (when ? H.review.runAt(when) : H.review.runUnknown);
           return (
@@ -610,7 +578,7 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
                 />
               </span>
               <Button
-                variant="primary"
+                variant={index === 0 ? 'primary' : 'default'}
                 aria-label={H.review.openAria(e.project.name, e.total)}
                 onClick={() =>
                   navigate(`/p/${e.project.id}/operate/inspect/${e.runId}`, {
@@ -649,13 +617,6 @@ function PassFlag({
       {children}
     </span>
   );
-}
-
-/** 이어하기 줄의 작은 사진. 받지 못하면 사진이 없는 프로젝트와 같은 빈 칸을 남긴다. */
-function RowPicture({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return <img src={url} alt="" className="fill-cover" onError={() => setFailed(true)} />;
 }
 
 /* ---------- 이어하기 ---------- */
@@ -700,6 +661,7 @@ function ResumeBlock({
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
+  const preview = useRemovalHolds();
   // 확인 창을 연 뒤 담당자나 프로젝트 이름이 바뀔 수 있다. 권한을 되찾아도 이전 요청은 되살리지 않는다.
   if (renaming && !everything.some((p) => p.id === renaming.id && canTrain(p))) setRenaming(null);
   if (
@@ -734,6 +696,28 @@ function ResumeBlock({
     p.task !== 'reading' &&
     p.task !== 'enhancement';
   const action = (p: ProjectSummary) => (unread(p) ? H.resume.openProject : nextStep(p, next).text);
+  const previous = (p: ProjectSummary) => {
+    const entry = next.get(p.id);
+    if (
+      !entry?.latestRunId ||
+      unread(p) ||
+      entry.action === 'review_inspection' ||
+      entry.action === 'open_inspection'
+    )
+      return null;
+    return (
+      <Link className="btn sm" to={`/p/${p.id}/operate/inspect/${entry.latestRunId}`}>
+        {entry.trial && `${O.trial.tag} · `}
+        {H.resume.lastResult}
+      </Link>
+    );
+  };
+  const fewPhotos = (p: ProjectSummary) =>
+    p.photoCount &&
+    p.photoCount < FEW_PHOTOS &&
+    [H.resume.action.train_model, H.resume.next.train].some((text) => action(p) === text)
+      ? `사진이 ${p.photoCount}장뿐입니다. 학습 후 평가할 사진이 부족할 수 있습니다.`
+      : null;
   const shown = searching
     ? matchingProjects(everything, query)
     : resumeRows(everything, listed, all, RECENT_SHOWN);
@@ -817,6 +801,7 @@ function ResumeBlock({
                         (unconfirmed(r) || held.get(r.id) === null) && H.passUnknown,
                         !summaryFailed && waiting.has(r.id) && inspection.waitingState,
                         action(r),
+                        fewPhotos(r),
                       ]
                         .filter(Boolean)
                         .join('. '),
@@ -853,8 +838,21 @@ function ResumeBlock({
                           </PassFlag>
                         )}
                       </span>
+                      {next.get(r.id)?.currentEvaluation && (
+                        <span className="small">
+                          <br />
+                          {record.currentEvaluation(next.get(r.id)!.currentEvaluation!)}
+                        </span>
+                      )}
+                      {fewPhotos(r) && <span className="small warn-text">{fewPhotos(r)}</span>}
                     </span>
-                    <span className="next">
+                    <span
+                      className={
+                        listed.size === 0 && r === shown[0] && !unread(r) && canTrain(r)
+                          ? 'next btn primary'
+                          : 'next'
+                      }
+                    >
                       {!summaryFailed && waiting.has(r.id) && (
                         <Pill tone="warn">{inspection.waitingState}</Pill>
                       )}
@@ -864,10 +862,18 @@ function ResumeBlock({
                       {action(r)}
                     </span>
                   </button>
+                  {previous(r)}
                   {caps.projectManagement &&
                     (!r.access || r.access.actions.includes('operate')) && (
                       <MenuButton
-                        label={<span aria-hidden="true">{H.resume.manage}</span>}
+                        disabled={preview.isPending}
+                        label={
+                          deleting?.id === r.id && preview.isPending ? (
+                            <span role="status">{readingHolds}</span>
+                          ) : (
+                            <span aria-hidden="true">{H.resume.manage}</span>
+                          )
+                        }
                         ariaLabel={H.resume.more(r.name)}
                         items={[
                           {
@@ -889,7 +895,10 @@ function ResumeBlock({
                                 {
                                   id: 'delete',
                                   label: M.delete,
-                                  onSelect: () => setDeleting({ id: r.id, name: r.name }),
+                                  onSelect: () => {
+                                    setDeleting({ id: r.id, name: r.name });
+                                    preview.mutate({ projectId: r.id });
+                                  },
                                 },
                               ]
                             : []),
@@ -915,12 +924,12 @@ function ResumeBlock({
         )}
       </Card>
       <ConfirmDialog
-        open={deleting !== null}
+        open={deleting !== null && !preview.isPending}
         onOpenChange={(open) => {
           if (!open) setDeleting(null);
         }}
         title={M.deleteTitle(deleting?.name ?? '')}
-        body={M.deleteBody}
+        body={M.deleteBody + removalWarning(preview.data)}
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {
@@ -1063,7 +1072,7 @@ function CreateBlock({
       {(task === 'location' || task === 'segmentation') && (
         <PretrainedCreateWarning task={task === 'location' ? 'detection' : 'segmentation'} />
       )}
-      {task === 'location' && <LocationNotice />}
+      {task === 'location' && <LocationNotice creating />}
     </div>
   );
 

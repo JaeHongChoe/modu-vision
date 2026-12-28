@@ -5,7 +5,7 @@ frozen network, ends with one model whatever it learned, and a training without 
 training ends here: the model answers its own validation photos, as an inspection would before any pass is held, and
 a model that finds no defect, or gives good photos the answer of the defects, is not offered as trained.
 
-Test photos are never read. Validation photos without a defect decide nothing, and neither does a classification
+Only validation counts decide. A detector stores both cohorts together. Validation photos without a defect decide nothing, and neither does a classification
 without a good label.
 """
 import json
@@ -58,14 +58,15 @@ def _segmentation(root, name):
         r["score"], DEFAULT_REVIEW_THRESHOLD, dict(allowAutomaticPass=True))[0]), placed=placed)
 
 
-def _detection(root, cancelled):
+def _detection(root, cancelled, only_validation):
+    from backend.api.v2.localization_gate import validation_part
     from backend.api.v2.verdict import detection_verdict
     from backend.engine.getitune_detection import Detector
 
-    # The same evaluation the result page reads. It is made once and kept, so it is only made earlier.
+    # Candidates must finish their comparison before the held-out photos may be read.
     detector = Detector(dict(project_dir=str(root.parent.parent), models_dir=str(root.parent)), root.name)
     detector.cancelled = cancelled
-    saved = detector.saved_evaluation(finish=True)
+    saved = detector.evaluate_split("val") if only_validation else validation_part(detector.saved_evaluation(finish=True))
     cutoff = saved["confidenceThreshold"]
 
     def answer(row):
@@ -88,7 +89,7 @@ def counts(root, task, recipe, cancelled=None):
         return _anomaly(root, recipe, "validation-only.json" if only_validation else "anomaly-results.json")
     if task == "segmentation":
         return _segmentation(root, "validation-only.json" if only_validation else "segmentation-results.json")
-    return _detection(root, cancelled)
+    return _detection(root, cancelled, only_validation)
 
 
 def require_learned(root, task, recipe, cancelled=None):

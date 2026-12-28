@@ -1,5 +1,5 @@
-import { expect, test, type BrowserContext, type Locator, type Page } from './late';
-import type { InspectionPhoto } from '../src/api/generated';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import type { InspectionPhoto, RoutingForecast } from '../src/api/generated';
 import { designate } from '../e2e/designate';
 import { partImage } from './images';
 import { downloadInspectionReport } from './inspection-report';
@@ -124,6 +124,8 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
   const modelPopup = await openPrint(context, modelCard);
   await expect(modelCard).not.toContainText('변경 전 보고서 보기');
   const modelCover = modelPopup.locator('section.cover');
+  const forecast = await api<RoutingForecast>(base + '/models/' + model + '/routing-forecast');
+  await expect(modelCover).toContainText(forecast.modelUse!.sentence);
   const documentNumber = await modelCover.locator('.doc-id dd').first().innerText();
   expect(documentNumber).toMatch(/^RPT-[0-9A-F]{10}$/);
   expect(documentNumber).not.toBe(oldNumber);
@@ -195,7 +197,10 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
   const runPopup = await openPrint(context, card);
   const runCover = runPopup.locator('section.cover');
   await expect(runCover.getByRole('heading', { level: 1 })).toContainText('현장 검사 보고서');
-  await expect(kpi(runCover, '놓친 불량 정정').locator('.k-value')).toHaveText(`${misses}장`);
+  await expect(kpi(runCover, '놓친 불량 정정').locator('.k-value')).toHaveText(
+    rows.some((r) => r.verdict === 'OK') ? `${misses}장` : '자동 합격 없음',
+  );
+  await expect(runCover).toContainText('모델 판단대로였다면 놓쳤을 불량');
   await expect(kpi(runCover, '확인 없이 자동 합격').locator('.k-value')).toHaveText(`${unseen}장`);
   await expect(runCover.locator('.facts')).toContainText('사진 6장');
   await expect(runCover.locator('svg.chart')).toHaveCount(2);

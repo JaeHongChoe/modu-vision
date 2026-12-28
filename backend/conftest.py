@@ -165,6 +165,16 @@ def line_passes(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def a_slow_machine_finishes_its_comparison(monkeypatch):
+    """A page waits 1.5 s for a comparison of the project's records that is still running, and is then told to come back
+    (503 ``upgrade_check_running``). A browser does; most tests ask once and are about something else, so they wait as
+    long as a busy machine may need. The tests of the wait itself set their own."""
+    from backend.api.v2 import carried
+
+    monkeypatch.setattr(carried, "START_WAIT_SECONDS", 15.)
+
+
+@pytest.fixture(autouse=True)
 def folders_of_the_settings_file_are_confirmed(request, monkeypatch):
     """The first step after an update: an administrator confirms each output folder that an earlier version registered
     (``inspection_folders.confirm_output_folder``). Most tests set their folders up through the settings file of such a

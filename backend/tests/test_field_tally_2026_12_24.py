@@ -224,6 +224,10 @@ def test_a_start_counts_each_rule_once_and_repairs_what_differs(tmp_path, monkey
         assert not field_evidence.permission(cfg, field_evidence.read(db, cfg["key"]))["verified"]
         gate = json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])
         assert gate["reviewAllNormal"] and gate["independentDefects"] == 39
+        field_evidence.finish(db)
+        notice, = [json.loads(body) for body, in db.execute("select body from mes.field_notices")]
+        assert notice["type"] == "field_gate_closed" and notice["gate"] == gate
+        assert not notice["previousGate"]["reviewAllNormal"] and not notice["decisionId"]
 
 
 def test_parts_that_do_not_give_the_count_are_not_used(tmp_path, monkeypatch, caplog):
@@ -398,6 +402,7 @@ NOT_JUDGED = frozenset((
 # A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's
 # word: whatever stopped the pass, or sent the record back, gives nothing and takes nothing away.
 COUNTED = frozenset((
+    "evidence_check_running",
     "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "drift_hold", "unverifiable_inputs",
     "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "inherited_review", "reject_suspended",
     "reject_sample", "audit_sample", "trial_run", "normal_label_required", "normal_label_changed", "label_added_after_training",

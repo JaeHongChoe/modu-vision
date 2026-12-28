@@ -57,16 +57,16 @@ def timed_name(name, when, zone=None):
 
 def local_timestamp(value, zone=None, *, seconds=False):
     """Render saved UTC instants in the installation time zone."""
+    from backend import site_time
+
     if not value:
         return None
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace(" UTC", "+00:00"))
-        except ValueError:
+    try:
+        return site_time.text(value, seconds)
+    except ValueError:
+        if isinstance(value, str):
             return value
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(shown_zone(zone)).strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
+        raise
 
 
 def shown_zone(zone=None):

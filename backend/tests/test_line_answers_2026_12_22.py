@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from backend.api.v2 import decision_records, line_answers, line_inference, store
+from backend.api.v2 import decision_records, inspection_evidence, line_answers, line_inference, store
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
@@ -121,14 +121,18 @@ def test_a_pass_that_was_not_handed_over_stays_a_recheck(sender, monkeypatch, en
                 return save(db, item, **kwargs)
             patch.setattr(decision_records, "save", locked)
         answer = infer("part").raise_for_status().json()
-    must(answer["verdict"] == "합격", answer["reasons"])  # what was sent; nobody knows that it arrived
+    reason = "timeout" if ending == "sent too late" else "not_delivered"
+    if reason == "timeout":
+        check((answer["verdict"], answer["reasons"]) == ("재검", [reason]), answer)
+    else:
+        must(answer["verdict"] == "합격", answer["reasons"])  # what was sent; nobody knows that it arrived
     must(not line_answers.is_open(answer["decisionId"]), "still open")
     record = recorded(project, answer)
-    check((record["verdict"], record["reasons"]) == ("재검", ["not_delivered"]), (record["verdict"], record["reasons"]))
+    check((record["verdict"], record["reasons"]) == ("재검", [reason]), (record["verdict"], record["reasons"]))
     check("합격" not in outputs(api, base, answer["decisionId"]), "shown as a pass")
     check([verdict for verdict, _ in notices(project, answer["decisionId"])] == ["재검"], "announced as a pass")
     again = infer("part").raise_for_status().json()
-    check((again["decisionId"], again["verdict"], again["reasons"]) == (answer["decisionId"], "재검", ["not_delivered"]), again)
+    check((again["decisionId"], again["verdict"], again["reasons"]) == (answer["decisionId"], "재검", [reason]), again)
     # A person can decide it: the part itself is checked, and the resend then says what they decided.
     waiting = [row for row in api.get(base + "/review").raise_for_status().json()["items"]
                if row["id"].endswith(answer["decisionId"])]
@@ -274,6 +278,22 @@ def test_a_reject_left_by_a_process_that_ended_becomes_a_record(sender, monkeypa
     check((again["verdict"], again["reasons"]) == ("재검", ["not_delivered"]), again["reasons"])
     check(recorded(project, again)["modelVerdict"] == "NG", "the model's reject is lost")
     check("합격" not in outputs(api, base, again["decisionId"]), "shown as a pass")
+
+
+def test_a_reject_is_kept_with_its_picture_and_the_picture_is_read_once(sender, monkeypatch):
+    """R290: known by its picture from the first write on, and no photo is decoded a second time for it."""
+    api, base, project, infer, _ = sender
+    predict, keep, identity = line_inference.routes._predict, line_answers.keep_reject, inspection_evidence.pixel_identity
+    kept, read = [], []
+    monkeypatch.setattr(line_inference.routes, "_predict", lambda *args, **more: dict(predict(*args, **more), verdict="NG"))
+    monkeypatch.setattr(line_answers, "keep_reject", lambda project, item, scored, **more: (
+        kept.append(scored), keep(project, item, scored, **more)))
+    monkeypatch.setattr(inspection_evidence, "pixel_identity", lambda data: read.append(1) or identity(data))
+    photo = png(dot=7)
+    answer = infer("part", data=photo).raise_for_status().json()
+    must(recorded(project, answer)["modelVerdict"] == "NG", "no reject")
+    check(len(kept) == 2 and {scored["linePixels"] for scored in kept} == {identity(photo)}, [s.get("linePixels") for s in kept])
+    check(len(read) == 1, read)
 
 
 def test_a_line_is_told_what_was_decided_and_nothing_about_who_did(sender, reviewers):

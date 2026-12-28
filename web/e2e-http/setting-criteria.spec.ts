@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { api, call } from './site-helpers';
 
 test('종류 분류에서 자동 합격 기준 링크는 저장한 표본과 기한을 확인할 수 있다', async ({

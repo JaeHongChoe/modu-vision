@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { api, fixture } from './site-helpers';
 
 test('D24 다른 담당자가 바꾼 설정을 다시 읽으면 선택한 보류 시점도 갱신된다', async ({ page }) => {

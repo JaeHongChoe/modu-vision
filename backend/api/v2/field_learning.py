@@ -560,6 +560,17 @@ def _sent_parts(project, digests, *, index=False):
     with decision_records.connection(directory) as db:
         # A record that cannot be read may name one of these photos, under another number. A list goes on without it.
         # Whoever decides on the answer (an example, the frozen set, a split) is refused, with its name.
+        if index:
+            from .operation_trends import lookup_ready
+            if lookup_ready(db):
+                for body, in db.execute(f"""select body from mes.decisions where id in (
+                        select id from mes.trend_lookup where digest in (select value from json_each(?))
+                        union all select id from mes.trend_lookup where dirty=1)
+                        and not {record_recovery.UNREADABLE}""", (json.dumps(sorted(digests)),)):
+                    row = record_recovery.readable(body)
+                    if row and row.get("source") == "api" and row.get("photoHash") in digests and (part := _part(row)):
+                        found.setdefault(row["photoHash"], set()).add(part)
+                return found
         damaged = None if index else db.execute(
             f"select id from mes.decisions where {record_recovery.UNREADABLE} order by id limit 1").fetchone()
     if damaged:
@@ -583,7 +594,7 @@ def _looked_up(project, digests=(), state=None):
     state = state or store.metadata(project)[0]
     frozen = state.get("fieldHoldout", {})
     return (_sent_parts(project, {*digests, *frozen, *state.get("fieldCandidates", {})}),
-            {digest: entry.get("pixelSha256") or _frozen_pixels(project, digest) for digest, entry in frozen.items()})
+            {digest: duplicate_labels.picture(state, entry, digest) or _frozen_pixels(project, digest) for digest, entry in frozen.items()})
 
 
 def _known_parts(project, entries, numbers):
@@ -604,11 +615,12 @@ def _known_parts(project, entries, numbers):
 # What says that two photos show the same part: the same file, the same picture in another file, the same number.
 # Photos that agree in none of these may still show one part: this lowers the chance, it does not exclude it.
 
-def _frozen_marks(project, frozen, looked_up):
+def _frozen_marks(project, state, looked_up):
+    frozen = state.get("fieldHoldout", {})
     numbers, pictures = looked_up
     parts, marks = _known_parts(project, frozen, numbers), set()
     for digest, entry in frozen.items():
-        pixels = entry.get("pixelSha256") or pictures.get(digest)
+        pixels = duplicate_labels.picture(state, entry, digest) or pictures.get(digest)
         marks |= {("file", digest), ("picture", pixels), *(("part", part) for part in parts[digest])}
     return marks - {("picture", None)}
 
@@ -621,7 +633,7 @@ def _training_marks(project, state, looked_up):
     marks = {("file", digest) for digest in known}
     marks |= {("part", part) for parts in _known_parts(project, sent, looked_up[0]).values() for part in parts}
     for photo in state["photos"].values():
-        marks |= {("picture", photo.get("pixelSha256")), ("part", photo.get("groupKey"))}
+        marks |= {("picture", duplicate_labels.picture(state, photo)), ("part", photo.get("groupKey"))}
     return {(kind, value) for kind, value in marks if value}
 
 
@@ -648,7 +660,7 @@ def shares_a_part(project, state):
     if not frozen:
         return False
     looked_up = _looked_up(project, state=state)
-    return not _frozen_marks(project, frozen, looked_up).isdisjoint(_training_marks(project, state, looked_up))
+    return not _frozen_marks(project, state, looked_up).isdisjoint(_training_marks(project, state, looked_up))
 
 
 def _require_unchanged(project, d, photo, state):
@@ -792,7 +804,7 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
             raise ApiV2Error(409,"reserved_holdout","고정 평가 사진은 학습에 사용할 수 없습니다.")
         parts = looked_up[0].get(digest, set()) | ({part} - {None})
         if not {("picture", pixels), *(("part", name) for name in parts)}.isdisjoint(
-                _frozen_marks(project, state.get("fieldHoldout", {}), looked_up)):
+                _frozen_marks(project, state, looked_up)):
             raise ApiV2Error(409, "reserved_holdout", "같은 부품의 사진이 고정 평가에 있어 학습에 사용할 수 없습니다.")
         pid=next((k for k,p in state["photos"].items() if p.get("sha256")==digest),None)
         existing = pid is not None

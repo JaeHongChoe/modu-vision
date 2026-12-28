@@ -88,8 +88,9 @@ def train(spec, callback, cancelled):
         rows = []
         oriented_labels = {}
         snapshot_digests = {}
+        held_out = []
         splits = ["train", "val"]
-        if patch and (source/"annotations_test.json").exists():
+        if (source/"annotations_test.json").exists():
             splits.append("test")
         for split in splits:
             data = json.loads((source / f"annotations_{split}.json").read_text(encoding='utf-8'))
@@ -104,11 +105,17 @@ def train(spec, callback, cancelled):
             for image in data["images"]:
                 path = source / "images" / split / image["file_name"]
                 oriented_labels[str(path)] = rotated.get(image["id"], [])
-                rows.append([str(path), boxes.get(image["id"], []), split, image["photoId"], image["originalName"]])
+                # The fitting process reads ``rows`` only. The finished detector is measured on the test photos.
+                (held_out if split == "test" and not patch else rows).append(
+                    [str(path), boxes.get(image["id"], []), split, image["photoId"], image["originalName"]])
                 if image.get("snapshotDigest"):
                     snapshot_digests[str(path)] = image["snapshotDigest"]
+        if held_out:
+            from backend.engine.inspection_tiles import check_splits
+            check_splits(rows + held_out, snapshot_digests)
         recipe = dict(task="detection", input_size=options.get("input_size", 416), rows=rows, snapshotDigests=snapshot_digests, classes=classes, epochs=options["epochs"], batch=options["batch_size"],
-                      pretrained=options["pretrained"], device=device, preset=spec["preset"])
+                      pretrained=options["pretrained"], device=device, preset=spec["preset"],
+                      **({"heldOutRows": held_out} if held_out else {}))
     else:
         rows = []
         splits = ("train", "val") if options.get("validation_only") and not patch else ("train", "val", "test")
@@ -180,9 +187,10 @@ def train(spec, callback, cancelled):
         from backend.api.v2.anomaly import part_groups
         manifest = Path(spec["dataset_path"]).parent / "manifest.json"
         if manifest.is_file():
-            photos = json.loads(manifest.read_text(encoding="utf-8"))["state"]["photos"]
+            state = json.loads(manifest.read_text(encoding="utf-8"))["state"]
+            photos = state["photos"]
             lookup = {(photos[pid]["label"], photos[pid]["file"]): min(ids)
-                      for ids in part_groups(photos) for pid in ids}
+                      for ids in part_groups(photos, state) for pid in ids}
             recipe["groups"] = {p: lookup[(label, Path(p).name)] for p,label,_ in recipe["rows"]}
     model = advanced.get("model")
     if spec["task"] == "classification" and not (patch or frozen or model):
@@ -281,14 +289,20 @@ def train(spec, callback, cancelled):
     if process.returncode:
         raise RuntimeError(f"{options.get('engine', 'getitune')} 학습 엔진이 오류로 끝났습니다 (종료 코드 {process.returncode}). "
                            "자세한 내용은 학습 작업 폴더의 local_worker.log에 있습니다.")
+    # The end of the training writes its origin into the model's settings. It is written before the evaluation, so that
+    # the files that the evaluation names are the files the model keeps (``model_files.measuring``).
+    from backend.engine.training_provenance import persist_model_binding
+    persist_model_binding(root, spec.get("dataset_binding"))
     selection_only = options.get("validation_only", False)
     if patch:
+        from backend.engine.model_files import measuring
         from backend.engine.patch_runtime import evaluate
         rows = [r for r in recipe["rows"] if r[2]=="val" or (not selection_only and r[2]=="test")]
-        evidence = evaluate(root,recipe,rows,cancelled)
-        if cancelled.is_set():
-            return {"status":"aborted"}
-        (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8")
+        with measuring(root,"patch-results.json") as written:
+            evidence = evaluate(root,recipe,rows,cancelled)
+            if cancelled.is_set():
+                return {"status":"aborted"}
+            written(lambda: (root/"patch-results.json").write_text(json.dumps(evidence),encoding="utf-8"))
         require_learned(root, spec["task"], recipe, cancelled)
         return {"status":"completed"}
     if anomaly:
@@ -323,6 +337,14 @@ def epoch_record(callback, text, epochs):
 
 
 def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.json"):
+    from backend.engine.model_files import measuring
+    with measuring(root, filename) as written:
+        evidence = _anomaly_rows(root, source, rows, cancelled)
+        if evidence is not None:
+            written(lambda: (root/filename).write_text(json.dumps(evidence),encoding="utf-8"))
+
+
+def _anomaly_rows(root, source, rows, cancelled):
     from backend.api.v2.model_manifests import prove_inputs
     from backend.engine.patchcore_runtime import evaluate
     import numpy as np
@@ -332,7 +354,7 @@ def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.js
     evidence = []
     for row in rows:
         if cancelled.is_set():
-            return
+            return None
         if row["split"] == "train":
             continue
         item = {k:row[k] for k in ("photoId","name","label","split","groupKey","partId")}
@@ -345,4 +367,4 @@ def anomaly_evidence(root, source, rows, cancelled, filename="anomaly-results.js
         except Exception as exc:
             item.update(score=None,polygons=[],error=type(exc).__name__)
         evidence.append(item)
-    (root/filename).write_text(json.dumps(evidence),encoding="utf-8")
+    return evidence

@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import type { ArchivedInspection, InspectionPage } from '../src/api/generated';
 import { partImage } from './images';
 import {

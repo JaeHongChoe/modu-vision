@@ -174,14 +174,14 @@ def at_the_rename(monkeypatch, happens):
 
 def test_a_watch_publishes_no_pass_of_other_model_files(line, monkeypatch):  # noqa: F811
     api, project, run, share, *_ = line
-    seen, replace = [], os.replace
+    seen, replace = [], copies._rename
 
-    def renamed(src, dst, **kwargs):
-        replace(src, dst, **kwargs)
+    def renamed(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        replace(src, src_dir_fd, dst, dst_dir_fd, file)
         seen.append(sorted(path.name for path in (share / "out" / "합격").glob("*.png")))
 
     done = at_the_rename(monkeypatch, lambda: weights(project).write_bytes(b"other files"))
-    monkeypatch.setattr(copies.os, "replace", renamed)
+    monkeypatch.setattr(copies, "_rename", renamed)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: list((share / "out" / "재검").glob("*.png")))
     stop(api, run)
@@ -283,7 +283,7 @@ def test_a_rename_into_the_pass_folder_that_nobody_asked_for_is_not_made(tmp_pat
             copies._into(fd, "a.png", [copies.REVIEW], copies.PASS)
     finally:
         os.close(fd)
-    assert (tmp_path / copies.REVIEW / "a.png").exists() and not list((tmp_path / copies.PASS).iterdir())
+    assert (tmp_path / copies.REVIEW / "a.png").exists() and not (tmp_path / copies.PASS).exists()
 
 
 def test_the_question_of_one_move_is_gone_after_it(sorted_pass, monkeypatch):  # noqa: F811

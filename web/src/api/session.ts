@@ -1,4 +1,5 @@
 import { sbStart } from '../messages.sbStart';
+import { learnSiteZone } from '../domain/siteTime';
 import { accounts as M } from '../messages';
 import { account as A } from '../messages.team';
 import { accountFetch, csrfHeaders } from './ownSignIn';
@@ -146,6 +147,7 @@ export async function session<T>(path: string, method = 'GET', body?: unknown): 
     headers: { 'Content-Type': 'application/json', ...csrfHeaders() },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  learnSiteZone(res.headers.get('X-Modu-Site-Zone'));
   // 본문은 끝까지 읽되 만료 알림과 계정 정보는 요청을 보낸 로그인에서만 처리한다.
   if (path !== 'login' && revision === loginRevision)
     checkSession(res.status, res.headers.get('X-Session-End'), {

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 
 // 길목을 하나 남기는 공통 준비(shared-test.ts)가 빠지면 실패한다. 남은 길목이 없으면 웹 서버가 대신 답한다.
 const answer = (page: Page) =>

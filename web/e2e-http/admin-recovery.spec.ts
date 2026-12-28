@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { api } from './site-helpers';
 
 test('CPU 학습의 전체 예약과 장치 사용을 구별하고 작업 상태와 순번을 한글로 표시한다', async ({

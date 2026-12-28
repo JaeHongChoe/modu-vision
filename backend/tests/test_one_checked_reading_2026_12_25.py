@@ -299,6 +299,8 @@ def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering,
         path = Path(project["models_dir"]) / HARMED / "model_meta.json"
         meta = json.loads(path.read_text())
         path.write_text(json.dumps(dict(meta, passGate=dict(cutoff=.9, normalClass="OK"))))
+        from backend.tests.evaluation_record import with_measured_files
+        with_measured_files(project, HARMED)
     client.get(f"{base}/models/{HARMED}/results").raise_for_status()
     operate(project, HARMED)
     with store.transaction(project) as state:
@@ -365,7 +367,7 @@ def test_a_changed_file_holds_the_pass_at_the_single_photo(asked, answering, mon
     counted = field_evidence.read
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *args: (set(), set(), True))
-    client, base, project = asked("segmentation")
+    client, base, project = asked("segmentation", with_test=True)
     root = Path(project["models_dir"]) / WHOLE
     meta = json.loads((root / "model_meta.json").read_text())
     monkeypatch.setitem(localization_gate.PINNED_WEIGHTS, meta.get("recipe"), ("", meta["initialWeightsSha256"]))

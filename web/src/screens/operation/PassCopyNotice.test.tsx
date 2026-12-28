@@ -253,3 +253,34 @@ it('합격이 끝난 사진의 사본이 아직 합격 폴더에 있으면 남�
   expect(show({ waiting: 1300, inPassFolder: 0 })).not.toContain('아직 합격 폴더에 있습니다');
   expect(show({ waiting: 1300 })).not.toContain('아직 합격 폴더에 있습니다');
 });
+
+it('서버가 지우지 않은 준비 폴더와 이름이 겹친 두 파일은 확인 번호별로 표시한다', () => {
+  const photo = {
+    state: 'noted' as const,
+    run: 'first',
+    photoId: 3,
+    folder: '검사 결과',
+    name: '부품.png',
+    at: '2026-12-01T05:10:00Z',
+    publication: 'first',
+  };
+  const shown = show({
+    noted: 2,
+    items: [
+      { ...photo, finding: 1, reason: 'stage_left', file: '.kept' },
+      {
+        ...photo,
+        finding: 2,
+        reason: 'copy_name_taken',
+        file: '불합격/부품 (보존 1234).png',
+        other: '불합격/부품.png',
+        place: '불합격',
+      },
+    ],
+  });
+  expect(shown).toContain('직접 확인할 항목이 2건');
+  expect(shown).toContain('준비 폴더(.kept)');
+  expect(shown).toContain('불합격/부품 (보존 1234).png');
+  expect(shown).toContain('불합격/부품.png');
+  expect(shown.match(/파일 확인 필요/g)).toHaveLength(2);
+});

@@ -1742,7 +1742,7 @@ def _line_records(project, monkeypatch, count):
     from backend.tests.test_operating_model import judged_by
 
     cfg = config("model")
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
     with decision_records.connection(store.v2_dir(project)) as db:

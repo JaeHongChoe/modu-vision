@@ -1,3 +1,4 @@
+import { RestoredPasses } from './RestoredPasses';
 import { LedgerLossNotice } from './LedgerLossNotice';
 import { ModelInputHold } from '../result/ModelInputHold';
 import { useRejectSafetyNotice } from './RejectSafetyNotice';
@@ -13,7 +14,7 @@ import { useFailedMailAlerts } from './FailedMailAlerts';
 import { type ReactNode } from 'react';
 import { useMutation, type UseQueryResult } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { useApi, type Project } from '../../api';
+import { ApiError, useApi, type Project } from '../../api';
 import { useLineOriginalStatus } from '../../api/lineOriginalsHooks';
 import type { OperationsStatus } from '../../api/generated';
 import { WarningBox } from '../../components/Warning';
@@ -97,6 +98,8 @@ export function OperationalNotices({
   const line = current?.upgradedLinePasses;
   const legacy = current?.legacyHistoryHeld;
   const loss = current?.ledgerLoss;
+  const reentry = current?.receiverReentry;
+  const restored = current?.restoredPasses;
   const heldNotices = status.data?.heldNotices;
   const inspect = operatePath(project.id, 'inspect');
 
@@ -297,19 +300,52 @@ export function OperationalNotices({
           {M.returnedInherited.link}
         </Link>,
       ),
+    admin &&
+      current?.inspectionFallback &&
+      warning(
+        'inspectionFallback',
+        M.inspectionFallback.title,
+        1,
+        M.inspectionFallback.body(
+          formatDateTime(current.inspectionFallback.since) ?? current.inspectionFallback.since,
+          current.inspectionFallback.message,
+        ),
+      ),
     originals && { key: 'originals', ...originals },
-    current?.backupScheduleRequired &&
+    admin &&
+      current?.backupScheduleRequired &&
       warning(
         'backup',
         M.backupSchedule.title,
         1,
-        admin ? M.backupSchedule.admin : M.backupSchedule.body,
+        M.backupSchedule.admin,
+        <Link className="link" to="/admin/storage#backup-title">
+          {M.backupSchedule.link}
+        </Link>,
+      ),
+    reentry &&
+      warning(
+        'receiverReentry',
+        M.receiverReentry.title,
+        reentry.heldCount,
+        M.receiverReentry.body(reentry.message, reentry.heldCount, admin),
         admin && (
-          <Link className="link" to="/admin/storage#backup-title">
-            {M.backupSchedule.link}
+          <Link
+            className="link"
+            to={`/admin/line-keys?project=${encodeURIComponent(project.id)}#webhook-title`}
+          >
+            {M.receiverReentry.link}
           </Link>
         ),
       ),
+    restored && {
+      key: 'restored',
+      title: M.restoredPasses.title,
+      count: restored.count,
+      render: (compact) => (
+        <RestoredPasses projectId={project.id} held={restored} compact={compact} />
+      ),
+    },
     heldNotices && {
       key: 'held',
       title: copy.heldTitle,
@@ -406,7 +442,11 @@ export function OperationalNotices({
       {status.isError && (
         <ReadFailure
           error={status.error}
-          message={M.statusFailed}
+          message={
+            status.error instanceof ApiError && status.error.code === 'record_file_in_use'
+              ? status.error.message
+              : M.statusFailed
+          }
           retryLabel={M.reloadStatus}
           onRetry={() => void status.refetch()}
         />

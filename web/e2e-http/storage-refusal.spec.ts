@@ -1,4 +1,4 @@
-import { expect, test, type Route } from './late';
+import { expect, test, type Route } from '@playwright/test';
 import { api } from './site-helpers';
 
 const warning = '관리자에게 공간 확보를 요청하십시오.';

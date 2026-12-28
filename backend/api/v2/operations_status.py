@@ -11,11 +11,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
+from backend import inspection_device
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
-    alert_mail, alert_retries, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
-    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, routes, store, unread_notices, unstarted,
+    alert_mail, alert_retries, copy_records, designation, decision_records, field_evidence, inspection, line_commissioning, line_flights,
+    ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
 from . import server_certificate, stored_values, watch
@@ -24,6 +25,16 @@ from .errors import ApiV2Error, not_found
 router = APIRouter(prefix="/projects/{project_id}")
 DEFAULT_EXPECTED_INTERVAL = 300
 MAX_SAFE_INTEGER = 2**53 - 1
+
+
+class CopiesWaiting(BaseModel):
+    """Copies a watch has not written yet, because the volume of its output folder is full or the folder cannot be opened
+    or written. It ends when they are written."""
+    name: str
+    output: str | None
+    cause: Literal["full", "unavailable"]
+    since: str
+    count: int = Field(ge=1)
 
 
 class InputSource(BaseModel):
@@ -40,9 +51,13 @@ class InputSource(BaseModel):
     activityIssue: str | None = None
     canResume: bool = False
     duplicateFrames: watch.DuplicateFrames | None = None
+    copiesWaiting: CopiesWaiting | None = None
 
 
-StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed", "model_files_changed"]
+# copies_confirm: a clean-up waits for an administrator (copyQuestions). copies_not_written: the volume of an output
+# folder is full or away (InputSource.copiesWaiting). backups_unreadable: the newest backup cannot be read to its end.
+StorageIssue = Literal["backup_failed", "backup_overdue", "low_disk_space", "designation_removed", "model_files_changed",
+                       "copies_confirm", "copies_not_written", "backups_unreadable"]
 
 
 class FailedAlert(BaseModel):
@@ -147,7 +162,9 @@ class PassCopyIssue(BaseModel):
     name: str | None
     folder: str
     state: Literal["missing", "waiting", "released", "unconfirmed", "unclear", "found", "elsewhere", "foreign", "replaced",
-                   "unlisted"]
+                   "unlisted", "noted"]
+    reason: Literal["stage_left", "copy_name_taken", "copy_not_on_record", "folder_changed",
+                    "folder_changed_name_taken", "replaced", "copy_replaced_moved"] | None = None
     at: str
     file: str | None = Field(None, description="the copy's file name in the pass folder; for a per-verdict copy, "
                              "its place below the output folder")
@@ -211,6 +228,7 @@ class PassCopyIssues(BaseModel):
     foreign: int = 0
     replaced: int = 0
     unlisted: int = 0
+    noted: int = 0
     folderChanged: int = Field(0, description="how many of the waiting ones have another folder in the place of theirs")
     inPassFolder: int = Field(0, description="how many of the waiting ones belong to a photo that is no pass now and still lie "
                               "in the pass folder")
@@ -312,6 +330,15 @@ class LegacyHistoryHeld(BaseModel):
     at: str | None
 
 
+RECEIVER_REENTRY = "판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오."
+
+
+class ReceiverReentry(BaseModel):
+    """A restored project notified a receiver, and nobody has registered it again or ended the notices yet."""
+    message: str
+    heldCount: int
+
+
 class UnlinkedReject(BaseModel):
     decisionId: str
     run: str | None
@@ -382,12 +409,21 @@ class LedgerLoss(BaseModel):
     missingSince: str | None = None
 
 
+class InspectionFallback(BaseModel):
+    since: str
+    message: str
+
+
 class OperationsStatus(BaseModel):
+    inspectionFallback: InspectionFallback | None = None
+    dailyRejections: str | None = None
     ledgerLoss: LedgerLoss | None = None
     activeModelId: str | None
     watches: list[InputSource]
     lineKeys: list[InputSource]
     storageIssues: list[StorageIssue] = Field(default_factory=list)
+    # The clean-ups of the output folders of this server that wait for an administrator.
+    copyQuestions: list[copy_records.OpenQuestion] = Field(default_factory=list)
     backupScheduleRequired: bool = False
     passCriterion: OverviewPassCriterion | None = None
     passCriterionRevision: str | None = None
@@ -401,8 +437,11 @@ class OperationsStatus(BaseModel):
     retryingAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     heldAlerts: list[alert_retries.RetryingAlert] = Field(default_factory=list)
     webhookBlocked: bool = False
+    receiverReentry: ReceiverReentry | None = None
     heldNotices: HeldNotices | None = None
     unreadNotices: unread_notices.UnreadNotices | None = None
+    # Passes that are held back after a restore until a person has decided the record.
+    restoredPasses: restored_passes.RestoredPasses | None = None
     activeRejectStop: RejectStop | None = None
     exceptionWithdrawal: ExceptionWithdrawal | None = None
     missTargetReset: MissTargetReset | None = None
@@ -462,16 +501,21 @@ def input_status(identifier, model, active, last, since, interval, state, *, now
                 inputStopped=state == "running" and recent is not None and now - recent >= interval)
 
 
-def watch_sources(project, active, archives, default, *, now):
+def watch_sources(project, active, archives, default, *, now, unavailable=None):
     items = []
     for root in sorted(inspection.home(project).glob("[!.]*")):
         if root.name in archives or root.is_symlink() or not store.run_file(root):
             continue
         try:
             item = _watch_source(project, root, active, default, now)
-        except (sqlite3.DatabaseError, OSError):
-            # One damaged inspection does not hide the inputs, the copied files and the alerts of all the others.
-            logging.getLogger(__name__).warning("The input of an inspection cannot be read", exc_info=True)
+        except (*unstarted.UNREADABLE, OSError) as exc:
+            if unavailable is not None:
+                unavailable.add(("watch", root.name))
+            if unstarted.passing(exc):
+                if unavailable is None:  # the page uses the shared busy-file response
+                    raise
+            elif not unstarted.inspection_unreadable(project, root.name, exc) or not unstarted.unreadable(project, root.name):
+                unstarted.omitted(project, root.name)
             continue
         if item:
             items.append(item)
@@ -497,6 +541,7 @@ def _watch_source(project, root, active, default, now):
         error = inspection.watch_error(db)
         paused = db.execute("select paused from watch_state").fetchone()[0]
         duplicates = watch.duplicate_frames(db)
+        copies = inspection.waiting_copies(db)
         activity = (db.execute("select last_photo,resumed from input_activity").fetchone()
                     if db.execute("select 1 from sqlite_master where name='input_activity'").fetchone()
                     else None)
@@ -505,8 +550,9 @@ def _watch_source(project, root, active, default, now):
     watch_state = "stopped" if error or state in ("failed", "interrupted") else "paused" if paused else "running"
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
-    return dict(row, displayName=spec.get("folder"), stopReason=(error or "실시간 검사가 중지되었습니다.") if watch_state == "stopped" else None,
-                canResume=bool(error), duplicateFrames=duplicates)
+    reason = inspection.RESTORED_WATCH if state == "interrupted" else error or "실시간 검사가 중지되었습니다."
+    return dict(row, displayName=spec.get("folder"), stopReason=reason if watch_state == "stopped" else None,
+                canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates, copiesWaiting=copies)
 
 
 def catalog_state(project):
@@ -559,20 +605,23 @@ def line_sources(project, active, default, needs_label, *, now):
     return items
 
 
-def status(project, *, now=None, state=None):
+def status(project, *, now=None, state=None, unavailable=None):
     now = time.time() if now is None else now
     state = catalog_state(project) if state is None else state
     active = active_model(project, state)
     default = expected_interval()
-    issues = storage_issues(Path(project["project_dir"]).parent.parent, now)
+    data = Path(project["project_dir"]).parent.parent
+    issues = storage_issues(data, now)
     if state.get("designationRemoval"):
         issues.append("designation_removed")
     if model_binding.changed_at(state):
         issues.append("model_files_changed")
     needs_label = bool(state.get("normalLabelRequired"))
-    return dict(activeModelId=active, normalLabelRequired=needs_label,
-                watches=watch_sources(project, active, state.get("archivedInspections", {}), default, now=now),
-                storageIssues=issues,
+    watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable)
+    if any(row.get("copiesWaiting") for row in watches):
+        issues.append("copies_not_written")
+    return dict(activeModelId=active, normalLabelRequired=needs_label, watches=watches, storageIssues=issues,
+                copyQuestions=copy_records.open_questions(data) if "copies_confirm" in issues else [],
                 lineKeys=line_sources(project, active, default, needs_label, now=now))
 
 
@@ -601,10 +650,13 @@ def _copies_of_stopped(project):
 def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if stopped := getattr(request.state, "project_stopped", None):
         return OperationsStatus(activeModelId=None, watches=[], lineKeys=[], stopped=stopped,
-                                passCopyIssues=_copies_of_stopped(request.state.scoped_project))
+                                passCopyIssues=_copies_of_stopped(request.state.scoped_project) if stopped.projectId else None)
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
+    actor = getattr(request.state, "team_actor", None)
+    if not actor or actor["administrator"]:
+        result["inspectionFallback"] = inspection_device.fallback()
     result["ledgerLoss"] = ledger_mark.read(store.v2_dir(project)).get("loss")
     model = result["activeModelId"]
     criterion, result["passCriterionRevision"] = designation.reviewed_criterion(project, state, model)
@@ -661,6 +713,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["upgradedPassCopies"] = live_copies.upgraded(project)
         with decision_records.connection(directory) as db:
             db.execute("begin")
+            result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
             if window := line_commissioning.current(db):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
@@ -689,8 +742,11 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["heldNotices"] = dict(count=held, reason=decision_records.NOTICE_UNREADABLE,
                                              message=decision_records.NOTICES_HELD)
             result["unreadNotices"] = unread_notices.listed(db)
+            result["restoredPasses"] = restored_passes.listed(db)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
+            elif decision_records.held_after_restore(db):
+                result["receiverReentry"] = dict(message=RECEIVER_REENTRY, heldCount=decision_records.queue_state(db)[0])
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
@@ -743,7 +799,11 @@ def acknowledge_ledger_loss(project_id: str, request: Request, body: LedgerLoss)
     project = routes._project(request)
     directory = store.v2_dir(project)
     with store.project_lock(project), ledger_mark.lock(directory):
-        mark = ledger_mark.read(directory)
+        try:
+            mark = ledger_mark.read(directory, require_open=True)
+        except OSError as exc:
+            from .errors import record_in_use
+            raise record_in_use() from exc
         loss = mark.get("loss")
         if not loss or loss != body.model_dump(exclude_none=True):
             raise ApiV2Error(409, "ledger_loss_changed", "판정 기록 유실 알림이 바뀌었습니다. 운영 현황을 다시 확인하십시오.")
@@ -820,7 +880,28 @@ STORAGE_MESSAGES = {
     "backup_failed": "예약 백업이 실패했습니다. 백업 로그를 확인하십시오.",
     "backup_overdue": "예정된 시간 안에 백업이 완료되지 않았습니다.",
     "low_disk_space": "데이터 디스크의 여유 공간이 부족합니다.",
+    "backups_unreadable": "가장 최근 백업을 끝까지 읽을 수 없습니다. 읽을 수 있는 백업을 확인할 때까지 이전 백업을 지우지 않습니다.",
 }
+COPIES_WAIT = {
+    "full": "출력 폴더가 있는 디스크의 여유 공간이 부족합니다.",
+    "unavailable": "출력 폴더를 열거나 쓸 수 없습니다.",
+}
+
+
+def _storage_notices(current):
+    """{(kind, id): (type, message)} of what is wrong with the storage. Each output folder is told of on its own."""
+    found = {("storage", issue): (issue, STORAGE_MESSAGES[issue])
+             for issue in current["storageIssues"] if issue in STORAGE_MESSAGES}
+    for row in current.get("copyQuestions", ()):
+        found["copies_confirm", row["name"]] = "copies_confirm", (
+            f"출력 폴더 ‘{row['name']}’의 사본 정리가 확인을 기다립니다. 지울 사본 {row['count']:,}장 · "
+            f"폴더에 있는 사본 {row['total']:,}장. 관리 → 저장 공간의 검사 사본 정리에서 답하십시오.")
+    for source in current.get("watches", ()):
+        if row := source.get("copiesWaiting"):
+            found["copies_not_written", source["id"]] = "copies_not_written", (
+                f"출력 폴더 ‘{row['name']}’에 검사 사본을 쓰지 못했습니다. {COPIES_WAIT[row['cause']]} "
+                f"기다리는 사본 {row['count']:,}장.")
+    return found
 
 
 def storage_issues(root, now):
@@ -831,6 +912,10 @@ def storage_issues(root, now):
     _, free, minimum = capacity(root)
     if free < minimum:
         issues.append("low_disk_space")
+    if copy_records.open_questions(root):
+        issues.append("copies_confirm")
+    if backup_schedule.unread_backups(root):
+        issues.append("backups_unreadable")
 
     max_age = backup_schedule.alert_age(root) or 0
     failed_at, _ = backup_schedule.failure(root)
@@ -862,30 +947,75 @@ def _stopped(db):
             db.execute("select kind,id,last_photo from mes.input_stopped")}
 
 
+def daily_rejections(db, now):
+    """Use the same production days and all-model totals as operation trends."""
+    from datetime import timedelta
+    from .operation_trends import server_zone, utc_bound, FILL_REVISION
+    zone = server_zone()
+    day = datetime.fromtimestamp(now, zone).date()
+    ready = db.execute("select done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone()
+    if ready and not ready[0]:
+        return day, None
+    total, failed = db.execute(
+        "select sum(total), sum(fail) from mes.trend_totals where q>=? and q<?",
+        (utc_bound(day, zone), utc_bound(day + timedelta(days=1), zone))).fetchone()
+    if total and total >= 20 and failed * 100 >= total * 90:
+        return day, f"오늘 검사한 {total:,}장 중 {failed:,}장이 불합격입니다. 촬영 조건과 모델을 확인하십시오."
+    return day, None
+
+
+def _queue_rejections(db, project_id, now):
+    day, message = daily_rejections(db, now)
+    if not message:
+        return
+    # An intervening correction or a restart must not cause another delivery on the same day.
+    body = dict(type="daily_rejections", project=project_id, time=timestamp(now), message=message)
+    for channel, table in (("mail", "mail_route"), ("hook", "hook")):
+        key = (day.isoformat(), channel)
+        if (db.execute("select 1 from mes.reject_alerts where day=? and channel=?", key).fetchone()
+                or not db.execute(f"select 1 from mes.{table}").fetchone()):
+            continue
+        if not db.in_transaction:
+            db.execute("begin immediate")
+        if db.execute("insert or ignore into mes.reject_alerts values(?,?)", key).rowcount:
+            if channel == "mail":
+                alert_mail.enqueue(db, body)
+            else:
+                db.execute("insert into mes.outbox(body) values(?)", (json.dumps(body, ensure_ascii=False),))
+
+
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
-    current = status(project, now=now)
+    unavailable = set()
+    current = status(project, now=now, unavailable=unavailable)
+    # An unreadable watch says nothing about the end of its pending copies either.
+    unavailable.update({("copies_not_written", run) for kind, run in unavailable if kind == "watch"})
     # A configured destination already has a delivery ledger. The status screen
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
         return
     active = {(kind, row["id"]): (row.get("standing") or row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
-    active.update({("storage", issue): (None, dict(
-        type=issue, project=project["id"], time=timestamp(now), message=STORAGE_MESSAGES[issue],
-    )) for issue in current["storageIssues"]})
+    active.update({key: (None, dict(type=kind, project=project["id"], time=timestamp(now), message=message))
+                   for key, (kind, message) in _storage_notices(current).items()})
+    if fallback := inspection_device.fallback():
+        active["inspection", "cpu"] = (fallback["since"], dict(
+            type="inspection_on_cpu", project=project["id"], time=fallback["since"], message=fallback["message"]))
     active.update(server_certificate.alerts(project["id"], now))
     with decision_records.connection(directory) as db:
-        if not alert_mail.changed(db, active) and not (alert_retries.webhook_enabled(db) and _stopped(db) != {
+        _queue_rejections(db, project["id"], now)
+        listens = alert_retries.webhook_enabled(db) or decision_records.held_after_restore(db)
+        if not alert_mail.changed(db, active, unavailable) and not (listens and _stopped(db) != {
                 key: last for key, (last, _) in active.items()}):
-            return   # told already, or nothing to tell: this look stores nothing
-        db.execute("begin immediate")
-        alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)})
-        if not alert_retries.webhook_enabled(db):
+            return   # connection commits any daily alert and its delivery marker together
+        if not db.in_transaction:
+            db.execute("begin immediate")
+        alert_mail.queue(db, active, {(kind, row["id"]): row.get("displayName") for kind, row in stopped_inputs(current)}, unavailable)
+        if not listens:
             return
         prior = _stopped(db)
-        for key in prior.keys() - active.keys():
+        for key in prior.keys() - active.keys() - unavailable:
             db.execute("delete from mes.input_stopped where kind=? and id=?", key)
         for key, (last_photo, body) in active.items():
             if key in prior and prior[key] == last_photo:

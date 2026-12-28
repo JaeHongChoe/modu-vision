@@ -372,7 +372,9 @@ c49e 판의 같은 표는 부록 A에 있습니다. c49e를 잴 때는 감시 �
 
 ## 8. GPU
 
-- 개발 서버에는 RTX 4090 두 장이 있습니다. 13:16의 첫 측정 때는 `nvidia-smi`가 드라이버 580.178.04로 응답했으나, 16시 무렵에는 `Failed to initialize NVML: Driver/library version mismatch`(NVML 라이브러리 580.196)로 바뀌었습니다. 커널 모듈은 580.178.04, 사용자 공간 라이브러리(`libcuda.so.1`)는 580.196.07입니다. `cuInit`은 804(`CUDA_ERROR_COMPAT_NOT_SUPPORTED_ON_DEVICE`)를 돌려주고 장치 수는 0입니다. 지시대로 고치지 않았습니다. 지금 이 서버에서는 어떤 프로그램도 GPU를 쓸 수 없습니다.
+아래는 12월 19일 당시의 기록이며, 이후 서버 폴더의 사진 360장으로 GPU와 CPU의 판정 시간을 비교한 결과는 2026년 12월 23일 보고서 「관문의 GPU 묶음: 실제 GPU에서 확인한 것」 3.3절에 있습니다.
+
+- 개발 서버에는 RTX 4090 두 장이 있습니다. 13:16의 첫 측정 때는 `nvidia-smi`가 드라이버 580.178.04로 응답했으나, 16시 무렵에는 `Failed to initialize NVML: Driver/library version mismatch`(NVML 라이브러리 580.196)로 바뀌었습니다. 커널 모듈은 580.178.04, 사용자 공간 라이브러리(`libcuda.so.1`)는 580.196.07입니다. `cuInit`은 804(`CUDA_ERROR_COMPAT_NOT_SUPPORTED_ON_DEVICE`)를 돌려주고 장치 수는 0입니다. 지시대로 고치지 않았습니다. 당시 이 서버에서는 어떤 프로그램도 GPU를 쓸 수 없었습니다.
 - 제품 환경의 ONNX Runtime 1.26.0은 CPU 판이라(`CPUExecutionProvider`, `AzureExecutionProvider`) 검사 장치 설정(`MODU_PATCH_ORT_DEVICE=cuda:N`)을 바꿔도 GPU로 추론하지 않습니다. 모든 측정은 CPU 값입니다.
 - GPU 수치를 얻으려고 임시 폴더에 `onnxruntime-gpu` 1.32.0 환경을 따로 만들어 `scripts/rebuild/measure_gpu_inference.py`를 돌렸으나, CUDA 실행 장치가 CUDA 13 라이브러리(`libcublasLt.so.13`)를 찾지 못해 CPU로 돌아갔습니다. 드라이버가 맞지 않는 상태에서는 라이브러리를 더 받아도 초기화되지 않으므로 더 시도하지 않았습니다. 같은 실행에서 얻은 추론만의 CPU 시간(그래프당 40회, 부하 38~42)은 다음과 같습니다.
 

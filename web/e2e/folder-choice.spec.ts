@@ -37,7 +37,7 @@ async function inspect(page: Page, folder: string) {
   await input(page).selectOption(folder);
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /검사를 마쳤|다시 판정할/ }).waitFor();
-  await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' }).click();
 }
 
 test('폴더 검사: 폴더 두 개 중 아무것도 고르지 않고 시작을 막으며, 고른 폴더를 검사한다', async ({
@@ -156,7 +156,7 @@ test('판정별 복사: 다른 라인의 대상만 있으면 고르지 않고 �
   await expect(page.locator('#main')).toContainText("서버 폴더 '3라인 입고'");
   await expect(target(page)).toHaveValue('');
   if (!(await target(page).isVisible()))
-    await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+    await page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' }).click();
   await expect(copy(page)).toBeDisabled();
 
   await target(page).selectOption('2라인 입고');
@@ -325,8 +325,9 @@ const settings = (page: Page) =>
   page.locator('.start-bar p').filter({ hasText: '사진이 들어오는 방식:' });
 
 for (const { width, height, panel } of [
-  { width: 1366, height: 768, panel: true },
-  { width: 1366, height: 650, panel: true },
+  { width: 1366, height: 768, panel: false },
+  { width: 1367, height: 768, panel: true },
+  { width: 1367, height: 650, panel: true },
   { width: 1366, height: 650, panel: false },
   { width: 1280, height: 720, panel: false },
 ])
@@ -442,6 +443,10 @@ for (const { width, height, panel } of [
     await page.getByRole('button', { name: '← 검사 목록' }).click();
     const running = page.locator('.screen > .warn.info').filter({ hasText: LONG });
     await allInView([running], '진행 중인 검사');
+    await page.setViewportSize({ width: panel ? 1367 : 1366, height: 650 });
+    await expect(running).toHaveCSS('display', 'flex');
+    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+    await allInView([running, input(page)], '진행 중인 검사와 폴더 선택');
     expect((await running.boundingBox())!.y).toBeLessThan(
       (await page.locator('.inspect-start > .card').first().boundingBox())!.y,
     );
@@ -499,4 +504,16 @@ test('사진 수를 확인하는 동안과 거절 뒤에도 검사 시작 단추
       }
     }
   }
+});
+
+test('실시간 검사 시작 줄에 확인 중과 사용 중인 폴더를 구분한다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto('/p/recent-screw/operate/inspect/watch?fake=fast&record=watch-check');
+  await input(page).selectOption('2라인 입고');
+  const bar = page.locator('.start-bar');
+  await expect(bar).toContainText('있는지 확인하고 있습니다');
+  await expect(bar).toContainText('이미 실시간 검사에 사용하는 폴더입니다');
+  await expect(bar).not.toContainText('시작하면 이 사진들도 검사합니다');
+  await expect(bar.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await expect(bar.getByRole('button', { name: '실시간 검사 시작' })).toBeDisabled();
 });

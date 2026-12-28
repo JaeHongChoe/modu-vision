@@ -127,7 +127,10 @@ describe.each(['담당자', '검사자'] as const)('%s의 검사 화면', (role)
 it('검사 목록은 기다리는 검사를 검사 중이라고 적지 않는다', () => {
   const list = (data: InspectionRun) => {
     const qc = new QueryClient();
-    qc.setQueryData([...keys.inspections('p1'), 'available'], [data]);
+    qc.setQueryData([...keys.inspections('p1'), 'available', 'history'], {
+      items: [data],
+      unreadable: [],
+    });
     return renderToStaticMarkup(
       <QueryClientProvider client={qc}>
         <ApiProvider api={createFakeApi()}>

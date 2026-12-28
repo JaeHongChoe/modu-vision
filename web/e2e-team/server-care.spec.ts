@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 
 // 관리자의 서버 관리. 백업 예약이 없고 백업 파일이 하나 있는 시험 서버에서 실제 API로 확인한다.
 // 서비스 관리자를 거치는 백업 시작은 backend/tests/test_server_care_systemd_2026_12_22.py가 확인한다.

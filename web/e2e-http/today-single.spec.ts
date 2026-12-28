@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { partImage } from './images';
 import {
   api,
@@ -171,7 +171,19 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     await expect(review.locator('.review-last')).toContainText(`${first} · 불합격으로 확정`);
     expect(await failure.count()).toBe(0);
     await expect(count).toHaveText('확인 대기 없음');
-    await expect(finish).toContainText('재검 사진을 모두 확정했습니다');
+    // 비운영 검사에서 재검으로 보내지 않은 사진은 모델이 불합격으로 본 사진이다.
+    const unchecked = done.processed - done.reviewCount;
+    const link = finish.getByRole('link', { name: '불합격 사진 확인' });
+    if (unchecked) {
+      await expect(finish).toContainText(
+        `모델이 불합격으로 본 사진 ${unchecked}장은 사람이 확인하지 않았습니다.`,
+      );
+      await expect(link).toBeVisible();
+      await expect(finish).not.toContainText('재검 사진을 모두 확정했습니다');
+    } else {
+      await expect(finish).toContainText('재검 사진을 모두 확정했습니다');
+      await expect(link).toHaveCount(0);
+    }
     expect(await pending()).toBe(0);
 
     const undoHeld = new Promise<void>((resolve) => {
@@ -216,14 +228,16 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
     } finally {
       fail();
     }
-    const retry = page.getByRole('button', { name: '오늘 요약 다시 불러오기' });
+    const retry = page.getByRole('button', { name: '다시 읽기' });
     await expect(retry).toBeVisible();
     await expect(pass).toHaveCount(0);
     await page.unrouteAll({ behavior: 'wait' });
     await retry.click();
     await expect(retry).toHaveCount(0);
     await expect(resume).toHaveAttribute('aria-busy', 'false');
-    await expect(pass.filter({ hasText: /재검 (?:[2-9]|\d{2,})장/ })).toHaveCount(0);
+    if (!(await row.isVisible()))
+      await queue.getByRole('button', { name: /^재검 확인 목록 모두 보기/ }).click();
+    await expect(row).toContainText('1장');
   });
 
   await test.step('프로젝트 한 곳을 늦게 읽거나 읽지 못하면 일부만 읽은 사실과 다시 시도를 알린다', async () => {

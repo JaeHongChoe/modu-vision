@@ -456,6 +456,7 @@ def test_summary_lists_only_affected_projects_and_marks_partial_results(setup_ap
 
     monkeypatch.setattr(server_setup, "_project_alerts", failed)
     alerts = api.get("/api/v2/server/admin-summary").json()["alerts"]
+    assert alerts["projectIdsByAlert"] == {"failedAlerts": ["0"]}
     assert alerts["affectedProjects"] == [projects[0]]
     assert alerts["projectsWithIssues"] == 1 and alerts["projectsChecked"] == 2
     assert alerts["incomplete"] is True
@@ -606,7 +607,9 @@ def test_the_backup_folder_shows_what_it_holds_and_when_the_next_backup_will_not
         monkeypatch.setattr(disk_space, "capacity", lambda path, free=free: (10000, free, 10))
         found = backup_overview(tmp_path, True).files.model_dump()
         assert found == dict(count=3, bytes=870, keptCount=1, keptBytes=70, nextFits=fits,
-                             upgradesToRemove=[])
+                             upgradesToRemove=[], damaged=[], withoutRecord=[
+                                 dict(name="20261220T010203Z-0123456789ab-Abcdefgh.tar.gz", folder="backups", bytes=500),
+                                 dict(name="20261221T030000000000000Z.tar.gz", folder="backups/scheduled", bytes=300)])
     assert sorted(tmp_path.rglob("*")) == before, "nothing is deleted"
 
 
@@ -756,6 +759,7 @@ def test_admin_summary_continues_after_a_full_page_and_separates_read_errors(set
     tail = api.get(endpoint, params={"alertOffset": first["nextOffset"]}).json()["alerts"]
     assert tail["projectsChecked"] == 1 and tail["nextOffset"] is None and tail["incomplete"]
     assert tail["failedAlerts"] == 1 and tail["affectedProjects"] == [projects[-2]]
+    assert tail["projectIdsByAlert"] == {"failedAlerts": [projects[-2]["id"]]}
     assert tail["unavailableProjects"] == [projects[-1]]
     assert api.get(endpoint, params={"alertOffset": -1}).status_code == 422
     assert first["beforeDigest"] is None and tail["nextDigest"] is None

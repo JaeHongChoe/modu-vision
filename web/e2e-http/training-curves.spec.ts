@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type { ModelList } from '../src/api/training';
 import type { ModelTimingStatus, TrainingCurves } from '../src/api/trainingInsight';
 import { colourImage, writeFolder } from './images';

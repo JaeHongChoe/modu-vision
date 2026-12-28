@@ -28,6 +28,19 @@ export async function switchableRoute(page: Page, url: string) {
   };
 }
 
+/** 평가 결과의 응답을 붙잡아 둔다. 돌려준 함수를 부르면 붙잡은 요청과 그 뒤의 요청을 그대로 보낸다. */
+export async function holdResults(page: Page) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/models\/[^/]+\/results(\?|$)/, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  return release;
+}
+
 /**
  * 걸어 둔 가로채기를 모두 푼다. 실행 중인 처리기는 끝까지 기다린다.
  *
@@ -86,17 +99,29 @@ export async function call<T = unknown>(
   return { status: res.status, body: body as T, headers: res.headers };
 }
 
+const isHeld = (r: { status: number; body: unknown }) =>
+  r.status === 503 && (r.body as { code?: string } | null)?.code === 'record_file_in_use';
+
 export async function api<T = unknown>(path: string, json?: unknown, method?: string): Promise<T> {
   // 양품 이름표는 화면이 본 설정 번호와 함께만 저장된다. 시험 자료를 만들 때는 바로 앞에서 읽은 번호를 쓴다.
   const seen =
     method === 'PATCH' && json !== null && typeof json === 'object' && 'normalLabel' in json
       ? (await call(path)).headers.get('etag')
       : null;
-  const r = await call<T>(path, {
-    ...(json === undefined ? {} : { json }),
-    ...(seen ? { headers: { 'If-Match': seen } } : {}),
-    ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
-  });
+  const send = () =>
+    call<T>(path, {
+      ...(json === undefined ? {} : { json }),
+      ...(seen ? { headers: { 'If-Match': seen } } : {}),
+      ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
+    });
+  let r = await send();
+  // 디스크가 잠시 멈추면 서버는 기록 파일을 5초까지 기다린 뒤 다시 물으라고 답한다(503, Retry-After: 5).
+  // 읽기만 하는 요청은 그 말대로 다시 묻는다. 이 답 자체를 보는 시험은 call을 쓴다.
+  const reads = json === undefined && (method ?? 'GET') === 'GET';
+  for (let left = 6; reads && left > 0 && isHeld(r); left--) {
+    await sleep(1000);
+    r = await send();
+  }
   if (r.status >= 400)
     throw new Error(
       `${method ?? (json === undefined ? 'GET' : 'POST')} ${path} → ${r.status} ${JSON.stringify(r.body)}`,
@@ -125,6 +150,25 @@ export async function until<T>(
     if (Date.now() > end)
       throw new Error(`시간 안에 끝나지 않았습니다: ${what} ${JSON.stringify(v).slice(0, 300)}`);
     await sleep(500);
+  }
+}
+
+/**
+ * 시험의 `finally`에서 입력 폴더의 등록을 지운다. 본문이 도중에 실패했으면(run이 있다) 실시간 검사가 아직 폴더를 쓰므로,
+ * 멈추고 끝나기를 기다린 뒤에 지운다. 그때 난 정리 오류는 적기만 한다: 던지면 본문의 오류 대신 "사용 중인 폴더"가 남는다.
+ */
+export async function releaseFolder(folder: string, run = '') {
+  try {
+    if (run) {
+      const state = async () => (await api<{ state: string }>(run)).state;
+      if (['accepted', 'running', 'paused'].includes(await state())) await api(`${run}/cancel`, {});
+      const ended = ['aborted', 'completed', 'failed', 'needs_review'];
+      await until('실시간 검사의 끝', state, (s) => ended.includes(s), 60_000);
+    }
+    await api(`/server/inspection-folders/${folder}`, undefined, 'DELETE');
+  } catch (e) {
+    if (!run) throw e;
+    console.error('본문이 실패한 뒤 입력 폴더를 정리하지 못했습니다.', String(e));
   }
 }
 
@@ -279,9 +323,11 @@ export async function seedDetection(name: string, count = 160, defects = 112) {
  */
 export async function answerNormal(page: Page, label: string) {
   const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
-  await question
-    .getByRole('button', { name: label ? new RegExp(`^${label} · `) : '종류만 분류' })
-    .click();
+  if (label) await question.getByRole('button', { name: new RegExp(`^${label} · `) }).click();
+  else {
+    await page.getByRole('button', { name: '종류 분류로 변경…' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '양품 이름표 변경' }).click();
+  }
   await expect(question).toHaveCount(0);
   await expect(page.getByRole('button', { name: '다음: 학습', exact: true })).toBeEnabled();
 }

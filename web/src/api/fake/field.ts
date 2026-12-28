@@ -3,6 +3,8 @@ import type { DriftAlert, DriftDay, FieldSummary, PhotoResponse, Thresholds } fr
 import { ApiError, type Dataset, type Photo } from '../types';
 import { rng } from './photoArt';
 import { createFakeWatch } from './driftWatch';
+import { dayList } from './trends';
+import { siteZone } from '../../domain/siteTime';
 
 type FieldApi = ReturnType<typeof fieldService>;
 
@@ -32,15 +34,6 @@ const LIMITS = { reviewRate: 0.2, passToFailRate: 0.02, inputRelativeChange: 0.2
 
 function photosOf(d: Dataset): Photo[] {
   return Array.isArray(d.photos) ? d.photos : Object.values(d.photos);
-}
-
-/** 가짜 서버는 브라우저가 있는 곳의 오늘부터 거꾸로 n일 */
-function dayKeys(days: number): string[] {
-  const today = new Date();
-  const base = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-  return Array.from({ length: days }, (_, i) =>
-    new Date(base - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10),
-  );
 }
 
 function emptyDay(day: string): DriftDay {
@@ -226,10 +219,10 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
       const t = thresholds.get(id) ?? LIMITS;
       const urls = photosOf(deps.dataset(id)).map((p) => p.url);
       return {
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timeZone: siteZone(),
         activeModelId: active(id),
         thresholds: { ...LIMITS, ...t },
-        days: buildDays(scene, dayKeys(days), t, urls),
+        days: buildDays(scene, dayList(days), t, urls),
       };
     },
     async send(id, decisionId, flagged = false) {

@@ -8,6 +8,7 @@ import type {
   PendingUpload,
   PretrainedFiles,
   SetupApi,
+  UpgradeComparisons,
   UpgradeReadiness,
 } from '../setup';
 import type { Http } from './client';
@@ -178,6 +179,14 @@ export function createHttpSetup(http: Http): SetupApi {
         alertOffset ? `/server/admin-summary?alertOffset=${alertOffset}` : '/server/admin-summary',
       ),
     getBackups: () => http.get<BackupOverview>('/server/backups'),
+    getUpgradeComparisons: () => http.get<UpgradeComparisons>('/server/upgrade-comparisons'),
+    approveUpgradeComparison: (reportId, reason, password) =>
+      json<UpgradeComparisons>(`/server/upgrade-comparisons/${enc(reportId)}/approval`, 'POST', {
+        reason,
+        password,
+      }),
+    setUpgradeReference: (projectId, runId) =>
+      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', { runId }),
     getBackupControls: () => http.get<BackupControls>('/server/backups/controls'),
     startBackup: (password, acceptInterruption) =>
       json<BackupControls>('/server/backups/start', 'POST', { password, acceptInterruption }),
@@ -192,5 +201,7 @@ export function createHttpSetup(http: Http): SetupApi {
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
     runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
     getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
+    confirmCopyRemoval: (password, name, count) =>
+      json<CopyReports>('/server/copy-reports/confirm', 'POST', { password, name, count }),
   };
 }

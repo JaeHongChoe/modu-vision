@@ -242,8 +242,8 @@ def test_assistant_reports_storage_pressure_without_calling_the_save_again(sessi
     project, ids = two_photos
     calls = []
 
-    def full(*args, existing_label_only, reason):
-        assert reason is None
+    def full(*args, existing_label_only, reason, part_key):
+        assert reason is None and "groupKey" not in part_key.model_fields_set
         assert existing_label_only is False
         calls.append(True)
         raise ApiV2Error(507, "disk_nearly_full", "비공개 정보")

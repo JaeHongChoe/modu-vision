@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import type { EvaluationCharts } from '../src/api/generated';
 import { fixture } from './site-helpers';
 

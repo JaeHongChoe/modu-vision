@@ -1,5 +1,5 @@
 import { downloadInspectionReport } from './inspection-report';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import {
   backend,
   token,

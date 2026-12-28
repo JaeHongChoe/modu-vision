@@ -41,6 +41,7 @@ export const TONE: Record<EvidenceState, 'ok' | 'warn'> = {
 
 /** 자동 합격 블록의 주 단추: 여는 곳, 이름, 누른 뒤의 일 */
 const ACTION = {
+  miss: { path: 'operate/records', label: M.correctMiss, after: M.correctMiss },
   role: { path: 'data', label: M.checkRole, after: M.checkRoleAfter },
   retrain: { path: 'train', label: M.retrain, after: M.retrainAfter },
   photos: { path: 'data', label: M.addDefects, after: M.addDefectsAfter },
@@ -155,14 +156,19 @@ export function PassEvidencePanel({
   const summary = evidenceSummary(e, person, trialRelease);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
   // 현장 근거 계약이 없는 이전 서버의 양품만 모델(goodOnly)은 불량 사진을 넣는 것이 다음 일이다.
-  const stored = state === 'held' && !designationBlocked ? storedFirst(e, forecast.data) : null;
+  const orientationHold =
+    forecast.data?.evaluationOrientation || forecast.data?.trainingOrientation;
+  const stored =
+    state === 'held' && !designationBlocked && !orientationHold
+      ? storedFirst(e, forecast.data)
+      : null;
   // 양품만으로 시작해 불량 사진이 없는 경우에는 검사 결과에서 실제 불량을 먼저 찾는다.
   const collectFirst = e.onlyGood && !forecast.data?.labelledDefects;
   const act =
     state === 'goodOnly' || (stored && !collectFirst)
       ? 'photos'
       : state === 'held'
-        ? holdAction(e.reason)
+        ? holdAction(e.reason, e.passLine)
         : 'none';
   const pending =
     act === 'inspections' &&
@@ -174,6 +180,8 @@ export function PassEvidencePanel({
       ? act
       : null;
   const prepare = action === 'inspections' && !project.activeModelId;
+  // 합격선을 정할 수 있는 모델은 학습 설정에서 고른다: 학습 화면의 자동 비교는 다시 다른 종류를 고를 수 있다.
+  const lineRetrain = action === 'retrain' ? e.passLine : undefined;
 
   return (
     <section
@@ -199,30 +207,41 @@ export function PassEvidencePanel({
         </button>
       </div>
 
+      {state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
+        <p className="small">{e.passLine.advice}</p>
+      )}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
       {canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
       )}
-      {!unavailable && canOperate && !stored && !pending && f.progress && state === 'held' && (
-        <div className="evidence-progress">
-          <span className="small">
-            {M.progress(
-              f.progress.goal - f.progress.have,
-              forecast.isError ? undefined : forecast.data?.stored?.minimum,
-            )}
-          </span>
-          <ProgressBar
-            value={f.progress.have / f.progress.goal}
-            label={M.progressLabel(f.progress.have, f.progress.goal)}
-          />
-          <span className="small muted num" aria-hidden="true">
-            {M.progressCount(f.progress.have, f.progress.goal)}
-          </span>
-        </div>
-      )}
+      {!unavailable &&
+        canOperate &&
+        !stored &&
+        !pending &&
+        act !== 'miss' &&
+        !orientationHold &&
+        forecast.data?.modelUse?.code !== 'not_usable' &&
+        f.progress &&
+        state === 'held' && (
+          <div className="evidence-progress">
+            <span className="small">
+              {M.progress(
+                f.progress.goal - f.progress.have,
+                forecast.isError ? undefined : forecast.data?.stored?.minimum,
+              )}
+            </span>
+            <ProgressBar
+              value={f.progress.have / f.progress.goal}
+              label={M.progressLabel(f.progress.have, f.progress.goal)}
+            />
+            <span className="small muted num" aria-hidden="true">
+              {M.progressCount(f.progress.have, f.progress.goal)}
+            </span>
+          </div>
+        )}
 
-      <PassProgressLine forecast={forecast.data} />
-      {open && <PassProgressDetails forecast={forecast.data} />}
+      {!orientationHold && <PassProgressLine forecast={forecast.data} />}
+      {open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
 
       {canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
@@ -246,14 +265,19 @@ export function PassEvidencePanel({
           ) : (
             <Link
               className="btn primary sm"
-              to={`/p/${project.id}/${ACTION[action].path}`}
+              to={`/p/${project.id}/${lineRetrain ? 'train/advanced/settings' : ACTION[action].path}`}
               title={
                 e.reason === 'label_added_after_training'
                   ? holdAdvice(e.reason)
-                  : ACTION[action].after
+                  : (lineRetrain?.advice ?? ACTION[action].after)
               }
             >
               {ACTION[action].label}
+            </Link>
+          )}
+          {action === 'miss' && (
+            <Link className="btn sm" to={`/p/${project.id}/operate/model`}>
+              {M.newModel}
             </Link>
           )}
         </div>
@@ -657,9 +681,14 @@ function ProjectHeldFromDetail({
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string, remedy?: CutoffRemedy): string {
+export function refusalReason(
+  reason: string,
+  remedy?: CutoffRemedy,
+  passLine?: PassEvidence['passLine'],
+): string {
   if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
   const refusal = M.actions.releaseRefused;
+  if (passLine) return `${passLine.advice} ${refusal.other}`;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
   const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
   if (why && isModelStop(reason)) return why;
@@ -696,7 +725,7 @@ export function AutoPassRelease({ project }: { project: Project }) {
     state === 'held' && !reasonOk && e.reason !== null
       ? project.task === 'anomaly'
         ? M.actions.noException
-        : refusalReason(e.reason, e.remedy)
+        : refusalReason(e.reason, e.remedy, e.passLine)
       : null;
   const revision =
     e.releaseRevision ??

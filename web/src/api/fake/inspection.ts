@@ -155,7 +155,8 @@ export function fakeRows(
             ? 0.8 + ((id * 7) % 19) / 100
             : (row.confidence ?? null);
       // 모델이 본 곳은 열 때만 묻는다. 7번째마다 지도가 없는 사진이다.
-      if (!patch) row.explanationUrl = fakeExplanationUrl(`row-${id}`, id % 7 !== 0);
+      if (!patch)
+        row.explanationUrl = fakeExplanationUrl(`row-${id}`, row.prediction, id % 7 !== 0);
     }
     if (task === 'reading') {
       const text = `KA-${387600 + id}`;
@@ -685,6 +686,7 @@ export class FakeInspections {
       processed: run.processed,
       counts,
       reviewCount: review,
+      uncheckedRejects: !review && !this.kinds ? uncheckedRejects(run.rows) : null,
       decisionVersion: run.audit.length,
       handledCount: run.rows.filter((r) => r.handled).length,
       ...(run.watch ? { watch: run.watch, queueLength: run.paused ? 3 : 1 } : {}),
@@ -821,6 +823,14 @@ export class FakeInspections {
               entry.before === 'NG' ||
               entry.after === 'NG'),
         ),
+      ...(row.verdict === 'REVIEW' &&
+      row.decision === null &&
+      row.decisionRevision >= 2 &&
+      !row.needsReview &&
+      !row.returnedForDisagreement &&
+      !row.handled
+        ? { undoneToRecheck: true }
+        : {}),
       defectScore: fakeDefectScore(this.taskOf(run.projectId), row),
       thumbnailUrl: this.imageUrl(run.projectId, run.id, row.id, false),
       previewUrl: this.imageUrl(run.projectId, run.id, row.id, false),
@@ -1131,7 +1141,15 @@ export class FakeInspections {
     if (!row) throw new ApiError('not_found', '검사 사진을 찾을 수 없습니다.');
     const width = row.width ?? 320;
     const height = row.height ?? 240;
-    return { width, height, tileSize: 1024, maxLevel: 0, baseLongSide: Math.max(width, height) };
+    const photoContent = `fake-${rowId}`;
+    return {
+      width,
+      height,
+      tileSize: 1024,
+      maxLevel: 0,
+      baseLongSide: Math.max(width, height),
+      photoContent,
+    };
   }
 
   /**
@@ -1233,4 +1251,9 @@ export function fakePackageBlob(modelId: string, task: TaskKind, name?: string |
       : []),
   ];
   return new Blob([buildZip(files) as BlobPart], { type: 'application/zip' });
+}
+
+function uncheckedRejects(rows: InspectionRow[]) {
+  const left = rows.filter((r) => !r.needsReview && r.verdict === 'NG' && r.decision === null);
+  return left.length ? { count: left.length, first: left[0]!.id } : null;
 }

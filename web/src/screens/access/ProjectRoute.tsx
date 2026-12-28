@@ -1,3 +1,5 @@
+import { retainedProject } from '../../api/projectFile';
+import { UseNotice } from '../result/ModelUse';
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
 import { TrainingTimeNote } from './TrainingTimeNote';
@@ -27,6 +29,7 @@ import {
   useResults,
   useResultsChecking,
   useInspections,
+  useUnreadableInspections,
   useInspectionRecord,
   useInspectionPhotoView,
   useInspectionViewUrl,
@@ -45,9 +48,9 @@ import { CarryMarker } from '../inspection/CarryPanel';
 import { AppliedRegion, ReviewedRegion } from '../inspection/InspectionRegionNotice';
 import { WatchHistory } from '../inspection/WatchHistory';
 import { LinkedReadNotice, RunReadError, RunReadNotice } from '../inspection/RunReadError';
-import { disconnected, Unsaved, useUnsavedDecisions } from '../inspection/unsaved';
+import { Unsaved, useUnsavedDecisions } from '../inspection/unsaved';
 import { UnsavedNotice } from '../inspection/UnsavedNotice';
-import { keepsPage } from '../inspection/keepRead';
+import { keepsPage, missingRun } from '../inspection/keepRead';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
@@ -84,6 +87,7 @@ import { ReadOnlyAnomaly } from '../result/AnomalyReview';
 import { PatchSummary, PatchTable } from '../result/PatchReview';
 import { SegmentationSummary } from '../result/SegmentationReview';
 import { PassEvidencePanel } from '../result/PassEvidence';
+import { EvaluationOrientationNotice } from '../result/EvaluationOrientationNotice';
 import type { InspectionRun } from '../../api';
 import type { InspectionRow } from '../../api/inspection';
 import { Card } from '../../components/Card';
@@ -92,6 +96,7 @@ import { Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { common, inspection, result } from '../../messages';
 import { operation } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { limited as L, roles, type RoleKey } from '../../messages.access';
 import { resultList } from '../../messages.sfRun';
 import './inspector-results.css';
@@ -155,9 +160,15 @@ function WorkingPage({
   } | null;
   const labelQuality = Boolean(useApi().labelQuality);
   const keptRun = path[1] === 'inspect' && path[2] && !['watch', 'line'].includes(path[2]);
-  if (p.error && !(keptRun && p.data && disconnected(p.error))) {
+  if (p.error && !retainedProject(p) && !(keptRun && p.data && keepsPage(p.error))) {
     const warning = training && storageWarning(p.error);
-    if (!warning) return <ErrorBlock message={p.error.message} onRetry={() => void p.refetch()} />;
+    if (!warning)
+      return (
+        <ErrorBlock
+          message={p.error.message}
+          onRetry={missingRun(p.error) ? undefined : () => void p.refetch()}
+        />
+      );
     // 진행 중인 작업은 프로젝트를 다시 읽을 때도 조회합니다. 먼저 연 학습 화면은
     // 아래 권한 검사를 거쳐 그 자리에서 경고를 표시하고 같은 작업을 계속 확인합니다.
     if (!p.data || p.data.task === 'reading' || p.data.task === 'enhancement')
@@ -214,7 +225,8 @@ function WorkingPage({
     ) : (
       <PhotoView id={id} target={assignment?.photoId} />
     );
-  if (path[0] === 'result' && path[1] === 'package') return <>{children}</>;
+  if (path[0] === 'result' && (path[1] === 'package' || (path[1] === 'model' && path.length === 3)))
+    return <>{children}</>;
   if (path[0] === 'train') return <TrainRefused project={p.data} />;
   if (path[0] === 'operate') {
     // 검사 상세까지 운영 탭을 유지한다. 운영 화면이 역할에 따라 읽기·확인과 검사 시작을 나눈다.
@@ -354,6 +366,9 @@ function ResultView({ project }: { project: Project }) {
   const showEvidence =
     showRegion && project.classificationMode !== 'sorting' && evidence?.modelId === usedId;
 
+  // 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없으면 그 수치와 그 수치로 만든 근거를 보이지 않는다.
+  const again = q.data?.evaluationRequired;
+
   const opening =
     (models.isFetching && !models.isFetchedAfterMount) || (q.isFetching && !q.isFetchedAfterMount);
   const error = models.error ?? (usedId ? q.error : null);
@@ -411,8 +426,24 @@ function ResultView({ project }: { project: Project }) {
         ) : usedId && q.data ? (
           <>
             <ModelNotices project={project} results={q.data} />
+            {!project.modelFilesChangedAt && !forecast.isFetching && !forecast.isError && (
+              <UseNotice use={forecast.data?.modelUse} />
+            )}
             <ResultModelLine project={project} />
-            {showEvidence && evidence && (
+            {q.data.evaluationOrientation && (
+              <EvaluationOrientationNotice
+                projectId={project.id}
+                modelId={usedId}
+                facts={q.data.evaluationOrientation}
+                readOnly
+              />
+            )}
+            {again && q.data.evaluationOrientation?.status !== again.status && (
+              <p className="warn" role="status">
+                <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+              </p>
+            )}
+            {!again && showEvidence && evidence && (
               <PassEvidencePanel project={project} evidence={evidence} />
             )}
             {showRegion && <ResultRegion projectId={project.id} modelId={usedId} />}
@@ -420,13 +451,14 @@ function ResultView({ project }: { project: Project }) {
               <ReportButton projectId={project.id} target={{ kind: 'model', modelId: usedId }} />
             )}
             {showRegion &&
+              !again &&
               (forecast.isFetching ||
                 forecast.isError ||
                 forecast.data?.regionMismatch ||
                 forecast.data?.regionHold) && (
                 <strong>{region.status.originalScope(forecast.data)}</strong>
               )}
-            <StoredEvaluation project={project} data={q.data} />
+            {!again && <StoredEvaluation project={project} data={q.data} />}
           </>
         ) : (
           <p className="muted">{L.result.noModel}</p>
@@ -448,6 +480,7 @@ function ResultView({ project }: { project: Project }) {
 /** 운영 → 검사 (재검을 확정하거나 보기만 하는 역할): 검사 기록 표. 검사를 시작하는 일은 작업하는 역할이 한다. */
 export function LimitedRuns({ project }: { project: Project }) {
   const runs = useInspections(project.id);
+  const unreadable = useUnreadableInspections(project.id);
   return (
     <section className="screen">
       <div className="page-head">
@@ -462,7 +495,7 @@ export function LimitedRuns({ project }: { project: Project }) {
           <p className="muted small" role="status">
             {common.loading}
           </p>
-        ) : runs.data.length ? (
+        ) : runs.data.length || unreadable.length ? (
           <div className="table-scroll">
             <table className="data-table inspector-runs">
               <thead>
@@ -479,6 +512,13 @@ export function LimitedRuns({ project }: { project: Project }) {
                 </tr>
               </thead>
               <tbody>
+                {unreadable.map((id) => (
+                  <tr key={id}>
+                    <td className="warn" colSpan={5}>
+                      {inspection.unreadableRun(formatShortId(id))}
+                    </td>
+                  </tr>
+                ))}
                 {runs.data.map((r) => (
                   <tr key={r.id}>
                     <th scope="row">
@@ -546,7 +586,7 @@ export function InspectionDetail({ project, runId }: { project: Project; runId: 
   if (checking) return <LoadingBlock />;
   const retry = () => void q.refetch();
   if (q.error && !(q.data && keepsPage(q.error)))
-    return <RunReadError projectId={project.id} error={q.error} onRetry={retry} />;
+    return <RunReadError runId={runId} projectId={project.id} error={q.error} onRetry={retry} />;
   if (!q.data) return <LoadingBlock />;
   return (
     <>
@@ -588,7 +628,7 @@ function ClaimedInspection({
     if (q.error) void q.refetch();
   };
   if (error && !(run.data && q.data && keepsPage(error)))
-    return <RunReadError projectId={project.id} error={error} onRetry={retry} />;
+    return <RunReadError runId={runId} projectId={project.id} error={error} onRetry={retry} />;
   if (!run.data || !q.data) return <LoadingBlock />;
   const row = q.data.items.find((r) => r.id === photo);
   if (!row) return <ErrorBlock message={L.rows.linkNotFound} />;
@@ -622,7 +662,9 @@ function ReadOnlyInspectionPhoto({
   const viewUrl = useInspectionViewUrl(project.id, run.id);
   const info = useInspectionPhotoView(project.id, run.id, row.id);
   const view = info.isPending ? undefined : (info.data ?? null);
-  const src = view ? viewUrl(row.id, 'base', false) : (row.previewUrl ?? urls.image(row.id, false));
+  const src = view
+    ? viewUrl(row.id, 'base', false, view.photoContent)
+    : (row.previewUrl ?? urls.image(row.id, false));
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const fit = useRef<HTMLDivElement>(null);
   useFitHeight(fit, { reserve: 16, min: 300 });
@@ -672,7 +714,13 @@ function ReadOnlyInspectionPhoto({
             {state === 'error' ? (
               <div className="stack review-image-failed">
                 <p role="alert">{inspection.photoLoadFailed}</p>
-                <Button size="sm" onClick={() => setState('loading')}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    void info.refetch();
+                    setState('loading');
+                  }}
+                >
                   {common.retry}
                 </Button>
               </div>
@@ -682,7 +730,6 @@ function ReadOnlyInspectionPhoto({
                 overlay={false}
                 view={view}
                 src={src}
-                tiled={!!view}
                 viewUrl={viewUrl}
                 onLoad={() => setState('ready')}
                 onError={() => setState('error')}
@@ -748,7 +795,11 @@ function ClaimedReview({
   const rows = prepended ? [claimed, ...list.rows] : list.rows;
   // 두 사람 확인: 맡은 한 장만 보이고, 첫 확인의 단추 대신 동의·다른 의견을 둔다. 다음 장은 그 칸이 맡아 연다.
   const location = useLocation();
-  const opened = location.state as { assignment?: QueueItem; ownAnswer?: boolean } | null;
+  const opened = location.state as {
+    assignment?: QueueItem;
+    ownAnswer?: boolean;
+    checkingRejects?: boolean;
+  } | null;
   const item = opened?.assignment;
   const [answered, setAnswered] = useState(false);
   // 서버가 불합격만 저장하는 사진의 합격은 동의도 다른 의견도 받지 않는다: 두 번째 사람도 첫 확인처럼 불합격을 확정한다.
@@ -812,6 +863,7 @@ function ClaimedReview({
         rows={rows}
         startId={claimed.id}
         linkedError={readError}
+        checkingRejects={opened?.checkingRejects === true}
         prepended={prepended}
         listLabel={filter === 'attention' ? inspection.filterAttention : inspection.filterAll}
         assignment={item ? <ReviewAssignment onPhoto /> : null}

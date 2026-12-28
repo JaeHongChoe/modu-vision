@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { api, call, until } from './site-helpers';
 
 /**
@@ -176,7 +176,7 @@ test('저장 전 대기열이 바뀌면 웹훅 교체와 메일 중지를 거절
   await draft.fill(at('second'));
   for (const [key, card, open, confirm] of [
     ['decision-webhook', hook, '저장', '통보 설정 교체'],
-    ['alert-mail', mail, '메일 알림 끄기', '메일 알림 끄기'],
+    ['alert-mail', mail, '메일 통보 끄기', '메일 통보 끄기'],
   ] as const) {
     await card.getByRole('button', { name: open, exact: true }).click();
     await expect(dialog).toContainText('전송 대기 0건');
@@ -202,9 +202,9 @@ test('저장 전 대기열이 바뀌면 웹훅 교체와 메일 중지를 거절
     });
     expect(await revision()).toBe(before);
   }
-  await mail.getByRole('button', { name: '메일 알림 끄기' }).click();
-  await dialog.getByRole('button', { name: '메일 알림 끄기', exact: true }).click();
-  await expect(mail).toContainText('메일 알림을 껐습니다.');
+  await mail.getByRole('button', { name: '메일 통보 끄기' }).click();
+  await dialog.getByRole('button', { name: '메일 통보 끄기', exact: true }).click();
+  await expect(mail).toContainText('메일 통보를 껐습니다.');
   expect(await api(path + '/alert-mail')).toMatchObject({ enabled: false, recipients: [] });
   await hook.getByRole('button', { name: '저장', exact: true }).click();
   await expect(dialog).toContainText(url);
@@ -284,7 +284,7 @@ test('전송 조회가 끊기면 예전 성공은 펼쳐야 보이고 권한이 
   await draft.fill(at('draft'));
   await receiver.fill(url + '-draft');
   for (const [card, name, problem] of [
-    [mail, '메일 알림 끄기', 'offline'],
+    [mail, '메일 통보 끄기', 'offline'],
     [hook, '통보 끄기', 'space'],
   ] as const) {
     await card.getByRole('button', { name, exact: true }).click();
@@ -535,7 +535,7 @@ test('최근 20건에서 밀려나도 이 화면에서 확인한 시험 전송 �
     }
   };
   await newer(2);
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   for (const area of [mail, hook]) {
     await expect(area.getByRole('columnheader').first()).toHaveText('시각 (' + zone + ')');
     const lines = area.locator('table tbody tr');
@@ -627,12 +627,12 @@ test('메일 설정은 발송 결과와 구별하고 중계 서버가 사라져�
   const field = mail.getByLabel('받을 주소');
   const save = mail.getByRole('button', { name: '받을 주소 저장', exact: true });
   const testSend = mail.getByRole('button', { name: '시험 메일 보내기', exact: true });
-  const disable = mail.getByRole('button', { name: '메일 알림 끄기', exact: true });
+  const disable = mail.getByRole('button', { name: '메일 통보 끄기', exact: true });
   await expect(field).toHaveValue(at('active'));
   await expect(mail.getByRole('definition').filter({ hasText: /^켜짐$/ })).toBeVisible();
   await expect(mail.getByText('아직 메일을 보낸 기록이 없습니다.')).toBeVisible();
   await expect(mail).not.toContainText('보냄');
-  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const zone = process.env.MV_TIMEZONE!;
   const changed = mail.getByText('마지막 변경', { exact: true }).locator('+ dd');
   await expect(changed).toContainText(/\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/);
   await expect(changed).toContainText('(' + zone + ')');
@@ -658,7 +658,7 @@ test('메일 설정은 발송 결과와 구별하고 중계 서버가 사라져�
   await expect(testSend).toBeDisabled();
   await expect(disable).toBeEnabled();
   await disable.click();
-  await expect(dialog).toContainText('메일 알림을 끄시겠습니까?');
+  await expect(dialog).toContainText('메일 통보를 끄시겠습니까?');
   await dialog.getByRole('button', { name: '유지', exact: true }).click();
   expect(writes).toEqual([]);
   configured = true;
@@ -673,7 +673,7 @@ test('메일 설정은 발송 결과와 구별하고 중계 서버가 사라져�
   await expect(field).toHaveValue(at('active'));
   await expect(field).not.toBeEditable();
   await disable.click();
-  await dialog.getByRole('button', { name: '메일 알림 끄기' }).click();
+  await dialog.getByRole('button', { name: '메일 통보 끄기' }).click();
   await expect(mail.getByRole('definition').filter({ hasText: /^꺼짐$/ })).toBeVisible();
   await expect(field).toHaveValue('');
   await expect(field).toBeDisabled();
@@ -691,7 +691,7 @@ test('메일 알림: 받을 주소를 저장하고 시험 메일이 STARTTLS로 
   await page.goto('/admin/line-keys');
   await page.getByRole('combobox').selectOption(id);
   const mail = page.locator('[aria-labelledby="alert-mail-title"]');
-  await expect(mail.getByRole('heading', { name: '메일 알림' })).toBeVisible();
+  await expect(mail.getByRole('heading', { name: '통보(메일)' })).toBeVisible();
   await expect(mail).toContainText('STARTTLS (인증서 확인)');
   await expect(mail).toContainText('자동 불합격 중지');
   await expect(mail.getByRole('definition').first()).toHaveText(/^localhost:\d+$/);
@@ -771,13 +771,13 @@ test('메일 알림: 받을 주소를 저장하고 시험 메일이 STARTTLS로 
     mail.getByText('중계 서버가 모든 주소로 보낼 시험 메일을 받았습니다.', { exact: false }),
   ).toBeVisible();
 
-  await mail.getByRole('button', { name: '메일 알림 끄기' }).click();
+  await mail.getByRole('button', { name: '메일 통보 끄기' }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('메일 알림 라인');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
-  await offDialog.getByRole('button', { name: '메일 알림 끄기', exact: true }).click();
-  await expect(mail.getByText('메일 알림을 껐습니다.')).toBeVisible();
+  await offDialog.getByRole('button', { name: '메일 통보 끄기', exact: true }).click();
+  await expect(mail.getByText('메일 통보를 껐습니다.')).toBeVisible();
   await expect(mail.getByRole('button', { name: '시험 메일 보내기' })).toBeDisabled();
 });
 

@@ -1,4 +1,4 @@
-import { expect, test, type Route } from './late';
+import { expect, test, type Route } from '@playwright/test';
 import { colourImage, partImage, writeInspectionPhotos } from './images';
 import {
   api,

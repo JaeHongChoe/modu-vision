@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { detectionImage } from '../e2e-http/site-helpers';
 import { importPhotos, login, secondPerson, send } from './two-people';
 

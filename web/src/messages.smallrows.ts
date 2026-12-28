@@ -14,6 +14,13 @@ export const unnamedStop =
 
 /** 관리 → 사전 학습 파일: 없어도 되는 파일(YOLOX-S)의 상태 설명. 승인된 상태는 공통 문장을 쓴다. */
 export const optionalPretrained = {
+  rotated: {
+    missing: '회전 박스 모델에만 필요한 파일입니다. 서버에서 지정한 위치에 파일을 설치하십시오.',
+    invalid:
+      '회전 박스 모델의 파일이 승인 대상과 다릅니다. 서버에서 게시자의 원본 파일로 바꾸십시오.',
+    unapproved:
+      '회전 박스 모델의 파일을 확인했습니다. 사용 조건을 검토한 뒤 승인 근거를 기록하십시오.',
+  },
   missing:
     '필수 파일이 아닙니다. 이 파일이 없으면 자동 학습은 YOLOX-Tiny로 검출 모델을 학습합니다. 승인하면 GPU 서버의 자동 학습이 장치 메모리가 충분할 때 이 모델로 학습합니다.',
   invalid:
@@ -39,9 +46,9 @@ export const rejectRefit = {
 export const pretrainedOnServer = {
   state: {
     approved: '승인된 파일 있음',
-    unapproved: '파일은 있으나 승인 전',
-    missing: '승인된 파일 없음',
-    invalid: '설치된 파일이 승인 대상과 다름',
+    unapproved: '승인 대기',
+    missing: '설치되지 않음',
+    invalid: '해시 불일치',
     disabled: '서버 설정에서 사용 안 함',
   },
   title: '운영 검사에는 승인된 사전 학습 파일이 필요합니다',

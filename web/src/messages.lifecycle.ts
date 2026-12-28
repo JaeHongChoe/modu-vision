@@ -1,3 +1,4 @@
+import type { RejectHolds } from './api/generated';
 import { formatGiB } from './domain/format';
 import { num as count } from './domain/num';
 
@@ -282,6 +283,8 @@ export const lifecycle = {
  * 끝날 때까지 그 프로젝트의 검사와 판정은 응답하지 않는다.
  */
 export const upgradeCheck = {
+  starting:
+    '서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. 확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.',
   title: '업그레이드 확인을 진행하는 중입니다.',
   body: '이전 검사 기록을 다시 읽어 판정을 대조하고 있습니다. 확인이 끝날 때까지 이 프로젝트의 검사와 판정은 응답하지 않으며, 끝나면 화면을 자동으로 다시 읽습니다.',
   progress: (done: number, total: number) =>
@@ -290,3 +293,19 @@ export const upgradeCheck = {
   counting: '확인할 검사 기록을 세는 중입니다.',
   bar: '업그레이드 확인 진행',
 } as const;
+
+export const readingHolds = '보류 확인 중…';
+
+export function removalWarning(holds?: RejectHolds | null) {
+  if (!holds)
+    return ' 불합격 기록에 따른 합격 보류 건수를 확인할 수 없습니다. 삭제하면 보류가 풀릴 수 있으므로 해당 부품을 따로 보관하십시오.';
+  const { unidentified, fileNames, pictures } = holds;
+  const reasons = [
+    unidentified && `사진을 알 수 없어 프로젝트 전체의 합격을 보류한 기록 ${count(unidentified)}건`,
+    fileNames && `같은 파일 이름의 합격을 보류한 기록 ${count(fileNames)}건`,
+    pictures && `같은 사진의 합격을 보류한 기록 ${count(pictures)}건`,
+  ].filter(Boolean);
+  return reasons.length
+    ? ` 삭제하면 불합격 기록에 따른 합격 보류가 풀립니다(${reasons.join(', ')}). 해당 부품은 따로 보관하십시오.`
+    : '';
+}

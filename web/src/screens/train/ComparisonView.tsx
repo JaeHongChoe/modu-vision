@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useRef } from 'react';
 import {
   type CatalogueModel,
@@ -196,7 +197,6 @@ export function ComparisonView({
               <th scope="col" className="num">
                 {M.colSize}
               </th>
-              <th scope="col" />
             </tr>
           </thead>
           <tbody>
@@ -208,9 +208,36 @@ export function ComparisonView({
               return (
                 <tr key={r.modelId} className={marks.has(r.modelId) ? 'best' : undefined}>
                   <th scope="row">
-                    {name(r.modelId)}
+                    <Link
+                      className="link"
+                      to={`/p/${project.id}/result/model/${encodeURIComponent(r.modelId)}`}
+                    >
+                      {name(r.modelId)}
+                      <span className="sr"> 결과 보기</span>
+                    </Link>
                     <br />
                     <span className="small muted">{M.modelNumber(modelNumber(r.modelId))}</span>
+                    <div>
+                      {r.modelId === activeModelId && (
+                        <OperatingPill stopped={operatingStopped(project)} />
+                      )}
+                      {r.modelId !== activeModelId &&
+                        project.access &&
+                        !project.access.canDesignate &&
+                        O.designationLimited}
+                      {r.modelId !== activeModelId &&
+                        (!project.access || project.access.canDesignate) && (
+                          <Button
+                            size="sm"
+                            onClick={() => item && onDesignate(item)}
+                            disabled={!item}
+                          >
+                            {pretrainingBlocks(item) || item?.inspectionRefusal
+                              ? O.checkRestriction
+                              : O.designate}
+                          </Button>
+                        )}
+                    </div>
                     {!!r.failed && (
                       <div className="small warn-text">{M.boxLimitUnscored(r.failed)}</div>
                     )}
@@ -306,25 +333,6 @@ export function ComparisonView({
                     </div>
                   </td>
                   <td className="num">{formatModelSize(r.sizeBytes)}</td>
-                  <td>
-                    {r.modelId === activeModelId && (
-                      <OperatingPill stopped={operatingStopped(project)} />
-                    )}
-                    {r.modelId !== activeModelId &&
-                      project.access &&
-                      !project.access.canDesignate &&
-                      O.designationLimited}
-                    {r.modelId !== activeModelId &&
-                      (!project.access || project.access.canDesignate) && (
-                        <Button
-                          size="sm"
-                          onClick={() => item && onDesignate(item)}
-                          disabled={!item}
-                        >
-                          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
-                        </Button>
-                      )}
-                  </td>
                 </tr>
               );
             })}

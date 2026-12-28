@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -426,8 +426,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       } finally {
         fail();
       }
-      const reload = second.getByRole('button', { name: '오늘 요약 다시 불러오기' });
-      await expect(reload).toBeVisible();
+      // 요약과 확인 목록을 함께 받지 못하면 안내 하나와 단추 하나로 둘을 다시 읽는다.
+      const reload = second.getByRole('button', { name: '다시 읽기', exact: true });
+      await expect(reload).toHaveCount(1);
       await expect(
         second.getByText('서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.'),
       ).toBeVisible();
@@ -437,13 +438,11 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await expect(
         second.getByText('재검과 이름표 확인 목록을 불러오지 못했습니다.'),
       ).toBeVisible();
-      const retryWork = second.getByRole('button', { name: '다시 시도', exact: true });
-      await expect(retryWork).toBeVisible();
+      await expect(second.getByRole('button', { name: '다시 시도', exact: true })).toHaveCount(0);
       await expect(second.locator('.queue-row', { hasText: name })).toHaveCount(0);
       await second.unroute(home);
       await reload.click();
       await expect(reload).toHaveCount(0);
-      await retryWork.click();
       await expect(
         second.locator('.queue-row', { hasText: name }).filter({ hasText: '재검' }).first(),
       ).toBeVisible();
@@ -652,7 +651,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await test.step('두 번째 확인만 추가해도 이전 보고서임을 알리고 새 문서에 차수별 이력을 남긴다', async () => {
       const card = page.locator('.report-box');
       if (!(await card.isVisible()))
-        await page.locator('summary').filter({ hasText: '보관 · 보고서 · 결과 저장' }).click();
+        await page.locator('summary').filter({ hasText: '보고서 · 결과 파일 저장 · 보관' }).click();
       await card.getByRole('button', { name: /비운영 검사 보고서/ }).click();
       const ready = card.getByText('보고서를 만들었습니다.');
       await expect(ready).toBeVisible();

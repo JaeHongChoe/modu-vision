@@ -14,7 +14,9 @@ DEFAULT_REVIEW_THRESHOLD = 0.6
 # can be cured by opening a new stream of prospective evidence.
 # More photos cannot cure these either: this family of models never derives a cutoff (getitune_fit.py, passGate).
 NO_CUTOFF_FAMILY = frozenset(("trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"))
-NO_VALID_CUTOFF = NO_CUTOFF_FAMILY | {"no_training_pass_cutoff", "normal_label_changed", "label_added_after_training"}
+# An added defect holds the gate, but the model still scored the photo under its learned cutoff.
+UNSCORED = NO_CUTOFF_FAMILY | {"no_training_pass_cutoff", "normal_label_changed"}
+NO_VALID_CUTOFF = UNSCORED | {"label_added_after_training"}
 
 
 def project_normal_classes(classes: Iterable[str], state: dict, model_roles: Optional[Mapping[str, str]] = None) -> set:
@@ -178,7 +180,7 @@ def detection_pass_evidence(scores, threshold):
                 allowAutomaticPass=supported)
 
 
-def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT_REVIEW_THRESHOLD):
+def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT_REVIEW_THRESHOLD, split="val"):
     """Reconstruct serving verdicts, including overflow and the empty-result guard."""
     def summarize(threshold):
         floor = min(threshold, max(.3, threshold - .2))
@@ -205,6 +207,6 @@ def detection_validation_policy(rows, override, *, suspend=None, default=DEFAULT
     effective = default if override is None else override
     evidence, counts = summarize(effective)
     selected = counts if effective == default else summarize(default)[1]
-    return dict(split="val", selectedThreshold=default, effectiveThreshold=effective,
+    return dict(split=split, selectedThreshold=default, effectiveThreshold=effective,
                 source="server" if override is None else "project", selectedCounts=selected, counts=counts,
                 passEvidence=evidence, reason="empty_detection_validation_guard")

@@ -94,8 +94,10 @@ export function reviewClosing(
   tally: ReviewTally,
   inFlight: number,
   events: readonly DecisionEvent[],
+  checkedReject = false,
 ): boolean {
-  if (tally.mine > 0 || inFlight > 0 || !events.some((e) => e.delta <= 0)) return false;
+  if (tally.mine > 0 || inFlight > 0) return false;
+  if (!checkedReject && !events.some((e) => e.delta <= 0)) return false;
   if (run.reviewCount > tally.total) return false;
   const headline = runHeadline(run);
   if (headline === 'done' || headline === 'secondCheck') return true;

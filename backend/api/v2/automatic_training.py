@@ -1,5 +1,5 @@
 """Plan a bounded inspection search from training labels and the installed engines."""
-from . import anomaly, detection, store, training_options as options
+from . import anomaly, detection, splits, store, training_options as options
 from .verdict import project_normal_classes
 
 # What a classification compares its one-button training with. Each of them is a training of the EfficientNet model: the
@@ -90,12 +90,12 @@ def candidates(request, project, budget):
     assigned = routes._prepare_split(project, state, None)
     if task in ("detection", "segmentation"):
         reviewed = [(key, p) for key, p in sorted(photos.items()) if p.get("reviewed")]
-        detection.assign_splits(reviewed, assigned, masks=task == "segmentation")
+        detection.assign_state(state, reviewed, assigned, masks=task == "segmentation")
         labelled = [p for _, p in reviewed]
     else:
         labelled = [p for p in photos.values() if p.get("label")]
         if task == "anomaly":
-            for key, split in (assigned or anomaly.partitions(photos)).items():
+            for key, split in (assigned or anomaly.partitions(photos, splits.record(state), state=state)).items():
                 photos[key]["split"] = split
         else:
             store.assign_splits(state)
@@ -108,8 +108,7 @@ def candidates(request, project, budget):
     else:
         val_labels = {p["label"] for p in validation}
     # A repeated part or duplicate photo must not support a claim about a new group.
-    if any(len({photos[pid].get("split") for pid in group} - {None}) > 1
-           for group in anomaly.part_groups(photos)):
+    if splits.divided_groups({pid: p for pid, p in photos.items() if splits.takes_part(task, p)}, state):
         return []
     if len(val_labels) < 2 or not train:
         return []
@@ -201,7 +200,9 @@ def evaluation_rows(project, entry, *, splits=None):
         raise ApiV2Error(409, "manifest_integrity", "학습 입력 기록을 확인하십시오.")
     from .missed_evidence import flag
     # Recorded misses that left the project are scored by comparisons and re-evaluations, from their originals.
-    state = model_manifests.read(project, digest)["state"]
+    manifest = model_manifests.read(project, digest)
+    staged = manifest.get(model_manifests.PIXELS) == model_manifests.UPRIGHT
+    state = manifest["state"]
     region = state.get(inspection_region.APPLIED)
     photos = [p for p in state["photos"].values() if not flag(p, "carried")]
     if splits is None:
@@ -213,7 +214,7 @@ def evaluation_rows(project, entry, *, splits=None):
         path = source / store.photo_folder(photo) / photo["file"]
         there = path.resolve() == path and path.is_relative_to(source) and path.is_file()
         try:
-            changed = model_manifests.frozen_difference(project, photo, path, region) if there else "photo"
+            changed = model_manifests.frozen_difference(project, photo, path, region, staged=staged) if there else "photo"
         except (ValueError, TypeError, KeyError, AttributeError):
             raise ApiV2Error(409, "manifest_integrity", model_manifests.UNREADABLE_REGION) from None
         if changed:

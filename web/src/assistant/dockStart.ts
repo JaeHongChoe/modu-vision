@@ -1,6 +1,6 @@
 export const DOCK_KEY = 'mv-assistant-open';
 /** 이 너비보다 좁으면 패널이 본문 위에 막과 함께 겹친다. 저장한 열림 상태를 따르지 않고 늘 닫힌 채 연다. */
-const OVERLAY = 1180;
+const OVERLAY = 1367;
 
 /**
  * 화면을 처음 열 때 도우미 패널을 열어 둘지. 스스로 열리지 않는다: 사용자가 연 채로 둔 적이 있을 때만 연다.

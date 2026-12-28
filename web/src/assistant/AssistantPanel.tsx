@@ -172,6 +172,24 @@ export function AssistantPanel({
     return () => observer.disconnect();
   }, [state, active, pastOpen]);
 
+  useEffect(() => {
+    // 배경 막이 보일 때 Esc가 뒤쪽 사진의 검토나 편집을 끝내지 않게 한다.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !document.querySelector<HTMLElement>('.ap-scrim')?.offsetWidth)
+        return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      // 머리글은 막 위에 있다. 펴 둔 계정 메뉴에서 누른 Esc는 그 메뉴를 닫는다.
+      if (event.target instanceof Element && event.target.closest('.account-menu[open]')) return;
+      event.stopImmediatePropagation();
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      onClose();
+      document.querySelector<HTMLElement>('.assistant-toggle')?.focus();
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [onClose]);
+
   const pending = view && pendingRequest(view.timeline, view.state);
   const waiting = pending && !run.checkingRemoval ? 1 : 0;
   const trainingJob =
@@ -185,7 +203,7 @@ export function AssistantPanel({
 
   return (
     <>
-      {/* 1180 px 미만에서는 패널이 화면 위에 뜨므로 뒤를 가리는 막을 둔다. 누르면 닫힌다. */}
+      {/* 1366 px 이하에서는 패널이 화면 위에 뜨므로 뒤를 가리는 막을 둔다. 누르면 닫힌다. */}
       <div
         className={`ap-scrim${editorOpen ? ' over-editor' : ''}`}
         aria-hidden="true"

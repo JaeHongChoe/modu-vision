@@ -12,6 +12,9 @@ from backend.api.v2.verdict import detection_pass_evidence, detection_verdict
 from backend.engine.segmentation_geometry import components, run_mask
 
 
+REGION_MATCH_IOU = 0.1
+
+
 def compare(truth, pred, classes, confidence):
     t, targets = components(truth, classes)
     p, regions = components(pred, classes, confidence)
@@ -26,7 +29,7 @@ def compare(truth, pred, classes, confidence):
         i -= 1
         j -= 1
         iou = n / (targets[i]["area"] + regions[j]["area"] - n)
-        if iou >= 0.1:
+        if iou >= REGION_MATCH_IOU:
             candidates.append((iou, i, j))
     hits, used = set(), set()
     for _, i, j in sorted(candidates, reverse=True):
@@ -102,6 +105,15 @@ def overlay(mask, classes):
 
 
 def evaluate(root, recipe, cancelled, validation_only=False):
+    from .model_files import measuring
+    target = "validation-only.json" if validation_only else "segmentation-results.json"
+    with measuring(root, target) as written:
+        rows = _rows(root, recipe, cancelled, validation_only)
+        if rows is not None:
+            written(lambda: (root / target).write_text(json.dumps(rows), encoding="utf-8"))
+
+
+def _rows(root, recipe, cancelled, validation_only):
     from backend.api.v2.image_cache import save_mask
     from backend.api.v2.model_manifests import prove_inputs
 
@@ -123,8 +135,7 @@ def evaluate(root, recipe, cancelled, validation_only=False):
         rows.append(dict(inferenceSeconds=elapsed, photoId=pid, name=name, split=split, width=pred.shape[1],
                          height=pred.shape[0], maskClasses=recipe["classes"][1:],
                          predictionKey=key, **row))
-    target = "validation-only.json" if validation_only else "segmentation-results.json"
-    (root / target).write_text(json.dumps(rows), encoding="utf-8")
+    return rows
 
 
 def assessment(rows, threshold, *, suspend=None):

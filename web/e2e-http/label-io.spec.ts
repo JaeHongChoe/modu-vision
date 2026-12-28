@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Locator, type Page } from './late';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openTool } from '../e2e/home';
 import { listZip, readEntry } from '../src/domain/zip';
 import { api, backend, call, detectionImage, token, upload } from './site-helpers';

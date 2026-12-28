@@ -275,6 +275,10 @@ def test_apply_and_roll_back_a_calibration_through_the_api(server, monkeypatch, 
     assert before["goodRejected"] == 30 and after["goodRejected"] <= 2
     assert after["defectPassed"] == before["defectPassed"] == 0 and after["defectPassCandidates"] == 0
     assert after["personShare"] > before["personShare"]  # over-review is the price; it is stated
+    # The new cut-offs were fitted on these photos: figures only, no 95% range. What runs today keeps its range.
+    for gate in ("held", "opened"):
+        assert shown["before"][gate]["personShareLow"] is not None and shown["before"][gate]["personShareHigh"] is not None
+        assert shown["after"][gate]["personShareLow"] is None and shown["after"][gate]["personShareHigh"] is None
     assert shown["suggestRetrain"] and shown["retrainReason"] == "review_share"
 
     changed = dict(shown["proposed"], rejectCutoff=.7)
@@ -396,7 +400,9 @@ def test_calibration_cannot_convert_a_safety_stop_to_a_reversible_hold(
     shown = api.get(base).json()
     assert shown["ready"] and shown["rejectSafety"]["suspended"]
     assert shown["current"]["automaticReject"] and not shown["proposed"]["automaticReject"]
-    assert shown["before"] == shown["after"]
+    # Same cut-offs, same routing. Only the 95% range is left out of the fitted column.
+    figures = {gate: dict(routed, personShareLow=None, personShareHigh=None) for gate, routed in shown["before"].items()}
+    assert figures == shown["after"]
     assert not shown["changed"] and not shown["canApply"]
     refused = api.post(base, json=_approval(shown, "불합격을 다시 시작할 근거 없음"))
     assert refused.status_code == 409 and refused.json()["code"] == "calibration_unchanged"
@@ -687,7 +693,7 @@ def test_the_forecast_counts_no_reject_while_automatic_rejection_is_held(monkeyp
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: (dict(split="test"), None, None, dict(automaticPassSuspended=True), rows, True))
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda project: None)
-    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(defects=1, missed=0))
+    monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(cal, "project_reject_hold", lambda *_: hold)
     # the hold is applied before any task-specific part; a detection project keeps this free of a project folder

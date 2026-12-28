@@ -13,6 +13,7 @@ import {
   useCanAdminister,
   useInspectionFolders,
   useInspections,
+  useUnreadableInspections,
   useStartInspection,
   type InspectionArchiveFilter,
   type InspectionRun,
@@ -62,6 +63,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const runs = useInspections(project.id);
   const [filter, setFilter] = useState<InspectionArchiveFilter>('available');
   const listing = useInspections(project.id, filter);
+  const unreadable = useUnreadableInspections(project.id, filter);
   const model = useModelGate(project);
   const start = useStartInspection(project.id, model.choice);
   // 기본은 내 컴퓨터의 사진이다. 서버 폴더는 사용자가 직접 고른다 (모르는 사이 서버의 다른 사진을 검사하지 않게).
@@ -162,25 +164,26 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
         <ErrorBlock message={M.runsFailed} onRetry={() => void listing.refetch()} />
       )}
       {!model.blocked && hasModel && active && (
-        <WarningBox
-          tone="info"
-          title={[runSource(active), RS.runIdTitle(formatShortId(active.id))]
-            .filter(Boolean)
-            .join(' · ')}
-          body={[
-            runStateText(active),
-            active.watch
+        <div className="warn info running-inspection">
+          <b>
+            <span title={runSource(active) ?? undefined}>{runSource(active)}</span>
+            {RS.runIdTitle(formatShortId(active.id))}
+          </b>
+          <p>
+            {runStateText(active)} ·{' '}
+            {active.watch
               ? watchHistory.processed(active.processed)
-              : M.runProgress(active.processed, active.total),
-          ].join(' · ')}
-        >
-          <Button
-            size="sm"
-            onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
-          >
-            {M.runOpen}
-          </Button>
-        </WarningBox>
+              : M.runProgress(active.processed, active.total)}
+          </p>
+          <div className="acts">
+            <Button
+              size="sm"
+              onClick={() => navigate(`/p/${project.id}/operate/inspect/${active.id}`)}
+            >
+              {M.runOpen}
+            </Button>
+          </div>
+        </div>
       )}
       {model.blocked ? (
         <ModelInputHold project={project} />
@@ -450,19 +453,27 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             onRetry={() => void listing.refetch()}
           />
         )}
-        {!listing.isError && listing.data && listing.data.length === 0 && (
-          <p className="muted">
-            {filter !== 'available'
-              ? M.runsEmptyFiltered
-              : project.unlinkedInspections
-                ? M.runsUnlinked
-                : project.reached.includes('result') || hasModel
-                  ? M.runsEmptyAvailable
-                  : M.runsEmpty}
-          </p>
-        )}
-        {!listing.isError && listing.data && listing.data.length > 0 && (
+        {!listing.isError &&
+          listing.data &&
+          listing.data.length === 0 &&
+          unreadable.length === 0 && (
+            <p className="muted">
+              {filter !== 'available'
+                ? M.runsEmptyFiltered
+                : project.unlinkedInspections
+                  ? M.runsUnlinked
+                  : project.reached.includes('result') || hasModel
+                    ? M.runsEmptyAvailable
+                    : M.runsEmpty}
+            </p>
+          )}
+        {!listing.isError && listing.data && (listing.data.length > 0 || unreadable.length > 0) && (
           <ul className="run-list">
+            {unreadable.map((id) => (
+              <li className="warn" key={id}>
+                {M.unreadableRun(formatShortId(id))}
+              </li>
+            ))}
             {listing.data.map((r) => (
               <RunItem
                 key={r.id}

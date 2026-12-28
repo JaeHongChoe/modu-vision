@@ -126,8 +126,8 @@ test('분할: 마스크 편집', async ({ page }) => {
   await shot(page, 'mask');
 });
 
-test.describe('편집기: 1366×768에서 도우미 창을 열어 양옆 칸이 접힌 마스크 편집기', () => {
-  test.use({ viewport: { width: 1366, height: 768 } });
+test.describe('편집기: 1367×768에서 도우미 창을 열어 양옆 칸이 접힌 마스크 편집기', () => {
+  test.use({ viewport: { width: 1367, height: 768 } });
   test('편집기: 접힌 양옆 칸', async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
     await page.goto('/?fake=fast&assistant=idle');
@@ -386,7 +386,7 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
     { timeout: 15_000 },
   );
   // 판정별 복사를 마친 줄
-  await page.locator('summary', { hasText: '보관 · 보고서 · 결과 저장' }).click();
+  await page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' }).click();
   await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await page.getByRole('button', { name: '복사', exact: true }).click();
   const outputs = page.locator('.outputs');

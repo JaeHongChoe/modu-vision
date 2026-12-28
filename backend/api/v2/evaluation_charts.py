@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 
-from . import inspection, inspection_region, missed_evidence, model_manifests, response_models as output, routes, store, stored_results, verdict
+from . import inspection, evaluation_orientation, inspection_region, missed_evidence, model_manifests, response_models as output, routes, store, stored_results, verdict
 from .errors import ApiV2Error
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}")
@@ -98,7 +98,9 @@ class EvaluationCharts(BaseModel):
     modelId: str
     preview: ThresholdPreview | None
     previewUnavailable: Literal["unsupported_task", "unsupported_model", "no_normal_label", "normal_label_changed",
-                                "no_validation_scores", "results_unreadable"] | None
+                                "no_validation_scores", "results_unreadable", "evaluation_not_upright"] | None
+    evaluationOrientation: evaluation_orientation.EvaluationRequired | None = None
+    """Set with ``evaluation_not_upright``: no count at any threshold is given from the stored scores."""
     confusion: ConfusionPhotos | None
     photos: dict[str, PhotoRef]
 
@@ -296,7 +298,10 @@ def charts(request, project, model_id):
     # The photo pages are not read: the labels that name the normal class are the recorded ones and those in use.
     state = store.without_photos(state, counts)
     photos = _Photos(project, model_id, entry)
-    if project["task"] == "classification":
+    again = evaluation_orientation.direction_required(project, model_id, entry)
+    if again:
+        preview, missing = None, "evaluation_not_upright"
+    elif project["task"] == "classification":
         preview, missing = missed_evidence.or_unknown(
             project, model_id, lambda: _classification(project, model_id, entry, state, photos), (None, "results_unreadable"))
     elif project["task"] == "detection":
@@ -324,7 +329,7 @@ def charts(request, project, model_id):
                     counts["rejected"] = 0
     confusion = _confusion(entry, photos) if project["task"] == "classification" else None
     return dict(modelId=model_id, preview=preview, previewUnavailable=None if preview else missing,
-                confusion=confusion, photos=photos.refs)
+                confusion=confusion, photos=photos.refs, **({"evaluationOrientation": again} if again else {}))
 
 
 @router.get("/evaluation-charts", openapi_extra=policy("read"), responses=output.json_response(EvaluationCharts)

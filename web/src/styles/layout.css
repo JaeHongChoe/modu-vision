@@ -361,6 +361,8 @@ a.brand:focus-visible .proj-full {
 .form-error {
   color: var(--fail);
   font-size: var(--fs-sm);
+  /* 창 안으로 옮길 때 가장자리에서 소수점 픽셀만큼 잘리거나 고정된 머리글에 가리지 않게 한다 */
+  scroll-margin-block: calc(var(--header-h) + var(--s-2)) var(--s-2);
 }
 .form-ok {
   color: var(--pass);

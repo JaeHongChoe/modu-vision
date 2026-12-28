@@ -96,7 +96,7 @@ def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeyp
 
     root = Path(__file__).parents[2]
     kinds = alert_retries.ALERT_KINDS
-    assert {'certificate_ending', 'model_files_changed', 'passes_changed'} <= kinds
+    assert {'inspection_on_cpu', 'certificate_ending', 'model_files_changed', 'passes_changed'} <= kinds
     assert kinds == unread_notices.ALERT_KINDS == alert_mail.MAIL_ALERTS
     assert kinds == set(alert_mail.ACTIONS) == set(alert_mail.TITLES) - {'test'}
     manual = (root / 'docs/manual/administrator.md').read_text(encoding='utf-8').split('### 메일 알림', 1)[-1]
@@ -117,3 +117,21 @@ def test_every_operating_notice_has_a_body_mail_and_page_names(tmp_path, monkeyp
         assert NUMBER + '/p/project/' in mail.get_content(), kind
         for page in pages:
             assert f"{kind}: '{title}'" in page, kind
+
+
+def test_cpu_fallback_is_queued_once_per_change(tmp_path, monkeypatch):
+    from backend.api.v2 import operations_status as status
+    monkeypatch.setattr(status.store, "v2_dir", lambda project: tmp_path)
+    monkeypatch.setattr(status, "status", lambda *a, **kw: dict(storageIssues=[], watches=[], lineKeys=[]))
+    monkeypatch.setattr(status.alert_retries, "webhook_enabled", lambda db: True)
+    monkeypatch.setattr(status.server_certificate, "alerts", lambda *a: {})
+    with decision_records.connection(tmp_path) as db:
+        db.execute("insert into mes.mail_route(id,recipients) values(1,'[]')")
+    for at in ("first", "first", None, "second"):
+        monkeypatch.setattr(status.inspection_device, "fallback", lambda: at and dict(since=at, message="CPU"))
+        status.queue_alerts({"id": "p"})
+    with decision_records.connection(tmp_path) as db:
+        for table in ("outbox", "mail_outbox"):
+            assert [json.loads(body)["time"] for body, in db.execute(
+                f"select body from mes.{table} where json_extract(body,'$.type')='inspection_on_cpu' order by id"
+            )] == ["first", "second"]

@@ -1,5 +1,5 @@
 import { resultInspection } from '../e2e/result-actions';
-import type { ModelResultsResponse, ModelsResponse } from '../src/api/generated';
+import type { ModelResultsResponse, ModelsResponse, RoutingForecast } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
 import type { AnomalyResults } from '../src/api/anomaly';
 import { spawnSync } from 'node:child_process';
@@ -22,8 +22,9 @@ import type {
   DetectionPhoto,
   DetectionCounts,
 } from '../src/api/http/serverTypes';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { partImage, png, writeFolder } from './images';
+import { waitForMarks } from './label-photos';
 import { chooseTask, openMoreTasks } from '../e2e/home';
 import {
   answerNormal,
@@ -209,7 +210,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     total: number;
     usedForSelection: boolean;
     mistakes: unknown[];
-    evaluationFacts: { defects: number; missed: number } | null;
+    evaluationFacts: { defects: number; missed: number; misclassifiedDefects?: number } | null;
   }>(`/projects/${projectId}/models/${project.latestModelId}/results`);
   expect(ev.total).toBeGreaterThan(0);
   const h1 = page.getByRole('heading', { level: 1 });
@@ -218,14 +219,30 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     ? `검증 불량 ${ev.evaluationFacts.defects}장 중 ${ev.evaluationFacts.missed}장 놓침`
     : `검증 사진 ${ev.total}장 중 ${ev.correct}장 정답`;
   await expect(h1).toContainText(headline);
-  await expect(page.locator('.score')).not.toContainText('%');
-  await expect(page.locator('.score')).toContainText(`${ev.correct} / ${ev.total}`);
+  const { modelUse } = await api<RoutingForecast>(
+    `/projects/${projectId}/models/${project.latestModelId}/routing-forecast`,
+  );
+  // 작은 평가의 정확도는 감추되 놓침이 없을 때의 상한은 큰 숫자 옆에 표시한다.
+  const score = page.locator('.score');
+  const bound = modelUse?.bound;
+  const facts = ev.evaluationFacts;
+  if (bound && facts?.missed === 0 && facts.defects === modelUse?.defects)
+    await expect(
+      score
+        .locator(facts.misclassifiedDefects ? '.cap' : '.num .score-bound')
+        .filter({ hasText: bound }),
+    ).toHaveCount(1);
+  expect((await score.textContent())?.replace(bound ?? '', '')).not.toContain('%');
+  await expect(score).toContainText(`${ev.correct} / ${ev.total}`);
   if (ev.usedForSelection)
     await expect(page.locator('.advice')).toContainText('시험 성적이 아닙니다');
   await expect(page.locator('.wrong')).toHaveCount(ev.mistakes.length);
   await expect(page.getByText('이름표 의심')).toHaveCount(0);
   await expect(page.locator('.wrong .ph svg')).toHaveCount(0); // 사진 위의 빨간 표시는 없다
-  await expect(await resultInspection(page)).toBeEnabled();
+  if (modelUse?.code === 'not_usable') {
+    const bar = page.locator('.usebar');
+    await expect(bar.getByRole('button', { name: '고급 학습으로 다시 학습' })).toBeEnabled();
+  } else await expect(await resultInspection(page)).toBeEnabled();
 
   // 새 사진 한 장 판정 (끌어다 놓기)
   await dropImage(page, 9001, true);
@@ -532,7 +549,11 @@ test('사진 빼기·중복 정리·이름표 만들기·이름 바꾸기·지�
   await expect(page.getByText('중복 사진 1쌍')).toBeVisible();
   await expect(bin(page, '정상').getByText('7장', { exact: true })).toBeVisible();
   await shot(page, '2-data-duplicates');
-  await page.getByRole('button', { name: '중복 사진 삭제' }).click();
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const shortcut = page.locator('.footdock').getByRole('button', { name: '중복 확인' });
+  await expect(page.locator('.footdock')).toContainText('중복 1쌍');
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await shortcut.click();
   await page.getByRole('button', { name: '사본 1장 삭제' }).click();
   const duplicateDialog = page.getByRole('alertdialog');
   await expect(duplicateDialog).toContainText('복구할 수 없습니다');
@@ -1124,10 +1145,12 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   await expect(button('찍힘')).toHaveCount(0);
 
   for (let i = 0; i < 10; i++) {
+    // 사진이 화면에 나온 뒤 0.4초가 지나기 전의 누름과 0.5초 안의 두 번째 클릭은 받지 않는다.
+    await expect(stage).toHaveAccessibleName(new RegExp('^' + samples[i]!.name));
+    await expect(stage).toHaveAttribute('aria-busy', 'false');
+    await page.waitForTimeout(800);
     await button('불량 없음').click();
     await expect(page.getByText(`확인한 사진 ${i + 1} / 12`)).toBeVisible();
-    // 같은 단추를 0.5초 안에 다시 누르면 두 번 클릭이고, 두 번 클릭은 한 장만 확인한다.
-    await page.waitForTimeout(600);
   }
   await expect(
     page.getByText('학습하려면 확인한 사진 중 불량 박스가 있는 사진이 한 장 이상 필요합니다.'),
@@ -1219,7 +1242,9 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   for (let i = 1; i < 8; i++) await draw(i);
   for (const name of samples.slice(10).map((s) => s.name)) {
     await page.getByRole('button', { name, exact: true }).click();
-    await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+    await expect(stage).toHaveAccessibleName(new RegExp('^' + name));
+    await expect(stage).toHaveAttribute('aria-busy', 'false');
+    await waitForMarks(page); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
     await button('불량 없음').click();
     await expect(page.getByRole('button', { name: `${name}, 확인됨`, exact: true })).toBeVisible();
   }
@@ -1275,14 +1300,12 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   await expect(page.getByTestId('dense-reading')).toContainText(
     `불량 ${objects}곳 중 ${counts.found}곳`,
   );
-  // 위치를 놓친 경고가 제목을 차지할 때만 학습 방식을 아래에 따로 표시한다.
+  // 위치를 놓친 경고가 제목을 차지할 때만 학습 방식을 아래에 따로 표시한다. 서버가 찾은 위치가 적다고 한 때(few_located)이고,
+  // 찾은 사진의 비율만 낮은 때(few_photos)에는 제목이 학습 방식을 말한다. operatingEvidence.reason은 둘을 나누지 않는다.
   const heading = page.locator('.verdict-hero').getByRole('heading', { level: 1 });
   const trainingCause = '서버 설정에서 사전 학습이 꺼져 있어 처음부터 학습';
   const reading = page.getByTestId('dense-reading');
-  if (
-    (objects > 0 && counts.found === 0) ||
-    ev.operatingEvidence?.reason === 'insufficient_localization'
-  ) {
+  if ((objects > 0 && counts.found === 0) || ev.inspectionRefusal?.reason === 'few_located') {
     await expect(heading).toHaveText(
       counts.found === 0
         ? `모델이 검증 사진의 불량 ${objects}곳 중 하나도 찾지 못했습니다`

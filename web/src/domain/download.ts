@@ -1,3 +1,5 @@
+import { siteFileStamp } from './siteTime';
+
 /** 받은 내용을 브라우저의 파일로 내려받게 한다. */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -37,11 +39,8 @@ export function exportFileName(
       .trim()
       .slice(0, 80);
   const when = at ? new Date(at) : null;
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const stamp =
-    when && !Number.isNaN(when.getTime())
-      ? `_${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}_${pad(when.getHours())}${pad(when.getMinutes())}`
-      : '';
+  // 파일 안의 날짜와 이름의 날짜가 같도록 현장 시간대를 쓴다.
+  const stamp = when && !Number.isNaN(when.getTime()) ? `_${siteFileStamp(when)}` : '';
   // 긴 한글 이름이 문서 번호, 시각이나 확장자를 밀어내지 않도록 앞부분만 줄인다.
   const tail = `_${safe(kind)}${stamp}.${ext.replace(/^\./, '')}`;
   const encoder = new TextEncoder();

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Api, Project } from '../../api';
 import { ApiProvider } from '../../api/context';
 import { keys } from '../../api/hooks';
-import { overview as M } from '../../messages.operation';
+import { operation, overview as M } from '../../messages.operation';
 import { todayFigures as T } from '../../messages.sfAdmin';
 import { OperationOverview } from './OperationOverview';
 
@@ -92,7 +92,7 @@ function render({
 
 describe('운영 현황', () => {
   it.each([
-    ['no_field_gate', '다시 학습하십시오'],
+    ['no_field_gate', '자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오'],
     ['more_than_two_labels', '이 버전에서는 합격 후보를 모두 사람이 확인합니다'],
   ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
     const html = render({ active: 'm1', limit });
@@ -136,4 +136,14 @@ describe('운영 현황', () => {
     expect(plain).toContain(`<div><b>3장</b><span>${T.operating}</span></div>`);
     expect(plain).not.toContain(T.trial);
   });
+});
+
+it('라인 재검의 범위와 복구 절차, 양품 확신도 기준을 구체적으로 표시한다', () => {
+  expect(M.todo.line(6)).toBe('라인 재검 기록 전체 6건');
+  expect(M.todo.linePhotos(5)).toBe('라인 재검 5장');
+  expect(M.passCopy.unread(null)).toContain('관리자 안내 → 백업과 다른 경로·서버로 복구');
+  expect(operation.dialog.passCutoff('100%')).toContain(
+    '100%는 합격 후보가 되기 위한 최소 양품 확신도',
+  );
+  expect(operation.dialog.passCutoff('100%')).toContain('합격 후보도 사람이 확인합니다');
 });

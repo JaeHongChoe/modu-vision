@@ -66,6 +66,7 @@ export interface InspectionPace {
 }
 
 export interface InspectionRun {
+  uncheckedRejects?: InspectionStatus['uncheckedRejects'];
   /** 실시간 검사는 가장 최근 묶음에 적용한 규칙입니다. 각 사진은 자신의 접수 시점을 따릅니다. */
   appliedRegion?: AppliedInspectionRegion | null;
   /** 결과를 지금 저장할 수 없어 기다린다. 저장할 수 있게 되면 서버가 이어서 한다. */
@@ -318,6 +319,11 @@ export interface InspectionRow extends AnomalyThresholds {
    * 되돌리기, 이견 정리, 영역 확인, 합격에 대한 동의는 거절한다(record_unmatched).
    */
   rejectOnly?: boolean;
+  /**
+   * 모델이 재검으로 보낸 사진의 확정을 되돌려 다시 모델의 재검이 되었다. 다른 재검에는 없고, 첫 판정을 가린
+   * 사람에게는 되돌린 것인지 알리지 않는다.
+   */
+  undoneToRecheck?: boolean | null;
   /**
    * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
    * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.

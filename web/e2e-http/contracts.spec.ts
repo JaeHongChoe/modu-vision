@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { partImage } from './images';
 import type { ManifestEvaluation, PhotoResponse } from '../src/api/generated';
 import {
@@ -176,7 +176,9 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   const changeNotice = page.locator('.training-history-note');
   await expect(changeNotice).toContainText('학습 후 사진 2장의 이름표나 파일이 바뀌었습니다.');
   await expect(page.locator('.verdict-hero .eyebrow')).toContainText('학습 당시 이름표');
-  await expect(page.locator('.verdict-hero .score .cap')).toContainText('학습 당시 이름표');
+  await expect(page.locator('.verdict-hero .score .cap').first()).toContainText(
+    '학습 당시 검사 영역과 이름표',
+  );
   await expect(page.getByRole('heading', { name: /학습 당시 이름표 · 오판정 사진/ })).toBeVisible();
   await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await bar.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();

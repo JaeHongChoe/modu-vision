@@ -1,5 +1,6 @@
+import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { JudgeError } from './JudgeError';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { overview } from '../../messages.operation';
 import { permission } from '../../messages.access';
@@ -72,6 +73,7 @@ export function AnomalyReview({
   partial?: boolean;
 }) {
   usePageTitle(app.steps.result, project.name);
+  const pinned = useNamedModel();
   const { fmt, digits } = useAnomalyScore(facts);
   // 근거는 지금 목표로 다시 판단한 프로젝트의 값을 쓴다 (같은 모델일 때). 결과의 값은 학습 때 목표의 것이다.
   // 결과의 운영 근거(요청한 모델 + 지금 목표)가 있으면 그것을 쓴다. 이전 서버는 같은 모델일 때 프로젝트의 값.
@@ -119,7 +121,7 @@ export function AnomalyReview({
           }) ?? partBound(evidence),
         )}
       />
-      {evidence ? (
+      {pinned ? null : evidence ? (
         <PassEvidencePanel
           project={project}
           evidence={evidence}
@@ -130,21 +132,24 @@ export function AnomalyReview({
       ) : (
         <AutoOkNotice project={project} facts={facts} fmt={fmt} />
       )}
+      <StoredEvidenceNotice project={project} />
       <Fold summary={M.detailFold}>
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
         <div className="s4-grid">
           <AnomalyPhotos projectId={project.id} facts={facts} fmt={fmt} />
-          <div className="s4-side">
-            <ThresholdCard
-              key={`${facts.modelId}:${facts.threshold}`}
-              project={project}
-              facts={facts}
-              digits={digits}
-            />
-            <AnomalyJudge project={project} fmt={fmt} />
-          </div>
+          {!pinned && (
+            <div className="s4-side">
+              <ThresholdCard
+                key={`${facts.modelId}:${facts.threshold}`}
+                project={project}
+                facts={facts}
+                digits={digits}
+              />
+              <AnomalyJudge project={project} fmt={fmt} />
+            </div>
+          )}
         </div>
       </Fold>
       <ApplyBar
@@ -455,6 +460,7 @@ function AnomalyPhotos({
   facts: AnomalyResults;
   fmt: (n: number) => string;
 }) {
+  const pinned = useNamedModel();
   const { latest } = useLabelRequests(projectId);
   const groups = groupAnomalyPhotos(facts.photos, facts.threshold);
   const flat = groups.flatMap((g) => g.items);
@@ -504,11 +510,13 @@ function AnomalyPhotos({
           caption={() => <PhotoFacts p={row} fmt={fmt} threshold={facts.threshold} inline />}
           controls={() => (
             <>
-              <PhotoLabelRequest
-                projectId={projectId}
-                photoId={row.photoId}
-                mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
-              />
+              {!pinned && (
+                <PhotoLabelRequest
+                  projectId={projectId}
+                  photoId={row.photoId}
+                  mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
+                />
+              )}
               {row.heatmapUrl && (
                 <HeatmapControls
                   overlay={overlay}

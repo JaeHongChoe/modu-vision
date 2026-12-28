@@ -1,7 +1,7 @@
 import { fieldCapture } from './field-capture';
 import { partImage } from './images';
 import type { InspectionPhoto, FieldSummary } from '../src/api/generated';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { api, shot, call, upload, trainFast, until } from './site-helpers';
 import { designate } from '../e2e/designate';
 

@@ -1,9 +1,12 @@
+import { useNamedModel } from './useResultModel';
+import { operatingStep } from './ModelUse';
 import { useNavigate } from 'react-router-dom';
 import { useApi, useCapabilities, useProject, type Project } from '../../api';
 import { enhancement as EM } from '../../messages.enhancement';
 import { ModelNote } from './ModelNote';
 import { Button } from '../../components/Button';
 import { apply as M, common, missCounts as MC } from '../../messages';
+import { record } from '../../messages.record';
 import { applyBar as AB } from '../../messages.review';
 import { inspectionNeedsPretrained, weak as W } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
@@ -45,35 +48,43 @@ export function ApplyBar({
   /** 놓친 불량 수의 단위. 제목과 같다 */
   unit?: string;
 }) {
+  const pinned = useNamedModel();
   const hasSite = Boolean(useApi().site);
   const project = useProject(projectId).data;
   const navigate = useNavigate();
   const caps = useCapabilities();
   const forecast = useRoutingForecast(
     projectId,
-    sorting ? null : (project?.activeModelId ?? project?.latestModelId),
+    sorting || pinned ? null : (project?.activeModelId ?? project?.latestModelId),
   );
   const checking = forecast.isFetching || forecast.isError;
   const changed = !sorting && (forecast.data?.regionMismatch || forecast.data?.regionHold);
   const measured = forecast.data?.regionEvaluation;
   const hold = forecast.data?.regionHold;
+  const orientation = !sorting && !measured ? forecast.data?.evaluationOrientation : null;
   const errors = evaluationFacts?.misclassifiedDefects;
   const missedSome = checking
     ? false
-    : changed
+    : changed || orientation
       ? (measured?.missed ?? 0) > 0
       : missed !== undefined && missed > 0;
   const block = inspectionBlock(reading);
   const forbidden = block !== null;
+  const use =
+    !checking && !forbidden && !changed && !project?.modelFilesChangedAt
+      ? forecast.data?.modelUse
+      : null;
+  const designated = Boolean(use && project?.activeModelId);
   const improving = improveFirst({
     designated: Boolean(project?.activeModelId),
     forbidden,
-    quiet,
-    missed: missedSome,
+    quiet: use ? false : quiet,
+    missed: use ? use.code === 'misses' : missedSome,
     recordedMissed: missed !== undefined && missed > 0,
     checking,
   });
   const needsPretrained = usePretrainedNeedsText(inspectionNeedsPretrained);
+  if (pinned) return null;
   const lead = forbidden
     ? block === 'pretrainedFile'
       ? needsPretrained
@@ -82,24 +93,26 @@ export function ApplyBar({
       ? operation.sorting.use
       : checking
         ? region.status.checkArea
-        : changed
-          ? hold
-            ? region.status.hold[hold]
-            : region.status.checkPass
-          : errors && missed === 0
-            ? classReview.reviewed
-            : missedSome
-              ? AB.missedShort(missed!, unit)
-              : unverified
-                ? AB.unverifiedLead
-                : held
-                  ? AB.heldLead
-                  : missed === 0
-                    ? AB.cleanLead
-                    : M.readyLead;
+        : orientation
+          ? record.reevaluateWhy(orientation)
+          : changed
+            ? hold
+              ? region.status.hold[hold]
+              : region.status.checkPass
+            : errors && missed === 0
+              ? classReview.reviewed
+              : missedSome
+                ? AB.missedShort(missed!, unit)
+                : unverified
+                  ? AB.unverifiedLead
+                  : held
+                    ? AB.heldLead
+                    : missed === 0
+                      ? AB.cleanLead
+                      : M.readyLead;
   const inspect = (
     <Button
-      variant={missedSome || improving || quiet ? 'default' : 'primary'}
+      variant={improving || (!designated && (quiet || missedSome)) ? 'default' : 'primary'}
       size="big"
       disabled={!caps.inspection}
       onClick={() => navigate(`/p/${projectId}/operate/inspect`)}
@@ -108,14 +121,22 @@ export function ApplyBar({
     </Button>
   );
   // 검사 금지 모델: 검사·지정이 아니라 모델 개선으로 이끈다 (맨 위 판단 요약의 모델 개선과 같은 첫 행동)
-  const improve = (
+  const advanced =
+    forecast.data?.modelUse?.code === 'not_usable' ||
+    !!forecast.data?.modelUse?.wrongClasses.length ||
+    (!!reading?.pretrained && reading.pretrained !== 'used');
+  const improve = advanced ? (
+    <Button variant="primary" size="big" onClick={() => navigate(`/p/${projectId}/train/advanced`)}>
+      {R2.decision.improveAdvanced}
+    </Button>
+  ) : (
     <Button variant="primary" size="big" onClick={() => navigate(`/p/${projectId}/data`)}>
       {R2.decision.improveAdd}
     </Button>
   );
   const retrain = (
     <Button
-      variant={quiet ? 'default' : 'primary'}
+      variant={quiet && !use ? 'default' : 'primary'}
       size="big"
       onClick={() => navigate(`/p/${projectId}/data`)}
     >
@@ -144,7 +165,17 @@ export function ApplyBar({
         ) : !sorting && forecast.data?.holdReason === 'normal_label_changed' ? (
           <p className="small">{labelChanged}</p>
         ) : null}
-        {checking || changed ? (
+        {orientation && !checking ? (
+          <p className="small" data-testid="readiness-orientation">
+            <strong>{record.reevaluateFirst(orientation)}</strong>
+            {missed !== undefined && (
+              <>
+                {' · '}
+                {record.earlierRecord} · {AB.missedFigure(missed)}
+              </>
+            )}
+          </p>
+        ) : checking || changed ? (
           <p className="small" data-testid="readiness-region">
             {project?.activeModelId && <>{AB.current} · </>}
             {checking ? (
@@ -185,7 +216,7 @@ export function ApplyBar({
             </>
           )
         )}
-        {!checking && !changed && !!evaluationFacts?.missedLocations && (
+        {!checking && !changed && !orientation && !!evaluationFacts?.missedLocations && (
           <p className="small muted">{MC.locationsNote}</p>
         )}
         {project && (
@@ -195,24 +226,39 @@ export function ApplyBar({
             record
             pretrainedBlocked={block === 'pretrainedFile'}
             readiness={{
-              lead,
+              lead: use && use.code !== 'usable' ? use.sentence : lead,
+              operatingStep: designated && use ? operatingStep(use) : undefined,
               caution:
-                checking || !!hold || sorting || missedSome || held || unverified || forbidden,
+                checking ||
+                !!hold ||
+                sorting ||
+                missedSome ||
+                held ||
+                unverified ||
+                forbidden ||
+                advanced ||
+                use?.code === 'too_few',
               forbidden,
-              action: forbidden ? (
-                block === 'pretrainedFile' ? (
-                  <PretrainedAdminLink button />
-                ) : (
+              action:
+                advanced && block !== 'pretrainedFile' ? (
                   improve
-                )
-              ) : improving ? (
-                retrain
-              ) : (
-                inspect
-              ),
+                ) : forbidden ? (
+                  block === 'pretrainedFile' ? (
+                    <PretrainedAdminLink button />
+                  ) : (
+                    improve
+                  )
+                ) : improving ? (
+                  retrain
+                ) : (
+                  inspect
+                ),
               secondary: improving ? inspect : null,
             }}
           />
+        )}
+        {unverified && use && use.code !== 'usable' && (
+          <p className="small warn-text">{AB.unverifiedLead}</p>
         )}
       </div>
     </div>

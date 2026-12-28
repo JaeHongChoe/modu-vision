@@ -131,7 +131,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     root = inspection.home(project) / run_id
     root.mkdir(parents=True)
     policy = {"normalLabel": "정상", "reviewThreshold": .4, "automaticPassSuspended": False,
-              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 31, "missed": 0}}}
+              "passCriterion": {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 31, "missed": 0}}}
     with inspection.connection(root) as db:
         db.execute("create table run(spec text)")
         db.execute("insert into run values(?)", (json.dumps(dict(modelId=model_id, policy=policy,
@@ -156,7 +156,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     html, workbook, sheets = files(api, api.post(prefix + f"/inspections/{run_id}/reports"))
     page = cover_part(html)
     kpi = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', page))
-    assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "과검출 정정": "0장", "확인 없이 자동 합격": "1장"}
+    assert kpi == {"놓친 불량 정정": "1장", "재검률": "50.0%", "모델 판단과 다르게 합격": "0장", "확인 없이 자동 합격": "1장"}
     assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in page
     assert "자동 판정 재검 2장 / 처리 4장 · 확인 대기 1장" in sheets
     # The photo a person settled still counts as sent to review, and no longer as waiting.
@@ -164,6 +164,10 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     assert "|처음 재검|2|확인 대기|1|" in text and "현재 재검" not in text
     # The live count is kept in SQL beside the settle paths; it must stay the report's 확인 대기.
     assert inspection.status(root, project=project)["reviewCount"] == 1
+    with inspection.connection(root) as db:
+        db.execute("update photos set result=? where id=4", (json.dumps(dict(verdict="NG")),))
+        db.commit()
+    assert inspection.status(root, project=project, detail=True)["uncheckedRejects"] == dict(first=4, count=1)
     assert "미처리 1장" not in page
     assert f"번호 {model_id[:6]}" in page and f"번호 {model_id[:6]}" in sheets
     assert "None" not in page
@@ -299,7 +303,7 @@ def test_chart_svg_escapes_labels_and_keeps_axis_for_empty_data():
 
 
 def test_evidence_chart_marks_the_requirement_and_shows_misses():
-    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"defects": 15, "missed": 1}},
+    chart = rc.evidence_chart({"minimumDefects": 30, "facts": {"split": "test", "defects": 15, "missed": 1}},
                               {"independentDefects": 50, "independentMisses": 0, "additionalZeroMissDefectsNeeded": 47})
     svg = rc.chart_svg(chart, 2)
     assert chart.percent_axis and svg.count('class="mark"') == 2
@@ -334,7 +338,7 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
         minimum = misses + needed(misses, misses, target)
         evidence = dict(independentDefects=defects, independentMisses=misses, missRateTarget=target,
                         additionalZeroMissDefectsNeeded=needed(misses, defects, target))
-        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(defects=79, missed=0)), evidence)
+        chart = rc.evidence_chart(dict(minimumDefects=30, facts=dict(split="test", defects=79, missed=0)), evidence)
         assert minimum < defects and chart.bars[1].scale == minimum
         svg = rc.chart_svg(chart, 1)
         assert f"194 / {minimum}개" in svg
@@ -552,7 +556,7 @@ def test_spreadsheet_distinguishes_saved_cutoff_from_missing_pass_evidence(named
 def test_model_cover_counts_missed_defects_and_never_claims_pass_when_held(named):
     rows = ([dict(defective=True, verdict="OK")] * 2 + [dict(defective=True, verdict="NG")] * 8
             + [dict(defective=False, verdict="OK")] * 9 + [dict(defective=False, verdict="REVIEW")])
-    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"defects": 40, "missed": 0}}
+    criterion = {"rule": "stored_evaluation", "minimumDefects": 30, "facts": {"split": "test", "defects": 40, "missed": 0}}
     cover = model_cover(rows, policy={"automaticPassSuspended": True, "passCriterion": criterion},
                         evidence={"status": "open"})
     kpi = {k.label: k for k in cover.kpis}
@@ -755,3 +759,31 @@ def test_current_photo_edits_and_original_scores_remain_distinct_in_model_export
             record, = csv.DictReader(stream)
         assert record["판정 집계 범위"] == "학습 당시 이름표"
         assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+
+
+def test_held_passes_opposing_passes_and_trial_signature():
+    def page(trial, *rows):
+        return rc.inspection_cover(
+            project=PROJECT, spec=dict(modelId="m1", trial=trial), entry={}, photos=list(rows), reviewers=[],
+            started="", ended="", generated="", document="", person=str, zone=None, current={}, title="검사 보고서")
+
+    held = dict(id=1, processed=True, first="REVIEW", automatic="OK", final="NG", override="NG", heldMiss=True)
+    opposing = dict(id=7, processed=True, first="NG", automatic="NG", final="OK", override="OK")
+    returned = dict(id=8, processed=True, first="OK", automatic="OK", final="REVIEW", override=None)
+    report = page(False, held, opposing)
+    for text in (rc.html(report), str(report.rows())):
+        assert "모델 판단대로였다면 놓쳤을 불량 1장" in text and "자동 합격 없음" in text
+        assert "모델 판단과 다르게 합격" in text and "사진 번호 7" in text and "과검출 정정" not in text
+    initial, changes = report.charts
+    assert initial.bars[0].segments[:2] == [("합격", 0, "pass"), ("재검", 1, "review")]
+    assert ("불합격 → 합격", "muted") in changes.legend
+    assert ("재검 → 불합격", "fail") in changes.legend
+    sampled = page(False, held, dict(opposing, first="REVIEW"))
+    assert sampled.kpis[2].value == "1장"  # still against the model, but routed to review
+    assert {bar.label: bar.segments[0][1] for bar in sampled.charts[1].bars} == {
+        "확인 후 유지": 0, "불합격 → 합격": 0, "재검 → 합격": 1, "재검 → 불합격": 1, "확인 대기": 0, "확인 없이 합격": 0}
+    older = page(False, held, returned)
+    assert older.kpis[0].value == "0장" and "놓쳤을 불량 1장" in rc.html(older)
+    trial = page(True, held)
+    for text in (rc.html(trial), str(trial.rows())):
+        assert "서명" not in text and "확인 및 승인" not in text

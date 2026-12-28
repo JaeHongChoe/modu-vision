@@ -1,3 +1,4 @@
+import { readableCharacters } from '../domain/readableText';
 import type { InspectionMode } from './inspection';
 import type {
   CalibrationEntry,
@@ -5,6 +6,7 @@ import type {
   FieldAssessment,
   Designation as ServerDesignation,
   DesignationPreview as ServerPreview,
+  InspectionRefusal,
   PassCriterion,
   RegionEvaluation,
 } from './generated';
@@ -37,6 +39,10 @@ export interface ValidationFacts {
  * held_out_not_recomputed: 시험 사진 기록을 다시 계산하지 못해 저장된 결과로 판단함
  * model_files_changed: 지정한 뒤에 모델 파일이 바뀜. 평가가 바뀌기 전 파일의 결과인지는 evaluationBeforeChange가 말한다
  * results_unreadable: 저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량을 셀 수 없음
+ * evaluation_not_upright: 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없어 수치를 주지 않음. 다시 평가가 필요함
+ * evaluation_other_files: 저장된 평가가 지금과 다른 모델 파일의 결과임
+ * classification_not_usable: 결과 확인에서 검사 부적합으로 표시한 분류 모델
+ * evaluation_files_unrecorded: 저장된 평가가 어느 모델 파일의 결과인지 기록이 없음
  */
 export type DesignationWarning =
   | 'missed_defects'
@@ -44,7 +50,11 @@ export type DesignationWarning =
   | 'no_defect_comparison'
   | 'held_out_not_recomputed'
   | 'model_files_changed'
-  | 'results_unreadable';
+  | 'results_unreadable'
+  | 'evaluation_not_upright'
+  | 'evaluation_other_files'
+  | 'evaluation_files_unrecorded'
+  | 'classification_not_usable';
 
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
@@ -81,6 +91,7 @@ export interface DesignationHistory {
 export interface DesignationPreview extends Pick<
   ServerPreview,
   | 'candidateField'
+  | 'candidateMisses'
   | 'candidatePhotos'
   | 'currentPhotos'
   | 'holdReason'
@@ -92,6 +103,12 @@ export interface DesignationPreview extends Pick<
   | 'evaluationBeforeChange'
   | 'candidateUnread'
   | 'currentUnread'
+  | 'candidateLaterResults'
+  | 'candidateReevaluation'
+  | 'candidateEvaluationFiles'
+  | 'currentReevaluation'
+  | 'candidateTrainingOrientation'
+  | 'currentTrainingOrientation'
 > {
   classificationMode?: InspectionMode | null;
   passCriterion?: PassCriterion | null;
@@ -109,6 +126,8 @@ export interface DesignationPreview extends Pick<
   reasonRequired: boolean;
   fieldComparisonRequired: boolean;
   pretrainedRequired?: boolean;
+  /** 검출·분할: 이 모델로 검사할 수 없는 이유 (서버 localization_gate.inspection_refusal). null이면 검사할 수 있다 */
+  inspectionRefusal?: InspectionRefusal | null;
 }
 
 /** 확인 창을 열 때의 운영 모델·양품 이름표·검사 영역. 그 사이에 바뀌었으면 서버가 거절한다. */
@@ -131,6 +150,11 @@ export function changedFilesBesideWarning(
     !preview.alreadyDesignated &&
     preview.warning !== 'model_files_changed'
   );
+}
+
+/** 필수 사유는 읽을 수 있는 글자 두 자부터다. 서버도 같은 규칙으로 거절한다. */
+export function reasonGiven(reason: string): boolean {
+  return readableCharacters(reason) >= 2;
 }
 
 /** 학습 당시와 지정 때 같은 모델의 어떤 종류가 정상인지 견준다. 이름만 바꾼 경우는 제외한다. */

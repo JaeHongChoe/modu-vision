@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type { ManifestEvaluation, PhotoResponse, RegionModelStatus } from '../src/api/generated';
 import { partImage } from './images';
 import {

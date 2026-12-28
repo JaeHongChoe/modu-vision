@@ -8,13 +8,15 @@ photo is judged by this model until a manager designates it again, even when the
 A run that has no designated model to compare with (a trial, or a model that is not operating) is bound to the files
 it began with, in its own record.
 
-Every other part of the product that asks whether a model file changed asks here. There are three questions:
+Every other part of the product that asks whether a model file changed asks here. There are four questions:
 
 - Is the operating model still the one that was designated? ``load`` for judging, ``changed_at`` for showing.
 - Is a model still the one I noted earlier (on a card, in an inspection, before an upgrade)? Note ``fingerprint``, or
   ``ModelFiles.digest`` where the model was read anyway, and ask ``matches``.
 - May a pass that the operating model gave earlier still be a pass? ``pass_stop``, with the record of that pass. It is
   asked in one place, the condition ``model_files`` of ``pass_stops``, which every exit asks.
+- Was the stored evaluation of a model made with the files it has now? ``evaluation_files``. An evaluation counts only
+  for the files that it measured: for the comparison table, for a designation and for the facts of a pass.
 
 All compare the same identity. The reason a caller reports is ``REASON``, with its own sentence; ``pass_stop`` names its
 reason itself.
@@ -24,12 +26,19 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+from typing import Literal, NamedTuple
+
+from pydantic import BaseModel
 
 from backend.engine import model_files
-from . import photo_pages, store
+from . import listed_files, photo_pages, store
 from .errors import ApiV2Error
 
 KEY = "modelFiles"
+EVALUATED = "modelFiles"  # in an evaluation: the identity of the files that it measured
+NOTED = "evaluatedFiles"  # in the record of a model: the files that its stored evaluation measured
+NOTED_ONCE = "evaluationFilesNotedAt"  # in the project record: the models from before this version were noted
+EVALUATED_TASKS = ("classification", "anomaly", "detection", "segmentation")
 REASON = "model_files_changed"
 UNCONFIRMED = "model_files_unconfirmed"
 NOTICE = ("운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다. "
@@ -58,8 +67,7 @@ def folder(project, model_id):
 
 # The stored evaluation that decides where a verdict falls. Older models get it on first use, before the identity is read.
 # From then on it is one of the files of the model. Another evaluation through the product never changes it.
-EVIDENCE = {"anomaly": "anomaly-results.json", "segmentation": "segmentation-results.json",
-            "detection": "detection_evaluation.json"}
+EVIDENCE = model_files.EVIDENCE
 _unfinished = {}  # (folder, stamp of the detector) -> why its evaluation cannot be made, asked again after a restart
 
 
@@ -74,9 +82,15 @@ def _finish_detection(project, model_id):
         return
     try:
         Detector(project, model_id).finish_evaluation()
+    except ApiV2Error as exc:
+        if exc.code == "evaluation_files_changed":
+            raise
+        log.warning("The evaluation of model %s was refused", model_id, exc_info=True)
     except Exception as exc:  # the engines raise several unrelated types
         # Without it the model still rejects. No empty photo passes: nothing says that it finds locations.
-        _unfinished[key] = type(exc).__name__
+        from backend.engine.training_files import MissingPicture
+        if not isinstance(exc, MissingPicture):
+            _unfinished[key] = type(exc).__name__
         log.warning("The evaluation of model %s could not be made", model_id, exc_info=True)
 
 
@@ -117,36 +131,71 @@ def finish_evaluation(project, model_id):
 
 
 def threshold_evaluation(project, model_id, cutoff, detector, files):
-    """The found and missed locations of the operating detector at another threshold than its own.
+    """The small projection of a recorded measurement for a bound detector.
 
-    They decide whether a photo without a box may pass, so they are kept in the project record with the identity they
-    were measured on, not in a file of the model folder. None for a model that is not the operating one."""
-    from .localization_gate import detection_counts, incomplete
-
+    A missing projection falls through to Detector.saved_evaluation. Page and photo
+    then share the very same measurement, including its refusal and its job.
+    """
     found = recorded(store.metadata(project)[0], model_id)
-    if not found:
+    if not found or found.get("changedAt") or not model_files.same(found.get("digest"), files.digest):
         return None
-    kept = found.get("thresholdEvaluation")
-    if kept and kept["confidenceThreshold"] == cutoff:
+    kept = found.get("thresholdEvaluation") or {}
+    if (found.get("measurement") and kept.get("confidenceThreshold") == cutoff and "defectivePhotos" in kept
+            and model_files.same(kept.get("measuredWith"), detector.identity())):
         return kept
-    if detector.files is None:
-        model_files.bind(detector, files)
-    result = detector.evaluate(cutoff)
-    kept = dict(confidenceThreshold=cutoff, inclusiveCutoff=True, countsComplete=not incomplete(result),
-                perClass=detection_counts(result))
+    return None
+
+
+def _counts(result):
+    from .localization_gate import detection_counts, incomplete, validation_part
+
+    kept = dict(confidenceThreshold=result["confidenceThreshold"], inclusiveCutoff=True,
+                measuredWith=result.get("measuredWith"), countsComplete=not incomplete(result),
+                perClass=detection_counts(result), defectivePhotos=result.get("defectivePhotos"),
+                photosWithMatchedDefect=result.get("photosWithMatchedDefect"))
+    if "validation" in result:
+        chosen = validation_part(result)
+        kept["validation"] = dict(perClass=detection_counts(chosen), countsComplete=not incomplete(chosen),
+                                  defectivePhotos=chosen.get("defectivePhotos"),
+                                  photosWithMatchedDefect=chosen.get("photosWithMatchedDefect"))
+    return kept
+
+
+def note_measurement(project, model_id, digest, result):
+    """Keep which evaluation at another threshold the product made of the operating model. Its file lies in the model
+    folder and is no part of the identity, so without this note it is no evidence (``Detector.recorded_evaluation``).
+    Not noted when the files are not the designated ones."""
+    found = recorded(store.metadata(project)[0], model_id)
+    if not found or found.get("changedAt") or not matches(project, model_id, found["digest"]):
+        return
 
     def change(meta):
         now = recorded(meta, model_id)
-        if now and now["digest"] == files.digest:
-            now["thresholdEvaluation"] = kept
+        if now and now["digest"] == found["digest"]:
+            now["measurement"] = digest
+            now["thresholdEvaluation"] = _counts(result)
 
     _update(project, change)
-    return kept
+
+
+def _measurement(project, model_id):
+    """What was measured before the designation is taken over with it, like the evaluation the model brings along."""
+    if project["task"] != "detection":
+        return {}
+    from backend.engine.getitune_detection import Detector
+    from . import stored_results
+    try:
+        digest = Detector(project, model_id).measurement()
+    except (OSError, ValueError, stored_results.Unread):
+        return {}
+    return dict(measurement=digest) if digest else {}
 
 
 def fingerprint(project, model_id):
     """The identity of a model as its files are now (``model_files.fingerprint``), or None when it cannot be said.
     Reads only: it neither designates, nor finishes an evaluation, nor notes a difference in the project record."""
+    if listed_files.active():
+        return model_files.digest_of(listed_files.digests(folder(project, model_id)) or {})
     return model_files.fingerprint(folder(project, model_id))
 
 
@@ -174,6 +223,217 @@ def changing(project):
         db.commit()
         db.execute("begin immediate")
         yield
+class EvaluationFiles(NamedTuple):
+    """``same``: the stored evaluation measured the files that the model has now. None: nothing says which it measured.
+
+    ``origin`` says who wrote the record and what it proves. ``evaluation``: the evaluation itself, about the files that
+    it read. ``training``: the server, when it took the finished training into the record; not measured. ``upgrade``: the
+    first start of this version, for a model from before it (``note_earlier``); not measured either. ``at``: when."""
+    same: bool | None
+    origin: Literal["evaluation", "training", "upgrade"] | None = None
+    at: str | None = None
+
+
+def evaluation_files(project, model_id, entry, present=None):
+    """Was the stored evaluation of this model made with the files that the model has now? Asked here only.
+
+    ``entry`` is the model's record. ``present``: the digests of the files, where the caller has read them; otherwise
+    the files in force for the photo or the request, otherwise the folder. Reads only. Files that cannot be read now are
+    not the ones that were measured."""
+    root = folder(project, model_id)
+    from . import stored_results
+    entry = stored_results.row(project, model_id, entry)
+    evaluation, noted = entry.get("evaluation") or {}, entry.get(NOTED)
+    if not (evaluation.get(EVALUATED) if EVALUATED in evaluation else noted):
+        return EvaluationFiles(None)
+    if present is None:
+        held = model_files.bundle(root)
+        if held is not None:
+            present = held.digests
+        elif listed_files.active():
+            at = evaluation.get("evaluatedAt") if EVALUATED in evaluation else noted.get("at")
+            present = listed_files.digests(root, at, (noted or {}).get("files"))
+            if present is None:
+                return EvaluationFiles(None)
+        else:
+            present = model_files.digests(root)
+    if EVALUATED in evaluation:  # a whole-photo classifier says it by itself
+        own = evaluation[EVALUATED]
+        return EvaluationFiles(bool(present) and own == model_files.digest_of(present), "evaluation",
+                               evaluation.get("evaluatedAt"))
+    kept = model_files.measured(root)  # an evaluation that was made after the note names its own files
+    same = model_files.agree(noted["files"], present) and (kept is None or model_files.agree(kept, present))
+    return EvaluationFiles(same, noted["origin"], noted["at"])
+
+
+def listed_evaluation(project, model_id, entry):
+    """A list may rely on the note only when no model file has changed since it.
+
+    A missing note or a pending background reading
+    cannot supply a figure. Do not turn a missing measurement into a note.
+    """
+    if project["task"] not in EVALUATED_TASKS:
+        return True
+    answer = evaluation_files(project, model_id, entry)
+    if answer.same is not None:
+        return answer.same
+    evaluation = entry.get("evaluation") or {}
+    noted = entry.get(NOTED) or {}
+    recorded = (evaluation[EVALUATED] if EVALUATED in evaluation else
+                noted.get("files"))
+    return bool(recorded) and listed_files.unchanged_since_note(folder(project, model_id))
+
+
+def other_files(project, model_id, entry=None):
+    """Only a known difference invalidates an otherwise usable earlier result."""
+    if project.get("task") not in EVALUATED_TASKS or not project.get("models_dir"):
+        return False
+    if entry is None:
+        if not project.get("project_dir") or not (store.v2_dir(project) / "catalog.sqlite").is_file():
+            return False  # No job record for an evaluation kept only in the model folder.
+        entry = store.job_entry(project, model_id)
+    return evaluation_files(project, model_id, entry).same is False
+
+
+class CurrentEvaluation(BaseModel):
+    """A list-sized view of a complete test measurement. No original training answers are replaced."""
+    id: str
+    evaluatedAt: str
+    evaluated: int
+    originalTotal: int
+    metrics: dict[str, int | None]
+
+
+def current_evaluation(project, model_id, entry, state=None, *, present=None, change=None):
+    from . import model_manifests, stored_results
+    if not entry.get("evaluations") or project.get("task") not in EVALUATED_TASKS or entry.get("deletedAt"):
+        return None
+    entry = stored_results.row(project, model_id, entry)
+    if entry.damaged:
+        return None
+    if state is None:
+        state = store.metadata(project)[0]
+    digest = None
+    for item in reversed(entry.get("evaluations") or []):
+        scores = item.get("metrics")
+        if (not scores or item.get("partial") is not False or not item.get("readUpright")
+                or not item.get(EVALUATED) or not item.get("manifestDigest")
+                or item.get("trainingManifestDigest") != entry.get("manifestDigest")
+                or not item.get("evaluatedAt")):
+            continue
+        difference = model_manifests.input_change(state, item)
+        if difference and difference["change"] != "criterion":
+            continue
+        if not digest:
+            digest = model_files.digest_of(present) if present is not None else fingerprint(project, model_id)
+        if digest and digest == item[EVALUATED]:
+            if difference:
+                if change is not None:
+                    change.update(difference, evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat())
+                return None
+            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "falseRejects",
+                      "missedLocations", "misclassifiedDefects")
+            return dict(id=item["id"], evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat(),
+                        evaluated=item["evaluated"], originalTotal=item["originalTotal"],
+                        metrics={key: scores[key] for key in fields if key in scores})
+    return None
+
+
+class EvaluationFilesNotice(BaseModel):
+    """What a person is told where the stored evaluation is used for a decision.
+
+    ``other``: it measured other files than the model has now. ``unrecorded``: nothing says which files it measured.
+    ``noted``: the files are those of the first start of this version, which measured nothing; what the evaluation
+    measured before that cannot be proved. ``reevaluatedAt``: a complete evaluation of the present files since then."""
+    status: Literal["other", "unrecorded", "noted"]
+    notedAt: str | None = None
+    evaluatedAt: str | None = None
+    reevaluatedAt: str | None = None
+    canReevaluate: bool = False
+
+
+def evaluation_notice(project, model_id, entry, present=None):
+    """None when the evaluation is known to have measured the files that the model has now."""
+    from . import model_manifests
+
+    if listed_files.active() or project["task"] not in EVALUATED_TASKS or entry.get("deletedAt"):
+        return None
+    if present is None:
+        present = model_files.digests(folder(project, model_id))
+    from . import stored_results
+    entry = stored_results.row(project, model_id, entry)
+    found = evaluation_files(project, model_id, entry, present)
+    if found.same and found.origin != "upgrade":
+        return None
+    latest = current_evaluation(project, model_id, entry, present=present)
+    return dict(status="noted" if found.same else "unrecorded" if found.same is None else "other",
+                notedAt=found.at if found.origin == "upgrade" else None,
+                evaluatedAt=(entry.get("evaluation") or {}).get("evaluatedAt"),
+                reevaluatedAt=latest["evaluatedAt"] if latest else None,
+                canReevaluate=model_manifests.can_reevaluate(project, entry))
+
+
+def in_doubt(notice):
+    """Whether the figures of the stored evaluation may be those of other files, and no newer ones exist."""
+    return bool(notice and notice["status"] != "noted" and not notice["reevaluatedAt"])
+
+
+def note_training(project, model_id, entry, finished):
+    """Part of the step that takes a finished training into the model's record, before anybody can designate or evaluate
+    the model: which files its evaluation measured. The evaluation names them itself where the engine wrote them beside
+    it (``model_files.measuring``). Otherwise the files of this moment are noted. Never over a record that exists."""
+    if project["task"] not in EVALUATED_TASKS or entry.get(NOTED):
+        return
+    root = folder(project, model_id)
+    measured = model_files.measured(root)
+    files = model_files.digests(root) if measured is None else measured
+    if files is None or measured is None and not files:
+        log.warning("The files of model %s could not be noted at the end of its training", model_id)
+        return
+    entry[NOTED] = dict(files=files, origin="training" if measured is None else "evaluation",
+                        at=datetime.now(timezone.utc).isoformat(), finishedAt=finished)
+
+
+def note_earlier(project):
+    """Once for the data of a project: the models that an earlier version finished get the record that they lack.
+
+    Nothing proves which files their stored evaluation measured. The files of the first start of this version are noted
+    (for the operating model those of its designation), and every change after that is found. The marker is kept in the
+    project's own data, so data of an earlier version that is restored later has its first start then. No later start
+    writes such a note: a model without a record stays without one. Returns whether this was the first start."""
+    if store.metadata(project)[0].get(NOTED_ONCE):
+        return False
+    with photo_pages.connection(project) as db:
+        names = [name for name, body in db.execute("select id,body from jobs") if _unnoted(project, name, json.loads(body))]
+    if project["task"] not in EVALUATED_TASKS:
+        names = []
+    found = {name: model_files.digests(folder(project, name)) for name in names}  # a while for large models: no lock
+    now = datetime.now(timezone.utc).isoformat()
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        meta, _ = photo_pages.metadata(db)
+        if meta.get(NOTED_ONCE):
+            return False
+        for name, files in found.items():
+            row = db.execute("select body from jobs where id=?", (name,)).fetchone()
+            entry = json.loads(row[0]) if row else {}
+            operating = recorded(meta, name)
+            files = operating["files"] if operating else files
+            if files and _unnoted(project, name, entry):
+                entry[NOTED] = dict(files=files, origin="upgrade", at=now)
+                db.execute("update jobs set body=? where id=?", (json.dumps(entry), name))
+        meta[NOTED_ONCE] = now
+        db.execute("update meta set body=? where id=1", (json.dumps(meta),))
+    return True
+
+
+def _unnoted(project, model_id, entry):
+    """A finished model whose record does not say which files its stored evaluation measured."""
+    from . import stored_results
+    if (entry.get("kind") != "training" or entry.get("last_state") != "done" or entry.get("deletedAt")
+            or entry.get(NOTED)):
+        return False
+    checked = stored_results.row(project, model_id, entry)
+    return "evaluation" not in checked.damaged and EVALUATED not in (checked.get("evaluation") or {})
 
 
 def pass_stop(state, record, current):
@@ -234,7 +494,7 @@ def identity(project, model_id):
         files = None
     if files is None or not files.digest:
         raise ApiV2Error(409, "model_files_unreadable", UNREADABLE)
-    return dict(digest=files.digest, files=files.digests)
+    return dict(digest=files.digest, files=files.digests, **_measurement(project, model_id))
 
 
 def differs(state, model_id, current):

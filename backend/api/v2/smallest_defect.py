@@ -32,13 +32,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, photo_pages, routes, store
+from . import access, model_input_sizes, photo_pages, routes, store
 from .errors import ApiV2Error
 
 router = APIRouter()   # joined by ``inspection``, whose prefix names the project
 # The access policy of these routes is registered here, as for the inspection region.
-access.ROUTES.update(smallest_defect="read", state_smallest_defect="manage")
+access.ROUTES.update(read_model_input_sizes="read", smallest_defect="read", state_smallest_defect="manage")
 EXCLUSIONS.update(
+    read_model_input_sizes="학습된 모델의 입력 크기와 가장 작은 불량을 결과 화면에 표시할 때만 읽습니다.",
     smallest_defect="작업자가 보는 검토 화면이 필요한 배율을 정할 때만 읽습니다.",
     state_smallest_defect="찾아야 하는 가장 작은 불량의 크기는 담당자가 프로젝트 설정에서 직접 정합니다.",
 )
@@ -193,6 +194,12 @@ def view(project, state, request):
 def smallest_defect(project_id: str, request: Request) -> SmallestDefect:
     project = routes._project(request)
     return view(project, store.metadata(project)[0], request)
+
+
+@router.get("/smallest-defect/model-inputs", openapi_extra=policy("read"))
+def read_model_input_sizes(project_id: str, request: Request) -> model_input_sizes.ModelInputSizes:
+    project = routes._project(request)
+    return model_input_sizes.for_project(project, view(project, store.metadata(project)[0], request))
 
 
 @router.put("/smallest-defect", openapi_extra=policy("write", StatedDefect))

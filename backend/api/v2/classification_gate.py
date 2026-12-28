@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
-from . import label_names, store
+from . import label_names, pass_line, store
 from .verdict import NO_CUTOFF_FAMILY, validation_counts, verdict
 
 
@@ -77,14 +77,21 @@ def cutoff_remedy(reason, state):
     return None
 
 
-def unlearned_defect(state, classes):
+def unlearned_defect(state, classes, *, spatial=False):
     """Compare current names, respecting exact ownership of old names even after a rename or deletion."""
     used = state.get("photoLabels")
-    if not used or not classes or (store.explicit_roles(state) and not state.get("normal_label")):
+    if not isinstance(used, list):
+        return True
+    if spatial and not classes:
+        return True
+    if not used or not classes or (not spatial and store.explicit_roles(state) and not state.get("normal_label")):
         return False
     current = dict(state, photos={}, labels=list(dict.fromkeys([*state.get("labels", []), *used])))
-    known = {label_names.present(current, name, current["labels"]) for name in classes}
-    return bool(set(used) - known - {store.normal_label(current)})
+    # Resolve exact ownership before comparing spellings. A frozen recipe can contain both forms.
+    known = {store.label_key(label_names.present(current, name, current["labels"])) for name in classes}
+    if not spatial and (good := store.normal_label(current)):
+        known.add(store.label_key(good))
+    return any(store.label_key(name) not in known for name in used)
 
 
 def policy(rows, normal, meta, groups, state, model_id):
@@ -148,9 +155,13 @@ def policy(rows, normal, meta, groups, state, model_id):
     selected = validation_counts(rows, normal, training, .60, withheld)
     training_evidence = {key: gate[key] for key in ("cutoffMethod", "trainingDefectGroups", "allowedTrainingMisses",
                                                    "trainingMissBudget", "trainingMissTarget") if key in gate}
+    labels = len(store.all_labels({"photos": {}, **state}))
     return dict(split="val", source="training_crossfit", reason=reason, remedy=cutoff_remedy(reason, state),
                 normalLabelChanged=not same_role, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
+                **({"passLine": pass_line.after_training(meta, labels)}
+                   if reason == "no_training_pass_cutoff" or (
+                       reason in NO_CUTOFF_FAMILY and pass_line.without_line(meta.get("recipe"), labels)) else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,

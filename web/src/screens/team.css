@@ -328,7 +328,17 @@ main:has(.team-account) {
   min-width: 0;
   margin: 0;
 }
-.team-user-list:disabled {
+.team-user-list .user-actions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.team-user-list .account-access:not(:empty) {
+  margin-top: var(--s-3);
+  justify-content: flex-end;
+}
+.team-user-list .user-actions:disabled {
   opacity: 0.75;
 }
 
@@ -392,7 +402,7 @@ main:has(.team-account) {
   scroll-margin-top: calc(var(--header-h) + 8rem);
 }
 
-/* 두 양식 다음에 오는 임시 비밀번호와 사용 중지 단추를 함께 놓는다. */
+/* 계정 사용 여부는 비밀번호 양식과 다른 줄에 둔다. */
 @container directory (min-width: 1061px) {
   .team-user-list td:last-child > .row {
     gap: var(--s-2);

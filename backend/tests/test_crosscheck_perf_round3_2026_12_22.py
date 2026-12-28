@@ -44,7 +44,7 @@ def allow_pass(monkeypatch):
     monkeypatch.setattr(routes, "_field_policy", lambda *_: dict(
         effectiveThreshold=.8, effectiveDefectThreshold=.8, reviewAllNormal=False))
     monkeypatch.setattr(line.designation, "stored_pass_facts", lambda *_: dict(
-        split="val", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
+        split="test", total=1000, defects=500, missed=0, overcalls=0, missedLocations=None))
 
 
 def submit(api, project, mid, shades=(10, 20)):

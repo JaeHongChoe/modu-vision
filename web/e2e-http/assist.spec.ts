@@ -1,4 +1,4 @@
-import { test, expect } from './late';
+import { test, expect } from '@playwright/test';
 import { api, upload, detectionImage } from './site-helpers';
 import { draw, capture } from '../e2e-support/assist';
 

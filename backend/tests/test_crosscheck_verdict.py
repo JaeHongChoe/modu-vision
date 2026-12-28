@@ -113,8 +113,8 @@ def stored_evaluation_pass(monkeypatch):
 
     real = designation.pass_criterion
 
-    def criterion(state, model_id, facts):
-        result = real(state, model_id, facts)
+    def criterion(state, model_id, facts, **known):
+        result = real(state, model_id, facts, **known)
         if (_STORED_EVALUATION_PASSES["on"] and model_id and state.get("activeModelId") == model_id
                 and not state.get("normalLabelRequired")):
             result = dict(result, rule="stored_evaluation")

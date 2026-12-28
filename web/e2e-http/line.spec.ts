@@ -1,3 +1,4 @@
+import { operationBound } from '../src/domain/operationTime';
 import {
   existsSync,
   mkdirSync,
@@ -8,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import {
   api,
   call,
@@ -289,19 +290,13 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await expect(table.locator('tbody tr')).toHaveCount(8);
   await expect(page.getByText('이 쪽 8건')).toBeVisible();
   await shot(page, 'line-4-decisions');
-  // 기간(yyyy-mm-dd, 시작일과 종료일 포함): 모든 결정을 덮는 기간은 8건, 마지막 결정 다음 날부터는 0건
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const day = (ms: number) => {
-    const d = new Date(ms);
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  };
+  // 기간(yyyy-mm-dd, 시작일과 종료일 포함): 모든 결정을 덮는 기간은 8건, 미래 날짜부터는 0건
+  const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: process.env.MV_TIMEZONE });
+  const day = (ms: number) => calendar.format(new Date(ms));
   const firstAt = Date.parse(server.items[0]?.time as string);
   const lastAt = Date.parse(server.items.at(-1)?.time as string);
-  const start = new Date(firstAt);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(lastAt);
-  end.setHours(0, 0, 0, 0);
-  end.setDate(end.getDate() + 1);
+  const start = new Date(operationBound(day(firstAt), false, process.env.MV_TIMEZONE!)!);
+  const end = new Date(operationBound(day(lastAt), true, process.env.MV_TIMEZONE!)!);
   await page.getByLabel('시작일').fill(day(firstAt));
   await page.getByLabel('종료일').fill(day(lastAt));
   await page.getByRole('button', { name: '조회', exact: true }).click();
@@ -326,10 +321,13 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   expect(lines).toHaveLength(8);
   expect(JSON.parse(lines[0] as string)).toMatchObject({ source: 'watch', publication: 'rename' });
 
-  await page.getByLabel('시작일').fill(day(end.getTime()));
+  const clock = await api<{ day: string; timeZone: string }>(`/projects/${id}/operation-day`);
+  await page.getByLabel('시작일').fill('2099-01-01');
   await page.getByLabel('종료일').fill('');
   await page.getByRole('button', { name: '조회', exact: true }).click();
-  await expect(page.getByText('이 기간에 기록된 결정이 없습니다.')).toBeVisible();
+  await expect(
+    page.getByText(`현장 시간대 ${clock.timeZone} 기준으로 오늘은 ${clock.day}입니다.`),
+  ).toBeVisible();
 
   // 통보 주소는 라인 연동에서 API 키 다음에 있다. HTTP는 거절, HTTPS는 암호를 한 번만 보인다
   await page.goto('/admin/line-keys');
@@ -373,7 +371,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.reload();
   await expect(page.getByRole('combobox')).toHaveValue(id);
   await expect(page.getByLabel('수신 주소')).toHaveValue(receiver);
-  await page.getByRole('button', { name: '통보 끄기' }).click();
+  await page.getByRole('button', { name: '통보 끄기', exact: true }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();

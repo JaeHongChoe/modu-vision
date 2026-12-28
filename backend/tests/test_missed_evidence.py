@@ -16,6 +16,7 @@ from backend.tests.test_crosscheck_labelask_2026_12_22 import (
     colleague, evaluate, freeze, relabel, rename, request_change,  # noqa: F401
 )
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
+from backend.tests.model_fixture import write_model
 from backend.tests.test_label_quality import photo_bytes
 from backend.tests.test_label_requests import (  # noqa: F401
     act, as_user, ask, marked, missed, one, record_miss, save, team,
@@ -487,6 +488,7 @@ def test_a_miss_whose_marks_cannot_be_read_stays_a_miss_and_is_not_learned(misse
 def test_marks_that_cannot_be_read_hold_a_detection_photo_out_of_the_training(team, evaluate):  # noqa: F811
     app, client = team
     _, base, project, pid = marked(app, client, "detection")
+    write_model(Path(project["models_dir"]) / "model", "detection")
     freeze(project)
     rewrite(project, "UPDATE missed_truths SET body='{'")
     rewrite(project, "UPDATE missed_defects SET body='{'")
@@ -563,9 +565,13 @@ def test_a_start_goes_on_when_the_results_of_one_project_cannot_be_read(team, mo
             raise RuntimeError("something nobody thought of")
         return real(db, project, *args, **kwargs)
 
+    def reconcile(p, *, app=None):
+        reconciled.append(p["project_dir"])
+        return policy(p, app=app)
+
     reconciled_once = []
     monkeypatch.setattr(missed_evidence, "scan", scan)
-    monkeypatch.setattr(designation, "reconcile_pass_policy", lambda p: (reconciled.append(p["project_dir"]), policy(p))[1])
+    monkeypatch.setattr(designation, "reconcile_pass_policy", reconcile)
     with client:
         client.headers.update(login(client, "admin"))
         assert {p["project_dir"] for p in projects} <= set(reconciled), "a step of the pass policy was left out"

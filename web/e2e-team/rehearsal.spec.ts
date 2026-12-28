@@ -1,5 +1,5 @@
 import { resultInspection } from '../e2e/result-actions';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';

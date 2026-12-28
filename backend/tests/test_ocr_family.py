@@ -251,6 +251,11 @@ def test_ocr_tuning_cancel_concurrent_submission_and_restart(server, monkeypatch
     assert state == "stopped"
     with store.transaction(project) as project_state:
         store.add_job(project_state, "job_ocr_orphan", "training", last_state="running", ocr=True, ocrTune=True)
+    from backend.api.v2 import routes
+    assert api.get(prefix + "/jobs/job_ocr_orphan").json()["state"] == "running"
+    assert store.job_entry(project, "job_ocr_orphan")["last_state"] == "running"
+    routes.recover_trainings(app, project)
+    assert store.job_entry(project, "job_ocr_orphan")["last_state"] == "failed"
     assert api.get(prefix + "/jobs/job_ocr_orphan").json()["state"] == "failed"
 
 

@@ -69,7 +69,13 @@ for (const size of SIZES) {
           if (role === 'manager') {
             await expect(line).toContainText(state.flag);
             await expect(line).not.toHaveClass(/is-open/);
-            await expect(line).toBeInViewport();
+            if (state.scene === 'pass-failed') {
+              await expect(line).toBeHidden();
+              await page.locator('summary', { hasText: '자동 합격 보류 · 프로젝트' }).click();
+            }
+            await expect(line).toBeVisible();
+            await expect(line.getByRole('link', { name: /근거 보기/ })).toBeVisible();
+            await expect(page.locator('.queue-row .primary')).toHaveCount(1);
           } else {
             await expect(line).toHaveCount(0);
             await expect(

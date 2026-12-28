@@ -115,7 +115,7 @@ export function firstSearchChoices(
   return [first, nextSearchChoice(catalogue, [first])];
 }
 
-/** 검출처럼 일반 학습이 검증 성적만 저장할 때도 모델 비교와 보정 확인은 시험 사진을 쓴다. */
+/** 예전 검출 학습처럼 검증 성적만 저장했을 때도 모델 비교와 보정 확인은 시험 사진을 쓴다. */
 export function comparisonTestCount(item: Pick<ModelListItem, 'metrics' | 'splitCounts'>): number {
   const test = item.splitCounts?.test;
   return !item.metrics.test && test != null && test > 0 ? test : 0;

@@ -189,27 +189,46 @@ export function OperationOverview({ project }: { project: Project }) {
   const pretrainedMissing =
     items.length > 0 &&
     items.every((model) => model.inputFormatBlocked || pretrainingBlocks(model));
+  // 검사할 수 없는 모델은 지정할 수도 없다: 지정하라고 권하지 않는다
+  const noneAllowed =
+    items.length > 0 &&
+    items.every(
+      (model) =>
+        model.inputFormatBlocked || pretrainingBlocks(model) || Boolean(model.inspectionRefusal),
+    );
   const chooseOther =
     !pretrainedMissing &&
-    pretrainingBlocks(latest) &&
+    (pretrainingBlocks(latest) || !!latest?.inspectionRefusal) &&
+    !noneAllowed &&
     (!project.access || project.access.canDesignate);
   const noOperatingHint = pretrainedMissing
     ? needsPretrained
-    : chooseOther
-      ? M.noOperating.other
-      : !project.access || project.access.canDesignate
-        ? project.classificationMode === 'sorting'
-          ? O.sorting.designate
-          : M.noOperating.body
-        : M.noOperating.bodyLimited;
+    : noneAllowed
+      ? M.noOperating.noneAllowed
+      : chooseOther
+        ? latest?.inspectionRefusal
+          ? M.noOperating.otherWeak
+          : M.noOperating.other
+        : !project.access || project.access.canDesignate
+          ? project.classificationMode === 'sorting'
+            ? O.sorting.designate
+            : M.noOperating.body
+          : M.noOperating.bodyLimited;
 
   const storageNotice = useStorageReadNotice(project.id);
+  const daily = status.data?.dailyRejections;
   const head = (
     <>
       <div className="page-head">
         <p className="eyebrow">{A.eyebrow(project.name)}</p>
         <PageHeading>{M.title}</PageHeading>
-        <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
+        {daily ? (
+          <p className="lead warn" role="alert">
+            {daily}
+          </p>
+        ) : (
+          <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
+        )}
       </div>
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (
@@ -282,7 +301,13 @@ export function OperationOverview({ project }: { project: Project }) {
         ) : (
           <NoModel project={project} sharedWarning={!!storageNotice} />
         )}
-        <Todo project={project} operating={false} showSamples={false} trends={trends} />
+        <Todo
+          daily={daily}
+          project={project}
+          operating={false}
+          showSamples={false}
+          trends={trends}
+        />
         <TrendsLink project={project} />
         {/* 모델이 없어도 담당자는 자동 합격 기준을 미리 정할 수 있다 */}
         {criterion}
@@ -295,7 +320,7 @@ export function OperationOverview({ project }: { project: Project }) {
         <div role="status">
           <WarningBox
             tone="warn"
-            title={pretrainedMissing ? M.noOperating.blockedTitle : M.noOperating.title}
+            title={noneAllowed ? M.noOperating.blockedTitle : M.noOperating.title}
             body={noOperatingHint}
           >
             <Button
@@ -326,6 +351,7 @@ export function OperationOverview({ project }: { project: Project }) {
       {notices}
       {!activeId && <TrendsLink project={project} />}
       <Todo
+        daily={daily}
         project={project}
         operating={!changed && activeId !== null}
         showSamples={!updates.isError}
@@ -699,12 +725,14 @@ function InputWarnings({
 
 /** ① 지금 할 일. 검사 목록의 사진, 라인 요청과 표본 묶음은 단위가 다르다. */
 function Todo({
+  daily,
   project,
   operating,
   showSamples,
   trends,
 }: {
   project: Project;
+  daily?: string | null;
   operating: boolean;
   showSamples: boolean;
   trends: ReturnType<typeof useOverviewTrends>;
@@ -723,8 +751,8 @@ function Todo({
   const inspect = project.access?.actions.includes('inspect') ?? true;
   const operate = project.access?.actions.includes('operate') ?? true;
   const { open, active, incomplete, unknownReviews } = inspectionWork(
-    runs.isSuccess ? runs.data : [],
-    removed.isSuccess ? removed.data : [],
+    runs.isSuccess ? (runs.data ?? []) : [],
+    removed.isSuccess ? (removed.data ?? []) : [],
   );
   const { total, waiting, others, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
@@ -848,7 +876,7 @@ function Todo({
         </div>
       ) : unknown || deleted > 0 || incomplete.length > 0 || !removed.isSuccess ? null : (
         <div className="op-todo-row">
-          <p>{active ? M.todo.noReviewYet : M.todo.none}</p>
+          {!daily && <p>{active ? M.todo.noReviewYet : M.todo.none}</p>}
           {operate && (
             <Button onClick={() => navigate(operatePath(project.id, 'inspect'))}>
               {M.todo.startInspection}

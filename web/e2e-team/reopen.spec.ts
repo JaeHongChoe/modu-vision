@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from './late';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 
 /**
  * S182: 브라우저를 닫았다가 다시 열어도 로그인한 사람은 하던 일을 이어서 하고 로그아웃할 수 있다.

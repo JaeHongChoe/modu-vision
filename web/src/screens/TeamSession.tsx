@@ -104,6 +104,8 @@ export function personLabel(
   people: Record<string, string> | undefined,
 ): string {
   // 로그인 없는 단일 사용자 구성은 서버가 'process-token'으로 기록한다. 내부 이름 대신 화면 용어로 보인다.
+  // 서버가 스스로 한 일은 'server'로 남는다. 이전 버전에서 같은 아이디로 만든 계정이 있으면 그 사람의 이름을 보인다.
+  if (username === 'server' && !(people && Object.hasOwn(people, username))) return U.serverAction;
   if (username === 'process-token') return operation.history.localOperator;
   const display = username && people && Object.hasOwn(people, username) ? people[username] : null;
   return display && display !== username ? `${display} (${username})` : (username ?? '');
@@ -271,6 +273,10 @@ export function TeamSession({ children }: { children: ReactNode }) {
     session<User | null>('me?optional=1')
       .then((u) => {
         if (!active) return;
+        if (u?.sso_linked && !u.password_change_required && refusedAddress(u)) {
+          openToday();
+          return;
+        }
         if (u) holdSignIn(u.id, token);
         setUser(u);
       })
@@ -553,6 +559,7 @@ export function TeamSession({ children }: { children: ReactNode }) {
           <RetryNotice message={SA.loadFailed} onRetry={() => void signInQuery.refetch()} />
         )}
         {ssoName && <SsoSignIn name={ssoName} />}
+        <p className="small muted">{U.browsers}</p>
       </form>
     </main>
   );
@@ -716,6 +723,10 @@ export function UsersScreen() {
   const [filter, setFilter] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<UserNotice | null>(null);
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  function clearRow(id: string) {
+    setErrors((previous) => (previous[id] ? { ...previous, [id]: undefined } : previous));
+  }
   const [draft, setDraft] = useState(0);
   const [unlinking, setUnlinking] = useState<User | null>(null);
   const [stopping, setStopping] = useState<User | null>(null);
@@ -755,15 +766,24 @@ export function UsersScreen() {
     if (blocked) return;
     setSaving(true);
     setMessage(null);
+    clearRow(user.id);
     const { path, method, body } = changeRequest(user, change);
     const action = change.kind === 'reset' && actor?.id === user.id ? 'selfReset' : change.kind;
     try {
-      if (!(await ownSignIn())) return;
+      if (!(await ownSignIn())) {
+        setErrors((previous) => ({
+          ...previous,
+          [user.id]: U.target(user.username) + ' ' + U.identityFailed,
+        }));
+        return false;
+      }
       let result: unknown;
       try {
         result = await session(path, method, body);
       } catch (err) {
-        setMessage(changeProblem(action, user.username, err));
+        const problem = changeProblem(action, user.username, err);
+        if (problem.review) setMessage(problem);
+        else setErrors((previous) => ({ ...previous, [user.id]: problem.text }));
         return;
       }
       if (!confirmedChange(result, user, change)) {
@@ -796,6 +816,34 @@ export function UsersScreen() {
     <Button size="sm" disabled={saving || directory.isFetching} onClick={() => void refresh()}>
       {U.reload}
     </Button>
+  );
+  const reviewRow =
+    message?.review && message.review.action !== 'create'
+      ? rows.find((user) => user.username === message.review?.username)
+      : undefined;
+  const result = message && (
+    <div className="team-user-result">
+      <p
+        role={message.ok === false ? 'alert' : 'status'}
+        className={message.ok === null ? 'small' : message.ok ? 'form-ok' : 'form-error'}
+      >
+        {message.text}
+        {refreshFailed && '\n' + U.failed}
+        {readSpace && !message.storage && ' ' + storageText(true, readSpace)}
+        {(message.storage || readSpace) && (
+          <>
+            {' '}
+            <StorageLink />
+          </>
+        )}
+      </p>
+      {message.review && reload}
+      {message.ok && !message.review && (
+        <Button size="sm" onClick={() => setMessage(null)}>
+          {M.dismiss}
+        </Button>
+      )}
+    </div>
   );
   if (!actor?.administrator)
     return (
@@ -840,37 +888,18 @@ export function UsersScreen() {
           </a>
         </div>
       )}
-      {(directory.isError || saving || directory.isRefetching || message || handover) && (
+      {(directory.isError ||
+        saving ||
+        directory.isRefetching ||
+        (message && !reviewRow) ||
+        handover) && (
         <div className="team-user-update">
           {saving ? (
             <p role="status">{U.saving}</p>
           ) : (
             directory.isRefetching && <p role="status">{U.refreshing}</p>
           )}
-          {message && (
-            <div className="team-user-result">
-              <p
-                role={message.ok === false ? 'alert' : 'status'}
-                className={message.ok === null ? 'small' : message.ok ? 'form-ok' : 'form-error'}
-              >
-                {message.text}
-                {refreshFailed && '\n' + U.failed}
-                {readSpace && !message.storage && ' ' + storageText(true, readSpace)}
-                {(message.storage || readSpace) && (
-                  <>
-                    {' '}
-                    <StorageLink />
-                  </>
-                )}
-              </p>
-              {message.review && reload}
-              {message.ok && !message.review && (
-                <Button size="sm" onClick={() => setMessage(null)}>
-                  {M.dismiss}
-                </Button>
-              )}
-            </div>
-          )}
+          {!reviewRow && result}
           {handover && (
             <Handover
               key={handover.username + handover.password}
@@ -921,6 +950,7 @@ export function UsersScreen() {
             <label className="row small">
               <b>{U.search}</b>
               <input
+                disabled={!!message?.review || saving}
                 type="search"
                 className="input search-input"
                 placeholder={U.filter}
@@ -938,11 +968,7 @@ export function UsersScreen() {
               {U.empty}
             </p>
           )}
-          <fieldset
-            className="card pad table-scroll team-user-list"
-            disabled={blocked}
-            aria-label={M.listTitle}
-          >
+          <fieldset className="card pad table-scroll team-user-list" aria-label={M.listTitle}>
             <table className="data-table min-wide">
               <caption>{M.listTitle}</caption>
               <thead>
@@ -964,7 +990,7 @@ export function UsersScreen() {
               </thead>
               <tbody>
                 {rows.map((u) => (
-                  <tr key={u.id}>
+                  <tr key={u.id} onInput={() => clearRow(u.id)}>
                     <th scope="row" className="team-user-name">
                       <div className="team-user-line" title={u.display_name ?? u.username}>
                         {u.display_name ?? u.username}
@@ -1016,7 +1042,13 @@ export function UsersScreen() {
                       )}
                     </td>
                     <td>
-                      <div className="row">
+                      {errors[u.id] && (
+                        <p className="form-error" role="alert">
+                          {errors[u.id]}
+                        </p>
+                      )}
+                      {reviewRow === u && <div className="team-user-update">{result}</div>}
+                      <fieldset className="row user-actions" disabled={blocked}>
                         <DisplayNameForm
                           key={u.display_name}
                           user={u}
@@ -1026,8 +1058,10 @@ export function UsersScreen() {
                           blocked={blocked}
                           user={u}
                           own={u.id === actor.id}
-                          onSave={(password) => void save(u, { kind: 'reset', password })}
+                          onSave={(password) => save(u, { kind: 'reset', password })}
                         />
+                      </fieldset>
+                      <fieldset className="row user-actions account-access" disabled={blocked}>
                         {u.id !== actor.id && u.sso_pending && (
                           <Button
                             size="sm"
@@ -1053,7 +1087,7 @@ export function UsersScreen() {
                             {S.unlink(ssoName)}
                           </Button>
                         )}
-                      </div>
+                      </fieldset>
                     </td>
                   </tr>
                 ))}

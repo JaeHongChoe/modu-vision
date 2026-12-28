@@ -397,6 +397,9 @@ export const line = {
     starting: '시작하는 중…',
     startFailed: '실시간 검사를 시작하지 못했습니다.',
     active: (name: string) => `선택한 입력 폴더를 사용하는 실시간 검사가 있습니다 (${name}).`,
+    checking: '이 폴더를 사용하는 실시간 검사가 있는지 확인하고 있습니다.',
+    inUse:
+      '이미 실시간 검사에 사용하는 폴더입니다. 기존 검사를 열거나 다른 입력 폴더를 선택하십시오.',
     activeBody: '기존 검사를 열어 상태를 확인하거나 다른 입력 폴더를 선택하십시오.',
     open: '열기',
     failClosed:
@@ -485,12 +488,12 @@ export const line = {
   },
   // 관리자: API 키
   keys: {
-    title: '라인 API 키',
-    intro: '프로젝트를 선택한 뒤 라인 API 키와 웹훅, 메일 알림을 설정하십시오.',
+    title: '라인 키',
+    intro: '프로젝트를 선택한 뒤 라인 키와 통보 방식(웹훅, 메일)을 설정하십시오.',
     jumps: '라인 연동 바로가기',
     context: (name: string) => `프로젝트 · ${name}`,
-    webhook: '웹훅 설정',
-    mail: '메일 설정',
+    webhook: '통보(웹훅)',
+    mail: '통보(메일)',
     loading: '프로젝트 목록을 읽는 중입니다.',
     failed: '프로젝트 목록을 불러오지 못했습니다.',
     missing: '프로젝트를 찾을 수 없습니다. 목록에서 다시 선택하십시오.',
@@ -635,6 +638,9 @@ export const line = {
     end: '종료일',
     dayPlaceholder: 'yyyy-mm-dd',
     dayFailed: '서버의 날짜 기준을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
+    includesDeleted: '삭제한 검사의 결정 기록도 포함합니다.',
+    future: (zone: string, day: string) =>
+      `${zone} 기준으로 오늘은 ${day}입니다. 오늘 이후의 날짜에는 결정 기록이 없습니다.`,
     rangeNote: (zone: string) =>
       `날짜는 yyyy-mm-dd 형식으로 입력합니다. 시작일과 종료일을 모두 포함합니다. ${zone} · 매일 0시 기준입니다.`,
     dayInvalid: '날짜를 yyyy-mm-dd 형식으로 입력하십시오 (예: 2026-12-02).',
@@ -714,7 +720,7 @@ export const line = {
     forbidden: '관리자만 볼 수 있는 화면입니다.',
   },
   webhook: {
-    title: '통보 주소 (웹훅)',
+    title: '통보(웹훅)',
     lead: '결정, 수정, 운영 알림을 이 HTTPS 주소로 한 건씩 보냅니다. 서버는 전송 대기열에 먼저 저장한 뒤 별도 작업자가 전송하므로 서버가 다시 시작해도 남아 있습니다.',
     url: '수신 주소',
     urlHint:
@@ -723,6 +729,16 @@ export const line = {
     saving: '저장하는 중…',
     off: '통보 끄기',
     replace: '통보 설정 교체',
+    reentryTitle: '수신 주소 재등록 필요',
+    reentryBody: (n: number) =>
+      `판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오. 통보 ${num(n)}건을 보관하고 있으며, 수신 주소를 저장하면 접수한 순서대로 그 주소로 보냅니다. 이 프로젝트에서 통보를 더 이상 보내지 않으면 ‘통보 끝내기’를 누르십시오.`,
+    end: '통보 끝내기',
+    confirmEnd: '이 프로젝트의 통보를 끝내시겠습니까?',
+    confirmEndNote: (name: string, n: number) =>
+      `프로젝트 ‘${name}’에 보관한 통보 ${num(n)}건 가운데 결정과 시험 통보를 삭제하고 더 이상 통보를 보내지 않습니다. 처리한 사람과 시각을 접근 기록에 남깁니다.`,
+    confirmReentry: '보관한 통보를 이 주소로 보내시겠습니까?',
+    confirmReentryNote: (name: string, n: number, target: string) =>
+      `프로젝트 ‘${name}’에 보관한 통보 ${num(n)}건을 접수한 순서대로 보냅니다. 새 서명 암호를 발급하므로 저장한 뒤 바로 수신 서버에 등록하십시오. 수신 주소 · ${receiverAddress(target)}`,
     confirmOff: '통보를 끄시겠습니까?',
     confirmChange: '통보 설정을 교체하시겠습니까?',
     confirmSame: '같은 주소의 서명 암호를 교체하시겠습니까?',
@@ -773,6 +789,7 @@ export const line = {
     stateLabel: '통보',
     stateOn: '켜짐',
     stateOff: '꺼짐',
+    stateReentry: '수신 주소 재등록 필요',
     pending: '전송 대기',
     pendingCount: (n: number) => (n === 0 ? '없음' : `${n.toLocaleString('ko-KR')}건`),
     failures: (n: number) =>
@@ -819,6 +836,8 @@ export const line = {
         return '보내지 않음: 저장된 통보를 읽을 수 없어 현재 판정을 새 통보로 보냅니다';
       if (error === 'notice_unreadable')
         return '보내지 않음: 저장된 통보를 읽을 수 없습니다. 운영 현황에서 확인하십시오';
+      if (error === 'restored_pass_held')
+        return '보내지 않음: 복원한 뒤 사람이 다시 판정하지 않은 사진입니다. 운영 현황에서 확인하십시오';
       if (error === 'timeout') return '실패: 응답 시간이 지났습니다';
       if (error === 'request_failed') return '실패: 수신 주소에 연결하지 못했습니다';
       if (error === 'http_error' || status !== null) return `실패: HTTP ${status ?? '?'} 응답`;

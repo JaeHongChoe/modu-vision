@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from './late';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { api, upload, seedDetection } from './site-helpers';

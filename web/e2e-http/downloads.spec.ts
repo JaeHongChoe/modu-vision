@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { partImage } from './images';
 import { api, call, expectLedgerName, fixture, trainFast, until, upload } from './site-helpers';
 

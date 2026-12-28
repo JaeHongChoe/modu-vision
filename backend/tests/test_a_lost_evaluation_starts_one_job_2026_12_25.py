@@ -25,10 +25,14 @@ CLASSES = dict(classification=["NG", "OK"], segmentation=["background", "pit"])
 
 
 def stand_in(monkeypatch, task, root):
-    """A model that finds nothing. Its photos and their comparison are real."""
+    """The detector locates the painted square in these photos. Its comparison is real."""
     if task != "anomaly":
         write_model(root, task, classes=CLASSES.get(task, ["pit"]))
-    monkeypatch.setattr(Detector, "predict", lambda *_, **__: [])
+    def locate(self, image, minimum_score=0):
+        y, x = np.where(np.asarray(image.convert("RGB"))[:, :, 0] > 200)
+        return [dict(cls="pit", x=int(x.min()), y=int(y.min()), w=int(np.ptp(x)), h=int(np.ptp(y)), confidence=.99)]
+
+    monkeypatch.setattr(Detector, "predict", locate)
     monkeypatch.setattr(Detector, "overflow_score", None)
     monkeypatch.setattr(Classifier, "predict", lambda *_: ("OK", .9))
     monkeypatch.setattr("backend.api.routes_evaluation._matches_source_dataset", lambda *_: True)
@@ -237,7 +241,9 @@ def test_files_that_are_replaced_during_the_evaluation_get_no_numbers_of_it(trai
 
         monkeypatch.setattr(Detector, "evaluate", replaced_meanwhile)
         evaluations.clear()
-        assert Detector(there.project, there.model).saved_evaluation()   # one look, which evaluates by itself
+        from backend.api.v2.errors import ApiV2Error
+        with pytest.raises(ApiV2Error, match="평가 중"):
+            Detector(there.project, there.model).saved_evaluation()
         assert not during and evaluation_jobs.kept(there.project, there.model, .5) is None
         graph.write_bytes(whole)
         assert evaluation_jobs.kept(there.project, there.model, .5) is None
@@ -263,12 +269,13 @@ def test_the_figures_of_a_stopped_model_are_called_earlier_ones_only_when_they_a
             model_binding.load(there.project, there.model)
         evaluations.clear()
         preview = read_through(there, "designation-preview").json()
-        assert preview["warning"] == "model_files_changed" and preview["candidate"]
+        assert preview["warning"] == "model_files_changed" and preview["reasonRequired"]
+        assert preview["candidate"] is None and preview["evaluationBeforeChange"] is False
         assert bool(evaluations) != with_evaluation
-        assert preview["evaluationBeforeChange"] is with_evaluation
         refused = there.api.put(f"{there.base}/models/{there.model}/active", json={})
         assert (refused.status_code, refused.json()["code"]) == (422, "reason_required")
-        assert ("바뀌기 전 파일의 결과" in refused.json()["message"]) is with_evaluation
+        assert "지정한 뒤에 모델 파일이 바뀌었습니다." in refused.json()["message"]
+        assert "표시한 평가" not in refused.json()["message"]
 
 
 @pytest.mark.parametrize("identity", ["recorded without the file", "not recorded"])

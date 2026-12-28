@@ -145,7 +145,7 @@ class Tune(family.Strict):
 _running = {}
 
 
-def status(project, model):
+def recover(project, model):
     from . import training_preparation
     with store.project_lock(project):
         entry = store.job_entry(project, model)
@@ -156,6 +156,11 @@ def status(project, model):
         ):
             with store.edit_job(project,model) as entry:
                 entry.update(last_state="failed", error="학습 서버가 중단되었습니다.")
+
+
+def status(project, model):
+    with store.project_lock(project):
+        entry = store.job_entry(project, model)
         return dict(
             id=model,
             projectId=project["id"],
@@ -180,12 +185,13 @@ def cancel(project, model):
 
 
 def run_worker(cmd, stop):
-    with subprocess.Popen(
+    from backend.engine.training_exit import missing_from_log
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
         cmd,
         cwd=Path(__file__).resolve().parents[3],
         env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=errors,
         **session_isolation(),
     ) as proc:
         deadline = time.monotonic() + 3600
@@ -197,6 +203,8 @@ def run_worker(cmd, stop):
                     raise InterruptedError
                 raise TimeoutError
         if proc.returncode:
+            if proc.returncode == 1 and (message := missing_from_log(errors)):
+                raise ApiV2Error(409, "training_package_missing", message)
             raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 
@@ -287,7 +295,8 @@ def train(project, model_id, body, model, recipe, python, stop):
                     ):
                         path = work / f"{key}-{i}.png"
                         im.crop(region["box"]).save(path)
-                        rows.append(dict(path=str(path), text=text, split=split))
+                        rows.append(dict(path=str(path), text=text, split=split,
+                                         policyVersion=recipe.get("policyVersion"), rule=region["rule"]))
             if len(rows) > 4096:
                 raise ApiV2Error(
                     422, "too_many_crops", "한 번에 학습할 영역은 4096개까지입니다."

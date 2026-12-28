@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Response } from './late';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

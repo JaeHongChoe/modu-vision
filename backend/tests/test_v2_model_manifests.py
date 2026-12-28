@@ -241,7 +241,12 @@ def test_training_finishes_on_original_test_photos_after_live_edits(tmp_path):
         url = base + f"/models/{model}"
         result = api.get(url + "/results").json()
         assert result["total"] == len(held) and result["split"] == "test"
-        assert api.get(base + f"/models/{previous}/results").json() == previous_results
+        earlier = api.get(base + f"/models/{previous}/results").raise_for_status().json()
+        # Reindexing the replacement removed its old photo ID, and one more was deleted.
+        for key in ("evaluationOrientation", "evaluationRequired"):
+            notice = earlier.pop(key)
+            assert notice["change"] == "gone" and notice["photos"] == 2
+        assert earlier == previous_results
         compared = api.post(base + "/models/compare", json={"models": [previous, model]}).json()
         assert compared["rankingAllowed"] and compared["total"] == len(held)
         saved = api.post(url + "/evaluations")
@@ -516,9 +521,11 @@ def test_comparison_separates_good_predictions_from_passes_in_saved_calls(tmp_pa
 def test_reevaluation_pins_current_role_with_the_corrected_answer(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from backend.api.v2 import moves, routes, training_options
+    from backend.tests.model_fixture import write_model
 
-    project = {"project_dir": str(tmp_path), "task": "classification"}
+    project = {"project_dir": str(tmp_path), "models_dir": str(tmp_path / "models"), "task": "classification"}
     store.init_project(project)
+    write_model(tmp_path / "models" / "m", classes=["원형", "흠"])
     photo = dict(file="part.png", name="part.png", added_at=1, label="흠",
                  sha256=manifests.digest_bytes(b"part"), split="test")
     path = store.photo_path(project, photo)
@@ -553,7 +560,7 @@ def test_project_list_uses_pinned_roles_even_after_switch_from_sorting(tmp_path,
     store.init_project(project)
     model = "job_" + "a" * 32
     (tmp_path / "models" / model).mkdir(parents=True)
-    saved = classified(["원형", "흠"], [[1, 0], [2, 0]])
+    saved = dict(classified(["원형", "흠"], [[1, 0], [2, 0]]), readUpright=True)
     with store.transaction(project) as state:
         state.update(labels=["원형", "흠"], normal_label=None, explicit_roles=True)
         digest = manifests.freeze(project, state, {})
@@ -561,9 +568,13 @@ def test_project_list_uses_pinned_roles_even_after_switch_from_sorting(tmp_path,
         store.set_normal_label(state, "원형")
     monkeypatch.setattr(routes, "_project", lambda _: project)
     listing = training_options.project_models("id", SimpleNamespace(headers={}))
-    metrics = listing["items"][0]["metrics"]["test"]
-    assert metrics["correct"] == 1 and metrics["total"] == 3
+    item, = listing["items"]
+    metrics = item["metrics"]["test"]
+    # Sorting had no good class. The size of the test remains, but the figures belong to that role.
+    assert item["evaluationRequired"]["change"] == "good"
+    assert metrics["correct"] is None and metrics["total"] == 3
     assert metrics.get("missed") is None
+    assert store.job_entry(project, model)["evaluation"]["correct"] == 1
 
 
 def test_reassessment_misses_are_paged_by_recorded_id_and_answer(tmp_path):

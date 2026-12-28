@@ -451,7 +451,11 @@ def test_j11_the_inspection_of_an_unlinked_reject_is_deleted(reviewers):
     api, _, base, project = reviewers
     first, second = unlinked(reviewers)
     api.post(first + "/archive").raise_for_status()
+    counts = dict(unidentified=1, fileNames=0, pictures=0)
+    assert api.get(base + "/removal-holds", params={"run": run_id(first)}).json() == counts
     api.delete(first).raise_for_status()
+    event = api.get(base + "/artifact-audit").json()["items"][-1]
+    assert event["endedRejectHolds"] == counts and event["actor"]
     is_pass(api, base, second)
     _restart(project)
     is_pass(api, base, second)
@@ -806,3 +810,30 @@ def test_the_ledger_alone_gives_a_photo_the_weight_its_inspection_gave_it(reason
                   overrideHistory=[dict(act=dict(kind=kind))] if kind else [])
     own, disputes = record_recovery.word_in(record, "run", 1, "pixels")
     assert [row[4] for row in own] == ([word] if word else []) and disputes == ([("run", 1)] if word else [])
+
+
+@pytest.mark.parametrize("name_only", [True, False])
+def test_removal_counts_only_the_hold_that_ends(reviewers, name_only):
+    api, _, base, project = reviewers
+    first, _ = pair(reviewers)
+    if name_only:
+        strip(project, first, original=True, book_too=True)
+    api.post(first + "/archive").raise_for_status()
+    jid = run_id(first)
+    counts = dict(unidentified=0, fileNames=int(name_only), pictures=0)
+    assert api.get(base + "/removal-holds", params={"run": jid}).json() == counts
+    assert api.get(base + "/removal-holds").json() == dict(counts, pictures=int(not name_only))
+    api.delete(first).raise_for_status()
+    assert api.get(base + "/artifact-audit").json()["items"][-1]["endedRejectHolds"] == counts
+    with book(project) as db:
+        word = carried.standing(db, None, "first.png", trial=False, sorting=False, deleted={jid})
+        assert word["kind"] is None
+        assert bool(db.execute("select 1 from mes.deleted_words where run=?", (jid,)).fetchone()) != name_only
+    from pathlib import Path
+    from backend.api.v2 import project_removal
+    removal = api.get(base + "/removal-holds").raise_for_status().json()
+    assert removal == dict(unidentified=0, fileNames=0, pictures=int(not name_only))
+    api.delete(base).raise_for_status()
+    log = Path(project["project_dir"]).parent / project_removal.RECORD
+    row = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+    assert row["by"] and row["endedRejectHolds"] == removal

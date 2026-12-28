@@ -1,3 +1,5 @@
+import { LaterMisses } from './ModelUse';
+import { decisionVerdict } from '../../domain/resultDecision';
 import type { PretrainedState } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
 import { useNavigate } from 'react-router-dom';
@@ -10,9 +12,10 @@ import { Button } from '../../components/Button';
 import { neverOpens } from '../../domain/nextStep';
 import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
 import { missCounts as C } from '../../messages';
+import { record } from '../../messages.record';
 import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
 import { operation } from '../../messages.operation';
@@ -84,6 +87,7 @@ export function DecisionStrip({
             : pretraining === 'server_disabled'
               ? D.afterSettings
               : W.next.pretrainedOff;
+  const pinned = useNamedModel();
   const { canCompare } = useResultModel(project);
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
   const query = useRoutingForecast(project.id, modelId);
@@ -100,6 +104,19 @@ export function DecisionStrip({
   const checking = query.isFetching || query.isError;
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
+  const stopped = operatingStopped(project);
+  const use =
+    changed || stopped || labelNotice || trialOnly || verdict === 'improve'
+      ? null
+      : forecast?.modelUse;
+  if (use)
+    verdict = decisionVerdict({
+      modelUse: use,
+      forbidden: false,
+      held: forecast?.held ?? true,
+      missed: use.missed ?? undefined,
+    });
+  const orientation = forecast?.evaluationOrientation;
   const classification = missed?.classification;
   const hasErrors = !!classification?.errors;
   const warning = (changed ? measured?.missed : missed?.bad)
@@ -118,13 +135,19 @@ export function DecisionStrip({
       )}
     </span>
   );
-  if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
+  if ((orientation || (changed && forecast?.regionHold)) && verdict === 'ready') verdict = 'held';
   const pending = query.isError ? region.status.failed : region.status.loading;
-  const unsure = checking && verdict === 'ready' && !trialOnly;
+  const unsure = checking && verdict !== 'improve' && !trialOnly;
   const restricted = project.access?.canDesignate === false;
   const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
   /** 파일이 바뀐 운영 모델은 다시 지정할 때까지 판정하지 않는다. 평가 숫자보다 먼저 말한다. */
-  const stopped = operatingStopped(project);
+  const headline = use && use.code !== 'usable' ? use.sentence : null;
+  const first = stopped ? operation.filesChanged.pill : headline;
+  const next = stopped ? operation.filesChanged.short : headline ? use?.action : null;
+  const reasonText =
+    verdict === 'caution' && project.activeModelId
+      ? '평가에서 놓친 불량이 있습니다.'
+      : D.verdictWhy[verdict];
   const tone = stopped
     ? 'bad'
     : trialOnly || unsure || (hasErrors && verdict === 'ready')
@@ -138,10 +161,17 @@ export function DecisionStrip({
     <section className="decision" aria-label={D.label} data-testid="decision-strip">
       <div className={classification ? 'decision-cards has-classification' : 'decision-cards'}>
         <div className={`decision-card is-${tone}`} data-figure="use">
-          <span className="decision-q">{D.use}</span>
-          <strong className="decision-verdict" data-verdict={verdict}>
-            {stopped
-              ? operation.filesChanged.pill
+          <div className="row decision-q">
+            {D.use}
+            {!pinned && (
+              <a className="link" href="#operating-preparation">
+                {D.prepare}
+              </a>
+            )}
+          </div>
+          <strong className="decision-verdict" data-model-use={use?.code} data-verdict={verdict}>
+            {first
+              ? first
               : unsure
                 ? pending
                 : trialOnly
@@ -152,9 +182,13 @@ export function DecisionStrip({
                       ? D.heldWith(title)
                       : D.verdict[verdict]}
           </strong>
+          {headline && project.activeModelId && <span>{D.active}.</span>}
+          {!stopped && (headline || unsure) && neverOpens(reason) && (
+            <span className="decision-sub">{D.verdictWhyNeverOpens}</span>
+          )}
           <span className="decision-sub">
-            {stopped
-              ? operation.filesChanged.short
+            {next
+              ? next
               : boxLimit
                 ? D.verdictWhyBoxLimit
                 : pretrained
@@ -176,19 +210,32 @@ export function DecisionStrip({
                               ? region.status.checkReassessment
                               : region.status.hold[forecast.regionHold]
                         : verdict === 'caution' && (!missed || missed.unknown)
-                          ? D.verdictWhyNoDefects
+                          ? project.activeModelId
+                            ? D.activeNoDefects
+                            : D.verdictWhyNoDefects
                           : hasErrors && verdict === 'ready'
                             ? classReview.reviewed
                             : verdict === 'held' && labelNotice
                               ? labelNotice
                               : verdict === 'held' && neverOpens(reason)
                                 ? D.verdictWhyNeverOpens
-                                : D.verdictWhy[verdict]}
+                                : reasonText}
           </span>
         </div>
         <div className={`decision-card${warning}`} data-figure="miss">
           <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
-          {changed ? (
+          {orientation && !measured ? (
+            <>
+              <strong className="decision-num">{record.reevaluateFirst(orientation)}</strong>
+              <span className="decision-sub">{record.reevaluateWhy(orientation)}</span>
+              {missed && (
+                <span className="decision-sub">
+                  {record.earlierRecord} · {missed.value}
+                </span>
+              )}
+              {photos}
+            </>
+          ) : changed ? (
             <>
               {measured?.missed != null ? (
                 <div>
@@ -243,8 +290,12 @@ export function DecisionStrip({
                   {missed.value}
                 </strong>
               )}
+              {use?.bound && <strong className="decision-bound">{use.bound}</strong>}
               <span className="decision-sub">{missed.line}</span>
               {photos}
+              {forecast && project.activeModelId === forecast.modelId && (
+                <LaterMisses projectId={project.id} forecast={forecast} />
+              )}
               {missed.note && <span className="decision-sub">{missed.note}</span>}
               {missed.locations && (
                 <span className="decision-sub" data-figure="locations">
@@ -269,7 +320,7 @@ export function DecisionStrip({
           <ReviewFigure query={query} trial={!project.activeModelId} fallback={reviewFallback} />
         </div>
       </div>
-      {verdict === 'improve' && (
+      {verdict === 'improve' && !use && (project.access?.actions.includes('operate') ?? true) && (
         <div
           className={trialOnly ? 'decision-improve is-trial' : 'decision-improve'}
           data-testid="improve-actions"
@@ -279,7 +330,7 @@ export function DecisionStrip({
             <p className="small muted">{trialOnly ? D.trialScope : D.improveLead}</p>
           </div>
           <ul className="decision-improve-list">
-            {!trialOnly && (
+            {!trialOnly && (!pretraining || pretraining === 'used') && (
               <li>
                 <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
                   {D.improveAdd}
@@ -294,7 +345,9 @@ export function DecisionStrip({
                 {D.improveAdvanced}
               </Button>
               <span className="small muted">
-                {trialOnly || pretraining === 'unsupported' ? nextTraining : D.improveAdvancedHint}
+                {trialOnly || (pretraining && pretraining !== 'used')
+                  ? nextTraining
+                  : D.improveAdvancedHint}
               </span>
             </li>
             {canCompare && (

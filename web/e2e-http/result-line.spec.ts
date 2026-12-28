@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { fixture } from './site-helpers';
 
@@ -30,11 +30,14 @@ for (const width of [1366, 1920]) {
     await expect(note).toHaveText('검사 영역을 확인하고 있습니다.');
     // 모델 이름 줄은 따로 읽어 온다. 그 줄이 채워진 뒤의 자리와 견준다.
     await expect(page.getByText('평가한 모델의 이름을 확인하는 중…')).toHaveCount(0);
+    const caption = page.locator('.score .cap').first();
+    const text = await caption.innerText();
     const before = (await strip.boundingBox())!.y;
     await shot(page, `result-line-${width}-checking`);
     release();
     await expect(note).toHaveCount(0);
     await expect(page.getByText('검사 영역을 확인하고 있습니다.')).toBeHidden();
+    await expect(caption).toHaveText(text);
     expect((await strip.boundingBox())!.y).toBe(before);
     await shot(page, `result-line-${width}-checked`);
   });

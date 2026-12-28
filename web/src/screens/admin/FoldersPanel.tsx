@@ -467,6 +467,11 @@ export function FoldersPanel() {
             </div>
           </div>
         )}
+        {receipt && busy && list.isFetching && (
+          <div className="row warn folder-receipt" role="status" ref={reveal} tabIndex={-1}>
+            {M.accepted}
+          </div>
+        )}
         {receipt && checked && (
           <div
             className={

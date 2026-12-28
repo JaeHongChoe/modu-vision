@@ -1,3 +1,4 @@
+import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   replaceEqualDeep,
@@ -17,6 +18,7 @@ import type { DesignationInput } from './designation';
 import { common, detection, segmentation } from '../messages';
 import { useApi } from './context';
 import { keepLoadedSharing, useDatasetMore } from './datasetHooks';
+import { evaluationChartsKey } from './evaluationCharts';
 import {
   isOpenRun,
   sameInspectionChoice,
@@ -25,6 +27,7 @@ import {
   type InspectionChoice,
   type InspectionRow,
   type InspectionRowPage,
+  type InspectionRun,
   type InspectionSource,
   type InspectionVerdict,
 } from './inspection';
@@ -89,14 +92,14 @@ export const keys = {
 export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({ photoId, groupKey }: { photoId: string; groupKey: string | null }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
       return api.setAnomalyGroup(projectId, photoId, groupKey);
     },
     onSuccess: (dataset) => {
       qc.setQueryData(keys.dataset(projectId), dataset);
-      return qc.invalidateQueries({ queryKey: ['plan', projectId] });
+      void qc.invalidateQueries({ queryKey: ['plan', projectId] });
     },
   });
 }
@@ -108,7 +111,7 @@ type AnomalyChange =
 export function useAnomalyChange(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (change: AnomalyChange) => {
       if ('override' in change && api.setAnomalyOverride)
         return api.setAnomalyOverride(projectId, change.modelId, change.override);
@@ -146,7 +149,7 @@ export function usePassTargets(projectId: string, revision: Project['policyRevis
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
-      return qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.results(projectId) });
     },
   });
 }
@@ -189,7 +192,7 @@ export function useSaveFieldSettings(projectId: string) {
       return api.setFieldSettings(projectId, settings);
     },
     onSuccess: (saved) => qc.setQueryData(['fieldSettings', projectId], saved),
-    onError: () => qc.invalidateQueries({ queryKey: ['fieldSettings', projectId] }),
+    onError: () => void qc.invalidateQueries({ queryKey: ['fieldSettings', projectId] }),
     onSettled: () => {
       // 양품만 시작 방식은 지금 허용 여부를 바꾼다.
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
@@ -214,8 +217,15 @@ export function useAllowances() {
   });
 }
 
-/** 판정 기준(reviewThreshold)을 바꾼다. null이면 서버 기본값. 결과는 모델의 기존 점수로 다시 계산된다. */
-export function useReviewThreshold(projectId: string, expectedRevision?: string) {
+/**
+ * 판정 기준(reviewThreshold)을 바꾼다. null이면 서버 기본값. 결과는 모델의 기존 점수로 다시 계산된다.
+ * 서버가 답하면 바로 알린다. mutate에 넘긴 콜백은 새 결과를 다 읽은 뒤에 불리고, 그 사이 카드가 다시 만들어지면 불리지 않는다.
+ */
+export function useReviewThreshold(
+  projectId: string,
+  expectedRevision: string | undefined,
+  tell: { saved: (threshold: number | null) => void; failed: (error: Error) => void },
+) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
@@ -223,10 +233,15 @@ export function useReviewThreshold(projectId: string, expectedRevision?: string)
       if (!api.setAnomalyThreshold) throw new ApiError('not-available', common.soon);
       return api.setAnomalyThreshold(projectId, threshold, expectedRevision);
     },
-    // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다.
-    onSettled: () => {
+    onSuccess: (_, threshold) => tell.saved(threshold),
+    onError: (error) => tell.failed(error),
+    // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다. 그래프는 새 결과가 준비된 뒤에 읽는다.
+    onSettled: async () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
-      return qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      await qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
+      void qc.invalidateQueries({ queryKey: ['home'] });
+      void qc.invalidateQueries({ queryKey: evaluationChartsKey(projectId) });
     },
   });
 }
@@ -530,7 +545,7 @@ export function useDuplicates(projectId: string) {
 export function useRemoveDuplicates(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (choice: DuplicateChoice) => api.removeDuplicates(projectId, choice),
     onSuccess: (r) => {
       qc.setQueryData(keys.dataset(projectId), r.dataset);
@@ -642,6 +657,37 @@ export function useSaveAnnotation(projectId: string) {
 }
 
 /* ---------- 만들기 ---------- */
+/** 사진 편집 중에는 마지막 숫자를 유지하고, 저장된 변경만 10초마다 모아 다시 읽습니다.
+ * 학습 화면은 이 답을 사용하지 않고 시작 전에 자체 점검을 합니다. */
+export function usePhotoEvaluationSample(projectId: string, dataset: Dataset) {
+  const api = useApi();
+  const { data, refetch } = useQuery({
+    queryKey: ['photoEvaluationSample', projectId],
+    queryFn: async () => (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+  const last = useRef<{ id: string; dataset: Dataset; at: number }>();
+  useEffect(() => {
+    if (last.current?.id !== projectId) {
+      last.current = { id: projectId, dataset, at: Date.now() };
+      return;
+    }
+    if (last.current.dataset === dataset) return;
+    const timer = window.setTimeout(
+      () => {
+        last.current = { id: projectId, dataset, at: Date.now() };
+        void refetch();
+      },
+      Math.max(0, last.current.at + 10_000 - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [projectId, dataset, refetch]);
+  return data;
+}
+
 export function useTrainingPlan(projectId: string, speed: Speed) {
   const api = useApi();
   const query = useQuery({
@@ -753,19 +799,23 @@ export function useCancelTraining(projectId: string) {
 }
 
 /* ---------- 결과 ---------- */
-export function useResults(projectId: string, enabled = true) {
+export function useResults(projectId: string, enabled = true, modelId?: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useQuery({
-    queryKey: keys.results(projectId),
+    queryKey: modelId ? [...keys.results(projectId), 'model', modelId] : keys.results(projectId),
     queryFn: () => {
       let checked = false;
       const checking = (now: boolean) => qc.setQueryData(keys.resultsChecking(projectId), now);
       return api
-        .getResults(projectId, () => {
-          checked = true;
-          checking(true);
-        })
+        .getResults(
+          projectId,
+          () => {
+            checked = true;
+            checking(true);
+          },
+          modelId,
+        )
         .finally(() => {
           checking(false);
           if (!checked) return;
@@ -818,9 +868,10 @@ export function useResolveWrongPhoto(projectId: string) {
   });
 }
 
-export function useTestSamples(projectId: string) {
+export function useTestSamples(projectId: string, enabled = true) {
   const api = useApi();
   return useQuery({
+    enabled,
     queryKey: keys.samples(projectId),
     queryFn: () => api.listTestSamples(projectId),
   });
@@ -912,19 +963,58 @@ export function useInspectionFolders(projectId: string) {
 export function shareInspectionData(old: unknown, fresh: unknown) {
   // 종류 이름은 임의의 문자열이다. 일반 객체에 값을 대입해 복제하면 __proto__ 키가 사라진다.
   const runs = Array.isArray(fresh) ? fresh : [fresh];
-  if (runs.some((run) => run?.counts && Object.hasOwn(run.counts, '__proto__'))) return fresh;
+  if (runs.some((run) => run?.counts && Object.hasOwn(run.counts, '__proto__'))) {
+    return JSON.stringify(old) === JSON.stringify(fresh) ? old : fresh;
+  }
   return replaceEqualDeep(old, fresh);
 }
 
-export function useInspections(projectId: string, archive: InspectionArchiveFilter = 'available') {
+type InspectionHistory = { items: InspectionRun[]; unreadable: string[] };
+
+export function shareInspectionHistory(old: unknown, fresh: unknown) {
+  // 선택한 목록에도 같은 함수가 적용된다.
+  if (Array.isArray(fresh)) return shareInspectionData(old, fresh);
+  const previous = old as InspectionHistory | undefined;
+  const next = fresh as InspectionHistory;
+  const items = shareInspectionData(previous?.items, next.items);
+  const unreadable = replaceEqualDeep(previous?.unreadable, next.unreadable);
+  return previous && items === previous.items && unreadable === previous.unreadable
+    ? previous
+    : { items, unreadable };
+}
+
+function useInspectionHistory<T>(
+  projectId: string,
+  archive: InspectionArchiveFilter,
+  select: (history: InspectionHistory) => T,
+) {
   const api = useApi();
   return useQuery({
-    queryKey: [...keys.inspections(projectId), archive],
-    queryFn: () => api.listInspections(projectId, archive),
-    structuralSharing: shareInspectionData,
+    queryKey: [...keys.inspections(projectId), archive, 'history'],
+    queryFn: async () => {
+      const unreadable: string[] = [];
+      const items = await api.listInspections(projectId, archive, (ids) => unreadable.push(...ids));
+      return { items, unreadable };
+    },
+    structuralSharing: shareInspectionHistory,
+    select,
     refetchInterval: (q) =>
-      storageWarning(q.state.error) || q.state.data?.some(isOpenRun) ? 1000 : 30_000,
+      storageWarning(q.state.error) || q.state.data?.items.some(isOpenRun) ? 1000 : 30_000,
   });
+}
+
+const inspectionItems = (history: InspectionHistory) => history.items;
+const unreadableNumbers = (history: InspectionHistory) => history.unreadable;
+
+export function useInspections(projectId: string, archive: InspectionArchiveFilter = 'available') {
+  return useInspectionHistory(projectId, archive, inspectionItems);
+}
+
+export function useUnreadableInspections(
+  projectId: string,
+  archive: InspectionArchiveFilter = 'available',
+) {
+  return useInspectionHistory(projectId, archive, unreadableNumbers).data ?? [];
 }
 
 /** 판정 기준을 바꾼 다른 화면의 작업을 확인한 뒤에만 다시 시작하도록 관련 자료를 함께 읽는다. */
@@ -952,7 +1042,7 @@ export function inspectionStartError(qc: QueryClient, projectId: string, error: 
 export function useStartInspection(projectId: string, expected: InspectionChoice) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (source: InspectionSource) => api.startInspection(projectId, source, expected),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
@@ -1265,7 +1355,7 @@ export function useExportMask(projectId: string) {
 export function useBuildModelPackage(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: ({
       signal,
       restorationId,
@@ -1374,7 +1464,7 @@ export function useAutomaticEstimate(projectId: string, runs: number, enabled: b
 export function useDescribeModel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (v: { modelId: string; patch: ModelDescriptionPatch }) =>
       api.describeModel(projectId, v.modelId, v.patch),
     onSettled: async () => {
@@ -1390,11 +1480,12 @@ export function useDescribeModel(projectId: string) {
 }
 
 /** 운영 모델 지정 이력. 프로젝트의 모든 역할(검사자 포함)이 읽는다. */
-export function useDesignations(projectId: string) {
+export function useDesignations(projectId: string, enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: keys.designations(projectId),
     queryFn: () => api.listDesignations(projectId),
+    enabled,
   });
 }
 
@@ -1559,6 +1650,7 @@ export function useReevaluate(
         ...(old ?? []).filter((x) => x.id !== item.id),
       ]);
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['inspectionRegion', projectId] });
       void qc.invalidateQueries({ queryKey: ['operations-status', projectId] });

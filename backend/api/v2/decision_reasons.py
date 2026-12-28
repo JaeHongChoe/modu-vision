@@ -12,6 +12,7 @@ class DecisionReason(BaseModel):
 
 MESSAGES = {
     **INPUT_GUIDANCE,
+    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
     "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
     "unmeasured_pass_miss": "현장 근거로 셀 수 없는 합격 후보에서 불량을 확인했습니다. 해당 판정을 확인하고 놓침이 맞으면 다른 모델을 지정하십시오.",
     "overdue_audit": "기한을 넘긴 표본을 확인할 때까지 자동 합격을 보류합니다.",

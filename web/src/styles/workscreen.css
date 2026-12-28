@@ -758,6 +758,10 @@ main:has(.inspection .review-grid) {
   }
 }
 @media (max-height: 800px) {
+  /* 지도 조절과 두 번째 확인 상태가 겹쳐도 사진 정보를 읽을 자리를 둔다. 단축키는 위쪽 단추와 ?로 연다. */
+  .review .review-side:has(.explanation-controls):has(.saved-mark) > .review-key-help {
+    display: none;
+  }
   .review {
     --side-pad: var(--s-4);
   }

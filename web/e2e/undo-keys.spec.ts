@@ -349,7 +349,9 @@ for (const size of SIZES)
         await expect(line(page)).toContainText(`${no} · ${word}으로 확정해 서버에 기록했습니다.`);
       }
       await expect(page.locator('.review-remaining')).toHaveText('확인 대기 없음');
-      await expect(page.locator('.review-done')).toContainText('재검 사진을 모두 확정했습니다');
+      await expect(page.locator('.review-done')).toContainText(
+        '모델이 불합격으로 본 사진 5장은 사람이 확인하지 않았습니다.',
+      );
       await expect(number(page)).toHaveText('No. 26');
     });
 

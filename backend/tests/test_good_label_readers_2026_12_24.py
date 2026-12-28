@@ -9,15 +9,18 @@ NAMES = {"normal_names", "project_normal_classes", "normal_label"}
 CALLERS = {
     "asks the record of misses, or its photos carry the mark of the record": """
         api/v2/automatic_training.py:candidates
+        api/v2/unseen_comparison.py:roles
         api/v2/enhancement_audit.py:cohort
         api/v2/inspection_region.py:evaluation_answers
         api/v2/label_requests.py:_changes_between
         api/v2/label_requests.py:is_good
+        api/v2/model_manifests.py:compare_later
         api/v2/missed_evidence.py:_found
         api/v2/missed_evidence.py:keep_misses
         api/v2/missed_evidence.py:mistake_kinds
         api/v2/missed_evidence.py:shows_defect
         api/v2/missed_evidence.py:trainable
+        api/v2/splits.py:held_out_outlook
         api/v2/routes.py:_reevaluate
         api/v2/routes.py:_rename_label
         api/v2/routes.py:_training_request
@@ -28,6 +31,7 @@ CALLERS = {
     "reads the good classes of a model for its answers, not the label of a photo": """
         api/v2/acceleration.py:_normal
         api/v2/calibration.py:proposal
+        api/v2/explanations.py:result_photos
         api/v2/inspection.py:crossed_good_classes
         api/v2/inspection.py:_classification_roles
         api/v2/inspection.py:policy_view
@@ -38,6 +42,7 @@ CALLERS = {
         api/v2/routes.py:_predict_from
         api/v2/training_options.py:_model_good_classes""",
     "reads the rows of an evaluation stored with a model by class name, not the photos of today": """
+        api/v2/model_manifests.py:_read_cohort
         api/v2/classification_assessment.py:read
         api/v2/designation.py:_preview_photo_counts
         api/v2/designation.py:classification_training
@@ -49,6 +54,8 @@ CALLERS = {
         api/v2/designation.py:_end_taken_names
         api/v2/field_learning.py:send_candidate
         api/v2/inspection_region.py:_normal_changed
+        api/v2/pass_line.py:before_default
+        api/v2/pass_line.py:before_training
         api/v2/label_names.py:keep_aliases
         api/v2/label_names.py:names_of
         api/v2/label_names.py:of_others
@@ -58,6 +65,7 @@ CALLERS = {
         api/v2/label_names.py:unshared
         api/v2/missed_evidence.py:_good_names
         api/v2/missed_evidence.py:require_all_read
+        api/v2/model_use.py:listed
         api/v2/report_tables.py:model_rows
         api/v2/routes.py:_delete_label
         api/v2/routes.py:_patch_project

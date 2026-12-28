@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it } from 'vitest';
 import type { Api, ModelList, ModelListItem, Project } from '../../api';
 import { ApiProvider } from '../../api/context';
+import { keys } from '../../api/hooks';
 import { friendlyMessage } from '../../api/errors';
 import { result } from '../../messages';
 import { ModelsPanel } from './ModelsPanel';
@@ -19,8 +20,10 @@ it('파일을 읽을 수 없는 모델에만 결과 화면과 같은 안내를 �
     metrics: { val: null, test: null },
     splitDigest: 'one',
   })) as ModelListItem[];
+  const client = new QueryClient();
+  client.setQueryData(keys.designations('sample'), { items: [], activeModelId: items[0]!.id });
   const html = renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <ApiProvider api={{ site: {} } as Api}>
         <MemoryRouter>
           <ModelsPanel

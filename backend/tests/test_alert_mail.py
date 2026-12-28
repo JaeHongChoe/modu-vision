@@ -1,4 +1,5 @@
 """E-mail alerts: relay settings, recipients, the alert queue rules and delivery to a local listener."""
+from datetime import datetime, timedelta, timezone
 from email import message_from_bytes, policy as email_policy
 import json
 import time
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import mail_transport
-from backend.api.v2 import alert_mail, decision_records, operations_status, store
+from backend.api.v2 import alert_mail, decision_records, operation_trends, operations_status, store
 from backend.tests.mail_listener import MailListener, self_signed
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
 from backend.tests.test_operating_model import _project
@@ -815,3 +816,62 @@ def test_mail_test_cannot_move_to_another_recipient_after_acceptance(project, re
     attempt, = status["attempts"]
     assert status["pendingCount"] == 0 and attempt["result"] == "failed"
     assert attempt["deliveryId"] == queued["deliveryId"] and attempt["error"] == "route_changed"
+
+
+def test_daily_rejections_include_the_boundary_and_alert_once_even_after_correction(project, monkeypatch):
+    _, api, pid, data = project
+    monkeypatch.setenv("MODU_SMTP_HOST", "localhost")
+    monkeypatch.setenv("MODU_SMTP_FROM", address("vision"))
+    base = f"/api/v2/projects/{pid}"
+    api.put(base + "/alert-mail", json={"recipients": [address("quality")]}).raise_for_status()
+    directory = directory_of(data)
+    today = datetime.now(timezone.utc)
+    for total, failed, expected in [(19, 19, False), (20, 17, False), (20, 18, True), (21, 18, False), (21, 21, True)]:
+        with decision_records.connection(directory) as db:
+            operation_trends.prepare(db)
+            db.execute("insert or replace into mes.trend_totals(q,model,total,fail) values(?,?,?,?)",
+                       (operation_trends.quarter(today.isoformat()), "m", total, failed))
+        status = api.get(base + "/operations-status").raise_for_status().json()
+        assert bool(status["dailyRejections"]) == expected
+        operations_status.queue_alerts(data)
+    with decision_records.connection(directory) as db:
+        db.execute("insert into mes.trend_totals(q,model,total,fail) values(?,?,20,20)",
+                   (operation_trends.quarter((today + timedelta(days=1)).isoformat()), "m"))
+    operations_status.queue_alerts(data, now=(today + timedelta(days=1)).timestamp())
+    with decision_records.connection(directory) as db:
+        messages = [json.loads(body)["message"] for body, in db.execute(
+            "select body from mes.mail_outbox where json_extract(body,'$.type')='daily_rejections' order by id")]
+        assert messages == [f"오늘 검사한 20장 중 {n}장이 불합격입니다. 촬영 조건과 모델을 확인하십시오." for n in (18, 20)]
+    raw = alert_mail.compose(directory, dict(type="daily_rejections", message=messages[0]), 1, [address("quality")])
+    text = message_from_bytes(raw, policy=email_policy.default).get_content()
+    assert messages[0] in text and "프로젝트마다 하루에 한 번" in text
+    assert "상태가 바뀌면 다시 알립니다" not in text
+
+
+def test_only_daily_alert_survives_reopen_and_first_delivery_failure(project, monkeypatch):
+    directory = directory_of(project[-1])
+    today = datetime.now(timezone.utc)
+    monkeypatch.setattr(operations_status, "status", lambda *a, **kw: {"storageIssues": []})
+    monkeypatch.setattr(operations_status, "stopped_inputs", lambda _: [])
+    monkeypatch.setattr(operations_status.server_certificate, "alerts", lambda *_: {})
+    sent = []
+
+    def receive(_address, data, headers):
+        sent.append((headers["X-Modu-Delivery-Id"], json.loads(data)))
+        return 503 if len(sent) == 1 else 204
+
+    monkeypatch.setattr(decision_records.webhook_transport, "post", receive)
+    with decision_records.connection(directory) as db:
+        operation_trends.prepare(db)
+        db.execute("insert into mes.hook values(1,'receiver','test-signing-key')")
+        db.execute("insert into mes.trend_totals(q,model,total,fail) values(?,?,20,18)",
+                   (operation_trends.quarter(today.isoformat()), "m"))
+    for attempt in (0, 1):
+        operations_status.queue_alerts(project[-1], now=today.timestamp())
+        with decision_records.connection(directory) as db:
+            assert db.execute("select attempts from mes.outbox").fetchall() == [(attempt,)]
+            db.execute("update mes.outbox set due=0")
+        assert decision_records.deliver(directory)
+    assert len(sent) == 2 and sent[0] == sent[1] and sent[0][1]["type"] == "daily_rejections"
+    operations_status.queue_alerts(project[-1], now=today.timestamp())
+    assert not decision_records.deliver(directory)

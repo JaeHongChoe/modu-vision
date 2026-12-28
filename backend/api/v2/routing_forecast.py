@@ -17,10 +17,12 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import designation, field_evidence, inspection_region, missed_evidence, pass_progress, response_models as output, review_claims, review_counts, routes, store
+from . import designation, evaluation_orientation, field_evidence, inspection_region, missed_evidence, pass_progress, response_models as output, review_claims, review_counts, routes, store
 from .review_counts import routed_counts
+from .model_use import ModelUse
 from .classification_gate import cutoff_remedy
 from .verdict import NO_CUTOFF_FAMILY
+from .designation import Certification
 
 router = APIRouter(prefix="/projects/{project_id}")
 
@@ -85,6 +87,7 @@ class StoredEvidence(BaseModel):
     minimum: int
     needed: int
     met: bool
+    certification: Certification | None = None
 
 
 class FieldEvidence(BaseModel):
@@ -98,11 +101,12 @@ class FieldEvidence(BaseModel):
 
 
 class RoutingForecast(BaseModel):
+    modelUse: ModelUse | None = None
     modelId: str
     held: bool
-    holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
+    holdReason: Literal["evidence_check_running", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
                         "normal_label_required", "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
-                        "model_without_pass_cutoff", "more_than_two_labels", "label_added_after_training"] | None = None
+                        "model_without_pass_cutoff", "more_than_two_labels", "rotated_pass_not_offered", "label_added_after_training"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
     remedy: Literal["fast_classifier"] | None = None
     """What would open the pass of a model that never derives a cutoff; null where no other training would."""
@@ -116,6 +120,10 @@ class RoutingForecast(BaseModel):
     regionHold: inspection_region.RegionHold | None = None
     """The saved scores refer to another inspection region. A later aggregate re-evaluation
     can clear the region hold, but does not replace the saved per-photo scores."""
+    evaluationOrientation: evaluation_orientation.EvaluationRequired | None = None
+    """The stored evaluation did not measure what inspection judges, so nothing is forecast from it."""
+    trainingOrientation: evaluation_orientation.TrainingOrientation | None = None
+    """The model learned from turned photos as stored, or that is not known. Only a new training opens its passes."""
     evaluation: RoutedCounts | None = None
     fieldBatch: FieldBatch | None = None
     daily: DailyLoad | None = None
@@ -223,7 +231,7 @@ def forecast(request, project, model_id, seen=None):
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
     percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
-    result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
+    result, model_state, entry, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
@@ -235,14 +243,16 @@ def forecast(request, project, model_id, seen=None):
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
-    hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, "normal_label_changed",
-                                             "label_added_after_training", "unverifiable_inputs", *sorted(NO_CUTOFF_FAMILY),
+    hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, field_evidence.CHECK_RUNNING, "normal_label_changed",
+                                             "rotated_pass_not_offered", "label_added_after_training", "unverifiable_inputs", *sorted(NO_CUTOFF_FAMILY),
                                              field_evidence.REENTRY_REASON)
                         if reason in reasons), None)
     if not hold_reason and designation.would_reenter(state, model_id) and applied.get("mode") != "sorting":
         hold_reason = field_evidence.REENTRY_REASON
     if hold_reason == "normal_label_changed" and state.get("normalLabelRequired"):
         hold_reason = "normal_label_required"
+    if result.get("modelUse") and hold_reason not in ("normal_label_required", "normal_label_changed", "label_added_after_training"):
+        out["modelUse"] = result["modelUse"]
     if hold_reason:
         held = True
         out.update(held=True, holdReason=hold_reason, remedy=cutoff_remedy(hold_reason, state))
@@ -251,15 +261,42 @@ def forecast(request, project, model_id, seen=None):
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]
         gate = dict(gate, reviewAllNormal=True)
-    if project["task"] == "detection":
+    latest = result.get("currentEvaluation")
+    again = result.get("evaluationRequired")
+    if latest:
+        # Only the measured workload at this criterion. The model still needs training for automatic pass.
+        item = next((item for item in entry.get("evaluations", ()) if item["id"] == latest["id"]), {})
+        rows = (item.get("metrics") or {}).get("photos") or []
+        known = bool(rows and len(rows) == latest["evaluated"]
+                     and all(row.get("verdict") in ("OK", "NG", "REVIEW") for row in rows))
+        split, held = "test", True
+        out["held"] = True
+        if seen is not None:
+            seen["split"] = split
+    elif project["task"] == "detection":
         from .localization_gate import incomplete
         if incomplete(result) or any(row.get("truncated") for row in rows):
             return dict(out, held=True)
+    if not latest:
+        again = again or evaluation_orientation.required(project, model_id, state=state)
+        # Corrections alone cannot change a routing decision. Do not reuse the old truth breakdown.
+        if (again and again.get("change") == "labels"
+                and (result.get("evaluationFiles") or {}).get("status") in (None, "noted")
+                and not evaluation_orientation.direction_required(project, model_id, entry)):
+            rows = [dict(row, defective=None) for row in rows]
+            held = out["held"] = True
+        elif again:
+            out.update(held=True, evaluationOrientation=again)
+            known = False
+    if learned := evaluation_orientation.training(project, model_id):
+        out.update(held=True, trainingOrientation=learned)
+        held = True
     mismatch = applied.get("regionMismatch")
     if mismatch or applied.get("regionHold"):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
                    regionHold=applied.get("regionHold"))
-        known = False
+        if not latest:
+            known = False
     reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
     if seen is not None:
         seen.update(rows=rows, known=known, rejectHeld=reject_held)
@@ -281,15 +318,18 @@ def forecast(request, project, model_id, seen=None):
                             toPersonHigh=round(photos * counts["personShareHigh"]) if counts["personShareHigh"] is not None else None,
                             source="recent" if recent else "example", days=days)
     minimum = designation.minimum_defects(state)
+    certified = designation.certification(facts, minimum, reevaluated=not facts and designation.reevaluated(project, model_id))
     defects = facts["defects"] if facts else 0
+    independent = defects if facts and facts.get("split") == "test" else 0
     missed = facts["missed"] if defects else None
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
-    out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
-                         **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
-                         **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
-                         minimum=minimum, needed=max(0, minimum - defects),
-                         met=bool(facts) and not designation.has_misses(facts) and defects >= minimum)
+    if not learned:   # Otherwise an evaluation that stands would read as missing, or as short of defects.
+        out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
+                             **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
+                             **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
+                             minimum=minimum, needed=max(0, minimum - independent),
+                             met=certified["met"], certification=certified)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
     if "additionalZeroMissDefectsNeeded" in gate:
@@ -304,17 +344,17 @@ def forecast(request, project, model_id, seen=None):
         out["fieldBatch"] = field_batch(project, model_id, state, gate, percent)
     labelled = labelled_defects(project, state) if project["task"] in ("classification", "anomaly") else None
     out["labelledDefects"] = labelled
-    if applied.get("regionHold") or hold_reason:
-        # Current-rule counts alone cannot clear these holds.
+    if applied.get("regionHold") or hold_reason or learned:
+        # Current-rule counts alone cannot clear these holds, and neither more defects nor confirmations undo a training.
         return out
-    if not out["stored"]["met"]:
+    if not out["stored"]["met"] and not again:
         if missed or located or class_errors:
             out["fastest"].append("retrain_without_misses")
         if out["stored"]["needed"]:
             out["fastest"].append("add_defects_and_retrain")
-            if labelled and defects:
+            if labelled and independent:
                 # The evaluation keeps the same share of labelled defects when the model is trained again.
-                out["defectPhotosToAdd"] = max(0, math.ceil(minimum * labelled / defects) - labelled)
+                out["defectPhotosToAdd"] = max(0, math.ceil(minimum * labelled / independent) - labelled)
     field = out.get("field")
     if field and not field["deletedReview"] and not field["met"] and held:
         if field["waiting"]:

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync }
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import type { InspectionRow, InspectionRun } from '../src/api/inspection';
 import type { ModelResultsResponse, ModelsResponse, RoutingForecast } from '../src/api/generated';
 import type { SegmentationResults } from '../src/api/segmentation';
@@ -18,6 +18,7 @@ import {
   backend,
   call,
   confirmScratchStart,
+  holdResults,
   resultWhileMoving,
   token,
 } from './site-helpers';
@@ -249,8 +250,12 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page.getByRole('button', { name: '학습', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await expect(page).toHaveURL(/\/train$/);
-  await page.locator('details.adv summary').filter({ hasText: '시험 사진을 따로 두려면' }).click();
-  await page.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
+  const setup = page
+    .locator('details.adv')
+    .filter({ hasText: '사진을 나누는 비율은 첫 학습 전에만' });
+  await expect(setup.locator('summary')).toBeVisible();
+  await setup.locator('summary').click();
+  await setup.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
   await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
@@ -341,7 +346,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
       '사진을 확대해 정답 영역과 모델이 찾은 영역을 비교하십시오.',
     );
   else await expect(review).toHaveCount(0);
-  // 새 기본 학습은 시험 사진을 따로 두지 않고 검증으로 모델을 고른다.
+  // 따로 둔 시험 사진이 있을 때만 시험 결과로 이름을 붙인다.
   await expect(
     page.getByRole('table', {
       name: tests.length > 0 ? '불량 종류별 따로 둔 시험 결과' : '불량 종류별 검증 결과',
@@ -464,8 +469,10 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await change.getByRole('button', { name: '취소' }).click();
   await expect(change).toBeHidden();
   await page.getByRole('button', { name: '기준 저장' }).click();
+  const release = await holdResults(page); // 저장 알림은 새 결과를 기다리지 않는다
   await change.getByRole('button', { name: '변경한 기준 저장' }).click();
   await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
+  release();
   await expect
     .poll(
       async () =>
@@ -594,7 +601,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     );
     if (forecast.auditPercent > 0)
       await expect(workload).toContainText(
-        '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+        '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
       );
   }
   const use = page.getByTestId('decision-strip').locator('[data-figure="use"]');

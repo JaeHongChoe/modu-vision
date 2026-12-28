@@ -1,3 +1,4 @@
+import { chooseTask } from './home';
 import { expect, test, type Page } from '@playwright/test';
 
 // 사진과 이름표·결과 화면의 다루기: 범위 선택, 칸 전체 선택, 크게 보기, 업로드 취소, 놓친 불량 먼저, 404.
@@ -146,6 +147,14 @@ test('자동 점검의 중복 사진은 어떤 파일 둘이 같은지와 이름
   const dups = page.getByRole('group', { name: '중복 사진 목록' });
   await expect(dups).toBeVisible();
   await expect(dups.getByRole('listitem')).toHaveCount(2);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const bar = page.locator('.footdock');
+  await expect(bar).toContainText('중복 2쌍');
+  const check = bar.getByRole('button', { name: '중복 확인' });
+  await expect(check).toBeInViewport({ ratio: 1 });
+  await check.click();
+  await expect(page.getByRole('dialog', { name: '중복 사진 확인' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(dups.getByRole('listitem').first()).toContainText('양품');
 });
 
@@ -159,4 +168,16 @@ test('양품 이름표는 화면에 보인 이름표의 번호와 함께 저장�
     await expect(normal).toHaveValue(label);
     await expect(normal).toBeEnabled();
   }
+});
+
+test('양품과 불량을 선택하고 첫 폴더를 추가하면 지정할 이름표를 안내한다', async ({ page }) => {
+  await page.goto('/?fake=fast');
+  await chooseTask(page, '양품/불량 분류');
+  await page.getByLabel('프로젝트 이름').fill('양품 지정 안내');
+  await page.getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
+  await page.getByRole('button', { name: '폴더 선택' }).first().click();
+  await expect(page.locator('.title-row .eyebrow')).toHaveText(
+    '양품/불량 분류 · 양품 이름표 지정 필요',
+  );
+  await expect(page.locator('.footbar')).not.toContainText('종류 분류로 변경');
 });

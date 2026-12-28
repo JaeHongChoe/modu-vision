@@ -1,3 +1,4 @@
+import { retainedProject } from '../../api/projectFile';
 import { useId, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -59,7 +60,7 @@ export function LabelQualityScreen() {
   ];
   const view: View = views.find((v) => v === asked) ?? 'book';
   if (project.isPending) return <LoadingBlock />;
-  if (project.error)
+  if (project.error && !retainedProject(project))
     return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
   return (
     <section className="screen lq-page">

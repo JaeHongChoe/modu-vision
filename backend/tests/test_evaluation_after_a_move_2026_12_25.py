@@ -72,6 +72,7 @@ def segmentation_row(folder, n, split):
 
 def finish_segmentation(project, monkeypatch):
     seen, root = [], Path(project["models_dir"]) / MODEL
+    (root / "segmenter.onnx").write_bytes(b"fixture")
     (root / "validation-only.json").write_text("[]", encoding="utf-8")
     monkeypatch.setattr(image_cache, "save_mask", lambda *_: "0" * 64)
     monkeypatch.setattr(segmentation_runtime, "Segmenter", lambda _: SimpleNamespace(run=lambda image: seen.append(

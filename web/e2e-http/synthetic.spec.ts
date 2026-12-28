@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { listZip } from '../src/domain/zip';
 import { partImage } from './images';
 import {

@@ -85,7 +85,14 @@ export function WatchStartView({ project }: { project: Project }) {
   const validNumbers = inRange(quiet, 0.1, 3600, false) && inRange(attempts, 1, 100, true);
   const validPattern = mode !== 'rename' || pattern.trim() !== '';
   /** 고른 값과 폴더로 시작할 수 있다. 아니면 시작 막대에는 그 까닭만 둔다 */
-  const usable = validNumbers && validPattern && !missingOutput && !source.refused;
+  const watchBlock = runs.isError
+    ? I.runsFailed
+    : !runs.isSuccess
+      ? L.watch.checking
+      : watching
+        ? L.watch.inUse
+        : null;
+  const usable = !watchBlock && validNumbers && validPattern && !missingOutput && !source.refused;
   const error = start.error instanceof ApiError ? start.error : null;
 
   const begin = () =>
@@ -369,7 +376,13 @@ export function WatchStartView({ project }: { project: Project }) {
 
           <div className="footbar sticky start-bar">
             <div>
-              <InputFolderAnswer folder={source} marker={mode === 'marker'} />
+              {watchBlock ? (
+                <p className="small" role="status">
+                  {watchBlock}
+                </p>
+              ) : (
+                <InputFolderAnswer folder={source} marker={mode === 'marker'} />
+              )}
               {!validNumbers && (
                 <p role="alert" className="form-error small">
                   {L.watch.invalidNumber}

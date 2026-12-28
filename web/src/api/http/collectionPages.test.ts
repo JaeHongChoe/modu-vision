@@ -160,3 +160,25 @@ it('여러 쪽에 온 한 프로젝트의 알림은 이름을 알 수 없어도 
     ),
   ).toEqual([notice('가'), later, b, notice('나')]);
 });
+
+it('읽지 못한 번호도 다음 검사 목록을 요청할 때 한 줄로 센다', async () => {
+  const offsets: number[] = [];
+  const numbers = Array.from({ length: 220 }, (_, i) => String(i + 1));
+  const broken = ['30', '190'];
+  const api = createHttpApi({
+    fetch: async (input) => {
+      const offset = Number(new URLSearchParams(String(input).split('?')[1]).get('offset') ?? 0);
+      offsets.push(offset);
+      const page = numbers.slice(offset, offset + 100);
+      return Response.json({
+        items: page.filter((id) => !broken.includes(id)).map((id) => ({ id })),
+        unreadable: page.filter((id) => broken.includes(id)),
+      });
+    },
+  });
+  const missing: string[] = [];
+  const runs = await api.listInspections('p', 'available', (ids) => missing.push(...ids));
+  expect(offsets).toEqual([0, 100, 200]);
+  expect(missing).toEqual(broken);
+  expect(runs.map((run) => run.id)).toEqual(numbers.filter((id) => !broken.includes(id)));
+});

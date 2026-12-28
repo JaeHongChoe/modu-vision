@@ -42,6 +42,7 @@ const NOT_SCREEN: Record<string, string> = {
 const FROM_SERVER: Record<string, string> = {
   '받은 사진의 판정이 끝나지 않습니다': 'backend/api/v2/operations_status.py',
   '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
+  '(보존 …)': 'backend/api/v2/live_copies.py',
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
   '라인 응답 기록을 읽을 수 없습니다.': 'backend/api/v2/line_response.py',
   '요청 기한(초)': 'backend/api/v2/line_response.py',
@@ -63,6 +64,9 @@ const FROM_SERVER: Record<string, string> = {
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
+  '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
+  '저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다.':
+    'backend/api/v2/designation.py',
   '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',
   '두 사람 확인 이력': 'backend/api/v2/report_tables.py',
   '동의 후 되돌림': 'backend/api/v2/report_tables.py',
@@ -76,6 +80,7 @@ const FROM_SERVER: Record<string, string> = {
   '작업 중단 처리 · <작업 번호>': 'backend/team_restore.py',
   '장치 예약 해제 · N건': 'backend/team_restore.py',
   '재확인 필요 · <폴더 이름> · <경로>': 'backend/team_restore.py',
+  '재확인 필요 · 검사 출력 사본 보관 기한 · ...': 'backend/team_restore.py',
   '재확인 필요 · 구형 백업에는 수량과 해시 비교 기준이 없습니다.': 'backend/team_restore.py',
   '<프로젝트 ID> 열림 · ...': 'backend/team_restore.py',
   '결정 기록 파일의 해시 기록이 없습니다. 원본과 대조하십시오.': 'backend/team_restore.py',

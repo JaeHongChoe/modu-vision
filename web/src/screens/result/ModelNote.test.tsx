@@ -15,6 +15,7 @@ function buttons(
   {
     action = '폴더 검사 시작',
     forbidden = false,
+    caution = true,
     items = [model('first', '2026-12-22T00:00:00Z')],
   } = {},
 ) {
@@ -41,7 +42,7 @@ function buttons(
               project={project}
               readiness={{
                 lead: '안내',
-                caution: true,
+                caution,
                 forbidden,
                 action: <button>{action}</button>,
                 secondary: null,
@@ -58,7 +59,15 @@ function buttons(
     [...part.matchAll(/<button[^>]*>([^<]*)</g)]
       .map((m) => m[1]!)
       .filter((name) => /검사|학습|운영 모델로 지정/.test(name));
-  return { outside: names(outside!), inside: names(inside!) };
+  return {
+    outside: names(outside!),
+    inside: names(inside!),
+    ...(!caution
+      ? {
+          primary: /<button[^>]*class="[^"]*primary[^"]*"[^>]*>운영 모델로 지정/.test(outside!),
+        }
+      : {}),
+  };
 }
 
 describe('결과 화면의 운영 준비 단추', () => {
@@ -74,7 +83,16 @@ describe('결과 화면의 운영 준비 단추', () => {
       '운영 모델로 지정…',
     ]);
   });
-  it('검사 금지이면 개선만 보이고 지정은 접힘 안에 있다', () => {
+  it.each(['location', 'segmentation'] as const)(
+    '검사를 막은 %s 모델은 지정도 할 수 없다',
+    (task) => {
+      expect(buttons({ task }, { action: '다시 학습', forbidden: true })).toEqual({
+        outside: ['다시 학습'],
+        inside: [],
+      });
+    },
+  );
+  it('분류 모델의 검사 금지이면 개선만 보이고 지정은 접힘 안에 있다', () => {
     expect(buttons({}, { action: '다시 학습', forbidden: true })).toEqual({
       outside: ['다시 학습'],
       inside: ['운영 모델로 지정…'],
@@ -92,4 +110,15 @@ describe('결과 화면의 운영 준비 단추', () => {
       inside: ['폴더 검사 시작'],
     });
   });
+});
+
+it('새 모델의 놓친 수를 모를 때 지정을 주 단추로 두지 않는다', () => {
+  const latest = model('new', '2026-12-22T00:00:00Z');
+  const items = [latest, model('old', '2026-12-01T00:00:00Z')];
+  const primary = () => buttons({ activeModelId: 'old' }, { items, caution: false }).primary;
+  expect(primary()).toBe(false);
+  latest.metrics.test = { total: 10, missed: 0 };
+  expect(primary()).toBe(true);
+  latest.metrics.val = { total: 6, missed: null };
+  expect(primary()).toBe(false);
 });

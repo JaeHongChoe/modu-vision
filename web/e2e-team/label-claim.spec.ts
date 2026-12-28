@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { blobPhoto } from '../e2e-http/label-photos';
 
 /**

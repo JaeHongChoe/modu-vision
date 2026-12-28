@@ -189,6 +189,10 @@ class FakeDetector:
         return [] if score is None or score < minimum_score else [
             dict(id="1", cls="scratch", x=1, y=1, w=4, h=4, confidence=score)]
 
+    def evaluation_rows(self, cohort):
+        assert cohort == "val"
+        return json.loads((self.root / "getitune-input.json").read_text())
+
     def saved_evaluation(self, threshold=None):
         return {"perClass": {}, "validationScores": self.rows}
 
@@ -211,7 +215,7 @@ def _held_project(server, monkeypatch, task, percent=0, *, model_id="model"):  #
     monkeypatch.setattr(inspection.routes, "_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(inspection.carry, "runtime_identity", lambda *args: "runtime")
     monkeypatch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
-    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0})
+    monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 30, "missed": 0})
     return app, api, pid, _project(app, pid)
 
 
@@ -389,7 +393,7 @@ def _fake_policy(monkeypatch, threshold):
     cfg = config("model", n=12)
     monkeypatch.setattr(inspection, "run_policy", lambda project, model, state: dict(
         fieldConfig=cfg, reviewThreshold=threshold, automaticPassSuspended=True,
-        passCriterion={"facts": {"defects": 30, "missed": 0}, "rule": "stored_evaluation", "minimumDefects": 30}))
+        passCriterion={"facts": {"split": "test", "defects": 30, "missed": 0}, "rule": "stored_evaluation", "minimumDefects": 30}))
 
 
 SEGMENTED = {12: (False, 0.), 22: (False, .2), 32: (True, .9), 42: (True, .5), 52: (False, .65)}
@@ -790,40 +794,48 @@ def test_forecast_reject_sample_is_the_inspection_draw_photo_by_photo(server, mo
 
 
 
-def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch):
+def test_forecast_never_proposes_shortcuts_past_an_unresolved_stop(monkeypatch, tmp_path):
     from backend.api.v2 import designation, field_evidence, report_tables, routing_forecast, store
 
+    project = {"task": "detection", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(store, "job_entry", lambda _, model: dict(id=model, kind="training"))
     applied = {"automaticPassSuspended": True}
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {})
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: None)
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
-    project = {"task": "detection"}
     assert routing_forecast.forecast(None, project, "model")["fastest"] == ["add_defects_and_retrain"]
     for reason in field_evidence.MODEL_STOPS:
         applied["fieldReason"] = reason
         estimate = routing_forecast.forecast(None, project, "model")
         assert estimate["fastest"] == []
         assert estimate["holdReason"] == reason
+    # No evidence opens the pass of the rotated detector: nothing is proposed as a way there.
+    applied["fieldReason"] = None
+    monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {"reason": "rotated_pass_not_offered"})
+    estimate = routing_forecast.RoutingForecast(**routing_forecast.forecast(None, project, "model"))
+    assert estimate.held and estimate.holdReason == "rotated_pass_not_offered" and not estimate.fastest
 
 
-def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_existing_stops(monkeypatch):
+def test_forecast_of_a_previous_model_requires_new_confirmation_and_respects_existing_stops(monkeypatch, tmp_path):
     from backend.api.v2 import designation, field_evidence, report_tables, routing_forecast, store
 
+    project = {"task": "detection", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(store, "job_entry", lambda _, model: dict(id=model, kind="training"))
     applied = {"automaticPassSuspended": False}
     state = {"activeModelId": "new", "designationHistory": [{"modelId": "old"}, {"modelId": "new"}]}
     rows = [{"verdict": "OK", "defective": False}, {"verdict": "NG", "defective": True}]
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, rows, True))
     monkeypatch.setattr(store, "read_state", lambda *_: state)
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 50, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 50, "missed": 0})
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda *_: None)
     monkeypatch.setattr("backend.api.v2.calibration.project_reject_hold", lambda *_: False)
-    current = routing_forecast.forecast(None, {"task": "detection"}, "new")
+    current = routing_forecast.forecast(None, project, "new")
     assert not current["held"] and current["evaluation"]["passed"] == 1
     for reason in (None, *field_evidence.MODEL_STOPS):
         applied["fieldReason"] = reason
-        estimate = routing_forecast.forecast(None, {"task": "detection"}, "old")
+        estimate = routing_forecast.forecast(None, project, "old")
         assert estimate["held"] and estimate["holdReason"] == (reason or field_evidence.REENTRY_REASON)
         assert estimate["evaluation"]["passed"] == 0 and estimate["evaluation"]["review"] == 1
         assert estimate["evaluation"]["rejected"] == 1
@@ -836,7 +848,7 @@ def test_forecast_cannot_propose_evidence_for_an_invalid_normal_role(monkeypatch
 
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, {}, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {"normalLabelRequired": required})
-    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 24, "missed": 0})
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: {"split": "test", "defects": 24, "missed": 0})
     monkeypatch.setattr(routing_forecast, "labelled_defects", lambda *_: 200)
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {
         "reason": "normal_label_changed", "additionalZeroMissDefectsNeeded": 10})

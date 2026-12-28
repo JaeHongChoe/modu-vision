@@ -1,4 +1,4 @@
-import { expect, test } from './late';
+import { expect, test } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { partImage, writeFolder } from '../e2e-http/images';
 import { operationStamp } from '../src/domain/operationTime';
 
-test.use({ timezoneId: 'Asia/Seoul' });
+test.use({ timezoneId: 'America/New_York' });
 
 test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 운영 현황에서 재개한다', async ({
   page,
@@ -132,7 +132,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     const { timeZone } = await calendar.json();
     await expect(line).toHaveText('마지막 사진 · ' + operationStamp(photo, timeZone));
     await expect(line.locator('xpath=preceding-sibling::dt[1]')).toContainText(
-      '서버 시간대 ' + timeZone,
+      '현장 시간대 ' + timeZone,
     );
     await expect.soft(line).not.toContainText('오늘');
     await expect.soft(line).toContainText('마지막 사진');
@@ -347,7 +347,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     const overview = '/p/' + project.id + '/operate';
     const todo = page.getByRole('region', { name: '지금 할 일' });
     await page.goto(overview);
-    await expect(todo).toContainText('라인 재검 ' + lineRechecks.length + '건');
+    await expect(todo).toContainText('라인 재검 기록 전체 ' + lineRechecks.length + '건');
     await expect(todo).toContainText('전체 기간');
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
     await todo.getByRole('link', { name: '결정 기록 보기' }).click();
@@ -366,7 +366,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
     await expect(todo).not.toContainText('확인할 사진이 없습니다');
     await page.unroute(trendsRoute);
     await todo.getByRole('button', { name: '다시 시도' }).click();
-    await expect(todo).toContainText('라인 재검 ' + lineRechecks.length + '건');
+    await expect(todo).toContainText('라인 재검 기록 전체 ' + lineRechecks.length + '건');
     // 입력이 실제로 중지된 뒤 정상 모델로 복구한다. 브라우저에는 재개 응답만 전달되지 않는다.
     await designate(sorting);
     expect(await infer(1206)).toMatchObject({ modelId: sorting, reasons: ['line_model_mode'] });

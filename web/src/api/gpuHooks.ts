@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSaveMutation } from './saveMutation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import type { GPUInventory, GPUSettings, QueueReservation } from './gpu';
@@ -30,7 +31,7 @@ export function useServerQueue() {
 export function useReleaseReservation() {
   const site = useSiteApi();
   const cache = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     retry: false,
     mutationFn: ({ item, reason }: { item: QueueReservation; reason: string }) =>
       site.releaseReservation(item, reason),
@@ -46,7 +47,7 @@ export function useReleaseReservation() {
 export function useSetGpuSettings() {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({ settings, previous }: { settings: GPUSettings; previous: GPUSettings }) =>
       site.setGpuSettings(settings, previous),
     onSuccess: async (settings) => {
@@ -54,7 +55,7 @@ export function useSetGpuSettings() {
       qc.setQueryData<GPUInventory>(gpuKey, (old) =>
         old ? { ...old, settings: { ...old.settings, ...settings } } : old,
       );
-      await qc.invalidateQueries({ queryKey: gpuKey });
+      void qc.invalidateQueries({ queryKey: gpuKey });
     },
   });
 }
@@ -77,7 +78,7 @@ function useFolderMutation<T, R>(
 ) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (input: T) => run(site, input),
     onSuccess: async () => {
       await Promise.all([

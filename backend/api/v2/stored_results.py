@@ -65,6 +65,7 @@ class NotMeasured(ApiV2Error):
 
     def __init__(self, exc):
         super().__init__(409, exc.code, str(exc), details=exc.details)
+        self.inputs = getattr(exc, "inputs", ())
 
 
 # ---------------------------------------------------------------- what a form is
@@ -204,16 +205,19 @@ PATCH = dict(name=TEXT, defective=FLAG, verdict=TEXT, split=SPLIT)
 
 RESULT = {**_each(COUNT, "total", "correct", "missed", "falseRejects", "review", "policyVersion"),
           **_each(NUMBER, "threshold", "passThreshold", "failThreshold"), **_each(TEXT, "family", "evaluatedAt", "reason"), "split": SPLIT,
-          **_each(FLAG, "usedForSelection", "stale", "heldOut"), "confusion": CONFUSION,
+          **_each(FLAG, "usedForSelection", "stale", "heldOut", "readUpright"), "confusion": CONFUSION,
           "passEvidence": Record({}, dict(**_each(COUNT, "falsePasses", "defectiveValidationPhotos"), allowAutomaticPass=FLAG)),
           "validationRecall": Record({}, dict(photo=Record({}, _each(COUNT, "total", "hit")))),
           "validationPolicy": Record({}, dict(counts=Record({}, _each(COUNT, "total", "rejected"))))}
 RESULT_SURE = {"perClass": Named(FOUND), **_each(Rows(_row()), "photos", "mistakes", "predictionRows")}
 DETECTOR = _form({}, {**RESULT, **_each(SHARE, "confidenceThreshold", "defaultThreshold"), **_each(NUMBER, "iouThreshold"),
                       **_each(COUNT, "totalPhotos", "defectivePhotos", "photosWithMatchedDefect", "truncatedPhotos", "boxLimit"),
-                      "countsComplete": FLAG},
+                      "countsComplete": FLAG, "selectionMissed": COUNT},
                  {**RESULT_SURE, "inclusiveCutoff": Value(Literal[True]), "mistakes": Rows(WRONG_BOXES),
-                  "validationScores": Value(list[_triple(bool, float | None, float | None)])})
+                  "validation": Record({}, {**_each(COUNT, "totalPhotos", "defectivePhotos", "photosWithMatchedDefect",
+                                                     "truncatedPhotos"), "split": SPLIT, "countsComplete": FLAG},
+                                       {"perClass": Named(FOUND)}),
+                  **_each(Value(list[_triple(bool, float | None, float | None)]), "validationScores", "testScores")})
 
 
 def _result_form(more=None, **rows):
@@ -584,6 +588,17 @@ def described(project, model_id, name):
     return model_description.file(Path(project["models_dir"]) / model_id / name)
 
 
+def kept_detector(project, body, threshold):
+    """A detector evaluation kept beside the catalogue has the same form as one kept in its folder."""
+    try:
+        saved, whole = _result(project, {}, json.loads(body))
+    except (ValueError, RecursionError, Damaged):
+        raise Unread() from None
+    if not whole or not saved.get("inclusiveCutoff") or saved.get("confidenceThreshold") != threshold:
+        raise Unread()
+    return saved
+
+
 def detector(project, model_id, override, model=None):
     """The evaluation of a detector at this cut-off, by ``model`` if it is loaded already. The engine makes it if the stored
     one is for another. A damaged one is not replaced."""
@@ -626,3 +641,64 @@ def comparison(entry, key):
     from .response_models import ComparisonResponse
     kept = (entry.get("comparisonScores") or {}).get(key)
     return kept if kept and kept.get("models") and TypeAdapter(ComparisonResponse).validator.isinstance_python(kept) else None
+
+
+def detection_results(project, model_id, state, evaluation, suspend=None):
+    from backend.api.v2.verdict import detection_validation_policy
+    from .localization_gate import (incomplete, limited_photos, policy as localization_policy, recall_first_sorting,
+                                    shown_scores, validation_part)
+    split = evaluation.get("split") or "val"
+    rows = shown_scores(evaluation)
+    if suspend is None:
+        suspend = localization_policy(project, model_id, state, evaluation)["reviewAllNormal"]
+    policy = detection_validation_policy(rows, state.get("review_threshold"), suspend=suspend,
+                                         default=evaluation["defaultThreshold"], split=split)
+    evidence = policy["passEvidence"]
+    selection = {}
+    if split == "test":
+        # A defect missed among the validation photos keeps the pass closed even when no test photo was missed.
+        chosen = validation_part(evaluation)
+        passed = detection_validation_policy(chosen["validationScores"], state.get("review_threshold"),
+                                             default=evaluation["defaultThreshold"])["passEvidence"]["falsePasses"]
+        selection = dict(selectionMissed=None if incomplete(chosen) else
+                         max(passed, chosen["defectivePhotos"] - chosen["photosWithMatchedDefect"]))
+    scores = [score for defective, score, _ in rows if defective and score is not None]
+    warnings = []
+    limited = limited_photos(evaluation)
+    complete = not incomplete(evaluation)
+    if not complete:
+        evidence.update(falsePasses=None, zeroMissUpper95AtFixedThreshold=None, allowAutomaticPass=False)
+        warnings.append({"code": "box_limit", "message":
+                         f'{"시험" if split == "test" else "검증"} 사진 {limited}장에서 박스 수가 한도를 넘어 놓친 불량과 과검출을 측정하지 못했습니다.'})
+    if not evidence["allowAutomaticPass"]:
+        warnings.append({"code": "unverified_empty_detection", "message":
+                         "검증에서 빈 검출 결과의 양품 통과를 확인하지 못해 재검으로 보냅니다."})
+    return {**{k: v for k, v in evaluation.items() if k not in (
+                "validationScores", "testScores", "validation", "inclusiveCutoff", "defaultThreshold", "measuredWith")}, **selection,
+            "countsComplete": complete, "truncatedPhotos": limited, "qualityWarnings": warnings,
+            "validationPolicy": policy, "recallFirstSorting": (recall_first_sorting(evaluation.get("validationScores", []))
+                                                               if complete and not incomplete(validation_part(evaluation)) else None),
+            "passEvidence": evidence, "modelId":model_id,
+            "defectivePhotosWithPrediction": sum(score >= evaluation["confidenceThreshold"] for score in scores)}
+
+
+def publish_detector(project, model_id, meta, evaluation):
+    """Refresh only the figures, at measurement time and at the current threshold."""
+    from . import evaluation_jobs, model_binding
+    from .verdict import detection_threshold
+
+    with store.project_lock(project):
+        entry = store.job_entry(project, model_id)
+        frozen = entry.get("frozenResults")
+        if not frozen or not isinstance(frozen, dict) or not entry.get("manifestDigest"):
+            return
+        state = store.metadata(project)[0]
+        threshold = detection_threshold(meta, state.get("review_threshold"))
+        if (threshold != evaluation["confidenceThreshold"]
+                or model_binding.other_files(project, model_id, entry)
+                and evaluation_jobs.kept(project, model_id, threshold) != evaluation):
+            return
+        latest = detection_results(project, model_id, state, evaluation)
+        with store.edit_job(project, model_id) as current:
+            if current.get("frozenResults") == frozen and current.get("manifestDigest") == entry["manifestDigest"]:
+                current["frozenResults"] = dict(frozen, **latest)

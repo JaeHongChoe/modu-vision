@@ -24,20 +24,23 @@ import sqlite3
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, drift_watch, field_evidence, inspection, inspection_region, live_copies, model_binding,
+    carried, decision_records, drift_watch, evaluation_orientation, field_evidence, inspection, inspection_region, live_copies, model_binding,
     opinions, pass_stops, project_removal, store, verdicts,
 )
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_crosscheck_verdict as stand
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id, trends
+from backend.tests.test_copy_retention_2026_12_22 import Installation, opened
 from backend.tests.test_crosscheck_paths import today
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
@@ -460,10 +463,16 @@ def followed_copy(case):
     starts, run = (PASS, REVIEW), case.root.name
     original = case.root / "1"   # only the photo that was judged goes into the pass folder
     photo = original.read_bytes() if original.is_file() else b"photo"
+    # As ``sorted_copy`` publishes a copy: written by the product, and on record in the registered folder.
+    site = Installation(Path(case.project["project_dir"]).resolve().parent)
+    if "followed" not in {row["name"] for row in site.folders()}:
+        site.register("followed", output=target)
     with mock.patch.object(live_copies, "_output", output):
         for start in starts:
             (target / f"from-{start}" / start).mkdir(parents=True)
-            (target / f"from-{start}" / start / "1-followed.png").write_bytes(photo)
+            with opened(target) as top, opened(target / f"from-{start}" / start) as folder:
+                site.records("followed", top).wrote([(
+                    f"from-{start}/{start}/1-followed.png", inspection.copy_file(original, folder, "1-followed.png"))])
             with decision_records.connection(store.v2_dir(case.project)) as db:
                 db.execute("begin immediate")
                 # As every publication writes it: a file goes into the pass folder only of the folder it was put in.
@@ -1375,7 +1384,8 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     def evaluated(missed):
         with store.transaction(case.project) as state:
             state["jobs"][model]["frozenResults"] = dict(
-                split="val", confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
+                {evaluation_orientation.READ: True}, split="test", usedForSelection=False,
+                confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
 
     photos = json.dumps([dict(file="good/a.png", split="train", label="good", sha256="a" * 64)]).encode()
     frozen = directory / "family-inputs" / ("anomaly-v2-" + hashlib.sha256(photos).hexdigest())
@@ -1385,6 +1395,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     with store.transaction(case.project) as state:
         store.add_job(state, model, "training", last_state="done")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    with_measured_files(case.project, model)
     evaluated(missed=0)
     stand_in(monkeypatch, model_pass)
     case.run = upload(case.api, case.base, ["part.png"], model=model)
@@ -1406,6 +1417,39 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     assert followed_copy(seen) == PASS
     (frozen / "photos.json").write_bytes(b"[]")
     assert followed_copy(seen) == REVIEW
+
+
+def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_pass(reviewers, monkeypatch):
+    """The same evaluation of a whole-photo classification model, with and without the record that it read the photos
+    upright, as inspection does (``evaluation_orientation``). Without it nothing says that it measured the pictures that
+    inspection judges, so the pass stands only while the record is there."""
+    from backend.tests.test_operating_model import stand_in_weights
+
+    case, model = Case(reviewers, monkeypatch), "job_read_upright"
+
+    def evaluated(**record):
+        with store.transaction(case.project) as state:
+            state["jobs"][model]["frozenResults"] = dict(
+                record, split="test", usedForSelection=False, confusion=dict(labels=["NG", "OK"], cells=[[30, 0], [0, 30]]))
+
+    stand_in_weights(case.project, model)
+    with store.transaction(case.project) as state:
+        store.add_job(state, model, "training", last_state="done", inputPixels="upright")
+        state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
+    with_measured_files(case.project, model)
+    evaluated(**{evaluation_orientation.READ: True})
+    stand_in(monkeypatch, model_pass)
+    case.run = upload(case.api, case.base, ["part.png"], model=model)
+    terminal(case.api, case.run)
+    assert case.project["task"] == "classification"
+    assert followed_copy(case) == PASS
+    evaluated()
+    assert followed_copy(case) == REVIEW
+    evaluated(**{evaluation_orientation.READ: True})
+    assert followed_copy(case) == PASS
+    with store.transaction(case.project) as state:
+        del state["jobs"][model]["inputPixels"]
+    assert followed_copy(case) == REVIEW
 
 
 @pytest.mark.parametrize("word,shown", [("OK", REVIEW), ("NG", "불합격")])
@@ -1934,6 +1978,13 @@ def line_resend(case):
     return answer.json()["verdict"] if answer.is_success else REVIEW   # refused: no pass left
 
 
+def omitted_from_backup(case):
+    """Only a still-valid automatic pass may be omitted from a backup."""
+    from backend.api.v2 import line_originals
+
+    return case.digest in line_originals.left_out(store.v2_dir(case.project))
+
+
 def line_example(case):
     """A line photo a person passed, as an example of a good part: ``PASS`` while it can be proposed as a label."""
     answer = case.api.post(case.base + "/field/candidates", json=dict(decisionId=case.id, decisionRevision=1, flagged=True))
@@ -2043,6 +2094,7 @@ WAYS_OUT = {
     "line_inference.infer": (line_answer, line_resend),
     # What is lost with a project, and what a line photo is used for: a proposed label, the frozen evaluation.
     "project_removal._open_work": (removal_count,),
+    "line_originals.left_out": (omitted_from_backup,),
     "field_learning._require_pass": (line_example, photo_example, photo_truth),
     "field_learning._present_truths": (kept_truth,),
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
@@ -2077,7 +2129,7 @@ def test_every_way_out_has_a_row():
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
     assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card,
-                     removal_count, line_example, photo_example, photo_truth, kept_truth} and set(HANDING_OUT) == set(ON_PHOTOS)
+                     removal_count, line_example, photo_example, photo_truth, kept_truth, omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture
@@ -2422,6 +2474,20 @@ def test_a_persons_line_pass_of_an_earlier_version_stands_until_the_line_asks_ag
     refused = case.send().raise_for_status().json()
     assert (refused["verdict"], refused["reasons"]) == (REVIEW, [model_binding.UNCONFIRMED])
     assert line_list(case) == (REVIEW, model_binding.UNCONFIRMED)
+
+
+def test_only_a_standing_automatic_pass_can_leave_its_photo_out_of_a_backup(team, monkeypatch):  # noqa: F811
+    from backend.api.v2 import line_originals, line_stops
+    from backend.tests.test_line_originals import Line, sha
+    from backend.tests.test_line_originals_ledger import passing_at_backup
+
+    line = Line(team, monkeypatch)
+    passing_at_backup(line, 90)
+    assert line_originals.drain()
+    case = SimpleNamespace(project=line.project, digest=sha(png(90)))
+    assert omitted_from_backup(case)
+    with line_stops.writing(case.project):
+        assert not omitted_from_backup(case)
 
 
 def test_a_line_pass_that_is_none_now_is_no_example_of_a_good_part(team, monkeypatch, later_condition):  # noqa: F811

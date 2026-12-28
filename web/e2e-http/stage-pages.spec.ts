@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
 import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
 

@@ -1,6 +1,6 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 import { api, upload } from './site-helpers';
-import { blobPhoto, photosOf } from './label-photos';
+import { blobPhoto, photosOf, waitForMarks } from './label-photos';
 
 // 편집 기록 (r3-editor, 실제 서버): 저장하지 않은 마스크 획은 이 브라우저에 복구본으로 남아 다시 불러온 뒤 되살릴 수 있고,
 // 저장한 마스크도 되돌리기·다시 실행으로 서버에 되돌린다. 박스 편집기도 같은 단추와 키를 쓴다.
@@ -527,7 +527,8 @@ async function openTwoPhotos(page: Page, name: string) {
   );
   await page.goto(`/p/${id}/data`);
   await expect(page.getByRole('button', { name: '불량 없음', exact: true })).toBeEnabled();
-  await page.waitForTimeout(500); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
+  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+  await waitForMarks(page); // 사진이 나온 뒤 0.4초가 지나 시작한 누름만 센다
   return id;
 }
 

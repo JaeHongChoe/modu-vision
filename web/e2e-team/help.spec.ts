@@ -1,4 +1,4 @@
-import { expect, test, type Page } from './late';
+import { expect, test, type Page } from '@playwright/test';
 
 // 팀 서버(로그인·CSRF·CSP)에서 처음 로그인한 사용자의 역할별 안내와 화면 안의 사용 설명서.
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
@@ -33,7 +33,7 @@ test('처음 로그인하면 역할별 세 줄 안내가 보이고, 닫으면 �
   await expect(guide).toBeVisible();
   await expect(guide.getByRole('listitem')).toHaveCount(3);
   await expect(guide.getByRole('listitem').nth(1)).toHaveText(
-    '관리 → 서버 폴더에서 검사할 폴더를 등록합니다. 장비가 사진을 한 장씩 보낼 때는 관리 → 라인 연동에서 라인 API 키를 발급합니다.',
+    '관리 → 서버 폴더에서 검사할 폴더를 등록합니다. 장비가 사진을 한 장씩 보낼 때는 관리 → 라인 연동에서 라인 키를 발급합니다.',
   );
   await expect(guide.getByRole('link', { name: '설명서 열기' })).toHaveAttribute(
     'href',
