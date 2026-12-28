@@ -1126,10 +1126,32 @@ def _unread(project, model_id):
         return []  # The model is gone.
 
 
+def model_criterion(project, state, model_id, facts):
+    """Check the labels of today even when the evaluation itself was cached or frozen."""
+    from . import classification_gate, model_description
+
+    criterion = pass_criterion(state, model_id, facts)
+    if (project.get("task") == "classification" and model_id and state.get("activeModelId") == model_id
+            and not state.get("normalLabelRequired") and state.get("photoLabels")):
+        try:
+            classes = model_description.require(project, model_id).get("classes")
+        except model_description.Unread:
+            criterion.update(rule="held", reason=UNREAD_RESULTS)
+        else:
+            if classification_gate.unlearned_defect(state, classes):
+                criterion.update(rule="held", reason="label_added_after_training")
+    return criterion
+
+
+def held_reason(criterion):
+    if criterion["rule"] == "held":
+        return "label_added_after_training" if criterion["reason"] == "label_added_after_training" else "pass_candidate_held"
+
+
 def operating_criterion(project, state, model_id):
     from .routes import _approval_revision
 
-    criterion = pass_criterion(state, model_id, stored_pass_facts(project, state, model_id))
+    criterion = model_criterion(project, state, model_id, stored_pass_facts(project, state, model_id))
     if model_id and criterion["rule"] == "held" and not criterion["reason"] and _unread(project, model_id):
         criterion["reason"] = UNREAD_RESULTS
     criterion.update(inspection_region.pass_context(project, model_id, state))
@@ -1176,6 +1198,8 @@ def pass_criterion(state, model_id, facts):
     if not model_id or state.get("activeModelId") != model_id or state.get("normalLabelRequired"):
         return result
     facts = stored_values.evaluation(facts) if facts is not None else None
+    if not isinstance(state.get("photoLabels"), list):
+        return result
     if facts and not stored_values.marks(facts) and not has_misses(facts) and facts["defects"] >= minimum:
         result.update(rule="stored_evaluation", reason=None)
     if result["rule"] != "held":

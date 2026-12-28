@@ -105,18 +105,18 @@ def preview_state(project: dict) -> dict:
     from .photo_pages import preview_connection, metadata, records
 
     with project_lock(project), preview_connection(project) as db:
-        state, counts = metadata(db)
-        return dict(state, photoLabels=photo_labels(counts), photos=records(db, "photos"), jobs=records(db, "jobs"))
+        state, _ = metadata(db)
+        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
 def read_state(project: dict) -> dict:
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
-        state, counts = metadata(db)
+        state, _ = metadata(db)
         from .approval_revision import previewing
         if not previewing.get():
             finish_partitions(db,project,state)
-        return dict(state, photoLabels=photo_labels(counts), photos=records(db,"photos"), jobs=records(db,"jobs"))
+        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
 
 
 def write_state(project: dict, state: dict) -> None:

@@ -1,9 +1,21 @@
 /** 학습 시작 전 점검이 알리는 세 가지: 중복 사진의 이름표 충돌, 운영에 지정할 수 없는 시작, 큰 사진의 소요 시간. 합니다체. */
+import type { EvaluationSample } from './api/generated';
 import { num } from './domain/num';
 
 const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
 
 export const startChecks = {
+  evaluation: ({ defects, good, minimum, split }: EvaluationSample) => {
+    const missing = [defects < minimum && '불량', good < minimum && '양품']
+      .filter(Boolean)
+      .join('과 ');
+    return (
+      `평가에 쓸 불량 사진 ${num(defects)}장 (판단하려면 ${minimum}장 이상) · 양품 사진 ${num(good)}장 · ${split === 'test' ? '시험' : '검증'} 사진 기준` +
+      (missing
+        ? `. 학습을 막는 조건은 아닙니다. 모델을 판단하려면 ${missing} 사진을 추가하십시오.`
+        : '')
+    );
+  },
   duplicates: {
     title: '같은 사진이 서로 다른 이름표로 들어 있습니다',
     body: (count: number) =>

@@ -23,6 +23,7 @@ import type {
   TrainingDeviceState,
   TrainingFailure,
   TrainingRun,
+  EvaluationSample,
   TrainingLabelChecks,
 } from './generated';
 export type { TrainingDeviceState, TrainingFailure, TrainingRun };
@@ -513,6 +514,7 @@ export interface TrainingPlan {
   /** 큰 사진의 조각 수와 예상 시간 (이상 탐지) */
   largePhotos?: LargePhotoEstimate;
   labelChecks?: TrainingLabelChecks;
+  evaluationSample?: EvaluationSample | null;
   initializationWarning?: string;
   /** 검출·영역 분할이 사전 학습 파일 없이 처음부터 학습하는 까닭 */
   initializationReason?: 'file_missing' | 'hash_mismatch' | 'disabled' | 'server_disabled';

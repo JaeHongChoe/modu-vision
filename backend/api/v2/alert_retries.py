@@ -9,7 +9,7 @@ AlertKind = Literal[
     "input_stopped", "frozen_camera", "backup_failed", "backup_overdue", "low_disk_space",
     "designation_removed", "model_files_changed", "drift_alert", "reject_suspended", "pass_copy_missing",
     "line_pass_withdrawn", "drift_watch", "passes_changed",
-    "certificate_ending", "daily_rejections",
+    "inspection_on_cpu", "certificate_ending", "daily_rejections",
     "copies_confirm", "copies_not_written", "backups_unreadable",
 ]
 # Delivery, retention during an outage and the public retry lists must agree on every alert type.

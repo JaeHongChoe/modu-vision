@@ -1,3 +1,4 @@
+import { PhotoEvaluationNote } from '../train/StartChecks';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../messages.labeledit';
 import { useOneConfirmPerAct, useReducedPhoto } from '../../components/useReducedPhoto';
@@ -1460,7 +1461,7 @@ export function DetectionEditor({
         <KeyHelp hidden screen="boxEditor" viewer="editor" rows={keyRows} />
       )}
       <div className="footbar">
-        <span className="why">
+        <div className="why">
           {status.kind === 'error' && status.code === KIND_GONE
             ? L.kindBeforeTrain
             : status.kind === 'error' && edits.pending && !reloadFailed && !conflict
@@ -1470,7 +1471,10 @@ export function DetectionEditor({
               : readiness.ready && training.readyNote
                 ? training.readyNote
                 : (readiness.reason ?? M.ready(doneN))}
-        </span>
+          {readiness.ready && training.operate && !training.active && (
+            <PhotoEvaluationNote projectId={projectId} dataset={dataset} />
+          )}
+        </div>
         <NextTrainingButton
           variant={training.operate ? 'primary' : 'default'}
           disabled={Boolean(busy || uploading || !readiness.ready || !training.operate)}

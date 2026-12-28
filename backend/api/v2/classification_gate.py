@@ -80,11 +80,16 @@ def cutoff_remedy(reason, state):
 def unlearned_defect(state, classes):
     """Compare current names, respecting exact ownership of old names even after a rename or deletion."""
     used = state.get("photoLabels")
+    if not isinstance(used, list):
+        return True
     if not used or not classes or (store.explicit_roles(state) and not state.get("normal_label")):
         return False
     current = dict(state, photos={}, labels=list(dict.fromkeys([*state.get("labels", []), *used])))
-    known = {label_names.present(current, name, current["labels"]) for name in classes}
-    return bool(set(used) - known - {store.normal_label(current)})
+    # Resolve exact ownership before comparing spellings. A frozen recipe can contain both forms.
+    known = {store.label_key(label_names.present(current, name, current["labels"])) for name in classes}
+    if good := store.normal_label(current):
+        known.add(store.label_key(good))
+    return any(store.label_key(name) not in known for name in used)
 
 
 def policy(rows, normal, meta, groups, state, model_id):

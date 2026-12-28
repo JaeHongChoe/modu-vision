@@ -1204,9 +1204,12 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         ...(estimate?.singleReason ? { singleReason: estimate.singleReason } : {}),
         ...(estimate?.largePhotos ? { largePhotos: estimate.largePhotos } : {}),
       };
-      const known = estimate?.labelChecks
-        ? { ...time, ...checks, labelChecks: estimate.labelChecks }
-        : { ...time, ...checks };
+      const known = {
+        ...time,
+        ...checks,
+        ...(estimate?.labelChecks ? { labelChecks: estimate.labelChecks } : {}),
+        ...(estimate?.evaluationSample ? { evaluationSample: estimate.evaluationSample } : {}),
+      };
       if ('boxesPerClass' in counts) {
         return {
           ...(estimate?.initializationWarning

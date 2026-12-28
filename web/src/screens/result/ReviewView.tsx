@@ -202,6 +202,9 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             {R.headline.highlight}
             {R.headline.after}
           </PageHeading>
+          {model?.trainingOptions?.temperatureAtBound === true && (
+            <p role="note">{M.temperatureAtBound}</p>
+          )}
           {R.dense ? <DenseReadingView reading={R.dense} unit={W.unit.detection} /> : facts}
         </div>
         {!R.detection && (

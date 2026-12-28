@@ -63,16 +63,18 @@ def enqueue(db, body):
                (json.dumps(body, ensure_ascii=False),))
 
 
-def changed(db, active):
+def changed(db, active, unavailable=()):
     """Would ``queue`` write anything? Asked every few seconds of every project, so before the write lock is taken."""
     prior = {(kind, identifier): last for kind, identifier, last in
              db.execute("select kind,id,last_photo from mes.mail_active")}
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return bool(prior)
+    for key in unavailable:
+        prior.pop(key, None)
     return prior != {key: last for key, (last, _) in active.items()}
 
 
-def queue(db, active, names=None):
+def queue(db, active, names=None, unavailable=frozenset()):
     """Mail each newly active condition once; forget conditions that ended (they may alert again)."""
     if not db.execute("select 1 from mes.mail_route").fetchone():
         db.execute("delete from mes.mail_active")
@@ -80,7 +82,7 @@ def queue(db, active, names=None):
     names = names or {}
     prior = {(kind, identifier): last for kind, identifier, last in
              db.execute("select kind,id,last_photo from mes.mail_active")}
-    for key in prior.keys() - active.keys():
+    for key in prior.keys() - active.keys() - unavailable:
         db.execute("delete from mes.mail_active where kind=? and id=?", key)
     for key, (last_photo, body) in active.items():
         if key in prior and prior[key] == last_photo:
@@ -128,6 +130,7 @@ def readmit(db, now):
 # --- message -------------------------------------------------------------------------------------
 
 TITLES = {
+    "inspection_on_cpu": "검사 판정 장치 변경",
     "input_stopped": "검사 입력 중지",
     "frozen_camera": "카메라 멈춤 의심",
     "backup_failed": "예약 백업 실패",
@@ -149,6 +152,7 @@ TITLES = {
     "test": "시험 메일",
 }
 ACTIONS = {
+    "inspection_on_cpu": "서버 관리자에게 GPU 상태 확인을 요청하십시오.",
     "daily_rejections": "운영 → 현황에서 오늘 검사한 사진의 불합격 수를 확인하고 촬영 조건과 모델을 점검하십시오.",
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
     "frozen_camera": "운영 → 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",

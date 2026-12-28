@@ -34,14 +34,14 @@ def test_release_bound_counts_parts_and_requires_59_independent_defects():
     from backend.api.v2.classification_gate import policy
     meta = {"classes": ["ok","ng"], "passGate": {"normalClass": "ok", "cutoff": .91}}
     rows = [["ng", "ng", .95]] * 59
-    grouped = policy(rows, {"ok"}, meta, list(range(58))+[0], {}, "m")
+    grouped = policy(rows, {"ok"}, meta, list(range(58))+[0], {"photoLabels": []}, "m")
     assert grouped["reviewAllNormal"] and grouped["additionalZeroMissDefectsNeeded"] == 1
     assert grouped["independentDefects"] == 58
-    released = policy(rows, {"ok"}, meta, list(range(59)), {}, "m")
+    released = policy(rows, {"ok"}, meta, list(range(59)), {"photoLabels": []}, "m")
     assert not released["reviewAllNormal"] and released["missRateUpper95"] < .05
     assert released["validationRanking"][0]["reviewed"] == 59
     rows[0] = ["ng", "ok", .91]
-    missed = policy(rows, {"ok"}, meta, list(range(59)), {}, "m")
+    missed = policy(rows, {"ok"}, meta, list(range(59)), {"photoLabels": []}, "m")
     assert missed["reviewAllNormal"] and missed["independentMisses"] == 1
     assert missed["additionalZeroMissDefectsNeeded"] > 0
 
@@ -55,7 +55,7 @@ def test_no_override_releases_a_classification_candidate_even_with_matching_evid
     record = dict(enabled=True, modelId="m", threshold=.9, reason="miss_bound_exceeded",
                   missRateTarget=.05, independentDefects=1, independentMisses=0)
     rows = [["ng","ng",.99],["ng","ok",.99]]
-    state = {"autoOkOverride": record}
+    state = {"photoLabels": [], "autoOkOverride": record}
     for groups in (["part", None], ["part", "other"]):
         assert policy(rows, {"ok"}, meta, groups, state, "m")["reviewAllNormal"], groups
 
@@ -122,7 +122,7 @@ def test_live_operating_evidence_is_scoped_to_requested_model(monkeypatch, tmp_p
 def test_reassigned_good_class_holds_pass_instead_of_requesting_more_defects():
     from backend.api.v2 import classification_gate, field_evidence
     meta = {"classes": ["a", "b"], "passGate": {"normalClass": "a", "cutoff": .95}}
-    state = {"activeModelId": "m", "autoPassException": {"enabled": True, "modelId": "m", "reason": "시험"}}
+    state = {"photoLabels": [], "activeModelId": "m", "autoPassException": {"enabled": True, "modelId": "m", "reason": "시험"}}
     rows = [["a", "a", .99]] * 80
     changed = classification_gate.policy(rows, {"b"}, meta, list(range(80)), state, "m")
     assert changed["reason"] == "normal_label_changed" and changed["reviewAllNormal"]
@@ -147,7 +147,7 @@ def test_more_photos_are_the_advice_only_for_a_model_that_takes_its_cutoff_from_
         assert facts["remedy"] == remedy
         return facts["reason"]
 
-    state = {"labels": ["a", "b"]}
+    state = {"photoLabels": [], "labels": ["a", "b"]}
     fast = "fast_classifier"
     assert reason(engine="frozen_classifier", pretrained=True) == "no_training_pass_cutoff"
     # The product fits a cutoff for two labels only, so with a third one photos are not what is missing (R224).
@@ -159,7 +159,7 @@ def test_more_photos_are_the_advice_only_for_a_model_that_takes_its_cutoff_from_
     assert reason(engine="getitune", pretrained=False,
                   trainingOptions={"warmStart": "job_1"}, remedy=fast) == "model_without_pass_cutoff"
     # With three labels no other training opens the pass either, and the labels are the reason for every model (S478).
-    state = {"labels": ["a", "b", "c"]}
+    state = {"photoLabels": [], "labels": ["a", "b", "c"]}
     for pretrained in (False, True):
         assert reason(engine="getitune", pretrained=pretrained, classes=["a", "b", "c"]) == "more_than_two_labels"
     # The project has a third label since: a fast classifier would no longer derive a cutoff here.

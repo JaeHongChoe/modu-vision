@@ -183,7 +183,67 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
             # The list already retained unresolved misses in these facts. Never read raw scores over them.
             result = dict(saved, validationPolicy=assessment.policy if assessment else None,
                           evaluationFacts=evaluations.get(saved.get("split")))
-            return display(project, state, model, result, {}, [], False)
+            from . import listed_use
+            return listed_use.read(project, folder, entry, False,
+                                   lambda: display(project, state, model, result, {}, [], False))
     except (ApiV2Error, OSError, KeyError, TypeError, ValueError):
         return None
     return None
+
+
+class EvaluationSample(BaseModel):
+    split: Literal["val", "test"]
+    good: int
+    defects: int
+    minimum: int
+
+
+def evaluation_sample(project, state):
+    """Preview the regular training split on copies. A box or mask is evidence for one photo."""
+    from . import anomaly, detection, missed_evidence, routes, store, verdict
+    from .errors import ApiV2Error
+
+    task = project["task"]
+    if task not in ("classification", "anomaly", "detection", "segmentation"):
+        return None
+    # Training retains unresolved misses and the labels from before a pending correction.
+    try:
+        state = missed_evidence.trainable(project, missed_evidence.overlay(project, state))
+    except ApiV2Error:
+        return None
+    photos = state["photos"]
+    if not photos or any(p.get("inputIssue") for p in photos.values()):
+        return None
+    # Classification keeps the split from each label save. Only a fresh draw needs mutable rows.
+    draw = task != "classification" or state.get("customSplit") or any(
+        p.get("label") and p.get("split") not in ("train", "val", "test") for p in photos.values())
+    preview = state
+    if draw:
+        photos = {pid: dict(p) for pid, p in photos.items()}
+        preview = dict(state, photos=photos)
+        try:
+            assigned = routes._prepare_split(project, preview, None)
+        except ApiV2Error:
+            return None  # A custom split with too few independent groups has no denominator yet.
+    if task in ("detection", "segmentation"):
+        checked = sorted((pid, p) for pid, p in photos.items() if p.get("reviewed"))
+        masks = task == "segmentation"
+        detection.assign_splits(checked, assigned, masks=masks)
+        split = "val"
+        rows = [bool(p["defectPixels" if masks else "boxes"]) for _, p in checked if p["split"] == split]
+    else:
+        if task == "classification":
+            good = verdict.project_normal_classes(store.all_labels(preview), preview)
+            if not good or state.get("normalLabelRequired"):
+                return None
+            if draw:
+                store.assign_splits(preview)
+        else:
+            good = {"good"}
+            for pid, split in (assigned or anomaly.partitions(photos)).items():
+                photos[pid]["split"] = split
+        labeled = [p for p in photos.values() if p.get("label")]
+        split = "test" if any(p.get("split") == "test" for p in labeled) else "val"
+        rows = [p["label"] not in good for p in labeled if p.get("split") == split]
+    defects = sum(rows)
+    return dict(split=split, defects=defects, good=len(rows) - defects, minimum=MIN_COMPARED)

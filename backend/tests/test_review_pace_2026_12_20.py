@@ -262,8 +262,9 @@ def test_history_written_before_the_field_reads_as_unmeasured(tmp_path):
     """An upgrade: actions stored by an earlier version carry no ``visibleMs``; nothing is refused or invented."""
     state = {"reviewResults": {"second/inspection/run-1/1": dict(
         action="agree", who="이전 확인자", at=datetime.now(timezone.utc).isoformat())}}
-    items = decision_records.review_pace_counts(tmp_path, state, datetime.now(timezone.utc) - timedelta(days=1),
+    items, unreadable = decision_records.review_pace_counts(tmp_path, state, datetime.now(timezone.utc) - timedelta(days=1),
                                                 datetime.now(timezone.utc) + timedelta(days=1))
+    assert unreadable == 0
     assert items == [dict(reviewer="이전 확인자", decisions=1, underOneSecond=0, unmeasured=1)]
 
 

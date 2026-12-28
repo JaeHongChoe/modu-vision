@@ -25,6 +25,7 @@ import uuid
 
 import anyio
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 
 from backend import line_timing
 from . import carried, decision_records, field_evidence, store, stored_values, verdicts
@@ -207,6 +208,12 @@ class HandOver:
         delivered = False
         try:
             gone = await _gone(getattr(self.request.state, "line_connection", None) or receive)
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                # The response was serialized before the connection check. It may have waited there.
+                with anyio.CancelScope(shield=True):
+                    answer = await run_in_threadpool(self.request.state.line_timeout)
+                await JSONResponse(answer)(scope, receive, send)
+                return
             await self.response(scope, receive, send)
             delivered = not gone and not (self.deadline is not None and time.monotonic() >= self.deadline)
         finally:

@@ -276,3 +276,27 @@ def test_frozen_features_reuse_one_buffer_and_keep_the_last_short_batch(tmp_path
     assert len({address for address, _ in buffers}) == 1
     assert [count for _, count in buffers] == [8, 8, 3]
     np.testing.assert_array_equal(values, (np.arange(19, dtype=np.float32)[:, None] / 255 - np.float32(MEAN)) / np.float32(STD))
+
+
+def test_missing_worker_package():
+    from backend.engine import training_exit
+    from backend.api.v2 import training_history
+
+    for name in ("anomalib", "getitune", "rfdetr", "torch"):
+        evidence = training_exit.MemoryEvidence()
+        evidence.read(f"ModuleNotFoundError: No module named '{name}'\n")
+        failure = training_history.explain(evidence.failure(1))
+        assert failure["code"] == "training_package_missing"
+        assert name in failure["detail"]
+
+
+def test_isolated_ocr_worker_names_only_missing_import():
+    import sys
+    import threading
+    from backend.api.v2 import ocr_learning
+    from backend.api.v2.errors import ApiV2Error
+
+    with pytest.raises(ApiV2Error) as caught:
+        ocr_learning.run_worker([sys.executable, "-I", "-c", "import absent_training_package"], threading.Event())
+    assert caught.value.code == "training_package_missing"
+    assert "absent_training_package" in caught.value.message and "Traceback" not in caught.value.message

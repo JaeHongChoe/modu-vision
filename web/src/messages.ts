@@ -972,6 +972,8 @@ const unreadResults = {
 } as const;
 
 export const result = {
+  temperatureAtBound:
+    '이 모델의 점수는 다른 학습의 점수와 비교할 수 없습니다. 점수 보정값이 허용 범위의 한계에 도달했습니다.',
   filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',
@@ -4028,12 +4030,11 @@ export const training = {
     title: '따로 둔 시험 사진을 사용하시겠습니까?',
     compare: (numbers: string[], used: boolean) =>
       `선택한 모델 중 ${num(numbers.length)}개는 목록에 ${used ? '저장된 시험 성적' : '시험 기록'}이 없습니다. 비교하면 따로 둔 시험 사진으로 ${numbers.join(', ')} 모델을 평가할 수 있습니다.`,
-    designate: (name: string, count: number, used: boolean) =>
-      `‘${name}’ 모델은 목록에 ${used ? '저장된 시험 성적' : '시험 기록'}이 없습니다. 지정하기 전에 시험 사진 ${num(count)}장으로 평가할 수 있습니다. 이 단계에서 운영 모델을 바꾸지는 않습니다.`,
+    designate: (count: number, used: boolean) =>
+      `이 모델을 평가하기 위해 따로 둔 시험 사진 ${num(count)}장을 ${used ? '다시 ' : ''}사용했습니다.`,
     caution:
       '시험 결과를 보고 모델이나 보정 방법을 고르거나 기준값을 바꾸면 같은 사진을 독립적인 최종 성능 근거로 다시 쓸 수 없습니다.',
     cancel: '취소',
-    preview: '시험 사진을 사용해 지정 검토',
     runCompare: '시험 사진을 사용해 비교',
   },
   msNone: '이 비교의 처리 시간 기록 없음',

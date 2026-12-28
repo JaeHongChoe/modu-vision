@@ -81,8 +81,7 @@ test('학습 중에도 사진을 고칠 수 있고, 고친 장수는 다음 학�
   await expect(page).toHaveURL(/\/result\/model\//);
   const line = page.locator('.result-model-line');
   await expect(line).toContainText('운영 모델이 아닙니다');
-  await line.getByRole('button', { name: '운영 모델로 지정…' }).click();
-  await designate(page, page.getByRole('button', { name: '시험 사진을 사용해 지정 검토' }));
+  await designate(page, line.getByRole('button', { name: '운영 모델로 지정…' }));
   await expect(line).toContainText('운영 중');
   await line.getByRole('link', { name: '운영 모델 결과 보기' }).click();
   await expect(usebar(page)).toContainText('학습할 때 고정한 사진과 이름표로 낸 값입니다', {

@@ -149,6 +149,14 @@ def a_catch_is_corrected(site):
         confirm(db, site.catches[0], "OK")
 
 
+def new_defect(site):
+    from backend.api.v2 import model_description
+
+    site.monkeypatch.setattr(model_description, "require", lambda *_: {"classes": ["OK", "NG"]})
+    with store.transaction(site.project) as state:
+        state["photos"]["added"] = dict(label="찍힘", file="added.png", name="added.png", added_at=1)
+
+
 def evaluated_again(site):
     """Over the region of now: the stand-in model has no manifest that could say so."""
     site.monkeypatch.setattr(inspection_region, "assessment", lambda *args: (None, None))
@@ -188,6 +196,7 @@ CASES = {
     "unmeasured_pass_miss": (a_sample_waits, a_miss_nobody_can_measure),                       # one of the five
     "overdue_audit": (a_sample_waits, two_days_pass),                                          # one of the five
     "miss_bound_exceeded": (nothing, a_catch_is_corrected),                                    # one of the five
+    "label_added_after_training": (nothing, new_defect),
     "pass_candidate_held": (nothing, evaluated_again),   # one of the five
     record_recovery.UNLINKED: (nothing, an_unlinked_reject),                                   # one of the five
 }

@@ -74,7 +74,7 @@ def test_a_stored_exception_waives_nothing_not_even_the_saved_evaluation_minimum
     from backend.api.v2 import designation
 
     release = dict(modelId="m", enabled=True, reason="저장 평가 확인", ruleRevision=0)
-    state = dict(activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
+    state = dict(photoLabels=[], activeModelId="m", autoPassMinimumDefects=40, autoPassException=release)
     stored = dict(defects=35, missed=0, missedLocations=0)
     facts = dict(threshold=.6, dense=True, reason="miss_bound_exceeded", missRateUpper95=None)
     cfg = evidence.configuration("m", facts, state)

@@ -88,7 +88,7 @@ def test_first_photo_renews_a_running_watch_once(site, monkeypatch):
     state = recipe["policyState"]
     old = {key: value for key, value in state.items() if key not in ("photoLabels", "labelRenames")}
     previous = inspection.run_policy(place.project, MODEL, old)
-    assert previous["fieldConfig"]["key"] == recipe["policy"]["fieldConfig"]["key"]
+    assert previous["automaticPassSuspended"] and previous["fieldReason"] == ADDED
 
     sent = api.post(base + "/models/" + MODEL + "/inspections/watch", json=dict(folder="cam", quietSeconds=.1))
     run = base + "/inspections/" + sent.raise_for_status().json()["id"]
@@ -129,4 +129,22 @@ def test_the_labels_of_the_photos_are_counted_at_each_reading_and_never_stored(t
         counted = store.read_state(project)["photoLabels"]
         assert counted == store.preview_state(project)["photoLabels"]
         assert task == "anomaly" or counted == sorted(labels)
-        assert "photoLabels" not in store.metadata(project)[0]   # also after the shares of the photos were settled
+        assert counted == store.metadata(project)[0]["photoLabels"]
+        from backend.api.v2 import photo_pages
+        with photo_pages.connection(project) as db:
+            assert "photoLabels" not in db.execute("select body from meta").fetchone()[0]
+
+
+def test_unknown_membership_cannot_release_a_pass():
+    from backend.api.v2 import classification_gate, designation
+    state = dict(activeModelId=MODEL)
+    assert classification_gate.unlearned_defect(state, [OLD, CRACK])
+    assert designation.pass_criterion(state, MODEL, dict(defects=100, missed=0))["rule"] == "held"
+
+
+@pytest.mark.parametrize("task", ["detection", "anomaly"])
+def test_photo_labels_do_not_change_other_model_kinds(task):
+    from backend.api.v2 import designation
+    state = dict(activeModelId=MODEL, photoLabels=["찍힘"])
+    criterion = designation.model_criterion(dict(task=task), state, MODEL, dict(defects=100, missed=0))
+    assert criterion["rule"] == "stored_evaluation"

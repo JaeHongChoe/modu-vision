@@ -347,7 +347,7 @@
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
-.recent .next {
+.recent .next:not(.primary) {
   font-size: var(--fs-sm);
   color: var(--accent);
   font-weight: 600;
@@ -495,6 +495,14 @@
   color: var(--review);
 }
 /* 담당자 오늘: 프로젝트별 자동 합격 한 줄. 재검 줄과 같은 모양이고, 열린 줄은 왼쪽 띠를 중립색으로 둔다 */
+.pass-holds > summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: var(--s-3) var(--s-4);
+}
+.pass-holds[open] > summary {
+  margin-bottom: var(--s-2);
+}
 .pass-line .pass-flag {
   font-weight: 700;
   white-space: nowrap;

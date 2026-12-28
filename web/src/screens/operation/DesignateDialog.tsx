@@ -36,7 +36,7 @@ import { operation as M, overview } from '../../messages.operation';
 import { evaluationName } from '../../messages.calibration';
 import { missCounts as MC, training as T } from '../../messages';
 import { thresholdPercent } from '../../domain/thresholdText';
-import { sortingCounts } from '../../domain/training';
+import { sortingCounts, unreportedTestCount } from '../../domain/training';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
 import { sfResult } from '../../messages.sfResult';
 
@@ -61,14 +61,16 @@ export function DesignateDialog({
   modelId: string | null;
   /** 서버가 이름을 주지 못할 때 보일 이름 */
   modelName?: string;
-  /** 시험 사진 사용 확인을 먼저 거치면 처음 누른 단추로 돌아갑니다. */
+  /** 지정 검토를 닫으면 처음 누른 단추로 돌아갑니다. */
   origin?: RefObject<HTMLElement>;
   onClose: () => void;
   /** 지정을 마친 뒤 (창은 닫힌다) */
   onDone?: () => void;
 }) {
   const returnFocus = useDialogReturnFocus(modelId !== null, origin);
-  const preview = useDesignationPreview(projectId, modelId);
+  // 미리보기가 시험 기록을 남기기 전에 목록에서 이 모델의 첫 사용인지 읽습니다.
+  const modelsQuery = useModels(projectId, modelId !== null);
+  const preview = useDesignationPreview(projectId, modelsQuery.isPending ? null : modelId);
   return (
     <AlertDialog.Root open={modelId !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialog.Portal>
@@ -86,6 +88,7 @@ export function DesignateDialog({
                 preview.data.regionRevision,
               ])}
               projectId={projectId}
+              modelsQuery={modelsQuery}
               preview={preview.data}
               fallbackName={modelName}
               onClose={onClose}
@@ -121,6 +124,7 @@ export function DesignateDialog({
 }
 
 function Body({
+  modelsQuery,
   projectId,
   preview,
   fallbackName,
@@ -128,6 +132,7 @@ function Body({
   onDone,
 }: {
   projectId: string;
+  modelsQuery: ReturnType<typeof useModels>;
   preview: DesignationPreview;
   fallbackName?: string;
   onClose: () => void;
@@ -135,7 +140,6 @@ function Body({
 }) {
   const toast = useToast();
   const designate = useSetActiveModel(projectId);
-  const modelsQuery = useModels(projectId);
   const project = useProject(projectId).data;
   const currentEvidence = project?.passEvidence;
   const resetsTrial =
@@ -146,6 +150,14 @@ function Body({
   const showTraining = differentCandidate || differentNormalRole(preview.currentTraining);
   const sortOnlyWarning = sorting && preview.warning === 'no_defect_comparison';
   const candidateModel = models?.find((model) => model.id === preview.modelId);
+  const [testNote] = useState(() =>
+    candidateModel && unreportedTestCount(candidateModel) && preview.candidateTest
+      ? T.holdout.designate(
+          preview.candidateTest.total ?? unreportedTestCount(candidateModel),
+          !!candidateModel.testPhotoUses?.length,
+        )
+      : null,
+  );
   const currentModel = models?.find((model) => model.id === preview.currentModelId);
   /** 비교할 지금 운영 모델. 같은 모델을 다시 지정할 때는 비교할 모델이 없다. */
   const other = preview.currentModelId === preview.modelId ? null : preview.currentModelId;
@@ -415,6 +427,7 @@ function Body({
         </p>
       </AlertDialog.Description>
 
+      {testNote && <p className="small">{testNote}</p>}
       <ModelReading projectId={projectId} modelId={preview.modelId} task={project?.task} />
       {comparisonNote && <p className="small warn">{comparisonNote}</p>}
       <div className="dd-figures">

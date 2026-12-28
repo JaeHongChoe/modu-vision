@@ -651,10 +651,11 @@ for name in ("backend", "backend.api", "backend.api.v2"):
     sys.modules[name].__path__ = [name.replace(".", "/")]
 """
 ASK_OPINIONS = PACKAGES + """
-from backend.api.v2.return_opinions import stands
+from backend.api.v2.return_opinions import stands, withdrawal
 asked = json.load(sys.stdin)
-states = [dict(reviewResults=answers) for answers in asked["results"]]
-print(json.dumps([stands(record, states[index], *photo) for record, index, *photo in asked["records"]]))
+states = [dict(reviewResults=answers, secondCheckPercent=asked.get("check", 0)) for answers in asked["results"]]
+read = withdrawal if "check" in asked else stands
+print(json.dumps([read(record, states[index], *photo) for record, index, *photo in asked["records"]]))
 """
 
 
@@ -665,21 +666,29 @@ def _ask(code, asked, *arguments):
                           input=json.dumps(asked), capture_output=True, encoding="utf-8", errors="replace")
 
 
-def _defects(asked, photos=None):
+def _defects(asked, photos=None, *, check=0):
     """For each (record, answers of the second check): does a person's defect opinion about the part count? None for one
-    that cannot be read, and None for all of them when the product cannot be asked."""
+    that cannot be read, and None for all of them when the product cannot be asked. With photos, ask for the
+    reason to withdraw each copy instead (None for one that stays)."""
     if not asked:
         return []
     results = {id(answers): answers for _, answers in asked}   # one for all the records of a project, and sent once
     place = {key: number for number, key in enumerate(results)}
     try:
-        done = _ask(ASK_OPINIONS, dict(results=list(results.values()),
-                                       records=[(record, place[id(answers)], *([photos[i]] if photos else []))
-                                                for i, (record, answers) in enumerate(asked)]))
+        records = [(record, place[id(answers)], *([photos[i]] if photos is not None else []))
+                   for i, (record, answers) in enumerate(asked)]
+        request = dict(results=list(results.values()), records=records)
+        if photos is not None:
+            request["check"] = check
+        done = _ask(ASK_OPINIONS, request)
         found = json.loads(done.stdout) if done.returncode == 0 else None
     except (OSError, ValueError):
         found = None
-    return found if isinstance(found, list) and len(found) == len(asked) else None
+    if not isinstance(found, list) or len(found) != len(asked):
+        return None
+    if photos is not None:
+        return [reason if reason in (None, "alone", "defect", "unclear") else "unclear" for reason in found]
+    return [value if type(value) is bool else None for value in found]
 
 
 def _reviews(state):
@@ -942,7 +951,7 @@ def _unfinished(body, run, photo, state):
     data alone (R179): with the two-person check on, a person's pass needs an agreement with the decision that stands. A
     manager's settlement is an end of that. A pass that repeats the decision of another record has no word of its own.
     Whether a person's defect opinion stands on a pass that is left is another question (``_disputed``).
-    ``decision_records.pass_held`` is not asked: it holds every pass that two people completed up to 2026-12-19."""
+    The installed reader also checks the ledger for a photo with its inspection, and unmatched earlier answers."""
     if body.get("decisionSourceRun") or body.get("carriedDecision"):
         return "repeats"
     history, answers = body.get("overrideHistory"), (state or {}).get("reviewResults")
@@ -991,6 +1000,17 @@ def _unfinished(body, run, photo, state):
     return "differs" if action == "disagree" and stands is last else "alone"
 
 
+def _ask_about_pass(why, body, run, photo, state):
+    # A previous answer can still bar a pass that waits for a new answer. Name the outstanding defect or
+    # unreadable answer in that case, even after switching the check on. Answers to other photos do not matter.
+    if not why:
+        return True
+    if why != "alone":
+        return False
+    answers = _reviews(state or {})
+    return any(f"second/inspection/{run}-{photo}/{entry.get('revision')}" in answers for entry in body["overrideHistory"])
+
+
 def _kept_verdicts(ledger, run, state, passes=None):
     """{photo: (the folder of its verdict, why a pass is none)} of the kept ledger. A person's defect counts whatever the
     record was given. ``passes`` gets the records that say pass until here: {(run, photo): record}."""
@@ -1010,7 +1030,7 @@ def _kept_verdicts(ledger, run, state, passes=None):
                 folder = {PASS: PASS, "OK": PASS, REJECT: REJECT, "NG": REJECT}.get(verdict, REVIEW)
                 why = _unfinished(body, run, photo, state) if folder == PASS else None
                 found[photo] = (REVIEW if why else folder, why)
-                if folder == PASS and not why and passes is not None:
+                if folder == PASS and passes is not None and _ask_about_pass(why, body, run, photo, state):
                     passes[run, photo] = body
             except upgrade_changes.READING:
                 continue  # unknown
@@ -1018,8 +1038,7 @@ def _kept_verdicts(ledger, run, state, passes=None):
 
 
 def _disputed(passes, state, project=None):
-    """{(run, photo): why it is none} of these kept passes: those on which a person's defect opinion stands. It is the
-    question the return asks of new records (``_defects``), with the answer of the product to a manager's settlement as well.
+    """Reasons the installed reader withholds these copies, keyed by run and photo.
     One that cannot be asked about is no pass when a person has a word on it; without one it is the model's."""
     asked, results = list(passes.items()), _reviews(state or {})
 
@@ -1033,14 +1052,13 @@ def _disputed(passes, state, project=None):
         return None  # the inspection is gone, or the earlier release kept only its ledger
 
     photos = [source(*key) for key, _ in asked]
-    found = _defects([(body, results) for _, body in asked], photos) or [None] * len(asked)
-
-    sources = dict(zip(passes, photos))
-
-    def spoken(body):
-        return any(body.get(key) for key in ("humanVerdict", "overrideHistory", "regionHistory", "regionDecisions"))
-    return {key: "defect" if stands else "unclear" for (key, body), stands in zip(asked, found)
-            if stands or stands is None and (spoken(body) or sources.get(key))}
+    found = _defects([(body, results) for _, body in asked], photos, check=(state or {}).get("secondCheckPercent", 0))
+    if found is None:
+        # An unavailable reader cannot confirm a person's word. A model pass with no inspection or human action
+        # still has its own record, as in releases which did not keep the inspection.
+        return {key: "unclear" for (key, body), photo in zip(asked, photos)
+                if photo or any(body.get(k) for k in ("humanVerdict", "overrideHistory", "regionHistory", "regionDecisions"))}
+    return {key: reason for (key, _), reason in zip(asked, found) if reason is not None}
 
 
 def _sound(path):

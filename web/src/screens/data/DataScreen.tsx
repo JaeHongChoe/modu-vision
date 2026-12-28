@@ -1,3 +1,4 @@
+import { PhotoEvaluationNote } from '../train/StartChecks';
 import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -527,6 +528,14 @@ function GenericDataScreen() {
                         : M.leadClassifyFilled}
           </p>
         )}
+        {!empty &&
+          !openingBoard &&
+          !ds.inputIssues &&
+          training.operate &&
+          !training.active &&
+          (task === 'goodbad' || task === 'anomaly') && (
+            <PhotoEvaluationNote projectId={projectId} dataset={ds} />
+          )}
       </div>
       {ds.inputIssues && (
         <FormatNotice

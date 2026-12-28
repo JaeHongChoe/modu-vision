@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend import upgrade_return as undo
-from backend.api.v2 import live_copies as live
+from backend.api.v2 import live_copies as live, review_claims
+from backend.tests.test_earlier_records_2026_12_24 import corpus
 from backend.tests.output_copies import pytestmark, site  # noqa: F401
 from backend.tests.test_return_copies_2026_12_24 import RUN, Return, name
 
@@ -100,12 +101,42 @@ def test_a_kept_pass_that_waits_for_its_second_person_keeps_no_copy(site, monkey
     ([entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo"), entry(4)], answer("agree")),
 ], ids=["agreed before it was withdrawn", "given back by an undo", "the disagreement was withdrawn", "decided once more"])
 def test_an_answer_to_another_decision_is_none(site, monkeypatch, history, answers):  # noqa: F811
+    # Use the complete earlier agreement to isolate the missing answer to the *new* decision.
+    if answers and next(iter(answers.values()))["action"] == "agree":
+        _, answers = earlier("2026-12-17-released", 14)
     made, *texts = back(site, monkeypatch, record(*history), answers)
     left(made, texts, "alone")
 
 
+@pytest.mark.parametrize("history", [
+    [entry(1), entry(2, "undo", None), entry(3)],
+    [entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo"), entry(4)],
+])
+def test_an_incomplete_agreement_before_another_decision(site, monkeypatch, history):  # noqa: F811
+    made, *texts = back(site, monkeypatch, record(*history), answer("agree"))
+    left(made, texts, "unclear")
+
+
+def earlier(version, index):
+    # Answers actually written by the December 17 and 18 releases, including the claim, photo and decision revision.
+    row = corpus(version)[index]
+    run = row["ledger"]["decisionId"].rpartition("-")[0]
+    row = json.loads(json.dumps(row).replace(run, RUN))
+    check, = row["agreements"].values()
+    assert review_claims.earlier_answer(check)
+    return row["ledger"], row["agreements"]
+
+
+@pytest.mark.parametrize("version", ["2026-12-17-released", "2026-12-18-returned-repeats"])
+@pytest.mark.parametrize("check", [0, 100])
+def test_complete_earlier_answers(site, monkeypatch, version, check):  # noqa: F811
+    body, answers = earlier(version, 405)
+    made, *texts = back(site, monkeypatch, body, answers, check=check)
+    left(made, texts, "defect")
+
+
 @pytest.mark.parametrize("body, answers, check", [
-    (record(entry(1)), answer("agree"), 100),
+    (None, None, 100),
     (record(entry(1, **SHOWN)), answer("agree", verdict="OK"), 100),
     (record(entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo")), answer("agree", verdict="OK"), 100),
     (record(*settled(**SAID_GOOD)), None, 100),
@@ -114,6 +145,8 @@ def test_an_answer_to_another_decision_is_none(site, monkeypatch, history, answe
 ], ids=["an agreement without a verdict of its own", "an agreement with its verdict", "given back and agreed", "settled by a manager after two people said good",
         "the check is off", "the model's pass"])
 def test_a_complete_pass_stays(site, monkeypatch, body, answers, check):  # noqa: F811
+    if body is None:
+        body, answers = earlier("2026-12-17-released", 14)
     made, asked, told, _ = back(site, monkeypatch, body, answers, check=check)
     assert made.places(1) == [live.PASS] and name(1) not in asked + told
 
@@ -166,28 +199,34 @@ def test_a_pass_on_which_a_defect_opinion_stands(site, monkeypatch, body, check,
 
 
 REJECTED, WITHDRAWN = entry(1, decision="NG"), entry(2, "undo", None, previous="NG")
-AGREED = answer("agree", decision="NG", at=AT.format(1))   # up to 2026-12-19 without a verdict of its own
+AGREED = answer("agree", decision="NG", at=AT.format(1))   # incomplete, unlike the answers in earlier()
 
 
+@pytest.mark.parametrize("check", [0, 100])
 @pytest.mark.parametrize("own", [{}, dict(verdict="NG")], ids=["without a verdict of its own", "with its verdict"])
-@pytest.mark.parametrize("body, answers, check", [
-    (record(REJECTED, WITHDRAWN, humanVerdict=None), AGREED, 100), (record(REJECTED, WITHDRAWN, humanVerdict=None), AGREED, 0),
-    (record(REJECTED, entry(2, previous="NG")), AGREED, 0),
+@pytest.mark.parametrize("body, answers", [
+    (record(REJECTED, WITHDRAWN, humanVerdict=None), AGREED),
+    (record(REJECTED, entry(2, previous="NG")), AGREED),
     (record(REJECTED, entry(2, actor="third", previous="NG"), entry(3, "undo", "NG", "third", previous="OK"),
-            entry(4, "undo", None, previous="NG"), humanVerdict=None), answer("agree", 3, decision="NG", at=AT.format(3)), 100),
-], ids=["the first person took it back", "the check is off now", "the first person says good instead", "agreed after it was given back"])
-def test_a_second_persons_agreement_with_a_reject_is_a_defect_opinion(site, monkeypatch, body, answers, check, own):  # noqa: F811
-    """R228. The first person's own word is gone, the second person's is not."""
+            entry(4, "undo", None, previous="NG"), humanVerdict=None), answer("agree", 3, decision="NG", at=AT.format(3))),
+], ids=["the first person took it back", "the first person says good instead", "agreed after it was given back"])
+def test_a_second_persons_agreement_with_a_reject(site, monkeypatch, body, answers, check, own):  # noqa: F811
+    """R228/R239. Neither an incomplete answer nor an answer to the undo itself can release a pass."""
+    complete = own and answers is AGREED
     answers = {key: said | own for key, said in answers.items()}
     made, *texts = back(site, monkeypatch, body, answers, check=check)
-    left(made, texts, "defect")
+    left(made, texts, "defect" if complete else "unclear")
 
 
-@pytest.mark.parametrize("body", [
-    record(REJECTED, WITHDRAWN, entry(3, actor="second")),
-    record(REJECTED, entry(2, previous="NG"), entry(3, actor="third")),
-], ids=["they say good later", "two other people say good later"])
-def test_an_agreement_with_a_reject_ends_as_every_defect_opinion_does(site, monkeypatch, body):  # noqa: F811
+@pytest.mark.parametrize("check", [0, 100])
+def test_one_later_good_is_not_enough_for_an_incomplete_answer(site, monkeypatch, check):  # noqa: F811
+    body = record(REJECTED, WITHDRAWN, entry(3, actor="second"))
+    made, *texts = back(site, monkeypatch, body, AGREED, check=check)
+    left(made, texts, "unclear")
+
+
+def test_two_people_say_good_after_an_incomplete_answer(site, monkeypatch):  # noqa: F811
+    body = record(REJECTED, entry(2, previous="NG"), entry(3, actor="third"))
     made, asked, told, _ = back(site, monkeypatch, body, AGREED, check=0)
     assert made.places(1) == [live.PASS] and name(1) not in asked + told
 

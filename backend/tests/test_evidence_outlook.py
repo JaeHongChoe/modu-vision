@@ -597,7 +597,7 @@ def no_pass_line():
     """The facts of a model whose training gave no pass line, with seven independent validation defects."""
     meta = {"classes": ["ok", "ng"], "passGate": {"normalClass": "ok", "cutoff": None}}
     rows = [("ok", "ok", .99)] * 20 + [("ng", "ng", .99)] * 7
-    facts = classification_gate.policy(rows, {"ok"}, meta, list(range(27)), {}, "m")
+    facts = classification_gate.policy(rows, {"ok"}, meta, list(range(27)), {"photoLabels": []}, "m")
     assert facts["reason"] == "no_training_pass_cutoff" and facts["independentDefects"] == 7
     return facts
 

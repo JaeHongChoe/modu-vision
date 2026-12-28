@@ -69,14 +69,14 @@ def test_a_defect_group_with_a_failed_prediction_is_not_counted_as_caught():
         groups.append(f"part-{i}")
     rows += [("ng", "ng", .9), ("ng", None, None)]
     groups += ["part-partial", "part-partial"]
-    result = classification_gate.policy(rows, {"ok"}, meta, groups, {}, "model-a")
+    result = classification_gate.policy(rows, {"ok"}, meta, groups, {"photoLabels": []}, "model-a")
     assert result["independentDefects"] == 58
     assert result["reason"] == "miss_bound_exceeded" and result["reviewAllNormal"] is True
 
 
 def _binary_gate(normal, rows, groups):
     meta = {"passGate": {"normalClass": "ok", "cutoff": .5}, "classes": ["ok", "ok-b", "ng"]}
-    return classification_gate.policy(rows, normal, meta, groups, {}, "model-a")
+    return classification_gate.policy(rows, normal, meta, groups, {"photoLabels": []}, "model-a")
 
 
 def test_no_independent_defect_group_keeps_automatic_pass_closed():
@@ -234,15 +234,15 @@ def test_pass_criterion_never_reads_a_stored_exception_or_override():
 
     exception = dict(modelId="m", enabled=True, reason="서면 예외 확인", ruleRevision=0)
     override = dict(modelId="m", enabled=True, writtenReason="서면 예외 확인", ruleRevision=0)
-    for state in (dict(activeModelId="m", autoPassException=exception), dict(activeModelId="m", autoOkOverride=override),
-                  dict(activeModelId="m", autoPassException=dict(exception, reason="")),
-                  dict(activeModelId="m", autoOkOverride=dict(override, modelId="other")),
-                  dict(activeModelId="m", legacyUnverifiedPass="m", goodOnlyStartingMode="pass_while_unverified")):
+    for state in (dict(photoLabels=[], activeModelId="m", autoPassException=exception), dict(photoLabels=[], activeModelId="m", autoOkOverride=override),
+                  dict(photoLabels=[], activeModelId="m", autoPassException=dict(exception, reason="")),
+                  dict(photoLabels=[], activeModelId="m", autoOkOverride=dict(override, modelId="other")),
+                  dict(photoLabels=[], activeModelId="m", legacyUnverifiedPass="m", goodOnlyStartingMode="pass_while_unverified")):
         criterion = designation.pass_criterion(state, "m", None)
         assert criterion["rule"] == "held" and criterion["exceptionEnabled"] is False, state
     stored = dict(defects=30, missed=0)
-    assert designation.pass_criterion(dict(activeModelId="m"), "m", stored)["rule"] == "stored_evaluation"
-    assert designation.pass_criterion(dict(activeModelId="m"), "m", dict(stored, missed=1))["rule"] == "held"
+    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", stored)["rule"] == "stored_evaluation"
+    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", dict(stored, missed=1))["rule"] == "held"
 
 
 def _anomaly_rows(split, defects, *, unscored=0):
@@ -575,7 +575,7 @@ def test_an_approval_given_under_an_earlier_pass_rule_no_longer_counts():
     from backend.api.v2 import designation, inspection_region
 
     granted = dict(modelId="m", enabled=True, reason="서면 예외 확인", ruleRevision=1)
-    changed = {"activeModelId": "m", "passRuleRevision": 2, "regionOk": granted, "autoPassException": granted}
+    changed = {"photoLabels": [], "activeModelId": "m", "passRuleRevision": 2, "regionOk": granted, "autoPassException": granted}
     assert inspection_region.approval(changed, "regionOk") is None
     same = dict(changed, passRuleRevision=1)
     assert inspection_region.approval(same, "regionOk") == granted

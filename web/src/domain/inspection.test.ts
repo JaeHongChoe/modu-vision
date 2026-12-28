@@ -1177,6 +1177,12 @@ it('판정 근거 변경만 확인한 경우와 의견 차이로 돌아온 경�
     previousDecision: { sourceRun: 'a', decision: 'NG' },
   });
   expect(runReviewLead(current, [photo])).toContain('판정 근거가 달라');
+  expect(
+    runReviewLead(run({ reviewCount: 24, needsReviewCount: 5 }), Array(5).fill(photo)),
+  ).toContain('24장을 확인해야 합니다. 이 중 5장은 앞선 판정이 있어 다시 판정합니다.');
+  expect(runReviewLead(run({ reviewCount: 24, needsReviewCount: 5 }), [photo])).toContain(
+    '24장을 확인해야 합니다. 이 중 5장을 다시 판정해야 합니다.',
+  );
   for (const rows of [
     [],
     [{ ...photo, returnedForDisagreement: true }],

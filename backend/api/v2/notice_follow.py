@@ -335,12 +335,13 @@ def settings_mark(directory, db):
         return UNREAD + "/"
     seen = _seen.setdefault(str(directory), {})
     with closing(sqlite3.connect((directory / "catalog.sqlite").resolve().as_uri() + "?mode=ro", uri=True)) as catalogue:
-        body, = catalogue.execute("select body from meta").fetchone()
-    revision = hashlib.sha256(body.encode()).hexdigest()
+        body, counts = catalogue.execute("select body,counts from meta").fetchone()
+    revision = hashlib.sha256((body + counts).encode()).hexdigest()
     if revision != seen.get("revision"):
         from . import review_claims
 
         state = {key: value for key, value in json.loads(body).items() if key not in WORK}
+        state["photoLabels"] = store.photo_labels(json.loads(counts))
         seen.update(revision=revision, percent=review_claims.percent(state),
                     settings=hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest())
     stops = db.execute("select group_concat(key,'|') from (select key from mes.field_stops order by key)").fetchone()[0]

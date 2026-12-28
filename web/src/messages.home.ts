@@ -13,6 +13,9 @@ export const home = {
     '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
   uncounted:
     '두 사람 확인 설정이나 기록이 바뀌는 중이라 남은 확인 장수와 자동 합격 상태를 읽지 못했습니다. 자동으로 다시 확인합니다.',
+  heldLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${num(n)}장`,
+  heldMinimum: (n: number, minimum: number) =>
+    `저장 평가의 불량 사진 ${num(n)}장 · 기준 ${num(minimum)}장 이상`,
   passUnknown: '자동 합격 상태 미확인',
   retrySummary: '다시 읽기',
   readFailed: '오늘 화면의 일부 내용을 불러오지 못했습니다.',
@@ -43,6 +46,9 @@ export const home = {
 
   resume: {
     title: '이어하기',
+    startInspection: '다음: 검사 시작',
+    retrainModel: '다음: 다시 학습',
+    lastResult: '최근 검사 결과 보기',
     openProject: '프로젝트 열기',
     find: '프로젝트 찾기',
     projectName: '이름으로 찾기',
@@ -69,6 +75,7 @@ export const home = {
       label_photos: '다음: 이름표 정리',
       train_model: '다음: 학습 시작',
       start_inspection: '다음: 결과 확인 후 검사 시작',
+      review_model: '다음: 새 모델 결과 확인',
       retrain_model: '다음: 결과 확인 후 다시 학습',
       open_inspection: '다음: 최근 검사 결과 보기',
       review_inspection: '다음: 확인 대기 사진 확인',
@@ -80,9 +87,10 @@ export const home = {
     allListed: '진행 중인 프로젝트는 모두 위 목록에 있습니다.',
   },
 
-  /** 담당자 첫 화면 맨 위: 프로젝트별 자동 합격 한 줄과 다음 행동 하나 */
+  /** 담당자의 자동 합격 목록 */
   pass: {
     title: '자동 합격',
+    holds: (n: number) => `자동 합격 보류 · 프로젝트 ${num(n)}개`,
     result: '근거 보기',
     resultAria: (name: string) => `'${name}' 자동 합격 근거 보기`,
   },

@@ -21,7 +21,7 @@ from typing import Callable, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, HttpUrl, field_validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator
 from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
@@ -102,25 +102,9 @@ def attach(db, directory):
         # know what the inspections hold. Only a table or an index that was added to all the known ones is no exchange.
         from . import carried
         carried.ledger_exchanged(directory)
-    # A new store gets its tables in one transaction. Created one statement at a time, each of the several dozen
-    # tables and indexes is its own disk commit, and the first project list after new projects appeared paid
-    # that for every one of them (over half a second per project on a busy disk). An existing store keeps the
-    # statement-by-statement path: there the statements only add what a newer version introduced.
-    fresh = db.execute("select 1 from mes.sqlite_master where type='table' limit 1").fetchone() is None
-    ledger_mark.require_tables(directory, not fresh)
-    from . import carried
-    if fresh:
-        db.execute("begin immediate")
-    try:
-        _schema(db)
-        if fresh:
-            carried.born(db, directory)
-    except BaseException:
-        if fresh and db.in_transaction:
-            db.execute("rollback")
-        raise
-    if fresh:
-        db.execute("commit")
+    # New ledgers are published complete by ledger_mark.create. Here we can only upgrade an existing one.
+    ledger_mark.require_tables(directory, db.execute("select 1 from mes.sqlite_master where type='table' limit 1").fetchone())
+    _schema(db)
     if not db.in_transaction:   # what is not committed yet can still be taken back
         _remember(db, directory, _shape(db, path))
 
@@ -1910,6 +1894,7 @@ class ReviewPacePage(BaseModel):
     start: str
     end: str
     items: list[ReviewPace]
+    unreadableRecords: int = Field(0, description="Unreadable ledger rows across all dates. Their decision times are unknown.")
 
 
 FAST_MS = 1000
@@ -1919,7 +1904,7 @@ def review_pace_counts(directory, state, lower, upper):
     """Per person: decisions made in [lower, upper), how many came under one second of the photo being on
     screen, and how many carry no measurement (API clients, assistant cards, earlier versions). Nothing is
     refused here; the counts are for the managers to look at."""
-    counts = {}
+    counts, unreadable = {}, 0
 
     def add(actor, at, visible):
         if not isinstance(actor, str) or not actor or not isinstance(at, str):
@@ -1939,11 +1924,25 @@ def review_pace_counts(directory, state, lower, upper):
 
     if (directory / FILE).is_file():
         with connection(directory) as db:
-            rows = db.execute("""select body from mes.decisions
-                                 where json_valid(body) and json_type(body,'$.overrideHistory')='array'
-                                   and json_array_length(body,'$.overrideHistory')>0""")
+            # A broken record has no trustworthy decision time. Count it once, outside the period totals.
+            rows = db.execute(f"""select case when {record_recovery.UNREADABLE} then null else body end
+                                  from mes.decisions where case when {record_recovery.UNREADABLE} then 1
+                                  else json_type(body,'$.overrideHistory') not in ('array','null')
+                                    or json_array_length(body,'$.overrideHistory')>0
+                                    or json_extract(body,'$.initialReasons[0]')=? end""", (record_recovery.DAMAGED,))
             for (body,) in rows:
-                for event in json.loads(body).get("overrideHistory") or []:
+                row = record_recovery.readable(body)
+                if row is None:
+                    unreadable += 1
+                    continue
+                history = row.get("overrideHistory")
+                if not isinstance(history, list):
+                    unreadable += 1
+                    continue
+                if (row.get("initialReasons") == [record_recovery.DAMAGED]
+                        or any(not isinstance(event, dict) for event in history)):
+                    unreadable += 1
+                for event in history:
                     # A person's decision; undos are not decisions. A second person's disagreement on a line
                     # record leaves no decision standing but is theirs (``event: disagreement``); on an
                     # inspected photo it is counted from the check's result below.
@@ -1956,7 +1955,7 @@ def review_pace_counts(directory, state, lower, upper):
         if (key.startswith("second/inspection/") and isinstance(result, dict)
                 and result.get("action") in ("agree", "disagree")):
             add(result.get("who"), result.get("at"), result.get("visibleMs"))
-    return sorted(counts.values(), key=lambda entry: (-entry["underOneSecond"], entry["reviewer"]))
+    return sorted(counts.values(), key=lambda entry: (-entry["underOneSecond"], entry["reviewer"])), unreadable
 
 
 @router.get("/review-pace", openapi_extra=policy("manage"))
@@ -1973,8 +1972,9 @@ def review_pace(project_id: str, request: Request,
     lower, upper = parse_bound(start), parse_bound(end)
     if not timedelta(0) < upper - lower <= timedelta(days=400):
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 400일 이내여야 합니다.")
-    items = review_pace_counts(store.v2_dir(project), state, lower, upper)
-    return ReviewPacePage(start=lower.isoformat(), end=upper.isoformat(), items=[ReviewPace(**i) for i in items])
+    items, unreadable = review_pace_counts(store.v2_dir(project), state, lower, upper)
+    return ReviewPacePage(start=lower.isoformat(), end=upper.isoformat(), items=[ReviewPace(**i) for i in items],
+                          unreadableRecords=unreadable)
 
 
 @router.get("/decision-webhook", openapi_extra=policy("read"))

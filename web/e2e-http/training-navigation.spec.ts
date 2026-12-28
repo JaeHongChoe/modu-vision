@@ -7,9 +7,10 @@ test('첫 검출 학습 전에 시험 사진을 따로 둘 수 있고 비워 둔
   await page.setViewportSize({ width: 1366, height: 768 });
   const { id } = await seedDetection('시험 사진 분리', 40, 20);
   await page.goto(`/p/${id}/train`);
+  // 첫 화면에서 보이는 안내를 확인한 뒤 아래쪽의 시작 조건을 누른다.
+  await expect(page.getByText(/기본 학습은 검증 사진만 따로 둡니다/)).toBeInViewport();
   await confirmScratchStart(page);
   await expect(page.getByRole('button', { name: '학습 시작', exact: true })).toBeEnabled();
-  await expect(page.getByText(/기본 학습은 검증 사진만 따로 둡니다/)).toBeInViewport();
   await expect(page.locator('.recap')).toContainText('확인한 사진');
   const setup = page.locator('details.adv').filter({ hasText: '시험 사진을 따로 두려면' });
   await setup.locator('summary').click();

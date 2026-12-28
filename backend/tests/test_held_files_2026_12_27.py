@@ -138,6 +138,7 @@ def test_many_held_projects_share_one_wait(server, page):  # noqa: F811
                 assert {item["projectId"] for item in found["stoppedProjects"]} == set(ids)
             elif page == "projects":
                 assert primary in {item["id"] for item in found["items"]}
+                assert {item["projectId"] for item in found["stoppedProjects"]} == set(ids)
             else:
                 assert set(ids) == set(found["unavailable"])
     assert api.get(route).status_code == 200

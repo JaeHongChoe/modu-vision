@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, store
+from backend.api.v2 import approval_revision, evaluation_jobs, inspection, model_manifests, model_timing, routes, store
 from backend.engine.getitune_detection import OWN_EVALUATION
 from backend.tests.test_a_lost_evaluation_starts_one_job_2026_12_25 import (  # noqa: F401  (started is a fixture)
     contents, ended, on_the_pages, read_through, started)
@@ -22,9 +22,9 @@ READERS = {
     "projects": "/api/v2/projects", "home": "/api/v2/home", "progress": "{base}/jobs/{model}",
     "designation": "{base}/models/{model}/designation-preview", "package": "{base}/models/{model}/package"}
 STATES = {   # they start the job and show their page without the answer
-    "classification": {"progress"}, "detection": {"project", "projects", "home", "models", "progress"},
-    "anomaly": {"project", "projects", "home", "progress"},
-    "segmentation": {"project", "projects", "home", "models", "progress"}}
+    "classification": set(), "detection": {"project", "projects", "home", "models"},
+    "anomaly": {"project", "projects", "home"},
+    "segmentation": {"project", "projects", "home", "models"}}
 ANSWERS = {   # the job as the answer. The readers of a task that are in neither read only what is stored
     "classification": {"results", "forecast", "designation"},
     "detection": {"results", "charts", "forecast", "designation"},
@@ -80,12 +80,15 @@ def test_no_page_compares_photos_itself(trainings, monkeypatch, compared, task):
         assert len(every) > 80
         for path, address in every.items():
             forget_everything(there, kept)
-            if path.endswith("/jobs/{job_id}"):   # the first look at a training that ended evaluates its model
+            if path.endswith("/jobs/{job_id}"):   # a progress read can no longer settle a worker's outcome
                 with store.edit_job(there.project, there.model) as entry:
                     entry["last_state"] = "running"
             compared.clear()
             answer = there.api.get(address)
-            wait_for_model_timings()   # a training that ended is timed behind its page
+            if path.endswith("/jobs/{job_id}"):
+                assert store.job_entry(there.project, there.model)["last_state"] == "running"
+                assert not compared
+            wait_for_model_timings()
             ended()
             assert answer.status_code < 500 or answer.status_code == 501, (path, answer.text)   # 501: another task
             assert set(compared) <= {("model-evaluation", False)}, path
@@ -250,11 +253,12 @@ def test_a_lost_evaluation_is_not_made_from_a_photo_that_is_another_one(training
 @pytest.mark.parametrize("task", TASKS)
 def test_the_time_of_a_new_model_is_measured_after_the_job_of_its_page(trainings, monkeypatch, compared, started,  # noqa: F811
                                                                          task):
-    """The first look at a training that ended starts the measurement behind the page. It needs the evaluation, too."""
+    """The worker starts timing even if nobody opens a page. It needs the shared evaluation job, too."""
     with on_the_pages(trainings, monkeypatch, task) as there:
         with store.edit_job(there.project, there.model) as entry:
             entry["last_state"] = "running"
-        assert there.api.get(f"{there.base}/jobs/{there.model}").status_code == 200
+        routes.recover_trainings(there.api.app, there.project)
+        assert store.job_entry(there.project, there.model)["last_state"] == "done"
         wait_for_model_timings()
         assert model_timing.read(there.project, there.model)
         ended()

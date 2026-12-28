@@ -180,6 +180,9 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
   // 서버처럼 합격이 없다 (모두 재검 또는 불합격)
   await expect(page.locator('.run-counts > div').first()).toContainText('0');
   await expect(page.locator('.held-note')).toContainText('자동 합격 보류 중');
+  await expect(page.locator('.held-note')).toContainText(
+    /검사 당시 이 때문에 재검으로 보낸 사진은 [0-9,]+장입니다/,
+  );
   // 순서를 만든 값이 열로 보인다
   await expect(page.locator('table.run-table thead')).toContainText('불량 가능성');
   // 점수가 없는 사진(처리 실패)이 먼저이고 사람이 꼭 본다고 말한다. 그다음은 불량 가능성 높음부터

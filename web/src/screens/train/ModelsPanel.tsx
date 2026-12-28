@@ -82,9 +82,11 @@ export function ModelsPanel({
   catalogue: CatalogueModel[] | undefined;
 }) {
   const [designating, setDesignating] = useState<ModelListItem | null>(null);
-  const [holdout, setHoldout] = useState<
-    { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
-  >(null);
+  const [holdout, setHoldout] = useState<{
+    ids: string[];
+    pendingNumbers: string[];
+    used: boolean;
+  } | null>(null);
   const field = useApi().field;
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
@@ -191,8 +193,7 @@ export function ModelsPanel({
   const requestDesignation = (model: ModelListItem) => {
     const activeElement = document.activeElement;
     designationOrigin.current = activeElement instanceof HTMLElement ? activeElement : null;
-    if (unreportedTestCount(model)) setHoldout({ model });
-    else setDesignating(model);
+    setDesignating(model);
   };
   const requestComparison = () => {
     const pending = all.filter((item) => picked.includes(item.id) && comparisonTestCount(item));
@@ -394,15 +395,14 @@ export function ModelsPanel({
         <ConfirmDialog
           open
           title={M.holdout.title}
-          body={`${'model' in holdout ? M.holdout.designate(numberedModelTitle(holdout.model, catalogue), unreportedTestCount(holdout.model), !!holdout.model.testPhotoUses?.length) : M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
+          body={`${M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
           keepLabel={M.holdout.cancel}
-          confirmLabel={'model' in holdout ? M.holdout.preview : M.holdout.runCompare}
+          confirmLabel={M.holdout.runCompare}
           onOpenChange={(open) => {
             if (!open) setHoldout(null);
           }}
           onConfirm={() => {
-            if ('model' in holdout) setDesignating(holdout.model);
-            else if (
+            if (
               canCompare &&
               holdout.ids.length === picked.length &&
               holdout.ids.every((id) => picked.includes(id))

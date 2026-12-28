@@ -108,7 +108,7 @@ REQUEST_SECONDS = 1   # how long a request waits for an inspection that is busy 
 RETRY_SECONDS = 5
 LOOK_SECONDS = .25    # how long a question waits for an inspection file that is being written
 _built = set()   # project stores whose index was read from the inspections by this process
-_empty = set()   # those of them that had no inspection and no ledger: there is nothing to write down (``born``)
+_empty = set()   # those that had no judgement and no ledger: there is nothing to write down (``born``)
 _stale = set()   # stores where an inspection disagreed with the index: it is read again before its next use
 _dirty = set()   # stores with repeats still waiting to be returned
 _open = {}       # stores with a decision that queued repeats and has not yet returned them itself
@@ -225,7 +225,7 @@ def schema(db):
 
 
 def born(db, directory):
-    """In the transaction that makes a ledger. The comparison of a project without inspections and without a ledger writes
+    """In the transaction that makes a ledger. The comparison of a project without judgements and without a ledger writes
     nothing down, so the ledger that is made later says it here: all its records are this version's, and the next start
     does not take them for an earlier one's."""
     with _guard:
@@ -2920,9 +2920,10 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
     from . import ledger_mark
+    empty = not os.path.lexists(directory / decision_records.FILE) and not ledger_mark.expected(project, directory, roots)
     with _guard:
         _empty.discard(str(directory))
-        if not roots and not (directory / decision_records.FILE).is_file() and not (directory / ledger_mark.FILE).exists():
+        if empty:
             _empty.add(str(directory))
             return   # nothing to compare and nothing to store: no ledger is made
     with decision_records.connection(directory) as db:

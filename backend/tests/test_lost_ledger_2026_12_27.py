@@ -262,13 +262,27 @@ def test_bad_mark_at_pages_start_and_loss(reviewers, bad, monkeypatch, caplog):
     damage()
     records.forget(folder)
     _restart(project, service=True)
+    if denied:
+        with pytest.raises(PermissionError):
+            ledger_mark.read(folder, require_open=True)
+        for stream in denied:
+            stream.close()
+        denied.clear()
+        make(folder)
     assert ledger_mark.read(folder) == {"address": False}
     assert not pages()
     damage()
     ledger.unlink()
     records.forget(folder)
+    if denied:
+        with pytest.raises(PermissionError):
+            make(folder)
+        assert not ledger.exists()
+        for stream in denied:
+            stream.close()
+        denied.clear()
     _restart(project, service=True)
-    assert pages()["hadAddress"] is True
+    assert pages()["hadAddress"] is (bad is not None)
     for stream in denied:
         stream.close()
 
@@ -380,3 +394,111 @@ def test_rebuilt_time_sources_in_order():
             records.rebuilt(record, db, 1, {"time": trend} if index < 3 else None, start if index < 5 else None)
             assert record["time"] == (expected or record["rebuiltAt"])
             assert record["verdictTimeUnknown"] == (index >= 3)
+
+
+def without_ledger(project):
+    assert carried.idle(30)
+    folder = store.v2_dir(project)
+    (folder / records.FILE).unlink(missing_ok=True)
+    (folder / ledger_mark.FILE).unlink(missing_ok=True)
+    records.forget(folder)
+    return folder
+
+
+@pytest.mark.parametrize("evidence", ["inspection", "line", "old line"])
+def test_start_without_ledger_or_receipt_still_notices_earlier_use(reviewers, monkeypatch, evidence):
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_line_prerequisites_2026_12_22 import enable_scoring, infer, line_key
+
+    api, _, base, project = reviewers
+    if evidence == "inspection":
+        first_pass(api, base)
+    else:
+        enable_scoring(monkeypatch, project)
+        issued = line_key(api, base, "검사")
+        infer(api, base, issued, png(dot=0), request="used").raise_for_status()
+        keys = store.v2_dir(project).parents[2] / "line-keys.sqlite"
+        with closing(sqlite3.connect(keys)) as db, db:
+            assert db.execute("select 1 from key_stats where last_used is not null").fetchone()
+            if evidence == "old line":
+                db.execute("drop table key_stats")
+                db.execute("pragma user_version=0")
+            else:
+                db.execute("delete from audit")  # the retained summary alone is sufficient
+    folder = without_ledger(project)
+    _restart(project, service=True)
+    assert ledger_mark.read(folder)["loss"]["hadAddress"] is True
+
+
+@pytest.mark.parametrize("evidence", ["unused key", "empty watch", "staged photo"])
+def test_no_loss_before_the_first_judgement_or_on_it(reviewers, monkeypatch, tmp_path_factory, evidence):
+    from backend.api.v2 import inspection
+    from backend.tests.test_api_v2 import png
+    from backend.tests.test_crosscheck_paths import until
+    from backend.tests.test_crosscheck_verdict import terminal, upload
+    from backend.tests.test_line_prerequisites_2026_12_22 import enable_scoring, infer, line_key
+
+    api, _, base, project = reviewers
+    if evidence == "unused key":
+        enable_scoring(monkeypatch, project)
+        issued = line_key(api, base, "검사")
+    else:
+        # End the service after the run was published and before its worker opens the ledger.
+        with monkeypatch.context() as paused:
+            paused.setattr(inspection, "launch", lambda *args: None)
+            if evidence == "empty watch":
+                place = tmp_path_factory.mktemp("empty-watch")
+                inbox = place / "cam"
+                inbox.mkdir()
+                config = place / "folders.json"
+                config.write_text(json.dumps({"input": {"cam": str(inbox)}, "output": {}}), encoding="utf-8")
+                monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+                monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(inbox))
+                monkeypatch.setattr(inspection, "load_watch_model", lambda *args: object())
+                started = api.post(base + "/models/model/inspections/watch", json={"folder": "cam", "quietSeconds": 0.1})
+                assert started.status_code == 202, started.text
+                run = base + "/inspections/" + started.json()["id"]
+            else:
+                run = upload(api, base, ["waiting.png"])
+        root = inspection.home(project) / run.split("/")[-1]
+        with inspection.connection(root) as db:
+            assert [row[0] for row in db.execute("select result from photos")] == (
+                [] if evidence == "empty watch" else [None])
+
+    folder = without_ledger(project)
+    _restart(project, service=True)
+    assert not (folder / records.FILE).exists() and not (folder / ledger_mark.FILE).exists()
+    if evidence == "unused key":
+        infer(api, base, issued, png(dot=0), request="first").raise_for_status()
+    else:
+        inspection.launch(inspection.project_request(api.app.state.core, project), project, root)
+        if evidence == "empty watch":
+            try:
+                (inbox / "first.png").write_bytes(png(dot=0))
+                until(lambda: api.get(run).raise_for_status().json().get("processed") == 1, 30)
+            finally:
+                api.post(run + "/cancel")
+                until(lambda: root not in inspection._workers, 30)
+        else:
+            assert terminal(api, run)["processed"] == 1
+    assert (folder / records.FILE).is_file()
+    assert ledger_mark.read(folder) == {"address": False}  # ordinary receipt only, no loss
+
+
+@pytest.mark.parametrize("state", ["held", "damaged"])
+def test_an_unreadable_inspection_cannot_rule_out_loss(tmp_path, state):
+    from contextlib import nullcontext
+    from backend.tests.test_held_files_2026_12_27 import held
+
+    root = tmp_path / "inspections" / "run"
+    root.mkdir(parents=True)
+    file = root / "run.sqlite"
+    with closing(sqlite3.connect(file)) as db:
+        db.execute("create table photos(result,decision)")
+    if state == "damaged":
+        file.write_bytes(b"broken" * 100)
+    with held(file) if state == "held" else nullcontext():
+        assert ledger_mark.expected({"id": "project"}, tmp_path, [root])
+        assert not (tmp_path / records.FILE).exists() and not (tmp_path / ledger_mark.FILE).exists()
+    make(tmp_path)
+    assert ledger_mark.read(tmp_path)["loss"]["hadAddress"] is True

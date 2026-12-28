@@ -264,7 +264,20 @@ def test_what_a_loop_meets_again_in_every_round_is_in_the_log_once(plant, monkey
     plant.works(plant.other)
 
 
-def test_who_is_not_known_to_work_in_the_project_reads_no_name(plant):
+def test_daily_repeat_keeps_first_failure(monkeypatch, tmp_path, caplog):
+    from types import SimpleNamespace
+    now = 0
+    monkeypatch.setattr(unstarted, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(unstarted, "_now", lambda: str(now))
+    for now in (0, 1, 86399, 86400, 86401, 172800):
+        unstarted.say(tmp_path, "step", ValueError("same"))
+    assert sum("since 0" in record.message for record in caplog.records) == 3
+    unstarted.works(tmp_path, "step")
+
+
+def test_who_is_not_known_to_work_in_the_project_reads_no_name(plant, monkeypatch):
+    from backend.api.v2 import operations_status
+    monkeypatch.setattr(operations_status, "_copies_of_stopped", lambda _: pytest.fail("anonymous project"))
     odd = plant.odd
     plant.restarted(lambda: no_json(odd))
     plant.client.headers.update(login(plant.client, "member"))

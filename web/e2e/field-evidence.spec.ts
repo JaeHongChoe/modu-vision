@@ -149,7 +149,7 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   await expect(notice).toContainText(
     '표본 확인에서 놓친 불량이 확인되어 자동 합격을 다시 닫았습니다',
   );
-  // 담당자에게는 보류를 첫 화면 맨 위의 자동 합격 줄에서 한 번만 말한다 (이어하기 줄은 되풀이하지 않는다)
+  // 담당자에게는 보류를 자동 합격 목록에서 한 번만 말한다 (이어하기 줄은 되풀이하지 않는다)
   await expect(page.locator('.pass-line').filter({ hasText: '2라인 나사 검사' })).toContainText(
     '보류',
   );

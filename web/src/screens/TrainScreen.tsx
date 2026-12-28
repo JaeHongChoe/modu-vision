@@ -44,6 +44,7 @@ import { PendingLabelChecks } from './train/PendingLabelChecks';
 import {
   DesignationBlockerNote,
   DuplicateConflictNote,
+  EvaluationNote,
   LargePhotoNote,
   StartConfirmation,
   ScratchNote,
@@ -616,6 +617,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             </div>
           )}
       </div>
+      <EvaluationNote sample={plan.data.evaluationSample} />
       <PendingLabelChecks counts={plan.data.labelChecks} onRefresh={() => void plan.refetch()} />
       {anomaly && split && (
         <p className={split.defects ? 'small muted' : 'warn'}>

@@ -170,3 +170,61 @@ for (const [width, height] of SIZES) {
     await shot(page, `field-${width}`);
   });
 }
+
+test('결과에서 지정 창을 먼저 열어도 늦게 읽은 목록의 시험 사진 재사용을 알린다', async ({
+  page,
+}) => {
+  const id = await pair();
+  let active: string;
+  // 파일 변경 안내의 지정 단추는 모델 목록이 오기 전부터 열린다.
+  await page.route(`**/projects/${id}`, async (route) => {
+    const response = await route.fetch();
+    const project = await response.json();
+    active = project.latestModelId;
+    await route.fulfill({
+      response,
+      json: {
+        ...project,
+        activeModelId: project.latestModelId,
+        modelFilesChangedAt: new Date().toISOString(),
+      },
+    });
+  });
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/models(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    for (const item of data.items) {
+      item.validationOnly = true;
+      item.metrics.test = null;
+      item.testPhotoUses = ['comparison'];
+    }
+    await waiting;
+    await route.fulfill({ response, json: { ...data, activeModelId: active } });
+  });
+  let previews = 0;
+  page.on('request', (r) => {
+    if (r.url().includes('/designation-preview')) previews++;
+  });
+  await page.goto(`/p/${id}/result`);
+  const dialog = page.getByRole('alertdialog');
+  try {
+    await page
+      .getByRole('button', { name: '운영 모델 다시 지정…' })
+      .first()
+      .click({ timeout: 8000 });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('status')).toBeVisible();
+    expect(previews).toBe(0);
+  } finally {
+    release();
+  }
+  await expect(dialog).toContainText(
+    /이 모델을 평가하기 위해 따로 둔 시험 사진 [0-9,]+장을 다시 사용했습니다/,
+  );
+  expect(previews).toBe(1);
+  await page.unrouteAll({ behavior: 'wait' });
+});

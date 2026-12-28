@@ -54,7 +54,7 @@ class HomeProject(BaseModel):
     projectId: str
     name: str
     stage: Literal["photos", "labels", "model", "inspection"]
-    nextAction: Literal["add_photos", "label_photos", "train_model", "start_inspection", "retrain_model", "open_inspection", "review_inspection"]
+    nextAction: Literal["add_photos", "label_photos", "train_model", "start_inspection", "retrain_model", "review_model", "open_inspection", "review_inspection"]
     latestRun: HomeRun | None
     reviewRunId: str | None
     reviewRun: HomeRun | None
@@ -185,6 +185,38 @@ def miss_source(db, notice):
     return None
 
 
+def model_action(project, state, model_id, designated, latest, last_inspected=None):
+    """An outstanding new result precedes advice about the operating model. Never request an evaluation."""
+    from . import designation, listed_use
+
+    reference = designated or last_inspected
+    if latest and reference and latest != reference:
+        candidate = state["jobs"][latest]
+        previous = state["jobs"].get(reference, {}).get("created_at")
+        newer = previous is not None and candidate.get("created_at") is not None and candidate["created_at"] > previous
+        scores = candidate.get("comparisonScores") or {}
+        compared = (latest in (state.get("fieldComparisons") or {}) or
+                    isinstance(scores, dict) and any(not key.startswith("selection-") and value
+                                                     for key, value in scores.items()))
+        if newer and not compared and not any(item.get("modelId") == latest for item in designation.history(state)):
+            return "review_model"
+    job = state["jobs"][model_id]
+    if model_description.unreadable(project, model_id) or job.get("inputFormatBlocked") and not designated:
+        return "retrain_model"
+    required = needs_pretrained_file(project, model_id)
+    if should_retrain(project, model_id, approval_missing=required):
+        return "retrain_model"
+    if project.get("models_dir") and job.get("manifestDigest"):
+        try:
+            entry = store.job_entry(project, model_id)
+            use = listed_use.read(project, Path(project["models_dir"]) / model_id, entry, required, None)
+        except (ApiV2Error, OSError, TypeError, ValueError):
+            use = None  # An unreadable cache identity says nothing about the evaluation.
+        if use and use["code"] == "not_usable":
+            return "retrain_model"
+    return "start_inspection"
+
+
 def summarize(project, actor=None):
     from . import field_evidence
     from .model_kind import project_model_kind
@@ -232,15 +264,16 @@ def summarize(project, actor=None):
     blocked = sum(run["needsReviewCount"] for run in runs)
     awaiting = sum(run["reviewCount"] for run in runs)
     designated = routes.active_model(project, state)
-    model_id = designated or routes._latest_model(state, kind=project_model_kind(project))
-    if latest:
-        stage, action = "inspection", "review_inspection" if review_run else "open_inspection"
-    elif model_id and (model_description.unreadable(project, model_id)
-                       or state["jobs"][model_id].get("inputFormatBlocked") and not designated):
-        stage, action = "model", "retrain_model"
+    newest = routes._latest_model(state, kind=project_model_kind(project))
+    model_id = designated or newest
+    if review_run:
+        stage, action = "inspection", "review_inspection"
+    elif latest and (not model_id or latest["state"] not in ("completed", "aborted")
+                     or "operate" not in access.allowed_actions(access.role(state, actor))):
+        stage, action = "inspection", "open_inspection"
     elif model_id:
-        retrain = should_retrain(project, model_id, approval_missing=needs_pretrained_file(project, model_id))
-        stage, action = "model", "retrain_model" if retrain else "start_inspection"
+        stage = "inspection" if latest else "model"
+        action = model_action(project, state, model_id, designated, newest, latest and latest["modelId"])
     elif not counts["total"]:
         stage, action = "photos", "add_photos"
     elif not _ready_for_training(project["task"], counts):

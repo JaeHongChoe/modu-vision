@@ -43,7 +43,7 @@ const row = {
 };
 type Entry = HomeState['next'] extends Map<string, infer V> ? V : never;
 const next = (action: Entry['action']): HomeState['next'] =>
-  new Map([['p', { action, latestRunId: '1' }]]);
+  new Map([['p', { action, latestRunId: action === 'review_inspection' ? '1' : null }]]);
 
 describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
   for (const role of ['inspector', 'labeller', 'viewer']) {
@@ -99,4 +99,14 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
       ).toBe('다음: 학습 진행 확인');
     }
   });
+});
+
+it('마친 검사 뒤에는 새 검사, 다시 학습, 새 모델 확인 중 한 곳을 연다', () => {
+  const project = { ...row, activeModelId: 'a', latestModelId: 'b' };
+  const finished = (action: Entry['action']): HomeState['next'] =>
+    new Map([['p', { action, latestRunId: '1' }]]);
+  expect(nextStep(project, finished('start_inspection')).path).toBe('/p/p/operate/inspect');
+  expect(nextStep(project, finished('retrain_model')).path).toBe('/p/p/train');
+  expect(nextStep(project, finished('review_model')).path).toBe('/p/p/operate/model?compare=a,b');
+  expect(nextStep(row, finished('review_model')).path).toBe('/p/p/result');
 });
