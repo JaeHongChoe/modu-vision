@@ -56,6 +56,7 @@ for (const size of SIZES) {
       // 도우미 창은 고른 적이 없으면 닫힌 채로 시작한다. 이 검사는 창을 연 좁은 본문을 잰다.
       await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
       await page.goto('/p/recent-bracket/data?fake=fast');
+      if (size.width <= 1366) await page.locator('.assistant-toggle').click();
       const v = viewport(page);
       await expect(v).toBeVisible();
       await expect.poll(() => v.getAttribute('data-zoom')).not.toBeNull();
@@ -75,6 +76,7 @@ for (const size of SIZES) {
       expect(vb.height).toBeGreaterThan(size.width === 1920 ? 620 : 280);
       await noSideScroll(page);
       // 사진을 넘겨도 칸 크기가 그대로다 (흔들리지 않는다)
+      if (size.width <= 1366) await page.locator('.assistant-toggle').click();
       const at = Number((await nav.locator('.nav-pos').innerText()).split('/')[0]);
       await page.keyboard.press(']');
       await expect(nav.locator('.nav-pos')).toHaveText(new RegExp(`^${at + 1} /`));

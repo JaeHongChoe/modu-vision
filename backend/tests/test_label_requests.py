@@ -687,6 +687,6 @@ def test_a_previous_evaluation_that_cannot_be_read_stops_no_new_one(missed, monk
         state["jobs"]["model"]["manifestDigest"] = model_manifests.freeze(project, state, {})
         state["jobs"]["model"]["evaluations"] = [dict(id="old", metrics=None)]
     monkeypatch.setattr(routes, "_model", lambda req, project, mid, **kw: store.job_entry(project, mid))
-    monkeypatch.setattr(training_options, "_score", lambda *args: dict(models=[None]))
+    monkeypatch.setattr(training_options, "_score", lambda *args, **kw: dict(models=[None]))
     report = routes._reevaluate(SimpleNamespace(headers={}, state=SimpleNamespace()), project, "model")
     assert report["labelChanges"] is None and report["recordedMisses"]["total"] == 1

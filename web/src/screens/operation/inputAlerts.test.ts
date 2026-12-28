@@ -179,3 +179,20 @@ it('확인을 기다리는 사본 정리와 쓰지 못한 사본을 출력 폴�
   expect(alerts[1]).toContain('지울 사본 1,250장');
   expect(alerts[2]).toContain('가장 최근 백업');
 });
+
+it('저장 문제의 알림은 문제의 이름으로 구분하고, 폴더마다 있는 알림만 폴더를 붙인다', () => {
+  const keys = inputAlerts({
+    activeModelId: 'model-1',
+    watches: [],
+    lineKeys: [],
+    storageIssues: ['model_files_changed', 'copies_confirm'],
+    copyQuestions: ['/srv/a', '/srv/b'].map((output) => ({
+      name: '보관함',
+      output,
+      count: 7,
+      total: 7,
+    })),
+  }).map((alert) => alert.key);
+  // 운영 현황은 위의 알림이 이미 말한 파일 변경을 이 이름으로 뺀다.
+  expect(keys).toEqual(['model_files_changed', 'copies_confirm /srv/a', 'copies_confirm /srv/b']);
+});

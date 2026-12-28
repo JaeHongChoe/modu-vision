@@ -536,6 +536,8 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     app.state.team_data = Path(data)
     core.state.team_behind_proxy = behind_proxy
     app.add_middleware(TeamAccess, core=core, accounts=accounts, origins=origins, policy=policy)
+    from backend.api.read_requests import ReadRequestMiddleware
+    app.add_middleware(ReadRequestMiddleware)  # the team's own routes and access checks load projects too
 
     from backend.api.v2.errors import ApiV2Error, storage_full
     app.add_exception_handler(ApiV2Error, core.exception_handlers[ApiV2Error])

@@ -102,6 +102,9 @@ test('운영 모델을 둔 채 다시 학습하면 최근 모델과 운영 모�
     .getByRole('table', { name: '완료한 모델' })
     .getByRole('checkbox', { checked: true });
   await expect(picks).toHaveCount(2);
+  await expect(
+    page.locator('.model-table').getByText('· 학습 강도 보통', { exact: true }),
+  ).toHaveCount(2);
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
   await expect(compare).toBeEnabled();
   await picks.first().uncheck();

@@ -117,6 +117,8 @@ def test_a_measurement_that_could_not_be_made_takes_no_model_away(two, kind, mon
     client, base, project, path, original = fixture(two, kind, monkeypatch)
 
     def answers():
+        from backend.tests.evaluation_record import with_measured_files
+        with_measured_files(project, HARMED)
         rows = {row["id"]: row for row in client.get(base + "/models").raise_for_status().json()["items"]}
         return rows[HARMED], [(reply.status_code, reply.json()) for reply in
                               (client.get(f"{base}/models/{HARMED}{url}") for url in ("/results", "/designation-preview"))]

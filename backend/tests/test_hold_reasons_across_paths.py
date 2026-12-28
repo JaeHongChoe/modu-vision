@@ -39,6 +39,7 @@ def _prepare(server, monkeypatch, tmp_path, criterion_held, region_changed):  # 
     stand_in_weights(project, MODEL)
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done")
+    stand_in_weights(project, MODEL)  # a pass names the files that judged it
     mark_designated(app.state.project_dir, pid, MODEL)
     monkeypatch.setattr(inspection.routes, "_model", lambda *_, **kw: {})
     monkeypatch.setattr(inspection, "Detector", lambda *_: object())

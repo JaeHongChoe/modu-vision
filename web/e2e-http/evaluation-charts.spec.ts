@@ -97,7 +97,9 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     await expect(card(page).locator('[data-tile="review"]')).toContainText(`${counts.review}장`);
     if (p.automaticPassHeld) {
       await expect(card(page)).toContainText(`이 기준에서 재검 ${at.held.review}장`);
-      await expect(card(page)).toContainText('재검 수는 현장 확인 표본을 뽑기 전의 수치입니다.');
+      await expect(card(page)).toContainText(
+        '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
+      );
       await expect(card(page)).toContainText(
         `검증 사진 16장 중 이 기준에서 재검 ${at.held.review}장`,
       );
@@ -361,11 +363,13 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   const header = page.getByTestId('decision-strip');
   await expect(header.locator('[data-figure="miss"] .decision-num')).toHaveText(`${missed} / 8장`);
   await expect(header.locator('[data-figure="miss"]')).toContainText(
-    '시험 불량 · 자동 합격 보류 전',
+    '시험 불량 · 합격 후보를 재검으로 보내기 전의 판정',
   );
   const workload = header.locator('[data-figure="review"]');
   await expect(workload).toContainText('시험 16장 중 재검');
-  await expect(workload).toContainText('비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.');
+  await expect(workload).toContainText(
+    '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
+  );
   await expect(card(page).locator('[data-tile="missed"] .tp-num')).toHaveText(
     `${saved.validationPolicy.counts.missed}장`,
   );
@@ -420,14 +424,14 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(dialog).toContainText(
     `불량을 양품으로 오분류 2장 · 시험에서 놓친 불량 ${heldOut}장`,
   );
-  await expect(dialog).toContainText('판정 기준 93% · 자동 합격 보류 전');
+  await expect(dialog).toContainText('판정 기준 93%는 합격 후보가 되기 위한 최소 양품 확신도');
   await dialog.getByLabel(/지정 사유/).fill('자동 합격을 보류하고 오분류를 확인합니다.');
   await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
   await expect(dialog).toBeHidden();
   const history = page.getByRole('table', { name: /^운영 모델 지정 이력/ });
   await expect(history).toContainText(`검증에서 놓친 불량 ${val}장`);
   await expect(history).toContainText(`시험 불량 8장 중 놓친 불량 ${heldOut}장`);
-  await expect(history).toContainText('판정 기준 93% · 자동 합격 보류 전');
+  await expect(history).toContainText('판정 기준 93%는 합격 후보가 되기 위한 최소 양품 확신도');
   await context.addInitScript(() => {
     window.print = () => undefined;
   });

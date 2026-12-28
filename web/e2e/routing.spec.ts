@@ -80,7 +80,9 @@ test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 남
   );
   const workload = dialog.getByTestId('designation-daily');
   await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
-  await expect(workload).toContainText('비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.');
+  await expect(workload).toContainText(
+    '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
+  );
   expect((await workload.boundingBox())!.width).toBeGreaterThanOrEqual(228);
   await expect(dialog.getByRole('button', { name: '취소' })).toBeInViewport({ ratio: 1 });
   const box = dialog.getByTestId('routing-forecast');

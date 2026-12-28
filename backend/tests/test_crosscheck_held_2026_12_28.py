@@ -255,6 +255,8 @@ def test_f3_handover_sends_pass_after_deadline_while_ledger_records_recheck(repe
     resp = infer(api, base, key, png(dot=0), request="late-handover", timeoutSeconds=5).raise_for_status().json()
     with decision_records.connection(store.v2_dir(project)) as db:
         stored = json.loads(db.execute("select body from mes.decisions where id=?", (resp["decisionId"],)).fetchone()[0])
+        pixels = db.execute("select pixels from mes.line_words where id=?", (resp["decisionId"],)).fetchone()
+        assert pixels and pixels[0] == stored["photoPixels"] == line_inference._pixels(png(dot=0))
 
     assert (resp["verdict"], resp["reasons"]) == ("재검", ["timeout"])
     assert resp["reasonDetails"][0]["code"] == "timeout"

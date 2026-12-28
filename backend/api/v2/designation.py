@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import inspection_region, missed_evidence, model_binding, model_description, store, stored_results, stored_values
+from . import inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, project_model_kind
@@ -34,7 +34,8 @@ HISTORY = "designationHistory"
 WHERE = "결과 확인의 ‘운영 모델로 지정’이나 운영 → 모델의 모델 목록에서 운영 모델을 지정한 뒤 다시 시작하십시오."
 Origin = Literal["designation", "rollback", "migration", "reader"]
 Warning = Literal["missed_defects", "missed_locations", "no_defect_comparison", "held_out_not_recomputed",
-                  "model_files_changed", "results_unreadable"]
+                  "model_files_changed", "results_unreadable", "evaluation_not_upright",
+                  "evaluation_other_files", "evaluation_files_unrecorded", "classification_not_usable"]
 UNREAD_RESULTS = stored_results.UNREAD
 
 
@@ -54,6 +55,13 @@ class ValidationFacts(BaseModel):
     missedLocations: int | None = None
     misclassifiedDefects: int | None = None
     """Defects classified as good, including low-confidence calls sent to review. Still blocks approval."""
+
+
+class KnownMisses(BaseModel):
+    """The highest count that any record of the model to be designated gives. Never a sum: records share photos."""
+    missed: int
+    misclassifiedDefects: int
+    missedLocations: int
 
 
 class FieldAssessment(BaseModel):
@@ -149,6 +157,12 @@ class DesignationPhotoCounts(BaseModel):
     overcalls: int
 
 
+class InspectionRefusal(BaseModel):
+    """Why a model may not inspect, by its own evaluation (``localization_gate.inspection_refusal``)."""
+    reason: Literal["box_limit", "few_located", "few_photos", "evaluation_unreadable"]
+    message: str
+
+
 class DesignationPreview(BaseModel):
     candidatePhotos: list[DesignationPhotoCounts] | None = None
     currentPhotos: list[DesignationPhotoCounts] | None = None
@@ -169,17 +183,28 @@ class DesignationPreview(BaseModel):
     alreadyDesignated: bool
     candidate: ValidationFacts | None
     current: ValidationFacts | None
+    candidateMisses: KnownMisses | None = None
+    """Every miss that is known of the candidate, whichever record it comes from (``known_misses``)."""
     candidateTest: ValidationFacts | None = None
     currentTest: ValidationFacts | None = None
+    candidateLaterResults: later_results.LaterResults | None = None
+    """Set when an evaluation or a comparison that was stored after the training holds a miss under today's labels."""
     candidateHeldOut: HeldOutReplay | None = None
     candidateUnread: bool = False
     currentUnread: bool = False
     """A stored result of the model has a part that cannot be read: its figures are not known."""
+    candidateReevaluation: evaluation_orientation.EvaluationRequired | None = None
+    """The candidate's stored evaluation is not given: it did not measure what inspection judges."""
+    currentReevaluation: evaluation_orientation.EvaluationRequired | None = None
+    candidateEvaluationFiles: model_binding.EvaluationFilesNotice | None = None
+    """Set when the shown evaluation is not known to have measured the files that would be designated."""
     warning: Warning | None
     reasonRequired: bool
     fieldComparisonRequired: bool
     pretrainedRequired: bool = False
     evaluationBeforeChange: bool | None = None   # only for a model whose files changed (``figures_before_the_change``)
+    inspectionRefusal: InspectionRefusal | None = None
+    """Set when the candidate may not inspect, by its own evaluation: it cannot be designated either."""
 
 
 class Designation(BaseModel):
@@ -623,7 +648,7 @@ def _photo_changed(exc):
     return isinstance(exc.details, dict) and bool(exc.details.get("evaluationPhoto"))
 
 
-def validation_facts(request, project, state, model_id, photo_counts=None) -> dict | None:
+def validation_facts(request, project, state, model_id, photo_counts=None, results=None) -> dict | None:
     """None when there are no counts. A photo of the evaluation that is not the one of the training is told by name."""
     from . import routes
     import logging
@@ -637,6 +662,8 @@ def validation_facts(request, project, state, model_id, photo_counts=None) -> di
             except (KeyError, AttributeError, ValueError, TypeError):
                 # Incomplete legacy rows must not hide any recorded misses or change the reason requirement.
                 pass
+        if results is not None:
+            results.append(result)
         return result.get("evaluationFacts")
     except NotKnownYet:
         raise   # not the same as a model without an evaluation: a manager decides on these counts
@@ -661,7 +688,28 @@ def figures_before_the_change(request, project, state, model_id) -> bool:
     if measured is None:
         return True   # the evaluation of these tasks is one of the designated files, or was stored with the results
     designated = model_binding.recorded(state, model_id)["at"]
-    return datetime.fromisoformat(measured) <= datetime.fromisoformat(designated)
+
+    def instant(value):
+        when = datetime.fromisoformat(value)
+        return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+    return instant(measured) <= instant(designated)
+
+
+def inspection_refusal(request, project, model_id):
+    """What the result page of this model says about inspecting with it (``localization_gate.inspection_refusal``)."""
+    if project["task"] not in ("detection", "segmentation"):
+        return None
+    from . import routes
+    import logging
+    try:
+        return routes.model_results(project["id"], model_id, request).get("inspectionRefusal")
+    except ApiV2Error:
+        return None
+    except Exception:
+        # As with the validation counts: what cannot be read asks for a reason, it is not a finding against the model.
+        logging.getLogger(__name__).warning("The evaluation of %s could not be read", model_id, exc_info=True)
+        return None
 
 
 def warning_for(facts) -> str | None:
@@ -674,12 +722,78 @@ def warning_for(facts) -> str | None:
     return None
 
 
+# Every field of a preview that counts a miss, and the count of ``KnownMisses`` it belongs to. A new field is added here.
+MISS_FIELDS = {"missed": "missed", "heldMissed": "missed", "validationMissed": "missed",
+               "misclassifiedDefects": "misclassifiedDefects", "validationMisclassifiedDefects": "misclassifiedDefects",
+               "missedLocations": "missedLocations"}
+
+
+def known_misses(preview, listed=None):
+    """THE ONE ANSWER to "is a miss known of this model": the numbers the dialog shows, and why a reason is required.
+
+    It reads every record of ``preview`` that is about the candidate, at any depth: the stored validation and test, the
+    comparison on line photos, the training record, the evaluation behind the pass rule, the newest evaluation under
+    today's labels and region, and every later evaluation and stored comparison (``later_results``). ``listed``: the figures of the model list, which the dialog shows as well."""
+    found = dict(missed=0, misclassifiedDefects=0, missedLocations=0)
+
+    def read(value):
+        if isinstance(value, dict):
+            for name, item in value.items():
+                if name in MISS_FIELDS:
+                    if type(item) is int:
+                        found[MISS_FIELDS[name]] = max(found[MISS_FIELDS[name]], item)
+                else:
+                    read(item)
+        elif isinstance(value, list):
+            for item in value:
+                read(item)
+
+    read({name: item for name, item in preview.items() if not name.startswith("current")})
+    read(listed)
+    return found
+
+
+def _listed_metrics(request, project, state, model_id):
+    """The figures of the model list for one model, or None where the list shows none."""
+    from backend.engine.checkpoint_paths import trusted_job_dir
+    from . import training_options
+
+    folder, entry = trusted_job_dir(model_id, project_models_dir=project["models_dir"]), state["jobs"].get(model_id)
+    if not folder or not entry:
+        return None
+    file = folder / ("patchcore-input.json" if project["task"] == "anomaly" else "model_meta.json")
+    try:
+        meta = stored_results.described(project, model_id, file.name) if not file.is_symlink() else {}
+        return training_options.listed_metrics(
+            request, project, folder, entry, dict(state, photos={}, labels=store.all_labels(state)), meta=meta,
+            searched=_searched(state, model_id))[0]
+    except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _searched(state, model_id):
+    """What the search that made this model recorded for it on the validation photos."""
+    return next((candidate["validation"] for job in state["jobs"].values()
+                 if job.get("kind") == "search" for candidate in job.get("candidates", [])
+                 if candidate.get("jobId") == model_id and candidate.get("validation")), {})
+
+
+REASON_CHARACTERS = 2
+
+
+def reason_given(text):
+    """A required reason has at least two readable characters, as the reason for calling a missed defect good has."""
+    return sum(readable_review(character) for character in text or "") >= REASON_CHARACTERS
+
+
 # ---------------------------------------------------------------- routes
 
 PRETRAINED_REQUIRED = (
     "승인된 사전 학습 파일 없이 학습한 모델은 운영 검사에 사용할 수 없습니다. "
     "관리자에게 파일 설치와 사전 학습 설정 확인을 요청한 뒤 다시 학습하십시오."
 )
+
+NOT_DESIGNATED = "그래서 운영 모델로 지정할 수 없습니다."
 
 
 def needs_pretrained_file(project, model_id):
@@ -704,10 +818,7 @@ def classification_training(project, state, model_id, entry):
     from . import training_options, verdict
 
     # Candidate selection can record a separate validation cohort; the main evaluation is often test only.
-    validation = next((candidate["validation"] for job in state["jobs"].values()
-                       if job.get("kind") == "search" for candidate in job.get("candidates", [])
-                       if candidate.get("jobId") == model_id and candidate.get("validation")), {})
-    missed = validation.get("missed")
+    missed = _searched(state, model_id).get("missed")
     record = dict(validationMissed=missed) if type(missed) is int and missed >= 0 else {}
     saved = entry.get("frozenResults") or entry.get("resultSummary") or entry.get("evaluation") or {}
     labels = (saved.get("confusion") or {}).get("labels")
@@ -749,11 +860,18 @@ def _preview(request, project, model_id):
     from backend.engine.checkpoint_paths import trusted_job_dir
     from .training_options import held_out_problem, recorded_test_facts
 
+    candidate_results = []
+
     def facts_for(mid, photos):
         if mid != model_id and model_description.unreadable(project, mid):
-            return None, None, None, None, True
+            return None, None, None, None, True, None
+        if stored_results.damaged(project, mid):
+            return None, None, None, None, True, None
+        if again := evaluation_orientation.required(project, mid):
+            # Nothing of that evaluation is shown as what the model does now, so nothing of it is returned either.
+            return None, None, None, None, False, again
         try:
-            facts = validation_facts(request, project, state, mid, photos)
+            facts = validation_facts(request, project, state, mid, photos, candidate_results if mid == model_id else None)
         except ApiV2Error as exc:
             # Nothing measured the model that is about to be designated, and a reason does not replace that. What the
             # model before it was measured on holds no other model back.
@@ -765,15 +883,15 @@ def _preview(request, project, model_id):
         entry = stored_results.row(project, mid, None if folder else state["jobs"].get(mid, {}))
         if entry.damaged:
             photos.clear()
-            return None, None, None, None, True
+            return None, None, None, None, True, None
         test = recorded_test_facts(project, folder, entry, state) if folder else None
         problem = held_out_problem(project, folder, entry, state) if folder else None
-        return facts, test, classification_training(project, state, mid, entry), problem, False
+        return facts, test, classification_training(project, state, mid, entry), problem, False, None
 
     candidate_photos, current_photos = [], []
-    candidate, candidate_test, training, held_out, unread = facts_for(model_id, candidate_photos)
-    current_facts, current_test, current_training, _, current_unread = (
-        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, False))
+    candidate, candidate_test, training, held_out, unread, again = facts_for(model_id, candidate_photos)
+    current_facts, current_test, current_training, _, current_unread, current_again = (
+        facts_for(current, current_photos) if current and current != model_id else (None, None, None, None, False, None))
     entry = state["jobs"].get(model_id, {})
     comparison = state.get("fieldComparisons", {}).get(model_id, {})
     candidate_field = comparison.get("facts", {}).get(model_id)
@@ -790,16 +908,22 @@ def _preview(request, project, model_id):
         elif from_field:
             field_required = bool(comparison.get("activeModelId") != current or not candidate_field
                                   or candidate_field["unavailable"] or candidate_field["total"] != holdout["count"])
+    criterion = projected_criterion(project, state, model_id)
+    records = dict(passCriterion=criterion, candidate=candidate, candidateField=candidate_field,
+                   candidateTraining=training, candidateTest=candidate_test)
+    if later := later_results.misses(project, state, model_id):
+        records["candidateLaterResults"] = later
+    # The figures of an evaluation that does not stand are not given, so the list's are not asked about either.
+    listed = None if again or unread else _listed_metrics(request, project, state, model_id)
+    misses = known_misses(records, listed)
     warning = warning_for(candidate)
-    if ((candidate_field or {}).get("missed") or (candidate_test or {}).get("missed")
-            or (candidate or {}).get("misclassifiedDefects") or (candidate_test or {}).get("misclassifiedDefects")
-            or (training or {}).get("validationMisclassifiedDefects")
-            or (training or {}).get("validationMissed")
-            or has_misses((training or {}).get("evaluation"))):
-        # Require a reason under either role and on either cohort. Never add counts across cohorts.
+    if misses["missed"] or misses["misclassifiedDefects"]:
+        # Require a reason under either role and on every cohort. Never add counts across cohorts.
         warning = "missed_defects"
-    elif warning is None and has_misses(candidate_test):
+    elif warning is None and misses["missedLocations"]:
         warning = "missed_locations"
+    if again and warning != "missed_defects":
+        warning = "evaluation_not_upright"
     if warning is None and held_out:
         # The stored figures stand, but nobody could check them against the photos: ask why.
         warning = "held_out_not_recomputed"
@@ -812,7 +936,23 @@ def _preview(request, project, model_id):
             request, project, state, model_id)
     if unread:
         warning = "results_unreadable"
+    shown = not unread and not again and (candidate or candidate_test or any((listed or {}).values()))
+    # Opening the preview may have made the evaluation that is asked about.
+    files = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id)) if shown else None
+    if warning is None and model_binding.in_doubt(files):
+        warning = "evaluation_other_files" if files["status"] == "other" else "evaluation_files_unrecorded"
     mode = classification_mode(project, model_id, state)
+    if warning is None and mode != "sorting" and project["task"] in model_binding.EVALUATED_TASKS and candidate_results:
+        # Ask exactly what the first card asks, reusing the evaluation already read for this preview.
+        from .report_tables import model_rows
+        result, _, _, policy, rows, known = model_rows(request, project, model_id, recorded_result=candidate_results[0])
+        use = result.get("modelUse")
+        if not use and (policy.get("regionMismatch") or policy.get("regionHold")):
+            # The rows are of the evaluated region. A later change holds passes but cannot remove a reason to ask.
+            from .model_use import display
+            use = display(project, state, model_id, result, dict(policy, regionMismatch=None, regionHold=None), rows, known)
+        if (use or {}).get("code") == "not_usable":
+            warning = "classification_not_usable"
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):
         # Show the stop in the preview itself, even if the separate workload forecast fails.
@@ -827,13 +967,16 @@ def _preview(request, project, model_id):
         classificationMode=mode, holdReason=hold,
         normalRevision=state.get("normalRevision", 0) if project["task"] == "classification" else None,
         regionRevision=inspection_region.stamp(state)["revision"],
-        passCriterion=projected_criterion(project, state, model_id),
-        candidate=candidate, candidateField=candidate_field, candidateTraining=training, currentTraining=current_training,
+        **records, candidateMisses=misses, currentTraining=current_training,
         candidatePhotos=candidate_photos or None, currentPhotos=current_photos or None,
-        current=current_facts, candidateTest=candidate_test, currentTest=current_test, candidateHeldOut=held_out,
+        current=current_facts, currentTest=current_test, candidateHeldOut=held_out,
         candidateUnread=unread, currentUnread=current_unread,
+        **({"candidateReevaluation": again} if again else {}),
+        **({"currentReevaluation": current_again} if current_again else {}),
+        **({"candidateEvaluationFiles": files} if files else {}),
         warning=warning, reasonRequired=warning is not None, fieldComparisonRequired=field_required,
-        pretrainedRequired=needs_pretrained_file(project, model_id), **stopped)
+        pretrainedRequired=needs_pretrained_file(project, model_id),
+        inspectionRefusal=inspection_refusal(request, project, model_id), **stopped)
 
 
 @router.get("/models/{model_id}/designation-preview", response_model=DesignationPreview, response_model_exclude_unset=True,
@@ -873,14 +1016,27 @@ def designate(request, project, model_id, body: Designation | None):
     if preview.get("pretrainedRequired"):
         raise ApiV2Error(409, "pretrained_required", PRETRAINED_REQUIRED)
     compare_first = ApiV2Error(409, "field_comparison_required", "운영 모델과 고정 평가셋에서 먼저 비교하십시오.")
+    if refusal := preview.get("inspectionRefusal"):
+        raise ApiV2Error(409, "model_may_not_inspect", f"{refusal['message']} {NOT_DESIGNATED}",
+                         details={"reason": refusal["reason"]})
     if preview["fieldComparisonRequired"]:
         raise compare_first
     reason = (body.reason or "").strip() or None
-    if preview["reasonRequired"] and not reason:
+    if preview["reasonRequired"] and not reason_given(reason):
+        if reason:
+            raise ApiV2Error(422, "reason_required", "지정 사유를 읽을 수 있는 글자로 두 글자 이상 적으십시오.",
+                             details={"warning": preview["warning"]})
         message = {"missed_defects": "놓친 불량 또는 불량을 양품으로 오분류한 사진이 있습니다. 지정 사유를 적으십시오.",
+                   "classification_not_usable": "평가 결과가 검사에 부적합합니다. 지금 지정하려면 사유를 적으십시오.",
                    "results_unreadable": UNREAD_RESULTS + " 지정 사유를 적으십시오.",
                    "missed_locations": "평가에서 위치를 찾지 못한 불량 사진이 있는 모델입니다. 지정 사유를 적으십시오.",
                    "held_out_not_recomputed": held_out_sentence(preview.get("candidateHeldOut")) + " 지정 사유를 적으십시오.",
+                   "evaluation_not_upright": "저장된 평가가 사진을 검사와 다른 방향으로 읽었거나 방향을 확인할 수 없어 다시 평가가 "
+                                             "필요한 모델입니다. 지금 지정하려면 사유를 적으십시오.",
+                   "evaluation_other_files": "표시한 평가는 지금의 모델 파일로 한 것이 아닙니다. 지금 파일의 결과를 보려면 다시 평가하고, "
+                                             "지금 지정하려면 사유를 적으십시오.",
+                   "evaluation_files_unrecorded": "표시한 평가를 지금의 모델 파일로 한 것인지 기록이 없습니다. 지금 파일의 결과를 보려면 "
+                                                  "다시 평가하고, 지금 지정하려면 사유를 적으십시오.",
                    "model_files_changed": "지정한 뒤에 모델 파일이 바뀌었습니다. "
                                           + ("표시한 평가는 바뀌기 전 파일의 결과입니다. "
                                              if preview.get("evaluationBeforeChange") else "")
@@ -892,6 +1048,12 @@ def designate(request, project, model_id, body: Designation | None):
     reference = drift_reference.build(request, project, model_id)
     model_description.require(project, model_id)
     files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
+    if preview["candidate"] and not preview.get("candidateReevaluation"):
+        now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
+        if model_binding.in_doubt(now) and not model_binding.in_doubt(preview.get("candidateEvaluationFiles")):
+            raise ApiV2Error(409, "designation_changed",
+                             "확인하는 동안 모델 파일이 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",
+                             details={"setting": "files"})
     with store.transaction(project) as fresh:
         require_designation_owner(request, fresh)
         if active_model(project, fresh) != current:
@@ -1051,7 +1213,14 @@ def _segmentation_evaluation(saved, split_counts):
     return dict(saved, validationRecall=recall)
 
 
+class PassFacts(dict):
+    """The facts of a stored evaluation, and by which record it counts for the present files of the model
+    (``model_binding.EvaluationFiles``). Nothing hangs on the origin of that record yet."""
+    files: model_binding.EvaluationFiles | None = None
+
+
 def stored_pass_facts(project, state, model_id):
+    """What the training's own evaluation of the present model files says, or None: no pass may rest on it."""
     if model_id is None or project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return None
     from backend.engine.checkpoint_paths import trusted_job_dir
@@ -1068,6 +1237,19 @@ def stored_pass_facts(project, state, model_id):
             return None
         if entry.damaged:
             return None
+        # An evaluation that read turned photos as stored did not measure what inspection judges.
+        if not evaluation_orientation.stands(project, model_id, entry):
+            return None
+        # Nor did one of other files, or one that does not say which files it measured.
+        measured_files = model_binding.evaluation_files(project, model_id, entry)
+        if not measured_files.same:
+            return None
+
+        def of_these_files(facts):
+            facts = PassFacts(facts)
+            facts.files = measured_files
+            return facts
+
         saved = _saved_results(project, folder, entry) if folder else None
         if not saved or entry.get("deletedAt"):
             return None
@@ -1093,7 +1275,8 @@ def stored_pass_facts(project, state, model_id):
                 if (not facts or not measured or measured["misclassifiedDefects"] != facts["missed"]
                         or measured["defects"] != facts["defects"] or measured["total"] != facts["total"]):
                     return None
-                return keep_misses(project, state, model_id, entry, measured, assessment)
+                retained = keep_misses(project, state, model_id, entry, measured, assessment)
+                return retained and of_these_files(retained)
         test = test_facts(project, state, saved)
         if project["task"] in ("anomaly", "segmentation"):
             # A known but unmeasured test defect cannot be cleared by a different cohort.
@@ -1105,8 +1288,9 @@ def stored_pass_facts(project, state, model_id):
         # Keep a missed defect visible. Otherwise use the larger recorded
         # comparison without counting photos from both splits together.
         comparable = [item for item in (facts, test) if item]
-        return keep_misses(project, state, model_id, entry,
+        retained = keep_misses(project, state, model_id, entry,
                            max(comparable, key=lambda item: (has_misses(item), item["defects"]), default=None))
+        return retained and of_these_files(retained)
     except (ApiV2Error, OSError, TypeError, ValueError, KeyError, AttributeError, IndexError, ArithmeticError):
         return None
 
@@ -1442,9 +1626,11 @@ def reconcile_pass_policy(project):
     target depended on change (a new evaluation, a changed criterion, a new designation)."""
     if not store.is_v2_project(Path(project["project_dir"])):
         return False
+    model_binding.note_earlier(project)
     released = withdraw_unavailable_exceptions(project)
     reset = reset_loose_miss_target(project)
     raised = reset_low_minimum(project)
+    evaluation_orientation.check_project(project)
     return bool(released or reset is not None or raised is not None)
 
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
 import type { CopyReport } from '../../api/setup';
 import { useConfirmCopyRemoval, useCopyReports } from '../../api/setupHooks';
@@ -93,6 +94,7 @@ function RemovalQuestion({
 function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
   const left = Object.entries(report.left ?? {}).filter(([, count]) => count > 0);
   const folders = report.unrecordedFolders ?? [];
+  const outside = report.outsideRoots;
   const waiting = Object.entries(report.waiting ?? {});
   return (
     <Card pad className="stack backup-facts">
@@ -123,11 +125,13 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
           <tr>
             <th scope="row">{M.left}</th>
             <td>
-              {left.length === 0
-                ? M.leftNone
-                : left.map(([reason, count]) => (
-                    <div key={reason}>{M.leftValue(M.reasons[reason] ?? reason, count)}</div>
-                  ))}
+              {outside
+                ? M.unchecked
+                : left.length === 0
+                  ? M.leftNone
+                  : left.map(([reason, count]) => (
+                      <div key={reason}>{M.leftValue(M.reasons[reason] ?? reason, count)}</div>
+                    ))}
             </td>
           </tr>
           <tr>
@@ -142,6 +146,14 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
       {report.error && (
         <p role="alert" className="prelabel-note warn">
           {report.error}
+          {outside && (
+            <>
+              {' '}
+              <Link className="link" to="/admin/folders">
+                {M.serverFolders}
+              </Link>
+            </>
+          )}
         </p>
       )}
       {waiting.length > 0 && (
@@ -156,7 +168,7 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
           </ul>
         </div>
       )}
-      {!!report.unrecorded && (
+      {!outside && !!report.unrecorded && (
         <div role="status" className="prelabel-note warn stack-sm">
           <p>{M.unrecordedNote}</p>
           {folders.length > 0 && <p>{M.folders(folders, folders.length >= FOLDERS)}</p>}

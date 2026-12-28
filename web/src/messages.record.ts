@@ -1,4 +1,5 @@
-import type { InputChange } from './api/types';
+import type { EvaluationFilesNotice, InputChange } from './api/types';
+import { formatDateTime } from './domain/format';
 import { num } from './domain/num';
 import type { ReindexCounts } from './domain/reindex';
 /**
@@ -45,6 +46,13 @@ function photoChanges(change: Changes) {
   return `사진 ${n}장이 바뀌었습니다(${breakdown(change)}).`;
 }
 
+type Orientation = {
+  status: 'affected' | 'unknown';
+  photos: number;
+  unread: number;
+  canReevaluate: boolean;
+};
+
 export const record = {
   learningCheckFailed:
     '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
@@ -66,6 +74,50 @@ export const record = {
   lastReview: '마지막으로 다시 평가한 결과',
   reviewDetails: '다시 평가한 기록 보기',
   testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
+
+  /* 저장한 평가가 검사와 다른 방향으로 읽은 사진 */
+  orientation: ({ status, photos, unread, canReevaluate }: Orientation) => {
+    if (status === 'affected')
+      return canReevaluate
+        ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
+        : `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가는 검사 성능을 나타내지 않으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
+    return canReevaluate
+      ? `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가하고 새 수치가 부족하면 다시 학습하십시오.`
+      : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가가 검사 성능을 나타내는지 알 수 없으므로, 다시 평가할 시험 사진이 없는 이 모델은 다시 학습하십시오.`;
+  },
+
+  /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
+  reevaluateFirst: '다시 평가 필요',
+  earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',
+  reevaluateWhy: (
+    f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null },
+  ) =>
+    (f.status === 'affected'
+      ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
+      : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +
+    (f.reevaluatedAt
+      ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다. 자동 합격은 다시 학습한 뒤에 열 수 있습니다.'
+      : f.canReevaluate
+        ? ' 결과 확인에서 다시 평가하십시오.'
+        : ' 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.'),
+
+  /** 평가는 그 평가가 읽은 모델 파일에만 쓴다. 지금의 파일로 한 평가인지 모를 때 지정 창과 결과 확인이 같은 말을 한다 */
+  evaluationFilesTitle: (f: EvaluationFilesNotice) =>
+    f.status === 'other' ? '다른 모델 파일의 평가입니다' : '모델 파일 기록이 없는 평가입니다',
+  evaluationFiles: (f: EvaluationFilesNotice, onResult = false) => {
+    if (f.status === 'noted')
+      return `표시한 평가가 지금의 모델 파일로 한 것인지는 확인할 수 없습니다. 이 버전을 처음 시작한 ${formatDateTime(f.notedAt)}에 파일을 기록했고, 그 뒤에 바뀌면 알립니다.`;
+    const what =
+      f.status === 'other'
+        ? '표시한 평가는 지금의 모델 파일로 한 것이 아닙니다.'
+        : '표시한 평가를 지금의 모델 파일로 한 것인지 기록이 없습니다.';
+    const next = f.reevaluatedAt
+      ? `지금 파일의 결과는 ${formatDateTime(f.reevaluatedAt)}에 다시 평가한 기록에 있습니다.`
+      : f.canReevaluate
+        ? `지금 파일의 결과를 보려면 ${onResult ? '' : '결과 확인에서 '}다시 평가하십시오.`
+        : '다시 평가할 시험 사진이 없습니다.';
+    return `${what} ${next} 자동 합격의 근거로 쓰려면 다시 학습하십시오.`;
+  },
 
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',

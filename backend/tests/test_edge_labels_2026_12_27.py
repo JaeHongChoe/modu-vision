@@ -48,8 +48,11 @@ def test_spatial_gate_uses_saved_localization(task, monkeypatch):
     state = dict(labels=[SCRATCH], photos={})
     counts = {SCRATCH: dict(found=12, missed=0)}
 
+    evaluation = (dict(perClass=counts) if task == "detection" else
+                  dict(photos=[dict(split="val", defective=True, perClass=counts, score=.99)]))
+
     def gate():
-        return localization_gate.policy(dict(task=task), MODEL, state, counts)
+        return localization_gate.policy(dict(task=task), MODEL, state, evaluation)
 
     before = gate()
     state.update(labels=[SCRATCH, CRACK], photos={"p": {"label": CRACK}})

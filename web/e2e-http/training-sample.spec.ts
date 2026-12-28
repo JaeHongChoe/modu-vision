@@ -67,3 +67,26 @@ test('사진 다섯 장에 연달아 이름표를 붙이는 동안 평가 안내
   await expect(hint).toBeVisible();
   expect(calls).toHaveLength(2);
 });
+
+test('불량 20장으로 학습하기 전에 판단과 자동 합격에 필요한 장수를 구별한다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '평가와 자동 합격',
+    task: 'classification',
+    variant: 'goodbad',
+    normalLabel: '양품',
+  });
+  await upload(
+    id,
+    Array.from({ length: 40 }, (_, i) => ({
+      name: i + '.png',
+      path: (i < 20 ? '양품' : '불량') + '/' + i + '.png',
+      buffer: partImage(i + 55, i >= 20),
+    })),
+  );
+  for (const step of ['data', 'train']) {
+    await page.goto(`/p/${id}/${step}`);
+    const hint = page.getByText(/평가에 쓸 불량 사진/);
+    await expect(hint).toContainText('판단하려면 5장 이상');
+    await expect(hint).toContainText('자동 합격 근거에는 평가용 불량 사진이 30장 이상 필요합니다.');
+  }
+});

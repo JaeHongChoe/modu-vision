@@ -18,7 +18,7 @@ from backend.api.v2 import model_binding, store
 from backend.main import create_app
 
 from .evaluation_charts_fixture import classification, project_of
-from .evaluation_fixture import MODEL
+from .evaluation_fixture import MODEL, record_files, save_scores
 
 
 def batch():
@@ -73,7 +73,8 @@ def seed(project_dir, *, no_safe_cutoff=False, only_good=False, perfect=False, p
         scores = meta.with_name("validation_scores.json")
         labels = [row[0] for row in json.loads(scores.read_text())]
         # The score immediately below 1 must not appear among automatic passes.
-        scores.write_text(json.dumps([[label, label, 1. if i else .999999999] for i, label in enumerate(labels)]))
+        save_scores(meta.parent, [[label, label, 1. if i else .999999999] for i, label in enumerate(labels)])
+    record_files(project, MODEL)
     mark_designated(project_dir, project_id, MODEL)
     # This fixture has real model files. Save the same identity as designation before the field rows arrive.
     files = model_binding.identity(project, MODEL)

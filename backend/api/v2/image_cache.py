@@ -1,12 +1,70 @@
 """Atomic, content-addressed derivatives in the server thumbnail cache."""
 
 import hashlib
+import os
 import re
+import threading
+import time
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from backend.api.routes_dataset import THUMBNAIL_CACHE_DIR
 from .inspection_writes import prediction_write
+from .errors import ApiV2Error
+
+CHANGED = "사진 파일이 바뀌었습니다. 사진을 다시 여십시오."
+UNREADABLE = "이미지를 열 수 없습니다."
+_contents = {}
+_guard = threading.Lock()
+
+
+def content_id(path):
+    """The SHA-256 of a stored photo: part of the key of everything drawn from it.
+
+    Read again only when the file may have changed: a write always moves the change time, and a file written within
+    the last seconds could be written once more at the same one. Windows keeps no change time, so it reads always."""
+    try:
+        info = path.stat()
+        stamp = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        settled = os.name != "nt" and info.st_ctime_ns < time.time_ns() - 5 * 10 ** 9
+        with _guard:
+            found = _contents.get(str(path))
+        if settled and found and found[0] == stamp:
+            return found[1]
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        raise ApiV2Error(422, "unreadable", UNREADABLE) from None
+    if settled:
+        with _guard:
+            if len(_contents) >= 8192:
+                _contents.clear()
+            _contents[str(path)] = stamp, digest
+    return digest
+
+
+def pinned(path, content):
+    """``content_id``, refused when the caller asks for another content than the file has now."""
+    now = content_id(path)
+    if content and content != now:
+        raise ApiV2Error(409, "photo_changed", CHANGED)
+    return now
+
+
+def read_as(path, content):
+    """The bytes of a stored photo, only while they are the ones that ``content`` names."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise ApiV2Error(422, "unreadable", UNREADABLE) from None
+    if hashlib.sha256(data).hexdigest() != content:
+        raise ApiV2Error(409, "photo_changed", CHANGED)
+    return data
+
+
+def headers(content, wanted):
+    """An address that names the content can be kept; any other one is asked again, so a replaced photo is noticed."""
+    return {"Cache-Control": "private, max-age=3600" if wanted else "private, no-cache", "X-Photo-Content": content}
 
 
 def cached(key, render):
@@ -47,13 +105,18 @@ def mask_path(project_root, model_id, key):
 MASK_LIMIT = (2560, 2560)
 
 
-def save_mask(project_root, model_id, image):
+def save_mask(project_root, model_id, image, *, record=None):
+    """``record``: text entries kept inside the PNG, so that they live and are deleted with it."""
     import io
-    from PIL import Image
+    from PIL import Image, PngImagePlugin
+
+    info = PngImagePlugin.PngInfo() if record else None
+    for key, value in (record or {}).items():
+        info.add_text(key, value)
 
     image.thumbnail(MASK_LIMIT, Image.Resampling.NEAREST)
     out = io.BytesIO()
-    image.save(out, "PNG")
+    image.save(out, "PNG", pnginfo=info)
     return _store_mask(project_root, model_id, out.getvalue())
 
 

@@ -41,7 +41,7 @@ from typing import Callable
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, model_binding, record_recovery, store, stored_values, verdicts,
+    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, record_recovery, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
@@ -677,7 +677,8 @@ def _field(stops, given):
         return None
 
     def closed():
-        config = dict(field_evidence.current_controls(given.config, stops.state, enforce_designation=True),
+        config = dict(localization_gate.with_refusal(stops.project, field_evidence.current_controls(
+                          given.config, stops.state, enforce_designation=True)),
                       inputsKnown=stops.evidence(given.model, "inputs",
                                                  lambda: field_evidence.excluded_inputs(stops.project, given.model)[2]))
         gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))

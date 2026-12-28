@@ -86,18 +86,16 @@ export function inputAlerts(
     ...inputs,
     // 쓰지 못한 사본(copies_not_written)은 위에서 그 검사 입력의 줄에 표시한다.
     ...(status.storageIssues ?? []).flatMap((issue) =>
+      // 화면은 이 key로 다른 알림이 이미 말한 문제를 뺀다. 폴더마다 한 줄인 것만 폴더를 붙인다.
       (issue === 'copies_confirm'
-        ? (status.copyQuestions ?? []).map((one) => A.copyQuestion(one.name, one.count))
+        ? (status.copyQuestions ?? []).map((one) => ({
+            key: `${issue} ${one.output}`,
+            text: A.copyQuestion(one.name, one.count),
+          }))
         : issue === 'copies_not_written'
           ? []
-          : [A.storage[issue]]
-      ).map((text) => ({
-        key: issue + text,
-        source: undefined,
-        soloMonitor: false,
-        text,
-        resume: undefined,
-      })),
+          : [{ key: issue as string, text: A.storage[issue] }]
+      ).map((row) => ({ ...row, source: undefined, soloMonitor: false, resume: undefined })),
     ),
   ];
 }

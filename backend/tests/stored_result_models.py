@@ -13,6 +13,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from backend.tests.model_fixture import write_model
+from backend.tests.evaluation_record import measured_files
 from backend.api.routes_project import _load_project_unfenced
 from backend.api.v2 import designation, detection, model_manifests, routes, store
 from backend.tests.test_api_v2 import create, png
@@ -102,12 +103,13 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
         write_model(root)
         answers = [("NG" if bad else "OK", "OK" if passed or not bad else "NG", .99) for _, _, bad, passed in rows]
         write("validation_scores.json", answers)
+        write("validation-scores-upright.json", dict(sha256=hashlib.sha256((root / "validation_scores.json").read_bytes()).hexdigest()))
         listed = [dict(photoId=pid, name=name, truth=t, prediction=p, confidence=c)
                   for (pid, name, _, _), (t, p, c) in zip(rows, answers)]
         wrong = [dict(row, summary=f"정답 {row['truth']}, 모델 판정 {row['prediction']} (확신도 99%). 시험 사진입니다.")
                  for row in listed if row["truth"] != row["prediction"]]
         entry["evaluation"] = dict(
-            split="test", usedForSelection=False, correct=len(listed) - len(wrong), total=len(listed), mistakes=wrong,
+            split="test", readUpright=True, usedForSelection=False, correct=len(listed) - len(wrong), total=len(listed), mistakes=wrong,
             predictionRows=listed, evaluatedAt="2026-12-12T00:00:00+00:00",
             confusion=dict(labels=["NG", "OK"], cells=[[DEFECTS - missed, missed], [0, GOOD]]))
     elif task == "anomaly":
@@ -140,6 +142,7 @@ def finish(project, task, model, ids, missed, weights, monkeypatch):
                 perClass=dict(scratch=dict(counts(bad, passed), intersection=121 * (bad and not passed), union=121 * bad)),
                 foundRegions=[region] if bad and not passed else [], missedRegions=[region] if passed else [], falseRegions=[],
                 defective=bad, score=.9 if bad and not passed else 0.) for pid, name, bad, passed in rows])
+    entry.update(measured_files(root))
     with store.transaction(project) as state:
         if task in ("detection", "segmentation"):
             entry["signature"] = detection.signature(state)

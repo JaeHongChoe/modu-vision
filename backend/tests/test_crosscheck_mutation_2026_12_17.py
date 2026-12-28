@@ -11,6 +11,7 @@ import pytest
 from backend.api.v2 import anomaly, classification_gate, sequential_gate, verdict
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.tests.evaluation_record import measured_files
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
@@ -274,7 +275,8 @@ def test_an_unmeasured_held_out_defect_keeps_the_stored_evaluation_unknown(tmp_p
 
     saved = {"photos": _anomaly_rows("val", 60)}
     monkeypatch.setattr(checkpoint_paths, "trusted_job_dir", lambda *a, **k: tmp_path)
-    monkeypatch.setattr(store, "job_entry", lambda project, model_id: {})
+    entry = measured_files(tmp_path / "m")
+    monkeypatch.setattr(store, "job_entry", lambda project, model_id: entry)
     monkeypatch.setattr(training_options, "_saved_results", lambda project, folder, entry: saved)
     project = {"task": "anomaly", "models_dir": str(tmp_path)}
     assert designation.stored_pass_facts(project, {"photos": {}}, "m")["defects"] == 60
@@ -830,7 +832,7 @@ def test_a_folder_pass_whose_score_cannot_count_as_field_evidence_is_held_under_
 
     app, api, pid, project = _prepare(server, monkeypatch, tmp_path, False, False)
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
-        threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL}))
+        threshold=.5, reviewAllNormal=False, reason=None, verified=True, fieldConfig={"modelId": MODEL, "key": rule}))
     # An open project: any photo that does receive a field draw is an unsampled automatic pass.
     rule = f'["{MODEL}"]'
     monkeypatch.setattr(evidence, "permission", lambda *_: dict(reviewAllNormal=False, reason=None, verified=True))

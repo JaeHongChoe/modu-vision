@@ -315,6 +315,8 @@ export const copyReports = {
   loading: '검사 사본 정리 결과를 읽는 중입니다.',
   failed: '검사 사본 정리 결과를 읽지 못했습니다.',
   empty: '등록한 출력 폴더가 없습니다.',
+  serverFolders: '관리 → 서버 폴더',
+  unchecked: '확인하지 못함',
   days: '보관 기한',
   daysValue: (days: number) => (days ? `${ko(days)}일` : '자동으로 지우지 않음'),
   checked: '마지막 점검',

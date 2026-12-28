@@ -507,6 +507,8 @@ def run(request, project, jid, index=0):
             if evaluate:
                 # Validation may take minutes. Keep polling and cancellation responsive.
                 try:
+                    if trained.get("comparison") == "waiting":
+                        routes.record_training_files(project, child, trained, progress.get("finishedAt"))
                     with working_on(child):
                         metrics = options.compare(request, project, [child], "val", entry["policy"])["models"][0]
                     evaluation_error = None

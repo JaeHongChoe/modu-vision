@@ -105,6 +105,7 @@ RECORDS = {
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
     "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted
     "stateRevision",      # counts the saves
     "secondCheckFollow",  # what turning the check on still has to do; the setting itself is above
 }

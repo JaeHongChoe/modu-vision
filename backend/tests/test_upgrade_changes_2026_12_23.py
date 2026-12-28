@@ -3,6 +3,7 @@
 One change per entry of upgrade_changes.ENTRIES, made in the real stores of the product where there is one.
 """
 from contextlib import closing
+from importlib import import_module
 import json
 import math
 import re
@@ -182,12 +183,13 @@ def test_what_cannot_be_compared_is_said_and_asked(site, case):
 def test_the_lists_cover_what_the_product_writes(site, tmp_path):
     """A setting or a column nobody has sorted is told as not compared. It must not stay that way in a release."""
     keys = set().union(*(keys for _, _, keys in approval_revision.PARTS))
-    sources = [path.read_text(encoding="utf-8") for path in Path(approval_revision.__file__).parent.glob("*.py")]
-    named = dict(match for text in sources for match in re.findall(r'^([A-Z_]+) = "([A-Za-z_]+)"$', text, re.M))
-    for text in sources:
+    sources = {path.stem: path.read_text(encoding="utf-8") for path in Path(approval_revision.__file__).parent.glob("*.py")}
+    for module, text in sources.items():
         keys |= set(re.findall(r'(?<!\.)\bstate(?:\[|\.(?:setdefault|pop)\()"([A-Za-z_]+)"\]? *=?', text))
-        keys |= {named[name] for name in re.findall(r"(?<!\.)\bstate\[(?:\w+\.)?([A-Z_]+)\] *=(?!=)", text) if name in named}
-    assert {"stateRevision", "secondCheckFollow"} <= keys
+        for owner, name in re.findall(r"(?<!\.)\bstate\[(?:(\w+)\.)?([A-Z_]+)\] *=(?!=)", text):
+            # Several modules call a key of their own KEY or HISTORY: each name is read in the module it stands in.
+            keys.add(getattr(import_module(f"backend.api.v2.{owner or module}"), name))
+    assert {"stateRevision", "secondCheckFollow", "inspectionRegion", "modelFiles", "driftWatchSettings"} <= keys
     of_a_row = {"decision", "sorting", "disputedDecision", "disputedSorting", "verdict", "humanVerdict", "reasons",
                 "lineSecondCheck", "project_context"}  # other dictionaries named state
     # Derived from the photo counts at read time. Unlike a stored setting, this must never enter either list.

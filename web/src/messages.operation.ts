@@ -5,9 +5,9 @@
  */
 import type { ReentryEvidence } from './api/generated';
 import type { DesignationOrigin, ValidationFacts } from './api/designation';
-import type { FieldAssessment } from './api/generated';
+import type { FieldAssessment, LaterResults } from './api/generated';
 import { particle } from './domain/josa';
-import { formatShortId } from './domain/format';
+import { formatDateTime, formatShortId } from './domain/format';
 import { num } from './domain/num';
 import { designatedModel, type OperatingModel } from './messages.designated';
 import { classReview } from './messages.routing';
@@ -115,6 +115,8 @@ export const operation = {
     againTo: '다시 지정할 모델',
     againEffect:
       '지정한 뒤에 들어오는 사진은 지금 파일로 판정합니다. 이미 재검으로 보낸 사진은 사람이 확인합니다.',
+    /** 검사할 수 없는 모델: 서버의 이유 문장 뒤에 붙인다 */
+    notDesignated: '그래서 운영 모델로 지정할 수 없습니다.',
     rollbackTitle: '이전 모델로 되돌리기',
     loading: '평가 결과를 불러오는 중…',
     failed: '지정 전 확인 내용을 불러오지 못했습니다.',
@@ -176,7 +178,7 @@ export const operation = {
     unreadAsk:
       '운영 모델로 쓰기 전에 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오. 확인할 때까지 이 모델은 합격 후보를 자동으로 합격시키지 않습니다.',
     passCutoff: (percent: string) =>
-      `판정 기준 ${percent} · 자동 합격 보류 전 · 양품 확신도가 ${percent} 이상이어야 합격 후보가 됩니다.`,
+      `판정 기준 ${percent}는 합격 후보가 되기 위한 최소 양품 확신도입니다. 자동 합격이 보류되면 합격 후보도 사람이 확인합니다.`,
     warnMissedBody: (n: number) =>
       `평가 사진의 불량 중 ${num(n)}장이 합격 후보입니다. 불량은 합격시키면 안 됩니다.`,
     rowLocations: '위치를 찾지 못한 불량 사진',
@@ -195,9 +197,28 @@ export const operation = {
     reasonHint: '지정한 사람과 시각, 사유를 지정 이력에 남깁니다.',
     staleHint: '입력한 사유는 저장하지 않았습니다.',
     blockedHint: '지정할 수 없는 모델은 사유를 입력하거나 저장할 수 없습니다.',
-    reasonMissing: '지정 사유를 적으십시오.',
+    unsuitable: '평가 결과가 검사에 부적합합니다.',
+    discardReason: '지정 사유를 지우고 창을 닫으시겠습니까?',
+    reasonLost: '창을 닫으면 입력한 사유가 사라집니다.',
+    keepReason: '계속 작성',
+    discard: '지우고 닫기',
+    reasonMissing: '지정 사유를 두 글자 이상 적으십시오.',
     separateField:
       '고정한 사진과 시험·검증 사진은 따로 평가합니다. 불량을 놓친 사진을 확인하십시오.',
+    /** 학습한 뒤에 저장한 결과의 놓친 불량. 종류마다 가장 많은 결과 하나다 (서버 later_results.py) */
+    laterResults: ({ evaluation, comparison }: LaterResults) =>
+      [
+        evaluation &&
+          `다시 평가한 기록${evaluation.evaluatedAt ? `(${formatDateTime(evaluation.evaluatedAt)})` : ''}에서 놓친 불량 ${num(evaluation.missed)}장`,
+        comparison &&
+          `모델 비교 기록에서 ${
+            comparison.missed
+              ? `놓친 불량 ${num(comparison.missed)}장`
+              : `불량을 양품으로 오분류 ${num(comparison.misclassifiedDefects ?? 0)}장`
+          }`,
+      ]
+        .filter(Boolean)
+        .join(' · ') + '. 현재 이름표로 센 수입니다.',
     fieldResult: ({
       defects,
       missed,
@@ -230,6 +251,7 @@ export const operation = {
     filesChanged: (earlier: boolean) =>
       (earlier ? '표시한 평가는 바뀌기 전 파일의 결과입니다. ' : '') +
       '다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다.',
+    notUprightTitle: '다시 평가가 필요한 모델입니다',
     confirm: '운영 모델로 지정',
     confirmRollback: '이전 모델로 되돌리기',
     confirming: '지정하는 중…',
@@ -436,6 +458,11 @@ export const overview = {
     blockedTitle: '운영 모델로 지정할 수 있는 모델이 없습니다',
     other:
       '최근에 학습한 모델은 사전 학습 파일의 운영 승인 요건을 충족하지 않습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    otherWeak:
+      '최근에 학습한 모델은 불량을 찾는 비율이 낮아 검사에 쓰거나 운영 모델로 지정할 수 없습니다. 모델 목록에서 다른 모델의 평가 결과와 지정 제한을 확인하십시오.',
+    /** 모든 모델이 검사에 쓸 수 없다: 이유가 모델마다 다를 수 있어 결과 확인으로 이끈다 */
+    noneAllowed:
+      '학습한 모델은 모두 검사에 쓸 수 없습니다. 결과 확인에서 모델마다 이유를 확인하고, 불량 사진과 표시를 보강한 뒤 다시 학습하십시오.',
     body: '결과 확인에서 검증 결과를 확인한 뒤 운영 모델로 지정하십시오. 지정하기 전에 하는 검사는 비운영 검사로 기록되며 자동 합격 근거가 되지 않습니다.',
     bodyLimited:
       '운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다. 지정하면 이곳에 운영 상태와 할 일이 표시됩니다.',

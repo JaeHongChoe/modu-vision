@@ -21,6 +21,7 @@ const ask = (names: Record<string, number>, error?: string) =>
 describe('양품 이름표 질문', () => {
   it('양품처럼 보이는 이름은 제안만 하고, 이름표마다 사진 수를 보인다', () => {
     const html = ask({ 불량: 7, 양품: 12 });
+    expect(html).not.toContain('종류만 분류');
     expect(html).toContain('이름으로 보아 ‘양품’을 제안합니다.');
     expect(html).toMatch(/<button[^>]*class="btn primary"[^>]*>양품 · 12장<\/button>/);
     expect(html).toMatch(/<button[^>]*class="btn"[^>]*>불량 · 7장<\/button>/);

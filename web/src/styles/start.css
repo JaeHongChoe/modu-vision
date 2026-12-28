@@ -125,6 +125,14 @@
   font-size: var(--fs-md);
   width: 100%;
 }
+/* 입력할 수 없는 칸은 눌러 보기 전에 닫힌 것으로 보인다. */
+.input:disabled {
+  background: var(--surface-2);
+  border-color: var(--line);
+  color: var(--text-3);
+  cursor: not-allowed;
+  resize: none;
+}
 .input::placeholder {
   color: var(--text-3);
   opacity: 1;

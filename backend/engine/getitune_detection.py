@@ -1,5 +1,6 @@
 """Decode the exported YOLOX candidates and evaluate in original photo coordinates."""
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from functools import cached_property
 import json
@@ -104,7 +105,7 @@ class Detector:
 
         An operating model that lost this file is not the one that was designated, and every page says so. One
         whose identity was recorded without it keeps the evaluation outside its folder (``evaluation_jobs.keep``)."""
-        from backend.api.v2 import evaluation_jobs, model_binding, store
+        from backend.api.v2 import evaluation_jobs, model_binding, store, stored_results
         from backend.api.v2.verdict import detection_threshold
         cutoff = detection_threshold(self.meta, override)
         own = cutoff == detection_threshold(self.meta)
@@ -113,15 +114,15 @@ class Detector:
         if path.is_symlink():
             raise ValueError("평가 파일을 확인하십시오.")
 
-        def valid(text):
-            saved = json.loads(text) if text is not None else {}
+        def valid():
+            saved = stored_results.file(self.project, self.root.name, path.name) or {}
             return saved if saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff else None
 
         files = model_files.bundle(self.root)
         if files is not None:
-            if own:
-                # Nothing that was evaluated counts as nothing found: it opens no pass.
-                return valid(model_files.stored(path)) or dict(
+            if own or OWN_EVALUATION not in files.digests:
+                # An older designation without a file uses only an evaluation of these bytes, at either cutoff.
+                return (valid() if own else None) or evaluation_jobs.kept(self.project, self.root.name, cutoff) or dict(
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
@@ -130,23 +131,25 @@ class Detector:
 
         def beside():
             """Whether the evaluation must not become a file of the model."""
-            return own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+            return not finish and not stored.is_file() and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
 
         def have():
-            if path.is_file() and (saved := valid(path.read_text(encoding="utf-8"))):
-                return saved
-            return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
+            if beside():
+                return evaluation_jobs.kept(self.project, self.root.name, cutoff)
+            return valid() if path.is_file() else None
 
         def make():
             detector, noted = self, None
             if beside():
                 noted = evaluation_jobs.basis(self.project, self.root.name)
                 detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
-            result = detector.evaluate(cutoff)
-            if beside():
+                result = detector.evaluate(cutoff)
+                if not own:
+                    self._write(path, result, None, lambda: None)
                 evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
                 return result
-            return self._write(path, result, valid if own else None)
+            with model_files.measuring(self.root, path.name) if own else nullcontext(lambda: None) as written:
+                return self._write(path, detector.evaluate(cutoff), valid if own else None, written)
 
         def job():
             """The results of a project with a threshold of its own read two evaluations. One job makes both."""
@@ -157,7 +160,7 @@ class Detector:
         cutoffs = sorted({cutoff, detection_threshold(self.meta), detection_threshold(self.meta, setting)})
         return evaluation_jobs.evaluated(self.project, self.root.name, tuple(cutoffs), have, make, job=job)
 
-    def _write(self, path, result, valid):
+    def _write(self, path, result, valid, written):
         """``valid``: another reader may have finished the same evaluation first, and that one is kept."""
         fd, temporary = tempfile.mkstemp(dir=self.root)
         try:
@@ -165,14 +168,16 @@ class Detector:
                 json.dump(result, stream, ensure_ascii=False)
             if valid:
                 try:
-                    os.link(temporary, path)
+                    os.link(temporary, path)  # another reader may have finished the same evaluation first: keep that one
+                    written()
                     return result
                 except FileExistsError:
-                    if saved := valid(path.read_text(encoding="utf-8")):
+                    if saved := valid():
                         return saved
                 except OSError:
                     pass  # a file system without links
             os.replace(temporary, path)
+            written()
         finally:
             Path(temporary).unlink(missing_ok=True)
         if getattr(self, "project", None):

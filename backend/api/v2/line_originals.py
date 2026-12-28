@@ -1260,6 +1260,8 @@ class LineOriginalStatus(BaseModel):
     # near: the limit is close. filling: photos that cannot be removed take up most of it. full: a new photo no
     # longer fits. disk_low: the disk itself is short of space.
     level: Literal["ok", "near", "filling", "full", "disk_low"]
+    # Whole days of room at the last day's intake. Zero means under a day, None means no estimate.
+    daysToLimit: int | None = Field(default=None, ge=0)
     # Of the photos of the last 24 hours that were to be kept: how many were not, and why.
     recentWanted: int
     recentNotKept: list[LineOriginalNotKept]
@@ -1330,6 +1332,18 @@ def _check(project, db):
     return found
 
 
+def _days_to_limit(db, remaining, now):
+    """Count each stored file once across both classes, even if it has since made room for another."""
+    since = now - DAY
+    if db is None or not db.execute("select 1 from uses where at<=? limit 1", (since,)).fetchone():
+        return None
+    # uses_at bounds the lookup. The file size survives removal in photos.
+    incoming, = db.execute("""select sum(bytes) from photos where digest in
+                              (select digest from uses where at>? and at<=? and problem is null)""",
+                           (since, now)).fetchone()
+    return max(0, remaining) // incoming if incoming else None
+
+
 def status(project):
     from .lifecycle import capacity
     chosen = settings(store.metadata(project)[0])
@@ -1348,12 +1362,15 @@ def status(project):
             "select kind,cause,sum(count) from undecided where day>=? group by 1,2 order by 1,2",
             (int(time.time() // DAY) - 30,))] if db else []
         unknown = _unknown_bytes(db) if db else 0
-    typical = out["usedBytes"] // out["photos"] if out["photos"] else 0
-    held = (waiting[1] or 0) + unknown  # neither makes room for a new photo
-    # Passes make room for the others, so they do not count towards a warning.
-    level = ("full" if held + typical > limit else "disk_low" if free < reserve_bytes(REVIEW, total, minimum)
-             else "filling" if held >= limit * NEAR else "near" if out["usedBytes"] + unknown >= limit * NEAR else "ok")
+        typical = out["usedBytes"] // out["photos"] if out["photos"] else 0
+        held = (waiting[1] or 0) + unknown  # neither makes room for a new photo
+        # Passes make room for the others, so they do not count towards a warning.
+        level = ("full" if held + typical > limit else "disk_low" if free < reserve_bytes(REVIEW, total, minimum)
+                 else "filling" if held >= limit * NEAR else "near" if out["usedBytes"] + unknown >= limit * NEAR else "ok")
+        remaining = limit - out["usedBytes"] - passes["usedBytes"] - unknown
+        days = _days_to_limit(db, remaining, time.time()) if level in ("near", "filling") else None
     return LineOriginalStatus(**out, settings=chosen, limitBytes=limit, passes=passes, level=level, check=check,
+                              daysToLimit=days,
                               waitingPhotos=waiting[0], waitingBytes=waiting[1], undecidedSoon=soon,
                               undecidedRemoved=gone)
 

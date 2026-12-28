@@ -11,6 +11,7 @@ comparison loads this file by itself, beside the code of an older release.
 An answer rests on one read. ``using(files)`` puts it in force for a photo or a request: whatever then asks for a
 settings file or a stored score of this model (``stored``) gets the bytes that were hashed, never the folder.
 """
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 import hashlib
@@ -35,7 +36,8 @@ WEIGHTS = {".onnx", ".bin", ".xml", ".pt", ".pth", ".ckpt"}
 # An external tensor names its file in the graph: StringStringEntryProto(key="location", value=<path>).
 _LOCATION = re.compile(rb"\x0a\x08location\x12")
 _names = {}
-_digests = {}
+_digests = OrderedDict()
+DIGEST_LIMIT = 1024
 _guard = threading.Lock()
 # A file changed within this time is read again: its next change could carry the same change time.
 SETTLED_NS = 5 * 10 ** 9
@@ -74,9 +76,9 @@ def _external(path, data=None, digest=None):
             return _names[key]
     names = external_names(path.read_bytes() if data is None else data)
     with _guard:
-        if len(_names) > 512:
-            _names.clear()
         _names[key] = names
+        if len(_names) > DIGEST_LIMIT:
+            del _names[next(iter(_names))]
     return names
 
 
@@ -95,7 +97,7 @@ def _inside(root, name):
     return None if relative.startswith("..") else Path(root) / relative
 
 
-def paths(root):
+def paths(root, *, unscanned=None):
     """Every file under the model folder that a session or its verdict can read, whatever its name."""
     root = Path(root)
     found = set()
@@ -107,7 +109,17 @@ def paths(root):
         if Path(folder) == root:
             folders[:] = [name for name in folders if name not in OUTPUT_FOLDERS]
     for graph in [path for path in found if path.suffix == ".onnx" and path.is_file() and not path.is_symlink()]:
-        for name in _external(graph):
+        if unscanned is None:
+            names = _external(graph)
+        else:
+            # A list must never open a graph, even just for the names of its external tensors.
+            key = (str(graph), *_stamp(graph))
+            with _guard:
+                names = _names.get(key)
+            if names is None:
+                unscanned.add(graph)
+                continue
+        for name in names:
             path = _inside(root, name)
             if path is not None and os.path.lexists(path):
                 found.add(path)
@@ -241,21 +253,43 @@ def file_digest(path):
 
     A write cannot leave the change time as it was, even when size and modification time are put back. Windows keeps
     no change time, so a file is always read there."""
+    if found := kept_digest(path):
+        return found
     before = _stamp(path)
-    settled = os.name != "nt" and 0 < before[4] < time.time_ns() - SETTLED_NS
-    if settled:
-        with _guard:
-            kept = _digests.get(str(path))
-        if kept and kept[0] == before:
-            return kept[1]
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if settled and _stamp(path) == before:
-        with _guard:
-            if len(_digests) > 512:
-                _digests.clear()
-            _digests[str(path)] = before, digest
+    _keep(path, before, digest)
     return digest
+
+
+def _settled(stamp):
+    return os.name != "nt" and 0 < stamp[4] < time.time_ns() - SETTLED_NS
+
+
+def _keep(path, before, digest):
+    if _settled(before) and _stamp(path) == before:
+        with _guard:
+            _digests[str(path)] = before, digest
+            _digests.move_to_end(str(path))
+            while len(_digests) > DIGEST_LIMIT:
+                _digests.popitem(last=False)
+
+
+def kept_digest(path):
+    """The digest ``file_digest`` would give without reading the file, or None when it has to be read."""
+    stamp = _stamp(path)
+    with _guard:
+        found = _digests.get(str(path))
+    return found[1] if found and found[0] == stamp and _settled(stamp) else None
+
+
+def contents(path):
+    """(bytes, SHA-256) of a file from one read. ``file_digest`` of the same file then needs no second one."""
+    before = _stamp(path)
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    _keep(path, before, digest)
+    return data, digest
 
 
 def linked(root, path):
@@ -285,15 +319,74 @@ def fingerprint(root):
 
     The first call reads every file. Until a file changes, a later call asks only for the attributes of each. For
     judging use ``read``, which also gives the bytes that were hashed."""
+    found = digests(root)
+    return None if found is None else digest_of(found)
+
+
+def digests(root):
+    """The digest of each file that ``fingerprint`` is made of, or None when it cannot be said."""
     root = Path(root)
     try:
         listed = [(path, _stamp(path)) for path in _files(root)]
-        digests = {path.relative_to(root).as_posix(): file_digest(path) for path, _ in listed}
+        found = {path.relative_to(root).as_posix(): file_digest(path) for path, _ in listed}
         if [(path, _stamp(path)) for path in _files(root)] != listed:
             return None
     except (OSError, ValueError):
         return None
-    return digest_of(digests)
+    return found
+
+
+# Beside an evaluation that is kept in the model folder: the digest of every file of the model that it measured.
+MEASURED = "evaluation-files.json"
+
+
+@contextmanager
+def measuring(root, evidence):
+    """Around an evaluation that writes ``evidence`` into the model folder: write beside it which files it measured.
+
+    They are read before and after. An evaluation during which a file changed, or one that adds to an evaluation of
+    other files, names no file: ``agree`` is then never true for it. The block calls what it is given once its evaluation
+    is written. One that was stopped or is not kept does not, and leaves the record as it was."""
+    root = Path(root)
+
+    def model():
+        found = digests(root)
+        return None if found is None else {name: digest for name, digest in found.items() if name != evidence}
+
+    before, earlier, written = model(), measured(root), []
+    yield lambda: written.append(True)
+    if not written:
+        return
+    steady = before is not None and model() == before
+    if steady and earlier is not None:
+        steady = agree({name: digest for name, digest in earlier.items() if name != evidence}, before)
+    (root / MEASURED).write_text(json.dumps(dict(files=(digests(root) or {}) if steady else {})), encoding="utf-8")
+
+
+def measured(root):
+    """What ``measuring`` wrote, or None where it wrote nothing. What cannot be read names no file."""
+    path = Path(root) / MEASURED
+    if path.is_symlink():
+        return {}
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))["files"]
+        return found if isinstance(found, dict) else {}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+# The stored evaluation that decides where a verdict falls, one file for each kind of model. Older models get it on
+# first use, so it may be added to a model whose files were noted before.
+EVIDENCE = {"anomaly": "anomaly-results.json", "segmentation": "segmentation-results.json",
+            "detection": "detection_evaluation.json"}
+
+
+def agree(noted, present):
+    """Whether the files that were noted are the files that are there now. Only an evaluation may have been added."""
+    return bool(noted and present and all(present.get(name) == digest for name, digest in noted.items())
+                and set(present) - set(noted) <= set(EVIDENCE.values()))
 
 
 def same(noted, current):

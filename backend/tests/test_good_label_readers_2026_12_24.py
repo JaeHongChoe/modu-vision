@@ -29,6 +29,7 @@ CALLERS = {
     "reads the good classes of a model for its answers, not the label of a photo": """
         api/v2/acceleration.py:_normal
         api/v2/calibration.py:proposal
+        api/v2/explanations.py:result_photos
         api/v2/inspection.py:crossed_good_classes
         api/v2/inspection.py:_classification_roles
         api/v2/inspection.py:policy_view

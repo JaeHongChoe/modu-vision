@@ -56,6 +56,24 @@ function shown(node: ReactNode, key: string[], data: unknown) {
 }
 
 describe('라인 사진 보관 현황', () => {
+  it('최근 하루의 보관 속도로 한도까지 남은 기간을 두 화면에서 알린다', () => {
+    const card = (daysToLimit?: number) =>
+      shown(<LineOriginalsCard projectId="p" targetKnown />, ['lineOriginals', 'p', 'status'], {
+        ...status,
+        level: 'near',
+        daysToLimit,
+      });
+    expect(card(3)).toContain('지금 속도로 약 3일');
+    expect(card(0)).toContain('하루 안에 한도에 도달합니다');
+    expect(card()).not.toMatch(/지금 속도로|하루 안에|약 0일/);
+    const notice = shown(
+      <LineOriginalsNotice projectId="p" admin />,
+      ['lineOriginals', 'p', 'status'],
+      { ...status, level: 'filling', daysToLimit: 2 },
+    );
+    expect(notice).toContain('지금 속도로 약 2일');
+  });
+
   it('보관하지 못한 수는 보관 대상 수와 이유를 함께 적는다', () => {
     expect(text(<Usage s={status} />)).toContain('보관 대상 1,152장을 모두 보관했습니다.');
     const missed = text(

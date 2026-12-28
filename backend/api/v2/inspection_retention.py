@@ -783,7 +783,10 @@ def check(request, data, row, inputs, now, stop=lambda: False, survey_due=True):
                 if now.unknown:
                     body["error"] = now.unknown
         except ApiV2Error as exc:
-            body["error"] = exc.message
+            if exc.code == "folder_outside_roots":
+                body.update(outsideRoots=True, error=copy_records.OUTSIDE_ROOTS)
+            else:
+                body["error"] = exc.message
         except OSError:
             body["error"] = "출력 폴더를 읽을 수 없습니다."
         return copy_records.save_report(db, row["id"], row["name"], row["output"], body)

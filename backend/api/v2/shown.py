@@ -199,7 +199,7 @@ def sent_response(request, project, item, data, **more):
     return Sent(data, lambda at: record(project, account, item, at), **more)
 
 
-def photo_response(request, project, item, data, *, counts=True):
+def photo_response(request, project, item, data, *, counts=True, content=None):
     """A display copy of an inspected photo. The browser asks again every time. A copy it already has is confirmed
     without the photo (304), and that never counts: the review screen asks under an address of its own, so that no
     copy from another account or an earlier start of the server answers."""
@@ -207,6 +207,8 @@ def photo_response(request, project, item, data, *, counts=True):
 
     etag = f'"{hashlib.sha256(data).hexdigest()}"'
     headers = {"ETag": etag, "Cache-Control": "private, no-cache" if counts else "private, max-age=3600"}
+    if content:
+        headers["X-Photo-Content"] = content
     if not counts:
         return Response(data, media_type="image/jpeg", headers=headers)
     if request.headers.get("if-none-match") == etag:

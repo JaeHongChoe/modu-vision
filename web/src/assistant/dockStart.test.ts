@@ -19,7 +19,7 @@ describe('도우미 패널의 처음 상태', () => {
   });
 
   it('사람이 정한 열림과 닫힘을 따른다', () => {
-    for (const width of [1180, 1366, 1920]) {
+    for (const width of [1367, 1920]) {
       browser(width, '1');
       expect(dockStartsOpen(), String(width)).toBe(true);
       browser(width, '0');
@@ -28,7 +28,7 @@ describe('도우미 패널의 처음 상태', () => {
   });
 
   it('패널이 본문 위에 겹치는 좁은 창에서는 연 채로 두었어도 닫힌 채 시작한다', () => {
-    browser(1179, '1');
+    browser(1366, '1');
     expect(dockStartsOpen()).toBe(false);
   });
 

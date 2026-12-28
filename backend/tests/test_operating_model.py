@@ -11,6 +11,7 @@ from backend.api.v2 import designation, missed_evidence, photo_pages, store
 from backend.tests.stored_answers import classified, found_or_lost, lost_box
 from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
 from backend.tests.test_stored_misses_2026_12_24 import change_good
+from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 
@@ -702,7 +703,10 @@ def test_scratch_model_cannot_be_designated(server, monkeypatch, task):
     model = "scratch"
     root = Path(project["models_dir"]) / model
     root.mkdir(parents=True)
-    (root / "model_meta.json").write_text(json.dumps({"pretrainedWeights": {"used": False, "reason": "file_missing"}}))
+    from backend.tests.model_fixture import write_model
+    write_model(root, task, pretrainedWeights=dict(used=False, reason="file_missing"))
+    with store.transaction(project) as state:
+        store.add_job(state, model, "training", last_state="done")
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     monkeypatch.setattr(designation, "validation_facts", lambda *args: None)
     path = f"/api/v2/projects/{pid}/models/{model}"
@@ -882,7 +886,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
         names = ["OK", "NG"] if kind == "binary" else ["OK", "scratch", "crack"]
         cells = [[0 for _ in names] for _ in names]
         cells[0][0], cells[1][0], cells[1][1] = 2 - defects, misses, defects - misses
-        result.update(classified(names, cells, "val"))
+        result.update(classified(names, cells, "val"), readUpright=True)
     elif task == "detection":
         result.update(totalPhotos=2, defectivePhotos=defects, photosWithMatchedDefect=defects-misses,
                       mistakes=[lost_box("a")] * misses)
@@ -903,6 +907,7 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
         store.add_job(state, model, "training", last_state="done", **{source: result})
     if task in ("detection", "segmentation"):
         seed_approved_dense_fixture(project, model, Path(project["project_dir"]) / "test-weights", monkeypatch)
+    with_measured_files(project, model)
     # Only model readiness consults the engine. The stored evaluation and all
     # five views, including the downloaded CSV, use the normal project stores.
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
@@ -915,8 +920,14 @@ def test_frozen_evaluation_across_model_views(server, monkeypatch, kind, cohort)
     facts = response.json()["evaluationFacts"]
     assert (facts["missed"] if facts else None) == (misses if defects else None)
     assert api.get(path + "/designation-preview").json()["candidate"] == facts
-    assert api.put(path + "/active", json={"reason": "평가 결과 확인"}).is_success
-    assert api.get(base + "/designations").json()["items"][0]["validation"] == facts
+    designation_reply = api.put(path + "/active", json={"reason": "평가 결과 확인"})
+    if task == "segmentation" and misses:
+        assert response.json()["inspectionRefusal"]["reason"] == "few_located"
+        assert designation_reply.status_code == 409 and designation_reply.json()["code"] == "model_may_not_inspect"
+        assert api.get(base + "/designations").json()["items"] == []
+    else:
+        designation_reply.raise_for_status()
+        assert api.get(base + "/designations").json()["items"][0]["validation"] == facts
     files(api, api.post(path + "/reports"), expected_missed=misses if defects else "미측정")
 
 
@@ -945,6 +956,7 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     with store.transaction(project) as state:
         store.add_job(state, model, "training", last_state="done")
         state["activeModelId"] = model
+    with_measured_files(project, model)
     endpoint = f"/api/v2/projects/{pid}/pass-criterion"
 
     def photo(i, split="val", *, defect=True, found=True, passed=False):
@@ -1118,6 +1130,7 @@ def test_designation_requires_current_evaluation(server, task):
         state["activeModelId"] = model
         state.update(normal_label="OK", labels=["OK", "NG", "a", "b"] if task in ("binary", "classes") else [])
         state[designation.HISTORY] = [dict(modelId=model, validation=dict(defects=31, missed=0))]
+    with_measured_files(project, model)
     base = f"/api/v2/projects/{pid}"
 
     def compare(reason):
@@ -1131,7 +1144,7 @@ def test_designation_requires_current_evaluation(server, task):
             names = ["OK", "NG"] if task == "binary" else ["OK", "a", "b"]
             cells = [[0] * len(names) for _ in names]
             cells[1][:2] = [missed, count - missed]
-            result = classified(names, cells)
+            result = dict(classified(names, cells), readUpright=True)
         elif task == "anomaly":
             result = dict(photos=[dict(photoId=f"p{i}", split="val", label="defect", score=0.8,
                                        verdictAtThreshold="OK" if i < missed else "NG") for i in range(count)])
@@ -1509,7 +1522,7 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
     project = _project(app, pid)
     model = "job_candidate"
     stand_in_weights(project, model)
-    result = dict(modelId=model, task="classification", split="test", total=4,
+    result = dict(modelId=model, task="classification", split="test", total=4, readUpright=True,
                   confusion=dict(labels=["OK", "NG"], cells=[[2, 0], [0, 2]]))
     with store.transaction(project) as state:
         state["labels"] = ["OK", "NG"]
@@ -1517,6 +1530,7 @@ def test_search_validation_miss_needs_reason_even_with_clean_test_result(server,
         store.add_job(state, model, "training", last_state="done", frozenResults=result, searchId="search")
         store.add_job(state, "search", "search", last_state="done",
                       candidates=[dict(jobId=model, validation=dict(total=6, missed=2))])
+    with_measured_files(project, model)
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
     base = f"/api/v2/projects/{pid}"
     path = base + f"/models/{model}"

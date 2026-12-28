@@ -810,3 +810,24 @@ def test_the_number_of_earlier_copies_is_what_the_period_could_delete(live):
         (installation.data / copy_records.FILE).write_bytes(b"no store" * 1000)
         with pytest.raises(inspection_retention.CopiesUnknown):
             count_of()
+
+
+def test_copy_report_explains_output_outside_allowed_roots(live, monkeypatch):
+    installation, output, _ = live
+    before = files(output)
+    monkeypatch.delenv("MODU_INSPECTION_ROOTS", raising=False)
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert report.outsideRoots
+    assert "허용한 경로 밖" in report.error
+    assert "사본을 세거나 지우지 않습니다" in report.error
+    assert "선택하십시오" not in report.error
+    assert report.unrecorded is None and not report.removed and files(output) == before
+    with copy_records.connection(installation.data) as db:
+        copy_records.save_report(db, "id-보관함", "보관함", output, {"error": copy_records._OLD_OUTSIDE_ROOTS})
+    previous, = copy_records.copy_reports(installation.request).items
+    assert previous.outsideRoots and previous.error == report.error
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(output.parent))
+    run_loop(installation, monkeypatch)
+    report, = copy_records.copy_reports(installation.request).items
+    assert not report.outsideRoots and report.error is None

@@ -257,8 +257,8 @@ export class Http {
     return { blob: await res.blob(), headers: res.headers };
   }
 
-  get<T>(path: string): Promise<T> {
-    return this.json<T>(path);
+  get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.json<T>(path, signal ? { signal } : {});
   }
 
   /** 서버가 평가하는 동안 단계를 알리는 조회 */

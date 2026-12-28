@@ -1015,7 +1015,7 @@ export function SegmentationEditor({
                     : SY.needClass
                   : (readiness.reason ?? M.ready(done))}
           {readiness.ready && training.operate && !training.active && (
-            <PhotoEvaluationNote projectId={projectId} dataset={dataset} />
+            <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}
         </div>
         <NextTrainingButton

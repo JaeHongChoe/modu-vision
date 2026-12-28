@@ -1,5 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { useApi, useModels, useDesignations, type Project, type InputChange } from '../../api';
+import {
+  useApi,
+  useModels,
+  useDesignations,
+  type ModelListItem,
+  type Project,
+  type InputChange,
+} from '../../api';
 
 export function trainingAction(
   changes: Pick<InputChange, 'count' | 'added'> | undefined,
@@ -8,6 +15,10 @@ export function trainingAction(
 ) {
   if (changes?.count) return { primary: 'retrain', added: changes.added } as const;
   return { primary: newer && !designated ? 'new' : 'result', added: 0 } as const;
+}
+
+export function trainingPhotos(split: ModelListItem['splitCounts']) {
+  return split ? split.train + split.val + split.test : null;
 }
 
 export function useTrainingAction(project?: Project) {
@@ -38,6 +49,9 @@ export function useTrainingAction(project?: Project) {
   );
   return {
     ...trainingAction(change, newer, designated),
+    previousPhotos: trainingPhotos(
+      models.data?.items.find((m) => m.id === latest)?.splitCounts ?? null,
+    ),
     newResult: newer && !designated,
     compare: different || (models.data?.items.length ?? 0) > 1,
   };

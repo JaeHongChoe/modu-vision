@@ -73,7 +73,7 @@ test('학습 중에도 사진을 고칠 수 있고, 고친 장수는 다음 학�
   // 새 모델의 결과를 먼저 보고 지정한 뒤, 운영 기록에서도 확인한다.
   await page.locator('.quiet-line').getByRole('link', { name: '학습 진행 보기' }).click();
   // '학습 시작'으로 돌린 학습은 후보 시험이라 부르지 않는다
-  await expect(page.getByRole('heading', { level: 3, name: '학습을 마쳤습니다' })).toBeVisible({
+  await expect(page.getByRole('heading', { level: 3, name: '이전 학습 · 사진 47장' })).toBeVisible({
     timeout: 30_000,
   });
   await expect(page.getByText('이전에 시작한 후보 시험입니다.')).toHaveCount(0);

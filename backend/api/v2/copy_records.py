@@ -36,6 +36,10 @@ from backend.assistant.catalogue import policy
 
 router = APIRouter()
 FILE = "inspection-copies.sqlite"
+OUTSIDE_ROOTS = ("이 출력 폴더는 허용한 경로 밖에 있어 서버가 열지 않습니다. "
+                 "경로를 다시 허용할 때까지 이 폴더의 검사 사본을 세거나 지우지 않습니다.")
+# Earlier checks saved only the form message. Keep reading those reports until the next check.
+_OLD_OUTSIDE_ROOTS = "허용한 경로 안의 폴더를 선택하십시오. 등록할 수 있는 경로는 관리 → 서버 폴더에서 추가합니다."
 SCHEMA = """
 create table if not exists copies(
     registration text not null, output text not null, path text not null, size integer not null,
@@ -548,6 +552,7 @@ class CopyReport(BaseModel):
     # that could not get their own name back yet.
     waiting: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
+    outsideRoots: bool = False
     question: CopyQuestion | None = None
 
 
@@ -566,5 +571,8 @@ def copy_reports(request: Request) -> CopyReports:
     if (data / FILE).is_file():
         with connection(data) as db:
             bodies = {row["registration"]: json.loads(row["body"]) for row in db.execute("select * from reports")}
+    for body in bodies.values():
+        if body.get("error") == _OLD_OUTSIDE_ROOTS:
+            body.update(outsideRoots=True, error=OUTSIDE_ROOTS)
     return CopyReports(items=[CopyReport(**bodies.get(row["id"], {}), name=row["name"], output=row["output"])
                               for row in rows])

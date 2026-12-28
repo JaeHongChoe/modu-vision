@@ -882,7 +882,11 @@
 .ap-scrim {
   display: none;
 }
-@media (max-width: 1179px) {
+@media (max-width: 1366px) {
+  /* 사진 진행 막대 같은 본문의 고정 요소도 도우미와 배경 막 뒤에 둔다. */
+  .dock-open > #main {
+    isolation: isolate;
+  }
   .assistant-panel {
     position: fixed;
     top: var(--header-h);

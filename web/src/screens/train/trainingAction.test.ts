@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { trainingAction } from './trainingAction';
+import { trainingAction, trainingPhotos } from './trainingAction';
 
 it.each([
   [undefined, false, false, 'result', 0],
@@ -14,3 +14,8 @@ it.each([
     expect(trainingAction(changes, newer, designated)).toEqual({ primary, added });
   },
 );
+
+it('이전 학습 장수는 당시 학습·검증·시험을 합하고 기록이 없으면 추정하지 않는다', () => {
+  expect(trainingPhotos({ train: 29, val: 5, test: 6 })).toBe(40);
+  expect(trainingPhotos(null)).toBeNull();
+});

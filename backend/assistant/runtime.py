@@ -405,6 +405,11 @@ def evaluation_summary(raw):
     out["evaluationFacts"] = None
     if not isinstance(facts, dict):
         return out
+    if again := raw.get("evaluationOrientation"):
+        # The stored evaluation did not measure what inspection judges: say so, and give none of its counts.
+        out.pop("mistakeCount", None)
+        out["reevaluationRequired"] = {key: again[key] for key in ("status", "photos", "unread", "canReevaluate")}
+        return out
     defects, missed, total = (facts.get(key) for key in ("defects", "missed", "total"))
     if type(defects) is not int or type(missed) is not int or defects <= 0 or not 0 <= missed <= defects:
         return out

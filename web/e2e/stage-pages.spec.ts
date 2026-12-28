@@ -207,8 +207,9 @@ for (const size of [
     });
   });
 
+// 1367은 도우미가 본문 옆에 서는 가장 좁은 폭이다. 1366까지는 본문 위에 겹쳐 사진 칸을 좁히지 않는다.
 for (const size of [
-  { width: 1366, height: 768 },
+  { width: 1367, height: 768 },
   { width: 1920, height: 1080 },
 ])
   test(`도우미가 사진 칸을 좁힌 바로 뒤에 사진을 움직이면 다시 묻고, 열기만 하면 기다린다 ${size.width}×${size.height}`, async ({
@@ -242,7 +243,7 @@ for (const size of [
       } else {
         await expect.poll(async () => (await stage.boundingBox())!.width).toBeLessThan(wide.width);
         await page.waitForTimeout(700);
-        // 1366에서는 사진 칸이 새 폭에 맞는 높이를 한 화면 늦게 받아, 그사이 칸의 아래 끝이 창 밖에 있다. 가려졌는지 살피는
+        // 1367에서는 사진 칸이 새 폭에 맞는 높이를 한 화면 늦게 받아, 그사이 칸의 아래 끝이 창 밖에 있다. 가려졌는지 살피는
         // 차례가 그 순간에 오면 기다림이 끝난다: 그때 P는 처음 누른 것이다. 1920에서는 늘 기다린다.
         waits = (await armed(page).count()) > 0;
         if (size.width === 1920) expect(waits).toBe(true);

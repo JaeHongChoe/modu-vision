@@ -26,9 +26,10 @@ import uuid
 import anyio
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from PIL import Image
 
 from backend import line_timing
-from . import carried, decision_records, field_evidence, store, stored_values, verdicts
+from . import carried, decision_records, field_evidence, inspection_evidence, store, stored_values, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
@@ -475,15 +476,29 @@ def schema(db):
 
 # What a scored photo says, without the answer that was made of it.
 _LATE = ("modelVerdict", "modelWouldPass", "prediction", "score", "regions", "alignment", "upright", "modelVersion",
-         "modelFingerprint", "policy", "policyVersion")
+         "modelFingerprint", "policy", "policyVersion", "photoPixels")
 
 
 def is_reject(scored):
     return scored.get("modelVerdict") == "NG" or scored.get("verdict") == "불합격"
 
 
+def picture(data):
+    """The identity of the picture in these bytes (``inspection_evidence.pixel_identity``), or None when they cannot be read."""
+    try:
+        return inspection_evidence.pixel_identity(data) if data else None
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        return None
+
+
 def keep_reject(project, item, scored, *, key=None, fingerprint=None, line_key=None, data=None):
-    """Called by the evaluation's own thread, before the request hears of the reject."""
+    """Called by the evaluation's own thread, before the request hears of the reject.
+
+    The reject is kept with the picture it is about (``linePixels``). A process that ends now leaves a record that a first
+    person can pass, and what this picture shows of the model's answer waits for the second person in every file of it."""
+    if "linePixels" not in scored:
+        pixels = picture(data)
+        scored = dict(scored, linePixels=pixels, photoPixels=pixels)
     try:
         with decision_records.connection(store.v2_dir(project)) as db:
             db.execute(f"pragma busy_timeout={REJECT_WAIT_MS}")
@@ -492,6 +507,7 @@ def keep_reject(project, item, scored, *, key=None, fingerprint=None, line_key=N
             if row:
                 stored = json.loads(row[0])
                 if _add_late(stored, scored):
+                    carried.line_pixels(db, stored, scored.get("linePixels"))
                     if carried.keep_line_photo(db, stored, data):
                         stored["fieldImageAvailable"] = True
                     unchecked = decision_records.check_before_save.set(None)
@@ -533,7 +549,10 @@ def take(db, item):
         return False
     scored = _kept(row[0])
     db.execute("delete from mes.line_findings where decision=?", (item["decisionId"],))
-    return _add_late(item, scored)
+    if not _add_late(item, scored):
+        return False
+    carried.line_pixels(db, item, scored.get("linePixels"))   # as ``keep_reject`` does for a record that is there first
+    return True
 
 
 def finding_of(db, key):

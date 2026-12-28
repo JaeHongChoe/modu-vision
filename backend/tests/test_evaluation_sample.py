@@ -24,12 +24,12 @@ def test_evaluation_sample_counts_photos(task, n):
             photos[str(i)] = dict(reviewed=True, boxes=[{"cls": "a"}, {"cls": "b"}],
                                   defectPixels={"a": 10, "b": 20})
         photos["draft"] = dict(reviewed=False)
-    state = dict(photos=photos, normal_label="OK")
+    state = dict(photos=photos, normal_label="OK", autoPassMinimumDefects=47)
     original = deepcopy(state)
     sample = model_use.evaluation_sample(dict(task=task), state)
     assert state == original
     assert sample == dict(split="test" if task == "classification" else "val",
-                          good=n if task == "classification" else 0, defects=n, minimum=5)
+                          good=n if task == "classification" else 0, defects=n, minimum=5, passMinimum=47)
 
 
 def test_sorting_has_no_defect_sample():

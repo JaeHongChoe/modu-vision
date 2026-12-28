@@ -19,6 +19,19 @@ const page = (team = true) =>
   );
 
 describe('검사 사본 정리', () => {
+  it('허용한 경로 밖의 출력은 사본을 세지 못한 이유와 서버 폴더 링크를 보인다', () => {
+    const error = '이 출력 폴더는 허용한 경로 밖에 있습니다.';
+    items = [{ name: '보관함', output: '/srv/out', outsideRoots: true, error, unrecorded: 2 }];
+    const html = page();
+    expect(html).toContain(error);
+    expect(html).toContain('href="/admin/folders"');
+    expect(html).toContain('관리 → 서버 폴더');
+    expect(html).not.toContain(M.unrecordedNote);
+    expect(html).toContain(M.unchecked);
+    items = [{ name: '보관함', output: '/srv/out', error: '출력 폴더를 읽을 수 없습니다.' }];
+    expect(page()).not.toContain('/admin/folders');
+  });
+
   it('출력 폴더마다 지운 수와 남긴 수를 이유와 함께 보인다', () => {
     items = [
       {

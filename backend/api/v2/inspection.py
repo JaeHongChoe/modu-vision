@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from pydantic.json_schema import SkipJsonSchema
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob, ledger
-from . import carried, copy_verdict, doubted_values, inspection_counts, inspection_evidence as carry, live_copies, opinions, pass_stops, photo_history, review_claims, review_counts, shown, verdicts
+from . import carried, copy_verdict, doubted_values, inspection_counts, inspection_evidence as carry, live_copies, localization_gate, opinions, pass_stops, photo_history, review_claims, review_counts, shown, verdicts
 from .original_input import INPUT_GUIDANCE, require_original
 from .watch_intake import FileChanged, signature
 from . import anomaly, calibration, designation, label_names, missed_evidence, model_kind, pass_invariant, routes, store, watch, decision_records, inspection_folders as registry, unstarted
@@ -1340,6 +1340,11 @@ def work(request, project, root):
                 if data:
                     try:
                         details = carry.evidence(data, recipe, result, None if failed(result) else judged_by)
+                        if files is not None and project["task"] == "classification":
+                            # The bytes this photo was judged from, whatever the folder holds by now.
+                            details["mapModel"] = files.digest
+                        if project["task"] == "classification":
+                            details["photoContent"] = hashlib.sha256(data).hexdigest()
                     except (ValueError, OSError, Image.DecompressionBombError):
                         pass
                 prior = previous.get(("pixels", details["pixels"])) if details else None
@@ -1394,7 +1399,8 @@ def work(request, project, root):
                         group = recipe.get("bundleId")
                         if not group and recipe.get("folder") and parent != ".":
                             group = next((part for part in reversed(Path(parent).parts) if part in groups), Path(parent).name)
-                        config = field_evidence.current_controls(field_config, current_state, enforce_designation=True)
+                        config = localization_gate.with_refusal(project, field_evidence.current_controls(
+                            field_config, current_state, enforce_designation=True))
                         config["inputsKnown"] = known
                         config["driftHeld"] = drift_held or config.get("driftHeld", False)
                         field_evidence.sync_reviews(db, current_state)
@@ -1695,6 +1701,16 @@ def _stage_photos(db, stage, sources):
 def is_trial(project, model_id):
     """A one-off inspection with any model but the operating one is a trial (비운영 검사)."""
     return model_id != model_kind.active_model(project, store.read_state(project))
+
+
+def pass_hold(facts):
+    """Why a photo that the model would pass goes to a person by the policy of its model (``policy_view``), or None.
+
+    A held pass criterion names the photo a held pass candidate. The region is the reason only when it alone holds."""
+    if facts and facts.get("automaticPassSuspended") is False:
+        return None
+    region_only = facts and facts.get("regionHeld") and (facts.get("passCriterion") or {}).get("rule") != "held"
+    return inspection_region.CHANGED_REASON if region_only else "pass_candidate_held"
 
 
 def stage_run(request, project, model_id, sources, folder=None, options=None, bundle_id=None, folder_identity=None,
@@ -2724,6 +2740,11 @@ def attach_undo_records(db, request, jid, items):
     for item in items:
         if item.get("decision") is None or item["id"] in unread:   # an undo there is refused (``change_decision``)
             item["undoRecords"] = None
+            # Said here, where a first opinion that is hidden from this reader still stands (``current_verdicts`` takes it
+            # out afterwards): from the row alone it could not be told from a decision that was taken back.
+            if (item["id"] not in unread and item.get("verdict") == "REVIEW" and (item.get("decisionRevision") or 0) >= 2
+                    and not (item.get("needsReview") or item.get("returnedForDisagreement") or item.get("handled"))):
+                item["undoneToRecheck"] = True
         elif item.get("secondCheck") == "agreed" and review_queue.own_agreement(
                 db, state, jid, item["id"], user, agreed=True):
             item["undoRecords"] = "undo"
@@ -3035,7 +3056,7 @@ def inspection_results(
     limit: int = Query(100, ge=1, le=500),
 ):
     root = context(request, jid)
-    from . import photo_tiles
+    from . import explanation_access, photo_tiles
     inspection_counts.ensure(root)
 
     def page(rows):
@@ -3050,6 +3071,7 @@ def inspection_results(
         attach_undo_records(db, request, jid, items)
         attach_earlier(db, request, jid, items)
         current_verdicts(db, routes._project(request), jid, items, asked_for=awaitingSecond, reader=actor(request))
+        explanation_access.withhold(db, request, jid, items)
         return items
 
     with connection(root) as db:
@@ -3314,7 +3336,8 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
 )
 def inspection_image(
     project_id: str, jid: str, pid: int, request: Request, overlay: bool = False,
-    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False, paint: bool = True
+    size: int = Query(2048, ge=32, le=2560), modelInput: bool = False, paint: bool = True,
+    content: str | None = Query(None, pattern="^[0-9a-f]{64}$"),
 ):
     root = context(request, jid)
     from .photo_tiles import display_item
@@ -3330,12 +3353,15 @@ def inspection_image(
                 raise ApiV2Error(422, "region_preview_unavailable", "검사 당시 가린 곳을 확인할 수 없습니다.")
     if item.get("reason") == "too_large":
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")
-    from .image_cache import cached
+    from .image_cache import cached, pinned, read_as
+    path = root / str(item["id"])
+    now = pinned(path, content)
     # ``paint=false`` leaves the outlines alone: for a page that was not told the size of the photo and cannot draw them.
     variant = inspection_region.digest_of(region) if region else "lines" if overlay and not paint else int(overlay)
-    key = f"inspection-v3/{project_id}/{jid}/{pid}-{size}-{variant}.jpg"
+    key = f"inspection-v3/{project_id}/{jid}/{pid}-{now}-{size}-{variant}.jpg"
     return shown.photo_response(request, routes._project(request), shown.inspected(jid, pid),
-                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint)),
+                                cached(key, lambda: render_image(root, item, size, overlay, region=region, paint=paint, data=read_as(path, now))),
+                                content=now,
                                 counts=size >= shown.MIN_SIDE and not region)
 
 
@@ -3361,9 +3387,9 @@ def review_mask(mask, item, width, height):
     return mask
 
 
-def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True):
+def render_image(root, item, size, overlay, *, region=None, outlines=True, paint=True, data=None):
     try:
-        with Image.open(root / str(item["id"])) as source:
+        with Image.open(root / str(item["id"]) if data is None else io.BytesIO(data)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
     except (ValueError, OSError, Image.DecompressionBombError):
         raise ApiV2Error(422, "unreadable", "이미지를 열 수 없습니다.")

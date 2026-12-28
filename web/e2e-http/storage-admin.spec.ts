@@ -444,3 +444,27 @@ test('재색인 대상이 바뀌면 선택한 프로젝트만 다시 읽고 이�
   expect(lists).toBe(0);
   expect(submits).toBe(1);
 });
+
+test('허용한 경로 밖에 있는 검사 사본의 안내에서 서버 폴더를 엽니다', async ({ page }) => {
+  await page.route('**/server/copy-reports', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            name: '검사 보관함',
+            output: '/srv/out',
+            outsideRoots: true,
+            error:
+              '이 출력 폴더는 허용한 경로 밖에 있어 서버가 열지 않습니다. 경로를 다시 허용할 때까지 이 폴더의 검사 사본을 세거나 지우지 않습니다.',
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/admin/storage#copy-reports-title');
+  const card = page.locator('[aria-labelledby="copy-reports-title"]');
+  await expect(card.getByRole('alert')).toContainText('검사 사본을 세거나 지우지 않습니다.');
+  await expect(card).not.toContainText('폴더를 선택하십시오');
+  await card.getByRole('link', { name: '관리 → 서버 폴더' }).click();
+  await expect(page).toHaveURL(/\/admin\/folders$/);
+});

@@ -203,16 +203,26 @@ export function ShortScratchNote({ epochs, needed }: { epochs: number; needed: n
 export function PhotoEvaluationNote({
   projectId,
   dataset,
+  brief,
 }: {
   projectId: string;
   dataset: Dataset;
+  brief?: boolean;
 }) {
   const sample = usePhotoEvaluationSample(projectId, dataset);
-  return <EvaluationNote sample={sample} />;
+  return <EvaluationNote sample={sample} brief={brief} />;
 }
 
-export function EvaluationNote({ sample }: { sample?: EvaluationSample | null }) {
+export function EvaluationNote({
+  sample,
+  brief,
+}: {
+  sample?: EvaluationSample | null;
+  brief?: boolean;
+}) {
   if (!sample) return null;
   const missing = sample.defects < sample.minimum || sample.good < sample.minimum;
-  return <p className={missing ? 'small warn-text' : 'small muted'}>{C.evaluation(sample)}</p>;
+  return (
+    <p className={missing ? 'small warn-text' : 'small muted'}>{C.evaluation(sample, brief)}</p>
+  );
 }
