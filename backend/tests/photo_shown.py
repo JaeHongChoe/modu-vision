@@ -56,11 +56,11 @@ def settled_line(api, url, revision, verdict="OK", reason="부품을 다시 확�
     said = dict(revision=revision, verdict=verdict, reason=reason)
     if verdict == "OK":
         base, _, decision = url.rpartition("/line-decisions/")
-        if api.get(url + "/photo").status_code == 200:
-            look_line(api, base, decision)
-        else:
-            said["partChecked"] = True
-    return api.put(url + "/settlement", json=said)
+        look_line(api, base, decision)
+    answer = api.put(url + "/settlement", json=said)
+    if answer.status_code == 422 and answer.json()["code"] == "part_check_required":
+        answer = api.put(url + "/settlement", json=dict(said, partChecked=True))
+    return answer
 
 
 def keep_line_photo(project, decision_id, data):

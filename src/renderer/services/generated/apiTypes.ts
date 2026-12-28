@@ -3364,6 +3364,10 @@ export type LineOriginalStatus = {
   check?: LineOriginalCheck | null;
 };
 
+export type LinePassBasis = {
+  statement: boolean;
+};
+
 export type LinePassStatus = {
   limitBytes: number;
   usedBytes: number;
@@ -3456,6 +3460,8 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+  partChecked?: boolean;
+  visibleMs?: number | null;
 };
 
 export type LineUndecidedRemoved = {
@@ -7047,6 +7053,7 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/line-answers/not-delivered": NotDeliveredResult;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmed;
+  "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis": LinePassBasis;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;
   "GET /api/v2/projects/{project_id}/line-originals": LineOriginalStatus;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettings;

@@ -1543,6 +1543,8 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
             decision_preview.decision_preview(app.state.core, admin, "confirm_line", approval_target(
                 "confirm_line", {"project_id": pid, "decision_id": ids[name, "OK"], "body": dict(revision=0, verdict="OK")}))
         assert refusal.value.detail == reason, name
+    from backend.tests.test_carried_decisions import ledger
+
     statement = dict(partChecked=True, note="부품을 꺼내 표면을 직접 확인했습니다.")
     answers = {}
     for (name, verdict), decision in ids.items():
@@ -1556,7 +1558,10 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
         # The statement cannot be made through the assistant at all.
         assert not card(decision, verdict, **statement)
         url = f"{base}/line-decisions/{decision}/confirmation"
-        needed = part and verdict == "OK" and record["verdict"] != "합격"
+        # A stored pass that is held for every reader is none that a good only confirms (R15).
+        held = record["verdict"] != "합격" or api.get(f"{base}/line-decisions/{decision}/pass-basis").json().get("statement", False)
+        assert record["verdict"] != "합격" or held == (ledger(api, base)[decision]["verdict"] != "합격"), name
+        needed = part and verdict == "OK" and held
         if needed:
             # Turning a record without a photo into a pass needs the statement and the note, both.
             for missing in (dict(), dict(partChecked=True), dict(partChecked=True, note="  "), dict(note="확인함")):

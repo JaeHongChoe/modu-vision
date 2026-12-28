@@ -28,8 +28,9 @@ inspected photo) or into the record of a line answer, never read from the presen
 THE LIMIT of an action that nobody can read (``_actions_read``). A file that was damaged says nothing of it by itself. An exit
 about one photo looks at the history of that photo and says re-check at once. A sum, a search and a count follow the
 ledger and open no inspection. The first reader who meets the photo, on whatever page, in a list, a notice or a copy, names
-its inspection (``carried.unreadable_action``), the next comparison writes the record, and everything says the same from
-then on, also when the server stopped in between. Until somebody has met it the sums can count it as the pass it was."""
+it (``carried.unreadable_action``), a comparison of that photo in the background writes its record, and everything says the
+same from then on. If the server stops in between, the comparison of its next start does it. Until somebody has met the
+photo the sums can count it as the pass it was."""
 from __future__ import annotations
 
 import json

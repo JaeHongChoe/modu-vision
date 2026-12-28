@@ -56,6 +56,11 @@ def said_against(case, word, damaged=True):
         set_action(case.project, case.run, 1, 2, "{")
 
 
+def word_of(row):
+    """What a listed photo says, before the background wrote it as a re-check (``carried.unreadable_action``) and after."""
+    return row["decision"] or row["verdict"]
+
+
 def another(case, name):
     """The same picture in another inspection."""
     here = copy.copy(case)
@@ -282,7 +287,7 @@ def test_the_list_and_the_ledger_agree_on_what_cannot_be_read(reviewers, monkeyp
     with inspection.connection(case.root) as db:
         assert photo_history.unreadable(db) == photo_history.unreadable(db, [1]) == {1}
         assert [said for _, revision, said in photo_history.read_actions(db) if revision] == [None]
-    assert listed(case.api, case.run)[1]["decision"] == "REVIEW" and exits.summary_count(case) == REVIEW
+    assert word_of(listed(case.api, case.run)[1]) == "REVIEW" and exits.summary_count(case) == REVIEW
     exits.compared_again(case)
     row = listed(case.api, case.run)[1]
     assert (row["verdict"], row["decision"], row["returnedFor"]) == ("REVIEW", None, UNMATCHED), row
@@ -585,7 +590,7 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
         decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
     for pid, said in enumerate(contents.values(), 1):
         set_action(project, run, pid, 1, json.dumps(said))
-    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and row["decision"] == "REVIEW"} == {*unread}   # at once
+    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and word_of(row) == "REVIEW"} == {*unread}   # at once
     case = exits.Case(reviewers, monkeypatch)
     case.run = run
     exits.compared_again(case)
@@ -1294,10 +1299,9 @@ def evidence_confirmed(case):
 
 
 def met(case, by=None):
-    """Somebody meets the photo at one exit; the next request of the project waits for the comparison that this asks for."""
+    """Somebody meets the photo at one exit, and the background compares it. The project goes on answering meanwhile."""
     (by or (lambda case: listed(case.api, case.run)))(case)
-    case.api.get(case.base + "/operations-status").raise_for_status()
-    assert carried.idle(30)
+    assert carried.ready(case.project) and carried.idle(30) and carried.ready(case.project)
 
 
 @pytest.mark.parametrize("confirmed", [trends_confirmed, calibration_confirmed, evidence_confirmed])
@@ -1319,8 +1323,8 @@ def owed(case):
 def test_whoever_meets_the_photo_first_names_its_inspection_once(reviewers, monkeypatch, exit):
     case = Unread(reviewers, monkeypatch).made("newest", "off")
     assert not owed(case) and stored(case.project, case.id)["verdict"] == exits.PASS
-    asked, ask = [], carried.ask_again
-    monkeypatch.setattr(carried, "ask_again", lambda *given, **more: asked.append(given[1]) or ask(*given, **more))
+    asked, name = [], carried._name
+    monkeypatch.setattr(carried, "_name", lambda *given: asked.append(given[1]) or name(*given))
     case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
     met(case, exit)
     record = stored(case.project, case.id)
@@ -1331,15 +1335,16 @@ def test_whoever_meets_the_photo_first_names_its_inspection_once(reviewers, monk
 
 
 def another_process(case):
-    for name in ("_built", "_read_again", "_found", "_behind", "_inspection_only"):
+    for name in ("_built", "_named", "_put_off", "_found", "_behind", "_inspection_only"):
         getattr(carried, name).clear()
 
 
 def test_a_restart_forgets_no_finding_that_was_not_compared_yet(reviewers, monkeypatch):
     case = Unread(reviewers, monkeypatch).made("newest", "off")
-    with inspection.connection(case.root) as db:
+    with monkeypatch.context() as stopped, inspection.connection(case.root) as db:
+        stopped.setattr(carried, "_name", lambda *given: None)   # the server stops before the background gets to it
         assert photo_history.unreadable(db, [1]) == {1}
-    assert owed(case)
+    assert owed(case) and stored(case.project, case.id)["verdict"] == exits.PASS
     another_process(case)
     assert started_again(case) == [run_id(case.run)]
     assert not owed(case) and stored(case.project, case.id)["verdict"] == REVIEW
@@ -1354,11 +1359,12 @@ def test_a_finding_stays_owed_while_the_inspection_cannot_be_read_again(reviewer
         raise ValueError("this file cannot be written")
 
     with monkeypatch.context() as patch:
-        patch.setattr(carried, "_reread", fails)
+        patch.setattr(carried, "_as_it_reads", fails)
         met(case)
         assert owed(case)
         asked = []
-        patch.setattr(carried, "ask_again", lambda *given, **more: asked.append(given))
+        patch.setattr(carried, "_name", lambda *given: asked.append(given))
+        case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
         listed(case.api, case.run)
         assert asked == [] and exits.decision_list(case)[0] == exits.REVIEW
     another_process(case)
@@ -1372,7 +1378,23 @@ def test_a_reject_and_a_class_name_no_inspection(reviewers, monkeypatch):
     row = listed(case.api, case.run)[1]
     decide(case.api, case.run, case.summary, 1, "NG", row["decisionRevision"]).raise_for_status()
     listed(case.api, case.run)
-    assert not owed(case) and carried.ready(case.project)
+    assert not owed(case) and not carried._named
+
+
+def test_a_file_in_use_is_compared_later(reviewers, monkeypatch):
+    import sqlite3
+
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    with monkeypatch.context() as patch:
+        def busy(*given):
+            raise sqlite3.OperationalError("database is locked")
+        patch.setattr(carried, "_as_it_reads", busy)
+        met(case)
+    key = carried._key(case.project)
+    assert owed(case) and carried._put_off[key] == {run_id(case.run): {1}}
+    for run, pids in carried._put_off.pop(key).items():   # as a round of the loop does (``carried.follow_up``)
+        carried._name(key, run, pids)
+    assert carried.idle(30) and not owed(case) and stored(case.project, case.id)["verdict"] == REVIEW
 
 
 def test_a_sum_opens_no_inspection_for_the_question(reviewers, monkeypatch):

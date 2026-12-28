@@ -2241,11 +2241,14 @@ def _background():
             if mine:
                 _release(_key(project))
             _flush(project, timeout=RETRY_SECONDS)
+            _read_named(project)
         except Exception:
             logging.getLogger(__name__).exception("Returning repeated decisions in the background failed")
         finally:
             with _work:
                 _tasks.popleft()
+                if _key(project) in _named:   # named while this was on its way
+                    _tasks.append((project, False))
                 _work.notify_all()
 
 
@@ -2324,7 +2327,9 @@ def ledger_exchanged(directory):
     ask_again(directory, "ledger")
 
 
-OWED = ".read-again"   # in the folder of an inspection that was named, until the comparison has read it (``ask_again``)
+OWED = ".read-again"   # in the folder of an inspection that was named, until it was read (``unreadable_action``)
+_named = {}   # {project store: {inspection: the photos}} the background worker has still to read
+_put_off = {}   # the same of files that were in use: the follow-up loop names them again
 
 
 def _owed(root):
@@ -2335,20 +2340,23 @@ def _owed(root):
         return None
 
 
-def _paid(root, since):
-    """The inspection was read, and the ledger holds what it says. One that was named again meanwhile stays named."""
+def _paid(root, since, pids=None):
+    """The inspection was read (``pids``: these photos of it), and the ledger holds what it says. One that was named again
+    meanwhile stays named."""
     with _guard:
-        _found.difference_update([key for key in _found if key[0] == os.path.realpath(root)])
+        _found.difference_update([key for key in _found if key[0] == os.path.realpath(root) and (pids is None or key[1] in pids)])
         if since is not None and _owed(root) == since:
             (root / OWED).unlink(missing_ok=True)
 
 
 def unreadable_action(db, pids):
     """Whoever finds a photo with an action that nobody can read (``photo_history.unreadable``) and whose inspection still
-    stores a pass names the inspection here. What was damaged moves no change mark, so no comparison would look at it: the
-    next one reads the inspection again and writes the photo and its record as a re-check, which every list, count and
-    search follows from then on. Nothing is written into the inspection or the ledger here: the caller can hold either.
-    Once for each photo until it was read: a file that cannot be written is asked for again at the next start."""
+    stores a pass names it here. What was damaged moves no change mark, so no comparison would look at it. The background
+    worker compares the photo at once (``_read_named``) and writes it and its record as a re-check, which every list, count
+    and search follows from then on; the project goes on answering meanwhile. The folder of the inspection keeps the name
+    (``OWED``), so that a stop before that forgets nothing: the comparison of the next start reads the inspection.
+    Nothing is written into the inspection or the ledger here: the caller can hold either. Once for each photo until it was
+    read: a file that cannot be written is asked for again at the next start."""
     file = next((row[2] for row in db.execute("pragma database_list") if row[1] == "main"), "")
     root = Path(file).parent
     if not file or Path(file).name != "run.sqlite" or root.parent.name != "inspections" or getattr(_mine, "reading", None) == root.name:
@@ -2359,31 +2367,102 @@ def unreadable_action(db, pids):
         return
     held = ("select 1 from main.evidence e where e.pid=p.id and case when json_valid(e.details) then "
             "json_extract(e.details,'$.needsReview') end") if "evidence" in tables else "select 1 where 0"
-    passing = {(os.path.realpath(root), pid) for pid, in db.execute(f"""select p.id from main.photos p where p.decision is not 'NG'
+    passing = {pid for pid, in db.execute(f"""select p.id from main.photos p where p.decision is not 'NG'
         and p.id in (select value from json_each(?)) and not exists ({held})""", (json.dumps(sorted(pids)),))}
+    here = os.path.realpath(root)
     with _guard:
-        passing -= _found
-        _found.update(passing)
+        passing -= {pid for folder, pid in _found if folder == here}
+        _found.update((here, pid) for pid in passing)
         folder = root.parent.parent   # as this process knows it: SQLite says where a link leads
-        known = next((key for key in _built if os.path.realpath(key) == os.path.realpath(folder)), folder)
-    if passing:
-        ask_again(known, root.name, read=True)
+        known = next((key for key in _built if os.path.realpath(key) == os.path.realpath(folder)), None)
+    if not passing:
+        return
+    try:
+        with _guard:
+            (root / OWED).touch()
+    except OSError:   # a full disk, a folder that cannot be written: this process knows it all the same
+        logging.getLogger(__name__).warning("That an inspection has to be read again could not be noted", exc_info=True)
+    if known:   # otherwise a comparison is owed anyway, and it reads what is named
+        _name(known, root.name, passing)
+
+
+def _name(key, run, pids):
+    from . import unstarted
+
+    try:
+        project = unstarted.project_of(Path(key).parent)
+    except (OSError, ValueError, KeyError, TypeError):
+        logging.getLogger(__name__).warning("A named photo is compared at the next start", exc_info=True)
+        return
+    with _work:
+        _named.setdefault(key, {}).setdefault(run, set()).update(pids)
+    _later(project, False)
+
+
+def _read_named(project):
+    """Compare the photos that were named (``unreadable_action``) with their records, each in a transaction of its own that
+    does not grow with its inspection."""
+    from . import inspection, inspection_counts, unstarted
+
+    key = _key(project)
+    with _work:
+        named = _named.pop(key, {})
+    for run, pids in named.items():
+        root = inspection.home(project) / run
+        since = _owed(root)
+        try:
+            if not _compared(project) or root.is_symlink() or not store.run_file(root):
+                continue   # the comparison that is owed reads it
+            inspection_counts.ensure(root)
+            for pid in sorted(pids):
+                _as_it_reads(project, root, pid)
+            _paid(root, since, pids)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("A photo whose history cannot be read could not be compared yet", exc_info=True)
+            if unstarted.passing(exc):
+                with _work:
+                    _put_off.setdefault(key, {}).setdefault(run, set()).update(pids)
+    if key in _dirty:
+        _flush(project, timeout=RETRY_SECONDS)
+
+
+def _as_it_reads(project, root, pid):
+    """One photo is written from its own history, and with it its index, its record and what rested on it."""
+    from . import inspection
+
+    state = store.metadata(project)[0]
+    if root.name in (deleted := inspection.deleted_run_ids(state)):
+        return
+    token = decision_records.check_before_save.set(None)   # nobody's own request
+    try:
+        with (line_stops.writing(project), store.project_lock(project), _reading(root.name),
+              inspection.connection(root, timeout=RETRY_SECONDS) as db):
+            decision_records.begin_run_write(db, root)
+            if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone() is None:
+                return
+            unlinked = {}
+            *rows, _, held = _scan(db, root.name, state, write=True, root=root, unlinked=unlinked, only=pid)
+            record_recovery.note_unlinked(db, root.name, unlinked, only=pid)
+            _hold_legacy(db, root.name, held)
+            db.execute("insert or ignore into mes.carry_runs(run) values(?)", (root.name,))
+            _index(db, root.name, pid, *rows)
+            spec = json.loads(db.execute("select spec from main.run").fetchone()[0])
+            result = json.loads(db.execute("select result from main.photos where id=?", (pid,)).fetchone()[0])
+            decision_records.run_record(db, root, project["id"], inspection.photo_recipe(db, spec, pid), pid,
+                                        field_state=state if result.get("fieldAssignment") else None)
+            _returns(project, db, root, only=pid)
+            if _queue_unsupported(db, project, root.name, pid, (inspection.carry.read(db, pid) or {}).get("pixels"), None, deleted):
+                with _guard:
+                    _dirty.add(_key(project))
+    finally:
+        decision_records.check_before_save.reset(token)
 
 
 def ask_again(directory, what, *, read=False):
     """The comparison of a start is owed again: the next request makes it, or the follow-up loop when none comes.
-    ``read``: ``what`` is an inspection, which it reads again although its mark did not move. That is kept in the folder of
-    the inspection as well (``OWED``): a stop before the comparison forgets nothing."""
+    ``read``: ``what`` is an inspection, which it reads again although its mark did not move."""
     from . import evidence_check
     key = str(directory)
-    if read:
-        folder = Path(directory) / "inspections" / what
-        try:
-            if folder.is_dir():
-                with _guard:
-                    (folder / OWED).touch()
-        except OSError:   # a full disk, a folder that cannot be written: this process knows it all the same
-            logging.getLogger(__name__).warning("That an inspection has to be read again could not be noted", exc_info=True)
     with _guard:
         if what in ("ledger", "text"):
             _inspection_only.discard(key)
@@ -2929,9 +3008,9 @@ def _reread(project, root, state, differ=()):
         return row[0] if row else None  # a file that cannot carry a mark is read again at every start
 
 
-def _returns(project, db, root):
+def _returns(project, db, root, only=None):
     """Queue the move out of the pass folder of every copy a watch made of a photo that is no pass now and
-    whose move is not on record yet (``live_copies.take_back``). Returns how many were queued."""
+    whose move is not on record yet (``live_copies.take_back``). Returns how many were queued. ``only``: this photo alone."""
     if not db.execute("select 1 from main.sqlite_master where name='snapshots'").fetchone():
         return 0
     live_copies.schema(db)
@@ -2940,7 +3019,8 @@ def _returns(project, db, root):
     for (pid, word) in db.execute("""select s.pid,(select case when json_valid(d.body) then json_extract(d.body,'$.verdict') end
                                       from mes.decisions d where d.id=?1||'-'||s.pid) from main.snapshots s
             where (s.copied=1 or exists(select 1 from mes.copy_files c where c.run=?1 and c.pid=s.pid and c.snapshot=''))
-            and not exists(select 1 from mes.live_copy_returns r where r.run=?1 and r.pid=s.pid and r.publication='')""", (root.name,)).fetchall():
+            and not exists(select 1 from mes.live_copy_returns r where r.run=?1 and r.pid=s.pid and r.publication='')
+            and (?2 is null or s.pid=?2)""", (root.name, only)).fetchall():
         if word == live_copies.PASS and not read:
             continue   # the settings are being converted, or cannot be read: ``live_copies.list_receipts`` comes to it after
         queued += bool(live_copies.take_back(project, db, root, pid, "decision_changed", "server", upgrade=True, leaving=True))
@@ -3336,6 +3416,10 @@ def follow_up(app):
                         compare(project)   # no request may come that asks for it
                     if _key(project) in _dirty:
                         _flush(project, timeout=RETRY_SECONDS)
+                    with _work:
+                        put_off = _put_off.pop(_key(project), {})
+                    for run, pids in put_off.items():
+                        _name(_key(project), run, pids)
                     live_copies.retry_waiting(project)
 
     thread = threading.Thread(target=loop, name="DecisionFollowUp", daemon=True)

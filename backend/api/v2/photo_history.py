@@ -236,7 +236,7 @@ def unreadable(db, pids=None, tables=None):
     """The photos with an action in their history that nobody can read (``action``), on whatever row. It could have been a
     dispute, an undo or a reject, so nothing that stands above it is proven: such a photo is a re-check until somebody
     rejects it, and nothing but a reject is stored on it (``inspection.change_decision``). The row stays as it is. Where the
-    inspection still stores a pass, whoever asks here names it for the next comparison (``carried.unreadable_action``).
+    inspection still stores a pass, whoever asks here names it to be compared (``carried.unreadable_action``).
     ``pids`` None: of the whole inspection."""
     if "decision_actions" not in (_tables(db) if tables is None else tables) or pids is not None and not pids:
         return set()

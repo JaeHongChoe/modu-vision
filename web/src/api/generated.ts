@@ -3290,6 +3290,10 @@ export type LineOriginalStatus = {
   check?: LineOriginalCheck | null;
 };
 
+export type LinePassBasis = {
+  statement: boolean;
+};
+
 export type LinePassStatus = {
   limitBytes: number;
   usedBytes: number;
@@ -3382,6 +3386,8 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+  partChecked?: boolean;
+  visibleMs?: number | null;
 };
 
 export type LineUndecidedRemoved = {
@@ -8403,6 +8409,16 @@ export interface Operations {
     body: LineConfirmation;
     responses: {
       "200": LineConfirmed;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis": {
+    path: {
+      project_id: string;
+      decision_id: string;
+    };
+    responses: {
+      "200": LinePassBasis;
       "422": HTTPValidationError;
     };
   };

@@ -9,6 +9,8 @@ import type {
   LabelCorrection,
   LabelRejection,
   LineConfirmation,
+  LinePassBasis,
+  LineSettlement as Settlement,
   LineConfirmed,
   LineDecision,
   PassCopyRef,
@@ -219,17 +221,10 @@ export interface ProjectAccessApi {
     body: LineSettlement,
   ): Promise<LineDecision>;
   /** 이 기록을 합격으로 확정할 때 부품을 직접 확인했다는 표시가 필요한지. 서버만 정하며 화면은 따로 계산하지 않는다. */
-  linePassBasis?(id: string, decisionId: string): Promise<{ statement: boolean }>;
+  linePassBasis?(id: string, decisionId: string): Promise<LinePassBasis>;
 }
 /** 이견 정리. 볼 수 있는 사진이 없는 기록의 합격은 부품을 직접 확인했다는 표시(partChecked)가 있어야 한다. */
-export type LineSettlement = {
-  revision: number;
-  verdict: 'OK' | 'NG';
-  reason: string;
-  partChecked?: boolean;
-  visibleMs?: number;
-  seen?: LineAnswer['seen'];
-};
+export type LineSettlement = Settlement & { seen?: SeenRecord };
 /** 서버의 member_revision과 같은 순서. 서버는 저장 잠금 안에서 현재 명단으로 다시 계산한다. */
 async function review(snapshot: Snapshot) {
   if (!globalThis.crypto?.subtle) throw new ApiError('access_unavailable', permission.secureReview);

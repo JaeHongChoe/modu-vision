@@ -682,6 +682,7 @@ ROUTES = {
     "retry_operational_alert": "admin", "acknowledge_pass_copies": "manage", "acknowledge_upgrade_notices": "manage",
     "alert_mail_state": "manage", "set_alert_mail": "manage", "test_alert_mail": "manage",
     "alert_mail_failures": "read", "retry_alert_mail": "admin",
+    "line_pass_basis": "read",
     "line_review_photo": "read",
     "line_original_status": "read", "line_original": "read", "line_original_settings": "admin",
     "decided_line_photos": "read",

@@ -313,21 +313,18 @@ PAGES = dict.fromkeys(STORIES, ALONE) | {
     # Two inspections pass. When nobody can read the second one, the pass of the third, which rested on it, waits as well.
     "another record": (("합격", "OK", 1, 2, 2, [1, 0], [2, 0]), ("재검", "REVIEW", 0, 0, 0, [0, 1], [0, 2])),
 }
-# The third one waits, since the author of the reject did not say good in the second one; that one is somebody's pass.
-BESIDE = ("재검", "REVIEW", 0, 1, 1, [0, 1], [1, 1])
 
 
-def pages(plant, run, change, record, expected, much=None):
+def pages(plant, run, change, record, expected):
     """The pages of the pass, and those of a pass that is held: ``change`` is the record as it is, and then with an entry
-    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project. ``much``: only so many of them."""
-    expected = tuple(said[:much] for said in expected)
+    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project."""
     write(plant.project, change, record)
     passes = seen(plant, run)
     row = deepcopy(record)
     row["overrideHistory"].append(7)
     write(plant.project, change, row)
     held = seen(plant, run)
-    assert (passes[3:][:much], held[3:][:much]) == expected, (passes, held)
+    assert (passes[3:], held[3:]) == expected, (passes, held)
     return expected
 
 
@@ -368,10 +365,7 @@ def every_value(plant, story, index, setting):
     history, place = record["overrideHistory"], places[index]
     assert [(entry["event"], entry["act"]["kind"]) for entry in history] == kinds and len(kinds) == len(places), history
     percent(plant.manager, plant.base, setting)
-    # The sums and the search count a pass that rests on another record by its stored word (S154): the walk of that story asks
-    # the ledger and the inspection only, and the sums have cases of their own, with the numbers of a correct product (part c).
-    much = 2 if story == "another record" else None
-    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story], much), []
+    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story]), []
     write(plant.project, change, record)
     assert confirmed(plant, change) == 1
     for name in KEYS:
@@ -385,8 +379,8 @@ def every_value(plant, story, index, setting):
             now = seen(plant, runs[0])
             # The second person of the changed record agreed with somebody else, so that one waits too.
             own = stands if change is runs[0] else reads and (place, name, said) not in ANOTHER
-            expected = passes if stands else BESIDE[:much] if own else held
-            if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
+            expected = passes if stands else held
+            if (now[3:] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != own):
                 different.append((history[index]["event"], name, said, "stands" if stands else "waits", now, confirmed(plant, change)))
     assert not different, "\n".join(map(str, (len(different), *different[:60])))

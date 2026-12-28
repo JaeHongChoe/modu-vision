@@ -64,7 +64,12 @@ def confirmer(api, base, monkeypatch, decision):
             acting.setattr(inspection, "actor", lambda request: person)
             if verdict == "OK":
                 look_line(api, base, decision)
-            return api.put(url, json=dict(revision=revision, verdict=verdict))
+            said = dict(revision=revision, verdict=verdict)
+            answer = api.put(url, json=said)
+            if answer.status_code == 422 and answer.json()["code"] == "part_check_required":   # a pass that is held now (R15)
+                assert ledger(api, base)[decision]["verdict"] != "합격"
+                answer = api.put(url, json=dict(said, partChecked=True, note="부품을 직접 확인했습니다."))
+            return answer
 
     return confirm
 

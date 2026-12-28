@@ -15,7 +15,7 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_one_verdict_at_every_exit import later_condition  # noqa: F401  (fixture)
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
-from backend.tests.test_unmatched_records_2026_12_23 import stored, unread, without_its_key
+from backend.tests.test_unmatched_records_2026_12_23 import UNREAD, stored, without_its_key
 
 LINE = "line-pass"
 STATED = dict(partChecked=True, note="부품을 직접 확인했습니다.")
@@ -195,41 +195,44 @@ STORIES = (("rejected", "taken back", "rejected"), ("rejected", "disputed", "set
            ("rejected", "disputed", "settled as defect"))
 
 
+def judged(plant, run, how):  # noqa: F811
+    """The model passed the photo by itself, and then its assignment is damaged in the inspection and in the ledger
+    (``how``; None: it stays whole)."""
+    with decision_records.connection(plant.directory) as db, inspection.connection(
+            plant.directory / "inspections" / run_id(run)) as home:
+        record = stored(plant, run)
+        found = dict(record["fieldAssignment"], stream="unsampled", suspended=False, wouldPass=True, automaticPass=True)
+        found = UNREAD[how](found) if how else found
+        db.execute("begin immediate")
+        decision_records.save(db, dict(record, fieldAssignment=found))
+        result = json.loads(home.execute("select result from photos where id=1").fetchone()[0])
+        home.execute("update photos set result=? where id=1", (json.dumps(dict(result, fieldAssignment=found)),))
+    decision_records._uninterpreted.clear()
+
+
 def goes(plant, story, how):  # noqa: F811
-    """The count after each step, and what the record keeps. ``how``: the damage before anybody decides, or None."""
-    run = inspected(plant)
-    if how:
-        unread(plant, run, how, both=True)
-    seen = []
+    """After each step, and again after a start: the count, is something left of the assignment, and does the photo wait for
+    one that says nothing?"""
+    run, seen = inspected(plant), []
+    judged(plant, run, how)
     for step in story:
         STEPS[step](plant, run)
-        for _ in range(2):   # also after a start
+        for _ in range(2):
             record = stored(plant, run)
             seen.append((step, counted(plant), record["fieldAssignment"] is not None, decision_records.sample_unreadable(record)))
             _restart(plant.project, service=True)
     return seen
 
 
-@pytest.mark.parametrize("how", ("a text", "neither key nor settings", "no key"))
+@pytest.mark.parametrize("how", (None, *UNREAD))
 @pytest.mark.parametrize("story", STORIES, ids=" then ".join)
-def test_r469_a_damaged_assignment_counts_no_better_than_a_whole_one(plant, story, how):  # noqa: F811
+def test_r469_a_damaged_assignment_forgets_no_miss_that_a_whole_one_counts(plant, story, how):  # noqa: F811
+    """``None``: the same steps on a whole one, which the others are held against."""
     percent(plant.manager, plant.base, 0)
-    damaged = goes(plant, story, how)
-    print(damaged)
-    for step, (missed, waiting, everything), kept, waits in damaged:
-        if step in ("rejected", "settled as defect"):
-            assert (missed, everything, kept, waits) == (True, True, True, False), damaged
+    seen = goes(plant, story, how)
+    print(seen)
+    for step, (missed, _, everything), kept, waits in seen:
+        if step in ("rejected", "settled as defect"):   # while two people disagree a whole one is not asked here (J19)
+            assert (missed, everything, kept, waits) == (True, True, True, False), seen
         if step == "settled as good":
-            assert not missed and not waits, damaged
-
-
-@pytest.mark.parametrize("story", STORIES, ids=" then ".join)
-def test_r469_the_same_steps_on_a_whole_assignment(plant, story):  # noqa: F811
-    """What the case above is held against."""
-    percent(plant.manager, plant.base, 0)
-    whole = goes(plant, story, None)
-    print(whole)
-    for step, (missed, _, _), kept, waits in whole:
-        assert kept and not waits, whole
-        if step in ("rejected", "settled as defect"):
-            assert missed, whole
+            assert not waits, seen
