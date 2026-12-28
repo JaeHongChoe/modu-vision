@@ -74,7 +74,11 @@ def test_what_is_left_of_an_assignment_holds_up_nothing_once_a_person_rejected(r
         return told, conflicts, [row["truth"] for row in rows]
 
     assert asked() == ("record_damaged", {digest} if revision else set(), [])
+    if revision:   # that reject says nothing of the damage: its author takes it back and gives it again
+        api.put(url, json=dict(revision=revision, verdict=None)).raise_for_status()
+        revision += 1
+        assert asked()[0] == "record_damaged"
     look_line(api, base, "line-pass")
-    api.put(url, json=dict(revision=revision, verdict="NG", **({} if not revision else dict(note="다시 확인")))).raise_for_status()
+    api.put(url, json=dict(revision=revision, verdict="NG")).raise_for_status()
     assert line_record(project)["fieldAssignment"]["group"] == "part"
     assert asked() == ({digest: set()}, set(), ["NG"])

@@ -358,13 +358,13 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     operator.getByRole('checkbox', { name: /기준 미충족 시 자동 합격 예외 허용/ }),
   ).toHaveCount(0);
   await operator.close();
-  await expect(estimate).toContainText('예측 보류');
-  await expect(estimate).toContainText('학습 때와 검사 영역이 다릅니다.');
+  await expect(estimate).toContainText('다시 평가 필요');
+  await expect(estimate).toContainText('평가한 뒤 검사 영역이 바뀌었습니다.');
   await expect(estimate).not.toContainText('1,000장 중');
-  await expect(exported.getByRole('link', { name: '검사 영역과 평가 상태 확인' })).toHaveAttribute(
-    'href',
-    `/p/${id}/settings/region`,
-  );
+  // 이 화면에서 바로 다시 평가한다. 검사 영역 설정으로 보내는 링크는 이 상태에 두지 않는다.
+  const again = exported.getByTestId('evaluation-orientation');
+  await expect(again).toContainText('평가한 뒤 검사 영역이 바뀌었습니다.');
+  await expect(again.getByRole('button', { name: '현재 이름표로 다시 평가' })).toBeEnabled();
   await exported.goto(`/p/${id}/operate/model/package`);
   await exported.getByRole('button', { name: '패키지 만들기' }).click();
   await expect(exported.locator('.package-ready')).toContainText(
