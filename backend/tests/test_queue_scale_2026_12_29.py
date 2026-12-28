@@ -1,0 +1,425 @@
+"""The review list and the list of disagreements read what waits, not the ledger (``waiting_records``).
+
+Counted are the steps SQLite takes, the statements and the photos read, never the seconds."""
+import json
+import random
+import sqlite3
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+
+from backend.api.v2 import decision_records as ledger, inspection, line_inference, operation_trends as trends, review_queue
+from backend.api.v2 import store, waiting_records
+from backend.tests.line_photos import damage
+from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
+from backend.tests.test_earlier_records_2026_12_24 import FILES, corpus, is_line, state_of
+from backend.tests.test_line_originals import Line, fresh, team  # noqa: F401  (fixtures)
+from backend.tests.test_v2_operation_trends import decided, line, seed
+
+RUN = "a" * 32
+NOW = "2026-12-01T00:00:00+00:00"
+
+
+@pytest.fixture
+def plant(server):  # noqa: F811
+    _, project, directory, _ = seed(*server)
+    with ledger.connection(directory) as db:   # the background filling of an empty ledger
+        assert trends.prepare(db, budget=60) is None and trends._fill_lookup(db)
+    return SimpleNamespace(project=project, directory=directory, api=server[1], base=f"/api/v2/projects/{project['id']}")
+
+
+def write(plant, items):
+    with ledger.connection(plant.directory) as db:
+        for item in items:
+            put(db, item)
+
+
+def put(db, item):
+    db.execute("insert or replace into mes.decisions values(?,?,?)", (item["decisionId"], item.get("time"), json.dumps(item)))
+    trends.record(db, item)
+
+
+def waits(n, **more):
+    return line(f"w{n:05d}", "재검", **{"answerState": "unconfirmed", "when": NOW, **more})
+
+
+def photo(n, verdict, history=(), **more):
+    item = dict(decisionId=f"{RUN}-{n}", runId=RUN, rowId=n, source="run", time=NOW, project="p", modelId="active",
+                name=f"{n}.png", verdict=verdict, modelVerdict="OK", humanVerdict=None, reasons=[], regions=[],
+                overrideHistory=list(history), **more)
+    if history and "humanVerdict" not in more:
+        item["humanVerdict"] = history[-1].get("decision")
+    return item
+
+
+def said(n, decision, actor="first", revision=1, **more):
+    return dict(event="decision", actor=actor, decision=decision, revision=revision, pid=n, at=NOW, previous=None, **more)
+
+
+def agreement(n, decision="OK", who="second", revision=1):
+    key = f"second/inspection/{RUN}-{n}/{revision}"
+    return key, dict(id=key, item=key, kind="second", source="inspection", run=RUN, photoId=str(n), decision=decision,
+                     firstReviewer="first", action="agree", who=who, verdict=decision, at="2026-12-02T00:00:00+00:00")
+
+
+def files(plant, *numbers):
+    root = inspection.home(plant.project) / RUN
+    root.mkdir(parents=True, exist_ok=True)
+    for n in numbers:
+        (root / str(n)).touch()
+
+
+def listed(plant, state=None, actor=None, **more):
+    request = SimpleNamespace(state=SimpleNamespace(**({"team_actor": actor} if actor else {})))
+    return list(review_queue.entries(plant.project, {"photos": {}, **(state or {})}, request, **more))
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """How many steps SQLite took on every connection opened from now on, in hundreds."""
+    taken, connect = [0], sqlite3.connect
+
+    def step():
+        taken[0] += 1
+
+    def counted(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_progress_handler(step, 100)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", counted)
+
+    def measure(call):
+        taken[0] = 0
+        value = call()
+        return taken[0], value
+    return measure
+
+
+# ------------------------------------------------------------------ the work
+
+def decisions(first, last):
+    """Records on which everything is said: lines a person passed or rejected, and photos of an inspection."""
+    for n in range(first, last):
+        yield decided(line(f"d{n:05d}", "합격", human="OK", when=NOW, answerState="unconfirmed")) if n % 2 else (
+            photo(n, "불합격", [said(n, "NG")]))
+
+
+@pytest.mark.parametrize("path", ["/review?kind=line&limit=21", "/review?kind=line&limit=21&offset=21", "/review?limit=21",
+                                  "/review?kind=line&summary=true", "/review?summary=true&includeOtherProjects=true",
+                                  "/review?kind=line&summary=true&focus=line/w00025", "/review/disagreements"])
+def test_a_page_costs_the_same_whatever_was_decided_before(plant, steps, path):
+    write(plant, [*(waits(n) for n in range(60)), *decisions(0, 200)])
+    few, before = steps(lambda: plant.api.get(plant.base + path).json())
+    write(plant, decisions(200, 3000))
+    many, after = steps(lambda: plant.api.get(plant.base + path).json())
+    assert after == before and (before["items"] or "disagreements" in path)
+    assert many < few * 1.5 + 20, (few, many)
+
+
+def test_a_claim_costs_the_same_whatever_was_decided_before(plant, steps):
+    write(plant, [*(waits(n) for n in range(60)), *decisions(0, 200)])
+
+    def claim(n):
+        assert plant.api.post(plant.base + "/review/actions", json=dict(item=f"line/w{n:05d}", action="claim")).is_success
+
+    few, _ = steps(lambda: claim(3))
+    write(plant, decisions(200, 3000))
+    many, _ = steps(lambda: claim(40))
+    assert many < few * 1.5 + 20, (few, many)
+
+
+def test_the_check_asks_nothing_more_of_what_two_people_agreed_on(plant, steps):
+    files(plant, *range(2000))
+    state = dict(secondCheckPercent=100, reviewResults={})
+    write(plant, [photo(n, "합격", [said(n, "OK")]) for n in range(100)])
+    state["reviewResults"].update(agreement(n) for n in range(90))
+    few, before = steps(lambda: listed(plant, state))
+    write(plant, [photo(n, "합격", [said(n, "OK")]) for n in range(100, 1500)])
+    state["reviewResults"].update(agreement(n) for n in range(100, 1500))
+    many, after = steps(lambda: listed(plant, state))
+    assert before == after and [item["photoId"] for item in after] == [str(n) for n in range(90, 100)]
+    assert many < few * 4, (few, many)   # their answers are looked at (they are in the state), their records are not
+
+
+def test_photos_that_are_gone_cost_no_statement_each(plant, monkeypatch):
+    made, connect = [], sqlite3.connect
+
+    def traced(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        db.set_trace_callback(made.append)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+
+    def ask(n):
+        write(plant, [waits(i, fieldImageAvailable=True, photoHash=f"{i:064x}") for i in range(n)])
+        made.clear()
+        page = plant.api.get(plant.base + "/review?kind=line&limit=5").json()
+        assert len(page["items"]) == 5 and all(item["photoUnreadable"] for item in page["items"])
+        assert plant.api.get(plant.base + "/review?kind=line&summary=true").json()["counts"] == {"lineWithoutPhoto": n}
+        return len(made)
+
+    assert ask(200) == ask(10)
+
+
+@pytest.fixture
+def photographed(team, monkeypatch):  # noqa: F811
+    from backend.api.v2 import line_originals
+
+    line_ = Line(team, monkeypatch)
+    sent = [line_.send(png(20 + n), partId=str(n)) for n in range(12)]
+    assert line_originals.drain()
+    line_inference._readable.clear()
+    decoded, real = [], line_inference._photo_fault
+    monkeypatch.setattr(line_inference, "_photo_fault", lambda data, digest: decoded.append(digest) or real(data, digest))
+    return line_, sent, decoded
+
+
+def test_after_a_start_only_the_photos_of_the_page_are_read(photographed):
+    line_, sent, decoded = photographed
+    get = lambda query: line_.api.get(line_.base + "/review?" + query).json()  # noqa: E731
+    page = get("kind=line&limit=3")
+    assert [item["id"] for item in page["items"]] == [f"line/{item['decisionId']}" for item in sent[:3]]
+    assert len(decoded) == 3
+    assert len(get("kind=line&limit=3&offset=6")["items"]) == 3 and len(decoded) == 6
+    summary = get("summary=true&kind=line")
+    assert summary["counts"] == {"line": 12} and summary["items"][0]["group"]["total"] == 12 and len(decoded) == 6
+    focused = get(f"summary=true&kind=line&focus=line/{sent[10]['decisionId']}")
+    assert focused["items"][0]["id"] == f"line/{sent[10]['decisionId']}" and len(decoded) == 7
+
+
+def test_an_unreadable_photo_is_named_when_its_page_is_shown_and_no_record_is_lost(photographed):
+    line_, sent, decoded = photographed
+    with ledger.connection(store.v2_dir(line_.project)) as db:
+        digests = {n: json.loads(db.execute("select body from mes.decisions where id=?", (sent[n]["decisionId"],)
+                                            ).fetchone()[0])["photoHash"] for n in (0, 4)}
+    for digest in digests.values():
+        damage(line_.project, digest)
+    pages = [line_.api.get(f"{line_.base}/review?kind=line&limit=5&offset={n}").json()["items"] for n in (0, 5, 10)]
+    found = {item["id"]: item.get("photoUnreadable", False) for page in pages for item in page}
+    assert sum(map(len, pages)) == len(found) == 12
+    assert found == {f"line/{item['decisionId']}": n in digests for n, item in enumerate(sent)}
+    assert [item.get("photoUnreadable", False) for item in pages[0]] == [False] * 3 + [True] * 2   # behind the others of its page
+    # What Today opens is a photo that can be read. The first one cannot, so it stands with the records without a photo.
+    summary = line_.api.get(line_.base + "/review?kind=line&summary=true").json()
+    assert [(item["id"], item.get("photoAvailable"), item["group"]["total"]) for item in summary["items"]] == [
+        (f"line/{sent[1]['decisionId']}", None, 11), (f"line/{sent[0]['decisionId']}", False, 1)]
+    assert summary["counts"] == {"line": 11, "lineWithoutPhoto": 1}
+
+
+# ------------------------------------------------------------------ the same photos
+
+def whole(monkeypatch, call):
+    with monkeypatch.context() as slow:
+        slow.setattr(waiting_records, "ready", lambda db: False)
+        return call()
+
+
+def kinds():
+    """``{name: record}``: every kind that can wait, and the neighbour of each that does not."""
+    unread = dict(event="nobody knows", actor="first", revision=1, pid=1, at=NOW)
+    second = dict(state="pending", first="first", revision=1)
+    return {
+        "line re-check": waits(1), "line whose photo is kept": waits(2, fieldImageAvailable=True, photoHash="0" * 64),
+        "line nobody can decide": line("w3", "재검"), "line that is decided": decided(line("w4", "합격", human="OK", answerState="unconfirmed")),
+        "line pass that waits for a second person": dict(waits(5), lineSecondCheck=second, overrideHistory=[
+            dict(actor="first", at=NOW, revision=1, decision="OK", previous=None)]),
+        "line pass its history does not support": line("w6", "합격", human="OK", answerState="unconfirmed"),
+        "line pass that is damaged": line("w7", "합격", answerState="unconfirmed", reasons=[False]),
+        "line that was tried": line("w8", "재검", trial=True, answerState="unconfirmed"),
+        "photo re-check": photo(1, "재검"), "photo passed": photo(2, "합격"), "photo rejected by one": photo(3, "불합격", [said(3, "NG")]),
+        "photo passed by one": photo(4, "합격", [said(4, "OK")]), "photo agreed": photo(5, "합격", [said(5, "OK")]),
+        "photo with an entry nobody can read": photo(6, "합격", [unread, said(6, "OK", revision=2)]),
+        "photo somebody answered about": photo(7, "합격", [said(7, "OK")]),
+        "photo passed after an undo": photo(8, "합격", [said(8, "OK", stands=True), dict(said(8, None, revision=2), event="undo")],
+                                            humanVerdict="OK"),
+        "photo settled": photo(9, "합격", [said(9, "NG"), dict(said(9, "OK", "manager", 2), event="settlement", reason="r")]),
+        "photo whose own reject holds it": photo(10, "합격", [said(10, "OK")]),
+        "photo that is damaged": photo(11, "합격", policy=dict(normalLabel=[1])),
+        "photo with an odd sample": photo(12, "합격", fieldAssignment=[1]), "photo with a broken end": photo(13, "합격", ["x"], humanVerdict="OK"),
+        "sorted photo": photo(14, "분류 · A", [said(14, "A")], sorting=True),
+        "watched photo": dict(photo(15, "재검"), source="watch"),
+        "photo of an earlier version": {key: value for key, value in photo(16, "재검").items() if key not in ("runId", "rowId")},
+        "skipped photo": dict(photo(17, "건너뜀"), source="watch", reasons=["duplicate_content"]),
+    }
+
+
+def states():
+    answered = dict([agreement(5), agreement(7)])
+    answered[f"second/inspection/{RUN}-7/1"].update(action="disagree", verdict="NG")
+    return [dict(secondCheckPercent=percent, reviewResults=results)
+            for percent in (0, 100) for results in ({}, answered, {**answered, f"second/inspection/{RUN}-4/1": "damaged"})]
+
+
+PEOPLE = [None, *(dict(username=name, role="admin") for name in ("first", "second", "manager"))]
+
+
+def compare(plant, monkeypatch, states):
+    found = set()
+    for state in states:
+        for actor in PEOPLE:
+            now = listed(plant, state, actor)
+            assert now == whole(monkeypatch, lambda: listed(plant, state, actor))   # noqa: B023
+            found |= {item["id"] for item in now}
+        now = review_queue.open_differences(plant.project, state, set(), {(RUN, "3"): {}})
+        assert now == whole(monkeypatch, lambda: review_queue.open_differences(plant.project, state, set(), {(RUN, "3"): {}}))   # noqa: B023
+    return found
+
+
+def ready(plant):
+    with ledger.connection(plant.directory) as db:
+        return waiting_records.ready(db)
+
+
+def test_every_kind_that_waits_is_named(plant, monkeypatch):
+    items = kinds()
+    files(plant, *range(20))
+    monkeypatch.setattr(review_queue.carried, "held_passes", lambda *_: {RUN: {10: {"first"}}})
+    write(plant, items.values())
+    assert ready(plant)
+    found = compare(plant, monkeypatch, states())
+    kept = lambda name: any(items[name]["decisionId"] in identifier for identifier in found)  # noqa: E731
+    assert {name for name in items if not kept(name)} == {
+        "line nobody can decide", "line that is decided", "photo passed", "skipped photo"}
+    # With the check off nothing but the state names these two.
+    mine = {item["photoId"]: item.get("reason") for item in listed(plant, states()[1], PEOPLE[1]) if item["kind"] == "inspection"}
+    assert mine["10"] == "deleted_reject" and "7" in {item.get("photoId") for item in listed(plant, states()[1], PEOPLE[2])}
+
+
+def test_a_pass_held_after_a_restore_is_named_by_its_own_table(plant, monkeypatch):
+    write(plant, [line("held", "합격", answerState="unconfirmed", when=NOW), line("free", "합격", answerState="unconfirmed")])
+    with ledger.connection(plant.directory) as db:
+        db.executemany("insert into mes.restored_records(id,said,held) values(?,'[]',?)", [("held", 1), ("free", 0)])
+    assert compare(plant, monkeypatch, states()[:1]) == {"line/held"}
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.restored_records set held=0")
+    assert compare(plant, monkeypatch, states()[:1]) == set()
+
+
+def earlier():
+    """The records of every earlier version, each under a number of its own, and the answers kept beside them."""
+    n, answers = 0, {}
+    for name in FILES:
+        for saved in corpus(name):
+            n += 1
+            old, new = "0" * 31 + "1", f"{n:032x}"
+            item = json.loads(json.dumps(saved["ledger"]).replace(old, "f" + new[1:]))
+            answers.update(json.loads(json.dumps(state_of(saved)["reviewResults"]).replace(old, "f" + new[1:])))
+            yield item, answers
+
+
+def test_the_records_of_earlier_versions(plant, monkeypatch):
+    rows = list(earlier())
+    items, answers = [item for item, _ in rows], rows[-1][1]
+    monkeypatch.setattr(store, "file_there", lambda path: True)
+    with ledger.connection(plant.directory) as db:   # as a ledger that an earlier version filled
+        db.execute("drop table mes.trend_waiting")
+        db.execute("delete from mes.trend_lookup_fill")
+        db.executemany("insert or replace into mes.decisions values(?,?,?)",
+                       ((item["decisionId"], item.get("time"), json.dumps(item)) for item in items))
+    ledger.forget(plant.directory)
+    monkeypatch.setattr(trends, "FILL_CHUNK", 3000)
+    everything = [dict(secondCheckPercent=percent, reviewResults=answers) for percent in (0, 100)]
+    with ledger.connection(plant.directory) as db:
+        db.execute("delete from mes.trend_ready")
+        assert trends.prepare(db, budget=120) is None
+        before = [listed(plant, state, PEOPLE[1]) for state in everything]
+        assert not waiting_records.ready(db) and not trends._fill_lookup(db)   # cut in the middle
+        assert not waiting_records.ready(db)
+    assert [listed(plant, state, PEOPLE[1]) for state in everything] == before
+    with ledger.connection(plant.directory) as db:
+        while not trends._fill_lookup(db):
+            pass
+        assert waiting_records.ready(db)
+        filled = sorted(db.execute("select * from mes.trend_waiting"), key=str)
+        waiting_records.mark(db, "1", ())
+        assert sorted(db.execute("select * from mes.trend_waiting"), key=str) == filled
+        assert 0 < len(filled) < len({item["decisionId"] for item in items})
+    assert [listed(plant, state, PEOPLE[1]) for state in everything] == before and all(before)
+    compare(plant, monkeypatch, everything)
+
+
+def test_changes_past_the_index_are_seen_at_once(plant, monkeypatch):
+    """A repair, an older version or another tool writes the ledger: the trigger names the record until it is read anew."""
+    files(plant, *range(20))
+    items = list(kinds().values())
+    write(plant, items)
+    rng = random.Random(29)
+    with closing(sqlite3.connect(plant.directory / ledger.FILE)) as db, db:
+        for item in items:
+            other = rng.choice([one for one in items if one["source"] == item["source"]])
+            db.execute("update decisions set body=? where id=?", (json.dumps(
+                {**other, **{key: item[key] for key in ("decisionId", "runId", "rowId") if key in item}}), item["decisionId"]))
+        db.execute("delete from decisions where id='w00001'")
+        db.execute("update decisions set id='renamed' where id='w00002'")
+    assert ready(plant)
+    compare(plant, monkeypatch, states())
+    with ledger.connection(plant.directory) as db:
+        while not trends._fill_lookup(db):
+            pass
+        assert not trends._dirty_lookup(db)
+    found = compare(plant, monkeypatch, states())
+    assert "line/w00001" not in found and "line/w00002" not in found
+
+
+def test_another_version_of_the_index_is_not_believed(plant, monkeypatch):
+    write(plant, [waits(1)])
+    with ledger.connection(plant.directory) as db:
+        assert waiting_records.ready(db)
+        db.execute("delete from mes.trend_waiting")   # what a filling that was cut leaves
+        db.execute("update mes.trend_lookup_fill set done=0,last=0")
+    assert [item["id"] for item in listed(plant)] == ["line/w00001"]
+    with ledger.connection(plant.directory) as db:
+        db.execute("update mes.trend_lookup_fill set done=1,id=id-1")
+    assert [item["id"] for item in listed(plant)] == ["line/w00001"]
+    ledger.forget(plant.directory)
+    with ledger.connection(plant.directory) as db:   # opened by this version again
+        assert db.execute("select id,done from mes.trend_lookup_fill").fetchall() == [(trends.LOOKUP_REVISION, 0)]
+
+
+def test_a_record_that_is_no_json_stops_no_write_and_no_index(plant, monkeypatch):
+    write(plant, [waits(1), decided(line("d1", "합격", human="OK"))])
+    with closing(sqlite3.connect(plant.directory / ledger.FILE)) as db, db:
+        db.execute("insert into decisions values('broken',?,'{')", (NOW,))
+    outcome = []
+    for _ in range(2):   # as it was written, and once the filling has looked at it
+        def ask():
+            try:
+                return [item["id"] for item in listed(plant)]
+            except sqlite3.OperationalError as exc:
+                return str(exc)
+        outcome.append(ask())
+        assert outcome[-1] == whole(monkeypatch, ask)
+        assert plant.api.get(plant.base + "/review/disagreements").json() == {"items": []}
+        with ledger.connection(plant.directory) as db:
+            trends._fill_lookup(db)
+            assert not trends._dirty_lookup(db)
+            put(db, waits(2))
+    assert outcome[0] == outcome[1]
+
+
+def test_a_decision_stored_while_the_page_is_made_leaves_no_gap(plant, monkeypatch):
+    write(plant, [waits(n) for n in range(5)])
+    real, asked = review_queue._line_records, []
+
+    def meanwhile(db, heads):
+        if not asked:
+            write(plant, [decided(line("w00001", "불합격", human="NG", when=NOW, answerState="unconfirmed"))])
+        asked.append(len(heads))
+        return real(db, heads)
+
+    monkeypatch.setattr(review_queue, "_line_records", meanwhile)
+    page = plant.api.get(plant.base + "/review?kind=line&limit=3").json()["items"]
+    assert [item["id"] for item in page] == ["line/w00000", "line/w00002", "line/w00003"] and asked == [3, 3]
+
+
+def test_the_page_behind_the_line_records_goes_on_with_the_photos(plant):
+    files(plant, *range(5))
+    write(plant, [*(waits(n) for n in range(3)), *(photo(n, "재검") for n in range(4))])
+    everything = plant.api.get(plant.base + "/review").json()["items"]
+    assert [item["kind"] for item in everything] == ["line"] * 3 + ["inspection"] * 4
+    for limit in (1, 2, 3, 5):
+        pages = [plant.api.get(f"{plant.base}/review?limit={limit}&offset={n}").json()["items"] for n in range(0, 8, limit)]
+        assert [item for page in pages for item in page] == everything

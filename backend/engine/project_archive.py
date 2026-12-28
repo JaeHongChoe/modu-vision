@@ -49,6 +49,8 @@ def _files(root: Path, excluded_root: Path | None = None, *, skip_sqlite_journal
             if name.startswith('.annotation-atomic-'):
                 continue  # Private publication backups are not project artifacts.
             path = parent / name
+            if path == root / 'v2' / 'photo-orientation.jsonl':
+                continue  # Grows while the photos of older models are checked. A restored project is checked again.
             if path.is_symlink():
                 raise ArchiveError("Project or source contains an unsupported file or symbolic link")
             if skip_sqlite_journals and name.endswith(("-wal", "-shm")) and _sqlite_file(path.with_name(name[:-4])):
@@ -534,11 +536,12 @@ def _rebind_versions(staging: Path, old_project: Path, target: Path,
     return digests
 
 
-def _rebind_training_version_aliases(target: Path, previous_digests: dict[str, str], *, final_target: Path | None = None) -> None:
-    """Metadata aliases use relocated verified versions; checkpoint bytes stay fixed."""
+def _rebind_training_version_aliases(target: Path, previous_digests: dict[str, str], *, final_target: Path | None = None,
+                                     keep=lambda parts: False) -> None:
+    """Metadata aliases use relocated verified versions; checkpoint bytes stay fixed. ``keep``: files left alone."""
     immutable = _immutable_package_roots(target)
     for path in (target / "models").rglob("*.json"):
-        if any(path.is_relative_to(root) for root in immutable):
+        if any(path.is_relative_to(root) for root in immutable) or keep(path.relative_to(target).parts):
             continue
         try:
             value = json.loads(path.read_text(encoding="utf-8"))

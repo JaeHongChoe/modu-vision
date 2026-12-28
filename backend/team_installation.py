@@ -47,5 +47,22 @@ def running_installation(data):
         yield
 
 
+PROXY_WARNING = (
+    "경고 [proxy_client_address] 역방향 프록시가 접속한 기기의 주소(X-Forwarded-For)를 보내지 않은 요청이 "
+    "{when}에 있었습니다. 이런 요청은 모두 같은 주소로 세므로 로그인 시도 한도를 모든 사용자가 함께 씁니다. "
+    "프록시 설정에 'proxy_set_header X-Forwarded-For $remote_addr;'를 추가하고 프록시를 다시 읽게 하십시오."
+)
+
+
+def warn_proxy_address(data):
+    """Behind a reverse proxy: say so when requests arrived without the client address in the last day."""
+    from backend.credential_admission import proxy_warning
+
+    seen = proxy_warning(data)
+    if seen is not None:
+        print(PROXY_WARNING.format(when=seen.astimezone().strftime("%Y-%m-%d %H:%M")), file=sys.stderr)
+
+
 if __name__ == "__main__":
     warn_other_installation(sys.argv[1])
+    warn_proxy_address(sys.argv[1])

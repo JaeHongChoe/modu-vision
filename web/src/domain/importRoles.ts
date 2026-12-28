@@ -65,7 +65,7 @@ const CLASS_ROLES = new Map([
 function disagreesWithFolder(known: ReadonlyMap<string, string>, normal: string | null) {
   return (folders: string[], label: string) => {
     const key = labelKey(label);
-    // 정상 이름표를 처음 정하기 전에도 ‘양품’과 ‘NG’는 서로 다른 뜻입니다.
+    // 양품 이름표를 처음 정하기 전에도 ‘양품’과 ‘NG’는 서로 다른 뜻입니다.
     const meaning = CLASS_ROLES.get(key);
     const selected = normal === null ? undefined : key === labelKey(normal) ? 'good' : 'defect';
     return folders.some((folder) => {
