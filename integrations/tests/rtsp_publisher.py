@@ -64,7 +64,7 @@ def main():
     process = encoder(ffmpeg, url, codec, fps)
     period = 1 / fps
     next_at = time.monotonic()
-    with log.open("a") as handle:
+    with log.open("a", encoding="utf-8") as handle:
         while True:
             if process.poll() is not None:
                 time.sleep(.3)

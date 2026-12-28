@@ -1,9 +1,10 @@
 import { storageWarning } from '../../api/errors';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   isActiveSearch,
   waitingCandidate,
+  useCanAdminister,
   useCancelSearch,
   useCandidateEstimates,
   useSearch,
@@ -13,6 +14,7 @@ import {
   type CatalogueModel,
   type Project,
   type SearchCandidate,
+  type SearchInput,
   type SearchJob,
   type TaskKind,
 } from '../../api';
@@ -26,6 +28,7 @@ import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
+import { PassLineNote } from './StartChecks';
 import { newIdempotencyKey } from '../../domain/idempotency';
 import { trainingTask } from '../../domain/tasks';
 import {
@@ -34,6 +37,7 @@ import {
   chosenByValidation,
   totalSeconds,
   type SearchChoice,
+  firstSearchChoices,
   nextSearchChoice,
   defaultSize,
   searchSizes,
@@ -43,26 +47,34 @@ import {
   onlySelectedCandidate,
 } from '../../domain/training';
 import { formatClock } from '../../domain/format';
-import { remainingText } from '../../domain/progress';
-import { failureReason, serverSentence } from '../../domain/trainingFailure';
+import { candidateTime, roundFraction, searchTime } from '../../domain/progress';
+import { failureReason, failureSentence, serverSentence } from '../../domain/trainingFailure';
 import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
+import { ScratchCandidatesNote, scratchCause } from './StartChecks';
 import { progress as P } from '../../messages.progress';
 import { server, train as TR, training as M } from '../../messages';
+import { useRefusedStart } from './useRefusedStart';
 
 /** 몇 가지 후보 시험: 예산을 먼저 보이고, 서버가 후보를 차례로 학습하는 동안 후보별 진행을 보이며, 다시 열어도 이어서 본다. */
 export function SearchPanel({
   project,
   estimatedSeconds,
+  labels,
   blockedReason,
   ready,
   busy,
+  confirmations,
 }: {
   project: Project;
   estimatedSeconds: number | null | undefined;
+  /** 이름표 수: 처음부터 학습하는 후보의 한계를 적는 문장이 달라진다 */
+  labels: number;
   blockedReason?: string | undefined;
   ready: boolean;
   busy: boolean;
+  /** 시작 전 점검이 요구한 확인(운영에 지정할 수 없는 모델)을 사람이 눌렀을 때만 넘어온다. */
+  confirmations?: SearchInput['confirmations'];
 }) {
   // 새로 열었을 때는 프로젝트의 latestSearchId로 진행을 되살린다. 새로 시작한 시험이 있으면 그것을 본다.
   const [started, setStarted] = useState<string | null>(null);
@@ -71,6 +83,8 @@ export function SearchPanel({
   const options = useTrainingCatalogue(project.id);
   const catalogue = options.data?.models ?? [];
   const start = useStartSearch(project.id);
+  const refused = useRefusedStart(start.error);
+  const sent = confirmations ?? refused.confirmations;
   const task = trainingTask(project);
   const job = search.isError ? undefined : search.data;
   const active = job ? isActiveSearch(job.state) : false;
@@ -104,13 +118,20 @@ export function SearchPanel({
             }
             projectId={project.id}
             catalogue={catalogue}
+            preferred={options.data?.default}
+            labels={labels}
+            refusal={options.data?.searchRefusal ?? null}
             estimatedSeconds={estimatedSeconds}
             busy={busy || start.isPending}
             ready={ready}
             error={start.error instanceof ApiError ? start.error : null}
+            refused={refused.note}
             starting={start.isPending}
             onStart={(input, key) =>
-              start.mutate({ input, key }, { onSuccess: (j) => setStarted(j.id) })
+              start.mutate(
+                { input: { ...input, ...(sent ? { confirmations: sent } : {}) }, key },
+                { onSuccess: (j) => setStarted(j.id) },
+              )
             }
           />
         ))}
@@ -158,20 +179,30 @@ function SearchForm({
   previous,
   projectId,
   catalogue,
+  preferred,
+  labels,
+  refusal,
   estimatedSeconds,
   busy,
   ready,
   error,
+  refused: confirmationNote,
   starting,
   onStart,
 }: {
   previous: SearchJob | null;
   projectId: string;
   catalogue: CatalogueModel[];
+  /** 이 프로젝트의 기본 모델 */
+  preferred: string | undefined;
+  labels: number;
+  /** 서버가 후보를 고르지 않는 까닭. 직접 지정한 후보에는 해당하지 않는다. */
+  refusal: string | null;
   estimatedSeconds: number | null | undefined;
   busy: boolean;
   ready: boolean;
   error: ApiError | null;
+  refused: ReactNode;
   starting: boolean;
   onStart: (
     input: { maxRuns: number; candidates?: { model: string; inputSize?: number }[] },
@@ -181,13 +212,12 @@ function SearchForm({
   const [maxRuns, setMaxRuns] = useState(2);
   const [restored] = useState(() => previousChoices(previous));
   const [manual, setManual] = useState(restored !== null);
-  const [rows, setRows] = useState<SearchChoice[]>(() => {
-    if (restored) return restored;
-    const first = nextSearchChoice(catalogue, []);
-    return [first, nextSearchChoice(catalogue, [first])];
-  });
+  const [rows, setRows] = useState<SearchChoice[]>(
+    () => restored ?? firstSearchChoices(catalogue, preferred),
+  );
   const key = useRef<{ plan: string; id: string } | null>(null);
   const runs = manual ? rows.length : maxRuns;
+  const refused = manual ? null : refusal;
   const models = rows.map((row) => catalogue.find((m) => m.model === row.model));
   const repeated =
     manual &&
@@ -204,6 +234,8 @@ function SearchForm({
         : M.engineMissing;
   });
   const invalid = manual && issues.some(Boolean);
+  // 서버가 고르는 후보도 합격선을 정할 수 없는 모델이다 (training_options.search_models의 MODELS)
+  const passLine = (manual ? models : catalogue).find((m) => m?.passLineNotice)?.passLineNotice;
   const input = manual
     ? {
         maxRuns: rows.length,
@@ -221,38 +253,45 @@ function SearchForm({
   const unavailable = [...new Set(estimates.filter((q) => q.isError))];
   const warning = unavailable.map((q) => storageWarning(q.error)).find(Boolean);
   const settled = manual && !invalid && estimates.every((q) => q.isSuccess);
+  // 파일 없이 처음부터 학습하는 후보는 단일 학습과 같은 문장으로 시작 전에 알린다.
+  const scratch = estimates.map((q) => q.data?.fromNothing ?? null);
+  const causes = scratch.map((facts) => facts && scratchCause(facts));
+  const firstScratch = scratch.find((facts) => facts !== null);
   const total = settled ? totalSeconds(estimates.map((q) => q.data?.estimatedSeconds)) : null;
   return (
     <Card pad className="stack search-form">
-      <div className="budget" role="status">
-        <b>{M.budgetTitle}</b>
-        <p>{M.budget(runs)}</p>
-        {!invalid &&
-          (unavailable.length ? (
-            <div role="alert" className="row">
-              <span className="small warn-text">{warning ?? M.budgetFailed}</span>
-              <Button
-                size="sm"
-                disabled={unavailable.some((q) => q.isFetching)}
-                onClick={() => unavailable.forEach((q) => void q.refetch())}
-              >
-                {M.budgetRetry}
-              </Button>
-            </div>
-          ) : (
-            <p className="small muted">
-              {manual
-                ? !settled
-                  ? M.budgetEstimating
-                  : total !== null
-                    ? M.budgetTotal(total)
-                    : M.budgetPartial
-                : estimatedSeconds
-                  ? M.budgetPer(estimatedSeconds, runs)
-                  : M.budgetUnknown}
-            </p>
-          ))}
-      </div>
+      {!refused && (
+        <div className="budget" role="status">
+          <b>{M.budgetTitle}</b>
+          <p>{M.budget(runs)}</p>
+          {!invalid &&
+            (unavailable.length ? (
+              <div role="alert" className="row">
+                <span className="small warn-text">{warning ?? M.budgetFailed}</span>
+                <Button
+                  size="sm"
+                  disabled={unavailable.some((q) => q.isFetching)}
+                  onClick={() => unavailable.forEach((q) => void q.refetch())}
+                >
+                  {M.budgetRetry}
+                </Button>
+              </div>
+            ) : (
+              <p className="small muted">
+                {manual
+                  ? !settled
+                    ? M.budgetEstimating
+                    : total !== null
+                      ? M.budgetTotal(total)
+                      : M.budgetPartial
+                  : estimatedSeconds
+                    ? M.budgetPer(estimatedSeconds, runs)
+                    : M.budgetUnknown}
+              </p>
+            ))}
+        </div>
+      )}
+      {!refused && <PassLineNote notice={passLine} />}
       {previous && (
         <p className={restored ? 'small muted' : 'small warn-text'}>
           {restored ? M.recoverChoices : M.chooseAgain}
@@ -267,7 +306,11 @@ function SearchForm({
         ]}
         onChange={(v) => setManual(v === 'manual')}
       />
-      {!manual ? (
+      {refused ? (
+        <div role="status">
+          <WarningBox tone="warn" title={M.searchRefused} body={refused} />
+        </div>
+      ) : !manual ? (
         <>
           <div className="field">
             <label htmlFor="search-runs">{M.maxRuns}</label>
@@ -351,6 +394,7 @@ function SearchForm({
                   {issues[i]}
                 </p>
               )}
+              {causes[i] && <p className="small warn-text">{causes[i]}</p>}
             </div>
           ))}
           <div className="row">
@@ -363,6 +407,7 @@ function SearchForm({
             </Button>
             <span className="small muted">{M.candidateRule}</span>
           </div>
+          {firstScratch && <ScratchCandidatesNote facts={firstScratch} labels={labels} />}
           {repeated && (
             <p role="status" className="small warn-text">
               {M.candidateRepeat}
@@ -373,7 +418,14 @@ function SearchForm({
       <div className="row">
         <Button
           variant="primary"
-          disabled={busy || !ready || invalid || Boolean(warning) || catalogue.length === 0}
+          disabled={
+            busy ||
+            !ready ||
+            invalid ||
+            Boolean(refused) ||
+            Boolean(warning) ||
+            catalogue.length === 0
+          }
           aria-busy={starting}
           onClick={() => {
             const plan = JSON.stringify(input);
@@ -385,7 +437,8 @@ function SearchForm({
         </Button>
         {busy && !starting && <span className="small muted">{M.budgetBlocked}</span>}
       </div>
-      {error && (
+      {confirmationNote}
+      {error && !confirmationNote && (
         <div role="alert">
           <WarningBox tone="warn" title={M.searchFailed} body={error.message} />
         </div>
@@ -399,12 +452,14 @@ export function SearchProgress({
   job,
   catalogue,
   recovered,
+  previousTitle,
   task,
 }: {
   projectId: string;
   job: SearchJob;
   catalogue: readonly CatalogueModel[];
   recovered: boolean;
+  previousTitle?: string | undefined;
   /** 지금 이 프로젝트에서 다시 학습할 때의 분류 방식. 과거 후보의 지표는 별도로 보존한다. */
   task?: TaskKind;
 }) {
@@ -421,7 +476,7 @@ export function SearchProgress({
         : job.state === 'done'
           ? // 학습 화면의 '학습 시작'으로 돌린 자동 학습은 사용자가 후보 시험을 시작한 적이 없다.
             job.automatic
-            ? M.automaticDone
+            ? (previousTitle ?? M.automaticDone)
             : M.searchDone
           : job.state === 'stopped'
             ? M.searchStopped
@@ -430,7 +485,9 @@ export function SearchProgress({
     job.candidates.flatMap((c) => (c.validation ? [c.validation] : [])),
   );
   const { completed, ratio } = searchProgress(job);
+  const admin = useCanAdminister();
   const soleResult = onlySelectedCandidate(job);
+  const classification = task === 'kinds' || task === 'goodbad';
   const selectedNote =
     kind === 'mixed'
       ? M.mixedValidation
@@ -439,11 +496,8 @@ export function SearchProgress({
           ? M.automaticSorting
           : M.selectedSorting
         : job.automatic
-          ? M.automaticSelection(
-              task === 'kinds' || task === 'goodbad',
-              task === 'location' || task === 'segmentation',
-            )
-          : M.selectedNote;
+          ? M.automaticSelection(classification, task === 'location' || task === 'segmentation')
+          : M.selectedNote(classification);
   const failureIndex = job.candidates.findIndex(
     (c) =>
       c.state === 'failed' &&
@@ -471,7 +525,7 @@ export function SearchProgress({
       )}
       <p className="small">
         {active
-          ? M.searchRuns(job.runs, job.maxRuns)
+          ? M.searchRuns(job.runs, job.candidates.length)
           : M.searchCompleted(completed, job.candidates.length)}
       </p>
       {/* 전체 지난 시간·남은 시간: 서버가 끝난 후보의 실제 시간과 지금 후보의 진행으로 잰다 */}
@@ -479,10 +533,7 @@ export function SearchProgress({
         <p className="small" data-testid="search-time">
           {P.totalElapsed} <b>{formatClock(job.elapsedSeconds)}</b>
           {active && job.state !== 'stopping' && (
-            <span className="muted">
-              {' '}
-              · {waiting ? TR.queueClock : remainingText(job.timeEstimate, true)}
-            </span>
+            <span className="muted"> · {waiting ? TR.queueClock : searchTime(job)}</span>
           )}
         </p>
       )}
@@ -492,7 +543,7 @@ export function SearchProgress({
           <WarningBox
             tone="warn"
             title={M.candidateFailedReason}
-            body={failureReason(job.failure ?? { code: 'unknown', detail: job.error })}
+            body={failureSentence(job.failure ?? { code: 'unknown', detail: job.error }, admin)}
           />
           <FailureDetail detail={job.failure?.detail ?? job.error} />
         </div>
@@ -509,7 +560,9 @@ export function SearchProgress({
             key={i}
             index={i}
             c={c}
+            overall={job.elapsedSeconds != null ? job.timeEstimate : undefined}
             catalogue={catalogue}
+            classification={classification}
             automatic={Boolean(job.automatic && job.usedForSelection)}
             primaryFailure={i === failureIndex}
             selected={chosenByValidation(job, c.jobId)}
@@ -517,12 +570,14 @@ export function SearchProgress({
           />
         ))}
       </ol>
-      {kind === 'inspection' && <p className="small muted">{M.candidateBasis(total)}</p>}
+      {kind === 'inspection' && (
+        <p className="small muted">{M.candidateBasis(total, classification)}</p>
+      )}
       {kind === 'sorting' && <p className="small muted">{M.sortingBasis(total)}</p>}
       {job.state === 'done' && (
         <p className="small muted">
           {job.automatic && !job.usedForSelection ? (
-            M.singleBaseline
+            M.singleBaseline[job.singleReason ?? 'other']
           ) : soleResult ? (
             M.noComparison
           ) : (
@@ -551,6 +606,7 @@ export function SearchProgress({
 }
 
 function Candidate({
+  overall,
   index,
   c,
   catalogue,
@@ -558,11 +614,14 @@ function Candidate({
   soleResult,
   primaryFailure,
   automatic,
+  classification,
 }: {
   automatic: boolean;
+  classification: boolean;
   primaryFailure: boolean;
   index: number;
   c: SearchCandidate;
+  overall: SearchJob['timeEstimate'];
   catalogue: readonly CatalogueModel[];
   selected: boolean;
   soleResult: boolean;
@@ -583,6 +642,9 @@ function Candidate({
   const p = c.progress;
   const waiting = waitingCandidate(c);
   const stopping = p?.cancel?.requested && c.state === 'training';
+  const timing = !waiting && !stopping && p ? candidateTime(p, overall) : '';
+  // 회차를 보고하지 않는 단일 학습이 끝난 뒤에는 0 / 1회차라고 표시하지 않는다.
+  const showRounds = p?.epochs && (p.epoch || p.stage === 'training');
   return (
     <li className={['candidate', selected && 'sel'].filter(Boolean).join(' ')}>
       <div className="row between">
@@ -603,7 +665,11 @@ function Candidate({
                     : undefined
             }
           >
-            {waiting ? P.candidateWaiting : (M.candidateState[c.state] ?? c.state)}
+            {waiting
+              ? P.candidateWaiting
+              : c.state === 'training' && p?.state === 'done'
+                ? P.candidateValidating
+                : (M.candidateState[c.state] ?? c.state)}
           </Pill>
         </span>
       </div>
@@ -614,18 +680,18 @@ function Candidate({
               ? M.candidateStopping
               : waiting
                 ? (p.waitReason && server.waitReasons[p.waitReason]) || server.deviceQueued
-                : (M.candidateStage[p.stage] ?? p.stage)}
-            {p.epochs ? ` · ${M.candidateProgress(p.epoch ?? 0, p.epochs)}` : ''}
+                : p.state === 'done'
+                  ? P.selecting
+                  : (M.candidateStage[p.stage] ?? p.stage)}
+            {showRounds && p.epochs ? ` · ${M.candidateProgress(p.epoch ?? 0, p.epochs)}` : ''}
             {!stopping && p.elapsedSeconds != null
               ? ` · ${P.elapsed} ${formatClock(p.elapsedSeconds)}`
               : ''}
-            {!stopping && !waiting && p.timeEstimate !== undefined
-              ? ` · ${remainingText(p.timeEstimate)}`
-              : ''}
+            {timing ? ` · ${timing}` : ''}
           </p>
-          {p.epochs ? (
+          {showRounds && p.epochs ? (
             <ProgressBar
-              value={(p.epoch ?? 0) / p.epochs}
+              value={roundFraction(p)}
               label={M.candidateProgress(p.epoch ?? 0, p.epochs)}
             />
           ) : null}
@@ -641,6 +707,7 @@ function Candidate({
               c.validation.falseRejects,
               c.validation.review,
               c.validation.wrong,
+              classification,
             )}
           </p>
         )

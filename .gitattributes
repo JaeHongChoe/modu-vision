@@ -1,2 +1,4 @@
 # Vendored license text keeps the original CRLF bytes inside the aggregate.
 public/third-party/radix-popover/LICENSES.txt -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# git archive writes the commit and its time here: an offline bundle has no git folder to ask.
+deploy/RELEASE export-subst
