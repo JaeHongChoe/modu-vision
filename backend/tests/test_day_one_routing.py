@@ -189,6 +189,10 @@ class FakeDetector:
         return [] if score is None or score < minimum_score else [
             dict(id="1", cls="scratch", x=1, y=1, w=4, h=4, confidence=score)]
 
+    def evaluation_rows(self, cohort):
+        assert cohort == "val"
+        return json.loads((self.root / "getitune-input.json").read_text())
+
     def saved_evaluation(self, threshold=None):
         return {"perClass": {}, "validationScores": self.rows}
 

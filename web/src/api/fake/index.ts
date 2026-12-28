@@ -216,6 +216,9 @@ export interface FakeOptions {
    *   today 결정 기록을 오늘 0시부터 쌓인 것으로 둔다 (운영 현황의 오늘 검사·마지막 시각)
    *   training-cutoff 양품/불량 결과의 판정 기준이 학습 때 정한 값이라 미리 보기만 되고 저장할 수 없다
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
+   *   upgrade-blocked 새로 합격한 사진이 나와 업그레이드 전환이 막힌 보고서 (team-backups와 함께)
+   *   copies-question 한 번에 지울 사본이 많아 관리자의 확인을 기다리는 사본 정리 (team-backups와 함께)
+   *   storage-unreadable 읽을 수 없어 대조하지 못한 기록과, 성공한 기록이 없거나 손상된 백업 파일 (team-backups와 함께)
    *   team-people 팀 서버처럼 사진을 맡길 수 있는 라벨러 두 사람을 준다 (사진 화면의 `맡기기`)
    *   label-spellings 이름표 미리보기에 공백만 다른 두 철자를 준다 · foreign-labels 지원하지 않는 이름표 형식을 거절한다
    *   csv-refused 검사 결과 파일을 만드는 동안 합격 여부가 바뀌어 서버가 내려받기를 거절한다
@@ -580,7 +583,34 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
             ),
           )
         : [];
-    return [...few, ...many, ...found, ...replaced, ...leaving].filter(
+    const noted: PassCopyIssue[] = scene.has('pass-copy-noted')
+      ? [
+          {
+            ...copy('noted', 'run-live-3', 25, 'cam2-000531.png', '2026-12-01T05:16:00Z'),
+            finding: 101,
+            reason: 'copy_name_taken',
+            place: '불합격',
+            file: '불합격/run-live-3-25-cam2-000531 (보존 4f1c2ab0).png',
+            other: '불합격/run-live-3-25-cam2-000531.png',
+          },
+          {
+            ...copy('noted', 'run-live-2', 26, 'cam2-000102.png', '2026-12-01T05:15:00Z'),
+            finding: 102,
+            reason: 'stage_left',
+            file: '.a21b7de6',
+          },
+          {
+            ...copy('waiting', 'run-live-3', 23, 'cam2-000523.png', '2026-12-01T05:17:00Z'),
+            reason: 'copy_not_on_record',
+          },
+          ...[27, 28].map((id) => ({
+            ...copy('waiting', 'run-live-2', id, `cam2-0001${id}.png`, '2026-12-01T05:18:00Z'),
+            reason: 'folder_changed' as const,
+            folderChanged: true,
+          })),
+        ]
+      : [];
+    return [...few, ...many, ...found, ...replaced, ...leaving, ...noted].filter(
       (item) => !acknowledgedCopies.has(passCopyKey(item)),
     );
   };
@@ -600,6 +630,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       foreign: count('foreign'),
       replaced: count('replaced'),
       unlisted: count('unlisted'),
+      noted: count('noted'),
+      folderChanged: open.filter((item) => item.folderChanged).length,
       ...(scene.has('pass-copy-leaving') && { inPassFolder: open.length }),
       ...(scene.has('copy-folder-held') && {
         notCompared: {
@@ -2786,6 +2818,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           : {}),
         ...(scene.has('pass-copy-many') ||
         scene.has('pass-copy-found') ||
+        scene.has('pass-copy-noted') ||
         scene.has('long-copies') ||
         scene.has('pass-copy-leaving') ||
         scene.has('copy-folder-held') ||
@@ -3398,6 +3431,14 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       team: scene.has('team-backups'),
       copyFolderHeld: scene.has('copy-folder-held'),
       copyNotices: () => openPassCopies().length,
+      upgradeBlocked: scene.has('upgrade-blocked'),
+      copiesQuestion: scene.has('copies-question'),
+      unreadable: scene.has('storage-unreadable'),
+      operating: () =>
+        [...records.values()].flatMap(({ project }) => {
+          const modelId = training.activeOf(project.id);
+          return modelId ? [{ projectId: project.id, projectName: project.name, modelId }] : [];
+        }),
     }),
     createFakeRegion({
       speedUp: opts.speedUp,

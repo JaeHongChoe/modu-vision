@@ -8,6 +8,7 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 from functools import partial
+import errno
 import hashlib
 import io
 import json
@@ -499,39 +500,88 @@ def pending_rows(request, project, root, recipe, db, load_model, writes):
         if not options or stopping.is_set():
             return
         if options.get("copyTo"):
-            with ExitStack() as opened:
-                with writes.store(root.name):
-                    output = opened.enter_context(registry.registered(request, "output", options["copyTo"]))
-                fd, st = output[1], os.fstat(output[1])
-                # A share that went away leaves an empty folder at the same path, and another file system can be
-                # connected there. A copy written there is on record as sorted, and nobody downstream ever sees it.
-                # An earlier version recorded only the inode, which two file systems can share.
-                # The mark in the folder tells it (``registry.MARK``); a share has another device number after a reconnect.
-                identity = recipe.get("watchCopyIdentity")
-                if output.mark != registry.CONFIRMED and (identity not in (None, [st.st_dev, st.st_ino]) or (
-                        identity is None and recipe.get("watchCopyInode") not in (None, st.st_ino))):
-                    raise ApiV2Error(409, "folder_changed", "판정별 복사 폴더가 바뀌었습니다. 공유 폴더 연결을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
-                live_copies.closed(project, options["copyTo"], None if output.mark == registry.CONFIRMED else output.mark)
-                if output.mark != registry.CONFIRMED:   # the photos are judged; their copies stay due and are shown
-                    stopping.wait(1)
-                    continue
-                try:
-                    with writes.store(root.name, db):
-                        copy_watch_results(root, db, fd, recipe=recipe, project=project,
-                                           registration=getattr(output, "registration", None), opened=output,
-                                           records=copy_records.Output(request, options["copyTo"], output[0], fd, output.registration))
-                        live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
-                except registry.FolderNotConfirmed as exc:   # since it was opened: as above
-                    live_copies.closed(project, options["copyTo"], exc.mark)
-                    stopping.wait(1)
-                    continue
-                except ApiV2Error as exc:
-                    if exc.code not in ("disk_nearly_full", "copy_folder_no_answer"):
-                        raise
-                    logging.warning("%s", exc.message)
-                    stopping.wait(10)
-                    continue
+            done = write_watch_copies(request, project, root, db, recipe)
+            if not done:
+                stopping.wait(1 if done is None else 10)
+                continue
         stopping.wait(.25)
+
+
+def write_watch_copies(request, project, root, db, recipe):
+    """Copy what is judged into the output folder of the watch. A full volume is waited for (False). A folder that cannot
+    be opened or written stops the watch, as any other fault of it. Both are written down until the copies are there."""
+    options, writes = recipe["watch"], request.app.state.inspection_writes
+    name, path = options["copyTo"], None
+    try:
+        with ExitStack() as opened:
+            with writes.store(root.name):
+                output = opened.enter_context(registry.registered(request, "output", options["copyTo"]))
+            path = output[0]
+            fd, st = output[1], os.fstat(output[1])
+            # A share that went away leaves an empty folder at the same path, and another file system can be
+            # connected there. A copy written there is on record as sorted, and nobody downstream ever sees it.
+            # An earlier version recorded only the inode, which two file systems can share.
+            # The mark in the folder tells it (``registry.MARK``); a share has another device number after a reconnect.
+            identity = recipe.get("watchCopyIdentity")
+            if output.mark != registry.CONFIRMED and (identity not in (None, [st.st_dev, st.st_ino]) or (
+                    identity is None and recipe.get("watchCopyInode") not in (None, st.st_ino))):
+                raise ApiV2Error(409, "folder_changed", "판정별 복사 폴더가 바뀌었습니다. 공유 폴더 연결을 확인한 뒤 실시간 검사를 다시 시작하십시오.")
+            live_copies.closed(project, options["copyTo"], None if output.mark == registry.CONFIRMED else output.mark)
+            if output.mark != registry.CONFIRMED:   # the photos are judged; their copies stay due and are shown
+                return None
+            try:
+                with writes.store(root.name, db):
+                    copy_watch_results(root, db, fd, recipe=recipe, project=project,
+                                       registration=getattr(output, "registration", None), opened=output,
+                                       records=copy_records.Output(request, options["copyTo"], output[0], fd, output.registration))
+                    live_copies.settle(project, wait=0)   # a copy found again after a stop can belong elsewhere now
+            except registry.FolderNotConfirmed as exc:   # since it was opened: as above
+                live_copies.closed(project, options["copyTo"], exc.mark)
+                return None
+    except (ApiV2Error, OSError) as exc:
+        refused = isinstance(exc, ApiV2Error)
+        full = exc.code == "disk_nearly_full" if refused else exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        if full or path is None or not refused or exc.code in ("copy_folder_no_answer", "folder_changed"):
+            with writes.store(root.name, db):
+                _copies_wait(request, db, name, path, "full" if full else "unavailable")
+        if full or refused and exc.code == "copy_folder_no_answer":
+            logging.warning("%s", exc.message if refused else exc)
+            return False
+        if refused:
+            raise
+        raise ApiV2Error(503, "output_unavailable", f"출력 폴더 ‘{name}’에 사본을 쓸 수 없습니다. 폴더의 연결과 권한을 확인하십시오.") from exc
+    if db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone() and db.execute(
+            "select 1 from copy_wait").fetchone():
+        with writes.store(root.name, db):
+            db.execute("delete from copy_wait")
+            db.commit()
+    return True
+
+
+def _copies_wait(request, db, name, path, cause):
+    if db.in_transaction:
+        db.rollback()
+    if path is None:
+        with registry.registry(request) as folders:
+            row = folders.execute("select output from folders where name=?", (name,)).fetchone()
+        path = row["output"] if row else None
+    db.execute("create table if not exists copy_wait(name text, output text, cause text, at text)")
+    if (before := db.execute("select name,output,cause from copy_wait").fetchone()) is None or tuple(before) != (
+            name, path and str(path), cause):
+        db.execute("delete from copy_wait")
+        db.execute("insert into copy_wait values(?,?,?,?)", (name, path and str(path), cause,
+                                                             datetime.now(timezone.utc).isoformat()))
+    db.commit()
+
+
+def waiting_copies(db):
+    """The copies a watch could not write yet: {name, output, cause, since, count}, or None."""
+    if not db.execute("select 1 from sqlite_master where name='copy_wait'").fetchone():
+        return None
+    row = db.execute("select name,output,cause,at from copy_wait").fetchone()
+    count = db.execute("""select count(*) from photos join snapshots on photos.id=snapshots.pid
+                          where result is not null and copied=0""").fetchone()[0]
+    return dict(name=row[0], output=row[1], cause=row[2], since=row[3], count=count) if row and count else None
 
 
 def copy_photo_name(dest, prefix, original):
@@ -4103,13 +4153,21 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
                            records=copy_records.Output(request, body.folder, output[0], output[1], output.registration))
 
 
+class OpenFolder(int):
+    """An open folder: its descriptor, and whether ``child_directory`` made the folder."""
+    made = False
+
+
 @contextmanager
 def child_directory(parent_fd, name):
+    """The folder, made when it is not there. ``made`` of the descriptor: this call made it, and nobody else."""
     try:
         os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+        made = True
     except FileExistsError:
-        pass
-    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        made = False
+    child = OpenFolder(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd))
+    child.made = made
     try:
         yield child
     finally:
@@ -4118,8 +4176,6 @@ def child_directory(parent_fd, name):
 
 def copy_file(source, dest_fd, name):
     """Returns what was written (copy_records.Written), as the file on disk says once it is closed."""
-    import errno
-
     from .lifecycle import DISK_MESSAGE, check_space
 
     content, at = hashlib.sha256(), time.time()
@@ -4127,10 +4183,18 @@ def copy_file(source, dest_fd, name):
         check_space(dest_fd, required=os.fstat(stream.fileno()).st_size)
         try:
             handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dest_fd)
-            with os.fdopen(handle, "wb") as output:
-                while chunk := stream.read(1 << 20):
-                    content.update(chunk)
-                    output.write(chunk)
+            made = os.dup(handle)   # held until the end, so that no other file can get its number
+            try:
+                with os.fdopen(handle, "wb") as output:
+                    while chunk := stream.read(1 << 20):
+                        content.update(chunk)
+                        output.write(chunk)
+            except BaseException:
+                if not live_copies.take_away(made, name, dest_fd):   # half a photo, and nobody else's
+                    logging.warning("A copy could not be written, and somebody saved a file under its name: %s stays", name)
+                raise
+            finally:
+                os.close(made)
             info = os.stat(name, dir_fd=dest_fd, follow_symlinks=False)
             return copy_records.Written(info.st_size, info.st_mtime_ns, info.st_ino, content.hexdigest(), at)
         except OSError as exc:
@@ -4247,7 +4311,7 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
     passes = []
     files = []   # (photo, file name, photo name, folder), stored before the copy becomes visible
     inside = {}  # verdict folder -> the folder itself (``live_copies.identity``)
-    late = False
+    late, snapshot = False, None
     try:
         from .lifecycle import check_space
 
@@ -4338,9 +4402,12 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                 # From here on every file follows its record (``live_copies.take_back``). What became a pass while the
                 # files were written was not listed yet when it did.
                 live_copies.compare(project, "c.run=? and c.snapshot=?", (root.name, snapshot))
-    finally:
+    except BaseException:
         if not late:
-            shutil.rmtree(stage, dir_fd=parent_fd, ignore_errors=True)
+            live_copies.not_published(project, root.name, folder, snapshot or stage, stage, parent_fd,
+                                      [(label, file, root / str(pid)) for pid, file, _, label in files],
+                                      [(pid, name) for pid, _, name, _ in files])
+        raise
     if listed:
         live_copies.settle(project)
     return dict(folder=folder, snapshot=snapshot, copied=copied, regionHeld=region_held)

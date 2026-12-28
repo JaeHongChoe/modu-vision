@@ -384,12 +384,10 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
   const { main, bar, question, next, normal, saved } = normalQuestion(page);
   const id = await goodbadProject({ 원형: 5, 긁힘: 5, 찍힘: 5 });
   await page.goto(`/p/${id}/data`);
-  await expect(question.getByRole('button')).toHaveText([
-    '긁힘 · 5장',
-    '원형 · 5장',
-    '찍힘 · 5장',
-    '종류만 분류',
-  ]);
+  await expect(main.locator('.title-row .eyebrow')).toHaveText(
+    '양품/불량 분류 · 양품 이름표 지정 필요',
+  );
+  await expect(question.getByRole('button')).toHaveText(['긁힘 · 5장', '원형 · 5장', '찍힘 · 5장']);
   await expect(next).toHaveCount(0);
   await expect(bar).toContainText('나머지 이름표는 모두 불량으로 봅니다.');
   await expect(bar).not.toContainText('제안합니다');
@@ -415,7 +413,9 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
   // 종류만 분류를 고르면 다시 묻지 않는다
   const kinds = await goodbadProject({ 원형: 5, 사각: 5 });
   await page.goto(`/p/${kinds}/data`);
-  await question.getByRole('button', { name: '종류만 분류' }).click();
+  await main.getByRole('button', { name: '종류 분류로 변경…' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '양품 이름표 변경' }).click();
+  await expect(main.locator('.title-row .eyebrow')).toHaveText('종류 분류');
   await expect(next).toBeEnabled();
   expect(await saved(kinds)).toMatchObject({ normalLabel: null, normalLabelCleared: true });
   await page.reload();
@@ -489,11 +489,7 @@ test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하�
   const id = await goodbadProject({ 원형: 6, 찍힘: 8 });
   const root = `/projects/${id}`;
   await page.goto(`/p/${id}/data`);
-  await expect(question.getByRole('button')).toHaveText([
-    '원형 · 6장',
-    '찍힘 · 8장',
-    '종류만 분류',
-  ]);
+  await expect(question.getByRole('button')).toHaveText(['원형 · 6장', '찍힘 · 8장']);
   for (const [from, to] of [
     ['원형', '원형 부품'],
     ['찍힘', '원형'],
@@ -505,11 +501,7 @@ test('묻는 사이 다른 사람이 이름표를 맞바꾸면 답을 저장하�
   await expect(bar.getByRole('alert')).toContainText(
     '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다.',
   );
-  await expect(question.getByRole('button')).toHaveText([
-    '원형 부품 · 6장',
-    '원형 · 8장',
-    '종류만 분류',
-  ]);
+  await expect(question.getByRole('button')).toHaveText(['원형 부품 · 6장', '원형 · 8장']);
   await expect(next).toHaveCount(0);
   expect(await saved(id)).toMatchObject({ normalLabel: null, normalLabelCleared: false });
   await capture(page, '5-changed');

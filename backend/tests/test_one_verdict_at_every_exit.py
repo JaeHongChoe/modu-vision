@@ -24,6 +24,7 @@ import sqlite3
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
@@ -39,6 +40,7 @@ from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id, trends
+from backend.tests.test_copy_retention_2026_12_22 import Installation, opened
 from backend.tests.test_crosscheck_paths import today
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in, stored_evaluation_pass, terminal, upload  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring, reviewers  # noqa: F401
@@ -461,10 +463,16 @@ def followed_copy(case):
     starts, run = (PASS, REVIEW), case.root.name
     original = case.root / "1"   # only the photo that was judged goes into the pass folder
     photo = original.read_bytes() if original.is_file() else b"photo"
+    # As ``sorted_copy`` publishes a copy: written by the product, and on record in the registered folder.
+    site = Installation(Path(case.project["project_dir"]).resolve().parent)
+    if "followed" not in {row["name"] for row in site.folders()}:
+        site.register("followed", output=target)
     with mock.patch.object(live_copies, "_output", output):
         for start in starts:
             (target / f"from-{start}" / start).mkdir(parents=True)
-            (target / f"from-{start}" / start / "1-followed.png").write_bytes(photo)
+            with opened(target) as top, opened(target / f"from-{start}" / start) as folder:
+                site.records("followed", top).wrote([(
+                    f"from-{start}/{start}/1-followed.png", inspection.copy_file(original, folder, "1-followed.png"))])
             with decision_records.connection(store.v2_dir(case.project)) as db:
                 db.execute("begin immediate")
                 # As every publication writes it: a file goes into the pass folder only of the folder it was put in.
@@ -1376,7 +1384,7 @@ def test_the_servers_own_round_finds_the_evaluation_and_the_training_photos_by_t
     def evaluated(missed):
         with store.transaction(case.project) as state:
             state["jobs"][model]["frozenResults"] = dict(
-                {evaluation_orientation.READ: True}, split="val",
+                {evaluation_orientation.READ: True}, split="test", usedForSelection=False,
                 confusion=dict(labels=["NG", "OK"], cells=[[30 - missed, missed], [0, 30]]))
 
     photos = json.dumps([dict(file="good/a.png", split="train", label="good", sha256="a" * 64)]).encode()
@@ -1422,11 +1430,11 @@ def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_
     def evaluated(**record):
         with store.transaction(case.project) as state:
             state["jobs"][model]["frozenResults"] = dict(
-                record, split="val", confusion=dict(labels=["NG", "OK"], cells=[[30, 0], [0, 30]]))
+                record, split="test", usedForSelection=False, confusion=dict(labels=["NG", "OK"], cells=[[30, 0], [0, 30]]))
 
     stand_in_weights(case.project, model)
     with store.transaction(case.project) as state:
-        store.add_job(state, model, "training", last_state="done")
+        store.add_job(state, model, "training", last_state="done", inputPixels="upright")
         state.update(activeModelId=model, designationHistory=[dict(stand.DESIGNATED, modelId=model)])
     with_measured_files(case.project, model)
     evaluated(**{evaluation_orientation.READ: True})
@@ -1439,6 +1447,9 @@ def test_a_stored_evaluation_without_the_record_of_upright_reading_lets_nothing_
     assert followed_copy(case) == REVIEW
     evaluated(**{evaluation_orientation.READ: True})
     assert followed_copy(case) == PASS
+    with store.transaction(case.project) as state:
+        del state["jobs"][model]["inputPixels"]
+    assert followed_copy(case) == REVIEW
 
 
 @pytest.mark.parametrize("word,shown", [("OK", REVIEW), ("NG", "불합격")])

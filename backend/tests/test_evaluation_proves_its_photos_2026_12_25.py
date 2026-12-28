@@ -73,9 +73,9 @@ def mask_the_right_edge(api, pid):
 
 def splits_by_number(photos, assigned=None, *, masks=False, kept=None, groups=None):
     """Put both stored directions in validation on the first training, before any split has been frozen."""
-    assert not kept
     for pid, photo in photos:
-        photo["split"] = assigned[pid] if assigned else "val" if int(photo["name"].split(".")[0]) >= 15 else "train"
+        side = "val" if int(photo["name"].split(".")[0]) >= 15 else "train"
+        photo["split"] = assigned[pid] if assigned else (kept or {}).get(photo["sha256"], side)
 
 
 @pytest.fixture(scope="module")

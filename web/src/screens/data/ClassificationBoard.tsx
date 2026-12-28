@@ -881,6 +881,7 @@ export function ClassificationBoard({
       !(project.sample && w.id.startsWith('few-')),
   );
   const total = totalPhotoCount(dataset);
+  const duplicates = warnings.find((w) => w.action?.kind === 'dedupe');
   const ambiguous = warnings.some((w) => w.id === 'ambiguous');
   const busy = moving !== null || waiting !== null || blocked || missingSelection;
 
@@ -1466,6 +1467,15 @@ export function ClassificationBoard({
                       ? M.normalRequired
                       : M.normalUnset}
               </p>
+              {askHere && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setPendingRole({ value: '', seen: revision })}
+                >
+                  {M.normalAskKinds}
+                </Button>
+              )}
               {legacy && operate && manage && (
                 <Button
                   size="sm"
@@ -1503,7 +1513,7 @@ export function ClassificationBoard({
             {warnings.map((w) => (
               <Fragment key={w.id}>
                 <WarningBox tone={w.tone} title={w.title} body={w.body}>
-                  {w.action && (
+                  {w.action && (w.action.kind !== 'dedupe' || selected.size > 0) && (
                     <Button
                       size="sm"
                       disabled={
@@ -1665,6 +1675,18 @@ export function ClassificationBoard({
           </div>
         )}
         <div className="footbar sticky">
+          {duplicates && selected.size === 0 && (
+            <div className="row">
+              <b>{M.duplicateCount(duplicatePairCount(full))}</b>
+              <Button
+                size="sm"
+                disabled={busy || !operate || !manage || !caps.removeDuplicates}
+                onClick={() => setReviewDuplicates(true)}
+              >
+                {M.checkDuplicates}
+              </Button>
+            </div>
+          )}
           {askHere && selected.size === 0 && !setNormal.isPending ? (
             <NormalQuestion
               key={revision}
@@ -1737,7 +1759,11 @@ export function ClassificationBoard({
           if (!open) setPendingRole(undefined);
         }}
         title={M.normalConfirm}
-        body={M.normalChange(project.normalLabel, pendingRole?.value || null, legacy != null)}
+        body={
+          askHere && pendingRole?.value === ''
+            ? M.changeToKinds
+            : M.normalChange(project.normalLabel, pendingRole?.value || null, legacy != null)
+        }
         keepLabel={common.cancel}
         confirmLabel={M.normalSave}
         onConfirm={() => {

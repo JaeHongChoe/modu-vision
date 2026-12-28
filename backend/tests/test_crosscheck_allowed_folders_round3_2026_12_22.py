@@ -31,7 +31,7 @@ class Discrepancy(AssertionError):
 
 def test_rejected_before_plan(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
-    original, replace = inspection.copy_photo_name, os.replace
+    original, replace = inspection.copy_photo_name, live_copies._rename
     replies, observed = [], []
 
     def before_plan(*args):
@@ -39,16 +39,16 @@ def test_rejected_before_plan(line, monkeypatch):  # noqa: F811
             replies.append(decide(api, run, api.get(run).json(), 1, "NG", 0, override=True))
         return original(*args)
 
-    def publish(source, name, *args, **kwargs):
-        result = replace(source, name, *args, **kwargs)
-        if kwargs.get("src_dir_fd") is not None and name.endswith("part.png"):
+    def publish(source, src_dir_fd, name, dst_dir_fd, file=None):
+        result = replace(source, src_dir_fd, name, dst_dir_fd, file)
+        if name.endswith("part.png"):
             path = share / "out" / "합격" / name
             if path.exists():
                 observed.append(path.read_bytes())
         return result
 
     monkeypatch.setattr(inspection, "copy_photo_name", before_plan)
-    monkeypatch.setattr(os, "replace", publish)
+    monkeypatch.setattr(live_copies, "_rename", publish)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0] == 1)
     stop(api, run)
@@ -60,17 +60,17 @@ def test_rejected_before_plan(line, monkeypatch):  # noqa: F811
 
 def test_ambiguous_rename_error(line, monkeypatch):  # noqa: F811
     api, project, run, share, _, _ = line
-    replace, renamed = os.replace, Event()
+    replace, renamed = live_copies._rename, Event()
 
-    def unanswered(source, name, *args, **kwargs):
-        result = replace(source, name, *args, **kwargs)
-        if kwargs.get("src_dir_fd") is not None and name.endswith("part.png") and not renamed.is_set():
+    def unanswered(source, src_dir_fd, name, dst_dir_fd, file=None):
+        result = replace(source, src_dir_fd, name, dst_dir_fd, file)
+        if name.endswith("part.png") and not renamed.is_set():
             renamed.set()
             raise OSError(errno.EIO, "rename reply lost")
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(os, "replace", unanswered)
+        patch.setattr(live_copies, "_rename", unanswered)
         copy = deliver(share)
         assert renamed.wait(10)
         until(lambda: not inspection._workers)

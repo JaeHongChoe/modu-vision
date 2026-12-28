@@ -33,16 +33,16 @@ def record(api, run, item, **values):
 
 def fail_once(monkeypatch, wanted, error, *, first=lambda source, name, dirs: None):
     """The publishing rename of ``wanted`` fails once, after ``first`` did what the drive did."""
-    replace, failed = os.replace, Event()
+    replace, failed = live_copies._rename, Event()
 
-    def failing(source, name, *args, **kwargs):
-        if kwargs.get("src_dir_fd") is not None and name.endswith(wanted) and not failed.is_set():
+    def failing(source, src_dir_fd, name, dst_dir_fd, file=None):
+        if name.endswith(wanted) and not failed.is_set():
             failed.set()
-            first(source, name, kwargs)
+            first(source, name, dict(src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd))
             raise OSError(error, os.strerror(error))
-        return replace(source, name, *args, **kwargs)
+        return replace(source, src_dir_fd, name, dst_dir_fd, file)
 
-    monkeypatch.setattr(os, "replace", failing)
+    monkeypatch.setattr(live_copies, "_rename", failing)
     return failed
 
 
@@ -119,16 +119,26 @@ def test_a_file_with_other_bytes_is_not_the_copy(unclear):
     assert receipt(project, run)[2] and shown(api, run)["unclear"] == 1
 
 
-def test_an_error_before_the_rename_took_effect_leaves_nothing_behind(line, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("error", [errno.ENOSPC, errno.EIO], ids=["full", "write error"])
+def test_an_error_before_the_rename_took_effect_leaves_nothing_behind(line, monkeypatch, error):  # noqa: F811
     api, project, run, share, _, _ = line
     with monkeypatch.context() as patch:
-        failed = fail_once(patch, "part.png", errno.ENOSPC)
+        failed = fail_once(patch, "part.png", error)
         (share / "in" / "part.png").write_bytes(shade(200))
         assert failed.wait(30)
-        until(lambda: not inspection._workers)
+        if error == errno.ENOSPC:
+            def full():
+                with inspection.connection(inspection.home(project) / run.split("/")[-1]) as db:
+                    return (inspection.waiting_copies(db) or {}).get("cause") == "full"
+            until(full)
+            assert inspection._workers  # a full drive waits without stopping the watch
+        else:
+            until(lambda: not inspection._workers)
     assert receipt(project, run) == (0, None, None) and staged(share) == [] and shown(api, run) is None
-    api.post(run + "/watch/resume").raise_for_status()
-    until(lambda: receipt(project, run) == (1, "합격", None))
+    if error != errno.ENOSPC:
+        api.post(run + "/watch/resume").raise_for_status()
+    until(lambda: receipt(project, run) == (1, "합격", None), 30)
+    assert len(list((share / "out" / "합격").iterdir())) == 1
 
 
 @pytest.mark.parametrize("error,published", [(errno.EIO, False), (errno.EINVAL, True)])
@@ -209,15 +219,15 @@ def test_a_folder_that_takes_its_time_holds_up_the_ledger_only_for_the_bound(lin
     too late."""
     _, project, run, share, _, _ = line
     monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .5)
-    replace, began, answer = os.replace, Event(), Event()
+    replace, began, answer = live_copies._rename, Event(), Event()
 
-    def silent(source, name, *args, **kwargs):
-        if kwargs.get("src_dir_fd") is not None and name.endswith("part.png"):
+    def silent(source, src_dir_fd, name, dst_dir_fd, file=None):
+        if name.endswith("part.png"):
             began.set()
             assert answer.wait(60)
-        return replace(source, name, *args, **kwargs)
+        return replace(source, src_dir_fd, name, dst_dir_fd, file)
 
-    monkeypatch.setattr(os, "replace", silent)
+    monkeypatch.setattr(live_copies, "_rename", silent)
     (share / "in" / "part.png").write_bytes(shade(200))
     try:
         assert began.wait(30)

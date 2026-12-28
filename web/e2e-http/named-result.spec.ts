@@ -42,6 +42,7 @@ for (const [width, height] of [
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await expect(wrong).toBeVisible();
     await expect(page.locator('.usebar, .tester')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: '운영 준비로 이동' })).toHaveCount(0);
     await expect(strip).not.toContainText('현재 운영 모델');
     await expect(page.locator('.result-context')).toContainText('사진을 256×256');
     const sizes = await strip

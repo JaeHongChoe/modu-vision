@@ -218,6 +218,7 @@ export function PassEvidencePanel({
         !pending &&
         act !== 'miss' &&
         !orientationHold &&
+        forecast.data?.modelUse?.code !== 'not_usable' &&
         f.progress &&
         state === 'held' && (
           <div className="evidence-progress">

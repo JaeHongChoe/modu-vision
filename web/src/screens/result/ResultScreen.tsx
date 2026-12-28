@@ -37,7 +37,6 @@ import { PatchReview } from './PatchReview';
 import { ReviewView } from './ReviewView';
 import { ImproveEntry } from '../train/ImproveEntry';
 import { SegmentationReview } from './SegmentationReview';
-import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { ReadingResult } from '../reading/ReadingResult';
 import { EnhancementResult } from '../enhancement/EnhancementResult';
 import { ImpactView } from '../enhancement/ImpactView';
@@ -263,7 +262,6 @@ function GenericResultScreen() {
           reevaluate={!data.evaluationOrientation}
         />
       )}
-      <StoredEvidenceNotice projectId={projectId} modelId={evaluatedModelId} />
       {view}
       <div className="result-improve">
         <ImproveEntry project={project.data} />

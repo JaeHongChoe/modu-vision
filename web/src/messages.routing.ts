@@ -89,7 +89,8 @@ export const routing = {
       : `${evaluationName(split)} 양품 ${ko(good)}장 중 ${ko(rejected)}장이 불합격 후보입니다.`,
   workload: (photos: number, review: number, sample: number, split?: string | null) =>
     `${evaluationName(split)} ${ko(photos)}장 중 재검 ${ko(review)}장 + 표본 약 ${estimate(sample)}장`,
-  trial: '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+  trial:
+    '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
   /** 첫 문장: 하루 기준 */
   daily: (toPerson: number, photos: number, afterDesignation = false) =>
     `${afterDesignation ? '운영 모델 지정 후' : '현재 기준에서'} 불량 비율이 평가 사진과 같으면 하루 ${ko(photos)}장 중 약 ${ko(toPerson)}장을 사람이 확인합니다.`,
@@ -129,6 +130,7 @@ export const routing = {
     `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`,
   classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
+  validationExcluded: '필요한 장수에는 독립 시험 사진만 세며 검증 사진은 포함하지 않습니다.',
   storedLine: (defects: number, minimum: number, missed: number) =>
     `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
   storedNeed: (needed: number) =>

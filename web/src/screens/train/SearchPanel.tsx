@@ -452,12 +452,14 @@ export function SearchProgress({
   job,
   catalogue,
   recovered,
+  previousTitle,
   task,
 }: {
   projectId: string;
   job: SearchJob;
   catalogue: readonly CatalogueModel[];
   recovered: boolean;
+  previousTitle?: string | undefined;
   /** 지금 이 프로젝트에서 다시 학습할 때의 분류 방식. 과거 후보의 지표는 별도로 보존한다. */
   task?: TaskKind;
 }) {
@@ -474,7 +476,7 @@ export function SearchProgress({
         : job.state === 'done'
           ? // 학습 화면의 '학습 시작'으로 돌린 자동 학습은 사용자가 후보 시험을 시작한 적이 없다.
             job.automatic
-            ? M.automaticDone
+            ? (previousTitle ?? M.automaticDone)
             : M.searchDone
           : job.state === 'stopped'
             ? M.searchStopped

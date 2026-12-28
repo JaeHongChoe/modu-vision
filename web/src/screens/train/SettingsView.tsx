@@ -360,7 +360,7 @@ export function SettingsView({
             measured={measuredTimes.data}
             onChange={(model) => change({ ...EMPTY_DRAFT, model })}
           />
-          {Object.keys(current.ranges).length > 0 ? (
+          {Object.keys(current.ranges).some((key) => !splitFixed || key !== 'splitRatios') ? (
             <Fold
               summary={M.settingsFold}
               open={focusSplit || Object.keys(values).length > 0 || (showErrors && hasErrors)}
@@ -378,7 +378,12 @@ export function SettingsView({
               />
             </Fold>
           ) : (
-            <p className="small muted">{M.fixedSettings}</p>
+            <>
+              <p className="small muted">{M.fixedSettings}</p>
+              {current.ranges.splitRatios && splitFixed && (
+                <p className="small muted">{M.splitFixed}</p>
+              )}
+            </>
           )}
           {tileable && (
             <TiledTraining

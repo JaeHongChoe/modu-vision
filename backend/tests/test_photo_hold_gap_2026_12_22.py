@@ -119,7 +119,7 @@ def operating(app, api, monkeypatch):
     red_mark_classifier(root)
     built = drift_reference_of_disc(root)
     with store.transaction(project) as state:
-        store.add_job(state, MODEL, "training", last_state="done")
+        store.add_job(state, MODEL, "training", last_state="done", inputPixels="upright")
         state.update(activeModelId=MODEL, designationHistory=[dict(DESIGNATED, modelId=MODEL)], driftReference=built)
     open_gate(project, monkeypatch)
     return base, project

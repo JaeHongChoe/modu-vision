@@ -380,7 +380,7 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention, line_originals
+            from backend.api.v2 import designation, inspection_retention, line_originals, upgrade_comparisons
             # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
             search_jobs.recover(app)
@@ -388,6 +388,7 @@ async def _admitted_lifespan(app: FastAPI):
             inspection_retention.start(app)
             line_originals.start(app)
             evaluation_newness.start_reader(app)
+            upgrade_comparisons.start(app)
             from backend.api.v2 import server_care
             server_care.recover(app)
             inspection.decision_records.dispatch(app)

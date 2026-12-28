@@ -21,7 +21,7 @@ from backend.engine.finished_model import CHECK_FAILED
 from backend.assistant.catalogue import policy
 from backend.api.v2.errors import ApiV2Error
 from . import response_models as output
-from . import designation, missed_evidence, model_description, splits, stored_results
+from . import designation, listed_files, missed_evidence, model_description, splits, stored_results
 from .model_kind import ModelKind, active_model, available_model_kinds, job_model_kind, project_model_kind
 
 router = APIRouter()
@@ -1524,10 +1524,12 @@ def configure(request, project, source, state, advanced, config, validation_only
 
 def recorded_strength(entry, search, model):
     """Automatic searches keep the requested budget on the parent, not on the trained child."""
-    if search and search.get("automatic") and model == search.get("selectedModelId"):
+    if search and search.get("automatic"):
         if search.get("singleReason"):
             return None
         return {1: "fast", 2: "normal", 4: "precise"}.get(search.get("maxRuns"))
+    if search is not None or entry.get("searchId"):
+        return None  # A candidate's own speed describes its recipe, not a chosen strength.
     return entry.get("speed")
 
 
@@ -1639,6 +1641,7 @@ def listed_metrics(request, project, folder, entry, facts_state, *, meta, search
 
 @router.get("/projects/{project_id}/models", responses=output.json_response(output.ModelsResponse),
             openapi_extra=policy("read"))
+@listed_files.listing()
 def project_models(project_id: str, request: Request, kind: ModelKind | None = None, limit: Limit = 100, offset: Offset = 0):
     """List completed models for warm start, comparison and inspection."""
     from . import evaluation_orientation, inspection, listed_use, model_manifests, model_timing, model_use, photo_pages, routes, store
@@ -1759,7 +1762,8 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 items[-1].update(automatic=recipe.get("automatic"), parent=recipe.get("parent"),
                                  recognizer=recipe.get("recognizer"))
         if project["task"] in ("detection", "segmentation", "anomaly"):
-            pending_use.append((items[-1], folder, entry))
+            if items[-1]["modelUse"] is None:
+                pending_use.append((items[-1], folder, entry))
         if len(items) == limit:
             break
     listed_use.fill(request, project, facts_state, mark, pending_use)

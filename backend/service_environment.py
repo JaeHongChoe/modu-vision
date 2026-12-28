@@ -8,13 +8,19 @@ named here are looked at, and the secret files themselves are never opened.
 When it cannot be known what the service is set to, there is no answer: ``Undetermined`` is raised and the backup stops.
 An installation without the service (deploy/run, a container) says so with MODU_SERVICE_ENV=/dev/null.
 
+deploy/upgrade also asks here what is installed, so that the next release is installed for the same device and with the
+same optional engines.
+
 Standard library only: deploy/upgrade also runs this file from the new release with the Python of the old one.
 
-    python service_environment.py backup-alert DATA    a notice when the overdue-backup alert is off
-    python service_environment.py left-out DATA        the files in DATA that no backup holds, one path below DATA per line
+    python service_environment.py backup-alert DATA          a notice when the overdue-backup alert is off
+    python service_environment.py left-out DATA              the files in DATA that no backup holds, one path per line
+    python service_environment.py upgrade DATA CHECKOUT      NAME=value lines the upgrade and its checks run with
+    python service_environment.py installed DATA CHECKOUT    exit 1 when the installer recorded another composition
 """
 
 import glob
+import hashlib
 import os
 from pathlib import Path
 import pwd
@@ -24,6 +30,15 @@ import sys
 
 SECRET_FILE_ENV = {"MODU_SMTP_PASSWORD_FILE": "mail", "MODU_OIDC_CLIENT_SECRET_FILE": "sso"}
 BACKUP_ALERT = "MODU_BACKUP_MAX_AGE_SECONDS"
+# What the installer, the check before an upgrade and the receiver check read from their environment. The service leaves
+# the first two unset on purpose when it uses the defaults: a value of the administrator's shell must not replace that.
+OWN = ("PRETRAINED_WEIGHTS_CACHE_DIR", "MODU_WEBHOOK_ALLOWLIST")
+DEVICES = ("CUDA_VISIBLE_DEVICES", "MV_INSPECTION_DEVICE")
+# deploy/install records "device:0:1:..." with the options in this order.
+RECEIPT = Path(".team-backend") / ".installed-options"
+OPTIONS = {"ANOMALY": ".team-anomaly", "RFDETR_OBB": ".team-rfdetr-obb", "OCR_TRAIN": ".team-ocr-train",
+           "ENHANCEMENT": ".team-enhancement", "OCR": None, "OCR_SERVER": None}
+NEED_CUDA = ("ANOMALY", "RFDETR_OBB")
 NO_SERVICE = "서비스 없이 쓰는 설치라면 MODU_SERVICE_ENV=/dev/null을 지정하십시오."
 
 
@@ -273,13 +288,108 @@ def left_out(root):
                                       if (name := inside(root, path)))]
 
 
-if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("backup-alert", "left-out"):
-        sys.exit("사용법: service_environment.py backup-alert|left-out DATA")
-    if sys.argv[1] == "backup-alert":
-        print(backup_alert_notice(sys.argv[2]))
+def _own(root):
+    """{name: value} of the service of this data folder. Empty when there is none, or when it serves another folder."""
+    known = dict(Settings(root).service)
+    elsewhere = known.get("MV_DATA")
+    return {} if elsewhere and Path(elsewhere).resolve() != Path(root).resolve() else known
+
+
+def service_settings(root, names):
+    """{name: value} the service sets, the last one in force. An empty value counts: it can switch a device off."""
+    return {name: value for name, value in _own(root).items() if name in names}
+
+
+def _receipt(checkout):
+    """(device, {option: installed}) as deploy/install recorded it, or None when there is no record this file can read."""
+    try:
+        device, *flags = (checkout / RECEIPT).read_text(encoding="utf-8").strip().split(":")
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return (device, {name: flag == "1" for name, flag in zip(OPTIONS, flags)}) if len(flags) == len(OPTIONS) else None
+
+
+def _fetched(root, checkout, option):
+    """Whether the installer's own file of this option lies in the data folder. A file somebody else put there is not."""
+    listed = checkout / "deploy" / "optional-weights.tsv"
+    for line in listed.read_text(encoding="utf-8").splitlines() if listed.is_file() else ():
+        group, target, digest, *_ = line.split("\t")
+        path = Path(root) / "weights" / target
+        if group == f"MV_ENABLE_{option}":
+            if not path.is_file():
+                return False
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest() == digest
+    return False
+
+
+def composition(root, checkout, device=None):
+    """(device, {option: installed}): what the installation has, whatever the last installer run was told.
+
+    An engine folder stays and stays in use when a later installation did not name it, so the folders count too."""
+    recorded, options = _receipt(checkout) or (None, {})
+    found = {name: options.get(name, False) or (os.access(checkout / folder / "bin" / "python", os.X_OK) if folder
+                                                else _fetched(root, checkout, name)) for name, folder in OPTIONS.items()}
+    built = [re.search(r"^cuda\b[^=\n]*=\s*['\"]", path.read_text(encoding="utf-8"), re.M) for path in
+             checkout.glob(".team-engine/lib/python3*/site-packages/torch/version.py")]
+    gpu = "cuda" in (recorded, device) or any(built) or any(found[name] for name in NEED_CUDA)
+    return "cuda" if gpu else "cpu", found
+
+
+def upgrade_settings(root, checkout):
+    """{name: value} for the commands of an upgrade. Refuses a composition that would take something away."""
+    known = _own(root)
+    settings = {name: known[name] for name in OWN + DEVICES if name in known}
+    if known:
+        settings.update({name: "" for name in OWN if name not in known})
+    device, options = composition(root, checkout, known.get("MV_DEVICE"))
+    asked = os.environ.get("MV_DEVICE") or device
+    if asked not in ("cpu", "cuda"):
+        raise ValueError("학습 장치를 MV_DEVICE=cpu 또는 MV_DEVICE=cuda로 설정하십시오.")
+    dropped = ["MV_DEVICE=cpu"] if (asked, device) == ("cpu", "cuda") else []
+    settings["MV_DEVICE"] = asked
+    for name, installed in options.items():
+        said = os.environ.get(f"MV_ENABLE_{name}") or str(int(installed))
+        if installed and said != "1":
+            dropped.append(f"MV_ENABLE_{name}={said}")
+        settings[f"MV_ENABLE_{name}"] = said
+    if dropped:
+        raise ValueError(f"지금 설치된 구성을 줄이는 설정이 있어 업그레이드를 시작하지 않았습니다: {', '.join(dropped)}. 이 변수를 지우고 "
+                         "다시 실행하면 설치된 구성 그대로 새 버전을 설치합니다. 구성을 줄이려면 업그레이드를 마친 뒤 따로 바꾸십시오.")
+    if asked != "cuda" and any(settings[f"MV_ENABLE_{name}"] == "1" for name in NEED_CUDA):
+        raise ValueError("이상 영역 찾기와 회전 박스 선택 엔진은 MV_DEVICE=cuda에서만 설치할 수 있습니다.")
+    return settings
+
+
+def installed_differs(checkout):
+    """What the installer left out although this environment names it, or nothing. Nothing either without a record."""
+    recorded = _receipt(checkout)
+    if recorded is None:
+        return []
+    device, options = recorded
+    asked = os.environ.get("MV_DEVICE")
+    return ([f"MV_DEVICE={asked}"] if asked != device else []) + [
+        f"MV_ENABLE_{name}=1" for name, there in options.items() if os.environ.get(f"MV_ENABLE_{name}") == "1" and not there]
+
+
+def main(action, root, checkout=None):
+    if action == "backup-alert":
+        print(backup_alert_notice(root))
+    elif action == "left-out":
+        print("\n".join(left_out(root)))
+    elif action == "upgrade" and checkout:
+        print("\n".join(f"{name}={value}" for name, value in upgrade_settings(root, Path(checkout)).items()))
+    elif action == "installed" and checkout:
+        if missing := installed_differs(Path(checkout)):
+            print(f"새 버전이 설치된 구성을 그대로 설치하지 않았습니다: {', '.join(missing)}", file=sys.stderr)
+            return 1
     else:
-        try:
-            print("\n".join(left_out(sys.argv[2])))
-        except Undetermined as exc:
-            sys.exit(str(exc))
+        raise ValueError("사용법: service_environment.py backup-alert|left-out DATA, upgrade|installed DATA CHECKOUT")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(*sys.argv[1:]))
+    except (ValueError, TypeError) as exc:
+        sys.exit(str(exc))

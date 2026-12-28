@@ -146,3 +146,12 @@ test('넓은 창에서는 본문 폭이 달라도 머리글이 같은 곳에서 
   }
   expect(new Set(positions).size).toBe(1);
 });
+
+test('프로젝트 설정에서 진행 단계로 돌아간다', async ({ page }) => {
+  await page.goto('/p/recent-screw/settings?fake=fast');
+  const steps = page.getByRole('navigation', { name: '진행 단계' });
+  await expect(steps).toBeVisible();
+  await expect(steps.locator('[aria-current]')).toHaveCount(0);
+  await steps.getByRole('button', { name: '사진과 이름표' }).click();
+  await expect(page).toHaveURL(/\/data$/);
+});

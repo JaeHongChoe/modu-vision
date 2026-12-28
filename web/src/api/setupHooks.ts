@@ -11,6 +11,7 @@ export const setupKeys = {
   pretrained: ['pretrainedFiles'] as const,
   summary: ['adminSummary'] as const,
   backups: ['serverBackups'] as const,
+  upgrades: ['upgradeComparisons'] as const,
   controls: ['backupControls'] as const,
   copies: ['copyRetention'] as const,
   upgrade: ['upgradeReadiness'] as const,
@@ -94,6 +95,7 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       stoppedProjects: total('stoppedProjects'),
       // 한 폴더를 여러 프로젝트가 쓴다. 쪽마다 이름이 오므로 한 번씩만 센다.
       copyFolders: [...new Set(list.flatMap((page) => page.copyFolders ?? []))],
+      copiesWaiting: list.flatMap((page) => page.copiesWaiting ?? []),
       failedAlerts: total('failedAlerts'),
       retryingAlerts: total('retryingAlerts'),
       heldAlerts: total('heldAlerts'),
@@ -123,6 +125,35 @@ export function useBackups() {
     queryFn: () => (site as NonNullable<typeof site>).getBackups(),
     enabled: Boolean(site),
     refetchInterval: 60_000,
+  });
+}
+
+export function useUpgradeComparisons() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.upgrades,
+    queryFn: () => (site as NonNullable<typeof site>).getUpgradeComparisons(),
+    enabled: Boolean(site),
+  });
+}
+
+export type UpgradeChange =
+  | { kind: 'approve'; reportId: string; reason: string; password: string }
+  | { kind: 'reference'; projectId: string; runId: string | null };
+
+/** 승인과 기준 자료 고정. 서버가 돌려준 상태를 그대로 표시한다. */
+export function useUpgradeChange() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: (change: UpgradeChange) =>
+      change.kind === 'approve'
+        ? site.approveUpgradeComparison(change.reportId, change.reason, change.password)
+        : site.setUpgradeReference(change.projectId, change.runId),
+    onSuccess: (data) => qc.setQueryData(setupKeys.upgrades, data),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrades }),
   });
 }
 
@@ -222,7 +253,23 @@ export function useCopyReports() {
     queryKey: setupKeys.copyReports,
     queryFn: () => (site as NonNullable<typeof site>).getCopyReports(),
     enabled: Boolean(site),
-    refetchInterval: 60_000,
+    // 확인한 정리는 곧바로 시작하므로 결과가 나올 때까지 자주 읽는다.
+    refetchInterval: (query) =>
+      query.state.data?.items.some((item) => item.question?.confirmedAt != null) ? 3_000 : 60_000,
+  });
+}
+
+export function useConfirmCopyRemoval() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: ({ password, name, count }: { password: string; name: string; count: number }) =>
+      site.confirmCopyRemoval(password, name, count),
+    onSuccess: (reports) => qc.setQueryData(setupKeys.copyReports, reports),
+    // 그사이 장수가 달라졌으면 새 장수를 다시 확인하게 한다.
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copyReports }),
   });
 }
 

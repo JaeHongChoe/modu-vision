@@ -533,7 +533,12 @@ def stored_line(criterion, *, counted=True):
         facts = stored_values.evaluation(facts)
     minimum = (criterion or {}).get("minimumDefects") if counted else None
     answer = (criterion or {}).get("certification") or {}
-    why = " ".join(text for text in (answer.get("notice"), answer.get("basis")) if text)
+    notice = answer.get("notice")
+    if not counted and answer.get("reason") in ("validation_only", "too_few"):
+        from . import designation
+        # Additional test photos cannot give this model a pass cutoff.
+        notice = designation.VALIDATION_ONLY.strip() if answer["reason"] == "validation_only" else None
+    why = " ".join(text for text in (notice, answer.get("basis")) if text)
     if not facts:
         return why or "자동 합격 기준에 쓸 평가 기록이 없습니다."
     need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""

@@ -42,9 +42,9 @@ def change(api, run, word, version):
 
 def test_hold_committed_before_watch_rename(line, monkeypatch):
     _, project, run, share, _, _ = line
-    replace, seen = os.replace, []
+    replace, seen = copies._rename, []
 
-    def at_rename(src, dst, **kw):
+    def at_rename(src, src_dir_fd, dst, dst_dir_fd, file=None):
         if str(src).startswith(".") and str(dst).endswith("part.png"):
             with closing(sqlite3.connect(store.v2_dir(project) / decision_records.FILE, timeout=.1)) as db:
                 try:
@@ -52,13 +52,13 @@ def test_hold_committed_before_watch_rename(line, monkeypatch):
                     db.commit()
                 except sqlite3.OperationalError as error:
                     assert "locked" in str(error)
-                    return replace(src, dst, **kw)
-            replace(src, dst, **kw)
+                    return replace(src, src_dir_fd, dst, dst_dir_fd, file)
+            replace(src, src_dir_fd, dst, dst_dir_fd, file)
             seen.append((share / "out" / copies.PASS / dst).exists())
             return
-        return replace(src, dst, **kw)
+        return replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
-    monkeypatch.setattr(os, "replace", at_rename)
+    monkeypatch.setattr(copies, "_rename", at_rename)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0])
     if any(seen):
@@ -108,20 +108,20 @@ def test_reader_at_withdrawal(sorted_pass, monkeypatch):
 def test_rejection_while_enter_is_late(sorted_pass, monkeypatch):
     api, project, run, _, _, _, path = sorted_pass
     reject(api, run, project)
-    replace, began, resume, ended, seen = os.replace, Event(), Event(), Event(), []
+    replace, began, resume, ended, seen = copies._rename, Event(), Event(), Event(), []
     monkeypatch.setattr(copies, "LOCKED_SECONDS", .25)
 
-    def slow(src, dst, **kw):
-        if src == dst == path.name and not began.is_set():
+    def slow(src, src_dir_fd, dst, dst_dir_fd, file=None):
+        if dst == path.name and not began.is_set():
             began.set()
             assert resume.wait(15)
-            replace(src, dst, **kw)
+            replace(src, src_dir_fd, dst, dst_dir_fd, file)
             seen.append(path.exists())
             ended.set()
             return
-        return replace(src, dst, **kw)
+        return replace(src, src_dir_fd, dst, dst_dir_fd, file)
 
-    monkeypatch.setattr(os, "replace", slow)
+    monkeypatch.setattr(copies, "_rename", slow)
     try:
         change(api, run, "OK", 1)
         assert began.wait(5)
@@ -335,15 +335,16 @@ def test_premerge_pass_folder_identity(sorted_pass):
 @pytest.mark.parametrize("kind", ["watch", "export"])
 def test_unbounded_rename_under_project_lock(line, monkeypatch, kind):
     api, project, run, share, _, _ = line
-    call = "replace" if kind == "watch" else "rename"
-    rename, owned = getattr(os, call), []
+    module, call = (copies, "_rename") if kind == "watch" else (os, "rename")
+    rename, owned = getattr(module, call), []
 
-    def observe(src, dst, **kw):
+    def observe(src, *args, **kw):
+        dst = args[1 if kind == "watch" else 0]
         if str(src).startswith(".") and (str(dst).endswith("part.png") or "_복사 " in str(dst)):
             owned.append(store.project_lock(project)._is_owned())
-        return rename(src, dst, **kw)
+        return rename(src, *args, **kw)
 
-    monkeypatch.setattr(os, call, observe)
+    monkeypatch.setattr(module, call, observe)
     (share / "in" / "part.png").write_bytes(shade(200))
     until(lambda: receipt(project, run)[0])
     if kind == "export":

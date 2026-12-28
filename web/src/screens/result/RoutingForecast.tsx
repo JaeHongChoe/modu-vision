@@ -378,6 +378,7 @@ export function ForecastView({
                           {classReview.count(stored.misclassifiedDefects)} ·{' '}
                         </strong>
                       )}
+                      {stored.split === 'val' && <>{M.validationExcluded} </>}
                       {M.storedLine(stored.defects, stored.minimum, stored.missed)}
                       {!!stored.missedLocations &&
                         ` · ${M.storedLocations(stored.missedLocations)}`}

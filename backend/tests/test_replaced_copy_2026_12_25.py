@@ -9,7 +9,7 @@ from contextlib import closing
 
 import pytest
 
-from backend.api.v2 import decision_records, inspection, live_copies as copies, model_binding, store
+from backend.api.v2 import copy_records, decision_records, inspection, live_copies as copies, model_binding, store
 from backend.tests.test_copy_folder_mark_2026_12_24 import acknowledge, again, export, exported
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import line, sorted_pass  # noqa: F401
@@ -157,6 +157,9 @@ def test_the_copy_in_another_folder_goes_on_and_the_other_file_is_told(sorted_pa
     with decision_records.connection(store.v2_dir(project)) as db:
         label, name = db.execute("select label,name from mes.copy_files").fetchone()
     assert label == REJECT and (rejected / name).read_bytes() == photo
+    # Only the photo, under its new name, may ever be subject to retention.
+    paths = [f"{REJECT}/{file.name}" for file in rejected.iterdir()]
+    until(lambda: [r.path for r in copy_records.written_to(copies._data(project), path.parents[1], paths)] == [f"{REJECT}/{name}"])
     item, = copies.issues(project)["items"]
     assert item["state"] == "replaced" and item["file"] == f"{REJECT}/{lies(path.parents[1], inode).name}"
 
@@ -350,3 +353,20 @@ def test_in_another_pass_folder_only_the_bytes_prove(sorted_pass, held):  # noqa
     assert (refused.status_code, refused.json()["code"]) == (409, "pass_copy_changed")
     again(project, start=True)
     assert copies.issues(project)["folderChanged"] == 1
+
+
+def test_a_replaced_pass_folder_after_withdrawal_is_not_the_original_one(sorted_pass):  # noqa: F811
+    api, project, run, share, _, _, path = sorted_pass
+    photo = path.read_bytes()
+    (model_binding.folder(project, "model") / "weights.bin").write_bytes(b"other files")
+    copies.compare(project, again=True)
+    again(project)
+    held = path.parents[1] / REVIEW / path.name
+    assert held.read_bytes() == photo
+    path.parent.rename(share / "away")
+    path.parent.mkdir()
+    path.write_bytes(shade(12))
+    say(api, run, project, "NG")
+    assert path.read_bytes() == shade(12) and held.read_bytes() == photo
+    item, = copies.issues(project)["items"]
+    assert (item["state"], item["reason"]) == ("waiting", copies.NO_PROOF)

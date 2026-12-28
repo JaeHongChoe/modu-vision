@@ -228,3 +228,12 @@ test('운영 모델 유무와 관계없이 지정 사유와 단추가 긴 표와
     }
   }
 });
+
+test('사용 판단에서 운영 준비로 초점을 옮긴다', async ({ page }) => {
+  await page.goto('/p/recent-screw/result?fake=fast');
+  const jump = strip(page).getByRole('link', { name: '운영 준비로 이동' });
+  await jump.press('Enter');
+  const target = page.getByRole('heading', { name: '운영 준비' });
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport({ ratio: 1 });
+});

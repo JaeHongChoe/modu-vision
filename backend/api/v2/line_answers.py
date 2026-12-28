@@ -476,7 +476,7 @@ def schema(db):
 
 # What a scored photo says, without the answer that was made of it.
 _LATE = ("modelVerdict", "modelWouldPass", "prediction", "score", "regions", "alignment", "upright", "modelVersion",
-         "modelFingerprint", "policy", "policyVersion")
+         "modelFingerprint", "policy", "policyVersion", "photoPixels")
 
 
 def is_reject(scored):
@@ -549,7 +549,10 @@ def take(db, item):
         return False
     scored = _kept(row[0])
     db.execute("delete from mes.line_findings where decision=?", (item["decisionId"],))
-    return _add_late(item, scored)
+    if not _add_late(item, scored):
+        return False
+    carried.line_pixels(db, item, scored.get("linePixels"))   # as ``keep_reject`` does for a record that is there first
+    return True
 
 
 def finding_of(db, key):

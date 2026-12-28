@@ -169,6 +169,7 @@ function Run({
   const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
+  const files = useRef<HTMLDetailsElement>(null);
   const previousDefault = useRef(preferred);
   const filter = selectedFilter ?? (review === null ? preferred : previousDefault.current);
   useEffect(() => {
@@ -387,7 +388,21 @@ function Run({
 
       {!failedIntake && !receiving && (
         <>
-          <Summary run={run} unprocessed={unprocessed} />
+          <div className="run-summary">
+            <Summary run={run} unprocessed={unprocessed} />
+            <Button
+              size="sm"
+              onClick={() => {
+                const fold = files.current;
+                if (!fold) return;
+                fold.open = true;
+                fold.querySelector('summary')?.focus({ preventScroll: true });
+                fold.scrollIntoView({ block: 'start' });
+              }}
+            >
+              {RS.files}
+            </Button>
+          </div>
           {headline !== 'heldReject' && !!run.othersRejectCount && (
             <p className="small">{M.heldReject(run.othersRejectCount)}</p>
           )}
@@ -587,7 +602,7 @@ function Run({
           />
         </div>
       </details>
-      <details className="adv run-fold" open={!pendingStart && !emptyFolder}>
+      <details ref={files} className="adv run-fold" open={!pendingStart && !emptyFolder}>
         <summary>{RS.archiveSummary}</summary>
         <div className="body stack">
           <RunLifecycle projectId={project.id} run={run} />

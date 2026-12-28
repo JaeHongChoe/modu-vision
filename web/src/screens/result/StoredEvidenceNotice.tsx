@@ -1,4 +1,6 @@
 import { useRoutingForecast } from '../../api/routingForecast';
+import type { Project } from '../../api/types';
+import { neverOpens } from '../../domain/nextStep';
 
 /**
  * 저장 평가를 자동 합격의 근거로 쓸 수 없는 까닭: 검증 사진으로 측정했거나, 시험 불량이 모자라거나, 다른 판정 기준에서 측정했거나,
@@ -7,15 +9,16 @@ import { useRoutingForecast } from '../../api/routingForecast';
  */
 const SHOWN = ['validation_only', 'too_few', 'other_criterion', 'reevaluated'];
 
-export function StoredEvidenceNotice({
-  projectId,
-  modelId,
-}: {
-  projectId: string;
-  modelId: string | null;
-}) {
-  const answer = useRoutingForecast(projectId, modelId).data?.stored?.certification;
-  const notice = answer?.reason && SHOWN.includes(answer.reason) ? answer.notice : null;
+export function StoredEvidenceNotice({ project }: { project: Project }) {
+  const { data: forecast } = useRoutingForecast(
+    project.id,
+    project.activeModelId ?? project.latestModelId,
+  );
+  const answer = forecast?.stored?.certification;
+  const reason = answer?.reason;
+  const irrelevant =
+    neverOpens(forecast?.holdReason) && (reason === 'too_few' || reason === 'validation_only');
+  const notice = !irrelevant && reason && SHOWN.includes(reason) ? answer.notice : null;
   return (
     <>
       {notice && (

@@ -594,7 +594,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
     );
     if (forecast.auditPercent > 0)
       await expect(workload).toContainText(
-        '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 현장 확인 표본을 뽑지 않습니다.',
+        '운영 모델로 지정하지 않은 모델을 쓰는 비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
       );
   }
   const use = page.getByTestId('decision-strip').locator('[data-figure="use"]');

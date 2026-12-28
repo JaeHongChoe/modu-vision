@@ -117,6 +117,7 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         return answer({}, pretrained=pretrained)
     facts = result.get("evaluationFacts") or {}
     counts = {}
+    selection = None
     if task == "classification":
         split = result.get("split")
         counts = (validation.get({"test": "testCounts", "val": "counts"}.get(split)) or {})
@@ -130,9 +131,13 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         photos = result.get("photos") or []
         if photos and task in ("segmentation", "anomaly") and policy.get("reviewThreshold") is not None:
             split = "test" if any(p.get("split") == "test" for p in photos) else "val"
+            from .report_tables import rows_for_model
             if not rows or rows[0].get("split") != split:
-                from .report_tables import rows_for_model
                 rows, known = rows_for_model(project, None, dict(result, split=split), {}, {}, policy)
+            if split == "test":
+                selection, measured = rows_for_model(project, None, dict(result, split="val"), {}, {}, policy)
+                if not measured:
+                    selection = None
         threshold = policy.get("reviewThreshold")
 
         def own(row):
@@ -142,21 +147,45 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                 return anomaly.score_decision(row.get("score"), threshold, policy["defectThreshold"], suspended=False)
             return row.get("verdictAtThreshold")
 
-        calls = [(row.get("defective"), own(row)) for row in rows] if known else []
-        if calls and all(type(d) is bool and v in ("OK", "NG", "REVIEW") for d, v in calls):
-            counts = dict(total=len(calls), good=sum(not d for d, _ in calls), defects=sum(d for d, _ in calls),
-                          missed=calls.count((True, "OK")), rejected=calls.count((False, "NG")),
-                          reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
-        elif facts.get("missed"):
+        def measured_counts(part):
+            calls = [(row.get("defective"), own(row)) for row in part]
+            if not calls or not all(type(d) is bool and v in ("OK", "NG", "REVIEW") for d, v in calls):
+                return {}
+            return dict(total=len(calls), good=sum(not d for d, _ in calls), defects=sum(d for d, _ in calls),
+                        missed=calls.count((True, "OK")), rejected=calls.count((False, "NG")),
+                        reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
+
+        counts = measured_counts(rows) if known else {}
+        if not counts and facts.get("missed"):
             counts = dict(defects=facts.get("defects"), missed=facts["missed"])
-    return answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
-                  pretrained=pretrained, blocked=blocked)
+        if selection:
+            selection = measured_counts(selection)
+    use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
+                 pretrained=pretrained, blocked=blocked)
+    # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
+    if selection and selection.get("missed") and use["code"] != "not_usable":
+        other = answer(selection, sample=sample)
+        if other["code"] == "not_usable" or not use["missed"]:
+            return dict(other, sentence="검증 사진에서 확인한 결과입니다. " + other["sentence"])
+    return use
+
+
+def other_files(project, model_id, entry=None):
+    """An evaluation of different files says nothing about this model, even when a list has cached its answer."""
+    from . import model_binding, model_manifests, store
+    if not model_binding.other_files(project, model_id, entry):
+        return None
+    redo = model_manifests.can_reevaluate(project, entry if entry is not None else store.job_entry(project, model_id))
+    return dict(answer({}), sentence="저장된 평가는 현재 모델과 다른 파일로 진행했습니다.",
+                action="다시 평가하십시오." if redo else "다시 학습하십시오.")
 
 
 def display(project, state, model_id, result, policy, rows, known):
     from . import model_binding
     from .sample_project import sample_owner
 
+    if use := other_files(project, model_id):
+        return use
     from . import evaluation_orientation
     if model_binding.stopped(project, model_id, state) or not evaluation_orientation.stands(project, model_id):
         return None
@@ -172,6 +201,8 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
     if entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
         return None
     model = folder.name
+    if use := other_files(project, model, entry):
+        return use
     try:
         if project["task"] == "classification":
             from . import evaluation_orientation
@@ -198,6 +229,7 @@ class EvaluationSample(BaseModel):
     good: int
     defects: int
     minimum: int
+    passMinimum: int
 
 
 def evaluation_sample(project, state):
@@ -206,7 +238,7 @@ def evaluation_sample(project, state):
 
 def evaluation_plan(project, state):
     """Training and the photo page count the same eligible photos, including unsettled misses."""
-    from . import missed_evidence, splits
+    from . import designation, missed_evidence, splits
     from .errors import ApiV2Error
 
     task = project["task"]
@@ -221,4 +253,4 @@ def evaluation_plan(project, state):
         return empty
     sample = {}
     outlook = splits.held_out_outlook(task, state, sample=sample)
-    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED) if sample else None, heldOutOutlook=outlook)
+    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED, passMinimum=designation.minimum_defects(state)) if sample else None, heldOutOutlook=outlook)

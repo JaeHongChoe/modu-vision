@@ -195,7 +195,9 @@ test('위치 검출: 박스 없음 칸이 있고 판정 기준을 내리는 쪽�
     await page.goto('/p/recent-bracket/result?fake=fast');
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검출 모델은 박스의 확신도가 판정 기준 이상이면 불합격');
-    await expect(card(page)).toContainText('재검 수는 현장 확인 표본을 뽑기 전의 수치입니다.');
+    await expect(card(page)).toContainText(
+      '재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.',
+    );
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
     await expect(card(page).locator('g[data-bin="none"]')).toHaveCount(1);
     await expect(tile(page, 'missed')).toContainText('1장');

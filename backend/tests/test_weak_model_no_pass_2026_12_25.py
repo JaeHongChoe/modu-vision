@@ -89,16 +89,23 @@ def product(tmp_path, monkeypatch):
     with TestClient(team, base_url=ORIGIN) as api:
         api.headers.update(login(api, "admin"))
 
-        def build(task, scores):
+        def build(task, scores, *, beside=False):
             pid = create(api, "운영 모델", task)
             project = project_of(team.state.core, pid)
             evaluated(project, task, scores)
             base = f"/api/v2/projects/{pid}"
+            if beside:
+                # Before the upgrade a designation could be recorded without a stored evaluation.
+                from backend.engine import model_files
+                files = model_files.read(Path(project["models_dir"]) / MODEL)
+                with store.transaction(project) as state:
+                    model_binding.record(state, MODEL, dict(digest=files.digest, files=files.digests), "designation")
             api.get(f"{base}/models/{MODEL}/results").raise_for_status()   # the product evaluates and keeps it
             with_measured_files(project, MODEL)
-            files = model_binding.identity(project, MODEL)
-            with store.transaction(project) as state:
-                model_binding.record(state, MODEL, files, "designation")
+            if not beside:
+                files = model_binding.identity(project, MODEL)
+                with store.transaction(project) as state:
+                    model_binding.record(state, MODEL, files, "designation")
             return Doors(api, team, ORIGIN, project, base, inbox, out)
         yield build
         for item in api.get("/api/v2/projects").json().get("items", []):
@@ -110,7 +117,7 @@ def product(tmp_path, monkeypatch):
 
 
 def evaluated(project, task, scores):
-    """A finished training whose validation photos show one defect each, and five good ones."""
+    """Independent test photos show one defect each and five good ones. Validation uses separate files."""
     from backend.api.v2 import model_manifests
     from backend.engine import segmentation_runtime
 
@@ -118,17 +125,23 @@ def evaluated(project, task, scores):
     root.mkdir(parents=True)
     photos.mkdir(parents=True)
     listed = []
-    for i, score in enumerate([*scores, *[None] * 5]):
+    test = [*scores, *[None] * 5]
+    for i, score in enumerate([*test, .95, None]):
+        side = "test" if i < len(test) else "val"
         photo, truth = photos / f"{i}.png", photos / f"{i}.mask.png"
-        Image.new("RGB", (32, 32), COLOURS[score]).save(photo)
+        image = Image.new("RGB", (32, 32), COLOURS[score])
+        image.putpixel((0, 0), (i, i, i))
+        image.save(photo)
         marked = np.zeros((32, 32), np.uint8)
         if score:
             marked[2:12, 2:12] = 1
         Image.fromarray(marked).save(truth)
-        listed.append([str(photo), [[2, 2, 12, 12, 0]] if score else [], "val", f"p{i}", photo.name]
-                      if task == "detection" else [str(photo), str(truth), "val", f"p{i}", photo.name])
+        listed.append([str(photo), [[2, 2, 12, 12, 0]] if score else [], side, f"p{i}", photo.name]
+                      if task == "detection" else [str(photo), str(truth), side, f"p{i}", photo.name])
     classes = ["scratch"] if task == "detection" else ["background", "scratch"]
     recipe = dict(rows=listed, classes=classes)
+    if task == "detection":
+        recipe.update(rows=listed[len(test):], heldOutRows=listed[:len(test)])
     (root / ("detector.onnx" if task == "detection" else "segmenter.onnx")).write_bytes(b"weights")
     (root / "getitune-input.json").write_text(json.dumps(recipe))
     (root / "model_meta.json").write_text(json.dumps(dict(
@@ -147,7 +160,7 @@ def evaluated(project, task, scores):
     digest = model_manifests.freeze(project, dict(photos=originals, labels=classes), {})
     with store.transaction(project) as state:
         store.add_job(state, MODEL, "training", last_state="done", signature="s", manifestDigest=digest,
-                      splitCounts=dict(val=len(listed), test=0))
+                      splitCounts=dict(val=len(listed) - len(test), test=len(test)))
         state.update(fieldAuditPercent=0, secondCheckPercent=0, activeModelId=MODEL, designationHistory=[dict(
             id="1", at="2026-12-01T00:00:00+00:00", actor="local", origin="designation", modelId=MODEL,
             previousModelId=None)])
@@ -347,3 +360,54 @@ def test_home_asks_for_the_model_at_the_threshold_in_force(product):
     doors.raised()
     state = store.read_state(doors.project)
     assert model_action(doors.project, state, MODEL, MODEL, MODEL) == "retrain_model"
+
+
+def test_other_files_do_not_speak_for_either_split(product):
+    doors = product("detection", WEAK)
+    doors.raised()
+    assert localization_gate.recorded_refusal(doors.project, MODEL, dict(review_threshold=RAISED))
+    root = Path(doors.project["models_dir"]) / MODEL
+    (root / "detector.onnx").write_bytes(b"other")
+    assert model_binding.other_files(doors.project, MODEL)
+    assert localization_gate.recorded_refusal(doors.project, MODEL, dict(review_threshold=RAISED)) is None
+    assert doors.gate()["reason"] == localization_gate.MISSING
+    assert designation.stored_pass_facts(doors.project, store.metadata(doors.project)[0], MODEL) is None
+    item, = doors.api.get(doors.base + "/models").raise_for_status().json()["items"]
+    assert item["modelUse"]["name"] == "평가 미측정"
+    assert item["inspectionRefusal"] is None
+    home, = doors.api.get("/api/v2/home").raise_for_status().json()["items"]
+    assert home["nextAction"] == "review_model"
+
+
+def test_beside_evaluation_keeps_test_and_validation(product):
+    from backend.api.v2 import evaluation_jobs
+    from backend.engine import model_files
+    from backend.engine.getitune_detection import Detector
+
+    doors = product("detection", GOOD, beside=True)
+    project = doors.project
+    assert not (Path(project["models_dir"]) / MODEL / "detection_evaluation.json").exists()
+    saved = evaluation_jobs.kept(project, MODEL, .5)
+    assert saved["split"] == "test" and saved["photosWithMatchedDefect"] == 40
+    assert saved["validation"]["photosWithMatchedDefect"] == 1
+    with model_files.using(model_binding.load(project, MODEL)):
+        assert Detector(project, MODEL).saved_evaluation() == saved
+        assert localization_gate.stored_counts(project, MODEL, {}) == saved
+    assert doors.gate()["reason"] == "miss_bound_exceeded"
+
+
+def test_damaged_independent_scores_are_not_a_weak_model(product):
+    doors = product("detection", GOOD)
+    path = Path(doors.project["models_dir"]) / MODEL / "detection_evaluation.json"
+    saved = json.loads(path.read_text())
+    assert saved["split"] == "test" and saved["validation"]["split"] == "val"
+    config = doors.gate()["fieldConfig"]
+    saved["testScores"][0] = "damaged"
+    path.write_text(json.dumps(saved))
+    assert localization_gate.with_refusal(doors.project, config)["baseReason"] == localization_gate.MISSING
+    assert localization_gate.recorded_refusal(doors.project, MODEL)["reason"] == "evaluation_unreadable"
+    assert designation.stored_pass_facts(doors.project, store.metadata(doors.project)[0], MODEL) is None
+    item, = doors.api.get(doors.base + "/models").raise_for_status().json()["items"]
+    assert item["inspectionRefusal"]["reason"] == "evaluation_unreadable"
+    home, = doors.api.get("/api/v2/home").raise_for_status().json()["items"]
+    assert home["nextAction"] == "review_model"

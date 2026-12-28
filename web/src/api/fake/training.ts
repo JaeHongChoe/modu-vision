@@ -507,6 +507,7 @@ export class FakeTraining {
     const r = this.rec(projectId);
     return {
       items: r.items.map((i) => {
+        const search = i.searchId ? r.searches.get(i.searchId)?.job : null;
         const v = this.metrics(i.id);
         const saved = this.savedValidation.get(i.id);
         const counts = saved
@@ -516,14 +517,11 @@ export class FakeTraining {
           id: i.id,
           displayName: this.nameOf(projectId, i.id),
           model: i.model,
-          speed:
-            i.searchId &&
-            r.searches.get(i.searchId)?.job.automatic &&
-            r.searches.get(i.searchId)?.job.selectedModelId === i.id
-              ? r.searches.get(i.searchId)?.job.maxRuns === 4
-                ? 'precise'
-                : 'normal'
-              : i.speed,
+          speed: !i.searchId
+            ? i.speed
+            : search?.automatic && !search.singleReason
+              ? ({ 1: 'fast', 2: 'normal', 4: 'precise' }[search.maxRuns] ?? null)
+              : null,
           createdAt: i.createdAt,
           splitDigest: i.splitDigest,
           warmStart: i.warmStart,

@@ -239,7 +239,7 @@ describe('결과 화면 예측의 단서', () => {
       expect(renderFigure({ split: 'test', goodRejected: 3 }, dialog)).toContain(
         '시험 양품 16장 중 3장이 불합격 후보',
       );
-      expect(renderFigure({ goodRejected: 0 }, dialog)).not.toContain('불합격 후보');
+      expect(renderFigure({ goodRejected: 0 }, dialog)).not.toContain('검증 양품 16장');
       expect(renderFigure({}, dialog, true)).not.toContain('양품 16장');
     }
   });

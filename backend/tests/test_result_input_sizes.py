@@ -32,7 +32,11 @@ def test_strength_of_kept_candidate(runs, expected):
     child = dict(speed="fast")
     search = dict(automatic=True, maxRuns=runs, selectedModelId="kept")
     assert recorded_strength(child, search, "kept") == expected
-    assert recorded_strength(child, search, "other") == "fast"
+    assert recorded_strength(child, search, "other") == expected
+    assert recorded_strength(child, dict(automatic=True), "other") is None
+    assert recorded_strength(child, dict(automatic=False), "other") is None
+    assert recorded_strength(dict(child, searchId="missing"), None, "other") is None
+    assert recorded_strength(child, None, "direct") == "fast"
     assert recorded_strength({}, None, "unknown") is None
 
 

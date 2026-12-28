@@ -381,6 +381,10 @@ def test_warning_levels_and_defaults(line, monkeypatch):
     size = len(png(44))
     monkeypatch.setattr(line_originals, "limit_bytes", lambda *_, **__: int(size * 2.3))
     assert line.status()["level"] == "near"       # full of photos that may go
+    assert line.status()["daysToLimit"] is None
+    with line_originals._index(store.v2_dir(line.project)) as db:
+        db.execute("update uses set at=at-? where id=?", (DAY, first["decisionId"]))
+    assert line.status()["daysToLimit"] == 0
     assert line.decide(first, None, 1).status_code == 200
     waiting = line.send(png(46))
     assert line.original(waiting)["state"] == "kept"
@@ -738,3 +742,28 @@ def test_line_page_checks_the_histories_of_one_page_and_its_cursor(line, monkeyp
     page = line.api.get(line.base + "/field/line-photos", params={"limit": 1}).raise_for_status().json()
     assert page["nextCursor"] == ids[-1]
     assert set(seen) == set(ids[-2:])
+
+
+def test_days_to_line_limit_counts_arrivals_even_after_removal(tmp_path):
+    now = 3 * DAY
+    estimate = line_originals._days_to_limit
+    assert estimate(None, 600, now) is None
+    with line_originals._index(tmp_path, create=True) as db:
+        assert estimate(db, 600, now) is None
+
+        def photo(key, size, at, group, state="kept"):
+            db.execute("insert into photos values(?,?,?,?,?,?)", (key, size, at, state, now, group))
+            line_originals._note(db, key, key, at, None, group)
+
+        photo("review", 100, now - 3600, line_originals.REVIEW)
+        assert estimate(db, 600, now) is None
+        photo("older", 999, now - DAY - 1, line_originals.REVIEW)
+        assert estimate(db, 600, now) == 6
+        photo("removed", 200, now - 60, line_originals.PASSES, "space")
+        line_originals._note(db, "refusal", "older", now, "limit_reached", line_originals.REVIEW)
+        assert estimate(db, 600, now) == 2
+        assert estimate(db, 900, now) == 3
+        assert estimate(db, 300, now) == 1
+        assert estimate(db, 299, now) == 0
+        assert estimate(db, -1, now) == 0
+        assert estimate(db, 600, now + DAY) is None

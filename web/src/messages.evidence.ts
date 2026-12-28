@@ -5,7 +5,7 @@ import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
 import { labelRequired } from './messages.evalcharts';
-import { classReview, rotatedPassNotOffered } from './messages.routing';
+import { classReview, rotatedPassNotOffered, routing } from './messages.routing';
 
 /**
  * 자동 합격의 근거와 그 결과(사람 확인), 목표 미검률 설정. 어조는 합니다체.
@@ -126,7 +126,8 @@ export const evidence = {
     const missed = s.missedLocations
       ? ` · 위치를 찾지 못한 불량 사진 ${ko(s.missedLocations)}장`
       : '';
-    return `${errors}${count}${missed}. 불량 사진을 먼저 보강하십시오. 다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.`;
+    const excluded = s.split === 'val' && s.defects ? ` ${routing.validationExcluded}` : '';
+    return `${errors}${count}${missed}.${excluded} 불량 사진을 먼저 보강하십시오. 다시 학습하면 새 모델의 현장 근거는 처음부터 모읍니다.`;
   },
   goodOnlyFirst:
     '검사 결과에서 불량 사진을 찾으면 추가하고 다시 학습하십시오. 현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.',

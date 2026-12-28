@@ -98,8 +98,6 @@ test('이상 영역: 합격이 쉬워지는 기준은 늘어나는 합격 후보
 
 test('모델 비교 표의 이름 칸은 도우미를 연 1366 화면에서도 제 폭을 지킨다', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
-  // 도우미 창은 고른 적이 없으면 닫힌 채로 시작한다. 이 검사는 창을 연 좁은 본문을 잰다.
-  await page.addInitScript(() => localStorage.setItem('mv-assistant-open', '1'));
   await page.goto('/p/recent-screw/operate/model?fake=fast');
   const picks = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await picks.first().check();
@@ -107,6 +105,7 @@ test('모델 비교 표의 이름 칸은 도우미를 연 1366 화면에서도 �
   await page.getByRole('button', { name: '선택한 모델 비교' }).press('Enter');
   const name = page.locator('.comparison-summary tbody th').first();
   await expect(name).toBeVisible();
+  await page.locator('.assistant-toggle').click();
   await expect(page.getByRole('textbox', { name: '도우미에게 요청' })).toBeVisible();
   const em = await name.evaluate(
     (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize),

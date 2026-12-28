@@ -103,14 +103,22 @@ class Detector:
     def evaluation_file(self, override=None):
         """Where the evaluation at this cut-off is kept."""
         from backend.api.v2.verdict import detection_threshold
-        changed = detection_threshold(self.meta, override) != detection_threshold(self.meta)
-        return self.root / ("detection_evaluation_override.json" if changed else "detection_evaluation.json")
+        return self._evaluation_path(detection_threshold(self.meta, override))
 
     def identity(self):
         """What a measurement of this detector speaks for: the files that judge a photo (``model_files``), without the
         evaluation itself, and the photo list its training froze. None when it cannot be said."""
+        from backend.api.v2 import listed_files
+        from backend.api.v2.errors import NotKnownYet
         files = self.files or model_files.bundle(self.root)
-        found = files.digests if files is not None else model_files.digests(self.root)
+        if files is not None:
+            found = files.digests
+        elif listed_files.active():
+            found = listed_files.digests(self.root)
+            if found is None and listed_files.awaited(self.root):
+                raise NotKnownYet(None)
+        else:
+            found = model_files.digests(self.root)
         if found is None:
             return None
         judging = {name: digest for name, digest in found.items()
@@ -128,12 +136,9 @@ class Detector:
         """The stored evaluation at this cutoff on the photos the training kept apart for it, or None.
 
         The one at the model's own threshold is a file of the model: it comes from the files in force."""
+        from backend.api.v2 import stored_results
         path = self._evaluation_path(cutoff)
-        if path.name == OWN_EVALUATION:
-            text = model_files.stored(path)
-        else:
-            text = path.read_text(encoding="utf-8") if path.is_file() else None
-        saved = json.loads(text) if text is not None else {}
+        saved = stored_results.file(self.project, self.root.name, path.name) or {}
         same = (saved.get("inclusiveCutoff") and saved.get("confidenceThreshold") == cutoff
                 and (saved.get("split") == "test" or not self._recipe().get("heldOutRows")))
         return saved if same else None
@@ -143,8 +148,9 @@ class Detector:
 
         It asks what the evaluation is worth, not whether a pass may leave: that is ``model_binding.pass_stop``.
         Models of earlier versions carry no identity there and are taken as they are."""
-        text = model_files.stored(self.root / OWN_EVALUATION)
-        trained = json.loads(text).get("measuredWith") if text is not None else None
+        from backend.api.v2 import stored_results
+        saved = stored_results.file(self.project, self.root.name, OWN_EVALUATION)
+        trained = (saved or {}).get("measuredWith")
         return trained is None or model_files.same(trained, self.identity())
 
     def measurement(self):
@@ -153,7 +159,8 @@ class Detector:
         path = self.root / OTHER_EVALUATION
         if path.is_symlink() or not path.is_file():
             return None
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        from backend.api.v2 import stored_results
+        saved = stored_results.file(self.project, self.root.name, OTHER_EVALUATION) or {}
         return _digest(saved) if model_files.same(saved.get("measuredWith"), self.identity()) else None
 
     def _usable(self, saved, *, shown=False):
@@ -197,9 +204,9 @@ class Detector:
         stored = self.root / OWN_EVALUATION
         files = model_files.bundle(self.root)
         if files is not None:
-            if own:
-                # Nothing that was evaluated counts as nothing found: it opens no pass.
-                return self._read_evaluation(cutoff) or dict(
+            if own or OWN_EVALUATION not in files.digests:
+                # An older designation without a file uses only an evaluation of these bytes, at either cutoff.
+                return (self._read_evaluation(cutoff) if own else None) or evaluation_jobs.kept(self.project, self.root.name, cutoff) or dict(
                     countsComplete=False, confidenceThreshold=cutoff, inclusiveCutoff=True, perClass={})
             if kept := model_binding.threshold_evaluation(self.project, self.root.name, cutoff, self, files):
                 return kept
@@ -208,21 +215,24 @@ class Detector:
 
         def beside():
             """Whether the evaluation must not become a file of the model."""
-            return own and not finish and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
+            return not finish and not stored.is_file() and model_binding.recorded(store.metadata(self.project)[0], self.root.name)
 
         def have():
+            if beside():
+                return evaluation_jobs.kept(self.project, self.root.name, cutoff)
             saved = self._read_evaluation(cutoff)
             if saved and (own or self._usable(saved, shown=True)):
                 return saved
-            return evaluation_jobs.kept(self.project, self.root.name, cutoff) if beside() else None
+            return None
 
         def make():
             detector, noted = self, None
             if beside():
                 noted = evaluation_jobs.basis(self.project, self.root.name)
                 detector = Detector(self.project, self.root.name)   # its files are read after ``noted``
-            if beside():
                 result = detector.evaluate(cutoff)
+                if not own:
+                    self._write(path, result, None, lambda: None)
                 evaluation_jobs.keep(self.project, self.root.name, cutoff, result, noted)
                 return result
             with model_files.measuring(self.root, path.name) if own else nullcontext(lambda: None) as written:

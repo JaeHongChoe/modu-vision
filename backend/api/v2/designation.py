@@ -1062,11 +1062,16 @@ def _preview(request, project, model_id):
     if warning is None and model_binding.in_doubt(files):
         warning = "evaluation_other_files" if files["status"] == "other" else "evaluation_files_unrecorded"
     mode = classification_mode(project, model_id, state)
-    if warning is None and mode != "sorting" and project["task"] == "classification" and candidate_results:
+    if warning is None and mode != "sorting" and project["task"] in model_binding.EVALUATED_TASKS and candidate_results:
         # Ask exactly what the first card asks, reusing the evaluation already read for this preview.
         from .report_tables import model_rows
-        result, *_ = model_rows(request, project, model_id, recorded_result=candidate_results[0])
-        if (result.get("modelUse") or {}).get("code") == "not_usable":
+        result, _, _, policy, rows, known = model_rows(request, project, model_id, recorded_result=candidate_results[0])
+        use = result.get("modelUse")
+        if not use and (policy.get("regionMismatch") or policy.get("regionHold")):
+            # The rows are of the evaluated region. A later change holds passes but cannot remove a reason to ask.
+            from .model_use import display
+            use = display(project, state, model_id, result, dict(policy, regionMismatch=None, regionHold=None), rows, known)
+        if (use or {}).get("code") == "not_usable":
             warning = "classification_not_usable"
     hold = None
     if mode != "sorting" and project["task"] in ("classification", "detection", "segmentation", "anomaly"):

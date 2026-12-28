@@ -207,13 +207,19 @@ test('사람을 기다리는 라인 사진이 한도를 채우면 운영 현황�
     name: '라인 사진 한도 알림',
     task: 'classification',
   });
-  // 1 GiB 이상을 실제로 채우는 대신 서버의 현황 응답에서 단계만 바꾼다.
+  // 1 GiB 이상을 실제로 채우는 대신 서버의 현황 응답에서 단계와 예상 기간을 바꾼다.
   let level = 'full';
   await page.route(`**/projects/${id}/line-originals`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({
       response,
-      json: { ...(await response.json()), level, waitingPhotos: null, waitingBytes: null },
+      json: {
+        ...(await response.json()),
+        level,
+        daysToLimit: level === 'near' ? 3 : 0,
+        waitingPhotos: null,
+        waitingBytes: null,
+      },
     });
   });
   const title = '라인 사진 보관 한도에 도달해 새 사진을 보관하지 못합니다';
@@ -229,6 +235,9 @@ test('사람을 기다리는 라인 사진이 한도를 채우면 운영 현황�
   for (level of ['near', 'filling', 'disk_low']) {
     await page.reload();
     await expect(card.locator('.warn').first()).toBeVisible();
+    if (level === 'near') await expect(card).toContainText('지금 속도로 약 3일');
+    if (level === 'filling') await expect(card).toContainText('하루 안에 한도에 도달합니다.');
+    if (level === 'disk_low') await expect(card).not.toContainText('하루 안에');
     await capture(page, 'storage-' + level.replace('_', '-'), card);
   }
 });

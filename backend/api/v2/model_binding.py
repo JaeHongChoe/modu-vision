@@ -31,7 +31,7 @@ from typing import Literal, NamedTuple
 from pydantic import BaseModel
 
 from backend.engine import model_files
-from . import photo_pages, store
+from . import listed_files, photo_pages, store
 from .errors import ApiV2Error
 
 KEY = "modelFiles"
@@ -181,9 +181,10 @@ def _measurement(project, model_id):
     if project["task"] != "detection":
         return {}
     from backend.engine.getitune_detection import Detector
+    from . import stored_results
     try:
         digest = Detector(project, model_id).measurement()
-    except (OSError, ValueError):
+    except (OSError, ValueError, stored_results.Unread):
         return {}
     return dict(measurement=digest) if digest else {}
 
@@ -191,6 +192,8 @@ def _measurement(project, model_id):
 def fingerprint(project, model_id):
     """The identity of a model as its files are now (``model_files.fingerprint``), or None when it cannot be said.
     Reads only: it neither designates, nor finishes an evaluation, nor notes a difference in the project record."""
+    if listed_files.active():
+        return model_files.digest_of(listed_files.digests(folder(project, model_id)) or {})
     return model_files.fingerprint(folder(project, model_id))
 
 
@@ -236,21 +239,40 @@ def evaluation_files(project, model_id, entry, present=None):
     the files in force for the photo or the request, otherwise the folder. Reads only. Files that cannot be read now are
     not the ones that were measured."""
     root = folder(project, model_id)
+    from . import stored_results
+    entry = stored_results.row(project, model_id, entry)
+    evaluation, noted = entry.get("evaluation") or {}, entry.get(NOTED)
+    if not (evaluation.get(EVALUATED) if EVALUATED in evaluation else noted):
+        return EvaluationFiles(None)
     if present is None:
         held = model_files.bundle(root)
-        present = model_files.digests(root) if held is None else held.digests
-    evaluation, noted = entry.get("evaluation") or {}, entry.get(NOTED)
+        if held is not None:
+            present = held.digests
+        elif listed_files.active():
+            at = evaluation.get("evaluatedAt") if EVALUATED in evaluation else noted.get("at")
+            present = listed_files.digests(root, at, (noted or {}).get("files"))
+            if present is None:
+                return EvaluationFiles(None)
+        else:
+            present = model_files.digests(root)
     if EVALUATED in evaluation:  # a whole-photo classifier says it by itself
         own = evaluation[EVALUATED]
-        if not own:
-            return EvaluationFiles(None)
         return EvaluationFiles(bool(present) and own == model_files.digest_of(present), "evaluation",
                                evaluation.get("evaluatedAt"))
-    if not noted:
-        return EvaluationFiles(None)
     kept = model_files.measured(root)  # an evaluation that was made after the note names its own files
     same = model_files.agree(noted["files"], present) and (kept is None or model_files.agree(kept, present))
     return EvaluationFiles(same, noted["origin"], noted["at"])
+
+
+def other_files(project, model_id, entry=None):
+    """Only a known difference invalidates an otherwise usable earlier result."""
+    if project.get("task") not in EVALUATED_TASKS or not project.get("models_dir"):
+        return False
+    if entry is None:
+        if not project.get("project_dir") or not (store.v2_dir(project) / "catalog.sqlite").is_file():
+            return False  # No job record for an evaluation kept only in the model folder.
+        entry = store.job_entry(project, model_id)
+    return evaluation_files(project, model_id, entry).same is False
 
 
 class EvaluationFilesNotice(BaseModel):
@@ -270,10 +292,12 @@ def evaluation_notice(project, model_id, entry, present=None):
     """None when the evaluation is known to have measured the files that the model has now."""
     from . import model_manifests
 
-    if project["task"] not in EVALUATED_TASKS or entry.get("deletedAt"):
+    if listed_files.active() or project["task"] not in EVALUATED_TASKS or entry.get("deletedAt"):
         return None
     if present is None:
         present = model_files.digests(folder(project, model_id))
+    from . import stored_results
+    entry = stored_results.row(project, model_id, entry)
     found = evaluation_files(project, model_id, entry, present)
     if found.same and found.origin != "upgrade":
         return None
@@ -319,7 +343,7 @@ def note_earlier(project):
     if store.metadata(project)[0].get(NOTED_ONCE):
         return False
     with photo_pages.connection(project) as db:
-        names = [name for name, body in db.execute("select id,body from jobs") if _unnoted(json.loads(body))]
+        names = [name for name, body in db.execute("select id,body from jobs") if _unnoted(project, name, json.loads(body))]
     if project["task"] not in EVALUATED_TASKS:
         names = []
     found = {name: model_files.digests(folder(project, name)) for name in names}  # a while for large models: no lock
@@ -333,7 +357,7 @@ def note_earlier(project):
             entry = json.loads(row[0]) if row else {}
             operating = recorded(meta, name)
             files = operating["files"] if operating else files
-            if files and _unnoted(entry):
+            if files and _unnoted(project, name, entry):
                 entry[NOTED] = dict(files=files, origin="upgrade", at=now)
                 db.execute("update jobs set body=? where id=?", (json.dumps(entry), name))
         meta[NOTED_ONCE] = now
@@ -341,10 +365,14 @@ def note_earlier(project):
     return True
 
 
-def _unnoted(entry):
+def _unnoted(project, model_id, entry):
     """A finished model whose record does not say which files its stored evaluation measured."""
-    return bool(entry.get("kind") == "training" and entry.get("last_state") == "done" and not entry.get("deletedAt")
-                and not entry.get(NOTED) and EVALUATED not in (entry.get("evaluation") or {}))
+    from . import stored_results
+    if (entry.get("kind") != "training" or entry.get("last_state") != "done" or entry.get("deletedAt")
+            or entry.get(NOTED)):
+        return False
+    checked = stored_results.row(project, model_id, entry)
+    return "evaluation" not in checked.damaged and EVALUATED not in (checked.get("evaluation") or {})
 
 
 def pass_stop(state, record, current):

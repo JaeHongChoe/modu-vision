@@ -458,6 +458,7 @@ export const data = {
     '양품 폴더는 따로 선택해 전체를 양품으로 지정하십시오. 해당 사진은 불량 없음으로 확인됩니다. LabelMe 파일이 있으면 이름표를 미리 보고 가져옵니다.',
   confirmImport: '가져오기',
   importAllGood: '이 사진 전체를 양품으로 가져오기',
+  normalNeeded: '양품/불량 분류 · 양품 이름표 지정 필요',
   normalPending: '양품 이름표 저장 중',
   classificationConflict: (count: number, changed: boolean, label?: string) =>
     `${changed ? '다른 편집자가 사진을 수정했습니다. ' : ''}보관한 변경 사항 · 사진 ${num(count)}장 · ${label ? `‘${label}’ 지정` : '이름표 지우기'}`,
@@ -549,6 +550,8 @@ export const upload = {
 } as const;
 
 export const board = {
+  checkDuplicates: '중복 확인',
+  duplicateCount: (n: number) => `중복 ${num(n)}쌍`,
   markedNone: (position: number) => `${num(position)}번 사진을 불량 없음으로 표시했습니다.`,
   moved: (n: number, name: string) => `이름표 변경 완료 · ${name} · 사진 ${num(n)}장`,
   movedUnlabeled: (n: number) => `${num(n)}장의 이름표를 해제했습니다.`,
@@ -627,8 +630,7 @@ export const board = {
   normalUnset: '지정하지 않으면 모델이 판단한 이름표만 표시되며 합격 / 불합격은 표시되지 않습니다.',
   /** 학습 전에 한 번 묻는다 (양품/불량 분류인데 양품 이름표가 없을 때) */
   normalAsk: '어느 이름표가 양품입니까?',
-  normalAskRest:
-    '나머지 이름표는 모두 불량으로 봅니다. 종류만 분류하면 합격과 불합격을 판정하지 않습니다.',
+  normalAskRest: '나머지 이름표는 모두 불량으로 봅니다.',
   /** 이름이 양품처럼 보이는 이름표가 하나일 때의 제안. 확인하기 전에는 저장하지 않는다 */
   normalSuggest: (name: string) =>
     `이름으로 보아 ‘${name}’${particle(name, '을/를')} 제안합니다. 사진이 양품인지 확인한 뒤 누르십시오.`,
@@ -637,7 +639,8 @@ export const board = {
     '그사이 이름표나 설정이 바뀌어 저장하지 않았습니다. 지금의 이름표와 사진 수를 보고 다시 고르십시오.',
   normalAskPick: '이름표 선택',
   normalAskSave: '양품으로 지정',
-  normalAskKinds: '종류만 분류',
+  normalAskKinds: '종류 분류로 변경…',
+  changeToKinds: '종류만 분류하도록 변경합니다. 새 검사에서는 합격과 불합격을 판정하지 않습니다.',
   normalAsked: (name: string, others: string[]) =>
     `양품은 ‘${name}’, 불량은 ${
       others.length > 4
@@ -1057,7 +1060,7 @@ export const result = {
   wrongTitle: '오판정 사진',
   openWrong: '사진 열기',
   missedBasis: (split: string, line: string) =>
-    `${split === 'test' ? '시험' : '검증'} 불량 · 자동 합격 보류 전 · ${line}`,
+    `${split === 'test' ? '시험' : '검증'} 불량 · 합격 후보를 재검으로 보내기 전의 판정 · ${line}`,
   wrongLead: '정답과 모델 판정을 한 문장으로 표시합니다. 사진을 누르면 크게 볼 수 있습니다.',
   noWrong: '평가한 사진을 모두 맞혔습니다.',
   noWrongOriginal: (scope: string) =>
@@ -3782,7 +3785,9 @@ export const training = {
   candidateTagNote:
     '자동 학습 또는 후보 시험으로 만든 모델입니다. 기록된 평가에서 검증 및 시험 결과를 구별하십시오.',
   hideCandidates: '다른 후보 숨기기',
-  keepSelected: '운영 모델과 자동 학습에서 선택한 모델, 비교에 넣은 모델은 남습니다.',
+  previousOperating: '직전 운영 모델',
+  keepSelected:
+    '운영 모델과 자동 학습에서 선택한 모델, 직전 운영 모델, 비교에 넣은 모델은 남습니다.',
   candidatesHidden: (n: number) => `후보 모델 ${num(n)}개를 숨겼습니다.`,
   metricUnmeasured: '놓친 불량 미측정',
   metricSorting: '학습 당시 종류 분류',
@@ -3914,6 +3919,8 @@ export const training = {
   searchRunning: '후보 시험 진행 중',
   searchStopping: '후보 시험을 중지하는 중',
   searchDone: '후보 시험을 마쳤습니다',
+  previousTraining: (photos: number | null) =>
+    photos == null ? '이전 학습' : `이전 학습 · 사진 ${num(photos)}장`,
   automaticDone: '학습을 마쳤습니다',
   candidateBaseline: '기본 설정',
   candidateSynthesis: (target?: string | null) =>

@@ -1472,7 +1472,7 @@ export function DetectionEditor({
                 ? training.readyNote
                 : (readiness.reason ?? M.ready(doneN))}
           {readiness.ready && training.operate && !training.active && (
-            <PhotoEvaluationNote projectId={projectId} dataset={dataset} />
+            <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}
         </div>
         <NextTrainingButton

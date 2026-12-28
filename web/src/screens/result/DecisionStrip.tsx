@@ -15,7 +15,7 @@ import { missCounts as C } from '../../messages';
 import { record } from '../../messages.record';
 import { classReview } from '../../messages.routing';
 import { region } from '../../messages.region';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
 import { operation } from '../../messages.operation';
@@ -87,6 +87,7 @@ export function DecisionStrip({
             : pretraining === 'server_disabled'
               ? D.afterSettings
               : W.next.pretrainedOff;
+  const pinned = useNamedModel();
   const { canCompare } = useResultModel(project);
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
   const query = useRoutingForecast(project.id, modelId);
@@ -160,7 +161,14 @@ export function DecisionStrip({
     <section className="decision" aria-label={D.label} data-testid="decision-strip">
       <div className={classification ? 'decision-cards has-classification' : 'decision-cards'}>
         <div className={`decision-card is-${tone}`} data-figure="use">
-          <span className="decision-q">{D.use}</span>
+          <div className="row decision-q">
+            {D.use}
+            {!pinned && (
+              <a className="link" href="#operating-preparation">
+                {D.prepare}
+              </a>
+            )}
+          </div>
           <strong className="decision-verdict" data-model-use={use?.code} data-verdict={verdict}>
             {first
               ? first

@@ -48,7 +48,9 @@ it('모델에 현재 양품 이름표가 없으면 첫 카드와 점수 분포 �
 });
 
 it('운영 준비에서 지정할 수 있어도 모든 사진을 사람이 확인하는 까닭을 알린다', () => {
-  const readiness = result('normal_label_changed', '새 양품').split('운영 준비')[1];
+  const readiness = result('normal_label_changed', '새 양품').split(
+    'id="operating-preparation"',
+  )[1];
   expect(readiness).toContain('운영 모델로 지정할 수 있습니다');
   expect(readiness).toContain('현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다');
 });

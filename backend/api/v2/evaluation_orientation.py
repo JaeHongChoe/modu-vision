@@ -43,7 +43,7 @@ from pydantic import BaseModel
 
 from backend.engine.checkpoint_paths import trusted_job_dir
 
-from . import store
+from . import store, stored_results
 from .errors import ApiV2Error
 
 KEY = "evaluationOrientation"
@@ -135,14 +135,14 @@ def _pending(entry, root):
 
 def _learned_as_stored(entry, root):
     """Whether this model's engine read the training photos without their orientation."""
-    from . import model_manifests
+    from . import model_description, model_manifests
 
     if entry.get(model_manifests.PIXELS) == model_manifests.UPRIGHT or root is None:
         return False
     if (root / "best_model.pt").is_file():  # The earlier torch engine.
         return True
     path = root / "model_meta.json"
-    return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("engine") == "frozen_classifier"
+    return path.is_file() and model_description.file(path).get("engine") == "frozen_classifier"
 
 
 def _answers(project, model_id, entry):
@@ -161,7 +161,10 @@ def stands(project, model_id, entry=None):
     if project.get("task") != "classification":
         return True
     try:
-        return all(_answers(project, model_id, store.job_entry(project, model_id) if entry is None else entry))
+        entry = stored_results.row(project, model_id, entry)
+        if "training" in stored_results.kinds(entry.damaged):
+            return False
+        return all(_answers(project, model_id, entry))
     except (ApiV2Error, OSError, ValueError, AttributeError, TypeError):
         return False
 
@@ -289,7 +292,7 @@ def _examine(project, entry, root, looks):
             wanted |= cohort
             unread += 0 if cohort else max(1, evaluation.get("total") or 0)
     if scores_pending:
-        scores = json.loads((root / "validation_scores.json").read_text(encoding="utf-8"))
+        scores = stored_results.file(project, root.name, "validation_scores.json")
         cohort = {pid for pid, photo in photos.items() if photo.get("split") == "val"}
         wanted |= cohort
         # Without a frozen record it is unknown which photos these scores came from.
@@ -364,7 +367,9 @@ def _settled(project, model_id, entry):
 
 def check(project, model_id, *, looks=None):
     """Read this model's evaluation and training photos and keep the answer with the model. True: it is settled."""
-    entry = store.job_entry(project, model_id)
+    entry = stored_results.row(project, model_id)
+    if "training" in stored_results.kinds(entry.damaged):
+        return False
     try:
         if _settled(project, model_id, entry):
             return True
@@ -383,7 +388,8 @@ def check(project, model_id, *, looks=None):
     if {key: kept.get(key) for key in record} != record:
         with store.edit_job(project, model_id) as current:
             # An evaluation saved meanwhile asks for its own check.
-            if _evaluated_at(current) == record["evaluatedAt"]:
+            checked = stored_results.row(project, model_id, current)
+            if "training" not in stored_results.kinds(checked.damaged) and _evaluated_at(checked) == record["evaluatedAt"]:
                 current[KEY] = dict(record, checkedAt=datetime.now(timezone.utc).isoformat())
     return "unknown" not in (record["status"], (record.get("training") or {}).get("status"))
 
@@ -464,7 +470,8 @@ def _background():
                 from . import drift_reference
                 drift_reference.after_orientation(app, project)
         except Exception:
-            logging.getLogger(__name__).exception("The orientation of the photos of a project could not be checked")
+            logging.getLogger(__name__).exception("Photo orientation check failed for %s",
+                                                  Path(project["project_dir"]).name)
 
 
 def idle(timeout=None, *, drop=False):
@@ -485,8 +492,8 @@ def required(project, model_id, entry=None):
     current."""
     if project.get("task") != "classification":
         return None
-    entry = store.job_entry(project, model_id) if entry is None else entry
-    if _readable(project, model_id, entry)[0]:
+    entry = stored_results.row(project, model_id, entry)
+    if "training" in stored_results.kinds(entry.damaged) or _readable(project, model_id, entry)[0]:
         return None
     from . import model_manifests
 
@@ -534,8 +541,8 @@ def training(project, model_id, entry=None):
     """None, or what is known about turned training photos. Such a model needs a new training for automatic pass."""
     if project.get("task") != "classification":
         return None
-    entry = store.job_entry(project, model_id) if entry is None else entry
-    if _readable(project, model_id, entry)[1]:
+    entry = stored_results.row(project, model_id, entry)
+    if "training" in stored_results.kinds(entry.damaged) or _readable(project, model_id, entry)[1]:
         return None
     return _part((entry.get(KEY) or {}).get("training"), _training_count(entry))
 

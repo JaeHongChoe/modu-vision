@@ -2,7 +2,7 @@ import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
-import { Fragment, useCallback, useId, useRef, useState, type Ref } from 'react';
+import { Fragment, useCallback, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import {
@@ -65,7 +65,7 @@ import { operation as O } from '../../messages.operation';
 import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
-import { DesignationHistory } from '../operation/DesignationHistory';
+import { useDesignationHistory } from '../operation/DesignationHistory';
 import { operatePath } from '../operation/paths';
 import { timing as T } from '../../messages.timing';
 import { ModelTimingDetails, TimingCell } from './ModelTimingView';
@@ -117,10 +117,26 @@ export function ModelsPanel({
   const manualPick = manual?.key === location.key ? manual.ids : undefined;
   const setPicked = (ids: string[]) => setManual({ key: location.key, ids });
   const [open, setOpen] = useState<string | null>(null);
-  const [hideCandidates, setHideCandidates] = useState(false);
+  const history = useDesignationHistory({
+    projectId: project.id,
+    canDesignate: !project.access || !!project.access.canDesignate,
+  });
+  const key = `mv-hide-candidates:${project.id}`;
+  const [filter, setFilter] = useState<{ key: string; hide: boolean }>();
+  const hideCandidates = filter?.key === key ? filter.hide : savedFilter(key);
+  function setHideCandidates(hide: boolean) {
+    setFilter({ key, hide });
+    try {
+      sessionStorage.setItem(key, hide ? '1' : '0');
+    } catch {
+      // 저장소가 닫혀 있어도 현재 목록에서는 바꿀 수 있다.
+    }
+  }
   const filterHint = useId();
-  const all = models.data?.items ?? [];
   const active = models.data?.activeModelId ?? null;
+  // 이력이 오기 전에 직전 모델을 숨기거나 되돌리기 단추가 뒤늦게 끼어들지 않게 한다.
+  const waitingHistory = !!active && history.loading;
+  const all = waitingHistory ? [] : (models.data?.items ?? []);
   const limit = useFieldLimit(project, active);
   // 목록을 연 뒤 다른 사람이 다시 학습하거나 지정해도 비교할 두 모델은 바꾸지 않습니다.
   const [entry] = useState(() => ({
@@ -144,10 +160,14 @@ export function ModelsPanel({
   const selected = project.latestAutoModelId;
   // 운영·자동 학습에서 고른 모델이나 직접 비교에 넣은 모델은 후보를 숨겨도 남긴다.
   const isOtherCandidate = (m: ModelListItem) =>
-    m.searchId !== null && m.id !== active && m.id !== selected;
+    m.searchId !== null &&
+    m.id !== active &&
+    m.id !== selected &&
+    m.id !== history.previous &&
+    m.id !== history.active;
   const filtered = all.filter((m) => !isOtherCandidate(m) || picked.includes(m.id));
-  const candidateCount = all.length - filtered.length;
-  const items = hideCandidates ? filtered : all;
+  const candidateCount = active && active !== history.active ? 0 : all.length - filtered.length;
+  const items = hideCandidates && (!active || active === history.active) ? filtered : all;
   // 같은 분할 기록(digest)에 기호를 붙인다
   const groups = comparisonGroups(all);
   const comparableGroup = hasComparisonGroup(items);
@@ -215,6 +235,8 @@ export function ModelsPanel({
     catalogue,
     support,
     designated: m.id === active,
+    previous: m.id === history.previous,
+    back: m.id === active && active === history.active ? history.back : null,
     stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
@@ -267,7 +289,9 @@ export function ModelsPanel({
           {hint && <span className="small muted">{hint}</span>}
           {fixedPhotos && (
             <span className="small muted" data-testid="compare-fixed-photos">
-              <Link to={operatePath(project.id, 'model/field')}>{sfResult.fixedPhotos.link}</Link>{' '}
+              <Link to={operatePath(project.id, 'model/field') + '#compare'}>
+                {sfResult.fixedPhotos.link}
+              </Link>{' '}
               {sfResult.fixedPhotos.note}
             </span>
           )}
@@ -321,20 +345,22 @@ export function ModelsPanel({
       ))}
       {modelInputBlocked(project) && <ModelInputHold project={project} list={false} />}
       {(hiddenGroup || multiple) && <p className="small muted">{lead}</p>}
-      {models.isSuccess && removedPicks > 0 && (
+      {models.isSuccess && !waitingHistory && removedPicks > 0 && (
         <p role="status" className="small warn-text">
           {M.compareRemoved(removedPicks)}
         </p>
       )}
       {compareLatest && comparison}
-      {models.isLoading && <LoadingBlock text={M.modelsLoading} />}
+      {(models.isLoading || waitingHistory) && <LoadingBlock text={M.modelsLoading} />}
       {models.isError && (
         <ErrorBlock
           message={models.error instanceof ApiError ? models.error.message : M.modelsFailed}
           onRetry={() => void models.refetch()}
         />
       )}
-      {models.data && all.length === 0 && <NoInspectionModel project={project} />}
+      {models.data && !waitingHistory && all.length === 0 && (
+        <NoInspectionModel project={project} />
+      )}
       {all.some(isOtherCandidate) && (
         <div className="row small">
           <label className="check">
@@ -422,15 +448,22 @@ export function ModelsPanel({
           setDesignating(null);
         }}
       />
-      <DesignationHistory
-        projectId={project.id}
-        canDesignate={!project.access || !!project.access.canDesignate}
-      />
+      {history.section}
     </section>
   );
 }
 
+function savedFilter(key: string) {
+  try {
+    return sessionStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface RowProps {
+  previous: boolean;
+  back: ReactNode;
   editor: ModelEditor;
   remove: ReturnType<typeof useDeleteModel>;
   projectId: string;
@@ -570,9 +603,9 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
 }
 
 function Metrics({ item }: { item: ModelListItem }) {
-  if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
+  if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -607,6 +640,8 @@ function StateActions({
   item,
   editor,
   designated,
+  previous,
+  back,
   stopped,
   latest,
   expanded,
@@ -614,7 +649,16 @@ function StateActions({
   onActive,
 }: Pick<
   RowProps,
-  'editor' | 'item' | 'designated' | 'stopped' | 'latest' | 'expanded' | 'onToggle' | 'onActive'
+  | 'editor'
+  | 'item'
+  | 'designated'
+  | 'previous'
+  | 'back'
+  | 'stopped'
+  | 'latest'
+  | 'expanded'
+  | 'onToggle'
+  | 'onActive'
 >) {
   return (
     <div className="row">
@@ -625,6 +669,8 @@ function StateActions({
       ) : (
         designated && <OperatingPill stopped={stopped} />
       )}
+      {previous && !designated && <Pill>{M.previousOperating}</Pill>}
+      {back}
       {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
       {usableModel(item) && !designated && !onActive && (
         <span className="small muted">{O.designationLimited}</span>
@@ -710,6 +756,8 @@ function ModelRow({
   group,
   support,
   designated,
+  previous,
+  back,
   stopped,
   latest,
   checked,
@@ -762,6 +810,8 @@ function ModelRow({
             editor={editor}
             item={item}
             designated={designated}
+            previous={previous}
+            back={back}
             stopped={stopped}
             latest={latest}
             expanded={expanded}

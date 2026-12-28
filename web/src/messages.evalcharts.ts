@@ -37,7 +37,7 @@ export const evalCharts = {
   minimum: (value: string) => `최소 ${value}`,
   noDefects: '검증 불량이 없어 놓친 불량은 측정할 수 없습니다.',
   lead: (total: number, good: number, defects: number) =>
-    `검증 사진 ${num(total)}장(양품 ${num(good)}장, 불량 ${num(defects)}장)의 점수 분포입니다. 판정 기준을 옮기면 판정이 달라집니다. 여기서 재검 수는 현장 확인 표본을 뽑기 전의 수치입니다.`,
+    `검증 사진 ${num(total)}장(양품 ${num(good)}장, 불량 ${num(defects)}장)의 점수 분포입니다. 판정 기준을 옮기면 판정이 달라집니다. 여기서 재검 수에는 현장에서 사람이 확인하려고 합격·불합격 후보 중 따로 뽑는 사진이 포함되지 않습니다.`,
   direction: {
     higher:
       '분류 모델은 양품으로 판정한 사진의 확신도가 판정 기준 이상일 때만 합격 후보로 봅니다. 분류가 맞아도 확신도가 낮으면 재검합니다.',

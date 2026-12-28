@@ -1,3 +1,4 @@
+import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { REGION_MATCH_IOU } from '../../api/generated';
 import { JudgeError } from './JudgeError';
 import { useNamedModel, useResultModel } from './useResultModel';
@@ -156,6 +157,7 @@ export function SegmentationReview({
       ) : (
         <PassNotice facts={facts} />
       )}
+      <StoredEvidenceNotice project={project} />
       {facts.stale && <WarningBox tone="info" title={M.eyebrowDone} body={M.staleNote} />}
       <Fold summary={M.detailFold}>
         <div className="s4-grid">

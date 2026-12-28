@@ -204,7 +204,7 @@ PATCH = dict(name=TEXT, defective=FLAG, verdict=TEXT, split=SPLIT)
 
 RESULT = {**_each(COUNT, "total", "correct", "missed", "falseRejects", "review", "policyVersion"),
           **_each(NUMBER, "threshold", "passThreshold", "failThreshold"), **_each(TEXT, "family", "evaluatedAt", "reason"), "split": SPLIT,
-          **_each(FLAG, "usedForSelection", "stale", "heldOut"), "confusion": CONFUSION,
+          **_each(FLAG, "usedForSelection", "stale", "heldOut", "readUpright"), "confusion": CONFUSION,
           "passEvidence": Record({}, dict(**_each(COUNT, "falsePasses", "defectiveValidationPhotos"), allowAutomaticPass=FLAG)),
           "validationRecall": Record({}, dict(photo=Record({}, _each(COUNT, "total", "hit")))),
           "validationPolicy": Record({}, dict(counts=Record({}, _each(COUNT, "total", "rejected"))))}
@@ -585,6 +585,17 @@ def described(project, model_id, name):
     """What the training wrote about the model itself, ``{}`` if it has no such file."""
     from . import model_description
     return model_description.file(Path(project["models_dir"]) / model_id / name)
+
+
+def kept_detector(project, body, threshold):
+    """A detector evaluation kept beside the catalogue has the same form as one kept in its folder."""
+    try:
+        saved, whole = _result(project, {}, json.loads(body))
+    except (ValueError, RecursionError, Damaged):
+        raise Unread() from None
+    if not whole or not saved.get("inclusiveCutoff") or saved.get("confidenceThreshold") != threshold:
+        raise Unread()
+    return saved
 
 
 def detector(project, model_id, override, model=None):

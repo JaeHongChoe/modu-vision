@@ -87,6 +87,14 @@ class Floor:
                 found.append((int(pid), file.parent.name))
         return sorted(found)
 
+    def on_its_way(self, part):
+        """The copy is on its way into the pass folder, whose volume does not answer (R134, rule e): it left its public name
+        to be compared, so it is in none of the three verdict folders. Exactly one file has a private name at the top of
+        the output folder, and it has the bytes of the original."""
+        held, = self.out.glob(".modu-expired-*")
+        original = inspection.home(self.project) / run_id(part.run) / str(part.pid)
+        return self.files(part.run) == [] and held.read_bytes() == original.read_bytes()
+
     def said(self, part):
         """The folder the lists of the product stand for now."""
         row = photo(self.api, part.run, part.pid)
@@ -436,7 +444,7 @@ def a_stopped_copy(floor, monkeypatch, run, visible):
     with monkeypatch.context() as patch:
         patch.setattr(inspection.os, "rename", stopped)
         patch.setattr(inspection, "_publication_stopped", lambda *args: None)
-        patch.setattr(inspection.shutil, "rmtree", lambda *args, **kwargs: None)   # a stop leaves the staged folder as well
+        patch.setattr(live_copies, "not_published", lambda *args, **kwargs: None)   # a stop leaves the staged folder as well
         try:
             floor.api.post(run + "/copy", json={"folder": "sorted"})
         except OSError:
@@ -490,7 +498,7 @@ def test_a_reject_waits_for_a_file_on_its_way_into_the_pass_folder(floor, monkey
 def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, monkeypatch, slow, word, expected):
     """JR12. The locks are free again and a person changes the verdict. The file waits, and the status says so; when the
     folder answers it goes where the record belongs, without the minute loop."""
-    part, answers, entered, replace_file = floor.copied("watch"), threading.Event(), threading.Event(), live_copies.os.replace
+    part, answers, entered, replace_file = floor.copied("watch"), threading.Event(), threading.Event(), live_copies._rename
     monkeypatch.setattr(live_copies, "LOCKED_SECONDS", .3)
     monkeypatch.setattr(live_copies, "retry_waiting", lambda project: 0)
     opened = live_copies._output
@@ -508,22 +516,22 @@ def test_a_rename_into_the_pass_folder_that_takes_too_long_asks_again(floor, mon
             waits()   # another thread holds the project: this is the rename under the locks
         return opened(project, folder)
 
-    def renamed(source, target, **kwargs):
+    def renamed(*args):
         if threading.current_thread().name == "PassCopyMove":
             waits()
-        return replace_file(source, target, **kwargs)
+        return replace_file(*args)
 
     if slow == "the folder":
         monkeypatch.setattr(live_copies, "_output", output)
     else:
-        monkeypatch.setattr(live_copies.os, "replace", renamed)
+        monkeypatch.setattr(live_copies, "_rename", renamed)
     floor.say(part, "OK")
     assert entered.wait(10)
     until(lambda: floor.issues() is not None and live_copies._stuck, 10)
     if word != "OK":
         floor.say(part, word)
     live_copies.settle(floor.project, wait=5)
-    assert floor.files(part.run) == [(part.pid, REVIEW)]
+    assert floor.on_its_way(part)
     if expected != REVIEW:
         assert floor.issues() == (0, 1, [("waiting", REVIEW, expected)])
     answers.set()

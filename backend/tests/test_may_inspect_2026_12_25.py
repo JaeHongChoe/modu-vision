@@ -21,7 +21,9 @@ def detection(photos, objects, **more):
     """``photos``, ``objects``: how many were located, of how many. The rest of the record is of no weight here."""
     (hit, total), (found, marked) = photos, objects
     return dict(split="val", usedForSelection=True, perClass={"scratch": dict(found=found, missed=marked - found, false=0)},
-                mistakes=[], boxLimit=100, truncatedPhotos=0, countsComplete=True, defectivePhotos=total,
+                mistakes=[dict(photoId=f"p{i}", name=f"p{i}.png", missed=[dict(cls="scratch")], false=[])
+                          for i in range(marked - found)],
+                boxLimit=100, truncatedPhotos=0, countsComplete=True, defectivePhotos=total,
                 photosWithMatchedDefect=hit, totalPhotos=total + 5, inclusiveCutoff=True, confidenceThreshold=.5,
                 defaultThreshold=.5, iouThreshold=.5, evaluatedAt="2026-12-25T00:00:00+00:00",
                 validationScores=[[True, .9, None]] * total + [[False, None, None]] * 5,

@@ -142,5 +142,8 @@ it('라인 재검의 범위와 복구 절차, 양품 확신도 기준을 구체�
   expect(M.todo.line(6)).toBe('라인 재검 기록 전체 6건');
   expect(M.todo.linePhotos(5)).toBe('라인 재검 5장');
   expect(M.passCopy.unread(null)).toContain('관리자 안내 → 백업과 다른 경로·서버로 복구');
-  expect(operation.dialog.passCutoff('100%')).toContain('양품 확신도가 100% 이상');
+  expect(operation.dialog.passCutoff('100%')).toContain(
+    '100%는 합격 후보가 되기 위한 최소 양품 확신도',
+  );
+  expect(operation.dialog.passCutoff('100%')).toContain('합격 후보도 사람이 확인합니다');
 });

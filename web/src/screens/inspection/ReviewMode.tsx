@@ -529,12 +529,15 @@ export function ReviewMode({
     const count = tiled ? Math.max(6, lookahead) : 2;
     rows.slice(at + 1, at + 1 + count).forEach((r, index) => {
       if (unsupportedPhoto(r)) return;
-      const src = tiled ? viewUrl(r.id, 'base', false) : shown(r, false, urls, ask);
-      if (index < 2) prepare(src);
-      if (tiled)
-        void prefetchView(r.id).then((info) => {
-          if (index >= 2 && index < reviewPrefetchCount(info)) prepare(src);
-        });
+      if (!tiled) {
+        if (index < 2) prepare(shown(r, false, urls, ask));
+        return;
+      }
+      // 화면이 쓰는 주소와 같아야 미리 받은 사진을 다시 쓴다. 주소에는 사진 내용의 표식이 들어간다.
+      void prefetchView(r.id).then((info) => {
+        if (index < 2 || index < reviewPrefetchCount(info))
+          prepare(viewUrl(r.id, 'base', false, info?.photoContent));
+      });
     });
     upcoming.current = next;
     return () => {

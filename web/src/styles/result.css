@@ -1700,6 +1700,7 @@ button.ph-zoom:focus-visible {
     + .decision
     .decision-cards.has-classification
     .decision-card[data-figure='miss'] {
-    min-height: calc(180px + 3 * 1.35 * var(--fs-lg));
+    /* 합격 후보를 재검으로 보내기 전이라는 설명이 한 줄 더 필요할 수 있다. */
+    min-height: calc(180px + 3 * 1.35 * var(--fs-lg) + 1.55 * var(--fs-sm));
   }
 }

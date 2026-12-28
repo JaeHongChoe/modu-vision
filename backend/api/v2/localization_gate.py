@@ -2,9 +2,9 @@
 import json
 from pathlib import Path
 
-from backend.engine import model_files
 from backend.engine.training_recipes import PINNED_WEIGHTS
-from . import field_evidence, missed_evidence, store, stored_results
+from . import field_evidence, missed_evidence, model_binding, store, stored_results
+from .errors import NotKnownYet
 
 
 def shown_scores(evaluation):
@@ -158,8 +158,12 @@ def recorded_refusal(project, model_id, state=None):
     ``state``: answer for the review threshold in force, and None when no saved evaluation was made at it."""
     try:
         saved = _recorded_evaluation(project, model_id, state)
-    except (OSError, ValueError):
+    except stored_results.Unread:
         return dict(reason="evaluation_unreadable", message="저장된 평가를 읽지 못했습니다. 결과 확인 화면에서 다시 확인하십시오.")
+    except NotKnownYet:
+        return None   # a list whose next look knows the files of the model
+    if saved and model_binding.other_files(project, model_id):
+        return None
     return inspection_refusal(project.get("task"), saved, store.review_threshold(state or {}))
 
 
@@ -170,34 +174,34 @@ def _recorded_evaluation(project, model_id, state):
         return None
 
     def saved(name):
-        path = Path(project["models_dir"]) / model_id / name
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            return None
-        if path.is_symlink() or not path.is_file():
-            raise OSError("Unreadable evaluation")
-        return json.loads(path.read_text(encoding="utf-8"))
+        return stored_results.file(project, model_id, name)
 
     if task == "segmentation":
         # The engine saves the photo rows as a list; the result screen reads the same rows.
         rows = saved("segmentation-results.json")
         return dict(photos=rows) if isinstance(rows, list) else None
     override = store.review_threshold(state) if state and state.get("review_threshold") is not None else None
-    if override is None:
-        return saved("detection_evaluation.json")
-    for name in ("detection_evaluation.json", "detection_evaluation_override.json"):
-        result = saved(name)
-        if isinstance(result, dict) and result.get("confidenceThreshold") == override:
-            return result
+    result = saved("detection_evaluation.json")
+    if result is None and project.get("project_dir"):
+        from . import evaluation_jobs
+        from .verdict import detection_threshold
+        if model_binding.recorded(store.metadata(project)[0], model_id):
+            cutoff = detection_threshold(stored_results.described(project, model_id, "model_meta.json"), override)
+            return evaluation_jobs.kept(project, model_id, cutoff)
+    if override is None or result and result.get("confidenceThreshold") == override:
+        return result
+    result = saved("detection_evaluation_override.json")
+    if result and result.get("confidenceThreshold") == override:
+        return result
     # The operating model keeps this evaluation in the project record, not in a file of its folder.
-    from . import model_binding
     kept = (model_binding.recorded(store.metadata(project)[0], model_id) or {}).get("thresholdEvaluation")
     return kept if kept and kept.get("confidenceThreshold") == override and "defectivePhotos" in kept else None
 
 
 # The reason of the gate that no evidence of the field, no exception of a manager and no starting mode clears.
 WEAK = "insufficient_localization"
+# Nothing stored says what the model finds: no evaluation, one that cannot be read, or one of other files.
+MISSING = "stored_evaluation_required"
 
 
 def with_refusal(project, config):
@@ -206,13 +210,15 @@ def with_refusal(project, config):
     One of an earlier version asked only for one defect in ten, so evidence of the field could open its gate for a model
     that may not inspect. Without an evaluation at that cutoff nothing says that it may. Asked wherever such settings
     decide about a pass."""
-    if json.loads(config["key"])[3:4] == ["spatial-v2"] and config.get("baseReason") != WEAK:
+    if json.loads(config["key"])[3:4] == ["spatial-v2"]:
         model_id, cutoff = json.loads(config["key"])[:2]
         state = dict(review_threshold=cutoff)
         try:
             result = _recorded_evaluation(project, model_id, state)
-        except (OSError, ValueError):
-            result = None
+        except stored_results.Unread:
+            return dict(config, baseReason=MISSING)
+        if model_binding.other_files(project, model_id):
+            return dict(config, baseReason=MISSING)
         if result is None or inspection_refusal(project.get("task"), result, store.review_threshold(state)):
             return dict(config, baseReason=WEAK)
     return config
@@ -234,7 +240,9 @@ def policy(project, model_id, state, evaluation):
         from .verdict import detection_threshold
         threshold = detection_threshold(meta, state.get("review_threshold"))
     recall = _measured_recall(task, evaluation, threshold)
-    if (not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold)
+    if model_binding.other_files(project, model_id):
+        reason = MISSING
+    elif (not recall or not recall["object"]["total"] or inspection_refusal(task, evaluation, threshold)
             or any(not measured or not measured["object"]["total"]
                    for measured in (_measured_recall(task, part, threshold) for part in list(cohorts(task, evaluation))[1:]))):
         reason = WEAK
@@ -330,11 +338,13 @@ def current(project, model_id, state):
 def stored_counts(project, model_id, state):
     root = Path(project["models_dir"]) / model_id
     name = "detection_evaluation.json" if project["task"] == "detection" else "segmentation-results.json"
-    if model_files.stored(root / name) is None:
+    if not stored_results.there(root / name):
+        if project["task"] == "detection" and model_binding.recorded(store.metadata(project)[0], model_id):
+            # A look or a line request never makes this evaluation. Only the results job supplies it.
+            return _recorded_evaluation(project, model_id, state) or {}
         make_for_a_page(project, model_id, root)
     if project["task"] == "detection":
-        path = Path(project["models_dir"]) / model_id / "detection_evaluation.json"
-        if not path.is_file() or path.is_symlink():
+        if not stored_results.there(root / name):
             return {}
         return measured_counts(project, model_id, state.get("review_threshold"))
     return dict(photos=stored_results.file(project, model_id, "segmentation-results.json") or [])

@@ -820,7 +820,11 @@ test('이상 영역에서 이름표 없는 원본 때문에 불량을 지우지 
   const photos = async () => (await api<Listed>(`/projects/${id}/photos`)).items;
   await page.goto(`/p/${id}/data`);
   await expect(page.getByText('중복 사진 13쌍', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '중복 사진 삭제' }).click();
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const shortcut = page.locator('.footdock').getByRole('button', { name: '중복 확인' });
+  await expect(page.locator('.footdock')).toContainText('중복 13쌍');
+  await expect(shortcut).toBeInViewport({ ratio: 1 });
+  await shortcut.click();
   const dialog = page.getByRole('dialog', { name: '중복 사진 확인' });
   const confirm = page.getByRole('alertdialog');
   await expect(dialog).toContainText('전체 13쌍 · 이름표가 다른 사진 1쌍');

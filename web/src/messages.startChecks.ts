@@ -8,14 +8,20 @@ const change = (what: string, from: number, to: number) => `${what} ${num(from)}
 const minutes = (seconds: number) => `${num(Math.max(1, Math.round(seconds / 60)))}분`;
 
 export const startChecks = {
-  evaluation: ({ defects, good, minimum, split }: EvaluationSample) => {
+  /** `brief`: 편집기 아래 막대에는 장수만 적는다. 문장이 길면 낮은 창에서 다음 단추를 밀어낸다. 나머지는 학습 화면이 말한다. */
+  evaluation: ({ defects, good, minimum, split, passMinimum }: EvaluationSample, brief = false) => {
     const missing = [defects < minimum && '불량', good < minimum && '양품']
       .filter(Boolean)
       .join('과 ');
+    const counts = `평가에 쓸 불량 사진 ${num(defects)}장 (판단하려면 ${minimum}장 이상) · 양품 사진 ${num(good)}장 · ${split === 'test' ? '시험' : '검증'} 사진 기준`;
+    if (brief) return `${counts}.`;
     return (
-      `평가에 쓸 불량 사진 ${num(defects)}장 (판단하려면 ${minimum}장 이상) · 양품 사진 ${num(good)}장 · ${split === 'test' ? '시험' : '검증'} 사진 기준` +
+      counts +
       (missing
         ? `. 학습을 막는 조건은 아닙니다. 모델을 판단하려면 ${missing} 사진을 추가하십시오.`
+        : '.') +
+      (passMinimum
+        ? ` 자동 합격 근거에는 평가용 불량 사진이 ${num(passMinimum)}장 이상 필요합니다.`
         : '')
     );
   },

@@ -146,3 +146,53 @@ it('단일 설치의 장비 미도착은 폴더 감시 및 팀 서버의 안내�
   expect(team.every((item) => !item.soloMonitor)).toBe(true);
   expect(team[1]?.text).toContain('장비가 사진을 보내고 있는지 확인하십시오.');
 });
+
+it('확인을 기다리는 사본 정리와 쓰지 못한 사본을 출력 폴더와 장수로 알린다', () => {
+  const row = {
+    id: 'device',
+    state: 'stopped' as const,
+    inputStopped: false,
+    modelMismatch: false,
+    lastPhotoAt: null,
+    modelId: null,
+    expectedIntervalSeconds: 30,
+    stopReason: '서버에 해당 폴더가 없습니다.',
+    copiesWaiting: {
+      name: '보관함',
+      output: '/srv/out',
+      cause: 'unavailable' as const,
+      since: '2026-12-01T03:12:00Z',
+      count: 7,
+    },
+  };
+  const alerts = inputAlerts({
+    activeModelId: null,
+    watches: [row],
+    lineKeys: [],
+    storageIssues: ['copies_confirm', 'copies_not_written', 'backups_unreadable'],
+    copyQuestions: [{ name: '보관함', output: '/srv/out', count: 1_250, total: 1_260 }],
+  }).map((alert) => alert.text);
+  expect(alerts).toHaveLength(3);
+  expect(alerts[0]).toContain(
+    '출력 폴더 ‘보관함’에 검사 사본을 쓰지 못했습니다. 출력 폴더를 열거나 쓸 수 없습니다. 기다리는 사본 7장.',
+  );
+  expect(alerts[1]).toContain('지울 사본 1,250장');
+  expect(alerts[2]).toContain('가장 최근 백업');
+});
+
+it('저장 문제의 알림은 문제의 이름으로 구분하고, 폴더마다 있는 알림만 폴더를 붙인다', () => {
+  const keys = inputAlerts({
+    activeModelId: 'model-1',
+    watches: [],
+    lineKeys: [],
+    storageIssues: ['model_files_changed', 'copies_confirm'],
+    copyQuestions: ['/srv/a', '/srv/b'].map((output) => ({
+      name: '보관함',
+      output,
+      count: 7,
+      total: 7,
+    })),
+  }).map((alert) => alert.key);
+  // 운영 현황은 위의 알림이 이미 말한 파일 변경을 이 이름으로 뺀다.
+  expect(keys).toEqual(['model_files_changed', 'copies_confirm /srv/a', 'copies_confirm /srv/b']);
+});

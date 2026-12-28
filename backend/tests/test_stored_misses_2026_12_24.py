@@ -256,6 +256,7 @@ HANDS_OUT = {
         api/v2/training_options.py:recorded_summary
         api/v2/training_options.py:recorded_test_evidence""",
     "returns them to one of these": """
+        api/v2/designation.py:_test_or_validation
         api/v2/designation.py:test_facts""",
     "reads them under the roles of the training, beside the numbers of today": """
         api/v2/designation.py:classification_training""",
