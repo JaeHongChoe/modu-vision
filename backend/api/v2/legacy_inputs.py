@@ -90,21 +90,18 @@ def ensure_index(db, project):
             (type='index' AND name IN ('photo_input_issues','model_input_issues'))
             OR (type='table' AND name='repaired_preview_models')""")}
 
-    if len(indexes()) == 3:
-        return
-    with store.project_lock(project):
-        if len(indexes()) == 3:
-            return
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = indexes()
-            if "photo_input_issues" not in existing:
-                _index_photos(db, project)
-            if "model_input_issues" not in existing:
-                _index_models(db, project)
-            if "repaired_preview_models" not in existing:
-                from .preview_repair import catalogue
-                catalogue(db, project)
+    def make():
+        existing = indexes()
+        if "photo_input_issues" not in existing:
+            _index_photos(db, project)
+        if "model_input_issues" not in existing:
+            _index_models(db, project)
+        if "repaired_preview_models" not in existing:
+            from .preview_repair import catalogue
+            catalogue(db, project)
+
+    from .photo_pages import upgrade
+    upgrade(db, lambda: len(indexes()) == 3, make)
 
 
 def require_usable(entry):

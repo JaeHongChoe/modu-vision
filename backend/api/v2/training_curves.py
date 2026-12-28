@@ -24,7 +24,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
-from . import store
+from . import model_description, store
 from .errors import not_found
 
 LOG = logging.getLogger(__name__)
@@ -199,6 +199,8 @@ def _point(row: dict) -> dict:
 def _json(path: Path) -> dict:
     try:
         if path.is_file() and not path.is_symlink():
+            if path.name == "model_meta.json":
+                return model_description.optional(path)
             value = json.loads(path.read_text(encoding="utf-8"))
             return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
@@ -235,9 +237,11 @@ def _series(request: Request, project: dict, job_id: str, entry: dict, *, candid
         # Accepted but not yet handed to the engine (a search starts each candidate this way): the engine does not
         # know the job yet, so asking it would wrongly report a missing, failed training.
         state = "stopping" if state == "stopping" else "queued"
-    elif not entry.get("deletedAt") and (saved is None or not saved.get("final")) and entry.get("kind") == "training":
-        try:  # reading the status keeps the newest epochs (observe) and settles the state
-            state = routes._training_view(request, project, job_id).get("state") or state
+    elif (not entry.get("deletedAt") and (saved is None or not saved.get("final")) and entry.get("kind") == "training"
+          and not entry.get("learnedNothing")):
+        try:  # keep the newest epochs without changing the job
+            from backend.api.routes_training import get_training_status
+            observe(project, job_id, routes._engine(get_training_status, job_id=job_id, request=request))
             saved = read(project, job_id)
         except Exception:  # an engine that cannot be asked leaves what was kept
             LOG.info("Training status of %s unavailable for its curve", job_id, exc_info=True)

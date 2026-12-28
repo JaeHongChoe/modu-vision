@@ -4,7 +4,8 @@ from collections import defaultdict
 
 from scipy.stats import beta
 
-from .verdict import validation_counts, verdict
+from . import label_names, pass_line, store
+from .verdict import NO_CUTOFF_FAMILY, validation_counts, verdict
 
 
 def upper95(misses, defects):
@@ -55,9 +56,45 @@ def stricter_cutoff(training, saved):
     return training, "training"
 
 
+def missing_cutoff_reason(meta):
+    """Why this model has no pass cutoff. With ``cutoff_remedy`` the one answer for the result page, the designation
+    dialog, the report, the reason of an inspected photo and every advice.
+
+    Too few photos are the reason only for a model that derives its cutoff from the training photos."""
+    if len(meta.get("classes") or []) > 2:
+        return "more_than_two_labels"  # a cutoff lies between one good label and one defect label, whatever the model
+    if meta.get("engine") != "getitune":
+        return "no_training_pass_cutoff"
+    earlier = (meta.get("trainingOptions") or {}).get("warmStart")
+    return "model_without_pass_cutoff" if meta.get("pretrained") or earlier else "trained_from_nothing"
+
+
+def cutoff_remedy(reason, state):
+    """What would open the pass of a model that never derives a cutoff: only the fast classifier derives one, and only
+    between two labels. None where no other training of this project would open it, and for every other reason."""
+    if reason in NO_CUTOFF_FAMILY and len(store.all_labels({"photos": {}, **state})) == 2:
+        return "fast_classifier"
+    return None
+
+
+def unlearned_defect(state, classes):
+    """Compare current names, respecting exact ownership of old names even after a rename or deletion."""
+    used = state.get("photoLabels")
+    if not isinstance(used, list):
+        return True
+    if not used or not classes or (store.explicit_roles(state) and not state.get("normal_label")):
+        return False
+    current = dict(state, photos={}, labels=list(dict.fromkeys([*state.get("labels", []), *used])))
+    # Resolve exact ownership before comparing spellings. A frozen recipe can contain both forms.
+    known = {store.label_key(label_names.present(current, name, current["labels"])) for name in classes}
+    if good := store.normal_label(current):
+        known.add(store.label_key(good))
+    return any(store.label_key(name) not in known for name in used)
+
+
 def policy(rows, normal, meta, groups, state, model_id):
     gate = meta["passGate"]
-    target = state.get("missRateTarget", .05)
+    target = store.miss_rate_target(state)
     same_role = gate.get("normalClass") in normal and len(normal) == 1
     valid = same_role and gate.get("cutoff") is not None
     training = gate.get("cutoff") if valid else 1.
@@ -89,18 +126,20 @@ def policy(rows, normal, meta, groups, state, model_id):
         defects.pop(group, None)
     n, misses = len(defects), sum(defects.values())
     bound = upper95(misses, n)
-    if not same_role:
+    missing = missing_cutoff_reason(meta) if gate.get("cutoff") is None else None
+    if missing == "more_than_two_labels":
+        reason = missing  # whichever label is the good one now
+    elif not same_role:
         reason = "normal_label_changed"
-    elif not valid:
-        reason = "no_training_pass_cutoff"
+    elif unlearned_defect(state, meta.get("classes")):
+        reason = "label_added_after_training"
+    elif missing:
+        reason = missing
     else:
         reason = "miss_bound_exceeded" if bound is None or bound > target else None
-    from . import inspection_region
-    record = inspection_region.approval(state, "autoOkOverride") or {}
-    signature = dict(modelId=model_id, threshold=effective, reason=reason, missRateTarget=target,
-                     independentDefects=n, independentMisses=misses)
-    override = bool(valid and reason and record.get("enabled") and all(record.get(k)==v for k,v in signature.items()))
-    withheld = bool(reason and not override)
+    # No manager exception or release clears a held reason (miss_bound_exceeded included); a new evaluation does.
+    record, override = {}, False
+    withheld = bool(reason)
     capture = ranked_capture(ranking)
     review_rows = []
     for (truth, prediction, confidence), group in zip(rows, groups, strict=True):
@@ -114,12 +153,15 @@ def policy(rows, normal, meta, groups, state, model_id):
     selected = validation_counts(rows, normal, training, .60, withheld)
     training_evidence = {key: gate[key] for key in ("cutoffMethod", "trainingDefectGroups", "allowedTrainingMisses",
                                                    "trainingMissBudget", "trainingMissTarget") if key in gate}
-    return dict(split="val", source="training_crossfit", reason=reason, reviewAllNormal=withheld,
+    return dict(split="val", source="training_crossfit", reason=reason, remedy=cutoff_remedy(reason, state),
+                normalLabelChanged=not same_role, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
+                **({"passLine": pass_line.after_training(meta, len(store.all_labels({"photos": {}, **state})))}
+                   if reason == "no_training_pass_cutoff" or (reason in NO_CUTOFF_FAMILY and pass_line.without_line(meta.get("recipe"))) else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, missRateUpper95=bound,
-                additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid else None,
+                additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid and reason != "label_added_after_training" else None,
                 validationRanking=capture, validationReviewRanking=ranked_capture(review_rows), autoOkOverride=record if override else None,
                 limitation="학습과 독립인 불량 묶음의 미검률에 대한 단측 95% 상한입니다. 추가 필요량은 이후 미검이 0건일 때의 값입니다. 같은 부품의 사진은 한 묶음으로 셉니다.")
