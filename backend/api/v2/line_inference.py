@@ -1560,8 +1560,10 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
         return event
     second = pending is not None and user != pending.get("actor")
     # A pass that is held since its sample assignment says nothing: a good ends that (``carried.store_line``), whoever gives it.
-    held = decision_records.sample_unreadable(item) and not decision_records.good_without_sample(item)
-    if pending is None and previous == verdict and line_answers.refusal(item) is None and not (verdict == "OK" and held):
+    # Without a kept photo that good is the last word of a pass, whatever a line was told since: there is nothing to say again.
+    said = verdict == "OK" and decision_records.good_without_sample(item)
+    held = decision_records.sample_unreadable(item) and not said
+    if pending is None and previous == verdict and (said or line_answers.refusal(item) is None and not (verdict == "OK" and held)):
         # Said already. A pass that a line was refused since is a re-check now, and is given anew.
         raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
     if pending is not None and not second and verdict == pending["verdict"]:
