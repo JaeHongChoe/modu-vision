@@ -204,7 +204,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_acceptance_body_admission.py' 'backend/tests/test_earlier_good_name_by_a_photo_2026_12_26.py' 'backend/tests/test_earlier_name_of_the_good_label_2026_12_26.py' 'backend/tests/test_edge_candidate_2026_12_27.py' 'backend/tests/test_field_tally_2026_12_24.py' 'backend/tests/test_join_secondlabel_2026_12_26.py' 'backend/tests/test_one_watch_per_folder_2026_12_24.py' 'backend/tests/test_only_the_learned_good_class_passes_2026_12_26.py' 'backend/tests/test_orientation_check_in_background_2026_12_23.py' 'backend/tests/test_papers_first_page_2026_12_24.py' 'backend/tests/test_team_relocation.py' 'backend/tests/test_unread_notices_2026_12_23.py' 'backend/tests/test_waiting_inspection_says_so_2026_12_25.py' 'backend/tests/test_zero_escape_label_semantics.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_operating_model.py' 'backend/tests/test_ended_name_of_the_good_label_2026_12_26.py' 'backend/tests/test_alert_mail.py' 'backend/tests/test_release_gate.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

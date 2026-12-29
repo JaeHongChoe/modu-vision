@@ -400,6 +400,7 @@ def test_startup_migrates_every_older_project(tmp_path):
     assert state[designation.HISTORY] == []
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_watch_and_line_refuse_a_model_never_designated(two_models, monkeypatch, tmp_path):
     import os
     from contextlib import contextmanager

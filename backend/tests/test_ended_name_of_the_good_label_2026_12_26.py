@@ -100,6 +100,7 @@ def reject(place, monkeypatch, n=100):
         assert sent.is_success, sent.text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("repaired", [False, True], ids=["by the reading alone", "after the repair"])
 @pytest.mark.parametrize("act", [rename, delete], ids=lambda act: act.__name__)
 def test_the_evidence_of_before_opens_no_pass_for_the_name(left, monkeypatch, act, repaired):
