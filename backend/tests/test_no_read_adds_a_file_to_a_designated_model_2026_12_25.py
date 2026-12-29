@@ -17,6 +17,7 @@ from backend.api.v2.errors import ApiV2Error
 from backend.engine import patchcore_runtime, segmentation_runtime
 from backend.tests.test_evaluation_proves_its_photos_2026_12_25 import (  # noqa: F401
     AnomalyEvaluation, as_if_trained, trainings)
+from backend.tests.test_no_page_compares_photos_2026_12_25 import locate_red_defects
 
 READERS = {
     "the pages of an anomaly model": ("anomaly", lambda project, model: routes._anomaly_data(project, model)),
@@ -159,6 +160,8 @@ def test_the_pages_say_it_and_a_manager_designates_the_model_again(trainings, mo
             preview = api.get(f"{base}/models/{model}/designation-preview")
             assert preview.status_code == 200 and preview.json()["reasonRequired"], preview.text
             assert not evaluation.exists()
+            if task == "segmentation":   # a model that finds no area may not inspect, and is not designated
+                locate_red_defects(monkeypatch, task)
             again = api.put(f"{base}/models/{model}/active", json=dict(reason="평가 기록을 다시 만듭니다."))
             assert again.status_code == 200, again.text
         assert evaluation.is_file()

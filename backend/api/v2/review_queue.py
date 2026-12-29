@@ -437,6 +437,18 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
     db.execute("DETACH DATABASE mes")
 
 
+def _unread_passes(db, models, state):
+    """``{inspection: photos}`` of the inspections that the last comparison could not read (``unread_runs``). Their passes are
+    held until one can (``pass_stops._inspection``), and no list asks a person for them: so many are left out. A pass that is
+    held by something else as well is in the list."""
+    found = {}
+    for run in decision_records.record_recovery.unread(db, inspection.deleted_run_ids(state)):
+        passes, = db.execute("select count(*) from mes.trend_facts where id>=? and id<? and final='P' and trial=0",
+                             decision_records.record_recovery.keys(run)).fetchone()
+        found[run] = max(0, passes - models.number(run, db))
+    return found
+
+
 def _run_photo(identifier):
     """A pending item without its original cannot be treated as a completed review."""
     run, _, photo = identifier.rpartition("-")
@@ -546,8 +558,10 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             # Only its author takes a reject back whose inspection is gone. Of every other hold the manager is told as well.
             own_rejects = {did: hold for did, hold in models.persons.items() if actor in hold.people
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
+            unread = _unread_passes(db, models, state)
             _inspection_snapshot(db, state, own_rejects=own_rejects)
             unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
+            left_out.update(unread)
             # Earlier ledger rows only recorded scores while automatic pass was held.
             # Recover their ranking from the original result and frozen run policy.
             db.execute("CREATE TEMP TABLE legacy_ranks(id TEXT PRIMARY KEY, run TEXT, pid INTEGER, score REAL)")

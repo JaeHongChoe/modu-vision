@@ -15,10 +15,12 @@ passes of a whole period at once and are no work for a person: such a photo is i
 
 The passes the model gave are named by ``trend_waiting`` (``PASSED``). While that table is being filled after an update they are
 counted as before; the photos themselves say re-check all the same."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import nullcontext
 from functools import cached_property
 import json
+import os
+import time
 from typing import NamedTuple
 
 from . import carried, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
@@ -173,6 +175,13 @@ class Held:
                 found.update((int(identifier.rpartition("-")[2]), Hold(reason)) for identifier, reason in db.execute(query, args))
         return found
 
+    def number(self, run, db):
+        """How many passes of this inspection are held, without naming them."""
+        named = self._runs.get(run, {})
+        query, args = self.model("w.id>=? and w.id<? and w.id not in (select value from json_each(?))",
+                                 (*record_recovery.keys(run), json.dumps([f"{run}-{pid}" for pid in named])), few=True)
+        return len(named) + db.execute(f"select count(id) from ({query})", args).fetchone()[0]
+
     @cached_property
     def _runs(self):
         found = defaultdict(dict)
@@ -279,8 +288,8 @@ TAIL = 200   # so many of them are read at a time
 
 def waiting_models(project, held, *, grouped=False, only=None, without=()):
     """The model's passes that wait because of this, for the work list: ``(record, reason, number)``. ``grouped``: one of each
-    inspection, with the number of its photos, for a list that shows sums; else every one, in the order of the records and read
-    in parts. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
+    inspection, with the number of its photos that can be opened (``_photos``), for a list that shows sums; else every one, in
+    the order of the records and read in parts. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
     if not held.rejected and not held.together:
         return
     asked = held.rejected.keys() if only is None else only
@@ -302,14 +311,24 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                     f"select id from mes.trend_waiting where kind={waiting_records.PASSED} and id>? order by id limit 1", (after,)).fetchone()):
                 run = found[0].rpartition("-")[0]
                 first, after = record_recovery.keys(run)
-                query, args = held.model("w.id>=? and w.id<? and w.id not in (select value from json_each(?))",
-                                         (first, after, json.dumps(list(without))), few=True)
-                # The reason of that very row: SQLite takes the other columns from the row of the only min().
-                least, reason, number = db.execute(f"select min(id),reason,count(*) from ({query})", args).fetchone()
+                where, args = "w.id>=? and w.id<? and w.id not in (select value from json_each(?))", (first, after, json.dumps(list(without)))
+                query, given = held.model(where, args, few=True)
+                photo = f"cast(substr({{}},{len(first) + 1}) as integer)"
+                number, top = db.execute(f"select count(*),max({photo.format('id')}) from ({query})", given).fetchone()
+                if number and (folder := _photos(project, run, top)) and (folder.gone or top > folder.last):
+                    query, given = held.model(f"{where} and {photo.format('w.id')}<=? and {photo.format('w.id')} not in (select value from json_each(?))",
+                                              (*args, folder.last, json.dumps(sorted(folder.gone))), few=True)
+                    number, = db.execute(f"select count(*) from ({query})", given).fetchone()
                 if number:
-                    runs[run] = [least, reason, number]
+                    runs[run] = [*db.execute(f"{query} order by w.id limit 1", given).fetchone(), number]
+        tops = Counter()
         for identifier in alone:
-            runs.setdefault(identifier.rpartition("-")[0], [identifier, held.rejected[identifier].reason, 0])[2] += 1
+            run, _, pid = identifier.rpartition("-")
+            tops[run] = max(tops[run], int(pid))
+        for identifier in alone:
+            run, _, pid = identifier.rpartition("-")
+            if not (folder := _photos(project, run, tops[run])) or int(pid) <= folder.last and int(pid) not in folder.gone:
+                runs.setdefault(run, [identifier, held.rejected[identifier].reason, 0])[2] += 1
         yield from (tuple(row) for _, row in sorted(runs.items()))
         return
     yield from ((identifier, held.rejected[identifier].reason, 1) for identifier in alone)
@@ -322,6 +341,40 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
         if len(rows) < TAIL:
             return
         last = rows[-1][0]
+
+
+class _Folder(NamedTuple):
+    state: tuple
+    asked: int         # the numbers up to this one were looked for
+    last: int          # the highest number of a photo that is there
+    gone: frozenset    # the lower numbers that are not
+
+
+_folders = {}   # folder of an inspection -> ``_Folder``
+KEPT, SETTLED = 4096, 2 * 10**9   # so many of them; so long (ns) after its last change the state of a folder names one content
+
+
+def _photos(project, run, top):
+    """Which photos of an inspection up to number ``top`` can be opened: those whose file is there. The folder is listed once for all of them, and
+    again when it changed. None: it cannot be read, which whoever asks says of the inspection itself."""
+    root = inspection.home(project) / run
+    try:
+        found = root.stat()
+        state = found.st_dev, found.st_ino, found.st_mtime_ns
+        if (kept := _folders.get(str(root))) and kept.state == state and kept.asked >= top:
+            return kept
+        there = {int(name) for name in os.listdir(root) if name.isascii() and name.isdecimal() and int(name) <= top}
+    except FileNotFoundError:
+        return _Folder((), top, 0, frozenset())
+    except OSError:
+        return None
+    last = max(there, default=0)
+    folder = _Folder(state, top, last, frozenset(range(1, last + 1)) - there if len(there) < last else frozenset())
+    if time.time_ns() - found.st_mtime_ns > SETTLED:
+        while len(_folders) >= KEPT:
+            _folders.pop(next(iter(_folders)), None)
+        _folders[str(root)] = folder
+    return folder
 
 
 def _spoken(db, identifier, state):

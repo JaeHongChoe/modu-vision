@@ -246,6 +246,8 @@ def born(db, directory):
         _empty.discard(str(directory))
     db.execute("insert or ignore into mes.carry_index values(1,?,1,0,null)", (VERSION,))
     db.execute("insert or ignore into mes.line_single_checked values(1,?,0)", (datetime.now(timezone.utc).isoformat(),))
+    from . import field_reviews
+    field_reviews.born(db)
 
 
 _KEYS = ("run", "pid", "pixels", "name", "decision", "seq", "trial", "sorting", "fingerprint", "disputed")
@@ -2545,6 +2547,8 @@ def compare(project, *, line=False):
             running = _comparing[key] = (thread, time.monotonic() + START_WAIT_SECONDS)
             _checking[key] = dict(done=0, total=0)
             thread.start()
+    if store.project_lock(project)._is_owned():
+        return False   # the comparison waits for this very lock
     try:
         asyncio.get_running_loop()
     except RuntimeError:

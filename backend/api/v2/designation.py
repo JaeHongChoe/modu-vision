@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import evidence_units, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
+from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, designated, project_model_kind
@@ -1274,8 +1274,12 @@ def designate(request, project, model_id, body: Designation | None):
     # The evaluation behind the preview may take a while; it runs outside the project lock. The write below reads
     # everything again under the lock and refuses when anything it was judged by changed meanwhile. A model without its
     # stored evaluation gets it first (``model_binding``), so that making it later is no such change.
-    model_binding.finish_evaluation(project, model_id)
-    with read_form.with_recorded({}):
+    from .model_manifests import refusing
+    with refusing():
+        model_binding.finish_evaluation(project, model_id, designating=True)
+    field_reviews.counted(project)   # the reading below says whether what was found in the field holds this model
+    measured = {}   # what the reading below had to measure. It is kept with the designation, under the lock
+    with read_form.with_recorded(measured):
         (checked, current, preview), records = _reviewed(request, project, model_id)
     evidence_changed = ApiV2Error(412, "designation_evidence_changed",
                                   "확인한 뒤 지정할 모델의 평가 결과나 모델 파일이 바뀌어 지정하지 않았습니다. "
@@ -1328,7 +1332,8 @@ def designate(request, project, model_id, body: Designation | None):
     model_description.require(project, model_id)
     files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
     if (preview["candidate"] or preview.get("candidateEvaluationFiles")) and not preview.get("candidateReevaluation"):
-        now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
+        with read_form.with_recorded(measured):
+            now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
         if model_binding.in_doubt(now) and not model_binding.in_doubt(preview.get("candidateEvaluationFiles")):
             raise ApiV2Error(409, "designation_changed",
                              "확인하는 동안 모델 파일이 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",

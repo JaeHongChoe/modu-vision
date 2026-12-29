@@ -720,8 +720,6 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if reset := state.get("minimumReset"):
         result["minimumReset"] = dict(at=reset["at"], previousMinimum=reset["previous"], minimum=reset["value"],
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
-    if unstarted.unreadable_inspections(project):
-        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
     result["omittedInspectionCount"] = unstarted.omitted_count(project)
     result["waitingInspections"] = unstarted.waiting(project)
     from . import access
@@ -730,10 +728,12 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["backupScheduleRequired"] = not backup_timer_enabled()
     else:
         result["secondCheckWithoutAccounts"] = review_claims.checking(state)
-    directory = store.v2_dir(project)
+    directory, unread = store.v2_dir(project), {}
     if (directory / decision_records.FILE).is_file():
         from . import carried
         carried.ensure(project)
+        with decision_records.reading(directory) as db:
+            unread = decision_records.record_recovery.unread(db, inspection.deleted_run_ids(state))
         result["returnedInheritedDecisions"] = carried.returned(project)
         result["pendingInheritedReturns"], result["withdrawnLinePasses"] = carried.waiting(project)
         result["upgradedLinePasses"] = carried.adopted(project)
@@ -786,6 +786,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
+    if unread or unstarted.unreadable_inspections(project):
+        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None), unread)
     return result
 
 

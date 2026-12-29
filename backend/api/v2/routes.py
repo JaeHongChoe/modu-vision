@@ -529,7 +529,7 @@ def get_project(project_id: str, request: Request, response: Response, latestInp
         _finalize_imports(request, project)
     with store.project_lock(project):
         state = store.preview_state(project) if preview else store.read_state(project)
-        view = _project_view(_project(request), state, getattr(request.state, "team_actor", None), request=request)
+        view = _project_view(project, state, getattr(request.state, "team_actor", None), request=request)
         used = view["activeModelId"] or view["latestModelId"]
         compare = view["latestModelId"] if latestInputs else used
         view["inputChanges"] = model_manifests.changes(project, state, compare)
