@@ -391,6 +391,8 @@ export interface PhotoProgress {
   ahead?: Record<string, number>;
   /** 사진 수가 바뀌어 다시 찾을 사진의 마지막 번호. 수신 장수에는 넣지 않는다. */
   previous?: Record<string, number>;
+  /** 삭제된 기준 사진을 빼고 뒤쪽 목록까지 이미 합쳤다. */
+  restarted?: boolean;
 }
 
 export type Dataset = ClassificationDataset | DetectionDataset | SegmentationDataset;

@@ -80,13 +80,18 @@ export function appendPage<T extends Dataset>(current: T, cursor: string, page: 
       },
     };
   }
-  const photos = page.next ? [...head, ...keepTail(current.photos, head)] : head;
+  const prior = page.restarted
+    ? current.photos.filter((p) => 'name:' + p.id !== cursor)
+    : current.photos;
+  const photos = page.next ? [...head, ...keepTail(prior, head)] : head;
   const more: Paged['more'] = page.next
     ? { cursor: page.next, total: page.total ?? current.more.total, fresh: head.length }
     : undefined;
   if (more) {
-    if (page.restarted) more.previous = current.more.ahead ?? current.more.previous;
-    else retainNumbers(current, photos, more);
+    if (page.restarted) {
+      more.restarted = true;
+      more.previous = current.more.ahead ?? current.more.previous;
+    } else retainNumbers(current, photos, more);
   }
   const merged =
     current.kind === 'detection'
@@ -120,7 +125,7 @@ export function appendPage<T extends Dataset>(current: T, cursor: string, page: 
 export function keepLoaded(old: Dataset | undefined, fresh: Dataset): Dataset {
   if (!isPaged(old) || !isPaged(fresh) || !fresh.more || old.kind !== fresh.kind) return fresh;
   // setQueryData로 붙인 쪽도 structuralSharing을 거친다. 새 첫 쪽만 합친다.
-  if (fresh.more.fresh !== fresh.photos.length) return fresh;
+  if (fresh.more.restarted || fresh.more.fresh !== fresh.photos.length) return fresh;
   const tail = keepTail(old.photos, fresh.photos);
   if (tail.length === 0) return fresh;
   const photos = [...fresh.photos, ...tail];

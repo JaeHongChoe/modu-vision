@@ -126,4 +126,5 @@ it('이어 받기의 기준 사진이 삭제되면 다시 받은 앞쪽부터 �
   expect(atNumber(d, 3)?.id).toBe('p3');
   expect(receivedCount(d)).toBe(3);
   expect(d.photos.some((p) => p.id === 'p2')).toBe(false);
+  expect(keepLoaded(first, d)).toBe(d);
 });
