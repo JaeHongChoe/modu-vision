@@ -60,3 +60,24 @@ jobs:
           name: pictures-${{ matrix.part }}
           path: web/out
           retention-days: 3
+
+  backend:
+    if: contains(github.event.head_commit.message, 'a workflow of a work branch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - run: |
+          mkdir -p .team-backend/bin
+          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: Files that quote the changed sentences
+        run: python -m pytest -q -rf backend/tests/test_api_v2_report_cover.py backend/tests/test_division_2026_12_29.py backend/tests/test_pass_line_for_several_kinds_2026_12_29.py backend/tests/test_pass_line_2026_12_23.py backend/tests/test_v2_training_options.py backend/tests/test_evidence_outlook.py backend/tests/test_review_security_fixes_2026_12_17.py backend/tests/test_crosscheck_assistant_door_2026_12_25.py backend/tests/test_after_live_walk_2026_12_25.py backend/tests/test_assistant_comparison_preview.py backend/tests/test_training_from_nothing.py backend/tests/test_upgrade_changes_2026_12_23.py backend/tests/test_release_lock_answers.py backend/tests/test_release_lock_pass.py backend/tests/test_release_lock_exits.py backend/tests/test_assistant_cards_name_things_2026_12_29.py backend/tests/test_stored_values_2026_12_26.py backend/tests/test_papers_first_page_2026_12_24.py
