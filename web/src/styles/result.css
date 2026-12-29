@@ -326,6 +326,12 @@ table.cm {
   padding-top: var(--s-3);
   overflow-wrap: anywhere;
 }
+/* 위에 나눌 내용이 없으면 구분선을 긋지 않는다 */
+.designation-candidate:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
 .candidate-risk {
   color: var(--fail);
   font-weight: 600;
@@ -1506,6 +1512,34 @@ details.adv > .threshold-preview {
   padding: var(--s-3) 0;
   border-top: 1px solid var(--line);
   background: var(--surface);
+}
+/* 낮은 화면(1366×768)에서도 사유 칸이 단추 줄 위에 온전히 보이도록 사이와 안쪽 여백을 줄인다. */
+@media (max-height: 800px) {
+  .designation-dialog .modal-in {
+    gap: var(--s-2);
+    padding-top: var(--s-3);
+  }
+  .designation-dialog .dd-daily {
+    padding: var(--s-2) var(--s-3);
+  }
+  .designation-dialog .dd-evidence > .adv > summary {
+    padding-block: var(--s-2);
+  }
+  .designation-dialog .modal-acts {
+    padding: var(--s-2) 0;
+  }
+}
+/* 높은 화면에서는 자세한 내용을 넘기는 동안에도 필수 사유 칸이 단추 줄 바로 위에 남는다. */
+@media (min-height: 900px) {
+  .designation-dialog form.modal-in > .field {
+    position: sticky;
+    bottom: 4rem;
+    background: var(--surface);
+    padding-top: var(--s-2);
+  }
+  .designation-dialog .modal-acts {
+    z-index: 1;
+  }
 }
 /* 지정 단추가 꺼진 까닭은 단추 옆에 있다. */
 .dd-needed {

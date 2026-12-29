@@ -287,7 +287,7 @@ def _kept_names():
 
 def complete(db):
     """Does the attached ledger have everything that this version keeps in one?"""
-    return _kept_names() <= {row[0] for row in db.execute("select name from mes.sqlite_master")}
+    return _kept_names() <= {row[0] for row in record_wait.first(db, "select name from mes.sqlite_master")}
 
 
 _COLUMNS = """select t.name,c.name from mes.sqlite_master t, pragma_table_info(t.name,'mes') c

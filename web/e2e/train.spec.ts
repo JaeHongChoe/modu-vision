@@ -393,6 +393,8 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
   await expect(page.locator('.result-title')).toContainText('운영 중');
   // 나중에 학습한 모델의 지정을 권하는 카드에는 폴더 검사가 없다: 그 검사는 운영 모델로 돈다
   await expect(page.getByTestId('designation-candidate')).toBeVisible();
+  // 칸의 첫 줄이므로 위에 구분선이 없다
+  await expect(page.getByTestId('designation-candidate')).toHaveCSS('border-top-width', '0px');
   await expect(page.locator('.usebar').getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(
     0,
   );

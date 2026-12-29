@@ -97,16 +97,14 @@ const because = (code: keyof typeof REASON) => ({
 });
 
 /**
- * 이번 버전에서 쌓이는 결정 기록 (합성): 폴더 검사와 실시간 검사뿐이다. 모델은 불합격과 재검만 내고,
+ * 이번 버전에서 쌓이는 결정 기록 (합성): 폴더 검사와 실시간 검사뿐이라 부품 번호가 없다. 모델은 불합격과 재검만 내고,
  * 합격은 사람이 확정한 뒤에만 있다. 가장 최근 기록 가운데 몇 장은 아직 확인을 기다린다.
  */
 function closedReleaseDecisionAt(project: string, i: number): Decision {
   const base = decisionAt(project, i);
-  const folder = i % 24 < 12;
   const row: Decision = {
     ...base,
-    source: folder ? 'run' : 'watch',
-    partId: folder ? `P-${String(i + 1).padStart(4, '0')}` : null,
+    source: i % 24 < 12 ? 'run' : 'watch',
     overrideHistory: [],
   };
   if (i % 7 === 6) return { ...row, verdict: '불합격', ...because('NG') };

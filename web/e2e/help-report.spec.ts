@@ -555,18 +555,18 @@ test('보고서 쪽의 그림도 원본 크기를 확보하고 좁은 화면과 
   const figure = page.locator('.help-figure').first();
   const chart = figure.locator('img');
   await chart.scrollIntoViewIfNeeded();
-  expect(
-    await chart.evaluate(async (n) => {
-      const image = n as HTMLImageElement;
-      await image.decode();
-      return [
-        Number(image.getAttribute('width')),
-        Number(image.getAttribute('height')),
-        image.naturalWidth,
-        image.naturalHeight,
-      ];
-    }),
-  ).toEqual([703, 886, 703, 886]);
+  const [width, height, naturalWidth, naturalHeight] = await chart.evaluate(async (n) => {
+    const image = n as HTMLImageElement;
+    await image.decode();
+    return [
+      Number(image.getAttribute('width')),
+      Number(image.getAttribute('height')),
+      image.naturalWidth,
+      image.naturalHeight,
+    ];
+  });
+  expect([width, height]).toEqual([naturalWidth, naturalHeight]);
+  expect(naturalWidth).toBeGreaterThan(640); // 창보다 넓은 그림이다
   await chart.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeInViewport({ ratio: 1 });

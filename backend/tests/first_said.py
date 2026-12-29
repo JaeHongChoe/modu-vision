@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 
 from backend.api.v2 import store
+from backend.api.v2.explanations import REASONS
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_review_pace_2026_12_20 import period
 
@@ -137,6 +138,10 @@ def only_what_was_said(found, *expected):
     assert {entry[2] for entry in refused if entry[1] == "status"} <= {403}, refused
     assert {entry[2] for entry in refused if entry[1] == ".code"} <= {"report_photos_open", "blind_second_check"}, refused
     found = [entry for entry in found if entry not in refused]
+    # Why no map is offered: who is not told that a second person is awaited reads that the photo is not settled.
+    unsettled = [entry for entry in found if re.search(r"/photos/\d+/explanation(\.png)?$", entry[0]) and entry[2:] in (
+        ("undecided", "second_check"), (REASONS["undecided"], REASONS["second_check"]))]
+    found = [entry for entry in found if entry not in unsettled]
     other = [entry for entry in found if not (WAITING if TOTAL.search(entry[0]) else SAID).search(entry[1])]
     assert not other, other[:20]
     kept = [entry for entry in found if entry[2] not in (None, "", 0, "[]") and not re.search(r"\{\}$|\[\]$|\.reason|사유", entry[1])

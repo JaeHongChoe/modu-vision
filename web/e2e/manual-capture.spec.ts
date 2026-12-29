@@ -451,6 +451,28 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
   await shot(page, 'second-check');
 });
 
+test('검사 작업자 안내: 한 장씩 확인과 다시 묻는 합격', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/inspect?fake=fast');
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await page.getByRole('button', { name: '확인 시작' }).first().click({ timeout: 30_000 });
+  // 옆 칸의 이유와 확정 단추가 한 화면에 나오는 높이
+  await page.setViewportSize({ width: 1280, height: 1040 });
+  // 모델이 불량으로 본 사진: 합격을 누르면 한 번 더 묻는다
+  const opinion = page.locator('.review .review-opinion dd').first();
+  for (let i = 0; i < 40; i++) {
+    await page.locator('.review[data-confirm-photo]').waitFor();
+    if ((await opinion.count()) && (await opinion.innerText()).startsWith('불량')) break;
+    await page.keyboard.press(']');
+  }
+  await expect(opinion).toHaveText(/^불량/);
+  await shot(page, 'inspector-review');
+  await confirmKey(page, 'p');
+  await expect(page.locator('.review .decide-armed')).toContainText('Enter 키를 누르거나');
+  await shot(page, 'inspector-pass-again', page.locator('.review-side'));
+});
+
 test('관리 화면', async ({ page }) => {
   for (const [name, path, heading] of [
     ['admin-summary', '/admin?fake=fast&record=team-backups', '관리 요약'],

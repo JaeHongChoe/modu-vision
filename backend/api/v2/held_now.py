@@ -26,7 +26,7 @@ import time
 from typing import NamedTuple
 
 from backend import release_gate
-from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
+from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, verdicts, waiting_records
 
 # Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
 BASIS = "indexed by trend_waiting_model"
@@ -50,7 +50,7 @@ class Held:
         self.project, self.persons, self.rejected = project, {}, {}
         self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
         self.release = None   # the reason of this release, which holds what nothing else does
-        if db is None or not db.execute("select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
+        if db is None or not record_wait.first(db, "select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
             return
         state = state or {}
         self.ready = waiting_records.ready(db)
@@ -60,10 +60,14 @@ class Held:
             self.unlinked = bool(photos)
             self.exempt = photos.pop() if len(photos) == 1 else ""   # it says nothing against itself
         self.watch = _Watch(project, state)
+        # The watch checks which ledger its last look used. A second connection here could
+        # be kept out by the writer waiting for this one. The answer outlives the ledger.
+        self.watch.stops.ledger = db
         self.release = None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
         if self.ready:
             self.closed = self.watch.keys(db)
         self._by_picture(db, state)
+        self.watch.stops.ledger = None
         if self.unlinked:
             self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
                 """select p.run||'-'||p.pid from mes.photo_decisions p join mes.trend_facts f on f.id=p.run||'-'||p.pid
@@ -475,4 +479,11 @@ def read(project, state, *, ledger=None):
     if ledger is None and not (store.v2_dir(project) / decision_records.FILE).is_file():
         return Held()
     with opened(project, ledger) as db:
-        return Held(project, state, db)
+        # The caller may already be reading its totals or writing a decision.
+        if db.in_transaction:
+            return Held(project, state, db)
+        db.execute("begin")
+        try:
+            return Held(project, state, db)
+        finally:
+            db.rollback()

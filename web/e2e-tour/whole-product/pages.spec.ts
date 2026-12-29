@@ -1,5 +1,5 @@
 import { test } from '@playwright/test';
-import { ALL, PAIR, calm, open, snap, state, type Look, type Who } from './kit';
+import { ALL, PAIR, calm, open, size, snap, state, type Look, type Who } from './kit';
 
 const main = `/p/${state.main}`;
 const last = (key: string) => state.runs[key]?.at(-1);
@@ -84,6 +84,11 @@ const pages: [string, Who, string, Look[]?][] = [
   ['help-inspector', 'quality', '/help/inspector', PAIR],
   ['password', 'quality', '/account/password', PAIR],
   ['notfound', 'quality', '/p/none/data', PAIR],
+  // 휴대전화 너비: 시작 화면과 검사 하나
+  ['phone-today', 'quality', '/', ['420-light']],
+  ['phone-today-inspector', 'inspector', '/', ['420-light']],
+  ['phone-inspect', 'quality', `${main}/operate/inspect`, ['420-light']],
+  ['phone-run', 'inspector', `${main}/operate/inspect/${last('main')}`, ['420-light']],
 ];
 
 for (const [name, who, path, looks = ALL] of pages)
@@ -91,12 +96,10 @@ for (const [name, who, path, looks = ALL] of pages)
     const page = await open(browser, who);
     for (const look of looks) {
       await page.emulateMedia({ colorScheme: look.endsWith('dark') ? 'dark' : 'light' });
-      await page.setViewportSize(
-        look.startsWith('1366') ? { width: 1366, height: 768 } : { width: 1920, height: 1080 },
-      );
+      await page.setViewportSize(size(look));
       if (look === looks[0]) await page.goto(path);
       await calm(page);
-      await snap(page, name, look, look === '1366-light');
+      await snap(page, name, look, look === '1366-light' || look === '420-light');
     }
     await page.context().close();
   });

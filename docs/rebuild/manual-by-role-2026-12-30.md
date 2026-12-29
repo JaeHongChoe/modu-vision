@@ -63,9 +63,15 @@
 | 나머지 | 오늘, 사진과 이름표, 학습, 이름표 품질, 자료 정리, 관리, 보고서 | 화면 폭과 머리글이 바뀌었습니다 |
 
 - 그림 옆의 글 9곳이 지금 화면과 달라 고쳤습니다. 결정 기록은 최신 기록부터 보이고, 판정 기준 67%에서는 양품 30장이 합격 후보이며, 사진 하나의 ‘과검출’은 화면대로 ‘잘못 검출’입니다.
-- 그림 75장 중 32장은 어느 문서에도 걸려 있지 않습니다. 이번 작업 전부터 그랬고, 지우지 않았습니다. 조정자가 정합니다: `access`, `access-claims`, `access-preview`, `admin-summary`, `alert-mail`, `assistant`, `assistant-local`, `backups`, `calibration`, `compare-photos`, `data-during-training`, `editor-compact`, `folders`, `gpu`, `import`, `import-done`, `photos-checks`, `pretrained`, `queue-claimed`, `report-cover`, `result-weak`, `retention`, `review`, `review-claimed`, `sample-result`, `shortcuts`, `storage`, `team-queue`, `team-result`, `train-time-left`, `users`, `webhook`.
+- 여섯째 화면 점검의 R608(검사자 설명서의 긴 문단): `inspector.md`는 표 하나와 3~5줄의 차례로 바뀌어 있었고 그림이 없었습니다. 그림이 필요한 세 자리에 한 장씩 넣었습니다. 새 그림은 `inspector-review`(한 장씩 확인)와 `inspector-pass-again`(합격을 한 번 더 묻는 안내)이고, `second-check`는 있던 그림입니다.
+- `inspector.md`의 “판정이 끝난 사진의 단추는 **보기**입니다.”는 `pg-operate-1`(e9766cd796)이 합쳐진 뒤의 화면을 말합니다.
+- 그림 77장 중 32장은 어느 문서에도 걸려 있지 않습니다. 이번 작업 전부터 그랬고, 지우지 않았습니다. 조정자가 정합니다: `access`, `access-claims`, `access-preview`, `admin-summary`, `alert-mail`, `assistant`, `assistant-local`, `backups`, `calibration`, `compare-photos`, `data-during-training`, `editor-compact`, `folders`, `gpu`, `import`, `import-done`, `photos-checks`, `pretrained`, `queue-claimed`, `report-cover`, `result-weak`, `retention`, `review`, `review-claimed`, `sample-result`, `shortcuts`, `storage`, `team-queue`, `team-result`, `train-time-left`, `users`, `webhook`.
 - `operate`, `train-running`, `trends`는 설명서에는 없고 저장소의 `README.md`에만 걸려 있습니다.
 - 조정자가 본 뒤 `label-agreement`(표의 줄이 잘림), `designate`(뒤의 화면이 비침), `viewer`(긁힘이 보이지 않음)를 개발 서버에서 다시 찍었습니다. `decisions`와 `review-needed`도 그곳에서 찍었습니다. 글꼴은 공개 실행과 같은 Noto Sans CJK KR이며, `folders`로 줄바꿈과 글자 모양이 같은지 확인했습니다. 너비가 고정된 글꼴만 다릅니다. `review-needed`는 옆 칸의 글이 잘리지 않도록 폭 1040의 배치로 찍었습니다.
+- 문서에 걸린 그림을 모두 다시 보며 사람이 주지 않은 합격, 라인, 자동 합격을 할 수 있다는 표시를 찾았습니다.
+  - 다시 찍음: `decisions`(사람 없는 합격과 라인 기록이 많았습니다), `trends`(재검률 20.6%여서 대부분이 사람 없이 합격한 것으로 읽혔습니다). 가짜 서버에 이번 버전의 장면(`closed-release`)을 더했습니다.
+  - `report-cover-inspection`: 견본 보고서를 실제 첫 쪽을 만드는 함수로 만들게 바꿨습니다. 자동 합격은 보류이고 합격 162장은 모두 사람이 확정했습니다. `reports.md`의 수도 따라 바꿨습니다.
+  - R667과 R668을 고친 뒤 다시 찍을 것: `model-timing`(라인 응답 시간으로 보내는 문장), `region`(가린 곳의 자동 합격 문장). 화면의 문장이어서 지금은 그대로 둡니다.
 - 그대로 두는 것: `second-check`와 `review-needed`의 같은 부품(가짜 어댑터는 모든 검사에 같은 부품을 그립니다. 옆의 글은 부품이 아니라 판정을 설명합니다), `train`(옆의 글이 바로 이 상태를 설명합니다). 설명서에 걸리지 않은 `calibration`, `folders`, `import`, `result-weak`, `storage`, `trends`는 아래에서 글이나 줄이 잘려 있고 `operate`는 백업 경고가 맨 위에 있습니다. `users`는 2026-12-13의 그림이며 왼쪽 메뉴에 옛 이름(라인 연동)이 있습니다. 캡처 시험은 고쳐 두었습니다. `users`와 `operate`의 고친 캡처는 아직 다시 돌리지 않았습니다.
 
 ## 6. 고치지 않고 알리는 화면의 잘못

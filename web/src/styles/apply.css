@@ -191,6 +191,35 @@
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+/* 전화 너비: 표는 가로로 넘기되 한 칸이 한 글자 너비로 눌려 줄이 길어지지 않게 하고, 판정까지 첫 화면에 둔다. */
+@media (max-width: 600px) {
+  .inspector-runs :is(th, td),
+  .run-table :is(th, td),
+  .inspector-results :is(th, td) {
+    padding-inline: var(--s-1);
+  }
+  .inspector-runs tbody th {
+    min-width: 9rem;
+    white-space: normal;
+  }
+  .inspector-runs td:first-of-type {
+    min-width: 8rem;
+    word-break: normal;
+  }
+  .inspector-runs td:nth-of-type(2) {
+    min-width: 9rem;
+  }
+  .run-table tbody th,
+  .inspector-results tbody th[scope='row'] {
+    min-width: 7rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .run-table td:nth-last-of-type(2),
+  .inspector-results td:nth-of-type(4) {
+    min-width: 16rem;
+  }
+}
 .run-table-wrap {
   /* 넘긴 쪽의 첫 줄과 머리글이 고정된 탐색 막대 아래에 오게 한다. */
   scroll-margin-top: calc(2 * var(--header-h));

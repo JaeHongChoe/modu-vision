@@ -93,8 +93,11 @@ for (const [title, job, name] of [
         .first()
         .waitFor({ timeout: 120_000 })
         .catch(() => {});
-      await h.see('imported');
+      // 안내가 뜬 뒤에도 빈 화면이 잠깐 남는다. 물음이나 다음 단추가 나온 다음에 이어 간다.
       const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
+      await question.or(button(page, '다음: 학습')).first().waitFor();
+      await page.waitForTimeout(1000);
+      await h.see('imported');
       if (await question.count()) await h.press(question.getByRole('button', { name: /^양품/ }));
       await h.see('answered');
       await h.press(button(page, '다음: 학습'));
@@ -124,10 +127,12 @@ for (const way of ['keys', 'mouse'] as const)
       await h.see('first');
       const began = Date.now();
       let asked = 0;
-      for (let i = 0; i < 20; i++) {
-        const now = page.locator('.review[data-confirm-photo]');
-        await now.waitFor({ timeout: 15_000 });
-        const id = await now.getAttribute('data-confirm-photo');
+      const title = page.getByRole('heading', { name: /^한 장씩 확인/ });
+      const finished = page.getByText(/장 확인을 마쳤습니다/);
+      for (let i = 0; i < 25; i++) {
+        await page.locator('.review[data-confirm-photo]').or(finished).first().waitFor();
+        if (await finished.isVisible()) break;
+        const number = await title.innerText();
         const good = i % 7 !== 3;
         if (way === 'keys') await h.key(good ? 'p' : 'f');
         else await h.press(button(page, good ? /^합격으로 확정/ : /^불합격으로 확정/));
@@ -136,22 +141,23 @@ for (const way of ['keys', 'mouse'] as const)
           await snap(page, `job-${way}-after-one`, '1366-light');
         }
         if (i === 3) await h.see('after-reject');
-        const moved = (timeout: number) =>
-          page.waitForFunction(
-            (old) =>
-              document
-                .querySelector('.review[data-confirm-photo]')
-                ?.getAttribute('data-confirm-photo') !== old,
-            id,
-            { timeout },
-          );
-        // 빠르게 이어서 합격시키거나 모델 판단과 다르면 화면이 한 번 더 묻는다: 사람처럼 읽고 Enter를 누른다
-        await moved(way === 'keys' ? 1500 : 15_000).catch(async () => {
+        // 저장하는 동안에도 확정 단추가 잠긴다. 다음 사진인지는 제목의 번호로 안다.
+        const moved = async (timeout: number) => {
+          const until = Date.now() + timeout;
+          while (Date.now() < until) {
+            if (await finished.isVisible()) return true;
+            if ((await title.innerText()) !== number) return true;
+            await page.waitForTimeout(50);
+          }
+          return false;
+        };
+        // 빠르게 이어서 합격시키거나 모델 판단과 다르면 화면이 한 번 더 묻는다: 사람처럼 읽고 한 번 더 누른다
+        if (!(await moved(2000))) {
           if (!asked++) await h.see('asked');
-          await h.key('Enter');
-          await moved(15_000);
-        });
-        if (await page.getByText('남은 사진 없음').isVisible()) break;
+          if (way === 'keys') await h.key('Enter');
+          else await h.press(button(page, good ? /합격으로 확정/ : /^불합격으로 확정/));
+          if (!(await moved(15_000))) throw new Error('다음 사진으로 넘어가지 않았습니다');
+        }
       }
       h.presses.push(`확정에 걸린 시간 ${Math.round((Date.now() - began) / 1000)}초`);
       await h.see('end');
