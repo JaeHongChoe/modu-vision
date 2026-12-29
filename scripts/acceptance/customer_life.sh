@@ -31,6 +31,7 @@ cleanup() {
         sudo ip netns delete receipt
     fi
     if [[ -f $LIFE/volume ]]; then sudo umount "$MV_DATA" || true; fi
+    result "cleanup service=$(systemctl --user is-active modu-team.service || true)"
     [[ ! -f $LIFE/failed ]]
 }
 trap 'cleanup $LINENO || exit 1' EXIT
@@ -157,8 +158,11 @@ return_old() {
         fail "expected loss list and exit 3, got $code"
         return 0
     fi
+    if [[ -e $LIFE/sheet ]] && ! grep -q '평가표' "$LIFE/$step.log"; then
+        fail "saved evaluation sheet missing from loss list"
+    fi
     ready "$MV_RELEASE"
-    step=return
+    step="return"
     python3 "$src/scripts/acceptance/customer_run.py" "$step" deploy/upgrade --return --accept-loss "$digest" "$PWD" "$PWD/deploy/teamctl" ||
         fail "return exit=$?"
     if [[ $(git rev-parse HEAD) == "$old" ]]; then
@@ -249,6 +253,12 @@ interruptions() {
                         fail "journal command exit=$?"
                 fi
             fi
+        elif [[ $step == port ]]; then
+            [[ $code != 0 ]] || fail "update while port occupied"
+            if grep -Fq 'tools/upgrade --return' "$LIFE/port.log"; then
+                "$PWD/.team-previous/tools/upgrade" --return "$PWD" "$PWD/deploy/teamctl" > "$LIFE/port.recover" 2>&1 ||
+                    fail "printed recovery command exit=$?"
+            fi
         else
             [[ $code != 0 ]] || fail "update did not stop"
             if ! health >/dev/null; then
@@ -270,7 +280,7 @@ offline_install() {
         fail "bundle install exit=$?"
         return 1
     }
-    result "installed in $((SECONDS-start))s disk_delta=$((free-$(df --output=avail -B1 "$HOME" | tail -1))) bytes"
+    result "installed in $((SECONDS-start))s start_free=$free disk_delta=$((free-$(df --output=avail -B1 "$HOME" | tail -1))) bytes"
     cd "$LIFE/$step"
     register
     ready null
@@ -297,7 +307,8 @@ isolated() {
     api check-small
 }
 offline() {
-    local start=$SECONDS archive cgroup tool
+    local start=$SECONDS archive cgroup tool free
+    free=$(df --output=avail -B1 "$HOME" | tail -1)
     step=bundle
     cd "$src"
     if ! deploy/offline/build "$MV_RELEASE" "$LIFE/delivery" --cpu-only > "$LIFE/build" 2>&1; then
@@ -306,7 +317,7 @@ offline() {
     fi
     archive=$(find "$LIFE/delivery" -name '*.tar.gz' -print -quit)
     tail -1 "$LIFE/build" | sha256sum -c --status
-    result "build=$((SECONDS-start))s bytes=$(stat -c %s "$archive")"
+    result "build=$((SECONDS-start))s start_free=$free bytes=$(stat -c %s "$archive")"
     mv "$archive" "$LIFE/archive.tar.gz"
     first_day
     api small
@@ -360,10 +371,12 @@ upgrade
 api admin
 step=compare
 api compare before
-step=continue
+if [[ $THROUGH == 6 ]]; then exit; fi
+step="continue"
 api again
 backup continued
 return_old
+if [[ $THROUGH == 8 ]]; then exit; fi
 restore 1
 restore 2
 remove_install

@@ -92,9 +92,9 @@ print(f"RESULT {step}: exit={job.returncode} elapsed={time.monotonic()-start:.1f
       f"start_free={initial} peak_extra={initial-least} bytes")
 lines = log.read_text(errors="replace").splitlines()
 for i, line in enumerate(lines):
-    if step != "return-list" and i < len(lines)-6 and not re.search(r'동의|확인하고|\?|--ack-|--accept-loss|부족|목록|--approve-', line):
+    if step != "return-list" and i < len(lines)-6 and not re.search(r'동의|확인하고|교체 예정|직접 만든 인증서|\?|--ack-|--accept-loss|부족|목록|--approve-', line):
         continue
-    if not re.search(r'://|\d+\.\d+\.\d+\.\d+|password|token|secret|key=|^\w+=', line, re.I):
+    if not re.search(r'onnxruntime:Default|RuntimeWarning|://|\d+\.\d+\.\d+\.\d+|password|token|secret|key=|^\w+=', line, re.I):
         line = re.sub(r"\b[A-Z][A-Z_0-9]*=\S+", "[setting]", line)
         print(f"RESULT {step}: {line[:280]}")
 sys.exit(job.returncode)

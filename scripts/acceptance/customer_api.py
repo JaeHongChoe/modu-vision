@@ -9,6 +9,7 @@ import ssl
 import sys
 import time
 import traceback
+import zipfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -118,7 +119,47 @@ def sheet(base):
     preview = get(base + "/evaluation-sheet-preview")
     saved = api.v2("POST", base + "/evaluation-sheets", json=dict(expected=preview["inputs"]))
     assert get(base + "/evaluation-sheets/" + saved["id"])
+    (root / "sheet").touch()
     result("evaluation sheet saved and read back")
+
+
+def train_and_inspect(base, folder="검사"):
+    job = api.v2("POST", base + "/training", json=dict(speed="fast"))
+    done = api.wait(base + "/jobs/" + job["id"], ("done",), seconds=2400)
+    model = base + "/models/" + (done.get("modelId") or done.get("bestModelId") or done["id"])
+    assert get(model + "/results")
+    api.v2("PUT", model + "/active", json=dict(reason="설치 확인을 위해 합성 사진으로 학습한 모델입니다."))
+    result("trained, evaluated and designated")
+    run = base + "/inspections/" + api.v2("POST", model + "/inspections/folder", json=dict(folder=folder))["id"]
+    state = api.wait(run, ("completed", "needs_review"), seconds=600)
+    rows = get(run + "/photos")["items"]
+    return model, run, state, rows
+
+
+def report(base, target, kind):
+    job = api.v2("POST", target + "/reports")
+    path = base + "/report-jobs/" + job["id"]
+    done = api.wait(path, ("completed",), seconds=600)
+    assert b"<html" in get(path + "/html")[:2000].lower()
+    assert get(path + "/xlsx").startswith(b"PK")
+    links = done["downloadUrls"]
+    if links.get("csv"):
+        assert get(path + "/csv")
+    (root / f"report-{kind}").write_text(json.dumps(["/api/v2" + path, *filter(None, links.values())]))
+    result(f"{kind} report opened {','.join(sorted(links))}")
+
+
+def sorting():
+    base = "/projects/" + api.project("kinds")
+    api.prepare("kinds", base)
+    model, run, state, rows = train_and_inspect(base, "종류")
+    assert state["mode"] == "sorting" and len(rows) == 6
+    assert all(row.get("prediction") and not row.get("processingError") for row in rows)
+    api.v2("POST", run + "/copy", json=dict(folder="종류"))
+    files = [p for p in (root / "line/sorted").rglob("*") if p.is_file()]
+    assert len(files) == 6 and not any(p.parent.name == "합격" for p in files)
+    result("sorting 36 training photos, 6 inspected and copied")
+    report(base, model, "sorting")
 
 
 def work(again=False):
@@ -145,15 +186,7 @@ def work(again=False):
         for i in range(6):
             (line / "in" / f"part-{i}.png").write_bytes(photo(400 + i, "defect" if i % 2 else "good")[0])
         api.v2("POST", "/server/inspection-folders", json=dict(name="검사", input=str(line / "in"), output=str(line / "out")))
-    job = api.v2("POST", base + "/training", json=dict(speed="fast"))
-    done = api.wait(base + "/jobs/" + job["id"], ("done",), seconds=2400)
-    model = base + "/models/" + (done.get("modelId") or done.get("bestModelId") or done["id"])
-    assert get(model + "/results")
-    api.v2("PUT", model + "/active", json=dict(reason="설치 확인을 위해 합성 사진으로 학습한 모델입니다."))
-    result("trained, evaluated and designated")
-    run = base + "/inspections/" + api.v2("POST", model + "/inspections/folder", json=dict(folder="검사"))["id"]
-    state = api.wait(run, ("completed", "needs_review"), seconds=600)
-    rows = get(run + "/photos")["items"]
+    model, run, state, rows = train_and_inspect(base)
     assert len(rows) == 6 and all(r["verdict"] in ("REVIEW", "OK", "NG") and not r.get("processingError") for r in rows)
     for i, verdict in enumerate(["NG"] if again else ["OK", "NG", "NG"]):
         row = rows[i]
@@ -171,12 +204,17 @@ def work(again=False):
         result("published version has no evaluation sheets route, exercising after upgrade")
     else:
         attempt("sheet", lambda: sheet(base))
-    report = api.v2("POST", run + "/reports")
-    path = base + "/report-jobs/" + report["id"]
-    api.wait(path, ("completed",), seconds=600)
-    assert b"<html" in get(path + "/html")[:2000].lower()
-    (root / "report").write_text(path)
-    result("HTML report opened")
+    attempt("inspection report", lambda: report(base, run, "inspection"))
+    if not again and os.environ["PART"] == "A":
+        attempt("evaluation report", lambda: report(base, model, "evaluation"))
+        second = root / "line/sorting"
+        second.mkdir()
+        (root / "line/sorted").mkdir()
+        for i in range(6):
+            (second / f"kind-{i}.png").write_bytes(photo(700 + i, ("dent", "scratch", "stain")[i % 3])[0])
+        api.v2("POST", "/server/inspection-folders", json=dict(
+            name="종류", input=str(second), output=str(root / "line/sorted")))
+        attempt("sorting", sorting)
 
 
 def routes():
@@ -234,9 +272,8 @@ def routes():
                     yield f"/api/v2{path}/photos/{row['id']}/{suffix}"
         for suffix in ("/decisions?format=csv", "/decisions?format=jsonl"):
             yield "/api/v2" + base + suffix
-    if (root / "report").exists():
-        for suffix in ("", "/html", "/csv", "/xlsx"):
-            yield "/api/v2" + (root / "report").read_text() + suffix
+    for saved in root.glob("report-*"):
+        yield from json.loads(saved.read_text())
 
 
 def changes(a, b, path=""):
@@ -264,6 +301,7 @@ def snapshot(name, save):
         manifest.write_text(json.dumps(sorted(set(routes()))))
     urls = json.loads(manifest.read_text())
     stats, diffs = Counter(), {}
+    differing, changed_status = 0, 0
     for i, url in enumerate(urls):
         response = attempt(url, lambda: api.http.get(api.origin + url, timeout=90))
         if response is None:
@@ -284,19 +322,55 @@ def snapshot(name, save):
         before = (folder / str(i)).read_bytes()
         old = int((folder / f"{i}.status").read_text())
         group = re.sub(r"/projects/[^/]+", "/projects/*", url)
-        group = re.sub(r"/photos/[^/]+/", "/photos/*/", group)
+        group = re.sub(r"/photos/[^/?]+", "/photos/*", group)
         if old != status:
+            changed_status += 1
             diffs.setdefault(group, set()).add(f"HTTP {old}->{status}")
-        elif before != content and status == 200:
+        elif before != content:
+            if before.startswith(b"PK") and content.startswith(b"PK"):
+                # zip timestamps change on every download. Compare all member names and contents.
+                def entries(blob):
+                    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                        return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
+                if entries(before) == entries(content):
+                    continue
+            differing += 1
             fields = diffs.setdefault(group, set())
             try:
-                fields.update(changes(json.loads(before), response.json()))
+                left, right = json.loads(before), response.json()
+                fields.update(changes(left, right))
+                if url.endswith("/photos") and "/inspections/" not in url and status == 200:
+                    old_splits = {x["id"]: x.get("split") for x in left["items"]}
+                    moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
+                                    if x["id"] in old_splits and old_splits[x["id"]] != x.get("split"))
+                    if moved:
+                        fail(f"{url} split changes {dict(moved)}")
+                if url.endswith("/models") and status == 200:
+                    for before_model, after_model in zip(left["items"], right["items"]):
+                        for side in ("val", "test"):
+                            def missed(item):
+                                return ((item.get("metrics") or {}).get(side) or {}).get("missed", "absent")
+                            if missed(before_model) != missed(after_model):
+                                fail(f"{url} {side} missed {missed(before_model)} -> {missed(after_model)}")
             except (ValueError, UnicodeError):
                 fields.add("bytes")
-    result(f"GET {len(urls)} {dict(stats)}")
+    result(f"GET {len(urls)} {dict(stats)} differing bodies={differing} status changes={changed_status}")
     for group, fields in diffs.items():
-        if fields:
-            fail(f"{group} {','.join(sorted(fields))}")
+        # Additive schema changes have no old value. Keep these distinct from changed or missing records.
+        additions = sorted(f for f in fields if f.endswith("+"))
+        if additions:
+            result(f"{group} added {','.join(additions)}")
+        changed = fields.difference(additions)
+        if changed:
+            fail(f"{group} {','.join(sorted(changed))}")
+    sorted_root = root / "line/sorted"
+    sorted_files = {str(f.relative_to(sorted_root)): hashlib.sha256(f.read_bytes()).hexdigest()
+                    for f in sorted_root.rglob("*") if f.is_file()}
+    (target / "sorted").write_text(json.dumps(sorted_files))
+    if not save and sorted_files != json.loads((folder / "sorted").read_text()):
+        fail("sorting copy paths or digests changed")
+    if any("합격" in Path(name).parts for name in sorted_files):
+        fail("category-only copy in pass")
     output = root / "line/out"
     copies = {str(f.relative_to(output)): hashlib.sha256(f.read_bytes()).hexdigest()
               for f in output.rglob("*") if f.is_file()}
@@ -315,6 +389,8 @@ def snapshot(name, save):
             fail("previous delivery repeated")
     run, snapshot_name = json.loads((root / "copy").read_text())
     rows = get(run + "/photos")["items"]
+    result(f"decision revisions={[r['decisionRevision'] for r in rows]} "
+           f"effective={dict(Counter(r['decision'] or r['verdict'] for r in rows))}")
     assert len(copies) == len(rows) == 6
     passes = 0
     for path, digest in copies.items():
@@ -367,10 +443,15 @@ def check_small():
 
 
 def admin():
+    result(f"admin version={api.call('GET', '/health')['revision']}")
     for path in ("/server/gpus", "/server/upgrade-readiness", "/server/admin-summary"):
         answer = api.http.get(api.origin + "/api/v2" + path, timeout=20)
         values = {k: v for k, v in answer.json().items() if k in
                   ("revision", "runningRevision", "ready", "state", "canReturn", "version", "localChanges", "rollbackPrevious", "installedRevision", "freeBytes", "minimumFreeBytes") and not isinstance(v, dict)}
+        if path == "/server/admin-summary":
+            summary = answer.json()
+            values["projectsWithIssues"] = summary.get("alerts", {}).get("projectsWithIssues")
+            values["lastSuccessAt"] = summary.get("backup", {}).get("lastSuccessAt")
         result(f"{path} HTTP {answer.status_code} {values}")
 
 
