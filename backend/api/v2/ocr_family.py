@@ -7,6 +7,8 @@ import shutil
 import tempfile
 import uuid
 import zipfile
+from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 
@@ -16,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
 from backend.assistant.catalogue import policy
+from backend.engine import model_files
 from . import routes, store
 from .display_names import model_number, model_reference
 from .errors import ApiV2Error
@@ -128,34 +131,36 @@ def assets():
 
 
 def read(project, model):
-    return json.loads(
-        (Path(project["models_dir"]) / model / "recipe.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    return model_files.settings(Path(project["models_dir"]) / model / "recipe.json")
+
+
+def installed_pair(detector, recognizer):
+    from backend.engine.ocr_runtime import files
+
+    return bool(os.getenv("MODU_OCR_WEIGHTS") and all(
+        (assets() / name).is_file() for name in files(detector, recognizer)
+    ))
+
+
+def training_engine():
+    python = os.getenv("MODU_OCR_TRAIN_PYTHON")
+    return python if python and Path(python).is_file() else None
 
 
 def catalogue():
-    from backend.engine.ocr_runtime import files
-
     models = []
     for rec, model, use in [
         ("mobile", ENGINE, "한글·영문·숫자"),
         ("server", "PP-OCRv5_server_rec", "영문·중문·일문·숫자"),
     ]:
-        choices = {}
-        for det in ("mobile", "server"):
-            choices[det] = bool(
-                os.getenv("MODU_OCR_WEIGHTS")
-                and all((assets() / n).is_file() for n in files(det, rec))
-            )
+        choices = {det: installed_pair(det, rec) for det in ("mobile", "server")}
         models.append(
             dict(
                 id=model,
                 engine="PaddleOCR",
                 model=model,
                 engineAvailable=any(choices.values()),
-                trainable=rec == "mobile" and bool(os.getenv("MODU_OCR_TRAIN_PYTHON")),
+                trainable=rec == "mobile" and bool(training_engine()),
                 typicalUse=use,
                 pretrainedAvailable=any(choices.values()),
                 pretrainedChoices=[True],
@@ -186,9 +191,16 @@ def catalogue():
     openapi_extra=policy("write", Reader),
 )
 def create_reader(project_id: str, request: Request, body: Reader):
-    from backend.engine import ocr_runtime as engine
-
     project = routes._project(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "reader", body.model_dump(mode="json"),
+        lambda fields: _new_reader(request, project, body, fields),
+        lambda jid, entry: dict(modelId=jid, **read(project, jid)))
+
+
+def _new_reader(request, project, body, fields):
+    from backend.engine import ocr_runtime as engine
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
     if body.transcriptModelId:
@@ -310,6 +322,7 @@ def create_reader(project_id: str, request: Request, body: Reader):
             encoding="utf-8",
         )
         with store.transaction(project) as fresh:
+            routes._check_approval_revision(request, fresh)
             if any(
                 (current := fresh["photos"].get(pid)) is None
                 or current["sha256"] != original["sha256"]
@@ -319,16 +332,21 @@ def create_reader(project_id: str, request: Request, body: Reader):
                 for pid, original in evidence.items()
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
-            store.add_job(fresh, model, "training", last_state="done", ocr=True)
+            from . import designation, model_binding
+            store.add_job(fresh, model, "training", last_state="done", ocr=True, **fields)
             for sample in body.calibration:
                 fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
                     revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts
                 )
-            from . import designation
-            if not fresh.get("activeModelId") and designation.can_designate(
+            designate = not fresh.get("activeModelId") and designation.can_designate(
                 fresh, getattr(request.state, "team_actor", None)
-            ):
-                designation.record_designation(project, fresh, request, model, origin="reader")
+            )
+            expected = request.headers.get("x-mv-designate-reader")
+            if expected is not None and expected != ("1" if designate else "0"):
+                raise ApiV2Error(412, "revision_changed", "운영 리더 지정 상태나 지정 권한이 바뀌어 리더를 만들지 않았습니다.")
+            if designate:
+                designation.record_designation(project, fresh, request, model, origin="reader",
+                                               files=model_binding.identity(project, model))
     except BaseException:
         shutil.rmtree(root)
         raise
@@ -362,7 +380,9 @@ def _readme(project, model, files):
         "2. 읽기", "   python predict.py photo.jpg", "   결과는 한 줄의 JSON으로 표준 출력에 나옵니다.", "",
         "3. 결과 읽기",
         "   readings는 위치별로 읽은 글자와 confidence입니다.",
-        "   verdict는 OK(합격), NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.", "",
+        "   verdict는 NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.",
+        "   이번 버전의 묶음은 합격을 내지 않습니다. 모든 위치가 맞아도 verdict는 REVIEW입니다.",
+        "   합격 후보의 reason은 automatic_pass_not_offered입니다.", "",
         "4. 들어 있는 파일",
         *(f"   {name.ljust(width)}  {roles.get(name, 'PP-OCRv5 검출·인식 모델 파일')}" for name in sorted(set(files))), "",
         "5. 이용 조건",
@@ -376,6 +396,7 @@ def package(project, model):
     directory = assets()
     try:
         recipe = read(project, model)
+        recipe["suspendOK"] = True
         recipe["manifestDigest"] = store.job_entry(project, model).get("manifestDigest")
         det, rec = recipe.get("detector", "mobile"), recipe.get("recognizer", "mobile")
         tuned = (
@@ -479,6 +500,11 @@ def transcript_context(request, project, model_id, state, photo_id):
 
 TRANSCRIPT = "/projects/{project_id}/models/{model_id}/photos/{photo_id}/transcript"
 
+# A local approval can pin the exact draft in addition to the public revision check.
+check_before_accept: ContextVar[Callable[[str, str, str, dict], None] | None] = ContextVar(
+    "check_before_accept", default=None
+)
+
 
 @router.get(TRANSCRIPT, responses=json_response(TranscriptResponse), openapi_extra=policy("read"))
 def transcript(project_id: str, model_id: str, photo_id: str, request: Request):
@@ -523,5 +549,7 @@ def accept(
             raise ApiV2Error(
                 409, "revision_conflict", "확정할 전사를 다시 확인하십시오."
             )
+        if check := check_before_accept.get():
+            check(project_id, model_id, photo_id, record)
         record.update(revision=body.revision + 1, accepted=record["draft"], draft=None)
         return dict(record)

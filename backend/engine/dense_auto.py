@@ -143,16 +143,33 @@ def detection_model(device, memory_fits, weight_state):
     return "yolox_tiny", "larger_model_not_approved"
 
 
-# Training memory at batch four: a CUDA context allowance plus bytes per input pixel and photo, fitted to the
-# peak reserved memory measured on the public sets (docs/rebuild/detection-quality-defaults.md: YOLOX-Tiny
-# 0.72 GiB at 416 and 1.70 GiB at 640, YOLOX-S 1.03 GiB and 2.66 GiB), with a margin of one quarter.
-MEMORY = {"yolox_tiny": (0.5 * 1024**3, 1150), "yolox_s": (0.6 * 1024**3, 1900)}
+# CUDA context and fixed allocations, then bytes per input pixel per photo, before the 25% margin.
+# Measurements in detection-quality-defaults.md and training-memory-2026-12-27.md.
+MEMORY = {
+    "yolox_tiny": (0.5 * 1024**3, 1150),
+    "yolox_s": (0.6 * 1024**3, 1900),
+    "efficientnet_b0": (540 * 1024**2, 2700),
+    "efficientnet_b3": (620 * 1024**2, 3800),
+    "frozen_resnet18": (520 * 1024**2, 128),
+    "segnext_t": (600 * 1024**2, 2350),
+    "segnext_s": (680 * 1024**2, 3450),
+}
 MEMORY_MARGIN = 1.25
+LARGEST = {"classification": "efficientnet_b3", "segmentation": "segnext_s", "detection": "yolox_s"}
 
 
-def training_memory_bytes(model, batch, size):
-    base, per_pixel = MEMORY.get(model, MEMORY["yolox_s"])
+def training_memory_bytes(model, batch, size, task="detection"):
+    base, per_pixel = MEMORY[model if model in MEMORY else LARGEST[task]]
     return int(MEMORY_MARGIN * (base + batch * size * size * per_pixel))
+
+
+def memory_model(task, options, defaults):
+    return (options.get("model") or (defaults.get("automatic_setting") or {}).get("model")
+            or defaults.get("backbone") or {"segmentation": "segnext_t", "detection": "yolox_tiny"}.get(task))
+
+
+def memory_limit(free):
+    return free * 4 // 5
 
 
 def detection_plan(train, device, memory_fits, weight_state=None):

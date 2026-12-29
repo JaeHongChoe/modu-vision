@@ -66,7 +66,7 @@ function inner(http: Http): ReadingApi {
       http.get<ProposalResult>(
         `${base(p)}/photos/${enc(photoId)}/ocr-proposals?detector=${detector}&recognizer=${recognizer}`,
       ),
-    createReader: (p, body) => http.post<ReaderRecord>(`${base(p)}/ocr/readers`, body),
+    createReader: (p, body) => http.create<ReaderRecord>('리더 만들기가', `${base(p)}/ocr/readers`, body),
     getCatalogue: (p) => http.get<ReaderCatalogue>(`${base(p)}/training/catalogue`),
     listReaders: (p) =>
       http.get<{ items: ReadingModel[]; activeModelId: string | null }>(`${base(p)}/models`),
@@ -88,11 +88,11 @@ function inner(http: Http): ReadingApi {
       http.post<Transcript>(`${transcript(p, m, ph)}/accept`, { revision }),
     importTranscripts: (p, m, csv) =>
       http.post<{ draftPhotos: number }>(`${model(p, m)}/ocr/transcripts/import`, { csv }),
-    startTune: (p, m, epochs) => http.post<TuneJob>(`${model(p, m)}/ocr/fine-tune`, { epochs }),
+    startTune: (p, m, epochs) => http.create<TuneJob>('문자 읽기 학습이', `${model(p, m)}/ocr/fine-tune`, { epochs }),
     getTune: (p, jobId) => http.get<TuneJob>(`${base(p)}/jobs/${enc(jobId)}`),
     cancelTune: (p, jobId) => http.post<TuneJob>(`${base(p)}/jobs/${enc(jobId)}/cancel`),
     compareReaders: (p, models) =>
-      http.post<ReaderComparison>(`${base(p)}/models/compare`, { models }),
+      http.create<ReaderComparison>('모델 비교가', `${base(p)}/models/compare`, { models }),
     getRegionDraft: (p) => http.get<RegionDraftState>(`${base(p)}/ocr/region-draft`),
     putRegionDraft: (p, revision, draft) =>
       http.json<RegionDraftState>(`${base(p)}/ocr/region-draft`, {

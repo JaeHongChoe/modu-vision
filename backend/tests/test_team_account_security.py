@@ -185,13 +185,17 @@ def test_self_change_keeps_this_session_and_ends_the_others(team):
 
 
 def test_wrong_current_password_counts_towards_lockout(team):
+    from backend.engine.shared_accounts import DEVICE_LOCK_AFTER
+
     app, _ = team
     person = client(app)
     headers = login(person, 'member')
     body = {'current_password': 'wrong-password-x', 'new_password': STRONG}
-    codes = [person.post('/api/session/password', headers=headers, json=body).json()['code'] for _ in range(11)]
-    assert codes[:10] == ['invalid_current_password'] * 10
-    assert codes[10] == 'rate_limited'
+    # The browser signed in, so it holds a device marker and draws on its own small budget (security review RV-1).
+    codes = [person.post('/api/session/password', headers=headers, json=body).json()['code']
+             for _ in range(DEVICE_LOCK_AFTER + 1)]
+    assert codes[:DEVICE_LOCK_AFTER] == ['invalid_current_password'] * DEVICE_LOCK_AFTER
+    assert codes[DEVICE_LOCK_AFTER] == 'rate_limited'
 
 
 def test_idle_limit_with_reads_only(team):

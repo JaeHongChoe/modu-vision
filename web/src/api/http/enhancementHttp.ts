@@ -112,11 +112,11 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
       return r.recipe as ResolvedRecipe | null;
     },
 
-    async setEnhancementRecipe(p, recipe) {
+    async setEnhancementRecipe(p, recipe, expectedRecipe) {
       const r = await http.json<EnhancementSettingResponse>(`${base(p)}/enhancement/recipe`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipe }),
+        body: JSON.stringify({ recipe, expectedRecipe }),
       });
       if (recipe === null ? r.recipe !== null : !r.recipe || !matchesRequest(recipe, r.recipe))
         throw new ApiError('enhancement_setting_mismatch', M.recipeMismatch);
@@ -141,7 +141,7 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
     },
 
     async startRestoration(p, settings) {
-      return jobOf(await http.post<JobResponse>(`${base(p)}/enhancement/training`, settings));
+      return jobOf(await http.create<JobResponse>('복원 학습이', `${base(p)}/enhancement/training`, settings));
     },
     async getRestorationJob(p, jobId) {
       return jobOf(await http.get<JobResponse>(`${base(p)}/jobs/${enc(jobId)}`));
