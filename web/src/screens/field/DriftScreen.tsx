@@ -11,7 +11,7 @@ import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/TrendChart';
@@ -30,7 +30,7 @@ import {
   type MetricSummary,
   type WindowSummary,
 } from '../../domain/drift';
-import { formatDateTime, formatTimeOfDay } from '../../domain/format';
+import { formatTimeOfDay } from '../../domain/format';
 import { drift as M } from '../../messages.field';
 import { trends as TR } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
@@ -61,34 +61,38 @@ export function DriftScreen({ id }: { id: string }) {
       q.error.code,
     );
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operate ? `/p/${id}/operate/model/field` : `/p/${id}/operate`}>
-        {operate ? M.back : M.backResult}
-      </Link>
-      <PageHeading>{M.title}</PageHeading>
+    <PageHead
+      back={
+        operate
+          ? { to: `/p/${id}/operate/model/field`, label: M.back }
+          : { to: `/p/${id}/operate`, label: M.backResult }
+      }
+      title={M.title}
+    >
       <p className="lead">
         {M.lead}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
           {TR.overview.open}
         </Link>
       </p>
+      {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
       {q.data && q.error && !denied && (
         <p className="form-error" role="alert">
           {M.settings.stale}
         </p>
       )}
-    </div>
+    </PageHead>
   );
   if (q.error && (!q.data || denied))
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
       </section>
     );
   if (!q.data)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <LoadingBlock />
       </section>
@@ -110,7 +114,7 @@ export function DriftScreen({ id }: { id: string }) {
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
@@ -136,7 +140,7 @@ export function DriftScreen({ id }: { id: string }) {
     );
   }
   return (
-    <section className="screen page-md">
+    <section className="screen">
       <div className="drift-head">
         {head}
         <div className="seg-fit">
@@ -151,7 +155,7 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview s={s} period={Number(period)} />
+      <Overview s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
@@ -172,6 +176,9 @@ function StateMark({ state }: { state: MetricState }) {
   );
 }
 
+/** 값은 있지만 자동 합격을 보류한 날뿐이라 허용 범위와 비교하지 않는 항목 */
+const closed = (m: MetricSummary) => m.closedDays > 0 && m.closedDays === m.knownDays;
+
 /** 정상 범위 · 벗어남 · 아직 알 수 없음. 판정색을 쓰지 않고 모양과 굵기로 구별한다. */
 function StateBadge({ m }: { m: MetricSummary }) {
   if (m.state === 'out')
@@ -188,12 +195,12 @@ function StateBadge({ m }: { m: MetricSummary }) {
         {M.state.ok}
       </span>
     );
-  return <span className="pill quiet">{M.state.unknown}</span>;
+  return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
-function Overview({ s, period }: { s: WindowSummary; period: number }) {
+function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone: string }) {
   const labels = s.days.map((d) => dayLabel(d.day));
-  const start = formatDateTime(s.days[0]!.day + 'T00:00:00Z');
+  const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
   const totals = { ...s.mix, category: s.classified };
   const series = SERIES.filter(({ key }) => {
@@ -236,7 +243,7 @@ function Overview({ s, period }: { s: WindowSummary; period: number }) {
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && <p className="small muted">{M.volume.start(start)}</p>}
+          {start && <p className="small muted">{M.volume.start(start, zone)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>
@@ -370,7 +377,10 @@ function MetricTable({
                 <td className="val">{M.limit(limitPercent(m.limit))}</td>
                 <td>
                   <StateBadge m={m} />
-                  {m.state === 'unknown' && <span className="why">{why(m.metric)}</span>}
+                  {m.state === 'unknown' && !closed(m) && (
+                    <span className="why">{why(m.metric)}</span>
+                  )}
+                  {m.closedDays > 0 && <span className="why">{M.closed(m.closedDays)}</span>}
                   {m.missingDays > 0 && m.knownDays > 0 && (
                     <span className="why">{M.missing(m.missingDays)}</span>
                   )}

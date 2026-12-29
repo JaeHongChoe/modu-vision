@@ -33,7 +33,6 @@ export const keys = {
     '사전 박스 채택 / 제외 / 수정 후 채택 (Enter로 채택, Esc로 취소)',
   ] as KeyRow,
   proposalNext: ['N  /  P', '다음 / 이전 사전 박스'] as KeyRow,
-  proposalConfirm: ['C', '사전 박스를 모두 정한 사진의 확인 완료'] as KeyRow,
   maskTools: ['B  E  P  R  H', '브러시 · 지우개 · 다각형 · 사각형 · 화면 이동'] as KeyRow,
   maskBrush: [',  .', '브러시 크기 줄이기·늘리기'] as KeyRow,
   maskCursor: ['화살표 · Space · Enter', '십자 표시 옮기기 · 찍기 · 다각형 닫기'] as KeyRow,
@@ -115,8 +114,8 @@ export const strip = {
   jumpGo: '사진 열기',
   jumpHint: (total: number) => `1–${num(total)}`,
   jumpInvalid: (total: number) => `1부터 ${num(total)} 사이의 번호를 입력하십시오.`,
-  jumpNotLoaded: (n: number, loaded: number) =>
-    `${num(n)}번 사진은 아직 받는 중입니다 (지금 ${num(loaded)}장까지 받음). 잠시 뒤 다시 누르십시오.`,
+  jumpChanged: '사진 목록이 바뀌었습니다. 번호를 다시 확인하십시오.',
+  jumpFailed: '사진 목록을 받지 못했습니다. 다시 시도하십시오.',
   loading: (loaded: number, total: number) =>
     `사진 목록을 받는 중 · ${num(loaded)} / ${num(total)}장`,
   loadFailed: (loaded: number, total: number) =>

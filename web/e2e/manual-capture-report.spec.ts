@@ -35,8 +35,6 @@ test.beforeEach(async ({ context }) => {
 
 test('보고서 첫 쪽: 모델 결과', async ({ page, context }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const cover = await openCover(context, page.locator('.report-box').first());
   await cover.screenshot({ path: join(OUT, 'report-cover.png') });
@@ -45,6 +43,7 @@ test('보고서 첫 쪽: 모델 결과', async ({ page, context }) => {
 test('보고서 첫 쪽: 현장 검사', async ({ page, context }) => {
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
   await page.locator('details.run-fold > summary').last().click();

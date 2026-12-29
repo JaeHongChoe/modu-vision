@@ -1,294 +1,360 @@
-import type { PretrainedState } from '../../domain/denseReading';
-import { weak as W } from '../../messages.weak';
-import { useNavigate } from 'react-router-dom';
-import type { Project } from '../../api';
-import type { PassEvidence } from '../../api/passEvidence';
-import { percentText } from '../../domain/passEvidence';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { useApi, type Project } from '../../api';
+import type { ModelUse } from '../../api/generated';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
-import { Button } from '../../components/Button';
-import { shareText, type DecisionVerdict } from '../../domain/resultDecision';
+import { Pill } from '../../components/Tag';
+import type { PretrainedState } from '../../domain/denseReading';
+import { neverOpens } from '../../domain/nextStep';
+import { decisionVerdict, type DecisionVerdict } from '../../domain/resultDecision';
+import { canTrain } from '../../domain/resumeStep';
+import { statementOf } from '../../domain/resultUse';
 import { missCounts as C } from '../../messages';
+import { labelChanged, labelRequired } from '../../messages.evalcharts';
+import { routingHold } from '../../messages.evidence';
+import { operation } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { region } from '../../messages.region';
-import { useResultModel } from './useResultModel';
-import { operatePath } from '../operation/paths';
-import { ReviewFigure } from './RoutingForecast';
 import { result2 as M } from '../../messages.result2';
+import { weak as W } from '../../messages.weak';
+import { operatingStopped } from '../operation/FilesChangedNotice';
+import { operatePath } from '../operation/paths';
+import { LaterMisses } from './ModelUse';
 
 const D = M.decision;
 
-export interface MissedFigure {
-  /** 큰 숫자 (예: "0 / 6장", "74 / 79곳") */
-  value: string;
-  /** 한 줄 설명 */
-  line: string;
-  /** 두 번째 줄 (예: 95% 상한) */
-  note?: string | null;
-  bad: boolean;
-  /** 평가 사진에 불량이 없어 잴 수 없음 */
-  unknown?: boolean;
-  /** 검출·분할의 둘째 수: 위치를 찾지 못한 불량 사진 (놓친 불량과 다른 이름으로 따로 적는다) */
-  locations?: string | null;
+/** 저장한 평가의 놓친 불량. 서버의 판단(ModelUse)이 없을 때만 큰 글자가 된다 */
+export interface Missed {
+  missed?: number | undefined;
+  defects?: number | null | undefined;
+  /** 옛 검출·분할 결과만 위치 수(곳)를 센다 */
+  unit?: '장' | '곳';
+  /** 위치를 찾지 못한 불량 사진: 놓친 불량과 다른 수 */
+  locations?: number | null | undefined;
 }
 
 /**
- * 결과 화면 맨 위의 세 숫자: 쓸 수 있는가, 무엇을 놓치는가, 사람이 얼마나 확인하는가.
- * 쓸 수 없는 모델(improve)이면 같은 자리에 모델 개선 행동을 둔다: 검사로 이끌지 않는다.
+ * 결과 화면의 첫 카드와 표: 이 모델을 쓸 수 있는가, 무엇을 놓치는가, 다음에 무엇을 하는가.
+ * 모든 유형의 결과와 검사자·조회자의 결과가 함께 쓴다. 다른 수치는 모두 아래에 있다.
  */
 export function DecisionStrip({
   project,
   verdict,
+  holdReason,
   missed,
-  reviewFallback,
+  headline: own,
+  basis,
+  errorsLink,
   pretrained,
   pretraining,
   boxLimit,
   trialOnly,
+  actions,
 }: {
   project: Project;
   verdict: DecisionVerdict;
-  missed: MissedFigure | null;
+  /** 화면이 이미 아는 보류의 까닭. 예상량이 아직 오지 않았거나 받지 못해도 다른 까닭을 말하지 않는다 */
+  holdReason?: string | null | undefined;
+  missed: Missed | null;
+  /** 합격과 불합격을 가르지 않는 모델(종류 분류)의 결론. 있으면 판단과 표를 두지 않는다 */
+  headline?: string | undefined;
+  /** 어느 사진으로 센 수인가 */
+  basis?: string | null | undefined;
+  /** 놓친 불량 사진의 자리 */
+  errorsLink?: string | undefined;
   /** 승인된 사전 학습 파일 없이 학습해 지정할 수 없는 모델: 이유를 불량을 찾는 비율이 아니라 그 사실로 말한다 */
-  pretrained?: boolean;
-  pretraining?: PretrainedState | null;
-  boxLimit?: boolean;
-  trialOnly?: boolean;
-  /** 하루 예측이 없을 때 쓸 문장 (검출: 검증 사진 중 재검·불합격 비율) */
-  reviewFallback?: string | null;
+  pretrained?: boolean | undefined;
+  pretraining?: PretrainedState | null | undefined;
+  boxLimit?: boolean | undefined;
+  trialOnly?: boolean | undefined;
+  /** 다음 할 일의 단추 */
+  actions?: ReactNode;
 }) {
-  const navigate = useNavigate();
-  const nextTraining =
-    pretraining === 'approval_missing'
-      ? W.next.pretrainedApproval
-      : pretraining === 'unsupported'
-        ? W.supportedAlternative
-        : pretraining === 'disabled'
-          ? W.next.pretrainedOn
-          : pretraining === 'hash_mismatch'
-            ? W.next.pretrainedHash
-            : pretraining === 'server_disabled'
-              ? D.afterSettings
-              : W.next.pretrainedOff;
-  const { canCompare } = useResultModel(project);
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
-  const query = useRoutingForecast(project.id, modelId);
+  const query = useRoutingForecast(project.id, own ? null : modelId);
   const forecast = query.isError ? null : query.data;
-  const checking = query.isFetching || query.isError;
+  const stopped = operatingStopped(project);
+  const reason = forecast ? forecast.holdReason : holdReason;
+  const labelNotice =
+    project.normalLabelRequired || reason === 'normal_label_required'
+      ? labelRequired
+      : reason === 'normal_label_changed'
+        ? labelChanged
+        : reason === 'label_added_after_training'
+          ? routingHold(reason)
+          : null;
+  const checking = !own && (query.isFetching || query.isError);
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
-  if (changed && forecast?.regionHold && verdict === 'ready') verdict = 'held';
-  const pending = query.isError ? region.status.failed : region.status.loading;
-  const unsure = checking && verdict === 'ready' && !trialOnly;
-  const restricted = project.access?.canDesignate === false;
-  const title = project.activeModelId ? D.active : restricted ? D.requestDesignation : null;
-  const tone =
-    trialOnly || unsure
-      ? 'warn'
-      : verdict === 'ready'
-        ? 'ok'
-        : verdict === 'improve'
-          ? 'bad'
-          : 'warn';
+  const orientation = forecast?.evaluationOrientation;
+  const special = own || changed || stopped || labelNotice || trialOnly || pretrained || boxLimit;
+  const use = special ? null : forecast?.modelUse;
+  if (use)
+    verdict = decisionVerdict({
+      modelUse: use,
+      forbidden: verdict === 'improve',
+      held: forecast?.held ?? true,
+      missed: use.missed ?? undefined,
+    });
+  else if ((orientation || (changed && forecast?.regionHold)) && verdict === 'ready')
+    verdict = 'held';
+  const said = use && statementOf(use);
+  const trains = canTrain(project);
+  const replacing =
+    !trains && use?.code === 'not_usable' && !!project.activeModelId && forecast?.held !== false;
+  const unsure = checking && verdict !== 'improve' && !trialOnly;
+  const known = !changed && missed?.missed !== undefined && missed.defects !== 0;
+
+  let badge: string = said ? use!.name : D.badge[verdict];
+  let tone: 'ok' | 'warn' | 'bad' =
+    said?.tone ?? (verdict === 'ready' ? 'ok' : verdict === 'improve' ? 'bad' : 'warn');
+  let headline = said?.headline ?? `${D.verdict[verdict]}.`;
+  let lines: (string | null | undefined | false)[] = said
+    ? replacing
+      ? [D.replacing]
+      : [said.rest, trains && use!.action]
+    : [];
+  if (own) {
+    headline = own;
+    badge = operation.sorting.title;
+    tone = 'warn';
+  } else if (stopped) {
+    badge = operation.filesChanged.pill;
+    tone = 'bad';
+    headline = operation.filesChanged.short;
+  } else if (unsure) {
+    badge = D.checkingBadge;
+    tone = 'warn';
+    headline = query.isError ? region.status.failed : region.status.loading;
+    lines = [
+      query.isError && region.status.checkArea,
+      neverOpens(reason) && D.verdictWhyNeverOpens,
+      labelNotice,
+    ];
+  } else if (!said) {
+    if (trialOnly) {
+      badge = D.badge.caution;
+      tone = 'warn';
+      headline = `${D.trialOnly}.`;
+      lines = [D.trialScope, pretraining && pretraining !== 'used' && nextTraining(pretraining)];
+    } else if (orientation && !measured) {
+      headline = `${record.reevaluateFirst(orientation)}.`;
+      lines = [record.reevaluateWhy(orientation)];
+    } else if (verdict === 'improve') {
+      if (known) headline = D.missed(missed!.defects, missed!.missed!, missed!.unit);
+      lines = [
+        known && `${D.verdict.improve}.`,
+        boxLimit
+          ? D.verdictWhyBoxLimit
+          : pretrained
+            ? pretraining === 'approval_missing'
+              ? W.approvalMissing
+              : pretraining === 'unsupported'
+                ? W.unsupported
+                : D.verdictWhyPretrained
+            : D.verdictWhy.improve,
+        trains && pretraining && pretraining !== 'used' && nextTraining(pretraining),
+      ];
+    } else if (forecast?.regionHold || forecast?.regionMismatch) {
+      if (measured?.missed != null)
+        headline = D.missed(measured.defectPhotos ?? null, measured.missed);
+      lines = [
+        forecast.regionHold === 'inspection_region_hidden'
+          ? region.status.hold[forecast.regionHold]
+          : forecast.regionHold === 'inspection_region_normal_changed'
+            ? region.status.normalChanged
+            : forecast.regionMismatch
+              ? region.status.changed
+              : measured
+                ? region.status.checkReassessment
+                : forecast.regionHold && region.status.hold[forecast.regionHold],
+        measured ? region.status.evaluation(measured) : region.status.notMeasured,
+      ];
+    } else {
+      if (known) headline = D.missed(missed!.defects, missed!.missed!, missed!.unit);
+      const unknown = !missed || missed.missed === undefined || missed.defects === 0;
+      lines = [
+        labelNotice,
+        !labelNotice && verdict === 'caution' && unknown && D.noDefects,
+        !labelNotice &&
+          (verdict === 'held'
+            ? neverOpens(reason)
+              ? D.verdictWhyNeverOpens
+              : D.verdictWhy.held
+            : verdict === 'caution' && trains && !project.activeModelId && D.verdictWhy.caution),
+      ];
+    }
+  }
+  const text = lines.filter(Boolean).join(' ');
+  const locations = use || !changed ? missed?.locations : null;
+  const cells = use?.cells;
   return (
-    <section className="decision" aria-label={D.label} data-testid="decision-strip">
-      <div className="decision-cards">
-        <div className={`decision-card is-${tone}`} data-figure="use">
-          <span className="decision-q">{D.use}</span>
-          <strong className="decision-verdict" data-verdict={verdict}>
-            {unsure
-              ? pending
-              : trialOnly
-                ? D.trialOnly
-                : title && verdict === 'ready'
-                  ? title
-                  : title && verdict === 'held'
-                    ? D.heldWith(title)
-                    : D.verdict[verdict]}
-          </strong>
-          <span className="decision-sub">
-            {boxLimit
-              ? D.verdictWhyBoxLimit
-              : pretrained
-                ? pretraining === 'approval_missing'
-                  ? W.approvalMissing
-                  : pretraining === 'unsupported'
-                    ? W.unsupported
-                    : D.verdictWhyPretrained
-                : unsure
-                  ? region.status.checkArea
-                  : forecast?.regionHold && verdict !== 'improve'
-                    ? forecast.regionHold === 'inspection_region_normal_changed'
-                      ? region.status.normalChanged
-                      : forecast.regionMismatch
-                        ? region.status.changed
-                        : measured
-                          ? region.status.checkReassessment
-                          : region.status.hold[forecast.regionHold]
-                    : verdict === 'caution' && (!missed || missed.unknown)
-                      ? D.verdictWhyNoDefects
-                      : D.verdictWhy[verdict]}
-          </span>
-        </div>
-        <div
-          className={`decision-card${(changed ? measured?.missed : missed?.bad) ? ' is-bad' : ''}`}
-          data-figure="miss"
-        >
-          <span className="decision-q">{changed ? region.status.currentMiss : D.miss}</span>
-          {changed ? (
-            <>
-              {measured?.missed != null ? (
-                <div>
-                  {measured.defectPhotos ? (
-                    <span className="decision-sub">
-                      {region.status.inspectionDefects(measured.defectPhotos)}{' '}
-                    </span>
-                  ) : null}
-                  <strong className="decision-num">
-                    {region.status.photoCount(measured.missed)}
-                  </strong>
-                </div>
-              ) : (
-                <span className="decision-sub">
-                  {checking ? pending : region.status.notMeasured}
-                </span>
-              )}
-              {measured && modelId && (
-                <EvaluationMisses
-                  projectId={project.id}
-                  modelId={modelId}
-                  evaluationId={measured.evaluationId}
-                  total={measured.missed}
-                />
-              )}
-              {missed && (
-                <span className="decision-sub">
-                  {region.status.originalScope(forecast)} · {missed.value}
-                </span>
-              )}
-            </>
-          ) : missed ? (
-            <>
-              <strong className="decision-num">{missed.value}</strong>
-              <span className="decision-sub">{missed.line}</span>
-              {missed.note && <span className="decision-sub">{missed.note}</span>}
-              {missed.locations && (
-                <span className="decision-sub" data-figure="locations">
-                  {missed.locations}
-                </span>
-              )}
-            </>
-          ) : (
-            <span className="decision-sub">{D.missedAbsent}</span>
-          )}
-        </div>
-        <div className="decision-card" data-figure="review" data-trial={!project.activeModelId}>
-          <ReviewFigure query={query} trial={!project.activeModelId} fallback={reviewFallback} />
-        </div>
-      </div>
-      {verdict === 'improve' && (
-        <div
-          className={trialOnly ? 'decision-improve is-trial' : 'decision-improve'}
-          data-testid="improve-actions"
-        >
-          <div>
-            <h2 className="h4">{trialOnly ? D.settingsTitle : D.improveTitle}</h2>
-            <p className="small muted">{trialOnly ? D.trialScope : D.improveLead}</p>
+    <section
+      className="decision"
+      aria-labelledby="operating-preparation"
+      aria-busy={query.isFetching || undefined}
+      data-testid="decision-strip"
+    >
+      <div className={`use-card usebar is-${tone}`} data-figure="use">
+        <div className="use-copy">
+          <div className="use-head">
+            <h2 id="operating-preparation" tabIndex={-1}>
+              {D.use}
+            </h2>
+            <Pill tone={tone}>{badge}</Pill>
           </div>
-          <ul className="decision-improve-list">
-            {!trialOnly && (
-              <li>
-                <Button variant="primary" onClick={() => navigate(`/p/${project.id}/data`)}>
-                  {D.improveAdd}
-                </Button>
-                <span className="small muted">
-                  {project.task === 'segmentation' ? D.improveMaskHint : D.improveAddHint}
-                </span>
-              </li>
-            )}
-            <li>
-              <Button onClick={() => navigate(`/p/${project.id}/train/advanced`)}>
-                {D.improveAdvanced}
-              </Button>
-              <span className="small muted">
-                {trialOnly || pretraining === 'unsupported' ? nextTraining : D.improveAdvancedHint}
-              </span>
-            </li>
-            {canCompare && (
-              <li>
-                <Button onClick={() => navigate(operatePath(project.id, 'model'))}>
-                  {D.improveCompare}
-                </Button>
-                <span className="small muted">{D.improveCompareHint}</span>
-              </li>
-            )}
-          </ul>
+          <strong
+            className="decision-verdict"
+            data-figure="miss"
+            data-model-use={use?.code}
+            data-verdict={verdict}
+          >
+            {headline}
+          </strong>
+          {text && <p className="decision-sub">{text}</p>}
+        </div>
+        {actions}
+      </div>
+      {!own && (cells || query.isFetching) && (
+        <UseTable cells={cells ?? null} use={use} basis={basis} errorsLink={errorsLink} />
+      )}
+      {!own && (
+        <div className="use-notes small">
+          {basis && !cells && !query.isFetching && <span>{basis}</span>}
+          {use && !cells && errorsLink && !!use.missed && (
+            <a className="link" href={errorsLink}>
+              {D.openMissed}
+            </a>
+          )}
+          {use && <MissBound project={project} use={use} />}
+          {locations != null && locations > 0 && (
+            <span className="warn-text" data-figure="locations" title={C.locationsNote}>
+              {C.locationsPhotos(locations)}
+            </span>
+          )}
+          {use && forecast && project.activeModelId === forecast.modelId && (
+            <LaterMisses projectId={project.id} forecast={forecast} />
+          )}
+          {!checking && measured && modelId && (
+            <EvaluationMisses
+              projectId={project.id}
+              modelId={modelId}
+              evaluationId={measured.evaluationId}
+              total={measured.missed}
+            />
+          )}
+          {!checking && (changed || orientation) && missed?.missed !== undefined && (
+            <span>
+              {orientation && !changed
+                ? record.earlierRecord
+                : region.status.originalScope(forecast)}{' '}
+              · {D.missed(missed.defects, missed.missed, missed.unit)}
+            </span>
+          )}
         </div>
       )}
     </section>
   );
 }
 
-/** 사진별 평가 수와 다른 분모다. 어느 부품을 몇 개 확인했는지 알 때만 상한을 함께 쓴다. */
-export function partBound(
-  evidence:
-    (Pick<PassEvidence, 'upper95' | 'defects' | 'misses'> & { field?: unknown }) | null | undefined,
-): string | null {
-  if (!evidence) return null;
-  const { defects, misses, upper95, field } = evidence;
-  if (
-    defects == null ||
-    defects <= 0 ||
-    misses == null ||
-    misses < 0 ||
-    misses > defects ||
-    upper95 == null ||
-    !(upper95 > 0 && upper95 <= 1)
-  )
-    return null;
-  return D.missedUpper(!!field, defects, misses, percentText(upper95, 'up'));
+const nextTraining = (state: PretrainedState) =>
+  state === 'approval_missing'
+    ? W.next.pretrainedApproval
+    : state === 'unsupported'
+      ? W.supportedAlternative
+      : state === 'disabled'
+        ? W.next.pretrainedOn
+        : state === 'hash_mismatch'
+          ? W.next.pretrainedHash
+          : state === 'server_disabled'
+            ? D.afterSettings
+            : W.next.pretrainedOff;
+
+/** 평가 사진 전부를 한 번씩 센 표. 수가 하나라도 없거나 합계가 맞지 않으면 서버가 표를 주지 않는다. */
+function UseTable({
+  cells,
+  use,
+  basis,
+  errorsLink,
+}: {
+  basis?: string | null | undefined;
+  /** null이면 아직 읽는 중이다: 자리만 둔다 */
+  cells: NonNullable<ModelUse['cells']> | null;
+  use?: ModelUse | null | undefined;
+  errorsLink?: string | undefined;
+}) {
+  const T = D.table;
+  const called = use?.noPassLine;
+  const cell = (count: number | undefined, tag?: string, bad = false, href?: string) => (
+    <td className={`num${count && bad ? ' is-bad' : ''}`}>
+      {count === undefined ? '–' : count.toLocaleString('ko-KR')}
+      {!!count && tag && (
+        <small className="use-tag">
+          {href ? (
+            <a className="link" href={href} aria-label={D.openMissed}>
+              {tag}
+            </a>
+          ) : (
+            tag
+          )}
+        </small>
+      )}
+    </td>
+  );
+  return (
+    <div className="table-scroll">
+      <table className="data-table use-table">
+        <caption className="small">
+          {T.caption}
+          {basis && <> · {basis}</>}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">{T.truth}</th>
+            <th scope="col" className="num">
+              {called ? T.called : T.passed}
+            </th>
+            <th scope="col" className="num">
+              {T.review}
+            </th>
+            <th scope="col" className="num">
+              {T.rejected}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-row="defect">
+            <th scope="row">{cells ? T.defect(use!.defects ?? 0) : '불량'}</th>
+            {cell(cells?.defectPassed, called ? undefined : T.missedTag, true, errorsLink)}
+            {cell(cells?.defectReview)}
+            {cell(cells?.defectRejected, T.foundTag)}
+          </tr>
+          <tr data-row="good">
+            <th scope="row">{cells ? T.good(use!.good ?? 0) : '양품'}</th>
+            {cell(cells?.goodPassed)}
+            {cell(cells?.goodReview)}
+            {cell(cells?.goodRejected, T.overcallTag)}
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
-/**
- * "무엇을 놓치는가" 칸의 숫자. 놓친 수와 전체(검증 불량 사진 수 또는 불량 위치 수)로 만든다.
- * 전체가 0이면 놓친 불량을 잴 수 없다고 쓰고 나쁜 쪽으로 표시한다.
- */
-export function missedFigure(
-  missed: number | undefined,
-  total: number | null | undefined,
-  unit: string,
-  note: string | null,
-): MissedFigure | null {
-  if (total === 0)
-    return { value: D.unmeasured, line: D.missedUnknown, note, bad: true, unknown: true };
-  if (missed === undefined) return null;
-  return {
-    value: D.missedValue(missed, total ?? 0, unit),
-    line:
-      missed > 0
-        ? total
-          ? D.missedSome(shareText(missed, total))
-          : D.missedNoTotal
-        : D.missedNone,
-    note,
-    bad: missed > 0,
-  };
-}
-
-/**
- * 검출·분할의 "무엇을 놓치는가". 서버의 평가 사실이 있으면 다른 화면(운영 준비, 지정 창, 모델 목록, 보고서)과
- * 같은 놓친 불량(합격으로 볼 불량 사진)이 큰 숫자이고, 위치를 찾지 못한 불량 사진은 제 이름으로 한 줄 따로 적는다.
- * 위치만 놓쳐도 칸은 나쁜 쪽으로 표시한다.
- */
-export function denseMissedFigure(
-  facts: { missed: number; defects: number; missedLocations?: number | null },
-  note: string | null,
-): MissedFigure | null {
-  const figure = missedFigure(facts.missed, facts.defects, '장', note);
-  const locations = facts.missedLocations ?? null;
-  if (!figure || locations === null) return figure;
-  return {
-    ...figure,
-    locations: C.locationsPhotos(locations),
-    bad: figure.bad || locations > 0,
-  };
+function MissBound({ project, use }: { project: Project; use: ModelUse }) {
+  const sheets = Boolean(useApi().evaluationSheets);
+  // 이전에 저장한 답에는 수가 없다: 그때는 서버의 문장을 그대로 쓴다.
+  if (use.missUpper95 == null)
+    return use.bound ? <span className="use-bound">{use.bound}</span> : null;
+  return (
+    <span className="use-bound" data-testid="miss-bound">
+      <b>{D.bound(use.missUpper95.toLocaleString('ko-KR'))}</b> ({D.boundBasis}){' '}
+      {sheets && (
+        <Link className="link" to={operatePath(project.id, 'model/evaluation')}>
+          품목 평가표
+        </Link>
+      )}
+    </span>
+  );
 }

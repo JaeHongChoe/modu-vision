@@ -8,7 +8,7 @@ import type { Project } from '../../api';
 import { useApi } from '../../api/context';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ParetoChart, type ParetoBar } from '../../components/ParetoChart';
 import { Segmented } from '../../components/Segmented';
 import { LoadingBlock } from '../../components/StateMessage';
@@ -37,9 +37,12 @@ import {
   type TrendPoint,
 } from '../../domain/trends';
 import { area as A } from '../../messages.operation';
+import { countScope } from '../../messages.counts';
+import { designatedModel } from '../../messages.designated';
 import { trends as T, search as S } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
 import { operatePath } from './paths';
+import { useOperatingModel } from './useOperatingModel';
 
 const VOLUME: AxisSeries[] = [
   { key: 'passed', label: T.series.passed, tone: 'pass' },
@@ -74,14 +77,12 @@ export function TrendsScreen({ project }: { project: Project }) {
   const available = Boolean(useApi().trends);
   const q = useOperationTrends(project.id, period);
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operatePath(project.id)}>
-        {T.back}
-      </Link>
-      <p className="eyebrow">{A.eyebrow(project.name)}</p>
-      <PageHeading>{T.title}</PageHeading>
-      <p className="lead">{T.lead}</p>
-    </div>
+    <PageHead
+      back={{ to: operatePath(project.id), label: T.back }}
+      above={A.eyebrow(project.name)}
+      title={T.title}
+      lead={T.lead}
+    />
   );
   const picker = (
     <div className="seg-fit">
@@ -95,7 +96,7 @@ export function TrendsScreen({ project }: { project: Project }) {
   );
   if (!available)
     return (
-      <section className="screen page-lg">
+      <section className="screen">
         {head}
         <p className="muted">{T.unavailable}</p>
       </section>
@@ -103,7 +104,7 @@ export function TrendsScreen({ project }: { project: Project }) {
   const data = q.data;
   const ready = !q.error && data && !data.preparing ? data : undefined;
   return (
-    <section className="screen page-lg">
+    <section className="screen">
       <div className="drift-head">
         {head}
         {picker}
@@ -204,7 +205,11 @@ function Body({
                 sub={T.routed(t.routed, t.total)}
               />
               <Kpi label={T.kpi.failed} value={countText(t.failed)} />
-              <Kpi label={T.kpi.pending} value={countText(t.pending)} />
+              <Kpi
+                label={T.kpi.pending}
+                value={countText(t.pending)}
+                note={countScope.trendsPending}
+              />
             </div>
             <PendingNotice data={data} />
             <Daily
@@ -218,6 +223,7 @@ function Body({
           </>
         )}
         <Hold
+          timeZone={data.timeZone}
           partial={!!data.uncertainRecords}
           project={project}
           hold={data.hold}
@@ -668,6 +674,7 @@ function Pareto({ data, onOpen }: { data: OperationTrends; onOpen: (type: string
 }
 
 function Hold({
+  timeZone,
   partial,
   project,
   hold,
@@ -684,13 +691,23 @@ function Hold({
   periodText: string;
   start: string;
   end: string;
+  timeZone: string;
   open: (missesOnly: boolean, day?: string) => void;
 }) {
   const state = holdState(hold);
   const H = T.hold;
+  const operating = useOperatingModel(project.id, activeModelId);
+  const earlier = hold?.earlier;
   const since =
     !partial && hold && activeModelId && (hold.lastMissDay || state !== 'none') ? (
-      <Since projectId={project.id} hold={hold} start={start} end={end} open={open} />
+      <Since
+        timeZone={timeZone}
+        projectId={project.id}
+        hold={hold}
+        start={start}
+        end={end}
+        open={open}
+      />
     ) : null;
   return (
     <Card pad className="stack" aria-labelledby="trends-hold">
@@ -708,6 +725,11 @@ function Hold({
           {H.policyLink}
         </Link>
       </p>
+      {earlier && (
+        <p className={earlier.confirmedFail > 0 ? 'small hold-line miss' : 'small hold-line'}>
+          {designatedModel.earlier(earlier)}
+        </p>
+      )}
       {!activeModelId || !hold ? (
         <p className="muted">{H.noOperating}</p>
       ) : hold.modelId !== activeModelId ? (
@@ -717,7 +739,11 @@ function Hold({
       ) : state === 'none' ? (
         <>
           <p className="muted">
-            {partial ? T.partial.hold : hold.basisUnknown > 0 ? H.noBasis : H.none(periodText)}
+            {partial
+              ? T.partial.hold
+              : hold.basisUnknown > 0
+                ? H.noBasis
+                : H.none(periodText, operating)}
           </p>
           {since}
         </>
@@ -785,6 +811,7 @@ function Hold({
             </div>
           )}
           <HeldRecords
+            timeZone={timeZone}
             projectId={project.id}
             modelId={hold.modelId}
             start={start}
@@ -855,6 +882,7 @@ function EvidencePhoto({ photo }: { photo: MissEvidence }) {
 }
 
 function Since({
+  timeZone,
   projectId,
   hold,
   start,
@@ -865,6 +893,7 @@ function Since({
   hold: HoldComparison;
   start: string;
   end: string;
+  timeZone: string;
   open: (missesOnly: boolean, day?: string) => void;
 }) {
   const day = hold.lastMissDay ?? hold.firstHeldDay;
@@ -887,6 +916,7 @@ function Since({
         </p>
         {before && (
           <HeldRecords
+            timeZone={timeZone}
             projectId={projectId}
             modelId={hold.modelId}
             start={day}
