@@ -9,6 +9,7 @@ from contextlib import closing
 import pytest
 
 from backend.api.v2 import decision_records, field_evidence, inspection, inspection_counts, original_input
+from backend.tests.photo_shown import look
 from backend.tests.test_api_v2 import png, server
 from backend.tests.test_field_evidence import config
 from backend.tests.test_inspection_runs import terminal
@@ -33,6 +34,7 @@ def test_upgrade_retracts_an_accept_before_queue_export_or_training(server, monk
         before = terminal(api, run)
         item, = api.get(run + "/photos").json()["items"]
         target = f"{run}/photos/1/decision"
+        look(api, run, 1)
         accepted = api.post(target, json=dict(revision=item["decisionRevision"],
                             policyRevision=before["policyRevision"], decision="OK")).json()
         assert accepted.get("decision") == "OK", accepted
@@ -130,7 +132,8 @@ def test_withdrawal_removes_favorable_evidence_and_preserves_an_audit_stop(tmp_p
         at = "2026-01-01T00:00:00+00:00"
         record = dict(decisionId="run-1", source="watch", time=at, modelId="m", runId="run", rowId=1,
                       project="p", fieldAssignment=assigned, photoHash="photo", reasons=["operator_decision"],
-                      humanVerdict="NG", verdict="불합격", overrideHistory=[dict(at=at, decision="NG")])
+                      humanVerdict="NG", verdict="불합격", overrideHistory=[dict(
+                          pid=1, event="decision", revision=1, previous=None, decision="NG", actor="first", at=at)])
         decision_records.save(db, record)
         before = field_evidence.read(db, cfg["key"])
         assert before["caught"] == int(not would_pass) and before["missed"] == int(would_pass)

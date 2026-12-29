@@ -2,6 +2,7 @@
  * 모델의 한 장 처리 시간. 늘 잰 장치와 사진 크기를 함께 말한다. 어림한 값은 보이지 않는다.
  * 어조는 합니다체. 서버 계약: backend/api/v2/model_timing.py
  */
+import type { InspectionTime } from './api/generated';
 import type { ModelTiming, PhotoSize, TimingDevice } from './api/trainingInsight';
 
 const ko = (n: number) => n.toLocaleString('ko-KR');
@@ -9,7 +10,15 @@ const ms = (v: number) =>
   `${v.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ms`;
 const size = (s: PhotoSize) => `${ko(s.width)}×${ko(s.height)}`;
 
+const seconds = (value: number) =>
+  value < 0.001
+    ? '0.001초 미만'
+    : `${value.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`;
+
 export const timing = {
+  recent: '최근 검사',
+  inspection: (run: InspectionTime) =>
+    `${run.trial ? '비운영 검사' : '운영 검사'} · 사진 ${ko(run.photos)}장 · 접수부터 완료까지 ${seconds(run.seconds)} · 한 장 평균 ${seconds(run.secondsPerPhoto)}`,
   title: '한 장 처리 시간',
   column: '한 장 처리',
   ms,
