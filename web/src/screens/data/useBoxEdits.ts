@@ -317,6 +317,8 @@ export function useBoxEdits({
       }
       forget(photoId);
       renewed(photoId);
+      // 충돌 안내에서 사람이 다시 불러오기를 눌러 이미 확인한 오류는 되살리지 않는다.
+      if (attempt && !statesRef.current.has(photoId)) continue;
       setStatus(photoId, {
         kind: 'error',
         photoId,

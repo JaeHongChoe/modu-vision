@@ -409,7 +409,7 @@ async function blockedPhoto(page: Page, large: boolean) {
   else await move.click();
   const error = dialog.getByRole('alert');
   await expect(error).toContainText('ng.png');
-  await expect(error).toContainText('서버에 연결하지 못했습니다');
+  await expect(error).toContainText('응답이 끊겨 사진 목록을 다시 읽었습니다');
   await expect(error).toBeInViewport();
   await expect(move).toBeEnabled();
   expect((await counts(id)).labels).toMatchObject({ 양품: 1, 불량: 1 });
