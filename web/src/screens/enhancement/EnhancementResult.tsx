@@ -19,7 +19,13 @@ import { usePageTitle } from '../../usePageTitle';
 import { RestorationResults, worsePhotos } from './RestorationResults';
 
 /** 4. 확인하고 쓰기 (사진 복원): 검증·시험 장면의 복원 전후 수치. 검사 정확도를 뜻하지 않는다. */
-export function EnhancementResult({ project }: { project: Project }) {
+export function EnhancementResult({
+  project,
+  requestedId,
+}: {
+  project: Project;
+  requestedId?: string;
+}) {
   const navigate = useNavigate();
   usePageTitle(M.resultsTitle, project.name);
   const photos = useEnhancementPhotos(project.id);
@@ -31,7 +37,11 @@ export function EnhancementResult({ project }: { project: Project }) {
       if (!project.reached.includes('result')) markStep.mutate('result');
     }
   }, [project.reached, markStep]);
-  const { models, model, choose, missing, state } = useRestorationChoice(project.id);
+  const { models, model, choose, missing, state } = useRestorationChoice(
+    project.id,
+    true,
+    requestedId,
+  );
   const modelId = model?.id ?? null;
   const results = useRestorationResults(project.id, modelId);
   if (missing)
@@ -70,7 +80,7 @@ export function EnhancementResult({ project }: { project: Project }) {
         modelId={modelId}
         onModelChange={choose}
       />
-      {modelId && results.data && (
+      {!requestedId && modelId && results.data && (
         <ReportButton
           key={modelId}
           projectId={project.id}
@@ -78,25 +88,27 @@ export function EnhancementResult({ project }: { project: Project }) {
           taskSummary
         />
       )}
-      <div className="row acts">
-        {(models.data?.length ?? 0) > 0 && (
-          <Button
-            variant="primary"
-            onClick={() => navigate(`/p/${project.id}/train?view=preview`, { state })}
-          >
-            {M.previewRestored}
+      {!requestedId && (
+        <div className="row acts">
+          {(models.data?.length ?? 0) > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => navigate(`/p/${project.id}/train?view=preview`, { state })}
+            >
+              {M.previewRestored}
+            </Button>
+          )}
+          {modelId && !models.isError && (
+            <Button onClick={() => navigate(`/p/${project.id}/result/package`, { state })}>
+              {M.openPackage}
+            </Button>
+          )}
+          <Button onClick={() => navigate(`/p/${project.id}/train`, { state })}>
+            ← {M.backToTrain}
           </Button>
-        )}
-        {modelId && !models.isError && (
-          <Button onClick={() => navigate(`/p/${project.id}/result/package`, { state })}>
-            {M.openPackage}
-          </Button>
-        )}
-        <Button onClick={() => navigate(`/p/${project.id}/train`, { state })}>
-          ← {M.backToTrain}
-        </Button>
-      </div>
-      {modelId && !models.isError && <p className="small muted">{M.usePackage}</p>}
+        </div>
+      )}
+      {!requestedId && modelId && !models.isError && <p className="small muted">{M.usePackage}</p>}
     </section>
   );
 }

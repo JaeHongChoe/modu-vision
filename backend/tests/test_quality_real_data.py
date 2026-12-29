@@ -8,6 +8,7 @@ import pytest
 from PIL import Image
 
 from backend.tests.test_api_v2 import create, server, state_of, wait
+from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.engine.getitune_detection import Detector, MAX_BOXES
 
 
@@ -90,7 +91,7 @@ def test_saturated_false_pass_cannot_be_fixed_with_a_higher_cutoff():
 def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     import os
     import pytest
-    from backend.tests.test_api_v2 import imported
+    from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable
     from backend.tests.test_getitune_journey import live_daemon
 
     if not Path(os.environ.get("MODU_GETITUNE_PYTHON", "")).is_file():
@@ -98,9 +99,9 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
     with live_daemon(tmp_path) as start:
         api, _ = start()
         project = create(api)
-        imported(api, project, per_label=16)
+        imported_learnable(api, project)
         base = f"/api/v2/projects/{project}"
-        job = api.post(base + "/training", json={"speed":"fast", "advanced":{"model":"efficientnet_b0"}}).json()["id"]
+        job = api.post(base + "/training", json={"speed": "fast", "advanced": SMALL_RECIPE}).json()["id"]
         assert wait(api, project, job, timeout=300, while_moving=True)["state"] == "done"
         endpoint = base + f"/models/{job}/results"
         result = api.get(endpoint).json()
@@ -112,11 +113,18 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         # The approval revision follows the current controls, never the frozen training evidence.
         current = api.get(base).json()["validationPolicy"]
         assert "releaseRevision" not in policy and current["releaseRevision"].startswith('"release-')
-        assert current == dict(policy, releaseRevision=current["releaseRevision"])
+        # A held-out result belongs to this model's report. The project's approval
+        # revision covers the validation policy alone, even after opening the test set.
+        held_out = policy["testCounts"]
+        assert held_out["total"] == result["total"] == held_out["good"] + held_out["defects"]
+        assert held_out["defects"] == result["evaluationFacts"]["defects"] > 0
+        assert held_out["missed"] == result["evaluationFacts"]["missed"]
+        assert "testCounts" not in current
+        assert dict(current, testCounts=held_out) == dict(policy, releaseRevision=current["releaseRevision"])
         changed = api.patch(base, json={"reviewThreshold": .99}).json()["validationPolicy"]
         assert changed["releaseRevision"] != current["releaseRevision"]
         assert changed == api.get(base).json()["validationPolicy"]
-        assert changed["reason"] == "no_training_pass_cutoff" and changed["reviewAllNormal"]
+        assert changed["reason"] == "trained_from_nothing" and changed["reviewAllNormal"]
         assert changed["effectiveThreshold"] == policy["effectiveThreshold"]
         assert api.get(endpoint).json() == result
         from zipfile import ZipFile
@@ -134,21 +142,31 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert revision.startswith('"release-')
         assert revision not in (current["releaseRevision"], changed["releaseRevision"])
         assert restored == dict(current, releaseRevision=revision)
-        assert restored["reason"] == "no_training_pass_cutoff" and restored["reviewAllNormal"]
+        assert restored["reason"] == "trained_from_nothing" and restored["reviewAllNormal"]
         assert api.get(endpoint).json() == result
 
 
 def test_pretrained_preset_uses_operator_cache_and_explicit_setting(tmp_path, monkeypatch):
-    from backend.api.v2.routes import _pretrained
+    from backend.api.v2.training_options import starts_from_file
     monkeypatch.setenv("PRETRAINED_WEIGHTS_CACHE_DIR", str(tmp_path))
     monkeypatch.delenv("MODU_GETITUNE_PRETRAINED", raising=False)
-    assert not _pretrained("classification")
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path))  # where the library of 정밀형 looks for its file
+    light, fine = "efficientnet_b0", "efficientnet_b3"
+    assert not starts_from_file(light)
     (tmp_path / "efficientnet_b0-0752-0e386130.pth").touch()
-    assert _pretrained("classification") and not _pretrained("detection")
+    assert not starts_from_file(light)  # an empty file is what a broken copy leaves
+    (tmp_path / "efficientnet_b0-0752-0e386130.pth").write_bytes(b"weights")
+    # R379: a file answers for its own model alone, and 1 means the same as no setting.
+    for setting in (None, "1"):
+        if setting:
+            monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", setting)
+        assert starts_from_file(light) and not starts_from_file(fine) and not starts_from_file("yolox_tiny")
+    (tmp_path / "hub/checkpoints").mkdir(parents=True)
+    (tmp_path / "hub/checkpoints/efficientnet_b3_rwightman-b3899882.pth").write_bytes(b"weights")
+    (tmp_path / "efficientnet_b0-0752-0e386130.pth").unlink()
+    assert starts_from_file(fine) and not starts_from_file(light)
     monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "0")
-    assert not _pretrained("classification")
-    monkeypatch.setenv("MODU_GETITUNE_PRETRAINED", "1")
-    assert not _pretrained("detection")
+    assert not starts_from_file(fine) and not starts_from_file(light)
 
 
 def test_gpu_input_uses_training_box_scale():
@@ -161,7 +179,7 @@ def test_gpu_input_uses_training_box_scale():
     assert detection_input_size(train, "cuda:0") == 416
 
 
-def test_detection_exports_recall_checkpoint_and_limited_evaluation(tmp_path):
+def test_detection_exports_recall_checkpoint_and_limited_evaluation(unlearned_is_kept, tmp_path):  # noqa: F811
     import os
     import pytest
     from backend.tests.test_getitune_journey import live_daemon
@@ -173,7 +191,7 @@ def test_detection_exports_recall_checkpoint_and_limited_evaluation(tmp_path):
         api, _ = start()
         project = prepare(api, "detection", 12)
         base = f"/api/v2/projects/{project}"
-        job = api.post(base + "/training", json={"speed": "fast"}).json()["id"]
+        job = api.post(base + "/training", json={"speed": "fast", "confirmations": ["pretrained_required"]}).json()["id"]
         assert wait(api, project, job, timeout=300, while_moving=True)["state"] == "done"
         meta, = tmp_path.glob(f"projects/*/models/{job}/model_meta.json")
         assert json.loads(meta.read_text(encoding="utf-8"))["checkpoint_metric"] == "val/mar_100"

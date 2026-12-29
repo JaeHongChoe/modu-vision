@@ -200,6 +200,15 @@ def read_crop(crop, session, alphabet, enhanced, *, sparse=False, trim_edges=Tru
     return max(candidates, key=lambda item: min(item[1], default=0))
 
 
+def reading_options(policy_version, rule):
+    """How a line is read for one policy version and one rule. The line, the training variants and the accuracy
+    reported for a tuned reader all ask here, so the reported accuracy describes what the line reads."""
+    return dict(
+        sparse=policy_version == 3 and rule.get("expected") is not None,
+        trim_edges=policy_version == 3,
+    )
+
+
 def satisfies(text, rule):
     if not any(value is not None for value in rule.values()):
         return None
@@ -253,8 +262,7 @@ def predict(data, recipe, directory, provider="CPUExecutionProvider"):
             rule = regions[i]["rule"] if complete else {}
             text, scores = read_crop(
                 image[y:bottom, x:right], rec, alphabet, recipe.get("enhanced", False),
-                sparse=policy_version == 3 and rule.get("expected") is not None,
-                trim_edges=policy_version == 3,
+                **reading_options(policy_version, rule),
             )
             confidence = min(scores, default=0)
             ok = satisfies(text, rule) if complete and text else None

@@ -46,7 +46,15 @@ var fixture = Task.Run(async () =>
 try
 {
     using var connected = new Client(new Uri($"http://127.0.0.1:{port}/infer"), "token");
-    var result = await connected.InspectBytesAsync(photo);
+    var folder = Directory.CreateTempSubdirectory("라인 시험 ");
+    Decision result;
+    try
+    {
+        var path = Path.Combine(folder.FullName, "부품 사진.jpg");
+        await File.WriteAllBytesAsync(path, photo);
+        result = await connected.InspectFileAsync(path);
+    }
+    finally { folder.Delete(recursive: true); }
     if (result.Verdict != "합격" || result.DecisionId != id) throw new Exception("Decision lost");
     if ((await connected.InspectBytesAsync(photo)).Verdict != "재검") throw new Exception("Wrong photo accepted");
     await fixture.WaitAsync(TimeSpan.FromSeconds(10));
