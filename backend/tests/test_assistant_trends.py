@@ -1,4 +1,4 @@
-"""Assistant trends use the operator's calendar and the whole period, even at the year boundary."""
+"""Assistant trends use the installation's calendar and the whole period, even at the year boundary."""
 
 from datetime import datetime, timedelta, timezone
 import json
@@ -39,12 +39,14 @@ def read(session, pid, days, zone="UTC"):
                  and e["operationId"].startswith("operation_trends_"))
     assert len(history) == 1
     view = event["result"]
-    assert view.get("timeZone") == zone
+    expected_zone = operation_trends.zone_name(operation_trends.server_zone())
+    assert view.get("timeZone") == expected_zone
     assert "timeZone" not in history[0] and zone not in json.dumps(history[0])
+    assert expected_zone not in json.dumps(history[0])
     return history[0], view
 
 
-def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, project):
+def test_the_whole_period_uses_server_midnight_and_no_private_values(session, project, monkeypatch):
     pid, path = project
     instant = datetime.now(timezone.utc).replace(hour=23, minute=56, second=0, microsecond=0) - timedelta(days=3)
     with decision_records.connection(path) as db:
@@ -56,8 +58,9 @@ def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, p
         decision_records.save(db, line("old", "불합격", model_verdict="NG",
                                        when=(instant - timedelta(days=320)).isoformat()))
 
-    for length, zone in [(7, "UTC"), (7, "Etc/GMT-9"), (366, "Etc/GMT-9")]:
-        data, view = read(session, pid, length, zone)
+    for length, zone, reader in [(7, "UTC", "Etc/GMT-9"), (7, "Etc/GMT-9", "UTC"), (366, "Etc/GMT-9", "UTC")]:
+        monkeypatch.setenv("TZ", zone)
+        data, view = read(session, pid, length, reader)
         expected = session[1].get(f"{API}/{pid}/operation-trends?days={length}").json()
         assert data["start"] == expected["start"] and data["end"] == expected["end"]
         assert data["periodDays"] == view["periodDays"] == length
@@ -71,6 +74,32 @@ def test_the_whole_period_uses_browser_midnight_and_no_private_values(session, p
         assert day["yieldRate"] == .5 and day["reviewRate"] == 1 / 3
         assert "확인" not in json.dumps(data, ensure_ascii=False)
         assert any(row["type"] and row["type"].startswith("label_") for row in data["pareto"])
+
+
+def test_only_the_operator_receives_the_server_zone_name(session, project, monkeypatch):
+    monkeypatch.setenv("TZ", "Asia/Seoul")
+    pid, _ = project
+    _, api = session
+    api.headers["X-Modu-Timezone"] = "America/New_York"
+    history = {}
+
+    def capture(ctx):
+        for name in ("operation_day", "drift_report"):
+            history[name] = result(ctx, name)
+        return {"text": "날짜를 확인하십시오."}
+
+    rid, _ = start_journey(session, "오늘의 검사 날짜와 변화 감지를 확인하십시오.", [
+        ("operation_day", dict(project_id=pid)), ("drift_report", dict(project_id=pid, days=1)), ("final", capture),
+    ], project=pid)
+    page = wait(api, rid, "done", "failed")
+    assert page["state"] == "done", page["events"][-1]
+    for name in history:
+        event = next(e for e in page["events"] if e["type"] == "result"
+                     and e["operationId"].startswith(name + "_"))
+        assert event["result"]["timeZone"] == "Asia/Seoul"
+    day = api.get(f"{API}/{pid}/operation-day").json()
+    assert history["operation_day"] == {k: day[k] for k in ("day", "start", "end")}
+    assert "timeZone" not in json.dumps(history) and "Asia/Seoul" not in json.dumps(history)
 
 
 def test_unmeasured_yield_and_unreadable_trends_are_distinct(session, project):

@@ -43,7 +43,7 @@ const row = {
 };
 type Entry = HomeState['next'] extends Map<string, infer V> ? V : never;
 const next = (action: Entry['action']): HomeState['next'] =>
-  new Map([['p', { action, latestRunId: '1' }]]);
+  new Map([['p', { action, latestRunId: action === 'review_inspection' ? '1' : null }]]);
 
 describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
   for (const role of ['inspector', 'labeller', 'viewer']) {
@@ -63,11 +63,23 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
       for (const action of ['label_photos', 'add_photos'] as const)
         expect(nextStep(p, next(action)).text.includes('보기')).toBe(role !== 'labeller');
       expect(nextStep(p, next('review_inspection'))).toEqual({
-        text: role === 'inspector' ? '다음: 남은 재검 확인' : '다음: 최근 검사 결과 보기',
+        text: role === 'inspector' ? '다음: 확인 대기 사진 확인' : '다음: 최근 검사 결과 보기',
         path: '/p/p/operate/inspect/1',
       });
     });
   }
+  it('양품 지정이 끝나면 지정할 수 있는 역할에만 답하는 곳을 안내한다', () => {
+    const p = { ...row, normalLabelRequired: true };
+    for (const role of [undefined, 'manager', 'admin', 'team', 'labeller', 'inspector', 'viewer']) {
+      const item = { ...p, access: role ? simulatedAccess(role) : undefined };
+      expect(nextStep(item, next('start_inspection'))).toEqual(
+        !role || role === 'manager' || role === 'admin'
+          ? { text: '다음: 양품 이름표 확인', path: '/p/p/data#normal-label' }
+          : { text: '다음: 결과 확인', path: '/p/p/result' },
+      );
+      expect(nextStep(item, next('review_inspection')).path).toBe('/p/p/operate/inspect/1');
+    }
+  });
   it('사진 복원에는 지원하지 않는 운영 검사 대신 복원 결과를 안내한다', () => {
     expect(nextStep({ ...row, task: 'enhancement' }, next('start_inspection'))).toEqual({
       text: '다음: 결과 확인',
@@ -87,4 +99,14 @@ describe('이어하기는 실제 할 수 있는 일로 보낸다', () => {
       ).toBe('다음: 학습 진행 확인');
     }
   });
+});
+
+it('마친 검사 뒤에는 새 검사, 다시 학습, 새 모델 확인 중 한 곳을 연다', () => {
+  const project = { ...row, activeModelId: 'a', latestModelId: 'b' };
+  const finished = (action: Entry['action']): HomeState['next'] =>
+    new Map([['p', { action, latestRunId: '1' }]]);
+  expect(nextStep(project, finished('start_inspection')).path).toBe('/p/p/operate/inspect');
+  expect(nextStep(project, finished('retrain_model')).path).toBe('/p/p/train');
+  expect(nextStep(project, finished('review_model')).path).toBe('/p/p/operate/model?compare=a,b');
+  expect(nextStep(row, finished('review_model')).path).toBe('/p/p/result');
 });
