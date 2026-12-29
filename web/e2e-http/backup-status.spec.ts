@@ -265,7 +265,7 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   await expect(box).toContainText(
     '백업 시각 ' + (await stamp(full.access.backedUpAt)) + ' 뒤에 회수한 라인 키',
   );
-  await box.getByText('사용할 수 있는 라인 키 1개', { exact: true }).click();
+  await box.getByText('회수하지 않은 라인 키 1개', { exact: true }).click();
   await expect(box.getByText('1호기', { exact: true })).toBeVisible();
   await box.getByText('계정과 역할 1개', { exact: true }).click();
   await expect(box.getByRole('listitem').filter({ hasText: 'member' })).toContainText(
@@ -639,8 +639,8 @@ test('관리 요약에서 200개 이후의 알림 조회를 다시 시도하고 
   await expect(tile).toContainText('조회하지 못한 프로젝트 1개');
   await expect(tile).not.toContainText('정상');
   await expect(next).toHaveCount(0);
-  const settings = tile.getByRole('link', { name: '라인 연동 열기', exact: true });
-  await expect(settings).toHaveText('라인 연동 열기');
+  const settings = tile.getByRole('link', { name: '통보 설정 열기', exact: true });
+  await expect(settings).toHaveText('통보 설정 열기');
   await expect(settings).toHaveAttribute('href', '/admin/line-keys');
   await expect(tile.getByRole('link', { name: '상태 미확인 운영 현황' })).toBeVisible();
   const group = tile.locator('details').filter({ hasText: '첫 알림' });
@@ -718,8 +718,8 @@ test('관리 요약은 조치할 알림 수와 복원 뒤 웹훅 수신 확인�
   await expect(alerts).toContainText('시험 전송');
   await expect(alerts).not.toContainText('정상');
   await expect(alerts.getByRole('link')).toHaveAttribute('href', '/admin/line-keys#webhook-title');
-  await expect(alerts.getByRole('link')).toHaveText('라인 연동 열기');
-  await expect(alerts.getByRole('link')).toHaveAccessibleName('라인 연동 열기');
+  await expect(alerts.getByRole('link')).toHaveText('통보 설정 열기');
+  await expect(alerts.getByRole('link')).toHaveAccessibleName('통보 설정 열기');
   resetItems = ['assistant'];
   await page.reload();
   await expect(alerts).toContainText('조치할 알림이 없습니다.');

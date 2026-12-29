@@ -534,6 +534,7 @@ export type Calibration = {
   canRollback: boolean;
   rejectSafety?: RejectSafety | null;
   history: Array<CalibrationEntry>;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type CalibrationApply = {
@@ -574,7 +575,7 @@ export type CalibrationEntry = {
 
 export type CalibrationOutcome = {
   held: CalibrationRouted;
-  opened: CalibrationRouted;
+  opened?: CalibrationRouted | null;
 };
 
 export type CalibrationPhoto = {
@@ -3844,6 +3845,11 @@ export type NotDeliveredResult = {
   reasons: Array<string>;
 };
 
+export type Offered = {
+  offered: boolean;
+  message?: string | null;
+};
+
 export type OidcCallback = {
   state: string;
   code: string;
@@ -4168,11 +4174,12 @@ export type PassPace = {
 export type PassProgress = {
   conditions: Array<PassCondition>;
   target: number;
-  fieldBase: number;
+  fieldBase?: number | null;
   fieldMissed: number;
   pace?: PassPace | null;
   opened?: OpenedLoad | null;
   openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type PassRecheck = {
@@ -5231,6 +5238,7 @@ export type ReviewItem = {
   confirmsReject?: boolean;
   disputed?: boolean;
   nobodyElse?: boolean;
+  earlierPass?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -5356,6 +5364,7 @@ export type RoutingForecast = {
   defectPhotosToAdd?: number | null;
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type RunRequest = {
@@ -5396,6 +5405,8 @@ export type RuntimeOption = {
 };
 
 export type SampleCapabilities = {
+  line: Offered;
+  automaticPass: Offered;
   unavailableTasks?: {
     [key: string]: string;
   };
@@ -5889,8 +5900,8 @@ export type StoredEvidence = {
   missedLocations?: number | null;
   units?: number | null;
   leftOut?: number | null;
-  minimum: number;
-  needed: number;
+  minimum?: number | null;
+  needed?: number | null;
   met: boolean;
   certification?: Certification | null;
 };
@@ -6066,6 +6077,7 @@ export type TrendCounts = {
   routed: number;
   candidates?: number;
   yieldRate: number | null;
+  yieldHigh?: number | null;
   reviewRate: number | null;
 };
 
@@ -6077,6 +6089,7 @@ export type TrendDay = {
   routed: number;
   candidates?: number;
   yieldRate: number | null;
+  yieldHigh?: number | null;
   reviewRate: number | null;
   day: string;
 };
@@ -6413,6 +6426,7 @@ export type UpgradeReport = {
   photosTotal: number;
   unreadRecords?: Array<UpgradeUnreadRecords>;
   withoutComparison?: boolean;
+  notices?: Array<string>;
   approval?: UpgradeApproval | null;
 };
 

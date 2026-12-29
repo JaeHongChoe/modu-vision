@@ -5,7 +5,7 @@ import { labelName, toolTitle, type ApprovalItem, type StepItem, type Timeline }
 import { projectChanges } from './projectChanges';
 import { keyChange, revokedKey, webhookChange } from './deliveryApproval';
 import { savedThresholds, settingsChange } from './settingsApproval';
-import { modelNumber } from '../domain/modelNames';
+import { cardName, unnamedModel } from './cardNames';
 import { lifecycle } from '../messages.lifecycle';
 import { record } from '../messages.record';
 import { copyReceipt } from './operationApproval';
@@ -28,7 +28,7 @@ export interface StepText {
   accepted?: boolean;
 }
 
-type Labels = Pick<Timeline, 'aliases' | 'aliasOrder'>;
+type Labels = Pick<Timeline, 'aliases' | 'aliasOrder'> & Partial<Pick<Timeline, 'names'>>;
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const obj = (v: unknown): Record<string, unknown> | null =>
@@ -141,7 +141,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
     case 'model_results':
       return modelSummary(r, labels);
     case 'compare_models':
-      return comparisonSummary(title, r);
+      return comparisonSummary(title, r, labels.names);
     case 'predict': {
       const verdict = typeof r.verdict === 'string' ? r.verdict : null;
       if (verdict)
@@ -214,6 +214,7 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
         r,
         (label) => labelName(labels, label),
         step.tool === 'cancel_inspection',
+        labels.names,
       );
     case 'review_region':
       lines.push(r.passEnded === true ? L.decision.regionPassEnded : L.decision.regionSaved);
@@ -321,8 +322,8 @@ export function describeStep(step: StepItem, labels: Labels, statusInBadge = fal
 export const REVIEW_ACTIONS: Record<string, string> = {
   claim: '맡기',
   release: '맡기 해제',
-  takeover: '인계받기',
-  resolve: '해결',
+  takeover: '넘겨받기',
+  resolve: '확인 완료',
   agree: '동의',
   disagree: '의견 다름',
   decide: '두 번째 판정 기록',
@@ -345,10 +346,9 @@ export function describeApproval(
     return projectChanges(a.target) ?? [L.project.missing];
   switch (a.tool) {
     case 'anomaly_auto_ok': {
-      const { project_id, model_id, enabled, reason, threshold } = a.target;
+      const { enabled, reason, threshold } = a.target;
       if (typeof enabled === 'boolean') lines.push(enabled ? A.enable : A.disable);
-      if (project_id) lines.push(A.approvalProject(project_id));
-      if (model_id) lines.push(A.approvalModel(model_id));
+      lines.push(...unnamedModel(a.target));
       if (a.photoCount !== null) lines.push(A.approvalPhotos(a.photoCount));
       if (a.modelCount !== null) lines.push(A.approvalModels(a.modelCount));
       if (reason) lines.push(A.reasons[reason] ?? reason);
@@ -429,27 +429,15 @@ export function describeApproval(
       break;
     case 'send_candidate':
       lines.push('사진을 학습 후보로 보냅니다. 이름표는 사진과 이름표에서 확인한 뒤 확정합니다.');
-      if (target.decisionId) lines.push(`현장 사진 판정 ID · ${target.decisionId}`);
       break;
-    case 'review_action': {
-      if (target.item) lines.push(`검토 항목 · ${target.item}`);
-      if (target.action) lines.push(REVIEW_ACTIONS[target.action] ?? M.unknownTool);
-      if (target.action === 'decide' && target.verdict)
-        lines.push(`판정 · ${M.results.verdict[target.verdict] ?? target.verdict}`);
-      break;
-    }
     case 'revoke_inference_key':
       return keyChange(a) ?? [L.lineKey.missing];
     case 'activate_model':
     case 'delete_model':
-      if (target.model_id && !target.modelLines?.length)
-        lines.push(`모델 번호 · ${modelNumber(target.model_id)}`);
+      if (target.model_id) lines.push(...unnamedModel(target));
       break;
     case 'delete_inspection':
-      if (target.jid) lines.push(`검사 ID · ${target.jid}`);
-      break;
-    case 'delete_region_draft':
-      if (target.revision !== undefined) lines.push(`초안 버전 · ${target.revision}`);
+      if (target.jid) lines.push(cardName(a, target.jid) ?? L.unnamed.run);
       break;
   }
   if (a.recoverable === false && !a.loss) lines.push(M.approval.irreversible);

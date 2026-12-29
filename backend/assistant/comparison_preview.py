@@ -23,7 +23,7 @@ def requests_validation(words):
 
 def preview_comparison(project, user, models):
     from backend.api.v2 import access, model_manifests, store
-    from backend.api.v2.display_names import model_number, trained_models
+    from backend.api.v2.display_names import model_reference
     from backend.api.v2.errors import ApiV2Error
     from backend.api.v2.model_kind import require_model_kind
     from backend.api.v2.training_options import comparison_cohort, recorded_test_photo_uses
@@ -63,16 +63,15 @@ def preview_comparison(project, user, models):
             raise HTTPException(422, NOT_COMPARABLE) from None
 
     split, photos = basis
-    among = trained_models(store.preview_state(project))
-    numbers = ", ".join(model_number(mid, among) for mid in models)
-    lines = [f"비교할 모델 번호 · {numbers}"]
+    lines = [f"비교할 모델 {len(models)}개"]   # which ones: ``card_models``
     if split == "test":
         if reading:
             lines.append(f"같은 시험 사진 {len(photos):,}장의 저장된 문자 읽기 성적을 비교합니다.")
         else:
             lines.append(f"따로 둔 시험 사진 {len(photos):,}장으로 비교합니다. 비교 기록이 없으면 새로 평가해 저장합니다.")
         if previous:
-            lines.append(f"이미 비교나 검사 영향 확인에 시험 사진을 쓴 모델 번호 · {', '.join(model_number(mid, among) for mid in previous)}")
+            lines.append("이미 비교나 검사 영향 확인에 시험 사진을 쓴 모델 · "
+                         + ", ".join(f"‘{model_reference(project, mid, entry=jobs[mid])}’" for mid in previous))
         lines.append("시험 결과를 보고 모델이나 보정 방법을 고르거나 기준값을 바꾸면 같은 사진을 독립적인 최종 성능 근거로 다시 쓸 수 없습니다.")
     else:
         lines.extend([f"따로 둔 시험 사진이 없어 검증 사진 {len(photos):,}장으로 비교합니다.",

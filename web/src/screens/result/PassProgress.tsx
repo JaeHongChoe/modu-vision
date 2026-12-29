@@ -1,4 +1,5 @@
 import { workloadRange, perThousandRange } from '../../domain/workloadRange';
+import { useRelease } from '../../api/release';
 import type { RoutingForecast } from '../../api/routingForecast';
 import {
   conditionCells,
@@ -40,8 +41,9 @@ const withoutLine = (f: RoutingForecast) => !!f.modelUse?.noPassLine || neverOpe
 
 /** 접힌 자동 합격 카드의 한 줄 */
 export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
+  const { automaticPass } = useRelease();
   const p = forecast?.progress;
-  if (!p || !forecast.held || withoutLine(forecast)) return null;
+  if (!automaticPass || !p || !forecast.held || withoutLine(forecast)) return null;
   const { met, total } = progressSummary(p);
   const opened = openedText(p, forecast);
   const pace = p.pace;
@@ -56,8 +58,9 @@ export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
 }
 
 export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }) {
+  const { automaticPass } = useRelease();
   const p = forecast?.progress;
-  if (!p || !forecast.held || withoutLine(forecast)) return null;
+  if (!automaticPass || !p || !forecast.held || withoutLine(forecast)) return null;
   const left = p.conditions.filter((row) => row.state !== 'met');
   const met = p.conditions.filter((row) => row.state === 'met');
   const field = p.conditions.find((row) => row.key === 'field_defects');
@@ -76,7 +79,7 @@ export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }
       )}
       {field && (
         <ul className="small muted pass-progress-rules">
-          {p.fieldMissed > 0 && field.required != null && (
+          {p.fieldMissed > 0 && field.required != null && p.fieldBase != null && (
             <li>{M.raised(p.fieldMissed, p.fieldBase, field.required)}</li>
           )}
           <li>{M.missRule}</li>

@@ -1191,6 +1191,9 @@ button.ph-zoom:focus-visible {
   color: var(--text-2);
   padding-bottom: var(--s-1);
 }
+.use-basis {
+  font-weight: 400;
+}
 .use-table td {
   font-size: var(--fs-md);
   font-weight: 600;
@@ -1564,6 +1567,24 @@ details.adv > .threshold-preview {
 .dd-verdict.is-bad {
   border-left-color: var(--fail);
   background: var(--fail-bg);
+}
+/* 경고와 표의 칸 안에 있는 접기는 상자를 하나 더 두르지 않는다 */
+.dd-verdict > .adv,
+.designation-history td details {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.dd-verdict > .adv > summary,
+.designation-history td details > summary {
+  padding: var(--s-1) 0;
+  font-size: var(--fs-sm);
+}
+.dd-verdict > .adv > .body,
+.designation-history td details > .body {
+  padding: 0 0 var(--s-1);
+  border: 0;
 }
 .dd-details {
   padding-top: var(--s-2);

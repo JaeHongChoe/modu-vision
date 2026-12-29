@@ -607,7 +607,8 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           fewest && F.few(fewest.name, labelSize(fewest), W.fewPhotos.enough),
           imbalanceWarning?.title,
           anomaly && split?.defects === 0 && F.noDefects,
-          outlook &&
+          // 자동 합격을 열지 않는 버전의 서버는 필요한 수를 보내지 않는다 (notShown).
+          outlook?.minimum != null &&
             outlook.now.testDefects < outlook.minimum &&
             F.testDefects(outlook.now.testDefects, outlook.minimum),
         ].filter((text): text is string => Boolean(text));

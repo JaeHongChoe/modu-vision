@@ -26,11 +26,11 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
-from backend import webhook_transport
+from backend import line_records, release_gate, webhook_transport
 from . import record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
-    record_recovery, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
+    record_recovery, release_answers, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
 from .history_entries import RESTORING, checked_entry
@@ -168,7 +168,10 @@ REVIEWED_PHOTO = """case when json_valid(body) then json_extract(body,'$.source'
 
 
 def _schema(db):
+    new = db.execute("pragma mes.schema_version").fetchone()[0] == 0
     db.execute("create table if not exists mes.decisions(id text primary key, at text, body text)")
+    if new:
+        line_records.mark(db, "mes")   # there is no body to read: no start of this version has to
     db.execute("create index if not exists mes.decision_time on decisions(at,id)")
     db.execute(f"create index if not exists mes.decided_line_page on decisions({LINE_PAGE_ORDER},id) "
                f"where {LINE_PAGE_CANDIDATE}")
@@ -313,8 +316,29 @@ def reading(directory):
         yield db
 
 
+_beside = threading.local()
+
+
+@contextmanager
+def beside_inspection(directory, ledger=None):
+    """Open before BEGIN on the inspection. A nested read (including review_claims._ledger)
+    can then use the same handle, without attempting an upgrade under the inspection lock.
+    No transaction on the ledger spans the page. Never lend a connection to another thread."""
+    with nullcontext(ledger) if ledger is not None else reading(directory) as book:
+        previous = getattr(_beside, "current", None)
+        _beside.current = directory, book
+        try:
+            yield book
+        finally:
+            _beside.current = previous
+
+
 @contextmanager
 def connection(directory):
+    current = getattr(_beside, "current", None)
+    if current and current[0] == directory:
+        yield current[1]
+        return
     if read_form.active():
         with preview_connection(directory) as db:
             yield db
@@ -856,12 +880,13 @@ def for_line(record):
     told = {key: bare(value) for key, value in record.items() if key in _LINE_TOLD}
     if not isinstance(told.get("fieldAssignment"), dict | None):
         told["fieldAssignment"] = None   # damaged in the ledger: the record keeps it, and its pass is held (``pass_stops``)
-    return told
+    return release_answers.record(told)
 
 
 def as_sent(record):
     """The answer to a person's decision on a line record. Their pass on a photo that is not proven to show its part
     (``verdicts.capture_unproven``) is told as every list tells it (``show_verdict``). A copy; a reject leaves as it is."""
+    record = release_answers.record(record)
     if not verdicts.capture_unproven(record):
         return record
     out = dict(record)
@@ -1181,7 +1206,7 @@ def decision_summary(project_id: str, request: Request,
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
             counts.waiting += 1
             continue
-        if verdict in ("재검", "REVIEW"):
+        if verdict in ("재검", "REVIEW") or _line_is_closed(dict(source=source, verdict=verdict), settings):
             counts.waiting += 1
             continue
         if verdict in ("합격", "OK"):
@@ -1702,12 +1727,20 @@ def _line_says_otherwise(row, state):
         return None if standing["verdict"] == "합격" else list(standing["reasons"])
 
 
+def _line_is_closed(row, state):
+    """The entry ``line_offered`` of ``pass_stops.CONDITIONS`` for the lists and the counts: a pass that a person gave a line
+    record is held by nothing else there."""
+    if row.get("source") == "api" and row.get("verdict") in stored_values.PASS and not release_gate.line():
+        return [release_gate.LINE_CODE]
+
+
 # Each: (row, state) -> the reasons why a stored pass is none now, or None. ``state``: the project's catalogue state,
 # or a function that reads it. A condition on the model's own passes also has to be asked by the outputs that pick
 # their candidates in SQL (``operation_trends``: ``human='OK'`` or a history that is ``ILLEGIBLE``) and by
 # ``decision_summary``. If a line answer changes here, in verdicts.line or in stored_values.record,
 # raise operation_trends.LOOKUP_REVISION to rebuild the kept pass candidates.
-PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise)
+PASS_CONDITIONS = (_cannot_be_matched, _somebody_differs, _waits_for_second_person, _answer_holds, _line_says_otherwise,
+                   _line_is_closed)
 
 
 def pass_held(row, state):
@@ -2008,7 +2041,7 @@ def _stops(project, rows, modes, moment=None):
     for row in rows:
         row.pop(pass_stops.FIELD, None)
         restore_sorting(row, directory, modes)
-        if row.get("verdict") == "합격" and not row.get("sorting"):
+        if row.get("verdict") in stored_values.PASS and not row.get("sorting"):
             passes.append(row)
     if not passes:
         return found
@@ -2036,7 +2069,8 @@ def _before_the_pass(row, entries, state, reader):
             isinstance(entry, dict) and type(entry.get("revision")) is int for entry in entries):
         return []
     run, _, pid = str(row.get("decisionId")).rpartition("-")
-    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries]
+    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries
+            if not review_claims.untold(entry.get("decision"), entry.get("previous", ""), entry.get("actor") == reader)]
     number = review_claims.shown_number(said, said[-1][0], review_claims.numbers_shown(state, run, pid, reader)) if said else 0
     kept = [entry for entry in entries if entry["revision"] <= number]
     if kept and kept[-1].get("decision") is not None:
@@ -2167,7 +2201,8 @@ def decision_response(request, project, rows, limit, format, moment=None):
                     row.pop(key, None)
             if kept:
                 row["carriedDecision"] = None
-            first = None
+            if row.get("source") == "api" or row.get("verdict") != "재검" or not row["overrideHistory"]:
+                first = None   # (a photo with a history that they know has one, as where nobody passed it since)
         if first and not undecided_sample(row):
             row["firstAnswer"] = first
         if blind and row.get("source") == "api":
@@ -2181,7 +2216,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
             hide_pending_prediction(row)
         good = good_without_sample(row)
         _sample_shown(row, assignment)
-        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None, good)
+        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") in stored_values.PASS else None, good)
         model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)
@@ -2193,6 +2228,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
                     model_names[model_id] = "학습 모델"
             row["modelDisplayName"] = model_names[model_id]
     cursor = rows[-1]["decisionId"] if more else None
+    rows = [release_answers.record(row) for row in rows]
     if format == "json":
         return dict(items=rows,nextCursor=cursor)
     headers = {"X-Next-Cursor": cursor or "", "X-Record-Count": str(len(rows))}
@@ -2367,7 +2403,7 @@ class ReviewPacePage(BaseModel):
     unreadableRecords: int = Field(0, description="Unreadable ledger rows across all dates. Their decision times are unknown.")
 
 
-FAST_MS = 1000
+FAST_MS = pace.FAST_MS
 
 
 def review_pace_counts(directory, state, lower, upper):
@@ -2551,10 +2587,11 @@ def _anything_due(db, now):
     """Can ``readmit_alerts`` or ``_next_notice`` have something to do? Asked four times a second of every project, so
     without the write lock; what is found is looked at again with it."""
     return bool(db.execute(f"""select exists(select 1 from mes.hook where url is not null) and (
-        exists(select 1 from mes.outbox where follow in (0,1) and (due<=:now or due>:late))
+        exists(select 1 from mes.outbox where follow in (0,1) and (due<=:now or due>:late) and {alert_retries.sent_now("body")})
         or exists(select 1 from mes.failed_alerts where unixepoch(failed_at) is not null
                   and id not in (select id from mes.alert_first_failure))
-        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _times(now)).fetchone()[0])
+        or exists(select 1 {_EXPIRED} and {alert_retries.sent_now("o.body")})
+        or exists(select 1 {_ROUNDS} and {alert_retries.sent_now("f.body")}))""", _times(now)).fetchone()[0])
 
 
 def readmit_alerts(db, now):
@@ -2567,7 +2604,7 @@ def readmit_alerts(db, now):
     # A round already in the outbox can outlive the window during downtime.
     # Preserve its failure for the operator, who can still start a manual round.
     from . import unread_notices
-    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", _times(now)).fetchall()
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED} and {alert_retries.sent_now('o.body')}", _times(now)).fetchall()
     for oid, body, first, attempts in expired:
         kind = (unread_notices.read(body) or {}).get("type")
         if kind is None:
@@ -2577,7 +2614,7 @@ def readmit_alerts(db, now):
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.failed_alerts values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.outbox where id=?", (oid,))
-    rows = db.execute(f"select f.id,f.body {_ROUNDS}", _times(now)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS} and {alert_retries.sent_now('f.body')}", _times(now)).fetchall()
     db.executemany("insert or replace into mes.alert_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.failed_alerts where id=?", ((identifier,) for identifier, _ in rows))
@@ -2724,6 +2761,7 @@ def _next_notice(db, now, decisions):
     def first(follow):
         return db.execute(f"""select o.id,o.body,o.attempts,h.url,h.secret,o.revision from mes.outbox o, mes.hook h
                               where h.url is not null and o.follow=? and (o.due<=? or o.due>?){only}
+                              and {alert_retries.sent_now("o.body")}
                               order by {"o.due,o.id" if follow else "o.id"} limit 1""",
                           (follow, now, now + DUE_HORIZON)).fetchone()
 
@@ -2944,12 +2982,12 @@ def _published(directory, notice):
         raise CannotTell(type(exc).__name__) from exc
     finally:
         lock.release()
-    if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
+    if answer is not None and answer["verdict"] not in stored_values.PASS and item.get("verdict") in stored_values.PASS:
         item.update(verdict=answer["verdict"], reasons=stored_values.reason_codes(answer.get("reasons")), humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
     if (stopped == pass_stops.UNREADABLE or moment) and not lost:
         raise CannotTell(stopped)
-    if stopped and item.get("verdict") == "합격":
+    if stopped and item.get("verdict") in stored_values.PASS:
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.
         item.update(verdict=pass_stops.current(item["verdict"], stopped), reasons=[stopped], humanVerdict=None)
         item["reasonDetails"] = [pass_stops.shown(stopped, item.get("fieldAssignment"))]
@@ -3157,6 +3195,9 @@ def opening(directory):
 
 def dispatch(app):
     stop = app.state.inspection_shutdown
+    answers_a_line = release_gate.line()
+    if not answers_a_line:
+        logging.warning("라인 연동이 잠겨 있어 답 복구, 라인 알림, 라인 사진 정리, 응답 시간 기록을 실행하지 않습니다.")
     def loop():
         from . import line_answers, operations_status, unstarted
 
@@ -3176,7 +3217,8 @@ def dispatch(app):
                             continue
                         manifest = json.loads((folder.parent / "project.json").read_text(encoding="utf-8"))
                         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(folder.parent))
-                        line_answers.recover(project)
+                        if answers_a_line:
+                            line_answers.recover(project)
                         operations_status.queue_alerts(project)
             for file in Path(app.state.project_dir).glob("*/v2/" + FILE):
                 if stop.is_set():

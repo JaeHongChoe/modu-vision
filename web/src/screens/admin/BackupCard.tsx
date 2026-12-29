@@ -60,7 +60,7 @@ export function BackupCard() {
   const facts = receipt && restoreFacts(receipt);
   const history = b?.history ?? [];
   const commands = useBackupControls(false).data?.scheduleCommands ?? [];
-  useSettingsAnchor('backup-title', !backups.isPending, 'start');
+  useSettingsAnchor('backup-title', !backups.isPending, 'nearest');
   return (
     <section aria-labelledby="backup-title" className="stack" {...cardHelpProps('backup')}>
       <div className="row between">

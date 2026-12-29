@@ -4,7 +4,9 @@ import { Link, useLocation } from 'react-router-dom';
 import { ApiError, useAnomalyChange, type Project } from '../../api';
 import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
+import { useRelease } from '../../api/release';
 import { Button } from '../../components/Button';
+import { PassNote } from '../../components/ReleaseNote';
 import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
@@ -24,6 +26,7 @@ import {
   percentText,
   type EvidenceState,
 } from '../../domain/passEvidence';
+import { release } from '../../messages.release';
 import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
 import { overview } from '../../messages.operation';
 import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
@@ -66,6 +69,19 @@ const ACTION = {
   },
 } as const;
 
+/** 자동 합격을 열지 않는 버전에서도 남는 할 일. 여는 조건을 채우려는 단추는 두지 않는다. */
+const WORK = new Set([
+  'unmeasured_pass_miss',
+  'confirmed_pass_miss',
+  'overdue_audit',
+  'label_added_after_training',
+  'normal_label_changed',
+  'scratch_initialization',
+  'insufficient_localization',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+]);
+
 /** 결과 화면에서 근거 블록이 있는 곳. 일하는 화면의 "근거 보기"가 이곳을 열고 접힘을 펼친다. */
 export const EVIDENCE_ANCHOR = 'pass-evidence';
 export const evidencePath = (projectId: string) => `/p/${projectId}/result#${EVIDENCE_ANCHOR}`;
@@ -88,6 +104,7 @@ export function evidenceSummary(
   const state = evidenceState(e);
   const f = evidenceFigures(e);
   if (e.field?.deletedReview && e.reason === 'overdue_audit') return M.field.deletedOverdue;
+  if (e.reason === 'automatic_pass_not_offered') return M.summary.held[e.reason]!;
   if (e.reason && isModelStop(e.reason)) return M.summary.held[e.reason] ?? M.summary.held.other!;
   const again = closedAgain(e);
   const summary = again
@@ -151,7 +168,9 @@ export function PassEvidencePanel({
   const person = usePersonName();
   const titleId = useId();
   const location = useLocation();
-  const state = evidenceState(e);
+  const { automaticPass } = useRelease();
+  // 자동 합격을 열지 않는 버전에서는 이전 버전이 남긴 허용 기록이 있어도 보류다.
+  const state = automaticPass ? evidenceState(e) : 'held';
   const f = evidenceFigures(e);
   const manager = !!project.access?.actions.includes('manage');
   const forecast = useRoutingForecast(project.id, e.modelId);
@@ -170,7 +189,7 @@ export function PassEvidencePanel({
   // 늘 있는 보류는 표시만 둔다. 중지, 허용, 기준이 바뀐 경우는 펼치지 않아도 문장이 보인다.
   const plain =
     state === 'held' && !e.field?.deletedReview && !closedAgain(e) && ORDINARY.has(e.reason ?? '');
-  const full = open || !plain;
+  const full = open || !plain || !automaticPass;
   const trialRelease = state === 'released' && !project.activeModelId;
   const summary = evidenceSummary(e, person, trialRelease);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
@@ -183,8 +202,11 @@ export function PassEvidencePanel({
       : null;
   // 양품만으로 시작해 불량 사진이 없는 경우에는 검사 결과에서 실제 불량을 먼저 찾는다.
   const collectFirst = e.onlyGood && !forecast.data?.labelledDefects;
-  const act =
-    state === 'goodOnly' || (stored && !collectFirst)
+  const act = !automaticPass
+    ? WORK.has(e.reason ?? '')
+      ? holdAction(e.reason, e.passLine)
+      : 'none'
+    : state === 'goodOnly' || (stored && !collectFirst)
       ? 'photos'
       : state === 'held'
         ? holdAction(e.reason, e.passLine)
@@ -214,7 +236,7 @@ export function PassEvidencePanel({
           {M.title}
         </h2>
         <Pill tone={TONE[state]}>{M.state[state]}</Pill>
-        {full && <p className="evidence-lead">{summary}</p>}
+        {full && summary && <p className="evidence-lead">{summary}</p>}
         <button
           type="button"
           className="link evidence-toggle"
@@ -226,14 +248,16 @@ export function PassEvidencePanel({
         </button>
       </div>
 
-      {full && state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
+      <PassNote said={summary} />
+      {automaticPass && full && state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
         <p className="small">{e.passLine.advice}</p>
       )}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
-      {open && canOperate && stored && (
+      {automaticPass && open && canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
       )}
-      {open &&
+      {automaticPass &&
+        open &&
         !noLine &&
         !unavailable &&
         canOperate &&
@@ -261,8 +285,8 @@ export function PassEvidencePanel({
           </div>
         )}
 
-      {open && !orientationHold && <PassProgressLine forecast={forecast.data} />}
-      {open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
+      {automaticPass && open && !orientationHold && <PassProgressLine forecast={forecast.data} />}
+      {automaticPass && open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
 
       {(open || forecast.isError) && canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
@@ -323,6 +347,7 @@ export function PassEvidencePanel({
 
 /** 재지정 조건은 새 부품만 따로 계산한다. 기존 중지를 해제할 수량으로 안내하지 않는다. */
 export function ReentryDetails({ evidence }: { evidence: PassEvidence }) {
+  const { automaticPass } = useRelease();
   const f = evidence.reentry;
   if (!f) return null;
   const held = evidence.reason === 'redesignation_confirmation_required';
@@ -349,12 +374,12 @@ export function ReentryDetails({ evidence }: { evidence: PassEvidence }) {
           {M.reentry.mixed}
         </p>
       )}
-      {f.missed > 0 ? (
+      {!automaticPass ? null : f.missed > 0 ? (
         <p>{M.reentry.missed}</p>
       ) : (
         held && (
           <p>
-            {f.additionalZeroMissDefectsNeeded > 0 &&
+            {!!f.additionalZeroMissDefectsNeeded &&
               M.reentry.needed(f.additionalZeroMissDefectsNeeded)}{' '}
             {f.confirmedGood === 0 && M.reentry.missingGood}
           </p>
@@ -388,10 +413,11 @@ function EvidenceDetails({
   /** 합격 기준이 없는 모델: 놓칠 수 있는 비율은 위 카드의 한 값만 쓴다 */
   noLine: boolean;
 }) {
+  const { automaticPass } = useRelease();
   const f = evidenceFigures(e);
   const ff = fieldFigures(e);
   const unavailable = e.field?.deletedReview;
-  const needed = !unavailable && totalNeed(e, f.needed);
+  const needed = automaticPass && !unavailable && totalNeed(e, f.needed);
   const waiting = e.field?.waitingForReview;
   const again = closedAgain(e);
   const changed = e.reason === 'normal_label_changed';
@@ -408,6 +434,7 @@ function EvidenceDetails({
         />
       ) : (
         e.reason &&
+        (automaticPass || WORK.has(e.reason)) &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
         state !== 'open' &&
         state !== 'unverified' && <p>{holdAdvice(e.reason, e.remedy)}</p>
@@ -432,13 +459,13 @@ function EvidenceDetails({
                   : M.field.fieldValue(ff.field.defects, ff.field.caught, ff.field.missed)}
               </dd>
             </div>
-            {e.units && (
+            {automaticPass && e.units && (
               <div>
                 <dt>{M.field.units}</dt>
                 <dd>{M.field.unitsValue(e.units.registered, e.units.opened)}</dd>
               </div>
             )}
-            {(ff.audit || state === 'open' || state === 'unverified' || again) && (
+            {(ff.audit || (automaticPass && (state === 'open' || state === 'unverified' || again))) && (
               <div>
                 <dt>{M.field.audit}</dt>
                 <dd>
@@ -660,11 +687,12 @@ export function HeldNote({
   count?: number | null;
   className?: string;
 }) {
+  const { automaticPass } = useRelease();
   if (!held) return null;
   return (
     <p className={['held-note', className].filter(Boolean).join(' ')}>
       <Pill tone="warn">{M.state.held}</Pill>
-      <span>{M.held.line}</span>
+      <span>{automaticPass ? M.held.line : release.automaticPass}</span>
       {count !== null && count > 0 && <span>{M.held.count(count)}</span>}
       <Link className="link" to={evidencePath(project.id)}>
         {M.held.link}
@@ -693,6 +721,7 @@ export function refusalReason(
  * 문구를 그대로 입력해야 한다. 담당자가 허용한 상태면 해제 단추가 있다.
  */
 export function AutoPassRelease({ project }: { project: Project }) {
+  const { automaticPass } = useRelease();
   const person = usePersonName();
   const e = project.passEvidence;
   const change = useAnomalyChange(project.id);
@@ -701,7 +730,7 @@ export function AutoPassRelease({ project }: { project: Project }) {
   const [writtenReason, setWrittenReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  if (!e || project.access?.canDesignate === false) return null;
+  if (!automaticPass || !e || project.access?.canDesignate === false) return null;
   const state = evidenceState(e);
   if (state !== 'held' && state !== 'released') return null;
   const f = evidenceFigures(e);

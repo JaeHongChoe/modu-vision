@@ -110,3 +110,60 @@ it('다시 평가한 모델에도 시험 사진을 모델 비교에 썼다고 �
   expect(rows.filter((row) => row.includes('재평가 ·'))).toHaveLength(1);
   for (const row of rows) expect(row).toContain('시험 사진 사용 · 모델 비교');
 });
+
+it('숫자 칸은 기록이 있는 것만 둔다: 종류 분류는 오분류, 과검출은 서버가 준 때', () => {
+  const heads = (item: Partial<ModelListItem>) => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <ApiProvider api={{ site: {} } as Api}>
+          <MemoryRouter>
+            <ModelsPanel
+              project={{ id: 'p', task: 'classification' } as unknown as Project}
+              models={
+                {
+                  data: {
+                    items: [
+                      {
+                        id: 'job_a',
+                        model: null,
+                        createdAt: 1,
+                        searchId: null,
+                        name: '모델',
+                        ...item,
+                      },
+                    ],
+                    activeModelId: null,
+                  },
+                  isSuccess: true,
+                } as unknown as UseQueryResult<ModelList>
+              }
+              catalogue={undefined}
+            />
+          </MemoryRouter>
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+    const plain = (part: string) => part.replace(/<[^>]*>/g, '').trim();
+    return [/<th scope="col" class="num">(.*?)<\/th>/g, /<td class="num">(.*?)<\/td>/g].map(
+      (cell) => [...html.matchAll(cell)].map((m) => plain(m[1]!)),
+    );
+  };
+  expect(
+    heads({
+      recordedClassificationMode: 'sorting',
+      metrics: { val: null, test: { total: 12, correct: 9 } },
+    }),
+  ).toEqual([['오분류'], ['3 / 12장']]);
+  expect(
+    heads({ metrics: { val: null, test: { total: 12, missed: 1, missedLocations: 2 } } }),
+  ).toEqual([
+    ['놓친 불량', '재검'],
+    ['1 / 12장위치 못 찾음 2장', '미측정'],
+  ]);
+  expect(
+    heads({ metrics: { val: null, test: { total: 12, missed: 0, falseRejects: 4 } } }),
+  ).toEqual([
+    ['놓친 불량', '과검출', '재검'],
+    ['0 / 12장', '4 / 12장', '미측정'],
+  ]);
+});

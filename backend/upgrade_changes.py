@@ -105,7 +105,7 @@ LEFT = {store: set(names.split()) for store, names in {
         field_behind field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
         field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
-        line_findings line_requests line_single_checked line_single_passes line_words live_copy_returns
+        line_findings line_question line_requests line_single_checked line_single_passes line_words live_copy_returns
         live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
         mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
         notice_place notice_receiver notice_start notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts

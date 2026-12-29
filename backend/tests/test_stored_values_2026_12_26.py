@@ -112,6 +112,7 @@ def test_earlier_writers():
     assert not found
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_ledger_row_without_a_model_or_time_never_disappears(server, monkeypatch, tmp_path):
     from backend.api.v2 import evaluation_records, evaluation_sheets, store
     from backend.tests.test_evaluation_sheets import Item, ready
@@ -278,6 +279,7 @@ def _older_fill(directory):
         assert operation_trends.prepare(db, directory=directory) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_search_and_trends_replace_an_earlier_fill(server):
     from backend.tests.test_v2_operation_trends import decided, line, seed
 

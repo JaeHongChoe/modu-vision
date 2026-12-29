@@ -8,12 +8,11 @@ the other verdict tests. RV4-1 to RV4-4 were also found by the parallel cross-ch
 """
 from __future__ import annotations
 
-import pytest
-
 import json
 import sqlite3
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, store
@@ -35,7 +34,8 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_review_verdict_fixes_2026_12_18 import index_rows
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 def xfail(test):
     """Each test was a strict expected failure until its finding was fixed; it now guards the fix."""

@@ -12,7 +12,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { retainedProject } from './api/projectFile';
 import { RetryNotice } from './components/StateMessage';
 import { ToastProvider } from './components/Toast';
-import { keys, useCanAdminister, useProject, type ProjectSummary } from './api';
+import { keys, ReleaseProvider, useCanAdminister, useProject, type ProjectSummary } from './api';
 import { hasTrainedModel } from './domain/tasks';
 import { useNarrow } from './useNarrow';
 import { admin as adminMessages } from './messages.admin';
@@ -361,7 +361,9 @@ export function App() {
   // 로그인이 끝나면 알림과 되돌리기도 작업 화면과 함께 닫는다.
   const workspace = (
     <ToastProvider>
-      <Shell />
+      <ReleaseProvider>
+        <Shell />
+      </ReleaseProvider>
     </ToastProvider>
   );
   return import.meta.env.VITE_TEAM_AUTH === '1' ? (

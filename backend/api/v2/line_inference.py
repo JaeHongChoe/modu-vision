@@ -149,12 +149,14 @@ def list_inference_keys(project_id: str, request: Request, limit: Limit = 100, o
 
 @router.post("/inference-keys", openapi_extra=policy("direct", KeySettings))
 def create_inference_key(project_id: str, request: Request, body: KeySettings) -> KeyIssued:
+    line_keys.require_line()
     routes._project(request)
     return line_keys.issue(request.app.state.project_dir, project_id, inspection.actor(request), body.name, body.monitor)
 
 
 @router.put("/inference-keys/{kid}", openapi_extra=policy("destructive", KeySettings))
 def configure_inference_key(project_id: str, kid: str, request: Request, body: KeySettings) -> KeySettings:
+    line_keys.require_line()
     routes._project(request)
     if not line_keys.configure(request.app.state.project_dir, project_id, kid, inspection.actor(request),
                                body.name, body.monitor, expected=request.headers.get(line_keys.KEY_REVISION)):
@@ -200,6 +202,7 @@ def prepare_line_model(request, project, model_id):
 
 @router.post("/inference-keys/{kid}/resume", response_model=bool, openapi_extra=policy("direct"))
 def resume_inference_key(project_id: str, kid: str, request: Request, expectedError: int | None = None):
+    line_keys.require_line()
     project = routes._project(request)
     folder = request.app.state.project_dir
     # Read before the look at the requests in flight: an error found after this point is newer than what the person
@@ -554,7 +557,7 @@ def automatic_pass_held(project, state, record, ledger):
                           config, state, stream=drift_watch.stream_of(record), enforce_designation=True)),
                       inputsKnown=field_evidence.excluded_inputs(project, model)[2])
         gate = field_evidence.permission(config, field_evidence.read(ledger, config["key"]))
-        if gate["reviewAllNormal"]:
+        if field_evidence.held_on_evidence(gate):   # the release lock is the last entry of ``pass_stops.CONDITIONS``
             return gate["reason"] if gate["reason"] in field_evidence.AUTHORITY_REASONS else "pass_candidate_held"
     criterion = designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))
     # (What the drift watch holds is the answer of the next entry, ``change_watch``.)
@@ -815,7 +818,9 @@ def _record_line(project, item, key=None, *, group=None, data=None, part_id=None
             item.update(verdict="재검", reasons=["model_not_designated"])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
-        if item["verdict"] == "합격" and not item.get("decisionSourceRun"):
+        # A candidate that only the release lock holds is asked too: the reason of the evaluation or the region goes first.
+        if (item["verdict"] == "합격" or item["reasons"] == ["pass_candidate_held"] and field_evidence.held_by_release_only(
+                item.get("fieldAssignment") or {})) and not item.get("decisionSourceRun"):
             facts = designation.stored_pass_facts(project, state, item["modelId"])
             criterion = designation.model_criterion(project, state, item["modelId"], facts)
             # A change between inference and the decision commit can supersede even a verified score.
@@ -957,6 +962,7 @@ def infer(project_id: str, model_id: str, request: Request, file: UploadFile = F
           capture: Annotated[str | None, Query(description=(
               "사진이 이 부품의 촬영인지 장비가 증명할 수 있는지. 보낼 값은 unproven이며, 이 항목이 있으면 값과 관계없이 "
               "합격으로 답하지 않습니다."))] = None):
+    line_keys.require_line()
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     # Not part of the fingerprint: a resend has less time left and is still the same request.
@@ -1294,6 +1300,7 @@ def _commissioning_closed(project, project_id, model_id, file, part_id, run):
 def line_commissioning_window(project_id: str, body: line_commissioning.WindowRequest,
                               request: Request) -> line_commissioning.Window:
     """Open, renew or close this line key's commissioning window (line key only)."""
+    line_keys.require_line()
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     project = routes._project(request)
@@ -1322,6 +1329,7 @@ class NotDeliveredResult(BaseModel):
 @router.post("/line-answers/not-delivered", openapi_extra=policy("direct", NotDelivered))
 def line_answer_not_delivered(project_id: str, body: NotDelivered, request: Request) -> NotDeliveredResult:
     """A stored pass becomes a re-check (``not_delivered``) because it did not reach the controller in time (line key only)."""
+    line_keys.require_line()
     if not getattr(request.state, "line_key_id", None):
         raise ApiV2Error(401, "key_required", "라인 키가 필요합니다.")
     project = routes._project(request)
@@ -1719,6 +1727,7 @@ def part_check_not_available(item):
 
 
 @router.put("/line-decisions/{decision_id}/confirmation", openapi_extra=policy("write", LineConfirmation))
+@line_keys.for_the_line
 @line_stops.announces(lambda given: given["body"].verdict != "OK")
 def confirm_line(project_id: str, decision_id: str, body: LineConfirmation, request: Request) -> LineConfirmed:
     project = routes._project(request)
@@ -1868,6 +1877,7 @@ class LineSettlement(BaseModel):
 
 
 @router.put("/line-decisions/{decision_id}/settlement", openapi_extra=policy("write", LineSettlement))
+@line_keys.for_the_line
 @line_stops.announces(lambda given: given["body"].verdict != "OK")
 def settle_line(project_id: str, decision_id: str, body: LineSettlement, request: Request) -> LineDecision:
     """A manager settles a disagreement on a line record (이견 정리) with a decision and a written reason. A settlement as good
@@ -1928,6 +1938,7 @@ def settle_line(project_id: str, decision_id: str, body: LineSettlement, request
 
 @router.get("/line-decisions/{decision_id}/photo", response_class=Response, responses={200: {"content": {"image/png": {}}}}, openapi_extra=policy("read"))
 def line_review_photo(project_id: str, decision_id: str, request: Request):
+    line_keys.require_line()
     from io import BytesIO
     from PIL import Image, ImageOps
     from .access import role

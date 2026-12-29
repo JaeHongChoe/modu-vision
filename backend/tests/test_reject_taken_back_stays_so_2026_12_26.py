@@ -100,6 +100,7 @@ def test_nor_when_a_person_meets_the_older_file_first(older, monkeypatch, name):
     assert many.words()[name][:2] == (PASS, "OK") and None not in many.authors(1)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("index", (True, False), ids=("index", "no index"))
 def test_a_damaged_history_of_one_explains_nothing(older, index):  # noqa: F811
     """The other direction: what cannot be read whole could have been the reject of anybody. (An undo whose word is damaged is
@@ -139,9 +140,12 @@ def test_a_reject_whose_entry_is_gone_is_not_explained_by_the_one_before_it():
     class Photo:
         base = dict(kind="base", known=True, verdict="OK", decision=None, source=None)
 
-    def told(indexed, **changed):
+    class Held:   # by the model, or by a release that gives no pass by itself
+        base = dict(Photo.base, verdict="REVIEW")
+
+    def told(indexed, photo=Photo, **changed):
         record = dict(rowId=2, verdict=REVIEW, reasons=["changed_evidence"], overrideHistory=taken)
-        return record_recovery._explains(dict(record, **changed), Photo, indexed=indexed)
+        return record_recovery._explains(dict(record, **changed), photo, indexed=indexed)
     for indexed in (True, False):
         assert told(indexed)
         assert not told(indexed, overrideHistory=[]) and not told(indexed, overrideHistory=taken[1:])
@@ -154,6 +158,10 @@ def test_a_reject_whose_entry_is_gone_is_not_explained_by_the_one_before_it():
     assert not told(False, overrideHistory=[returned[0], dict(returned[1], decision="NG")])
     undone = [taken[0], entry(2, "undo", None, "NG", "a", kind="undo", target=1)]
     assert told(False, overrideHistory=undone) and not told(True, overrideHistory=undone)   # its row is no reject
+    assert told(False, Held, overrideHistory=undone) and not told(True, Held, overrideHistory=undone)
+    for left in ([], taken[:1], taken[1:], [entry(1, "decision", "OK", None, "a", kind="decide", verdict="OK")]):
+        assert not told(False, Held, overrideHistory=left)
+    assert not told(False, Held, overrideHistory=undone, verdict=REJECT)
 
 
 def of_earlier_versions():

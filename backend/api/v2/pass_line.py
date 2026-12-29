@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from . import store
+from . import release_answers, store
 
 FROZEN = "frozen_resnet18"
 ENOUGH = 40
@@ -110,7 +110,9 @@ def before_training(state, model):
     if obstacle := _obstacle():
         return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으며, {obstacle} "
                 "지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
-    return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으므로, 자동 합격을 사용하려면 "
+    use = release_answers.said("자동 합격이 열리지 않으므로, 자동 합격을 사용하려면",
+                               "합격 후보를 내지 않으므로, 합격 후보를 보려면")
+    return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 {use} "
             f"학습 설정에서 ‘{_names()[FROZEN]}’를 선택해 학습해야 합니다.")
 
 

@@ -323,10 +323,8 @@ DIFFERENT_WRITES = [
 def test_other_writes(writes):
     assert all(answers.keys() == writes["empty"].keys() for answers in writes.values())
     for key in writes["empty"]:
-        if key[0].endswith("/reports"):    # no report is made for a person while what was said is hidden from them
-            assert all((writes[world][key][0], json.loads(writes[world][key][2])["code"]) == (403, "blind_second_check")
-                       for world in ("OK", "NG")), key
-            assert len({arm[key] for world, arm in writes.items() if world not in ("OK", "NG")}) == 1, key
+        if key[0].endswith("/reports"):    # no report is made for a person while a photo in it is open for them, whoever decided it
+            assert {(arm[key][0], json.loads(arm[key][2])["code"]) for arm in writes.values()} == {(403, "report_photos_open")}, key
         elif key[0] not in DIFFERENT_WRITES:
             assert len({arm[key] for arm in writes.values()}) == 1, key
 
@@ -679,6 +677,7 @@ def test_pace_during_assignment(copy, role):
 
 
 # With a kept photo a statement is refused for everybody, so nothing is told there any more.
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [True, pytest.param(False, marks=known(
     "X10 (G6), closes with the trunk's switch of the part statement. The same part statement discloses that another person passed this line record"))])
 def test_line_statement(line_records, kept):  # noqa: F811

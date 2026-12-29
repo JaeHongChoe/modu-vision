@@ -84,6 +84,7 @@ def test_the_rejects_of_other_defects_open_no_pass_for_an_old_defect_class(place
     assert place.doors() == dict.fromkeys(DOORS, "NG")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_model_with_a_pass_line_for_the_good_class_of_today_passes(place, monkeypatch):
     place.train(passGate=dict(cutoff=.6, normalClass=OLD))
     persons_reject(place, monkeypatch)

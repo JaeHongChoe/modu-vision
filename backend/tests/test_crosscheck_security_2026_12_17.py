@@ -370,6 +370,7 @@ def test_the_request_classifier_keeps_change_requests_and_catches_questions():
     assert intent.after_answer(intent.CHANGE, "아니요, 바꾸지 마십시오.") == intent.CHANGE
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_failed_line_checks_for_unknown_projects_do_not_grow_the_key_audit(tmp_path):
     from backend.api.v2 import line_keys
 
@@ -387,6 +388,7 @@ def test_failed_line_checks_for_unknown_projects_do_not_grow_the_key_audit(tmp_p
     assert after - before <= 1, after - before
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_check_failures_never_push_key_issue_and_revoke_out_of_the_audit(tmp_path, monkeypatch):
     from backend.api.v2 import line_keys
 

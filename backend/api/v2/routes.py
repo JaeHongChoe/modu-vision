@@ -46,7 +46,7 @@ from . import training_history, training_curves, model_timing
 from . import inspection_region, evaluation_orientation, inspection_writes, sample_recipe, scratch_recipe
 from backend.engine import model_files
 from . import model_description, model_version, read_form
-from . import approval_revision, listed_files
+from . import approval_revision, listed_files, release_answers
 from .original_input import INPUT_GUIDANCE, require_original, require_original_bytes
 from . import legacy_inputs, model_binding
 from .model_kind import active_model, job_model_kind, project_model_kind, require_model_kind
@@ -384,7 +384,7 @@ def _roles(project: dict, state: dict, *, detector_evaluation=None) -> dict:
     if roles.get("validationPolicy") and state.get(inspection_region.KEY):
         roles["validationPolicy"]["regionRevision"] = inspection_region.revision(state)
     if facts := roles.get("validationPolicy"):
-        roles["validationPolicy"] = dict(facts, releaseRevision=_release_revision(state, facts))
+        roles["validationPolicy"] = release_answers.public(dict(facts, releaseRevision=_release_revision(state, facts)))
     return roles
 
 
@@ -3582,7 +3582,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         if "frozenResults" not in entry:
             legacy_inputs.require_usable(entry)
         from .designation import summarize
-        recorded = entry["frozenResults"]
+        recorded = release_answers.public(entry["frozenResults"])
         trained = model_manifests.model_state(project, model_id)
         if unread := missed_evidence.unreadable(project, model_id, entry):
             return dict(recorded, modelId=model_id, modelDisplayName=name, inputFormatBlocked=True,
@@ -3702,7 +3702,7 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
         required = dict(status="files", photos=0, unread=0, canReevaluate=files["canReevaluate"],
                         evaluatedAt=files.get("evaluatedAt") or result.get("evaluatedAt"),
                         reevaluatedAt=files.get("reevaluatedAt"))
-    return dict(result, evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
+    return dict(release_answers.public(result), evaluationFacts=evaluation, **({"evaluationOrientation": notice} if notice else {}),
                 **({"currentEvaluation": latest} if latest else {}),
                 **({"evaluationRequired": required} if required else {}),
                 **({"evaluationFiles": files} if files else {}))
@@ -3758,7 +3758,8 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
         status = "manager_release"
     elif not held and facts.get("onlyGoodCalibration") and not facts.get("verified"):
         status = "unverified_pass"
-    return dict(modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
+    return release_answers.public(dict(
+                modelId=model_id, status=status, passCriterion=facts.get("passCriterion"), registeredUnits=facts.get("registeredUnits"),
                 verifiedOpenedUnits=facts.get("verifiedOpenedUnits"), missRateTarget=target,
                 independentDefects=n, independentMisses=misses, caught=None if misses is None else n-misses,
                 **{key: facts.get(key) for key in ("caughtParts", "missedRecords", "missedRecordsOfOtherRules",
@@ -3767,7 +3768,7 @@ def _evidence_view(model_id, facts, target, *, tell_waiting=True):
                    "fieldEvidence", "reentryEvidence", "verified", "closedAgainReason", "passLine")},
                 validationDefects=(facts.get("fieldConfig") or {}).get("validationDefects", n),
                 validationMisses=(facts.get("fieldConfig") or {}).get("validationMisses", misses),
-                threshold=facts.get("effectiveThreshold", facts.get("threshold")))
+                threshold=facts.get("effectiveThreshold", facts.get("threshold"))))
 
 
 def _record_results(request, project, model_id, name, entry, *, retry=True):
@@ -4428,7 +4429,7 @@ async def anomaly_auto_ok(project_id: str, model_id: str, request: Request):
                 raise ApiV2Error(409, "limitation_changed", "현재 모델의 독립 검증 결과를 확인하십시오.")
             facts["threshold"] = facts["effectiveThreshold"]
         elif project["task"] in ("detection", "segmentation"):
-            raise ApiV2Error(409, "limitation_changed", "검출과 분할은 현장 불량을 확인한 뒤 자동 합격을 허용합니다.")
+            raise ApiV2Error(409, "limitation_changed", "검출과 분할의 자동 합격은 담당자가 승인할 수 없습니다. 합격 후보는 사람이 확인합니다.")
         else:
             _, _, facts = _anomaly_data(project, model_id)
         if "missRateUpper95" in facts:
@@ -4470,13 +4471,14 @@ async def anomaly_auto_ok(project_id: str, model_id: str, request: Request):
         )
         state.setdefault("passCriterionHistory", []).append(decision)
     if project["task"] == "classification":
-        return dict(modelId=model_id, validationPolicy=_field_policy(project, model_id, classifier(model_id, Path(project["models_dir"])), state))
+        return dict(modelId=model_id, validationPolicy=release_answers.public(
+            _field_policy(project, model_id, classifier(model_id, Path(project["models_dir"])), state)))
     if project["task"] in ("detection", "segmentation"):
         from .localization_gate import current
-        return dict(modelId=model_id, validationPolicy=current(project, model_id, state))
+        return dict(modelId=model_id, validationPolicy=release_answers.public(current(project, model_id, state)))
     if "missRateUpper95" in facts:
-        return dict(modelId=model_id, **_anomaly_data(project, model_id, state)[2])
-    return _anomaly_results(project, model_id)
+        return dict(modelId=model_id, **release_answers.public(_anomaly_data(project, model_id, state)[2]))
+    return release_answers.public(_anomaly_results(project, model_id))
 
 
 def verify_files(project, state):

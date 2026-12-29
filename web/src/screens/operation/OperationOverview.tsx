@@ -1,3 +1,5 @@
+import { PassNote } from '../../components/ReleaseNote';
+import { release } from '../../messages.release';
 import { OperationalNotices } from './OperationalNotices';
 import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
@@ -53,6 +55,7 @@ import {
   useDesignations,
   useInspections,
   useModels,
+  useRelease,
   useTrainingCatalogue,
   type InspectionRun,
   type Project,
@@ -805,7 +808,8 @@ function Todo({
   const report = trends.isSuccess && !trends.data.preparing ? trends.data : null;
   const deleted = report?.openDeletedReviews ?? 0;
   const lineCount = report?.openLineReviews;
-  const lineClear = lineCount === 0;
+  const offered = useRelease();
+  const lineClear = !offered.line || lineCount === 0;
   const records = operatePath(project.id, 'records');
   const reviewRecords = canSearch ? records + '?verdict=' + encodeURIComponent('재검') : records;
   const navigate = useNavigate();
@@ -1200,7 +1204,9 @@ function Status({
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
-  const state = reentry ? 'held' : own ? evidenceState(e) : null;
+  const { automaticPass } = useRelease();
+  const state = reentry ? 'held' : own ? (automaticPass ? evidenceState(e) : 'held') : null;
+  const summary = own && !automaticPass && !reentry ? evidenceSummary(e, person) : null;
   // 저장 평가의 사진 수와 분리한다. 재지정 보류 중에는 재지정 이후의 확인 수만 먼저 보인다.
   const field = !reentry && activeId && e?.modelId === activeId ? e.field : null;
   const sample = own ? fieldSample(e) : null;
@@ -1287,6 +1293,7 @@ function Status({
               <dt>{M.state.autoPass}</dt>
               <dd>
                 <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
+                <PassNote />
               </dd>
             </>
           )}
@@ -1315,11 +1322,14 @@ function Status({
                     <>
                       <Pill tone="warn">{E.state.held}</Pill> {M.passCriterion.held}
                     </>
+                  ) : !automaticPass ? (
+                    <Pill tone="warn">{E.state.held}</Pill>
                   ) : (
                     <span className="muted">
                       {inputs.isLoading ? M.loading : M.state.notMeasured}
                     </span>
                   )}
+                  <PassNote />
                 </dd>
               </>
             )}
@@ -1367,7 +1377,7 @@ function Status({
                       </span>
                     ) : reentry ? (
                       <>
-                        {M.state.reentryHold(e.reentry)}{' '}
+                        {M.state.reentryHold(e.reentry, automaticPass)}{' '}
                         <Link
                           className="link"
                           to={helpPath('auto-pass', '이전-운영-모델을-다시-지정할-때')}
@@ -1380,7 +1390,7 @@ function Status({
                       </>
                     ) : // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
                     state === 'held' ? (
-                      retrain
+                      (retrain ?? (summary === release.automaticPass ? null : summary))
                     ) : (
                       (limit ?? evidenceSummary(e, person))
                     )}{' '}
@@ -1414,6 +1424,7 @@ function Status({
                 ) : (
                   <span className="muted">{M.state.otherModel}</span>
                 )}
+                {!inputs.isError && <PassNote />}
               </dd>
               {inputs.isSuccess &&
                 field &&
@@ -1452,7 +1463,7 @@ function Inputs({
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
-  const site = useApi().site;
+  const lineShown = Boolean(useApi().site) && useRelease().line;
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
@@ -1550,7 +1561,7 @@ function Inputs({
         </ul>
       )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
-      {site && (
+      {lineShown && (
         <p className="small">
           <b>{M.inputs.line}</b>{' '}
           <span className="muted">
@@ -1629,6 +1640,7 @@ function TodayFigures({
   projectId: string;
   uncertain: number | null;
 }) {
+  const { line } = useRelease();
   const c = state.counts;
   const { withoutEnlargement = 0, unknownScale = 0 } = c.humanPasses ?? {};
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
@@ -1752,7 +1764,7 @@ function TodayFigures({
       )}
       {(c.quick ?? 0) > 0 && <p className="small">{M.today.quick(c.quick!)}</p>}
       <Fold summary={M.today.method}>
-        {[...(c.trial > 0 ? [T.apart] : []), ...M.today.methodLines].map((line) => (
+        {[...(c.trial > 0 ? [T.apart] : []), ...M.today.methodLines, ...(line ? [M.today.methodLine] : [])].map((line) => (
           <p key={line} className="small">
             {line}
           </p>

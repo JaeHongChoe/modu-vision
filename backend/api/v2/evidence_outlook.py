@@ -27,7 +27,9 @@ import math
 from collections import Counter
 from dataclasses import asdict, dataclass, replace
 
-from . import field_evidence, store
+from backend import release_gate
+
+from . import field_evidence, release_answers, store
 from .sequential_gate import needed, upper95
 from .verdict import NO_CUTOFF_FAMILY, NO_VALID_CUTOFF
 
@@ -60,7 +62,7 @@ NEVER = "unmeasured_pass_miss"
 
 CLOSED_BECAUSE = {
     "miss_bound_exceeded": "지금까지의 현장 근거로는 놓칠 수 있는 비율(95% 신뢰)이 목표 이내라고 확인할 수 없습니다.",
-    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
+    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
     "stored_evaluation_required": "모델 선택에 쓰지 않은 시험 사진으로 저장 평가 기준을 충족하지 못했습니다.",
     "redesignation_confirmation_required": "운영 모델을 다시 지정했으므로 그 뒤에 들어온 부품만으로 필요한 불량 수를 다시 "
                                            "채워야 하며, 놓친 불량이 없고 확정한 양품이 1개 이상 있어야 합니다.",
@@ -108,8 +110,7 @@ NO_SOURCE, BLIND_ROLE = "none", "blind_role"
 only an answer from an account with the project role for blind confirmation can count."""
 
 EVIDENCE_FROM = {
-    "not_in_this_version": "이번 버전은 현장에서 확정한 불량과 놓친 불량을 기록하지만, 현장 근거로 자동 합격을 허용하지는 "
-                           "않습니다. 이후 버전에서 달라지기 전까지 직행률은 0%입니다.",
+    "not_in_this_version": release_gate.AUTOMATIC_PASS_MESSAGE,
     "one_account": "로그인 없이 쓰거나 계정이 하나뿐인 설치에서는 자동 합격이 보류된 상태로 유지됩니다. 합격 후보는 사람이 "
                    "확인합니다.",
     "no_blind_account": "현장 근거를 쌓으려면 ‘가림 확인’ 역할의 계정이 필요하며, 이 프로젝트에는 아직 없습니다. 프로젝트 "
@@ -492,6 +493,8 @@ def first_pass_yield(gate, counts, evidence, why=None):
     passed on.
 
     While automatic pass is not allowed the yield is 0% whatever this returns: no pass candidate leaves."""
+    if release_answers.closed():
+        return NoPlan(why="not_in_this_version")
     missing = not_counted(gate)
     if missing not in (None, "deleted_review"):     # that one leaves only the count of confirmed defects unknown
         return NoPlan(why=missing)
@@ -533,6 +536,8 @@ def plan(gate, seen, evidence):
     Only photos received while automatic pass is held can add evidence. So after it had been allowed and was held again,
     the answer carries ``HELD_AGAIN``: until the count is met every pass candidate goes to a person again. A miss is never
     forgotten, and no period starts with a fresh allowance."""
+    if release_answers.closed():
+        return NoPlan(why="not_in_this_version")
     why = not_counted(gate)
     if why:
         return NoPlan(why=why)

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
   useEvaluationCharts,
+  useRelease,
   useReviewThreshold,
   type EvaluationCharts,
   type Mark,
@@ -241,6 +242,7 @@ function PreviewBody({
   incomplete: boolean;
 }) {
   const toast = useToast();
+  const { automaticPass } = useRelease();
   const save = useReviewThreshold(project.id, project.settingsRevision, {
     saved: (value, refusal) => {
       const saved = value === null ? M.resetDone : M.savedBeforeWarning;
@@ -265,6 +267,7 @@ function PreviewBody({
   const now = pointAt(p, p.currentThreshold);
   const opened_ = point?.opened ?? countOutcomes(p, t, false);
   const held_ = point?.held ?? countOutcomes(p, t, true);
+  const heldBase = now?.held ?? countOutcomes(p, p.currentThreshold, true);
   const base = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
   const cells = useMemo(() => outcomeCells(p, t, false), [p, t]);
   // 운영 구간: 점수가 한쪽 끝에 몰리면 기준값들이 들어가는 좁은 구간을 확대한다 (기본). 전체 범위로 바꿀 수 있다.
@@ -318,11 +321,14 @@ function PreviewBody({
     [base.total, p],
   );
   const testErrors =
-    testFacts && testFacts.defects === now?.test?.defects && testFacts.total === now?.test?.total
+    testFacts &&
+    testFacts.defects === (now?.test?.defects ?? now?.testDefects) &&
+    (!now?.test || testFacts.total === now.test.total)
       ? testFacts.misclassifiedDefects
       : null;
   const proposed = confirm === 'reset' ? pointAt(p, p.selectedThreshold) : point;
-  const testMissed = (point?.test?.missed ?? 0) > 0;
+  const testMissed = (point?.test?.missed ?? point?.testPassCandidateDefects ?? 0) > 0;
+  const proposedMissed = proposed?.test?.missed ?? proposed?.testPassCandidateDefects;
   const shown = measuredPreview(p, t, opened_);
   const saved = measuredPreview(p, p.currentThreshold, base);
   const zeroLimited =
@@ -351,7 +357,7 @@ function PreviewBody({
     setOpened({
       title:
         (p.previousRegion ? M.previousPhotos + ' · ' : '') +
-        M.caption.preview(title, fmt(t), p.automaticPassHeld),
+        M.caption.preview(title, fmt(t), automaticPass && p.automaticPassHeld),
       photos: list,
       caption: (photo) => {
         const row = byId.get(photo.id);
@@ -405,19 +411,35 @@ function PreviewBody({
       photos: cells.good.fail,
       worseWhenUp: false,
     },
-    {
-      key: 'review',
-      label: M.tiles.review,
-      n: opened_.review,
-      was: base.review,
-      sub: countScope.previewReview(
-        opened_.total,
-        p.automaticPassHeld,
-        M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
-      ),
-      photos: [...cells.defect.review, ...cells.good.review],
-      worseWhenUp: false,
-    },
+    automaticPass
+      ? {
+          key: 'review',
+          label: M.tiles.review,
+          n: opened_.review,
+          was: base.review,
+          sub: countScope.previewReview(
+            opened_.total,
+            p.automaticPassHeld,
+            M.tileReviewSplit(opened_.reviewGood, opened_.reviewDefect),
+          ),
+          photos: [...cells.defect.review, ...cells.good.review],
+          worseWhenUp: false,
+        }
+      : {
+          // 자동 합격을 열지 않는 버전: 합격 후보도 사람이 확인하는 실제 장수
+          key: 'review',
+          label: M.tiles.review,
+          n: held_.review,
+          was: heldBase.review,
+          sub: M.tileReviewAll(held_.total),
+          photos: [
+            ...cells.defect.pass,
+            ...cells.defect.review,
+            ...cells.good.review,
+            ...cells.good.pass,
+          ],
+          worseWhenUp: false,
+        },
     {
       key: 'passed',
       label: M.tiles.passed,
@@ -468,11 +490,13 @@ function PreviewBody({
           )}
         </div>
       </div>
-      {(p.previousRegion || p.automaticPassHeld || shown.limited > 0) && (
+      {(p.previousRegion || p.automaticPassHeld || !automaticPass || shown.limited > 0) && (
         <div className="tp-notices">
           {p.previousRegion && <p className="tp-notice is-held">{M.previousNote}</p>}
-          {p.automaticPassHeld && !p.previousRegion && (
-            <p className="tp-notice is-held">{M.heldNote(held_.review, held_.total)}</p>
+          {(p.automaticPassHeld || !automaticPass) && !p.previousRegion && (
+            <p className="tp-notice is-held">
+              {(automaticPass ? M.heldNote : M.lockNote)(held_.review, held_.total)}
+            </p>
           )}
           {shown.limited > 0 && (
             <p className="tp-notice is-held" role="status">
@@ -537,7 +561,7 @@ function PreviewBody({
             aria-label={M.missedCostTitle(opened_.missed, atLeast)}
           >
             <h3>{M.missedCostTitle(opened_.missed, atLeast)}</h3>
-            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast)}</p>
+            <p>{M.missedCost(opened_.missed, opened_.defects, atLeast, automaticPass)}</p>
             <ul className="tp-cost-photos" aria-label={M.missedListTitle}>
               {cells.defect.pass.map((row, i) => {
                 const ref = row.photoId ? charts.photos[row.photoId] : undefined;
@@ -581,8 +605,8 @@ function PreviewBody({
             className={testMissed ? 'tp-cost' : testErrors ? 'small warn-text' : 'small'}
           >
             {testErrors != null && <>{classReview.count(testErrors)} · </>}
-            {M.testImpact(point?.test, now?.test)}
-            {point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
+            {M.testImpact(point, now, automaticPass)}
+            {automaticPass && point?.test && p.automaticPassHeld && ` ${countScope.testAssumed}`}
           </p>
         )}
       </div>
@@ -625,7 +649,7 @@ function PreviewBody({
           xLabel={M.xLabel[p.task]}
           noneLabel={M.noneLabel[p.task]}
           showNone={p.task === 'detection'}
-          held={p.automaticPassHeld}
+          held={!automaticPass || p.automaticPassHeld}
           summary={M.chartSummary(
             laneViews.map((l) => l.label).join(', '),
             opened_.total,
@@ -832,14 +856,17 @@ function PreviewBody({
                     photoCount(saved.rejected, saved.limited),
                     photoCount(shown.rejected, shown.limited),
                   ],
-                  [base.review, opened_.review],
+                  automaticPass
+                    ? [base.review, opened_.review]
+                    : [heldBase.review, held_.review],
+                  automaticPass,
                 )}
             {test && (
               <strong
-                className={proposed?.test?.missed ? 'bad tp-confirm-test' : 'tp-confirm-test'}
+                className={proposedMissed ? 'bad tp-confirm-test' : 'tp-confirm-test'}
               >
                 {testErrors != null && <>{classReview.count(testErrors)} · </>}
-                {M.testImpact(proposed?.test, now?.test)}
+                {M.testImpact(proposed, now, automaticPass)}
               </strong>
             )}
             {p.previousRegion && <strong className="tp-confirm-test">{M.previousNote}</strong>}

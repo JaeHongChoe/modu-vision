@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ApiError, useApi, type Project } from '../../api';
+import { ApiError, useApi, useRelease, type Project } from '../../api';
 import {
   useLineResponse,
   type LineResponse,
@@ -10,6 +10,7 @@ import {
 } from '../../api/lineResponse';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { LineNote } from '../../components/ReleaseNote';
 import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { LoadingBlock } from '../../components/StateMessage';
@@ -39,7 +40,8 @@ const GAPS_SHOWN = 3;
 const RESULTS = ['judged', 'late', 'busy', 'timeout', 'limited', 'failed', 'resent'] as const;
 
 export function LineResponseLink({ projectId }: { projectId: string }) {
-  return useApi().lineResponse ? (
+  const offered = useRelease().line;
+  return useApi().lineResponse && offered ? (
     <Link className="link" to={operatePath(projectId, 'line-response')}>
       {T.open}
     </Link>
@@ -53,6 +55,20 @@ export function LineResponseLink({ projectId }: { projectId: string }) {
  */
 export function LineResponseScreen({ project }: { project: Project }) {
   usePageTitle(T.title, project.name);
+  if (useRelease().line) return <OfferedLineResponse project={project} />;
+  return (
+    <section className="screen">
+      <PageHead
+        back={{ to: operatePath(project.id), label: T.back }}
+        above={A.eyebrow(project.name)}
+        title={T.title}
+      />
+      <LineNote />
+    </section>
+  );
+}
+
+function OfferedLineResponse({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
   const available = Boolean(useApi().lineResponse);
   const asked = Number(params.get('hours'));

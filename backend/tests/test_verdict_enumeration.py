@@ -69,6 +69,9 @@ from backend.tests.photo_shown import keep_line_photo, look, look_line
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 DEPTH = 6
 PEOPLE = ("alice", "bob")
 MANAGER = "carol"

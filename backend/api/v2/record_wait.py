@@ -1,6 +1,7 @@
 """SQLite wait limits of a GET. Writers and workers have no reading budget."""
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
+from itertools import count
 import logging
 import re
 import sqlite3
@@ -14,6 +15,7 @@ from starlette.requests import Request
 READ_SECONDS = 5
 PROJECT_SECONDS = 1.5
 PAGE_SECONDS = 4.5
+_pragmas = count()
 HELD_SECONDS = 2   # a transaction that writes to the ledger for longer is named in the log (``Ledger``)
 _WRITES = re.compile(r"""\s*(begin\s+(immediate|exclusive)|((insert|replace)\s+(or\s+\w+\s+)?into|update(\s+or\s+\w+)?|delete\s+from
     |create\s[\w\s]+?|drop\s[\w\s]+?|alter\s+table)\s+mes\.)""", re.IGNORECASE | re.VERBOSE)
@@ -39,16 +41,21 @@ def first(db, sql, *args):
     if limit <= 5:
         return db.execute(sql, *args)
     end = monotonic() + limit / 1000
-    db.execute("pragma busy_timeout=5")
+    # SQLite applies this pragma on prepare. Reusing Python's cached statement would leave
+    # the old handler installed on the next read through the same connection.
+    attempt = next(_pragmas)
+    db.execute(f"pragma busy_timeout=5 /*{attempt}*/")
     try:
         while True:
             try:
                 return db.execute(sql, *args)
             except sqlite3.OperationalError as exc:
-                if getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY or monotonic() >= end:
+                code = getattr(exc, "sqlite_errorcode", 0)
+                # Recovery can end while we wait. A stale snapshot needs a new transaction.
+                if code & 255 != sqlite3.SQLITE_BUSY or code == sqlite3.SQLITE_BUSY_SNAPSHOT or monotonic() >= end:
                     raise
     finally:
-        db.execute(f"pragma busy_timeout={limit}")
+        db.execute(f"pragma busy_timeout={limit} /*{attempt}*/")
 
 
 @contextmanager

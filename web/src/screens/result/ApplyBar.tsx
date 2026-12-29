@@ -98,6 +98,7 @@ export function ApplyBar({
         lead: block === 'pretrainedFile' ? needsPretrained : '',
         caution: checking || step.kind !== 'inspect' || (!!use && use.code !== 'usable'),
         forbidden,
+        unfit: use?.code === 'not_usable',
         improves: step.kind !== 'inspect',
         action,
         secondary: usable && step.kind !== 'inspect' ? inspect(false) : null,

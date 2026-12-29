@@ -68,6 +68,7 @@ def rounds(monkeypatch):
     return started
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("happens", (locked, full))
 def test_it_says_that_it_waits_and_judges_nothing_for_nothing(begun, rounds, monkeypatch, caplog, happens):  # noqa: F811
     over = happens(begun, monkeypatch)
@@ -91,6 +92,7 @@ def test_it_says_that_it_waits_and_judges_nothing_for_nothing(begun, rounds, mon
     assert at_home(begun) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stop_that_cannot_be_stored_says_so_too(begun, rounds, monkeypatch, caplog):  # noqa: F811
     """The person stops a live inspection while the disk is full: the stop goes on when there is room."""
     begun.model.go.set()
@@ -112,6 +114,7 @@ def test_a_stop_that_cannot_be_stored_says_so_too(begun, rounds, monkeypatch, ca
     assert told(begun) == (None, [])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_live_inspection_that_stops_for_it_gives_the_true_reason(older, monkeypatch):  # noqa: F811
     """It does not wait: it stops until a person starts it again, as at every other error."""
     older.live(admitted=False)
@@ -130,6 +133,7 @@ def test_a_live_inspection_that_stops_for_it_gives_the_true_reason(older, monkey
     until(lambda: len(older.rows()) == 3 and older.rows()[2][2] == "OK", 60)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_live_inspection_whose_file_is_busy_waits(older, rounds, monkeypatch):  # noqa: F811
     """Not even that it stops can be stored. It went on before too, but only when somebody looked at it."""
     older.live(admitted=False)
@@ -185,6 +189,7 @@ def test_there_is_room_before_a_photo_is_judged_again(tmp_path, monkeypatch, num
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_one_photo_is_read_without_the_others(begun):  # noqa: F811
     begun.model.go.set()
     whole(begun)
@@ -204,6 +209,7 @@ def test_one_photo_is_read_without_the_others(begun):  # noqa: F811
     assert not over_all, over_all
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("live", [False, True])
 def test_catalogue_upgrade_waits_without_repeating_a_photo(older, live, monkeypatch):
     from contextlib import closing

@@ -1,5 +1,6 @@
 import type { ApprovalItem } from './timeline';
 import type { WriteValue } from './approvalPreview';
+import { numberOf } from './cardNames';
 
 export type CardPhoto = { id: string; name: string; label: string };
 
@@ -30,7 +31,7 @@ export function cardPhotos(item: ApprovalItem, values: WriteValue[]): CardPhoto[
   );
   if (
     (field || explicit.length) &&
-    (explicit.length !== ids.size || !explicit.every((row) => ids.delete(row.value)))
+    (explicit.length !== ids.size || !explicit.every((row) => ids.delete(numberOf(row)!)))
   )
     return null;
   return raw;

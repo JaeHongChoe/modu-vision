@@ -17,7 +17,7 @@ export const countScope = {
   previewReview: (total: number, assumed: boolean, split: string) =>
     `검증 사진 ${num(total)}장 중 · ${assumed ? `${countScope.assumed} · ` : ''}${split}`,
   testAssumed: '시험 사진의 수치도 자동 합격을 허용한다고 가정했습니다.',
-  inspections: '검사 목록의 확인 대기 사진입니다. 라인에서 받은 사진은 따로 셉니다.',
+  inspections: '검사 목록의 확인 대기 사진입니다.',
   lineAll:
     '라인 기록 전체의 확인 대기입니다. 다른 사람이 맡은 건과 처리하지 못한 요청도 포함하므로 위의 라인 재검 수보다 많을 수 있습니다.',
   trendsPending: '이 기간에 검사한 사진 중 확인 대기입니다. 비운영 검사는 세지 않습니다.',

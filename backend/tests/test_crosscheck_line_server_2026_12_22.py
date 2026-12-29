@@ -62,6 +62,7 @@ def ledger(project):
         return [json.loads(row[0]) for row in db.execute("select body from mes.decisions")]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_expired_before_commit(line_site, monkeypatch):
     send, project, _ = line_site
 
@@ -76,6 +77,7 @@ def test_expired_before_commit(line_site, monkeypatch):
     require("합격" not in (item["verdict"], answer["verdict"]), (item["verdict"], answer["verdict"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_key_change_does_not_replay_previous_pass(line_site, monkeypatch):
     send, project, keys = line_site
     monkeypatch.setattr(line_inference, "evaluate", good)
@@ -94,6 +96,7 @@ def test_line_key_change_does_not_replay_previous_pass(line_site, monkeypatch):
             (keys[0]["id"] != keys[1]["id"], len(ledger(project))))
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("X19, not in this round: a new request for the same physical code can pass over an unresolved reject. It needs the "
          "origin of the number, which comes with the part identity work after the line branches are merged")
 def test_new_exposure_same_code(line_site, monkeypatch):
@@ -107,6 +110,7 @@ def test_new_exposure_same_code(line_site, monkeypatch):
     require(again["verdict"] != "합격", [m["verdict"] for m in ledger(project)])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_restart_after_detecting_reject(line_site, monkeypatch):
     send, project, _ = line_site
     seen = []
@@ -132,6 +136,7 @@ def test_restart_after_detecting_reject(line_site, monkeypatch):
             (reply["verdict"], [m["verdict"] for m in ledger(project)]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
     send, project, _ = line_site
     release, completed = threading.Event(), threading.Event()
@@ -155,6 +160,7 @@ def test_timeout_keeps_late_reject_evidence(line_site, monkeypatch):
             [(m["verdict"], m.get("modelVerdict")) for m in ledger(project)])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_the_ledger_holds_never_leaves_also_as_the_first_answer(line_site, monkeypatch):
     """R85: a reject that nobody can link to its photo holds every pass of the project. The line hears the same word."""
     send, project, _ = line_site
@@ -180,6 +186,7 @@ def test_a_pass_the_ledger_holds_never_leaves_also_as_the_first_answer(line_site
     assert (kept["verdict"], kept["passStopped"]["reason"]) == ("합격", "unlinked_reject")
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("R211, open: every exit says re-check for a pass that the line was refused later, and the work list reads the stored word, "
          "so nobody is asked to end it")
 def test_a_pass_the_line_was_refused_later_is_in_somebodys_work_list(sender):  # noqa: F811

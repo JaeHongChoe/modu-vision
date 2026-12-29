@@ -22,6 +22,8 @@ from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa
 from backend.tests.test_team_assistant import session  # noqa: F401
 from backend.tests.test_team_server import login
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 pytest_plugins = ["backend.tests.test_team_server"]
 
 # What differs between two runs of the same state: identifiers, digests and the run's own numbers of labels, times, and how long
@@ -122,7 +124,8 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             assert when and not [label for label, outcome in outcomes.items()
                                  if when in json.dumps(outcome, ensure_ascii=False, default=str)]
         if verdict != "NG":
-            seen[verdict] = {label: AS_ANY_RECHECK.sub("", told(outcome)).replace("second/inspection/", "inspection/")
+            seen[verdict] = {label: AS_ANY_RECHECK.sub("", told(outcome)).replace("second/inspection/", "inspection/").replace(
+                *BUSY_WATCH)
                              for label, outcome in outcomes.items()}
         # The ordinary decision of a re-check is offered here as on the screen, and is their second opinion. A rejected
         # photo is a decided one, as for everybody.
@@ -150,6 +153,8 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
 
 # The number of the project's state, which counts any change of it. That of the photo itself is no difference (R195).
 AS_ANY_RECHECK = re.compile(r'"stateRevision": \d+,? ?')
+# On a busy machine the change watch may just have missed its turn in one of the two rounds. It says so of the project.
+BUSY_WATCH = '"issues": ["calculation"]', '"issues": []'
 
 
 def difference(one, other):

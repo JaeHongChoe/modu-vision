@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from backend.api.v2 import display_names, store
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
 from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable, learnable_drop
 from backend.tests.test_api_v2 import (
@@ -17,6 +18,7 @@ from backend.tests.test_api_v2 import (
     png,
     wait as wait_job,
 )
+from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.tests.test_team_assistant import BASE, session, wait
 
@@ -203,7 +205,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
 
 def test_search_three_and_keep_fewest_misses(product_session):
     session = product_session
-    _, c = session
+    app, c = session
     project = c.post(API, json={"name": "후보 셋"}).json()["id"]
     imported_learnable(c, project)
     save_good_label(c, f"{API}/{project}", "OK").raise_for_status()
@@ -238,7 +240,9 @@ def test_search_three_and_keep_fewest_misses(product_session):
     view = wait(c, rid, "failed", "approval")
     end, (best,) = view["events"][-1], set(winner)
     assert (end["type"], end["reason"], end["place"]) == ("error", "assistant_own_page", {"screen": "operate/model"}), end
-    assert f"모델 번호 {best.removeprefix('job_')[:6]}" in end["text"]
+    job = store.read_state(project_of(app.state.core, project))["jobs"][best]
+    started = display_names.local_timestamp(job["created_at"], seconds=True)
+    assert f"학습 시작 {started}" in end["text"] and best.removeprefix("job_")[:6] not in end["text"], end["text"]
     assert scripted.calls == [name for name, _ in steps]
     assert c.get(f"{API}/{project}").json()["activeModelId"] is None
 

@@ -76,7 +76,7 @@ describe('학습 사진만 다른 방향으로 읽은 모델', () => {
   it('불량 사진이나 현장 확인을 더 요구하지 않고 이유를 보인다', () => {
     const html = show(<ForecastView forecast={learned} variant="full" titleId="t" />);
     expect(html).toContain('학습 사진 12장을 검사와 다른 방향으로 학습한 모델입니다.');
-    expect(html).toContain('새로 학습할 때까지 자동 합격을 보류');
+    expect(html).toContain('이 모델의 자동 합격은 보류되며');
     expect(html).not.toMatch(/58|불량 사진을 더|가장 빠른/);
   });
 

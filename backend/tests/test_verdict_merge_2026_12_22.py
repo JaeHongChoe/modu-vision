@@ -24,7 +24,8 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, mo
 from backend.tests.test_review_pace_2026_12_20 import held_run
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 def _waiting_pass(team, monkeypatch, name):  # noqa: F811

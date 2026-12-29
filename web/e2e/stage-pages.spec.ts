@@ -311,9 +311,24 @@ test('크기 안내는 도구 막대 안에 있고 창을 바꾸면 다시 셈�
   // 사진이 95% 이상으로 보이는 창에서는 말하지 않고, 되돌아오면 같은 수를 말한다
   await page.setViewportSize({ width: 1920, height: 1200 });
   await expect(note).toHaveCount(0);
+  // 순서와 보류는 사진 위의 한 줄이다
+  for (const size of [
+    { width: 1920, height: 1200 },
+    { width: 1366, height: 768 },
+  ]) {
+    await page.setViewportSize(size);
+    const middles = await page.locator('.review-notes > *').evaluateAll((all) =>
+      all.map((one) => {
+        const box = one.getBoundingClientRect();
+        return Math.round(box.top + box.height / 2);
+      }),
+    );
+    expect(middles).toHaveLength(2);
+    expect(Math.abs(middles[0]! - middles[1]!)).toBeLessThanOrEqual(2);
+  }
   await page.setViewportSize({ width: 911, height: 412 });
   await expect(note).toHaveCount(1);
-  expect(await said()).toBe(small);
+  await expect.poll(said).toBe(small);
   const places = () =>
     Promise.all(
       ['.review-image', '.decide-btn.pass', '.decide-btn.fail'].map((part) =>

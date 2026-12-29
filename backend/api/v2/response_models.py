@@ -17,6 +17,7 @@ from .model_kind import ModelKind
 from .model_use import EvaluationSample, ModelUse
 from .model_timing import ModelTiming
 from .progress_estimate import TimeEstimate
+from .release_answers import NotShown
 from .splits import HeldOutOutlook
 from .synthesis_options import Synthesis
 from .duplicate_labels import DuplicateConflicts
@@ -595,7 +596,9 @@ class ReentryEvidence(BaseModel):
     missed: int
     confirmedGood: int
     missRateUpper95: float | None
-    additionalZeroMissDefectsNeeded: int
+    additionalZeroMissDefectsNeeded: int | None
+    notShown: NotShown | None = None
+    """Why the number of defects still needed is None here: this release opens no automatic pass."""
 
 
 class PassLineAdvice(BaseModel):
@@ -634,6 +637,7 @@ class OperatingEvidence(BaseModel):
     caught: int | None = None
     missRateUpper95: float | None = None
     additionalZeroMissDefectsNeeded: int | None = None
+    notShown: NotShown | None = None
     threshold: float | None = None
     onlyGoodCalibration: bool | None = None
     targetReviewShare: float | None = None

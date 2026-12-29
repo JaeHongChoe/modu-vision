@@ -268,6 +268,7 @@ test('확인 화면은 무엇을 기록하는지, 무엇이 열려 있는지, �
       await expect.poll(async () => (await row(page, first)).secondCheck).toBe('agreed');
       await second.unroute(actions);
       const middle = await no.innerText();
+      await bothSizes(second, 'second-check');
       await confirmKey(second, 'd');
       await expect(no).not.toHaveText(middle);
       await expect(no).toHaveText(/^No\. [456]$/);

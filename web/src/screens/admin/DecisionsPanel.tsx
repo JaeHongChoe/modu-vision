@@ -651,7 +651,9 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
       {first && (
         <section className="stack-sm">
           <h4>{M.automatic}</h4>
-          <RecordBadge verdict={first.verdict} />
+          <div>
+            <RecordBadge verdict={first.verdict} />
+          </div>
           {first.why && <p>{first.why}</p>}
           <p className="small muted">{operationStamp(d.time, timeZone, true) ?? d.time}</p>
         </section>

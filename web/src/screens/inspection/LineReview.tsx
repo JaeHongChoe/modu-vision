@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { photoToCheck, useApi, usePhotoAsk, type Project } from '../../api';
+import { photoToCheck, useApi, usePhotoAsk, useRelease, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
 import { useOperationDay } from '../../api/operationDay';
 import { useMutationWithError } from '../../api/saveMutation';
@@ -12,6 +12,7 @@ import {
   type QueueItem,
 } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
+import { LineNote } from '../../components/ReleaseNote';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
 import { useShortcuts } from '../../components/ShortcutSheet';
@@ -44,12 +45,26 @@ type Change = { item: QueueItem; body: LineAnswer };
 type Saved = Change & { outcome: Outcome; said: string };
 
 /** 라인 사진은 검사 묶음의 행 번호가 없다. 배정과 판정은 같은 결정 번호로 다시 대조한다. */
-export function LineReview({ project, decisionId }: { project: Project; decisionId: string }) {
+export function LineReview(props: { project: Project; decisionId: string }) {
+  const navigate = useNavigate();
+  usePageTitle(Q.kinds.line, props.project.name);
+  if (useRelease().line) return <OfferedLineReview {...props} />;
+  return (
+    <section className="screen">
+      <div className="row between">
+        <h1 className="h3">{Q.kinds.line}</h1>
+        <Button onClick={() => navigate('/')}>{I.reviewToday}</Button>
+      </div>
+      <LineNote />
+    </section>
+  );
+}
+
+function OfferedLineReview({ project, decisionId }: { project: Project; decisionId: string }) {
   const id = project.id;
   const api = useApi().projectAccess;
   const cache = useQueryClient();
   const navigate = useNavigate();
-  usePageTitle(Q.kinds.line, project.name);
   const { query, canInspect, enabled, first, current, total, open, shared } = useLineQueue(
     project,
     'line/' + decisionId,

@@ -3,32 +3,33 @@
 It is named once in the log, it is no pass and no reject, and the page of the day says how many could not be read. A start sets
 such a row aside (``record_recovery.set_aside``); here it comes after the start."""
 import logging
-import sqlite3
-from contextlib import closing
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records as ledger, drift_watch, operation_trends as trends, record_recovery
+from backend.api.v2 import decision_records as ledger, drift_watch, operation_trends as trends
 from backend.tests.test_api_v2 import server  # noqa: F401
-from backend.tests.test_queue_scale_2026_12_29 import NOW, RUN, files, photo, plant, waits, write  # noqa: F401
+from backend.tests.test_queue_scale_2026_12_29 import NOW, RUN, files, photo, plant, put, waits, write  # noqa: F401
+from backend.tests.test_v2_operation_trends import line
 
 DAMAGED = {"no JSON": "{", "cut off": '{"decisionId":"broken","verdict":"합격"', "empty": "", "a list": "[1]", "null": "null"}
 
 
 def damage(directory, body, *, name="broken", at=NOW, indexed=True):
-    """Write the row as a fault of the disk leaves it: past the product, and past the indexes that refuse it."""
-    with closing(sqlite3.connect(":memory:")) as db:
-        record_recovery.as_text(db, directory)
-        db.execute("attach database ? as mes", (str(directory / ledger.FILE),))
-        for index, in db.execute("""select name from mes.sqlite_master where type='index' and tbl_name='decisions'
-                                    and sql like '%json%' and sql not like '%json_valid%'""").fetchall():
-            db.execute(f"drop index mes.{index}")
-        db.execute("insert or replace into mes.decisions values(?,?,?)", (name, at, body))
-        db.commit()
+    """A fault of the disk: the bytes of a sound record are others in the file. The schema, the indexes and everything that was
+    kept of the record stay as they were, and nobody was told. (The one that is not there yet is a pass of a line.)"""
+    with ledger.connection(directory) as db:
+        if not db.execute("select 1 from mes.decisions where id=?", (name,)).fetchone():
+            put(db, dict(line(name, "합격", when=at), modelId="active"))
+    with ledger.connection(directory) as db:
+        sound = db.execute("select body from mes.decisions where id=?", (name,)).fetchone()[0].encode()
         while indexed and not trends._fill_lookup(db):
             pass
+    file = directory / ledger.FILE
+    content = file.read_bytes()
+    assert sound in content and len(body.encode()) <= len(sound)
+    file.write_bytes(content.replace(sound, body.encode().ljust(len(sound))))
 
 
 @pytest.fixture
@@ -76,9 +77,11 @@ def test_the_day_goes_on_and_says_how_many(plant, named, body):  # noqa: F811
     before = day()
     assert before["unreadableRecords"] == 0
     damage(plant.directory, body, at=at)
-    assert day() == dict(before, unreadableRecords=1) == day()
-    line, = named()
-    assert "no pass and no reject" in line
+    after = day()
+    assert after == dict(before, unreadableRecords=1), (after, before)
+    assert day() == after
+    said, = named()
+    assert "no pass and no reject" in said
 
 
 def test_an_unreadable_record_is_a_photo_without_a_judgement_to_the_watch(plant, named):  # noqa: F811

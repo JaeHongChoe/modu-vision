@@ -21,6 +21,8 @@ from backend.tests.test_crosscheck_paths import line_pass
 from backend.tests.test_line_originals import DEFAULTS, fresh, line, outcome, sha  # noqa: F401
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 class Violation(AssertionError):
     pass

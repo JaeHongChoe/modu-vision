@@ -21,14 +21,14 @@ import {
 it('저장과 되돌리기에서 접수 시점, 재검과 자동 합격 조건을 구분한다', () => {
   const save = evalCharts.confirmBody('59%', '58%', ['0장', '0장'], ['1장', '1장'], [2, 3]);
   const reset = evalCharts.confirmReset('60%', '60%');
-  expect(save).toContain('자동 합격을 가정한 검증 결과');
+  expect(save).not.toContain('자동 합격을 가정한');
   expect(reset).toContain('지금보다 합격이 쉬워지지 않습니다.');
   expect(reset).not.toContain('더 엄격');
   for (const message of [save, reset]) {
     expect(message).toContain('다음 접수부터');
     expect(message).toContain('새 판정 기준의 현장 근거는 처음부터 다시 모읍니다.');
     expect(message).toContain('이미 접수');
-    expect(message).toContain('자동 합격이 보류되고');
+    expect(message).toContain('판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.');
     expect(message).toContain('재검');
     expect(message).not.toContain('운영 중인 검사에도 바로');
   }
@@ -82,7 +82,17 @@ const calm = (): ThresholdPreview => {
     ...base,
     photos: rows,
     automaticPassHeld: false,
-    sweep: [{ threshold: base.currentThreshold, opened: counts, held: counts, test: counts }],
+    sweep: [
+      {
+        threshold: base.currentThreshold,
+        opened: counts,
+        held: counts,
+        test: counts,
+        passCandidateDefects: counts.missed,
+        testDefects: counts.defects,
+        testPassCandidateDefects: counts.missed,
+      },
+    ],
     source: 'training',
     selectedThreshold: base.currentThreshold,
     fixedReason: null,
@@ -122,7 +132,12 @@ describe('판정 기준 카드 접기', () => {
   it('시험 사진에서 놓친 불량이 있거나 시험을 재지 못했으면 펼친다', () => {
     const p = calm();
     const counts = countOutcomes(p, p.currentThreshold, false);
-    const point = { threshold: p.currentThreshold, opened: counts, held: counts };
+    const point = {
+      threshold: p.currentThreshold,
+      opened: counts,
+      held: counts,
+      passCandidateDefects: counts.missed,
+    };
     const missed = { ...counts, missed: 1 };
     expect(canFoldPreview({ ...p, sweep: [{ ...point, test: counts }] }, none)).toBe(true);
     const undetermined = { ...counts, defects: 0, missed: 0 };
@@ -303,9 +318,7 @@ describe('저장 규칙: 합격을 쉽게 만드는 저장은 하지 않는다',
   it('놓친 불량이 늘어나는 값은 막는다 (방향이 맞아도)', () => {
     const broken = {
       ...p,
-      sweep: p.sweep.map((s) =>
-        s.threshold === 0.9 ? { ...s, opened: { ...s.opened, missed: 99 } } : s,
-      ),
+      sweep: p.sweep.map((s) => (s.threshold === 0.9 ? { ...s, passCandidateDefects: 99 } : s)),
     };
     expect(saveBlock(broken, 0.9, true)).toBe('more_missed');
     expect(canReset({ ...broken, selectedThreshold: 0.9 }, true)).toBe(false);

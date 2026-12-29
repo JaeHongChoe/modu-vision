@@ -40,7 +40,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   await journey.getByRole('button', { name: '운영', exact: true }).click();
   await expect(page).toHaveURL(/\/p\/recent-screw\/operate$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('운영 현황');
-  await expect(tabs(page).getByRole('link')).toHaveText(['현황', '검사', '모델', '기록']);
+  await expect(tabs(page).getByRole('link')).toHaveText(['현황', '검사', '모델', '결정 기록']);
   await expect(tabs(page).getByRole('link', { name: '현황' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -60,9 +60,7 @@ test('여정은 결과 확인과 운영을 나누고, 현황은 할 일 · 상�
   const today = page.getByRole('region', { name: '오늘 검사' });
   await expect(today.locator('.op-stats > div')).toHaveCount(5);
   await expect(today.getByText('운영 검사', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: '입력' })).toContainText(
-    /라인 판정 오늘 마지막 요청 \d\d:\d\d/,
-  );
+  await expect(page.getByRole('region', { name: '입력' })).not.toContainText('라인');
   const day = (await today.innerText()).match(/\d{4}-\d{2}-\d{2}/)?.[0];
   expect(day).toBeTruthy();
   await today.getByRole('link', { name: '기록 보기' }).click();
@@ -192,7 +190,7 @@ test('좁은 화면에서 키보드로 운영 묶음을 이동합니다', async 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/p/recent-screw/operate?fake=fast');
   await tabs(page).getByRole('link', { name: '현황' }).focus();
-  for (const name of ['검사', '모델', '기록']) {
+  for (const name of ['검사', '모델', '결정 기록']) {
     await page.keyboard.press('Tab');
     const link = tabs(page).getByRole('link', { name, exact: true });
     await expect(link).toBeFocused();

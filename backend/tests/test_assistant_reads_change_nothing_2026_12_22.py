@@ -89,6 +89,7 @@ NO_CARD = {
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("who", ["admin", "member"])
 @pytest.mark.parametrize("state", STATES, ids=lambda f: f.__name__)
 def test_no_preview_read_or_refused_card_changes_a_file(  # noqa: F811
@@ -135,6 +136,7 @@ def leave_log(path):
     path.write_bytes(kept[0]), log.write_bytes(kept[1])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_tool_moves_a_log_that_was_left_beside_a_store(session, prelabel_project, monkeypatch, tmp_path, tmp_path_factory):  # noqa: F811
     """A reader that opens a store for writing, and is the last to close it, moves such a log into the file. The content is
     the same and the file is another one: a reading changes no file. Its index (``-shm``) is made anew by whoever reads."""

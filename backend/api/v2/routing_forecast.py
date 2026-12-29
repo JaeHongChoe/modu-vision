@@ -16,8 +16,9 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from backend import release_gate
 from backend.assistant.catalogue import policy
-from . import designation, evaluation_orientation, field_evidence, inspection_region, missed_evidence, pass_progress, response_models as output, review_claims, review_counts, routes, store
+from . import designation, evaluation_orientation, field_evidence, inspection_region, missed_evidence, pass_progress, release_answers, response_models as output, review_claims, review_counts, routes, store
 from .review_counts import routed_counts
 from .model_use import ModelUse
 from .classification_gate import cutoff_remedy
@@ -88,8 +89,9 @@ class StoredEvidence(BaseModel):
     """The independent defects, each part once, where that is another number than ``defects`` (``evidence_units``)."""
     leftOut: int | None = None
     """Defective test photos that belong to a photo the model learned from or was selected with."""
-    minimum: int
-    needed: int
+    minimum: int | None = None
+    needed: int | None = None
+    """How many the pass condition asks for, and how many of them are missing. None with ``notShown``."""
     met: bool
     certification: Certification | None = None
 
@@ -139,6 +141,9 @@ class RoutingForecast(BaseModel):
                           "finish_pass_candidates"]] = []
     progress: pass_progress.PassProgress | None = None
     """Each condition of automatic pass with what is left, and two labelled estimates (pass_progress.py)."""
+    notShown: release_answers.NotShown | None = None
+    """Set while this release opens no automatic pass: what it still needs, the ways there and what would follow are in no
+    field of this answer."""
 
 
 def reject_draw(applied, model_state, percent, model_id=None):
@@ -370,10 +375,24 @@ def forecast(request, project, model_id, seen=None):
     return out
 
 
+def told(out):
+    """The forecast as it leaves the server. While this release opens no automatic pass it keeps the photos that a person has
+    to confirm and what was measured; what is missing, the ways to it and what they would open are left out."""
+    if not release_answers.closed():
+        return out
+    out = dict(out, remedy=None, defectPhotosToAdd=None, fastest=[], notShown=release_gate.AUTOMATIC_PASS_CODE)
+    if out.get("stored"):
+        out["stored"] = release_answers.public(dict(out["stored"], minimum=None, needed=None))
+    if out.get("field"):
+        out["field"] = dict(out["field"], needed=None)
+    return out
+
+
 @router.get("/models/{model_id}/routing-forecast", response_model=RoutingForecast,
             responses=output.json_response(output.EvaluationPending, 202), openapi_extra=policy("read"))
 def routing_forecast(project_id: str, model_id: str, request: Request):
-    """With the current setting, how many photos per day go to a person, and what automatic pass still needs."""
+    """With the current setting, how many photos per day go to a person, and what automatic pass still needs. A release that
+    opens no automatic pass says only the first (``notShown``)."""
     project = routes._project(request)
     routes._model(request, project, model_id)
     return review_counts.model_outlook(request, project, model_id)

@@ -178,6 +178,19 @@ def test_a_recovered_record_keeps_the_values(reviewers):  # noqa: F811
         assert db.execute("select count(*) from mes.decisions").fetchone()[0] == 1
 
 
+def test_what_an_update_left_on_the_server_is_told_to_its_managers(reviewers, monkeypatch):  # noqa: F811
+    """As on the page. An inspector reads that the disk is nearly full, and nothing of the folders on the server."""
+    from backend.api.v2 import operations_status, upgrade_space
+
+    api, other, base, _ = reviewers
+    left = "되돌린 업데이트가 남긴 폴더 2개"
+    monkeypatch.setattr(operations_status, "storage_issues", lambda *_, **__: ["low_disk_space"])
+    monkeypatch.setattr(upgrade_space, "notice", lambda *_: left)
+    told = [client.get(base + "/operations-status").raise_for_status().json() for client in (api, other)]
+    assert [one["storageIssues"] for one in told] == [["low_disk_space"]] * 2
+    assert [one.get("afterUpgrade") for one in told] == [left, None]
+
+
 def test_original_still_arriving():
     data = dict(SEEN, originalNotSeen="loading", reasons=["original"])
     assert seen_values.Seen.model_validate(data).model_dump() == data

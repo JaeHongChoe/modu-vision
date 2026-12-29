@@ -44,6 +44,8 @@ interface ReportProps {
   taskSummary?: boolean;
   trial?: boolean;
   sorting?: boolean;
+  /** 보고서 단추와 한 줄에 놓을 다른 내려받기 */
+  beside?: ReactNode;
   /** 제목 줄: 보고서의 범위는 단추의 설명으로만 둔다 */
   compact?: boolean;
 }
@@ -66,6 +68,7 @@ function ReportJob({
   trial = false,
   taskSummary = false,
   sorting: runSorting = false,
+  beside,
   compact = false,
 }: ReportProps) {
   const site = useApi().site;
@@ -95,7 +98,7 @@ function ReportJob({
     : runSorting;
   const [saved, setSaved] = useState<string | null>(null);
   const [printing, setPrinting] = useState<'opening' | 'opened' | 'blocked' | null>(null);
-  if (!site) return null;
+  if (!site) return beside ?? null;
   const job = report.data;
   const documentNumber = job ? reportNumber(job.id) : null;
   const active = start.isPending || (job ? isActiveReport(job.state) : false);
@@ -210,6 +213,7 @@ function ReportJob({
           {kind}
           {job?.state === 'completed' ? ` · ${M.again}` : ''}
         </Button>
+        {beside}
       </div>
       {active && (
         <p className="small" role="status">

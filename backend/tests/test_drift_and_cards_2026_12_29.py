@@ -45,6 +45,7 @@ def freed(project):
         return pass_releases.released(project, db, lambda: db.execute("delete from mes.unlinked_words"))["lines"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @watched
 def test_no_card_rests_on_an_input_that_waits_for_photos(team, monkeypatch):  # noqa: F811
     """The input is closed until enough photos came. That ends by itself, so nobody can say that the act frees nothing."""
@@ -72,6 +73,7 @@ def test_no_card_rests_on_an_input_that_waits_for_photos(team, monkeypatch):  # 
     assert asked(project, record, lasting=True) == field_evidence.DRIFT_HOLD
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
 def test_a_closed_input_does_not_hide_that_an_act_ends_a_hold_of_the_model(held, monkeypatch, tool):  # noqa: F811
     row = held.place.scratches()[0]
@@ -82,6 +84,7 @@ def test_a_closed_input_does_not_hide_that_an_act_ends_a_hold_of_the_model(held,
     assert "운영 모델의 합격 보류가 끝나" in no_card(held.session, held.pid, ASK, *step, screen="data", photos=[row["id"]])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_settings_that_are_asked_with_a_change_find_the_store_of_the_watch(server, monkeypatch):  # noqa: F811
     """A plain copy of the settings finds none, and every pass would wait for photos that have come long ago."""
     app, api = server

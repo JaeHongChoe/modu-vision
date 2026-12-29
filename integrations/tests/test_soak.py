@@ -19,6 +19,8 @@ from linesim import Ladder, decision_of, free_port, plc_end
 from modu_line import Client
 from proven_gateway import proven  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")  # the server's answers to a line
+
 
 def port():
     with socket.socket() as sock:

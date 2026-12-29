@@ -152,6 +152,7 @@ def said_then(case, reader):
     return {**found, "file": {"": None, exits.PASS: "OK"}[line["당시 판정"]]}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("model", ["re-check", "good"])
 @pytest.mark.parametrize("name", ENDED)
 def test_that_the_photo_had_been_a_pass_is_the_word_of_the_first_person(reviewers, monkeypatch, name, model):
@@ -174,6 +175,7 @@ SAID_ANOTHER = {
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("started", [False, True])
 @pytest.mark.parametrize("model", ["re-check", "good"])
 @pytest.mark.parametrize("name", SAID_ANOTHER)
@@ -189,7 +191,7 @@ def test_an_action_that_says_another_one_tells_nothing_of_the_first_person(revie
     row = listed(case.api, case.run)[1]
     assert "OK" not in (row["decision"], row["verdict"]) and UNMATCHED in (row["reasonCode"], row["returnedFor"]), row
     answer = case.other.post(case.run + "/reports")
-    assert (answer.status_code, answer.json()["code"]) == (403, "blind_second_check"), answer.text
+    assert (answer.status_code, answer.json()["code"]) == (403, "report_photos_open"), answer.text
 
 
 def test_a_pass_that_ended_for_another_reason_is_told_to_everybody(reviewers, monkeypatch):
@@ -236,8 +238,8 @@ def test_a_reject_on_a_pass_without_its_rows_counts_at_once_when_nothing_was_com
 @pytest.mark.parametrize("started", [False, True])
 @pytest.mark.parametrize("name", ["an action nobody can read", "an odd answer of the second person", "no history rows"])
 def test_no_report_is_handed_to_who_may_decide_the_photo(reviewers, monkeypatch, name, started):
-    """A report names who decided what. The manager gets it; the second person gets none, with a sentence that says what
-    ends it, until the photo is decided again."""
+    """A report names who decided what. The manager gets it; the second person gets none until the photo is decided again,
+    with the sentence that every photo gets which is open for them."""
     case = passed(reviewers, monkeypatch, lambda case: None)
     made = case.api.post(case.run + "/reports").raise_for_status().json()["id"]
     UNMATCHED_PASSES[name](case)
@@ -245,19 +247,16 @@ def test_no_report_is_handed_to_who_may_decide_the_photo(reviewers, monkeypatch,
         exits.compared_again(case)
     report(case.api, case.base, case.run)
     answer = case.other.get(f"{case.base}/report-jobs/{made}/html")
-    assert (answer.status_code, answer.json()["code"]) == (403, "blind_second_check"), answer.text
-    assert FIRST not in answer.text
-    # Until a comparison the record is whole: the inspection says that no second check can end there. (The report that the
-    # manager made wrote the missing rows again from the record: that pass waits like any other.)
-    assert ("대조할 수 없는 판정" in answer.text) == (name != "no history rows") == ("두 사람 확인이 끝나면" not in answer.text), answer.text
+    assert (answer.status_code, answer.json()["code"]) == (403, "report_photos_open"), answer.text
+    assert FIRST not in answer.text and "두 사람" not in answer.text
 
 
-def test_the_report_of_a_pass_that_waits_names_the_second_check(reviewers, monkeypatch):
+def test_the_report_of_a_pass_that_waits_says_that_a_photo_is_open(reviewers, monkeypatch):
     case = passed(reviewers, monkeypatch, lambda case: None)
     made = case.api.post(case.run + "/reports").raise_for_status().json()["id"]
     report(case.api, case.base, case.run)
     answer = case.other.get(f"{case.base}/report-jobs/{made}/html")
-    assert answer.status_code == 403 and "두 사람 확인이 끝나면 조회할 수 있습니다." in answer.text
+    assert answer.status_code == 403 and "아직 판정하지 않은 사진이 있어" in answer.text and "두 사람" not in answer.text
 
 
 def test_a_locked_inspection_does_not_hold_up_the_refusal(reviewers, monkeypatch):

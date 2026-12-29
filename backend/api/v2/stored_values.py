@@ -13,6 +13,7 @@ MESSAGE = "저장한 기록의 일부를 읽을 수 없습니다. 부품을 다�
 RULES = ("stored_evaluation", "manager_exception", "legacy_allowance", "held")
 WORDS = ("OK", "NG", "REVIEW")
 LABELS = ("합격", "불합격", "재검", "건너뜀", *WORDS)
+PASS = ("합격", "OK")   # both words a stored verdict can say it with
 MAX_TEXT = 4096
 
 

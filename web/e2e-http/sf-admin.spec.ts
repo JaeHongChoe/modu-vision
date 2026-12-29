@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
+import { OPENED } from './opened';
 import {
   api,
   call,
@@ -272,41 +273,43 @@ test('관리 요약의 할 일은 그 일을 하는 화면의 칸을 바로 연�
     );
 });
 
-test('라인 연동의 예제는 접혀 있고 적은 만큼 높아지는 칸에는 안쪽 스크롤이 없다', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  const { id } = await api<{ id: string }>('/projects', {
-    name: '예제 접기',
-    task: 'classification',
-  });
-  await page.goto('/admin/line-keys?project=' + id);
-  const name = page.getByLabel('라인 키 이름', { exact: true });
-  await name.fill(
-    '첫 줄은 장비가 놓인 곳을 적고 둘째 줄까지 이어지는 긴 이름입니다. '.repeat(4).trim(),
-  );
-  const mail = page.locator('#alert-mail-recipients');
-  await mail.evaluate((el: HTMLTextAreaElement) => {
-    // 메일 중계 서버가 없는 설치에서는 읽기 전용이다. 여기서는 높이만 잰다.
-    el.value = ['a', 'b', 'c', 'd', 'e'].map((x) => x + '@localhost').join('\n');
-  });
-  for (const field of [name, mail]) {
-    const { inner, outer } = await field.evaluate((el) => ({
-      inner: el.scrollHeight,
-      outer: el.clientHeight,
-    }));
-    expect(inner).toBeLessThanOrEqual(outer);
-  }
-  await name.fill('검사 장비');
-  await page.getByRole('button', { name: '키 발급', exact: true }).click();
-  await page.getByRole('button', { name: '복사했습니다. 닫기' }).click();
-  const example = page.getByLabel('라인 PC 호출 예 (Python)');
-  const fold = page.locator('summary', { hasText: '예제 프로그램과 호출 규칙 보기' });
-  await expect(fold).toBeVisible();
-  await expect(example).toBeHidden();
-  // 모델이 없다는 안내는 접힌 곳에 숨기지 않는다.
-  await expect(page.getByText(/학습을 마친 모델이 없/)).toBeVisible();
-  await fold.click();
-  await expect(example).toBeVisible();
-  await expect(example).toContainText('Idempotency-Key');
-});
+test(
+  '라인 연동의 예제는 접혀 있고 적은 만큼 높아지는 칸에는 안쪽 스크롤이 없다',
+  { tag: OPENED },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const { id } = await api<{ id: string }>('/projects', {
+      name: '예제 접기',
+      task: 'classification',
+    });
+    await page.goto('/admin/line-keys?project=' + id);
+    const name = page.getByLabel('라인 키 이름', { exact: true });
+    await name.fill(
+      '첫 줄은 장비가 놓인 곳을 적고 둘째 줄까지 이어지는 긴 이름입니다. '.repeat(4).trim(),
+    );
+    const mail = page.locator('#alert-mail-recipients');
+    await mail.evaluate((el: HTMLTextAreaElement) => {
+      // 메일 중계 서버가 없는 설치에서는 읽기 전용이다. 여기서는 높이만 잰다.
+      el.value = ['a', 'b', 'c', 'd', 'e'].map((x) => x + '@localhost').join('\n');
+    });
+    for (const field of [name, mail]) {
+      const { inner, outer } = await field.evaluate((el) => ({
+        inner: el.scrollHeight,
+        outer: el.clientHeight,
+      }));
+      expect(inner).toBeLessThanOrEqual(outer);
+    }
+    await name.fill('검사 장비');
+    await page.getByRole('button', { name: '키 발급', exact: true }).click();
+    await page.getByRole('button', { name: '복사했습니다. 닫기' }).click();
+    const example = page.getByLabel('라인 PC 호출 예 (Python)');
+    const fold = page.locator('summary', { hasText: '예제 프로그램과 호출 규칙 보기' });
+    await expect(fold).toBeVisible();
+    await expect(example).toBeHidden();
+    // 모델이 없다는 안내는 접힌 곳에 숨기지 않는다.
+    await expect(page.getByText(/학습을 마친 모델이 없/)).toBeVisible();
+    await fold.click();
+    await expect(example).toBeVisible();
+    await expect(example).toContainText('Idempotency-Key');
+  },
+);

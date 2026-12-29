@@ -223,6 +223,29 @@ def test_a_project_file_that_is_no_json_stops_no_start_either(plant):
     plant.works(odd)
 
 
+def test_a_ledger_that_is_no_database_gives_no_record_and_no_pass_and_stops_no_start(plant):
+    """The release that answers no line asks every ledger for line records (``line_records``). This one cannot say: its project
+    is held alone."""
+    odd, other, kept = plant.odd, plant.other, {}
+    ledger = odd.settings.parent / decision_records.FILE
+
+    def damaged():
+        kept.update({file: file.read_bytes() for file in ledger.parent.glob(ledger.name + "*")})
+        for file in kept:
+            file.unlink()
+        ledger.write_bytes(b"no database at all " * 400)
+
+    plant.restarted(damaged)
+    plant.works(other)
+    until(lambda: plant.folder(odd) == REVIEW, 30)
+    for path in ("/decisions", "/decision-search?verdict=합격", "/inspections", "/photos", odd.run.removeprefix(odd.base) + "/photos"):
+        answer = plant.client.get(odd.base + path)
+        said = {item.get("verdict") for item in answer.json().get("items", [])} | {
+            item.get("decision") for item in answer.json().get("items", [])}
+        assert not said & {PASS, "OK"}, (path, answer.status_code, answer.text)
+    assert ledger.read_bytes() == b"no database at all " * 400
+
+
 def test_settings_that_become_unreadable_while_the_server_runs_are_told(plant):
     odd, other, kept = plant.odd, plant.other, _copy(plant.odd.settings)
     no_json(odd)
@@ -517,6 +540,7 @@ def _damage(project, run, how):
     file.write_bytes(b"\xff" * len(kept) if how == "whole" else kept[:4096] + b"\xff" * (len(kept) - 4096))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", ("whole", "pages"))
 def test_a_damaged_inspection_holds_by_its_records_and_stops_no_new_one(reviewers, monkeypatch, caplog, damage):
     """The person's reject and the open photo of the damaged inspection still hold their pictures and names, in a new

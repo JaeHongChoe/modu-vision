@@ -84,7 +84,7 @@ export function RunsTable({
                   ) : r.archivedAt ? (
                     <Pill>{M.archivedTag}</Pill>
                   ) : null}
-                  <div className="small muted num">
+                  <div className="small muted">
                     {r.watch
                       ? watchHistory.processed(r.processed)
                       : M.runProgress(r.processed, r.total)}

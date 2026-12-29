@@ -15,6 +15,8 @@ from backend.tests.test_crosscheck_lineorig_2026_12_22 import candidate, freeze,
 from backend.tests.test_line_originals import fresh, line, sha  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def other_file(data):
     """The same picture written again: other bytes, the same pixels."""

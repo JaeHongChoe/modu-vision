@@ -6,6 +6,7 @@ import { useUpgradeCheck, useUpgradeReadiness } from '../../api/setupHooks';
 import type { UpgradeReadiness } from '../../api/setup';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { FormError } from '../../components/FormError';
 import { LoadingBlock } from '../../components/StateMessage';
 import { formatEventTime, formatGiB } from '../../domain/format';
@@ -212,25 +213,12 @@ function Steps({ v }: { v: UpgradeReadiness }) {
         <p>{M.bundleCheck}</p>
         <Command text={c.bundleCheck} label={M.bundleTitle} />
       </Card>
-      <Card pad className="stack">
-        <h3 className="h4">{M.restoreTitle}</h3>
+      <Fold summary={M.restoreTitle}>
         <p>{M.restore}</p>
         <Command text={c.restore} label={M.restoreTitle} />
-      </Card>
-      {c.upgrade && (
-        <Card pad className="stack">
-          <h3 className="h4">{M.upgradeTitle}</h3>
-          <p>{M.pause}</p>
-          <Command text={c.pauseSchedule} label={M.pause} />
-          <p>{M.run}</p>
-          <Command text={c.upgrade} label={M.upgradeTitle} />
-          <p>{M.resume}</p>
-          <Command text={c.resumeSchedule} label={M.resume} />
-        </Card>
-      )}
+      </Fold>
       {v.checkout && (
-        <Card pad className="stack">
-          <h3 className="h4">{M.rollbackTitle}</h3>
+        <Fold summary={M.rollbackTitle}>
           {c.rollback ? (
             <>
               <p>{M.rollback(v.rollbackPrevious ?? '', v.rollbackArchive)}</p>
@@ -239,7 +227,17 @@ function Steps({ v }: { v: UpgradeReadiness }) {
           ) : (
             <p className="small">{M.rollbackNone}</p>
           )}
-        </Card>
+        </Fold>
+      )}
+      {c.upgrade && (
+        <Fold summary={M.upgradeTitle}>
+          <p>{M.pause}</p>
+          <Command text={c.pauseSchedule} label={M.pause} />
+          <p>{M.run}</p>
+          <Command text={c.upgrade} label={M.upgradeTitle} />
+          <p>{M.resume}</p>
+          <Command text={c.resumeSchedule} label={M.resume} />
+        </Fold>
       )}
     </section>
   );

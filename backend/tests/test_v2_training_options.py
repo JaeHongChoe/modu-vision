@@ -281,7 +281,7 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         assert criterion["rule"] == "held" and criterion["facts"] is None
         assert criterion["certification"]["reason"] == "other_criterion"
         assert criterion["certification"]["notice"] == (
-            "평가한 사진 1장이 현재 목록에 없습니다. 자동 합격을 위해 다시 학습하십시오.")
+            "평가한 사진 1장이 현재 목록에 없습니다. 다시 학습하십시오.")
         assert criterion["approvalRevision"] != earlier["passCriterion"]["approvalRevision"]
         assert criterion == dict(earlier["passCriterion"], facts=None, certification=criterion["certification"],
                                  approvalRevision=criterion["approvalRevision"])

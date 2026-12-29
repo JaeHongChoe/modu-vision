@@ -282,6 +282,7 @@ def test_the_card_of_the_report_says_what_its_table_says(asked, monkeypatch, tas
         assert card["과검출"] == table["과검출 (양품을 불합격으로 판정)"] == "미측정"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", ["classification", "detection"])
 def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering, monkeypatch, tmp_path, task, line_passes):  # noqa: F811
     app, client = team
@@ -363,6 +364,7 @@ def test_a_file_changed_in_place_is_read_again(asked, task):
     assert stored_results._marks(project, WHOLE) != seen
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_changed_file_holds_the_pass_at_the_single_photo(asked, answering, monkeypatch):
     counted = field_evidence.read
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))

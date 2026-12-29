@@ -31,6 +31,7 @@ pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the 
 
 # ------------------------------------------------------------------ both rules at an undo, the stricter one winning
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allow(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -71,6 +72,7 @@ def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allo
     assert back.status_code == 200 and back.json()["verdict"] == "재검", back.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inspection_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allow(server, monkeypatch):  # noqa: F811
     app, api = server
     _, base, project = goodbad(app, api, "검사 되돌리기와 합격 불변식")
@@ -212,6 +214,7 @@ def test_a_check_stopped_with_the_service_is_done_again_at_the_next_use(server, 
 
 # ------------------------------------------------------------------ a kept photo that cannot be read
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_photo(two_people):  # noqa: F811
     api, base, project, send, by, confirm, queued, stored = two_people
     sent = send("k-1")
@@ -262,6 +265,7 @@ def test_a_record_whose_kept_photo_cannot_be_read_is_decided_like_one_without_a_
     assert shown["partCheck"]["note"] == statement["note"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_of_a_record_whose_kept_photo_cannot_be_read_is_one_action(two_people):  # noqa: F811
     api, base, project, send, by, confirm, queued, stored = two_people
     decision = send("k-1")["decisionId"]

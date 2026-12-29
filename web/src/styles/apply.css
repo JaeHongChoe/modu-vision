@@ -106,10 +106,8 @@
   white-space: nowrap;
 }
 .run-files {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-3);
+  display: grid;
+  gap: var(--s-2);
 }
 .pill.going {
   background: var(--accent-soft);

@@ -82,7 +82,12 @@ test('마지막 사진을 확정하면 장수를 말하고, 기다리는 다른 
       kind: 'folder',
       folder: '2라인 입고',
     });
-    while ((await api.getInspection('recent-screw', waits.id)).state !== 'completed')
+    // 앞 검사에서 이어받은 사진이 있으면 끝난 검사도 completed가 아니다.
+    while (
+      !['completed', 'needs_review'].includes(
+        (await api.getInspection('recent-screw', waits.id)).state,
+      )
+    )
       await new Promise((resolve) => setTimeout(resolve, 100));
     // 이 검사에는 10번만 남긴다.
     const run = await api.getInspection('recent-screw', now);

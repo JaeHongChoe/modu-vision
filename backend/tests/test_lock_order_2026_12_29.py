@@ -16,7 +16,7 @@ import pytest
 
 from backend.api.v2 import (
     carried, decision_records, drift_watch, held_now, inspection, inspection_evidence, live_copies, notice_follow,
-    pass_stops, read_form, record_recovery, report_tables, store, verdicts,
+    pass_stops, read_form, record_recovery, record_wait, report_tables, store, verdicts,
 )
 from backend.tests.test_assistant_cards_match_writes_2026_12_22 import line_record
 from backend.tests.test_crosscheck_paths import shade
@@ -234,6 +234,9 @@ def _guard(monkeypatch):
     class Reading(read_form.Reading, Connection):
         pass
 
+    class Writing(record_wait.Ledger, Connection):
+        pass
+
     def connect(path, *args, **kwargs):
         if not hasattr(local, "connections"):
             local.connections = weakref.WeakSet()
@@ -242,14 +245,26 @@ def _guard(monkeypatch):
             if any(c.connection in local.connections for c in list(local.walking)) or any(
                     db.locked and db.in_transaction for db in list(local.connections)):
                 violations.append("".join(traceback.format_stack(limit=10)))
-        if kwargs.setdefault("factory", Connection) is read_form.Reading:
-            kwargs["factory"] = Reading
+        factory = kwargs.get("factory", Connection)
+        kwargs["factory"] = {read_form.Reading: Reading, record_wait.Ledger: Writing}.get(factory, factory)
         db = opened(path, *args, **kwargs)
         if isinstance(db, Connection):
+            db.inspection = "run.sqlite" in str(path)
             db.owner = local.connections
             local.connections.add(db)
         return db
 
+    # Both reading() and connection() go through attach() on the first opening that
+    # could upgrade the ledger. A read-only preview cannot take that write lock.
+    attach = decision_records.attach
+
+    def attaching(db, directory):
+        if record_wait._current.get() and any(
+                other.inspection and other.in_transaction for other in list(getattr(local, "connections", ()))):
+            violations.append("Opening ledger under inspection transaction\n" + "".join(traceback.format_stack(limit=12)))
+        return attach(db, directory)
+
+    monkeypatch.setattr(decision_records, "attach", attaching)
     monkeypatch.setattr(sqlite3, "connect", connect)
     return violations
 
@@ -273,8 +288,44 @@ def test_guard_finds_both_a_cursor_and_a_callers_transaction(tmp_path, monkeypat
             db.rollback()
             with closing(sqlite3.connect(root / "run.sqlite")):
                 pass
-    assert len(violations) == 4
+    with record_wait.reading(dict(path="/api/v2/projects/p/inspections")), inspection.connection(root) as run:
+        run.execute("begin")
+        for opener in (decision_records.connection, decision_records.reading):
+            with opener(tmp_path):
+                pass
+        decision_records.attach(run, tmp_path)
+        run.rollback()
+        with decision_records.connection(tmp_path):
+            pass
+        with decision_records.beside_inspection(tmp_path) as book:
+            run.execute("begin")
+            with decision_records.connection(tmp_path) as nested:
+                assert nested is book
+            run.rollback()
+        with decision_records.connection(tmp_path) as fresh:
+            assert fresh is not book
+    assert len(violations) == 7
     assert all("test_guard_finds_both" in stack for stack in violations)
+
+
+def test_all_of_schema_is_read_only_on_reopening_a_complete_ledger(tmp_path, monkeypatch):
+    # No route, server startup or background task can warm the cache for this test.
+    with decision_records.connection(tmp_path) as db:
+        assert decision_records.complete(db)
+    decision_records.forget(tmp_path)
+    called, schema = [], decision_records._schema
+
+    def checked(db):
+        called.append(True)
+        schema(db)
+
+    monkeypatch.setattr(decision_records, "_schema", checked)
+    with closing(sqlite3.connect(tmp_path / decision_records.FILE)) as writer:
+        writer.execute("begin immediate")
+        with closing(sqlite3.connect(":memory:", timeout=0)) as db:
+            decision_records.attach(db, tmp_path)
+            assert not db.in_transaction and db.total_changes == 0
+        assert called == [True]
 
 
 @pytest.fixture
@@ -473,7 +524,7 @@ def test_a_busy_source_retries_the_photo(server, monkeypatch):  # noqa: F811
 @pytest.mark.parametrize("released", [True, False])
 def test_only_a_file_still_busy_at_the_deadline_holds_a_page(tmp_path, monkeypatch, caplog, released):
     import asyncio
-    from backend.api.v2 import evaluation_jobs, record_wait
+    from backend.api.v2 import evaluation_jobs
 
     project = dict(id="p", project_dir=str(tmp_path))
     directory = store.v2_dir(project)
@@ -486,6 +537,7 @@ def test_only_a_file_still_busy_at_the_deadline_holds_a_page(tmp_path, monkeypat
         db.execute("create table photos(id,result)")
     calls, given = [], []
     monkeypatch.setattr(record_wait, "READ_SECONDS", 1 if released else .025)
+    another_person = sqlite3.connect   # whoever holds the file is no part of the request that the guard follows
     violations = _guard(monkeypatch)
 
     async def app(scope, receive, send):
@@ -505,7 +557,7 @@ def test_only_a_file_still_busy_at_the_deadline_holds_a_page(tmp_path, monkeypat
     async def send(message):
         given.append(message)
 
-    with closing(sqlite3.connect(root / "run.sqlite")) as holder:
+    with closing(another_person(root / "run.sqlite")) as holder:
         holder.execute("begin exclusive")
         asyncio.run(evaluation_jobs.PageRequests(app)(dict(type="http", method="GET", path="/api/v2/projects/p/decisions"),
                                                      None, send))
@@ -522,7 +574,7 @@ def test_only_a_file_still_busy_at_the_deadline_holds_a_page(tmp_path, monkeypat
 def test_a_stream_runs_once_and_a_page_sends_only_the_second_reading(tmp_path):
     from starlette.responses import JSONResponse, StreamingResponse
     from starlette.testclient import TestClient
-    from backend.api.v2 import evaluation_jobs, record_wait
+    from backend.api.v2 import evaluation_jobs
 
     path = tmp_path / "inspections" / "one" / "run.sqlite"
     path.parent.mkdir(parents=True)
@@ -582,8 +634,6 @@ def test_a_file_held_for_the_entire_budget_is_not_a_pass(factory, monkeypatch, c
 
 
 def test_first_read_keeps_the_callers_timeout(tmp_path):
-    from backend.api.v2 import record_wait
-
     path = tmp_path / "run.sqlite"
     tried = threading.Event()
 
@@ -614,3 +664,27 @@ def test_first_read_keeps_the_callers_timeout(tmp_path):
         assert tried.wait(1)
         writer.commit()
         job.result()
+
+
+def test_another_first_read_retries_recovery_but_not_a_stale_snapshot():
+    class Reader(sqlite3.Connection):
+        code = None
+
+        def execute(self, sql, *args):
+            if sql == "select 1":
+                assert super().execute("pragma busy_timeout").fetchone() == (5,)
+                if self.code:
+                    exc = sqlite3.OperationalError("busy")
+                    exc.sqlite_errorcode, self.code = self.code, None
+                    raise exc
+            return super().execute(sql, *args)
+
+    with closing(sqlite3.connect(":memory:", factory=Reader, timeout=2)) as db:
+        for code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_BUSY_RECOVERY, sqlite3.SQLITE_BUSY_SNAPSHOT):
+            db.code = code
+            if code == sqlite3.SQLITE_BUSY_SNAPSHOT:
+                with pytest.raises(sqlite3.OperationalError, match="busy"):
+                    record_wait.first(db, "select 1")
+            else:
+                assert record_wait.first(db, "select 1").fetchone() == (1,)
+            assert db.execute("pragma busy_timeout").fetchone() == (2000,)

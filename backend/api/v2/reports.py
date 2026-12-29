@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from backend.assistant.catalogue import policy
 from backend.engine.job_state import ACTIVE
 from backend.engine.job_store import UnknownJob, ledger
-from . import inspection, lifecycle, report_files, report_tables, routes, store
+from . import inspection, lifecycle, report_access, report_files, report_tables, routes, store
 from .errors import ApiV2Error, not_found
 from .operation_time import server_zone
 
@@ -91,6 +91,8 @@ def view(project, row):
 
 def _failure(jid):
     payload = next((e["payload"] for e in reversed(ledger().events(jid)) if e["event"] == "fail"), None) or {}
+    if payload.get("reason") == report_access.OPEN:
+        return report_access.SENTENCE
     if payload.get("reason") == KEPT_CHANGING:
         return ("보고서를 작성하는 동안 판정이나 모델 파일이 계속 바뀌어 발행하지 않았습니다. "
                 "잠시 후 다시 생성하십시오.")
@@ -113,6 +115,7 @@ def _inspection_report(request, project, jid, target, stage, publish):
                 report_tables.issuing(project,root) as issue:
             tables = report_tables.make_inspection(request,project,root,lifecycle.timestamp(),jid)
             _write(stage,tables.cover.title,tables)
+            report_access.require_no_open_photo(request,project,"inspection",target)
             if issue(tables,publish):
                 return
     raise KeptChanging("What decides the passes of the inspection kept changing while its report was written")
@@ -130,6 +133,8 @@ def generate(request, project, jid, spec):
         from . import model_manifests
 
         def publish():
+            if spec["kind"] != "inspection":   # asked before its records are held (``_inspection_report``)
+                report_access.require_no_open_photo(request,project,spec["kind"],spec["targetId"])
             stage.rename(published)
             book.transition(jid,book.get(jid).revision,"complete")
 
@@ -152,7 +157,8 @@ def generate(request, project, jid, spec):
             if path is not None:
                 shutil.rmtree(path,ignore_errors=True)
         book.transition(jid,book.get(jid).revision,"fail",
-                        dict(reason=KEPT_CHANGING) if isinstance(exc,KeptChanging) else None)
+                        dict(reason=KEPT_CHANGING) if isinstance(exc,KeptChanging) else
+                        dict(reason=exc.code) if isinstance(exc,ApiV2Error) and exc.code == report_access.OPEN else None)
     finally:
         with _guard:
             _pending.discard(jid)
@@ -160,6 +166,7 @@ def generate(request, project, jid, spec):
 
 def submit(request, project, kind, target):
     from . import one_press
+    report_access.require_no_open_photo(request, project, kind, target)
     number = one_press.number(request, "report-" + kind)
     context = dict(workspace_id="local", project_id=project["id"], actor_id=inspection.actor(request), mode="local")
     with store.project_lock(project):
@@ -205,10 +212,18 @@ def create_inspection_report(project_id: str, jid: str, request: Request) -> Rep
     return submit(request,routes._project(request),"inspection",jid)
 
 
+def _require_no_open_photo(request, project, job):
+    spec = json.loads(job["spec_json"])
+    report_access.require_no_open_photo(request,project,spec["kind"],spec["targetId"])
+
+
 @router.get("/report-jobs/{job_id}",openapi_extra=policy("read"))
 def report_status(project_id: str, job_id: str, request: Request) -> ReportStatus:
     project = routes._project(request)
-    return view(project,record(project,job_id))
+    job = record(project,job_id)
+    if job["state"] not in ACTIVE:   # one that is being written says nothing yet, and is asked about again and again
+        _require_no_open_photo(request,project,job)
+    return view(project,job)
 
 
 @router.get(
@@ -223,6 +238,7 @@ def report_status(project_id: str, job_id: str, request: Request) -> ReportStatu
 def download_report(project_id: str, job_id: str, format: Literal["html","xlsx","csv"], request: Request):
     project = routes._project(request)
     job = record(project,job_id)
+    _require_no_open_photo(request,project,job)
     if job["state"] != "completed":
         raise ApiV2Error(409,"report_not_ready","보고서 생성 상태를 확인하십시오.")
     root = directory(project) / job_id

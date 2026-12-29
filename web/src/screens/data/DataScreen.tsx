@@ -275,6 +275,7 @@ function GenericDataScreen() {
 
   const openImport = () => {
     setPickError(null);
+    if (state.phase === 'error' && !isUnknownOutcome(state.error)) dismiss();
     setTool('import');
   };
   const prepare = (files?: File[], labelId?: string) => {
@@ -325,6 +326,7 @@ function GenericDataScreen() {
     ) {
       const detected = anomalyFolderRoles(files);
       if (detected.good + detected.defect + detected.other > 0) {
+        if (state.phase === 'error' && !isUnknownOutcome(state.error)) dismiss();
         setPending({ files, roles: detected, name: selectedFolder(files) });
         return;
       }

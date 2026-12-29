@@ -151,7 +151,7 @@ def test_a_field_card_needs_the_revision_of_each_decision(session, monkeypatch, 
     assert (refused.status_code, refused.json()["code"]) == (409, "revision_required"), refused.text
     ask = "요청한 현장 사진을 처리하십시오."
     _, event = propose(session, pid, ask, (tool, dict(project_id=pid, body=body)))
-    assert event["type"] == "error" and "판정 기록을 다시 조회" in event["text"], event
+    assert event["type"] == "error" and "결정 기록을 다시 조회" in event["text"], event
     body.update(dict(decisionRevision=1) if tool == "send_candidate" else dict(decisionRevisions={identifier: 1}))
     _, event = propose(session, pid, ask, (tool, dict(project_id=pid, body=body)))
     assert event["type"] == "approval", event

@@ -33,6 +33,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import team_restore
+from backend.tests.release_values import by_name, opening
 
 REPO = Path(__file__).resolve().parents[2]
 ORIGIN = "https://localhost:8443"
@@ -261,11 +262,11 @@ class Halved:
 
 
 class Service:
-    def __init__(self, work, environment):
+    def __init__(self, work, environment, values):
         self.work, self.data = work, work / "data"
         self.log = (work / "service.log").open("w+", encoding="utf-8")
         self.process = subprocess.Popen(
-            [sys.executable, "-c", f"from backend.tests.{Path(__file__).stem} import service; service({str(work)!r})"],
+            [sys.executable, "-c", values + f"from backend.tests.{Path(__file__).stem} import service; service({str(work)!r})"],
             cwd=REPO, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log, text=True)
         self.expect("ready")
         self.folders = json.loads((work / "projects.json").read_text(encoding="utf-8"))
@@ -331,14 +332,14 @@ class Service:
 
 
 @pytest.fixture(scope="module")
-def installation(tmp_path_factory):
+def installation(request, tmp_path_factory):
     work = tmp_path_factory.mktemp("installation")
     data = work / "data"
     environment = {name: value for name, value in os.environ.items() if name != "VISION_RESOURCE_LEASE_DB"}
     environment.update(PYTHONPATH=str(REPO), VISION_AI_STUDIO_USER_DATA_DIR=str(data / "state"),
                        MODU_FLOW_TEMPLATE_DIR=str(data / "flows"), MODU_SPLIT_MANIFEST_DIR=str(data / "splits"),
                        MODU_THUMBNAIL_CACHE_DIR=str(data / "thumbs"))
-    running = Service(work, environment)
+    running = Service(work, environment, opening(by_name(request)))   # its short run writes the two stores of the line
     try:
         yield running
     finally:
@@ -396,6 +397,7 @@ def back_up_and_restore(service, scratch, place, name):
     return commits
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("place", THROUGH_SQLITE)
 def test_a_backup_taken_while_the_store_is_written_is_whole(installation, tmp_path, place):
     proven = 0
@@ -407,6 +409,7 @@ def test_a_backup_taken_while_the_store_is_written_is_whole(installation, tmp_pa
     pytest.fail(f"not proven: the writer committed during {proven} of {ATTEMPTS} backups, {ROUNDS} are needed")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_every_store_of_the_run_and_every_secret_store_has_a_case(installation):
     cases = {place.format(**installation.folders) for place in THROUGH_SQLITE}
     # The second and third project hold the same stores as the first.

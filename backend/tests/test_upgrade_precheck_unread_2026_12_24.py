@@ -8,8 +8,11 @@ import threading
 
 import pytest
 
-from backend import team_upgrade_precheck, upgrade_readiness
+from backend import upgrade_readiness
 from backend.api.v2 import store
+from backend.tests import opened_precheck
+
+pytestmark = pytest.mark.usefixtures("opened_release")   # its records are line records
 
 RECORDS = "기록을 읽지 못해 세지 못함 | {}"
 ONE_RECORD = ("업그레이드 시 읽을 수 없는 결정 기록 확인 예정 | {} | 1건 | 이 안내의 다른 건수에는 포함하지 않았습니다. "
@@ -35,7 +38,7 @@ def project(tmp_path):
 
 def said(data):
     """What the installer reads at the first step of deploy/upgrade, which has only the standard library there."""
-    script = Path(team_upgrade_precheck.__file__).read_text(encoding="utf-8")
+    script = opened_precheck.script()
     result = subprocess.run([sys.executable, "-I", "-", str(data)], input=script, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return result.stderr.splitlines()
@@ -54,12 +57,13 @@ def damaged_record(folder):
     lambda folder: (folder / "v2" / "line-decisions.sqlite").write_bytes(b"no store" * 1000),
     damaged_record,
 ], ids=["the whole ledger", "one record"])
-def test_a_ledger_that_cannot_be_read_is_named_once_with_its_folder(project, damage):
+def test_a_ledger_that_cannot_be_read_is_named_once_with_its_folder(project, damage, monkeypatch, tmp_path_factory):
     project("sound", [GOOD])
     damage(project("damaged", [GOOD, GOOD]))
     expected = (ONE_RECORD if damage is damaged_record else RECORDS).format("damaged")
     assert said(project.data) == [expected]
     # The same line stands in the check an administrator starts on the screen.
+    monkeypatch.setattr(upgrade_readiness, "REPOSITORY", opened_precheck.installed(tmp_path_factory.mktemp("checkout") / "release"))
     check = upgrade_readiness.run_check(project.data, threading.Event())
     assert (check["state"], check["lines"]) == ("succeeded", [expected])
 

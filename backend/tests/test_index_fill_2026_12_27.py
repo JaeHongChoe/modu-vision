@@ -28,6 +28,7 @@ def progress(directory):
         return db.execute("select last, done from mes.trend_ready where id=?", (trends.FILL_REVISION,)).fetchone()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_recheck_after_start_without_search(reviewers, line):
     api, _, base, project = reviewers
     directory = store.v2_dir(project)

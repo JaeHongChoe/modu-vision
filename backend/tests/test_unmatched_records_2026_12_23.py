@@ -539,6 +539,7 @@ def room(monkeypatch):
     monkeypatch.setattr(lifecycle, "capacity", lambda *_: (1000 * 1024**3, 600 * 1024**3, 5 * 1024**3))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("other_basis", (dict(fieldImageAvailable=True), dict(sourceDecisionChanged=WITHDRAWN), {}),
                          ids=("a kept photo", "a withdrawn pass", "none"))
 def test_a_damaged_assignment_of_a_line_record_goes_with_a_persons_decision_only(room, reviewers, line, other_basis):  # noqa: F811
@@ -576,6 +577,7 @@ def photo_file(project):
     return file_of(project, line_record(project)["photoHash"])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_assignment_of_a_line_record_with_its_photo_is_decided_on_the_photo(room, reviewers, line):  # noqa: F811
     """The kept photo is the one that was judged: a person decides on it. A statement on the part, which nothing would
     store, is refused and changes nothing."""
@@ -689,6 +691,7 @@ def waits_unmatched(api, base):
     return row["verdict"] == REVIEW and CODE in row["reasons"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("earlier, word", [(False, "OK"), (False, "NG"), (True, "NG")],
                          ids=["passed", "rejected", "rejected over another person's pass"])
 def test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass(reviewers, line, earlier, word):  # noqa: F811
@@ -715,6 +718,7 @@ def test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass(re
         _restart(project, upgrade=True, service=True)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_on_a_line_record_whose_assignment_was_damaged_can_be_contradicted_and_settled(reviewers, line):  # noqa: F811
     """J4-A: another person rejects it, and a manager settles the disagreement, in either way."""
     api, other, base, project = reviewers
@@ -750,6 +754,7 @@ def an_unlinked_reject(db):
     return record_recovery.UNLINKED
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("held_by", (damaged_assignment, an_unlinked_reject))
 def test_a_line_request_sent_again_is_answered_what_the_ledger_shows(reviewers, line, held_by):  # noqa: F811
     """What ``pass_stops`` alone knows. The route asks it as the last thing (``line_inference._pass_refused``, R85)."""

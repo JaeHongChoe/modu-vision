@@ -16,7 +16,7 @@ from backend.tests.test_review_claude_drift_2026_12_22 import earn, records, rel
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 # "line_passes": the pass path of a line, which the product does not release yet
-pytestmark = pytest.mark.usefixtures("real_watch", "line_passes")
+pytestmark = pytest.mark.usefixtures("opened_release", "real_watch", "line_passes")
 
 
 def test_a_resend_is_asked_with_the_arrival_the_record_kept(team, monkeypatch):  # noqa: F811

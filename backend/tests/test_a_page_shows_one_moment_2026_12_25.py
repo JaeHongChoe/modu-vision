@@ -7,6 +7,8 @@ from backend.tests import test_one_verdict_at_every_exit as exits
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import reviewers, stored_evaluation_pass, team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PAGES = {"photos": lambda case: case.run + "/photos", "decisions": lambda case: case.base + "/decisions",
          "search": lambda case: case.base + "/decision-search?q=png"}
 

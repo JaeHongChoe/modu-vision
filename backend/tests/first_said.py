@@ -128,7 +128,7 @@ def only_what_was_said(found, *expected):
     found = [entry for entry in found if not (TAKEN.search(entry[1]) and entry[2] == "mine")]
     refused = [entry for entry in found if REPORT.search(entry[0])]
     assert not refused or {entry[1]: entry[2] for entry in refused}.items() >= {
-        "status": 403, ".code": "blind_second_check"}.items(), refused
+        "status": 403, ".code": "report_photos_open"}.items(), refused
     found = [entry for entry in found if entry not in refused]
     other = [entry for entry in found if not (WAITING if TOTAL.search(entry[0]) else SAID).search(entry[1])]
     assert not other, other[:20]

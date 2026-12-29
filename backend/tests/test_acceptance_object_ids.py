@@ -24,6 +24,8 @@ from backend.api.v2 import listed_files
 from backend.tests import fault_harness as h
 from backend.tests.test_acceptance_route_matrix import mounted
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 # Path parameters that are not object identifiers: the same literal goes into both calls.
 LITERAL = {"format": "csv", "rendition": "thumbnail", "bx": "0", "by": "0", "level": "0", "col": "0", "row": "0",
            "index": "0", "action": "pause", "asset": "image", "recipe": "default", "key": "k_0000000000000000",

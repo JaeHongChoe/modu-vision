@@ -6,9 +6,9 @@ history cannot be read as actions, what it showed stands, never as a pass: a pas
 """
 from __future__ import annotations
 
-import pytest
-
 import json
+
+import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
@@ -19,7 +19,8 @@ from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, goodbad, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_review_verdict_fixes_2026_12_18 import closing_connection
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 def _line(db):

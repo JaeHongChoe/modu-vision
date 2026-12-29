@@ -95,6 +95,7 @@ class UpgradeReport(BaseModel):
     unreadRecords: list[UpgradeUnreadRecords] = Field(default_factory=list)
     withoutComparison: bool = Field(
         default=False, description="Nothing was compared. Approving this report switches without any comparison.")
+    notices: list[str] = Field(default_factory=list, description="What the release changes whatever the comparison found.")
     approval: UpgradeApproval | None = None
 
 
@@ -170,6 +171,7 @@ def _report(root, facts):
         unreadRecords=[UpgradeUnreadRecords(projectId=row["project"], projectName=row["name"], total=len(row["records"]),
                                             records=row["records"][:SHOWN]) for row in comparison.unread_records(facts)],
         withoutComparison=bool(comparison.without_comparison(facts)),
+        notices=facts.get("notices") or [],
         approval=UpgradeApproval(**{name: approval[name] for name in ("by", "at", "reason")}) if approval else None)
 
 

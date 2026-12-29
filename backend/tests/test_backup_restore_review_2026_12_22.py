@@ -357,6 +357,7 @@ def test_the_version_comes_from_the_checkout_or_from_the_file_of_a_source_archiv
 
 # ---------- what a restore lets in again (security review SB-ft-adminops-1-1) ----------
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_restore_lists_the_access_of_the_backup_and_says_what_was_withdrawn_since(server, tmp_path, capsys):
     from backend.api.v2 import line_keys
     from backend.api.v2.server_setup import RestoreRecord, backup_overview

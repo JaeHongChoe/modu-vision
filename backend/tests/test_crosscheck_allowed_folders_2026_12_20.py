@@ -346,6 +346,7 @@ def add_as_admin(api, headers, share):
     return ROOTS + "/" + response.json()["id"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_team_roles_and_stale_requests(team, shared):
     app, api = team
     headers = login(api, "admin")

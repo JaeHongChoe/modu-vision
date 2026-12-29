@@ -4,9 +4,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useDataset } from '../api';
 import { Button } from '../components/Button';
-import { modelNumber } from '../domain/modelNames';
 import { readerResultPath } from '../domain/reading';
-import { reading } from '../messages.reading';
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { approvalTargets as T } from '../messages.review';
 import type { ProposalOutline } from './approvalPreview';
@@ -102,11 +100,7 @@ function Targets({
         return (
           <li key={id}>
             {pending && <Thumbnail key={url} url={url} outline={outline} />}
-            <bdi className="mono small">
-              {transcript
-                ? reading.train.readers.id(modelNumber(transcript.modelId))
-                : name || local?.file || id}
-            </bdi>
+            <bdi className="mono small">{name || local?.file || L.unnamed.photo}</bdi>
           </li>
         );
       })}
@@ -131,7 +125,7 @@ function Targets({
       )}
       {pending && transcript && (
         <div className="tl-write-values">
-          <b>{L.transcript.title(transcript.revision)}</b>
+          <b>{L.transcript.title}</b>
           {transcript.accepted && <p>{L.transcript.replaces}</p>}
           <dl>
             {transcript.texts.map((text, i) => (

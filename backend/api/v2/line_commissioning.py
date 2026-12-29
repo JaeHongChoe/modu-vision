@@ -14,7 +14,7 @@ import time
 
 from pydantic import BaseModel, Field
 
-from . import stored_values
+from . import line_keys, stored_values
 from .errors import ApiV2Error
 
 WINDOW_MAX_SECONDS = 300
@@ -71,6 +71,7 @@ def live(db, run, key_id, now=None):
 
 def change(db, key_id, key_name, run, seconds, now=None):
     """Open, renew or close. Another run's live window is never replaced."""
+    line_keys.require_line()
     now = time.time() if now is None else now
     db.execute("begin immediate")
     window = current(db, now)

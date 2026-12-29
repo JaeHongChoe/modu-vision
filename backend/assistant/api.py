@@ -581,6 +581,17 @@ def install(app, core, data, origin):
 
             return decision_preview(core, user, name, target)
 
+        def check_review_item(project_id, body):
+            from .review_preview import review_item
+
+            return review_item(core, user, project_id, body)
+
+        def card_names(name, args, target):
+            from .card_names import PERSON, asked, names
+
+            people = app.state.accounts.users() if any(what == PERSON for what, _ in asked(name, args)) else ()
+            return names(core, user, name, args, target, people)
+
         def check_model(project_id, model_id):
             from backend.api.v2 import model_version
 
@@ -648,21 +659,24 @@ def install(app, core, data, origin):
             entry = state.get("jobs", {}).get(model_id) if isinstance(model_id, str) else None
             if not entry or entry.get("kind") != "training" or entry.get("deletedAt"):
                 return None
-            number = display_names.model_number(model_id, display_names.trained_models(state))
-            return f"‘{display_names.model_reference(project, model_id, entry=entry)}’ (모델 번호 {number})"
+
+            def told(mid):
+                job = state["jobs"][mid]
+                when = display_names.local_timestamp(job.get("created_at"), seconds=True)
+                return f"‘{display_names.model_reference(project, mid, entry=job)}’", when and f"학습 시작 {when}"
+
+            name, when = told(model_id)
+            among = display_names.trained_models(state)
+            # The number only where neither the name nor the time tells two models apart, as on the card.
+            twin = any(told(mid) == (name, when) for mid in among if mid != model_id)
+            more = [when, twin and f"모델 번호 {display_names.model_number(model_id, among)}"]
+            return name + (f" ({', '.join(filter(None, more))})" if any(more) else "")
 
         def card_model_lines(project_id, ids):
             from .card_models import lines
 
             scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
             return lines(core.state.context_registry.local_project(project_id, scoped), ids)
-
-        def model_ids(project_id):
-            from backend.api.v2 import store
-            from backend.api.v2.display_names import trained_models
-
-            scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
-            return trained_models(store.preview_state(core.state.context_registry.local_project(project_id, scoped)))
 
         def check_prelabel(project_id, body):
             from backend.api.v2 import prelabel, store
@@ -716,13 +730,14 @@ def install(app, core, data, origin):
             check_destination=check_destination,
             check_deletion=check_deletion,
             check_decision=check_decision,
+            check_review_item=check_review_item,
+            card_names=card_names,
             check_rules=check_rules,
             check_threshold=check_threshold,
             check_waiting=check_waiting,
             check_prelabel=check_prelabel,
             check_pass_rule=check_pass_rule,
             changed_settings=changed_settings,
-            model_ids=model_ids,
             card_model_lines=card_model_lines,
             model_name=model_name,
             check_model=check_model,

@@ -4,6 +4,16 @@ import { expect, test, type Page } from '@playwright/test';
 // 가짜 양품/불량 결과: 검증 불량 7장 중 1장 놓침(보류). ?record=auto-pass-open 이면 60장 모두 막음(허용).
 
 const evidence = (page: Page) => page.getByRole('region', { name: '자동 합격' });
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
+const noPromise = async (page: Page) => {
+  for (const words of ['더 확인하고', '남은 조건', '예상 시점', '허용 후', '이후 버전', '열립니다'])
+    await expect(page.locator('#main')).not.toContainText(words);
+};
+/** MV_CAPTURE_DIR가 있으면 화면을 그 폴더에 남긴다 (저장소 밖) */
+const capture = async (page: Page, name: string) => {
+  const dir = process.env.MV_CAPTURE_DIR;
+  if (dir) await page.screenshot({ path: `${dir}/locked-${name}.png` });
+};
 
 test('검사자의 근거 보기는 보류 근거를 펼치고 설정·학습 단추를 노출하지 않는다', async ({
   page,
@@ -18,10 +28,10 @@ test('검사자의 근거 보기는 보류 근거를 펼치고 설정·학습 �
   await expect(box.locator('a[href*="/settings"], a[href$="/train"]')).toHaveCount(0);
 });
 
-test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위는 근거 보기 안에만 있다', async ({
+test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위는 근거 보기 안에만 있다 (자동 합격을 여는 서버)', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/result?fake=fast');
+  await page.goto('/p/recent-screw/result?fake=fast,opened');
   const box = evidence(page);
   await expect(box).toBeVisible();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
@@ -33,7 +43,7 @@ test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위�
   await expect(page.locator('.usebar')).toContainText('불량 7장 중 1장을 놓쳤습니다.');
   await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText(
-    '합격 후보도 사람이 확인하십시오. 현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없습니다.',
+    '현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없어 자동 합격을 보류합니다.',
   );
   await expect(box).toContainText(
     '불량 부품 120개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
@@ -63,6 +73,41 @@ test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위�
   await expect(table.getByRole('row')).toHaveCount(5);
   await expect(table.getByRole('row', { name: /상위 5%/ })).toContainText('2 / 34장');
 });
+
+for (const [name, query] of [
+  ['열린 적이 없는 프로젝트', 'fake=fast'],
+  ['업그레이드 전에 자동 합격이 있던 프로젝트', 'fake=fast,closed&record=auto-pass-open'],
+] as const)
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const)
+    test(`자동 합격을 열지 않는 버전: ${name}의 결과와 기준은 여는 조건을 말하지 않는다 (${width})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(`/p/recent-screw/result?${query}`);
+      const box = evidence(page);
+      await expect(box.getByText('보류', { exact: true })).toBeVisible();
+      await expect(box).toContainText(LOCKED);
+      await capture(page, `result-${query.length}-${width}`);
+      await box.getByRole('button', { name: /근거 보기/ }).click();
+      await expect(box.locator('.evidence-details')).toContainText('현장에서 확인한 불량');
+      await expect(box.getByRole('progressbar')).toHaveCount(0);
+      await noPromise(page);
+      await box.scrollIntoViewIfNeeded();
+      await capture(page, `evidence-${query.length}-${width}`);
+      await page.goto(`/p/recent-screw/settings?${query}&role=manager#pass-targets`);
+      const card = page.getByRole('region', { name: '자동 합격 기준' });
+      await expect(card).toContainText(LOCKED);
+      await expect(card.getByLabel('목표 미검률 (%)')).toBeVisible();
+      await noPromise(page);
+      await capture(page, `criteria-${query.length}-${width}`);
+      await page.goto(`/p/recent-screw/operate?${query}`);
+      await expect(page.getByText(LOCKED).first()).toBeVisible();
+      await noPromise(page);
+      await capture(page, `overview-${query.length}-${width}`);
+    });
 
 test('허용: 무엇을 확인했는지와 애매한 사진은 계속 재검이라는 것을 말하고, 보증으로 읽히지 않는다', async ({
   page,
@@ -110,7 +155,7 @@ test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없
 test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불량 수만 다시 판단한다', async ({
   page,
 }) => {
-  await page.goto('/p/recent-screw/result?fake=fast&role=manager#pass-evidence');
+  await page.goto('/p/recent-screw/result?fake=fast,opened&role=manager#pass-evidence');
   await evidence(page)
     .getByRole('link', { name: /자동 합격 기준/ })
     .click();
@@ -120,7 +165,7 @@ test('담당자가 목표 미검률을 바꾸면 허용 여부와 필요한 불�
   const field = card.getByLabel('목표 미검률 (%)');
   await expect(field).toHaveValue('5');
   await expect(card).toContainText('불량 100개 중 합격으로 빠져나갈 수 있는 수를 5개 이하로');
-  await expect(card).toContainText('진행 중인 검사의 남은 사진에도 새 목표를 적용하며');
+  await expect(card).toContainText('진행 중인 검사의 남은 사진에도 새 목표를 적용합니다.');
   await expect(card.getByLabel('확인으로 보낼 양품 비율 (%)')).toHaveCount(0);
   await field.fill('0.1');
   await expect(card).toContainText('불량 1,000개 중 합격으로 빠져나갈 수 있는 수를 1개 이하로');

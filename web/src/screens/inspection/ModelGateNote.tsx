@@ -13,7 +13,9 @@ import { gateForbids, modelGate, type ModelGate } from '../../domain/nextStep';
 import { operation as O, overview } from '../../messages.operation';
 import type { PassEvidence } from '../../api/passEvidence';
 import { evidence as E } from '../../messages.evidence';
+import { useRelease } from '../../api/release';
 import { inspection as M, result } from '../../messages';
+import { release } from '../../messages.release';
 import { matchesResultModel, useResultModel } from '../result/useResultModel';
 import { segmentationReading } from '../result/SegmentationReview';
 
@@ -94,6 +96,7 @@ export function ModelGateLine({
   sorting: boolean;
   criterion?: PassEvidence['passCriterion'];
 }) {
+  const { automaticPass } = useRelease();
   // 종류 분류에서는 합격 기준만 제외한다. 검사 금지와 사전 학습 안내는 그대로 적용한다.
   if (sorting && !gateForbids(gate)) {
     return gate === 'scratch' ? (
@@ -105,14 +108,21 @@ export function ModelGateLine({
   if (!gate && !criterion) return null;
   const storedHeld = gate === 'held' && criterion?.rule === 'stored_evaluation';
   const status = storedHeld
-    ? M.gate.storedHeld
-    : gate === 'scratch'
-      ? E.summary.held.scratch_initialization
-      : gate && M.gate[gate];
+    ? automaticPass
+      ? M.gate.storedHeld
+      : M.gate.storedMet
+    : gate === 'held' && !automaticPass
+      ? null
+      : gate === 'scratch'
+        ? E.summary.held.scratch_initialization
+        : gate && M.gate[gate];
   return (
     <p className={gateForbids(gate) ? 'use-verdict bad' : 'small'} role="status">
       {status}
-      {!sorting && criterion && !storedHeld && !(gate && criterion.rule === 'held') && (
+      {!automaticPass && !gateForbids(gate) && (
+        <span className={status ? 'note-line' : undefined}>{release.automaticPass}</span>
+      )}
+      {automaticPass && !sorting && criterion && !storedHeld && !(gate && criterion.rule === 'held') && (
         <span className="note-line">
           {gate === 'held' && criterion.rule === 'manager_exception'
             ? overview.passCriterion.storedException

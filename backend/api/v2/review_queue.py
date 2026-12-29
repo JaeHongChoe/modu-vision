@@ -124,6 +124,9 @@ class ReviewItem(ClaimView):
     disputed: bool = False
     # Such a photo in the list of the person who made the difference: nobody else in the project may decide it.
     nobodyElse: bool = False
+    # A pass that the model alone gave earlier, while this version opens no automatic pass. The part may have left already,
+    # so these photos are a group of their own, the oldest first.
+    earlierPass: bool = False
     sorting: bool = False
     reason: str | None = None
     defectScore: float | None = None
@@ -739,6 +742,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
                 yield row("inspection", did, run=run, runDisplayName=run_names[run], photoId=pid, photoName=_text(names.get(did)),
                           defectScore=None, reason=reason, reasonText=pass_stops.shown(reason)["message"],
+                          **({"earlierPass": True} if models.release else {}),
                           **({"stands": number} if number > 1 else {}))
     def pending():
         if (lines is not None and not only_inspection
@@ -807,7 +811,7 @@ def _overview(rows, user, focus=None):
         # Keep photo and inspection second checks in their own sections, and trials separate.
         kind = row["kind"]
         key = (kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False,
-               bool(row.get("confirmsReject")), bool(row.get("disputed")))
+               bool(row.get("confirmsReject")), bool(row.get("disputed")), bool(row.get("earlierPass")))
         number = row.pop("stands", 1)   # one row for so many photos of its inspection (``entries``)
         counts[count_key(row)] += number
         if key not in groups:
@@ -1204,7 +1208,8 @@ def open_differences(project, state, deleted, listed):
                           and (said.disputes or o.opinion != later.opinion)), None)
             found.append(dict(kind="difference", source="inspection" if photo else "line", item=identifier,
                               photoName=_text(record.get("name")), firstReviewer=first and first.person, who=later.person,
-                              firstOpinion=first and first.opinion, laterOpinion=later.opinion or None,
+                              firstOpinion=first and first.opinion,
+                              laterOpinion=None if said.disputes else later.opinion or None,   # a dispute says no verdict of its own
                               note="", at=later.at, **state_now, **(dict(run=run, photoId=pid) if photo else {})))
     return found, answered
 
@@ -1337,10 +1342,8 @@ def second_in_review(request, project_id, jid, pid, body):
             if body.policyRevision != inspection.policy_revision(jid, spec, db):
                 raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
             plain = getattr(request.state, "plain_reader", None)
-            if plain and row["decision"] == "OK" and review_claims.hidden_checks(db, state, jid, plain, [pid]):
-                expected = review_claims.shown_revisions(db, state, jid, plain, [pid])[pid]   # what they were shown (R195)
-            else:
-                expected = inspection.decision_revision(db, dict(id=pid))
+            expected = review_claims.told_numbers(db, state, jid, plain, {pid: row["decision"]}).get(   # what they were shown (R195)
+                pid, inspection.decision_revision(db, dict(id=pid)))
             if body.revision != expected:
                 raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
             if check := decision_records.check_before_save.get():

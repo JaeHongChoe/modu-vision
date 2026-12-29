@@ -33,7 +33,7 @@ from backend.tests.test_team_server import login, team  # noqa: F401
 from scripts.rebuild import simulate_drift_watch as sim
 
 # "line_passes": the pass path of a line, which the product does not release yet
-pytestmark = pytest.mark.usefixtures("line_passes")
+pytestmark = pytest.mark.usefixtures("opened_release", "line_passes")
 
 
 def defect(reason):
@@ -1040,7 +1040,8 @@ def test_a_manager_sends_the_earlier_passes_to_a_person_in_one_action(watching, 
     assert (listed["total"], {p["name"] for p in listed["photos"]}) == (2, {"a.png", "live.png"})
     assert api.get(path).json()["hold"]["passes"] == dict(photos=2, unavailable=0)
     assert api.post(path + "/recheck", json=dict(holdId="another")).status_code == 409
-    assert passed(api, folder) == 2 and copies() == {"합격": ["live.png"]}
+    # The hold alone makes the model's pass a re-check in every count, as in every list. The person's pass stays one.
+    assert passed(api, folder) == 1 and copies() == {"합격": ["live.png"]}
 
     answer = api.post(path + "/recheck", json=dict(holdId="incident"))
     assert answer.status_code == 200, answer.text
@@ -1129,7 +1130,7 @@ def test_a_release_records_how_many_earlier_passes_nobody_looked_at(server, monk
     release(api, path)
     event = api.get(path).json()["history"][-1]
     assert (event["event"], event["photos"]) == ("released", 1)
-    assert passed(api, run) == 1
+    assert passed(api, run) == 0   # the release hands no earlier pass out again, in no count either
 
 
 # ---------------------------------------------------------------- decision 7: a hold number that only goes up

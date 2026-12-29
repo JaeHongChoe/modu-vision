@@ -27,6 +27,7 @@ import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
+import type { Release } from './release';
 import type { RoutingForecast, RemovalSummary } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
 import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
@@ -281,6 +282,8 @@ export interface DownloadedFile {
 }
 
 export interface SampleInfo {
+  /** 이번 버전이 제공하는가 (GET /capabilities의 line, automaticPass) */
+  release: Release;
   unavailableTasks?: Partial<Record<TaskKind, string>>;
   /** 서버가 샘플 프로젝트를 만들 수 있다 (실제 서버는 GET /capabilities의 sampleProject) */
   available: boolean;

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import decision_records, designation, drift_watch, inspection, notice_follow, pass_stops, store
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests.test_carried_decisions import run_id
@@ -24,6 +25,9 @@ from backend.tests.test_one_verdict_at_every_exit import (
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver, line  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
+
+# What a receiver was told of the model's own pass and of a line answer: the version that gives them.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 @contextmanager
@@ -168,6 +172,12 @@ def another_rule(case):
         state["passRuleRevision"] = state.get("passRuleRevision", 0) + 1
 
 
+def closed(name):
+    """A version that ships this value of ``release_gate`` closed. What its first start tells is
+    ``test_release_lock_copies.py``; here the record is found by the slow round."""
+    return lambda case: case.monkeypatch.setattr(release_gate, name, False)
+
+
 def settings(**changes):
     return lambda case: case.settings(**changes)
 
@@ -210,6 +220,8 @@ TABLE = {
     "rejected_elsewhere": [
         ("the same picture rejected", OWN, rejected_elsewhere, True),
         ("the same picture rejected, a person's pass", PERSON, rejected_elsewhere, True)],
+    "release": [("no pass of the model alone any more", OWN, closed("AUTOMATIC_PASS"), False)],
+    "line_offered": [("no answer to a line any more", line_pass, closed("LINE"), False)],
 }
 ROWS = [pytest.param(*row[1:], id=f"{name}: {row[0]}") for name, rows in TABLE.items() for row in rows]
 

@@ -1,16 +1,18 @@
 import { useSaveMutation } from './saveMutation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
+import { useRelease } from './release';
 import { fullSettings, type LineOriginalSettings, type LineOriginalStatus } from './lineOriginals';
 
 const key = (projectId: string) => ['lineOriginals', projectId];
 
 export function useLineOriginalStatus(projectId: string) {
   const api = useApi().lineOriginals;
+  const offered = useRelease().line;
   return useQuery({
     queryKey: [...key(projectId), 'status'],
     queryFn: () => api!.status(projectId),
-    enabled: Boolean(api),
+    enabled: Boolean(api) && offered,
     refetchInterval: 60_000,
   });
 }

@@ -10,6 +10,7 @@ import {
   useInferenceKeys,
   useModels,
   useProjects,
+  useRelease,
   useRevokeInferenceKey,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -31,12 +32,14 @@ import { useSettingsAnchor } from './useSettingsAnchor';
 import { ActionMessage, ReadFailure } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
 import { lineChangeUnconfirmed, type KeySummary } from '../../api/line';
+import { LeftLineKeys } from './LeftLineKeys';
 import { Webhook } from './WebhookPanel';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { helpPath } from '../help/manual';
 
 /** 단일 사진 판정용 API 키. 발급할 때 키를 한 번만 보이고, 서버의 키 목록(마지막 사용·회수 여부)에서 회수한다. */
 export function LineKeysPanel() {
+  const offered = useRelease().line;
   const query = useProjects();
   const [params, setParams] = useSearchParams();
   const [first, setFirst] = useState('');
@@ -51,7 +54,7 @@ export function LineKeysPanel() {
   return (
     <div className="stack">
       <p className="lead">
-        {L.keys.intro} {lineMail}
+        {offered ? `${L.keys.intro} ${lineMail}` : L.keys.introNotices}
       </p>
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
@@ -138,16 +141,34 @@ function KeyProblem({
   );
 }
 
-export function ProjectLineKeys({
-  projectId,
-  projectName,
-}: {
-  projectId: string;
-  projectName: string;
-}) {
+type Target = { projectId: string; projectName: string };
+
+/** 라인 키와 통보(웹훅, 메일). 라인 연동을 제공하지 않는 버전에서는 키를 발급하거나 설정하지 않는다. */
+export function ProjectLineKeys(target: Target) {
+  const offered = useRelease().line;
+  const { search } = useLocation();
+  return (
+    <>
+      <nav className="row small" aria-label={offered ? L.keys.jumps : L.keys.jumpsNotices}>
+        <Link className="link" to={{ search, hash: '#line-key-title' }}>
+          {L.keys.title}
+        </Link>
+        <Link className="link" to={{ search, hash: '#webhook-title' }}>
+          {L.keys.webhook}
+        </Link>
+        <Link className="link" to={{ search, hash: '#alert-mail-title' }}>
+          {L.keys.mail}
+        </Link>
+      </nav>
+      {offered ? <OfferedLineKeys {...target} /> : <LeftLineKeys {...target} />}
+      <Webhook {...target} />
+    </>
+  );
+}
+
+function OfferedLineKeys({ projectId, projectName }: Target) {
   const person = usePersonName(true);
   const team = useAccount() !== null;
-  const { search } = useLocation();
   useSettingsAnchor('line-key-title', true);
   const create = useCreateInferenceKey(projectId);
   const configure = useConfigureInferenceKey(projectId);
@@ -273,17 +294,6 @@ export function ProjectLineKeys({
 
   return (
     <>
-      <nav className="row small" aria-label={L.keys.jumps}>
-        <Link className="link" to={{ search, hash: '#line-key-title' }}>
-          {L.keys.title}
-        </Link>
-        <Link className="link" to={{ search, hash: '#webhook-title' }}>
-          {L.keys.webhook}
-        </Link>
-        <Link className="link" to={{ search, hash: '#alert-mail-title' }}>
-          {L.keys.mail}
-        </Link>
-      </nav>
       <Card pad className="stack" {...cardHelpProps('lineKeys')}>
         <div className="row between">
           <h2 id="line-key-title" tabIndex={-1} className="h3">
@@ -747,8 +757,6 @@ export function ProjectLineKeys({
       ) : (
         list.isSuccess && <p className="small muted">{L.keys.examplesAfterIssue}</p>
       )}
-
-      <Webhook projectId={projectId} projectName={projectName} />
 
       <ConfirmDialog
         {...cardHelpProps('lineKeys')}

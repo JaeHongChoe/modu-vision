@@ -251,7 +251,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(page.getByRole('heading', { name: '자동 합격 기준', exact: true })).toBeVisible();
     await expect(warning).toBeInViewport();
     await expect(
-      page.getByText(/지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다/),
+      page.getByText(/지정할 때까지 사진을 재검으로 보냅니다/),
     ).toBeVisible();
     const link = page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' });
     await expect(link).toHaveAttribute('href', `/p/${pending}/data#normal-label`);
@@ -265,7 +265,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(choice).toBeInViewport();
     await expect(choice).toHaveValue('');
     await expect(
-      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
+      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보냅니다.'),
     ).toBeVisible();
     if (theme === 'dark') {
       await choice.selectOption('OK');

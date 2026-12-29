@@ -1,6 +1,8 @@
 """Korean reason text shared by inspection results and decision records."""
 from pydantic import BaseModel
 
+from backend import release_gate
+
 from . import model_binding, stored_values
 from .original_input import INPUT_GUIDANCE
 
@@ -12,20 +14,22 @@ class DecisionReason(BaseModel):
 
 MESSAGES = {
     **INPUT_GUIDANCE,
-    "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
-    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
+    "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
+    "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘어 자동 합격을 보류합니다.",
     "unmeasured_pass_miss": "현장 근거로 셀 수 없는 합격 후보에서 불량을 확인했습니다. 해당 판정을 확인하고 놓침이 맞으면 다른 모델을 지정하십시오.",
-    "overdue_audit": "기한을 넘긴 표본을 확인할 때까지 자동 합격을 보류합니다.",
-    "drift_hold": "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다.",
+    "overdue_audit": "확인 기한을 넘긴 표본이 있어 자동 합격을 보류합니다. 해당 표본을 확인하십시오.",
+    "drift_hold": "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다.",
     "drift_recheck": "변화 감지로 자동 합격을 보류하기 전에 자동으로 합격한 사진입니다. 변화가 시작된 뒤의 합격일 수 있어 사람이 다시 확인합니다.",
     "drift_no_reference": "운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없으므로 자동 합격을 보류합니다. 관리 담당자가 운영 현황의 변화 감지에서 비교 기준을 만드십시오.",
-    "drift_calculation_failed": "변화 감지가 지금 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 확인하며 확인을 마치면 다시 허용합니다. 계속되면 서버 관리자에게 알리십시오.",
-    "drift_collecting": "변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다. 그동안 합격 후보는 사람이 확인합니다.",
+    "drift_calculation_failed": "변화 감지가 지금 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 확인합니다. 계속되면 서버 관리자에게 알리십시오.",
+    "drift_collecting": "변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다. 합격 후보는 사람이 확인합니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.",
-    "redesignation_confirmation_required": "운영 모델을 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
+    "redesignation_confirmation_required": "운영 모델을 다시 지정한 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.",
     "field_confirmation": "현장 검증을 위해 사람이 판정을 확인합니다.",
-    "pass_candidate_held": "모델은 합격으로 보았으나 자동 합격 근거가 모일 때까지 합격 후보는 사람이 확정합니다.",
-    "inherited_review": "같은 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.",
+    "pass_candidate_held": "모델은 합격으로 보았으나 합격 후보는 사람이 확정합니다.",
+    release_gate.AUTOMATIC_PASS_CODE: release_gate.AUTOMATIC_PASS_MESSAGE,
+    release_gate.LINE_CODE: release_gate.LINE_MESSAGE,
+    "inherited_review": "같은 사진이 이전 검사에서 확인 대상으로 정해져 사람이 확인합니다.",
     "reject_suspended": "모델은 불합격으로 보았지만 자동 불합격이 중지되어 사람이 판정을 확인합니다.",
     "reject_sample": "자동 불합격 중 무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
     "audit_sample": "무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
@@ -164,6 +168,11 @@ def reason_message(code, assignment=None, judged=None):
             return "확인 비율이 100%여서 모델이 불합격으로 본 사진을 모두 사람이 확인합니다."
         if code == "audit_sample":
             return "이 사진에 적용한 표본 확인 비율은 100%입니다. 모델의 판정과 관계없이 사람이 확인합니다."
+    if code == "pass_candidate_held" and not release_gate.automatic_pass():
+        # "Until the evidence is there" would promise what this release does not open. What a person can act on
+        # (the miss rate that is not shown) stands before the sentence of the lock.
+        own = (assignment or {}).get("reason")
+        return " ".join([*([MESSAGES[own]] if own == "miss_bound_exceeded" else []), release_gate.AUTOMATIC_PASS_MESSAGE])
     return MESSAGES.get(code, "서버가 알려 준 이유 코드입니다.")
 
 

@@ -4,6 +4,7 @@ import type { DecisionSearchQuery, TrendsApi } from '../trends';
 import { ApiError } from '../types';
 import { operationBound } from '../../domain/operationTime';
 import { siteDay, siteZone } from '../../domain/siteTime';
+import { yieldRange } from '../../domain/trends';
 import { rng } from './photoArt';
 
 /**
@@ -134,7 +135,6 @@ function yearOf(id: string, scene: string): DayFacts[] {
 function counts(
   f: Pick<DayFacts, 'total' | 'passed' | 'failed' | 'pending' | 'routed' | 'heldOpen'>,
 ) {
-  const decided = f.passed + f.failed;
   return {
     total: f.total,
     passed: f.passed,
@@ -142,7 +142,7 @@ function counts(
     pending: f.pending,
     routed: f.routed,
     candidates: f.heldOpen,
-    yieldRate: decided && !f.heldOpen ? f.passed / decided : null,
+    ...yieldRange(f.passed, f.failed, f.heldOpen),
     reviewRate: f.total ? f.routed / f.total : null,
   };
 }

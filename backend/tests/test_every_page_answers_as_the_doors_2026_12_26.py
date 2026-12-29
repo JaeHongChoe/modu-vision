@@ -377,6 +377,7 @@ def test_a_photo_that_is_judged_while_the_rename_happens_goes_to_a_person(site, 
 
 # ---------------------------------------------------------------- the preview of the threshold (R373)
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("record, held", [(dict(passGate=None), True), ({}, False)], ids=["no record", "record of now"])
 def test_the_preview_of_the_threshold_holds_what_the_doors_hold(site, monkeypatch, record, held):  # noqa: F811
     place = site(GOOD)

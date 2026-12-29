@@ -233,7 +233,14 @@ export function createFakeAssistant(
       return handles;
     };
     const fail = (status: number | null) =>
-      emit({ type: 'error', text: '요청을 수행할 수 없어 중단했습니다.', status }, 'failed');
+      emit(
+        {
+          type: 'error',
+          text: '요청을 처리하지 못해 멈췄습니다. 작업 기록을 확인한 뒤 다시 요청하십시오.',
+          status,
+        },
+        'failed',
+      );
     const stopped = () => run.cancelled;
     try {
       emit({ type: 'plan', text: '요청 내용을 확인하고 실행할 수 있는 작업인지 판단합니다.' });
@@ -294,7 +301,13 @@ export function createFakeAssistant(
           emit(done(tool, 1600, r));
           await pause(300);
         }
-        emit({ type: 'final', text: '관리자가 설정한 실행 한도에 도달했습니다.' }, 'budget');
+        emit(
+          {
+            type: 'final',
+            text: '관리자가 정한 실행 한도에 도달해 멈췄습니다. 요청을 나누어 다시 보내십시오.',
+          },
+          'budget',
+        );
         return;
       }
       if (scenario === 'files') {
@@ -436,7 +449,7 @@ export function createFakeAssistant(
           );
           if (stopped()) return;
         }
-        emit(call('model_results', 2600, '검사 결과 확인 작업을 요청했습니다.'));
+        emit(call('model_results', 2600, '모델 평가 결과 확인 작업을 요청했습니다.'));
         await pause(400);
         if (project && data) {
           const text = await projectSummary(data, project.id).catch(() => null);

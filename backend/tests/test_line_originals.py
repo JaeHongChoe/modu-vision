@@ -16,6 +16,8 @@ from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import goodbad, held_pass, model_pass, stand_in
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 DAY = 86400
 
 

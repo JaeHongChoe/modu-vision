@@ -439,6 +439,7 @@ def test_a_folder_or_a_watched_folder_hands_every_family_the_upright_picture(tmp
     every_family_reads(delivered, tmp_path, monkeypatch)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_request_hands_every_family_the_upright_picture(team, tmp_path, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))
@@ -605,6 +606,7 @@ OLD = {
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("case", OLD)
 def test_a_model_trained_on_turned_photos_needs_a_new_training_for_automatic_pass(prepared, monkeypatch, case):  # noqa: F811
     api, project, base = prepared
@@ -645,6 +647,7 @@ def test_a_model_trained_on_turned_photos_needs_a_new_training_for_automatic_pas
         assert rule(project) == "held"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unreadable_training_photo_counts_as_turned(prepared):  # noqa: F811
     api, project, base = prepared
     photos = fast_model_from_before(project)
@@ -673,6 +676,7 @@ def test_a_training_photo_with_another_content_is_no_proof(prepared):  # noqa: F
     assert not orientation.stands(project, MODEL)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_new_training_records_its_rule_and_needs_no_look_at_its_photos(prepared, monkeypatch):  # noqa: F811
     _, project, _ = prepared
     fast_model_from_before(project)

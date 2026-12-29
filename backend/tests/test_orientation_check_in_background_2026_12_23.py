@@ -73,6 +73,7 @@ def fetch(api, url):
 
 # ---------------------------------------------------------------- nobody waits for the check
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_start_and_an_opening_answer_while_the_photos_are_still_read(tmp_path, slow, verified, finished,  # noqa: F811
                                                                        monkeypatch):
     folder = str(tmp_path / "projects")
@@ -422,4 +423,4 @@ def test_report_keeps_a_split_change_visible_while_orientation_is_open(prepared,
 def test_unread_training_orientation_names_retry_and_persistent_hold():
     sentence = orientation.training_sentence(dict(status="unknown", unread=2, photos=0))
     assert sentence == ("학습 사진 2장의 방향 정보를 확인하지 못했습니다. 원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. "
-                        "이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.")
+                        "이 안내가 계속 남으면 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.")

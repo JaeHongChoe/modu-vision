@@ -16,7 +16,7 @@ const seed = async (...args: string[]) =>
   };
 
 for (const split of ['test', 'val'] as const) {
-  test(`분류(${split}): 결과 확인의 자동 합격 카드가 서버가 계산한 하루 재검 양과 남은 근거를 보인다`, async ({
+  test(`분류(${split}): 결과 확인의 자동 합격 카드가 서버가 계산한 하루 재검 양을 보인다`, async ({
     page,
     request,
   }) => {
@@ -53,23 +53,18 @@ for (const split of ['test', 'val'] as const) {
           `하루 1,000장을 검사할 때 약 ${f.daily.toPerson.toLocaleString('ko-KR')}장을 사람이 확인합니다`,
         );
       else await expect(box(page)).not.toContainText('사람이 확인합니다');
-      // 남은 근거는 같은 카드의 조건 표가 서버의 수로 보인다. 재지 않은 값은 0장이 아니다.
-      const stored = page.locator('[data-condition="stored_defects"]');
-      await expect(stored).toContainText(`${f.stored!.minimum}장 이상`);
-      const missed = page.locator('[data-condition="stored_missed"]');
-      if (split === 'test') {
-        await expect(stored).toContainText(`${f.stored!.defects}장`);
-        expect(f.stored!.missed).not.toBeNull();
-        await expect(missed).toContainText(`${f.stored!.missed}장`);
-      } else {
+      // 자동 합격을 열지 않는 서버는 더 필요한 수와 가장 빠른 방법을 보내지 않으므로 조건 표도 제목도 없다
+      await expect(card).toContainText(
+        '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.',
+      );
+      await expect(page.locator('[data-condition]')).toHaveCount(0);
+      await expect(card.getByRole('heading', { name: /남은 근거|가장 빠른 방법/ })).toHaveCount(0);
+      if (split === 'val') {
         expect(f.stored!.certification?.reason).toBe('validation_only');
-        await expect(stored).toContainText('미측정');
-        await expect(missed).toContainText('미측정');
         await expect(page.getByTestId('stored-evidence-notice')).toContainText(
           '독립 시험 불량은 0장',
         );
       }
-      await expect(box(page).getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
       if (process.env.MV_CAPTURE_DIR)
         await card.screenshot({
           path: join(process.env.MV_CAPTURE_DIR, `http-routing-${split}-${theme}-${width}.png`),

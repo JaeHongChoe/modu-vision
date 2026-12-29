@@ -447,6 +447,7 @@ def test_the_passes_that_a_damaged_file_holds_are_asked_when_its_inspection_is_d
     assert verdict() == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("missed_now", [0, 1])
 def test_what_was_found_in_the_field_is_asked_as_well(session, monkeypatch, missed_now):  # noqa: F811
     """A miss confirmed by a person keeps back every automatic pass of the model, whatever the picture. An act that takes

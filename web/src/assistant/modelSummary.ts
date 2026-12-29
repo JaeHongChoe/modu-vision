@@ -1,7 +1,7 @@
 import { assistantLocal as L } from '../messages.assistantLocal';
 import { assistant as M } from '../messages';
 import { classReview } from '../messages.routing';
-import { comparisonIds, modelNumber } from '../domain/modelNames';
+import { comparisonIds } from '../domain/modelNames';
 import { classificationCounts } from '../domain/comparePhotos';
 import { accuracyText } from '../domain/resultOutcome';
 import { labelName, type Timeline } from './timeline';
@@ -55,10 +55,19 @@ function missLines(facts: Fields | null, unit: string, warnings: number[]) {
 }
 
 /** 비교가 실제로 끝난 모델과 사용한 사진을 표시합니다. 답이 다르면 순위를 제시하지 않습니다. */
-export function comparisonSummary(title: string, result: Fields) {
+export function comparisonSummary(
+  title: string,
+  result: Fields,
+  names: Record<string, string> = {},
+) {
   const models = Array.isArray(result.models) ? result.models.map(fields) : [];
   const ids = comparisonIds(models.map((m) => m?.modelId));
-  if (!ids) return { title, lines: ['비교한 모델 번호를 확인할 수 없습니다.'], warningLines: [0] };
+  if (!ids)
+    return {
+      title,
+      lines: ['비교한 모델을 확인할 수 없습니다. 모델 화면에서 비교 결과를 확인하십시오.'],
+      warningLines: [0],
+    };
   const lines: string[] = [];
   const warningLines: number[] = [];
   const total = count(result.total);
@@ -74,7 +83,7 @@ export function comparisonSummary(title: string, result: Fields) {
   }
   ids.forEach((id, index) => {
     const m = models[index];
-    const detail = [`모델 번호 ${modelNumber(id)}`];
+    const detail = [names[id] ?? L.unnamed.model];
     if (m && total && m.total === total && !m.failed) {
       const wrong = count(m.wrong);
       const review = count(m.review);

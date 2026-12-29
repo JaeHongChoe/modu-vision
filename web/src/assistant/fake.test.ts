@@ -38,7 +38,7 @@ describe('가짜 도우미 (화면 시험용)', () => {
       const evaluation = forecast.evaluation!;
       const threshold = charts.preview!.currentThreshold;
       const point = charts.preview!.sweep.find((p) => p.threshold === threshold)!;
-      const counts = forecast.held ? point.held : point.opened;
+      const counts = forecast.held ? point.held : point.opened!;
       expect(total).toBe(open ? 160 : 40);
       expect(charts.confusion!.cells.map((row) => row.map((c) => c.count))).toEqual(cells);
       expect(charts.preview!.photos).toHaveLength(total);
@@ -60,7 +60,7 @@ describe('가짜 도우미 (화면 시험용)', () => {
         totalDefects: evaluation.reviewDefects,
       });
       expect(model.splitCounts).toMatchObject({ val: total, test: total });
-      expect(model.metrics.val).toMatchObject({ total, missed, review: point.opened.review });
+      expect(model.metrics.val).toMatchObject({ total, missed, review: point.opened!.review });
       expect(model.metrics.test).toMatchObject({ total, missed });
       expect(preview.candidateTest).toMatchObject({ total, missed, overcalls: cells[0]![1] });
       expect(preview.candidate).toMatchObject({ total, missed });

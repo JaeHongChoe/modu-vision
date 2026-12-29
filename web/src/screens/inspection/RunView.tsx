@@ -1,4 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useRelease } from '../../api/release';
+import { release } from '../../messages.release';
 import { storageWarning } from '../../api/errors';
 import { FolderSelect } from '../../components/FolderSelect';
 import { overview } from '../../messages.operation';
@@ -650,11 +652,13 @@ function StartAction({
  * 아직 아무도 판정하지 않은 검사에서만 지금의 재검 수와 견준다: 서버의 장수는 이후의 확정과 무관하다.
  */
 function HeldPart({ project, run }: { project: Project; run: InspectionRun }) {
+  const { automaticPass } = useRelease();
   if (!(run.automaticPassHeld ?? isHeld(project))) return null;
   const sent = run.heldGoodReviewCount ?? 0;
   return (
     <p className="held-note">
       <Pill tone="warn">{E.flag.held}</Pill>
+      {!automaticPass && <span>{release.automaticPass}</span>}
       {sent > 0 && (
         <span>
           {!run.decisionVersion && sent <= run.reviewCount
@@ -1263,19 +1267,21 @@ function RunFiles({ project, run }: { project: Project; run: InspectionRun }) {
         target={{ kind: 'inspection', runId: run.id }}
         trial={!!run.trial}
         sorting={run.mode === 'sorting'}
+        beside={
+          <a
+            className="btn sm"
+            href={urls.csv}
+            download={csvName}
+            aria-busy={csv.isPending}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!csv.isPending) csv.mutate();
+            }}
+          >
+            {csv.isPending ? M.csvReceiving : M.csv}
+          </a>
+        }
       />
-      <a
-        className="btn"
-        href={urls.csv}
-        download={csvName}
-        aria-busy={csv.isPending}
-        onClick={(event) => {
-          event.preventDefault();
-          if (!csv.isPending) csv.mutate();
-        }}
-      >
-        {csv.isPending ? M.csvReceiving : M.csv}
-      </a>
       {(active || empty) && (
         <span className="small muted">{active ? M.csvActive : M.csvEmpty}</span>
       )}

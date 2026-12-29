@@ -5,6 +5,7 @@ import math
 from typing import Literal
 
 from pydantic import BaseModel
+from . import release_answers
 
 # With four observations and zero errors the one-sided 95% upper bound still exceeds half.
 MIN_COMPARED = 5
@@ -151,7 +152,7 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
         return show("usable", "평가 통과", f"평가에서 불량을 양품으로 본 사진이 없습니다.{confirmed}",
                     helps or (retrain if wrong else Help("검사에서 재검 사진을 확인하십시오.", "inspect")))
     return show("usable", "평가 통과", "현재 기준으로 평가에서 놓친 불량이 없습니다.",
-                retrain if wrong else Help("자동 합격 조건을 확인하십시오.", "inspect"))
+                retrain if wrong else Help(release_answers.said("자동 합격 조건을 확인하십시오.", "검사에서 합격 후보를 확인하십시오."), "inspect"))
 
 
 def from_evaluation(project, result, policy, rows, known, *, sample=False):
@@ -343,7 +344,8 @@ class EvaluationSample(BaseModel):
     good: int
     defects: int
     minimum: int
-    passMinimum: int
+    passMinimum: int | None = None
+    """Test defects that the pass condition asks for. None while this release opens no automatic pass."""
 
 
 def evaluation_sample(project, state):
@@ -367,4 +369,4 @@ def evaluation_plan(project, state):
         return empty
     sample = {}
     outlook = splits.held_out_outlook(task, state, sample=sample)
-    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED, passMinimum=designation.minimum_defects(state)) if sample else None, heldOutOutlook=outlook)
+    return dict(evaluationSample=dict(sample, minimum=MIN_COMPARED, passMinimum=None if release_answers.closed() else designation.minimum_defects(state)) if sample else None, heldOutOutlook=outlook)

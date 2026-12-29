@@ -18,6 +18,9 @@ from backend.tests.stored_answers import classified, lost_box
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create, no_server_paths, server  # noqa: F401
 
+# The counts of a pass by the model alone, which this release does not open; without them: test_release_lock_answers.py.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 MODEL = "job_charts_fixture"
 PIDS = [f"p_{i:032x}" for i in range(1, 400)]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "threshold_preview.json"

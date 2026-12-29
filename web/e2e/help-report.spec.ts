@@ -178,7 +178,7 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '품질 담당자 안내',
     '자료 정리: 사진 찾기, 태그, 촬영 정보, 자료 시점 저장',
     '검사 작업자 안내',
-    '자동 합격이 열리기까지',
+    '자동 합격과 사람 확인',
     '변화 감지와 자동 합격 보류',
     '보고서와 서명',
     '관리자 안내',
@@ -237,11 +237,11 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help/reports');
   await page
     .locator('.help-doc')
-    .getByRole('link', { name: '자동 합격이 열리기까지', exact: true })
+    .getByRole('link', { name: '자동 합격과 사람 확인', exact: true })
     .first()
     .click();
   await expect(
-    page.getByRole('heading', { level: 1, name: '자동 합격이 열리기까지' }),
+    page.getByRole('heading', { level: 1, name: '자동 합격과 사람 확인' }),
   ).toBeVisible();
 
   for (const width of [1366, 1920]) {
@@ -733,7 +733,7 @@ test('설명서 그림의 읽기·실패·재시도와 확대 창의 대기를 �
   const figure = page.locator('.help-figure').first();
   const open = figure.getByRole('button', { name: /그림 크게 보기/ });
   const pending = figure.getByRole('progressbar', { name: '그림을 읽는 중입니다.' });
-  const chart = /\/report-evidence[-.][^/]*svg(?:\?.*)?$/;
+  const chart = /\/report-cover-inspection[-.][^/]*png(?:\?.*)?$/;
   let release = () => {};
   let blocked = new Promise<void>((resolve) => (release = resolve));
   let fail = true;

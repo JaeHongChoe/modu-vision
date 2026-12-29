@@ -56,7 +56,9 @@ def main():
             if config is None:
                 continue
             recomputed = field_evidence.permission(config, dict(expected, _otherStops=other_stops), at=at)
-            if recomputed != gate:
+            # A gate that an earlier version stored open is held by this release for the lock alone (release_gate.py)
+            # until its next photo: that is no damage to the evidence.
+            if recomputed != gate and (gate is None or recomputed != field_evidence.hold_for_release(gate)):
                 mismatches += 1
                 if args.repair:
                     db.execute("insert or replace into mes.field_policy values(?,?,?,?)",

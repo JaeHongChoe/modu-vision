@@ -45,6 +45,7 @@ export const result2 = {
       review: '재검',
       rejected: '불합격',
       missedTag: '놓침',
+      openTag: '사진 보기',
       foundTag: '찾음',
       overcallTag: '과검출',
     },
@@ -75,7 +76,7 @@ export const result2 = {
     verdictWhyBoxLimit: '박스 수가 한도를 넘은 사진이 있어 불량을 찾는 비율을 확인하지 못했습니다.',
     verdictWhyPretrained: '승인된 사전 학습 파일 없이 학습한 모델이라 운영 검사에 쓸 수 없습니다.',
     /** 합격 기준을 정하지 못하는 모델 */
-    verdictWhyNeverOpens: '이 모델은 사진을 늘려도 자동 합격이 열리지 않습니다.',
+    verdictWhyNeverOpens: '이 모델에는 합격 기준이 없습니다.',
     /** 평가 사진에 불량이 없어 조건부일 때의 이유 */
     noDefects: '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
     review: '사람이 얼마나 확인하는가 · 운영 검사 예상',

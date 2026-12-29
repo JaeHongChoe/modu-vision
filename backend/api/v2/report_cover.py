@@ -9,8 +9,10 @@ from dataclasses import dataclass, field
 from html import escape
 import math
 
+from backend import release_gate
+
 from .decision_reasons import MESSAGES
-from . import report_first_page, review_counts, stored_values
+from . import release_answers, report_first_page, review_counts, stored_values
 
 SPLIT_NAMES = {"train": "학습", "val": "검증", "test": "시험"}
 
@@ -41,7 +43,7 @@ HELD_REASONS = {
     "overdue_audit": "확인 기한을 넘긴 무작위 표본이 남아 있습니다.",
     "model_evidence_unavailable": "이 모델의 저장된 평가를 읽을 수 없습니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없습니다.",
-    "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
+    "evidence_check_running": "표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
     "stored_evaluation_required": "저장 평가의 자동 합격 기준을 충족하지 못했습니다.",
     "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
     "drift_no_reference": "운영 모델에 변화 감지의 비교 기준이 없습니다.",
@@ -49,11 +51,12 @@ HELD_REASONS = {
     "stop_unconfirmed": "변화 감지가 찾은 변화를 자동 합격 보류로 저장하는 중입니다.",
     "drift_collecting": "변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다.",
     "model_not_designated": "운영 모델이 아닙니다.",
+    release_gate.AUTOMATIC_PASS_CODE: release_gate.AUTOMATIC_PASS_MESSAGE,
 }
 # A model that never derives a pass cutoff: what would open the pass, by ``classification_gate.cutoff_remedy``.
 CUTOFF_REMEDY = {
-    "fast_classifier": "자동 합격을 열려면 ‘빠른 분류’ 모델로 다시 학습하십시오.",
-    None: "사진을 늘려도 자동 합격은 열리지 않습니다.",
+    "fast_classifier": "합격 후보를 보려면 ‘빠른 분류’ 모델로 다시 학습하십시오.",
+    None: "사진을 늘려도 합격 후보는 나오지 않습니다.",
 }
 FILE_FIRST = "서버에 이 모델의 사전 학습 파일이 없으므로 관리자가 먼저 설치해야 합니다."
 LEARNED = "학습 사진 방향"
@@ -70,7 +73,15 @@ def model_review_detail(review, total):
 
 
 def reentry_counts(fresh):
-    keys = ("confirmedGood", "caught", "missed", "additionalZeroMissDefectsNeeded")
+    """(good, caught, missed, needed). ``needed`` is None while this release opens no automatic pass."""
+    keys = ("confirmedGood", "caught", "missed", release_answers.NEEDED)
+    if release_answers.closed() and isinstance(fresh, dict):
+        fresh = dict(fresh, **{release_answers.NEEDED: 0})
+        return (*counts[:3], None) if (counts := _whole(fresh, keys)) else None
+    return _whole(fresh, keys)
+
+
+def _whole(fresh, keys):
     if isinstance(fresh, dict) and all(type(fresh.get(k)) is int and fresh[k] >= 0 for k in keys):
         return tuple(fresh[k] for k in keys)
 
@@ -80,7 +91,9 @@ def held_reason(reason, fresh):
 
     if reason != REENTRY_REASON:
         return HELD_REASONS.get(reason)
-    fallback = "재지정 뒤 새 부품의 양품과 불량을 확인하고, 불량을 놓치지 않으면서 놓침 상한을 목표 이내로 낮춰야 합니다."
+    fallback = release_answers.said(
+        "재지정 뒤 새 부품의 양품과 불량을 확인하고, 불량을 놓치지 않으면서 놓침 상한을 목표 이내로 낮춰야 합니다.",
+        "재지정 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없습니다.")
     counts = reentry_counts(fresh)
     if not counts:
         return fallback
@@ -89,6 +102,8 @@ def held_reason(reason, fresh):
     line = f"재지정 뒤 새 부품 · 양품 {good:,}개 · {performance}. "
     if missed:
         return line + "놓친 원인과 판정 기준을 확인하십시오."
+    if needed is None:
+        return line + fallback
     pending = []
     if not good:
         pending.append("양품 1개 이상")
@@ -183,7 +198,7 @@ class Cover:
             for bar in chart.bars:
                 parts = " · ".join(f"{name} {count:,}{chart.unit}" for name, count, _ in bar.segments)
                 description = parts if not chart.percent_axis and len(bar.segments) > 1 else bar.text or parts
-                if chart.percent_axis and bar.scale:
+                if chart.percent_axis and bar.scale and bar.mark is not None:
                     description += " (확인 수 / 필요 수)"
                 rows.append([f"{chart.title} · {bar.label}", description or "기록 없음"])
         rows += [["주의", note] for note in self.notes]
@@ -547,8 +562,8 @@ def stored_line(criterion, *, counted=True):
     facts = (criterion or {}).get("facts")
     if facts is not None:
         facts = stored_values.evaluation(facts)
-    minimum = (criterion or {}).get("minimumDefects") if counted else None
-    answer = (criterion or {}).get("certification") or {}
+    minimum = (criterion or {}).get("minimumDefects") if counted and not release_answers.closed() else None
+    answer = release_answers.public((criterion or {}).get("certification") or {})
     notice = answer.get("notice")
     if not counted and answer.get("reason") in ("validation_only", "too_few"):
         from . import designation
@@ -590,6 +605,12 @@ def exception_rows(policy, criterion, person, held=()):
     return rows
 
 
+def lock_rows(basis):
+    """The sentence of the release lock after every reason somebody can act on, once."""
+    said = any(release_gate.AUTOMATIC_PASS_MESSAGE in str(value) for _, value in basis)
+    return [["이번 버전", release_gate.AUTOMATIC_PASS_MESSAGE]] if release_answers.closed() and not said else []
+
+
 def basis_tone(status):
     return {"held": "review", "no_evidence": "review", "open": "pass"}.get(status, "fail")
 
@@ -601,11 +622,15 @@ def stored_bar(criterion):
     minimum = (criterion or {}).get("minimumDefects")
     if not facts or not minimum or stored_values.marks(facts):
         return Bar("저장 평가 불량", [], text="기록 없음")
+    closed = release_answers.closed()
     if ((criterion or {}).get("certification") or {}).get("reason") == "validation_only":
         return Bar("저장 평가 불량", [], text="검증 사진으로 측정 · 근거 제외")
     if ((criterion or {}).get("certification") or {}).get("reason") == "other_criterion":
         return Bar("저장 평가 불량", [], text="기록 없음")
     defects, missed, units = facts["defects"], facts["missed"], facts.get("units")
+    if closed:
+        return confirmed_bar("저장 평가 불량", defects, missed, f"사진 {defects:,}장"
+                             + (f" · 독립 불량 {units:,}건" if units is not None else ""))
     if units is not None:
         # Parts reach the minimum, and a missed photo is not divided among them: the sentence names it.
         return Bar("저장 평가 불량", [("막은 불량", 0 if missed else units, "pass")], mark=100.0, scale=minimum,
@@ -613,6 +638,14 @@ def stored_bar(criterion):
     return Bar("저장 평가 불량", [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")],
                text=f"{defects:,} / {minimum:,}장" + (f" · 놓침 {missed:,}" if missed else ""),
                mark=100.0, scale=minimum)
+
+
+def confirmed_bar(label, defects, missed, text):
+    """The defects somebody confirmed, as shares of themselves: no number that would have to be reached."""
+    if not defects:
+        return Bar(label, [], text=text)
+    return Bar(label, [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")], scale=defects,
+               text=text + (f" · 놓침 {missed:,}" if missed else ""))
 
 
 def field_bar(evidence):
@@ -626,6 +659,8 @@ def field_bar(evidence):
         if not counts:
             return Bar(label, [], text="새 부품 확인 필요")
         good, caught, missed, needed = counts
+        if needed is None:
+            return confirmed_bar(label, caught + missed, missed, f"부품 {caught + missed:,}개")
         if missed:
             return Bar(label, [], text=f"불량 {caught + missed:,}개 중 놓침 {missed:,}개")
         if not needed:
@@ -639,6 +674,8 @@ def field_bar(evidence):
     missed = evidence.get("independentMisses")
     if missed is None:
         return Bar("현장 확인 불량", [], text=f"부품 {defects:,}개 · 놓친 불량 기록 없음")
+    if release_answers.closed():
+        return confirmed_bar("현장 확인 불량", defects, missed, f"부품 {defects:,}개")
     needed = evidence.get("additionalZeroMissDefectsNeeded")
     segments = [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")]
     if needed is None:
@@ -658,6 +695,10 @@ def field_bar(evidence):
 def evidence_chart(criterion, evidence, *, reevaluated=False):
     stored = Bar("저장 평가 불량", [], text="다시 평가 · 근거 제외") if reevaluated else stored_bar(criterion)
     bars = [stored, field_bar(evidence)]
+    if release_answers.closed():
+        return Chart("확인한 불량과 놓친 불량", "확인한 불량 중 비율 (%)", "", bars, percent_axis=True,
+                     legend=legend(("막은 불량", "pass"), ("놓친 불량", "miss")),
+                     note="저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다. " + release_gate.AUTOMATIC_PASS_MESSAGE)
     return Chart("자동 합격 근거의 충족 정도", "자동 합격에 필요한 수 대비 (%)", "", bars, percent_axis=True,
                  legend=legend(("막은 불량", "pass"), ("놓친 불량", "miss"), ("필요한 수 (100%)", "mark")),
                  note="저장 평가는 불량 사진, 현장 확인은 불량 부품으로 셉니다. 자동 합격 여부는 위의 근거와 예외 허용 여부를 확인하십시오.")
@@ -1071,6 +1112,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
         basis.append(["보류 사유", why])
     basis.extend(exception_rows(policy, criterion if active else None, person,
                                 [value for name, value in basis if name == "보류 사유"]))
+    basis.extend(lock_rows(basis))
     bars = [verdict_bar("양품 사진", [r["verdict"] for r in goods], False),
             verdict_bar("불량 사진", [r["verdict"] for r in defects], True, limited=limited)]
     if defects or goods:
@@ -1234,6 +1276,7 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     if policy.get("missRateTarget") is not None:
         basis.append(["불량을 놓치는 비율 목표", f"{policy['missRateTarget'] * 100:g}%"])
     basis.extend(exception_rows(policy, criterion, person))
+    basis.extend(lock_rows(basis))
     first_bars = []
     for label, values in (("자동 판정", auto), ("현재 판정", final)):
         first_bars.append(Bar(label, [(name, sum(v == key for v in values), tone)

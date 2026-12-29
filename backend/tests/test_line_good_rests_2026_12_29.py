@@ -38,6 +38,7 @@ def refused(answer):
 # ------------------------------------------------------------------ R15: a good on the pass that the line was given
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r15_a_pass_that_stands_is_confirmed_without_a_statement(reviewers, line):  # noqa: F811
     api, _, base, project = reviewers
     percent(api, base, 0)
@@ -46,6 +47,7 @@ def test_r15_a_pass_that_stands_is_confirmed_without_a_statement(reviewers, line
     assert told(api, base) == PASS
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("held_by", ("its sample assignment", "a condition of its pass"))
 def test_r15_a_pass_that_is_held_now_is_confirmed_with_the_statement_only(reviewers, line, later_condition, held_by):  # noqa: F811
     api, _, base, project = reviewers
@@ -63,6 +65,7 @@ def test_r15_a_pass_that_is_held_now_is_confirmed_with_the_statement_only(review
     assert kept["overrideHistory"][-1]["partChecked"] is True
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r15_with_the_kept_photo_it_rests_on_the_photo_and_no_statement_is_asked_for(reviewers, line, later_condition):  # noqa: F811
     api, _, base, project = reviewers
     percent(api, base, 0)
@@ -74,6 +77,7 @@ def test_r15_with_the_kept_photo_it_rests_on_the_photo_and_no_statement_is_asked
     api.put(line[0], json=dict(revision=0, verdict="OK")).raise_for_status()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r15_a_reject_needs_nothing(reviewers, line, later_condition):  # noqa: F811
     api, _, base, _ = reviewers
     percent(api, base, 0)
@@ -114,6 +118,7 @@ def forgets(project):
         db.execute("delete from sent")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r30_as_good_rests_on_the_kept_photo(reviewers, line):  # noqa: F811
     api, _, base, project = reviewers
     settle = disputed(reviewers, line, True)
@@ -126,6 +131,7 @@ def test_r30_as_good_rests_on_the_kept_photo(reviewers, line):  # noqa: F811
     assert (said["event"], said["decision"], said["visibleMs"]) == ("settlement", "OK", 900) and "partChecked" not in said
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r30_as_good_without_a_photo_rests_on_the_statement(reviewers, line):  # noqa: F811
     api, _, base, project = reviewers
     settle = disputed(reviewers, line, False)
@@ -138,6 +144,7 @@ def test_r30_as_good_without_a_photo_rests_on_the_statement(reviewers, line):  #
     assert row["partCheck"]["note"] == WHY and row["reasons"] == ["settlement_open"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r30_where_the_project_takes_no_statement(reviewers, line, monkeypatch):  # noqa: F811
     _, _, _, project = reviewers
     settle = disputed(reviewers, line, False)
@@ -148,6 +155,7 @@ def test_r30_where_the_project_takes_no_statement(reviewers, line, monkeypatch):
     assert last(project)["decision"] == "NG"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("photo_kept", (True, False))
 def test_r30_as_defect_needs_neither(reviewers, line, photo_kept):  # noqa: F811
     _, _, _, project = reviewers

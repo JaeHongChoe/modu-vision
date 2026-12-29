@@ -18,6 +18,8 @@ from backend import server_settings, upgrade_changes, upgrade_return
 from backend.api.v2 import approval_revision, inspection_retention, line_keys, photo_pages
 from backend.engine.shared_accounts import AccountStore
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PROJECT, FOLDER, USER = "0123abcd", "line-0123abcd", "u1"
 LEDGER = f"projects/{FOLDER}/v2/line-decisions.sqlite"
 CATALOG = f"projects/{FOLDER}/v2/catalog.sqlite"

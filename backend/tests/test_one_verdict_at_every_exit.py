@@ -54,6 +54,9 @@ from backend.tests.test_waiting_pass_outputs_2026_12_22 import (  # noqa: F401  
 )
 from backend.tests.whole_records import drawn
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PASS, REVIEW, REJECT = "합격", "재검", "불합격"
 DEFECT, GOOD = dict(verdict="NG"), dict(verdict="OK", visibleMs=600, **STATED)
 TAKEN_BACK = dict(verdict=None)
@@ -2183,7 +2186,7 @@ WAYS_OUT = {
     "sheet_changes.Snapshot": (evaluation_sheet,),  # the same holds again at the count and at the save
     "runtime.Runtime": (assistant_photos, assistant_records),
     # Every sum, filter and list of photos: the same question once for all the photos that came in alike.
-    "held_now._Watch": (search, search_filter),
+    "held_now._Watch": (search,),
     "decision_preview._from_inspection": (approval_card,),
     "decision_preview._from_line": (line_card,),
     # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.
@@ -2439,6 +2442,8 @@ NOT_ASKED = {
     "region_evaluated": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
     "field_evidence": {**JUDGED_BY, line_own: BY_A_NEW_REQUEST},
     "rejected_elsewhere": REPEATS,
+    "release": {**REPEATS, line_person: LOOKED, photo_person: LOOKED},
+    "line_offered": dict.fromkeys((photo_own, photo_repeated, photo_person), "it is about the line; an inspection is offered"),
 }
 
 

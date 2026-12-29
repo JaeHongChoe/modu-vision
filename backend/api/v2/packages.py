@@ -16,7 +16,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from . import acceleration, calibration, designation, evaluation_jobs, inspection_region, model_kind
 from . import response_models as output
-from . import routes, store, stored_results, verdict
+from . import release_answers, routes, store, stored_results, verdict
 from .display_names import TASK_NAMES, TRIAL_NOTICE, display_zone, model_number, model_reference, task_title
 from .errors import ApiV2Error
 from .package_privacy import portable_metadata, write_graph
@@ -284,8 +284,9 @@ def metadata(project, model_id):
         if facts.get("policyVersion") in (2, 3):
             operating.update(policyVersion=facts["policyVersion"], failThreshold=facts["failThreshold"])
         if facts.get("policyVersion") == 3:
-            operating.update({k:facts[k] for k in ("independentDefects", "independentMisses", "missRateTarget",
-                                                   "missRateUpper95", "additionalZeroMissDefectsNeeded")})
+            operating.update(release_answers.public({k: facts[k] for k in (
+                "independentDefects", "independentMisses", "missRateTarget", "missRateUpper95",
+                "additionalZeroMissDefectsNeeded")}))
         splits["train"] = len(cfg["paths"])
         filename = "patchcore.onnx"
     else:

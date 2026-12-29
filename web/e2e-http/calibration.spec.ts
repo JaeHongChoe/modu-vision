@@ -107,7 +107,8 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
     await expect(settings.getByRole('row', { name: /판정 기준/ })).toContainText('98%');
     await expect(settings).toContainText('학습 때 정한 판정 기준');
     const compare = page.getByTestId('calibration-compare');
-    await expect(compare).toContainText('자동 합격 허용 가정');
+    // 자동 합격을 열지 않는 서버는 연 뒤의 수를 보내지 않으므로 그 줄이 없다
+    await expect(compare).not.toContainText('자동 합격 허용');
     await expect(
       page.getByText(/기준을 맞춰도 자동 합격 보류나 중지는 해제되지 않습니다/),
     ).toBeVisible();
@@ -450,10 +451,9 @@ test('양품만 확인했으면 놓칠 불량은 미측정이고 불합격 후�
     ),
   ).toBeVisible();
   const compare = page.getByTestId('calibration-compare');
-  for (const label of [/합격 후보가 되는 불량/, /자동 합격 허용 시 놓치는 불량/]) {
-    const row = compare.getByRole('row', { name: label });
-    await expect(row.getByText('미측정', { exact: true })).toHaveCount(2);
-  }
+  const row = compare.getByRole('row', { name: /합격 후보가 되는 불량/ });
+  await expect(row.getByText('미측정', { exact: true })).toHaveCount(2);
+  await expect(compare).not.toContainText('자동 합격 허용 시');
   await expect(page.getByText('지금 기준이 확인한 사진에 맞습니다.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '맞춘 기준 적용' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '폴더 검사 열기' })).toBeVisible();

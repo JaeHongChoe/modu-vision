@@ -174,6 +174,7 @@ def asked_for(plant):  # noqa: F811
     return any(item["id"].endswith(LINE) for item in plant.manager.get(plant.base + "/review").raise_for_status().json()["items"])
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("story", STORIES)
 def test_every_value_in_every_entry_of_a_line_record(plant, line, story):  # noqa: F811
     project = plant.project
@@ -227,6 +228,7 @@ def test_every_value_in_every_entry_of_a_line_record(plant, line, story):  # noq
     assert seen(record) == ("합격", "합격")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reject_that_a_start_wrote_is_a_reject_of_nobody_in_both_forms(plant, line):  # noqa: F811
     """A line record nobody could read, of which the start knows that it was a reject (J5-1): the pass of one person is a
     different opinion, the same picture stays held, and only a manager's settlement ends it. So also after a comparison that
@@ -264,6 +266,7 @@ def test_a_reject_that_a_start_wrote_is_a_reject_of_nobody_in_both_forms(plant, 
         assert ledger(plant.manager, plant.base)[LINE]["verdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_an_earlier_head_gave_over_such_a_reject_waits_from_the_next_start_on(plant, line):  # noqa: F811
     from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 
@@ -279,6 +282,7 @@ def test_a_pass_an_earlier_head_gave_over_such_a_reject_waits_from_the_next_star
     assert line[1]().raise_for_status().json()["verdict"] != "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_undo_of_another_person_in_its_old_form_takes_nothing_back(plant, line):  # noqa: F811
     """``event`` undo and ``act.kind`` disagree (until 2026-12-22): the pass of the author of the reject stands, also after
     the record is derived again, and a pass of the person who pressed undo does not."""
@@ -293,6 +297,7 @@ def test_an_undo_of_another_person_in_its_old_form_takes_nothing_back(plant, lin
             _restart(plant.project, upgrade=True, service=True)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("ending", ["a reject", "a start"])
 def test_what_ends_the_wait_of_a_good_whose_history_cannot_be_read(plant, line, ending):  # noqa: F811
     """The record is stored as a pass, so an OK of anybody is the word it already has (row R81), and an undo finds nothing it
@@ -332,6 +337,7 @@ STORIES_KEPT = {   # a line record that waits, and whether a reject of a person 
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("lost", ["the record", "the record and its word on the picture"])
 @pytest.mark.parametrize("story", STORIES_KEPT)
 def test_a_reject_nobody_settled_survives_the_recovery_of_its_record(plant, line, story, lost):  # noqa: F811

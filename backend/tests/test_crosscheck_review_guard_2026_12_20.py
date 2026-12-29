@@ -16,7 +16,8 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, model_pass, s
 from backend.tests.test_review_pace_2026_12_20 import act, held_run, period, second_item
 from backend.tests.test_team_server import PASSWORD, login, team  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 class UnsafeReview(AssertionError):

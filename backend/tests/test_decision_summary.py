@@ -75,6 +75,7 @@ def test_transferred_decisions_are_not_new_confirmation_or_review_candidates(ser
     assert len(api.get(path + "/decisions").json()["items"]) == 4
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", [
     {"source": "unknown"}, {"trial": 1}, {"trial": "false"}, {"modelId": []}, {"modelId": ""},
     {"time": "2026-12-05T02:10:00+00:00"}, {"time": "2026-12-05T24:00:00Z"},
@@ -150,6 +151,7 @@ def history(photo, decision, **more):
     return [dict(pid=photo, revision=1, event="decision", previous=None, decision=decision, actor="reviewer", at=FIRST, **more)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     app, api = server
     pid, _, directory, ledger = seed(app, api)

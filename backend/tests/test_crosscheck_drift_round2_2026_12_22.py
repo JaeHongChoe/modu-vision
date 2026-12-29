@@ -31,7 +31,7 @@ from backend.tests.test_review_claude_drift_2026_12_22 import drifted, earn, hel
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 # "line_passes": the pass path of a line, which the product does not release yet
-pytestmark = pytest.mark.usefixtures("line_passes")
+pytestmark = pytest.mark.usefixtures("opened_release", "line_passes")
 
 
 def defect(reason):

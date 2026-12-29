@@ -17,6 +17,7 @@ import type {
   TrainingRun,
 } from '../generated';
 import { fieldService } from '../field';
+import { releaseOf } from '../release';
 import { trendsService } from '../trends';
 import { lineResponseService } from '../lineResponse';
 import { lineOriginalsService } from '../lineOriginals';
@@ -662,6 +663,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const caps = await http
         .get<SampleCapabilities>('/capabilities')
         .catch((): SampleCapabilities => ({
+          line: { offered: false },
+          automaticPass: { offered: false },
           sampleProject: false,
           unavailableTasks: {
             text_reading: common.serverUnreachable,
@@ -672,6 +675,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       // 사진 수는 서버가 알려 준 묶음의 실제 장수. 이전 서버는 주지 않아 묶음의 기본 24장으로 말한다.
       const photos = caps.sampleProjectDetails?.photos;
       return {
+        release: releaseOf(caps),
         available: caps.sampleProject === true,
         name: SAMPLE_PROJECT_NAME,
         photoCount: typeof photos === 'number' ? photos : 24,

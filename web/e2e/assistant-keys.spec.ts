@@ -57,7 +57,7 @@ const CASES: Case[] = [
     open: async (page) => {
       await page.goto('/p/recent-screw/operate/inspect?fake=fast&assistant=idle');
       await inspectFolder(page, /^검사를 마쳤/);
-      await page.getByRole('button', { name: '← 검사 목록' }).click();
+      await page.getByRole('button', { name: '검사 목록', exact: true }).click();
       await inspectFolder(page, '자동 검사 후 다시 판정할 사진이 있습니다');
       await page.getByRole('button', { name: /^9번 / }).click();
       await expect(page.getByText('영역 2 · 아직 정하지 않음', { exact: true })).toBeVisible();

@@ -156,7 +156,7 @@
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/line-originals` | 직접 사용 | read | — | 구성원 | read | 라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다. |
 | `PUT /api/v2/projects/{project_id}/line-originals/settings` | 직접 사용 | direct | — | 관리자 | admin | 라인 사진의 보관 기간과 한도는 서버 관리자가 저장 공간 화면에서 직접 정합니다. |
-| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다. |
+| `GET /api/v2/projects/{project_id}/line-originals/{decision_id}` | 직접 사용 | read | — | 구성원 | read | 라인 사진의 보관 여부는 결정 기록 화면에서 사진과 함께 확인합니다. |
 | `GET /api/v2/projects/{project_id}/line-response` | `line_response` | read | — | 구성원 | read | — |
 | `GET /api/v2/projects/{project_id}/models` | `project_models` | read | — | 구성원 | read | — |
 | `POST /api/v2/projects/{project_id}/models/compare` | `compare_models` | compute | 필수 | 구성원 | operate | — |
@@ -329,7 +329,7 @@
 | `GET /api/v2/server/gpus` | `server_gpus` | read | — | 구성원 | read | — |
 | `GET /api/v2/server/gpus/settings` | `get_gpu_settings` | read | — | 구성원 | read | — |
 | `PUT /api/v2/server/gpus/settings` | `set_gpu_settings` | capacity | 필수 | 관리자 | admin | — |
-| `GET /api/v2/server/held-work` | 직접 사용 | direct | — | 관리자 | — | 맡은 확인의 수는 관리자가 사용자 관리에서 사용을 중지할 때 확인합니다. |
+| `GET /api/v2/server/held-work` | 직접 사용 | direct | — | 관리자 | admin | 맡은 확인의 수는 관리자가 사용자 관리에서 사용을 중지할 때 확인합니다. |
 | `GET /api/v2/server/inspection-folders` | `list_registered_folders` | read | — | 관리자 | admin | — |
 | `POST /api/v2/server/inspection-folders` | 직접 사용 | direct | — | 관리자 | admin | 서버 파일에 접근할 경로는 관리자가 직접 등록합니다. |
 | `POST /api/v2/server/inspection-folders/roots` | 직접 사용 | direct | — | 관리자 | admin | 서버가 읽을 수 있는 경로는 관리자가 비밀번호를 다시 입력하고 직접 허용합니다. |

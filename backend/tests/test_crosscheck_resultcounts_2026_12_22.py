@@ -114,6 +114,7 @@ def test_blind_repeat(team, monkeypatch, first):
         assert api.get(repeat).raise_for_status().json()["counts"] == {"REVIEW": 1}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("surface", ["sent", "unseen"])
 def test_withdrawn_automatic_pass(server, monkeypatch, surface):
     app, api = server
@@ -170,6 +171,7 @@ def test_pace_first_day_has_records():
     compare(result["windowDays"] > 0 or result.get("hasRecords", False), True)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_wait_agree_and_disagree(two_people):
     api, base, _, send, by, confirm, _, _ = two_people
     for index, vote in enumerate(("OK", "NG")):

@@ -16,6 +16,7 @@ describe('기준 막대: 그림과 같은 점수 축에서 고를 수 있는 값
     threshold,
     opened: counts,
     held: counts,
+    passCandidateDefects: 0,
   }));
   const full = { from: 0, to: 1 };
   const values = selectableThresholds(sweep, full);

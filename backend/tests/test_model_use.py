@@ -133,3 +133,12 @@ def test_the_bound_is_one_number_with_and_without_misses():
 ])
 def test_the_step_and_the_short_class_come_with_the_sentence(use, step, short):
     assert (use["step"], use["short"], use["shortLabel"]) == (step, short, None)
+
+
+def test_the_next_step_of_a_good_model_names_a_way_to_automatic_pass_only_where_there_is_one(monkeypatch):
+    from backend import release_gate
+
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    assert answer(counts(6, 6))["action"] == "검사에서 합격 후보를 확인하십시오."
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
+    assert answer(counts(6, 6))["action"] == "자동 합격 조건을 확인하십시오."

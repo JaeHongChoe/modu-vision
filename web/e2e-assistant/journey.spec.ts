@@ -88,7 +88,6 @@ async function pressApprove(card: Locator) {
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
-  await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
   // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
   await panel.page().mouse.move(0, 0);
   await pressApprove(card);
@@ -98,11 +97,16 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   const card = panel.locator('[data-approval]').filter({
     hasText: '모델 학습 작업을 승인하시겠습니까?',
   });
-  const values = card.locator('[data-approval-values]');
+  await expect(card).toBeVisible({ timeout: 30000 });
+  // 기본값과 같은 학습 방식은 나머지 설정에 있다
+  if (speed === '빠르게') await card.locator('[data-approval-rest] > summary').click();
+  const values = card.locator(
+    speed === '빠르게' ? '[data-approval-rest]' : '[data-approval-values]',
+  );
   await expect(values.getByText('학습 방식', { exact: true })).toBeVisible({ timeout: 30000 });
   const value = values.locator('dl > div').filter({ hasText: '학습 방식' }).locator('bdi');
   await expect(value).toBeVisible();
-  await expect(value).toHaveText(speed);
+  await expect(value).toHaveText(speed === '빠르게' ? speed : '기본값 빠르게 → ' + speed);
   // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
   await panel.page().mouse.move(0, 0);
   await pressApprove(card);
@@ -534,9 +538,8 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
             photo.name,
             other.name,
           ]);
-          await expect(approval).toContainText(
-            '모델 번호 · ' + meta.latestModelId.replace(/^job_/, '').slice(0, 6),
-          );
+          await expect(approval).toContainText('학습 시작 ');
+          await expect(approval).not.toContainText('모델 번호');
           await expect(approval).toContainText(
             '비운영 검사입니다. 결과는 자동 합격 근거가 되지 않습니다.',
           );
@@ -574,7 +577,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           const progress = dock.locator('.tl-step').filter({ hasText: '검사 진행 확인' });
           await expect(progress).toContainText('사진 처리 완료 · 2장 중 2장 처리');
           await expect(progress).toContainText('조회 당시');
-          await expect(progress).toContainText('검사 번호 ' + row.id.slice(0, 6));
+          await expect(progress).toContainText('사진 업로드 검사 · ');
           await expect(
             progress.getByRole('progressbar', { name: '사진 처리 진행률' }),
           ).toHaveAttribute('aria-valuenow', '100');
@@ -1418,7 +1421,7 @@ test('작은 화면에서 도우미에게 프로젝트 목록을 요청하면 �
   }
 });
 
-test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호와 상태를 확인한다', async ({
+test('도우미가 가져오기 작업의 중지 승인 전후에 같은 작업과 상태를 확인한다', async ({
   browser,
 }) => {
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
@@ -1445,7 +1448,7 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
         await ask(page, prompt);
         await expect(card).toContainText('이 작업을 중지하시겠습니까?');
         await expect(card).toContainText('사진 가져오기 · 대기 중');
-        await expect(card).toContainText('작업 번호 ' + job);
+        await expect(card).not.toContainText(job);
         await expect(card).not.toContainText('진행 중인 학습 작업');
         await expect(status()).resolves.toMatchObject({ id: job, kind: 'import', state: 'queued' });
         if (changed) {
@@ -1472,7 +1475,7 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
             await verify.click();
             expect((await read).status()).toBe(200);
             await expect(current).toContainText('최근 조회 · 사진 가져오기 · 중지됨');
-            await expect(current).toContainText('작업 번호 ' + job);
+            await expect(current).not.toContainText(job);
             await expect(current).toContainText('조회 시각');
             await expect(current).toBeInViewport({ ratio: 1 });
             await expect(warning).toHaveCount(0);
@@ -1484,8 +1487,8 @@ test('도우미가 가져오기 작업의 중지 승인 전후에 같은 번호�
             { times: 1 },
           );
           await verify.click();
-          await expect(warning).toContainText('같은 번호의 작업을 확인할 수 없습니다.');
-          await expect(warning).toContainText('작업 번호 ' + job);
+          await expect(warning).toContainText('승인한 작업을 찾을 수 없습니다.');
+          await expect(warning).toContainText('사진 가져오기 · 접수 시각 ');
           await expect(stale).not.toContainText('중지됨');
           await expect(current).toHaveCount(0);
           await check();
@@ -2311,7 +2314,7 @@ test('삭제 응답을 잃은 관리자는 본인이 승인한 삭제의 저장�
     await expect(page).toHaveURL(MAIN() + '/');
     await expect(
       panel.getByRole('status').filter({ hasText: '프로젝트를 삭제했습니다.' }),
-    ).toContainText(id);
+    ).toContainText('프로젝트 ‘삭제 확인 자료’');
     await expect(page.locator('#main')).not.toContainText('삭제 확인 자료');
     expect(calls).toBe(1);
   } finally {
@@ -2397,7 +2400,7 @@ test('담당자가 기록 변경 뒤 다시 승인하면 삭제 결과만 받고
     await expect(member).toHaveURL(MAIN() + '/');
     await expect(
       panel.getByRole('status').filter({ hasText: '프로젝트를 삭제했습니다.' }),
-    ).toContainText(id);
+    ).toContainText('프로젝트 ‘정정한 프로젝트 이름’');
     await expect(panel).not.toContainText('이 기록을 열 수 없습니다');
     await expect(panel.locator('[data-approval]')).toHaveCount(0);
     await expect(member.locator('#main')).not.toContainText('정정한 프로젝트 이름');
@@ -2559,7 +2562,9 @@ test('도우미 창을 줄여도 실패 사유와 다음 동작이 보이고 앞
   }
 });
 
-test('승인할 값의 기본값과 마지막 사진까지 펼쳐 보고 거절할 수 있다', async ({ browser }) => {
+test('승인할 값은 마지막 사진까지 펼쳐 있고 기본값과 다른 값을 확인한 뒤 거절할 수 있다', async ({
+  browser,
+}) => {
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
   try {
     await page.setViewportSize({ width: 1366, height: 768 });
@@ -2573,38 +2578,30 @@ test('승인할 값의 기본값과 마지막 사진까지 펼쳐 보고 거절�
     await showPanel(page);
     const card = panel.locator('.tl-card.approval');
     const values = card.locator('[data-approval-values]');
-    const summary = values.locator('summary');
     const reject = card.getByRole('button', { name: '거절' });
     await ask(page, '[예약 값 확인] 표면 사진 35장을 가져올 작업을 예약하십시오.');
-    await expect(summary).toContainText('실행할 값 36개');
-    await summary.click();
-    await expect(values.locator('dt')).toHaveCount(30);
+    // 정하는 값은 접지도 나누지도 않는다: 35장의 경로가 모두 펼쳐 있다
+    await expect(values.locator('dd').filter({ hasText: /^표면\/\d\d\.png$/ })).toHaveCount(35);
     await expect(values).toContainText('표면/01.png');
-    await values.getByRole('button', { name: '다음 항목' }).click();
-    await expect(summary).toBeFocused();
-    await expect(summary).toBeInViewport({ ratio: 1 });
-    await expect(values.locator('dt')).toHaveCount(6);
-    await expect(values).toContainText('표면/35.png');
-    await expect(values.getByRole('button', { name: '다음 항목' })).toBeDisabled();
-    await values.getByRole('button', { name: '이전 항목' }).click();
-    await expect(summary).toBeFocused();
-    await expect(summary).toBeInViewport({ ratio: 1 });
-    await expect(values).toContainText('표면/01.png');
+    await values.getByText('표면/35.png').scrollIntoViewIfNeeded();
+    await expect(values.getByText('표면/35.png')).toBeInViewport({ ratio: 1 });
     await reject.click();
     await expect(card).toHaveCount(0);
     await ask(
       page,
       '[학습 값 확인] 정밀 학습 후보 2개, 입력 크기 256, 학습 8회, 사전 학습 없이 시작하십시오.',
     );
-    await expect(summary).toContainText('기본값과 다른 항목 5개');
     await expect(values.locator('dl')).toBeVisible();
-    await expect(values).toContainText('정밀하게');
-    await expect(values).toContainText('기본값과 다름 · 기본값 빠르게');
+    await expect(values).toContainText('기본값 빠르게 → 정밀하게');
     await expect(values).toContainText('사전 학습 사용');
     await expect(values).toContainText('사용 안 함');
     await expect(values).toContainText('256');
-    await expect(values).toContainText('학습 횟수');
-    await expect(values.getByText('8', { exact: true })).toBeVisible();
+    await expect(values.locator('dl > div').filter({ hasText: '학습 횟수' })).toContainText('8');
+    // 접힌 곳에는 기본값과 같은 설정과 이미 표시한 대상만 있다
+    const rest = card.locator('[data-approval-rest]');
+    await expect(rest.locator('dl')).toBeHidden();
+    await rest.locator('summary').click();
+    await expect(rest).not.toContainText('→');
     await reject.click();
     await expect(card).toHaveCount(0);
     const saved = await page.request.get('/api/v2/projects/' + project);

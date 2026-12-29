@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from backend.api.v2 import decision_records, inspection, line_inference, store
 from backend.assistant import decision_preview
 from backend.assistant.runtime import approval_target
@@ -89,6 +91,7 @@ def test_an_undo_on_someone_elses_inspection_decision_is_recorded_and_shown_as_a
     assert events == {1: "undo", 2: "disagreement"}, events
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_undo_on_someone_elses_line_decision_is_recorded_as_a_disagreement(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))

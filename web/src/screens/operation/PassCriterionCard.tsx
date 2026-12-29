@@ -7,6 +7,8 @@ import { ReentryDetails } from '../result/PassEvidence';
 import { useFieldLimit } from './useFieldLimit';
 import { fieldSample } from './evidenceSample';
 import { useApi, type Project } from '../../api';
+import { useRelease } from '../../api/release';
+import { PassNote } from '../../components/ReleaseNote';
 import type { OperatingModel } from '../../messages.designated';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
 import { Button } from '../../components/Button';
@@ -95,6 +97,7 @@ export function SavedCriterion({
   modelId: string | null;
   task: Project['task'];
 }) {
+  const { automaticPass } = useRelease();
   if (!readableCriterion(criterion, modelId))
     return (
       <p role="alert" className="warn">
@@ -110,7 +113,7 @@ export function SavedCriterion({
             <strong>{copy.stored_evaluation}</strong> ·{' '}
           </>
         )}
-        {task === 'enhancement'
+        {task === 'enhancement' || !automaticPass
           ? copy.existing(shownMinimum(criterion))
           : copy.minimum(shownMinimum(criterion))}
       </p>
@@ -158,6 +161,7 @@ export function PassCriterionCard({
   modelPending: boolean;
   onCheck: () => Promise<unknown>;
 }) {
+  const { automaticPass } = useRelease();
   useSettingsAnchor('op-pass-criterion', true);
   const api = useApi();
   const invalid = !readableCriterion(criterion, modelId);
@@ -235,7 +239,7 @@ export function PassCriterionCard({
           {field && !syncing && (
             <p className="small">
               {stopped && <strong>{copy.currentEvidence} · </strong>}
-              {!limit && !stopped && evidenceState(field) === 'held' && (
+              {automaticPass && !limit && !stopped && evidenceState(field) === 'held' && (
                 <strong>{copy.fieldLabel} </strong>
               )}
               {sample
@@ -254,13 +258,14 @@ export function PassCriterionCard({
               {field.field?.secondChecksPending && (
                 <> {E.field.secondPending(field.field.secondChecksPending)}</>
               )}
-              {!field.field?.deletedReview && field.needed != null && field.needed > 0 && (
+              {automaticPass && !field.field?.deletedReview && field.needed != null && field.needed > 0 && (
                 <> {routing.fieldNeed(field.needed)}</>
               )}
-              {sample && field.verified && <> {routing.fieldMet}</>}
+              {automaticPass && sample && field.verified && <> {routing.fieldMet}</>}
             </p>
           )}
           {!syncing && field?.reentry && <ReentryDetails evidence={field} />}
+          {project.task !== 'enhancement' && <PassNote />}
         </>
       )}
       {invalid && !conflict && !modelPending && !stale && (

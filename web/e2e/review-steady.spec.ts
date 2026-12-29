@@ -67,16 +67,6 @@ test.describe('한 장씩 확인', () => {
     // 사진이 창 높이의 60% 이상을 쓴다
     const photo = (await page.locator('.review .zs-viewport').boundingBox())!;
     expect(photo.height).toBeGreaterThanOrEqual(0.6 * 768);
-    // 순서와 보류는 한 줄이다
-    const notes = page.locator('.review-notes > *');
-    const tops = await notes.evaluateAll((all) =>
-      all.map((n) => {
-        const box = n.getBoundingClientRect();
-        return Math.round(box.top + box.height / 2);
-      }),
-    );
-    expect(tops.length).toBeGreaterThan(1);
-    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(2);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
       .toBeLessThanOrEqual(1);

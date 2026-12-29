@@ -43,6 +43,7 @@ db.close()
                 raise
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", ["ledger", "catalogue"])
 def test_no_single_pass(site, kind):  # noqa: F811
     place = site(NFC, NFD, missed=0)
@@ -280,6 +281,7 @@ def test_single_photo_engine_error_is_private(server, monkeypatch, caplog):
     assert "weights.bin" not in response.text and "weights.bin" in caplog.text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", ["catalogue", "ledger", "finished", "rejected", "comparison", "live"])
 def test_line_and_watch_during_lock(site, kind, monkeypatch):  # noqa: F811
     from backend.api.v2 import carried, unstarted

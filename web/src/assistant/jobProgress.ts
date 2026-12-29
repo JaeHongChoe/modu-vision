@@ -113,7 +113,7 @@ export function featureJobText(title: string, step: StepItem): StepText | null {
 
   const receipt = state === 'running' && tool !== 'embedding_status';
   const message = receipt ? (tool === 'start_embeddings' ? F.start : F.cancel) : F[state];
-  const lines = [message, F.progress(completed, total), F.id(id)];
+  const lines = [message, F.progress(completed, total)];
   if (receipt) return { title, accepted: true, lines };
   if (state === 'done') return { title, lines };
   return {

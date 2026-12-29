@@ -1,0 +1,182 @@
+"""No report for whoever may be the second person while a photo in it is still open for them, with one and the same answer
+whether nobody or somebody else has decided that photo (R195, R308)."""
+import re
+import sqlite3
+import time
+
+import pytest
+
+from backend.api.v2 import decision_records, report_access, reports, store
+from backend.tests.photo_shown import look
+from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
+from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
+from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+
+REFUSED = 403, dict(code=report_access.OPEN, message=report_access.SENTENCE)
+
+
+def begun(app, api, monkeypatch, name, photos=("a.png",)):
+    api.headers.update(login(api, "admin"))
+    stand_in(monkeypatch, held_pass)
+    _, base, _ = goodbad(app.state.core, api, name)
+    assign(app, api, base)
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    run = upload(api, base, list(photos))
+    return base, run, terminal(api, run)
+
+
+def says(answer):
+    if answer.status_code < 300:
+        return answer.status_code, None
+    return answer.status_code, {key: answer.json()[key] for key in ("code", "message")}
+
+
+def finished(api, base, answer):
+    job = answer.raise_for_status().json()
+    until = time.monotonic() + 60
+    while job["state"] in ("accepted", "running"):
+        assert time.monotonic() < until
+        time.sleep(.05)
+        job = api.get(f"{base}/report-jobs/{job['id']}").raise_for_status().json()
+    return job
+
+
+def gives(api, person, run, summary, pid, verdict, number):
+    api.headers.update(login(api, person))
+    look(api, run, pid)
+    return decide(api, run, summary, pid, verdict, number, visibleMs=900).raise_for_status()
+
+
+@pytest.mark.parametrize("first", [None, "OK", "NG"])
+def test_every_report_door_says_the_same_sentence(team, monkeypatch, first):
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "보고서")
+    if first:
+        gives(api, "admin", run, summary, 1, first, 0)
+    doors = [run + "/reports", base + "/models/model/reports"]
+    jobs = [finished(api, base, api.post(door)) for door in doors[:1]]   # whoever manages gets it
+    assert jobs[0]["state"] == "completed", jobs
+    api.headers.update(login(api, "member"))
+    answers = [api.post(door) for door in doors for _ in range(2)]
+    answers += [api.get(f"{base}/report-jobs/{job['id']}{rest}") for job in jobs for rest in ("", "/html", "/xlsx")]
+    assert [says(answer) for answer in answers] == [REFUSED] * len(answers)
+    assert "admin" not in "".join(answer.text for answer in answers)
+
+
+def test_a_report_is_made_once_the_reader_has_decided_every_photo(team, monkeypatch):
+    """Their own pass waits for somebody else, and is not open for them."""
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "모두 판정", ("a.png", "b.png"))
+    gives(api, "member", run, summary, 1, "OK", 0)
+    assert says(api.post(run + "/reports")) == REFUSED
+    gives(api, "member", run, summary, 2, "OK", 0)
+    job = finished(api, base, api.post(run + "/reports"))
+    assert job["state"] == "completed" and api.get(job["downloadUrls"]["html"]).status_code == 200, job
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_an_open_photo_of_another_inspection_is_not_in_the_report(team, monkeypatch, checked):
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "다른 검사")
+    gives(api, "member", run, summary, 1, "OK", 0)
+    api.headers.update(login(api, "admin"))
+    other = upload(api, base, ["b.png"])
+    there = terminal(api, other)
+    if checked:
+        gives(api, "admin", other, there, 1, "OK", 0)
+    api.headers.update(login(api, "member"))
+    assert finished(api, base, api.post(run + "/reports"))["state"] == "completed"
+    assert says(api.post(other + "/reports")) == REFUSED == says(api.post(base + "/models/model/reports"))
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_a_report_that_was_ordered_before_the_photo_was_open_again(team, monkeypatch, first):
+    """Nothing was open when it was ordered. While it is written the reader's own pass is taken back, and somebody else may
+    pass the photo then: it is not issued, and the answer does not say which of the two it was."""
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "발행 직전")
+    number = gives(api, "member", run, summary, 1, "OK", 0).json()["decisionRevision"]
+    kept, done = reports._write, []
+
+    def meanwhile(*args):
+        kept(*args)
+        if done:
+            return
+        done.append(True)
+        headers = dict(api.headers)
+        api.delete(run + "/photos/1/decision", params=dict(revision=number, policyRevision=summary["policyRevision"])).raise_for_status()
+        if first:
+            gives(api, "admin", run, summary, 1, "OK", number + 1)
+        login(api, "member")
+        api.headers.clear()
+        api.headers.update(headers)
+
+    monkeypatch.setattr(reports, "_write", meanwhile)
+    monkeypatch.setattr(reports.threading, "Thread", Later)
+    job = api.post(run + "/reports").raise_for_status().json()
+    Later.last.now()
+    assert done and says(api.get(f"{base}/report-jobs/{job['id']}")) == REFUSED
+    assert says(api.get(f"{base}/report-jobs/{job['id']}/html")) == REFUSED
+    api.headers.update(login(api, "admin"))
+    told = api.get(f"{base}/report-jobs/{job['id']}").raise_for_status().json()
+    assert (told["state"], told["error"], told["downloadUrls"]) == ("failed", report_access.SENTENCE, None), told
+
+
+class Later:
+    """The writing of a report, run when the test says so."""
+    def __init__(self, target, args, **_):
+        self.now = lambda: target(*args)
+        Later.last = self
+
+    def start(self):
+        pass
+
+
+def test_a_report_that_was_issued_is_not_handed_out_while_the_photo_is_open_again(team, monkeypatch):
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "발행 뒤")
+    number = gives(api, "member", run, summary, 1, "OK", 0).json()["decisionRevision"]
+    job = finished(api, base, api.post(run + "/reports"))
+    api.delete(run + "/photos/1/decision", params=dict(revision=number, policyRevision=summary["policyRevision"])).raise_for_status()
+    open_again = says(api.get(job["downloadUrls"]["html"]))
+    gives(api, "admin", run, summary, 1, "OK", number + 1)
+    api.headers.update(login(api, "member"))
+    assert open_again == REFUSED == says(api.get(job["downloadUrls"]["html"]))
+
+
+def test_a_sheet_counts_what_its_model_had_judged_until_then(team, monkeypatch):
+    """A photo that came in after the sheet was stored is not in it."""
+    app, api = team
+    base, run, summary = begun(app, api, monkeypatch, "평가표 보고서")
+    project = project_of(app.state.core, base.rsplit("/", 1)[1])
+    record = f"{run.rsplit('/', 1)[1]}-1"
+    with sqlite3.connect(store.v2_dir(project) / decision_records.FILE) as db:
+        arrived, = db.execute("select at from decisions where id=?", (record,)).fetchone()
+
+    def asked(made, model="model"):
+        with store.transaction(project) as state:
+            state["evaluationSheets"] = [dict(id="s", createdAt=made, modelId=model)]
+        try:
+            report_access.require_no_open_photo(api.last, project, "evaluation", "s")
+        except Exception as exc:
+            return exc.code
+
+    class Asked:
+        def __init__(self, name):
+            self.state = type("State", (), dict(team_actor=dict(username=name, administrator=name == "admin")))()
+
+    api.last = Asked("member")
+    earlier = re.sub(r"^\d{4}", "2020", arrived)
+    assert [asked("2100-01-01T00:00:00+00:00"), asked(earlier), asked("2100-01-01T00:00:00+00:00", "other")] == [
+        report_access.OPEN, None, None]
+    api.last = Asked("admin")
+    assert asked("2100-01-01T00:00:00+00:00") is None
+
+
+def test_without_the_check_by_two_persons_an_undecided_photo_is_no_reason(team, monkeypatch):
+    app, api = team
+    base, run, _ = begun(app, api, monkeypatch, "확인 꺼짐")
+    api.put(base + "/review/settings", json=dict(secondCheckPercent=0)).raise_for_status()
+    api.headers.update(login(api, "member"))
+    assert finished(api, base, api.post(run + "/reports"))["state"] == "completed"

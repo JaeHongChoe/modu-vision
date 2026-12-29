@@ -82,7 +82,7 @@ const FROM_SERVER: Record<string, string> = {
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
   '이 데이터 폴더를 쓰는 서버가 이미 실행 중입니다': 'backend/server_lock.py',
-  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다':
+  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다':
     'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
   '저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다': 'backend/api/v2/missed_evidence.py',
@@ -109,7 +109,7 @@ const FROM_SERVER: Record<string, string> = {
   '재확인 필요 · 계정·권한 불일치': 'backend/team_restore.py',
   '로그인 초기화 · ...': 'backend/team_restore.py',
   '접근 권한 확인 · ...': 'backend/restored_access.py',
-  '사용할 수 있는 라인 키 · ...': 'backend/restored_access.py',
+  '회수하지 않은 라인 키 · ...': 'backend/restored_access.py',
   '계정 · ...': 'backend/restored_access.py',
   '팀 전체에 열린 프로젝트 · ...': 'backend/restored_access.py',
   'admin 계정의 로그인 차단을 해제했습니다': 'backend/accounts_cli.py',

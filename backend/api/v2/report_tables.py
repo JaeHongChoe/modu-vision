@@ -492,7 +492,7 @@ def make_model(request, project, model_id, generated, job_id=None):
                                       date, "review") for name, value in numbers
                       # The first page has room for five. The table above keeps this one.
                       if name != "정답과 같게 분류한 사진" or not judged or scores.get("defects") is None]
-        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오."]
+        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다."]
         cover.charts = []
         tables.cover = cover
         return tables
@@ -845,7 +845,7 @@ def make_inspection(request, project, root, generated, job_id=None):
     zone = display_zone(request)
     timestamp = partial(local_timestamp, zone=zone)
     jid = root.name
-    with inspection.connection(root) as db:
+    with decision_records.beside_inspection(root.parent.parent) as ledger, inspection.connection(root) as db:
         # Second opinions and the decision journal are committed under this same lock.
         # Release it as soon as both snapshots are fixed, before walking the photos.
         with store.project_lock(project):
@@ -949,18 +949,17 @@ def make_inspection(request, project, root, generated, job_id=None):
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
         if not sorting:
             # A new report says the verdicts of now. Why a pass is none any more is named beside it.
-            with decision_records.connection(store.v2_dir(project)) as ledger:
-                unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
-                heading = stops.heading
-                from . import operation_trends, record_recovery
-                # The same per-photo facts as the operating totals. A later return to review cannot
-                # turn an automatic pass at intake into a held pass candidate.
-                intake = {
-                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
-                    for identifier, routed, held, human_word, miss in ledger.execute(
-                        "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
-                        record_recovery.keys(jid))
-                }
+            unconfirmed, stopped, stops = _standing(project, db, spec, jid, current, ledger)
+            heading = stops.heading
+            from . import operation_trends, record_recovery
+            # The same per-photo facts as the operating totals. A later return to review cannot
+            # turn an automatic pass at intake into a held pass candidate.
+            intake = {
+                identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
+                for identifier, routed, held, human_word, miss in ledger.execute(
+                    "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
+                    record_recovery.keys(jid))
+            }
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
         taken = report_first_page.TakenBack(actions, current, jid, histories, spec.get("createdAt"))
         for raw in db.execute("select * from photos order by id"):

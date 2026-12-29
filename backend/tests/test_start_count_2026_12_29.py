@@ -161,6 +161,7 @@ def launch(folder, stop=None):
     return check.start(folder, rules, stop)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_only_new_passes_wait_and_a_real_closure_is_told(tmp_path, monkeypatch):
     folder = tmp_path / "v2"
     cfg = prepare(folder)
@@ -186,6 +187,7 @@ def test_only_new_passes_wait_and_a_real_closure_is_told(tmp_path, monkeypatch):
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("phase", ["_slice", "_sum"])
 def test_a_decision_on_either_side_is_counted_once(tmp_path, monkeypatch, phase):
     folder = tmp_path / "v2"
@@ -203,6 +205,7 @@ def test_a_decision_on_either_side_is_counted_once(tmp_path, monkeypatch, phase)
         assert not check.running(db)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_two_projects_stop_exchange_and_start_again(tmp_path, monkeypatch):
     first, other = tmp_path / "one", tmp_path / "two"
     prepare(first)
@@ -290,6 +293,7 @@ def test_exact_record_boundary_and_an_earlier_ledger(original, tmp_path, monkeyp
         assert result(db)[0] == expected
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_file_changes_between_two_slices(tmp_path, monkeypatch):
     folder, spare = tmp_path / "v2", tmp_path / "replacement"
     cfg = prepare(folder)
@@ -359,6 +363,7 @@ def test_set_aside_removes_the_old_membership_before_ready(tmp_path, monkeypatch
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_inline_reads_no_unassigned_history(tmp_path):
     from backend.api.v2 import history_entries
 
@@ -383,6 +388,7 @@ def test_inspection_gaps_use_the_partial_index(tmp_path):
         assert any("decisions_inspected_words" in row[-1] for row in db.execute("explain query plan " + query))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_writer_already_open_when_the_sum_begins(tmp_path, monkeypatch):
     folder = tmp_path / "v2"
     cfg = prepare(folder)
@@ -453,6 +459,7 @@ def still_open(project, cfg):
         db.rollback()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("phase", ["records", "units", "sum"])
 def test_busy_slice_retries_only_that_slice(tmp_path, monkeypatch, phase, caplog):
     project = dict(project_dir=str(tmp_path), id="p")
@@ -514,6 +521,7 @@ def test_busy_slice_retries_only_that_slice(tmp_path, monkeypatch, phase, caplog
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_proof_errors_retry_without_closing_the_project(tmp_path, monkeypatch, caplog):
     project = dict(project_dir=str(tmp_path), id="p")
     folder = store.v2_dir(project)
@@ -546,6 +554,7 @@ def test_proof_errors_retry_without_closing_the_project(tmp_path, monkeypatch, c
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("number", [2**80, 2**80+1, 10**400, -(10**400)], ids=["wide", "plus-one", "huge", "negative"])
 def test_large_audit_times_survive_start_and_proof(tmp_path, monkeypatch, number):
     folder = tmp_path / "v2"
@@ -579,6 +588,7 @@ def test_start_before_the_number_of_inspections_is_known(tmp_path, monkeypatch):
             "서버를 시작하면서 이 프로젝트의 판정 기록을 확인하고 있습니다. 확인이 끝날 때까지 검사와 판정은 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("phase", ["repair", "sum", "final"])
 def test_a_busy_commit_repeats_the_same_work(tmp_path, monkeypatch, phase):
     import sqlite3
@@ -612,6 +622,7 @@ def test_a_busy_commit_repeats_the_same_work(tmp_path, monkeypatch, phase):
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_rebuilt_rule_restarts_only_the_proof(tmp_path, monkeypatch):
     project = dict(project_dir=str(tmp_path), id="p")
     folder = store.v2_dir(project)

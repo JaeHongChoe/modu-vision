@@ -765,7 +765,7 @@ batch는 `jobId,photoId,photoVersion,modelId,modelVersion,calibrationId,budget,t
 
 ### 모델 결과·현장 검사 보고서
 
-`POST /models/{model_id}/reports`와 `POST /inspections/{jid}/reports`는 본문 없이 보고서 작업을 접수하고 202를 반환합니다. `GET /report-jobs/{job_id}`에서 같은 응답 형식으로 상태를 조회합니다. 응답은 `{id,state,kind,targetId,createdAt,downloadUrls,error}`입니다. `kind`는 `model | inspection`, `state`는 `accepted | running | completed | failed | interrupted`입니다. 완료 시 `downloadUrls`에 `html`, `xlsx`가 채워집니다. 나머지 상태에서는 `downloadUrls`가 null입니다. 모델 보고서는 `csv`도 제공합니다. 각 파일은 `GET /report-jobs/{job_id}/{html|xlsx|csv}`에서 첨부 파일로 내려받습니다. 첫 판정을 가리는 설정에서 두 번째로 판정할 수 있는 사람은, 두 사람 확인을 기다리는 판정이 있거나(403 `blind_second_check`) 읽을 수 없는 판정 기록이 있으면(403 `decision_unreadable`) 보고서를 받을 수 없습니다.
+`POST /models/{model_id}/reports`와 `POST /inspections/{jid}/reports`는 본문 없이 보고서 작업을 접수하고 202를 반환합니다. `GET /report-jobs/{job_id}`에서 같은 응답 형식으로 상태를 조회합니다. 응답은 `{id,state,kind,targetId,createdAt,downloadUrls,error}`입니다. `kind`는 `model | inspection`, `state`는 `accepted | running | completed | failed | interrupted`입니다. 완료 시 `downloadUrls`에 `html`, `xlsx`가 채워집니다. 나머지 상태에서는 `downloadUrls`가 null입니다. 모델 보고서는 `csv`도 제공합니다. 각 파일은 `GET /report-jobs/{job_id}/{html|xlsx|csv}`에서 첨부 파일로 내려받습니다. 두 사람 확인을 켜고 첫 판정을 가리는 설정에서 두 번째로 판정할 수 있는 사람은, 그 보고서에 드는 사진 가운데 자신이 판정할 사진이 남아 있으면 보고서를 만들거나 받을 수 없습니다(403 `report_photos_open`). 아무도 판정하지 않은 사진과 다른 사람이 먼저 판정한 사진의 응답은 같습니다. 상태 조회도 끝난 작업에서는 같은 응답이며, 작성 중에 그런 사진이 생기면 발행하지 않습니다. 두 번째 확인을 맡고 있는 담당자는 그 확인을 마칠 때까지 받을 수 없습니다(403 `blind_second_check`). 읽을 수 없는 판정 기록이 있으면 403 `decision_unreadable`입니다.
 
 실행 중인 검사에는 409 `inspection_active`, 생성 슬롯이 사용 중이면 409 `report_busy`, 완료 전 파일 요청에는 409 `report_not_ready`를 반환합니다. 모델을 삭제한 뒤에는 보관한 요약 범위로 보고서를 작성합니다. 이전 기록에 없는 검토자나 판정 집계는 빈 값으로 표시합니다.
 

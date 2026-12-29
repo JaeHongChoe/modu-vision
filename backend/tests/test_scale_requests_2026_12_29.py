@@ -4,6 +4,7 @@ import random
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import decision_records as ledger, field_evidence as field, field_learning, operation_trends as trends
 from backend.tests.test_earlier_records_2026_12_24 import FILES, corpus
 from backend.tests.test_field_evidence import config
@@ -127,7 +128,7 @@ def test_line_parts_and_page_match_unindexed_ledger(mixed, monkeypatch):
 def test_pending_and_deleted_match_all_pass_bodies(mixed, monkeypatch):
     with ledger.connection(mixed) as db:
         fast = pending_ids(db)
-        assert "d3" in fast and "d11" in fast and "d1" not in fast
+        assert "d3" in fast and "d11" in fast and ("d1" not in fast) is release_gate.line()   # no line pass is one while it is closed
         deleted = trends._deleted_reviews(db, {"gone"}, "", "z", "active", {})
         monkeypatch.setattr(trends, "lookup_ready", lambda db: False)
         assert pending_ids(db) == fast
@@ -168,6 +169,8 @@ def test_line_pass_rules_match_lookup_revision():
     # Revision 5 asks more people about such a pass (``waiting_records.line_asked``); what the pass itself is did not change.
     # Revision 6 (R280, the model's own passes stand in trend_waiting): the rules of a line pass did not change.
     kept = dict.fromkeys((2, 3, 4, 5, 6), "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767")
+    # Revision 7: no line pass is one while the release answers no line.
+    kept[7] = "6ec80e702cf7ce262c13880263b1927cfa02f2a100daddd1c0aea505806a1da3"
     assert earlier_line_answers() == kept.get(trends.LOOKUP_REVISION), (
         "If line pass answers changed, raise operation_trends.LOOKUP_REVISION and record the new digest here.")
 
@@ -176,6 +179,7 @@ def pending_ids(db):
     return sorted(row["id"] for row in trends._waiting_passes(db, {}, "f.q>=? and f.q<?", ("", "z")))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_revised_lookup_reads_all_until_background_fill_finishes(mixed, monkeypatch):
     with ledger.connection(mixed) as db:
         assert "d1" not in pending_ids(db)

@@ -21,6 +21,8 @@ from backend.api.v2 import (anomaly, classification_gate, decision_reasons, desi
                             routing_forecast, sequential_gate, store)
 from backend.tests.test_field_evidence import say
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 DESIGN = Path(__file__).resolve().parents[2] / "docs/rebuild/design-recheck-guidance-2026-12-22.md"
 ODDS = Path(__file__).resolve().parents[2] / "scripts/research/recheck_burden/odds.py"
 TARGETS = (.05, .03, .02, .01, .005)

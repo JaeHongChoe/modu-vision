@@ -642,6 +642,10 @@ export function sortingCounts(m: MetricSummary | null | undefined) {
   return { total, wrong };
 }
 
+/** 판정 기준을 적용하기 전의 오분류. 놓친 불량과 같은 수이면 한 번만 말하도록 null이다. */
+export const separateErrors = (errors: number | null | undefined, missed?: number | null) =>
+  errors == null || errors === missed ? null : errors;
+
 /** 서버가 기록한 평가 요약을 한 줄로. 없는 값은 말하지 않는다. 기록이 없으면 null. */
 export function metricLine(split: 'val' | 'test', m: MetricSummary | null): string | null {
   if (!m || m.total === null) return null;
@@ -662,8 +666,8 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
     parts.push(M.metricCorrect(m.correct));
   if (m.failed) parts.push(M.metricFailed(m.failed));
   if (m.notRecomputed != null) parts.push(M.metricNotRecomputed(m.notRecomputed));
-  const errors =
-    m.misclassifiedDefects == null ? '' : `${classReview.count(m.misclassifiedDefects)} · `;
+  const before = separateErrors(m.misclassifiedDefects, m.missed);
+  const errors = before === null ? '' : `${classReview.count(before)} · `;
   return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
 }
 
@@ -694,6 +698,9 @@ export function listedFigures(item: ModelListItem) {
     falseRejects: m.falseRejects ?? null,
     falseOf: same ? use.good : m.total,
     review: m.review ?? (same ? use.review : null),
+    wrong: m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null,
+    missedLocations: m.missedLocations ?? null,
+    earlierMissed: m.earlierMissed ?? null,
   };
 }
 

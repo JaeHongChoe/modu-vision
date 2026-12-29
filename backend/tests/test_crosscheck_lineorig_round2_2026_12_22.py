@@ -16,6 +16,8 @@ from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_line_originals import DEFAULTS, fresh, line, outcome, sha  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("where", ["cold", "check", "confirm", "carried"])
 def test_storage_barrier(line, monkeypatch, where):

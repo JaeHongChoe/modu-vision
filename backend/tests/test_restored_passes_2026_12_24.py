@@ -393,6 +393,7 @@ def test_a_restored_project_without_an_address_is_not_waited_for(case):
     assert notice_follow.corrected(case.receiver.directory)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inspection_made_after_the_restore_is_told_as_ever(case):
     passed_by_a_person(case)
     announced(case)
@@ -522,6 +523,7 @@ def resumed(live):
     return before
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_was_not_judged_yet_in_the_backup_is_held(live):
     live.arrives("first.png", 1, 1)
     assert told(live) == [PASS]
@@ -542,6 +544,7 @@ def test_a_photo_that_was_not_judged_yet_in_the_backup_is_held(live):
     assert all(held_by_receiver(live, **kind) == REJECT for kind in KINDS)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_server_never_used(live):
     live.arrives("first.png", 1, 1)
     backed_up(live)
@@ -563,6 +566,7 @@ def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_serve
     assert live.api.get(live.run).json()["processed"] == 3
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_arrives_later_does_not(live):
     """``second.png`` stayed in the folder, ``between.png`` came after the restore: the original server can have judged both.
     The folder is copied to the new machine before the first start, so every file there is newer than the restore."""
@@ -591,6 +595,7 @@ def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_a
     assert since(live, before) == [REJECT] and held_names(live) == ["between.png"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_each_folder_is_held_once_and_in_every_later_inspection_of_it(live):
     """The second folder is looked into for the first time when the first one has been in use for long."""
     live.arrives("first.png", 1, 1)
@@ -719,6 +724,7 @@ def running_after_the_restore(live):
     return mounted, before
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
     """The rounds wait in a pause while the volume is exchanged, so none sees the file on the first volume."""
     mounted, before = running_after_the_restore(live)
@@ -741,6 +747,7 @@ def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
     assert str(live.inbox) not in said[0] and "/" not in said[0]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_volume_that_cannot_be_read_under_a_running_watch_is_asked_again_in_the_next_round(live):
     mounted, before = running_after_the_restore(live)
     looked, unreadable = restored_passes.lying, True
@@ -978,6 +985,7 @@ def test_a_clock_before_the_time_of_the_backup_stops_the_restore_before_it_begin
     assert "복원 완료" in accepted.stdout and "이 서버의 시각은 " in accepted.stdout and (place / "data/projects").is_dir()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_waiting_after_restore_is_listed_and_can_be_rejected(two_projects, tmp_path):  # noqa: F811
     from backend.tests.test_restore_followup import client, moved
 

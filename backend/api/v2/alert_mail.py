@@ -101,8 +101,9 @@ _ROUNDS = """from mes.mail_failed f join mes.mail_first_failure a using(id) left
 def _anything_due(db, now):
     """Can ``readmit`` or the sender have something to do? Asked every second of every project, without the write lock."""
     return bool(db.execute(f"""select exists(select 1 from mes.mail_route) and (
-        exists(select 1 from mes.mail_outbox where due<=:now or due>:late)
-        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _ledger()._times(now)).fetchone()[0])
+        exists(select 1 from mes.mail_outbox where (due<=:now or due>:late) and {alert_retries.sent_now("body")})
+        or exists(select 1 {_EXPIRED} and {alert_retries.sent_now("o.body")})
+        or exists(select 1 {_ROUNDS} and {alert_retries.sent_now("f.body")}))""", _ledger()._times(now)).fetchone()[0])
 
 
 def readmit(db, now):
@@ -110,7 +111,7 @@ def readmit(db, now):
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", ledger._times(now)).fetchall()
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED} and {alert_retries.sent_now('o.body')}", ledger._times(now)).fetchall()
     for oid, body, first, attempts in expired:
         kind = (unread_notices.read(body) or {}).get("type")
         if kind is None:
@@ -121,7 +122,7 @@ def readmit(db, now):
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.mail_failed values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.mail_outbox where id=?", (oid,))
-    rows = db.execute(f"select f.id,f.body {_ROUNDS}", ledger._times(now)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS} and {alert_retries.sent_now('f.body')}", ledger._times(now)).fetchall()
     db.executemany("insert or replace into mes.mail_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.mail_outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.mail_failed where id=?", ((oid,) for oid, _ in rows))
@@ -155,7 +156,7 @@ ACTIONS = {
     "inspection_on_cpu": "서버 관리자에게 GPU 상태 확인을 요청하십시오.",
     "daily_rejections": "운영 → 현황에서 오늘 검사한 사진의 불합격 수를 확인하고 촬영 조건과 모델을 점검하십시오.",
     "input_stopped": "운영 → 현황에서 검사 입력 상태를 확인하고, 카메라·폴더·라인 장비를 점검하십시오.",
-    "frozen_camera": "운영 → 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
+    "frozen_camera": "운영 → 결정 기록에서 건너뛴 사진을 찾고 해당 부품을 다시 촬영해 검사하십시오.",
     "backup_failed": "서버의 백업 로그를 확인하고 백업을 다시 실행하십시오.",
     "backup_overdue": "예약 백업이 동작하는지 서버 관리자에게 확인을 요청하십시오.",
     "certificate_ending": "서버에서 새 인증서로 바꾸고 서비스를 다시 시작하십시오. 사용 설명서의 ‘Windows PC에서 접속하기’ 3절에 순서가 있습니다.",
@@ -348,9 +349,10 @@ def _deliver_one(directory, origin):
             return
         db.execute("begin immediate")
         readmit(db, now)
-        while row := db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
+        while row := db.execute(f"""select o.id,o.body,o.attempts,r.recipients,r.updated_at
                                    from mes.mail_outbox o, mes.mail_route r
-                                   where o.due<=? or o.due>? order by o.id limit 1""",
+                                   where (o.due<=? or o.due>?) and {alert_retries.sent_now("o.body")}
+                                   order by o.id limit 1""",
                                 (now, now + ledger.DUE_HORIZON)).fetchone():
             oid, body, attempts, recipients, updated_at = row
             if (notice := unread_notices.read(body)) is not None:
@@ -629,6 +631,7 @@ def retry_alert_mail(project_id: str, delivery_id: int, request: Request) -> Mai
         row = db.execute("select body,unixepoch(failed_at) from mes.mail_failed where id=?", (delivery_id,)).fetchone()
         if not row:
             raise not_found("전송 실패 메일")
+        alert_retries.refuse_line_input(db, row[0])
         if not db.execute("select 1 from mes.mail_route").fetchone():
             raise ApiV2Error(409, "mail_disabled", "메일 받을 주소를 먼저 저장하십시오.")
         if not mail_transport.summary()["configured"]:

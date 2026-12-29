@@ -79,6 +79,7 @@ def test_an_older_look_that_finishes_later_changes_nothing(tmp_path):
     assert facts["look"]["failed"] and facts["look"]["number"] == second and not facts["confirmed"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_judged_while_open_is_not_passed_when_its_input_closes_before_the_commit(server, monkeypatch):  # noqa: F811
     app, api = server
     stand_in(monkeypatch, model_pass)

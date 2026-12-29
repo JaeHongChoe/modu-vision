@@ -517,8 +517,8 @@ def record(project, did, expected=None, *, require_revision=False, plain=None):
         # The browser uses the review revision it actually displayed, including for
         # each member of a holdout assembled over several pages.
         revision = inspection.decision_revision(db, photo)
-        if plain and photo.get("decision") == "OK" and review_claims.hidden_checks(db, state, run, plain, [int(pid)]):
-            revision = review_claims.shown_revisions(db, state, run, plain, [int(pid)])[int(pid)]   # what they were shown (R195)
+        if plain:   # what they were shown (R195)
+            revision = review_claims.told_numbers(db, state, run, plain, {int(pid): photo.get("decision")}).get(int(pid), revision)
         if expected is None and (require_revision or revision > 1):
             raise ApiV2Error(409, "revision_required", "판정을 다시 확인하십시오.",
                              details={"staleDecisionId": did})
@@ -756,6 +756,8 @@ class LinePhotoPage(BaseModel):
 def decided_line_photos(project_id: str, request: Request, after: str = "",
                         limit: int = Query(default=20, ge=1, le=100)) -> LinePhotoPage:
     """The line's counterpart of ``GET /decisions?reviewedOnly=true``: the latest decision of a person first."""
+    from . import line_keys
+    line_keys.require_line()
     from .line_inference import unreadable_photos
     project = routes._project(request)
     directory = store.v2_dir(project)
@@ -899,9 +901,11 @@ def send_candidate(project_id:str, request:Request, body:Send) -> FieldCandidate
 def _undecided(event, row):
     """THE ONE SOURCE of what a proposal of a photo says to who must not know that its decision waits (``row``: its record,
     None when nobody can read it): the current verdict, and nobody's opinion. Without one it could only be sent flagged."""
-    rejected, model = event["decision"] == "NG", event.get("modelDecision")
-    if not rejected and model == "NG" and (row or {}).get("modelVerdict") == "NG":
-        model = None   # the photo reads re-check now, and only a person can have changed the model's reject
+    rejected, model, row = event["decision"] == "NG", event.get("modelDecision"), row or {}
+    if not rejected and model == "NG" and row.get("modelVerdict") == "NG" and not row.get("rejectSample"):
+        # The photo reads re-check now, and only a person can have changed the model's reject. One that was drawn for a
+        # person (``reject_samples``) read re-check before anybody looked at it: nothing is left out of that.
+        model = None
     return dict(event, decision="NG" if rejected else "REVIEW", modelDecision="NG" if rejected else model,
                 reviewer=None, reviewedAt=None, flagged=True)
 

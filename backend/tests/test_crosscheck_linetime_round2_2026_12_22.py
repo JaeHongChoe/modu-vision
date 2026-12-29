@@ -48,6 +48,7 @@ def valid(response):
     return response.json()["reasons"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_slot_start_clock(line, monkeypatch):
     def clock():
         if sys._getframe(1).f_code in (line.evaluate.__code__, T.Observation.occupied.__code__):
@@ -58,6 +59,7 @@ def test_slot_start_clock(line, monkeypatch):
     assert valid(line.send()) == ["low_confidence"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_warning_lock(line, recorder, monkeypatch):
     held = threading.Event()
 
@@ -80,6 +82,7 @@ def test_warning_lock(line, recorder, monkeypatch):
     assert result == ["low_confidence"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_admit_failure(line, monkeypatch):
     monkeypatch.setattr(T, "admit", fail)
     if valid(line.send()) != ["low_confidence"]:
@@ -107,6 +110,7 @@ def test_unlisted_reason_collides_after_switch():
     assert T.classify(200, dict(reasons=["model_not_designated"]), engine=observed)[0] == "failed"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_busy_during_rule_change(line, monkeypatch):
     project = _project(line.core, line.pid)
     save = I.record_line
@@ -128,6 +132,7 @@ def test_busy_during_rule_change(line, monkeypatch):
     assert (out["totals"] or {}).get("busy") == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_external_rule_change(line, monkeypatch):
     from scripts.rebuild.measure_inspection_throughput import line_row
 
@@ -146,6 +151,7 @@ def test_external_rule_change(line, monkeypatch):
     assert line_row(0, .01, 5, 200, reply.json())["outcome"] != "judged"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_prior_version_resend(line, recorder):
     path = T.store_path(line.core.state.project_dir)
     with closing(sqlite3.connect(path)) as db, db:
@@ -161,6 +167,7 @@ def test_prior_version_resend(line, recorder):
     assert MESSAGES["pass_rule_changed"] not in csv_reply.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_missing_began(line):
     path = T.store_path(line.core.state.project_dir)
     with closing(sqlite3.connect(path)) as db, db:
@@ -206,6 +213,7 @@ def test_log_failure_on_full_disk(tmp_path, recorder, monkeypatch):
     assert recorder.missing(tmp_path / T.FILE, "p")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_lost_commissioning(line, recorder):
     valid(line.send())
     line.numbers()
@@ -225,6 +233,7 @@ def test_retention_edge(tmp_path, recorder, monkeypatch):
     assert "expired" in reasons(kept)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_partial_csv(line, recorder, monkeypatch):
     monkeypatch.setattr(T, "RETENTION_ROWS", 1)
     now = time.time()
@@ -317,6 +326,7 @@ def assistant(line, monkeypatch, fmt):
     return asyncio.run(invoke())
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_assistant_receives_warning(line, recorder, monkeypatch):
     valid(line.send())
     path = T.store_path(line.core.state.project_dir)
@@ -330,6 +340,7 @@ def test_assistant_receives_warning(line, recorder, monkeypatch):
     assert "=1+1" not in json.dumps(shown, ensure_ascii=False)  # the name of the line stays on the server
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_assistant_csv(line, monkeypatch):
     assert assistant(line, monkeypatch, "csv") == {"downloadReady": True}
 
@@ -351,6 +362,7 @@ def test_retired_estimate_and_assumed_csv():
             assert removed not in surface
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder, stop_reason):
     path = line.base + "/line-response"
     for role in ("admin", "manager", "team", "labeller", "inspector", "viewer", None):
@@ -392,6 +404,7 @@ def test_roles_empty_incomplete_and_resend(line, monkeypatch, recorder, stop_rea
                 assert warning[3] == R.INCOMPLETE_LABELS["writing"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_under_storage_faults(line, recorder, monkeypatch):
     """Paired requests through the team application, with the evaluator stub of the author's fixture."""
     path = T.store_path(line.core.state.project_dir)
@@ -460,6 +473,7 @@ def test_line_under_storage_faults(line, recorder, monkeypatch):
         assert not recorder.missing(path, line.pid)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_mid_minute_retention(line, monkeypatch, recorder):
     now = time.time()
     monkeypatch.setattr(R, "time", SimpleNamespace(time=lambda: now))
@@ -541,6 +555,7 @@ def test_arrival_during_read(tmp_path, recorder, monkeypatch):
     assert T.read(tmp_path / "projects", "p", now - 10)["until"] <= time.time() - T.SETTLE
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_upload_cancelled(line):
     async def cancel():
         raise asyncio.CancelledError()
@@ -565,6 +580,7 @@ def test_replay_rounding(capsys):
     assert "2000/2001 (99.9%)" in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_previous_note_stalls_other_answer(line, recorder, monkeypatch):
     from backend.tests.test_api_v2 import png
 

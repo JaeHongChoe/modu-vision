@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from backend.api.v2 import access, carried, line_inference, live_copies, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_carried_decisions import photo, three_runs
@@ -17,6 +19,9 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_line_prerequisites_2026_12_22 import own_pass, recorded  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 from backend.tests.test_verdict_enumeration import _restart
+
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def percent(api, base, value):

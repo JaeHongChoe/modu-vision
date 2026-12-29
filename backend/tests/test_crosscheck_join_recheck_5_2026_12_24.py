@@ -125,6 +125,7 @@ def test_assignment_keys_the_product_writes(plant):
     check(not missing, missing)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_keys_the_product_writes(reviewers, line):
     api, _, base, project = reviewers
     url, _ = line
@@ -136,6 +137,7 @@ def test_line_keys_the_product_writes(reviewers, line):
     check(not missing, missing)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_kinds_the_generated_cases_reach(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
@@ -152,6 +154,7 @@ def test_line_kinds_the_generated_cases_reach(reviewers, line):
     check(kinds <= generated, sorted(kinds - generated))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_agreement_without_a_time_on_a_line(reviewers, line):
     api, other, base, project = reviewers
     url, _ = line
@@ -215,6 +218,7 @@ def test_query_on_one_hundred_thousand_rows():
             assert odd == 0
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_reject_written_by_recovery(reviewers, line):
     from backend.tests.test_record_recovery_2026_12_23 import damage
 
@@ -270,6 +274,7 @@ def test_older_line_undo_as_a_disagreement():
     assert history_entries.of_line(entry, 2)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_same_name_after_an_earlier_good_is_held(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import words

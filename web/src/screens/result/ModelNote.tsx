@@ -34,6 +34,11 @@ import { applyBar as AB } from '../../messages.review';
 
 const H = M.history;
 
+/** 새 모델의 한 줄: 판정 기준을 적용한 놓친 불량이 있으면 과검출까지 합한 오분류 수는 덧붙이지 않는다. */
+const onlyMissed = <T extends { missed?: number | null; wrong?: number | null }>(
+  metric: T | null,
+) => (metric?.missed == null ? metric : { ...metric, wrong: null });
+
 /**
  * 운영 모델을 알린다. 운영 모델은 사람이 지정한 모델 하나뿐이며 저절로 정해지지 않는다.
  * 지정하지 않았으면 이 화면이 보이는 모델(가장 최근 학습)과 `운영 모델로 지정…`(확인 창)을,
@@ -66,6 +71,8 @@ export function ModelNote({
     improves?: boolean;
     /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 이 모델의 지정 단추는 두지 않는다 */
     forbidden?: boolean;
+    /** 검사 부적합: 이 모델의 지정은 운영 → 모델에서 확인란과 함께 한다. 새 모델의 지정은 막지 않는다 */
+    unfit?: boolean;
     action: ReactNode;
     secondary: ReactNode;
   };
@@ -134,7 +141,8 @@ export function ModelNote({
   const refusal = activeId ? newerRefusal : usedRefusal;
   const spatial = project.task === 'location' || project.task === 'segmentation';
   const refused = !!refusal || (!activeId && spatial && forbidden);
-  const canStart = canOffer && canOperate && !blocked && !refused;
+  const unfit = !activeId && !!readiness?.unfit;
+  const canStart = canOffer && canOperate && !blocked && !refused && !unfit;
   // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
   // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
   // 운영 모델이 있고 새 모델을 권할 때는 접어 둔다: 그때 폴더 검사는 새 모델이 아니라 운영 모델로 돈다.
@@ -282,7 +290,7 @@ export function ModelNote({
                       sorting ||
                       metric?.missed != null ||
                       metric?.missedLocations
-                      ? metricLine(split, metric)
+                      ? metricLine(split, onlyMissed(metric))
                       : null;
                   })
                   .filter(Boolean)
