@@ -2,6 +2,7 @@
 frees the model's own pass on the line of a photo with the same file name (``pass_releases``). The cases of the independent
 reader of 2026-12-29 (findings 1 and 3), and what goes with them."""
 import asyncio
+import re
 
 import pytest
 
@@ -45,8 +46,9 @@ def test_line_pass_held_by_file_name(session, sender, tool):  # noqa: F811
     decide(api, run, status, 2, "NG", 0, override=True).raise_for_status()
     args = dict(project_id=project["id"], jid=run_id(run))
     # The fixtures sent the same photo before: every one of these records waits for this name alone.
-    waiting = sum(row["source"] == "api" and row["verdict"] == "재검" and row["handoutStop"]["code"] == verdicts.CONFLICT
-                  for row in api.get(base + "/decisions?limit=1000").raise_for_status().json()["items"])
+    rows = api.get(base + "/decisions?limit=1000").raise_for_status().json()["items"]
+    waiting = sum(not re.fullmatch("[a-f0-9]{32}-[0-9]+", row["decisionId"]) and row["verdict"] == "재검"
+                  and (row.get("handoutStop") or {}).get("code") == verdicts.CONFLICT for row in rows)
     if tool == "delete_inspection":
         api.post(run + "/archive", json={}).raise_for_status()
     else:
@@ -242,8 +244,9 @@ def test_the_copy_is_what_the_route_makes(held):
 
 def test_the_copy_of_marks_is_what_the_route_makes(prelabel_project):  # noqa: F811
     api, pid, base, project, model, target, empty, *_ = prelabel_project
-    job = submit(api, base, modelId=model)
-    assert job_ends(api, pid, job)["state"] == "done"
+    for asked in ({}, dict(budget=3, photoIds=[target["id"], empty["id"]])):   # the first one measures the model
+        job = submit(api, base, modelId=model, **asked)
+        assert job_ends(api, pid, job)["state"] == "done"
     found = next(view for row in api.get(base + "/photos").json()["items"]
                  if (view := api.get(f"{base}/photos/{row['id']}/prelabel").json())["batch"] and view["batch"]["proposals"])
     photo, batch = found["photo"], found["batch"]

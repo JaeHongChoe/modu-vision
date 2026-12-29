@@ -73,6 +73,7 @@ CALLERS = {
         api/v2/routes.py:_project_view
         api/v2/routes.py:_roles
         api/v2/label_pairing.py:_relabel
+        api/v2/pass_holds.py:_make
         api/v2/pass_holds.py:_rename
         api/v2/missed_evidence.py:recorded_label
         api/v2/missed_evidence.py:names_in_use
