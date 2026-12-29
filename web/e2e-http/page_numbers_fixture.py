@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from backend.api.routes_project import _load_project_unfenced
-from backend.api.v2 import model_manifests, store, task_availability
+from backend.api.v2 import model_manifests, store, task_availability, training_options
 from backend.main import create_app
 from backend.tests.model_fixture import write_model
 from backend.tests.stored_result_models import DEFECTS, pictures
@@ -40,7 +40,7 @@ def comparison(directory):
         for key in ids:
             if key not in bad + good:
                 state["photos"][key]["split"] = "train"
-        digest = model_manifests.freeze(project, state, {})
+        digest, split = model_manifests.freeze(project, state, {}), training_options.split_digest(state)
         for number, model in enumerate(COMPARED):
             passed = [] if model == COMPARED[2] else [bad[number]]
             rows = []
@@ -53,13 +53,22 @@ def comparison(directory):
             root = Path(project["models_dir"]) / model
             write_model(root, classes=["OK", "NG"], passGate=dict(cutoff=.6, normalClass="OK"))
             save_scores(root, [["OK", "OK", .99], ["NG", "NG", .99]])
-            store.add_job(state, model, "training", last_state="done", manifestDigest=digest,
+            store.add_job(state, model, "training", last_state="done", manifestDigest=digest, splitDigest=split,
                           splitCounts=dict(train=len(ids) - 10, val=0, test=10), evaluation=dict(
                               split="test", usedForSelection=False, readUpright=True, total=10, correct=10 - len(wrong),
                               predictionRows=rows, mistakes=wrong, evaluatedAt="2026-12-12T00:00:00+00:00",
                               confusion=dict(labels=["OK", "NG"], cells=[[5 - called, called], [len(passed), 5 - len(passed)]])))
     for model in COMPARED:
         record_files(project, model)
+    return pid
+
+
+def designated(directory):
+    """N3 and N4. The first of these models is the operating model, without an inspection."""
+    from backend.tests.test_operating_model import mark_designated
+
+    pid = comparison(directory)
+    mark_designated(directory, pid, COMPARED[0])
     return pid
 
 
@@ -77,7 +86,12 @@ def anomaly(directory):
             defective = place < defects
             high = 0 < place < defects or (split == "val" and place == defects)
             photo = state["photos"][key]
+            before = store.photo_path(project, photo)
             photo.update(split=split, label="defect" if defective else "good")
+            path = store.photo_path(project, photo)  # the folder of a photo is named after its label
+            if path != before:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                before.rename(path)
             rows.append(dict(photoId=key, name=photo["name"], label=photo["label"], split=split, groupKey=None,
                              partId=None, score=.9 if high else .1, polygons=[]))
         state["review_threshold"] = .5
@@ -91,4 +105,4 @@ def anomaly(directory):
 
 
 if __name__ == "__main__":
-    print(json.dumps(dict(id=dict(comparison=comparison, anomaly=anomaly)[sys.argv[2]](sys.argv[1]))))
+    print(json.dumps(dict(id=dict(comparison=comparison, designated=designated, anomaly=anomaly)[sys.argv[2]](sys.argv[1]))))

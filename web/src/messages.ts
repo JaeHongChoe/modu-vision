@@ -4139,12 +4139,7 @@ export const training = {
     compared: number | null,
   ) =>
     `${amongModels(compared)}${sorting ? '오분류는' : '놓친 불량은'} ‘${name}’에서 ${ofDefects(n, defects)}으로 가장 적습니다.`,
-  conclusionSame: (
-    n: number,
-    defects: number | null,
-    sorting: boolean,
-    compared: number | null,
-  ) =>
+  conclusionSame: (n: number, defects: number | null, sorting: boolean, compared: number | null) =>
     `${sorting ? '오분류는' : '놓친 불량은'} ${compared === null ? '모든 모델이' : `이 ${num(compared)}개 모델이 모두`} ${ofDefects(n, defects)}으로 같습니다.`,
   conclusionShared: (
     n: number,

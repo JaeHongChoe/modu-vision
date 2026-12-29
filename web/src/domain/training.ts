@@ -707,7 +707,7 @@ export function listedFigures(item: ModelListItem) {
       missedLocations: null,
       earlierMissed: null,
     };
-  const shown = again || m === test ? 'test' : 'val';
+  const shown = again || m === test ? ('test' as const) : ('val' as const);
   const same =
     !!use &&
     // 평가를 밝히지 않은 답은 평가가 하나뿐일 때만 그 평가의 것이다.

@@ -85,12 +85,9 @@ it('비교표는 양품을 전부 불합격으로 본 모델을 뒤로 보내며
   expect(fewestMarks(ordered, excluded).size).toBe(0);
 });
 
-it(
-  'N1 비교 결론에서 세 번째 모델과 다른 두 모델의 수를 모든 모델의 수라고 쓰지 않는다',
-  () => {
-    expect(comparisonConclusion(ordered, excluded, name, 5)).not.toContain('모든 모델이');
-  },
-);
+it('N1 비교 결론에서 세 번째 모델과 다른 두 모델의 수를 모든 모델의 수라고 쓰지 않는다', () => {
+  expect(comparisonConclusion(ordered, excluded, name, 5)).not.toContain('모든 모델이');
+});
 
 it('양불 검사의 오분류가 0이어도 놓친 불량을 모르면 순위를 매기지 않는다', () => {
   const unknown = [{ ...score('a', null, 1, 4), wrong: 0 }, score('b', 1, 0, 6)];

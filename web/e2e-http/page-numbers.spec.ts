@@ -83,8 +83,7 @@ test('N9 모델 목록의 놓친 불량은 상태를 정한 평가의 불량 장
 test('N3 N4 변화 감지는 이전 모델만 판정한 기간과 지정 전의 집계를 기록이나 모델이 없다고 하지 않는다', async ({
   page,
 }) => {
-  const id = await seeded('comparison');
-  await api(`/projects/${id}/models/job_a1a1a1a1/active`, { reason: '이전 모델 대조' }, 'PUT');
+  const id = await seeded('designated');
   let behind = false;
   await page.route('**/drift?days=30', async (route) => {
     const response = await route.fetch();
