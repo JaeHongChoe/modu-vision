@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { png } from './images';
+import { OPENED } from './opened';
 import { api, backend, fixture, seedDetection, token, trainFast, until } from './site-helpers';
 
 /**
@@ -644,9 +645,9 @@ async function passed(page: Page, run: Run, name: string, absent: string[]) {
   return ['judgement'];
 }
 
-test('라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 더하고, 두 번에 기록한다', async ({
-  page,
-}) => {
+test('라인 확인: 일부만 보았으면 늘 묻는 안내에 그 사유를 더하고, 두 번에 기록한다', {
+  tag: OPENED,
+}, async ({ page }) => {
   const { id } = await api<{ id: string }>('/projects', {
     name: 'e2e 라인에서 본 만큼',
     task: 'classification',

@@ -53,7 +53,8 @@ for (const [width, height] of [
     await shot(page, 'storage');
 
     await page.goto(`/p/${id}/operate`);
-    await expect(page.getByRole('region', { name: '상태', exact: true })).toBeVisible();
+    // 운영 모델이 있는 현황은 operation-reentry.spec.ts가 같은 서버에서 본다.
+    await expect(page.getByText('학습을 마친 모델이 없습니다')).toBeVisible();
     await expect(page.getByText(SENTENCE)).toHaveCount(0);
     await shot(page, 'overview');
   });
