@@ -1,3 +1,4 @@
+import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
@@ -571,7 +572,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
               type="number"
               inputMode="decimal"
               min="0.1"
-              max="50"
+              max="5"
               step={Number.isInteger(missValue * 10) ? '0.1' : 'any'}
               required
               value={miss}
@@ -1806,6 +1807,7 @@ function ReviewPace({
   const [days, setDays] = useState<(typeof PACE_DAYS)[number]>(7);
   const pace = useQuery({
     queryKey: ['access', id, 'review-pace', days],
+    ...periodicRead,
     queryFn: () => {
       const end = new Date();
       const start = new Date(end.getTime() - days * 86_400_000);
@@ -1813,6 +1815,7 @@ function ReviewPace({
       return read(id, start.toISOString(), new Date(end.getTime() + 60_000).toISOString());
     },
   });
+  useRefreshAtMidnight(pace.refetch);
   return (
     <section className="stack" aria-labelledby={field + '-title'}>
       <h3 className="h4" id={field + '-title'}>

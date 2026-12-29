@@ -18,7 +18,7 @@ describe('폴더 고르기', () => {
     expect(folderChoice(LINES, undefined, '3라인 입고').chosen).toBe('3라인 입고');
     expect(folderChoice(['1라인 입고'], undefined, '3라인 입고')).toEqual({
       chosen: '',
-      missing: '',
+      missing: '3라인 입고',
     });
     // 비슷한 이름은 같은 폴더가 아니다
     expect(folderChoice(['3라인 입고 2차'], undefined, '3라인 입고').chosen).toBe('');
@@ -36,7 +36,8 @@ describe('폴더 고르기', () => {
 
 describe('화면에서 처음 고른 폴더', () => {
   function Probe({ options, offerOwn }: { options: string[]; offerOwn?: boolean }) {
-    const { chosen, missing } = useFolderChoice(options, offerOwn);
+    const marks = Object.fromEntries(options.map((name) => [name, 'registered']));
+    const { chosen, missing } = useFolderChoice(options, offerOwn, marks);
     return <>{`[${chosen}|${missing}]`}</>;
   }
   const first = (
@@ -51,6 +52,7 @@ describe('화면에서 처음 고른 폴더', () => {
       id: 'r1',
       folder,
       ownOutput,
+      ownOutputMark: 'registered',
     } as InspectionRun);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
@@ -69,7 +71,7 @@ describe('화면에서 처음 고른 폴더', () => {
 
   it('검사 화면에서는 그 검사의 입력 폴더에 등록한 복사 폴더이거나 비어 있다', () => {
     expect(first('r1', '3라인 입고')).toBe('[3라인 입고|]');
-    expect(first('r1', '3라인 입고', ['1라인 입고', '2라인 입고'])).toBe('[|]');
+    expect(first('r1', '3라인 입고', ['1라인 입고', '2라인 입고'])).toBe('[|3라인 입고]');
     expect(first('r1', '3라인 입고', LINES, false)).toBe('[|]');
     // 올린 사진의 검사에는 입력 폴더가 없다
     expect(first('r1', null)).toBe('[|]');

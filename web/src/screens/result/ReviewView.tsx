@@ -1,3 +1,4 @@
+import { useResultBasis } from './useResultBasis';
 import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { JudgeError } from './JudgeError';
 import { AskLabelButton, RequestNote, useCanAsk, useLabelRequests } from '../access/LabelRequest';
@@ -134,6 +135,12 @@ export function ReviewView({ project, results: R }: ReviewProps) {
   // 놓친 불량: 검출은 사진마다 센 놓친 박스 수, 양품/불량 분류는 불량을 양품으로 본 사진 수.
   // 양품 이름표가 아직 없으면 오판정을 가를 수 없으므로 자동 합격 근거의 놓친 불량 수를 쓴다(첫 문장의 미검과 같은 검증).
   // 검출은 서버의 검증 재현율(정답 박스 기준)이 있으면 그 놓친 수를 쓴다 (오판정 사진 목록은 일부만 온다).
+  const basis = useResultBasis(project, {
+    split: R.evaluationFacts?.split ?? R.cohort ?? R.detection?.split ?? R.dense?.split,
+    total: R.evaluationFacts?.total ?? R.tally?.total ?? R.detection?.totalPhotos,
+    classification: project.task === 'goodbad' || project.task === 'kinds',
+    sorting,
+  });
   const legacyMissedDefects = R.dense?.object
     ? R.dense.object.total - R.dense.object.hit
     : R.detection
@@ -207,6 +214,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
             {R.headline.highlight}
             {R.headline.after}
           </PageHeading>
+          {basis && <p className="small muted">{basis}</p>}
           {model?.trainingOptions?.temperatureAtBound === true && (
             <p role="note">{M.temperatureAtBound}</p>
           )}

@@ -118,6 +118,10 @@
   flex-direction: column;
   gap: var(--s-1);
 }
+.run-counts .run-amount {
+  order: -1;
+  font-size: var(--fs-sm);
+}
 .run-counts b {
   font-size: var(--fs-num);
   font-variant-numeric: tabular-nums;

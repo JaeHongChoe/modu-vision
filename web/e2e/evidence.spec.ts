@@ -184,7 +184,7 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
     /검사 당시 이 때문에 재검으로 보낸 사진은 [0-9,]+장입니다/,
   );
   // 순서를 만든 값이 열로 보인다
-  await expect(page.locator('table.run-table thead')).toContainText('불량 가능성');
+  await expect(page.locator('table.run-table thead')).toContainText('확인 우선순위');
   // 점수가 없는 사진(처리 실패)이 먼저이고 사람이 꼭 본다고 말한다. 그다음은 불량 가능성 높음부터
   await expect(page.locator('table.run-table tbody tr').first()).toContainText('점수 없음');
   await expect(page.locator('table.run-table tbody')).toContainText('높음');
@@ -197,7 +197,7 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
   await expect(page.locator('.review .order-note')).toContainText('불량 가능성이 높은 순서');
   await expect(page.locator('.review .order-note')).not.toContainText('보류하는 동안');
   await expect(page.locator('.review .held-note')).toBeVisible();
-  await expect(page.locator('.review-side .suspicion')).toBeVisible();
+  await expect(page.locator('.review-side .suspicion')).toContainText('확인 우선순위');
   // 한 장씩 확인에서는 집계 카드를 두지 않는다
   await expect(page.locator('.run-counts')).toHaveCount(0);
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();

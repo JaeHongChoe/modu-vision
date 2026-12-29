@@ -441,3 +441,103 @@ def test_preview_bytes_evict_the_oldest_before_eight(item, monkeypatch):
     newest = item.preview()
     assert first["inputs"]["previewId"] not in sheets._previews
     assert newest["inputs"]["previewId"] in sheets._previews
+
+
+class Queue:
+    """Questions about sheets whose readings wait until they are let go. ``read``: what was read, in order."""
+
+    def __init__(self, item):
+        self.item, self.read, self.gate, self.begun = item, [], threading.Event(), threading.Event()
+
+    def ask(self, project, question, wait=0):
+        def make(identifier, progress):
+            self.read.append((project, question))
+            self.begun.set()
+            assert self.gate.wait(20)
+            return dict(project=project, question=question)
+        return jobs.sheet(dict(self.item.project, id=project), (project, question), make, wait)
+
+    def job(self, answer):
+        import json
+        return json.loads(answer.body)["id"]
+
+    def end(self):
+        self.gate.set()
+        until = time.monotonic() + 20
+        while any(key[0] == "sheet" for key in list(jobs._shared)) and time.monotonic() < until:
+            time.sleep(.02)
+
+
+@pytest.fixture
+def queue(item):  # noqa: F811
+    made = Queue(item)
+    yield made
+    made.end()
+
+
+def test_a_project_has_one_reading_and_one_that_waits_and_the_turns_alternate(queue):
+    first = queue.ask("a", 0)
+    assert queue.begun.wait(10)
+    answers = [queue.ask("a", number) for number in range(1, 6)]
+    others = [queue.ask(name, 0) for name in ("b", "c")]
+    assert {answer.status_code for answer in (first, *answers, *others)} == {202}
+    assert len(jobs._waiting_sheets) == 3
+    queue.end()
+    # The last question of a has waited longer than those of b and c, and a had its turn already.
+    assert queue.read == [("a", 0), ("b", 0), ("c", 0), ("a", 5)]
+    states = [jobs.status(queue.item.project, queue.job(answer)) for answer in (first, *answers)]
+    assert [state["state"] for state in states] == ["done", *["failed"] * 4, "done"]
+    assert {state["code"] for state in states[1:5]} == {"evaluation_sheet_replaced"}
+    assert all("나중에 요청한 평가표를 먼저 계산합니다" in state["error"] for state in states[1:5])
+
+
+def test_whoever_waits_for_the_answer_itself_learns_of_it_at_once(queue):
+    queue.ask("a", 0)
+    assert queue.begun.wait(10)
+    with ThreadPoolExecutor(2) as pool:
+        page, program = pool.submit(queue.ask, "a", 1, 15), None
+        while not jobs._waiting_sheets:
+            time.sleep(.01)
+        program = pool.submit(queue.ask, "a", 2, None)
+        assert page.result(5).status_code == 202   # it gave way: its job says so
+        while next(iter(jobs._waiting_sheets.values()))[0].shared[1] != ("a", 2):
+            time.sleep(.01)
+        queue.ask("a", 3)
+        with pytest.raises(jobs.Replaced) as told:   # no caller goes on without the numbers
+            program.result(5)
+    assert told.value.code == "evaluation_sheet_replaced"
+
+
+def test_the_same_question_is_never_replaced_by_itself(queue):
+    queue.ask("a", 0)
+    assert queue.begun.wait(10)
+    assert queue.job(queue.ask("a", 1)) == queue.job(queue.ask("a", 1))
+    queue.end()
+    assert queue.read == [("a", 0), ("a", 1)]
+
+
+def test_a_sheet_is_saved_while_previews_push_each_other_away(item, queue):  # noqa: F811
+    item.add("NG")
+    sheet = item.preview()
+    queue.ask(item.project["id"], 0)
+    assert queue.begun.wait(10)
+    for number in range(1, 4):
+        queue.ask(item.project["id"], number)
+    saved = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=sheet["inputs"]))
+    assert saved.status_code == 201, saved.text
+    assert {key: saved.json()[key] for key in sheet} == sheet
+
+
+def test_a_receipt_that_cannot_be_written_keeps_nobody_waiting(queue, monkeypatch):
+    queue.ask("a", 0)
+    assert queue.begun.wait(10)
+    with ThreadPoolExecutor(1) as pool:
+        page = pool.submit(queue.ask, "a", 1, 15)
+        while not jobs._waiting_sheets:
+            time.sleep(.01)
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "_write", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+            with pytest.raises(OSError):   # its own receipt cannot be written either
+                queue.ask("a", 2)
+            with pytest.raises(jobs.Replaced):
+                page.result(5)

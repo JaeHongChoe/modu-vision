@@ -822,6 +822,7 @@ def main():
     for name, folder in [('VISION_AI_STUDIO_USER_DATA_DIR', 'state'), ('MODU_FLOW_TEMPLATE_DIR', 'flows'),
                          ('MODU_SPLIT_MANIFEST_DIR', 'splits'), ('MODU_THUMBNAIL_CACHE_DIR', 'thumbs')]:
         os.environ[name] = str(data / folder)
+    from backend import data_names
     from backend.team_restore import BINDING, data_lock, migrate, old_root, write_json
 
     if args.command == "init":
@@ -835,6 +836,8 @@ def main():
             parser.error("계정 저장소를 찾을 수 없습니다. 설치할 때 사용한 데이터 폴더를 확인하십시오.")
     try:
         with data_lock(data):
+            if args.command in ("init", "reset-admin-password"):   # run by the administrator, outside the service's isolation
+                data_names.own_store(data, "accounts/accounts.sqlite")
             if args.command == "reset-admin-password":
                 reset_administrator(data, args.admin)
                 return

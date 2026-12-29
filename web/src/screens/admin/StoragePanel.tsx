@@ -92,6 +92,7 @@ export function StoragePanel() {
             <DiskCard
               server
               report={server.data}
+              afterUpgrade={server.data.afterUpgrade}
               unavailable={server.data.unavailableProjects}
               asked={copies.data?.items.reduce(
                 (sum, { question }) =>
@@ -209,12 +210,14 @@ function ProjectStorage({
 function DiskCard({
   report,
   server = false,
+  afterUpgrade,
   unavailable = 0,
   asked = 0,
   retry,
 }: {
   report: DiskReport;
   server?: boolean;
+  afterUpgrade?: string | null;
   unavailable?: number;
   /** 확인을 기다리느라 지우지 못한 사본의 수 */
   asked?: number;
@@ -256,6 +259,7 @@ function DiskCard({
       {lowSpace && (
         <div role="alert" className="prelabel-note warn stack-sm">
           <p>{M.nearlyFull(free, minimum)}</p>
+          {afterUpgrade && <p>{afterUpgrade}</p>}
           {asked > 0 && (
             <p>
               {copyReports.lowSpace(asked)}{' '}

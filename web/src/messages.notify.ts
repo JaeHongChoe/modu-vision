@@ -2,6 +2,8 @@
  * 메일 통보와 사내 계정 로그인(OIDC)의 문구. 어조와 용어는 messages.ts의 용어집을 따른다.
  * 운영 알림의 이름은 messages.operation.ts의 deliveryFailures.types와 같게 쓴다.
  */
+import type { RetryingAlert } from './api/generated';
+import { overview } from './messages.operation';
 import type { MailAttempt } from './api/alertMail';
 import { particle } from './domain/josa';
 import { num } from './domain/num';
@@ -39,9 +41,16 @@ export function coverageLines(value: MailAttempt['coverage']): string[] {
   return lines;
 }
 
+// 서버의 운영 알림이 추가되면 통보 이력의 번역도 있어야 한다.
+const alertNames: Record<NonNullable<RetryingAlert['type']>, string> = overview.deliveryFailures
+  .types;
+const { line_pass_withdrawn: lineAlert, ...projectAlerts } = alertNames;
+export const lineMail = `라인에 합격으로 답한 뒤에는 ‘${lineAlert}’도 메일로 알립니다.`;
+
 export const mail = {
   title: '통보(메일)',
-  lead: '자동 불합격 중지, 검사 입력 중지, 카메라 멈춤 의심, 예약 백업 실패·기한 초과, 저장 공간 부족, 운영 모델 지정 해제, 현장 판정 변화 감지를 메일로 보냅니다. 판정 결과는 메일로 보내지 않습니다.',
+  lead: `메일로 보내는 운영 알림은 다음과 같습니다. 판정 결과는 보내지 않습니다.`,
+  kinds: Object.values(projectAlerts).join(' · '),
   serverTitle: '메일 중계 서버',
   serverNote: '메일 중계 서버는 설치 관리자가 서비스 환경에서 정합니다.',
   serverMissing:
@@ -119,28 +128,7 @@ export const mail = {
   attemptNo: '전송',
   attemptResult: '결과',
   attemptLabel: (id: number, n: number) => `#${id} · ${n}번째 시도`,
-  types: {
-    input_stopped: '검사 입력 중지',
-    frozen_camera: '카메라 멈춤 의심',
-    backup_failed: '예약 백업 실패',
-    backup_overdue: '백업 기한 초과',
-    low_disk_space: '저장 공간 부족',
-    daily_rejections: '오늘 검사 불합격 비율 높음',
-    inspection_on_cpu: '검사 판정 장치 변경',
-    certificate_ending: '서버 인증서 만료',
-    designation_removed: '운영 모델 지정 해제',
-    model_files_changed: '운영 모델 파일 변경',
-    drift_alert: '현장 판정 변화 감지',
-    drift_watch: '사진 변화 감지',
-    reject_suspended: '자동 불합격 중지',
-    pass_copy_missing: '거둔 합격의 사본 없음',
-    line_pass_withdrawn: '라인 합격의 근거 판정 변경',
-    passes_changed: '여러 기록의 합격 변경',
-    copies_confirm: '검사 사본 정리 확인 필요',
-    copies_not_written: '검사 사본 저장 대기',
-    backups_unreadable: '최근 백업을 읽을 수 없음',
-    test: '시험 메일',
-  } as Record<string, string>,
+  types: { ...alertNames, test: '시험 메일' } as Record<string, string>,
   coverage: (value: MailAttempt['coverage']) => coverageLines(value).join(' · '),
   reviewRefused: (n: number) => `거절한 주소 ${num(n)}개 보기`,
   routeChanged: '주소 설정이 바뀌었습니다.',

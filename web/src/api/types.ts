@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
 import type { EvaluationSheetsApi } from './evaluationSheets';
@@ -362,7 +363,7 @@ export interface DetectionDataset {
    * 나머지는 배경에서 받는다. fresh는 이번에 받은 앞쪽 사진 수이고 그 뒤는 직전에 받아 둔 사진이다(다시 읽는 동안
    * 목록이 줄었다 늘지 않게). total은 서버가 센 전체 사진 수.
    */
-  more?: { cursor: string; total: number; fresh: number };
+  more?: PhotoProgress;
 }
 
 /** 영역 분할: 사진마다 결함 영역을 칠한 마스크가 있다. 마스크 좌표는 원본 픽셀이다. */
@@ -380,13 +381,30 @@ export interface SegmentationDataset {
    * 나머지는 배경에서 받는다. fresh는 이번에 받은 앞쪽 사진 수이고 그 뒤는 직전에 받아 둔 사진이다(다시 읽는 동안
    * 목록이 줄었다 늘지 않게). total은 서버가 센 전체 사진 수.
    */
-  more?: { cursor: string; total: number; fresh: number };
+  more?: PhotoProgress;
 }
 
-export type Dataset = ClassificationDataset | DetectionDataset | SegmentationDataset;
+export interface PhotoProgress {
+  cursor: string;
+  total: number;
+  fresh: number;
+  /** 번호로 먼저 받은 사진의 전체 목록 번호 (1부터). */
+  ahead?: Record<string, number>;
+  /** 사진 수가 바뀌어 다시 찾을 사진의 마지막 번호. 수신 장수에는 넣지 않는다. */
+  previous?: Record<string, number>;
+  /** 삭제된 기준 사진을 빼고 뒤쪽 목록까지 이미 합쳤다. */
+  restarted?: boolean;
+}
+
+export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDataset) & {
+  photoRevision?: string;
+};
 
 /** 검출·분할 사진 한 쪽과 그다음 쪽의 커서 (마지막 쪽이면 null) */
 export interface DatasetPage {
+  /** 이어 받던 기준 사진이 삭제되어 서버 첫 쪽부터 다시 읽었다. */
+  restarted?: boolean;
+  total?: number;
   dataset: DetectionDataset | SegmentationDataset;
   next: string | null;
 }
@@ -787,6 +805,7 @@ export interface Results {
   /** 검출: 믿을 수 있는 것·믿기 어려운 것·다음 할 일 하나 (domain/denseReading.ts) */
   dense?: DenseReading;
   detection?: {
+    totalPhotos?: number;
     split?: 'val' | 'test';
     currentLabels?: boolean;
     sortingSummary?: string;
@@ -1005,6 +1024,7 @@ export interface EvaluationApi {
     modelId: string,
     onWait?: (stage: EvaluationStage) => void,
     expectedRegionRevision?: number,
+    key?: string,
   ): Promise<Reevaluation>;
 }
 
@@ -1093,7 +1113,7 @@ export interface Api {
     first: (projects: ProjectSummary[]) => void;
   }): Promise<ProjectSummary[]>;
   getSampleInfo(): Promise<SampleInfo>;
-  createProject(input: CreateProjectInput): Promise<Project>;
+  createProject(input: CreateProjectInput, key?: string): Promise<Project>;
   createSampleProject(): Promise<Project>;
   getProject(id: string): Promise<Project>;
   /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
@@ -1116,6 +1136,7 @@ export interface Api {
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 
+  getPhotoRevision?(projectId: string): Promise<string | null>;
   getDataset(projectId: string, targetPhoto?: string): Promise<Dataset>;
   /** 읽기 전용 목록과 검사 영역에서는 사진 전체를 등록 순서로 넘긴다. */
   getPhotoPage?(
@@ -1126,7 +1147,7 @@ export interface Api {
   /**
    * 검출·분할 사진의 다음 쪽 (getDataset이 more를 준 경우에만). 돌려준 dataset에는 그 쪽의 사진만 있다.
    */
-  getDatasetMore?(projectId: string, cursor: string): Promise<DatasetPage>;
+  getDatasetMore?(projectId: string, cursor: string, limit?: number): Promise<DatasetPage>;
   /** 실패하면 ApiError('import-failed', …, details) */
   importPhotos(projectId: string, input: ImportInput): Promise<ImportResult>;
   /**
@@ -1169,7 +1190,7 @@ export interface Api {
   getTrainingPlan(projectId: string, speed: Speed): Promise<TrainingPlan>;
   /** 사람이 시작한 학습의 기록 (최근 것부터). 서버가 주지 않으면 없다 */
   getTrainingHistory?(projectId: string, limit?: number, before?: string): Promise<TrainingRun[]>;
-  startTraining(projectId: string, options: TrainingOptions): Promise<TrainingJob>;
+  startTraining(projectId: string, options: TrainingOptions, key?: string): Promise<TrainingJob>;
   getTrainingJob(jobId: string): Promise<TrainingJob>;
   watchTrainingJob(
     jobId: string,
@@ -1335,6 +1356,7 @@ export interface Api {
     projectId: string,
     source: InspectionSource,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
   listInspections(
     projectId: string,

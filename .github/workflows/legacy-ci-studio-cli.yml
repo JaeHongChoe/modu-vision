@@ -1,11 +1,7 @@
-name: Studio CLI CPU checks
+# Manual checks for the retired desktop application only.
+name: Legacy - Studio CLI CPU checks
 
-# Additive CLI coverage runs on every contribution update independently of
-# related-test selection and the preserved full source qualification (ci.yml).
 "on":
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

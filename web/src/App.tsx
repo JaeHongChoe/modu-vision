@@ -208,7 +208,8 @@ function Shell() {
               insideOperation={current === 'operate' && pathname !== `/p/${projectId}/operate`}
               reached={reached}
               trainingRunning={running}
-              dataReady={dataReady}
+              dataReady={current !== 'train' || dataReady}
+              photoCount={project?.photoCount}
               hasProject={projectId !== undefined}
               noOperate={noOperate}
               noTrain={noTrain}

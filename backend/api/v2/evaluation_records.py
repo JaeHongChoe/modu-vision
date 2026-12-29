@@ -308,6 +308,8 @@ def _read_one(did, record, state, stops, modes, directory):
         raise ValueError("The record cannot support this evaluation")
     assignment = _assignment(record)
     item = {name: record.get(name) for name in KEPT}
+    if record.get("rejectSample") and item.get("modelVerdict") == "REVIEW":
+        item["modelVerdict"] = "NG"
     item["decisionId"] = did
     item["criterion"] = criterion_of(record.get("policy"))
     item["moment"] = instant(record.get("time"))

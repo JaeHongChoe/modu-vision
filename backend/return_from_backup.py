@@ -26,7 +26,7 @@ import sys
 import tarfile
 import tempfile
 
-from backend import product_version, service_environment, site_time, team_restore, upgrade_changes, upgrade_return
+from backend import data_names, product_version, service_environment, site_time, team_restore, upgrade_changes, upgrade_return
 from backend.backup_schedule import UPGRADE_NAME
 from backend.key_material import belong_together, certificate
 
@@ -199,6 +199,7 @@ def prepare(data, checkout, name, tools, keep_certificate=False):
         raise ValueError("업그레이드할 때 만든 되돌리기용 사본이 있습니다. --from-backup 없이 되돌리십시오. 백업으로 되돌리려면 먼저 "
                          "--discard-previous로 사본을 지우십시오.")
     upgrade_return.refuse_mounts(data)
+    upgrade_return.refuse_foreign(data)
     manifest, members, size = read_archive(archive)
     installed = upgrade_return._git(checkout, "rev-parse", "HEAD")
     previous = previous_release(checkout, name, manifest)
@@ -223,7 +224,7 @@ def prepare(data, checkout, name, tools, keep_certificate=False):
         code.mkdir(mode=0o700)
         kept.mkdir(mode=0o700)
         told = _fill(data, kept / "data", archive, manifest, names, pairs)
-        (kept / upgrade_return.LINKS).touch()
+        data_names.write(data, Path(upgrade_return.KEPT) / upgrade_return.LINKS, b"")
         # The exchange replaces no runtime, deploy/install of the earlier release does. This one runs the tools meanwhile.
         with (code / upgrade_return.LINKS).open("w", encoding="utf-8") as links:
             upgrade_return._keep_tree(checkout / ".team-backend", code / ".team-backend", checkout, links, runtime=True)

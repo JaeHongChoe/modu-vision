@@ -213,7 +213,8 @@ export function createHttpSetup(http: Http): SetupApi {
         expectedDaysSource: seen?.source,
       }),
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
-    runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
+    runUpgradeCheck: () =>
+      http.create<UpgradeReadiness>('업그레이드 사전 점검이', '/server/upgrade-readiness/check'),
     getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
     confirmCopyRemoval: (password, name, count) =>
       json<CopyReports>('/server/copy-reports/confirm', 'POST', { password, name, count }),

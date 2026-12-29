@@ -1,7 +1,7 @@
 """What was on the person's screen when they confirmed a photo, as the page measured it.
 
-It is stored with the action, beside ``visibleMs``, and never changed afterwards. It decides nothing: no verdict, no
-refusal and no notice reads it. The page is its only source, so it says what a browser reported and proves nothing.
+It is stored with the action, beside ``visibleMs``, and never changed afterwards. It decides nothing: no verdict or refusal reads it.
+Reports and daily totals describe the display of photos whose pass still stands. The page is its only source, so it says what a browser reported and proves nothing.
 Every key may be missing (a page that could not measure it, an API client). So that the record of one decision stays
 small, values with an unknown key, a number outside its bounds or a longer list are dropped as a whole: the decision is
 stored without them, a reject as well as a pass, and the log says that it happened (``fitting``).
@@ -59,3 +59,23 @@ def fitting(value, check):
 # The type of the field in a request. It is left out of the schema the assistant reads: only a page can say what was on
 # a screen, and a request of the assistant that names it is refused (``decision_preview.request_decision``).
 Hidden = Annotated[SkipJsonSchema[Seen | None], WrapValidator(fitting)]
+
+
+class PassViews(BaseModel):
+    """One call per current human pass. Missing measurements never imply that the photo was too small."""
+
+    withoutEnlargement: int = 0
+    unknownScale: int = 0
+
+    def count(self, action):
+        seen = action.get("seen") if isinstance(action, dict) else None
+        scale = seen.get("neededScale") if isinstance(seen, dict) else None
+        if type(scale) not in (int, float) or not 0 < scale <= 100_000:
+            self.unknownScale += 1
+        elif seen.get("passWithoutEnlargement") is True:
+            self.withoutEnlargement += 1
+
+    def lines(self):
+        return [f"{label} {count:,}장" for label, count in (
+            ("확대 없이 합격", self.withoutEnlargement), ("필요한 배율을 알 수 없음", self.unknownScale)
+        ) if count]

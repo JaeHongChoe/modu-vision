@@ -1,3 +1,4 @@
+import { creationRequests } from '../useOnePress';
 import type { EvaluationPending, JobResponse } from '../generated';
 import { askPhotosAgain } from '../photoAsk';
 import { record as R } from '../../messages.record';
@@ -170,6 +171,14 @@ export function filenameOf(headers: Headers, fallback: string): string {
 }
 
 export class Http {
+  readonly admission = creationRequests();
+
+  create<T>(subject: string, path: string, body?: unknown): Promise<T> {
+    return this.admission(subject, path, body, (key) =>
+      this.post<T>(path, body, { 'Idempotency-Key': key }),
+    );
+  }
+
   private readonly base: string;
   private readonly doFetch: Fetch;
   private readonly pollMs: number;
@@ -283,12 +292,18 @@ export class Http {
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */
-  async postWithStatus<T>(path: string, body?: unknown): Promise<{ status: number; data: T }> {
+  async postWithStatus<T>(
+    path: string,
+    body?: unknown,
+    key?: string,
+  ): Promise<{ status: number; data: T }> {
     const res = await this.send(path, {
       method: 'POST',
-      ...(body === undefined
-        ? {}
-        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      headers: {
+        ...(key ? { 'Idempotency-Key': key } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: JSON.stringify(body),
     });
     return { status: res.status, data: (await res.json()) as T };
   }
@@ -457,8 +472,10 @@ export class Http {
         } catch {
           /* JSON이 아님 */
         }
-        if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
-        else {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (body == null) reject(new ApiError('unreachable', common.serverUnreachable));
+          else resolve(body as T);
+        } else {
           const b = (body ?? {}) as {
             code?: string;
             message?: string;

@@ -25,17 +25,19 @@ import re
 import tarfile
 import zlib
 
-from backend.team_restore import BACKUP_STATUS, backup_history, read_backup_metadata, write_json
+from backend import data_names
+from backend.team_restore import BACKUP_STATUS, backup_history, read_backup_metadata
 
 NAME = re.compile(r"\d{8}T\d{15}Z\.tar\.gz")
 ORDER = "order.json"
 SUCCESSES = "successes.json"
 DAMAGED = "damaged.json"
+PLACE = Path("backups") / "scheduled"
 
 
-def _recorded(folder):
+def _recorded(root):
     try:
-        value = json.loads((folder / ORDER).read_bytes())
+        value = json.loads(data_names.read(root, PLACE / ORDER))
     except (OSError, ValueError, RecursionError):
         return []
     return [name for name in value if isinstance(name, str)] if isinstance(value, list) else []
@@ -46,7 +48,7 @@ def successes(root):
     in backups/scheduled/successes.json, because the history holds only the last 50 attempts."""
     root = Path(root)
     try:
-        value = json.loads((root / "backups" / "scheduled" / SUCCESSES).read_bytes())
+        value = json.loads(data_names.read(root, PLACE / SUCCESSES))
     except (OSError, ValueError, RecursionError):
         value = None
     known = dict(value) if isinstance(value, dict) else {}
@@ -72,7 +74,7 @@ def _stamp(path):
 
 def _damaged(root):
     try:
-        value = json.loads((Path(root) / "backups" / "scheduled" / DAMAGED).read_bytes())
+        value = json.loads(data_names.read(root, PLACE / DAMAGED))
     except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
@@ -157,9 +159,8 @@ def _name_damaged(root, folder, names, paths):
         except OSError:
             pass   # a person removed it
     if set(found) - before:
-        write_json(Path(root) / "backups" / "scheduled" / DAMAGED,
-                   {**{name: stamp for name, stamp in _damaged(root).items() if name in before or name not in names}, **found},
-                   durable=True)
+        data_names.write_json(root, PLACE / DAMAGED, {
+            **{name: stamp for name, stamp in _damaged(root).items() if name in before or name not in names}, **found})
 
 
 def success_order(root, made):
@@ -167,7 +168,7 @@ def success_order(root, made):
     folder = Path(root) / "backups" / "scheduled"
     present = {path.name for path in folder.iterdir()
                if NAME.fullmatch(path.name) and not path.is_symlink() and path.is_file()}
-    before = _recorded(folder)
+    before = _recorded(root)
     since = [row.get("archive") for row in backup_history(Path(root))
              if row.get("result") == "succeeded" and row.get("kind") == "scheduled"]
     # Of the unrecorded ones, a name later than the backup just made dates from before the clock was corrected.
@@ -191,9 +192,9 @@ def rotate(root, keep, made):
         known.setdefault(made, None)
     expired = proven(root, folder, order, keep, known, held)
     if order or (folder / ORDER).exists():
-        write_json(folder / ORDER, [name for name in order if name not in expired], durable=True)
+        data_names.write_json(root, PLACE / ORDER, [name for name in order if name not in expired])
         there = {name: size for name, size in known.items() if name in order or (root / "backups" / name).is_file()}
-        write_json(folder / SUCCESSES, there, durable=True)
+        data_names.write_json(root, PLACE / SUCCESSES, there)
     for name in expired:
-        (folder / name).unlink(missing_ok=True)
+        data_names.remove(root, PLACE / name)
     return expired

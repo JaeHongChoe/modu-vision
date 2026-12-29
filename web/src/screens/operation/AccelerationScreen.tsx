@@ -217,7 +217,10 @@ function Body({
                   {X.runtimes.name.reference}
                   <span className="accel-sub">{X.runtimes.kind.reference}</span>
                 </th>
-                <td>{X.device(view.referenceDevice)}</td>
+                <td>
+                  {view.inspection?.since && '시작 설정 · '}
+                  {X.device(view.referenceDevice)}
+                </td>
                 <td>
                   <span className="pill quiet">{X.runtimes.referenceState}</span>
                 </td>
@@ -359,7 +362,10 @@ function Current({
       </div>
       <p>
         <b>{X.runtimes.name.reference}</b>
-        <span className="muted"> · {X.device(view.referenceDevice)}</span>
+        <span className="muted">
+          {' · '}
+          {view.inspection?.since ? 'CPU' : X.device(view.referenceDevice)}
+        </span>
         <br />
         {X.current.referenceBody}
       </p>

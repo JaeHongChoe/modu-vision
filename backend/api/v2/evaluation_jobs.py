@@ -17,6 +17,7 @@ from concurrent import futures
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from contextlib import closing, contextmanager
 import contextvars
+import itertools
 import json
 import logging
 import sqlite3
@@ -26,6 +27,7 @@ from typing import Literal
 import uuid
 
 from fastapi.responses import JSONResponse
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from . import record_wait
@@ -34,7 +36,7 @@ from .approval_revision import previewing
 from .errors import ApiV2Error, NotKnownYet, not_found
 
 
-class EvaluationPending(BaseModel):
+class EvaluationPending(Receipt):
     id: str
     projectId: str
     kind: Literal["comparison","reevaluation","results","sheet"]
@@ -54,10 +56,43 @@ def _write(project, payload):
         db.execute("CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, body TEXT)")
         db.execute("INSERT OR REPLACE INTO receipts VALUES(?,?)",
                    (payload["id"], json.dumps(dict(payload, instance=_instance))))
+        # REPLACE assigns a fresh rowid on completion. Keep the latest 200 and all live work.
+        db.execute("""DELETE FROM receipts WHERE rowid NOT IN
+                      (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 200)
+                      AND CASE WHEN json_valid(CAST(body AS blob)) THEN
+                          json_extract(body, '$.state') != 'running' OR json_extract(body, '$.instance') != ?
+                      ELSE 1 END""", (_instance,))
         db.commit()
 
 
-def status(project, jid):
+def comparison(request, project, kind, inputs, begin):
+    from . import one_press
+    fields = one_press.stamp(request, kind, inputs)
+    if not fields:
+        return begin(None)
+    with one_press.admission(fields["requestDigest"]):
+        receipt = (fields["requestDigest"], fields["inputDigest"])
+        saved = previous(project, *receipt)
+        return saved if saved is not None else begin(receipt)
+
+
+def previous(project, number, fingerprint):
+    from . import one_press
+    try:
+        view = status(project, "eval_" + number[:32], internal=True)
+    except ApiV2Error as exc:
+        if exc.status == 404:
+            return None
+        raise
+    one_press.check(view.pop("inputDigest", None), fingerprint)
+    if view["state"] == "done":
+        return dict(view["result"], idempotentReplay=True)
+    return JSONResponse(status_code=202, content=dict(
+        id=view["id"], projectId=view["projectId"], kind=view["kind"], state="running",
+        stage="waiting", idempotentReplay=True))
+
+
+def status(project, jid, *, internal=False):
     path = store.v2_dir(project) / "evaluation-jobs.sqlite"
     if not path.is_file():
         raise not_found("작업")
@@ -66,6 +101,8 @@ def status(project, jid):
     if not row:
         raise not_found("작업")
     view = json.loads(row[0])
+    if not internal:
+        view.pop("inputDigest", None)
     if view.pop("instance") != _instance and view["state"] == "running":
         view.update(state="failed", stage="failed", error="서버가 다시 시작되었습니다.")
     elif view["state"] == "running" and view["kind"] == "sheet":
@@ -79,6 +116,10 @@ def status(project, jid):
     return view
 
 
+class Replaced(ApiV2Error):
+    """A question about a sheet that gave way to a newer one of the same project."""
+
+
 class _Work:
     """One evaluation. It gets a receipt as soon as someone stops waiting for it."""
 
@@ -87,6 +128,15 @@ class _Work:
         self.future, self.guard, self.polling = Future(), threading.Lock(), False
         self.view = dict(id="eval_" + uuid.uuid4().hex, projectId=project["id"], kind=kind,
                          state="running", stage="waiting")
+
+        self.fingerprint = None
+
+    def _save(self, view):
+        if self.fingerprint:
+            view = dict(view, inputDigest=self.fingerprint)
+        if isinstance(view.get("result"), BaseModel):
+            view = dict(view, result=view["result"].model_dump(mode="json"))
+        _write(self.project, view)
 
     def __call__(self, fn, args):
         # The context is a copy of the one that asked: this is neither its page nor its preview of the assistant.
@@ -99,13 +149,13 @@ class _Work:
             with self.guard:
                 self.view["stage"] = "evaluating"
                 if self.polling:
-                    _write(self.project, self.view)
+                    self._save(self.view)
             with model_manifests.pin(self.project):
                 result = fn(*args)
             self._leave(None)
             with self.guard:
-                if self.polling:
-                    _write(self.project, dict(self.view, state="done", stage="done", result=result))
+                if self.polling or self.fingerprint:
+                    self._save(dict(self.view, state="done", stage="done", result=result))
                 self.future.set_result(result)
         except Exception as exc:
             if self.view["kind"] != "sheet" or not isinstance(exc, ApiV2Error):
@@ -114,7 +164,7 @@ class _Work:
             with self.guard:
                 try:
                     if self.polling:
-                        _write(self.project, dict(self.view, state="failed", stage="failed",
+                        self._save(dict(self.view, state="failed", stage="failed",
                                code=getattr(exc,"code","evaluation_failed"),
                                error=getattr(exc,"message","평가에 실패했습니다.")))
                 finally:
@@ -133,16 +183,34 @@ class _Work:
 
     def answer(self, wait):
         try:
-            return self.future.result(timeout=wait)
-        except TimeoutError:
-            with self.guard:
-                if self.future.done():
-                    return self.future.result()
-                return self._receipt()
+            try:
+                return self.future.result(timeout=wait)
+            except TimeoutError:
+                with self.guard:
+                    if self.future.done():
+                        return self.future.result()
+                    return self._receipt()
+        except Replaced:
+            if wait is None or not self.polling:
+                raise
+            return JSONResponse(status_code=202, content=dict(self.view))   # the job says why it ended (``status``)
+
+    def give_way(self):
+        """A newer question of the project took its place before it began. Nothing was read for it."""
+        error = Replaced(409, "evaluation_sheet_replaced", "같은 프로젝트에서 나중에 요청한 평가표를 먼저 계산합니다. "
+                                                           "잠시 후 다시 요청하십시오.")
+        with self.guard:
+            try:
+                _write(self.project, dict(self.view, state="failed", stage="failed", code=error.code, error=error.message))
+                self.polling = True
+            except (OSError, sqlite3.Error):
+                logging.getLogger(__name__).exception("Evaluation %s has no receipt", self.view["id"])
+            finally:
+                self.future.set_exception(error)
 
     def _receipt(self):
         if not self.polling:
-            _write(self.project, self.view)
+            self._save(self.view)
             self.polling = True
         return JSONResponse(status_code=202, content=dict(self.view))
 
@@ -150,7 +218,7 @@ class _Work:
         """The job as an answer, also when it ended meanwhile: whoever gets it asks again."""
         with self.guard:
             if self.future.done() and not self.polling:
-                _write(self.project, dict(self.view, state="done", stage="done", result={}))
+                self._save(dict(self.view, state="done", stage="done", result={}))
                 return JSONResponse(status_code=202, content=dict(self.view))
             return self._receipt()
 
@@ -210,9 +278,12 @@ def _failure(project, key, page):
     return error
 
 
-def run(project, kind, fn, *args, wait=None, ended=None):
+def run(project, kind, fn, *args, wait=None, ended=None, receipt=None):
     """``ended`` is called before anybody learns that the job is over, also when it failed before ``fn`` began."""
     work = _Work(project, kind, None, ended)
+    if receipt:
+        work.view["id"] = "eval_" + receipt[0][:32]
+        work.fingerprint = receipt[1]
     try:
         _workers.submit(contextvars.copy_context().run, work, fn, args)
     except Exception as exc:
@@ -222,12 +293,24 @@ def run(project, kind, fn, *args, wait=None, ended=None):
 
 
 # The ledger scan has one slot across projects. It never occupies an evaluator
-# that a measurement or a line might need.
+# that a measurement or a line might need. A project has at most one question that
+# runs and one that waits, and the project whose last turn is longest ago is next:
+# whoever changes the period many times waits for that alone. Saving a sheet uses
+# the numbers of its preview and never stands here.
 _sheet_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluation-sheet")
+_waiting_sheets, _sheet_turns, _turns = {}, {}, itertools.count(1)   # by project, under ``_shared_lock``
+
+
+def _next_sheet():
+    with _shared_lock:
+        project = min(_waiting_sheets, key=lambda name: _sheet_turns.get(name, 0))   # the earlier question of two
+        work, context, make, arguments = _waiting_sheets.pop(project)
+        _sheet_turns[project] = next(_turns)
+    context.run(work, make, arguments)
 
 
 def sheet(project, question, make, wait):
-    key = ("sheet", question)
+    key, earlier = ("sheet", question), None
     with _shared_lock:
         work = _shared.get(key)
         if work is None:
@@ -237,8 +320,15 @@ def sheet(project, question, make, wait):
             def progress(count):
                 work.view["progress"] = {"read": count}
 
-            _sheet_worker.submit(contextvars.copy_context().run, work, make, (work.view["id"], progress))
+            if waits := _waiting_sheets.get(project["id"]):
+                earlier = waits[0]
+                _shared.pop(earlier.shared, None)
+            else:
+                _sheet_worker.submit(_next_sheet)
+            _waiting_sheets[project["id"]] = work, contextvars.copy_context(), make, (work.view["id"], progress)
             _shared[key] = work
+    if earlier:
+        earlier.give_way()
     return work.answer(wait)
 
 

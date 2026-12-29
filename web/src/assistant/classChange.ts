@@ -57,6 +57,7 @@ export function classChangeLines({ tool, target }: ApprovalItem): string[] | nul
   const moved = box ? movedLines(movedBoxes, name) : [];
   if (moved === null) return null;
   lines.unshift(box ? C.box(photoCount) : changed ? C.photos(photoCount) : C.edit(photoCount));
+  if (!box && target.destinationNormal) lines.push('대상 이름표는 양품으로 지정되어 있습니다.');
   if (!changed) lines.push(C.noClassChange);
   if (moved.length) lines.push(C.movedCount(moved.length), ...moved);
   if (unchanged) lines.push(box ? C.unchangedBoxes(unchanged) : C.unchangedPhotos(unchanged));

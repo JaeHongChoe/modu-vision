@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 
-from backend import disk_space, server_settings, service_environment
+from backend import data_names, disk_space, server_settings, service_environment
 
 KEEP = "backup-keep"
 KEEP_ENV = "MV_BACKUP_KEEP"
@@ -227,7 +227,7 @@ def begin_count(root):
         return
     folder = _backup_folder(root)
     if not (folder / STARTED).exists() and not (folder / BACKUP_STATUS).exists():
-        (folder / STARTED).touch()
+        data_names.write(root, Path(folder.name) / STARTED, b"")
 
 
 def start(unit=None):
@@ -391,7 +391,7 @@ def rotate(root, keep, made, now=None):
     expired = [scheduled / name for name in backup_rotation.rotate(root, keep, made)]
     names, held = _upgrades(root, now) or ([], set())
     for name in backup_rotation.proven(root, root / "backups", names, UPGRADE_KEEP, backup_rotation.successes(root), held):
-        (root / "backups" / name).unlink(missing_ok=True)
+        data_names.remove(root, Path("backups") / name)
         expired.append(root / "backups" / name)
     return expired
 
@@ -405,7 +405,7 @@ def failure(root):
         if marker.parent.is_symlink() or marker.is_symlink():
             return None, None
         at = marker.stat().st_mtime
-        with marker.open("rb") as stream:
+        with data_names.opened(root, Path("backups") / FAILURE) as stream:
             reason = stream.read(2000).decode("utf-8", errors="ignore").strip()
         return at, reason[:500] or None
     except OSError:
@@ -439,14 +439,15 @@ def cut_short(root, schedule):
 
 
 def request(root, by):
-    from backend.team_restore import _backup_folder, write_json
+    from backend.team_restore import _backup_folder
 
-    write_json(_backup_folder(root) / REQUEST, dict(at=datetime.now(timezone.utc).isoformat(), by=by), durable=True)
+    data_names.write_json(root, Path(_backup_folder(root).name) / REQUEST,
+                          dict(at=datetime.now(timezone.utc).isoformat(), by=by))
 
 
 def withdraw_request(root):
     try:
-        (root / "backups" / REQUEST).unlink(missing_ok=True)
+        data_names.remove(root, Path("backups") / REQUEST)
     except OSError:
         pass
 

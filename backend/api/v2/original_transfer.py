@@ -144,7 +144,11 @@ def start(project):
         if key not in _workers:
             thread = threading.Thread(target=_run, args=(project,key), daemon=True, name="original-transfer")
             _workers[key] = thread
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                _workers.pop(key, None)
+                raise
         return _workers[key]
 
 

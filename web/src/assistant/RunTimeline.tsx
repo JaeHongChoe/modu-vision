@@ -30,7 +30,8 @@ import { copyNeedsAttention } from './operationApproval';
 import { ownPageLink } from './ownPage';
 import { approvalPreview, type WriteValue } from './approvalPreview';
 import { DecisionCheck } from './DecisionCheck';
-import { ApprovalTargets, ExcludedTargets } from './ApprovalTargets';
+import { BoxDrawing } from './BoxDrawing';
+import { ApprovalTargets, ExcludedTargets, SelectionPhotos } from './ApprovalTargets';
 import { isRevisionError, screenName, screenPath } from './sync';
 import {
   answerFor,
@@ -56,6 +57,7 @@ interface Props {
   isAdmin: boolean;
   unavailable: boolean;
   checkingRemoval?: boolean;
+  checkingDecision?: string;
   onAnswer: (requestId: string, text: string) => Promise<ActionProblem | null>;
   onDecide: (
     requestId: string,
@@ -673,6 +675,7 @@ function WriteValues({
 const RECORDS = ['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'];
 /** 그 작업에서 어느 사진의 몇 번째 기록인지만 말하는 값. 무엇을 기록하는지는 바꾸지 않는다. */
 const WHICH_RECORD = [
+  'modelLines',
   'jid',
   'pid',
   'index',
@@ -720,13 +723,30 @@ function Approval({
   const [failed, setFailed] = useState<ActionProblem | null>(null);
   const person = usePersonName();
   const [checked, setChecked] = useState(false);
-  const { warning, lines, lists, photos, verification, values, attachments, transcript, outline } =
-    approvalPreview(item, props.project, person);
+  const {
+    warning,
+    lines,
+    lists,
+    photos,
+    verification,
+    values,
+    attachments,
+    transcript,
+    outline,
+    drawing,
+    selection,
+  } = approvalPreview(item, props.project, person);
+  const checkingDecision = pending && props.checkingDecision === item.requestId;
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
-  const summary = warning ? [] : (lines ?? describeApproval(item, props.timeline, person));
-  // 모든 값이 지금과 같으면 되돌릴 것도 없다.
-  const changesNothing =
-    summary.length > 0 && summary.every((line) => line.endsWith(L.settingsChange.same));
+  const summary = warning
+    ? []
+    : [
+        ...(item.target.modelLines ?? []),
+        ...(lines ?? describeApproval(item, props.timeline, person)).filter(
+          (line) => !item.loss || line !== M.approval.irreversible,
+        ),
+      ];
+  const loss = item.loss;
   const Targets = item.tool === 'purge_excluded' ? ExcludedTargets : ApprovalTargets;
   const projectEdit = item.tool === 'patch_project';
   const prompt = item.tool === 'cancel_job' ? L.jobApproval.ask : item.text;
@@ -741,9 +761,14 @@ function Approval({
   const [tooEarly, setTooEarly] = useState(false);
   if (!picture && guard.early && !tooEarly) setTooEarly(true);
   const canApprove =
-    !props.unavailable && !warning && (!verification || checked) && (!picture || guard.open);
+    !checkingDecision &&
+    !props.unavailable &&
+    !warning &&
+    (!drawing || loaded) &&
+    (!verification || checked) &&
+    (!picture || guard.open);
   const decide = async (approve: boolean, visibleMs?: number) => {
-    if (!pending || busy || checking || (approve && !canApprove)) return;
+    if (!pending || busy || checking || checkingDecision || (approve && !canApprove)) return;
     acted(approvalAct(item, approve));
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
@@ -761,6 +786,23 @@ function Approval({
             <p role="status">{L.removal.pending}</p>
           ) : (
             <p>{pending && projectEdit ? L.project.approve : prompt}</p>
+          )}
+          {pending && drawing && props.project && item.target.photo_id && (
+            <BoxDrawing
+              key={item.requestId}
+              project={props.project}
+              id={item.target.photo_id}
+              drawing={drawing}
+              onLoaded={setLoaded}
+            />
+          )}
+          {pending && props.project && selection && (
+            <SelectionPhotos
+              key={item.requestId}
+              project={props.project}
+              tool={item.tool}
+              photos={selection}
+            />
           )}
           {props.project && photos && (
             <Targets
@@ -834,18 +876,14 @@ function Approval({
               onCheck={setChecked}
             />
           )}
-          {!verification &&
-            !warning &&
-            !changesNothing &&
-            item.recoverable !== false &&
-            !(item.tool === 'import_labels_folder' && item.target.applying === false) && (
-              <p className="tl-note">{M.approval.lead}</p>
-            )}
+          {!warning && loss && !summary.some((line) => line.endsWith(loss)) && (
+            <p className="tl-note">{loss}</p>
+          )}
           {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
           <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
             <Button
               size="sm"
-              disabled={busy || checking}
+              disabled={busy || checking || checkingDecision}
               onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
             >
               {M.approval.reject}
@@ -875,20 +913,28 @@ function Approval({
               {L.approvalTooEarly}
             </p>
           )}
-          {failed && (
-            <p className="tl-note" role="alert">
-              <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+          {checkingDecision || (busy && !checking) ? (
+            <p className="tl-note" role="status">
+              {M.approval.checking}
             </p>
+          ) : (
+            failed && (
+              <p className="tl-note" role="alert">
+                <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+              </p>
+            )
           )}
         </>
       ) : (
         <>
           <p className="tl-answer">
-            {item.decision === null
-              ? M.approval.closed
-              : item.decision === 'approved'
-                ? M.approval.approved
-                : M.approval.rejected}
+            {item.notExecuted
+              ? M.approval[item.notExecuted]
+              : item.decision === null
+                ? M.approval.closed
+                : item.decision === 'approved'
+                  ? M.approval.approved
+                  : M.approval.rejected}
           </p>
           <details>
             <summary>{M.approval.requestHistory}</summary>
@@ -974,6 +1020,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_own_page') key = 'ownPage';
     else if (last?.code === 'assistant_missed_defect') key = 'missedDefect';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
+    else if (last?.code === 'assistant_drawing_unavailable') key = 'drawingUnavailable';
+    else if (last?.code === 'assistant_archive_first') key = 'operationArchiveFirst';
+    else if (last?.code === 'assistant_inspection_deleted') key = 'operationInspectionDeleted';
     else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
     else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
     else if (last?.code === 'assistant_decision_claimed') key = 'decisionClaimed';
@@ -1113,6 +1162,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   const body =
     (key === 'cancelled' && cancelledAdvice(timeline)) ||
     told ||
+    (key === 'drawingUnavailable' && last?.text) ||
     permission ||
     (local
       ? isAdmin

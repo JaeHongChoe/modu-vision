@@ -227,13 +227,14 @@ def own_output(request, spec):
         return None
     # Read on every status poll, so without the write lock that ``registry`` takes and without a long wait for one.
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-        row = db.execute("select name from folders where id=? and output is not null", (spec["folderId"],)).fetchone()
-    return row and row[0]
+        db.row_factory = sqlite3.Row
+        row = db.execute("select id,name,output from folders where id=? and output is not null", (spec["folderId"],)).fetchone()
+    return (row["name"], folders.folder_mark(row, "output")) if row else None
 
 
 def with_own_output(route):
     """Every answer of one inspection's status names its copy folder: a screen keeps the last answer it got, also the
-    one to a stop or a pause. The id of the registration is read from the job ledger, which nothing changes later.
+    one to a stop or a pause. The id of the registration is read from the job ledger, including a new registration on resume.
 
     The route has done its work before the lookup starts. So no failure of the lookup may replace its answer: a person
     whose stop was carried out would read an error and stop again. The route's own errors pass unchanged."""
@@ -246,7 +247,7 @@ def with_own_output(route):
         except Exception as exc:  # noqa: BLE001 - an addition to the answer, never its condition
             own = None
             _report(exc, "The copy folder of an inspection could not be looked up; the answer goes out without it.")
-        return dict(summary, ownOutput=own)
+        return dict(summary, ownOutput=own and own[0], ownOutputMark=own and own[1])
     return answer
 
 

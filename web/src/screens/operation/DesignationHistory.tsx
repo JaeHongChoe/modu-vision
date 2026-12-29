@@ -8,7 +8,7 @@ import { Button } from '../../components/Button';
 import { Pill } from '../../components/Tag';
 import { formatDateTime, formatStampSeconds } from '../../domain/format';
 import { operation as M, overview } from '../../messages.operation';
-import { training as T } from '../../messages';
+import { inspection as I, training as T } from '../../messages';
 import { modelNumber, numberedModelTitle, recordedModelName } from '../../domain/modelNames';
 import { usePersonName } from '../TeamSession';
 import { DesignateDialog } from './DesignateDialog';
@@ -98,7 +98,12 @@ export function useDesignationHistory({ projectId, canDesignate, headingLevel = 
             {[...history.data.passCriterionHistory].reverse().map((record) => (
               <li key={record.at}>
                 {formatStampSeconds(record.at)} ·{' '}
-                {record.origin === 'upgrade' ? M.history.upgrade : person(record.actor)} ·{' '}
+                {record.origin === 'upgrade'
+                  ? M.history.upgrade
+                  : record.viaAssistant === true
+                    ? I.viaAssistant(person(record.actor))
+                    : person(record.actor)}{' '}
+                ·{' '}
                 {record.modelId
                   ? numberedModelTitle({
                       id: record.modelId,
@@ -252,7 +257,13 @@ function Row({
           {M.history.origin[e.origin]}
         </Pill>
       </td>
-      <td className="small">{e.actor === 'server' ? M.history.server : person(e.actor)}</td>
+      <td className="small">
+        {e.actor === 'server'
+          ? M.history.server
+          : e.viaAssistant === true
+            ? I.viaAssistant(person(e.actor))
+            : person(e.actor)}
+      </td>
       <th scope="row">
         {recordedModelName(e.modelDisplayName, e.modelId)}
         <span className="small muted"> · {T.modelNumber(modelNumber(e.modelId))}</span>

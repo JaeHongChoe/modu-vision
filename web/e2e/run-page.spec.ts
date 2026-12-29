@@ -1575,3 +1575,27 @@ for (const role of ['manager', 'inspector'] as const)
     await expect(done).not.toHaveClass(/waiting/);
     await expect(done).not.toContainText('사람이 확인하지 않았습니다');
   });
+
+test('보기 전용은 재검 사진만 골라 가린 곳 때문에 재검한 이유를 본다', async ({ page }) => {
+  await openRunList(page, 'viewer');
+  await page.evaluate(() => {
+    window.runFaults.change = {
+      listInspectionRows: (rows: { items: { verdict?: string }[] }) => ({
+        ...rows,
+        items: rows.items.map((row) =>
+          row.verdict === 'REVIEW' ? { ...row, reason: 'inspection_region_hidden' } : row,
+        ),
+      }),
+    };
+  });
+  await page.getByRole('link', { name: /열기/ }).click();
+  await page.getByRole('radio', { name: /^재검 / }).check();
+  const rows = page.locator('.inspector-results tbody tr');
+  await expect(rows.first()).toContainText('가린 곳의 불량은 모델이 볼 수 없습니다.');
+  await expect(rows.filter({ hasNotText: '재검' })).toHaveCount(0);
+  await rows.first().getByRole('button').click();
+  await expect(page.locator('.review-side')).toContainText(
+    '가린 곳의 불량은 모델이 볼 수 없습니다.',
+  );
+  await expect(page.getByRole('button', { name: '합격', exact: true })).toHaveCount(0);
+});

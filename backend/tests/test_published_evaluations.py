@@ -153,3 +153,40 @@ def test_check_in_progress_keeps_a_known_loss_separate(two, monkeypatch):  # noq
     assert item["evaluationRequired"]["checking"]
     metric = item["metrics"]["test"]
     assert metric.get("missed") is None and metric["earlierMissed"] == 2
+
+
+def test_published_classification_rows_match_the_frozen_test_photos(published, two):  # noqa: F811
+    from backend.api.v2 import classification_assessment
+
+    _, _, project = two("classification", frozen=False)
+    current = store.read_state(project)
+    seed = {k: current[k] for k in ("photos", "labels", "normal_label", "version") if k in current}
+    result = published("""
+import json, sys
+from pathlib import Path
+from backend.api.v2 import model_manifests, routes, store
+from backend.engine import getitune_runtime
+
+inputs = json.load(sys.stdin)
+project, state, mid = inputs["project"], inputs["state"], inputs["mid"]
+state["jobs"] = {}
+digest = model_manifests.freeze(project, state, {})
+source = model_manifests.directory(project, digest) / "photos"
+files = {p["label"] + "/" + p["file"]: pid for pid, p in state["photos"].items()}
+store.add_job(state, mid, "training", last_state="done", manifestDigest=digest, frozenSource=str(source),
+              photos=files, splitCounts=dict(train=0, val=0, test=len(files)))
+store.write_state(project, state)
+predictions = [dict(file_path=str(source / name), file_name=Path(name).name, ground_truth=name.split("/")[0],
+                    predicted_class=name.split("/")[0], confidence=.99, is_correct=True) for name in files]
+bad = sum(row["ground_truth"] == "NG" for row in predictions)
+getitune_runtime.classifier = lambda *args: None
+routes._server_device = lambda request: "cpu"
+routes._engine = lambda *args, **kwargs: dict(metrics=dict(evaluated_split="test"), test_predictions=predictions,
+    evaluated_at="2026-12-01T00:00:00", confusion_matrix=dict(classes=["NG", "OK"], matrix=[[bad, 0], [0, len(files)-bad]]))
+print(json.dumps(routes._evaluate(None, project, mid)))
+""", project=project, state=seed, mid=HARMED)
+    entry = store.job_entry(project, HARMED)
+    assert result == entry["evaluation"]
+    scores, problem = classification_assessment.replay(entry, ["NG", "OK"], project=project)
+    assert not problem and len(scores) == len(seed["photos"])
+    assert {row["photoId"] for row in result["predictionRows"]} == set(seed["photos"])

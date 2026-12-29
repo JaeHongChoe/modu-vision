@@ -626,10 +626,14 @@ def _digests(root, pid):
             with original.open("rb") as stream:
                 digests.add(file_digest(stream, "sha256").hexdigest())
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
-            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
                 if "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}:
                     digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
+        from . import record_wait
+        if record_wait.busy(exc):
+            # The caller can hold both stores for publication. A partial set cannot prove a different photo.
+            raise
         logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
     return digests
 
@@ -1871,7 +1875,7 @@ def _started(root, snapshot=None):
     if root.is_symlink() or not store.run_file(root):
         return None
     try:
-        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
             spec = stored_values.run_spec(db)
             made = (db.execute("select at from export_copies where snapshot=? limit 1", (snapshot,)).fetchone()
                     if snapshot and db.execute("select 1 from sqlite_master where name='export_copies'").fetchone() else None)

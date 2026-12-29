@@ -803,7 +803,7 @@ for (const task of ['박스', '마스크']) {
       box ? addBox : page.getByRole('button', { name: '저장', exact: true }),
     ).toBeDisabled();
     if (box) await expect(page.getByText(/이 사진의 박스 0개/)).toHaveCount(0);
-    else await expect(alert).toContainText('저장하지 못한 획이 사라집니다');
+    else await expect(alert).toContainText('저장 여부를 확인하려면 다시 불러오십시오');
     blockNext(false);
     await alert.getByRole('button', { name: '다시 불러오기', exact: true }).click();
     await expect(page.locator('.nav-pos')).toHaveText('2 / 2');

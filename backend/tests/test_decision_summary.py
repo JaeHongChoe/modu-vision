@@ -40,7 +40,7 @@ def test_summary_includes_last_line_and_watch_beyond_ten_pages(server):
     assert response.json() == dict(inspected=10003, passed=0, failed=10001, sorted=0, waiting=2,
                                    confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[],
                                    unreadableLines=[], unreadableFailed=[],
-                                   uncounted=0, uncountedRecords=[])
+                                   uncounted=0, uncountedRecords=[], humanPasses=dict(withoutEnlargement=0, unknownScale=0))
     assert len(response.content) < 500
 
 
@@ -188,7 +188,7 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
                                    confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[],
                                    unreadableLines=[], unreadableFailed=[],
-                                   uncounted=0, uncountedRecords=[])
+                                   uncounted=0, uncountedRecords=[], humanPasses=dict(withoutEnlargement=0, unknownScale=1))
     with ledger.connection(directory) as db:
         assert before == db.execute("select body from mes.decisions order by id").fetchall()
 
@@ -238,4 +238,4 @@ def test_summary_accepts_a_day_with_fall_back(server):
     assert response.json() == dict(inspected=0, passed=0, failed=0, sorted=0, waiting=0,
                                    confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[],
                                    unreadableLines=[], unreadableFailed=[],
-                                   uncounted=0, uncountedRecords=[])
+                                   uncounted=0, uncountedRecords=[], humanPasses=dict(withoutEnlargement=0, unknownScale=0))
