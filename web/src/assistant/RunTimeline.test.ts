@@ -3409,12 +3409,19 @@ it('5천 장을 제외해도 승인한 목록의 첫 8장만 요청하고 판정
 it('모델을 삭제할 때 같은 이름을 구별할 기록과 사라지는 파일을 보인다', () => {
   const model = '‘표면’ · 모델 번호 abcd123 · 학습 시작 2026-12-10 09:02:40 · 이전 운영 모델';
   const loss = '학습한 모델 파일을 삭제합니다. 이 모델로 다시 검사할 수 없습니다.';
-  const card = roleChange('delete_model', {
-    project_id: 'demo',
-    model_id: 'job_abcd123',
-    modelLines: [model],
-    loss,
-  });
+  const card = render(
+    [
+      {
+        type: 'approval',
+        requestId: 'remove',
+        text: '모델 삭제',
+        tool: 'delete_model',
+        target: { project_id: 'demo', model_id: 'job_abcd123', modelLines: [model] },
+        loss,
+      },
+    ],
+    'approval',
+  );
   expect(card).toContain(model);
   expect(card).toContain(loss);
 });

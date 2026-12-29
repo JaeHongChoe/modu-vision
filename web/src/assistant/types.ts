@@ -84,7 +84,6 @@ export interface ServerEvent {
     cardPhotos?: unknown;
     writeChange?: unknown;
     modelLines?: string[];
-    loss?: string;
     comparisonSplit?: 'test' | 'val';
     groupKey?: string | null;
     previousProject?: Record<string, unknown>;
@@ -184,6 +183,7 @@ export interface ServerEvent {
   projectPhotoCount?: number | null;
   projectModelCount?: number | null;
   recoverable?: boolean | null;
+  loss?: string | null;
   digest?: string;
   answer?: string;
   /** 완료 문구와 별도로 서버에서 확인한 요청 범위. requested도 작업 완료를 뜻하지 않는다. */

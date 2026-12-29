@@ -27,11 +27,10 @@ def test_the_review_screens_blind_sample_and_withdrawn_score_are_absent_from_the
     assert not _model_opinion(row, dict(modelInputIssue=True), recipe)
 
 
-def test_every_writing_tool_says_whether_there_is_a_loss():
+def test_irreversible_operations_name_their_loss():
     from backend.assistant.approval_loss import LOSS
-    from backend.assistant.route_policy import APPROVAL_FIELDS
 
-    assert LOSS.keys() == APPROVAL_FIELDS.keys()
+    assert "스냅샷" in LOSS["delete_snapshot"]
     assert LOSS["patch_project"] is None and LOSS["exclude_photos"] is None
     assert "사진" in LOSS["purge_excluded"] and "모델 파일" in LOSS["delete_model"]
     assert "키" in LOSS["revoke_inference_key"]

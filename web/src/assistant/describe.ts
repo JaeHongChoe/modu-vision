@@ -452,6 +452,6 @@ export function describeApproval(
       if (target.revision !== undefined) lines.push(`초안 버전 · ${target.revision}`);
       break;
   }
-  if (a.recoverable === false && !a.target.loss) lines.push(M.approval.irreversible);
+  if (a.recoverable === false && !a.loss) lines.push(M.approval.irreversible);
   return lines;
 }

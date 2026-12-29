@@ -1937,8 +1937,6 @@ class Runtime:
             from .approval_loss import LOSS
 
             target.update(sensitive)
-            if LOSS[name]:
-                target["loss"] = LOSS[name]
             if name == "compare_models" and target["comparisonSplit"] == "test" and comparison_preview.requests_validation(words):
                 reject(422, comparison_preview.VALIDATION_ONLY)
             if name in {"set_access", "assign_role"}:
@@ -1972,6 +1970,7 @@ class Runtime:
                 projectPhotoCount=preview.get("photoCount"),
                 projectModelCount=preview.get("modelCount"),
                 recoverable=False if LOSS[name] else None,
+                loss=LOSS[name],
                 digest=digest,
             )
             if not approved or r.pop("grant", None) != (approved, digest):

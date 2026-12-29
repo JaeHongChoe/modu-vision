@@ -93,6 +93,7 @@ export interface ApprovalItem {
   photoCount: number | null;
   modelCount: number | null;
   recoverable: boolean | null;
+  loss?: string;
   decision: 'approved' | 'rejected' | null;
 }
 export interface FinalItem {
@@ -599,6 +600,7 @@ export function foldEvents(
           photoCount: ev.projectPhotoCount ?? null,
           modelCount: ev.projectModelCount ?? null,
           recoverable: ev.recoverable ?? null,
+          ...(ev.loss ? { loss: ev.loss } : {}),
           decision: null,
         });
         break;

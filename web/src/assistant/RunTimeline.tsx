@@ -741,9 +741,10 @@ function Approval({
     : [
         ...(item.target.modelLines ?? []),
         ...(lines ?? describeApproval(item, props.timeline, person)).filter(
-          (line) => !item.target.loss || line !== M.approval.irreversible,
+          (line) => !item.loss || line !== M.approval.irreversible,
         ),
       ];
+  const loss = item.loss;
   const Targets = item.tool === 'purge_excluded' ? ExcludedTargets : ApprovalTargets;
   const projectEdit = item.tool === 'patch_project';
   const prompt = item.tool === 'cancel_job' ? L.jobApproval.ask : item.text;
@@ -872,7 +873,9 @@ function Approval({
               onCheck={setChecked}
             />
           )}
-          {!warning && item.target.loss && <p className="tl-note">{item.target.loss}</p>}
+          {!warning && loss && !summary.some((line) => line.endsWith(loss)) && (
+            <p className="tl-note">{loss}</p>
+          )}
           {picture && guard.covered && <p className="tl-note">{LW.approvalNotInView}</p>}
           <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
             <Button
