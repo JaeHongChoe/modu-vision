@@ -461,7 +461,9 @@ test('평가표 작업의 진행 건수와 서버 재시작을 알리고 다시 
   expect(requests).toBe(2);
 });
 
-test('같은 프로젝트의 더 새로운 요청에 순서를 내준 화면은 오류 없이 스스로 다시 요청한다', async ({ page }) => {
+test('같은 프로젝트의 더 새로운 요청에 순서를 내준 화면은 오류 없이 스스로 다시 요청한다', async ({
+  page,
+}) => {
   const project = await seed();
   let asked = 0;
   await page.route(`**/api/v2/projects/${project}/evaluation-sheet-preview*`, async (route) => {
