@@ -1,9 +1,10 @@
+import { useMutationWithError } from './saveMutation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
-import type { AdminSummary, PretrainedFile, UploadProgress } from './setup';
+import type { AdminSummary, EarlierCopies, SeenSetting, PretrainedFile, UploadProgress } from './setup';
 import { approvalReceipt, currentApproval, type FileAction } from './pretrained';
 import { pretrained as M } from '../messages.adminSetup';
 
@@ -11,6 +12,11 @@ export const setupKeys = {
   pretrained: ['pretrainedFiles'] as const,
   summary: ['adminSummary'] as const,
   backups: ['serverBackups'] as const,
+  upgrades: ['upgradeComparisons'] as const,
+  controls: ['backupControls'] as const,
+  copies: ['copyRetention'] as const,
+  upgrade: ['upgradeReadiness'] as const,
+  copyReports: ['copyReports'] as const,
 };
 
 /** 검출·분할의 승인된 사전 학습 파일 상태. 서버가 제공하지 않으면(가짜 어댑터 밖의 옛 서버) 읽지 않는다. */
@@ -58,15 +64,23 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
   const first = pages[0]!;
   if (pages.length === 1) return first;
   const list = pages.map((page) => page.alerts);
+  const projectIdsByAlert: Record<string, string[]> = {};
+  for (const page of list) {
+    for (const [kind, ids] of Object.entries(page.projectIdsByAlert ?? {}))
+      (projectIdsByAlert[kind] ??= []).push(...ids);
+  }
   const unavailable = list.flatMap((page) => page.unavailableProjects ?? []);
   const total = (
     field:
       | 'retryingAlerts'
       | 'heldAlerts'
+      | 'heldNotices'
       | 'suspendedRejectProjects'
       | 'blockedMailProjects'
       | 'failedAlerts'
       | 'stoppedInputs'
+      | 'copyNotices'
+      | 'stoppedProjects'
       | 'projectsChecked'
       | 'projectsWithIssues',
   ) => list.reduce((n, page) => n + (page[field] ?? 0), 0);
@@ -78,11 +92,20 @@ function combineSummary(pages: AdminSummary[]): AdminSummary {
       projectsChecked: total('projectsChecked'),
       projectsWithIssues: total('projectsWithIssues'),
       stoppedInputs: total('stoppedInputs'),
+      copyNotices: total('copyNotices'),
+      stoppedProjects: total('stoppedProjects'),
+      // 한 폴더를 여러 프로젝트가 쓴다. 쪽마다 이름이 오므로 한 번씩만 센다.
+      copyFolders: [...new Set(list.flatMap((page) => page.copyFolders ?? []))],
+      copiesWaiting: list.flatMap((page) => page.copiesWaiting ?? []),
       failedAlerts: total('failedAlerts'),
       retryingAlerts: total('retryingAlerts'),
       heldAlerts: total('heldAlerts'),
+      heldNotices: total('heldNotices'),
       suspendedRejectProjects: total('suspendedRejectProjects'),
       blockedMailProjects: total('blockedMailProjects'),
+      projectIdsByAlert: list.every((page) => page.projectIdsByAlert)
+        ? projectIdsByAlert
+        : undefined,
       affectedProjects: list.flatMap((page) => page.affectedProjects ?? []),
       unavailableProjects: unavailable,
       unreadableFolders: list.at(-1)?.unreadableFolders ?? 0,
@@ -106,6 +129,153 @@ export function useBackups() {
   });
 }
 
+export function useUpgradeComparisons() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.upgrades,
+    queryFn: () => (site as NonNullable<typeof site>).getUpgradeComparisons(),
+    enabled: Boolean(site),
+  });
+}
+
+export type UpgradeChange =
+  | { kind: 'approve'; reportId: string; reason: string; password: string }
+  | { kind: 'reference'; projectId: string; runId: string | null; expectedRunId: string | null };
+
+/** 승인과 기준 자료 고정. 서버가 돌려준 상태를 그대로 표시한다. */
+export function useUpgradeChange() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: (change: UpgradeChange) =>
+      change.kind === 'approve'
+        ? site.approveUpgradeComparison(change.reportId, change.reason, change.password)
+        : site.setUpgradeReference(change.projectId, change.runId, change.expectedRunId),
+    onSuccess: (data) => qc.setQueryData(setupKeys.upgrades, data),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrades }),
+  });
+}
+
+/** 백업 시작 조건·보관 개수·복원 점검. ``fast``: 방금 시작한 백업이나 진행 중인 점검의 결과를 기다린다. */
+export function useBackupControls(fast: boolean) {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.controls,
+    queryFn: () => (site as NonNullable<typeof site>).getBackupControls(),
+    enabled: Boolean(site),
+    refetchInterval: (query) =>
+      fast || query.state.data?.drill?.state === 'running' ? 3_000 : 60_000,
+  });
+}
+
+export type BackupAction =
+  | { kind: 'start'; password: string; accept: boolean }
+  | { kind: 'keep'; password: string; count: number | null; seen: SeenSetting }
+  | { kind: 'drill'; password: string }
+  | { kind: 'cancelDrill' };
+
+export function useBackupAction() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0, // 비밀번호를 요청이 끝난 뒤 남기지 않는다
+    retry: false,
+    mutationFn: (action: BackupAction) => {
+      if (action.kind === 'start') return site.startBackup(action.password, action.accept);
+      if (action.kind === 'keep') return site.setBackupKeep(action.password, action.count, action.seen);
+      if (action.kind === 'drill') return site.startBackupDrill(action.password);
+      return site.cancelBackupDrill();
+    },
+    onSuccess: (controls) => qc.setQueryData(setupKeys.controls, controls),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.controls }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: setupKeys.backups }),
+  });
+}
+
+export function useCopyRetention() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.copies,
+    queryFn: () => (site as NonNullable<typeof site>).getCopyRetention(),
+    enabled: Boolean(site),
+  });
+}
+
+export function useSetCopyRetention() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: ({
+      password,
+      days,
+      seen,
+      earlier,
+    }: {
+      password: string;
+      days: number | null;
+      seen: SeenSetting;
+      earlier: EarlierCopies;
+    }) => site.setCopyRetention(password, days, earlier, seen),
+    onSuccess: (setting) => {
+      qc.setQueryData(setupKeys.copies, setting);
+      void qc.invalidateQueries({ queryKey: setupKeys.copyReports });
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copies }),
+  });
+}
+
+export function useUpgradeReadiness() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.upgrade,
+    queryFn: () => (site as NonNullable<typeof site>).getUpgradeReadiness(),
+    enabled: Boolean(site),
+    refetchInterval: (query) => (query.state.data?.check?.state === 'running' ? 2_000 : 60_000),
+  });
+}
+
+export function useUpgradeCheck() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    retry: false,
+    mutationFn: () => site.runUpgradeCheck(),
+    onSuccess: (view) => qc.setQueryData(setupKeys.upgrade, view),
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrade }),
+  });
+}
+
+/** 서버는 한 시간마다 점검한다. */
+export function useCopyReports() {
+  const site = useApi().site;
+  return useQuery({
+    queryKey: setupKeys.copyReports,
+    queryFn: () => (site as NonNullable<typeof site>).getCopyReports(),
+    enabled: Boolean(site),
+    // 확인한 정리는 곧바로 시작하므로 결과가 나올 때까지 자주 읽는다.
+    refetchInterval: (query) =>
+      query.state.data?.items.some((item) => item.question?.confirmedAt != null) ? 3_000 : 60_000,
+  });
+}
+
+export function useConfirmCopyRemoval() {
+  const site = useSiteApi();
+  const qc = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    retry: false,
+    mutationFn: ({ password, name, count }: { password: string; name: string; count: number }) =>
+      site.confirmCopyRemoval(password, name, count),
+    onSuccess: (reports) => qc.setQueryData(setupKeys.copyReports, reports),
+    // 그사이 장수가 달라졌으면 새 장수를 다시 확인하게 한다.
+    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copyReports }),
+  });
+}
+
 function useInvalidateSetup() {
   const qc = useQueryClient();
   return useCallback(() => {
@@ -126,7 +296,7 @@ export function usePretrainedActions(item: PretrainedFile) {
   const [rejectedUpload, setRejectedUpload] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
-  const change = useMutation({
+  const change = useMutationWithError({
     gcTime: 0,
     retry: false,
     mutationFn: async (request: FileAction) => {
@@ -173,7 +343,7 @@ export function usePretrainedActions(item: PretrainedFile) {
   const pending = item.pendingUpload;
   const result = change.data;
   const sending = change.isPending && action?.kind === 'send';
-  const paused =
+  const aborted =
     action?.kind === 'send' && change.error instanceof ApiError && change.error.code === 'aborted';
   const received =
     result?.kind === 'send' &&
@@ -196,8 +366,9 @@ export function usePretrainedActions(item: PretrainedFile) {
     received,
     approved,
     rejected: pending?.uploadId === rejectedUpload,
-    paused,
-    problem: disagreement || (change.isError && !paused),
+    // 멈춘 전송에 남은 부분이 있는지는 파일 목록을 받은 뒤에만 알 수 있다.
+    paused: aborted && !change.isPending,
+    problem: disagreement || (change.isError && !aborted),
     pause: () => abort.current?.abort(),
   };
 }

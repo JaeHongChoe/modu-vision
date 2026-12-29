@@ -8,17 +8,16 @@ status_file = "/home/LINE_USER/.local/state/modu-line/collector-status.json"
 kind = "genicam"                 # genicam, rtsp, onvif or uvc
 producer = "/opt/aravis/lib/x86_64-linux-gnu/gentlproducer/ProducerAravis-0.10.cti"
 serial = ""                      # empty: the first camera the producer finds
-trigger = "hardware"             # hardware, software or free (RTSP, ONVIF and UVC: free only)
+trigger = "hardware"             # hardware, software or free (RTSP, ONVIF and UVC: free only; free never passes a part)
 trigger_line = "Line1"
 exposure_us = 4000
 gain_db = 0.0
 pixel_format = "BayerRG8"        # Mono8, Mono10, Mono12, Mono16, Bayer{RG,GR,GB,BG}{8,10,12,16}, RGB8, BGR8
-settle_s = 0.2                   # free run: frames must arrive this long after the part is armed
-stall_s = 0.5                    # free run: a gap this long means the stream is resynchronising
+# settle_s = SECONDS             # free run only: required, no default; how to measure it is in the manual, section 3
 
 # RTSP example
 # kind = "rtsp"
 # url = "rtsp://CAMERA_ADDRESS:554/stream1"
 # user = "operator"              # the password comes from MODU_CAMERA_PASSWORD in camera.env
 # ffmpeg = "/usr/bin/ffmpeg"
-# settle_s = 0.5
+# settle_s = SECONDS             # required; a part the model passes is still a recheck on this camera

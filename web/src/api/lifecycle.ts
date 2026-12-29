@@ -9,6 +9,7 @@ import type {
   ServerDiskReport,
   Operations,
   ReportStatus,
+  RejectHolds,
 } from './generated';
 
 /** 모델·검사 보관과 디스크, 보고서. 서버 계약: docs/rebuild/api-v2.md "모델·검사 보관과 디스크", "모델 결과·현장 검사 보고서". */
@@ -28,11 +29,14 @@ export type ReportState = ReportStatus['state'];
 export type ReportFormat = 'html' | 'xlsx' | 'csv';
 
 export type ReportTarget =
-  { kind: 'model'; modelId: string } | { kind: 'inspection'; runId: string };
+  | { kind: 'model'; modelId: string }
+  | { kind: 'inspection'; runId: string }
+  | { kind: 'evaluation'; sheetId: string };
 
 export const isActiveReport = (s: ReportState): boolean => s === 'accepted' || s === 'running';
 
 export interface LifecycleApi {
+  removalHolds(projectId: string, run?: string): Promise<RejectHolds | null>;
   /** 관리자 전용. 사용 중·진행 중·보관 전 검사가 참조하면 ApiError('model_active' | 'model_job_active' | 'model_inspection_reference') */
   deleteModel(projectId: string, modelId: string, cleanupOf?: string): Promise<DeletedModel>;
   getInspectionArchive(projectId: string, runId: string): Promise<InspectionArchive>;
@@ -41,6 +45,7 @@ export interface LifecycleApi {
     projectId: string,
     runId: string,
     cleanupOf?: string,
+    expectedReviewCount?: number,
   ): Promise<InspectionArchive>;
   getProjectDisk(projectId: string): Promise<DiskReport>;
   /** 관리자 전용 */

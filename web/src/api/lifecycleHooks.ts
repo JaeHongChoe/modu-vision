@@ -79,9 +79,15 @@ export function useInspectionRecord(projectId: string, runId: string) {
   return { query, deleted, checking: missing && archive.isFetching };
 }
 
-export function useArchiveActions(projectId: string, runId: string, cleanupOf?: string) {
+export function useArchiveActions(
+  projectId: string,
+  runId: string,
+  cleanupOf?: string,
+  onMoreReviews?: (count: number) => void,
+) {
   const site = useSiteApi();
   const qc = useQueryClient();
+  const api = useApi();
   const archiveKey = lifeKeys.archive(projectId, runId);
   const done = (receipt: InspectionArchive | undefined) => {
     if (receipt?.id === runId) {
@@ -101,7 +107,19 @@ export function useArchiveActions(projectId: string, runId: string, cleanupOf?: 
       onSettled: done,
     }),
     remove: useMutation({
-      mutationFn: () => site.deleteInspection(projectId, runId, cleanupOf),
+      mutationFn: (count: number | void) =>
+        site.deleteInspection(projectId, runId, cleanupOf, count ?? undefined),
+      onError: async (error) => {
+        if (!(error instanceof ApiError && error.code === 'open_reviews_increased')) return;
+        const queryKey = keys.inspection(projectId, runId);
+        await qc.cancelQueries({ queryKey });
+        const current = await qc.fetchQuery({
+          queryKey,
+          queryFn: () => api.getInspection(projectId, runId),
+          staleTime: 0,
+        }).catch(() => null);
+        if (current) onMoreReviews?.(current.reviewCount);
+      },
       onSettled: done,
     }),
   };
@@ -149,9 +167,12 @@ export function usePreviewPhotoReindex(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => site.previewPhotoReindex(projectId),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: keys.projects });
+    mutationFn: async (name: string) => {
+      const plan = await site.previewPhotoReindex(projectId);
+      if (plan?.projectName === name) return plan;
+      // 이름이 바뀌면 새 이름을 확인하고 미리 보기를 다시 요청해야 합니다.
+      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      return undefined;
     },
   });
 }
@@ -163,10 +184,11 @@ export function useReindexPhotos(projectId: string) {
   return useMutation({
     mutationFn: (plan: PhotoReindexPreview) => site.reindexPhotos(projectId, plan.revision),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: keys.projects });
+      // 전체 목록을 다시 읽는 동안 오래된 이름으로 작업하지 않도록 대상부터 갱신합니다.
+      void qc.invalidateQueries({ queryKey: keys.project(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.projects, refetchType: 'none' });
       void qc.invalidateQueries({ queryKey: lifeKeys.serverDisk });
       for (const key of [
-        'project',
         'dataset',
         'results',
         'models',
@@ -207,6 +229,13 @@ export function useReportSource(projectId: string, target: ReportTarget) {
     enabled: false,
     structuralSharing: shareInspectionData,
   });
+  // 저장한 평가표는 바뀌지 않으므로 보고서의 근거도 바뀌지 않는다.
+  if (target.kind === 'evaluation')
+    return {
+      project: project.data,
+      revision: target.sheetId,
+      refresh: () => Promise.resolve(target.sheetId),
+    };
   return {
     project: project.data,
     revision:
@@ -246,5 +275,16 @@ export function useDownloadReport(projectId: string, current: () => Promise<bool
   return useMutation({
     mutationFn: async ({ jobId, format }: { jobId: string; format: ReportFormat }) =>
       (await current()) ? site.downloadReport(projectId, jobId, format) : null,
+  });
+}
+
+/** 한 번 누를 때 한 번만 읽는다. 열린 확인 창의 경고는 다시 연결해도 그대로 둔다. */
+export function useRemovalHolds() {
+  const site = useApi().site;
+  return useMutation({
+    mutationFn: async ({ projectId, run }: { projectId: string; run?: string }) =>
+      site ? site.removalHolds(projectId, run) : null,
+    networkMode: 'always',
+    retry: false,
   });
 }

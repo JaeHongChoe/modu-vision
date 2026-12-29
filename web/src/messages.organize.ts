@@ -82,6 +82,7 @@ export const organize = {
       camera: (v: string) => `카메라 ${v}`,
       taken: (from: string | null, to: string | null) =>
         `촬영일 ${from ?? '처음'} ~ ${to ?? '마지막'}`,
+      leftOut: '독립 시험 불량으로 세지 않은 사진',
       batch: (label: string) => `가져온 묶음 ${label}`,
       snapshot: (name: string, scope: string) => `${name}: ${scope}`,
     },

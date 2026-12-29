@@ -87,6 +87,9 @@ export interface ApprovalItem {
   tool: string;
   operationTitle?: string;
   target: NonNullable<ServerEvent['target']>;
+  writeValues?: unknown;
+  pendingFiles?: ServerEvent['pendingFiles'];
+  pendingTranscript?: ServerEvent['pendingTranscript'];
   photoCount: number | null;
   modelCount: number | null;
   recoverable: boolean | null;
@@ -412,6 +415,16 @@ export function foldEvents(
   }
 
   for (const ev of events) {
+    const pending = openApproval(t);
+    if (
+      pending &&
+      (pending.pendingFiles !== undefined || pending.pendingTranscript !== undefined)
+    ) {
+      const item = { ...pending };
+      delete item.pendingFiles;
+      delete item.pendingTranscript;
+      replace(t.items.length - 1, item);
+    }
     const amount =
       typeof ev.usage === 'number' &&
       Number.isSafeInteger(ev.usage) &&
@@ -574,6 +587,11 @@ export function foldEvents(
           tool: approvalTool(ev),
           ...(ev.operationTitle ? { operationTitle: ev.operationTitle } : {}),
           target: ev.target ?? {},
+          ...(ev.writeValues === undefined ? {} : { writeValues: ev.writeValues }),
+          ...(ev.pendingFiles === undefined ? {} : { pendingFiles: ev.pendingFiles }),
+          ...(ev.pendingTranscript === undefined
+            ? {}
+            : { pendingTranscript: ev.pendingTranscript }),
           photoCount: ev.projectPhotoCount ?? null,
           modelCount: ev.projectModelCount ?? null,
           recoverable: ev.recoverable ?? null,
