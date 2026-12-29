@@ -568,9 +568,15 @@ def fast_model_from_before(project, *, turned=0, evaluation=(), engine="frozen_c
     for index in range(6):
         data = saved(np.full((12, 24, 3), 40 + index, np.uint8), 6 if index < turned else None)
         add(project, training, f"train-{index}.png", data, "OK" if index % 2 else "NG", "train")
-    photos.update({f"p_{'a' * 31}{index}": photo for index, photo in enumerate(training.values())})
+    added = {f"p_{'a' * 31}{index}": photo for index, photo in enumerate(training.values())}
+    photos.update(added)
+    with store.transaction(project) as live:
+        live["photos"].update({pid: dict(photo, reviewed=True, revision=1, width=24, height=12,
+                                         added_at="2026-12-01T00:00:00+00:00")
+                               for pid, photo in added.items()})
     digest = model_manifests.freeze(project, dict(photos=photos, labels=["NG", "OK"], normal_label="OK"), {})
     root = Path(project["models_dir"]) / MODEL
+    from backend.tests.evaluation_record import with_compared_inputs, with_measured_files
     from backend.tests.model_fixture import write_model
     (root / "classifier.onnx").write_bytes(b"stand-in graph")
     write_model(root, "frozen_classifier" if engine == "frozen_classifier" else "classification",
@@ -582,6 +588,8 @@ def fast_model_from_before(project, *, turned=0, evaluation=(), engine="frozen_c
         entry.update(manifestDigest=digest, frozenSource=str(source),
                      photos={f"{photo['label']}/{photo['file']}": pid for pid, photo in photos.items()},
                      splitCounts=dict(entry["splitCounts"], train=6))
+    with_measured_files(project, MODEL)
+    with_compared_inputs(project, MODEL)
     return photos
 
 

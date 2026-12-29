@@ -612,6 +612,12 @@ describe('서버가 기록한 평가 요약과 기본값', () => {
     expect(metricLine('test', { total: 1050, missed: 26, review: 1001 })).toBe(
       '시험 1,050장: 놓친 불량 26장 · 재검 1,001장',
     );
+    expect(metricLine('test', { total: 4, earlierMissed: 2 })).toBe(
+      '이전 평가 · 시험 4장 · 놓친 불량 2장',
+    );
+    expect(metricLine('test', { total: 4, missed: 2, earlierMissed: 2 })).toBe(
+      '이전 평가 · 시험 4장 · 놓친 불량 2장 · 평가 당시와 같은 모델 파일인지 확인할 수 없습니다.',
+    );
     expect(metricLine('val', null)).toBeNull();
     expect(metricLine('val', { total: null })).toBeNull();
   });

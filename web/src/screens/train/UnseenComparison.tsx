@@ -8,9 +8,16 @@ import { Button } from '../../components/Button';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { modelNumber } from '../../domain/modelNames';
 import { record } from '../../messages.record';
+import { conclusion } from '../../domain/unseen';
+import { UnseenPhoto } from './UnseenPhoto';
 import { operatePath } from '../operation/paths';
 
 const skipped: Record<string, string> = {
+  class_only: '종류만 지정',
+  unconfirmed_marks: '위치 확인 미완료',
+  incomplete_marks: '위치 기록 누락',
+  masked_label: '가린 영역과 겹치는 불량 표시',
+  box_limit: '모델 표시 수 한도 초과',
   learned: '학습·검증에 사용',
   duplicate: '중복',
   ambiguous: '양품·불량 구분 불가 또는 이름표 충돌',
@@ -24,6 +31,7 @@ interface Props {
   projectId: string;
   models: string[];
   view: 'training' | 'dialog' | 'models';
+  operating?: boolean;
   fallback?: ReactNode;
 }
 
@@ -36,7 +44,7 @@ export function UnseenComparison(props: Props) {
   );
 }
 
-function Offer({ projectId, models, view, fallback }: Props) {
+function Offer({ projectId, models, view, operating, fallback }: Props) {
   const api = useApi().unseen!;
   const cache = useQueryClient();
   const navigate = useNavigate();
@@ -63,6 +71,7 @@ function Offer({ projectId, models, view, fallback }: Props) {
     },
   });
   const cancel = useMutation({ mutationFn: (body: UnseenRequest) => api.stop(projectId, body) });
+  const compact = view !== 'models';
   if (comparison.isPending)
     return (
       <div role="status" className="row small">
@@ -79,7 +88,7 @@ function Offer({ projectId, models, view, fallback }: Props) {
     );
   if (preview.isError)
     return (
-      <div className="row small">
+      <div className={compact ? 'row small' : 'card pad row small'} data-testid="unseen">
         <span role="status">
           {preview.error instanceof ApiError
             ? preview.error.message
@@ -108,7 +117,6 @@ function Offer({ projectId, models, view, fallback }: Props) {
     .filter(([, n]) => n > 0)
     .map(([k, n]) => `${skipped[k]} ${n}장`)
     .join(', ');
-  const compact = view !== 'models';
   const few = good < minimum || defects < minimum;
   const offer =
     total === 0 ? (
@@ -125,7 +133,11 @@ function Offer({ projectId, models, view, fallback }: Props) {
           {models
             .map((id, i) => {
               const c = result.counts[id]!;
-              return `${i === 0 ? '운영' : '후보'} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}`;
+              const places =
+                c.missedPlaces == null
+                  ? ''
+                  : ` · 놓친 위치 ${c.missedPlaces}곳 · 다른 곳만 표시 ${c.wrongPlacePhotos}장`;
+              return `${i === 0 ? (operating ? '운영 ' : '비교 모델 ') + modelNumber(id) : '후보 ' + modelNumber(id)} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}${places}`;
             })
             .join(' → ')}
           {few ? ' · 사진 부족으로 판단 보류' : ''}
@@ -175,6 +187,11 @@ function Offer({ projectId, models, view, fallback }: Props) {
         </p>
       )}
       <div>{offer}</div>
+      {few && total > 0 && !result && (
+        <p className="small warn-text">
+          양품이나 불량이 {minimum}장 미만이면 어느 모델이 덜 놓치는지 판단할 수 없습니다.
+        </p>
+      )}
       {!compact && (
         <p className="small muted">
           현재 이름표와 모델별 판정 기준으로 자동 합격 보류 전의 판정을 비교합니다. 이 결과는 운영
@@ -200,7 +217,7 @@ function Results({
 }) {
   const [index, setIndex] = useState<number | null>(null);
   const [limit, setLimit] = useState(40);
-  const { good, defects, minimum } = data;
+  const { good, defects } = data;
   const { counts, differences } = result;
   const display = (id: string) => `모델 번호 ${modelNumber(id)}`;
   const photos = differences.map((row) => {
@@ -216,17 +233,19 @@ function Results({
     const row = differences[i]!;
     return [
       row.defect ? '불량' : '양품',
-      ...models.map((id) => display(id) + ' ' + word[row.answers[id]!]),
+      ...models.map(
+        (id) =>
+          display(id) +
+          ' ' +
+          word[row.answers[id]!] +
+          (row.missedPlaces ? ` (놓친 위치 ${row.missedPlaces[id]}곳)` : ''),
+      ),
     ].join(' · ');
   };
   return (
     <section className="stack-sm" aria-label="학습하지 않은 사진 비교 결과">
-      <h3>{title}</h3>
-      {(good < minimum || defects < minimum) && (
-        <p className="warn-text">
-          양품과 불량이 각각 {minimum}장 이상이어야 판단할 수 있습니다. 장수만 확인하십시오.
-        </p>
-      )}
+      <h3>{conclusion(models, result, data)}</h3>
+      <p>{title}</p>
       <table className="data-table">
         <thead>
           <tr>
@@ -245,6 +264,26 @@ function Results({
               </td>
             ))}
           </tr>
+          {result.places != null && (
+            <>
+              <tr>
+                <th>놓친 불량 위치</th>
+                {models.map((id) => (
+                  <td key={id} className={counts[id]!.missedPlaces ? 'warn-text' : ''}>
+                    {counts[id]!.missedPlaces} / {result.places}곳
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <th>다른 곳을 불량으로 본 사진</th>
+                {models.map((id) => (
+                  <td key={id}>
+                    {counts[id]!.wrongPlacePhotos} / {defects}장
+                  </td>
+                ))}
+              </tr>
+            </>
+          )}
           <tr>
             <th>과검출</th>
             {models.map((id) => (
@@ -261,6 +300,12 @@ function Results({
           </tr>
         </tbody>
       </table>
+      {result.places != null && (
+        <p className="small muted">
+          놓친 불량은 합격으로 본 불량 사진입니다. 불합격으로 보아도 정답과 맞지 않는 위치는 놓친
+          것으로 셉니다. 정답을 한 곳도 찾지 못하고 불합격으로 본 사진은 따로 표시합니다.
+        </p>
+      )}
       {models.map(
         (id) =>
           counts[id]!.bound && (
@@ -269,7 +314,9 @@ function Results({
             </p>
           ),
       )}
-      <h4>판정이 다른 사진 {differences.length}장</h4>
+      <h4>
+        {result.places == null ? '판정' : '찾은 위치나 판정'}이 다른 사진 {differences.length}장
+      </h4>
       {differences.slice(0, limit).map((row, i) => (
         <div className="row small" key={row.photoId}>
           <button type="button" className="link" onClick={() => setIndex(i)}>
@@ -277,6 +324,9 @@ function Results({
           </button>
           {row.defect && Object.values(row.answers).includes('OK') && (
             <strong className="warn-text">놓친 불량</strong>
+          )}
+          {row.missedPlaces && new Set(Object.values(row.answers)).size === 1 && (
+            <strong className="warn-text">찾은 위치 다름</strong>
           )}
           {caption(i)}
         </div>
@@ -286,7 +336,18 @@ function Results({
           사진 더 보기
         </Button>
       )}
-      {index !== null && photos[index] && (
+      {index !== null && result.places != null && (
+        <UnseenPhoto
+          projectId={projectId}
+          models={models}
+          revision={data.revision}
+          differences={differences}
+          index={index}
+          onIndex={setIndex}
+          words={word}
+        />
+      )}
+      {index !== null && result.places == null && photos[index] && (
         <PhotoLightbox
           photos={photos}
           index={index}

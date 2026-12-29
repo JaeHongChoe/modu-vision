@@ -274,6 +274,7 @@ tool() {{ if [[ $2 == put-back ]]; then cat "$kept/told"; fi; }}
 git() {{ return 1; }}
 start_service() {{ :; }}
 confirm_start() {{ :; }}
+report_projects() {{ :; }}
 put_back""", "bash", str(tmp_path)], capture_output=True, encoding="utf-8")
     assert done.returncode == 0, done.stderr
     *before, started, last = done.stdout.splitlines()
@@ -387,6 +388,21 @@ def test_a_damaged_ledger_of_a_project_that_was_deleted_since_is_named(site, mon
     damage(made.kept / LEDGER.format("beside"), "decisions")
     asked, told, _ = made.back()
     assert LEDGER.format("beside") in asked and LEDGER.format("beside") in told and made.places(1) == [live.PASS]
+
+
+def test_a_damaged_ledger_of_an_early_version_beside_the_projects_is_named_and_stops_no_return(site, monkeypatch):  # noqa: F811
+    """Early versions left it directly in the data folder. No project reads it."""
+    made = Return(site, monkeypatch, {1: (live.PASS, live.PASS)})
+    for root in made.data, made.kept:
+        shutil.copyfile(made.kept / LEDGER.format("sample"), root / "line-decisions.sqlite")
+        damage(root / "line-decisions.sqlite", "decisions")
+    undo.mark(made.data, made.checkout, archive="/backups/before.tar.gz",
+              entries=[*undo.record(made.data)["entries"], "line-decisions.sqlite"])
+    asked, told, _ = made.back()
+    assert "이전 데이터의 판정 기록" in asked and "line-decisions.sqlite" in asked and "파일이 손상됨" in asked
+    assert "- line-decisions.sqlite · 파일이 손상됨" in told and "되돌리기는 끝났습니다" in told and "/backups/before.tar.gz" in told
+    assert "판정 기록 1건 확인" in told and "last 라인 입력" not in told
+    assert made.places(1) == [live.PASS] and not (made.data / undo.MARKER_FILE).exists()
 
 
 def closes(path, how):

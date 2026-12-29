@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { build } from 'vite';
 
-test('도우미가 불합격을 합격으로 바꿀 때에도 사진을 400 ms 확인한다', async ({ page }) => {
+/** 승인 카드 하나만 있는 화면의 코드 (guard-approval.tsx) */
+async function approvalScreen() {
   const bundle = await build({
     configFile: false,
     logLevel: 'error',
@@ -15,6 +16,11 @@ test('도우미가 불합격을 합격으로 바꿀 때에도 사진을 400 ms �
   if (!result || !('output' in result)) throw Error('승인 화면을 준비하지 못했습니다.');
   const script = result.output.find((chunk) => chunk.type === 'chunk');
   if (!script) throw Error('승인 화면 코드가 없습니다.');
+  return script.code;
+}
+
+test('도우미가 합격을 불합격으로 바꿀 때에도 사진을 400 ms 확인한다', async ({ page }) => {
+  const code = await approvalScreen();
   await page.route('**/guard-test', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }),
   );
@@ -25,8 +31,8 @@ test('도우미가 불합격을 합격으로 바꿀 때에도 사진을 400 ms �
     }),
   );
   await page.goto('/guard-test');
-  await page.addScriptTag({ content: script.code });
-  await expect(page.getByText(/불합격 → 합격/)).toBeVisible();
+  await page.addScriptTag({ content: code });
+  await expect(page.getByText(/합격 → 불합격/)).toBeVisible();
   await expect(page.locator('.tl-decision-picture img')).toBeVisible();
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: '승인하고 실행' }).click();
@@ -42,6 +48,44 @@ test('도우미가 불합격을 합격으로 바꿀 때에도 사진을 400 ms �
   expect(await page.evaluate(() => Number(document.body.dataset.visible))).toBeGreaterThanOrEqual(
     400,
   );
+});
+
+test('사진이 없는 승인 카드도 나온 뒤 400 ms 동안의 누름은 받지 않고 그 까닭을 말한다', async ({
+  page,
+}) => {
+  const code = await approvalScreen();
+  await page.route('**/guard-test', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }),
+  );
+  await page.goto('/guard-test#plain');
+  // 승인 단추가 생긴 바로 그 순간에 누른다.
+  await page.evaluate(() => {
+    const watch = new MutationObserver(() => {
+      const button = [...document.querySelectorAll('button')].find(
+        (item) => item.textContent === '승인하고 실행',
+      );
+      if (!button) return;
+      watch.disconnect();
+      document.body.dataset.shown = String(performance.now());
+      button.click();
+    });
+    watch.observe(document.getElementById('root')!, { childList: true, subtree: true });
+  });
+  await page.addScriptTag({ content: code });
+  await expect(
+    page.getByText('승인 요청이 화면에 나온 직후의 누름은 받지 않았습니다.'),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.body.dataset.approved)).toBeUndefined();
+  const approve = page.getByRole('button', { name: '승인하고 실행' });
+  await expect(approve).not.toHaveAttribute('aria-disabled');
+  await approve.click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => Number(document.body.dataset.approved) - Number(document.body.dataset.shown),
+      ),
+    )
+    .toBeGreaterThanOrEqual(400);
 });
 
 test('사진을 화면 밖에 둔 채 다음 장으로 넘긴 경우 합격 키를 받지 않는다', async ({ page }) => {

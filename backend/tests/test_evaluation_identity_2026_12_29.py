@@ -15,7 +15,7 @@ from backend.engine import getitune_adapter, model_files, segmentation_runtime, 
 from backend.engine.getitune_detection import Detector
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import OLD, SCRATCH, site, MODEL as CLASSIFIER  # noqa: F401
 from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, recorded
-from backend.tests.stored_result_models import two, WHOLE  # noqa: F401
+from backend.tests.stored_result_models import two, HARMED, WHOLE  # noqa: F401
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_evaluation_orientation_2026_12_22 import prepared, seeded  # noqa: F401
 from backend.tests.test_weak_model_no_pass_2026_12_25 import product  # noqa: F401
@@ -177,6 +177,42 @@ def test_the_comparison_key_names_the_good_role(two, monkeypatch):
         state.update(normal_label="NG", normalRevision=2)
     training_options.compare(None, here, [WHOLE])
     assert set(store.job_entry(here, WHOLE)["comparisonScores"]) > keys
+
+
+@pytest.mark.parametrize("refused", ["the second is not ready", "it knows no photos", "it saw other photos", "it cannot be scored"])
+def test_a_refused_comparison_stores_nothing(two, monkeypatch, refused):
+    """R183. The scores of the first model were stored before the second one was asked."""
+    _, _, here = two("classification")
+
+    def score(_request, _project, models, *_a, **_kw):
+        if refused == "it cannot be scored" and models == [HARMED]:
+            raise ApiV2Error(409, "model_not_ready", "")
+        return {"models": [dict(modelId=models[0])]}
+
+    monkeypatch.setattr(training_options, "_score", score)
+    if refused == "the second is not ready":
+        ready = routes._model
+
+        def lookup(request, project, model_id, *, kind=None, require_files=True):
+            if model_id == HARMED:
+                raise ApiV2Error(409, "model_not_ready", "")
+            return ready(request, project, model_id, kind=kind, require_files=require_files)
+        monkeypatch.setattr(routes, "_model", lookup)
+    elif refused == "it knows no photos":
+        with store.edit_job(here, HARMED) as entry:
+            entry.pop("manifestDigest")
+    elif refused == "it saw other photos":
+        cohort, asked = training_options.comparison_cohort, []
+
+        def fewer(state, split=None):
+            asked.append(split)
+            selected, photos = cohort(state, split)
+            return selected, photos if len(asked) == 1 else dict(list(photos.items())[1:])
+        monkeypatch.setattr(training_options, "comparison_cohort", fewer)
+    with pytest.raises(ApiV2Error) as answer:
+        training_options.compare(None, here, [WHOLE, HARMED])
+    assert answer.value.code == ("different_split" if refused.startswith("it knows") or refused.startswith("it saw") else "model_not_ready")
+    assert not any(store.job_entry(here, model).get("comparisonScores") for model in (WHOLE, HARMED))
 
 
 def scored(here, task, monkeypatch, *, another):
@@ -713,6 +749,7 @@ def test_a_new_test_counts_at_the_present_cutoff(site):
 
 @pytest.mark.parametrize("hidden", [False, True])
 def test_a_retest_keeps_the_use_card_and_the_validation_warning(site, hidden):
+    from backend.api.v2 import listed_files
     place = site(OLD)
     place.train()
     model = place.base + "/models/" + CLASSIFIER
@@ -731,6 +768,8 @@ def test_a_retest_keeps_the_use_card_and_the_validation_warning(site, hidden):
     fresh = place.api.post(model + "/evaluations").raise_for_status().json()
     assert not fresh["partial"]
     forecast = place.api.get(model + "/routing-forecast").raise_for_status().json()
+    place.api.get(place.base + "/models").raise_for_status()   # the list has the files read behind its answer
+    listed_files._reader.submit(lambda: None).result(timeout=30)
     item, = place.api.get(place.base + "/models").raise_for_status().json()["items"]
     assert forecast.get("modelUse") and item.get("modelUse") == forecast["modelUse"]
     preview = place.api.get(model + "/designation-preview").raise_for_status().json()
@@ -751,8 +790,8 @@ def test_sixty_trainings_keep_one_copy_of_a_mask_and_read_each_record_once(tmp_p
 
     def read(project, digest):
         reads.append(digest)
-        return dict(state=dict(photos={"p": dict(split="test", sha256="id", maskPng=mask,
-                                                labelmeShapes=[{"text": mask}], reviewed=True)}))
+        return dict(task="segmentation", state=dict(photos={"p": dict(
+            split="test", sha256="id", maskPng=mask, labelmeShapes=[{"text": mask}], reviewed=True)}))
 
     monkeypatch.setattr(manifests, "read", read)
     project = dict(project_dir=str(tmp_path), task="segmentation")
@@ -795,7 +834,7 @@ def test_projection_uses_every_picture_key_of_the_miss_record(tmp_path, monkeypa
 
     monkeypatch.setattr(missed_evidence, "PICTURE_KEYS", (*missed_evidence.PICTURE_KEYS, ("extraHash", "extra:")))
     row = dict(split="test", sha256="sha", extraHash="digest")
-    monkeypatch.setattr(model_manifests, "read", lambda *_: dict(state=dict(photos=dict(photo=row))))
+    monkeypatch.setattr(model_manifests, "read", lambda *_: dict(task="detection", state=dict(photos=dict(photo=row))))
     record = missed_evidence.Evidence()
     record.names["extra:digest"] = "root"
     record.records["root"] = SimpleNamespace(active=True)

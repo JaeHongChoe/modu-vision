@@ -32,9 +32,11 @@ def answers(monkeypatch, called_good=()):
     monkeypatch.setattr(routes, "_predict", predict)
 
 
-def asked(api, path, kind, missed):
+def asked(api, path, kind, missed, *, current=True):
+    """``current``: the stored evaluation speaks for the labels of today. Without that none of its counts is given."""
     preview = preview_of(api, path)
-    assert preview["candidate"]["missed"] == 0 and set(preview["candidateLaterResults"]) == {kind}
+    assert preview["candidate"]["missed"] == 0 if current else preview["candidate"] is None
+    assert set(preview["candidateLaterResults"]) == {kind}
     assert preview["candidateLaterResults"][kind]["missed"] == missed
     assert preview["candidateMisses"]["missed"] == missed
     assert preview["warning"] == "missed_defects" and preview["reasonRequired"]
@@ -110,12 +112,13 @@ def test_the_results_are_read_under_todays_labels(candidate, monkeypatch):  # no
     with store.transaction(project) as state:
         pid, photo = next((pid, p) for pid, p in state["photos"].items() if p["name"] == missed["name"])
         missed_evidence.agree(state, "settled", pid, photo, "correction", "requester", "reviewer")
-    assert later(project) is None and preview_of(api, path)["warning"] is None
+    # The miss is gone. The stored evaluation still counted the earlier label.
+    assert later(project) is None and preview_of(api, path)["warning"] == "evaluation_not_upright"
     good = next(p for p in store.read_state(project)["photos"].values()
                 if p["split"] == "val" and p["label"] == "OK" and p["name"] != missed["name"])
     relabel(project, "NG", good["name"])  # called good, and it is a defect
     assert later(project)["comparison"]["missed"] == 1
-    asked(api, path, "comparison", 1)
+    asked(api, path, "comparison", 1, current=False)
 
 
 def test_another_normal_class_does_not_take_a_miss_away(candidate, monkeypatch):  # noqa: F811

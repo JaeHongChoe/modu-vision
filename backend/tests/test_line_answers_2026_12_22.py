@@ -10,7 +10,7 @@ import json
 import pytest
 
 from backend.api.v2 import decision_records, inspection_evidence, line_answers, line_inference, store
-from backend.tests.photo_shown import look_line
+from backend.tests.photo_shown import look_line, settled_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
 from backend.tests.test_line_prerequisites_2026_12_22 import check, line_key, must, own_pass, recorded  # noqa: F401
@@ -303,8 +303,7 @@ def test_a_line_is_told_what_was_decided_and_nothing_about_who_did(sender, revie
     undelivered("part", answer["decisionId"]).raise_for_status()
     vote(reviewers[1], base, answer, "NG").raise_for_status()
     vote(api, base, answer, "OK", 1).raise_for_status()
-    api.put(f"{base}/line-decisions/{answer['decisionId']}/settlement",
-            json=dict(revision=2, verdict="OK", reason="두 사람이 함께 다시 보았습니다.")).raise_for_status()
+    settled_line(api, f"{base}/line-decisions/{answer['decisionId']}", 2, reason="두 사람이 함께 다시 보았습니다.").raise_for_status()
     kept = recorded(project, answer)["overrideHistory"]
     again = infer("part").raise_for_status().json()
     must(len(kept) == 3 and kept[-1]["decision"] == "OK", kept)

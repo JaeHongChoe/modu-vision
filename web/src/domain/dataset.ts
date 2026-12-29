@@ -229,7 +229,7 @@ export function addLabel(
 
 /** 위치 찾기: 이름표(불량 종류)별 박스 수 */
 export function boxCountsByClass(ds: DetectionDataset): Record<string, number> {
-  const counts: Record<string, number> = {};
+  const counts: Record<string, number> = Object.create(null);
   for (const a of Object.values(ds.annotations))
     for (const b of a.boxes) counts[b.cls] = (counts[b.cls] ?? 0) + 1;
   return counts;

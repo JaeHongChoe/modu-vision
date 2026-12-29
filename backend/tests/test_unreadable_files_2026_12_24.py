@@ -583,8 +583,13 @@ def not_now(plant, ends):  # noqa: F811
     causes = [record for record in plant.caplog.records if "goes on without a project" in record.getMessage()]
     assert len(causes) == 1 and causes[0].exc_info   # the log has the cause, once
     ends()
-    home = plant.client.get("/api/v2/home").raise_for_status().json()
-    assert {item["name"] for item in home["items"]} == {"Odd", "Other"} and home["stoppedProjects"] == []
+
+    def whole():
+        home = plant.client.get("/api/v2/home").raise_for_status().json()
+        return {item["name"] for item in home["items"]} == {"Odd", "Other"} and home["stoppedProjects"] == []
+    # For five seconds after "database is locked" a page tries the file without waiting (``record_wait.remember``): something
+    # written behind the answers at that moment leaves the project out once more.
+    until(whole, 30)
     assert plant.folder(plant.odd) == PASS
 
 

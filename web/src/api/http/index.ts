@@ -106,7 +106,7 @@ import {
   result as R,
 } from '../../messages';
 import { toPixels } from '../../domain/detectionGeometry';
-import { envelope } from '../../domain/rotated';
+import { serverEnvelope } from '../../domain/rotated';
 import {
   detectionAnnotation,
   detectionDataset,
@@ -326,6 +326,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     if (changes) out.inputChanges = changes;
     if (p.settingsRevision) out.settingsRevision = p.settingsRevision;
     if (typeof p.reviewThreshold === 'number') out.reviewThreshold = p.reviewThreshold;
+    if (typeof p.defaultReviewThreshold === 'number')
+      out.defaultReviewThreshold = p.defaultReviewThreshold;
     if (typeof p.missRateTarget === 'number') out.missRateTarget = p.missRateTarget;
     if (typeof p.targetReviewShare === 'number') out.targetReviewShare = p.targetReviewShare;
     if (Array.isArray(p.passesBeforeTightening))
@@ -1124,7 +1126,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               // 회전 박스는 픽셀 좌표와 그 외접 사각형(서버가 1e-3 안에서 같아야 받는다)을 보낸다.
               // 축 정렬 박스는 null로 알린다: 빼고 보내면 서버는 외접 사각형이 같은 회전을 그대로 둔다.
               ...(b.rotated
-                ? { rotated: b.rotated, ...envelope(b.rotated) }
+                ? { rotated: b.rotated, ...serverEnvelope(b.rotated, size) }
                 : { rotated: null, ...toPixels(b, size) }),
             })),
           }),
@@ -1139,8 +1141,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async setAnomalyGroup(projectId, photoId, groupKey) {
-      await http.patch(`/projects/${projectId}/photos/${photoId}`, { groupKey });
+    async setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey) {
+      await http.patch(`/projects/${projectId}/photos/${photoId}`, { groupKey, expectedGroupKey });
       return (await loadDataset(projectId)).dataset;
     },
     async setAnomalyThreshold(projectId, reviewThreshold, expectedRevision) {
@@ -1448,8 +1450,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     unseen: {
-      preview(projectId, models) {
-        const params = new URLSearchParams({ first: models[0]!, second: models[1]! });
+      preview(projectId, models, detail) {
+        const params = new URLSearchParams({ first: models[0]!, second: models[1]!, ...detail });
         return http.get<UnseenPreview>(`/projects/${projectId}/models/unseen?${params}`);
       },
       compare(projectId, body, wait) {

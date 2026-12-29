@@ -418,19 +418,33 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
     summary,
     (route) =>
       route.fulfill({
-        status: 409,
         json: {
-          code: 'decision_summary_unavailable',
-          message: '결정 기록 part-7의 내용을 확인할 수 없어 이 날의 판정을 집계하지 못했습니다.',
+          inspected: 2,
+          passed: 0,
+          failed: 0,
+          waiting: 2,
+          sorted: 0,
+          confirmed: 0,
+          trial: 0,
+          lineLast: null,
+          lastByWatch: {},
+          unreadable: [],
+          uncounted: 1,
+          uncountedRecords: ['part-7'],
         },
       }),
     { times: 1 },
   );
+  // One record that cannot be counted is named. The others are counted, as a lower bound.
   await today.getByRole('button', { name: '다시 시도' }).click();
-  await expect(today.getByRole('alert')).toContainText('결정 기록 part-7');
-  await expect(tally).toHaveCount(0);
-  await expect(inputs).toContainText('기록을 읽지 못해 마지막 시각을 알 수 없습니다.');
-  await today.getByRole('button', { name: '다시 시도' }).click();
+  await expect(today).toContainText(
+    '내용을 확인할 수 없는 결정 기록 1건을 아래 수에 넣지 않았습니다.',
+  );
+  await expect(today.getByRole('list', { name: '집계에 넣지 않은 결정 번호' })).toHaveText(
+    'part-7',
+  );
+  await expect(tally.first()).toContainText('2장 이상');
+  await page.reload();
   await expect(tally.first()).toContainText('3장');
   await expect(inputs).toContainText('오늘 받은 요청이 없습니다.');
   const date = (await today.innerText()).match(/\d{4}-\d{2}-\d{2} 00:00/)![0].slice(0, 10);
@@ -791,24 +805,24 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   await page.goto(`/p/${id}/operate/model`);
   await reopen.click();
   await expect(dialog.getByRole('textbox')).toHaveValue('');
-  const recorded = dialog.getByTestId('designation-training');
-  await expect(recorded).toContainText('학습 당시');
-  await expect(recorded).toContainText('양품 이름표 ‘정상’');
-  await expect(dialog).toContainText('현재 기준');
-  await expect(dialog).toContainText('양품 이름표 ‘불량’');
-  const { candidateTraining, candidate, reasonRequired } = await api<{
-    candidateTraining: { evaluation: { missed: number } };
-    candidate: { missed: number };
-    reasonRequired: boolean;
-  }>(`/projects/${id}/models/${original}/designation-preview`);
-  await expect(recorded.getByRole('cell').first()).toContainText(
-    `놓친 불량 ${candidateTraining.evaluation.missed}장`,
+  // 두 모델의 평가는 바뀌기 전 양품 이름표로 센 것이다. 어느 수치도 지금의 성능으로 보이지 않고 사유를 받는다.
+  await expect(verdict).toContainText(
+    '평가한 뒤 양품 이름표가 바뀌었습니다. 결과 확인에서 다시 평가하십시오.',
   );
-  if (candidateTraining.evaluation.missed || candidate.missed) {
-    expect(reasonRequired).toBe(true);
-    await expect(restore).toBeDisabled();
-    await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
-  }
+  await expect(dialog.getByTestId('designation-training')).toHaveCount(0);
+  await expect(dialog.locator('.dd-table')).not.toContainText(/놓친 불량 [\d,]+장/);
+  expect(
+    await api<Record<string, unknown>>(`/projects/${id}/models/${original}/designation-preview`),
+  ).toMatchObject({
+    candidate: null,
+    candidateTraining: null,
+    candidateTest: null,
+    current: null,
+    warning: 'evaluation_not_upright',
+    reasonRequired: true,
+  });
+  await expect(restore).toBeDisabled();
+  await expect(dialog).toContainText('지정 사유를 두 글자 이상 적으십시오.');
   await dialog.getByRole('textbox').fill('사진 전체로 확인');
   await api(
     `/projects/${id}/inspection-region`,
@@ -844,9 +858,10 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
     .getByRole('table', { name: /운영 모델 지정 이력/ })
     .getByRole('row')
     .nth(1);
-  await expect(saved).toContainText('학습 당시 · 양품 이름표 ‘정상’');
-  await expect(saved).toContainText(`놓친 불량 ${candidateTraining.evaluation.missed}장`);
-  await expect(saved).toContainText('지정 당시 · 양품 이름표 ‘불량’');
+  // 이력에도 그 수치를 지정의 근거로 남기지 않는다.
+  await expect(saved).toContainText('미측정');
+  await expect(saved).toContainText('경고');
+  await expect(saved).not.toContainText(/놓친 불량 [\d,]+장/);
   await expect(saved).toContainText('양품 이름표 변경 전후를 별도로 검토함');
 });
 

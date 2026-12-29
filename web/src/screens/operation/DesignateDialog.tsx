@@ -1,3 +1,4 @@
+import { onlyPeer } from '../../domain/unseen';
 import { UnseenComparison } from '../train/UnseenComparison';
 import { ModelReading } from '../result/ModelReading';
 import { recordedPretraining } from '../../domain/denseReading';
@@ -186,6 +187,8 @@ function Body({
   const currentModel = models?.find((model) => model.id === preview.currentModelId);
   /** 비교할 지금 운영 모델. 같은 모델을 다시 지정할 때는 비교할 모델이 없다. */
   const other = preview.currentModelId === preview.modelId ? null : preview.currentModelId;
+  const spatial = project?.task === 'location' || project?.task === 'segmentation';
+  const peer = !preview.currentModelId && spatial ? onlyPeer(models, preview.modelId) : other;
   const again = !preview.alreadyDesignated && preview.currentModelId === preview.modelId;
   const candidate = again ? M.label : M.dialog.colCandidate;
   const compared = other ? [candidateModel, currentModel] : [candidateModel];
@@ -637,13 +640,17 @@ function Body({
               </tbody>
             )}
           </table>
-          {other &&
+          {peer &&
             !sorting &&
-            (comparisonNote || project?.task === 'goodbad' || project?.task === 'anomaly') && (
+            (comparisonNote ||
+              spatial ||
+              project?.task === 'goodbad' ||
+              project?.task === 'anomaly') && (
               <UnseenComparison
                 view="dialog"
+                operating={!!other}
                 projectId={projectId}
-                models={[other, preview.modelId]}
+                models={[peer, preview.modelId]}
               />
             )}
           {preview.candidateTraining?.passThreshold != null && (

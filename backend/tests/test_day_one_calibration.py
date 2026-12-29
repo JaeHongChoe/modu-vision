@@ -13,6 +13,7 @@ import pytest
 from backend.api.v2 import calibration as cal
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.tests.evaluation_record import project_with_model
 from backend.tests.test_api_v2 import save_good_label, create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_day_one_routing import FakeClassifier, _held_project, _image, _inspect
 from backend.tests.test_field_evidence import config, confirm, say
@@ -685,19 +686,18 @@ def test_forecast_states_a_range_and_unreviewed_good_rejects():
 
 
 @pytest.mark.parametrize("hold", [None, "calibration", "reject_safety"])
-def test_the_forecast_counts_no_reject_while_automatic_rejection_is_held(monkeypatch, hold):
+def test_the_forecast_counts_no_reject_while_automatic_rejection_is_held(monkeypatch, tmp_path, hold):
     from backend.api.v2 import report_tables, routing_forecast
     rows = ([dict(verdict="REVIEW", defective=False)] * 36 + [dict(verdict="NG", defective=False)] * 2
             + [dict(verdict="NG", defective=True)] * 2)
-    monkeypatch.setattr(routing_forecast.store, "read_state", lambda project: {})
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: (dict(split="test"), None, None, dict(automaticPassSuspended=True), rows, True))
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda project: None)
     monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: {})
     monkeypatch.setattr(cal, "project_reject_hold", lambda *_: hold)
-    # the hold is applied before any task-specific part; a detection project keeps this free of a project folder
-    ev = routing_forecast.forecast(None, dict(task="detection"), "m")["evaluation"]
+    # the hold is applied before any task-specific part
+    ev = routing_forecast.forecast(None, project_with_model(tmp_path, "m"), "m")["evaluation"]
     if hold is None:
         assert (ev["rejected"], ev["review"], ev["goodRejected"]) == (4, 36, 2)
     else:  # the result screen promises what inspection does: every reject goes to a person

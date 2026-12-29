@@ -18,7 +18,7 @@ import pytest
 from backend.api.v2 import carried, decision_records, inspection, line_inference, store
 from backend.tests.line_photos import damage, lose
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
-from backend.tests.test_carried_decisions import forget_index, photo, run_id, three_runs
+from backend.tests.test_carried_decisions import forget_index, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, listed, two_people, until  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -47,7 +47,9 @@ def test_a_line_undo_does_not_bring_back_a_pass_the_pass_invariant_does_not_allo
 
     # A pass this version gave: confirming it and taking that back never leaves the automatic pass it was
     # (verdicts rule 4). The record waits for a person; its first answer stays on file as it was.
-    assert confirm(0, "OK").status_code == 200
+    # The list holds that pass now, so a good on it rests on the part itself (R15).
+    assert ledger(api, base)["line-pass"]["verdict"] == "재검" and confirm(0, "OK").json()["code"] == "part_check_required"
+    assert confirm(0, "OK", partChecked=True, note="부품을 직접 확인했습니다.").status_code == 200
     back = confirm(1, None)
     assert back.status_code == 200 and (back.json()["verdict"], back.json()["reasons"]) == ("재검", ["REVIEW"]), back.text
     record = stored()

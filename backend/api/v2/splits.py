@@ -386,7 +386,7 @@ class HeldOutOutlook(BaseModel):
     training share stays at least as large as the test share. None when ``now`` reaches it, when no such share does,
     or when the shares are fixed."""
     notice: str | None = None
-    """Once the shares are fixed and ``now`` is short of ``minimum``: the same sentences the pass condition shows
+    """Once the shares are fixed and the parts of ``now`` are short of ``minimum``: the same sentences the pass condition shows
     (``designation.test_defects_missing``), with the number the coming training would have."""
 
 
@@ -440,8 +440,10 @@ def held_out_outlook(task, state, *, sample=None):
                          for job in state.get("jobs", {}).values())
     out = HeldOutOutlook(defects=len(defective), minimum=minimum, changeable=changeable, now=now)
     if not changeable:
-        if now.testDefects < minimum:
-            out.notice = designation.test_defects_missing(now.testDefects, minimum)
+        # The evidence counts parts (``evidence_units``).
+        parts = sum(any(pid in defective and assigned.get(pid) == "test" for pid in ids) for ids in groups)
+        if parts < minimum:
+            out.notice = designation.test_defects_missing(now.testDefects, minimum, parts)
         return out
     many = 10_000
     held = _goals(task, ("defect",), many, custom["ratios"] if custom else default_ratios(many), bool(custom)).get("test")

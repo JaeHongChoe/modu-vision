@@ -521,6 +521,10 @@ def settle(root):
                     print(f"작업 중단 처리 · {job}")
     for catalog in (root / "projects").glob("*/v2/catalog.sqlite"):
         with closing(sqlite3.connect(catalog)) as db, db:
+            # A server that was stopped while it created the project leaves the file without its tables (photo_pages.create).
+            if not db.execute("select 1 from sqlite_master where type='table' and name='jobs'").fetchone():
+                print(f"재확인 필요 · 프로젝트 {catalog.parent.parent.name} · 사진 목록에 작업 기록이 없어 중단 처리할 작업이 없습니다.")
+                continue
             for job, body in db.execute("select id,body from jobs where active=1").fetchall():
                 data = json.loads(body)
                 data.update(

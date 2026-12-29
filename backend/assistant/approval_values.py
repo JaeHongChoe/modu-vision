@@ -45,7 +45,6 @@ APPLIED_DEFAULTS = {
     "patch_photo": frozenset({"body"}),
     "put_region_draft": frozenset({"body.draft"}),
     "review_action": frozenset({"body"}),
-    "review_inspection": frozenset({"body"}),
     "review_prelabel": frozenset({"body"}),
     "search_models": frozenset({"body", "body.candidates[].synthesis"}),
     "send_candidate": frozenset({"body"}),
@@ -65,7 +64,7 @@ _PRECONDITIONS = {
     "drift_thresholds": {"body.revision"},
     "review_action": {"body.expectedClaim"},
     "delete_photos": {"body.duplicateChecks"},
-    "patch_photo": {"body.revision"},
+    "patch_photo": {"body.revision", "body.expectedGroupKey"},
     "bulk_move": {"body.revisions"},
     "put_annotation": {"body.revision"},
     "anomaly_auto_ok": {"body.expectedRegionRevision"},
@@ -75,7 +74,9 @@ _PRECONDITIONS = {
     "reevaluate": {"expectedRegionRevision"},
     "inspect_uploaded": {"handle"},
     "review_region": {"body.evidenceHash"},
-    "review_inspection": {"body.revision", "body.policyRevision"},
+    # ``override`` says only that something is recorded on the photo already. From a reader who is not told that a first
+    # opinion waits (``access.plain_reader``) it would be the one line that tells it.
+    "review_inspection": {"body.revision", "body.policyRevision", "body.override"},
     "undo_inspection": {"revision", "policyRevision", "records"},
     "delete_region_draft": {"revision"},
     "import_labels_folder": {"body.previewToken"},
@@ -89,6 +90,8 @@ _PRECONDITIONS = {
     "import_photos": {"handle"},
 }
 _ABSENT = object()
+# Decisions that record how long the photo was on screen. The screen measures it, never the tool.
+SCREEN_MEASURED = frozenset({"review_inspection", "confirm_line", "review_action"})
 
 
 def _encoded(value):
@@ -104,7 +107,9 @@ def _concrete(schema):
     return {**schema, **variants[0]} if len(variants) == 1 else schema
 
 
-def _default(name, path, schema, task):
+def _default(name, path, schema, task, known):
+    if path in known:
+        return known[path]
     if path in ("body.missRateTarget", "body.targetReviewShare", "body.reviewThreshold"):
         from backend.api.v2.verdict import DEFAULT_REVIEW_THRESHOLD
         return {"body.missRateTarget": .05, "body.targetReviewShare": .10,
@@ -124,8 +129,10 @@ def _default(name, path, schema, task):
     return schema.get("default", _ABSENT)
 
 
-def _rows(name, schema, args, task):
-    """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval."""
+def _rows(name, schema, args, task, known=None):
+    """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval.
+
+    ``known``: defaults that depend on the project, by path, as the route itself works them out."""
     protected = _PRECONDITIONS.get(name, ())
     rows = []
 
@@ -204,13 +211,13 @@ def _rows(name, schema, args, task):
             or (kind in {"array", "object"} and data != [])
         ):
             raise HTTPException(422, UNAVAILABLE)
-        default = _default(name, path, spec, task)
+        default = _default(name, path, spec, task, known or {})
         def shown(value):
             # An empty list or object reads the same whether it was sent or is the default.
             return "없음" if value in ([], {}) else display(key, value, spec)
 
-        if name == "patch_project" and data is None and path in ("body.missRateTarget", "body.targetReviewShare"):
-            data = default
+        if name in {"create_project", "patch_project"} and data is None and default is not _ABSENT:
+            data = default  # an explicit null returns a project setting to its default
         row = {"path": path, "label": title, "value": shown(data)}
         if default is not _ABSENT:
             row["defaultValue"] = shown(default)
@@ -242,7 +249,7 @@ def canonical_body(name, args):
     if not isinstance(body, dict):
         return args
     values = dict(body)
-    if name in {"review_inspection", "confirm_line"}:
+    if name in SCREEN_MEASURED:
         # Only the person approving the decision supplies the elapsed time.
         values.pop("visibleMs", None)
     elif name in {"patch_project", "patch_photo", "bulk_move"}:
@@ -257,6 +264,8 @@ def canonical_body(name, args):
                 # The editor's temporary ID is replaced by the proposal ID when saved.
                 review.box.id = review.proposalId
             values = review.model_dump(mode="json", exclude_none=True)
+            # Labelling time is measured by the labelling screen. The tool has nothing to report.
+            values.pop("activeMs", None)
         except ValidationError:
             raise HTTPException(422, UNAVAILABLE) from None
     elif name in {"put_region_draft", "create_reader"}:
@@ -323,13 +332,13 @@ def canonical_body(name, args):
     return {**args, "body": values}
 
 
-def _card(name, schema, args, target, task):
+def _card(name, schema, args, target, task, known=None):
     if name == "create_project":
         task = args["body"].get("task", "classification")
     if name in settings_preview.SETTINGS:
         # Partial edits retain the previous values of omitted fields, not their schema defaults.
         args = {**args, "body": target["nextSettings"]}
-    rows = _rows(name, schema, args, task)
+    rows = _rows(name, schema, args, task, known)
     return {"tool": name, "count": len(rows), "rows": rows}
 
 
@@ -340,9 +349,9 @@ class ReviewedWrite:
     digest: bytes
 
     @classmethod
-    def prepare(cls, name, schema, args, target, task=None):
+    def prepare(cls, name, schema, args, target, task=None, known=None):
         payload = _wire_args(name, args, target)
-        fields = _card(name, schema, payload, target, task)
+        fields = _card(name, schema, payload, target, task, known)
         return cls(name, fields, hashlib.sha256(_encoded([name, payload, fields])).digest())
 
     def check(self, name, payload, event):

@@ -12,6 +12,7 @@ EXCLUSIONS = {
     "rollback_calibration": "운영 모델 지정 담당자가 화면에서 사유를 입력하고 판정 기준 맞춤을 되돌립니다.",
     "rename_label_legacy": "도우미는 이름표를 쿼리로 받는 rename_label을 사용합니다.",
     "delete_label_legacy": "도우미는 이름표를 쿼리로 받는 delete_label을 사용합니다.",
+    "line_pass_basis": "합격에 부품 직접 확인이 필요한지는 생산 라인 검토 화면이 직접 읽습니다.",
     "line_review_photo": "작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다.",
     "line_original_status": "라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다.",
     "line_original": "라인 사진의 보관 여부는 판정 기록 화면에서 사진과 함께 확인합니다.",

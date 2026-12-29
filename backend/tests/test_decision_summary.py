@@ -1,10 +1,13 @@
 """The daily totals include the latest line request, even beyond ten pages."""
 from contextlib import closing
+import csv
+import io
 import json
 import sqlite3
 
 import pytest
 
+from backend.api.v2 import carried, store
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_v2_operation_trends import line, seed
 
@@ -35,7 +38,7 @@ def test_summary_includes_last_line_and_watch_beyond_ten_pages(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10003, passed=0, failed=10001, sorted=0, waiting=2,
-                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[])
+                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[], uncounted=0, uncountedRecords=[])
     assert len(response.content) < 500
 
 
@@ -76,7 +79,7 @@ def test_transferred_decisions_are_not_new_confirmation_or_review_candidates(ser
     {"decisionId": "other"}, {"verdict": "unrecognized"},
 ], ids=["source", "integer-trial", "string-trial", "model-type", "missing-model", "inconsistent-time",
         "invalid-hour", "history-type", "history-event", "empty-event", "inconsistent-id", "verdict"])
-def test_damaged_daily_record_never_yields_a_partial_total(server, damage):
+def test_a_damaged_record_of_the_day_is_named_and_keeps_the_others_from_nobody(server, damage):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
     with ledger.connection(directory) as db:
@@ -92,8 +95,48 @@ def test_damaged_daily_record_never_yields_a_partial_total(server, damage):
         assert counts["inspected"] == 2 and counts["unreadable"] == ["damaged"]
         assert (counts["failed"], counts["waiting"]) == ((0, 1) if "verdict" in damage else (1, 0))
     else:
-        assert response.status_code == 409
-        assert response.json()["code"] == "decision_summary_unavailable"
+        # S101. Nobody can say of which day it is, whose it is or what was decided last: it is in no count, and named.
+        counts = response.raise_for_status().json()
+        assert (counts["uncounted"], counts["uncountedRecords"], counts["unreadable"]) == (1, ["damaged"], [])
+        assert (counts["inspected"], counts["passed"], counts["failed"], counts["waiting"], counts["confirmed"]) == (1, 1, 0, 0, 0)
+
+
+@pytest.mark.parametrize("body", [b'{"name": "\xff"}', b"[]", b"7"], ids=["damaged byte", "list", "number"])
+def test_a_row_of_the_day_that_is_no_record_is_named_too(server, body):
+    app, api = server
+    pid, _, directory, ledger = seed(app, api)
+    with ledger.connection(directory) as db:
+        ledger.save(db, line("valid", "불합격", when=FIRST))
+
+    def counted():
+        counts = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY).raise_for_status().json()
+        return tuple(counts[key] for key in ("inspected", "failed", "waiting", "uncounted", "uncountedRecords"))
+
+    assert counted() == (1, 1, 0, 0, [])
+    with ledger.connection(directory) as db:   # damaged after the comparison of the start
+        db.execute("insert into mes.decisions values(?,?,cast(? as text))", ("no-record", FIRST, body))
+    assert counted() == (1, 1, 0, 1, ["no-record"])
+    carried.ask_again(directory, "text")   # the next comparison puts a re-check in its place (R467)
+    assert counted() == (2, 1, 1, 0, [])
+
+
+def test_the_files_say_which_decisions_are_of_a_deleted_inspection(server):
+    """S341. The records of a deleted inspection stay in the ledger, and the page, the CSV and the JSON lines say so of each."""
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    with ledger.connection(directory) as db:
+        for name, source in (("gone-1", "run"), ("kept-1", "run"), ("line", "api")):
+            ledger.save(db, dict(line(name, "불합격", when=FIRST), source=source, inspectionDeleted=True))   # a record cannot say it itself
+    with store.transaction(project) as state:
+        state.setdefault("archivedInspections", {})["gone"] = dict(deletedAt=LAST)
+        state["archivedInspections"]["kept"] = dict(at=LAST)
+    path = f"/api/v2/projects/{pid}/decisions"
+    page = {row["decisionId"]: row.get("inspectionDeleted") for row in api.get(path).raise_for_status().json()["items"]}
+    assert page == {"gone-1": True, "kept-1": None, "line": None}
+    lines = [json.loads(text) for text in api.get(path, params=dict(format="jsonl")).raise_for_status().text.splitlines()]
+    assert {row["decisionId"]: row.get("inspectionDeleted") for row in lines} == page
+    table = csv.DictReader(io.StringIO(api.get(path, params=dict(format="csv")).raise_for_status().content.decode("utf-8-sig")))
+    assert {row["판정 번호"]: row["삭제한 검사"] for row in table} == {"gone-1": "삭제한 검사의 기록", "kept-1": "", "line": ""}
 
 
 def history(photo, decision, **more):
@@ -136,7 +179,7 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
-                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[])
+                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[], uncounted=0, uncountedRecords=[])
     with ledger.connection(directory) as db:
         assert before == db.execute("select body from mes.decisions order by id").fetchall()
 
@@ -184,4 +227,4 @@ def test_summary_accepts_a_day_with_fall_back(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=day)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=0, passed=0, failed=0, sorted=0, waiting=0,
-                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[])
+                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[], uncounted=0, uncountedRecords=[])

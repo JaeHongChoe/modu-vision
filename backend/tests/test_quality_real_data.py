@@ -121,7 +121,9 @@ def test_finetuned_checkpoint_keeps_passes_withheld_without_crossfit(tmp_path):
         assert held_out["missed"] == result["evaluationFacts"]["missed"]
         assert "testCounts" not in current
         assert dict(current, testCounts=held_out) == dict(policy, releaseRevision=current["releaseRevision"])
-        changed = api.patch(base, json={"reviewThreshold": .99}).json()["validationPolicy"]
+        # Without a training cutoff the threshold in force is 1: anything below it would be looser and is refused.
+        assert api.patch(base, json={"reviewThreshold": .99}).json()["code"] == "looser_pass_rule"
+        changed = api.patch(base, json={"reviewThreshold": 1}).json()["validationPolicy"]
         assert changed["releaseRevision"] != current["releaseRevision"]
         assert changed == api.get(base).json()["validationPolicy"]
         assert changed["reason"] == "trained_from_nothing" and changed["reviewAllNormal"]

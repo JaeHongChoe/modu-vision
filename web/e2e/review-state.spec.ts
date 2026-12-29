@@ -214,8 +214,8 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   const firstChosen = await selected.first().innerText();
   await selected.first().click();
   await expect(page.locator('.review-side .name')).toHaveText(firstChosen);
-  await expect(page.locator('.review-nav [aria-live]')).toHaveText(`1 / ${count}`);
-  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
+  await expect(page.locator('.review-nav')).toContainText('이어받은 판정만');
+  await expect(page.locator('.review-remaining')).not.toHaveText('남은 사진 없음');
   await expect(page.locator('.review-opinion')).not.toContainText('이전 검사에서 사람이');
   const status = page.locator('.decide-status');
   await expect(status).toContainText('이전 검사에서 사람이 확정한 판정 · 불합격');
@@ -390,7 +390,7 @@ test('운영 현황은 업데이트하면서 재검으로 되돌린 이어받은
     .locator('.warn')
     .filter({ hasText: '이어받은 판정 일부를 재검으로 되돌렸습니다' });
   await expect(notice).toContainText('이어받은 판정 3건을 재검으로 되돌렸습니다');
-  await expect(notice).toContainText('검사 목록에서 해당 사진을 다시 판정하십시오.');
+  await expect(notice).toContainText('해당 사진을 다시 판정하십시오.');
   await expect(notice.getByRole('link', { name: '검사 목록 보기' })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/inspect',

@@ -257,7 +257,7 @@ export function ModelsPanel({
   if (
     unseenApi &&
     picked.length < 2 &&
-    (project.task === 'goodbad' || project.task === 'anomaly')
+    ['goodbad', 'anomaly', 'location', 'segmentation'].includes(project.task)
   ) {
     // 학습 입력 기록이 없는 모델은 무엇을 학습했는지 알 수 없어 서버가 이 비교도 하지 않는다.
     const known = items.filter((m) => usableModel(m) && !isLegacyModel(m));
@@ -271,7 +271,8 @@ export function ModelsPanel({
   }
   const unseen =
     picked.length === 2 &&
-    (!canCompare ||
+    (['location', 'segmentation'].includes(project.task) ||
+      !canCompare ||
       (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
     !!unseenApi;
   const comparison = (
@@ -317,6 +318,12 @@ export function ModelsPanel({
             </span>
           )}
         </div>
+      )}
+      {project.task === 'reading' && !unseen && (
+        <p className="small muted">
+          문자 읽기는 정답 문자열로 양품과 불량을 구분할 수 없어 학습하지 않은 사진으로 비교하지
+          않습니다.
+        </p>
       )}
       {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
@@ -628,8 +635,16 @@ function Metrics({ item }: { item: ModelListItem }) {
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
+  const uses = !!item.testPhotoUses?.length && (
+    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
+  );
   if (item.currentEvaluation)
-    return <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>;
+    return (
+      <>
+        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
+        {uses}
+      </>
+    );
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -647,9 +662,7 @@ function Metrics({ item }: { item: ModelListItem }) {
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {!!item.testPhotoUses?.length && (
-        <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-      )}
+      {uses}
       {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}

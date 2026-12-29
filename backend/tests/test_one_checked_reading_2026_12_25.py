@@ -292,7 +292,7 @@ def test_a_line_request_asks_once_and_the_next_one_does_not_ask(team, answering,
     pid = create(client, "라인", task)
     project, base = project_of(app.state.core, pid), f"/api/v2/projects/{pid}"
     original = routes._model
-    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None: original(
+    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None, require_files=True: original(
         request, project, model_id, kind=kind) if model_id != HARMED else routes.require_model_kind(project, model_id, kind=kind))
     finish(project, task, HARMED, pictures(project, task), 0, tmp_path / "weights", monkeypatch)
     if task == "classification":

@@ -187,6 +187,7 @@ def test_clock_rollback_at_release(team, monkeypatch):  # noqa: F811
 
     def completed(*args):
         result = original(*args)
+        watch.number(store.v2_dir(project))     # what a look does before it can place a hold
         place(project)
         with store.transaction(project) as state:
             earlier = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()

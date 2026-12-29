@@ -107,7 +107,7 @@ def _verdict(value, entry, graded):
 # What only some entries have, and what it is there. ``reason``: why a manager settled, null in an entry of another kind.
 # ``partChecked`` and its ``note``: a pass given on the part itself, which no request can write on a photo any more
 # (``shown.refuse_part``).
-OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag,
+OPTIONAL = dict(closureReason=_closure, visibleMs=_length, stands=_stands, partChecked=_flag, viaAssistant=_flag,
                 # What a browser measured (``seen_values``): an object, whose keys no verdict rests on.
                 seen=lambda value, entry, graded: isinstance(value, dict),
                 note=lambda value, entry, graded: isinstance(value, str),
@@ -164,6 +164,7 @@ LINE_OPTIONAL = dict(
     reason=lambda value: value is None or says(value), firstReviewer=lambda value: value is None or says(value),
     partChecked=lambda value: value is True, photoUnreadable=lambda value: value is True, note=lambda value: isinstance(value, str),
     visibleMs=lambda value: type(value) is int and value >= 0, seen=lambda value: isinstance(value, dict),
+    viaAssistant=lambda value: value is True,
     # With a second opinion: was the first one not displayed to this person until then (``access.unaware``)?
     firstOpinionHidden=lambda value: isinstance(value, bool),
     # After an undo: whose decision stands again, and since when.
@@ -348,6 +349,8 @@ def checked_entry(history):
 
 
 # ------------------------------------------------------------------ the same for a query over ``mes.decisions``
+# A function gets a stored text as its bytes: SQLite hands no other text over than UTF-8, and one lost byte in one record
+# would end the whole query (``record_recovery.as_text``).
 
 _READ = ("overrideHistory", "regionHistory", "rowId", "verdict", "humanVerdict", "sorting", "decisionSourceRun",
          "carriedDecision", "regionDecisions", "name")
@@ -355,12 +358,12 @@ FUNCTION = "history_unread"
 # Asked only of a record on which somebody said something: the many that rest on the model alone have no entry to read.
 UNREAD = f"""case when coalesce(json_extract(body,'$.overrideHistory'),'[]')<>'[]'
         or coalesce(json_extract(body,'$.regionHistory'),'[]')<>'[]' or json_extract(body,'$.humanVerdict') is not null
-        then {FUNCTION}(json_extract(body,{",".join(f"'$.{key}'" for key in _READ)})) else 0 end"""
+        then {FUNCTION}(cast(json_extract(body,{",".join(f"'$.{key}'" for key in _READ)}) as blob)) else 0 end"""
 
 
 # A person's good that its own record does not support (``supports_good``), of the whole record.
 UNSUPPORTED = "good_unsupported"
-UNSUPPORTED_GOOD = f"case when json_extract(body,'$.humanVerdict')='OK' then {UNSUPPORTED}(body) else 0 end"
+UNSUPPORTED_GOOD = f"case when json_extract(body,'$.humanVerdict')='OK' then {UNSUPPORTED}(cast(body as blob)) else 0 end"
 
 
 def register(db):

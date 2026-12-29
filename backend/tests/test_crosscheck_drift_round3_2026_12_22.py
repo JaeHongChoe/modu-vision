@@ -11,6 +11,7 @@ import pytest
 from backend.api.v2 import decision_records as ledger, drift_watch as watch, field_evidence as field
 from backend.api.v2 import inspection, line_answers, line_inference, store
 from backend.tests import drift_seed
+from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_drift_2026_12_20 import Unsafe, require, verified_classifier
 from backend.tests.test_crosscheck_drift_round2_2026_12_22 import defect, place, release
@@ -28,7 +29,9 @@ pytestmark = pytest.mark.usefixtures("real_watch", "line_passes")
 
 def stopped(reply):
     """No pass went out: refused, or told as a re-check (what the line route answers since 2026-12-22)."""
-    return reply.status_code == 409 or reply.raise_for_status().json()["verdict"] != "합격"
+    if reply.status_code == 409:   # the request belongs to another line key
+        return reply.json()["code"] == "idempotency_conflict"
+    return reply.raise_for_status().json()["verdict"] == "재검"
 
 
 def ready(project, monkeypatch):
@@ -152,7 +155,7 @@ def test_replay_on_another_key(team, monkeypatch):  # noqa: F811
     earn(project, streams[1])
     assert stopped(send())
     reply = send(1)
-    require(reply.status_code == 409 or reply.json()["verdict"] != "합격", reply.status_code)
+    require(stopped(reply), reply.text)
 
 
 def test_rotated_key(team, monkeypatch):  # noqa: F811
@@ -425,7 +428,7 @@ def test_interrupted_upgrade_and_recount(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(watch, "_folder", lambda *_: (_ for _ in ()).throw(Stop()))
         with pytest.raises(Stop):
-            watch.position(tmp_path)
+            watch.number(tmp_path)     # the work of a start or a look; whoever only reads the numbers never does it
     with ledger.connection(tmp_path) as db:
         assert not db.execute("select 1 from mes.sqlite_master where name='drift_order'").fetchall()
     for _ in range(2):
@@ -626,7 +629,7 @@ def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
     api.cookies.clear()
     assert watch.unwatched(store.metadata(project)[0], "model", streams[0]) == watch.COLLECTING
     replay = send(part=False)
-    require(replay.status_code == 409 or replay.json()["verdict"] != "합격", replay.status_code)
+    require(stopped(replay), replay.text)
 
 
 # T20: an unresolved dispute takes a held miss out of field evidence
@@ -661,6 +664,52 @@ def test_disputed_miss(team, monkeypatch, action):  # noqa: F811
         assert row["verdict"] == "재검" and out["standing"]["kind"] in ("pending", "disputed")
         totals = field.read(db, key)
         require(totals["missed"] == 1, (out["standing"]["kind"], totals["missed"]))
+
+
+# J19: between a second person's objection and its settlement a confirmed miss is still a miss
+@pytest.mark.parametrize("finder,settled", [("finder", "NG"), ("finder", "OK"), ("admin", "NG"), ("admin", "OK")])
+def test_a_disputed_miss_counts_before_and_after_its_settlement(team, monkeypatch, finder, settled):  # noqa: F811
+    from backend.api.v2 import carried
+
+    api, base, project, streams, send = line(team, monkeypatch)
+    first = send().json()
+    assert first["verdict"] == "합격"
+    key = first["fieldAssignment"]["key"]
+    api.headers.update(login(api, "admin"))
+    url = base + "/line-decisions/" + first["decisionId"]
+
+    def says(actor, verdict):
+        with ledger.connection(store.v2_dir(project)) as db:
+            db.execute("begin immediate")
+            row = json.loads(db.execute("select body from mes.decisions where id=?", (first["decisionId"],)).fetchone()[0])
+            row.setdefault("overrideHistory", []).append(
+                line_inference.line_action(row, actor, verdict, percent=0, decision_id=row["decisionId"]))
+            out, _ = carried.derive_line(db, row, task=project["task"])
+            carried.store_line(db, project, row, out)
+        return out["standing"]["kind"]
+
+    if finder == "admin":
+        api.put(url + "/confirmation", json=dict(revision=0, verdict="NG")).raise_for_status()
+    else:
+        says(finder, "NG")
+
+    def told():
+        with ledger.connection(store.v2_dir(project)) as db:
+            row = json.loads(db.execute("select body from mes.decisions where id=?", (first["decisionId"],)).fetchone()[0])
+            said = field.word(row)
+            assert field.read(db, key)["missed"] == field.summarize([row])["missed"]
+            return row["verdict"], field.read(db, key)["missed"], said["miss"], said["truth"]
+
+    assert told() == ("불합격", 1, True, "NG")
+    assert says("other", None) == "disputed"
+    assert told() == ("재검", 1, True, None)      # still a miss, and nobody's last word until it is settled
+    if settled == "OK":
+        look_line(api, base, first["decisionId"])
+    api.put(url + "/settlement", json=dict(revision=2, verdict=settled, reason="부품을 다시 확인했습니다")).raise_for_status()
+    # A settlement as good takes the miss back only when the one who found it settles so. Somebody else's finding stays
+    # until its author agrees: the part is no pass (``settlement_open``) and still a miss.
+    assert told() == (("불합격", 1, True, "NG") if settled == "NG" else
+                      ("합격", 0, False, "OK") if finder == "admin" else ("재검", 1, True, None))
 
 
 # T21: an unreadable counter is reset to one and can match an older receipt

@@ -178,8 +178,8 @@ def test_exif_capture_on_import_and_file_names_stay_names(server):
     assert search(api, pid, takenFrom="2026-01-01", takenTo="2026-01-01")["matched"] == 0
 
 
-def csv_upload(api, pid, text, apply_=False, encoding="utf-8-sig"):
-    response = api.post(base(pid) + "/photo-organize/csv", params={"apply": apply_},
+def csv_upload(api, pid, text, apply_=False, encoding="utf-8-sig", token=None):
+    response = api.post(base(pid) + "/photo-organize/csv", params={"apply": apply_, "previewToken": token or ""},
                         files=[("file", ("info.csv", text.encode(encoding), "text/csv"))])
     return response
 
@@ -201,12 +201,14 @@ def test_csv_preview_then_apply(server, project):
         ("missing.png", "not_found"), ("NG-3.png", "invalid_value")}
     assert search(api, project, missing="lot")["matched"] == 16  # a preview writes nothing
 
-    done = csv_upload(api, project, text, apply_=True).json()
+    done = csv_upload(api, project, text, apply_=True, token=body["previewToken"]).json()
     assert done["applied"] is True and done["matched"] == 2
     assert search(api, project, lot="시험로트-01", tags=["야간"], camera="시험 카메라 a")["matched"] == 1
     assert search(api, project, lot="시험로트-02", takenFrom="2026-04-06")["matched"] == 1
 
-    korean_excel = csv_upload(api, project, "파일;LOT\nOK-4.png;시험로트-04\n", apply_=True, encoding="cp949")
+    excel = "파일;LOT\nOK-4.png;시험로트-04\n"
+    token = csv_upload(api, project, excel, encoding="cp949").json()["previewToken"]
+    korean_excel = csv_upload(api, project, excel, apply_=True, encoding="cp949", token=token)
     assert korean_excel.json()["matched"] == 1, korean_excel.text
     assert csv_upload(api, project, "LOT\n시험로트-09\n").json()["code"] == "csv_header"
     assert csv_upload(api, project, "파일\nOK-1.png\n").json()["code"] == "csv_header"

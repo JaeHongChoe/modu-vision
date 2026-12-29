@@ -360,8 +360,9 @@ def model_rows(request, project, model_id, *, recorded_result=None):
             missed = f"{count:,}장" if count is not None else "미측정"
             policy["regionNotice"] = (
                 f"{report_cover.region_label(live)}에서 다시 평가한 시험 사진 "
-                f"{summary['evaluated']:,} / {summary['originalTotal']:,}장 · 놓친 불량 {missed}. "
-                "사진별 점수는 학습 당시 이름표로 계산했습니다.")
+                f"{summary['evaluated']:,} / {summary['originalTotal']:,}장 · 놓친 불량 {missed}."
+                # The report of a complete new evaluation has no scores of the training.
+                + ("" if result.get("currentEvaluation") else " 사진별 점수는 학습 당시 이름표로 계산했습니다."))
         elif saved:
             policy["regionNotice"] = report_cover.region_label(saved)
     if not entry.get("deletedAt") and designation.needs_pretrained_file(project, model_id):
@@ -457,8 +458,14 @@ def make_model(request, project, model_id, generated, job_id=None):
     if not deleted and (fresh := result.get("currentEvaluation")):
         scores = fresh["metrics"]
         date = local_timestamp(fresh["evaluatedAt"], zone)
-        numbers = [("시험 사진", fresh["evaluated"]), ("정답과 같게 분류한 사진", scores.get("correct")),
-                   ("놓친 불량", scores.get("missed")), ("재검", scores.get("review"))]
+        judged = scores.get("goods") is not None or scores.get("defects") is not None   # as in model_use.retested
+        numbers = [("시험 사진", fresh["evaluated"])]
+        if scores.get("wrong") is not None:
+            numbers.append(("정답과 같게 분류한 사진", fresh["evaluated"] - scores["wrong"]))
+        # Without a good label there is no reject and no missed defect.
+        if judged or scores.get("wrong") is None:
+            numbers.append(("놓친 불량", scores.get("missed")))
+        numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
         info.rows.extend([["현재 이름표로 다시 평가", date]] +
                          [[name, value if value is not None else "미측정"] for name, value in numbers])
         tables = Tables([info])
@@ -603,7 +610,11 @@ def make_model(request, project, model_id, generated, job_id=None):
                 else:
                     row.extend([r.get("missedObjects"), r.get("falseObjects")])
             evidence.rows.append(row)
-    tables = Tables([info,class_counts(project["task"],result,rows,limited=limited),evidence])
+    shown = result
+    if project["task"] == "segmentation":
+        from .localization_gate import counted_at
+        shown = counted_at(result, store.review_threshold(cover_facts["current"]))   # as the figures above the table
+    tables = Tables([info,class_counts(project["task"],shown,rows,limited=limited),evidence])
     tables.cover = report_cover.model_cover(**cover_facts, rows=rows, policy=policy, policy_known=policy_known,
                                             sources=sources, learned=learned)
     return tables
@@ -631,8 +642,11 @@ def _unproven_model(info, again, policy, sources, *, sorting, result, zone, lear
     # Apply the change note after replacing the KPIs. No wording about training-time figures when none are shown.
     from . import report_first_page
     bare = {k: v for k, v in result.items() if k not in ("evaluationFacts", "confusion", "photos", "mistakes", "sinceTraining")}
-    cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
-                                     sources=sources, learned=learned)
+    if sorting:   # nothing about missed defects or automatic pass
+        cover = report_sorting.make_model(info, [], policy, sources, **cover_facts, zone=zone, result=bare).cover
+    else:
+        cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
+                                         sources=sources, learned=learned)
     cover.kpis = [report_cover.Kpi(name, head, reason, "review")
                   for name in (figures if sorting else ("놓친 불량", "재검률", "과검출"))]
     cover.notes = [f"저장된 평가: {note}"] + ([f"{report_cover.LEARNED}: {learned}"] if learned else [])
@@ -883,6 +897,9 @@ def make_inspection(request, project, root, generated, job_id=None):
         outcomes, moments = [], [row[6] for row in changes.rows] + [row[5] for row in region_changes.rows]
         reviewers.update(row[5] for row in changes.rows if row[5])
         reviewers.update(row[4] for row in region_changes.rows if row[4])
+        through, decided = decision_records.through_assistant(db), decision_records.decided_through_assistant(db)
+        for row in changes.rows:   # beside the name, after the names were counted
+            row[5] = decision_records.with_assistant(row[5], (row[0], row[1]) in through)
         by_photo = {}
         progress = review_claims.inspection_check_progress(db, current, jid, by_photo=by_photo)
         if progress:
@@ -897,6 +914,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         if check_summary:
             info.rows.append(["두 사람 확인 이력", check_summary])
             reviewers.update(row[4] for row in checks.rows)
+            for row in checks.rows:
+                row[3] = decision_records.with_assistant(row[3], (row[0], row[1]) in through)
             moments.extend(row[6] for row in checks.rows)
         intake_holds = held_at_intake(db, actions)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
@@ -946,12 +965,14 @@ def make_inspection(request, project, root, generated, job_id=None):
             actor = person(value["reviewer"])
             if actor:
                 reviewers.add(actor)
+                actor = decision_records.with_assistant(actor, pid in decided)
             if stored and not histories.get(pid):
                 changes.rows.append([pid,1,"기존 판정",None,human(pid,stored),person(raw["reviewer"]),timestamp(raw["reviewedAt"])])
             for index, region in enumerate(details.get("regions",[]),1):
                 if region.get("decision"):
                     regions.rows.append([pid,index,region["evidenceHash"],label(region["decision"]),
-                                         person(region.get("reviewer")),timestamp(region.get("reviewedAt")),region.get("sourceRun")])
+                                         decision_records.with_assistant(person(region.get("reviewer")), region.get("viaAssistant")),
+                                         timestamp(region.get("reviewedAt")),region.get("sourceRun")])
                     if region.get("reviewer"):
                         reviewers.add(person(region["reviewer"]))
             model_value = inspection_prediction(value, task, processed=raw["result"] is not None)

@@ -10,6 +10,7 @@ import pytest
 
 from backend.api.v2 import decision_records, store
 from backend.api.v2.errors import ApiV2Error
+from backend.assistant import own_page
 from backend.assistant.decision_preview import decision_preview
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.photo_shown import look
@@ -173,6 +174,12 @@ def test_the_card_of_the_assistant_is_the_card_of_any_recheck(word, waiting):
     def card(pid, revision):
         target = dict(project_id=waiting.project["id"], jid=run_id(waiting.run), pid=pid, revision=revision, override=False,
                       policyRevision=waiting.summary["policyRevision"], decision=word, closureReason=None)
+        if word == "OK":   # R148: a pass is given on the review screen, and the sentence is that of any photo
+            with pytest.raises(own_page.OwnPage) as refused:
+                decision_preview(app.state.core, user, "review_inspection", target)
+            name = next(row["name"] for row in waiting.other.get(waiting.run + "/photos").json()["items"] if row["id"] == pid)
+            assert refused.value.detail == own_page.photo_pass(run_id(waiting.run), pid, name).detail
+            return refused.value.detail.replace(name, "")
         view = decision_preview(app.state.core, user, "review_inspection", target)["review"]
         return {key: value for key, value in view.items() if key not in ("photoName", "revision", "blind", "reviewAfterUndo")}
 

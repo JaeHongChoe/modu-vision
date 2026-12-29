@@ -71,6 +71,12 @@ class Site:
         found = designation.operating_criterion(self.project, store.read_state(self.project), MODEL)
         return found["rule"], found["facts"] and found["facts"]["misclassifiedDefects"]
 
+    def assert_changed(self, notice):
+        found = designation.operating_criterion(self.project, store.read_state(self.project), MODEL)
+        assert (found["rule"], found["facts"]) == ("held", None)
+        assert found["certification"]["reason"] == "other_criterion"
+        assert found["certification"]["notice"] == notice + " 자동 합격을 위해 다시 학습하십시오."
+
     def counted_good(self, *classes):
         return verdict.project_normal_classes(classes, store.read_state(self.project))
 
@@ -149,7 +155,7 @@ def site(tmp_path, monkeypatch, line_passes):
     monkeypatch.setattr(field_evidence, "read", lambda db, key: dict(counted(db, key), caught=500))
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *a: (set(), set(), True))
     monkeypatch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
-    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None:
+    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None, require_files=True:
                         routes.require_model_kind(project, model_id, kind=kind))
     team = make_app(tmp_path / "data", dist, ORIGIN)
     team.state.accounts.bootstrap("admin", PASSWORD)
@@ -226,6 +232,8 @@ def test_the_name_of_a_deleted_twin_is_not_free_by_way_of_its_last_one(site, goo
     assert place.rule() == ("held", 2)
     for old, new in zip([twin, *way], way):
         place.rename(old, new).raise_for_status()
+    # Renaming the defect twin changes none of the six good photos.
+    assert place.rule() == ("held", 2)
     place.settle(place.move_to_crack(way[-1])[:2])
     place.delete(way[-1])
     place.rename(good, way[-1]).raise_for_status()  # No record knows this name. The label may have it.
@@ -236,7 +244,8 @@ def test_the_name_of_a_deleted_twin_is_not_free_by_way_of_its_last_one(site, goo
         refused(place.rename(name, twin))
     refused(place.api.post(place.base + "/labels", json=dict(name=twin)))
 
-    assert place.counted_good(good, twin, CRACK) == {good} and place.rule() == ("held", 2)
+    assert place.counted_good(good, twin, CRACK) == {good}
+    place.assert_changed("평가한 뒤 사진 10장의 이름표가 바뀌었습니다.")
     assert place.doors() == HELD
 
 
@@ -249,7 +258,8 @@ def test_the_last_name_of_a_deleted_twin_is_its_own_where_an_evaluation_knows_it
     refused(place.rename(good, "x"))
     refused(place.rename(good, twin))
 
-    assert place.counted_good(good, "x", CRACK) == {good} and place.rule() == ("held", 2)
+    assert place.counted_good(good, "x", CRACK) == {good}
+    place.assert_changed("평가한 뒤 사진 10장의 이름표가 바뀌었습니다.")
     assert place.doors() == HELD
 
 
@@ -272,7 +282,7 @@ def test_another_good_label_makes_no_good_answer_of_an_old_one(site, chosen):
         choose(CRACK).raise_for_status()
 
     assert place.counted_good(NFC, NFD, CRACK) == {NFD if chosen == "twin" else CRACK}
-    assert place.rule() == ("held", 2)
+    place.assert_changed("평가한 뒤 양품 이름표가 바뀌었습니다.")
     assert place.doors() == dict.fromkeys(DOORS, "NG")  # The network still says the old good label.
     assert len(missed_evidence.load(place.project, store.read_state(place.project)).unsettled()) == 2
 

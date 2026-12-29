@@ -30,6 +30,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from backend.assistant import own_page
 from backend.api.v2 import (
     carried, decision_records, drift_watch, evaluation_orientation, field_evidence, inspection, inspection_region, live_copies, model_binding,
     opinions, pass_stops, project_removal, store, verdicts,
@@ -37,6 +38,7 @@ from backend.api.v2 import (
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.errors import ApiV2Error
 from backend.tests import test_crosscheck_verdict as stand
+from backend.tests.photo_shown import settled_line
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import run_id, trends
@@ -1805,8 +1807,7 @@ def test_a_line_record_first_answered_with_a_reject_is_a_reject_at_every_exit(st
     acts, word = REJECTED_FIRST[state]
     for revision, (who, what) in enumerate(acts):
         if who == "settle":
-            answer = api.put(confirm.replace("/confirmation", "/settlement"),
-                             json=dict(revision=revision, verdict=what, reason="다시 확인"))
+            answer = settled_line(api, confirm, revision, what)
         else:
             answer = dict(first=api, second=other)[who].put(confirm, json=dict(revision=revision, **what))
         assert answer.status_code == 200, answer.text
@@ -1924,6 +1925,33 @@ def test_a_region_confirmed_as_a_defect_takes_the_copy_back_and_is_one_found_def
     assert not state()[0].defect_counts
 
 
+@pytest.mark.parametrize("answer", ("confirm", "dismiss"))
+@pytest.mark.parametrize("state", ("model pass", "own pass", "pass held", "reject", "re-check"))
+def test_the_card_of_a_region_says_whether_the_answer_ends_the_pass(state, answer, reviewers, monkeypatch):
+    """Rule 13. A region confirmed as a defect ends a pass; any other region answer leaves the verdict as it is."""
+    made = Case(reviewers, monkeypatch)
+    case = made.automatic_with_region() if state in ("model pass", "pass held") else made.by_person_with_region()
+    if state == "pass held":
+        hold(case.project)
+    elif state == "reject":
+        stand.decide(case.api, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+    elif state == "re-check":
+        _undo(case.api, case, 1)
+
+    def shown():
+        row, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
+        return row, "REVIEW" if row["needsReview"] else row["decision"] or row["verdict"]
+
+    row, before = shown()
+    assert before == {"model pass": "OK", "own pass": "OK", "reject": "NG"}.get(state, "REVIEW"), row
+    card = approval_card(case, "review_region", None, index=0, decision=answer,
+                         evidenceHash=row["regionDecisions"][0]["evidenceHash"])
+    answer_region(case, case.api, answer)
+    after = shown()[1]
+    assert card["region"]["endsPass"] == (before == "OK" and after != "OK") == (answer == "confirm" and before == "OK")
+    assert card["region"]["endsPass"] or after == before
+
+
 def test_a_region_taken_back_does_not_bring_a_pass_over_a_reject_of_the_same_picture(reviewers, monkeypatch):
     """Rule 6 for a region answer: it brings no pass back, whatever was said since."""
     case = Case(reviewers, monkeypatch).by_person_with_region()
@@ -1967,6 +1995,19 @@ def line_notice(case):
 def line_list(case):
     row, = _list_rows(case)
     return row["verdict"], _stop(row)
+
+
+def line_card(case):
+    """The card the assistant shows before a reject of the record: the verdict that is to change, as it is now."""
+    from backend.assistant.decision_preview import decision_preview
+
+    app = case.api.app
+    user = next(user for user in app.state.accounts.users() if user["username"] == "admin")
+    card = decision_preview(app.state.core, user, "confirm_line", dict(
+        project_id=case.base.rsplit("/", 1)[1], decision_id="line-pass", revision=0, verdict="NG"))["review"]
+    assert (card["outcome"], card.get("recordedVerdict")) == (dict(verdict="NG", secondCheck=None),
+                                                              "OK" if card["standing"] == "REVIEW" else None), card
+    return {"OK": PASS, "NG": REJECT, "REVIEW": REVIEW}[card["standing"]]
 
 
 def line_answer(case):
@@ -2110,8 +2151,14 @@ WAYS_OUT = {
     # A file is compared once more when it is complete: it asks the same conditions again and gives no verdict itself.
     "leaving.Moment": (inspection_file, exported, decision_file),
     "evaluation_records.read_records": (evaluation_sheet,),
+    "sheet_changes.Snapshot": (evaluation_sheet,),  # the same holds again at the count and at the save
     "runtime.Runtime": (assistant_photos, assistant_records),
     "decision_preview._from_inspection": (approval_card,),
+    "decision_preview._from_line": (line_card,),
+    # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.
+    "pass_stops.line_passes_return": (line_list,),
+    # Nor does this: what would count as passed after an act (test_pass_releases_2026_12_25.py).
+    "pass_releases.released": (photo_list, line_list),
     "line_inference.infer": (line_answer, line_resend),
     # What is lost with a project, and what a line photo is used for: a proposed label, the frozen evaluation.
     "project_removal._open_work": (removal_count,),
@@ -2121,6 +2168,8 @@ WAYS_OUT = {
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.
     "decision_records.stands_now": (line_decision,),
+    # Gives no verdict: whether a good only confirms that pass (``line_inference.needs_statement``).
+    "decision_records.passes_for_everybody": (line_decision,),
     "line_inference.confirm_line": (line_decision,),
     "line_inference.settle_line": (line_decision,),
 }
@@ -2149,7 +2198,7 @@ def test_every_way_out_has_a_row():
                 found.add(f"{file.stem}.{part.name}")
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
-    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, change_answer, approval_card,
+    assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, line_card, change_answer, approval_card,
                      removal_count, line_example, photo_example, photo_truth, kept_truth, omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
@@ -2226,13 +2275,15 @@ def test_an_undo_brings_no_pass_back(since, reviewers, monkeypatch):
 
 
 def test_a_pass_that_is_a_re_check_now_is_confirmed_like_any_other_photo(reviewers, monkeypatch):
-    """The model's pass under a hold is a photo a person has to confirm: no override is asked for, the card before it
-    says so, and a person's pass stands."""
+    """The model's pass under a hold is a photo a person has to confirm: no override is asked for, the card of a
+    reject says so, a pass is given on the review screen (R148), and a person's pass stands."""
     case = Case(reviewers, monkeypatch).automatic()
     refused = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
     assert (refused.status_code, refused.json()["code"]) == (409, "already_decided")
     hold(case.project)
-    card = approval_card(case, "review_inspection", 0, decision="OK", override=False, closureReason=None)
+    with pytest.raises(own_page.OwnPage):
+        approval_card(case, "review_inspection", 0, decision="OK", override=False, closureReason=None)
+    card = approval_card(case, "review_inspection", 0, decision="NG", override=False, closureReason=None)
     assert (card["previous"], card["initial"], card["recordedVerdict"]) == (None, "REVIEW", "OK"), card
     answer = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
     assert answer.status_code == 200, answer.text
@@ -2341,6 +2392,7 @@ NOT_ASKED = {
                       photo_own: "nobody decided: there is no second person to wait for"},
     "inspection_there": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
     "ledger_agrees": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
+    "actions_read": {**REPEATS, line_own: THE_ONLY_COPY, line_person: THE_ONLY_COPY},
     "unlinked_reject": REPEATS,
     "basis": JUDGED_BY,
     "settings": JUDGED_BY,
@@ -2382,7 +2434,7 @@ def test_every_condition_is_asked_of_every_kind_of_pass_or_says_why_not(conditio
         assert stops._asked(lambda: stops._first(pass_stops.Pass(*kind))) == (pass_stops.UNREADABLE if asked else None), kind
 
 
-@pytest.mark.parametrize("exit", (line_notice, line_list, line_answer, line_resend, line_decision))
+@pytest.mark.parametrize("exit", (line_notice, line_list, line_card, line_answer, line_resend, line_decision))
 def test_a_named_condition_reaches_every_exit_of_a_line_pass(exit, reviewers, line, monkeypatch, later_condition):
     api, _, base, project = reviewers
     enable_scoring(monkeypatch, project)   # the operating model passes this photo by itself
@@ -2417,7 +2469,7 @@ def test_the_answer_to_a_settlement_is_the_current_verdict(held, reviewers, line
     other.put(line[0], json=dict(revision=1, **TAKEN_BACK)).raise_for_status()
     if held:
         later_condition()
-    answer = api.put(line[0].replace("/confirmation", "/settlement"), json=dict(revision=2, verdict="OK", reason="다시 확인"))
+    answer = settled_line(api, line[0], 2)
     assert _row(answer) == ((REVIEW, LATER, PASS) if held else (PASS, None, None))
     assert line_list(SimpleNamespace(api=api, base=base)) == _row(answer)[:2]
 
@@ -2498,10 +2550,12 @@ def test_a_persons_line_pass_of_an_earlier_version_stands_until_the_line_asks_ag
 
 
 def test_only_a_standing_automatic_pass_can_leave_its_photo_out_of_a_backup(team, monkeypatch):  # noqa: F811
-    from backend.api.v2 import line_originals, line_stops
-    from backend.tests.test_line_originals import Line, sha
+    from backend.api.v2 import lifecycle, line_originals, line_stops
+    from backend.tests.test_line_originals import GIB, Line, sha
     from backend.tests.test_line_originals_ledger import passing_at_backup
 
+    # A photo of a pass is stored only while a fifth of the disk is free: the case is not about this machine's disk.
+    monkeypatch.setattr(lifecycle, "capacity", lambda *_: (1000 * GIB, 600 * GIB, 5 * GIB))
     line = Line(team, monkeypatch)
     passing_at_backup(line, 90)
     assert line_originals.drain()

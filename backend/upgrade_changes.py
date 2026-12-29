@@ -11,6 +11,7 @@ the new release with the Python of the old one.
 """
 
 from contextlib import closing
+import filecmp
 import json
 from pathlib import Path
 import sqlite3
@@ -75,6 +76,57 @@ TABLES = (
     Table("gpu_settings", "GPU 선택과 동시 학습 수", RESOURCES, "gpu_settings", ("id",), {"settings": "학습 제한"}),
     Table("reject_stop", "자동 불합격 중지", LEDGER, "reject_safety", ("model",), {"body": "중지"}),
 )
+# The other tables of the stores compared here, those of earlier releases too: records, counts, queues and logs. Nothing in
+# them grants anything. A table that is neither here nor in TABLES is told as not compared.
+# Of the change watch in the ledger:
+# - ``ledger_identity``: which ledger this is. A ledger that was put back is another one, and the watch looks anew.
+# - ``drift_order``: the order in which the records came in. It is filled again from the records where it is missing.
+# - ``drift_note``: from which input a record came and whether it is left out, read from the record itself.
+# - ``drift_recalls``: earlier passes on their way back to a person. A return of them ends a pass and never gives one.
+LEFT = {store: set(names.split()) for store, names in {
+    ACCOUNTS: """account_meta audit failures login_failures member_revisions member_uploads oidc_pending permission_audit
+        projects quota_refusals selections sessions sso_pending""",
+    FOLDERS: """audit data_folder folder_version former_names grants_review migration output_marks training_inputs
+        training_recorded""",
+    KEYS: "audit key_errors key_input key_model_switches key_stats",
+    ASSISTANT: "events runs uploads",
+    RESOURCES: "devices leases member_jobs",
+    JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
+    CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
+        model_files original_transfer parts photo_assign photo_assignment_undo photo_info photo_tags photos prelabel_batches
+        prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
+        transfer_rate""",
+    LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
+        commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
+        delivery_attempts drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
+        field_behind field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
+        field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
+        field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
+        line_findings line_requests line_single_checked line_single_passes line_words live_copy_returns
+        live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
+        mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
+        notice_place notice_receiver notice_told outbox photo_copies photo_decisions photo_disputes reject_alerts
+        removal_revision restored_at restored_copies restored_folders restored_numbers restored_records restored_revision
+        restored_runs review_pace sheet_changes sheet_choices trend_facts trend_line_reviews trend_lookup trend_lookup_fill
+        trend_ready trend_run_reviews trend_totals trend_types trend_waiting unread_notices""",
+}.items()}
+LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSISTANT: "도우미", RESOURCES: "학습 자원", JOBS: "작업",
+          CATALOG: "사진 목록과 설정", LEDGER: "판정 기록"}
+# The databases with nothing of this list in them, by the folder they lie in ({}: a project). team_contents.py has the names
+# of everything the product writes. A database that is neither here nor compared is told as not compared.
+# ``drift-watch.sqlite`` holds the last look of the change watch and what each input has confirmed. It is no setting: where it is
+# missing, from another version or of another ledger, every input waits for a full window of photos again.
+STORES = {
+    "": "inspection-copies.sqlite line-decisions.sqlite line-timing.sqlite",
+    "accounts": "", "assistant": "", "state": "", "state/jobs": "",
+    "projects": ".context.sqlite3 dataset_index.sqlite3 inspection_run_index.sqlite3 .v2-training-times.sqlite",
+    "projects/{}": """comparison_jobs.sqlite3 configuration_changes.sqlite3 inspection_history.sqlite3 model_deployments.sqlite3
+        upload-receipts.sqlite .v2-training-times.sqlite""",
+    "projects/{}/v2": """anomaly-score-maps.sqlite shown.sqlite acceleration.sqlite evaluation-jobs.sqlite
+        unseen-comparisons.sqlite drift-watch.sqlite photo-pixels.sqlite label-drafts.sqlite reading-drafts.sqlite smallest-defect.sqlite
+        upload-receipts.sqlite""",
+}
+DATABASES = (".sqlite", ".sqlite3", ".db")
 FLAGS = {"revoked", "administrator", "disabled", "must_change_password", "approved", "password_login", "pending", "enabled",
          "suspended", "monitor_since"}
 
@@ -102,6 +154,7 @@ SETTINGS = {
     "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }
 RECORDS = {
+    "uprightPixels",  # Derived duplicate index, rebuilt from the photos.
     "labelRevision", "criterionEvents", "reviewCapacityAt", "restoreConfirmations", "evaluationSheets",
     "labelRequests", "labelRenames", "missedAgreements", "modelFiles",
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",
@@ -114,6 +167,7 @@ RECORDS = {
     "driftWatchStart",    # from which record on the watch compares
     "driftNotices",       # notices of the watch that are not queued yet
     "evaluationInputs",  # current photo contents and confirmed labels against each training manifest
+    "evidenceUnits",  # which test photos of each training manifest are independent evidence
     "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted
     "stateRevision",      # counts the saves
     "secondCheckFollow",  # what turning the check on still has to do; the setting itself is above
@@ -264,6 +318,36 @@ def _table_rows(entry, now_path, kept_path, name_of, project=None):
                 told = (word if any(side.get(column) for column in columns) else NOTHING
                         for side, word in ((after, "새 값"), (before, "이전 값")))
                 yield _row(entry.code, title, *told, project=project, field=label, identifier=identifier)
+
+
+def _unknown_tables(store, now_path, kept_path):
+    """The tables of a compared store that this file does not know and that a return would change."""
+    known = LEFT[store] | {entry.table for entry in TABLES if entry.store == store}
+
+    def content(path):
+        if not _present(path):
+            return {}
+        with open_store(path) as db:
+            return {name: db.execute('select * from "' + name.replace('"', '""') + '"').fetchall()
+                    for name in tables(db) - known if not name.startswith("sqlite_")}
+
+    now, kept = content(now_path), content(kept_path)
+    return sorted(name for name in {*now, *kept} if now.get(name, []) != kept.get(name, []))
+
+
+def _unknown_stores(folder, now, kept):
+    """The same for the databases of one folder. ``folder``: its name in ``STORES``."""
+    below = folder.replace("projects/{}", "").strip("/")
+    prefix = f"{below}/" if below else ""
+    known = set(STORES[folder].split())
+    known |= {store.removeprefix(prefix) for store in LEFT if store.startswith(prefix)
+              and store.startswith("v2/") == folder.startswith("projects/{}")}
+    names = {path.name for root in (now, kept) if root is not None and (root / below).is_dir()
+             for path in (root / below).iterdir() if path.suffix in DATABASES and path.name not in known}
+    for name in sorted(names):
+        sides = [root / below / name if root is not None else None for root in (now, kept)]
+        if not (all(side is not None and _present(side) for side in sides) and filecmp.cmp(*sides, shallow=False)):
+            yield prefix + name
 
 
 def _settings(folder):
@@ -427,6 +511,19 @@ def compare(data, kept):
             now, before = _server_setting(data, name), _server_setting(kept, name)
             return [_row(f"server:{name}", label, now, before, identifier=name)] if now != before else []
         add(label, server, code=f"server:{name}")
+    def unknown(stores, now, before, project=None, place=""):
+        """What a newer release put beside the entries of this file: tables in the stores that are compared, and stores."""
+        for store in LEFT:
+            if store.startswith("v2/") == (project is not None):
+                add(LABELS[store], lambda store=store: [
+                    unread(LABELS[store], f"이 도구가 모르는 표 {', '.join(map(plain, names))}", project=project)
+                    for names in [_unknown_tables(store, now / store, before / store)] if names], project)
+        for folder in stores:
+            add("저장소", lambda folder=folder: [
+                unread("저장소", "이 도구가 모르는 저장소", project=project, identifier=place + name)
+                for name in _unknown_stores(folder, now, before)], project)
+
+    unknown([folder for folder in STORES if "{}" not in folder], data, kept)
     for name in sorted({*now_projects, *kept_projects}):
         now, before, title = now_projects.get(name), kept_projects.get(name), titles[name]
         if before is None:
@@ -459,6 +556,7 @@ def compare(data, kept):
                     for label, count in _missing_ids(now, before).items()]
 
         add("프로젝트 설정", settings, title, "settings")
+        unknown([folder for folder in STORES if "{}" in folder], now, before, title, f"projects/{name}/")
         for entry in TABLES:
             if entry.store.startswith("v2/"):
                 add(entry.label, lambda entry=entry, now=now, before=before, title=title: list(

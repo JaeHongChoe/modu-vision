@@ -13,9 +13,10 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
-from backend.api.v2 import approval_revision, line_keys, photo_approval, photo_tags, project_removal
+from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
+                            prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
-from backend.api.v2.decision_reasons import MESSAGES
+from backend.api.v2.decision_reasons import MESSAGES, NEVER_OPENS
 from backend.api.v2.errors import ApiV2Error, storage_full
 from backend.api.v2.store import clean_label, named
 
@@ -29,7 +30,7 @@ from .provider import BudgetExceeded, MODELS, OpenAIProvider
 from .route_policy import APPROVAL_FIELDS
 from .usage import snapshot as usage_snapshot
 from . import (
-    approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, photo_edits, project_deletion,
+    approval_delivery, approval_values, collection_pages, decision_preview, intent, job_preview, operation_preview, own_page, photo_edits, project_deletion,
     comparison_preview, prelabel_preview, project_creation, write_preview,
     settings_preview, task_preview, transcript_preview, trend_summary,
 )
@@ -41,6 +42,7 @@ from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, prov
 
 NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
+SAME_SETTINGS = "현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다."
 SETTING_UNAVAILABLE = "현재 프로젝트에서 확인할 수 없는 설정입니다. 프로젝트와 변경할 항목을 확인하십시오."
 STORAGE_WARNING = "서버의 저장 공간이 부족합니다. 관리자에게 공간 확보를 요청하십시오. 이미 접수된 작업은 작업 화면에서 확인하십시오."
 
@@ -233,6 +235,16 @@ REASON_CODES = MESSAGES.keys() | {
 }
 
 
+def no_pass_reason(row):
+    """Why the model of this photo or decision record never gives a pass (``decision_reasons.never_opens``), or None.
+    A photo of an inspection names it; a record of the ledger has the sentence beside its codes."""
+    if (named := row.get("passHoldReason")) in NEVER_OPENS:
+        return named
+    details = row.get("reasonDetails")
+    said = [one.get("message") for one in details if isinstance(one, dict)] if isinstance(details, list) else []
+    return next((code for code, sentence in NEVER_OPENS.items() if sentence in said), None)
+
+
 def standing_verdicts(shown, rows):
     """Give each inspection photo the verdict that stands: the person's decision before the model's word, and a
     re-check while that decision is withdrawn. The rows say re-check themselves for a pass that is none now
@@ -283,6 +295,7 @@ KEY_UNKNOWN = "회수 결과를 확인하지 못했습니다. 다시 요청하�
 PROJECT_UNCONFIRMED = "승인한 프로젝트의 상태와 이름을 확인하지 못해 변경하지 않았습니다. 프로젝트를 다시 확인한 뒤 요청하십시오."
 WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니다. 수신 주소와 대기 건수를 확인한 뒤 다시 요청하십시오."
 WEBHOOK_DISABLED = "이 프로젝트의 결정 통보는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
+DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 판정 기록을 다시 조회한 뒤 요청하십시오."
 WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
 WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
 GPU_CHANGED = "학습 GPU 설정이 바뀌어 저장하지 않았습니다. 관리 → GPU에서 현재 설정을 확인하십시오."
@@ -330,6 +343,8 @@ def approval_target(name, args):
         from backend.api.v2.routes import ProjectPatchBody
         from pydantic import ValidationError
 
+        if "variant" in body:
+            reject(422)   # not in the catalogue
         try:
             body = ProjectPatchBody.model_validate(body, strict=True).model_dump(exclude_unset=True)
         except ValidationError:
@@ -354,6 +369,14 @@ def approval_target(name, args):
             if name == "configure":
                 reject(422, WEBHOOK_INVALID)
             reject(422)
+    if name in {"send_candidate", "freeze_holdout"}:
+        # The team server takes neither without the revision of each decision, so no card asks for one that would be refused.
+        given = body if name == "send_candidate" else body.get("decisionRevisions")
+        asked = ["decisionRevision"] if name == "send_candidate" else body.get("decisionIds")
+        if not isinstance(asked, list) or not all(isinstance(one, str) for one in asked):
+            reject(422)
+        if not isinstance(given, dict) or any(given.get(one) is None for one in asked):
+            reject(409, DECISION_UNREAD)
     if name == "configure" and body["url"] is not None:
         from urllib.parse import urlsplit
         parts = urlsplit(body["url"])
@@ -379,10 +402,7 @@ def approval_target(name, args):
         from pydantic import ValidationError
 
         try:
-            approved = AutoOkBody.model_validate(body, strict=True)
-            if approved.enabled and not (approved.writtenReason or "").strip():
-                reject(422)
-            body = approved.model_dump(exclude_none=True)
+            body = AutoOkBody.model_validate(body, strict=True).model_dump(exclude_none=True)
         except ValidationError:
             reject(422)
     if name == "put_region_draft":
@@ -921,6 +941,17 @@ class Runtime:
                 "status",
             ):
                 out[k] = v
+        if (never := no_pass_reason(obj)) is not None:
+            # The general code would promise a pass once evidence is there. This model never gives one.
+            for k in ("reason", "reasonCode"):
+                if out.get(k) in ("pass_candidate_held", "low_confidence"):
+                    out[k] = never
+            if "reasons" in out:
+                out["reasons"] = [never if code == "pass_candidate_held" else code for code in out["reasons"]]
+            for detail in out.get("reasonDetails", []):
+                if detail.get("code") == "pass_candidate_held":
+                    detail["code"] = never
+            out["passHoldReason"], out["reasonMessage"] = never, NEVER_OPENS[never]
         return out
 
     def alias(self, r, label):
@@ -1007,7 +1038,11 @@ class Runtime:
             kw["headers"] = r.pop("reviewed_webhook")
         if name == "reindex_photos":
             kw["headers"] = {"X-Modu-Photo-Revision": r.pop("reviewed_reindex")}
+        waiting = next_percent = None
         if name in settings_preview.SETTINGS:
+            waiting = {key: r["reviewed_settings"].get(key) for key in ("waitingChecks", "checkChange")} if (
+                name == "review_settings") else None
+            next_percent = r["reviewed_settings"]["nextSettings"].get("secondCheckPercent")
             kw = settings_preview.write_options(name, r.pop("reviewed_settings"))
         revision = None
         if op["approval"]:
@@ -1034,12 +1069,14 @@ class Runtime:
         if download:
             from urllib.parse import urlencode
 
+            # Only whether the file can be had is checked here. The person's own click fetches it.
             while True:
-                async with r["client"].stream(op["method"], path, params=args, **kw) as response:
-                    if not response.is_success:
-                        reject(response.status_code)
-                    if response.status_code != 202:
-                        break
+                with approval_revision.scope("overview", {}, preview=True):
+                    async with r["client"].stream(op["method"], path, params=args, **kw) as response:
+                        if not response.is_success:
+                            reject(response.status_code)
+                        if response.status_code != 202:
+                            break
                 await asyncio.sleep(3)   # a job makes the evaluation that the file needs: it is no file yet
             query = urlencode(args)
             self.event(r, "result", op["title"],
@@ -1057,14 +1094,22 @@ class Runtime:
         reviewed_decision = r.pop("reviewed_decision", None)
         replay = staged_replay.set(op["risk"] == "upload")
         try:
-            with (approval_revision.scope(name, original_args) if op["approval"] else nullcontext(),
+            # Only an approved call may change anything. Every other call reads as a card does (read_form): it
+            # repairs, indexes and freezes nothing and starts no work. A card's own scope stays in force.
+            reading = not op["approval"] and not approval_revision.scoped()
+            with (approval_revision.scope(name, original_args) if op["approval"] else
+                  approval_revision.scope("overview", {}, preview=True) if reading else nullcontext(),
                   photo_approval.guard(name, r.pop("approved_photos", None)) if name in photo_approval.TOOLS else nullcontext(),
-                  settings_preview.guard_update(name, r.get("project"), revision),
+                  settings_preview.guard_update(name, r.get("project"), revision, waiting, r.get("check_waiting"), next_percent),
+                  settings_preview.guard_default(name, r.pop("reviewed_default", None), r.get("check_threshold")),
+                  prelabel.guard_targets(r.pop("reviewed_targets", None) if name == "start_prelabel" else None),
                   project_deletion.dispatch(name, r, revision),
+                  model_version.guard(r.pop("reviewed_model", None) if name in model_version.TOOLS else None),
                   operation_preview.guard_folders(name, operation),
                   operation_preview.guard_retirement(name, operation, revision),
                   transcript_preview.guard_save(name, r),
-                  decision_preview.guard_save(name, reviewed_decision, kw)):
+                  pass_releases.refusing() if op["approval"] else nullcontext(),
+                  decision_preview.guard_save(name, reviewed_decision, kw, revision, r.get("check_rules"))):
                 if op["approval"]:
                     payload = {**path_args, **args}
                     if "json" in kw:
@@ -1073,7 +1118,10 @@ class Runtime:
                     if reviewed is None:
                         reject(412, approval_values.CHANGED)
                     reviewed.check(name, payload, r.get("pending_event"))
-                    if name in ("review_inspection", "confirm_line"):
+                    if name == "undo_inspection":
+                        # The word of the card, whatever the model wrote or left out: the server records that or nothing.
+                        args["records"] = reviewed_decision["review"]["recordedAs"]
+                    if name in approval_values.SCREEN_MEASURED:
                         # The screen measures exposure while the card is open. Check every
                         # approved tool value first, then attach only that screen measurement.
                         measured = r.pop("approval_visible_ms", None)
@@ -1105,6 +1153,13 @@ class Runtime:
         finally:
             staged_replay.reset(replay)
         if not response.is_success:
+            if response.status_code == 409 and (code := response.json().get("code")) in (
+                    pass_releases.CODE, pass_releases.UNSURE, pass_releases.MANY):
+                # Somebody passed the other photo after the card was shown, or nobody can say now: nothing was stored.
+                raise own_page.releases(name, path_args, response.json().get("details"), many=code == pass_releases.MANY)
+            if response.status_code == 409 and response.json().get("code") == pass_holds.CODE:
+                # The photos changed after the card was shown. Nothing was stored.
+                raise own_page.model_hold(photo_edits.changed_photos(name, dict(path_args, body=body)), True)
             if name in photo_approval.TOOLS and response.status_code in (409, 422):
                 code = response.json().get("code")
                 if code in {"selection_changed", "assignment_changed", "invalid_person"}:
@@ -1150,7 +1205,7 @@ class Runtime:
             if name in decision_preview.DECISIONS and response.status_code in (404, 409, 412):
                 code = response.json().get("code")
                 if code == "claimed":
-                    reject(409, decision_preview.CLAIMED)
+                    reject(response.status_code, decision_preview.CLAIMED)
                 if code == "photo_changed":
                     reject(422, decision_preview.IMAGE)
                 reject(412, decision_preview.CHANGED)
@@ -1182,6 +1237,8 @@ class Runtime:
                 raise GoodLabelUnread(409, server_message(response))
             if response.status_code == 403:
                 reject(403, response.json().get("message", self.permission_detail(r, name)))
+            if response.status_code == 409 and response.json().get("code") == "project_open_required":
+                reject(409, read_form.OPEN_FIRST)
             if response.status_code == 412:
                 # The route names the value that changed. Pass it on rather than a bare refusal.
                 reject(412, server_message(response) or approval_revision.message([]))
@@ -1278,6 +1335,10 @@ class Runtime:
                 result["runId"] = run_id
                 result["processed"] = operation["inspection"]["processed"]
                 result["copiedCount"] = sum(raw["copied"].values())
+                if raw.get("restoredHeld"):   # copied as re-checks: they wait for a person after a restore
+                    result["restoredHeld"] = raw["restoredHeld"]
+            if name in decision_preview.DECISIONS - {"review_region"}:
+                result.update(decision_preview.standing(name, raw))
             if name == "confirm_line":
                 result["undone"] = body["verdict"] is None
             elif name in decision_preview.DECISIONS or name == "inspection_results":
@@ -1285,7 +1346,7 @@ class Runtime:
             if name in ("confirm_line", "undo_inspection", "review_inspection"):
                 # What the server recorded: a pass that still waits for its second person is no pass yet. An
                 # agreement or a reject needs no word here.
-                waiting = (raw.get("lineSecondCheck") or {}).get("state") if name == "confirm_line" else (
+                waiting = ("pending" if "second_check_pending" in raw["reasons"] else None) if name == "confirm_line" else (
                     raw.get("secondCheck") if raw.get("recordedVerdict") == "OK" else None)
                 result.pop("secondCheck", None)
                 if waiting in ("pending", "unmatched"):
@@ -1294,6 +1355,11 @@ class Runtime:
                     "review", {}).get("recordedAs") == "disagreement":
                 # What the person approved: someone else's decision was not taken back but disputed.
                 result["recordedAs"] = "disagreement"
+            if name == "undo_inspection" and (back := (reviewed_decision or {}).get("review", {}).get(decision_preview.TAKES_BACK)):
+                # Only what the person had said themselves was taken back: their agreement, or their own opinion.
+                result["tookBack"] = back
+            if name == "review_region" and reviewed_decision and reviewed_decision["review"]["region"]["endsPass"]:
+                result["passEnded"] = True
             if name in {"import_photos", "get_job"} and raw.get("kind") == "import":
                 result.update(import_counts(raw))
             if name == "model_results":
@@ -1327,7 +1393,7 @@ class Runtime:
                 ]
                 if "counts" in raw:
                     result["counts"] = raw["counts"]
-            if name in {"ask_label_confirmation", "list_label_requests"}:
+            if name == "list_label_requests":
                 # The reason, the people and the photo names stay on the server.
                 result["items"] = [
                     {**self.compact(r, item), "missed": item["missed"], "mine": item["mine"],
@@ -1531,9 +1597,37 @@ class Runtime:
         return visible
 
     async def sensitive_target(self, r, name, target, project, args=None):
+        """What the card of this act says. An act that only the person's own page may do ends here (``own_page``)."""
+        found = await self._sensitive_target(r, name, target, project, args)
+        # The first call of an import only shows what it would do.
+        if name in pass_holds.TOOLS and not (name.startswith("import_") and not args["body"].get("previewToken")):
+            chosen = r["approved_photos"].ids if name in photo_approval.TOOLS else None
+            await asyncio.to_thread(r["check_hold"], name, args, chosen)
+        return found
+
+    async def _sensitive_target(self, r, name, target, project, args=None):
         base = f"/api/v2/projects/{quote(r['project'], safe='')}"
         if name in task_preview.NEEDED:
             await asyncio.to_thread(task_preview.check, name, project.get("task"), args)
+        if name == "review_action":
+            if photo_edits.decides_label_request(args.get("body")):
+                reject(403, photo_edits.LABEL_REQUEST_DECISION)
+            decision_preview.require_own_screen(name, args)
+        if name == "flag_expert":
+            asked = args["body"]
+            raise own_page.expert_request(asked.get("photoId") if isinstance(asked, dict) else None)
+        if name == "activate_model" or name == "anomaly_auto_ok" and target["enabled"]:
+            # The model's own page decides (R148). A withdrawal of the exception ends passes, and keeps its card.
+            shown = await asyncio.to_thread(r["model_name"], r["project"], args["model_id"])
+            if shown is None:
+                reject(422, approval_values.UNAVAILABLE)
+            raise (own_page.designation if name == "activate_model" else own_page.release)(shown)
+        if name == "delete_model" and target["model_id"] == project.get("activeModelId"):
+            raise own_page.model_in_use()
+        if name in model_version.TOOLS:
+            found = await asyncio.to_thread(r["check_model"], r["project"], model_version.requested(args))
+            if r.setdefault("reviewed_model", found) != found:
+                reject(412, model_version.CHANGED)
         if name in {"start_embeddings", "cancel_embeddings"}:
             return await task_preview.embedding_change(r, base, name, target, project)
         if name == "accept":
@@ -1543,17 +1637,15 @@ class Runtime:
         if name in task_preview.DRAFT_WRITES:
             return await task_preview.draft_change(r, base, name, args)
         if name == "create_reader":
-            return task_preview.reader_change(r, project, args["body"])
+            return task_preview.reader_change(r, project, args["body"], await asyncio.to_thread(r["model_ids"], r["project"]))
+        if name == "start_prelabel":
+            return await self.prelabel_target(r, args["body"])
         if name in write_preview.WRITES:
             return await self.write_target(r, name, args)
-        if name == "review_action" and photo_edits.decides_label_request(args.get("body")):
-            reject(403, photo_edits.LABEL_REQUEST_DECISION)
         if name in photo_edits.CLASS_CHANGES:
             return await asyncio.to_thread(r["check_class_change"], name, args)
         if name == "cancel_job":
             return await job_preview.preview(r, base, target)
-        if name == "review_action":
-            decision_preview.require_own_screen(name, args)
         if name in decision_preview.DECISIONS:
             decided = await asyncio.to_thread(r["check_decision"], name, target)
             if decided["review"].get("blind"):
@@ -1590,7 +1682,6 @@ class Runtime:
             if "fieldSettings" in target:
                 settings = target["fieldSettings"]
                 if (not settings or not settings.get("expected") or
-                        not {"missRateTarget", "targetReviewShare"}.intersection(target) or
                         args["body"].keys() - {"fieldSettings", "missRateTarget", "targetReviewShare"}):
                     reject(422, SETTING_UNAVAILABLE)
                 actual = await settings_preview.current(run=r, base=base, name="field_settings")
@@ -1610,8 +1701,21 @@ class Runtime:
                     reject(422, NORMAL_LABEL_MISSING)
                 target["normalLabel"] = found
                 await self.write_target(r, name, dict(args, body={"normalLabel": found}))
+            if {"reviewThreshold", "normalLabel"} & target.keys():
+                await asyncio.to_thread(r["check_pass_rule"], r["project"], target)
+            if "reviewThreshold" in target:
+                known = {"body.reviewThreshold": await asyncio.to_thread(r["check_threshold"], r["project"], target)}
+                if r.setdefault("known_defaults", known) != known:
+                    reject(412, approval_revision.message([approval_revision.FIELDS["review_threshold"]]))
             previous = {key: value for key, value in r["project_settings"].items() if key in target}
-            return {"previousProject": previous}
+            settings_preview.refuse_easier({**previous, **previous.get("fieldSettings", {})},
+                                           {**target, **(target.get("fieldSettings") or {})})
+            # A looser target of an earlier version is stored as it was and shown as the default: the card names the stored one.
+            previous.update((key, value) for key, value in r.get("stored_settings", {}).items() if key in target)
+            preview = {"previousProject": previous}
+            if "reviewThreshold" in target and target["reviewThreshold"] is None:
+                preview["defaultReviewThreshold"] = known["body.reviewThreshold"]   # the card names it (AD-13)
+            return preview
         if name in {"import_staged_labels", "import_labels_folder"}:
             summary = label_target(r, target)
             if name == "import_labels_folder":
@@ -1680,6 +1784,18 @@ class Runtime:
                 reject(412, WEBHOOK_CHANGED)
             return {"previousUrl": previous, "pendingCount": pending, "failedCount": failed}
         return {}
+
+    async def prelabel_target(self, r, body):
+        """The photos this job would run on. The start compares them again under its own lock."""
+        try:
+            found = await asyncio.to_thread(r["check_prelabel"], r["project"], body)
+        except ApiV2Error as exc:
+            reject(exc.status, exc.message)
+        if r.setdefault("reviewed_targets", found) != found:
+            reject(412, prelabel.TARGETS_CHANGED)
+        line = ("이름표가 확정된 검증 사진으로 사전 박스 기준을 계산합니다. 사진에 박스를 만들지 않습니다." if found is None
+                else f"사전 박스를 만들 사진 · {found[0]:,}장")
+        return {"writeChange": {"lines": [line]}}
 
     def upload_row(self, r, name, handle):
         if not isinstance(handle, str) or r["handles"].get(handle) != name:
@@ -1771,6 +1887,8 @@ class Runtime:
                 args = dict(args, body=project_creation.prepare(args["body"], words))
             if name == "patch_project":
                 args = dict(args, body=project_creation.prepare_edit(args["body"], words))
+            if name in project_creation.OWN_WORDS:
+                args = dict(args, body=project_creation.without_words(name, args.get("body")))
             # Use the same resolved values for the human-only preview and the route invocation.
             resolved = approval_values.canonical_body(name, resolve_aliases(r, args))
             if name in {"patch_photo", "bulk_move"}:
@@ -1778,6 +1896,13 @@ class Runtime:
                 resolved = dict(resolved, body=checked_labels(r["history"], name, args.get("photo_id"),
                                                               resolved.get("body")))
             target = approval_target(name, resolved)
+            if name == "patch_project":
+                # The page sends only what differs from the stored settings, so the card does as well.
+                body, r["stored_settings"] = await asyncio.to_thread(r["changed_settings"], r["project"], resolved["body"])
+                if not body:
+                    reject(409, SAME_SETTINGS)
+                resolved = dict(resolved, body=body)
+                target = approval_target(name, resolved)
             if name in approval_delivery.ATTACHMENTS:
                 r["reviewed_upload"] = await approval_delivery.Attachment.prepare(
                     name, *await asyncio.to_thread(self.upload_row, r, name, resolved.get("handle")))
@@ -1798,7 +1923,8 @@ class Runtime:
             with approval_revision.scope(name, resolved, preview=True):
                 sensitive = await self.sensitive_target(r, name, target, preview, resolved) if project_args else {}
             if name in write_preview.WRITES and not project_args:
-                sensitive = await self.write_target(r, name, resolved)
+                with approval_revision.scope(name, resolved, preview=True):
+                    sensitive = await self.write_target(r, name, resolved)
             target.update(sensitive)
             if name == "compare_models" and target["comparisonSplit"] == "test" and comparison_preview.requests_validation(words):
                 reject(422, comparison_preview.VALIDATION_ONLY)
@@ -1810,7 +1936,8 @@ class Runtime:
                 # sensitive_target selected the project's canonical spelling, which is what the route stores.
                 resolved = dict(resolved, body={**resolved["body"], "normalLabel": target["normalLabel"]})
             args = resolved
-            reviewed = approval_values.ReviewedWrite.prepare(name, op["schema"], resolved, target, preview.get("task"))
+            reviewed = approval_values.ReviewedWrite.prepare(name, op["schema"], resolved, target, preview.get("task"),
+                                                             r.get("known_defaults"))
             digest = hashlib.sha256(
                 json.dumps([r["id"], name, args, revision, target, reviewed.fields], sort_keys=True).encode()
             ).hexdigest()
@@ -1909,7 +2036,11 @@ class Runtime:
                 )
             r["approved_revision"] = revision
             r["approved_write"] = reviewed
-        result = await self.step(r, name, args)
+            r.pop("reviewed_default", None)
+            if known := r.pop("known_defaults", None):
+                r["reviewed_default"] = known, target
+        with approval_revision.dispatching() if self.entries[name]["approval"] else nullcontext():
+            result = await self.step(r, name, args)
         if name in ("start_training", "import_photos", "search_models", "start_prelabel"):
             while result["state"] in ("running", "queued", "stopping"):
                 await asyncio.sleep(1)
@@ -1932,6 +2063,9 @@ class Runtime:
         self.event(r, "final", text, usage=r["usage"])
 
     async def loop(self, r):
+        # Whatever this run asks the product is a reading, also what a card or a check asks beside the tools. Only the
+        # dispatch of an approved call lifts it, for that call.
+        approval_revision.previewing.set(True)
         try:
             async with asyncio.timeout(r["cfg"]["seconds"]):
                 if getattr(r["provider"], "subscription", False):
@@ -1954,7 +2088,8 @@ class Runtime:
                     limit = r["cfg"]["tokens"] - r["usage"]
                     if limit <= 0:
                         break
-                    (name, args), usage = await r["provider"].turn(ctx, tools, limit)
+                    with approval_revision.dispatching():
+                        (name, args), usage = await r["provider"].turn(ctx, tools, limit)
                     r["usage"] += usage
                     r["usageSource"] = "estimated" if getattr(r["provider"], "estimated", False) else "reported"
                     if "check_destination" in r:
@@ -2021,6 +2156,8 @@ class Runtime:
                 extra["reason"] = exc.code
             elif isinstance(exc, GoodLabelUnread):
                 extra["reason"] = "assistant_good_label_unread"
+            elif isinstance(exc, own_page.OwnPage):
+                extra.update(reason=exc.code, tool=r.get("active_tool"), place=exc.place)
             elif status == 507:
                 extra["reason"] = "disk_nearly_full"
             elif status == 412 and detail == DESTINATION_CHANGED:
@@ -2057,6 +2194,8 @@ class Runtime:
                 extra.update(reason="assistant_prelabel_unavailable", tool="review_prelabel")
             elif status == 422 and detail == NORMAL_LABEL_MISSING:
                 extra["reason"] = "assistant_normal_label_missing"
+            elif status == 409 and detail == SAME_SETTINGS:
+                extra.update(reason="assistant_same_settings", tool=r.get("active_tool"))
             elif status == 422 and detail == SETTING_UNAVAILABLE:
                 extra["reason"] = "assistant_setting_unavailable"
             elif isinstance(detail, str) and detail in comparison_preview.ERRORS:
@@ -2082,8 +2221,10 @@ class Runtime:
                 extra.update(reason=job_preview.ERRORS[detail], tool="cancel_job")
             elif status in (409, 412, 422) and isinstance(detail, str) and detail in operation_preview.ERRORS:
                 extra.update(reason=operation_preview.ERRORS[detail], tool=r.get("active_tool"))
-            elif status == 409 and detail == decision_preview.CLAIMED:
+            elif status in (409, 412) and detail == decision_preview.CLAIMED:
                 extra.update(reason="assistant_decision_claimed", tool=r.get("active_tool"))
+            elif status == 409 and detail == decision_preview.SECOND:
+                extra.update(reason="assistant_decision_second_check", tool=r.get("active_tool"))
             elif status == 422 and detail == decision_preview.IMAGE:
                 extra.update(reason="assistant_decision_image", tool=r.get("active_tool"))
             elif status in (422, 412) and detail in (
@@ -2102,6 +2243,8 @@ class Runtime:
             elif status == 422 and detail in (KEY_UNAVAILABLE, KEY_UNKNOWN):
                 reason = "assistant_key_unavailable" if detail == KEY_UNAVAILABLE else "assistant_key_unknown"
                 extra.update(reason=reason, tool="revoke_inference_key")
+            elif status == 409 and detail == read_form.OPEN_FIRST:
+                extra["reason"] = "project_open_required"
             elif status == 412 and detail == WEBHOOK_CHANGED:
                 extra["reason"] = "webhook_changed"
             elif status == 409 and detail == WEBHOOK_MISSING:

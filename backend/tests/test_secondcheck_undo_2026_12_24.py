@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records, history_entries, inspection, line_stops, opinions, pass_stops, report_tables, review_claims, review_queue, store
+from backend.api.v2 import carried, decision_records, history_entries, inspection, line_stops, opinions, pass_stops, report_tables, review_claims, review_queue, store
 from backend.api.v2.decision_reasons import reason_message
 from backend.api.v2.inspection_contract import InspectionPhoto
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -429,9 +429,16 @@ def set_action(project, run, pid, revision, body, *, damage=True):
             db.execute("update change_mark set mark=?", (mark,))
 
 
-def test_a_reject_counts_as_one_before_whatever_its_action_says(reviewers):  # noqa: F811
+def at_once(monkeypatch):
+    """What is said before the background has compared a photo that somebody named (``carried.unreadable_action``). What is said
+    afterwards has cases of its own (``test_unreadable_action_2026_12_25.met``)."""
+    monkeypatch.setattr(carried, "_name", lambda *given: None)
+
+
+def test_a_reject_counts_as_one_before_whatever_its_action_says(reviewers, monkeypatch):  # noqa: F811
     """As ``opinions`` reads it: a reject stays one, also where a pass took it over and nothing else says so. (An action of a
     kind nobody knows cannot be read: the photo is a re-check.)"""
+    at_once(monkeypatch)
     api, other, base, project = reviewers
     run = upload(api, base, ["a.png", "b.png"])
     summary = terminal(api, run)
@@ -564,6 +571,7 @@ UNMATCHED = pass_stops.UNMATCHED
 @pytest.mark.parametrize("check", ["off", "agreed"])
 def test_an_inspection_calls_a_photo_with_an_action_nobody_can_read_a_recheck_everywhere(  # noqa: F811
         reviewers, monkeypatch, check, place):
+    at_once(monkeypatch)
     case = Unread(reviewers, monkeypatch).made(place, check)
     monkeypatch.setitem(exits.ITS_OWN_REASON, case.state, UNMATCHED)
     said = {}
@@ -577,11 +585,11 @@ def test_an_inspection_calls_a_photo_with_an_action_nobody_can_read_a_recheck_ev
     assert said == dict.fromkeys(said, exits.REVIEW)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="R187")
 @pytest.mark.parametrize("exit", [exits.decision_list, exits.decision_file, exits.notice, exits.followed_copy])
 @pytest.mark.parametrize("check", ["off", "agreed"])
 def test_the_ledger_calls_a_photo_with_an_action_nobody_can_read_a_recheck(reviewers, monkeypatch, check, exit):  # noqa: F811
-    """The record in the ledger is whole and says what people decided. Whoever builds R187 takes the mark off."""
+    """R187. The record in the ledger is whole and says what people decided: these exits ask the photo's own history."""
+    at_once(monkeypatch)
     case = Unread(reviewers, monkeypatch).made("newest", check)
     case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
     found = exit(case)
@@ -602,6 +610,7 @@ def written_again(case):
 @pytest.mark.parametrize("check", ["off", "agreed"])
 def test_a_record_written_with_an_action_nobody_can_read_is_no_pass_at_any_exit(  # noqa: F811
         reviewers, monkeypatch, check, place):
+    at_once(monkeypatch)
     case = Unread(reviewers, monkeypatch).made(place, check)
     entry = written_again(case)["overrideHistory"][1 if place == "older" else 0]
     assert entry["act"] is None and not history_entries.accepted(entry, entry["revision"], photo=1)
@@ -666,9 +675,10 @@ def test_such_a_photo_is_named_once_in_the_log_without_its_text(reviewers, caplo
 
 
 @pytest.mark.parametrize("body", NOBODY_READS)
-def test_a_pass_with_an_action_nobody_can_read_is_not_confirmed_by_two_people(reviewers, body):  # noqa: F811
+def test_a_pass_with_an_action_nobody_can_read_is_not_confirmed_by_two_people(reviewers, monkeypatch, body):  # noqa: F811
     """With the check on. The action could have been a dispute or an undo: which decision stands, and so which one a second
     person confirmed, nobody can say any more."""
+    at_once(monkeypatch)
     api, other, base, project = reviewers
     percent(api, base, 100)
     run = upload(api, base, [f"{name}.png" for name in "abcdef"])

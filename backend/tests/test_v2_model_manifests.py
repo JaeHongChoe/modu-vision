@@ -722,3 +722,23 @@ def test_format_check_is_not_an_edit_but_a_real_label_change_still_counts(monkey
     changed = manifests.changes({}, state, "m")[0]
     assert changed["edited"] == ["p"]
     assert changed["splitOnlyCount"] == (None if baseline else 0)
+
+
+@pytest.mark.parametrize("baseline", [False, True])
+def test_later_pixel_digest_is_not_an_edit_of_a_known_original(monkeypatch, baseline):
+    original = dict(file="part.png", sha256="a" * 64, label="정상", split="test")
+    photos = {pid: original.copy() for pid in ("same", "source", "label", "split", "pixel", "unknown")}
+    photos["pixel"]["pixelSha256"] = "b" * 64
+    del photos["unknown"]["sha256"]
+    recorded = {"state": {"photos": photos}}
+    if baseline:
+        recorded["editBaseline"] = {pid: manifests.digest_bytes(manifests.encoded(p)) for pid, p in photos.items()}
+    monkeypatch.setattr(manifests, "read", lambda *_: recorded)
+    current = {pid: dict(p, pixelSha256="c" * 64) for pid, p in photos.items()}
+    current["source"]["sha256"] = "d" * 64
+    current["label"]["label"] = "흠집"
+    current["split"]["split"] = "val"
+    state = {"jobs": {"m": dict(kind="training", manifestDigest="frozen", last_state="done")}, "photos": current}
+    changed = manifests.changes({}, state, "m")[0]
+    assert changed["edited"] == ["label", "pixel", "source", "split", "unknown"]
+    assert changed["splitOnlyCount"] == (None if baseline else 1)

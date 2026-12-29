@@ -1,3 +1,4 @@
+import { onlyPeer } from '../../domain/unseen';
 import { useQuery } from '@tanstack/react-query';
 import {
   useApi,
@@ -48,6 +49,8 @@ export function useTrainingAction(project?: Project) {
   const designated = !!history.data?.items.some(
     (h) => h.modelId === latest || h.previousModelId === latest,
   );
+  const spatial = project?.task === 'location' || project?.task === 'segmentation';
+  const previous = !active && spatial ? onlyPeer(models.data?.items, latest) : active;
   return {
     ...trainingAction(change, newer, designated),
     previousPhotos: trainingPhotos(
@@ -55,13 +58,15 @@ export function useTrainingAction(project?: Project) {
     ),
     newResult: newer && !designated,
     unseen:
-      different &&
-      active &&
+      previous &&
       latest &&
-      byId(active) &&
+      previous !== latest &&
+      byId(previous) &&
       byId(latest) &&
-      (!byId(active)?.splitDigest || byId(active)?.splitDigest !== byId(latest)?.splitDigest)
-        ? [active, latest]
+      (spatial ||
+        !byId(previous)?.splitDigest ||
+        byId(previous)?.splitDigest !== byId(latest)?.splitDigest)
+        ? [previous, latest]
         : null,
     compare: different || (models.data?.items.length ?? 0) > 1,
   };

@@ -92,6 +92,10 @@ done
 kept_zone=
 [[ ! -f $config/env ]] || kept_zone=$(deploy/site-zone --value "$config/env")
 zone=$(deploy/site-zone "$config/env")
+if [[ -n ${MV_TIMEZONE:-} && -n $kept_zone && $MV_TIMEZONE != "$kept_zone" ]]; then
+    # Asked for in this run, and not taken: the time zone somebody installed is never replaced in passing.
+    echo "주의: 지금 지정한 시간대(MV_TIMEZONE=$MV_TIMEZONE)가 설치된 시간대($kept_zone)와 다릅니다. 설치된 $kept_zone 시간대를 그대로 둡니다. 바꾸려면 서비스 환경 파일의 MV_TIMEZONE을 고친 뒤 다시 실행하십시오: $config/env" >&2
+fi
 # systemd has its own list of zones and does not load a timer that names one it does not know.
 timer_zone=" $zone"
 if [[ ! -f /usr/share/zoneinfo/$zone ]]; then

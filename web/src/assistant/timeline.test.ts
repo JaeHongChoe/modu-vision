@@ -35,6 +35,7 @@ describe('foldEvents: 단계', () => {
       ['set_access', { mode: 'assigned' }, 'settings#project-access'],
       ['patch_project', { name: '검사 준비', targetReviewShare: 0 }, 'settings#pass-targets'],
       ['patch_project', { missRateTarget: null }, 'settings#pass-targets'],
+      ['patch_project', { fieldSettings: { fieldAuditPercent: 25 } }, 'settings#pass-targets'],
       ['patch_project', { normalLabel: '양품' }, 'data'],
     ] as const) {
       const pending = foldEvents(emptyTimeline(), [

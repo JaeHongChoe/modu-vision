@@ -148,10 +148,20 @@ class FieldEvidenceRecount(BaseModel):
     message: str
 
 
+class ReturnedPhoto(BaseModel):
+    run: str
+    photoId: int
+    name: str | None
+    at: str
+
+
 class ReturnedInheritedDecisions(BaseModel):
     """Decisions repeated from an earlier inspection that an upgrade returned to review, and when."""
     count: int
     at: str | None
+    items: list[ReturnedPhoto] = []
+    """The latest of these photos, whatever was decided on them since. Those of a deleted inspection are left out, and so are the ones
+    returned by a version that only counted them."""
 
 
 class PassCopyIssue(BaseModel):
@@ -374,6 +384,21 @@ class DisplacedRejects(BaseModel):
     items: list[DisplacedReject]
 
 
+class UnmatchedPass(BaseModel):
+    decisionId: str
+    run: str | None
+    """검사 번호. 라인 기록이면 없다."""
+    photoId: int | None
+    name: str | None
+    at: str
+
+
+class UnmatchedPasses(BaseModel):
+    """판정 기록을 대조할 수 없어 재검으로 두는 합격 판정 (decision_records.unmatched_passes)."""
+    count: int
+    items: list[UnmatchedPass]
+
+
 class ChangedRecord(BaseModel):
     decisionId: str
     verdict: Literal["합격", "재검"]
@@ -462,6 +487,7 @@ class OperationsStatus(BaseModel):
     legacyHistoryHeld: LegacyHistoryHeld | None = None
     unlinkedRejects: UnlinkedRejects | None = None
     displacedRejects: DisplacedRejects | None = None
+    unmatchedPasses: UnmatchedPasses | None = None
     # The newest changes that concerned many records at once.
     passesChanged: list[PassesChanged] = Field(default_factory=list)
     # The project cannot be started or read (nothing else is known then but ``passCopyIssues``), or an inspection cannot.
@@ -707,6 +733,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["legacyHistoryHeld"] = carried.legacy_held(project)
         result["unlinkedRejects"] = carried.unlinked_rejects(project)
         result["displacedRejects"] = carried.displaced_rejects(project)
+        result["unmatchedPasses"] = decision_records.unmatched_passes(project, state)
         from . import access, live_copies
         # A server path is for those who can go and take the copy out.
         responsible = access.role(state, getattr(request.state, "team_actor", None)) in ("admin", "manager")

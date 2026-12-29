@@ -483,8 +483,8 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await page.locator('summary', { hasText: '종류별 표, 사진별 판정과 판정 기준' }).click();
   await expect(page.getByRole('slider', { name: '불합격 기준 (영역 확률)' })).toHaveValue('80');
   if (Math.round(facts.threshold * 100) !== 80) {
-    await expect(criteria).toContainText('저장된 평가 결과는 학습 당시 기준');
-    await expect(criteria).toContainText('현재 기준 80%는 새 판정과 검사에 씁니다.');
+    await expect(criteria).toContainText('저장된 평가는 학습 당시 기준');
+    await expect(criteria).toContainText('현재 기준 80%에서 다시 계산한 결과입니다.');
   }
 
   await expect(page.getByRole('heading', { name: '단일 사진 판정', exact: true })).toBeVisible();
@@ -1125,11 +1125,14 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(download.suggestedFilename().startsWith(trial + '_')).toBe(true);
   // 시각 열 이름에 표시 시간대를 적는다 (저장은 UTC, 표시와 내보내기만 바꾼다)
   expect(lines[0]).toMatch(
-    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각\([A-Za-z_/+-]+\),현재 판정,재검토 사유,당시 판정,검사 구분,지금 합격으로 내보내지 않는 이유$/,
+    /^번호,사진,모델 분류,확신도,점수,자동 판정,사유,수정 판정,검토자,검토 시각,현재 판정,재검토 사유,검사 구분,당시 판정,지금 합격으로 내보내지 않는 이유,검토 시각\([A-Za-z_/+-]+\)$/,
   );
   expect(lines).toHaveLength(42);
-  // 비운영 검사는 합격을 내보내지 않으므로 마지막 열은 비어 있다
-  expect(lines.slice(1).every((line) => line.endsWith(`,${trial},`))).toBe(true);
+  // 비운영 검사에는 합격 보류 사유가 없고, 마지막 열에는 같은 검토 시각을 한 번 더 적는다.
+  for (const line of lines.slice(1)) {
+    const cells = line.split(',');
+    expect(cells.slice(-4)).toEqual([trial, '', '', cells[9]]);
+  }
   expect(lines.find((l) => l.includes('broken.png'))).toContain('사진을 열 수 없습니다.');
 
   // 판정별 폴더로 복사: 보관 폴더에 새 하위 폴더가 생기고 합격·불합격·재검으로 나뉜다

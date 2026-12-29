@@ -161,7 +161,8 @@ export const driftWatch = {
     count: (n: number) =>
       `그 뒤 자동으로 합격한 사진 ${num(n)}장은 다시 확인해야 합니다. 이미 다음 공정으로 넘어갔거나 출하한 부품일 수 있으니, 부품이 어디에 있는지 먼저 확인하십시오.`,
     none: '다시 확인할 자동 합격이 남아 있지 않습니다.',
-    unavailable: (n: number) => `삭제한 검사의 합격 ${num(n)}장은 보낼 수 없습니다.`,
+    unavailable: (n: number) =>
+      `삭제했거나 파일을 열 수 없는 검사의 합격 ${num(n)}장은 보낼 수 없습니다.`,
     unknown: '이전 버전에서 시작한 보류여서 보류하기 전의 자동 합격을 추릴 수 없습니다.',
     sent: (n: number, actor: string, at: string) =>
       `이 보류에서 재검으로 보낸 합격은 모두 ${num(n)}장입니다. 마지막으로 보낸 때는 ${at}(${actor} 계정)입니다. 보낸 사람마다의 장수는 보류 기록에 있습니다.`,
@@ -223,7 +224,7 @@ export const driftWatch = {
       released: (actor: string, note: string, unsent: number) =>
         `${actor} 계정이 해제: ${note}${unsent ? ` (보류하기 전의 자동 합격 ${num(unsent)}장은 다시 확인하지 않음)` : ''}`,
       rechecked: (actor: string, n: number, unsent: number, interrupted: boolean) =>
-        `${actor} 계정이 보류하기 전의 자동 합격 ${num(n)}장을 재검으로 보냄${unsent ? ` (삭제한 검사의 사진 ${num(unsent)}장은 보내지 못함)` : ''}${interrupted ? ' (도중에 중단됨)' : ''}`,
+        `${actor} 계정이 보류하기 전의 자동 합격 ${num(n)}장을 재검으로 보냄${unsent ? ` (삭제했거나 파일을 열 수 없는 검사의 사진 ${num(unsent)}장은 보내지 못함)` : ''}${interrupted ? ' (도중에 중단됨)' : ''}`,
       restarted: (cause: 'restored' | 'ledger' | 'store' | 'number' | null, backup: string) =>
         cause === 'restored'
           ? `백업에서 복원${backup ? ` (${backup}의 백업)` : ''}: 모든 입력을 처음부터 다시 확인`

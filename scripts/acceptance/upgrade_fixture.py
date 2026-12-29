@@ -66,16 +66,17 @@ def expected_trial_csv(text, task, row, sorting):
     # What was said at the time stands beside the verdict of now only where they differ, and so does the reason a pass
     # is none any more: here nobody decided anything. An inspection that only sorts by kind has no verdict to stop.
     recorded, stopped = ([], []) if sorting else (["당시 판정"], ["지금 합격으로 내보내지 않는 이유"])
-    header[10:10] = ["현재 판정", "재검토 사유", *recorded, "검사 구분", *stopped]
+    header[10:10] = ["현재 판정", "재검토 사유", "검사 구분"]
     # The review time column names the zone it is shown in (stored times stay UTC). Without a reader's zone
     # the new installation uses its own zone, which this process shares (same TZ / MV_TIMEZONE).
-    header[9] = f"검토 시각({installation_zone()})"
-    cells[10:10] = [cells[5], "", *[""] * len(recorded), "비운영 검사 · 현장 판정 아님", *[""] * len(stopped)]
+    cells[10:10] = [cells[5], "", "비운영 검사 · 현장 판정 아님"]
     if task in ("detection", "segmentation"):
         column, field = ("검출 박스 수", "boxes") if task == "detection" else ("분할 영역 수", "regions")
         header.append(column)
         assert not row.get("truncated") and isinstance(row[field], list)
         cells.append(str(len(row[field])))
+    header.extend([*recorded, *stopped, f"검토 시각({installation_zone()})"])
+    cells.extend([""] * (len(recorded) + len(stopped)) + [cells[9]])
     out = io.StringIO()
     csv_module.writer(out, lineterminator="\r\n").writerows([header, cells])
     return out.getvalue()

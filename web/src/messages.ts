@@ -1617,7 +1617,6 @@ export const assistant = {
       more: '다음 쪽에 기록이 더 있습니다.',
       mayContinue: '다음 쪽에 기록이 더 있는지 확인하십시오.',
       missingCount: '이번에 조회한 수량을 확인할 수 없습니다.',
-      decided: '재검 사진의 판정을 확정해 기록했습니다.',
       undone: '확정을 되돌렸습니다. 이 사진은 다시 재검 대기이며, 되돌린 기록이 남았습니다.',
       stopped: '검사를 중지했습니다.',
       copied: '판정별 폴더로 복사했습니다.',
@@ -1816,6 +1815,10 @@ export const assistant = {
       title: '다른 사람이 검토 중입니다',
       body: '해당 판정을 바꾸지 않았습니다. 검토가 끝난 뒤 최신 기록을 확인하십시오.',
     },
+    decisionSecondCheck: {
+      title: '두 사람 확인을 기다리는 사진입니다',
+      body: '해당 판정을 바꾸지 않았습니다. 두 번째 확인은 검토 화면에서 사진을 직접 보고 하십시오. 도우미는 두 번째 확인 대상 사진의 판정을 기록하지 않습니다.',
+    },
     decisionImage: {
       title: '사진과 검사 기록을 대조할 수 없습니다',
       body: '해당 판정을 바꾸지 않았습니다. 사진 원본과 최신 기록을 확인하십시오.',
@@ -1847,6 +1850,10 @@ export const assistant = {
     settingsChanged: {
       title: '확인한 프로젝트나 설정이 바뀌었습니다',
       body: '해당 설정을 저장하지 않았습니다. 현재 값을 확인한 뒤 다시 요청하십시오.',
+    },
+    sameSettings: {
+      title: '현재 설정과 같습니다',
+      body: '바꿀 값이 없어 저장하지 않았습니다.',
     },
     settingsIncomplete: {
       title: '적용할 설정을 확인할 수 없습니다',
@@ -1897,6 +1904,10 @@ export const assistant = {
     inspectionModelMissing: {
       title: '요청한 모델을 찾을 수 없습니다',
       body: '검사를 시작하지 않았습니다. 운영의 모델 탭에서 사용할 모델을 확인한 뒤 다시 요청하십시오.',
+    },
+    openFirst: {
+      title: '이전 버전의 기록을 먼저 정리해야 합니다',
+      body: '바꾼 내용은 없습니다. 프로젝트의 운영 현황을 열어 정리가 끝난 뒤 다시 요청하십시오.',
     },
     gpuUnavailable: {
       title: '학습에 사용할 GPU를 확인할 수 없습니다',
@@ -2313,7 +2324,7 @@ export const anomaly = {
   apply: '기준 적용',
   applying: '적용하는 중…',
   applied: '판정 기준을 적용했습니다.',
-  resetAuto: '자동 값으로 되돌리기',
+  resetAuto: (t: string | null) => `자동 값으로 되돌리기${t === null ? '' : `(${t})`}`,
   thresholdLine: (t: number) => `판정 기준 ${t}`,
   outOfRange: '0 이상 1 이하의 값을 입력하십시오.',
 
@@ -2989,6 +3000,8 @@ export const inspection = {
   decisionClosed: (who: string | null) =>
     `처리 불가 마감 · 불합격으로 확정${who ? ` · ${who}` : ''}`,
   decisionPart: '부품 직접 확인',
+  /** 도우미의 승인 카드로 기록한 판정: 사람의 이름 옆에 붙인다 */
+  viaAssistant: (who: string) => `${who} (도우미 승인)`,
   /** 사진 없이 남은 기록을 사람이 닫은 상태. 판정이 아니다. */
   handledStatus: '처리 완료 · 검사하지 못함',
   decisionPending: '확인 대기',
@@ -3072,15 +3085,11 @@ export const inspection = {
   reviewTitle: '한 장씩 확인',
   reviewClose: '목록으로',
   reviewToday: '오늘로 돌아가기',
-  reviewListPosition: '목록 위치',
   reviewListMachine: (filter: string) => `자동 판정 중 ${filter}`,
   reviewListCarried: { without: '이어받은 판정 제외', only: '이어받은 판정만' },
   reviewDirect: '바로 연 사진',
   reviewDirectHelp: '목록 순서와 관계없이 먼저 연 사진입니다.',
-  reviewListHelp: '확정한 재검 사진은 대기 사진 뒤로 이동합니다. 남은 장수는 확인 대기를 보십시오.',
-  reviewPosition: (i: number, n: number) => `${num(i)} / ${num(n)}`,
-  /** 다음 쪽을 아직 읽지 않았을 때: 읽은 장수 뒤에 '+' */
-  reviewPositionMore: (i: number, n: number) => `${num(i)} / ${n}+`,
+  reviewListHelp: '확정한 재검 사진은 대기 사진 뒤로 이동합니다.',
   sortedKind: (name: string) => `분류 · ${name}`,
   closedFailure: '불합격 마감',
   sortingOrder: '재검 사진부터 번호 순으로 확인합니다. 사진의 종류를 선택하여 확정하십시오.',
@@ -3794,6 +3803,8 @@ export const training = {
   metricUnmeasured: '놓친 불량 미측정',
   metricSorting: '학습 당시 종류 분류',
   metricSortingUnknown: '오분류 미측정',
+  earlierMetric: '이전 평가',
+  earlierFiles: '평가 당시와 같은 모델 파일인지 확인할 수 없습니다.',
   metricVal: (n: number) => `검증 ${num(n)}장`,
   metricTest: (n: number) => `시험 ${num(n)}장`,
   metricCorrect: (n: number) => `정답 ${num(n)}장`,

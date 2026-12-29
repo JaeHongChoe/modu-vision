@@ -348,6 +348,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 지금 판정을 도우미의 승인 카드로 기록했는가. 없으면 알 수 없다 */
+  viaAssistant?: boolean | null;
   /** 사진을 보지 않고 부품을 직접 확인해 합격으로 확정한 기록 (외부 요청만 보낸다) */
   partCheck?: { by?: string | null; at?: string | null; note: string } | null;
   /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
@@ -457,6 +459,8 @@ export interface InspectionCopy {
   copied?: Record<string, number>;
   /** 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수 */
   regionHeld?: number;
+  /** 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 */
+  restoredHeld?: number;
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>

@@ -9,6 +9,8 @@ import type {
   LabelCorrection,
   LabelRejection,
   LineConfirmation,
+  LinePassBasis,
+  LineSettlement as Settlement,
   LineConfirmed,
   LineDecision,
   PassCopyRef,
@@ -213,12 +215,12 @@ export interface ProjectAccessApi {
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
   confirmLine?(id: string, decisionId: string, body: LineAnswer): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
-  settleLine?(
-    id: string,
-    decisionId: string,
-    body: { revision: number; verdict: 'OK' | 'NG'; reason: string },
-  ): Promise<LineDecision>;
+  settleLine?(id: string, decisionId: string, body: LineSettlement): Promise<LineDecision>;
+  /** 이 기록을 합격으로 확정할 때 부품을 직접 확인했다는 표시가 필요한지. 서버만 정하며 화면은 따로 계산하지 않는다. */
+  linePassBasis?(id: string, decisionId: string): Promise<LinePassBasis>;
 }
+/** 이견 정리. 볼 수 있는 사진이 없는 기록의 합격은 부품을 직접 확인했다는 표시(partChecked)가 있어야 한다. */
+export type LineSettlement = Settlement & { seen?: SeenRecord };
 /** 서버의 member_revision과 같은 순서. 서버는 저장 잠금 안에서 현재 명단으로 다시 계산한다. */
 async function review(snapshot: Snapshot) {
   if (!globalThis.crypto?.subtle) throw new ApiError('access_unavailable', permission.secureReview);
@@ -389,5 +391,6 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       put<LineConfirmed>(line(id, decisionId) + '/confirmation', body),
     settleLine: (id, decisionId, body) =>
       put<LineDecision>(line(id, decisionId) + '/settlement', body),
+    linePassBasis: (id, decisionId) => http.get(line(id, decisionId) + '/pass-basis'),
   };
 }

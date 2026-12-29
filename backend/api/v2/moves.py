@@ -5,7 +5,7 @@ import json
 import os
 from contextlib import contextmanager
 
-from . import store
+from . import read_form, store
 
 # The journal of the request that is moving photo files right now (single-photo saves; see ``journaled``).
 _ACTIVE = contextvars.ContextVar("photo_move_journal", default=None)
@@ -22,6 +22,8 @@ def recover(project):
     with store.project_lock(project):
         if not path.exists():
             return
+        # The files of a cut-off change may lie in either place until it is settled.
+        read_form.require_write()
         root = store.v2_dir(project)
         state = store.read_state(project)
         for entry in json.loads(path.read_text(encoding="utf-8")):

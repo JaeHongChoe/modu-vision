@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 import io
 import json
 import logging
+import sqlite3
 import time
 from statistics import fmean, median
 from typing import Literal
@@ -458,7 +459,7 @@ class WatchEvent(BaseModel):
     level: int | None = None
     # rechecked: passes sent to a person; released: earlier passes nobody had looked at.
     photos: int | None = None
-    # rechecked: passes that could not be sent (their inspection was deleted), and whether it was cut off half way.
+    # rechecked: passes that could not be sent (their inspection was deleted or does not open), and whether it was cut off half way.
     unsent: int | None = None
     interrupted: bool | None = None
     # restarted: why every input is checked from the beginning. restored: the data come from the backup of ``backupAt``;
@@ -577,13 +578,18 @@ def _watch(project, request, state):
     try:
         model, reference, results = watch.evaluate_inputs(project, state)
         failed = watch.blind(state, model)
+    except watch.Unnumbered:
+        raise   # no failure of the watch: the page asks again
     except Exception:
         logger.exception("Drift assessment unavailable")
         model, results, failed = routes.active_model(project, state), {}, True
         if not previewing.get():
             # What the screen could not compute the watch cannot either: closed until it can (T14).
             directory = store.v2_dir(project)
-            drift_gate.fail(directory, drift_gate.number(directory), model)
+            try:
+                drift_gate.fail(directory, drift_gate.number(directory), model)
+            except sqlite3.Error:   # a store that cannot be read vouches for no input; the next look starts it again
+                logger.warning("The failure of the drift assessment is not stored", exc_info=True)
         reference = state.get(watch.REFERENCE) if (state.get(watch.REFERENCE) or {}).get("modelId") == model else None
     result, used = watch.headline(results, state), watch.active(results)
     gaps = {gap for each in used for gap in watch.issues(each)}
@@ -591,7 +597,8 @@ def _watch(project, request, state):
               *(["notice"] if state.get(watch.PENDING) else [])]
     notes = (reference or {}).get("notes", [])
     orientation_note = ("사진 방향을 확인하는 동안 점수와 판정 비율의 비교를 보류합니다." if "orientation_check" in notes else
-                        "평가 사진 방향을 확인할 수 없어 점수와 판정 비율을 비교하지 않았습니다." if "orientation_unproven" in notes else None)
+                        "평가 사진 방향을 확인할 수 없어 점수와 판정 비율을 비교하지 않았습니다." if "orientation_unproven" in notes else
+                        f"{reference['evaluationChange']} 그래서 점수와 판정 비율을 비교하지 않았습니다." if "evaluation_changed" in notes else None)
     stored = state.get(watch.WATCH) or {}
     stored = stored if stored.get("modelId") == model else {}
     hold = state.get(watch.HOLD) if watch.held(state, model) else None

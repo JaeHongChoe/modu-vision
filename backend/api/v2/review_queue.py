@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import sqlite3
-from itertools import groupby, islice
+from itertools import chain, groupby
 from typing import Literal
 from uuid import uuid4
 
@@ -20,7 +20,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, second_check_raise, seen_values, stored_values, unstarted
+from . import live_copies, pass_releases, second_check_raise, seen_values, stored_values, unstarted, waiting_records
 from .decision_reasons import SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -227,17 +227,13 @@ _QUEUE_FIELDS = ("name", "verdict", "reasons", "trial", "sorting", "prediction",
                  "source", "decisionSourceRun", "carriedDecision")
 
 
-# Which line records a person can decide is one rule (line_inference.confirmation_basis). With it: who
-# passed a record that waits for a different person, the photo's digest, which line sent the record, what
-# the line was answered automatically and why the record is in review (the reason it had before a
-# person's waiting pass).
+# Which line records a person can decide is one rule (line_inference.confirmation_basis). With it: which line
+# sent the record, what the line was answered automatically and why the record is in review (the reason it had
+# before a person's waiting pass).
 _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
-    CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
-         THEN json_extract(body,'$.lineSecondCheck.first') END AS first,
-    json_extract(body,'$.photoHash') AS digest,
     CASE WHEN json_type(body,'$.lineKey.id')='text' THEN json_extract(body,'$.lineKey.id') END AS sender,
     CASE WHEN json_type(body,'$.lineKey.name')='text' THEN json_extract(body,'$.lineKey.name') END AS sender_name,
-    CASE WHEN json_type(body,'$.sourceDecisionChanged')='object' THEN '합격'
+    CASE WHEN {verdicts.FIRST_ANSWER_UNKNOWN_SQL} THEN NULL WHEN json_type(body,'$.sourceDecisionChanged')='object' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='OK' THEN '합격'
          WHEN json_extract(body,'$.modelVerdict')='NG' THEN '불합격' ELSE '재검' END AS automatic,
     CASE WHEN json_extract(body,'$.lineSecondCheck.state')='pending'
@@ -256,29 +252,125 @@ _LINE_COLUMNS = f"""{line_inference.BASIS_SQL} AS basis,
          THEN json_extract(body,'$.overrideHistory[#-1].opinion') END AS opinion,
     CASE WHEN json_extract(body,'$.source')='api' AND ({stored_values.reason_sql()}='{verdicts.SETTLEMENT_OPEN}'
               OR json_extract(body,'$.overrideHistory[#-1].event')='disagreement') THEN body END AS said"""
-# The line records that wait for a person: a stored re-check, and a stored pass whose own history does not support the good
-# it rests on. Every page shows that one as a re-check (``decision_records.pass_held``). Not a re-check that a person has
-# passed: it stays one because nothing proves its photo (``verdicts.line``), and there is nothing left to decide.
-_LINE_ASKED = f"""(json_extract(body,'$.verdict')='재검' AND json_extract(body,'$.humanVerdict') IS NOT 'OK'
-    OR json_extract(body,'$.verdict')='합격' AND {decision_records.history_entries.UNSUPPORTED_GOOD})"""
-_LINE_WAITS = f"source='api' AND basis IS NOT NULL AND {_LINE_ASKED}"
-# The same of the body alone, for the list of the line passes that were taken back (``carried.waiting``).
-LINE_WAITS = f"({line_inference.BASIS_SQL}) IS NOT NULL AND {_LINE_ASKED}"
+# For the list of the line passes that were taken back (``carried.waiting``).
+LINE_WAITS = f"({line_inference.BASIS_SQL}) IS NOT NULL AND {waiting_records.LINE_ASKED}"
+UNREADABLE_IN_FRONT = 20   # a summary passes over so many photos that cannot be read before it shows the next one unread
 UNREADABLE = "unreadable"  # ``basis`` of a record whose kept photo cannot be read: decided like ``part``
 
 
-def _unreadable_photos(db):
-    """A record whose kept photo is gone, is not the photo that was judged or cannot be decoded is not a
-    dead end: it is listed with the records whose photo was not kept, and says that its photo cannot be
-    read. The route decides it the same way (``line_inference.decision_basis``)."""
-    digests = [row[0] for row in db.execute("select distinct digest from review_items where basis='photo'").fetchall()]
-    for digest in line_inference.unreadable_photos(db, digests):
-        db.execute("update review_items set basis=? where basis='photo' and digest is ?", (UNREADABLE, digest))
-    db.commit()  # the update opened a transaction, and the ledger cannot be detached inside one
+@contextmanager
+def _ledger(project):
+    """The decision ledger to read, or None where it says nothing yet. Today reads every visible project. Do not create or
+    upgrade a decision ledger on a queue read. Only absence is empty. An unreadable ledger must fail the read."""
+    ledger = store.v2_dir(project) / decision_records.FILE
+    try:
+        ledger.lstat()
+    except FileNotFoundError:
+        yield None
+        return
+    with closing(sqlite3.connect(":memory:", uri=True, timeout=record_wait.seconds(ledger.parent, 15))) as db:
+        decision_records.record_recovery.as_text(db, ledger.parent)
+        db.execute("ATTACH DATABASE ? AS mes", (ledger.as_uri() + "?mode=ro",))
+        # The first writer may have opened the file but not yet committed its schema.
+        there = db.execute("SELECT 1 FROM mes.sqlite_master LIMIT 1").fetchone()
+        yield db if there and db.execute("SELECT 1 FROM mes.decisions LIMIT 1").fetchone() else None
 
 
-def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own_rejects=()):
-    """Release the decision ledger before opening any run or yielding a partial page.
+def _line_heads(db, state, actor, observed_at):
+    """The line records that wait for ``actor`` or somebody else, in the order of the list: no more of each than the order,
+    the numbers and the claims need, since a line that hands out no pass by itself leaves thousands a day here. The records
+    with a photo first, then the ones whose photo was not kept or is gone, each in arrival order.
+
+    Whether a photo can be decoded is asked of the ones that are shown (``_line_items``). ``broken``: it was asked before,
+    and cannot. That moves no record: a page would lose the ones that take the place of what the page before it found."""
+    waiting = [row for row in waiting_records.lines(db) if row[2] is None or row[2] != actor]   # not their own pass again
+    gone, broken = line_inference.photos_gone(db, {digest for _, basis, _, digest in waiting if basis == "photo"})
+    heads = [dict(id=f"line/{did}", kind="line", photoAvailable=basis == "photo" and digest not in gone, digest=digest,
+                  broken=digest in broken, place=place, claimedBy=review_claims.active_claim(state, f"line/{did}", observed_at).get("owner"))
+             for place, (did, basis, _, digest) in enumerate(waiting)]
+    return sorted(heads, key=_photo_first)
+
+
+def _photo_first(head):
+    return not head["photoAvailable"], head["place"]
+
+
+def _line_records(db, heads):
+    """What the list shows of these line records, by their number. One that waits no longer is not among them."""
+    _, waits = waiting_records.line_columns()
+    held = waiting_records.restored(db)   # the passes held after a restore, whatever else they say
+    return {row[0]: row for row in db.execute(
+        f"""SELECT id, name, revision, at, part, basis, automatic, reason, sender, sender_name, disputed, opinion, said,
+                   judged, damaged, restored
+            FROM (SELECT id, at, json_array_length(body,'$.overrideHistory') AS revision,
+                         json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part, {_LINE_COLUMNS},
+                         {waiting_records.LINE_DAMAGED} AS damaged, {held} AS restored
+                  FROM mes.decisions WHERE id IN (SELECT value FROM json_each(?))
+                   AND json_extract(body,'$.source')='api' AND ({held} OR {waits}))""",
+        (json.dumps([head["id"].removeprefix("line/") for head in heads]),)).fetchall()}
+
+
+def _parsed(text):
+    """What SQLite projected from a body, or None. It can read a body that is no UTF-8, and nobody else can
+    (``record_recovery.as_text``): the list names that record and goes on, and the next comparison sets it aside."""
+    try:
+        return json.loads(text) if text else None
+    except ValueError:
+        return None
+
+
+def _line_items(project, state, actor, observed_at, choose):
+    """The line records ``choose`` picks from the heads, whole. ``choose(heads, unreadable)``: ``unreadable(head)`` reads
+    the photo. Every statement is read to its end, so nobody who writes waits while photos are read."""
+    with _ledger(project) as db:
+        if db is None:
+            return
+
+        def unreadable(*heads):
+            """The photos of these records that are gone, are not what was judged or cannot be decoded."""
+            return line_inference.unreadable_photos(db, {head["digest"] for head in heads if head["photoAvailable"]})
+
+        for _ in range(3):   # a decision stored between the two readings leaves a place that another record takes
+            chosen = choose(_line_heads(db, state, actor, observed_at), unreadable)
+            records = _line_records(db, chosen)
+            if len(records) == len({head["id"] for head in chosen}):
+                break
+        bad = unreadable(*chosen)
+    # Of the ones that are shown together, those whose photo turns out unreadable stand behind the others.
+    for head in sorted(chosen, key=lambda head: not head["photoAvailable"] or head["digest"] in bad):
+        if (row := records.get(head["id"].removeprefix("line/"))) is None:
+            continue
+        (did, name, revision, at, part, basis, automatic, reason, sender, sender_name, disputed, opinion, body, judged,
+         damaged, restored) = row
+        fields = dict(photoName=_text(name), revision=revision, at=at, **({"partId": part} if part else {}))
+        if disputed in ("OK", "NG"):
+            # The record waits on a disagreement: both decisions, for the manager who settles it, and what the
+            # last settlement answered already.
+            said = _parsed(body)
+            fields["disagreement"] = dict(decision=disputed, opinion=opinion if opinion in ("OK", "NG") else None,
+                                          settlement=said and opinions.settlement_state(opinions.reading(said, state)))
+        if basis == "photo" and (not head["photoAvailable"] or head["digest"] in bad):
+            # A record whose kept photo is gone, is not the photo that was judged or cannot be decoded is not a dead end:
+            # it says that its photo cannot be read, and the route decides it the same way (``decision_basis``).
+            basis = UNREADABLE
+        if basis == "photo":
+            fields["originalUrl"] = f"/api/v2/projects/{project['id']}/line-decisions/{did}/photo"
+        else:
+            fields.update(photoAvailable=False, automaticResult=automatic, reason=reason,
+                          reasonText=reason_message(reason, judged=_parsed(judged)) if reason else None,
+                          **({"photoUnreadable": True} if basis == UNREADABLE else {}),
+                          **({"secondCheckOn": True} if review_claims.checking(state) else {}),
+                          **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
+        if restored:
+            fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격을 보류했습니다. 부품과 판정 기록을 확인하십시오.")
+        if damaged:
+            fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
+        yield dict(id=head["id"], kind="line", **fields)
+
+
+def _inspection_snapshot(db, state, *, own_rejects=()):
+    """The inspected photos that can wait, in ``review_items``. Release the decision ledger before opening any run or
+    yielding a partial page.
 
     Inspection commits update the run and ledger together. A reader holding a ledger
     cursor while it waits for the run can block that same commit. Keep only the queue
@@ -287,62 +379,37 @@ def _inspection_snapshot(db, *, second_checks, answered=(), only_line=False, own
     They may have no run reference, so exclude them before opening any run.
     ``own_rejects``: passes that wait for the person asking (``carried.held_passes``).
     """
+    # With the check on every person's pass is asked about anyway; switched off, only the ones somebody answered about.
+    second_checks = review_claims.checking(state)
+    answered = [] if second_checks else review_claims.answered_photos(state)
+    candidates = "id IN (SELECT id FROM candidates) AND" if waiting_records.photo_candidates(db, state, own_rejects) else ""
     # Only re-read candidates already indexed by a write or the incremental fill.
     # Keep the ordinary waiting queries below even while that fill is incomplete.
-    db.create_function("stored_bad", 1, stored_values.bad_record, deterministic=True)
     damaged = """CASE WHEN id IN (SELECT id FROM mes.trend_line_reviews
                         UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
-                       THEN stored_bad(body) ELSE 0 END"""
-    # An older ledger may never have been opened for writing. Keep its read path read-only.
-    held = "0"
-    if db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone():
-        held = "id in (select id from mes.restored_records where held=1)"
-    line_waits = f"({_LINE_WAITS}) OR (source='api' AND restored)"
-    if only_line:
-        db.execute(f"""CREATE TEMP TABLE review_items AS
-            SELECT id, at, json_extract(body,'$.source') AS source,
-                   json_array_length(body,'$.overrideHistory') AS revision,
-                   json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
-                   {_LINE_COLUMNS}, {damaged} AS damaged, {held} AS restored
-            FROM mes.decisions
-            WHERE {line_waits} OR (source='api' AND basis IS NOT NULL AND damaged)""")
-        _unreadable_photos(db)
-        db.execute("DETACH DATABASE mes")
-        return
+                       THEN stored_bad(cast(body as blob)) ELSE 0 END"""
     paths = ", ".join(f"'$.{key}'" for key in _QUEUE_FIELDS)
     db.execute(f"""CREATE TEMP TABLE review_items AS
         SELECT id, at, json_extract(body,'$.source') AS source,
                json_extract(body,'$.runId') AS run, json_extract(body,'$.rowId') AS pid,
                json_extract(body,'$.fieldAssignment.stream')='audit' AS audit,
                json_extract(body,'$.defectScore') AS score,
-               json_array_length(body,'$.overrideHistory') AS revision,
-               CASE WHEN json_type(body,'$.overrideHistory[#-1]')='object'
-                    THEN coalesce(CASE WHEN json_extract(body,'$.overrideHistory[#-1].event') IN ('undo','disagreement') THEN (
-                        -- After an undo or a disagreement, the decision it let stand (decision_records.checked_entry).
-                        SELECT value FROM json_each(body,'$.overrideHistory')
-                        WHERE CASE WHEN type='object' THEN json_extract(value,'$.stands') END ORDER BY key DESC LIMIT 1) END,
-                        json_extract(body,'$.overrideHistory[#-1]')) END AS latest,
-               json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part,
-               {_LINE_COLUMNS}, {damaged} AS damaged, {held} AS restored,
+               {waiting_records.CHECKED_ENTRY} AS latest, {damaged} AS damaged,
                json_extract(body,{paths}) AS summary,
                -- A pass that is looked at with its whole record: one with an entry nobody can read
                -- (decision_records.unmatched), whether the two-person check is on or off; with the check off, one a second
                -- person answered about (decision_records.held_by_answer); with the check on, a person's pass whose history holds a manager's
                -- settlement (checked by who stands behind it, J5) or ends in no entry of a decision.
-               CASE WHEN json_extract(body,'$.source')!='api' AND json_extract(body,'$.verdict')='합격' AND (
-                    {decision_records.ILLEGIBLE} OR {decision_records.ANSWERED}
-                    OR ? AND json_extract(body,'$.humanVerdict')='OK' AND (
-                        json_type(body,'$.overrideHistory[#-1]') IS NOT 'object'
-                        OR EXISTS (SELECT 1 FROM json_each(body,'$.overrideHistory')
-                                   WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement')))
+               CASE WHEN json_extract(body,'$.verdict')='합격' AND (
+                    {decision_records.ILLEGIBLE} OR {decision_records.ANSWERED} OR ? AND {waiting_records.SETTLED})
                     THEN body END AS whole
         FROM mes.decisions
-        WHERE ({line_waits}) OR (damaged AND (source!='api' OR basis IS NOT NULL))
-           OR (source!='api' AND (json_extract(body,'$.verdict')='재검'
+        WHERE {candidates} json_extract(body,'$.source')!='api'
+          AND (damaged OR json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
-               OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?))))""",
+               OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?)))""",
                (json.dumps(answered), second_checks, second_checks, json.dumps(list(own_rejects))))
-    _unreadable_photos(db)
+    db.commit()  # the ledger cannot be detached inside a transaction
     db.execute("DETACH DATABASE mes")
 
 
@@ -383,8 +450,19 @@ def training_label_checks(state, request, task=None):
     return {"labelChecks": {"pending": pending, "below": below}}
 
 
-def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False):
+def _every(heads, unreadable):
+    return heads
+
+
+def one_line(item):
+    """For ``entries``: of the line records only this one."""
+    return lambda heads, unreadable: [head for head in heads if head["id"] == item]
+
+
+def entries(project, state, request, *, photos=None, catalog=None, only_line=False, only_inspection=False, lines=_every):
+    """Everything that waits. The line records come first, those ``lines`` picks (``_line_items``). None: none of them."""
     actor = identity(request)
+    observed_at = review_claims.utc_now()
     role = access.role(state, getattr(request.state,"team_actor",None))
     percent = review_claims.percent(state)
     def row(kind, identifier, **fields):
@@ -427,57 +505,12 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         specs[run] = False
 
     def inspections():
-        # Today reads every visible project. Do not create or upgrade a decision ledger
-        # on a queue read. Only absence is empty. An unreadable ledger must fail the read.
-        ledger = store.v2_dir(project) / decision_records.FILE
-        try:
-            ledger.lstat()
-        except FileNotFoundError:
-            return
-        with closing(sqlite3.connect(":memory:", uri=True, timeout=record_wait.seconds(ledger.parent, 15))) as db:
-            decision_records.record_recovery.as_text(db, ledger.parent)
-            db.execute("ATTACH DATABASE ? AS mes", (ledger.as_uri() + "?mode=ro",))
-            # The first writer may have opened the file but not yet committed its schema.
-            if not db.execute("SELECT 1 FROM mes.sqlite_master LIMIT 1").fetchone():
+        with _ledger(project) as db:
+            if db is None:
                 return
-            if not db.execute("SELECT 1 FROM mes.decisions LIMIT 1").fetchone():
-                return
-            own_rejects = {f"{run}-{pid}" for run, photos in (carried.held_passes(project, state) if not only_line else {}).items()
+            own_rejects = {f"{run}-{pid}" for run, photos in carried.held_passes(project, state).items()
                            for pid, people in photos.items() if actor in people}
-            # With the check on every person's pass is asked about anyway; switched off, only the ones somebody answered about.
-            checking = review_claims.checking(state)
-            _inspection_snapshot(db, second_checks=checking, answered=() if checking else review_claims.answered_photos(state),
-                                 only_line=only_line, own_rejects=own_rejects)
-            # The records with a photo first, then the ones whose photo was not kept, each in arrival order.
-            for (did, name, revision, at, part, first, basis, automatic, reason, sender, sender_name, disputed,
-                 opinion, body, judged, damaged, restored) in db.execute(
-                    """SELECT id, name, revision, at, part, first, basis, automatic, reason, sender, sender_name,
-                              disputed, opinion, said, judged, damaged, restored
-                       FROM review_items WHERE source='api' ORDER BY basis!='photo', at, id"""):
-                if first is not None and first == actor:
-                    # Their own pass waits for a different person: it is not theirs to confirm again.
-                    continue
-                fields = dict(photoName=_text(name), revision=revision, at=at, **({"partId": part} if part else {}))
-                if disputed in ("OK", "NG"):
-                    # The record waits on a disagreement: both decisions, for the manager who settles it, and what the
-                    # last settlement answered already.
-                    fields["disagreement"] = dict(decision=disputed, opinion=opinion if opinion in ("OK", "NG") else None,
-                                                  settlement=opinions.settlement_state(opinions.reading(json.loads(body), state)))
-                if basis == "photo":
-                    fields["originalUrl"] = f"/api/v2/projects/{project['id']}/line-decisions/{did}/photo"
-                else:
-                    fields.update(photoAvailable=False, automaticResult=automatic, reason=reason,
-                                  reasonText=reason_message(reason, judged=json.loads(judged)) if reason else None,
-                                  **({"photoUnreadable": True} if basis == UNREADABLE else {}),
-                                  **({"secondCheckOn": True} if review_claims.checking(state) else {}),
-                                  **({"lineSender": dict(id=sender, name=sender_name)} if sender else {}))
-                if restored:
-                    fields.update(reason="restored_pass_held", reasonText="복원 뒤 합격 통보를 보류했습니다. 부품과 판정 기록을 확인하십시오.")
-                if damaged:
-                    fields.update(reason=stored_values.UNREADABLE, reasonText=stored_values.MESSAGE)
-                yield row("line", did, **fields)
-            if only_line:
-                return
+            _inspection_snapshot(db, state, own_rejects=own_rejects)
             unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
             # Earlier ledger rows only recorded scores while automatic pass was held.
             # Recover their ranking from the original result and frozen run policy.
@@ -502,11 +535,13 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             records = db.execute("""SELECT d.id, summary, latest,
                        CASE WHEN d.audit THEN NULL WHEN l.id IS NULL THEN d.score ELSE l.score END AS rank_score,
                        d.whole, d.damaged
-                FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id WHERE d.source!='api'
+                FROM review_items d LEFT JOIN legacy_ranks l ON d.id=l.id
                 ORDER BY rank_score DESC NULLS FIRST, coalesce(l.run,d.run), coalesce(l.pid,d.pid), d.id""")
             for did, summary, latest, score, whole, damaged in records:
-                d = dict(zip(_QUEUE_FIELDS, json.loads(summary)))
-                d["overrideHistory"] = [json.loads(latest)] if latest else []
+                said, entry = _parsed(summary), _parsed(latest)
+                damaged = damaged or said is None or bool(latest) and entry is None
+                d = dict(zip(_QUEUE_FIELDS, said or ()))
+                d["overrideHistory"] = [entry] if latest else []
                 run, pid = _run_photo(did)
                 if run in unavailable:
                     continue
@@ -583,12 +618,17 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                         fields["sorting"] = True
                     yield from second("inspection", did, event.get("actor"), value, revision, at=event.get("at"), **fields)
     def pending():
+        if (lines is not None and not only_inspection
+                and (role == "admin" or role in access.ALLOWED[KINDS["line"]])):
+            yield from _line_items(project, state, actor, observed_at, lines)
+        if only_line:
+            return
         for item in inspections():
             mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
             yield item
         for did, fields in mine.values():
             yield row("inspection", did, **fields, reason=verdicts.DELETED_REJECT, reasonText=reason_message(verdicts.DELETED_REJECT))
-        if only_line or only_inspection:
+        if only_inspection:
             return
         corrections = label_requests.by_photo(state)
         for pid,p in (state["photos"].items() if photos is None else photos):
@@ -618,7 +658,6 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 batches = prelabel.batches_for(db,pid)
                 if batches and not batches[0].get("confirmedAt"):
                     yield row("proposal", pid, photoId=pid, photoName=name, jobId=batches[0]["jobId"])
-    observed_at = review_claims.utc_now()
     for item in pending():
         category = KINDS[item.get("source",item["kind"])]
         if role == "admin" or role in access.ALLOWED[category]:
@@ -769,22 +808,62 @@ def _read_queue(project, request, *, limit=100, offset=0, includeClaimed=False, 
                     item.pop("at", None)
             return item
 
+        user = identity(request)
+
+        def wanted(item):
+            return ((not kind or item["kind"] == kind) and (source is None or item.get("source") == source)
+                    and (item["claimedBy"] is not None if claimedOnly else includeClaimed or item["claimedBy"] in (None, user)))
+
+        skip, line_groups, line_counts = offset, {}, {}
+
+        def page(heads, unreadable):
+            nonlocal skip
+            heads = [head for head in heads if wanted(head)]
+            skip = max(0, offset - len(heads))   # of the items behind the line records
+            return heads[offset:offset + limit]
+
+        def groups_of(heads, unreadable):
+            nonlocal line_counts
+            heads = sorted((dict(head, photoAvailable=head["photoAvailable"] and not head["broken"]) for head in heads
+                            if wanted(head)), key=_photo_first)
+            for passed_over in range(UNREADABLE_IN_FRONT + 1):
+                groups, line_counts = _overview(heads, user, focus)
+                shown_photo = next((head for head in groups if head["photoAvailable"]), None)
+                if shown_photo is None or passed_over == UNREADABLE_IN_FRONT or not unreadable(shown_photo):
+                    break
+                # The photo that would be opened cannot be read: it belongs with the records without one.
+                heads = [dict(head, photoAvailable=False) if head["id"] == shown_photo["id"] else head for head in heads]
+                heads.sort(key=_photo_first)
+            line_groups.update((head["id"], head["group"]) for head in groups)
+            return groups
+
+        lines = (groups_of if summary else page) if kind in (None, "line") and source is None else None
         # The next inspection check should not walk the training catalogue on every decision.
         with closing(photos()) as rows, closing(entries(
                 project, state, request, photos=rows, catalog=db, only_line=kind == "line",
-                only_inspection=source == "inspection")) as queue:
-            user = identity(request)
+                only_inspection=source == "inspection", lines=lines)) as queue:
             # The filters see an item as it is shown: a waiting pass is no second check for who decides photos.
-            available = (r for r in map(public_item, queue) if (not kind or r["kind"] == kind)
-                         and (source is None or r.get("source") == source)
-                         and (r["claimedBy"] is not None if claimedOnly
-                              else includeClaimed or r["claimedBy"] in (None, user)))
+            available = (item for item in map(public_item, queue) if wanted(item))
             if summary:
-                groups, counts = _overview(available, user, focus)
+                groups = []
+                for item in available:
+                    if item["kind"] != "line":
+                        available = chain([item], available)
+                        break
+                    groups.append(dict(item, group=line_groups[item["id"]]))
+                others, counts = _overview(available, user, focus)
+                groups += others
                 groups = groups if today else groups[offset:offset + limit]
                 line_originals.explain(project, groups)
-                return dict(items=groups, counts=counts)
-            items = list(islice(available, offset, offset + limit))
+                return dict(items=groups, counts={**line_counts, **counts})
+            items = []
+            for item in available:
+                if item["kind"] != "line" and skip:
+                    skip -= 1
+                    continue
+                items.append(item)
+                if len(items) == limit:
+                    break
             line_originals.explain(project, items)
     return dict(items=items,counts=dict(Counter(count_key(r) for r in items)))
 
@@ -914,18 +993,14 @@ def open_differences(project, state, deleted, listed):
     found, answered = [], set()
     if not ledger.is_file():
         return found, answered
-    with closing(sqlite3.connect(ledger.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(ledger.parent, 15))) as db:
-        if not db.execute("select 1 from sqlite_master where name='decisions'").fetchone():
-            return found, answered
+    with closing(sqlite3.connect(":memory:", uri=True, timeout=record_wait.seconds(ledger.parent, 15))) as db:
         decision_records.record_recovery.as_text(db, ledger.parent)
-        # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
-        rows = db.execute("""select id,body from (select id,at,case when json_valid(body) then body end as body from decisions)
-                             where json_array_length(body,'$.overrideHistory')>1
-                                or (json_array_length(body,'$.overrideHistory')=1
-                                    and (json_array_length(body,'$.regionHistory')>0 or json_array_length(body,'$.regionDecisions')>0
-                                         or json_type(body,'$.initialCarriedDecision')='object'
-                                         or json_type(body,'$.carriedDecision')='object'))
-                             order by at,id""")
+        db.execute("attach database ? as mes", (ledger.resolve().as_uri() + "?mode=ro",))
+        if not db.execute("select 1 from mes.sqlite_master where name='decisions'").fetchone():
+            return found, answered
+        rows = db.execute(f"""select id,body from (select id,at,case when json_valid(body) then body end as body from mes.decisions
+                                                   where {waiting_records.differing(db)})
+                              where {waiting_records.CAN_DIFFER} order by at,id""")
         for identifier, body in rows:
             if (record := decision_records.record_recovery.readable(body)) is None:
                 continue   # no UTF-8: the comparison puts it aside
@@ -1133,6 +1208,7 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
     # Asked without the lock first: most undos are of a person's own decision.
     if mine(store.metadata(project)[0]) is None:
         return False
+    pass_releases.require_countable(project)
     with store.project_lock(project):
         if (item := mine(store.metadata(project)[0])) is None:
             return False
@@ -1146,6 +1222,8 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
             review_claims.require_records(records, verdicts.UNDO)
             if check := decision_records.check_before_save.get():
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))   # as in ``second_in_review``
+        if pass_releases.asked():
+            _agreement_releases(project, root, pid, item, user)
         with field_reviews.transaction(project) as state:
             answer = review_claims.take_answer_back(state, item, user, now())
             state["inspectionReviewRevision"] = uuid4().hex   # the evidence that rests on the agreement is counted again
@@ -1160,6 +1238,17 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
         request.state.inspection_check_state = store.metadata(project)[0]
     live_copies.settle(project, join=True)
     return True
+
+
+def _agreement_releases(project, root, pid, item, user):
+    """What would count as passed without this agreement. It holds nothing by itself; the evidence about the model rests
+    on it (``field_reviews``)."""
+    state = store.metadata(project)[0]
+    after = store.copied(state, reviewResults=dict(state["reviewResults"]), inspectionReviewRevision=uuid4().hex)
+    review_claims.take_answer_back(after, item, user, now())
+    with pass_releases.trial(project, root) as db:
+        pass_releases.answer(pass_releases.released(
+            project, db, lambda: field_reviews.sync(db, after), own=[f"{root.name}-{pid}"], after=after))
 
 
 def expected_records(request, jid, pid, revision):
@@ -1216,7 +1305,8 @@ def _act(project_id, request, body, *, take=False):
         if release and owner:
             del claims[body.item]
         else:
-            row=next((r for r in entries(project,state,request,only_line=body.item.startswith("line/"))
+            line = body.item.startswith("line/")
+            row=next((r for r in entries(project,state,request,only_line=line,lines=one_line(body.item) if line else None)
                       if r["id"]==body.item),None)
             if not row:
                 raise ApiV2Error(404,"not_found","검토 항목을 찾을 수 없습니다.")

@@ -1,3 +1,5 @@
+import { labelLimit, labelTooLong, shortLabel } from '../../domain/exchange';
+import { pageCovered } from '../../domain/reviewKeys';
 import { GoodLabelWaitingNote } from '../access/GoodLabelWaitingNote';
 import { AskLabelDialog, type AskBatch } from '../access/LabelRequest';
 import { isRevisionConflict } from '../../api/errors';
@@ -428,14 +430,25 @@ export function ClassificationBoard({
     binOf,
   );
 
-  // 도우미 승인 카드의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다.
+  // 도우미의 `화면에서 보기`: 주소의 show=사진번호,… 를 선택 상태로 보이고 첫 사진으로 스크롤한다. 아직 받지 않은
+  // 사진이 있으면 덜 받은 칸을 하나씩 모두 받은 뒤에 고른다.
   const [search, setSearch] = useSearchParams();
   const showParam = search.get('show');
   const showDone = useRef(false);
+  const showLoaded = useRef(new Set<string>());
   useEffect(() => {
-    if (!showParam || showDone.current) return;
+    if (!showParam || showDone.current || loadBin.isPending) return;
+    const asked = showParam.split(',');
+    const part = asked.every((id) => id in dataset.photos)
+      ? undefined
+      : bins.find((b) => b.ids.length < b.total && !showLoaded.current.has(b.key));
+    if (part) {
+      showLoaded.current.add(part.key);
+      loadBin.mutate({ bin: part.key, count: 'all' });
+      return;
+    }
     showDone.current = true;
-    const want = showParam.split(',').filter((id) => id in dataset.photos);
+    const want = asked.filter((id) => id in dataset.photos);
     setSelected(new Set(want));
     const first = want[0];
     if (first) {
@@ -457,7 +470,7 @@ export function ClassificationBoard({
       },
       { replace: true },
     );
-  }, [showParam, dataset.photos, bins, binOf, setSearch]);
+  }, [showParam, dataset.photos, bins, binOf, setSearch, loadBin]);
 
   const missingSelection = [...selected].some((id) => !binOf.has(id));
 
@@ -476,7 +489,7 @@ export function ClassificationBoard({
         !moving &&
         !zoom &&
         !e.defaultPrevented &&
-        !document.querySelector('[role="dialog"],[role="alertdialog"]')
+        !pageCovered()
       )
         setSelected(new Set());
     };
@@ -860,12 +873,15 @@ export function ClassificationBoard({
   const submitLabel = (e: FormEvent) => {
     e.preventDefault();
     const name = labelName.trim();
-    if (!name) return;
+    if (!name || labelTooLong(name)) return;
     addLabel.mutate(name, {
-      onSuccess: () => {
+      onSuccess: (result) => {
+        const stored =
+          result.kind === 'classification' && result.labels.find((l) => l.name === name);
+        if (!stored) return toast(M.labelCreateFailed);
         setNewLabel(false);
         setLabelName('');
-        toast(M.labelCreated(name));
+        toast(M.labelCreated(stored.name));
       },
       onError: (err) => toast(err instanceof ApiError ? err.message : M.labelCreateFailed),
     });
@@ -948,6 +964,7 @@ export function ClassificationBoard({
       return {
         key: l.id,
         label: LB.moveTo(l.name),
+        brief: LB.moveTo(shortLabel(l.name, labelNames)),
         shortcut,
         disabled: same || !free,
         onAction: (by: PressedBy) => pressLabel(p, l, by),
@@ -1039,12 +1056,16 @@ export function ClassificationBoard({
               ? M.firstGoodLabel
               : M.newLabelPlaceholder
           }
-          maxLength={12}
+          aria-invalid={labelTooLong(labelName)}
           required
           value={labelName}
           onChange={(e) => setLabelName(e.target.value)}
         />
-        <Button type="submit" disabled={addLabel.isPending || !labelName.trim()}>
+        {labelTooLong(labelName) && <span role="alert">{labelLimit}</span>}
+        <Button
+          type="submit"
+          disabled={addLabel.isPending || !labelName.trim() || labelTooLong(labelName)}
+        >
           {M.add}
         </Button>
         <Button variant="ghost" onClick={() => setNewLabel(false)}>
@@ -1193,8 +1214,9 @@ export function ClassificationBoard({
           </span>
           {bins.map((b) =>
             b.key === UNLABELED && b.total === 0 ? null : (
-              <a key={b.key} href={`#bin-${b.key}`} className="summary-item">
-                {b.label?.name ?? M.unlabeled} <b>{b.total.toLocaleString('ko-KR')}</b>
+              <a key={b.key} href={`#bin-${b.key}`} className="summary-item" title={b.label?.name}>
+                {b.label ? shortLabel(b.label.name, labelNames) : M.unlabeled}{' '}
+                <b>{b.total.toLocaleString('ko-KR')}</b>
               </a>
             ),
           )}
@@ -1247,7 +1269,7 @@ export function ClassificationBoard({
                       onSubmit={(e) => {
                         e.preventDefault();
                         const next = renaming.name.trim();
-                        if (!next) return;
+                        if (!next || labelTooLong(next)) return;
                         renameLabel.mutate(
                           { labelId: key, name: next },
                           {
@@ -1265,13 +1287,18 @@ export function ClassificationBoard({
                       <input
                         className="input"
                         aria-label={M.renameInputAria(label.name)}
-                        maxLength={12}
+                        aria-invalid={labelTooLong(renaming.name)}
                         required
                         autoFocus
                         value={renaming.name}
                         onChange={(e) => setRenaming({ id: key, name: e.target.value })}
                       />
-                      <Button size="sm" type="submit" disabled={renameLabel.isPending}>
+                      {labelTooLong(renaming.name) && <span role="alert">{labelLimit}</span>}
+                      <Button
+                        size="sm"
+                        type="submit"
+                        disabled={renameLabel.isPending || labelTooLong(renaming.name)}
+                      >
                         {M.save}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setRenaming(null)}>
@@ -1280,11 +1307,15 @@ export function ClassificationBoard({
                     </form>
                   ) : (
                     <Tag tone={label?.tone ?? (unl || !label ? undefined : toneOf(label.name))}>
-                      {fixedRoles && label
-                        ? label.id === 'good'
-                          ? A.goodRequired
-                          : A.defectOptional
-                        : name}
+                      {fixedRoles && label ? (
+                        label.id === 'good' ? (
+                          A.goodRequired
+                        ) : (
+                          A.defectOptional
+                        )
+                      ) : (
+                        <span title={name}>{shortLabel(name, labelNames)}</span>
+                      )}
                     </Tag>
                   )}
                   <span className="count">
@@ -1446,8 +1477,8 @@ export function ClassificationBoard({
               >
                 <option value="">{legacy ? M.normalLegacy : M.normalNone}</option>
                 {full.labels.map((l) => (
-                  <option key={l.id} value={l.name} disabled={ambiguous}>
-                    {l.name}
+                  <option key={l.id} value={l.name} title={l.name} disabled={ambiguous}>
+                    {shortLabel(l.name, labelNames)}
                   </option>
                 ))}
               </select>
@@ -1605,10 +1636,12 @@ export function ClassificationBoard({
                           key={l.id}
                           size="sm"
                           className="to"
+                          title={l.name}
+                          aria-label={M.moveTo(l.name)}
                           disabled={busy || [...selected].every((id) => binOf.get(id) === l.id)}
                           onClick={() => moveTo([...selected], l.id, l)}
                         >
-                          {M.moveTo(l.name)}
+                          {M.moveTo(shortLabel(l.name, labelNames))}
                         </Button>
                       ))}
                   </>
@@ -1870,7 +1903,7 @@ export function ClassificationBoard({
             return (
               <span className="vs">
                 <Tag small tone={l?.tone ?? (l ? toneOf(l.name) : undefined)}>
-                  {l?.name ?? M.unlabeled}
+                  {l ? <span title={l.name}>{shortLabel(l.name, labelNames)}</span> : M.unlabeled}
                 </Tag>
                 {p.importedLabel && !l && <b className="small">{K.imported(p.importedLabel)}</b>}
                 {setNormal.isPending && (
@@ -1887,7 +1920,7 @@ export function ClassificationBoard({
               <PhotoClaimSlot photoId={p.id} ready={ready} />
               {fixedRoles ? (
                 <form
-                  key={p.id}
+                  key={JSON.stringify([p.id, p.groupKey])}
                   className="inline-form"
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1895,7 +1928,11 @@ export function ClassificationBoard({
                     const value = new FormData(e.currentTarget).get('groupKey');
                     if (typeof value === 'string')
                       group.mutate(
-                        { photoId: p.id, groupKey: value.trim() || null },
+                        {
+                          photoId: p.id,
+                          groupKey: value.trim() || null,
+                          expectedGroupKey: p.groupKey ?? null,
+                        },
                         {
                           onSuccess: () => notifyPhoto(p.id, A.saved),
                           onError: (err) =>

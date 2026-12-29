@@ -411,10 +411,10 @@ def test_second_check_belongs_only_to_the_current_human_sorting_decision(server,
             photo, = api.get(run + path).json()["items"]
             assert photo["secondCheck"] == ("agreed" if action == "agree" else "pending")
             assert photo["decision"] == kind and "firstReviewer" not in photo
-        exported = api.get(run + "/results.csv").content.decode("utf-8-sig").splitlines()
-        assert exported[0].endswith(",두 사람 확인,첫 확인자의 이름과 의견 표시 여부")
-        assert exported[1].endswith(
-            ",동의,표시했거나 확인할 수 없음" if action == "agree" else ",대기,")
+        row, = csv_reader.DictReader(io.StringIO(api.get(run + "/results.csv").content.decode("utf-8-sig")))
+        check, shown, reviewed = list(row)[-3:]    # the time with its zone is the last column of the file
+        assert (check, shown) == ("두 사람 확인", "첫 확인자의 이름과 의견 표시 여부") and reviewed.startswith("검토 시각(")
+        assert (row[check], row[shown]) == (("동의", "표시했거나 확인할 수 없음") if action == "agree" else ("대기", ""))
     assert not second()
 
 

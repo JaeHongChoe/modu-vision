@@ -5,7 +5,12 @@ import { useRejectSafetyNotice } from './RejectSafetyNotice';
 import { UnlinkedRejectNotice } from './UnlinkedRejectNotice';
 import { PassCopyNotice, passCopyTitle, passCopyCount } from './PassCopyNotice';
 import { useLineOriginalsNotice } from './LineOriginalsNotice';
-import { DisplacedRejectNotice, WaitingNotice } from './RecordNotices';
+import {
+  DisplacedRejectNotice,
+  ReturnedNotice,
+  UnmatchedNotice,
+  WaitingNotice,
+} from './RecordNotices';
 import { StoppedNotice } from './StoppedNotice';
 import { UpgradeAcknowledgement, upgradeNotices } from './UpgradeNotices';
 import { useFilesChangedNotice } from './FilesChangedNotice';
@@ -287,19 +292,27 @@ export function OperationalNotices({
       ),
     },
 
-    current?.returnedInheritedDecisions &&
-      warning(
-        'returned',
-        M.returnedInherited.title,
-        current.returnedInheritedDecisions.count,
-        M.returnedInherited.body(
-          current.returnedInheritedDecisions.count,
-          formatDateTime(current.returnedInheritedDecisions.at) || null,
-        ),
-        <Link className="link" to={inspect}>
-          {M.returnedInherited.link}
-        </Link>,
+    current?.unmatchedPasses && {
+      key: 'unmatched',
+      title: M.unmatchedPass.title,
+      count: current.unmatchedPasses.count,
+      render: (compact) => (
+        <UnmatchedNotice hideTitle={compact} projectId={project.id} {...current.unmatchedPasses!} />
       ),
+    },
+
+    current?.returnedInheritedDecisions && {
+      key: 'returned',
+      title: M.returnedInherited.title,
+      count: current.returnedInheritedDecisions.count,
+      render: (compact) => (
+        <ReturnedNotice
+          hideTitle={compact}
+          projectId={project.id}
+          returned={current.returnedInheritedDecisions!}
+        />
+      ),
+    },
     admin &&
       current?.inspectionFallback &&
       warning(

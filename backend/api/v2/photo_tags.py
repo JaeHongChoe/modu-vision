@@ -209,6 +209,8 @@ class PhotoFilter(OrganizeModel):
     checker: Optional[str] = Field(default=None, max_length=200)
     assignee: Optional[str] = Field(default=None, max_length=200)
     unassigned: bool = False
+    # A model: its defective test photos that are no independent evidence (``evidence_units``).
+    leftOut: Optional[str] = Field(default=None, max_length=128)
 
 
 WHOLE_PHOTO = ("classification", "anomaly")
@@ -268,6 +270,11 @@ def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tup
             clauses.append(("EXISTS (SELECT 1 FROM photo_assign w WHERE w.id=p.id AND w.person=?)", (f.assignee,)))
         if f.unassigned:
             clauses.append(("NOT EXISTS (SELECT 1 FROM photo_assign w WHERE w.id=p.id)", ()))
+    if f.leftOut:
+        from . import evidence_units
+        job = db.execute("SELECT body FROM jobs WHERE id=?", (f.leftOut,)).fetchone()
+        ids = evidence_units.left_out(photo_pages.metadata(db)[0], json.loads(job[0])) if job else []
+        clauses.append(("p.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)))
     if f.q and f.q.strip():
         name = store.search_text(f.q.strip().casefold())
         column = "p.filename" if name.isascii() else "search_nfc(p.filename)"
@@ -697,6 +704,7 @@ def apply_photo_info(project_id: str, request: Request, body: PhotoInfoChange):
     who = actor_name(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
+        photo_pages.arrange(db, project)
         n = select(db, body.selection, project.get("task"))
         from . import photo_approval
         photo_approval.verify_selected(db, body)
@@ -751,6 +759,8 @@ class PhotoInfoCsvResult(BaseModel):
     applied: bool
     rows: int
     matched: int
+    matchedPhotos: int
+    previewToken: str
     columns: list[str]
     problems: list[PhotoInfoCsvProblem]
     problemCount: int
@@ -758,7 +768,7 @@ class PhotoInfoCsvResult(BaseModel):
 
 @router.post("/photo-organize/csv", response_model=PhotoInfoCsvResult, openapi_extra=policy("write", upload="file"))
 def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = File(...),
-                          apply: bool = Query(default=False)):
+                          apply: bool = Query(default=False), previewToken: str | None = Query(default=None)):
     """Read LOT, camera, capture time and tags per photo from a CSV (a header row names the columns). Rows are matched
     on the photo's file name. Without `apply` nothing is written; with it, only matched, valid rows are written."""
     project = readable(request)
@@ -783,6 +793,7 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
         raise ApiV2Error(422, "csv_header", "첫 줄에 '파일' 열과 LOT, 카메라, 촬영일, 태그 중 하나 이상의 열을 적으십시오.")
     who = actor_name(request)
     problems, rows, planned = [], 0, []
+    selected = {}
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
         names = {}
@@ -809,7 +820,22 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
             except ApiV2Error:
                 problems.append(dict(line=line, name=name[:200], reason="invalid_value"))
                 continue
-            planned.append((line, name, next(iter(ids)), change, tags))
+            pid = next(iter(ids))
+            if pid not in selected:
+                selected[pid] = {row[0] for row in db.execute("SELECT folded FROM photo_tags WHERE id=?", (pid,))}
+            existing = selected[pid]
+            additions = {}
+            for tag, folded in tags:
+                if folded not in existing:
+                    additions.setdefault(folded, tag)
+            if len(existing) + len(additions) > MAX_TAGS_PER_PHOTO:
+                problems.append(dict(line=line, name=name[:200], reason="too_many_tags"))
+                continue
+            existing.update(additions)
+            planned.append((line, name, pid, change, [(tag, key) for key, tag in additions.items()]))
+        token = hashlib.sha256(json.dumps([project_id, planned], ensure_ascii=False).encode()).hexdigest()
+        if apply and previewToken != token:
+            raise ApiV2Error(409, "csv_preview_changed", "적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.")
         if apply:
             now = time.time()
             for line, name, pid, change, tags in planned:
@@ -826,7 +852,8 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
             if crowded:
                 raise ApiV2Error(422, "too_many_tags",
                                  f"사진 한 장에는 태그를 {MAX_TAGS_PER_PHOTO}개까지 붙일 수 있습니다. CSV의 태그를 줄이십시오.")
-    return dict(applied=apply, rows=rows, matched=len(planned), columns=sorted(columns, key=columns.get),
+    return dict(applied=apply, rows=rows, matched=len(planned), matchedPhotos=len({p[2] for p in planned}),
+                previewToken=token, columns=sorted(columns, key=columns.get),
                 problems=problems[:50], problemCount=len(problems))
 
 
@@ -950,6 +977,7 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
             raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
+        photo_pages.arrange(db, project)
         from . import photo_approval
         photo_approval.verify(photo_approval.snapshot, db)
         db.execute(f"""INSERT INTO snapshot_photos SELECT ?, {SNAPSHOT_COLUMNS}

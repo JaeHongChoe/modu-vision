@@ -683,6 +683,7 @@ def test_release_during_line_inference(team, monkeypatch):
 
     project, send = line_client(team, monkeypatch)
     hold(project)
+    watch.number(store.v2_dir(project))     # what a look does before it can place a hold
     score = line_inference.evaluate
 
     def concurrent(*args):

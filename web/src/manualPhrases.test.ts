@@ -44,6 +44,7 @@ const FROM_SERVER: Record<string, string> = {
   '다른 프로젝트의 라인': 'backend/api/v2/operations_status.py',
   '(보존 …)': 'backend/api/v2/live_copies.py',
   '등록 폴더의 이름표 미리보기': 'backend/assistant/label_preview.py',
+  '실물을 확인한 사람이 직접 기록해야 합니다': 'backend/assistant/decision_preview.py',
   '라인 응답 기록을 읽을 수 없습니다.': 'backend/api/v2/line_response.py',
   '요청 기한(초)': 'backend/api/v2/line_response.py',
   '가정한 기한(초)': 'backend/api/v2/line_response.py',
@@ -65,6 +66,8 @@ const FROM_SERVER: Record<string, string> = {
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
+  '독립 시험 불량은 30장이며 같은 부품을 한 번씩 세면 1건입니다. 최소 30건이 필요합니다.':
+    'backend/api/v2/designation.py',
   '저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다.':
     'backend/api/v2/designation.py',
   '합격 보류 · 재검 필요': 'backend/api/v2/report_tables.py',

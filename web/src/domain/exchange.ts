@@ -1,3 +1,4 @@
+import { own } from './own';
 import type {
   LabelExportFormat,
   LabelFolderInfo,
@@ -118,7 +119,7 @@ export function rowsFromPreview(
 ): MappingRows {
   return Object.fromEntries(
     Object.keys(preview.sourceLabelsPerClass ?? preview.labelsPerClass).map((name) => {
-      const other = preview.classCollisions?.[name];
+      const other = own(preview.classCollisions, name);
       const fresh: MappingRow =
         other !== undefined && other !== name
           ? { skip: false, target: '', lookalike: true }
@@ -148,7 +149,7 @@ export function visibleSpelling(name: string): string {
 export function invalidTarget(row: MappingRow): boolean {
   const name = row.target.trim();
   if (row.skip || ((row.lookalike || (row.unknown && !row.fresh)) && !row.target)) return false;
-  return !name || Array.from(name).length > 100 || /[\p{Cc}\p{Cs}]/u.test(name);
+  return !name || labelTooLong(name) || /[\p{Cc}\p{Cs}]/u.test(name);
 }
 
 /** 서버 계약의 mapping: 바꾼 것만 담고, 건너뛰기는 null */
@@ -206,4 +207,25 @@ export function folderOptions(
       : { name, text: f.more ? name : O.folderWithout(name), last: f.more ? 0 : 1 };
   });
   return rows.sort((a, b) => a.last - b.last).map(({ name, text }) => ({ name, text }));
+}
+
+export const labelTooLong = (name: string) => Array.from(name.trim()).length > 100;
+export const labelLimit = '이름표는 100자까지 입력할 수 있습니다. 이름을 줄이십시오.';
+
+/** 같은 앞뒤가 겹칠 때도 서로 다른 종류를 구분한다. 저장과 접근성 이름은 원문을 쓴다. */
+export function shortLabel(name: string, names: string[], compact = false) {
+  const shorten = (value: string) => {
+    const chars = Array.from(value);
+    if (compact)
+      return chars.length <= 5
+        ? value
+        : chars.slice(0, 2).join('') + '…' + chars.slice(-2).join('');
+    // 서너 글자를 줄이려고 이름을 자르지 않는다.
+    return chars.length <= 17 ? value : chars.slice(0, 8).join('') + '…' + chars.slice(-5).join('');
+  };
+  const brief = shorten(name);
+  if (brief === name) return name;
+  return names.some((other) => other !== name && shorten(other) === brief)
+    ? '(' + (names.indexOf(name) + 1) + ') ' + brief
+    : brief;
 }

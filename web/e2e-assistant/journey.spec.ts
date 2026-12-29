@@ -75,13 +75,23 @@ async function toolsSpan(page: Page): Promise<[number, number]> {
 }
 
 // Every assistant action that changes stored data waits for a card listing exactly what it will write.
+/**
+ * 사람처럼 승인 단추를 화면에 두고 누른다. 단추 줄이 화면에 나온 뒤 0.4초가 지나야 켜지는데,
+ * Playwright의 click은 켜지기를 먼저 기다리고 그다음에 스크롤하므로 화면 밖의 단추를 끝없이 기다린다.
+ */
+async function pressApprove(card: Locator) {
+  const button = card.getByRole('button', { name: '승인하고 실행' });
+  await button.scrollIntoViewIfNeeded({ timeout: 30000 });
+  await button.click({ timeout: 30000 });
+}
+
 async function approveWrite(panel: Locator, line: string | RegExp) {
   const card = panel.locator('[data-approval]').filter({ hasText: line }).last();
   await expect(card).toBeVisible({ timeout: 90000 });
   await expect(card.locator('[data-approval-values] summary')).toContainText('실행할 값');
   // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
   await panel.page().mouse.move(0, 0);
-  await card.getByRole('button', { name: '승인하고 실행' }).click();
+  await pressApprove(card);
 }
 
 async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하게') {
@@ -95,7 +105,7 @@ async function approveTraining(panel: Locator, speed: '빠르게' | '정밀하�
   await expect(value).toHaveText(speed);
   // 앞 승인의 자리에 다음 카드의 단추가 와 있으면, 포인터를 옮기기 전의 누름은 받지 않는다
   await panel.page().mouse.move(0, 0);
-  await card.getByRole('button', { name: '승인하고 실행' }).click({ timeout: 30000 });
+  await pressApprove(card);
 }
 
 /** 1366px까지는 도우미가 늘 닫힌 채 열린다. 요청하려는 사람이 연다. */
@@ -801,6 +811,8 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
       await expect(card.getByRole('button', { name: '거절' })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeFocused();
+      // 카드가 화면에 나온 뒤 0.4초 동안은 키보드로도 승인을 받지 않는다.
+      await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeEnabled();
       await page.keyboard.press('Enter');
       await expect(panel.getByRole('heading', { name: '도우미의 답변' }).last()).toBeVisible({
         timeout: 60000,
@@ -1576,7 +1588,7 @@ test('도우미는 내려받을 때 권한과 저장 상태를 다시 확인하�
     const content: Buffer[] = [];
     for await (const piece of data) content.push(piece);
     expect(Buffer.concat(content).toString('utf8')).toMatch(
-      /^\uFEFF판정 번호,시각\([A-Za-z_/+-]+\),프로젝트,/,
+      /^\uFEFF판정 번호,시각,프로젝트,출처,[^\r\n]*,시각\([A-Za-z_/+-]+\),모델 생성 시각\([A-Za-z_/+-]+\)\r?\n/,
     );
     expect(await file.failure()).toBeNull();
     expect(saved).toHaveLength(1);
@@ -2406,7 +2418,7 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
   try {
     const created = await page.request.post('/api/v2/projects', {
       headers,
-      data: { name: '초기 검사', task: 'classification', targetReviewShare: 0.25 },
+      data: { name: '초기 검사', task: 'classification', targetReviewShare: 0.12 },
     });
     expect(created.status()).toBe(201);
     const project = (await created.json()).id;
@@ -2418,16 +2430,16 @@ test('프로젝트 설정 변경을 승인하기 전에 이름과 확인 비율�
     const prompt = '[설정 확인] 이름과 확인으로 보낼 양품 비율을 변경하십시오.';
     await ask(page, prompt);
     await expect(card).toContainText('프로젝트 이름 · ‘초기 검사’ → ‘표면 검사’');
-    await expect(card).toContainText('확인으로 보낼 양품 비율 · 25% → 15%');
+    await expect(card).toContainText('확인으로 보낼 양품 비율 · 12% → 15%');
     await expect(card).toContainText('다음 학습부터 적용됩니다');
-    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.25 });
-    const updated = await page.request.patch(url, { headers, data: { targetReviewShare: 0.31 } });
+    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.12 });
+    const updated = await page.request.patch(url, { headers, data: { targetReviewShare: 0.14 } });
     expect(updated.status()).toBe(200);
     await accept.click();
     await expect(panel.locator('.tl-card.ending')).toContainText('프로젝트가 바뀌었습니다');
-    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.31 });
+    expect(await status()).toMatchObject({ name: '초기 검사', targetReviewShare: 0.14 });
     await ask(page, prompt);
-    await expect(card).toContainText('확인으로 보낼 양품 비율 · 31% → 15%');
+    await expect(card).toContainText('확인으로 보낼 양품 비율 · 14% → 15%');
     await accept.click();
     await expect(panel.locator('.tl-card.final')).toContainText('설정을 변경했습니다.');
     expect(await status()).toMatchObject({ name: '표면 검사', targetReviewShare: 0.15 });

@@ -141,6 +141,49 @@ def located_at(rows, threshold):
     return [dict(row, perClass={name: counted(row, name, count) for name, count in row["perClass"].items()}) for row in rows]
 
 
+def counted_at(saved, threshold):
+    """A stored segmentation evaluation as an evaluation at this threshold counts it: the verdict of every photo and the
+    areas that were located (``located_at``), with the sums over them. THE ONE WAY from the rows of the training to a
+    count at the criterion in use: the facts behind a pass, the result page, its report, the model list and the preview of
+    a designation all come through here, also while that criterion is the one the rows were written with. An area that
+    stays below the criterion is no finding, whatever the training wrote.
+
+    The word of a photo is taken again only from a score that agrees with the word at the criterion it was written with. A
+    record that names no criterion, or contradicts itself, keeps what it says: a miss that was written down stays one."""
+    from .verdict import detection_pass_evidence, detection_verdict
+
+    rows = saved.get("photos")
+    if not isinstance(rows, list) or not rows or saved.get("family") == "patch":
+        return saved
+    if any(not isinstance(row.get("perClass"), dict) for row in rows):
+        return saved   # an earlier record without the areas: nothing says what was located
+
+    measured = saved.get("threshold")
+
+    def verdict(row):
+        if type(row.get("score")) not in (int, float) or type(measured) not in (int, float):
+            return row
+        boxes = [dict(confidence=row["score"])] if row["score"] else []
+        if row.get("verdictAtThreshold") != detection_verdict(boxes, measured):
+            return row
+        return dict(row, verdictAtThreshold=detection_verdict(boxes, threshold))
+
+    rows = [verdict(row) for row in located_at(rows, threshold)]
+    counted = dict(saved, threshold=threshold, photos=rows)
+    counted["validationRecall"] = validation_recall("segmentation", counted, segmentation_counts(rows))
+    shown = [row for row in rows if row.get("split") == shown_split(rows)]
+    if isinstance(saved.get("perClass"), dict):
+        counted["perClass"] = {name: dict(sums, **{key: sum(row["perClass"].get(name, {}).get(key, 0) for row in shown)
+                                                   for key in ("found", "missed")})
+                               for name, sums in saved["perClass"].items()}
+    if "falsePasses" in (saved.get("passEvidence") or {}):
+        evidence = detection_pass_evidence([row.get("score") or 0 for row in rows
+                                            if row.get("defective") and row.get("split") == "val"], threshold)
+        counted["passEvidence"] = dict(evidence, **{key: value for key, value in saved["passEvidence"].items()
+                                                    if key not in evidence or key == "allowAutomaticPass"})
+    return counted
+
+
 def _measured_recall(task, result, threshold=None):
     """What this evaluation located, or None when it did not measure it."""
     if task == "detection":

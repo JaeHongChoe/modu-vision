@@ -20,13 +20,28 @@ def baseline(model):
     return dict(modelId=model, builtAt="2026-01-01T00:00:00+00:00", calls=dict(m=30, review=0, reject=0))
 
 
+# A look of the running loop takes the confirmation from an input that has no 200 photos. What was written by hand here
+# never had them: such an input counts as one with a full window, in this process and for this project alone.
+_by_hand, _finish = {}, drift_gate.finish
+
+
+def _finished(directory, *args, full=None, **facts):
+    _finish(directory, *args, full=full if full is None else {*full, *_by_hand.get(str(directory), ())}, **facts)
+
+
+drift_gate.finish = _finished
+
+
 def confirm_inputs(state, model_id, *streams, ledger=None):
     """Write what a look of the drift watch writes that saw a full window in range on these inputs. The look counts for
     an hour, as if the loop of a running service went on after it."""
     if ledger is None and not (state.directory / decision_records.FILE).is_file():
         with decision_records.connection(state.directory):
             pass    # a window in range was read from a ledger, so there is one
+    _by_hand.setdefault(str(state.directory), set()).update(streams)
     facts = drift_gate.read(state.directory)
+    if (facts or {}).get("lost"):
+        drift_gate.recovered(state.directory)   # before a look can confirm anything, one began the window again
     last = (facts or {}).get("look")
     begun = last["at"] if last and not last["failed"] else time.monotonic() + 3600
     drift_gate.finish(state.directory, drift_gate.number(state.directory), model_id, begun,

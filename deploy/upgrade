@@ -150,6 +150,7 @@ run_next() {  # the new version again, after a return that exchanged nothing
         now_runs="새 버전도 시작하지 못했습니다. $none_runs"
     elif ((confirmed)); then
         now_runs="새 버전이 실행 중입니다: $next"
+        report_projects "$next"
     else
         now_runs="새 버전의 시작을 요청했습니다: $next"
     fi
@@ -187,6 +188,7 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     fi
     if ((confirmed)); then now_runs="이전 버전이 실행 중입니다: $previous"; else now_runs="이전 버전의 시작을 요청했습니다: $previous"; fi
     tool upgrade_return.py forget "$data" "$checkout"
+    report_projects "$previous"
     if [[ $mode == return ]]; then
         echo "새 버전에서 기록한 데이터는 $aside에 남겨 두었습니다. 대조를 마친 뒤 지우십시오."
     elif grep -qx keep-aside <<< "$text"; then
@@ -207,6 +209,15 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
 }
 
 start_service() { "$controller" start 9>&-; }  # the lock of this upgrade is not the service's
+
+report_projects() {
+    # Older tools kept for a manual return have no project report.
+    if ((confirmed)) && grep -q '^def projects(' "$tools/upgrade_return.py"; then
+        tool upgrade_return.py projects "$data" "$1" ||
+            echo "서비스의 시작은 확인했습니다. 프로젝트별 상태는 운영 현황에서 확인하십시오." >&2
+    fi
+    return 0
+}
 
 confirmed=0
 confirm_start() {  # REVISION [--named]: the health answer must name this revision; --named: no answer without one
@@ -253,6 +264,7 @@ finish() {
                 echo "$unsure" >&2
             elif ((confirmed)); then
                 echo "이전 버전이 실행 중입니다: $previous"
+                report_projects "$previous"
             else
                 echo "이전 버전의 시작을 요청했습니다: $previous"
             fi
@@ -537,6 +549,7 @@ tool upgrade_return.py opened "$data" "$checkout"
 tool_note opened
 if ((confirmed)); then
     echo "Team service started at $next."
+    report_projects "$next"
 else
     echo "새 버전의 시작을 요청했습니다: $next"
 fi
@@ -544,7 +557,7 @@ if compgen -G ".team-backend/lib/python3*/site-packages/tensorrt_libs" >/dev/nul
         ! git diff --quiet "$previous" "$next" -- deploy/runtime-tensorrt.lock; then
     echo "새 버전은 다른 버전의 TensorRT를 씁니다. 설치된 TensorRT는 이전 버전용입니다. deploy/install-runtime tensorrt로 이용 조건을 확인하고 다시 설치한 뒤 서비스를 다시 시작하십시오."
 fi
-echo "라인 입력을 열어도 됩니다. 업그레이드 확인이 남은 프로젝트는 확인이 끝날 때까지 판정 대신 503(upgrade_check_running)으로 답합니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
+echo "서비스와 프로젝트의 준비 상태를 확인한 뒤 라인 입력을 여십시오. 업그레이드 확인이 남은 프로젝트는 확인이 끝날 때까지 판정 대신 503(upgrade_check_running)으로 답합니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
 return_command "$checkout/deploy/upgrade" ""
 # The installer's own time of the daily backup means the clock of the site. A time somebody chose stays.
 timer=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modu-team-backup.timer

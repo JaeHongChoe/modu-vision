@@ -343,6 +343,8 @@ def _photo_events(record):
             event.update(kind=LEGACY)
         if event["kind"] == LEGACY:
             event["plain"] = decision if name == "decision" else None
+            if decision is None and previous is None:
+                event.update(actor=None, unread=True)   # as ``photo_history.History`` reads it
         event["sorting"] = event.get("sorting") or bool(record.get("sorting") and event.get("verdict") not in (GOOD, DEFECT))
         events.append(event)
     return events

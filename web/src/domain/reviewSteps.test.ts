@@ -14,7 +14,6 @@ import {
   type Walk,
 } from './reviewSteps';
 import { isPending, nextPending, sortForReview } from './inspection';
-import { reviewPosition } from '../screens/inspection/useRunRows';
 
 const row = (id: number, change: Partial<InspectionRow> = {}) =>
   ({
@@ -242,7 +241,7 @@ describe('목록 위치', () => {
       ],
       rank,
     );
-    const seen: string[] = [];
+    const seen: number[] = [];
     let open = 1;
     for (let i = 0; i < 6; i++) {
       const decided = open;
@@ -253,14 +252,7 @@ describe('목록 위치', () => {
         new Set([decided]),
       );
       open = to < 0 ? decided : (pressed[to]?.id ?? 0);
-      const place = (list: readonly InspectionRow[]) =>
-        reviewPosition(
-          list.findIndex((r) => r.id === open),
-          list.length,
-          false,
-          null,
-          false,
-        );
+      const place = (list: readonly InspectionRow[]) => list.findIndex((r) => r.id === open) + 1;
       const during = place(pressed);
       rows = sortForReview(
         rows.map((r) => (r.id === decided ? { ...r, decision: 'NG' } : r)),
@@ -268,9 +260,9 @@ describe('목록 위치', () => {
       );
       expect(place(rows)).toBe(during);
       expect(rows.map((r) => r.id)).toEqual(pressed.map((r) => r.id));
-      seen.push(during ?? '');
+      seen.push(during);
     }
-    expect(seen).toEqual(['1 / 8', '1 / 8', '1 / 8', '1 / 8', '1 / 8', '7 / 8']);
+    expect(seen).toEqual([1, 1, 1, 1, 1, 7]);
   });
 
   it('행의 내용은 바꾸지 않고, 먼저 연 사진은 맨 앞에 둔다', () => {

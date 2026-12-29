@@ -2,10 +2,23 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { RunTimeline } from '../src/assistant/RunTimeline';
 import { emptyTimeline, foldEvents } from '../src/assistant/timeline';
+import type { ServerEvent } from '../src/assistant/types';
 
-// 도우미가 요청한 합격 승인을 실제 화면으로 표시한다. 승인 결과만 가로챈다.
+// 도우미가 요청한 승인을 실제 화면으로 표시한다. 승인 결과만 가로챈다. 합격은 카드가 없으므로 불합격을 쓴다.
+// 주소 끝이 #plain이면 사진이 없는 카드(이름표 만들기)를 표시한다.
 const policyRevision = 'a'.repeat(64);
-const timeline = foldEvents(emptyTimeline(), [
+const plain: ServerEvent = {
+  type: 'approval',
+  requestId: 'plain',
+  text: '이름표를 만드시겠습니까?',
+  tool: 'create_label',
+  target: {
+    project_id: 'demo',
+    name: '긁힘',
+    writeChange: { lines: ['이름표 ‘긁힘’을 추가합니다.'] },
+  },
+};
+const decision: ServerEvent[] = [
   {
     type: 'approval',
     requestId: 'check',
@@ -19,7 +32,7 @@ const timeline = foldEvents(emptyTimeline(), [
       override: true,
       revision: 1,
       policyRevision,
-      decision: 'OK',
+      decision: 'NG',
       closureReason: null,
       review: {
         photoName: '사진.png',
@@ -31,16 +44,18 @@ const timeline = foldEvents(emptyTimeline(), [
         watch: false,
         processingFailed: false,
         imageAvailable: true,
-        previous: 'NG',
+        previous: 'OK',
         initial: 'REVIEW',
         initialClass: false,
         needsReview: false,
         inherited: false,
         reviewAfterUndo: false,
+        outcome: { verdict: 'NG', secondCheck: null },
       },
     },
   },
-]);
+];
+const timeline = foldEvents(emptyTimeline(), location.hash === '#plain' ? [plain] : decision);
 
 createRoot(document.getElementById('root')!).render(
   <MemoryRouter>

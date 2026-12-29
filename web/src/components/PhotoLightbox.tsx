@@ -23,6 +23,7 @@ export type PressedBy = 'key' | 'click' | 'stray';
 export interface LightboxAction {
   key: string;
   label: string;
+  brief?: string;
   /** 키보드 단축키 (한 글자) */
   shortcut?: string;
   pressed?: boolean;
@@ -302,6 +303,8 @@ export function PhotoLightbox({
                     key={a.key}
                     type="button"
                     className={['btn', 'sm', a.primary && 'primary'].filter(Boolean).join(' ')}
+                    title={a.brief ? a.label : undefined}
+                    aria-label={a.brief ? a.label : undefined}
                     aria-pressed={a.pressed}
                     disabled={(!current.ready && !a.anytime) || a.disabled}
                     onClick={(e) => {
@@ -311,7 +314,7 @@ export function PhotoLightbox({
                       a.onAction(stray ? 'stray' : 'click');
                     }}
                   >
-                    {a.label}
+                    {a.brief ?? a.label}
                     {a.shortcut && (
                       <kbd className="kbd" aria-hidden="true">
                         {a.shortcut.toUpperCase()}

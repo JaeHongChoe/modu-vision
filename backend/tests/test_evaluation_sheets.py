@@ -430,7 +430,9 @@ def test_a_sheet_is_refused_when_the_statement_changed_meanwhile(item):
         refused = make(stale)
         assert refused.status_code == 409 and refused.json()["code"] == "unnumbered_parts_changed"
     assert item.api.get(item.base + "/evaluation-sheets").json()["items"] == []
-    assert make(second).status_code == 201
+    # Patching the date into a stale preview is not a new preview.
+    assert make(second).status_code == 409
+    assert item.create()["statement"]["at"] == second
 
 
 def test_the_statement_never_overwrites_a_newer_one_and_repeating_it_keeps_its_author(item):
@@ -943,6 +945,7 @@ def test_a_reviewer_who_still_owes_a_second_opinion_reads_the_same_figures(item,
     answers = [item.api.get(path) for path in paths]
     assert [answer.status_code for answer in answers] == [200] * 3 and asked == paths
     for answer in (everybody[2], shown := answers[2].json()):
+        answer.pop("countedAt")
         answer["selection"].pop("end")  # the moment of the request
     assert [answers[0].json(), answers[1].json(), shown] == everybody
     assert "unconfirmed" in codes(shown) and shown["waitingPhotos"] == 2

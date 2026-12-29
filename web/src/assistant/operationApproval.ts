@@ -207,13 +207,14 @@ export function copyNeedsAttention(item: TimelineItem): boolean {
 
 export function copyReceipt(
   title: string,
-  { processed, copiedCount: copied }: Record<string, unknown>,
+  { processed, copiedCount: copied, restoredHeld }: Record<string, unknown>,
 ) {
   if (!count(processed) || !count(copied) || copied > processed)
     return { title, lines: [O.missingCount], warningLines: [0] };
   if (processed === 0) return { title, lines: [O.empty], warningLines: [0] };
   const summary = O.copied(processed, copied);
+  const held = count(restoredHeld) && restoredHeld > 0 ? [O.restoredHeld(restoredHeld)] : [];
   return processed === copied
-    ? { title, lines: [summary] }
-    : { title, lines: [summary, O.partial(processed - copied)], warningLines: [1] };
+    ? { title, lines: [summary, ...held] }
+    : { title, lines: [summary, O.partial(processed - copied), ...held], warningLines: [1] };
 }

@@ -310,8 +310,10 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
   const csvText = readFileSync((await (await csv).path())!, 'utf8');
   expect(csvText.charCodeAt(0)).toBe(0xfeff);
-  // 시각 열 제목에 표시 시간대를 적는다 (저장은 UTC)
-  expect(csvText).toMatch(/판정 번호,시각\([A-Za-z_/+-]+\),프로젝트,출처/);
+  // 앞의 열은 공개판의 이름과 순서 그대로이고, 표시 시간대를 적은 시각은 맨 뒤에 있다 (저장은 UTC)
+  expect(csvText).toMatch(
+    /^\uFEFF판정 번호,시각,프로젝트,출처,[^\r\n]*,시각\([A-Za-z_/+-]+\),모델 생성 시각\([A-Za-z_/+-]+\)\r?\n/,
+  );
   expect(csvText.split('\n').filter((l) => l.includes('cam-')).length).toBe(8);
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();

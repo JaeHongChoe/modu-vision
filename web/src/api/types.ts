@@ -196,6 +196,8 @@ export interface Project {
    * 기준을 고치는 화면은 이 값을 읽는다. 없으면(서버가 주지 않거나 기본값) 결과의 기준을 쓴다.
    */
   reviewThreshold?: number | null;
+  /** 직접 정한 판정 기준을 지우면 적용될 값. 서버가 저장과 같은 계산으로 구한다. */
+  defaultReviewThreshold?: number | null;
   /**
    * 이상 영역 찾기: 지금 기준에서의 자동 합격 보류 이유와 허용 기록 (프로젝트 상세의 validationPolicy).
    * 결과의 같은 값은 학습 때 기준의 것이라, 허용하고 끄는 자리는 이 값을 읽는다.
@@ -565,6 +567,7 @@ export interface TimeLeft {
 export type JobStatus = 'running' | 'stopping' | 'done' | 'cancelled' | 'failed';
 
 export interface TrainingJob {
+  secondStart?: boolean;
   /** 서버의 학습 작업 번호입니다. 후보·곡선 기록과 연결할 때 씁니다. */
   sourceId?: string;
   createdBy?: string;
@@ -1219,7 +1222,11 @@ export interface Api {
   cancelSearch(projectId: string, searchId: string): Promise<SearchJob>;
   /** 현재 이름표로 비교한 참고용 결과. 운영 모델의 평가 기록과 분리합니다. */
   readonly unseen?: {
-    preview(projectId: string, models: string[]): Promise<UnseenPreview>;
+    preview(
+      projectId: string,
+      models: string[],
+      detail?: { photoId: string; revision: string },
+    ): Promise<UnseenPreview>;
     compare(
       projectId: string,
       body: UnseenRequest,
@@ -1262,7 +1269,12 @@ export interface Api {
    */
   alignedCrop(projectId: string, input: JudgeInput): Promise<AlignedCrop>;
 
-  setAnomalyGroup?(projectId: string, photoId: string, groupKey: string | null): Promise<Dataset>;
+  setAnomalyGroup?(
+    projectId: string,
+    photoId: string,
+    groupKey: string | null,
+    expectedGroupKey: string | null,
+  ): Promise<Dataset>;
   setAnomalyThreshold?(
     projectId: string,
     threshold: number | null,

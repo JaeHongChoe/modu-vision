@@ -162,7 +162,7 @@ describe('가짜 자료 정리', () => {
     expect(preview).toMatchObject({ applied: false, rows: 3, matched: 1, problemCount: 2 });
     expect(preview.problems.map((p) => p.reason)).toEqual(['not_found', 'invalid_value']);
     expect((await api.search('p', { lot: '시험로트-9' }, { withPhotos: false })).matched).toBe(0);
-    await api.importInfoCsv('p', file, true);
+    await api.importInfoCsv('p', file, true, preview.previewToken);
     const found = await api.search(
       'p',
       { lot: '시험로트-9', tags: ['야간'], takenFrom: '2026-11-02', takenTo: '2026-11-02' },

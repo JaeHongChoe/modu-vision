@@ -151,7 +151,9 @@ def test_resend_of_confirmed_automatic_pass_sees_later_reject(reviewers, line):
     api, other, base, project = reviewers
     url, send = line
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
-    api.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
+    # The list holds the model's pass now, so a good on it rests on the part itself (R15).
+    assert ledger(api, base)["line-pass"]["verdict"] == "재검"
+    api.put(url, json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
     run = upload(api, base, ["part.png"])
     decide(other, run, terminal(api, run), 1, "NG", 0, override=True).raise_for_status()
     _restart(project)

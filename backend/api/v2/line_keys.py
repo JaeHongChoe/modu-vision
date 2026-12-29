@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.team_upgrade_precheck import readable_review
+from . import read_form
 from .errors import ApiV2Error
 
 KEY_REVISION = "X-Modu-Line-Key-Revision"
@@ -57,50 +58,70 @@ def _keep(path):
             _kept.popitem(last=False)[1].close()
 
 
+ERROR_COLUMNS = dict(found="real", number="integer not null default 0")
+
+
+def _columns(db, table):
+    return {column[1] for column in db.execute(f"pragma table_info({table})")}
+
+
+def _arranged(db):
+    """Nothing is missing from the current shape: the table made last is there, and the columns that were added later."""
+    return (db.execute("select 1 from sqlite_master where name='key_model_switches'").fetchone()
+            and ERROR_COLUMNS.keys() <= _columns(db, "key_errors"))
+
+
+def _arrange(db):
+    db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
+               revoked integer default 0, window integer default 0, used integer default 0)""")
+    db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
+    db.execute("create index if not exists audit_by_project_event on audit(project,event,key_id,at)")
+    db.execute("create index if not exists audit_by_time on audit(at)")
+    if db.execute("pragma user_version").fetchone()[0] == 0:
+        db.execute("begin immediate")
+        if db.execute("pragma user_version").fetchone()[0] == 0:
+            db.execute("""create table key_stats(id text primary key, creator text, created real,
+                       last_used real, total integer not null default 0)""")
+            db.execute("""insert into key_stats
+                select k.id, max(case when event='created' then actor end),
+                       min(case when event='created' then at end),
+                       max(case when event='200' then at end),
+                       count(case when event='200' then 1 end)
+                from keys k left join audit a on a.key_id=k.id group by k.id""")
+            db.execute("pragma user_version=1")
+        db.commit()
+    db.execute("""create table if not exists key_input(
+               id text primary key, last_photo real not null, model text not null)""")
+    db.execute("""create table if not exists key_settings(
+               id text primary key, name text not null, monitor_since real)""")
+    # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
+    # this key has had. A resume clears what its person saw, by the number and not by either time.
+    db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
+               found real, number integer not null default 0)""")
+    if ERROR_COLUMNS.keys() - _columns(db, "key_errors"):
+        db.execute("begin immediate")
+        present = _columns(db, "key_errors")
+        for column, kind in ERROR_COLUMNS.items():  # each by itself: a restored file can have one without the other
+            if column not in present:
+                db.execute(f"alter table key_errors add column {column} {kind}")
+        db.commit()
+    db.execute("""create table if not exists key_model_switches(
+               id text, at real, previous_model text, model text, primary key(id, at))""")
+
+
 @contextmanager
 def connect(projects_dir):
     path = projects_dir.parent / "line-keys.sqlite"
+    if read_form.active():
+        with read_form.shaped(path, _arranged, _arrange, timeout=10) as db:
+            yield db.seal()
+        return
     with closing(sqlite3.connect(path, timeout=10)) as db, db:
         # Never inherit a build's NORMAL default, even for usage and refusal records. EXTRA is FULL for the write-ahead
         # log; while the store still uses a rollback journal it also syncs the folder after the journal is removed,
         # without which a power cut can bring the journal back and undo a revocation.
         db.execute("pragma synchronous=extra")
-        db.execute("""create table if not exists keys(id text primary key, project text, digest text unique,
-                   revoked integer default 0, window integer default 0, used integer default 0)""")
-        db.execute("create table if not exists audit(at real, key_id text, project text, event text, actor text)")
-        db.execute("create index if not exists audit_by_project_event on audit(project,event,key_id,at)")
-        db.execute("create index if not exists audit_by_time on audit(at)")
-        if db.execute("pragma user_version").fetchone()[0] == 0:
-            db.execute("begin immediate")
-            if db.execute("pragma user_version").fetchone()[0] == 0:
-                db.execute("""create table key_stats(id text primary key, creator text, created real,
-                           last_used real, total integer not null default 0)""")
-                db.execute("""insert into key_stats
-                    select k.id, max(case when event='created' then actor end),
-                           min(case when event='created' then at end),
-                           max(case when event='200' then at end),
-                           count(case when event='200' then 1 end)
-                    from keys k left join audit a on a.key_id=k.id group by k.id""")
-                db.execute("pragma user_version=1")
-            db.commit()
-        db.execute("""create table if not exists key_input(
-                   id text primary key, last_photo real not null, model text not null)""")
-        db.execute("""create table if not exists key_settings(
-                   id text primary key, name text not null, monitor_since real)""")
-        # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
-        # this key has had. A resume clears what its person saw, by the number and not by either time.
-        db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
-                   found real, number integer not null default 0)""")
-        added = dict(found="real", number="integer not null default 0")
-        if added.keys() - {column[1] for column in db.execute("pragma table_info(key_errors)")}:
-            db.execute("begin immediate")
-            present = {column[1] for column in db.execute("pragma table_info(key_errors)")}
-            for column, kind in added.items():  # each by itself: a restored file can have one without the other
-                if column not in present:
-                    db.execute(f"alter table key_errors add column {column} {kind}")
-            db.commit()
-        db.execute("""create table if not exists key_model_switches(
-                   id text, at real, previous_model text, model text, primary key(id, at))""")
+        _arrange(db)
         yield db
     _keep(path)
 

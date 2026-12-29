@@ -35,7 +35,7 @@ FIELDS = {
     "leaveOutFaulty": "읽을 수 없는 이름표 파일 빼기",
     "selection": "선택 범위", "filter": "검색 조건", "selectionRevision": "선택 번호", "prepareUndo": "되돌리기 준비",
     "undoRevision": "되돌릴 묶음 번호", "q": "검색어", "batch": "가져온 묶음", "labelState": "이름표 상태",
-    "reviewer": "검토자", "checker": "확인자", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
+    "reviewer": "검토자", "checker": "확인자", "leftOut": "독립 시험 불량으로 세지 않은 사진의 모델 번호", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
     "snapshot": "스냅샷", "snapshotScope": "스냅샷 비교 범위", "missing": "없는 정보", "untagged": "태그 없음",
     "tags": "태그", "addTags": "더할 태그", "removeTags": "지울 태그", "lot": "LOT", "camera": "카메라",
     "taken": "촬영 시각", "takenFrom": "촬영 시작", "takenTo": "촬영 종료", "addedFrom": "등록 시작", "addedTo": "등록 종료",
@@ -59,6 +59,7 @@ FIELDS = {
     "recipe": "전처리 설정", "method": "처리 방법", "scale": "배율", "strength": "강도", "sigma": "흐림 폭",
     "regularization": "정규화", "clipLimit": "대비 한도", "gamma": "감마", "referenceGrid": "기준 격자",
     "positive": "포함할 점", "negative": "제외할 점", "refine": "다듬기", "refineClass": "다듬을 종류",
+    "waitingChecks": "두 사람 확인을 기다리는 판정",
     "tile": "타일 사용", "seeds": "기준 표시", "target": "적용 대상", "falsePerPhoto": "사진당 잘못된 제안 수",
     "options": "설정", "synthesis": "불량 합성", "seed": "무작위 시작값", "confirmations": "확인한 제한", "roi": "관심 영역", "donorId": "참조 사진 번호",
     "donorClass": "참조 불량 종류", "targetClass": "적용할 불량 종류", "realFraction": "실제 사진 비율",
@@ -75,6 +76,7 @@ CHOICES = {
     **{key: label for key, (label, _) in {**TASKS, **VARIANTS, **ROLES}.items()},
     "manager": "담당자", "assigned": "지정한 사람만", "keep": "유지", "set": "지정", "clear": "지우기",
     "OK": "합격", "NG": "불합격", "confirm": "확정", "dismiss": "해제", "agree": "동의", "disagree": "의견 다름",
+    "decide": "두 번째 판정 기록",
     "claim": "맡기", "release": "맡기 해제", "takeover": "인계받기", "resolve": "해결", "add": "추가",
     "accept": "수락", "edit_accept": "수정 후 수락", "reject": "거절", "certainty": "확신도",
     "shown": "표시", "pause": "일시 정지", "resume": "다시 시작", "settled": "파일 크기 확인", "marker": "완료 표시",
@@ -114,6 +116,8 @@ def display(field, value, schema):
             return "팀 전체"
         if field == "action" and "edit_accept" in schema.get("enum", ()):
             return PRELABEL_ACTIONS.get(value, value)
+        if field == "verdict" and value in ("OK", "NG"):
+            return CHOICES[value]   # a verdict of a part; a sorting class called "NG" is a decision, not a verdict
         if field == "certainty":
             return PRELABEL_ORDER.get(value, value)
         if field == "variant" or schema.get("enum"):

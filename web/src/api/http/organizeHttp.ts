@@ -112,10 +112,13 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     applyInfo: (projectId, change) => http.post(`${base(projectId)}/photo-organize/apply`, change),
 
-    importInfoCsv(projectId, file, apply) {
+    importInfoCsv(projectId, file, apply, previewToken) {
       const form = new FormData();
       form.append('file', file, file.name);
-      return http.postForm(`${base(projectId)}/photo-organize/csv?apply=${apply}`, form);
+      return http.postForm(
+        `${base(projectId)}/photo-organize/csv?apply=${apply}${previewToken ? '&previewToken=' + encodeURIComponent(previewToken) : ''}`,
+        form,
+      );
     },
 
     async listSnapshots(projectId) {

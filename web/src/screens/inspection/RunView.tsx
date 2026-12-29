@@ -13,7 +13,7 @@ import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedRegion } from './InspectionRegionNotice';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -142,6 +142,22 @@ export function RunView({ project, runId }: { project: Project; runId: string })
   );
 }
 
+/** 손대지 않은 접힘은 `open`을 따른다. 사람이 펴거나 접었거나 안의 칸을 쓰고 있으면, 검사가 끝나도 그대로 둔다. */
+function useFold(open: boolean) {
+  const [chosen, choose] = useState<boolean | null>(null);
+  const shown = chosen ?? open;
+  return {
+    show: () => choose(true),
+    details: {
+      open: shown,
+      onToggle: ({ currentTarget: fold }: SyntheticEvent<HTMLDetailsElement>) => {
+        if (fold.open !== shown) choose(fold.open);
+      },
+    },
+    body: { onFocus: () => choose(true) },
+  };
+}
+
 function Run({
   project,
   run,
@@ -204,6 +220,8 @@ function Run({
   const policy = policyThreshold(lastRows, project.task);
   const open = openReviewCount(run);
   const pendingStart = open > 0;
+  const policyFold = useFold(!pendingStart && !emptyFolder);
+  const filesFold = useFold(!pendingStart && !emptyFolder);
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
   // 첫 재검 전과 마지막 확정 뒤에도 감시 중지 단추의 자리를 지킨다.
@@ -279,7 +297,6 @@ function Run({
               : {
                   ...list,
                   includesPending: list.includesPending && carriedView !== 'only',
-                  total: list.hasMore ? null : rows.length,
                 }
           }
           onClose={() => setReview(null)}
@@ -395,6 +412,7 @@ function Run({
               onClick={() => {
                 const fold = files.current;
                 if (!fold) return;
+                filesFold.show();
                 fold.open = true;
                 fold.querySelector('summary')?.focus({ preventScroll: true });
                 fold.scrollIntoView({ block: 'start' });
@@ -590,9 +608,9 @@ function Run({
         </>
       )}
       {/* 판정 기준, 그다음 보관·보고서·결과 저장. 확인할 사진이 남아 있으면 둘 다 접어 둔다. */}
-      <details className="adv run-fold" open={!pendingStart && !emptyFolder}>
+      <details className="adv run-fold" {...policyFold.details}>
         <summary>{RS.policySummary}</summary>
-        <div className="body">
+        <div className="body" {...policyFold.body}>
           <Policy
             run={run}
             task={project.task}
@@ -602,9 +620,9 @@ function Run({
           />
         </div>
       </details>
-      <details ref={files} className="adv run-fold" open={!pendingStart && !emptyFolder}>
+      <details ref={files} className="adv run-fold" {...filesFold.details}>
         <summary>{RS.archiveSummary}</summary>
-        <div className="body stack">
+        <div className="body stack" {...filesFold.body}>
           <RunLifecycle projectId={project.id} run={run} />
           <Outputs project={project} run={run} />
         </div>
@@ -1362,6 +1380,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
           {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
+          {!!copy.data.restoredHeld && <span>{CR.restoredHeld(copy.data.restoredHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

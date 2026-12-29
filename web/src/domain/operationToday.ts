@@ -23,6 +23,9 @@ export interface TodayCounts {
   lastByRun: Map<string, string>;
   /** 판정 이력을 해석할 수 없어 재검으로 센 기록의 결정 번호. 서버의 하루 집계만 알려 준다 */
   unreadable?: string[];
+  /** 내용을 확인할 수 없어 어느 수에도 넣지 않은 기록의 수와 결정 번호(많으면 일부). 서버의 하루 집계만 알려 준다 */
+  uncounted?: number;
+  uncountedRecords?: string[];
 }
 
 const PASS = new Set(['합격', 'OK']);

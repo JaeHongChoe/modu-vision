@@ -29,14 +29,15 @@ def styles(namespace):
         SubElement(SubElement(border, side, style="thin"), "color", rgb="FFE2E4E9")
     base = dict(numFmtId="0", fontId="0", fillId="0", borderId="0")
     SubElement(SubElement(root, "cellStyleXfs", count="1"), "xf", **base)
-    formats = SubElement(root, "cellXfs", count="7")
+    formats = SubElement(root, "cellXfs", count="9")
     SubElement(formats, "xf", xfId="0", **base)
-    for font, fill, alignment in (
-        ("1", "2", "left"), ("2", "3", "left"),
-        ("0", "4", "left"), ("0", "5", "left"),
-        ("0", "4", "center"), ("0", "5", "center"),
+    for font, fill, alignment, number in (
+        ("1", "2", "left", "0"), ("2", "3", "left", "0"),
+        ("0", "4", "left", "0"), ("0", "5", "left", "0"),
+        ("0", "4", "center", "0"), ("0", "5", "center", "0"),
+        ("0", "4", "center", "1"), ("0", "5", "center", "1"),   # every digit of a long number (``long_number``)
     ):
-        style = SubElement(formats, "xf", numFmtId="0", xfId="0", fontId=font, fillId=fill,
+        style = SubElement(formats, "xf", numFmtId=number, xfId="0", fontId=font, fillId=fill,
                            borderId="1", applyFont="1", applyFill="1", applyBorder="1", applyAlignment="1")
         SubElement(style, "alignment", vertical="center", horizontal=alignment, wrapText="1")
     SubElement(SubElement(root, "cellStyles", count="1"), "cellStyle", name="Normal", xfId="0", builtinId="0")
@@ -45,6 +46,11 @@ def styles(namespace):
 
 def text_width(value):
     return sum(2 if east_asian_width(ch) in ("W", "F") else 1 for ch in str(value))
+
+
+def long_number(value):
+    """A photo number of a restored server has 13 digits. A cell without a number format shows it as 1.77E+12."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 10**11
 
 
 def widths(table):
@@ -58,7 +64,9 @@ def widths(table):
     for i, title in enumerate(table.columns):
         content = max((text_width(row[i]) for row in sample if row[i] is not None), default=0)
         cap = 36 if title in ("사진", "이전 검사 ID", "영역 식별자", CRITERION_REASON) else 24
-        sizes.append(max(10, text_width(title) + 4, min(cap, content + 5)))
+        # Such numbers can begin after the sample, and a number does not wrap: a narrow column shows #### for it.
+        room = 18 if any(long_number(row[i]) for row in table.rows) else 10
+        sizes.append(max(room, text_width(title) + 4, min(cap, content + 5)))
     return sizes
 
 

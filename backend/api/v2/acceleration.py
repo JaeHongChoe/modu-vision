@@ -38,7 +38,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.engine import inspection_session as runtime_session, model_files
-from . import access, inspection, model_manifests, routes, store
+from . import access, inspection, model_manifests, read_form, routes, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}/acceleration")
@@ -285,7 +285,7 @@ class ApplyRequest(BaseModel):
 # ---------------------------------------------------------------- persistence
 
 def _db(project):
-    db = sqlite3.connect(store.v2_dir(project) / "acceleration.sqlite", timeout=30)
+    db = read_form.connect(store.v2_dir(project) / "acceleration.sqlite")
     db.execute("CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, model TEXT, started REAL, body TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS events(at REAL, model TEXT, body TEXT)")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checks_deleted'").fetchone():

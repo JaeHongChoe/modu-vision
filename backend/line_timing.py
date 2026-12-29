@@ -24,13 +24,15 @@ import functools
 import json
 import logging
 import math
+import shutil
 import sqlite3
 import statistics
+import tempfile
 import threading
 import time
 import uuid
 from collections import deque
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
@@ -55,14 +57,14 @@ JUDGED_REASONS = frozenset({
     "calibration_processing_failed", "capture_unproven", "carried_pass_ended", "changed_evidence",
     "confirmed_pass_miss", "conflicting_decisions", "decision_undone", "deleted_inspection_reject",
     "drift_calculation_failed", "drift_collecting", "drift_hold", "drift_no_reference", "drift_recheck",
-    "field_confirmation", "first_answer_unknown", "independent_defect_missed", "inherited_review",
+    "evidence_check_running", "field_confirmation", "first_answer_unknown", "independent_defect_missed", "inherited_review",
     "inspection_region_changed", "inspection_region_hidden", "inspection_unavailable",
     "insufficient_good_score_variation", "learned_enhancement_requires_review", "legacy_history",
     "legacy_model_reviewed", "line_pass_not_released", "low_confidence", "miss_bound_exceeded",
     "model_files_unconfirmed", "no_independent_defect_check", "normal_label_changed", "normal_label_required", "label_added_after_training",
     "not_delivered", "operator_decision", "outside_inspection_region", "overdue_audit", "pass_basis_unknown",
     "pass_candidate_held", "pass_rule_changed", "pass_unconfirmed", "record_behind", "record_unmatched",
-    "redesignation_confirmation_required", "region_defect", "reject_sample", "reject_suspended",
+    "redesignation_confirmation_required", "region_defect", "reject_sample", "reject_suspended", "restored_pass_held",
     "same_photo_other_part", "second_check_pending", "settlement_open", "sorted_by_model", "source_decision_changed",
     "source_decision_waiting", "stop_unconfirmed", "suspected_capture_fault", "trial_run", "unlinked_reject",
     "unmeasured_pass_miss", "unverifiable_inputs", "unverified_empty_detection", "unverified_source"})
@@ -274,6 +276,14 @@ class Recorder:
         marks = self._marks.copy()  # before ``_pending``: a mark moves from here to there, never back
         return [(60 * minute, 60 * minute + 60, reason) for where, whose, minute, reason in marks | self._pending.copy()
                 if where == path and whose == project]
+
+    def opened(self, path):
+        """Whether this server has written to the file: before that, a stop without an end is not noted in it."""
+        return path in self._opened
+
+    def holds(self, path):
+        """Whether this server has the file open now."""
+        return path in self._stores
 
     def _start(self):
         if self._thread is None or not self._thread.is_alive():
@@ -502,26 +512,60 @@ def stop(projects_dir):
     RECORDER.close([store_path(projects_dir)])
 
 
+def _state(path):
+    return [(found.st_size, found.st_mtime_ns) if (found := end.stat() if end.exists() else None) else None
+            for end in (path, path.with_name(path.name + "-wal"))]
+
+
+@contextmanager
+def _look(path, quiet):
+    """A connection that reads the file. The last connection to close a file writes its log (``-wal``) into it, and opening
+    one that nobody has open makes the log and its index. A ``quiet`` reader does neither: beside the server's own
+    connection it opens the file read-only, and without one it reads a copy in the system's temporary folder."""
+    if not quiet:
+        with closing(sqlite3.connect(path, timeout=5)) as db:
+            yield db
+    elif RECORDER.holds(path):
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            yield db
+    else:
+        with tempfile.TemporaryDirectory(prefix="line-timing-") as folder:
+            copy, log = Path(folder) / path.name, path.with_name(path.name + "-wal")
+            for _ in range(3):
+                before = _state(path)
+                shutil.copyfile(path, copy)
+                copy.with_name(log.name).unlink(missing_ok=True)
+                if log.exists():
+                    shutil.copyfile(log, copy.with_name(log.name))
+                if _state(path) == before:
+                    break
+            else:
+                raise OSError("the file is being written")
+            with closing(sqlite3.connect(copy, timeout=5)) as db:
+                yield db
+
+
 COLUMNS = ("project", "key", "at", "ms", "deadline", "outcome", "reason", "commissioning", "slotMs")
 
 
-def read(projects_dir, project, since, until=None):
+def read(projects_dir, project, since, until=None, *, quiet=False):
     """The kept notes of one project from ``since`` to ``until`` (unix seconds, both included; by default the last
     settled moment) in arrival order.
 
     ``incomplete``: the intervals of the period in which requests may be missing, as ``start``, ``end`` and a reason
     of ``GAPS``. Empty is the only case in which the rows are all requests of the period. ``known``: the project has
     a note at all, in the period or outside it. A note that cannot be used is left out and its minute named as one in
-    which a request is missing; the others are given."""
+    which a request is missing; the others are given. ``quiet``: for a reader that may leave no trace (``_look``). What was
+    handed over is written as always, by the server's own thread; a file with nothing to write is not opened for writing."""
     path = store_path(projects_dir)
     # In this order: what is over by ``ready`` is in the queue, the marks or the file; what leaves the marks is in the file.
     ready = settled(path)
     until = ready if until is None else until
-    done = RECORDER.flush(look=[path])
+    done = RECORDER.flush(look=() if quiet else [path])
     gaps = RECORDER.missing(path, project)
     rows, known = [], False
     if path.is_file():
-        with closing(sqlite3.connect(path, timeout=5)) as db:
+        with _look(path, quiet) as db:
             db.execute("pragma query_only=on")
             db.text_factory = lambda text: text.decode("utf-8", "replace")
             if db.execute("pragma user_version").fetchone()[0] != FORMAT:
@@ -540,6 +584,10 @@ def read(projects_dir, project, since, until=None):
             if db.execute("select 1 from requests where project=? and (typeof(at)!='real' or at>=1e12) limit 1",
                           (project,)).fetchone():
                 gaps.append((since, until, "unwritten"))
+            if quiet and not RECORDER.opened(path):   # what the first look of this server would note
+                through, running = db.execute("select through,running from state").fetchone()
+                if running:
+                    gaps.append((min(through, time.time()), time.time(), "stopped"))
             for gap in db.execute("select start,end,reason from gaps where project in ('',?)", (project,)):
                 gaps.append(gap if _number(gap[0]) and _number(gap[1]) and gap[2] in GAPS else (since, until, "unwritten"))
     else:

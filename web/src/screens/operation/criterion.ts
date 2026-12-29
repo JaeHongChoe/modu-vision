@@ -42,7 +42,9 @@ export function readableCriterion(criterion: PassCriterion, modelId: string | nu
   if (reason != null && (typeof reason !== 'string' || !reason.trim())) return false;
   if (!modelId && (facts != null || rule !== 'held')) return false;
   if (facts != null) {
-    const { total, defects, missed, missedLocations, misclassifiedDefects, overcalls } = facts;
+    const { total, defects, missed, missedLocations, misclassifiedDefects, overcalls, units } =
+      facts;
+    if (units != null && (!count(units) || units > defects)) return false;
     if (
       misclassifiedDefects != null &&
       (!count(misclassifiedDefects) ||
@@ -62,7 +64,7 @@ export function readableCriterion(criterion: PassCriterion, modelId: string | nu
     !!facts &&
     facts.split === 'test' &&
     facts.criterion?.counted !== false &&
-    facts.defects >= minimumDefects &&
+    (facts.units ?? facts.defects) >= minimumDefects &&
     !facts.selectionMissed &&
     !facts.missed &&
     !facts.missedLocations &&

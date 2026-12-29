@@ -62,6 +62,7 @@ export function searchTime(job: Pick<SearchJob, 'timeEstimate' | 'elapsedSeconds
 
 /** 완료한 회차에 지금 회차의 처리량만 더한다. 두 학습 화면의 진행 막대가 같은 값을 쓴다. */
 export function roundFraction(p: {
+  engineStage?: string | null;
   epoch?: number | null;
   epochs?: number | null;
   step?: number | null;
@@ -70,7 +71,9 @@ export function roundFraction(p: {
   if (!p.epochs || p.epochs < 0) return 0;
   const completed = Math.max(0, p.epoch ?? 0);
   const inside = p.steps && p.steps > 0 ? Math.min(1, Math.max(0, (p.step ?? 0) / p.steps)) : 0;
-  return Math.min(1, (completed + inside) / p.epochs);
+  // 남길 회차가 생기기 전에는 한 번 더 학습할 수 있다.
+  const fraction = Math.min(1, (completed + inside) / p.epochs);
+  return p.engineStage === 'scratch_first' ? fraction / 2 : fraction;
 }
 
 /** 현재 회차에서 실제로 처리한 묶음 수를 보인다. 전체와 같은 시간이면 한 번만 보인다. */

@@ -23,7 +23,7 @@ from .training_cost import LargePhotoEstimate
 from .training_settings import Advanced
 
 ProjectTask = Literal["classification", "detection", "segmentation", "anomaly", "text_reading", "image_enhancement"]
-WorkflowJobKind = Literal["training", "import", "search", "prelabel", "comparison", "reevaluation"]
+WorkflowJobKind = Literal["training", "import", "search", "prelabel", "comparison", "reevaluation", "sheet"]
 WorkflowJobState = Literal["queued", "running", "stopping", "done", "failed", "stopped"]
 
 
@@ -121,6 +121,8 @@ class ProjectResponse(Extensible):
     normalLabelRequired: bool | None = None
     legacyNormalLabels: list[str] | None = None
     reviewThreshold: float | None = None
+    # What a reset of ``reviewThreshold`` leaves in force. Only the single project carries it.
+    defaultReviewThreshold: float | None = None
     missRateTarget: float | None = None
     targetReviewShare: float | None = None
     validationPolicy: dict | None = None
@@ -818,6 +820,9 @@ class ActivatedModel(BaseModel):
 
 
 class ModelMetric(Extensible):
+    earlierMissed: int | None = None
+    earlierMissedLocations: int | None = None
+    """Known losses in an earlier evaluation, never usable to certify a pass."""
     total: int | None = None
     correct: int | None = None
     failed: int | None = None

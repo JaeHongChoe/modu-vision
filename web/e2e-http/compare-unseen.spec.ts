@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { join } from 'node:path';
 import { png } from './images';
-import { api, untilWhileMoving, upload } from './site-helpers';
+import { api, call, untilWhileMoving, upload } from './site-helpers';
 
 async function capture(page: Page, name: string, target: Locator) {
   const dir = process.env.MV_UNSEEN_CAPTURES;
@@ -18,9 +19,10 @@ async function capture(page: Page, name: string, target: Locator) {
   }
 }
 
-async function trained(base: string) {
+async function trained(base: string, advanced?: Record<string, unknown>) {
   const job = await api<{ id: string }>(base + '/training', {
     speed: 'fast',
+    advanced,
     confirmations: ['pretrained_required'],
   });
   const end = await untilWhileMoving(
@@ -120,3 +122,174 @@ test('사진을 더해 다시 학습한 후 운영 모델과 학습하지 않은
   await expect(result.getByRole('columnheader')).toHaveCount(3);
   await capture(page, 'processing', panel.getByText(/판정하지 못해/));
 });
+
+// A light and a dark surface. The last batch varies contrast on pictures neither model has seen.
+function marked(start: number, count: number, surface: 'light' | 'dark' | 'test') {
+  return Array.from({ length: count }, (_, i) => {
+    const k = i + start;
+    const imagePath = 'panel-' + k + '.png';
+    const defect = i % 2 === 1;
+    const dark = surface === 'dark' || (surface === 'test' && i % 4 < 2);
+    const x0 = 32 + ((k * 3) % 18);
+    const y0 = 33 + ((k * 7) % 26);
+    const w = 44;
+    const h = 30;
+    const buffer = png(128, (x, y) => {
+      const grey = dark ? 38 : 214;
+      const n = (x * 5 + y * 3 + k) % 9;
+      if (x + y * 128 === k) return [80, k % 256, 110];
+      if (defect && x >= x0 && x < x0 + w && y >= y0 && y < y0 + h) {
+        const contrast = surface === 'test' ? 26 + (i % 22) * 7 : 170;
+        const v = grey + (dark ? contrast : -contrast);
+        return [v, v, v];
+      }
+      return [grey + n, grey + n, grey + n];
+    });
+    const shapes = defect
+      ? [
+          {
+            label: '찍힘',
+            shape_type: 'rectangle',
+            points: [
+              [x0, y0],
+              [x0 + w, y0 + h],
+            ],
+          },
+        ]
+      : [];
+    return [
+      { name: imagePath, buffer },
+      {
+        name: 'panel-' + k + '.json',
+        buffer: Buffer.from(
+          JSON.stringify({ imagePath, imageWidth: 128, imageHeight: 128, shapes }),
+        ),
+      },
+    ];
+  }).flat();
+}
+
+for (const task of ['detection', 'segmentation'] as const) {
+  test(`${task} 사진을 더해 학습하고 놓친 위치와 두 모델의 표시를 확인한 뒤 지정 조건을 확인합니다`, async ({
+    page,
+  }) => {
+    test.setTimeout(2400000);
+    const { id } = await api<{ id: string }>('/projects', { name: '위치 비교', task });
+    const base = '/projects/' + id;
+    const settings = (epochs: number) => ({
+      model: task === 'detection' ? 'yolox_tiny' : 'segnext_t',
+      inputSize: task === 'detection' ? 320 : 256,
+      batchSize: 4,
+      epochs,
+      seed: 472,
+      learningRate: 0.001,
+      augmentation: 'none',
+      splitRatios: [0.65, 0.15, 0.2],
+    });
+    await upload(id, marked(0, 40, 'light'));
+    const first = await trained(base, settings(task === 'detection' ? 30 : 8));
+    await upload(id, marked(40, 40, 'dark'));
+    const second = await trained(base, settings(task === 'detection' ? 22 : 6));
+    expect(second).not.toBe(first);
+    const list = '/p/' + id + '/operate/model?compare=' + first + ',' + second;
+    const panel = page.getByTestId('unseen');
+    await upload(id, marked(80, 44, 'test'));
+    await page.goto('/p/' + id + '/train');
+    const start = page.getByRole('button', { name: /두 모델이 학습하지 않은 사진 .*으로 비교/ });
+    await expect(start).toBeVisible();
+    await capture(page, task + '-training', start);
+    const begin = Date.now();
+    const load = loadavg()[0];
+    await start.click();
+    const result = page.getByRole('region', { name: '학습하지 않은 사진 비교 결과' });
+    await expect(result).toContainText('다른 곳을 불량으로 본 사진', { timeout: 120000 });
+    console.log(
+      task,
+      'ms',
+      Date.now() - begin,
+      'load',
+      load,
+      loadavg()[0],
+      await result.getByRole('table').innerText(),
+    );
+    await expect(result).toContainText('놓친 불량 위치');
+    await capture(page, task + '-table', result.getByRole('table'));
+    await result
+      .getByRole('button', { name: /크게 보기/ })
+      .first()
+      .click();
+    const photo = page.getByRole('dialog');
+    await expect(photo.locator('.unseen-pane')).toHaveCount(2);
+    await expect(photo.locator(task === 'detection' ? '.photo-marks' : 'canvas')).toHaveCount(2);
+    await expect(photo.getByRole('status')).toHaveCount(0);
+    await expect
+      .poll(() =>
+        photo
+          .locator('img')
+          .evaluateAll((images) =>
+            images.every(
+              (image) =>
+                image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0,
+            ),
+          ),
+      )
+      .toBe(true);
+    await capture(page, task + '-photo', photo);
+    await page.keyboard.press('Escape');
+    const row = page
+      .locator('table.model-table tbody tr', {
+        hasText: '번호 ' + second.replace(/^job_/, '').slice(0, 6),
+      })
+      .first();
+    await row.getByRole('button', { name: /^(지정 제한 확인|운영 모델로 지정)…/ }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByTestId('unseen')).toContainText('놓친 위치');
+    await capture(page, task + '-designation', dialog.getByTestId('unseen'));
+    const designation = base + '/models/' + second;
+    const preview = await api<{ pretrainedRequired: boolean; inspectionRefusal?: unknown }>(
+      designation + '/designation-preview',
+    );
+    if (preview.pretrainedRequired || preview.inspectionRefusal) {
+      const refused = await call<{ code: string }>(designation + '/active', {
+        method: 'PUT',
+        json: { reason: '위치 확인' },
+      });
+      expect(refused.status).toBe(409);
+      if (preview.pretrainedRequired) expect(refused.body.code).toBe('pretrained_required');
+      expect((await api<{ activeModelId: string | null }>(base)).activeModelId).toBeFalsy();
+      await dialog.getByRole('button', { name: '취소' }).click();
+    } else {
+      const reason = dialog.getByLabel(/지정 사유/);
+      if (await reason.isVisible()) await reason.fill('두 모델의 위치 차이를 확인했습니다.');
+      await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      expect((await api<{ activeModelId: string }>(base)).activeModelId).toBe(second);
+    }
+    // Display-only empty and refusal cases after the real server journey.
+    await page.route('**/models/unseen?*', async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...data, good: 0, defects: 0, excluded: { learned: 124 }, result: null },
+      });
+    });
+    await page.goto(list);
+    await expect(panel).toContainText('비교할 사진이 없습니다');
+    await capture(page, task + '-empty', panel);
+    await page.unroute('**/models/unseen?*');
+    await page.route('**/models/unseen?*', (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: 'unseen_no_record',
+          message:
+            '학습 입력 기록이 없는 모델은 학습하지 않은 사진을 확인할 수 없어 비교할 수 없습니다.',
+        },
+      }),
+    );
+    await page.goto(list);
+    await expect(panel).toContainText('학습 입력 기록이 없는 모델');
+    await capture(page, task + '-refused', panel);
+  });
+}

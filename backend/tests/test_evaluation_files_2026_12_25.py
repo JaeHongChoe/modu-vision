@@ -221,8 +221,8 @@ def test_an_evaluation_of_the_earlier_engine_rests_on_the_record_of_its_training
 
 # ---------------------------------------------------------------- what an evaluation writes beside itself
 
-def measure(root, change=None, evidence="patch-results.json"):
-    with model_files.measuring(root, evidence) as written:
+def measure(root, change=None, evidence="patch-results.json", adds=False):
+    with model_files.measuring(root, evidence, adds=adds) as written:
         if change:
             change()
         (root / evidence).write_text("[]")
@@ -285,7 +285,8 @@ def test_a_change_during_the_evaluation_names_no_file(tmp_path):
     weights.write_bytes(b"one")
     assert measure(tmp_path, lambda: weights.write_bytes(b"two!")) == {}
     # The rows that were measured then stay in the result, so a later addition names no file either.
-    assert measure(tmp_path) == {}
+    assert measure(tmp_path, adds=True) == {}
+    assert set(measure(tmp_path)) == {"patch.onnx"}, "a whole new result has none of them"
 
 
 def test_an_addition_to_an_evaluation_of_other_files_names_no_file(tmp_path):
@@ -293,7 +294,7 @@ def test_an_addition_to_an_evaluation_of_other_files_names_no_file(tmp_path):
     weights.write_bytes(b"one")
     assert set(measure(tmp_path)) == {"patch.onnx"}
     weights.write_bytes(b"two!")
-    assert measure(tmp_path) == {}
+    assert measure(tmp_path, adds=True) == {}
 
 
 def test_an_evaluation_that_was_stopped_leaves_the_record_as_it_was(tmp_path):

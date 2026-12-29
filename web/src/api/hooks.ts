@@ -93,9 +93,21 @@ export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useSaveMutation({
-    mutationFn: ({ photoId, groupKey }: { photoId: string; groupKey: string | null }) => {
+    mutationFn: ({
+      photoId,
+      groupKey,
+      expectedGroupKey,
+    }: {
+      photoId: string;
+      groupKey: string | null;
+      expectedGroupKey: string | null;
+    }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
-      return api.setAnomalyGroup(projectId, photoId, groupKey);
+      return api.setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'group_key_changed')
+        void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
     },
     onSuccess: (dataset) => {
       qc.setQueryData(keys.dataset(projectId), dataset);
@@ -615,6 +627,8 @@ async function putSaved(qc: QueryClient, projectId: string, put: (d: Dataset) =>
   if (reading) await qc.cancelQueries({ queryKey });
   qc.setQueryData<Dataset>(queryKey, (previous) => previous && put(previous));
   if (reading) void qc.invalidateQueries({ queryKey });
+  void qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) });
+  void qc.invalidateQueries({ queryKey: ['organize', projectId, 'facets'] });
 }
 
 export function useSaveAnnotation(projectId: string) {

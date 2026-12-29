@@ -137,8 +137,12 @@ export const record = {
   /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
   reevaluateFirst: (f: Pick<Orientation, 'checking'> & { status?: string }) =>
     f.checking ? (f.status === 'files' ? '모델 파일 확인 중' : '방향 확인 중') : '다시 평가 필요',
-  currentEvaluation: (item: CurrentEvaluation) =>
-    `재평가 · ${formatDateTime(item.evaluatedAt)} · 시험 사진 ${counted(item.evaluated)} · 놓친 불량 ${counted(item.metrics.missed)} · 재검 ${counted(item.metrics.review)}`,
+  currentEvaluation: ({ evaluatedAt, evaluated, metrics: m }: CurrentEvaluation) =>
+    `재평가 · ${formatDateTime(evaluatedAt)} · 시험 사진 ${counted(evaluated)} · ` +
+    // 양품 이름표가 없는 종류 분류에는 놓친 불량이 없다. 정답 수를 말한다.
+    (m.defects == null && m.goods == null && m.wrong != null
+      ? `정답 ${num(evaluated - m.wrong)} / ${counted(evaluated)}`
+      : `놓친 불량 ${counted(m.missed)} · 재검 ${counted(m.review)}`),
   previousEvaluation: (at?: string | null) =>
     `이전 평가 기록 · ${at ? formatDateTime(at) : '평가 시각 미기록'} · 현재 검사 성능 아님`,
   earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',
@@ -146,7 +150,7 @@ export const record = {
     f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null },
   ) =>
     f.status === 'files' && f.checking
-      ? '파일 확인이 끝나면 평가 수치를 표시합니다.'
+      ? '파일 확인이 끝나면 현재 평가 수치를 표시합니다.'
       : f.status === 'files' || f.status === 'inputs'
         ? (f.status === 'files'
             ? '지금의 모델 파일로 평가했는지 확인할 수 없습니다.'
@@ -157,10 +161,10 @@ export const record = {
               ? ' 결과 확인에서 다시 평가하십시오.'
               : ' 다시 학습하십시오.')
         : f.checking
-          ? `평가 사진의 방향을 확인하고 있어 저장된 수치를 표시하지 않습니다. ${CHECKING}`
+          ? `평가 사진의 방향을 확인하고 있습니다. ${CHECKING}`
           : (f.status === 'affected'
-              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
-              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +
+              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 현재 검사 성능을 알 수 없습니다.`
+              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 현재 검사 성능을 알 수 없습니다.`) +
             (f.reevaluatedAt
               ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다. 자동 합격은 다시 학습한 뒤에 열 수 있습니다.'
               : f.canReevaluate
@@ -247,6 +251,10 @@ export const record = {
   /** 판정 기준을 학습 뒤에 바꿨을 때: 결과 표는 학습 때 기준, 새 판정·검사는 지금 기준 */
   thresholdFrozen: (training: string, current: string) =>
     `저장된 평가 결과는 학습 당시 기준 ${training}로 계산했습니다. 현재 기준 ${current}는 새 판정과 검사에 씁니다.`,
+
+  /** 영역 분할: 저장된 평가를 지금 기준에서 다시 센다 */
+  countedAgain: (training: string, current: string) =>
+    `저장된 평가는 학습 당시 기준 ${training}로 계산했습니다. 이 화면의 수치는 현재 기준 ${current}에서 다시 계산한 결과입니다.`,
 
   /* 모델 비교의 상태: 한 문장씩 */
   compare: {

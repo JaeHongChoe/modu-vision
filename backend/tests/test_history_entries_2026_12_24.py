@@ -11,6 +11,7 @@ import pytest
 
 from backend.api.v2 import carried, field_evidence, history_entries
 from backend.tests.test_carried_decisions import ledger, photo
+from backend.tests.test_crosscheck_join_recheck_2_2026_12_23 import take
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import views, write
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
@@ -230,7 +231,8 @@ def behind(plant):
 
 
 def beyond(plant):
-    """An inspection that is older than the ledger gets the ledger's entries, one nobody can read among them."""
+    """An inspection that is older than the ledger gets the ledger's entries, one nobody can read among them. No two people
+    end that one, also behind the undo that the start writes (R267): they disagree with it, and the manager settles it."""
     percent(plant.manager, plant.base, 0)
     run = inspected(plant, ("first", "OK"))
 
@@ -242,7 +244,9 @@ def beyond(plant):
 
     older(plant, run, went_on)
     agreed_again(plant, run)
-    return [run], ["other", "other", "other", "other", "rests"]
+    assert photo(plant.manager, run)["verdict"] == "REVIEW"
+    settles(plant, run)
+    return [run], ["other", "other", "other", "other", "supports", "supports", "rests"]
 
 
 def contradicted(plant):
@@ -299,7 +303,8 @@ STORIES = {   # what happens, and the entries it leaves: (event, kind)
     "another record": (another_record, [("decision", "decide")]),
     "recovered": (recovered, [("decision", "decide"), ("decision", "decide"), ("disagreement", "disagree"), ("settlement", "settle")]),
     "behind": (behind, [("decision", "decide"), ("undo", "return"), ("decision", "decide")]),
-    "beyond": (beyond, [("decision", "decide"), ("decision", "decide"), ("undo", "undo"), ("undo", "legacy"), ("decision", "decide")]),
+    "beyond": (beyond, [("decision", "decide"), ("decision", "decide"), ("undo", "undo"), ("undo", "legacy"),
+                        ("disagreement", "disagree"), ("disagreement", "disagree"), ("settlement", "settle")]),
     "contradicted": (contradicted, [("decision", "decide"), ("decision", "disagree"), ("disagreement", "disagree"), ("settlement", "settle")]),
     "undone by another": (undone_by_another, [("decision", "decide"), UNDO_OF_ANOTHER, ("decision", "decide")]),
 }
@@ -320,21 +325,18 @@ PAGES = dict.fromkeys(STORIES, ALONE) | {
     # Two inspections pass. When nobody can read the second one, the pass of the third, which rested on it, waits as well.
     "another record": (("합격", "OK", 1, 2, 2, [1, 0], [2, 0]), ("재검", "REVIEW", 0, 0, 0, [0, 1], [0, 2])),
 }
-# The third one waits, since the author of the reject did not say good in the second one; that one is somebody's pass.
-BESIDE = ("재검", "REVIEW", 0, 1, 1, [0, 1], [1, 1])
 
 
-def pages(plant, run, change, record, expected, much=None):
+def pages(plant, run, change, record, expected):
     """The pages of the pass, and those of a pass that is held: ``change`` is the record as it is, and then with an entry
-    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project. ``much``: only so many of them."""
-    expected = tuple(said[:much] for said in expected)
+    nobody can read. Both are what ``PAGES`` says, for the inspection and for the project."""
     write(plant.project, change, record)
     passes = seen(plant, run)
     row = deepcopy(record)
     row["overrideHistory"].append(7)
     write(plant.project, change, row)
     held = seen(plant, run)
-    assert (passes[3:][:much], held[3:][:much]) == expected, (passes, held)
+    assert (passes[3:], held[3:]) == expected, (passes, held)
     return expected
 
 
@@ -375,10 +377,7 @@ def every_value(plant, story, index, setting):
     history, place = record["overrideHistory"], places[index]
     assert [(entry["event"], entry["act"]["kind"]) for entry in history] == kinds and len(kinds) == len(places), history
     percent(plant.manager, plant.base, setting)
-    # The sums and the search count a pass that rests on another record by its stored word (S154): the walk of that story asks
-    # the ledger and the inspection only, and the sums have cases of their own, with the numbers of a correct product (part c).
-    much = 2 if story == "another record" else None
-    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story], much), []
+    (passes, held), different = pages(plant, runs[0], change, record, PAGES[story]), []
     write(plant.project, change, record)
     assert confirmed(plant, change) == 1
     for name in KEYS:
@@ -393,8 +392,8 @@ def every_value(plant, story, index, setting):
             # The second person of the changed record agreed with somebody else, so that one waits too.
             own = stands if change is runs[0] else reads and (place, name, said) not in ANOTHER
             counts = own and (place, name, said) not in STILL_A_MISS.get(story, ())
-            expected = passes if stands else BESIDE[:much] if own else held
-            if (now[3:][:much] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
+            expected = passes if stands else held
+            if (now[3:] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
                     or confirmed(plant, change) != counts):
                 different.append((history[index]["event"], name, said, "stands" if stands else "waits", now, confirmed(plant, change)))
     assert not different, "\n".join(map(str, (len(different), *different[:60])))

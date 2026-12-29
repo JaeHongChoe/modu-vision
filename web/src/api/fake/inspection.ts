@@ -651,7 +651,7 @@ export class FakeInspections {
   }
 
   private snapshot(run: FakeRun): InspectionRun {
-    const counts: Record<string, number> = {};
+    const counts: Record<string, number> = Object.create(null);
     let review = 0;
     let blocked = 0;
     for (const r of run.rows) {
@@ -1126,7 +1126,7 @@ export class FakeInspections {
       true,
     )}`;
     const word: Record<string, string> = { OK: '합격', NG: '불합격', REVIEW: '재검' };
-    const copied: Record<string, number> = {};
+    const copied: Record<string, number> = Object.create(null);
     for (const r of run.rows) {
       const key = r.decision ?? r.verdict ?? r.prediction ?? 'REVIEW';
       const label = word[key] ?? key;

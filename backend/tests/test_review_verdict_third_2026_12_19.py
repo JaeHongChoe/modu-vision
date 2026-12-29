@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
-from backend.tests.photo_shown import keep_line_photo, look, look_line
+from backend.tests.photo_shown import keep_line_photo, look, look_line, settled_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import earlier_runs, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line, shade
@@ -64,7 +64,12 @@ def confirmer(api, base, monkeypatch, decision):
             acting.setattr(inspection, "actor", lambda request: person)
             if verdict == "OK":
                 look_line(api, base, decision)
-            return api.put(url, json=dict(revision=revision, verdict=verdict))
+            said = dict(revision=revision, verdict=verdict)
+            answer = api.put(url, json=said)
+            if answer.status_code == 422 and answer.json()["code"] == "part_check_required":   # a pass that is held now (R15)
+                assert ledger(api, base)[decision]["verdict"] != "합격"
+                answer = api.put(url, json=dict(said, partChecked=True, note="부품을 직접 확인했습니다."))
+            return answer
 
     return confirm
 
@@ -118,8 +123,7 @@ def test_rv3_2_undoing_an_agreed_line_pass_does_not_bring_back_the_carried_pass_
     must(disputed.get("reasons") == ["conflicting_decisions"], disputed)
     with monkeypatch.context() as acting:
         acting.setattr(inspection, "actor", lambda request: "carol")
-        settled = api.put(f"{base}/line-decisions/line-carried/settlement",
-                          json=dict(revision=2, verdict="OK", reason="부품을 다시 확인했습니다."))
+        settled = settled_line(api, f"{base}/line-decisions/line-carried", 2)
     must(settled.status_code == 200 and settled.json()["verdict"] == "합격", settled.text)
     # C takes the settlement back. What stood before it was B's disagreement with A's reject: never a pass.
     undone = confirm("carol", 3, None)

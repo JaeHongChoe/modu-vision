@@ -24,7 +24,7 @@ from PIL.PngImagePlugin import PngInfo
 
 from backend.api.v2 import decision_records, field_evidence, inspection, line_answers, line_inference, live_copies, store
 from backend.tests.line_photos import file_of
-from backend.tests.photo_shown import look, look_line
+from backend.tests.photo_shown import look, look_line, settled_line
 from backend.tests.test_api_v2 import create, png, server, wait  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict import (
@@ -1292,8 +1292,7 @@ def test_a_line_reject_takes_effect_at_once_and_a_disagreement_waits_for_a_perso
     # a reason. Both good opinions are the same person's: the other's reject counts until its author takes it back.
     again = confirm(decision, 2, "OK")
     assert again.status_code == 200 and again.json()["reasons"] == ["conflicting_decisions"], again.text
-    settled = api.put(f"{base}/line-decisions/{decision}/settlement",
-                      json=dict(revision=3, verdict="OK", reason="부품을 다시 확인했습니다."))
+    settled = settled_line(api, f"{base}/line-decisions/{decision}", 3)
     assert (settled.status_code, settled.json()["verdict"], settled.json()["reasons"]) == (200, "재검", ["settlement_open"])
     by("member")
     assert send("k-2", dot=2)["verdict"] == "재검"
@@ -1536,14 +1535,16 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
         except HTTPException:
             return False
 
-    # The assistant names the reason when it does not offer a pass.
-    for name, reason in (("kept photo is another photo", decision_preview.PART_UNREADABLE),
-                         ("kept photo is gone", decision_preview.PART_UNREADABLE),
-                         ("withdrawn pass, no photo", decision_preview.PART)):
+    # R148: the assistant offers no pass. It names the record, says what is checked there and where.
+    for name, seen in (("kept photo is another photo", "부품을"), ("kept photo is gone", "부품을"),
+                       ("withdrawn pass, no photo", "부품을"), ("photo kept, field sample", "사진을")):
         with pytest.raises(HTTPException) as refusal:
             decision_preview.decision_preview(app.state.core, admin, "confirm_line", approval_target(
                 "confirm_line", {"project_id": pid, "decision_id": ids[name, "OK"], "body": dict(revision=0, verdict="OK")}))
-        assert refusal.value.detail == reason, name
+        assert f"라인 재검 화면에서 {seen} 확인한 뒤" in refusal.value.detail, name
+        assert refusal.value.place == dict(screen="line", decision=ids[name, "OK"]), name
+    from backend.tests.test_carried_decisions import ledger
+
     statement = dict(partChecked=True, note="부품을 꺼내 표면을 직접 확인했습니다.")
     answers = {}
     for (name, verdict), decision in ids.items():
@@ -1557,7 +1558,10 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
         # The statement cannot be made through the assistant at all.
         assert not card(decision, verdict, **statement)
         url = f"{base}/line-decisions/{decision}/confirmation"
-        needed = part and verdict == "OK" and record["verdict"] != "합격"
+        # A stored pass that is held for every reader is none that a good only confirms (R15).
+        held = record["verdict"] != "합격" or api.get(f"{base}/line-decisions/{decision}/pass-basis").json().get("statement", False)
+        assert record["verdict"] != "합격" or held == (ledger(api, base)[decision]["verdict"] != "합격"), name
+        needed = part and verdict == "OK" and held
         if needed:
             # Turning a record without a photo into a pass needs the statement and the note, both.
             for missing in (dict(), dict(partChecked=True), dict(partChecked=True, note="  "), dict(note="확인함")):
@@ -1572,9 +1576,10 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
                                   screen.get(decision, False) if record["verdict"] == "재검" else None, offered)
     yes, no = (True, True, True), (False, False, False)
     assert answers == {
-        ("photo kept, no field assignment", "NG"): yes, ("photo kept, no field assignment", "OK"): yes,
-        ("photo kept, field sample", "NG"): yes, ("photo kept, field sample", "OK"): yes,
-        # Not in review, so the queue has nothing to say. The one limit: no pass without a photo through the assistant.
+        # The one limit: no pass through the assistant (R148).
+        ("photo kept, no field assignment", "NG"): yes, ("photo kept, no field assignment", "OK"): (True, True, False),
+        ("photo kept, field sample", "NG"): yes, ("photo kept, field sample", "OK"): (True, True, False),
+        # Not in review, so the queue has nothing to say.
         ("automatic pass, no photo", "NG"): (True, None, True), ("automatic pass, no photo", "OK"): (True, None, False),
         ("automatic answer back in review, no photo", "NG"): yes,
         ("automatic answer back in review, no photo", "OK"): (True, True, False),
@@ -1634,13 +1639,12 @@ def test_the_route_the_queue_and_the_assistant_agree_on_every_kind_of_line_recor
 
 
 def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_persons(two_people, team):  # noqa: F811
-    """The assistant's approval card is the decision of the person who approves it. On a line photo the
-    two-person setting selects, a pass given through it waits like any other pass, and the card is never the
-    second confirmation: that is made on the review screen, by a different person looking at the photo. The
-    same holds for a record whose photo was not kept, which the assistant never passes at all."""
+    """The assistant's approval card is the decision of the person who approves it. It never passes a line record, with a
+    photo or without (R148), and says so in the same words to everybody, whether or not somebody's pass waits. The second
+    confirmation is made on the review screen, by a different person looking at the photo."""
     from fastapi import HTTPException
 
-    from backend.assistant import decision_preview
+    from backend.assistant import decision_preview, own_page
     from backend.assistant.runtime import approval_target
 
     api, base, project, send, by, confirm, queued, stored = two_people
@@ -1658,17 +1662,19 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
             return refused.detail
 
     decision = send("k-1")["decisionId"]
-    # The card is offered to the manager, and approving it runs the route as that person. An inspector, who must not
-    # learn a first pass, gets one refusal for every line photo in re-check, whether or not a pass is waiting.
-    assert card("admin", decision, 0, "OK")["mode"] == "line"
-    for verdict in ("OK", "NG", None):
+    # The card of a reject is offered to the manager, and approving it runs the route as that person. An inspector, who
+    # must not learn a first pass, gets one refusal for every line photo in re-check, whether or not a pass is waiting.
+    no_pass = own_page.line_pass(decision, stored(decision)["name"], True).detail
+    assert card("admin", decision, 0, "NG")["mode"] == "line"
+    assert card("admin", decision, 0, "OK") == card("member", decision, 0, "OK") == no_pass
+    for verdict in ("NG", None):
         assert card("member", decision, 0, verdict) == decision_preview.RECHECK
     saved = confirm(decision, 0, "OK")
     assert saved.json()["verdict"] == "재검" and saved.json()["reasons"] == ["second_check_pending"]
     assert stored(decision)["lineSecondCheck"]["first"] == "admin"
     # Now it waits. The same person cannot pass it again, and no one can give the second confirmation here.
-    assert card("admin", decision, 1, "OK") == decision_preview.WAITING
-    for verdict in ("OK", "NG", None):
+    assert card("admin", decision, 1, "OK") == card("member", decision, 1, "OK") == no_pass
+    for verdict in ("NG", None):
         assert card("member", decision, 1, verdict) == decision_preview.RECHECK
     # Its author may still reject it or take it back through the assistant, as on the screen.
     assert card("admin", decision, 1, "NG")["previous"] == "OK"
@@ -1689,7 +1695,8 @@ def test_an_assistant_approval_is_that_persons_decision_and_never_the_second_per
                     sourceDecisionChanged=dict(reason="source_decision_changed", at=body["time"]))
         db.execute("update mes.decisions set body=? where id=?", (json.dumps(body, ensure_ascii=False), other))
         db.commit()
-    assert card("admin", other, 0, "OK") == decision_preview.PART and card("admin", other, 0, "NG")["mode"] == "line"
+    assert card("admin", other, 0, "OK") == own_page.line_pass(other, stored(other)["name"], False).detail
+    assert card("admin", other, 0, "NG")["mode"] == "line"
     statement = dict(partChecked=True, note="보관함의 부품을 꺼내 직접 확인했습니다.")
     path = f"{base}/line-decisions/{other}/confirmation"
     first = api.put(path, json=dict(revision=0, verdict="OK", **statement))

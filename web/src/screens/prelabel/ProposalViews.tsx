@@ -1,3 +1,4 @@
+import { shortLabel } from '../../domain/exchange';
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { usePersonName } from '../TeamSession';
 import type { Box } from '../../api/types';
@@ -197,6 +198,7 @@ function ProposalPanel({
       reveal(slot.current?.closest<HTMLElement>('.detside'), slot.current, BELOW_SLOT);
     }
   }, [undecided, review.busy]);
+  const names = [...new Set(all.map((p) => p.cls))];
   const busy = review.busy || review.paused;
   const overlap = overlappingBox(
     boxes,
@@ -249,8 +251,8 @@ function ProposalPanel({
                     disabled={off}
                     onClick={() => review.select(p.id)}
                   >
-                    <span className="proposal-name">
-                      {i + 1}. {p.cls}
+                    <span className="proposal-name" title={p.cls}>
+                      {i + 1}. {shortLabel(p.cls, names, true)}
                     </span>
                     <span className="proposal-state">
                       {p.status === 'pending'

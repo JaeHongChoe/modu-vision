@@ -148,17 +148,19 @@ def test_a_model_held_for_its_input_format_is_asked_too(two, task):  # noqa: F81
 
 
 @pytest.mark.parametrize("task", TASKS)
-@pytest.mark.parametrize("looser", [.4, .6])
-def test_another_criterion_on_a_damaged_model_leaves_automatic_pass_held(two, task, looser):  # noqa: F811
+@pytest.mark.parametrize("threshold", [.4, .6])
+def test_another_criterion_on_a_damaged_model_leaves_automatic_pass_held(two, task, threshold):  # noqa: F811
     client, base, project = two(task)
     operate(project, HARMED)
     harm(project, DAMAGES[task]["file" if task != "classification" else "scores"])
 
-    saved = client.patch(base, json=dict(reviewThreshold=looser))
+    saved = client.patch(base, json=dict(reviewThreshold=threshold))
 
     # A detector is evaluated under the new cut-off first, and the files of its photos are not here: the answer names the
-    # photo, and nothing is saved.
-    assert saved.status_code == (409 if task == "detection" else 200), saved.text
+    # photo, and nothing is saved. A lower cut-off makes a pass of a classifier easier, which no project change does.
+    refused = 409 if task == "detection" else 422 if (task, threshold) == ("classification", .4) else 200
+    assert saved.status_code == refused, saved.text
+    assert refused != 422 or saved.json()["code"] == "looser_pass_rule"
     assert task != "detection" or saved.json()["code"] == "evaluation_input_missing" and "photo-0.png" in saved.text
     assert client.get(base).status_code == client.get("/api/v2/projects").status_code == 200
     assert designation.operating_criterion(project, store.read_state(project), HARMED)["rule"] == "held"

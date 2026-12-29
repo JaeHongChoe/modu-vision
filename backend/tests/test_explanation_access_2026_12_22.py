@@ -182,7 +182,8 @@ def test_a_reject_of_a_process_that_ended_before_the_comparison_is_known_by_its_
 
 
 def test_a_damaged_text_of_a_waiting_line_record_stops_no_other_map(team, monkeypatch):  # noqa: F811
-    """One byte that is no UTF-8 made SQLite's whole answer unreadable. The record still waits for what is left of it."""
+    """One byte that is no UTF-8 made SQLite's whole answer unreadable. Until the ledger is compared the record still waits for
+    what is left of it. Then a re-check stands in its place that the next person decides from the beginning (R467)."""
     app, owner = team
     owner.headers.update(login(owner, "admin"))
     project, _, root, url = inspected(app.state.core, owner, monkeypatch)
@@ -192,9 +193,13 @@ def test_a_damaged_text_of_a_waiting_line_record_stops_no_other_map(team, monkey
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=cast(replace(cast(body as blob),cast('damaged' as blob),x'ff') as text)"
                    " where id='line-1'")
+    assert other.get(url).raise_for_status().json()["reasonCode"] == "second_check"   # known by its picture
     said = other.get(unrelated).raise_for_status().json()
     assert said["available"], said
-    assert other.get(url).raise_for_status().json()["reasonCode"] == "second_check"   # known by its picture
+    with decision_records.connection(store.v2_dir(project)) as db:
+        body = json.loads(db.execute("select body from mes.decisions where id='line-1'").fetchone()[0])
+    assert (body["verdict"], body["reasons"], body["humanVerdict"]) == ("재검", ["record_damaged"], None)
+    assert "lineSecondCheck" not in body and other.get(url).raise_for_status().json()["available"]
 
 
 def test_the_waiting_records_are_found_by_index(server, monkeypatch):  # noqa: F811
@@ -375,3 +380,20 @@ def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkey
         revision=0, verdict="OK", visibleMs=900, partChecked=True, note="부품을 직접 확인함")).raise_for_status()
     assert other.get(url + ".png").status_code == 422
     assert other.get(url).json()["reasonCode"] == "second_check"
+
+
+def test_published_inspection_uses_its_saved_grid_only_on_its_own_photo(server, monkeypatch):  # noqa: F811
+    _, _, root, url = inspected(*server, monkeypatch)
+    api = server[1]
+    details(root, lambda d: d.pop("mapModel"))
+    with inspection.connection(root) as db:
+        db.execute("""update photos set result=json_set(result,'$.classificationCAM',json('[[0,255],[0,0]]'))
+                      where id=1""")
+    monkeypatch.setattr(explanations, "_load", lambda *_: pytest.fail("must not recompute"))
+    response = api.get(url).raise_for_status().json()
+    assert response["available"] and response["target"] == "NG"
+    with Image.open(io.BytesIO(api.get(response["mapUrl"]).raise_for_status().content)) as layer:
+        assert layer.mode == "RGBA" and layer.getbbox()
+    Image.new("RGB", (80, 40), "white").save(root / "1", format="PNG")
+    assert api.get(url).json()["reasonCode"] == "photo_changed"
+    assert api.get(url + ".png").status_code == 422

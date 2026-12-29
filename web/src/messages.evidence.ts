@@ -127,7 +127,7 @@ export const evidence = {
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
+      ? `${split} 불량 사진 ${ko(s.defects)}장${s.units == null ? ` / 필요 ${ko(s.minimum)}장` : `(독립 불량 ${ko(s.units)}건) / 필요 ${ko(s.minimum)}건`} · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
     const errors =
       s.defects && s.misclassifiedDefects != null

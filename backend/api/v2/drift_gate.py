@@ -40,6 +40,9 @@ create table if not exists confirmed(model text, input text, basis text not null
 create table if not exists found(model text primary key, number integer not null, basis text not null, body text not null);
 create table if not exists lost(id integer primary key check(id=1), cause text not null, at text);
 """
+COLUMNS = dict(
+    look=("id", "number", "model", "run", "at", "failed", "ledger", "seq"), confirmed=("model", "input", "basis", "at"),
+    found=("model", "number", "basis", "body"), lost=("id", "cause", "at"))
 
 
 class Shut(Exception):
@@ -61,8 +64,25 @@ def _write(directory, timeout=BUSY):
             raise
 
 
+def _rows(db, table):
+    """The rows of a table that has the columns this version gives it."""
+    cursor = db.execute(f"select * from {table}")
+    rows = cursor.fetchall()   # to the end first: a reading left open would keep the table from being made again (``lose``)
+    if tuple(column[0] for column in cursor.description) != COLUMNS[table]:
+        raise sqlite3.DatabaseError(f"The table {table} has other columns")
+    return rows
+
+
+def _change(body):
+    change = json.loads(body)
+    if not (isinstance(change, dict) and isinstance(change.get("hold"), dict) and isinstance(change.get("notice"), dict)):
+        raise ValueError("no change of the watch")
+    return change
+
+
 def read(directory, db=None):
-    """Everything stored, or None where nothing is. Raises ``sqlite3.Error`` when it cannot be read.
+    """Everything stored, or None where nothing is. Raises ``sqlite3.Error`` when it cannot be read, also where what is
+    stored has another form than this version writes: nobody may pass on half of it, and the next look starts it again.
     ``db``: the connection that holds the write lock for a commit."""
     if db is None:
         path = directory / FILE
@@ -74,14 +94,15 @@ def read(directory, db=None):
             return read(directory, own)
     if not db.execute("select 1 from sqlite_master where name='lost'").fetchone():
         return None
-    look = db.execute("select number,model,run,at,failed,ledger,seq from look").fetchone()
-    lost = db.execute("select cause,at from lost").fetchone()
-    return dict(
-        look=look and dict(zip(("number", "model", "run", "at", "failed", "ledger", "seq"), look)),
-        confirmed={(model, key): (basis, at) for model, key, basis, at in db.execute("select * from confirmed")},
-        found={model: dict(json.loads(body), number=number, basis=basis)
-               for model, number, basis, body in db.execute("select * from found")},
-        lost=lost and dict(cause=lost[0], at=lost[1]))
+    look, lost = (next((dict(zip(COLUMNS[table], row)) for row in _rows(db, table)), None) for table in ("look", "lost"))
+    if look and not (type(look["number"]) is int and type(look["at"]) in (int, float) and type(look["seq"]) is int):
+        raise sqlite3.DatabaseError("The last look is not one of the watch")
+    try:
+        found = {model: dict(_change(body), number=number, basis=basis) for model, number, basis, body in _rows(db, "found")}
+    except (TypeError, ValueError) as exc:
+        raise sqlite3.DatabaseError("A change that was found cannot be read") from exc
+    return dict(look=look, found=found, lost=lost and dict(cause=lost["cause"], at=lost["at"]),
+                confirmed={(model, key): (basis, at) for model, key, basis, at in _rows(db, "confirmed")})
 
 
 def number(directory):
@@ -96,15 +117,20 @@ def _newest(db, look):
     return last is None or last[0] <= look
 
 
-def finish(directory, look, model, begun, *, ledger, basis, confirmed, at):
+def finish(directory, look, model, begun, *, ledger, basis, confirmed, at, full=None):
     """The look ``look``, which began at ``begun`` (monotonic), found nothing to hold; what it wrote elsewhere is
-    committed. ``confirmed``: the inputs it saw a full window in range on. ``ledger``: ``(id, last record)`` it read."""
+    committed. ``confirmed``: the inputs it saw a full window in range on. ``full``: the inputs it saw a full window
+    on at all; every other one loses what was confirmed (records in the middle of the ledger are gone). ``ledger``:
+    ``(id, last record)`` it read."""
     with _write(directory) as db:
         if not _newest(db, look):
             return
         db.execute("insert or replace into look(id,number,model,run,at,failed,ledger,seq) values(1,?,?,?,?,0,?,?)",
                    (look, model, RUN, begun, *(ledger or (None, 0))))
         db.execute("delete from confirmed where model is not ? or basis<>?", (model, basis))
+        if full is not None:
+            db.executemany("delete from confirmed where model=? and input=?", [
+                (model, key) for key, in db.execute("select input from confirmed where model=?", (model,)) if key not in full])
         db.executemany("insert or ignore into confirmed(model,input,basis,at) values(?,?,?,?)",
                        ((model, key, basis, at) for key in confirmed))
 
@@ -127,10 +153,11 @@ def fail(directory, look, model):
 
 def find(directory, look, model, basis, body):
     """The look ``look`` found a change that calls for a hold. Stored before anything else is tried; what an earlier look
-    found on the same basis stays as it is."""
+    found on the same basis stays as it is, and so does what a newer look found on the next designation."""
     with _write(directory) as db:
         db.execute("insert into found(model,number,basis,body) values(?,?,?,?) "
-                   "on conflict(model) do update set number=excluded.number, basis=excluded.basis, body=excluded.body where basis<>excluded.basis",
+                   "on conflict(model) do update set number=excluded.number, basis=excluded.basis, body=excluded.body "
+                   "where basis<>excluded.basis and number<excluded.number",
                    (model, look, basis, json.dumps(body)))
 
 
@@ -144,6 +171,14 @@ def lose(directory, cause, at=None):
     """Nothing confirmed so far stands any more, because of ``cause`` (``restored``: from the backup of ``at``)."""
     try:
         with _write(directory) as db:
+            try:
+                read(directory, db)
+            except sqlite3.DatabaseError as exc:   # it opens, but holds something else: every table is made again
+                logger.warning("Drift watch store unreadable, started again: %s", exc)
+                for table in ("number", *COLUMNS):
+                    db.execute(f"drop table if exists {table}")
+                for statement in SCHEMA.split(";"):
+                    db.execute(statement)
             _forget(db, cause, at)
     except sqlite3.DatabaseError as exc:
         if isinstance(exc, sqlite3.OperationalError):

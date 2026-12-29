@@ -182,9 +182,9 @@ def test_an_action_that_says_another_one_tells_nothing_of_the_first_person(revie
     if started:
         exits.compared_again(case)
     found = said_by_the_first(case, case.other)
-    if model == "good" and started:   # its own word, in the inspection only
+    if model == "good":   # its own word, in the inspection only: from a start on, or once the first reader named the photo
         for exit in ("photos", "rows", "results"):
-            assert found.pop(exit) in (["OK"], [exits.PASS])
+            assert found.pop(exit, None) in (["OK"], [exits.PASS], *([] if started else [None]))
     assert found == {}
     row = listed(case.api, case.run)[1]
     assert "OK" not in (row["decision"], row["verdict"]) and UNMATCHED in (row["reasonCode"], row["returnedFor"]), row
@@ -282,8 +282,9 @@ def test_with_the_check_off_nothing_is_withheld(reviewers, monkeypatch):
     """As for a pass that waited: without the check nobody is a second person."""
     case = passed(reviewers, monkeypatch, UNMATCHED_PASSES["an action nobody can read"])
     percent(case.api, case.base, 0)
-    assert FIRST in json.dumps(said_by_the_first(case, case.other)["photos"])
-    exits.compared_again(case)
+    exits.compared_again(case)   # the first reader of the photo asks for the same
+    told = said_by_the_first(case, case.other)
+    assert FIRST in json.dumps(told) and told == said_by_the_first(case, case.api)
     with decision_records.connection(store.v2_dir(case.project)) as db:
         row = json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])
     assert not decision_records.hidden_review(row, store.metadata(case.project)[0], "inspector")

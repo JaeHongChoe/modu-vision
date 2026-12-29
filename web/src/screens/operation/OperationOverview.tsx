@@ -1508,11 +1508,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
       ) : today.isError ? (
         <ReadFailure
           error={today.error}
-          message={
-            today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? today.error.message // 어느 기록인지 서버 문장이 말한다
-              : M.today.failed
-          }
+          message={M.today.failed}
           onRetry={() => void today.refetch()}
         />
       ) : !today.data ? (
@@ -1547,7 +1543,8 @@ function TodayFigures({
 }) {
   const c = state.counts;
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
-  const lowerBound = state.capped || incomplete;
+  const uncounted = c.uncounted ?? 0;
+  const lowerBound = state.capped || incomplete || uncounted > 0;
   if (!lowerBound && c.inspected === 0 && c.trial === 0 && uncertain === null) return null;
   if (!lowerBound && c.inspected === 0 && c.trial === 0)
     return <p className="muted">{M.today.empty}</p>;
@@ -1564,6 +1561,17 @@ function TodayFigures({
         <p className="warn small" role="status">
           {M.today.capped(state.read)}
         </p>
+      )}
+      {uncounted > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.uncounted(uncounted)}</p>
+          <ul aria-label={M.today.uncountedList}>
+            {(c.uncountedRecords ?? []).slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>{id}</li>
+            ))}
+          </ul>
+          {uncounted > UNREADABLE_SHOWN && <p>{M.passCopy.more(uncounted - UNREADABLE_SHOWN)}</p>}
+        </div>
       )}
       {(c.unreadable?.length ?? 0) > 0 && (
         <div className="warn small" role="status">

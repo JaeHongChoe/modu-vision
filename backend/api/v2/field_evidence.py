@@ -843,7 +843,7 @@ def undrawn(project, config, state, would_pass, drift_held=False, *, stream):
         if would_pass:
             gate = _present(db, gate)
     return dict(stream="unsampled", suspended=gate["reviewAllNormal"], reason=gate["reason"], wouldPass=would_pass,
-                passAuthority=authority(gate))
+                passAuthority=authority(gate), config=config)
 
 
 def reject_sampled(key, digest, percent):
@@ -878,8 +878,11 @@ def route(model_verdict, assignment, *, held_good=False):
         elif stream == "held" and not suspended and assignment.get("newBundle") is False:
             # The project is open, but re-inspecting a held unit cannot change its draw.
             reason = "inherited_review"
+        elif assignment["wouldPass"]:
+            region = reason == "stored_evaluation_required" and (assignment.get("config") or {}).get("storedPassRegion")
+            reason = inspection_region.CHANGED_REASON if region else "pass_candidate_held"
         else:
-            reason = "pass_candidate_held" if assignment["wouldPass"] else None
+            reason = None
     update = dict(verdict="REVIEW", heldModelGood=bool(assignment["wouldPass"] and suspended))
     if reason or model_verdict != "REVIEW":
         update["reason"] = reason or "low_confidence"
@@ -1469,12 +1472,14 @@ def recovered(db):
     Capture the old membership before an inspection can replace the placeholder.
     Look at unresolved entries even after an interrupted start.
     """
+    from . import record_recovery
     for identifier, raw in db.execute("""select d.id,d.body from mes.damaged_decisions x
             join mes.decisions d on d.id=x.id where x.restored is null and json_valid(d.body)"""):
-        item = json.loads(raw)
+        # SQLite takes a text with a damaged byte for valid JSON. Python cannot read it, and it names no rule.
+        item = record_recovery.readable(raw)
         keys = {key for key, in db.execute("""select key from mes.field_tallies t where exists
                 (select 1 from mes.field_tally_rows r where r.rule=t.rule and r.id=?)""", (identifier,))}
-        if isinstance(item, dict):
+        if item is not None:
             keys.update(rules_of(db, item.get("fieldAssignment"), item.get("modelId")))
         for key in keys:
             _behind(db, key, identifier)
@@ -1708,7 +1713,8 @@ def apply(project, model_id, state, facts):
         config = current_controls(config, state, stream=drift_watch.ANY_INPUT)
     config["inputsKnown"] = excluded_inputs(project, model_id)[2]
     with prediction_write(), decision_records.connection(directory) as db:
-        field_reviews.ensure_current(db, project, state)
+        if not previewing.get():   # a preview of the assistant opens the ledger to read only
+            field_reviews.ensure_current(db, project, state)
         field = read(db, config["key"])
         if "waitingForReview" not in field:
             waiting = summarize(assignments(db, config["key"]))["waitingForReview"]

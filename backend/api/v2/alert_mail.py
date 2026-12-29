@@ -429,7 +429,7 @@ def dispatch(app):
                     return
                 # One damaged project never ends every project's mail.
                 with unstarted.logged(file.parent, "Alert mail ledger unavailable"):
-                    if file.is_symlink() or file.parent.parent.is_symlink():
+                    if file.is_symlink() or file.parent.parent.is_symlink() or _ledger().opening(file.parent):
                         continue
                     deliver(file.parent, origin)
 

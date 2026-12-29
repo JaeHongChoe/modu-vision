@@ -217,8 +217,8 @@ export function useImportInfoCsv(projectId: string) {
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useMutation({
-    mutationFn: (v: { file: File; apply: boolean }) =>
-      need(organize).importInfoCsv(projectId, v.file, v.apply),
+    mutationFn: (v: { file: File; apply: boolean; previewToken?: string }) =>
+      need(organize).importInfoCsv(projectId, v.file, v.apply, v.previewToken),
     onSuccess: (result) => {
       if (result.applied) void refresh();
     },

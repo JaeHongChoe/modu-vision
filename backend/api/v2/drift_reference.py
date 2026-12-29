@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 VERSION = 1
 FEATURES = ("brightness", "contrast", "sharpness", "pixels")
 SAMPLE = 500            # stored score values (quantiles when the cohort is larger)
+# Why the evaluation gives no scores to compare with. Each of them can end: the reference is then built again.
+CHECKING, UNPROVEN, CHANGED = WAITING = ("orientation_check", "orientation_unproven", "evaluation_changed")
 EVALUATION_PHOTOS = 200  # image statistics measured at designation when training did not record them
 
 
@@ -97,6 +99,16 @@ def evaluation_call(task, row, policy):
     return {"OK": "pass", "NG": "reject", "REVIEW": "review"}.get(raw)
 
 
+def unprocessed(row):
+    """The record of a photo that the model could not judge: it says re-check like one the model was unsure of. After a
+    person's decision the record keeps the reason of before (``modelReason``, on a line ``initialReasons``)."""
+    from . import pass_invariant, stored_values, watch
+
+    codes = {code for key in ("modelReason", "reasons", "initialReasons") for code in stored_values.reason_codes(row.get(key))}
+    return row["modelVerdict"] == "REVIEW" and not codes.isdisjoint(
+        (*pass_invariant.FAILURES, "model_evidence_unavailable", *watch.WITHOUT_PHOTO))
+
+
 def ledger_call(row):
     from . import field_evidence
 
@@ -106,7 +118,7 @@ def ledger_call(row):
         return "pass"
     if row["modelVerdict"] == "NG" or field_evidence.assigned(row).get("rejected") or row.get("sampleOf") == "NG":
         return "reject"
-    return "review"
+    return None if unprocessed(row) else "review"
 
 
 # ---------------------------------------------------------------- image statistics
@@ -161,17 +173,24 @@ def from_rows(task, rows, policy, inputs, *, model_id, input_source):
                 inputs=inputs or None, inputSource=input_source if inputs else None, notes=notes)
 
 
-def build(request, project, model_id):
-    """Reference of ``model_id``; None when its evaluation cannot be read. Never raises (designation goes on)."""
+def build(request, project, model_id, measured=None):
+    """Reference of ``model_id``; None when its evaluation cannot be read. Never raises (designation goes on).
+
+    Nothing is kept with the model by reading it here. ``measured``: a reference made just before, whose image
+    measurements are used again. They come from the model's own frozen photos, which cannot change."""
+    from . import read_form
     if project.get("task") not in ("classification", "detection", "segmentation", "anomaly"):
         return None
     try:
         from .report_tables import model_rows
-        _, state, entry, policy, rows, _ = model_rows(request, project, model_id)
+        with read_form.collecting():
+            _, state, entry, policy, rows, _ = model_rows(request, project, model_id)
         if policy.get("mode") == "sorting":
             rows = []
         inputs, source = training_inputs(entry), "training"
-        if not inputs:
+        if not inputs and measured:
+            inputs, source = measured["inputs"], "evaluation"
+        elif not inputs:
             inputs, source = evaluation_inputs(project, state, [r.get("photoId") for r in rows]), "evaluation"
         from . import evaluation_orientation
         required = evaluation_orientation.required(project, model_id)
@@ -179,32 +198,41 @@ def build(request, project, model_id):
             rows = []  # scores of photos read another way than inspection reads them are no reference for it
         reference = from_rows(project["task"], rows, policy, inputs, model_id=model_id, input_source=source)
         if required:
-            reference["notes"] = ["orientation_check" if required.get("checking") else "orientation_unproven"]
+            changed = required.get("status") in ("inputs", "files")
+            reference["notes"] = [CHANGED if changed else CHECKING if required.get("checking") else UNPROVEN]
+            if changed:
+                reference["evaluationChange"] = evaluation_orientation.sentence(required)
         return reference
     except Exception:
         logger.warning("Drift reference unavailable for %s", model_id, exc_info=True)
         return None
 
 
+def waits(reference):
+    return not set(WAITING).isdisjoint((reference or {}).get("notes", []))
+
+
 def resume_if_waiting(request, project, reference):
     # A check may have finished between reading the rows and committing the designation.
-    if "orientation_check" in (reference or {}).get("notes", []):
+    if waits(reference):
         from . import evaluation_orientation
         evaluation_orientation.schedule(project, app=request.app)
 
 
 def after_orientation(app, project):
-    """Rebuild only the same pending reference. A later designation or manual rebuild takes precedence."""
+    """Build the reference again that had no scores to compare with, when the evaluation stands by now or something else
+    keeps it from that. A later designation or manual rebuild takes precedence."""
     from . import drift_watch, inspection, store
 
     state = store.metadata(project)[0]
     model = state.get("activeModelId")
     old = state.get(drift_watch.REFERENCE) or {}
-    if not model or old.get("modelId") != model or "orientation_check" not in old.get("notes", []):
+    if not model or old.get("modelId") != model or not waits(old):
         return
     updated = build(inspection.project_request(app, project), project, model)
-    if not updated or "orientation_check" in updated.get("notes", []):
-        return
+    if not updated or CHECKING in updated["notes"] or all(
+            updated.get(key) == old.get(key) for key in ("notes", "evaluationChange")):
+        return   # nothing is settled: another reference would only have every input looked at again
     with store.transaction(project) as fresh:
         if fresh.get("activeModelId") == model and fresh.get(drift_watch.REFERENCE) == old:
             fresh[drift_watch.REFERENCE] = updated

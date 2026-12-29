@@ -591,10 +591,36 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
         return actor
 
     revision = os.getenv("MV_RUNNING_REVISION") or None
+    opening_lock = threading.Lock()
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "version": VERSION, "revision": revision}
+        from backend.api.v2 import pass_stops, unstarted
+
+        # Liveness never depends on the result of a project start. Keep names
+        # private and never open a ledger (it may still be counting).
+        with opening_lock:
+            pending = getattr(core.state, "opening_projects", set())
+            opened = getattr(core.state, "opened_projects", 0)
+            failed = 0
+            for directory in pending.copy():
+                try:
+                    directory.stat()
+                except FileNotFoundError:
+                    pending.discard(directory)
+                    continue
+                except OSError:
+                    failed += 1
+                    continue
+                starting = pass_stops.starting(dict(project_dir=str(directory)))
+                if unstarted.held(directory):
+                    failed += 1
+                elif not starting:
+                    pending.discard(directory)
+                    opened += 1
+            core.state.opened_projects = opened
+            return dict(status="ok", version=VERSION, revision=revision, projectsTotal=opened + len(pending),
+                        projectsOpening=len(pending) - failed, projectsFailed=failed)
 
     @app.post('/api/session/login')
     def login(body: Credentials, request: Request):
@@ -727,7 +753,7 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
                         return account_error(422, "invalid_account", "프로젝트 목록과 개별 역할을 다시 확인하십시오.",
                                              field="projectRoleIndices")
                     roles[reviewed[i]] = role
-        identifier, release = reserve_roles(core, actor, roles)
+        identifier, release = reserve_roles(core, actor, roles, body.username)
         try:
             with core.state.team_access_lock:
                 check_new_user_projects(core, actor, body.projectReview)
