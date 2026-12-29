@@ -157,7 +157,7 @@ test('잘못 고른 양품 이름표를 바로잡으면 놓친 불량의 수를 
   // 짧게 학습한 모델에 자동 불합격 기준이 없으면 장수 대신 전부 재검한다고 말한다. 실패하면 요약의 글이 그대로 남는다.
   await page
     .getByTestId('evaluation-orientation')
-    .getByRole('button', { name: '현재 이름표로 다시 평가' })
+    .getByRole('button', { name: '현재 기준으로 다시 평가' })
     .click();
   await expect(summary).toContainText(
     /시험 (\d+장 중 재검|사진에 양품이 없어)|신규 부품 전부|양품을 가리지 못합니다/,

@@ -118,6 +118,8 @@ function Exchange({
   const sourceName = useMemo(() => selectedFolder(files), [files]);
   const limits = useMemo(() => labelUploadLimits(files), [files]);
   const [folder, setFolder] = useState('');
+  const [folderMark, setFolderMark] = useState<string>();
+  const [folderError, setFolderError] = useState('');
   const [rows, setRows] = useState<MappingRows>({});
   const [report, setReport] = useState<{
     preview: LabelPreview;
@@ -144,12 +146,13 @@ function Exchange({
   const baseline = useRef<LabelPreview | null>(null);
 
   const source: LabelSource | null = folder
-    ? { kind: 'folder', folder }
+    ? { kind: 'folder', folder, folderMark }
     : files.length
       ? { kind: 'upload', files }
       : null;
   const headOption = directionEnabled && hasHeadCorner(format) && headCorner;
   const options: LabelImportOptions = {
+    expectedNormalLabel: project?.normalLabel ?? '',
     format,
     reviewed,
     duplicatePolicy,
@@ -211,8 +214,18 @@ function Exchange({
     }
     clearPreview();
     setFiles(picked);
+    setFolderError('');
     setFolder(serverFolder);
+    setFolderMark(own(folders.data?.inputMarks, serverFolder));
     setEmptyFolder(empty);
+  };
+
+  const onError = (error: unknown) => {
+    if (error instanceof ApiError && error.code === 'folder_changed') {
+      chooseSource([]);
+      setFolderError(error.message);
+      void folders.refetch();
+    }
   };
 
   const runPreview = (change: Partial<LabelImportOptions> = {}) => {
@@ -225,6 +238,7 @@ function Exchange({
     preview.mutate(
       { source, options: asked },
       {
+        onError,
         onSuccess: (p) => {
           setReport({ preview: p, options: asked });
           const different = Boolean(
@@ -262,7 +276,7 @@ function Exchange({
     importer.mutate(
       {
         source,
-        options,
+        options: report.options,
         previewToken: report.preview.previewToken,
         onJob: (id) => {
           jobId.current = id;
@@ -270,6 +284,7 @@ function Exchange({
         signal: abort.current.signal,
       },
       {
+        onError,
         onSuccess: (value) => setResult({ value, late: cancelRef.current }),
       },
     );
@@ -437,6 +452,7 @@ function Exchange({
               {byFolder && format === 'folders' && inputFolders.length > 0 && (
                 <p className="small muted">{O.folderHint}</p>
               )}
+              {folderError && <p role="alert">{folderError}</p>}
               {emptyFolder && <p role="alert">{upload.emptyFolder}</p>}
               {files.length > 0 && (
                 <div className="small row">

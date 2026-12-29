@@ -300,6 +300,9 @@ def test_run_holds_passes_when_the_model_was_not_evaluated_with_the_region(serve
     monkeypatch.setattr(inspection.designation, "pass_criterion",
                         lambda *args, **known: dict(rule="stored_evaluation", facts=None, minimumDefects=30, reason=None,
                                                    certification=dict(met=True, cohort="test", reason=None, notice=None)))
+    # Without a criterion that can be read nothing of a model passes, whatever its region says.
+    monkeypatch.setattr(inspection, "policy_view", lambda *args: dict(
+        reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=False, passCriterion=dict(rule="stored_evaluation")))
     evaluated = {}
     monkeypatch.setattr(inspection_region, "held", lambda project, model_id, state:
                         inspection_region.digest_of(state.get(inspection_region.KEY)) not in evaluated)

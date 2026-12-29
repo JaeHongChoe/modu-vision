@@ -105,6 +105,13 @@ class RejectHolds(BaseModel):
     pictures: int
 
 
+class RemovalSummary(BaseModel):
+    name: str
+    photos: int
+    models: int
+    holds: RejectHolds | None
+
+
 class ArtifactEvent(BaseModel):
     endedRejectHolds: RejectHolds | None = None
     action: str
@@ -480,12 +487,19 @@ def deletion_summary(request, project, model_id):
 
 
 @router.delete(PROJECT + "/models/{model_id}", response_model=DeletedModel, openapi_extra=policy("destructive", role="admin"))
-def delete_model(project_id: str, model_id: str, request: Request, cleanupOf: str | None = None):
+def delete_model(project_id: str, model_id: str, request: Request, cleanupOf: str | None = None,
+                 expectedName: str | None = None, expectedNote: str | None = None):
     project = routes._project(request)
     with store.project_lock(project):
         state = routes._approved_state(request, project)
         if cleanupOf is not None:
             verify_cleanup(state["jobs"].get(model_id), cleanupOf)
+        elif entry := state["jobs"].get(model_id):
+            # A blank query value represents an unset name/note. An absent key is a legacy client.
+            if (expectedName is not None and (expectedName or None) != entry.get("displayName")
+                    or expectedNote is not None and (expectedNote or None) != entry.get("note")):
+                raise ApiV2Error(409, "model_removal_changed", "모델 이름이나 메모가 바뀌었으니 다시 확인하십시오.",
+                                 details={"name": entry.get("displayName"), "note": entry.get("note")})
         return remove_model(request,project,model_id)
 
 
@@ -496,10 +510,12 @@ def verify_cleanup(entry, deleted_at):
 
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
-def removal_holds(project_id: str, request: Request, run: str | None = None) -> RejectHolds | None:
-    from .project_removal import ending_holds
+def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
+    from .project_removal import ending_holds, summary
     project = routes._project(request)
     with store.project_lock(project):
+        if includeProject and run is None:
+            return summary(project, store.read_state(project))
         return ending_holds(project, store.metadata(project)[0], run)
 
 
@@ -611,7 +627,8 @@ def deletion_releases(project, jid, state):
 
 @router.delete(PROJECT + "/inspections/{jid}", response_model=ArchivedInspection,
                openapi_extra=policy("destructive", role="admin"))
-def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None):
+def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: str | None = None,
+                      expectedReviewCount: int | None = None):
     project = routes._project(request)
     from . import carried, decision_records, field_evidence, inspection_counts
     if not re.fullmatch("[a-f0-9]{32}", jid):
@@ -639,6 +656,11 @@ def delete_inspection(project_id: str, jid: str, request: Request, cleanupOf: st
                                  details={"count": frozen})
             root = inspection.receipt(project,jid)
             inspection.registered_job(project, jid)
+            if expectedReviewCount is not None:
+                current, _ = inspection._status_at_one_moment(request, project, root)
+                if current["reviewCount"] > expectedReviewCount:
+                    raise ApiV2Error(409, "open_reviews_increased", "남은 재검이 늘었으므로 장수를 다시 확인하십시오.",
+                                     details=dict(reviewCount=current["reviewCount"]))
             inspection_counts.ensure(root)
             from .project_removal import ending_holds
             holds = dict(unidentified=0, fileNames=0, pictures=0)

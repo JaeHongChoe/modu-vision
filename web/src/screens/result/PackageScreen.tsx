@@ -11,6 +11,7 @@ import {
   type Project,
 } from '../../api';
 import { Button, LinkButton } from '../../components/Button';
+import { ProgressBar } from '../../components/ProgressBar';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { PageHeading } from '../../components/PageHeading';
@@ -18,7 +19,7 @@ import { WarningBox } from '../../components/Warning';
 import { anomaly, modelPackage as M, training as T } from '../../messages';
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
 import { ModelInputHold } from './ModelInputHold';
-import { confidencePercent } from '../../domain/num';
+import { ruleLimit } from '../../domain/thresholdText';
 import { modelNumber, recordedModelName } from '../../domain/modelNames';
 import { SupportIds, seesSupportIds } from '../../components/SupportIds';
 import { usePageTitle } from '../../usePageTitle';
@@ -149,9 +150,7 @@ export function PackageScreen({ project }: { project: Project }) {
             <Card pad className="stack" aria-busy="true">
               <div role="status" aria-live="polite" className="stack">
                 <h2>{M.building}</h2>
-                <div className="loading-bar" aria-hidden="true">
-                  <i style={{ width: '40%' }} />
-                </div>
+                <ProgressBar label={M.building} className="loading-bar" />
                 <p className="small muted">{M.buildingNote}</p>
               </div>
               <div>
@@ -218,6 +217,7 @@ export function Ready({
   }, [pkg]);
   const c = pkg.contract;
   const restoration = project.task === 'enhancement';
+  const reading = project.task === 'reading';
   const sorting = c.sorting ?? project.classificationMode === 'sorting';
   const normalChanged =
     !sorting && c.region?.approvalBlockedBy === 'inspection_region_normal_changed';
@@ -313,14 +313,19 @@ export function Ready({
 
           <Card pad className="stack">
             <h2>{M.contractTitle}</h2>
-            <p className="small muted">{M.contractLead}</p>
+            <p className="small muted">{reading ? M.readingContract : M.contractLead}</p>
             <dl className="facts-list" data-testid="package-contract">
               <dt>{M.contractModel}</dt>
               <dd>
                 {recordedModelName(c.modelDisplayName, pkg.modelId)}
                 <span className="muted small"> · {T.modelNumber(modelNumber(pkg.modelId))}</span>
               </dd>
-              {restoration ? (
+              {reading ? (
+                <>
+                  <dt>{M.contractSuspend}</dt>
+                  <dd>{c.suspendOK ? M.contractSuspendYes : M.contractUnknown}</dd>
+                </>
+              ) : restoration ? (
                 <>
                   <dt>{M.restoreInput}</dt>
                   <dd>{M.restoreInputValue}</dd>
@@ -391,16 +396,18 @@ export function Ready({
             <p className="small">
               {restoration
                 ? M.runRestore
-                : sorting
-                  ? M.runSort
-                  : c.automaticRejectHeld
-                    ? M.runHeld
-                    : M.runInspect}
+                : reading
+                  ? M.runReading
+                  : sorting
+                    ? M.runSort
+                    : c.automaticRejectHeld
+                      ? M.runHeld
+                      : M.runInspect}
             </p>
           </Card>
 
           <Card pad className="stack">
-            <h2>{M.licenceTitle}</h2>
+            <h2>{reading ? M.readingLicence : M.licenceTitle}</h2>
             <p className="small">{M.licenceNotice}</p>
             <p className="small muted">
               {c.pretrained === null
@@ -412,7 +419,11 @@ export function Ready({
             {pkg.licence ? (
               <>
                 <p className="small muted">{M.licenceLead}</p>
-                <pre className="licence" tabIndex={0} aria-label={M.licenceTitle}>
+                <pre
+                  className="licence"
+                  tabIndex={0}
+                  aria-label={reading ? M.readingLicence : M.licenceTitle}
+                >
                   {pkg.licence}
                 </pre>
               </>
@@ -440,20 +451,16 @@ function PackageCriteria({
         : fail === value
           ? anomaly.equalBand(format(value))
           : anomaly.band(format(value), fail === null ? null : format(fail));
-    // 두 경계가 같아지거나 0·1로 보일 때는 반올림하지 않는다.
-    const scores = [value, fail].filter((n): n is number => n !== null);
-    const close =
-      value !== null && fail !== null && value !== fail && value.toFixed(4) === fail.toFixed(4);
-    const abbreviated = (n: number) => {
-      const short = Number(n.toFixed(4));
-      return close || short === n || short === 0 || short === 1 ? String(n) : M.approxScore(short);
-    };
+    const pass = value === null ? null : ruleLimit(value, '미만');
+    const reject = fail === null ? null : ruleLimit(fail, '이상');
+    const rounded = pass !== value || reject !== fail;
     return (
       <>
         <dt>{M.contractScore}</dt>
         <dd>
-          {describe(abbreviated)}
-          {scores.some((n) => abbreviated(n) !== String(n)) && (
+          {rounded && pass !== null ? M.anomalyLimits(pass, reject) : describe(String)}
+          {value !== null && ` ${M.metadataLimits}`}
+          {rounded && (
             <Fold summary={M.exactScore}>
               <p className="small">{describe(String)}</p>
             </Fold>
@@ -466,7 +473,9 @@ function PackageCriteria({
     return (
       <>
         <dt>{M.contractPatch}</dt>
-        <dd>{value === null ? M.contractUnknown : M.contractPatchValue(value)}</dd>
+        <dd>
+          {value === null ? M.contractUnknown : M.contractPatchValue(ruleLimit(value, '이상'))}
+        </dd>
       </>
     );
   }
@@ -478,9 +487,10 @@ function PackageCriteria({
           {value === null
             ? M.contractUnknown
             : M.contractLocation(
-                confidencePercent(value),
-                confidencePercent(Math.min(value, Math.max(0.3, value - 0.2))),
+                ruleLimit(value, '이상', true),
+                ruleLimit(Math.min(value, Math.max(0.3, value - 0.2)), '미만', true),
               )}
+          {value !== null && ` ${M.metadataLimits}`}
         </dd>
       </>
     );
@@ -489,14 +499,18 @@ function PackageCriteria({
     <>
       <dt>{M.contractPass}</dt>
       <dd>
-        {value === null ? M.contractUnknown : M.contractThresholdValue(confidencePercent(value))}
+        {value === null
+          ? M.contractUnknown
+          : M.contractThresholdValue(ruleLimit(value, '이상', true))}
       </dd>
       <dt>{M.contractReject}</dt>
       <dd>
         {c.defectThreshold === null
           ? M.contractUnknown
-          : M.contractDefectValue(confidencePercent(c.defectThreshold))}
-        <p className="small muted">{M.contractPassNote}</p>
+          : M.contractDefectValue(ruleLimit(c.defectThreshold, '이상', true))}
+        <p className="small muted">
+          {M.contractPassNote} {M.metadataLimits}
+        </p>
       </dd>
     </>
   );

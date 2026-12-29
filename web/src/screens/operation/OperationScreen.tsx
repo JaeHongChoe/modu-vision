@@ -192,6 +192,12 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
   const lead = canDesignate ? OM.lead : operate ? OM.compareLead : OM.historyLead;
   const field = useApi().field;
   const sheets = useApi().evaluationSheets && judgesQuality(project);
+  const sheet = sheets && (
+    <Link className="btn" to={operatePath(project.id, 'model/evaluation')}>
+      {E.open}
+    </Link>
+  );
+  const inList = models.data?.items.some((item) => item.id === models.data?.activeModelId);
   const held = modelInputBlocked(project);
   const hasModel = hasTrainedModel(project) || !!models.data?.items.length;
   return (
@@ -209,6 +215,7 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
             key={project.id}
             project={project}
             models={models}
+            sheet={sheet}
             catalogue={catalogue.data?.models}
           />
           <section className="stack" aria-labelledby="op-model-others">
@@ -227,11 +234,7 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
                   {C.open}
                 </Link>
               )}
-              {sheets && (
-                <Link className="btn" to={operatePath(project.id, 'model/evaluation')}>
-                  {E.open}
-                </Link>
-              )}
+              {!inList && sheet}
             </div>
           </section>
         </>

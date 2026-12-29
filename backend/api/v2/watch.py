@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 
 class Watch(BaseModel):
+    folderMark: str | None = None
+    copyToMark: str | None = None
     folder: str
     publication: Literal["settled", "rename", "marker"] = "settled"
     quietSeconds: float = Field(default=5, ge=0.1, le=3600)
@@ -493,6 +495,8 @@ def _frame(root, db, name, digest, seen, now, record_skip):
 
 def initialize(db):
     db.executescript("""
+        CREATE TABLE watch_stop(number integer not null);
+        INSERT INTO watch_stop VALUES(0);
         CREATE TABLE watch_state(paused integer not null);
         INSERT INTO watch_state VALUES(0);
         CREATE TABLE arrivals(name text primary key, signature text, due real, attempts integer, done integer, previous_digest text);
@@ -503,11 +507,26 @@ def initialize(db):
     """)
 
 
+def stop_number(db):
+    if not db.execute("select 1 from sqlite_master where name='watch_stop'").fetchone():
+        return 0
+    return db.execute("select number from watch_stop").fetchone()[0]
+
+
+def record_stop(db):
+    # An older inspection starts at zero. Create the counter in the pause/error transaction.
+    db.execute("create table if not exists watch_stop(number integer not null)")
+    if not db.execute("update watch_stop set number=number+1").rowcount:
+        db.execute("insert into watch_stop values(1)")
+
+
 def ensure_activity(db):
     query = "select 1 from sqlite_master where name='input_activity'"
     if db.execute(query).fetchone():
         return
-    db.execute("begin immediate")
+    own = not db.in_transaction
+    if own:
+        db.execute("begin immediate")
     if not db.execute(query).fetchone():
         db.execute("create table input_activity(last_photo real, resumed real)")
         db.execute("insert into input_activity values(null,null)")
@@ -516,7 +535,8 @@ def ensure_activity(db):
         if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
             db.execute("create table watch_state(paused integer not null)")
             db.execute("insert into watch_state values(0)")
-    db.commit()
+    if own:
+        db.commit()
 
 
 BATCH_MARK = ".batch.ready"

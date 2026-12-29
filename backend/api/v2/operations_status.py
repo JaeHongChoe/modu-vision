@@ -46,6 +46,7 @@ class InputSource(BaseModel):
     lastPhotoAt: str | None
     inputStopped: bool
     expectedIntervalSeconds: int
+    stopNumber: int | None = None
     stopReason: str | None = None
     # 라인은 판정에 답하지만 사진 도착을 기록하지 못했을 때의 안내 (line_keys.unrecorded).
     activityIssue: str | None = None
@@ -563,6 +564,8 @@ def _watch_source(project, root, active, default, now):
     if state not in ("accepted", "running", "interrupted", "failed"):
         return None
     with inspection.connection(root) as db:  # read after the ledger state, as before
+        db.execute("begin")
+        number = watch.stop_number(db)
         spec = stored_values.run_spec(db)
         options = spec.get("watch")
         error = inspection.watch_error(db)
@@ -578,7 +581,7 @@ def _watch_source(project, root, active, default, now):
     row = input_status(root.name, spec["modelId"], active, last, resumed or created,
                        options.get("expectedIntervalSeconds") or default, watch_state, now=now)
     reason = inspection.RESTORED_WATCH if state == "interrupted" else error or "실시간 검사가 중지되었습니다."
-    return dict(row, displayName=spec.get("folder"), stopReason=reason if watch_state == "stopped" else None,
+    return dict(row, displayName=spec.get("folder"), stopNumber=number, stopReason=reason if watch_state == "stopped" else None,
                 canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates, copiesWaiting=copies)
 
 
@@ -607,7 +610,7 @@ def line_sources(project, active, default, needs_label, *, now):
     names = {row[0]: row[5] if line_keys.readable_name(row[5]) else row[0][:8] for row in sources}
     stuck = line_flights.stuck()
     items = []
-    for kid, revoked, armed, last, model, _, error in sources:
+    for kid, revoked, armed, last, model, _, error, number in sources:
         # One evaluation serves every line of the server: while it does not end, none of them works, also a line that has
         # sent nothing since. Its next part would be answered re-check, whatever the line last noted.
         blocked = stuck is not None and (kid == stuck["keyId"] or not revoked)
@@ -624,7 +627,7 @@ def line_sources(project, active, default, needs_label, *, now):
         elif error and not revoked:
             reason = f"{error} 운영 모델을 확인한 뒤 라인 입력을 재개하십시오."
         missed = None if revoked else line_keys.unrecorded.get(kid)
-        items.append(dict(row, displayName=names[kid], stopReason=reason,
+        items.append(dict(row, displayName=names[kid], stopNumber=number, stopReason=reason,
                           activityIssue=UNRECORDED_MESSAGE if missed is not None and missed >= (last or 0.) else None,
                           canResume=bool(error and not revoked and not needs_label and not blocked),
                           inputStopped=not revoked and not error and not needs_label and not blocked
@@ -805,17 +808,21 @@ def acknowledge_pass_copies(project_id: str, request: Request, body: PassCopyAck
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         raise not_found("확인할 사본")
-    with store.transaction(project) as state:
+    with store.project_lock(project):
+        state = store.read_state(project)
         if access.role(state, getattr(request.state, "team_actor", None)) not in ("admin", "manager"):
             raise ApiV2Error(403, "forbidden", access.ACTION_DENIAL["manage"])
         with decision_records.connection(directory) as db:
             db.execute("begin immediate")
             at, cleared = live_copies.acknowledge(db, items, note, inspection.actor(request), removed=body.removed)
-            # The audit record is written with the same lock held; the ledger row keeps the same facts.
-            access.audit(state, request, "pass_copy_acknowledged", note=note,
+        # The ledger committed first. A lost reply or failed project write repeats only the missing audit.
+        if not any(row.get("event") == "pass_copy_acknowledged" and row.get("acknowledgedAt") == at
+                   for row in state.get("accessHistory", [])):
+            access.audit(state, request, "pass_copy_acknowledged", note=note, acknowledgedAt=at,
                          items=[dict(run=run, photoId=pid, **(dict(publication=copy) if copy else {}),
                                      **(dict(finding=finding) if finding else {})) for run, pid, copy, finding in items],
                          **(dict(removedCopies=cleared) if cleared else {}))
+            store.write_state(project, state)
     return PassCopyAcknowledged(acknowledged=len(items), at=at)
 
 
@@ -1020,14 +1027,14 @@ def _queue_rejections(db, project_id, now):
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
-    unavailable = set()
-    current = status(project, now=now, unavailable=unavailable)
-    # An unreadable watch says nothing about the end of its pending copies either.
-    unavailable.update({("copies_not_written", run) for kind, run in unavailable if kind == "watch"})
     # A configured destination already has a delivery ledger. The status screen
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
         return
+    unavailable = set()
+    current = status(project, now=now, unavailable=unavailable)
+    # An unreadable watch says nothing about the end of its pending copies either.
+    unavailable.update({("copies_not_written", run) for kind, run in unavailable if kind == "watch"})
     active = {(kind, row["id"]): (row.get("standing") or row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
     active.update({key: (None, dict(type=kind, project=project["id"], time=timestamp(now), message=message))

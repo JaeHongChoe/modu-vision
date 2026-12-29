@@ -53,12 +53,14 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
     const label =
       current.budget === null
         ? M.calibrating(current.completedPhotos, current.totalPhotos)
-        : M.progress(current.completedPhotos, current.totalPhotos);
+        : current.totalPhotos
+          ? M.progress(current.completedPhotos, current.totalPhotos)
+          : M.starting;
     body = (
       <div className="stack prelabel-row" role="status">
         <p>{current.cancellation.requested ? M.cancelling : label}</p>
         <ProgressBar
-          value={current.totalPhotos ? current.completedPhotos / current.totalPhotos : 0}
+          value={current.totalPhotos ? current.completedPhotos / current.totalPhotos : null}
           label={label}
         />
         <div className="row">

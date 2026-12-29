@@ -579,7 +579,6 @@ def start_job(project, kind, total, target):
                 started=time.time(),
             )
             _jobs[entry["id"]] = entry
-            store_job(project, entry)
 
             def run():
                 try:
@@ -595,7 +594,17 @@ def start_job(project, kind, total, target):
                 # State and stage change together so a poll never sees a finished state with a running stage.
                 entry.update(state=final, stage="finished")
 
-            threading.Thread(target=wrap(run), daemon=True).start()
+            try:
+                store_job(project, entry)
+                threading.Thread(target=wrap(run), daemon=True).start()
+            except Exception as exc:
+                _jobs.pop(entry["id"], None)
+                message = "초안 작업을 시작하지 못했으니 다시 시도하십시오."
+                try:
+                    entry.update(state="failed", stage="finished", error=message)
+                except (OSError, sqlite3.Error):
+                    pass
+                raise ApiV2Error(503, "draft_start_failed", message) from exc
             return job_view(entry)
 
 

@@ -943,6 +943,8 @@ export type CopyRetention = {
 };
 
 export type CopyRetentionChange = {
+  expectedDays?: number | null;
+  expectedDaysSource?: "saved" | "environment" | null;
   password: string;
   days: number | null;
   includeEarlier?: boolean | null;
@@ -1090,6 +1092,7 @@ export type DecisionRecord = {
   verdictTimeUnknown?: boolean | null;
   decisionId: string;
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   time: string;
   project: string;
   source: "api" | "watch" | "run";
@@ -1147,6 +1150,8 @@ export type DecisionSummary = {
   unreadable?: Array<string>;
   uncounted?: number;
   uncountedRecords?: Array<string>;
+  unreadableLines?: Array<string>;
+  unreadableFailed?: Array<string>;
 };
 
 export type DefectBookView = {
@@ -1601,6 +1606,7 @@ export type EnhancementRecipe = {
 };
 
 export type EnhancementSetting = {
+  expectedRecipe?: ResolvedEnhancementRecipe | null;
   recipe: EnhancementRecipe | null;
 };
 
@@ -1767,6 +1773,15 @@ export type ExceptionWithdrawal = {
   releasesWithdrawn?: number;
 };
 
+export type ExcludeSelection = {
+  ids?: Array<string> | null;
+  filter?: PhotoFilter | null;
+  selectionRevision?: string | null;
+  revisions?: {
+    [key: string]: number;
+  } | null;
+};
+
 export type ExcludedPage = {
   total: number;
   items: Array<ExcludedPhoto>;
@@ -1774,6 +1789,7 @@ export type ExcludedPage = {
 };
 
 export type ExcludedPhoto = {
+  revision: number;
   id: string;
   name: string;
   label: string | null;
@@ -1856,7 +1872,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;
@@ -2059,6 +2075,7 @@ export type Flag = {
 
 export type Folder = {
   folder: string;
+  folderMark?: string | null;
   bundleId?: string | null;
 };
 
@@ -2290,6 +2307,9 @@ export type InputIssues = {
   samples: Array<InputIssueSample>;
   excludableCount: number;
   excludableIds: Array<string>;
+  revisions?: {
+    [key: string]: number;
+  } | null;
 };
 
 export type InputSource = {
@@ -2301,6 +2321,7 @@ export type InputSource = {
   lastPhotoAt: string | null;
   inputStopped: boolean;
   expectedIntervalSeconds: number;
+  stopNumber?: number | null;
   stopReason?: string | null;
   activityIssue?: string | null;
   canResume?: boolean;
@@ -2346,6 +2367,12 @@ export type InspectionFallback = {
 };
 
 export type InspectionFolders = {
+  inputMarks: {
+    [key: string]: string;
+  };
+  outputMarks: {
+    [key: string]: string;
+  };
   input: Array<string>;
   inputs?: Array<InspectionInput>;
   output: Array<string>;
@@ -2452,6 +2479,7 @@ export type InspectionPhoto = {
   reason?: string | null;
   reasonCode?: string | null;
   reasonMessage?: string | null;
+  rejectSample?: { [key: string]: unknown } | null;
   passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
   processingError?: string | null;
   closureReason?: string | null;
@@ -2536,6 +2564,7 @@ export type InspectionStatus = {
   policy?: { [key: string]: unknown } | null;
   watch?: { [key: string]: unknown } | null;
   modelSwitches?: Array<InspectionModelSwitch> | null;
+  stopNumber?: number | null;
   stopReason?: string | null;
   queueLength?: number | null;
   waitingForMarker?: number | null;
@@ -2614,6 +2643,8 @@ export type JobResponse = {
 };
 
 export type KeepChange = {
+  expectedCount?: number | null;
+  expectedCountSource?: "saved" | "environment" | null;
   password: string;
   count: number | null;
 };
@@ -2833,9 +2864,11 @@ export type LabelImport = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken?: string | null;
   jobId?: string | null;
   folder?: string | null;
+  folderMark?: string | null;
 };
 
 export type LabelImportResult = {
@@ -2919,6 +2952,11 @@ export type LabelPreview = {
 export type LabelProposal = {
   kind: "label" | "no_defect" | "revise";
   label?: string | null;
+};
+
+export type LabelQualityChange = {
+  agreementThreshold: number;
+  expectedAgreementThreshold?: number | null;
 };
 
 export type LabelQualitySettings = {
@@ -3129,6 +3167,7 @@ export type LicenceReview = {
 
 export type LineAnswer = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3175,6 +3214,7 @@ export type LineConfirmation = {
 
 export type LineConfirmed = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3210,6 +3250,7 @@ export type LineConfirmed = {
 
 export type LineDecision = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -4344,6 +4385,9 @@ export type PhotoFilter = {
 };
 
 export type PhotoIds = {
+  revisions?: {
+    [key: string]: number;
+  } | null;
   ids: Array<string>;
 };
 
@@ -4546,6 +4590,9 @@ export type PhotosDeleted = {
 };
 
 export type PhotosExcluded = {
+  revisions: {
+    [key: string]: number;
+  };
   excluded: Array<string>;
 };
 
@@ -4818,6 +4865,7 @@ export type ProjectListResponse = {
 };
 
 export type ProjectResponse = {
+  inspectionRefusal?: InspectionRefusal | null;
   unlinkedInspections?: number | null;
   blockedModelIds?: Array<string> | null;
   classificationMode?: "sorting" | "inspection" | null;
@@ -4999,6 +5047,8 @@ export type ReadingRegion = {
 export type ReadingRegionDraft_Input = {
   referencePhotoId?: string | null;
   regions?: Array<DraftRegion>;
+  answerRegionIds?: Array<string> | null;
+  checkAnswers?: boolean;
   calibration?: Array<DraftCalibration>;
   detector?: "mobile" | "server";
   recognizer?: "mobile" | "server";
@@ -5009,6 +5059,8 @@ export type ReadingRegionDraft_Input = {
 export type ReadingRegionDraft_Output = {
   referencePhotoId?: string | null;
   regions?: Array<DraftRegion>;
+  answerRegionIds?: Array<string> | null;
+  checkAnswers?: boolean;
   calibration?: Array<DraftCalibration>;
   detector?: "mobile" | "server";
   recognizer?: "mobile" | "server";
@@ -5157,6 +5209,7 @@ export type RegisteredFolder = {
   input: string | null;
   output: string | null;
   outputName?: string | null;
+  outputDirectory?: string | null;
   outputMark?: "confirmed" | "unconfirmed" | "missing" | "other" | null;
   issues?: {
     [key: string]: string;
@@ -5194,6 +5247,13 @@ export type RejectStop = {
   suspendedAt: string | null;
   samples: number | null;
   overturned: number | null;
+};
+
+export type RemovalSummary = {
+  name: string;
+  photos: number;
+  models: number;
+  holds: RejectHolds | null;
 };
 
 export type ReplacedPhoto = {
@@ -6005,9 +6065,11 @@ export type StagedLabelApply = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken: string;
   jobId?: string | null;
   folder?: string | null;
+  folderMark?: string | null;
 };
 
 export type Start = {
@@ -6029,6 +6091,7 @@ export type StartCheck = {
 };
 
 export type StatedDefect = {
+  expectedPixels?: number | null;
   pixels: number | null;
 };
 
@@ -6450,6 +6513,10 @@ export type UnseenCounts = {
   missed: number;
   rejected: number;
   review: number;
+  passed?: number | null;
+  failed?: number | null;
+  toPerson?: number | null;
+  held?: boolean | null;
   bound: string | null;
   missedPlaces?: number | null;
   wrongPlacePhotos?: number | null;
@@ -6646,6 +6713,7 @@ export type UpgradeReference = {
 };
 
 export type UpgradeReferenceChange = {
+  expectedRunId?: string | null;
   runId?: string | null;
 };
 
@@ -6771,6 +6839,8 @@ export type WaitingTruth = {
 };
 
 export type Watch = {
+  folderMark?: string | null;
+  copyToMark?: string | null;
   folder: string;
   publication?: "settled" | "rename" | "marker";
   quietSeconds?: number;
@@ -7219,6 +7289,12 @@ export interface Operations {
     path: {
       project_id: string;
     };
+    query: {
+      expectedName?: string | null;
+      expectedPhotos?: number | null;
+      expectedModels?: number | null;
+      expectedHolds?: string | null;
+    };
     responses: {
       "200": ProjectDeleted;
       "422": HTTPValidationError;
@@ -7241,6 +7317,9 @@ export interface Operations {
       project_id: string;
     };
     body: {
+      expectedName?: string | null;
+      expectedDirectionEnabled?: boolean | null;
+      expectedVariant?: string | null;
       name?: string | null;
       directionEnabled?: boolean;
       variant?: string | null;
@@ -7373,7 +7452,7 @@ export interface Operations {
     };
     query: {
       q?: string;
-      field?: "any" | "part" | "name";
+      field?: "any" | "part" | "name" | "decision";
       defectType?: string | null;
       verdict?: "합격" | "불합격" | "재검" | "건너뜀" | null;
       held?: boolean;
@@ -7458,10 +7537,52 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "DELETE /api/v2/projects/{project_id}/defect-book/classes": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      cls: string;
+      expectedVersion?: number | null;
+    };
+    responses: {
+      "200": DefectBookView;
+      "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      cls: string;
+    };
+    body: DefectClassText;
+    responses: {
+      "200": DefectBookView;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      cls: string;
+    };
+    body: NewDefectReference;
+    responses: {
+      "200": DefectBookView;
+      "422": HTTPValidationError;
+    };
+  };
   "DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}": {
     path: {
       project_id: string;
       cls: string;
+    };
+    query: {
+      expectedVersion?: number | null;
     };
     responses: {
       "200": DefectBookView;
@@ -7790,6 +7911,7 @@ export interface Operations {
     };
     query: {
       jobId?: string | null;
+      expectedNormalLabel?: string | null;
     };
     body: {
       files: Array<Blob>;
@@ -7860,6 +7982,9 @@ export interface Operations {
       project_id: string;
       kid: string;
     };
+    query: {
+      expectedError?: number | null;
+    };
     responses: {
       "200": boolean;
       "422": HTTPValidationError;
@@ -7884,6 +8009,7 @@ export interface Operations {
     };
     query: {
       folder: string;
+      folderMark?: string | null;
     };
     responses: {
       "200": InspectionInputPhotos;
@@ -7931,6 +8057,7 @@ export interface Operations {
     };
     query: {
       cleanupOf?: string | null;
+      expectedReviewCount?: number | null;
     };
     responses: {
       "200": ArchivedInspection;
@@ -8239,6 +8366,9 @@ export interface Operations {
       jid: string;
       action: "pause" | "resume";
     };
+    query: {
+      expectedStop?: number | null;
+    };
     responses: {
       "200": InspectionStatus;
       "422": HTTPValidationError;
@@ -8426,7 +8556,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
-    body: LabelQualitySettings;
+    body: LabelQualityChange;
     responses: {
       "200": LabelQualitySettings;
       "422": HTTPValidationError;
@@ -8732,6 +8862,8 @@ export interface Operations {
     };
     query: {
       cleanupOf?: string | null;
+      expectedName?: string | null;
+      expectedNote?: string | null;
     };
     responses: {
       "200": DeletedModel;
@@ -9509,6 +9641,9 @@ export interface Operations {
     };
     body: {
       ids: Array<string>;
+      revisions?: {
+        [key: string]: number;
+      } | null;
       duplicateChecks?: {
         [key: string]: string;
       } | null;
@@ -9523,7 +9658,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
-    body: PhotoSelection;
+    body: ExcludeSelection;
     responses: {
       "200": PhotosExcluded;
       "422": HTTPValidationError;
@@ -9571,6 +9706,7 @@ export interface Operations {
     };
     body: {
       ids: Array<string>;
+      expectedNormal?: boolean | null;
       reason?: string | null;
       revisions?: {
         [key: string]: number;
@@ -9634,6 +9770,9 @@ export interface Operations {
       project_id: string;
       photo_id: string;
     };
+    query: {
+      revision?: number | null;
+    };
     responses: {
       "200": PhotosDeleted;
       "422": HTTPValidationError;
@@ -9645,6 +9784,7 @@ export interface Operations {
       photo_id: string;
     };
     body: {
+      expectedNormal?: boolean | null;
       reason?: string | null;
       existingLabelOnly?: boolean;
       revision?: number | null;
@@ -9936,9 +10076,10 @@ export interface Operations {
     };
     query: {
       run?: string | null;
+      includeProject?: boolean;
     };
     responses: {
-      "200": RejectHolds | null;
+      "200": RejectHolds | RemovalSummary | null;
       "422": HTTPValidationError;
     };
   };
@@ -10773,6 +10914,9 @@ export interface Operations {
   "POST /api/v2/server/inspection-folders/{identifier}/confirm-output": {
     path: {
       identifier: string;
+    };
+    query: {
+      expectedDirectory?: string | null;
     };
     responses: {
       "200": RegisteredFolder;

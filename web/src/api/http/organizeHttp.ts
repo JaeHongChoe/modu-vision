@@ -161,14 +161,15 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     exclude: (projectId, selection) => http.post(`${base(projectId)}/photos/exclude`, selection),
 
-    restore: (projectId, ids) => http.post(`${base(projectId)}/photos/restore`, { ids }),
+    restore: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/restore`, { ids, revisions }),
 
     listExcluded: (projectId, cursor) =>
       http.get(
         `${base(projectId)}/photos/excluded?limit=60${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       ),
 
-    purgeExcluded: (projectId, ids) =>
-      http.post(`${base(projectId)}/photos/excluded/delete`, { ids }),
+    purgeExcluded: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/excluded/delete`, { ids, revisions }),
   };
 }

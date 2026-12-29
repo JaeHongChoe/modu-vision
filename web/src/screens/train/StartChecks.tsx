@@ -286,16 +286,24 @@ export function PhotoEvaluationNote({
   brief?: boolean;
 }) {
   const sample = usePhotoEvaluationSample(projectId, dataset);
-  return <EvaluationNote sample={sample} brief={brief} />;
+  return <EvaluationNote sample={sample} brief={brief} counting={sample === undefined} />;
 }
 
 export function EvaluationNote({
   sample,
+  counting,
   brief,
 }: {
+  counting?: boolean;
   sample?: EvaluationSample | null;
   brief?: boolean;
 }) {
+  if (counting)
+    return (
+      <p className="small muted" role="status">
+        {C.counting}
+      </p>
+    );
   if (!sample) return null;
   const missing = sample.defects < sample.minimum || sample.good < sample.minimum;
   return (

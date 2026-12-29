@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   AllowedFolderInUse,
   ApiError,
@@ -85,6 +85,20 @@ export function AllowedFolders({ locked, readOnly }: { locked: boolean; readOnly
   const entered = path.trim();
   const canAdd = !disabled && !!entered && entered === path;
 
+  const afterRemoval = useRef<number | null>(null);
+  const table = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    if (afterRemoval.current === null || disabled || list.isFetching) return;
+    const buttons = table.current?.querySelectorAll<HTMLButtonElement>('[data-remove]');
+    const index = afterRemoval.current;
+    afterRemoval.current = null;
+    (
+      buttons?.[index] ??
+      buttons?.[index - 1] ??
+      document.getElementById('allowed-folder-path')
+    )?.focus();
+  }, [disabled, list.isFetching, notice]);
+
   function reset() {
     setNotice(null);
     add.reset();
@@ -118,7 +132,7 @@ export function AllowedFolders({ locked, readOnly }: { locked: boolean; readOnly
       )}
       {rows.length > 0 && (
         <div className="table-scroll">
-          <table className="data-table" aria-labelledby="allowed-folders-title">
+          <table ref={table} className="data-table" aria-labelledby="allowed-folders-title">
             <thead>
               <tr>
                 <th scope="col">{M.colPath}</th>
@@ -184,6 +198,7 @@ export function AllowedFolders({ locked, readOnly }: { locked: boolean; readOnly
                       <Button
                         size="sm"
                         variant="danger"
+                        data-remove=""
                         aria-label={M.removeAria(row.path)}
                         disabled={disabled}
                         onClick={() => {
@@ -305,7 +320,13 @@ export function AllowedFolders({ locked, readOnly }: { locked: boolean; readOnly
         onConfirm={() => {
           const target = removing;
           if (!target?.id || disabled) return;
-          remove.mutate(target.id, { onSuccess: () => setNotice(M.removed(target.path)) });
+          const index = rows.filter((row) => !row.fixed).findIndex((row) => row.id === target.id);
+          remove.mutate(target.id, {
+            onSuccess: () => {
+              afterRemoval.current = index;
+              setNotice(M.removed(target.path));
+            },
+          });
         }}
       />
     </Card>

@@ -57,6 +57,7 @@ class LineAnswer(BaseModel):
     """What a line is told of its request, first and on a resend: nothing that people did on the record
     (``decision_records.for_line``). ``carriedDecision``, ``sourceDecisionChanged`` and ``regionDecisions`` are empty there."""
     fieldAssignment: dict | None = None
+    rejectSample: dict | None = None
     approximatePart: bool | None = None
     # 이 요청 키로 서버가 저장한 부품 번호. 처음 응답과 재전송의 응답에 똑같이 담긴다. 보내지 않았으면 null.
     # 호출한 쪽은 자신이 보낸 번호와 같은지 확인한 뒤에만 합격을 쓴다.
@@ -198,12 +199,12 @@ def prepare_line_model(request, project, model_id):
 
 
 @router.post("/inference-keys/{kid}/resume", response_model=bool, openapi_extra=policy("direct"))
-def resume_inference_key(project_id: str, kid: str, request: Request):
+def resume_inference_key(project_id: str, kid: str, request: Request, expectedError: int | None = None):
     project = routes._project(request)
     folder = request.app.state.project_dir
     # Read before the look at the requests in flight: an error found after this point is newer than what the person
     # who resumes has seen, and stays.
-    seen = line_keys.error_number(folder, kid)
+    seen = line_keys.error_number(folder, kid) if expectedError is None else expectedError
     if line_flights.in_flight(kid):
         raise ApiV2Error(409, "inference_busy", "이 라인 키의 검사가 진행 중입니다. 잠시 후 다시 시도하십시오.")
     state = store.metadata(project)[0]
@@ -222,7 +223,7 @@ def resume_inference_key(project_id: str, kid: str, request: Request):
         _require_line_role(state)
         if inspection.watch_designation(state) != admission:
             raise ApiV2Error(409, "model_not_designated", "확인하는 동안 운영 모델이 바뀌었습니다. 다시 재개하십시오.")
-        if not line_keys.resume(folder, project_id, kid, inspection.actor(request), seen=seen):
+        if not line_keys.resume(folder, project_id, kid, inspection.actor(request), seen=seen, expected=expectedError):
             raise not_found("라인 키")
     return True
 
@@ -804,6 +805,10 @@ def _record_line(project, item, key=None, *, group=None, data=None, part_id=None
             if calibration.hold_reject(held, db, state, item["modelId"]):
                 item.update(verdict="재검", reasons=["reject_suspended"])
                 keep_for_review = True
+        if (not config and commissioning is None and data and not crossed and not role_changed
+                and not rule_changed and not region_changed):
+            from . import reject_samples
+            reject_samples.line(item, db, state, received_at)
         # Non-field models can finish scoring after another model was designated.
         if (state.get("activeModelId") != item["modelId"] and item["verdict"] == "합격"
                 and not item.get("decisionSourceRun")):
@@ -1524,13 +1529,14 @@ def confirmation_basis(item):
 
     ``photo``: the photo the line sent was kept. It is shown, and its bytes are compared with the record
     before a decision is taken. ``part``: no photo was kept, and the record is an automatic answer with
-    its field assignment or a withdrawn pass. The part itself is checked: a reject is recorded as it is, a
+    its field assignment (one that is there in whatever form: a damaged one is no reason to ask nobody) or a withdrawn pass. The part itself is checked: a reject is recorded as it is, a
     pass needs the person's statement and note. The same for a pass that was not handed over. ``None``: nothing a
     person can decide (a request that was never scored, another kind of record). That a photo is stored does not say
     that it was scored: both are asked."""
     if not isinstance(item, dict) or item.get("source") != "api":
         return None
-    answered = any(isinstance(item.get(key), dict) and item[key] for key in ("fieldAssignment", "sourceDecisionChanged"))
+    returned = item.get("sourceDecisionChanged")
+    answered = item.get("fieldAssignment") is not None or isinstance(returned, dict) and bool(returned)
     if item.get("fieldImageAvailable") is True and (answered or item.get("modelVerdict") is not None):
         return "photo"
     if answered or item.get("answerState") in (line_answers.UNCONFIRMED, line_answers.NOT_DELIVERED):
@@ -1539,7 +1545,7 @@ def confirmation_basis(item):
 
 
 # The same rule over the stored records, for the queue (compared with the function above by a test).
-_ANSWERED_SQL = """((json_type(body,'$.fieldAssignment')='object' AND json_extract(body,'$.fieldAssignment')<>'{}')
+_ANSWERED_SQL = """(coalesce(json_type(body,'$.fieldAssignment'),'null')<>'null'
       OR (json_type(body,'$.sourceDecisionChanged')='object' AND json_extract(body,'$.sourceDecisionChanged')<>'{}'))"""
 BASIS_SQL = f"""CASE WHEN json_extract(body,'$.source') IS NOT 'api' THEN NULL
     WHEN json_type(body,'$.fieldImageAvailable')='true'
@@ -1589,7 +1595,11 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
             event.update(event="undo", act=act)
         return event
     second = pending is not None and user != pending.get("actor")
-    if pending is None and previous == verdict and line_answers.refusal(item) is None:
+    # A pass that is held since its sample assignment says nothing: a good ends that (``carried.store_line``), whoever gives it.
+    # Without a kept photo that good is the last word of a pass, whatever a line was told since: there is nothing to say again.
+    said = verdict == "OK" and decision_records.good_without_sample(item)
+    held = decision_records.sample_unreadable(item) and not said
+    if pending is None and previous == verdict and (said or line_answers.refusal(item) is None and not (verdict == "OK" and held)):
         # Said already. A pass that a line was refused since is a re-check now, and is given anew.
         raise ApiV2Error(409, "revision_conflict", "최신 판정을 다시 확인하십시오.")
     if pending is not None and not second and verdict == pending["verdict"]:
@@ -1630,7 +1640,10 @@ def line_action(item, user, verdict, *, percent=0, decision_id=None, checked=Fal
         # for. A record that was drawn once stays drawn, whatever the sampling percentage is now (B4): taking
         # the pass back and passing again is no second draw, and lowering the percentage does not undraw it.
         drawn = any(isinstance(entry, dict) and entry.get("secondCheck") for entry in history)
-        waits = bool(verdict == "OK" and item.get("verdict") != "합격"
+        # One that is held as above, with its photo kept, is a re-check that this pass ends: it is drawn like any other. (Of a
+        # part without a photo nobody can be the second person, and its good makes no pass.)
+        rests = held and confirmation_basis(item) == "photo" and not unreadable
+        waits = bool(verdict == "OK" and (item.get("verdict") != "합격" or rests)
                      and (drawn or (percent and review_claims.second_key("line", decision_id, event["revision"],
                                                                          percent))))
         if waits:

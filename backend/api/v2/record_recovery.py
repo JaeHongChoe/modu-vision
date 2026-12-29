@@ -734,7 +734,9 @@ def _agrees(fact, out, row):
         return False
     word = None if out["needsReview"] else out["decision"] or row.get("verdict")
     human = out["decision"] if out["decision"] in ("OK", "NG") else None
-    return (fact["final"], fact["human"]) == ({"OK": "P", "NG": "F"}.get(word, "R"), human)
+    # Closing without a photo changes the waiting count, not the verdict the ledger remembers.
+    final = "R" if fact["final"] == "H" else fact["final"]
+    return (final, fact["human"]) == ({"OK": "P", "NG": "F"}.get(word, "R"), human)
 
 
 def keys(run, only=None):
@@ -769,12 +771,13 @@ def skip_key(run, number):
 
 
 def free_skip(db, run, number):
-    """The same for the record of a photo that was skipped (``decision_records.skipped_frame``)."""
+    """The same for the record of a photo that was skipped (``decision_records.skipped_frame``). The keys have 12 digits at
+    least and 13 after a restore, so their order as text is not the order of the numbers."""
     if not db.execute("select 1 from mes.decisions where id=?", (skip_key(run, number),)).fetchone():
         return number
-    last, = db.execute("select max(id) from mes.decisions where id>=? and id<?",
-                       (skip_key(run, number), f"{run}-skip-:")).fetchone()
-    return int(last.rpartition("-")[2]) + 1
+    last, = db.execute("select max(cast(substr(id,length(?1)+1) as integer)) from mes.decisions where id>=?1 and id<?1||':'",
+                       (f"{run}-skip-",)).fetchone()
+    return last + 1
 
 
 def lost_rows(db, run, only=None):

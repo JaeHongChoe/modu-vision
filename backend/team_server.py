@@ -103,6 +103,7 @@ class Reauthentication(BaseModel):
 
 
 class UserPatch(BaseModel):
+    expected_display_name: str | None = None
     model_config = ConfigDict(extra="forbid")
     disabled: bool | None = None
     display_name: str | None = None
@@ -573,7 +574,7 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
 
     @app.exception_handler(AccountError)
     async def refused_account(request, error):
-        status = {"unknown_user": 404, "last_administrator": 409, "last_project_owner": 409,
+        status = {"display_name_changed": 409, "unknown_user": 404, "last_administrator": 409, "last_project_owner": 409,
                   "forbidden": 403, "unauthorized": 401, "rate_limited": 429}.get(error.code, 422)
         return account_error(status, error.code, str(error), **error.details)
 
@@ -769,6 +770,7 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
         if body.display_name is None and body.disabled is None:
             return account_error(422, "invalid_account", "변경할 항목을 입력하십시오.")
         updated = accounts.update_user(identifier, actor["id"], disabled=body.disabled,
+                                       **body.model_dump(include={"expected_display_name"}, exclude_unset=True),
                                        display_name=body.display_name, approve_sso=sso is not None,
                                        session_token=request.state.account_session_token,
                                        peer=client_address(request))

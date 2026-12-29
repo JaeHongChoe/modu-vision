@@ -11,7 +11,7 @@ from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, drift_watch, missed_evidence, photo_pages, store
 from backend.tests.stored_answers import classified, found_or_lost, lost_box
 from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
-from backend.tests.test_stored_misses_2026_12_24 import assert_changed_good, change_good
+from backend.tests.test_stored_misses_2026_12_24 import assert_changed_good, change_good, uncounted
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
@@ -1531,7 +1531,7 @@ def test_designation_checks_training_and_current_normal_roles(server, monkeypatc
     preview = api.get(path + "/designation-preview").json()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
-    assert_changed_good(item, preview, page, total)
+    assert_changed_good(item, preview, page, total, earlier=historic)
     refused = api.put(path + "/active", json={"reason": "  "})
     assert refused.status_code == 422 and refused.json()["code"] == "reason_required"
     assert api.get(base).json()["activeModelId"] is None
@@ -1555,7 +1555,7 @@ def test_designation_checks_training_and_current_normal_roles(server, monkeypatc
     monkeypatch.setattr(listed_files, "_readings", OrderedDict())
     pending = api.get(base + "/models").json()["items"][0]
     assert pending["evaluationRequired"]["checking"] is True
-    assert pending["metrics"][split] == dict(total=total, correct=None, failed=None)
+    assert pending["metrics"][split] == uncounted(total, historic)
     listed_files._reader.submit(lambda: None).result(timeout=10)
     item = api.get(base + "/models").json()["items"][0]
     assert item["currentEvaluation"]["id"] == fresh["id"] and item["metrics"]["test"]["missed"] == current
@@ -1570,7 +1570,7 @@ def test_designation_checks_training_and_current_normal_roles(server, monkeypatc
     save_good_label(api, base, None).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
-    assert item["metrics"][split] == dict(total=total, correct=None, failed=None)
+    assert item["metrics"][split] == uncounted(total, historic)
     assert item["evaluationRequired"]["change"] == "good" and item["evaluationRequired"]["photos"] == 0
     assert designation.classification_training(project, store.read_state(project), model,
                                                store.job_entry(project, model))["evaluation"]["missed"] == historic

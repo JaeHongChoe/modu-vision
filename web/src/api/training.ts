@@ -379,7 +379,7 @@ export interface CandidateEstimate {
 export interface AutomaticEstimate {
   estimatedSeconds: number | null;
   /** automaticRuns: 더한 후보의 수 */
-  basis: { automaticRuns: number } | null;
+  basis: { automaticRuns: number; shortest: number; longest: number } | null;
 }
 
 export type { ModelDescription as ModelDescriptionPatch } from './generated';

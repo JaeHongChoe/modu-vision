@@ -1277,3 +1277,87 @@ test('프로젝트 목록을 못 읽은 첫 안내는 역할을 단정하지 않
     await member.close();
   }
 });
+
+test('다른 창에서 표시 이름을 바꾸면 최신 이름과 작성 중인 이름을 함께 보여 준다', async ({
+  page,
+}) => {
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const username = 'trial-' + randomBytes(5).toString('hex');
+  const created = await send(page, '/api/session/users', 'POST', {
+    username,
+    password: 'T1!' + randomBytes(15).toString('hex'),
+  });
+  expect(created.status).toBe(200);
+  await page.goto('/admin/users');
+  const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: username });
+  const input = row.locator('input[name=display_name]');
+  await input.fill('검사 담당');
+  const other = await page.context().newPage();
+  await other.goto('/admin/users');
+  expect(
+    (
+      await send(other, '/api/session/users/' + created.value.id, 'PATCH', {
+        display_name: '검사 책임',
+        expected_display_name: username,
+      })
+    ).status,
+  ).toBe(200);
+  await row.getByRole('button', { name: '이름 저장' }).click();
+  await expect(row.getByRole('alert')).toContainText('표시 이름이 바뀌었으므로');
+  await expect(row.getByRole('rowheader')).toContainText('검사 책임');
+  await expect(input).toHaveValue('검사 담당');
+  await row.getByRole('button', { name: '이름 저장' }).click();
+  await expect(row.getByRole('rowheader')).toContainText('검사 담당');
+  await other.close();
+});
+
+test('입력 전에는 새로 읽은 표시 이름을 따르고 입력 중에는 처음 본 이름으로 저장을 요청한다', async ({
+  page,
+}) => {
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const username = 'trial-' + randomBytes(5).toString('hex');
+  const created = await send(page, '/api/session/users', 'POST', {
+    username,
+    password: 'T1!' + randomBytes(15).toString('hex'),
+  });
+  expect(created.status).toBe(200);
+  await page.goto('/admin/users');
+  const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: username });
+  const input = row.locator('input[name=display_name]');
+  await expect(input).toHaveValue(username);
+  const other = await page.context().newPage();
+  await other.goto('/admin/users');
+  const path = '/api/session/users/' + created.value.id;
+  const rename = async (before: string, after: string) => {
+    const result = await send(other, path, 'PATCH', {
+      display_name: after,
+      expected_display_name: before,
+    });
+    expect(result.status).toBe(200);
+    await page.getByRole('button', { name: '목록 새로 고침' }).click();
+    await expect(row.getByRole('rowheader')).toContainText(after);
+  };
+  const save = async () => {
+    const response = page.waitForResponse(
+      (r) => r.url().endsWith(path) && r.request().method() === 'PATCH',
+    );
+    await row.getByRole('button', { name: '이름 저장' }).click();
+    return response;
+  };
+  await rename(username, '검사 책임');
+  await expect(input).toHaveValue('검사 책임');
+  expect((await save()).status()).toBe(200);
+  await expect(input).toBeEnabled();
+  await expect(row.getByRole('rowheader')).toContainText('검사 책임');
+  await input.fill('검사 담당');
+  await rename('검사 책임', '현장 책임');
+  await expect(input).toHaveValue('검사 담당');
+  expect((await save()).status()).toBe(409);
+  await expect(row.getByRole('alert')).toContainText('표시 이름이 바뀌었으므로');
+  await expect(input).toHaveValue('검사 담당');
+  expect((await save()).status()).toBe(200);
+  await expect(row.getByRole('rowheader')).toContainText('검사 담당');
+  await other.close();
+});

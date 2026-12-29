@@ -54,7 +54,10 @@ def test_sorting_folder_recovery_and_copy(server, sorting_folders, monkeypatch, 
     tmp_path = sorting_folders
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(tmp_path / "folders.json"))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(sorting_folders))
-    assert api.get(base + "/inspection-folders").json() == {
+    choices = api.get(base + "/inspection-folders").json()
+    assert set(choices.pop("inputMarks")) == {"camera"}
+    assert set(choices.pop("outputMarks")) == {"out"}
+    assert choices == {
         "input": ["camera"],
         "inputs": [dict(name="camera", path=str(tmp_path / "input"), unreadable=False, training=False, output=False)],
         "output": ["out"],

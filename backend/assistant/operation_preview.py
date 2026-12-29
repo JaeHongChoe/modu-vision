@@ -185,6 +185,8 @@ def _run(project, user, name, target, state):
     # The stored display name uses server time. Also send the original timestamp to match the inspection screen.
     info = {key: status[key] for key in ("displayName", "createdAt", "folder", "modelId", "policyRevision", "state")}
     info.update(watch=bool(watch), archived=bool(archive), trial=bool(status.get("trial")))
+    if name == "watch_control" and target["action"] == "resume":
+        info.update(stopNumber=status["stopNumber"], stopReason=status.get("stopReason"))
     if watch and watch.get("copyTo"):
         _require(_readable(watch["copyTo"]))
         info["copyTo"] = watch["copyTo"]

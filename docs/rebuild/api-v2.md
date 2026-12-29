@@ -862,7 +862,7 @@ URL의 모델 자리에 `operating`을 사용하면 서버가 현재 운영 모�
 
 서버 관리자나 프로젝트 담당자가 `PUT /projects/{p}/decision-webhook`에 HTTPS 수신 주소를 `url`로 보내면 `{enabled:true,secret}`를 반환합니다. `url`이 null이면 통보를 끕니다. 설정을 저장하면 이전 암호와 최근 전송 시도 기록, 대기 중인 결정·수정과 시험 통보를 지웁니다. 아직 전송하지 못한 운영 알림은 남아 다음 수신 주소로 전달될 수 있습니다. 도우미로 주소만 바꾸면 기존 서명 암호를 유지합니다.
 
-수신 서버는 `X-Modu-Timestamp`와 `X-Modu-Delivery-Id`를 각각 ASCII로 읽고 두 값과 JSON 원문 바이트를 마침표(.)로 연결합니다. 서명 암호로 HMAC-SHA256을 계산해 16진 문자열을 `X-Modu-Signature-V2`와 비교합니다. 기존 `X-Modu-Signature`는 JSON 원문 바이트만 서명하므로 시각과 전송 번호를 확인할 수 없습니다. 수신 시각의 허용 범위와 중복 여부를 확인하고 결정·수정 통보에서는 `decisionId`마다 `noticeRevision`이 가장 큰 통보만 따르십시오. [수신 확인과 재전송 기준](../manual/administrator.md#결정-통보)을 따르십시오.
+수신 서버는 `X-Modu-Timestamp`와 `X-Modu-Delivery-Id`를 각각 ASCII로 읽고 두 값과 JSON 원문 바이트를 마침표(.)로 연결합니다. 서명 암호로 HMAC-SHA256을 계산해 16진 문자열을 `X-Modu-Signature-V2`와 비교합니다. 기존 `X-Modu-Signature`는 JSON 원문 바이트만 서명하므로 시각과 전송 번호를 확인할 수 없습니다. 수신 시각의 허용 범위와 중복 여부를 확인하고 결정·수정 통보에서는 `decisionId`마다 `noticeRevision`이 가장 큰 통보만 따르십시오. [수신 확인과 재전송 기준](../manual/administrator.md#통보웹훅)을 따르십시오.
 
 같은 권한으로 `GET /projects/{p}/decision-webhook`을 호출하면 `{enabled,configuredBy,url,pendingCount,failedCount,attempts}`를 반환합니다. `attempts`에는 최근 시도부터 최대 20건의 `deliveryId, type, attemptedAt, attempt, status, error`가 있습니다. `type`은 `decision`(결정·수정), `test`(시험 통보) 또는 운영 알림의 종류입니다. 이전에 종류를 기록하지 않았거나 종류를 알 수 없으면 null입니다. 전송 본문에는 이 구분을 추가하지 않습니다. HTTP 응답이 없으면 `status`는 null이고 `error`는 시간 초과, 연결 또는 주소 확인의 실패 사유입니다. 2xx 이외의 응답은 `http_error`입니다. 보내지 않고 대기열에서 내린 결정 통보도 `status` null로 남습니다. `superseded`는 같은 `decisionId`의 더 새 통보로 대신한 것이고, `record_missing`은 결정 기록이 없어 합격으로 통보할 근거가 없는 것입니다. `restored_pass_held`는 복원한 뒤 사람이 다시 판정하지 않아 보류한 합격입니다.
 

@@ -111,7 +111,7 @@ test('재전송은 같은 경로·번호의 새 시도와 대조하고 최근 �
   await page.clock.install();
   await page.goto('/p/' + id + '/operate');
   const hook = page.getByRole('region', { name: '운영 알림 전송 실패' });
-  const mail = page.getByRole('region', { name: '메일 알림 전송 실패' });
+  const mail = page.getByRole('region', { name: '메일 통보 전송 실패' });
   const zone = process.env.MV_TIMEZONE!;
   for (const box of [hook, mail]) {
     await expect(box).toContainText(/\d\d:\d\d:06 · 10회 시도/);
@@ -227,7 +227,7 @@ test('재전송 거절은 원래 실패를 남기고 새 회차가 실패하면 
   });
   await page.clock.install();
   await page.goto('/p/' + id + '/operate');
-  const card = page.getByRole('region', { name: '메일 알림 전송 실패' });
+  const card = page.getByRole('region', { name: '메일 통보 전송 실패' });
   const retry = card.getByRole('button', { name: '메일 다시 보내기' });
   await retry.click();
   await expect(card.getByRole('alert')).toContainText('메일을 다시 보내도록 접수하지 못했습니다.');
@@ -326,19 +326,19 @@ test('재전송 대기는 새로 고쳐도 전송 번호별로 보이고 중계 
   await expect(hook).not.toContainText('중계 서버');
   state = 'off';
   await readBoth(() => page.clock.fastForward(16_000));
-  await expect(mail).toContainText('메일 알림이 꺼져 있습니다.');
+  await expect(mail).toContainText('메일 통보가 꺼져 있습니다.');
   await expect(retry).toBeDisabled();
   await mail.getByRole('link', { name: '메일 설정 확인' }).click();
   await expect(page).toHaveURL('/admin/line-keys?project=' + id + '#alert-mail-title');
   await expect(page.locator('#alert-mail-title')).toBeFocused();
   state = 'empty';
   await readBoth(() => page.goto('/p/' + id + '/operate'));
-  await expect(mail.getByRole('heading')).toHaveText('메일 알림 전송 불가');
+  await expect(mail.getByRole('heading')).toHaveText('메일 통보 전송 불가');
   await expect(retry).toHaveCount(0);
   await expect(hook).toContainText('자동 불합격 중지 · 전송 번호 52 · 이번 차례 시도 전');
   state = 'waiting';
   await readBoth(() => page.reload());
-  await expect(mail.getByRole('heading')).toHaveText('메일 알림 재전송 대기');
+  await expect(mail.getByRole('heading')).toHaveText('메일 통보 재전송 대기');
   await expect(mail).toContainText('자동 불합격 중지 · 메일 전송 번호 52 · 이번 차례 1회 시도');
   await expect(mail).toContainText('일부 주소만 수락했습니다.');
   await expect(mail).not.toContainText('메일 전송 번호 48');
@@ -483,7 +483,7 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     {
       path: `/p/${id}/operate`,
       endpoints: ['operations-status', 'reject-safety', 'alert-mail/failures'],
-      messages: ['검사 입력 상태와 운영 알림', '자동 불합격 중지 여부', '메일 알림 전송 실패 여부'],
+      messages: ['검사 입력 상태와 운영 알림', '자동 불합격 중지 여부', '메일 통보 전송 실패 여부'],
     },
     { path: '/admin', endpoints: ['admin-summary'], messages: ['관리 요약을 읽지 못했습니다'] },
     { path: '/admin/storage', endpoints: ['backups'], messages: ['불러오지 못했습니다'] },
@@ -634,7 +634,7 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
     for (const message of [
       '자동 불합격 중지 여부',
       '검사 입력 상태와 운영 알림',
-      '메일 알림 전송 실패 여부',
+      '메일 통보 전송 실패 여부',
     ]) {
       await expect(page.getByText(new RegExp(message + '.*확인하는 중'))).toBeVisible();
     }

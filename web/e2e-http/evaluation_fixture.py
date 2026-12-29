@@ -268,6 +268,16 @@ def seed_unread_detector(project_dir, damage):
 if __name__ == "__main__":
     if sys.argv[2] == "normal-roles":
         print(json.dumps(upgrade_normal_roles(sys.argv[1])))
+    elif sys.argv[2] == "operating-segmentation":
+        from backend.tests.test_operating_model import mark_designated
+        pid = seed(sys.argv[1], "segmentation", cohorts=("zero",))["zero"]
+        folder, = Path(sys.argv[1]).glob(f"*-{pid}")
+        project = _load_project_unfenced(folder)
+        path = Path(project["models_dir"]) / MODEL / "segmentation-results.json"
+        path.write_text(json.dumps(evaluation("segmentation", "zero")["photos"]))
+        record_files(project, MODEL)
+        mark_designated(sys.argv[1], pid, MODEL)
+        print(pid)
     elif sys.argv[2] == "no-location":
         print(seed(sys.argv[1], "segmentation", cohorts=("forbidden",))["forbidden"])
     elif sys.argv[2] == "prior-approval":

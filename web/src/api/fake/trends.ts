@@ -288,6 +288,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
           const name = searchText(d.name);
           const field = query.field ?? 'any';
           const ok =
+            (field === 'decision' && d.decisionId === text) ||
             ((field === 'any' || field === 'part') && part.startsWith(text)) ||
             ((field === 'any' || field === 'name') && name.includes(text));
           if (!ok) return false;

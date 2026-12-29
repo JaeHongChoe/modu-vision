@@ -17,6 +17,8 @@ import unicodedata
 
 from backend.contracts.authentication import PermissionDecision
 
+_UNSET = object()
+
 ROLES={'viewer','labeler','trainer','reviewer','owner'}
 ACTIONS={
     'project.read':ROLES, 'membership.change':{'owner'}, 'audit.read':{'owner'},
@@ -622,7 +624,7 @@ class AccountStore:
         return self.update_user(user_id, actor, disabled=disabled, session_token=session_token, peer=peer)
 
     def update_user(self, user_id, actor, *, disabled=None, display_name=None, session_token=None,
-                    approve_sso=False, peer=''):
+                    approve_sso=False, peer='', expected_display_name=_UNSET):
         with self._db() as db:
             action = "account.rename" if disabled is None else "account.disable"
             self._require_admin(db, actor, action, session_token)
@@ -630,6 +632,9 @@ class AccountStore:
             if not row:
                 raise AccountError("unknown_user", "User unavailable", user_id=user_id)
             if display_name is not None:
+                if expected_display_name is not _UNSET and expected_display_name != row["display_name"]:
+                    raise AccountError("display_name_changed", "표시 이름이 바뀌었으므로 현재 이름을 다시 확인하십시오.",
+                                       display_name=row["display_name"])
                 name = validate_display_name(display_name)
                 db.execute("UPDATE users SET display_name=? WHERE id=?", (name, user_id))
                 self._audit(db, actor, "account.rename", None, "allowed", user_id=user_id,

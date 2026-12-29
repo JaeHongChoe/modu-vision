@@ -195,6 +195,8 @@ def confirmed_rows(db, model_id, normal, state, *, revision=None, conflicts=None
             continue
         if verdicts.passed_unproven(item):
             continue  # nothing proves that the photo shows the part the person passed
+        if decision_records.good_without_sample(item):
+            continue  # no further decision could end the conflict, and a good left out loosens no cut-off
         if item.get("sorting") or assignment.get("excluded") or not isinstance(prediction, str) or type(score) not in (int, float):
             continue
         if not 0 <= score <= 1:
@@ -372,19 +374,21 @@ def safety_row(db, model_id):
 def _reject_counts(db, model_id, since):
     """Completed and provisional random draws, each as (count, overturned to good). A line photo that may show another
     part is neither: what a person found on it says nothing certain about the reject (``capture_unproven``)."""
-    from . import verdicts
+    from . import reject_samples, verdicts
     n = k = pending = provisional = 0
-    for verdict, waiting, read in db.execute(f"""select json_extract(body,'$.humanVerdict'),
+    checked = f"""select json_extract(body,'$.humanVerdict'),
             c.check_id is not null and c.agreed_at is null or {UNSUPPORTED_GOOD},
             json_object('humanVerdict',json_extract(body,'$.humanVerdict'),{verdicts.CAPTURE_FIELDS})
             from mes.decisions left join mes.field_checks c on c.check_id=id
-            where json_extract(body,'$.modelId')=? and json_extract(body,'$.fieldAssignment.rejected')=1
+            where json_extract(body,'$.modelId')=? and {_DIRECT}
+            and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0"""
+    for verdict, waiting, read in db.execute(f"""{checked}
+            and json_extract(body,'$.fieldAssignment.rejected')=1
             and json_extract(body,'$.fieldAssignment.withdrawn') IS NOT 1
             and (json_extract(body,'$.fieldAssignment.sampled')=1 or json_extract(body,'$.fieldAssignment.stream')='audit')
-            and json_extract(body,'$.humanVerdict') in ('OK','NG') and {_DIRECT}
-            and json_array_length(coalesce(json_extract(body,'$.overrideHistory'),'[]'))>0
-            and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?""",
-            (model_id, since)):
+            and json_extract(body,'$.humanVerdict') in ('OK','NG')
+            and coalesce(json_extract(body,'$.fieldAssignment.receivedAt'),json_extract(body,'$.fieldAssignment.assignedAt'),0)>=?
+            union all {checked} and {reject_samples.CHECKED} and json_extract(body,'$.rejectSample.receivedAt')>=?""", (model_id, since, model_id, since)):
         if verdicts.capture_unproven(json.loads(read)):
             continue
         if waiting:
@@ -412,11 +416,12 @@ def safety_view(row, n, k):
 
 def refresh_safety(db, item):
     """Re-evaluate reject safety after a decision on a sampled reject; suspend once and raise an alert."""
-    from . import field_evidence
+    from . import field_evidence, reject_samples
 
     assignment = field_evidence.assigned(item)
     model_id = item.get("modelId")
-    if not model_id or not assignment.get("rejected") or not (assignment.get("sampled") or assignment.get("stream") == "audit"):
+    if not model_id or not (reject_samples.drawn(item) or (assignment.get("rejected") and not assignment.get("withdrawn")
+            and (assignment.get("sampled") or assignment.get("stream") == "audit"))):
         return None
     return refresh_model_safety(db, model_id, item)
 

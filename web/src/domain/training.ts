@@ -453,8 +453,12 @@ export function differenceFrom(value: number | null, base: number | null): numbe
 }
 
 /** 재검이 비교한 사진의 몇 %인가 (미검이 적어도 전부 재검일 수 있다) */
-export const reviewShare = (review: number, total: number): number =>
-  total > 0 ? Math.min(100, Math.max(0, Math.round((review / total) * 100))) : 0;
+export const reviewShare = (review: number, total: number): number | string => {
+  if (total <= 0 || review <= 0) return 0;
+  if (review >= total) return 100;
+  const rounded = Math.round((review / total) * 100);
+  return rounded === 0 ? '1% 미만' : rounded === 100 ? '99% 초과' : rounded;
+};
 
 type ComparisonInput = Pick<
   ModelListItem,

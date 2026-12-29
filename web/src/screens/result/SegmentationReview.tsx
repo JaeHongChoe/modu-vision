@@ -40,6 +40,7 @@ import {
   groupSegmentationPhotos,
   hasDetectedRegion,
   independentCounts,
+  missedAreas,
   validationGoodOnly,
   percent,
   segmentationPreview,
@@ -47,7 +48,7 @@ import {
   suspensionOf,
   type SegmentationGroup,
 } from '../../domain/segmentation';
-import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
+import { ruleLimit, scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
 import { app, common, result, segResult as M, server, verdictWord } from '../../messages';
@@ -778,10 +779,8 @@ function PhotoFacts({ p }: { p: SegmentationPhoto }) {
           {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
         </p>
       )}
-      {(p.missedRegions.length > 0 || p.falseRegions.length > 0) && (
-        <p className="small muted">
-          {M.regionCounts(p.missedRegions.length, p.falseRegions.length)}
-        </p>
+      {(missedAreas(p) > 0 || p.falseRegions.length > 0) && (
+        <p className="small muted">{M.regionCounts(missedAreas(p), p.falseRegions.length)}</p>
       )}
     </div>
   );
@@ -920,7 +919,7 @@ function CompareControls({
 function PolicyCard({ project, facts }: { project: Project; facts: SegmentationResults }) {
   const toast = useToast();
   const save = useReviewThreshold(project.id, project.settingsRevision, {
-    saved: () => toast(M.policySaved),
+    saved: (_, refusal) => toast(refusal ? `${M.policySaved} ${refusal}` : M.policySaved),
     failed: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
   });
   const [confirm, setConfirm] = useState(false);
@@ -970,7 +969,11 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
         </div>
       </label>
       <p className="small" aria-live="polite">
-        {M.policyBar(`${draft}%`, `${percent(reviewFloor(t))}%`)}
+        {M.policyBar(
+          `${draft}%`,
+          `${ruleLimit(reviewFloor(t), '이상', true)}%`,
+          `${ruleLimit(reviewFloor(t), '미만', true)}%`,
+        )}
       </p>
       <p className="small muted">{M.policyHeld}</p>
       <p className="small" aria-live="polite">

@@ -1,3 +1,5 @@
+import { ruleLimit } from '../../domain/thresholdText';
+import { modelPackage } from '../../messages';
 import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { JudgeError } from './JudgeError';
 import { useNamedModel, useResultModel } from './useResultModel';
@@ -758,6 +760,11 @@ function ThresholdCard({
       return current === auto
         ? M.thresholdAuto(format(current))
         : M.thresholdManual(format(current), format(auto));
+    if (format !== String && rounded)
+      return modelPackage.anomalyLimits(
+        ruleLimit(current, '미만'),
+        facts.failThreshold == null ? null : ruleLimit(facts.failThreshold, '이상'),
+      );
     return current === facts.failThreshold
       ? M.equalBand(format(current))
       : M.band(format(current), facts.failThreshold == null ? null : format(facts.failThreshold));

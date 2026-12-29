@@ -630,7 +630,9 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(verdict).toHaveText(unsure ? '재검' : `분류 · ${prediction}`);
   await expect(review).toContainText(`모델 예측 · 분류 · ${prediction}`);
   await expect(review.getByRole('button', { name: '종류 확정 · 갑' })).toContainText('분류 · 갑');
+  await review.getByText('확인 단축키 보기').click();
   await expect(review.getByText(/1–2 종류로 확정/)).toBeVisible();
+  await review.getByText('확인 단축키 보기').click();
   await expect(review.getByText(/100%여도 틀릴 수 있습니다/)).toBeVisible();
   // 원본 픽셀 확인과 사진 이동을 마쳐도 아직 확정 가능 시간이 되지 않았을 수 있다.
   await confirmKey(page, '1');
@@ -660,7 +662,15 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '넓은.png · 1회 수정 이력 보기' }).click();
   await expect(editLog.getByRole('listitem')).toContainText('분류 · 갑 확정');
+  const openPhoto = editLog.getByRole('button', { name: '검사 사진 보기' });
+  await openPhoto.click();
+  const viewer = page.getByRole('dialog', { name: '넓은.png' });
+  await expect(viewer.locator('.lb-title')).toContainText('넓은.png');
   await page.keyboard.press('Escape');
+  await expect(viewer).toBeHidden();
+  await expect(openPhoto).toBeFocused();
+  await editLog.getByRole('button', { name: '수정 이력 닫기' }).click();
+  await expect(editLog).toBeHidden();
   await page.getByRole('searchbox', { name: '검색어' }).fill('넓은');
   await page.getByRole('button', { name: '검색', exact: true }).click();
   await expect(page.locator('table.decision-table tbody tr')).toHaveCount(1);
@@ -757,7 +767,7 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   await expect(failures).toHaveCount(0);
   await expect(dialog.getByTestId('designation-region')).toHaveCount(0);
   await expect(dialog.getByTestId('designation-daily')).toContainText('운영 검사 예상');
-  await expect(dialog).not.toContainText('비교 묶음이 다릅니다.');
+  await expect(dialog).not.toContainText('사진이나 이름표 구성이 다릅니다.');
   await expect(dialog).not.toContainText('재검 예상량을 계산하지 못했습니다');
   await expect(verdict).toContainText('새 부품의 양품·불량 판정을 확인');
   await dialog.getByRole('button', { name: '취소' }).click();
@@ -1046,9 +1056,7 @@ test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지�
   const models = page.locator('main');
   const compare = models.getByRole('checkbox', { name: /비교에 넣기/ });
   await expect(compare).toHaveCount(2);
-  await expect(
-    models.getByText('비교 묶음이 같은 모델이 없습니다.', { exact: true }),
-  ).toBeVisible();
+  await expect(models.getByText('기호가 같은 모델이 없습니다.', { exact: true })).toBeVisible();
   await expect(models.getByText(/모델을 2~5개/)).toHaveCount(0);
   await expect(models.getByText('묶음 A', { exact: true })).toBeVisible();
   await expect(models.getByText('묶음 B', { exact: true })).toBeVisible();
@@ -1060,7 +1068,9 @@ test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지�
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('columnheader', { name: '지금 운영 모델' })).toBeVisible();
   await expect(
-    dialog.getByText('비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.'),
+    dialog.getByText(
+      '사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    ),
   ).toBeVisible();
   await dialog.getByRole('button', { name: '취소' }).click();
   expect((await api<{ activeModelId: string }>(path)).activeModelId).toBe(first);

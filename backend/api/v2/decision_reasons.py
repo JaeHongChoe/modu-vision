@@ -116,6 +116,11 @@ MESSAGES = {
 # ``record_unmatched`` in the list of what to confirm, where the cause is known to be the sample assignment (J3-12).
 SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구분을 해석할 수 없어 합격으로 두지 않습니다. "
                      "다른 사람의 확인으로는 풀리지 않으므로 사진을 다시 판정해야 합니다.")
+# The same on a line record that waits for a person, and after a person's good on a part whose photo was not kept: that good
+# is stored and never becomes a pass (R88, ``waiting_records.GOOD_WITHOUT_SAMPLE``).
+LINE_SAMPLE_UNREADABLE = ("라인에 합격으로 답했지만 판정 기록의 일부를 읽을 수 없어 재검으로 둡니다. "
+                          "사진이나 부품을 확인하고 다시 판정하십시오.")
+GOOD_WITHOUT_SAMPLE = "부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 합격으로 내보내지 않습니다."
 
 
 # A photo the model called good, by a model that never derives a pass cutoff (verdict.NO_CUTOFF_FAMILY). The code of the
@@ -145,6 +150,8 @@ def reason_message(code, assignment=None, judged=None):
     if reason := never_opens(code, judged):
         return NEVER_OPENS[reason]
     # Use the draw recorded for this photo, even if today's settings differ.
+    if code == "reject_sample" and assignment is None:
+        assignment = (judged or {}).get("rejectSample")
     if isinstance(assignment, dict) and assignment.get("percent") == 100:
         if code == "reject_sample":
             return "확인 비율이 100%여서 모델이 불합격으로 본 사진을 모두 사람이 확인합니다."

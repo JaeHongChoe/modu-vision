@@ -158,7 +158,7 @@ def test_a_restored_project_holds_its_notices_until_a_receiver_is_registered(two
         while len(receiver) < 3 and time.monotonic() < deadline:
             decision_records.deliver(store_of(root, pid))
         assert [body["decisionId"] for _, body in receiver] == ["before", "one", "two"]
-        assert [body["time"] for _, body in receiver][1:] == ["2026-06-04T09:00:00+09:00", "2026-06-04T09:05:00+09:00"]
+        assert [body["time"] for _, body in receiver][1:] == ["2026-06-04T00:00:00+00:00", "2026-06-04T00:05:00+00:00"]
         assert [number for number, _ in receiver][1:] == [number for number, _ in rows][1:]
         # The one that waited in the backup can have been delivered since: it says so again under a number of its own.
         assert receiver[0][0] not in known and receiver[0][0] > rows[-1][0]

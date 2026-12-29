@@ -52,10 +52,11 @@ def minimum_box(points, directed=False):
     return RotatedBox(cx=cx, cy=cy, width=w, height=h, angle=angle, direction=direction)
 
 
-def mask_box(mask):
+def mask_box(mask, left=0):
+    """``left``: the column of the photo that the first column of ``mask`` is."""
     # Pixels cover unit squares. Use boundary vertices instead of pixel centres.
     contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    points = np.concatenate(contours).reshape(-1, 2)
+    points = np.concatenate(contours).reshape(-1, 2) + (left, 0)
     return minimum_box(np.concatenate([points + offset for offset in ((0,0),(1,0),(1,1),(0,1))]))
 
 

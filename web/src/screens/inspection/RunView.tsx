@@ -185,6 +185,7 @@ function Run({
   const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
+  const summary = useRef<HTMLDivElement>(null);
   const files = useRef<HTMLDetailsElement>(null);
   const previousDefault = useRef(preferred);
   const filter = selectedFilter ?? (review === null ? preferred : previousDefault.current);
@@ -371,7 +372,10 @@ function Run({
             )}
           </div>
           {!receiving && (
-            <ProgressBar value={run.total ? run.processed / run.total : 0} label={M.progressAria} />
+            <ProgressBar
+              value={run.total ? run.processed / run.total : null}
+              label={M.progressAria}
+            />
           )}
           {active && !receiving && run.pace && !waits && (
             <p className="small muted" data-testid="inspection-pace">
@@ -405,7 +409,7 @@ function Run({
 
       {!failedIntake && !receiving && (
         <>
-          <div className="run-summary">
+          <div className="run-summary" ref={summary} tabIndex={-1} id="run-summary">
             <Summary run={run} unprocessed={unprocessed} />
             <Button
               size="sm"
@@ -625,6 +629,18 @@ function Run({
         <div className="body stack" {...filesFold.body}>
           <RunLifecycle projectId={project.id} run={run} />
           <Outputs project={project} run={run} />
+          {!failedIntake && !receiving && (
+            <a
+              href="#run-summary"
+              onClick={(event) => {
+                event.preventDefault();
+                summary.current?.focus({ preventScroll: true });
+                summary.current?.scrollIntoView({ block: 'center' });
+              }}
+            >
+              {pendingStart || watching ? RS.backToReview : RS.backToCounts}
+            </a>
+          )}
         </div>
       </details>
     </section>
@@ -728,6 +744,8 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
             shape: 'recheck',
           },
         ];
+  if (run.handledCount)
+    tiles.push({ key: 'handled', label: RF.handled.count, value: run.handledCount, cls: 'n' });
   if (unprocessed > 0)
     tiles.push({
       key: 'unprocessed',
@@ -1296,7 +1314,12 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const folders = useInspectionFolders(project.id);
   const copy = useCopyInspection(project.id, run.id);
   const outputs = folders.data?.output ?? [];
-  const { chosen: target, select: setDest, missing } = useFolderChoice(outputs);
+  const {
+    chosen: target,
+    mark,
+    select: setDest,
+    missing,
+  } = useFolderChoice(outputs, true, folders.data?.outputMarks);
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
@@ -1366,7 +1389,19 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
               folders.isError ||
               copyError?.code === 'not_found'
             }
-            onClick={() => copy.mutate(target)}
+            onClick={() =>
+              copy.mutate(
+                { folder: target, mark },
+                {
+                  onError: (error) => {
+                    if (error instanceof ApiError && error.code === 'folder_changed') {
+                      setDest('');
+                      void folders.refetch();
+                    }
+                  },
+                },
+              )
+            }
           >
             {copy.isPending ? M.copying : M.copyAction}
           </Button>

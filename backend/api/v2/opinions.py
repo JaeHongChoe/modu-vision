@@ -165,7 +165,10 @@ def kept(record):
 
 def own_words(record):
     """Did anybody answer this very record, its photo or one of its regions? (Whatever they said, also when it was taken
-    back.) Otherwise the record says at most what an earlier record's decision says."""
+    back.) Otherwise the record says at most what an earlier record's decision says. Answers in a form that no version
+    wrote are somebody's all the same: whether they leave a miss is for the reading of the record to say."""
+    if not isinstance(record.get("regionHistory"), list) and not isinstance(record.get("regionDecisions") or [], list):
+        return True
     return bool(record.get("overrideHistory") or _region_answers(record))
 
 

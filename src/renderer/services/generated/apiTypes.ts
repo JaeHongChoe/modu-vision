@@ -1010,6 +1010,8 @@ export type CopyRetention = {
 };
 
 export type CopyRetentionChange = {
+  expectedDays?: number | null;
+  expectedDaysSource?: "saved" | "environment" | null;
   password: string;
   days: number | null;
   includeEarlier?: boolean | null;
@@ -1200,6 +1202,7 @@ export type DecisionRecord = {
   verdictTimeUnknown?: boolean | null;
   decisionId: string;
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   time: string;
   project: string;
   source: "api" | "watch" | "run";
@@ -1257,6 +1260,8 @@ export type DecisionSummary = {
   unreadable?: Array<string>;
   uncounted?: number;
   uncountedRecords?: Array<string>;
+  unreadableLines?: Array<string>;
+  unreadableFailed?: Array<string>;
 };
 
 export type DefectBookView = {
@@ -1730,6 +1735,7 @@ export type EnhancementRecipe = {
 };
 
 export type EnhancementSetting = {
+  expectedRecipe?: ResolvedEnhancementRecipe | null;
   recipe: EnhancementRecipe | null;
 };
 
@@ -1889,6 +1895,15 @@ export type ExchangeRequest = {
   actor?: string;
 };
 
+export type ExcludeSelection = {
+  ids?: Array<string> | null;
+  filter?: PhotoFilter | null;
+  selectionRevision?: string | null;
+  revisions?: {
+    [key: string]: number;
+  } | null;
+};
+
 export type ExcludedPage = {
   total: number;
   items: Array<ExcludedPhoto>;
@@ -1896,6 +1911,7 @@ export type ExcludedPage = {
 };
 
 export type ExcludedPhoto = {
+  revision: number;
   id: string;
   name: string;
   label: string | null;
@@ -1972,7 +1988,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;
@@ -2357,6 +2373,7 @@ export type FlowchartRunRequest = {
 
 export type Folder = {
   folder: string;
+  folderMark?: string | null;
   bundleId?: string | null;
 };
 
@@ -2638,6 +2655,7 @@ export type InputSource = {
   lastPhotoAt: string | null;
   inputStopped: boolean;
   expectedIntervalSeconds: number;
+  stopNumber?: number | null;
   stopReason?: string | null;
   activityIssue?: string | null;
   canResume?: boolean;
@@ -2683,6 +2701,12 @@ export type InspectionFallback = {
 };
 
 export type InspectionFolders = {
+  inputMarks: {
+    [key: string]: string;
+  };
+  outputMarks: {
+    [key: string]: string;
+  };
   input: Array<string>;
   inputs?: Array<InspectionInput>;
   output: Array<string>;
@@ -2742,6 +2766,8 @@ export type InspectionTime = {
 };
 
 export type KeepChange = {
+  expectedCount?: number | null;
+  expectedCountSource?: "saved" | "environment" | null;
   password: string;
   count: number | null;
 };
@@ -2972,9 +2998,11 @@ export type LabelImport = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken?: string | null;
   jobId?: string | null;
   folder?: string | null;
+  folderMark?: string | null;
 };
 
 export type LabelMoveUndone = {
@@ -2987,6 +3015,11 @@ export type LabelMoveUndone = {
 export type LabelProposal = {
   kind: "label" | "no_defect" | "revise";
   label?: string | null;
+};
+
+export type LabelQualityChange = {
+  agreementThreshold: number;
+  expectedAgreementThreshold?: number | null;
 };
 
 export type LabelQualityRequest = {
@@ -3199,6 +3232,7 @@ export type LicenceReview = {
 
 export type LineAnswer = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3245,6 +3279,7 @@ export type LineConfirmation = {
 
 export type LineConfirmed = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3280,6 +3315,7 @@ export type LineConfirmed = {
 
 export type LineDecision = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -4198,6 +4234,9 @@ export type PhotoFilter = {
 };
 
 export type PhotoIds = {
+  revisions?: {
+    [key: string]: number;
+  } | null;
   ids: Array<string>;
 };
 
@@ -4348,6 +4387,9 @@ export type PhotoView = {
 };
 
 export type PhotosExcluded = {
+  revisions: {
+    [key: string]: number;
+  };
   excluded: Array<string>;
 };
 
@@ -4636,6 +4678,8 @@ export type ReadingRegion = {
 export type ReadingRegionDraft_Input = {
   referencePhotoId?: string | null;
   regions?: Array<DraftRegion>;
+  answerRegionIds?: Array<string> | null;
+  checkAnswers?: boolean;
   calibration?: Array<DraftCalibration>;
   detector?: "mobile" | "server";
   recognizer?: "mobile" | "server";
@@ -4646,6 +4690,8 @@ export type ReadingRegionDraft_Input = {
 export type ReadingRegionDraft_Output = {
   referencePhotoId?: string | null;
   regions?: Array<DraftRegion>;
+  answerRegionIds?: Array<string> | null;
+  checkAnswers?: boolean;
   calibration?: Array<DraftCalibration>;
   detector?: "mobile" | "server";
   recognizer?: "mobile" | "server";
@@ -4777,6 +4823,7 @@ export type RegisteredFolder = {
   input: string | null;
   output: string | null;
   outputName?: string | null;
+  outputDirectory?: string | null;
   outputMark?: "confirmed" | "unconfirmed" | "missing" | "other" | null;
   issues?: {
     [key: string]: string;
@@ -5658,9 +5705,11 @@ export type StagedLabelApply = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken: string;
   jobId?: string | null;
   folder?: string | null;
+  folderMark?: string | null;
 };
 
 export type StartBackup = {
@@ -5697,6 +5746,7 @@ export type StartRequest = {
 };
 
 export type StatedDefect = {
+  expectedPixels?: number | null;
   pixels: number | null;
 };
 
@@ -6031,6 +6081,10 @@ export type UnseenCounts = {
   missed: number;
   rejected: number;
   review: number;
+  passed?: number | null;
+  failed?: number | null;
+  toPerson?: number | null;
+  held?: boolean | null;
   bound: string | null;
   missedPlaces?: number | null;
   wrongPlacePhotos?: number | null;
@@ -6234,6 +6288,7 @@ export type UpgradeReference = {
 };
 
 export type UpgradeReferenceChange = {
+  expectedRunId?: string | null;
   runId?: string | null;
 };
 
@@ -6351,6 +6406,8 @@ export type WaitingTruth = {
 };
 
 export type Watch = {
+  folderMark?: string | null;
+  copyToMark?: string | null;
   folder: string;
   publication?: "settled" | "rename" | "marker";
   quietSeconds?: number;
@@ -6718,6 +6775,9 @@ export interface ApiRequestBody {
     reviewThreshold?: number | null;
   };
   "PATCH /api/v2/projects/{project_id}": {
+    expectedName?: string | null;
+    expectedDirectionEnabled?: boolean | null;
+    expectedVariant?: string | null;
     name?: string | null;
     directionEnabled?: boolean;
     variant?: string | null;
@@ -6741,6 +6801,8 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/access/owner": OwnershipTransfer;
   "PUT /api/v2/projects/{project_id}/alert-mail": MailRecipients;
   "PUT /api/v2/projects/{project_id}/decision-webhook": Destination;
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": DefectClassText;
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectClassText;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/drift/thresholds": Thresholds;
@@ -6769,7 +6831,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/label-drafts/similar": SimilarRequest;
   "POST /api/v2/projects/{project_id}/label-imports/apply": StagedLabelApply;
   "POST /api/v2/projects/{project_id}/label-imports/folder": LabelImport;
-  "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualityChange;
   "POST /api/v2/projects/{project_id}/label-requests": LabelRequestInput;
   "POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw": WithdrawInput;
   "PATCH /api/v2/projects/{project_id}/labels": {
@@ -6822,15 +6884,19 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/photo-search": PhotoSearchBody;
   "POST /api/v2/projects/{project_id}/photos/delete": {
     ids: Array<string>;
+    revisions?: {
+      [key: string]: number;
+    } | null;
     duplicateChecks?: {
       [key: string]: string;
     } | null;
     resolveDuplicate?: boolean;
   };
-  "POST /api/v2/projects/{project_id}/photos/exclude": PhotoSelection;
+  "POST /api/v2/projects/{project_id}/photos/exclude": ExcludeSelection;
   "POST /api/v2/projects/{project_id}/photos/excluded/delete": PhotoIds;
   "POST /api/v2/projects/{project_id}/photos/move": {
     ids: Array<string>;
+    expectedNormal?: boolean | null;
     reason?: string | null;
     revisions?: {
       [key: string]: number;
@@ -6840,6 +6906,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/photos/move/undo": UndoLabelMove;
   "POST /api/v2/projects/{project_id}/photos/restore": PhotoIds;
   "PATCH /api/v2/projects/{project_id}/photos/{photo_id}": {
+    expectedNormal?: boolean | null;
     reason?: string | null;
     existingLabelOnly?: boolean;
     revision?: number | null;
@@ -7135,6 +7202,9 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/decision-webhook": WebhookConfigured;
   "POST /api/v2/projects/{project_id}/decision-webhook/test": DeliveryQueued;
   "GET /api/v2/projects/{project_id}/defect-book": DefectBookView;
+  "DELETE /api/v2/projects/{project_id}/defect-book/classes": DefectBookView;
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": DefectBookView;
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": DefectBookView;
   "DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectBookView;
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectBookView;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": DefectBookView;

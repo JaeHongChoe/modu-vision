@@ -194,7 +194,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   await expect(page).toHaveURL(/\/train$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('학습 시작');
   const chosen = await pickStrength(page, '빠르게');
-  await expect(page.locator('.recap')).not.toContainText('예상 시간');
+  await expect(page.locator('.recap')).not.toContainText('예상 시간 · 후보');
   await confirmScratchStart(page);
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/모델 학습 중|학습 완료/);

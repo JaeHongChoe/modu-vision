@@ -138,9 +138,10 @@ export const operation = {
     colItem: '항목',
     colCandidate: '새 운영 모델',
     colCurrent: '지금 운영 모델',
-    differentGroup: '비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    differentGroup:
+      '사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     unknownGroup:
-      '같은 비교 묶음인지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+      '사진과 이름표 구성이 같은지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     retryCurrent: '지금 운영 모델의 검사 영역 다시 확인',
     rowDefects: '평가 사진의 불량',
     rowMissed: '놓친 불량',
@@ -221,7 +222,7 @@ export const operation = {
           }`,
       ]
         .filter(Boolean)
-        .join(' · ') + '. 현재 이름표로 센 수입니다.',
+        .join(' · ') + '. 지금의 이름표를 기준으로 센 수입니다.',
     fieldResult: ({
       defects,
       missed,
@@ -337,7 +338,7 @@ export const operation = {
   modelMissing: '평가한 모델의 이름을 확인하지 못했습니다. 운영 모델과 같은지 확인하십시오.',
   compareEntry: '학습 모델 비교',
   compareNeedsTwo: '비교하려면 학습을 한 번 더 진행하십시오.',
-  compareNeedsSameSplit: '같은 비교 묶음에 다른 모델이 없습니다.',
+  compareNeedsSameSplit: '같은 기호의 다른 모델이 없습니다.',
   resultOf: {
     operating: (name: string) => `${name}의 결과입니다.`,
     autoSelected: (name: string) =>
@@ -1391,9 +1392,9 @@ export const overview = {
     partialTrial: (n: number) => `읽은 기록 중 비운영 검사 ${ko(n)}장을 제외했습니다.`,
     empty: '오늘 기록된 판정이 없습니다.',
     failed: '오늘 판정을 불러오지 못했습니다.',
-    /** 해석할 수 없는 이력이 있는 기록은 재검으로 세고 번호를 말한다 */
     unreadable: (n: number) =>
-      `판정 이력을 해석할 수 없는 사진 ${ko(n)}장을 재검으로 셌습니다. 검사를 열어 다시 판정하십시오.`,
+      `결정 기록 ${ko(n)}건의 일부를 읽지 못했습니다. 불합격 판정은 불합격으로 셌습니다. 아래 기록을 확인하십시오.`,
+    keptReject: '불합격',
     unreadableList: '판정 이력을 해석할 수 없는 사진의 결정 번호',
     /** 판정, 시각이나 번호를 확인할 수 없는 기록은 어느 수에도 넣지 않는다 */
     uncounted: (n: number) =>

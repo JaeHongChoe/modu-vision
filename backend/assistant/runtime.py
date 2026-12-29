@@ -101,7 +101,7 @@ TITLES = dict(
     get_job="작업 상태 확인",
     cancel_job="작업 중지",
     start_watch="실시간 검사 시작", watch_control="실시간 검사 일시 정지·다시 시작",
-    revoke_inference_key="생산 라인 API 키 회수", decisions="생산 판정 기록 조회",
+    revoke_inference_key="생산 라인 키 회수", decisions="생산 판정 기록 조회",
     operation_day="서버의 검사 날짜 확인", decision_summary="하루 판정 집계 조회",
     inspection_folders="등록 폴더 확인", inspect_uploaded="첨부 사진 검사",
     inspect_folder="등록 폴더 검사", list_inspections="검사 목록 확인",
@@ -119,7 +119,7 @@ TITLES = dict(
     model_photo="학습 당시 사진 보기",
     model_evaluations="추가 평가 이력 확인",
     missed_evaluation_photos="다시 평가한 사진의 놓친 불량과 오분류 확인",
-    reevaluate="현재 이름표로 다시 평가",
+    reevaluate="현재 기준으로 다시 평가",
     create_model_report="모델 결과 보고서 생성",
     create_inspection_report="현장 검사 보고서 생성",
     report_status="보고서 생성 상태 확인",
@@ -148,10 +148,10 @@ TITLES = dict(
     get_gpu_settings="GPU 허용 범위와 동시 작업 수 확인",
     server_queue="서버 작업 대기열",
     list_inference_keys="생산 라인 키 목록",
-    webhook_state="결정 통보 상태",
-    alert_mail_state="메일 알림 상태",
+    webhook_state="통보(웹훅) 상태",
+    alert_mail_state="메일 통보 상태",
     inspection_region="검사 영역과 운영 모델의 영역 평가 상태",
-    alert_mail_failures="메일 알림 전송 실패 목록",
+    alert_mail_failures="메일 통보 전송 실패 목록",
     list_registered_folders="서버에 등록된 폴더",
     create_reader="형식 규칙을 갖춘 문자 읽기 모델 생성",
     propose="문자 읽기 영역 제안",
@@ -175,7 +175,7 @@ TITLES = dict(
     project_access="프로젝트 접근 권한 조회",
     set_access="프로젝트 접근 범위 변경",
     assign_role="프로젝트 역할 변경",
-    configure="결정 통보 주소 변경",
+    configure="통보(웹훅) 주소 변경",
     drift_report="현장 데이터 변화 확인",
     drift_watch_status="변화 감지 상태 확인",
     line_response="라인 응답 시간과 과부하 확인",
@@ -270,6 +270,10 @@ class GoodLabelUnread(HTTPException):
     """The good label stays. The sentence of the route says which evaluation is not read yet and what to do about it."""
 
 
+class InspectionRefused(HTTPException):
+    """The inspection route has refused the operating model at the saved threshold."""
+
+
 def server_message(response):
     try:
         message = response.json().get("message")
@@ -294,7 +298,7 @@ KEY_UNAVAILABLE = "이 프로젝트에서 회수할 수 있는 키를 찾지 못
 KEY_UNKNOWN = "회수 결과를 확인하지 못했습니다. 다시 요청하기 전에 발급한 키에서 회수 상태를 확인하십시오."
 PROJECT_UNCONFIRMED = "승인한 프로젝트의 상태와 이름을 확인하지 못해 변경하지 않았습니다. 프로젝트를 다시 확인한 뒤 요청하십시오."
 WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니다. 수신 주소와 대기 건수를 확인한 뒤 다시 요청하십시오."
-WEBHOOK_DISABLED = "이 프로젝트의 결정 통보는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
+WEBHOOK_DISABLED = "이 프로젝트의 통보(웹훅)는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
 DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 판정 기록을 다시 조회한 뒤 요청하십시오."
 WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
 WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
@@ -1166,6 +1170,9 @@ class Runtime:
                     item = {"selection_changed": photo_approval.SELECTION, "assignment_changed": photo_approval.RESTORE,
                             "invalid_person": "담당자 권한"}[code]
                     reject(412, photo_approval.changed(item).message)
+            if (name in {"inspect_folder", "inspect_uploaded", "start_watch"} and response.status_code == 409
+                    and response.json().get("code") == "model_may_not_inspect"):
+                raise InspectionRefused(409, server_message(response))
             if name == "patch_project" and response.status_code == 409 and response.json().get("code") == "policy_changed":
                 reject(412, approval_revision.message(["자동 합격 기준"]))
             if name == "accept" and response.status_code in (404, 409, 412):
@@ -1935,6 +1942,10 @@ class Runtime:
             if name == "patch_project" and target.get("normalLabel") is not None:
                 # sensitive_target selected the project's canonical spelling, which is what the route stores.
                 resolved = dict(resolved, body={**resolved["body"], "normalLabel": target["normalLabel"]})
+            if name == "watch_control" and target["action"] == "resume":
+                resolved = dict(resolved, expectedStop=target["inspection"]["stopNumber"])
+            if name == "delete_inspection" and resolved.get("cleanupOf") is None:
+                resolved = dict(resolved, expectedReviewCount=target["inspection"]["reviewCount"])
             args = resolved
             reviewed = approval_values.ReviewedWrite.prepare(name, op["schema"], resolved, target, preview.get("task"),
                                                              r.get("known_defaults"))
@@ -2215,6 +2226,8 @@ class Runtime:
                 extra["reason"] = "label_preview_changed"
             elif status == 409 and detail == INSPECTION_FILES_GONE:
                 extra["reason"] = "inspection_files_missing"
+            elif isinstance(exc, InspectionRefused):
+                extra["reason"] = "model_may_not_inspect"
             elif status == 409 and detail == INSPECTION_MODEL_GONE:
                 extra["reason"] = "inspection_model_missing"
             elif status in (412, 422) and isinstance(detail, str) and detail in job_preview.ERRORS:

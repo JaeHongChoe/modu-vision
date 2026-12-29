@@ -354,3 +354,24 @@ select:not([class]),
 .start-confirm input {
   margin-top: 4px;
 }
+
+/* 완료량을 아직 모르는 작업 */
+:is(.prog, .loading-bar)[role='progressbar']:not([aria-valuenow]) i {
+  width: 32%;
+  animation: progress-sweep 1.4s ease-in-out infinite alternate;
+}
+@keyframes progress-sweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(210%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.prog, .loading-bar)[role='progressbar']:not([aria-valuenow]) i {
+    animation: none;
+    width: 100%;
+    background: repeating-linear-gradient(120deg, var(--accent) 0 5px, transparent 5px 10px);
+  }
+}

@@ -90,6 +90,7 @@ class InputChanges(BaseModel):
 
 
 class ProjectResponse(Extensible):
+    inspectionRefusal: InspectionRefusal | None = None
     unlinkedInspections: int | None = None
     blockedModelIds: list[str] | None = None
     classificationMode: Literal["sorting", "inspection"] | None = None
@@ -229,6 +230,7 @@ class InputIssues(BaseModel):
     samples: list[InputIssueSample]
     excludableCount: int
     excludableIds: list[str]
+    revisions: dict[str, int] | None = None
 
 
 class PhotoCountResponse(BaseModel):
@@ -541,7 +543,7 @@ class ExplanationResponse(BaseModel):
     target: str | None = None
     label: str
     reasonCode: Literal["unsupported_model", "model_missing", "no_prediction", "unreadable", "no_evidence",
-                        "time_limit", "busy", "failed", "second_check", "model_files_changed", "photo_changed",
+                        "time_limit", "busy", "failed", "second_check", "blind_sample", "model_files_changed", "photo_changed",
                         "unrecorded", "answer_changed"] | None = None
     reason: str | None = None
     photoContent: str | None = None

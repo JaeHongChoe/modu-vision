@@ -19,6 +19,7 @@ export function useUpload(
     /** 양품/불량 프로젝트의 지금 이름표 이름 (하위 폴더 없는 폴더를 이름표 없이 가져오는 판단). 그 밖에는 null */
     loneFolderLabels?: () => string[] | null;
     photosOnly?: boolean;
+    expectedNormalLabel?: string;
   } = {},
 ) {
   const api = useApi();
@@ -61,6 +62,7 @@ export function useUpload(
       api
         .importPhotos(projectId, {
           idempotencyKey: key,
+          expectedNormalLabel: opts.current.expectedNormalLabel,
           ...(opts.current.photosOnly ? { photosOnly: true } : {}),
           ...(files ? { files } : {}),
           ...(labelId ? { labelId } : {}),

@@ -237,15 +237,17 @@ def schema(db):
 
 
 def born(db, directory):
-    """In the transaction that makes a ledger. The comparison of a project without judgements and without a ledger writes
-    nothing down, so the ledger that is made later says it here: all its records are this version's, and the next start
-    does not take them for an earlier one's."""
+    """In the transaction that makes a ledger, or completes one with numbers only (``ledger_mark.numbers_only``). The
+    comparison of a project without judgements and without a ledger writes nothing down, so the ledger that is made later
+    says it here: all its records are this version's, and the next start does not take them for an earlier one's."""
     with _guard:
         if str(directory) not in _empty:
             return   # not compared yet, or a ledger that was lost: the comparison reads everything
         _empty.discard(str(directory))
     db.execute("insert or ignore into mes.carry_index values(1,?,1,0,null)", (VERSION,))
     db.execute("insert or ignore into mes.line_single_checked values(1,?,0)", (datetime.now(timezone.utc).isoformat(),))
+    from . import field_reviews
+    field_reviews.born(db)
 
 
 _KEYS = ("run", "pid", "pixels", "name", "decision", "seq", "trial", "sorting", "fingerprint", "disputed")
@@ -2693,6 +2695,8 @@ def ensure(project, *, stop=None, announce=False):
                 except _WaitingForRuns as exc:
                     # The other inspections also left their field counts to this transaction.
                     pending = exc
+                # A ledger that was lost has its records only now. Without their numbers the first decision would be refused.
+                drift_watch.number(store.v2_dir(project))
             if (store.v2_dir(project) / decision_records.FILE).is_file():
                 with decision_records.connection(store.v2_dir(project)) as db:
                     db.execute("begin immediate")
@@ -3124,12 +3128,12 @@ def rebuild(project, *, full=False, progress=None, gaps=()):
              if not (root.name.startswith(".") or root.name in deleted or root.is_symlink()
                      or os.path.islink(root / "run.sqlite") or not store.run_file(root))]
     from . import ledger_mark
-    empty = not os.path.lexists(directory / decision_records.FILE) and not ledger_mark.expected(project, directory, roots)
+    empty = ledger_mark.nothing_judged(project, directory, roots)
     with _guard:
         _empty.discard(str(directory))
         if empty:
             _empty.add(str(directory))
-            return   # nothing to compare and nothing to store: no ledger is made
+            return   # nothing to compare and nothing to store: no ledger is made, and one with numbers only stays as it is
     with decision_records.connection(directory) as db:
         known = dict(db.execute("select run,mark from mes.carry_runs"))
         row = db.execute("select version from mes.carry_index where id=1").fetchone()

@@ -120,7 +120,7 @@ def summary(db, state, actor):
 
     rows = db.execute("""SELECT id,body FROM photos INDEXED BY photo_input_issues
                          WHERE json_extract(body,'$.inputIssue') IS NOT NULL ORDER BY added,id""")
-    samples, eligible = [], []
+    samples, eligible = [], {}
     total = own = 0
     for pid, raw in rows:
         photo = json.loads(raw)
@@ -130,9 +130,9 @@ def summary(db, state, actor):
         if can_delete_photo(state, actor, photo):
             own += 1
             if len(eligible) < MAX_SELECTED:
-                eligible.append(pid)
+                eligible[pid] = photo.get("revision", 0)
     if total:
-        return dict(inputIssues=dict(total=total, samples=samples, excludableCount=own, excludableIds=eligible))
+        return dict(inputIssues=dict(total=total, samples=samples, excludableCount=own, excludableIds=list(eligible), revisions=eligible))
     return {}
 
 

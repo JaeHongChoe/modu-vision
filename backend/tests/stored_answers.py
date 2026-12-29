@@ -27,7 +27,7 @@ def found_or_lost(defective, lost):
 def reevaluated(metrics, **fields):
     """A later evaluation as the server keeps it."""
     total = metrics.get("total") or 0
-    return dict(dict(label="현재 이름표로 다시 평가", evaluatedAt=1., evaluatedBy="admin", originalTotal=total, evaluated=total, excluded=0,
+    return dict(dict(label="현재 기준으로 다시 평가", evaluatedAt=1., evaluatedBy="admin", originalTotal=total, evaluated=total, excluded=0,
                      exclusions={}, coverage=1., partial=False, rankingAllowed=True), **fields, metrics=metrics)
 
 

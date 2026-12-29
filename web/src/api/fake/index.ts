@@ -687,6 +687,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       fieldPendingHours: 24,
       goodOnlyStartingMode: 'hold_until_verified',
     };
+  const secondPercent = new Map<string, number>();
+  const samplePercent = (id: string) =>
+    secondPercent.get(id) ? 100 : fieldSettingsOf(id).fieldAuditPercent;
   function saveFieldSettings(projectId: string, { expected, ...settings }: FieldSettingsChange) {
     rec(projectId);
     // 서버처럼 담당자(또는 관리자)만 바꾸고, 비율은 1~100의 정수다.
@@ -925,6 +928,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return e && evidenceState(e) === 'held' ? (e.reason ?? 'miss_bound_exceeded') : null;
     },
     {
+      samplePercent,
       mode: (id) => {
         const p = rec(id).project;
         if (!fieldTracked(p)) return null;
@@ -932,8 +936,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         return {
           suspended: evidenceState(e) === 'held',
           everOpen: fieldStateOf(id).everOpen,
-          percent: fieldSettingsOf(id).fieldAuditPercent,
-          stride: Math.max(1, Math.round(100 / fieldSettingsOf(id).fieldAuditPercent)),
+          percent: samplePercent(id),
+          stride: Math.max(1, Math.round(100 / samplePercent(id))),
         };
       },
       changed: (id, change) => {
@@ -1633,7 +1637,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const forecast = fakeRoutingForecast(
         modelId,
         trial && evidence?.override ? { ...evidence, override: null } : evidence,
-        fieldSettingsOf(projectId).fieldAuditPercent,
+        samplePercent(projectId),
         projectId === DENSE_DETECTION_ID && modelId === training.latest(projectId)
           ? savedDetection
           : undefined,
@@ -1794,6 +1798,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         },
       },
       secondDone,
+      secondPercent,
     ),
     labelQuality: labelQuality.api,
     labelRequests,

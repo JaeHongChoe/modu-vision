@@ -1,7 +1,8 @@
 import { ReportButton } from '../result/ReportButton';
 import { permission } from '../../messages.access';
 import { modelNumber } from '../../domain/modelNames';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAccount } from '../TeamSession';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ApiError,
@@ -96,7 +97,7 @@ export function ReadingResult({
   if (reader.isError)
     return <ErrorBlock message={common.projectLoadFailed} onRetry={() => void reader.refetch()} />;
   if (photos.isError)
-    return <ErrorBlock message={common.projectLoadFailed} onRetry={() => void photos.refetch()} />;
+    return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
   if (!reader.data || photos.isPending) return <LoadingBlock text={common.loading} />;
   const rec = reader.data;
   const active = activeId === modelId;
@@ -381,38 +382,48 @@ function TranscriptEditor({
   photo: ReadingPhoto;
 }) {
   const query = useTranscript(projectId, modelId, photo.id);
-  const { save, accept } = useTranscriptActions(projectId, modelId, photo.id);
-  const count = rec.regions.length;
-  const [texts, setTexts] = useState<string[] | null>(null);
-  const t = query.data;
-  const values = useMemo(
-    () => texts ?? t?.draft ?? t?.accepted ?? Array.from({ length: count }, () => ''),
-    [texts, t, count],
+  const owner = useAccount()?.id;
+  const { save, accept, edit, setEdit, busy } = useTranscriptActions(
+    projectId,
+    modelId,
+    photo.id,
+    owner,
   );
-  const [note, setNote] = useState<'saved' | 'accepted' | 'conflict' | null>(null);
-  if (query.isPending) return <LoadingBlock text={common.loading} />;
-  if (!t) return <FormError>{R.readFailed}</FormError>;
+  const count = rec.regions.length;
+  const t = query.data;
+  const values = edit?.texts ?? t?.draft ?? t?.accepted ?? [];
+  if (!t && !edit)
+    return query.isPending ? (
+      <LoadingBlock text={common.loading} />
+    ) : (
+      <ErrorBlock message={R.readFailed} onRetry={() => void query.refetch()} />
+    );
   const complete = values.length === count && values.every((v) => v.length > 0 && v.length <= 256);
-  const conflict = (e: unknown) => {
-    if (e instanceof ApiError && e.code === 'revision_conflict') {
-      setTexts(null);
-      setNote('conflict');
-    }
-  };
+  const conflict = Boolean(t && edit && edit.revision !== t.revision);
   const error = (save.error ?? accept.error) as ApiError | null;
-  const corrected = t.trainingTexts?.some((text, i) => text !== (t.draft ?? t.accepted)?.[i]);
+  const unavailable = query.isError || !t;
+  const revision = edit?.revision ?? t?.revision ?? 0;
+  const stored = t;
+  const corrected = stored?.trainingTexts?.some(
+    (text, i) => text !== (stored.draft ?? stored.accepted)?.[i],
+  );
   return (
     <div className="stack">
       <img className="read-preview" src={photo.originalUrl} alt={photo.name} />
-      {t.accepted && <p className="small">{R.acceptedValue(t.accepted)}</p>}
-      {t.draft && <p className="small">{R.draftValue(t.draft)}</p>}
-      {corrected && t.trainingTexts && (
-        <div className="small">
-          <p>{R.corrected}</p>
-          <p>{R.trainingValue(t.trainingTexts)}</p>
-        </div>
+      {unavailable && <ErrorBlock message={R.readFailed} onRetry={() => void query.refetch()} />}
+      {t && !query.isError && (
+        <>
+          {t.accepted && <p className="small">{R.acceptedValue(t.accepted)}</p>}
+          {t.draft && <p className="small">{R.draftValue(t.draft)}</p>}
+          {corrected && t.trainingTexts && (
+            <div className="small">
+              <p>{R.corrected}</p>
+              <p>{R.trainingValue(t.trainingTexts)}</p>
+            </div>
+          )}
+          {!t.accepted && !t.draft && <p className="small muted">{R.noTranscript}</p>}
+        </>
       )}
-      {!t.accepted && !t.draft && <p className="small muted">{R.noTranscript}</p>}
       <div className="grid-fields">
         {Array.from({ length: count }, (_, i) => (
           <label key={i} className="field">
@@ -422,12 +433,12 @@ function TranscriptEditor({
               maxLength={256}
               value={values[i] ?? ''}
               onChange={(e) => {
-                setNote(null);
-                setTexts(
-                  Array.from({ length: count }, (_, k) =>
+                setEdit({
+                  revision,
+                  texts: Array.from({ length: count }, (_, k) =>
                     k === i ? e.target.value : (values[k] ?? ''),
                   ),
-                );
+                });
               }}
             />
           </label>
@@ -436,43 +447,50 @@ function TranscriptEditor({
       <div className="row">
         <Button
           size="sm"
-          disabled={!complete || save.isPending}
-          onClick={() =>
-            save.mutate(
-              { texts: values, revision: t.revision },
-              {
-                onSuccess: () => {
-                  setTexts(null);
-                  setNote('saved');
-                },
-                onError: conflict,
-              },
-            )
-          }
+          disabled={!complete || busy || unavailable || conflict}
+          onClick={() => save.mutate({ texts: values, revision })}
         >
           {save.isPending ? R.saving : R.draft}
         </Button>
         <Button
           size="sm"
           variant="primary"
-          disabled={t.draft === null || texts !== null || accept.isPending}
-          onClick={() =>
-            accept.mutate(t.revision, { onSuccess: () => setNote('accepted'), onError: conflict })
-          }
+          disabled={!t?.draft || Boolean(edit) || busy || unavailable}
+          onClick={() => accept.mutate(revision)}
         >
           {R.accept}
         </Button>
+        {edit && t && !unavailable && (
+          <>
+            {conflict && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => setEdit({ ...edit, revision: t.revision })}
+              >
+                {R.keep}
+              </Button>
+            )}
+            <Button size="sm" disabled={busy} onClick={() => setEdit(null)}>
+              {R.discard}
+            </Button>
+          </>
+        )}
       </div>
       <p className="small" role="status">
-        {note === 'saved'
-          ? R.saved
-          : note === 'accepted'
-            ? R.accepted
-            : note === 'conflict'
-              ? R.conflict
-              : ''}
+        {edit
+          ? conflict && !unavailable
+            ? R.conflict
+            : R.unsaved
+          : unavailable || busy
+            ? ''
+            : accept.data?.revision === revision
+              ? R.accepted
+              : save.data?.revision === revision
+                ? R.saved
+                : ''}
       </p>
-      {error && note !== 'conflict' && <FormError>{error.message}</FormError>}
+      {error && !conflict && <FormError>{error.message}</FormError>}
     </div>
   );
 }

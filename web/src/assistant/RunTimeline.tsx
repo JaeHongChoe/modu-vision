@@ -958,6 +958,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     if (last?.code === 'label_folder_unavailable') key = 'labelFolderUnavailable';
     else if (last?.code === 'label_preview_changed') key = 'labelPreviewChanged';
     else if (last?.code === 'inspection_files_missing') key = 'inspectionFilesMissing';
+    else if (last?.code === 'model_may_not_inspect') key = 'inspectionRefused';
     else if (last?.code === 'inspection_model_missing') key = 'inspectionModelMissing';
     else if (last?.code === 'assistant_job_unavailable') key = 'jobUnavailable';
     else if (last?.code === 'assistant_job_changed') key = 'jobChanged';
@@ -1057,6 +1058,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     : settingsError
       ? settingScreen(last?.tool)
       : key === 'operationWatchModel' ||
+          key === 'inspectionRefused' ||
           key === 'inspectionModelMissing' ||
           key === 'validationOnly' ||
           key === 'notComparable'
@@ -1128,7 +1130,8 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
-        {(last?.status === 412 || key === 'goodLabelUnread') && last?.text && <p>{last.text}</p>}
+        {(last?.status === 412 || key === 'goodLabelUnread' || key === 'inspectionRefused') &&
+          last?.text && <p>{last.text}</p>}
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
         <div className="tl-acts">

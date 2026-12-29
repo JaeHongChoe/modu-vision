@@ -82,6 +82,7 @@ class RegisteredFolder(BaseModel):
     input: str | None
     output: str | None
     outputName: str | None = None
+    outputDirectory: str | None = None
     outputMark: Literal["confirmed", "unconfirmed", "missing", "other"] | None = Field(
         None, description="whether the folder under the output path is the registered one; null: it was not opened")
     issues: dict[str, str] = Field(default_factory=dict)
@@ -285,26 +286,54 @@ def read_mark(fd):
 
 def write_mark(fd, identifier=None):
     """Give the folder its id, unless it has one: that is never replaced. Returns the id it has now."""
-    if found := read_mark(fd):
+    def existing():
+        try:
+            os.stat(MARK, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        try:
+            found = read_mark(fd)
+        except OSError:
+            found = None
+        if not found:
+            raise ApiV2Error(409, "folder_mark_taken", f"이 폴더에 서버가 만들지 않은 '{MARK}' 파일이 있습니다. "
+                             "파일을 다른 이름으로 옮긴 뒤 다시 시도하십시오.", details={"file": MARK})
+        if identifier and found != identifier:
+            raise ApiV2Error(409, "copy_folder_other", MARK_ISSUES[OTHER_FOLDER])
         return found
+
+    if found := existing():
+        return found
+    value = identifier or uuid4().hex
+
+    def create(name):
+        file = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=fd)
+        opened = os.fstat(file)
+        try:
+            with os.fdopen(file, "wb") as stream:
+                stream.write(_MARK_TEXT.format(value).encode())
+                stream.flush()
+                os.fsync(stream.fileno())
+        except BaseException:
+            if os.path.samestat(opened, os.stat(name, dir_fd=fd, follow_symlinks=False)):
+                os.unlink(name, dir_fd=fd)
+            raise
+
     stage = "." + uuid4().hex
-    with os.fdopen(os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=fd), "wb") as stream:
-        stream.write(_MARK_TEXT.format(identifier or uuid4().hex).encode())
-        stream.flush()
-        os.fsync(stream.fileno())
+    create(stage)
     try:
         try:
             os.link(stage, MARK, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-        except OSError:   # another writer was first, the file is damaged, or this file system has no links
-            if found := read_mark(fd):
-                return found
-            os.rename(stage, MARK, src_dir_fd=fd, dst_dir_fd=fd)
+        except OSError:
+            try:
+                create(MARK)
+            except FileExistsError:
+                if found := existing():
+                    return found
+                raise
     finally:
-        try:
-            os.unlink(stage, dir_fd=fd)
-        except FileNotFoundError:
-            pass
-    return read_mark(fd)
+        os.unlink(stage, dir_fd=fd)
+    return value
 
 
 def _marks(db, row):
@@ -892,10 +921,24 @@ def _unused(request, name):
 approved_folders: ContextVar[dict[str, str] | None] = ContextVar("approved_folders", default=None)
 
 
+def folder_mark(row, kind):
+    """Only the registration and the path for this use. The display names may change."""
+    return hashlib.sha256(json.dumps([row["id"], row[kind]]).encode("ascii")).hexdigest()
+
+
+def check_folder(row, kind, expected):
+    if expected is not None and (not row or row[kind] is None or folder_mark(row, kind) != expected):
+        raise ApiV2Error(409, "folder_changed", "등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.")
+
+
 def directory_revision(row, kind, fd):
     opened = os.fstat(fd)
     fields = (_registration_revision(dict(row)), kind, opened.st_dev, opened.st_ino)
     return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
+
+
+def _directory_mark(fd):
+    return hashlib.sha256(_identity(fd).encode()).hexdigest()[:24]
 
 
 def _identity(fd):
@@ -933,7 +976,7 @@ def record_import(request, project, options, jid):
 
 
 @contextmanager
-def label_input(request, project, name, *, preview=False):
+def label_input(request, project, name, *, preview=False, mark=None):
     """Open the same scoped source for a direct import or either assistant approval.
 
     Take the registration, displayed name and descriptor together. Keep the descriptor, not the
@@ -945,7 +988,7 @@ def label_input(request, project, name, *, preview=False):
     access.require_action(access.role(store.metadata(project)[0], actor), access.ROUTES["import_labels_folder"])
     projects = Path(request.app.state.project_dir).resolve()
     use = dict(project=project["project_dir"], watch=False, importing=True)
-    with registered(request, "input", name, preview=preview, use=use) as (path, fd):
+    with registered(request, "input", name, preview=preview, use=use, mark=mark) as (path, fd):
         with registry(request, preview=preview) as db:
             row = db.execute("select * from folders where name=?", (name,)).fetchone()
             if row is None:
@@ -971,7 +1014,7 @@ class OpenedFolder(tuple):
 
 
 @contextmanager
-def registered(request, kind, name, *, db=None, preview=False, use=None, former=False, reserve=()):
+def registered(request, kind, name, *, db=None, preview=False, use=None, former=False, reserve=(), mark=None, output_mark=None):
     """Open a registered folder. Work that the job ledger does not show passes ``use`` (its project and kind).
     ``former`` also accepts a name the registration had before it was renamed. ``reserve``: further (kind, name) the
     same work opens next. They are looked up and held together with this one, so that no other folder can take such
@@ -987,10 +1030,13 @@ def registered(request, kind, name, *, db=None, preview=False, use=None, former=
             if row is None and former:
                 row = catalog.execute("select f.* from folders f join former_names n on n.folder_id=f.id where n.name=? "
                                       "order by n.at desc limit 1", (name,)).fetchone()
+            check_folder(row, kind, mark)
             if row is None or row[kind] is None:
                 raise not_found("등록 폴더")
             for other_kind, other in reserve:
-                if not catalog.execute(f"select 1 from folders where name=? and {other_kind} is not null", (other,)).fetchone():
+                reserved = catalog.execute("select * from folders where name=?", (other,)).fetchone()
+                check_folder(reserved, other_kind, output_mark)
+                if not reserved or reserved[other_kind] is None:
                     raise not_found("등록 폴더")
             allowed = roots(request, catalog)
             marks = _marks(catalog, row) if kind == "output" else None
@@ -1107,6 +1153,7 @@ def list_registered_folders(request: Request, limit: Limit = 100, offset: Offset
                         if kind == "input":
                             _check_label_input(projects, path, _identity(fd), saved)
                         else:
+                            row["outputDirectory"] = _directory_mark(fd)
                             row["outputMark"] = _mark_state(marks[row["id"]], fd)
                             if row["outputMark"] != CONFIRMED:
                                 issues[kind] = MARK_ISSUES[row["outputMark"]]
@@ -1196,7 +1243,7 @@ def _rename(identifier, request, body):
 
 
 @router.post("/{identifier}/confirm-output", openapi_extra=policy("direct", role="admin"))
-def confirm_output_folder(identifier: str, request: Request) -> RegisteredFolder:
+def confirm_output_folder(identifier: str, request: Request, expectedDirectory: str | None = None) -> RegisteredFolder:
     """An administrator says that the folder under the output path is the registered one: it gets its mark, or the one on
     record back. A folder with the mark of another one is not confirmed, that is another registration."""
     from . import live_copies
@@ -1210,6 +1257,10 @@ def confirm_output_folder(identifier: str, request: Request) -> RegisteredFolder
             allowed, marks = roots(request, db), _marks(db, row)
             looks.enter_context(_looking(request, {row["name"]}))
         with open_directory(row["output"], "output", allowed=allowed, own=own_folders(request)) as (_, fd):
+            directory = _directory_mark(fd)
+            if expectedDirectory is not None and expectedDirectory != directory:
+                raise ApiV2Error(409, "folder_changed", "연결된 복사 폴더가 바뀌었으므로 경로를 다시 확인하십시오.",
+                                 details={"outputDirectory": directory})
             before = _mark_state(marks, fd)
             if before == OTHER_FOLDER:
                 raise ApiV2Error(409, "copy_folder_other", MARK_ISSUES[OTHER_FOLDER])

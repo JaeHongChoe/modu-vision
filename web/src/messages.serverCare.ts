@@ -123,8 +123,8 @@ export const keep = {
     `이 화면에서 저장한 값이 서비스 환경의 MV_BACKUP_KEEP${environment ? `(${ko(environment)}개)` : ''}보다 우선합니다.`,
   size: (count: number, size: string) =>
     `${ko(count)}개를 보관하면 최근 백업 기준 약 ${size}가 필요합니다.`,
-  fewer: (from: number, to: number) =>
-    `다음 예약 백업 때 보관 중인 예약 백업 중 최대 ${ko(from - to)}개가 지워집니다. 지운 백업은 되돌릴 수 없습니다.`,
+  fewer: (files: number | undefined, to: number) =>
+    `다음 예약 백업이 성공하면 새 백업을 포함해 최근 예약 백업 ${ko(to)}개를 남기고 그보다 오래된 예약 백업을 지웁니다. ${files == null ? '현재 백업 파일 수를 확인할 수 없습니다.' : `현재 백업 폴더의 파일은 모두 ${ko(files)}개입니다.`} 지운 백업은 되돌릴 수 없습니다.`,
   invalid: '1부터 9,999까지의 정수를 입력하십시오.',
   submit: '저장',
   clear: '서비스 환경 값 사용',

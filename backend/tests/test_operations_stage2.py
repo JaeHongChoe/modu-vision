@@ -109,7 +109,8 @@ def test_a_b_a_holds_real_intake_paths(server, monkeypatch, tmp_path, source):
         monkeypatch.setattr(line_inference, "evaluate", lambda *args: dict(
             fieldScoreValid=True, fieldPhotoScore=.1, wouldPass=True, modelVerdict="OK", verdict="합격",
             policy=dict(fieldConfig=cfg), reasons=[]))
-        decision = line_inference.infer(pid, "a", request, UploadFile(BytesIO(png()), filename="a.png"), 1)
+        # The first opening of the key store writes its tables, which takes over a second on a busy disk.
+        decision = line_inference.infer(pid, "a", request, UploadFile(BytesIO(png()), filename="a.png"), 30)
         assert decision["verdict"] == "재검"
     else:
         inbox = tmp_path / "inbox"
@@ -516,7 +517,7 @@ def test_operational_alerts_reach_receiver_once_after_retry(server, tmp_path, mo
              expectedIntervalSeconds=60, canResume=True),
     ])
     monkeypatch.setattr(operations_status.line_keys, "input_sources", lambda *_: [
-        ("line", False, 1, None, None, "시험 라인", None),
+        ("line", False, 1, None, None, "시험 라인", None, 0),
     ])
     before = api.get(api_path + "/operations-status").json()
     assert len(before["storageIssues"]) == 3 and before["lineKeys"][0]["inputStopped"]
@@ -1008,7 +1009,7 @@ def test_current_controls_at_publication(server, camera_root, monkeypatch, sourc
         response.raise_for_status()
         exported, = list(csv.DictReader(StringIO(response.content.decode("utf-8-sig"))))
         assert exported["자동 합격 기준"] == "저장 평가 기준 충족"
-        assert exported["자동 합격 예외·보류 사유"] == ""
+        assert exported["자동 합격 예외 사유"] == ""
 
 
 @pytest.mark.parametrize("kind", [

@@ -45,7 +45,7 @@ for (const [width, height] of [
     await page.goto(`/p/${id}/data`);
     const hint = page.getByText(/평가에 쓸 불량 사진/);
     await expect(hint).toBeVisible();
-    const before = await hint.innerText();
+
     const photo = page.getByRole('button', { name: '15.png 크게 보기', exact: true });
     await expect(photo).toBeAttached();
     const position = () => photo.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
@@ -64,7 +64,9 @@ for (const [width, height] of [
       await page.keyboard.press('Escape');
       await expect.poll(() => calls.length, { timeout: 13000 }).toBe(2);
       expect(calls[1]! - calls[0]!).toBeGreaterThanOrEqual(9800);
-      await expect(hint).toHaveText(before);
+      await expect(hint).toHaveCount(0);
+      await expect(page.getByText('평가에 쓸 사진을 다시 세고 있습니다.')).toBeVisible();
+      await expect(page.getByText(/모델을 판단하려면.*사진을 추가하십시오/)).toHaveCount(0);
       expect(await position()).toBe(top);
     } finally {
       release();

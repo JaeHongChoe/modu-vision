@@ -158,6 +158,7 @@ class InspectionPhoto(BaseModel):
     reason: str | None = None
     reasonCode: str | None = None
     reasonMessage: str | None = None
+    rejectSample: dict | None = None
     passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"] | None = None
     """The model called this photo good and never derives a pass cutoff: why."""
     processingError: str | None = None
@@ -276,6 +277,7 @@ class InspectionStatus(BaseModel):
     policy: dict | None = None
     watch: dict | None = None
     modelSwitches: list[InspectionModelSwitch] | None = None
+    stopNumber: int | None = None
     stopReason: str | None = None
     queueLength: int | None = None
     # Files without a current completion marker are not yet in the inspection queue.
@@ -307,6 +309,8 @@ class InspectionReceipt(BaseModel):
 
 
 class InspectionFolders(BaseModel):
+    inputMarks: dict[str, str]
+    outputMarks: dict[str, str]
     input: list[str]
     inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]

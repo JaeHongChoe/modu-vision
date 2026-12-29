@@ -36,6 +36,10 @@ class UnseenCounts(BaseModel):
     missed: int
     rejected: int
     review: int
+    passed: int | None = None
+    failed: int | None = None
+    toPerson: float | None = None
+    held: bool | None = None
     bound: str | None
     missedPlaces: int | None = None
     wrongPlacePhotos: int | None = None
@@ -353,6 +357,28 @@ def open_difference(project, models, photo_id, revision, previous):
                          processingFailed=[], minimum=model_use.MIN_COMPARED, excluded={}, stale=False, result=None)
 
 
+def current_workload(request, project, report):
+    """Replay only the common photos. A cached comparison cannot cache today's holds or audit."""
+    from . import designation, routing_forecast
+
+    for mid, calls in report["calls"].items():
+        counts = report["result"]["counts"][mid]
+        counts.update(passed=sum(v == "OK" for v in calls.values()),
+                      failed=sum(v == "NG" for v in calls.values()))
+        seen = {}
+        try:
+            forecast = routing_forecast.forecast(request, project, mid, seen)
+            criterion = designation.model_criterion(project, seen["state"], mid, seen["facts"])
+        except (ApiV2Error, OSError, sqlite3.Error):
+            continue  # An unavailable forecast is not zero.
+        held = forecast["held"] or bool(designation.held_reason(criterion))
+        rows = [dict(photoId=pid, verdict="REVIEW" if (held and v == "OK") or
+                     (seen["rejectHeld"] and v == "NG") else v) for pid, v in calls.items()]
+        draw = routing_forecast.reject_draw(seen["applied"], report["basis"], seen["percent"], mid)
+        routed = routing_forecast.routed_counts(rows, held, seen["percent"], sampled=draw)
+        counts.update(held=held, toPerson=routed["toPerson"])
+
+
 @router.get("", openapi_extra=policy("read"))
 def preview_unseen(project_id: str, request: Request, first: str, second: str,
                    photoId: str | None = None, revision: str | None = None) -> UnseenPreview:
@@ -363,7 +389,8 @@ def preview_unseen(project_id: str, request: Request, first: str, second: str,
         return open_difference(project, models, photoId, revision, previous)
     current = plan(request, project, models)
     old_marks = (previous or {}).get("stamps", {})
-    stale = previous is not None and (previous["basis"] != current.basis or old_marks != current.stamps)
+    stale = previous is not None and ("calls" not in previous or previous["basis"] != current.basis
+                                      or old_marks != current.stamps)
     excluded = dict(previous["excluded"]) if previous and not stale else {}
     for pid, mark in current.stamps.items():
         if mark is None or (old_marks.get(pid) and mark != old_marks[pid]
@@ -376,6 +403,8 @@ def preview_unseen(project_id: str, request: Request, first: str, second: str,
         if reason == "processing_failed" and len(failed) < 3:
             failed.append(photos[pid]["name"])
     defects = sum(photo["defect"] for pid, photo in photos.items() if pid not in excluded)
+    if previous and not stale:
+        current_workload(request, project, previous)
     return UnseenPreview(revision=current.revision, good=len(photos)-len(excluded)-defects, defects=defects,
                          processingFailed=failed,
                          minimum=model_use.MIN_COMPARED, excluded=current.skipped, stale=stale,
@@ -577,6 +606,7 @@ def evaluate(request, project, body, stop):
         defects = sum(p["defect"] for p in remaining.values())
         report = dict(basis=final.basis, stamps=final.stamps, excluded=excluded, revision=final.revision,
                       defects=defects, good=len(remaining)-defects,
+                      calls={mid: {pid: calls[pid]["answer"] for pid in remaining} for mid, calls in answers.items()},
                       result=summarize(remaining, answers, project["task"] in spatial.TASKS))
         with _guard, db:
             check_stop(stop)

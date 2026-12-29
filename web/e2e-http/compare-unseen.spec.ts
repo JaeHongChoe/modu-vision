@@ -85,6 +85,9 @@ test('사진을 더해 다시 학습한 후 운영 모델과 학습하지 않은
   await expect(result.getByRole('columnheader')).toHaveCount(3);
   await expect(result).toContainText('놓친 불량');
   await expect(result).toContainText('과검출');
+  const rows = result.getByRole('row');
+  await expect(rows.nth(1)).toContainText(/사람이 확인할 사진.*[0-9]장/);
+  await expect(rows.nth(2)).toContainText('합격 / 불합격 / 재검');
   await capture(page, 'results', result.getByRole('table'));
   await result
     .getByRole('button', { name: /크게 보기/ })
@@ -96,6 +99,7 @@ test('사진을 더해 다시 학습한 후 운영 모델과 학습하지 않은
   await table.getByRole('button', { name: '운영 모델로 지정…' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByTestId('unseen')).toContainText('놓친 불량');
+  await expect(dialog.getByTestId('unseen')).toContainText(/사람이 확인할 사진.*[0-9]장/);
   await capture(page, 'designation', dialog.getByTestId('unseen'));
   await dialog.getByLabel(/지정 사유/).fill('두 모델의 판정 차이를 확인했습니다.');
   await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();

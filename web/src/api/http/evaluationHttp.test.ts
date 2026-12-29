@@ -279,7 +279,7 @@ describe('비교와 다시 평가의 202', () => {
         modelId: 'm1',
         manifestDigest: 'd2',
         trainingManifestDigest: 'd1',
-        label: '현재 이름표로 다시 평가',
+        label: '현재 기준으로 다시 평가',
         evaluatedAt: 1_700_000_000,
         evaluatedBy: '민수',
         originalTotal: 20,

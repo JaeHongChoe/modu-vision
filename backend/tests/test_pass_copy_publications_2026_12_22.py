@@ -89,7 +89,7 @@ def test_it_is_neither_receipted_nor_copied_again_and_the_watch_goes_on(unclear)
     item, = shown(api, run)["items"]
     assert item["state"] == "unclear"
     assert record(api, run, item).status_code == 200 and shown(api, run) is None
-    assert record(api, run, item).json()["code"] == "pass_copy_changed"
+    assert record(api, run, item).status_code == 200
 
 
 def test_rejected_afterwards_it_is_reported_as_gone_from_the_pass_folder(unclear):

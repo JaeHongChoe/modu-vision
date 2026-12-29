@@ -124,6 +124,7 @@ export interface InspectionRun {
   /** 폴더 감시(실시간 검사)의 접수 설정. 폴더 검사·사진 올리기는 없다. */
   watch?: WatchSettings | null;
   modelSwitches?: InspectionModelSwitch[] | null;
+  stopNumber?: number | null;
   stopReason?: string | null;
   /** 비운영 검사: 운영 모델이 아닌 모델로 한 일회 검사. 결과는 현장 근거가 되지 않는다. */
   trial?: boolean;
@@ -174,6 +175,8 @@ export interface WatchSettings {
 }
 
 export interface InspectionFolders {
+  inputMarks?: Record<string, string>;
+  outputMarks?: Record<string, string>;
   input: string[];
   /** 입력 폴더마다 경로(관리자에게만), 열 수 있는지, 학습 사진을 가져온 폴더인지. 이전 서버에는 없다. */
   inputs?: InspectionInput[];
@@ -199,7 +202,8 @@ export function sameInspectionChoice(expected: InspectionChoice, current: Inspec
 }
 
 export type InspectionSource =
-  { kind: 'folder'; folder: string } | { kind: 'upload'; files: File[] };
+  | { kind: 'folder'; folder: string; folderMark?: string | undefined }
+  | { kind: 'upload'; files: File[] };
 
 /** 패치 모델이 찾은 검사 후보 (원본 사진 픽셀 좌표). 후보 안에 정상 배경이 들어갈 수 있다. */
 export interface PatchCandidate {
@@ -389,6 +393,7 @@ export interface InspectionRow extends AnomalyThresholds {
    * rejected는 보류 중 모델이 불합격으로 본 사진이며, sampled이면 사람이 확인하도록 재검으로 보낸 표본이다.
    * 그 밖의 값(당시 합격 여부 등)은 화면이 쓰지 않는다: 표본의 모델 판정을 다른 사진보다 드러내지 않는다.
    */
+  rejectSample?: { percent: number; receivedAt: number; assignedAt: number } | null;
   fieldAssignment?: {
     stream?: 'held' | 'audit' | 'unsampled' | 'rejected' | (string & {});
     sampled?: boolean;

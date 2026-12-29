@@ -183,6 +183,7 @@ test('관리 요약은 최근 성공 뒤 실패의 종료와 결과 없이 끝�
 test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 전체 기간의 결정 기록을 연다', async ({
   page,
 }) => {
+  await api('/projects', { name: '복원 대조', task: 'classification' });
   const hash = '3a7f'.repeat(16);
   const full = {
     projects: 3,
@@ -279,7 +280,7 @@ test('복원한 백업의 기준 시각과 첫 판정 시각을 대조한 뒤 �
   await expect(file).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1366);
   await box.getByRole('link', { name: '프로젝트별 결정 기록 보기' }).click();
-  await expect(page).toHaveURL(/\/admin\/decisions$/);
+  await expect(page).toHaveURL(/\/admin\/decisions\?project=[^&#]+$/);
   await expect(page.getByRole('heading', { name: '결정 기록', level: 1 })).toBeVisible();
 
   for (const [change, notice] of [

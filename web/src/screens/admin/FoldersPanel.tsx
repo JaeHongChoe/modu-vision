@@ -236,13 +236,32 @@ export function FoldersPanel() {
   const addReason = refreshReason(add.error);
   const editReason = changed ? M.changed : refreshReason(rename.error);
   const removeReason =
-    refreshReason(remove.error) ?? refreshReason(release.error) ?? refreshReason(confirm.error);
+    refreshReason(remove.error) ??
+    refreshReason(release.error) ??
+    (confirm.error instanceof ApiError && confirm.error.code === 'folder_changed'
+      ? null
+      : refreshReason(confirm.error));
   const busy =
     add.isPending || rename.isPending || remove.isPending || release.isPending || confirm.isPending;
   const needsRefresh = !!(editReason || removeReason || addReason);
   const locked = busy || needsRefresh || !list.isSuccess || list.isFetching;
   const unknown = list.isError || needsRefresh || list.isFetching;
   const checked = receipt && list.isSuccess && !unknown ? checkReceipt(receipt, items) : null;
+  const rowFocus = useRef<string | null>(null);
+  const table = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    if (rowFocus.current === null || edit || locked) return;
+    const row = Array.from(table.current?.tBodies[0]?.rows ?? []).find(
+      (r) => r.dataset.folder === rowFocus.current,
+    );
+    rowFocus.current = null;
+    if (!receipt || checked?.matches)
+      reveal(
+        row?.querySelector<HTMLButtonElement>('[data-rename]') ??
+          search.current ??
+          registration.current,
+      );
+  }, [edit, locked, receipt, checked]);
   const readProblem =
     list.error instanceof ApiError && list.error.code === 'folder_list_changed'
       ? M.listChanged
@@ -288,6 +307,8 @@ export function FoldersPanel() {
   }
 
   function removed(target: RegisteredFolder) {
+    const index = rows.findIndex((r) => r.id === target.id);
+    rowFocus.current = (rows[index + 1] ?? rows[index - 1])?.id ?? '';
     setHeld(undefined);
     setQuery('');
     setReceipt({ folder: target, removed: true, text: M.removed(readableName(target.name)) });
@@ -503,7 +524,7 @@ export function FoldersPanel() {
         {!unknown && all.length > 0 && !rows.length && <p className="muted">{M.noMatches}</p>}
         {rows.length > 0 && (
           <div className="table-scroll">
-            <table className="data-table folder-table">
+            <table ref={table} className="data-table folder-table">
               <caption className="sr">{M.listTitle}</caption>
               <thead>
                 <tr>
@@ -550,6 +571,7 @@ export function FoldersPanel() {
                         conflict={editReason}
                         onChange={(next) => {
                           rename.reset();
+                          if (!next) rowFocus.current = folder.id;
                           setEdit(next);
                         }}
                         onSave={() => {
@@ -560,6 +582,7 @@ export function FoldersPanel() {
                             {
                               onSuccess: (row) => {
                                 setQuery('');
+                                rowFocus.current = row.id;
                                 setEdit(null);
                                 setReceipt({ folder: row, text: renameNotice(edit.folder, row) });
                               },
@@ -627,6 +650,10 @@ export function FoldersPanel() {
                 setReceipt(null);
                 forgetRemoval();
                 add.mutate(body, {
+                  onError: (error) => {
+                    if (error instanceof ApiError && error.code === 'folder_mark_taken')
+                      void list.refetch();
+                  },
                   onSuccess: (row: RegisteredFolder) => {
                     setQuery('');
                     setReceipt({ folder: row, text: M.added(row.name) });
@@ -749,8 +776,9 @@ export function FoldersPanel() {
           const target = confirming;
           if (!target || locked) return;
           confirm.mutate(
-            { id: target.id, revision: target.revision },
+            { id: target.id, revision: target.revision, directory: target.outputDirectory ?? '' },
             {
+              onError: () => void list.refetch(),
               onSuccess: () =>
                 setReceipt({ folder: target, text: M.confirmed(readableName(target.name)) }),
             },
@@ -919,7 +947,7 @@ function FolderRow({
   const name = readableName(folder.name);
   const destination = folder.issues?.outputName ? folderDestination(folder) : folder.outputName;
   return (
-    <tr>
+    <tr data-folder={folder.id}>
       <th scope="row" ref={targetRef} tabIndex={targetRef ? -1 : undefined}>
         {children || name || M.missingName}
       </th>
@@ -969,6 +997,7 @@ function FolderRow({
             aria-label={name ? M.renameAria(name) : M.rename}
             aria-describedby={paths}
             disabled={locked}
+            data-rename=""
             onClick={onEdit}
           >
             {M.rename}

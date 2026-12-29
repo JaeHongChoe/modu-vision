@@ -219,6 +219,8 @@ export function accountError(err: unknown, action?: 'login'): string {
       )
         return M.weak.too_long;
       return M.accountInvalid;
+    case 'display_name_changed':
+      return '표시 이름이 바뀌었으므로 현재 이름을 다시 확인하십시오.';
     case 'invalid_display_name':
       return M.displayNameInvalid;
     case 'address_not_allowed':

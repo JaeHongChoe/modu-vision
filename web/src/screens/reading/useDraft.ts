@@ -30,6 +30,8 @@ export function toServer(d: ReadingDraft): RegionDraftBody {
   return {
     referencePhotoId: d.referencePhotoId,
     regions: d.regions.map((r) => ({ id: r.id, box: r.box, rule: cleanRule(r.rule) })),
+    answerRegionIds: d.answerRegionIds,
+    checkAnswers: d.checkAnswers,
     calibration: d.calibration.filter((c) => c.texts.length > 0),
     detector: d.detector,
     recognizer: d.recognizer,
@@ -48,6 +50,8 @@ export function fromServer(d: NonNullable<RegionDraftState['draft']>): ReadingDr
       // 서버는 비운 칸을 null로 돌려준다
       rule: cleanRule(r.rule ?? {}),
     })),
+    answerRegionIds: d.answerRegionIds,
+    checkAnswers: d.checkAnswers,
     calibration: d.calibration ?? [],
     detector: d.detector ?? empty.detector,
     recognizer: d.recognizer ?? empty.recognizer,

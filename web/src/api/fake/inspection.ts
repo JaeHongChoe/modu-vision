@@ -202,6 +202,7 @@ export interface FieldMode {
 }
 
 export interface FakeFieldHooks {
+  samplePercent?(projectId: string): number;
   /** 이 프로젝트가 현장 근거를 따르면 지금의 방식, 아니면 null */
   mode(projectId: string): FieldMode | null;
   /** 검사 사진의 확정·되돌리기 뒤 */
@@ -264,7 +265,27 @@ export class FakeInspections {
         row.verdict === 'OK' ? { ...row, verdict: 'REVIEW' as const, reason: 'trial_run' } : row,
       );
     const mode = run.field;
-    if (!mode) return rows;
+    if (!mode) {
+      const percent = this.field?.samplePercent?.(run.projectId) ?? 5;
+      const now = Date.now() / 1000;
+      return rows.map((row) => {
+        // 가짜 사진은 파일 이름이 같으면 같은 사진이다. 이미 처리한 사진은 다시 뽑지 않는다.
+        const previous = run.rows[row.id - 1];
+        if (previous) return previous;
+        if (row.verdict !== 'NG' || row.processingError) return row;
+        let hash = 2166136261;
+        for (const char of run.modelId + '/' + row.name)
+          hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+        if ((hash >>> 0) % 100 >= percent) return row;
+        return {
+          ...row,
+          verdict: 'REVIEW' as const,
+          reason: 'reject_sample',
+          sampleOf: 'NG',
+          rejectSample: { percent, receivedAt: now, assignedAt: now },
+        };
+      });
+    }
     return rows.map((row) => {
       if (row.fieldAssignment || row.processingError) return row;
       const wouldPass = row.verdict === 'OK';
@@ -1212,6 +1233,14 @@ export const FOLDERS = { input: ['2라인 입고', '3라인 입고'], output: ['
 /** 가짜 모델 패키지: 진짜 zip 읽기를 거치도록 저장 방식 zip을 만든다. */
 export function fakePackageBlob(modelId: string, task: TaskKind, name?: string | null): Blob {
   const enc = new TextEncoder();
+  if (task === 'reading') {
+    const zip = buildZip([
+      { name: 'recipe.json', data: enc.encode(JSON.stringify({ suspendOK: true })) },
+      { name: 'predict.py', data: enc.encode('# 예제\n') },
+      { name: 'Apache-2.0.txt', data: enc.encode('Apache-2.0') },
+    ]);
+    return new Blob([zip as BlobPart], { type: 'application/zip' });
+  }
   const meta = {
     modelId,
     modelDisplayName: name ?? null,

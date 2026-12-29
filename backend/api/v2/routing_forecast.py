@@ -141,17 +141,19 @@ class RoutingForecast(BaseModel):
     """Each condition of automatic pass with what is left, and two labelled estimates (pass_progress.py)."""
 
 
-def reject_draw(applied, model_state, percent):
-    """The inspection's reject-sample draw for one evaluation row. Inspection samples held rejects only under a field
-    evidence policy (inspection.run_policy ``fieldConfig``); without one no reject goes to a person."""
+def reject_draw(applied, model_state, percent, model_id=None):
+    """Use the same key as the inspection, or the expected share where a photo is unknown."""
+    from . import reject_samples
     key = (applied.get("fieldConfig") or {}).get("key")
     photos = (model_state or {}).get("photos") or {}
 
     def sampled(row):
-        if key is None:
-            return False
         digest = (photos.get(row.get("photoId")) or {}).get("sha256")
-        return field_evidence.reject_sampled(key, digest, percent) if digest else None
+        if not digest:
+            return None
+        if key:
+            return field_evidence.reject_sampled(key, digest, percent)
+        return reject_samples.sampled(model_id, digest, percent) if model_id else None
     return sampled
 
 
@@ -308,8 +310,7 @@ def forecast(request, project, model_id, seen=None):
         # automatic rejection is stopped for this model: its rejects go to a person, as in inspection
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "NG" else row for row in rows]
     if known and rows:
-        draw_percent = 0 if held and not (applied.get("fieldConfig") or {}).get("key") else percent
-        counts = routed_counts(rows, held, draw_percent, split, reject_draw(applied, model_state, percent))
+        counts = routed_counts(rows, held, percent, split, reject_draw(applied, model_state, percent, model_id))
         if (project["task"] == "anomaly" and held and "defectThreshold" in applied
                 and applied["defectThreshold"] is None and counts["review"] == len(rows)):
             # No score can bypass review. This is a policy guarantee, not an estimate from a small sample.

@@ -2561,7 +2561,7 @@ it('비교할 사진과 시험 사진 사용의 영향이 카드에 없으면 �
 
 it.each([
   ['assistant_validation_only', '검증 성적만 보려면'],
-  ['assistant_not_comparable', '비교 묶음이 같은 모델'],
+  ['assistant_not_comparable', '사진 구성 기호가 같은 모델'],
 ])('비교하지 않은 이유 %s와 모델 목록으로 가는 링크를 안내한다', (reason, message) => {
   const html = render(
     [{ type: 'error', reason, tool: 'compare_models', status: 422, text: '비교하지 않았습니다.' }],
@@ -3336,4 +3336,15 @@ it('검토 동작의 이름은 서버의 승인 상세와 같다', async () => {
   const table = readFileSync('../backend/assistant/approval_labels.py', 'utf8');
   for (const [action, name] of Object.entries(REVIEW_ACTIONS))
     expect(table).toContain(`"${action}": "${name}"`);
+});
+
+it('운영 검사를 거절한 까닭과 다음 할 일을 알린다', () => {
+  const text = '이 모델로 검사하지 마십시오. 불량을 찾는 비율이 낮습니다.';
+  const html = render(
+    [{ type: 'error', text, status: 409, reason: 'model_may_not_inspect' }],
+    'failed',
+  );
+  expect(html).toContain('검사를 시작하지 않았습니다');
+  expect(html).toContain(text);
+  expect(html).toContain('다시 학습하십시오');
 });

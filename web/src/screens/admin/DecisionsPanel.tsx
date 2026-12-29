@@ -30,21 +30,30 @@ import { carry, line as L } from '../../messages.line';
 import { inspection as I, verdictWord } from '../../messages';
 import { reviewFlow as RF } from '../../messages.review';
 import { ProjectPicker, useProjectPick } from './ProjectPicker';
+import { PhotoLightbox } from '../../components/PhotoLightbox';
+import { photoOfDecision } from '../../domain/fieldNotice';
 import { LinePhotoView } from './LinePhotoView';
 import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './recordsAddress';
 
 const PAGE = 50;
 
 export function DecisionsPanel() {
-  const { projects, loaded, projectId, setProjectId } = useProjectPick();
+  const { projects, query, missing, projectId, setProjectId } = useProjectPick();
   return (
     <div className="stack">
       <p className="lead">{L.decisions.lead}</p>
-      {loaded && projects.length === 0 && <p className="muted">{L.decisions.noProjects}</p>}
+      {query.isPending && <LoadingBlock text={L.keys.loading} />}
+      {query.isError && (
+        <RetryNotice message={L.keys.failed} onRetry={() => void query.refetch()} />
+      )}
+      {missing && <p role="alert">{L.keys.missing}</p>}
+      {query.isSuccess && !missing && projects.length === 0 && (
+        <p className="muted">{L.decisions.noProjects}</p>
+      )}
       {projects.length > 0 && (
         <ProjectPicker
           label={L.decisions.projectPick}
-          projects={projects}
+          projects={missing ? [{ id: '', name: L.keys.choose }, ...projects] : projects}
           value={projectId}
           onChange={setProjectId}
         />
@@ -63,7 +72,17 @@ const leaving = { control: '', top: 0 };
 export function DecisionRecords({ projectId }: { projectId: string }) {
   const day = useOperationDay(projectId);
   if (day.isError)
-    return <RetryNotice message={L.decisions.dayFailed} onRetry={() => void day.refetch()} />;
+    return (
+      <RetryNotice
+        message={
+          day.error instanceof ApiError &&
+          ['forbidden', 'not_found', 'http-403', 'http-404'].includes(day.error.code)
+            ? L.decisions.projectUnavailable
+            : L.decisions.dayFailed
+        }
+        onRetry={() => void day.refetch()}
+      />
+    );
   if (!day.data) return <LoadingBlock />;
   const { timeZone, legacy } = day.data;
   return (
@@ -505,6 +524,30 @@ function changeLabel(event: Change, { source, sorting }: Decision) {
   );
 }
 
+export function RecordedPhoto({ d }: { d: Decision }) {
+  const api = useApi();
+  const [show, setShow] = useState(false);
+  const photo = d.source !== 'api' && photoOfDecision(d.decisionId);
+  if (!photo || !Number.isSafeInteger(Number(photo.photoId))) return null;
+  const url = api.inspectionImageUrl(d.project, photo.runId, Number(photo.photoId), false, 2560);
+  const content =
+    d.photoHash && /^[a-f0-9]{64}$/.test(d.photoHash) ? '&content=' + d.photoHash : '';
+  return (
+    <>
+      <LinkButton onClick={() => setShow(true)}>{L.decisions.openPhoto}</LinkButton>
+      {show && (
+        <PhotoLightbox
+          photos={[{ id: d.decisionId, file: d.name, url: url + content }]}
+          index={0}
+          onIndex={() => {}}
+          returnTo="opener"
+          onClose={() => setShow(false)}
+        />
+      )}
+    </>
+  );
+}
+
 function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
   const person = usePersonName();
   const { decisions: M } = L;
@@ -513,6 +556,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
     <div className="stack">
       <div>
         <h3>{d.name}</h3>
+        <RecordedPhoto d={d} />
         {d.trial && <p className="small">{S.trial}</p>}
         <p className="small muted">
           {M.sourceWord[d.source] ?? d.source} · {M.firstDecision}{' '}
@@ -669,7 +713,7 @@ function verdictLabel(v: string): string {
   return v === 'OK' || v === 'NG' || v === 'REVIEW' ? verdictWord[v] : v;
 }
 
-const FIELDS = ['any', 'part', 'name'] as const;
+const FIELDS = ['any', 'part', 'name', 'decision'] as const;
 
 interface SearchInput {
   text: string;
@@ -700,7 +744,7 @@ function SearchFields({
           id="records-q"
           type="search"
           className="input search-input"
-          placeholder={S.placeholder}
+          placeholder={draft.field === 'decision' ? S.field.decision : S.placeholder}
           maxLength={128}
           value={draft.text}
           onChange={(e) => setDraft({ ...draft, text: e.target.value })}

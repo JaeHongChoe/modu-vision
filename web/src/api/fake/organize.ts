@@ -704,7 +704,12 @@ export function createFakeOrganize(
       forgetAssignments(s, ids);
       options.setDataset?.(projectId, taken.dataset);
       for (const r of taken.records) s.excluded.set(r.photo.id, r);
-      return { excluded: [...ids] };
+      return {
+        excluded: [...ids],
+        revisions: Object.fromEntries(
+          taken.records.map((r) => [r.photo.id, r.photo.revision ?? 0]),
+        ),
+      };
     },
 
     async restore(projectId, ids) {
@@ -731,6 +736,7 @@ export function createFakeOrganize(
             ds.kind === 'classification'
               ? (ds.labels.find((l) => l.id === r.bin)?.name ?? null)
               : null,
+          revision: r.photo.revision ?? 0,
           excludedAt: r.at,
           excludedBy: options.actor ?? null,
           thumbnailUrl: r.photo.url,

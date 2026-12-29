@@ -197,12 +197,17 @@ describe('가짜 사진 화면 일괄 작업', () => {
         ds = next as ClassificationDataset;
       },
     });
-    expect(await api.exclude('p', { ids: ['c'] })).toEqual({ excluded: ['c'] });
+    ds.photos.c!.revision = 8;
+    expect(await api.exclude('p', { ids: ['c'] })).toEqual({
+      excluded: ['c'],
+      revisions: { c: 8 },
+    });
     expect(ds.photos.c).toBeUndefined();
     expect(ds.labels[1]?.photoIds).toEqual([]);
     const page = await api.listExcluded('p', null);
     expect(page.items.map((i) => [i.id, i.label])).toEqual([['c', '불량']]);
-    await api.restore('p', ['c']);
+    expect(page.items[0]?.revision).toBe(8);
+    await api.restore('p', ['c'], { c: 8 });
     expect(ds.labels[1]?.photoIds).toEqual(['c']);
     expect((await api.listExcluded('p', null)).total).toBe(0);
     await api.exclude('p', { ids: ['d'] });

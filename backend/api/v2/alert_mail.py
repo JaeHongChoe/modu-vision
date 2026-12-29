@@ -241,12 +241,12 @@ def compose(directory, body, delivery_id, recipients, origin=None, now=None):
         title, action = UNKNOWN_FOLDER
     elif kind == "pass_copy_missing" and body.get("folderChanged"):
         title, action = CHANGED_FOLDER
-    lines = ["모두비전 운영 알림입니다." if kind != "test" else "모두비전 메일 알림 시험입니다.", ""]
+    lines = ["모두비전 운영 알림입니다." if kind != "test" else "모두비전 메일 통보 시험입니다.", ""]
     lines += [f"프로젝트: {name}", f"알림: {title}"]
     if body.get("time"):
         lines.append(f"발생 시각: {_when(body['time'])}")
     if kind in ("input_stopped", "frozen_camera"):
-        source = "라인 API 키" if body.get("inputType") == "line" else "실시간 검사 폴더"
+        source = "라인 키" if body.get("inputType") == "line" else "실시간 검사 폴더"
         label = _plain(body.get("inputName") or body.get("inputId") or "", 120)
         lines.append(f"입력: {source} {label}".rstrip())
         if kind == "input_stopped":
@@ -571,7 +571,7 @@ def set_alert_mail(project_id: str, request: Request, body: MailRecipients, resp
     recipients = checked_recipients(body.recipients)
     if recipients and not mail_transport.summary()["configured"]:
         raise ApiV2Error(409, "mail_unavailable",
-                         "설치 관리자가 서비스 환경에 메일 중계 서버를 설정해야 메일 알림을 켤 수 있습니다.")
+                         "설치 관리자가 서비스 환경에 메일 중계 서버를 설정해야 메일 통보를 켤 수 있습니다.")
     actor = getattr(request.state, "team_actor", {}).get("username", "process-token")
     with _ledger().connection(_directory(request)) as db:
         db.execute("begin immediate")

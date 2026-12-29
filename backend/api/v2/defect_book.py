@@ -19,6 +19,9 @@ from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/defect-book")
 access.ROUTES.update({
+    "remove_defect_class_legacy": "manage",
+    "add_defect_reference_legacy": "manage",
+    "edit_defect_class_legacy": "manage",
     "defect_book": "read", "defect_reference_image": "read", "edit_defect_class": "manage",
     "add_defect_reference": "manage", "remove_defect_reference": "manage", "remove_defect_class": "manage",
 })
@@ -147,7 +150,9 @@ def defect_book(project_id: str, request: Request) -> dict:
     return book_view(project, store.read_state(project))
 
 
-@router.put("/classes/{cls}", response_model=DefectBookView, response_model_exclude_none=True,
+@router.put("/classes/{cls}", name="edit_defect_class_legacy", response_model=DefectBookView, response_model_exclude_none=True,
+            summary="불량 정의 변경", openapi_extra=policy("write", DefectClassText))
+@router.put("/classes", response_model=DefectBookView, response_model_exclude_none=True,
             summary="불량 정의 변경", openapi_extra=policy("write", DefectClassText))
 def edit_defect_class(project_id: str, cls: str, request: Request, body: DefectClassText) -> dict:
     project = routes._project(request)
@@ -178,7 +183,9 @@ def _opposite_example(project, refs, kind: Kind, image: bytes) -> bool:
     return False
 
 
-@router.post("/classes/{cls}/references", response_model=DefectBookView, response_model_exclude_none=True,
+@router.post("/classes/{cls}/references", name="add_defect_reference_legacy", response_model=DefectBookView, response_model_exclude_none=True,
+             summary="불량 정의서 기준 사진 추가", openapi_extra=policy("write", NewDefectReference))
+@router.post("/classes/references", response_model=DefectBookView, response_model_exclude_none=True,
              summary="불량 정의서 기준 사진 추가", openapi_extra=policy("write", NewDefectReference))
 def add_defect_reference(project_id: str, cls: str, request: Request, body: NewDefectReference) -> dict:
     from PIL import Image, ImageOps
@@ -234,11 +241,16 @@ def remove_defect_reference(project_id: str, ref: str, request: Request) -> dict
     return book_view(project, store.read_state(project))
 
 
-@router.delete("/classes/{cls}", response_model=DefectBookView, response_model_exclude_none=True,
+@router.delete("/classes/{cls}", name="remove_defect_class_legacy", response_model=DefectBookView, response_model_exclude_none=True,
                summary="없어진 결함 종류의 정의 삭제", openapi_extra=policy("write"))
-def remove_defect_class(project_id: str, cls: str, request: Request) -> dict:
+@router.delete("/classes", response_model=DefectBookView, response_model_exclude_none=True,
+               summary="없어진 결함 종류의 정의 삭제", openapi_extra=policy("write"))
+def remove_defect_class(project_id: str, cls: str, request: Request, expectedVersion: int | None = None) -> dict:
     project = routes._project(request)
     with store.transaction(project) as state:
+        if expectedVersion is not None and expectedVersion != version(state):
+            raise ApiV2Error(409, "defect_book_changed", "불량 정의서가 바뀌었으니 현재 정의를 다시 확인하십시오.",
+                             details={"version": version(state)})
         if cls in class_names(project, state):
             raise ApiV2Error(409, "class_in_use", "지금 쓰는 결함 종류의 정의는 삭제할 수 없습니다. 내용을 고치십시오.")
         entry = moved(project, state).pop(cls, None)

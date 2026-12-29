@@ -743,9 +743,10 @@ it('짧은 학습은 분으로 올리지 않고 후보별 초를 더한 뒤 표�
   expect(trainingEstimateSeconds({ estimatedMinutes: 3 })).toBe(180);
   expect(trainingEstimateSeconds({ estimatedMinutes: null })).toBeNull();
   expect(trainingEstimateSeconds({ estimatedSeconds: 0, estimatedMinutes: 1 })).toBeNull();
+  expect(train.estimateRange({ shortest: 120, longest: 325 })).toBe('2분~5분 25초');
   expect(train.recapEstimateValue(10.8)).toBe('약 11초');
   expect(train.estimateBasis(1)).toContain('학습 1번의 기록');
-  expect(train.estimateBasis(2)).toContain('학습 2번의 중앙값');
+  expect(train.estimateBasis(2)).toContain('학습 2번의 최단·최장 시간');
   expect(training.budgetPer(10.8, 4)).toContain('약 43초');
   expect(training.budgetTotal(20.6)).toContain('약 21초');
   expect(totalSeconds([1, 0])).toBeNull();

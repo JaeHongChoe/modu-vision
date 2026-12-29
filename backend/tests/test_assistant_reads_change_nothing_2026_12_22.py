@@ -6,6 +6,7 @@
 import os
 from contextlib import closing
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -143,6 +144,11 @@ def test_no_tool_moves_a_log_that_was_left_beside_a_store(session, prelabel_proj
     # Once a minute the sign-in, not a tool, notes in the accounts that the session is in use.
     monkeypatch.setattr(it.app.state.accounts, "touch", lambda *args, **more: None)
     places = (tmp_path, Path(os.environ["VISION_AI_STUDIO_USER_DATA_DIR"]))
+    # A request that asks for the machine's work at this moment, such as the one that waited for the run, still has the
+    # store of the reservations open.
+    leases, until = places[1] / "resource_leases.sqlite3", time.monotonic() + 15
+    while leases.with_name(leases.name + "-wal").exists() and time.monotonic() < until:
+        time.sleep(.05)
     left = []
     for path in (path for place in places for path in sorted(place.rglob("*"))):
         if path.name.startswith("assistant.sqlite") or not path.is_file() or path.is_symlink():

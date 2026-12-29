@@ -907,9 +907,23 @@ def start_acceleration_check(project_id: str, model_id: str, request: Request, b
             versions=runtime_session.versions()).model_dump()
         report["fingerprint"] = fingerprint(project, model_id, body.runtime)
         _running[check_id] = dict(report=report, cancel=cancel, project=project["id"])
-    _save(project, report)
-    threading.Thread(target=_run, args=(request, project, model_id, check_id, cancel),
-                     name="acceleration-check", daemon=True).start()
+    recorded = False
+    try:
+        _save(project, report)
+        recorded = True
+        threading.Thread(target=_run, args=(request, project, model_id, check_id, cancel),
+                         name="acceleration-check", daemon=True).start()
+    except Exception as exc:
+        with _lock:
+            _running.pop(check_id, None)
+        if recorded:
+            report.update(state="failed", finishedAt=_now(), error=type(exc).__name__)
+            try:
+                _save(project, report)
+            except Exception:
+                log.exception("Could not close acceleration check %s", check_id)
+        raise ApiV2Error(503, "acceleration_start_failed",
+                         "동등성 확인을 시작하지 못해 실행 자리를 비웠으니 다시 시도하십시오.") from exc
     return _view_report(project, model_id, report, None)
 
 

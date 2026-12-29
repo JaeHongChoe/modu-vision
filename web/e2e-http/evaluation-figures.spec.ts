@@ -203,7 +203,7 @@ for (const [width, height] of [
     const id = await open('later');
     await page.goto(`/p/${id}/operate/model`);
     const row = page.getByText(
-      '현재 이름표로 다시 평가한 결과가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
+      '현재 기준으로 다시 평가한 결과가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
     );
     await expect(row).toHaveCount(0);
     await page.getByRole('button', { name: '기록된 설정 보기' }).first().click();

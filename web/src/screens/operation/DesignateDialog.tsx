@@ -236,7 +236,9 @@ function Body({
   ].some((f) => f?.missedLocations != null);
   const stale =
     designate.error instanceof ApiError &&
-    ['designation_changed', 'region_changed'].includes(designate.error.code);
+    ['designation_changed', 'designation_evidence_changed', 'region_changed'].includes(
+      designate.error.code,
+    );
   const blocked =
     stale ||
     preview.alreadyDesignated ||
@@ -477,6 +479,19 @@ function Body({
                                 : use
                                   ? null
                                   : R2.verdictOk;
+  const test = counts.find((facts) => facts.split === 'test' && facts.defects > 0);
+  const validation =
+    validationMisses(preview.modelId) ??
+    counts.find((facts) => facts.split === 'val' && facts.defects > 0)?.missed;
+  const splitRisk =
+    missedSummary &&
+    !refusal &&
+    !showTraining &&
+    test &&
+    validation != null &&
+    (candidateMissed === test.missed || candidateMissed === validation)
+      ? R2.splitRisk(test.missed, validation)
+      : null;
   const evidencePanel = (
     <div className="dd-evidence">
       <AlertDialog.Title asChild>
@@ -502,11 +517,71 @@ function Body({
         </p>
       </AlertDialog.Description>
 
+      {(use || verdictTitle || verdictLine || holdNotice || regionHold || learned) && (
+        <p className={`dd-verdict is-${verdictTone}`} role="status" data-model-use={use?.code}>
+          {splitRisk && (
+            <>
+              <strong>{splitRisk}</strong>
+              <br />
+            </>
+          )}
+          {use && use.code !== 'usable' && (
+            <>
+              <strong>{use.sentence}</strong> {use.action}{' '}
+            </>
+          )}
+          {use?.bound && (
+            <strong>
+              {evaluationName(forecast.data?.evaluation?.split)} {use.bound}{' '}
+            </strong>
+          )}
+          {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
+          {splitRisk ? (needsReason ? R2.verdictReason : null) : verdictLine}
+          {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
+          {!refusal && holdNotice && (
+            <>
+              {' '}
+              <strong>{holdNotice}</strong>
+            </>
+          )}
+          {!refusal && regionHold && (
+            <>
+              {' '}
+              <strong>{region.status.hold[regionHold]}</strong>
+            </>
+          )}
+          {learned && (
+            <>
+              {' '}
+              <strong data-testid="designation-learned">{record.trainingHold(learned)}</strong>
+            </>
+          )}
+          {!refusal && held && !holdNotice && !regionHold && !learned && (
+            <>
+              {' '}
+              <strong>{R2.verdictHeld}</strong>
+            </>
+          )}
+        </p>
+      )}
       {testNote && <p className="small">{testNote}</p>}
       <ModelReading projectId={projectId} modelId={preview.modelId} task={project?.task} />
       {comparisonNote && <p className="small warn">{comparisonNote}</p>}
       <div className="dd-figures">
         <div className="table-scroll">
+          {peer &&
+            !sorting &&
+            (comparisonNote ||
+              spatial ||
+              project?.task === 'goodbad' ||
+              project?.task === 'anomaly') && (
+              <UnseenComparison
+                view="dialog"
+                operating={!!other}
+                projectId={projectId}
+                models={[peer, preview.modelId]}
+              />
+            )}
           <table className="data-table dd-table">
             <caption className="sr">{M.dialog.validation}</caption>
             <thead>
@@ -640,19 +715,6 @@ function Body({
               </tbody>
             )}
           </table>
-          {peer &&
-            !sorting &&
-            (comparisonNote ||
-              spatial ||
-              project?.task === 'goodbad' ||
-              project?.task === 'anomaly') && (
-              <UnseenComparison
-                view="dialog"
-                operating={!!other}
-                projectId={projectId}
-                models={[peer, preview.modelId]}
-              />
-            )}
           {preview.candidateTraining?.passThreshold != null && (
             <p className="small">
               {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}
@@ -737,43 +799,6 @@ function Body({
           data-testid="designation-evaluation-files"
         >
           {record.evaluationFiles(files)}
-        </p>
-      )}
-      {(use || verdictTitle || verdictLine || holdNotice || regionHold || learned) && (
-        <p className={`dd-verdict is-${verdictTone}`} role="status" data-model-use={use?.code}>
-          {use && use.code !== 'usable' && (
-            <>
-              <strong>{use.sentence}</strong> {use.action}{' '}
-            </>
-          )}
-          {use?.bound && <strong>{use.bound} </strong>}
-          {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
-          {verdictLine}
-          {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}
-          {!refusal && holdNotice && (
-            <>
-              {' '}
-              <strong>{holdNotice}</strong>
-            </>
-          )}
-          {!refusal && regionHold && (
-            <>
-              {' '}
-              <strong>{region.status.hold[regionHold]}</strong>
-            </>
-          )}
-          {learned && (
-            <>
-              {' '}
-              <strong data-testid="designation-learned">{record.trainingHold(learned)}</strong>
-            </>
-          )}
-          {!refusal && held && !holdNotice && !regionHold && !learned && (
-            <>
-              {' '}
-              <strong>{R2.verdictHeld}</strong>
-            </>
-          )}
         </p>
       )}
       {resetsTrial && <p className="small warn">{evidence.release.trialReset}</p>}

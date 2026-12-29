@@ -391,7 +391,9 @@ export function ClassificationBoard({
     if (zoomOpen.current) setZoomMessage({ file, text, failed });
     else toast(text);
   };
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<Record<string, number> | null>(null);
+  const chosenRevisions = () =>
+    Object.fromEntries([...selected].map((id) => [id, walk.current(id)?.revision ?? 0]));
   // 직접 연 사진은 한 번만 찾는다. 이름표를 옮겨 첫 쪽에서 사라져도 보드로 돌아갈 수 있다.
   useEffect(() => {
     if (requested && request?.linked && zoom?.id === requested)
@@ -568,6 +570,7 @@ export function ClassificationBoard({
       {
         ids: real,
         target,
+        expectedNormal: label && !fixedRoles ? project.normalLabel === label.name : undefined,
         revisions: revisions && Object.keys(revisions).length ? revisions : undefined,
         onProgress: (done, total) => setMoving({ done, total, advance }),
       },
@@ -1606,7 +1609,7 @@ export function ClassificationBoard({
               <>
                 <b aria-live="polite">{M.moving(moving.done, moving.total)}</b>
                 <ProgressBar
-                  value={moving.total ? moving.done / moving.total : 0}
+                  value={moving.total ? moving.done / moving.total : null}
                   label={M.movingAria}
                   className="loading-bar"
                 />
@@ -1654,7 +1657,7 @@ export function ClassificationBoard({
                     disabled={busy}
                     onClick={() => {
                       const ids = [...selected];
-                      work.exclude(ids, () =>
+                      work.exclude(ids, chosenRevisions(), () =>
                         setSelected((s) => new Set([...s].filter((id) => !ids.includes(id)))),
                       );
                     }}
@@ -1670,7 +1673,7 @@ export function ClassificationBoard({
                       size="sm"
                       variant="danger"
                       disabled={busy}
-                      onClick={() => setConfirmRemove(true)}
+                      onClick={() => setConfirmRemove(chosenRevisions())}
                     >
                       {M.remove}
                     </Button>
@@ -1804,17 +1807,18 @@ export function ClassificationBoard({
         }}
       />
       <ConfirmDialog
-        open={confirmRemove}
-        onOpenChange={setConfirmRemove}
-        title={M.removeTitle(selected.size)}
+        open={!!confirmRemove}
+        onOpenChange={(open) => !open && setConfirmRemove(null)}
+        title={M.removeTitle(Object.keys(confirmRemove ?? {}).length)}
         body={`${M.removeBody} ${work?.canExclude ? W.bulk.removeHint : ''}`.trim()}
         keepLabel={common.cancel}
         confirmLabel={M.removeConfirm}
         onConfirm={() => {
-          const n = selected.size;
-          remove.mutate([...selected], {
+          if (!confirmRemove) return;
+          const n = Object.keys(confirmRemove).length;
+          remove.mutate(confirmRemove, {
             onSuccess: () => {
-              setSelected((s) => pruneSelection(s, (id) => !selected.has(id)));
+              setSelected((s) => pruneSelection(s, (id) => !Object.hasOwn(confirmRemove, id)));
               toast(M.removed(n));
             },
             onError: (err) => toast(err instanceof ApiError ? err.message : M.removeFailed),

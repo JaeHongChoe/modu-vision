@@ -298,8 +298,10 @@ def test_a_start_puts_no_file_back_into_the_pass_folder(floor, kind, folder, rec
     assert floor.out / item["file"] == file
     if recorded:
         assert acknowledge(floor, item, floor.other).status_code == 403
-        acknowledge(floor, item).raise_for_status()
-        assert acknowledge(floor, item).status_code == 409
+        first = acknowledge(floor, item)
+        first.raise_for_status()
+        again = acknowledge(floor, item)
+        assert again.status_code == 200 and again.json() == first.json()
     for again in (a_round, a_start, a_round):
         live_copies._compare_at.clear()
         again(floor.project)

@@ -11,7 +11,11 @@ import json
 import logging
 from uuid import uuid4
 
-from . import opinions, review_claims, store
+from . import opinions, read_form, review_claims, store
+
+# What the receipts and records hold with the two-person check off. The prefix counts the forms: since 2 a record keeps
+# who agreed. Older ones are filled once.
+OFF = "2/off"
 
 
 def schema(db):
@@ -22,11 +26,16 @@ def schema(db):
     db.execute("create table if not exists mes.field_review_state(slot integer primary key, version text not null)")
 
 
+def born(db):
+    """In the transaction that makes the ledger of a project without judgements (``carried.born``): every record it gets is
+    written by this version, which keeps in it who agreed. So there is nothing to fill in until the settings change."""
+    db.execute("insert or ignore into mes.field_review_state values(1,?)", (OFF,))
+
+
 def _version(state):
-    # The prefix names what the receipts and records hold: since 2 a record keeps who agreed. Older ones are filled once.
     if not review_claims.checking(state):
         # With answers kept, what a second person said is asked about with the check off as well: read once more after an update.
-        return "2/off, with answers" if state.get("reviewResults") else "2/off"
+        return OFF + ", with answers" if state.get("reviewResults") else OFF
     generation = state.get("inspectionReviewRevision")
     if not generation:
         # A legacy project gets a permanent marker on its next inspection review.
@@ -205,11 +214,23 @@ def is_current(db, state):
 def ensure_current(db, project, state):
     # A read may have started before an agreement. Never roll a newer cache
     # back to an earlier generation supplied by that request.
-    if _cached(db) != _version(state):
+    # A reading writes nothing (``read_form``) and takes the count as it was made last: whoever acts on it asked for the
+    # one of now before (``counted``), and what is written after it asks again.
+    if not read_form.active() and _cached(db) != _version(state):
         with store.project_lock(project):
             if (store.v2_dir(project) / "catalog.sqlite").is_file():
                 state = store.metadata(project)[0]
             sync(db, state)
+
+
+def counted(project):
+    """Count with the settings of now, for a caller whose next reading writes nothing."""
+    from . import decision_records
+
+    directory = store.v2_dir(project)
+    if not read_form.active() and (directory / decision_records.FILE).is_file():
+        with decision_records.connection(directory) as db:
+            ensure_current(db, project, store.metadata(project)[0])
 
 
 @contextmanager

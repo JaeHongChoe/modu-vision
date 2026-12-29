@@ -193,8 +193,11 @@ export function usePendingPhotoWork(projectId: string) {
     filters: { mutationKey: ['photo-work', projectId], status: 'pending' },
     select: ({ options, state }) => {
       const task = options.mutationKey![2] as PhotoTask;
-      const { input } = state.variables as SaveRequest<string[] | { count: number }, unknown>;
-      return { task, count: Array.isArray(input) ? input.length : input.count };
+      const { input } = state.variables as SaveRequest<
+        { ids: string[] } | { count: number },
+        unknown
+      >;
+      return { task, count: 'ids' in input ? input.ids.length : input.count };
     },
   });
   return tasks[0];
@@ -312,6 +315,7 @@ function useRefreshPhotos(projectId: string) {
       qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
       qc.invalidateQueries({ queryKey: keys.project(projectId) }),
       qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
+      qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) }),
     ]);
 }
 
@@ -320,7 +324,10 @@ export function useExcludePhotos(projectId: string) {
   const refresh = useRefreshPhotos(projectId);
   const onError = useSelectionError(projectId);
   return useSaveMutation({
-    onError,
+    onError: (err) => {
+      onError(err);
+      return refresh();
+    },
     mutationKey: photoWorkKey(projectId, 'exclude'),
     mutationFn: (v: { selection: PhotoSelection; count: number }) =>
       need(organize).exclude(projectId, v.selection),
@@ -333,7 +340,9 @@ export function useRestorePhotos(projectId: string) {
   const refresh = useRefreshPhotos(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'restore'),
-    mutationFn: (ids: string[]) => need(organize).restore(projectId, ids),
+    mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
+      need(organize).restore(projectId, ids, revisions),
+    onError: () => refresh(),
     onSuccess: () => refresh(),
   });
 }
@@ -354,7 +363,9 @@ export function usePurgeExcluded(projectId: string) {
   const refresh = useRefresh(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'purge'),
-    mutationFn: (ids: string[]) => need(organize).purgeExcluded(projectId, ids),
+    mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
+      need(organize).purgeExcluded(projectId, ids, revisions),
+    onError: () => refresh(),
     onSuccess: refresh,
   });
 }

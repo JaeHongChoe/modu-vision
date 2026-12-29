@@ -4,6 +4,7 @@ import type { SegmentationPhoto, SegmentationResults } from '../api/segmentation
 import {
   countedAt,
   groupKind,
+  missedAreas,
   groupSegmentationPhotos,
   hasDetectedRegion,
   independentCounts,
@@ -173,6 +174,7 @@ describe('독립 시험 집계와 묶음 순서', () => {
     photo({
       name: 'regions',
       score: 0.9,
+      perClass: { a: { found: 1, missed: 1, false: 0, intersection: 1, union: 2 } },
       missedRegions: [{ cls: 'a', x: 1, y: 1, w: 2, h: 2, area: 3 }],
     }),
     photo({ name: 'ok', defective: false, score: 0.01, verdictAtThreshold: 'OK', verdict: 'OK' }),
@@ -290,6 +292,13 @@ describe('저장된 평가를 지금 기준에서 센다', () => {
     expect(at.photos.map((p) => p.perClass['얼룩']?.missed)).toEqual([0, 1, 1]);
     expect(at.perClass['얼룩']).toMatchObject({ found: 2, missed: 2, false: 1, pixelIoU: 0.5 });
     expect(at.photos.map((p) => p.verdictAtThreshold)).toEqual(['NG', 'REVIEW', 'NG']);
+  });
+
+  it('사진별 묶음과 놓친 영역 수도 지금 쓰는 기준에서 센다', () => {
+    const two = facts.photos[2] as SegmentationPhoto;
+    expect([missedAreas(two), groupKind(two)]).toEqual([0, 'correct']);
+    const [counted] = countedAt({ ...facts, photos: [two] }, 0.9).photos as [SegmentationPhoto];
+    expect([missedAreas(counted), groupKind(counted)]).toEqual([1, 'missedRegions']);
   });
 
   it('기준이 바뀌면 사진 판정도 다시 하고, 보류 중이면 합격 대신 재검으로 둔다', () => {

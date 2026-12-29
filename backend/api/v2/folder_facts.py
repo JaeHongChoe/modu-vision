@@ -200,10 +200,11 @@ def _created(project):
         return 0
 
 
-def count_photos(request, name, suffixes):
+def count_photos(request, name, suffixes, mark=None):
     """The number of photos in one input folder now, up to a limit of files and of time."""
     with folders.registry(request) as db:
-        row = db.execute("select input from folders where name=?", (name,)).fetchone()
+        row = db.execute("select id,input from folders where name=?", (name,)).fetchone()
+        folders.check_folder(row, "input", mark)
         if row is None or row["input"] is None:
             raise not_found("등록 폴더")
         allowed = folders.roots(request, db)

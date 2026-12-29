@@ -621,9 +621,18 @@ function InputWarnings({
   const { site } = useApi();
   const canManage = site && (!project.access || project.access.actions.includes('manage'));
   const resume = useMutation({
-    mutationFn: async ({ id, line }: { id: string; line: boolean; source: string }) => {
-      if (line) await site!.resumeInferenceKey(project.id, id);
-      else await site!.controlWatch(project.id, id, 'resume');
+    mutationFn: async ({
+      id,
+      line,
+      number,
+    }: {
+      id: string;
+      line: boolean;
+      number: number;
+      source: string;
+    }) => {
+      if (line) await site!.resumeInferenceKey(project.id, id, number);
+      else await site!.controlWatch(project.id, id, 'resume', number);
     },
     onSettled: () => inputs.refetch(),
   });
@@ -1578,16 +1587,24 @@ function TodayFigures({
           <p>{M.today.unreadable(c.unreadable!.length)}</p>
           <ul aria-label={M.today.unreadableList}>
             {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => {
-              const cut = id.lastIndexOf('-');
+              const line = c.unreadableLines?.includes(id) ?? !id.includes('-');
+              const cut = line ? -1 : id.lastIndexOf('-');
               const run = cut > 0 ? id.slice(0, cut) : id;
               return (
                 <li key={id}>
                   <span title={id}>{formatShortId(run) + id.slice(run.length)}</span>{' '}
+                  {c.unreadableFailed?.includes(id) && <strong>{M.today.keptReject} </strong>}
                   <Link
                     className="link"
-                    to={operatePath(projectId, `inspect/${encodeURIComponent(run)}`)}
+                    to={
+                      line
+                        ? operatePath(projectId, 'records') +
+                          '?field=decision&q=' +
+                          encodeURIComponent(id)
+                        : operatePath(projectId, `inspect/${encodeURIComponent(run)}`)
+                    }
                   >
-                    {M.passCopy.link}
+                    {line ? M.today.records : M.passCopy.link}
                   </Link>
                 </li>
               );

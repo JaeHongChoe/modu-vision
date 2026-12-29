@@ -236,8 +236,9 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     check(recorded(project, answer)["verdict"] == ("재검" if model == "OK" else "불합격"), recorded(project, answer)["verdict"])
     check(after == before, {key: (before[key], after[key]) for key in before if before[key] != after[key]})
     # The control: the same word on a proven record is counted, so the comparison above can see something.
-    # (Another photo for a reject: a person's reject of the same picture would hold this answer as a re-check.)
-    other = dict(data=png(dot=5), file="plain-part.png") if model == "NG" else {}
+    # (Another photo where somebody rejected this one: their reject would hold the same picture as a re-check, and it stands
+    # after a settlement as good by somebody else, so its parts give no good one.)
+    other = dict(data=png(dot=5), file="plain-part.png") if model == "NG" or order == "a manager's settlement" else {}
     plain = infer("plain", **other).raise_for_status().json()
     if model == "OK":
         undelivered("plain", plain["decisionId"]).raise_for_status()  # a model's pass that waits for a person

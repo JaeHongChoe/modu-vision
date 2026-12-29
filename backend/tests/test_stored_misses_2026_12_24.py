@@ -118,11 +118,16 @@ def test_the_result_page_says_the_same_in_its_numbers_and_in_its_groups(judged, 
     assert page() == (5, false_alarm, 2)
 
 
+def uncounted(total, earlier):
+    """What the list says of a model whose evaluation does not stand. It names the earlier misses only when there were any."""
+    return dict(total=total, correct=None, failed=None, **({"earlierMissed": earlier} if earlier else {}))
+
+
 def assert_changed_good(listed, preview, result, total, earlier):
     for notice in (listed["evaluationRequired"], preview["candidateReevaluation"],
                    result["evaluationOrientation"], result["evaluationRequired"]):
         assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "good", 0)
-    assert listed["metrics"][result["split"]] == dict(total=total, correct=None, failed=None, earlierMissed=earlier)
+    assert listed["metrics"][result["split"]] == uncounted(total, earlier)
     assert preview["candidate"] is preview["candidateTest"] is preview["candidateTraining"] is None
     assert preview["warning"] == "evaluation_not_upright" and preview["reasonRequired"] is True
 

@@ -57,18 +57,32 @@ CHANGED = "승인한 값과 실행할 값이 달라 작업하지 않았습니다
 
 # Exact locations, not a filter by field name. An OCR rule's 'expected' is a stored value, for example.
 _PRECONDITIONS = {
+    "delete_inspection": {"expectedReviewCount"},
+    "update_user": {"body.expected_display_name"},
+    "set_upgrade_reference": {"body.expectedRunId"},
+    "set_copy_retention": {"body.expectedDays", "body.expectedDaysSource"},
+    "set_backup_keep": {"body.expectedCount", "body.expectedCountSource"},
+    "resume_inference_key": {"expectedError"},
+    "watch_control": {"expectedStop"},
+    "confirm_output_folder": {"expectedDirectory"},
+    "delete_model": {"expectedName", "expectedNote"},
+    "delete_project": {"expectedName", "expectedPhotos", "expectedModels", "expectedHolds"},
+    "set_recipe": {"body.expectedRecipe"},
+    "purge_excluded": {"body.revisions"},
+    "restore_photos": {"body.revisions"},
+    "delete_photo": {"revision"},
     "field_settings": {"body.expected"},
     "confirm_line": {"body.expectedClaim", "body.revision"},
     "send_candidate": {"body.decisionRevision"},
     "freeze_holdout": {"body.decisionRevisions"},
     "drift_thresholds": {"body.revision"},
     "review_action": {"body.expectedClaim"},
-    "delete_photos": {"body.duplicateChecks"},
-    "patch_photo": {"body.revision", "body.expectedGroupKey"},
-    "bulk_move": {"body.revisions"},
+    "delete_photos": {"body.revisions", "body.duplicateChecks"},
+    "patch_photo": {"body.expectedNormal", "body.revision", "body.expectedGroupKey"},
+    "bulk_move": {"body.expectedNormal", "body.revisions"},
     "put_annotation": {"body.revision"},
     "anomaly_auto_ok": {"body.expectedRegionRevision"},
-    "patch_project": {"body.fieldSettings.expected"},
+    "patch_project": {"body.expectedName", "body.expectedVariant", "body.expectedDirectionEnabled", "body.fieldSettings.expected"},
     "activate_model": {"body.expectedActiveModelId", "body.expectedNormalRevision", "body.expectedRegionRevision"},
     "review_prelabel": {"body.revision", "body.photoVersion"},
     "reevaluate": {"expectedRegionRevision"},
@@ -79,15 +93,18 @@ _PRECONDITIONS = {
     "review_inspection": {"body.revision", "body.policyRevision", "body.override"},
     "undo_inspection": {"revision", "policyRevision", "records"},
     "delete_region_draft": {"revision"},
-    "import_labels_folder": {"body.previewToken"},
-    "import_staged_labels": {"body.previewToken"},
+    "inspect_folder": {"body.folderMark"},
+    "copy_inspection": {"body.folderMark"},
+    "start_watch": {"body.folderMark", "body.copyToMark"},
+    "import_labels_folder": {"body.expectedNormalLabel", "body.previewToken", "body.folderMark"},
+    "import_staged_labels": {"body.expectedNormalLabel", "body.previewToken", "body.folderMark"},
     "accept": {"body.revision"},
-    "exclude_photos": {"body.selectionRevision"},
+    "exclude_photos": {"body.revisions", "body.selectionRevision"},
     "apply_photo_info": {"body.selection.selectionRevision"},
     "assign_photos": {"body.selection.selectionRevision"},
     "describe_model": {"body.expectedName", "body.expectedNote"},
     "put_region_draft": {"body.revision"},
-    "import_photos": {"handle"},
+    "import_photos": {"expectedNormalLabel", "handle"},
 }
 _ABSENT = object()
 # Decisions that record how long the photo was on screen. The screen measures it, never the tool.
@@ -296,7 +313,7 @@ def canonical_body(name, args):
         from backend.api.v2.errors import ApiV2Error
 
         schema = {"apply_photo_info": photo_tags.PhotoInfoChange, "assign_photos": photo_work.PhotoAssign,
-                  "exclude_photos": photo_tags.PhotoSelection}.get(name, photo_work.PhotoIds)
+                  "exclude_photos": photo_work.ExcludeSelection}.get(name, photo_work.PhotoIds)
         try:
             values = schema.model_validate(values, strict=True).model_dump(exclude_unset=True)
             selection = values.get("selection") or values

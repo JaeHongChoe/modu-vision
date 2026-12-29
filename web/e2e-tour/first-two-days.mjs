@@ -1,4 +1,6 @@
 // 팀 서버를 새로 띄우는 first-two-days.sh에서 실행합니다.
+import console from 'node:console';
+import process from 'node:process';
 import { chromium } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { loadavg } from 'node:os';
@@ -17,9 +19,9 @@ const small = { width: 1366, height: 768 };
 const large = { width: 1920, height: 1080 };
 const viewport = process.env.WIDTH === '1920' ? large : small;
 const p = await browser.newPage({ ignoreHTTPSErrors: true, viewport });
-p.setDefaultTimeout(15000);
+p.setDefaultTimeout(30000);
 const wait = (ms) => p.waitForTimeout(ms);
-const t = (name) => p.getByText(name, { exact: true });
+const t = (name) => p.getByText(name, { exact: true }).filter({ visible: true });
 const b = (name) => p.getByRole('button', { name, exact: true });
 const q = (s) => p.locator(s);
 const body = () => q('body').innerText();
@@ -31,7 +33,35 @@ const rx = (re) => p.getByRole('button', { name: re });
 const key = (k) => step(() => p.keyboard.press(k));
 const shot = async (name) => {
   await wait(500);
-  await p.screenshot({ path: SHOTS + '/' + name + '-' + p.viewportSize().width + '.png' });
+  const save = () =>
+    p.screenshot({ path: SHOTS + '/' + name + '-' + p.viewportSize().width + '.png' });
+  await save();
+  if (
+    viewport === small &&
+    [
+      'again',
+      'running',
+      'corrected',
+      'settled',
+      'review',
+      'score',
+      'firstop',
+      'files',
+      'compare',
+      'unseen',
+      'switch',
+      'history',
+      'recorded',
+      'operating',
+      'keys',
+    ].includes(name)
+  ) {
+    await p.setViewportSize(large);
+    await wait(250);
+    await save();
+    await p.setViewportSize(small);
+    await wait(250);
+  }
 };
 async function download(label, name) {
   const event = p.waitForEvent('download', { timeout: 60000 });
@@ -86,7 +116,14 @@ async function logout(user) {
 async function train(label, end) {
   const start = Date.now();
   await c(b(label));
-  const ready = p.getByText(/^(새 모델 )?결과 보기$/).first();
+  if (label === '다시 학습') {
+    await wait(5000);
+    await shot('running');
+  }
+  const ready = p
+    .getByText(/^(새 모델 )?결과 보기$/)
+    .filter({ visible: true })
+    .first();
   await Promise.race([
     ready.waitFor({ timeout: 1800000 }),
     p.getByText(end).first().waitFor({ timeout: 1800000 }),
@@ -105,20 +142,27 @@ async function files(stage) {
 }
 async function review() {
   const seen = new Set();
-  await c('확인 시작');
-  await b('합격으로 확정').waitFor();
+  await c(rx(/^확인 시작/).first());
+  await rx(/^합격으로 확정/)
+    .first()
+    .waitFor();
   await shot('review');
+  await t('확인 단축키 보기').click();
+  await shot('keys');
+  await t('확인 단축키 보기').click();
   while (seen.size < 20) {
     const text = await body();
-    if (text.includes('확인 대기 없음')) break;
+    if (await t('검사 결과로 돌아가기').isVisible()) break;
+    if (await t('남은 사진 없음').isVisible()) break;
     const file = text.match(/inspect\d+\.png/)?.[0];
     if (!file || seen.has(file)) throw Error('다음 사진을 확인하십시오.');
     seen.add(file);
     const good = /[02468]\.png/.test(file);
-    await c(b(good ? '합격으로 확정' : '불합격으로 확정'));
+    await q('.review[data-confirm-photo]').waitFor();
+    await c(rx(good ? /^합격으로 확정/ : /^불합격으로 확정/).first());
     await wait(400);
   }
-  await c('검사 결과로 돌아가기');
+  await c((await t('남은 사진 없음').isVisible()) ? '목록으로' : '검사 결과로 돌아가기');
   await wait(600);
   await c(p.getByRole('radio', { name: '전체', exact: true }));
 }
@@ -146,7 +190,7 @@ async function dayOne() {
   await folder('first');
   await t('양품 · 21장').waitFor();
   await shot('photos');
-  await c('닫기');
+  await c(t('닫기').first());
   await c('양품 · 21장');
   await c('중복 확인');
   await c('사본 1장 삭제');
@@ -165,14 +209,20 @@ async function dayOne() {
   await c('검사');
   await folder('inspect');
   const start = Date.now();
-  await c('검사 시작');
-  await b('확인 시작').waitFor({ timeout: 120000 });
+  await c(b('검사 시작'));
+  await rx(/^확인 시작/)
+    .first()
+    .waitFor({ timeout: 120000 });
   console.log('첫 검사 대기', Date.now() - start);
   await p.getByText(/검사를 마쳤지만 확인할 사진이 남아 있습니다/).waitFor({ timeout: 120000 });
   await shot('inspect');
   await files('before');
+  await t('수량과 확인으로 돌아가기').scrollIntoViewIfNeeded();
+  await shot('files');
+  await c('수량과 확인으로 돌아가기');
   await review();
   await files('after');
+  await c('수량으로 돌아가기');
   await c('← 검사 목록');
   await c('현황');
   await wait(850);
@@ -195,17 +245,22 @@ async function dayTwo() {
   await fill(p.getByRole('searchbox'), '');
   await wait(900);
   await shot('corrected');
-  await wait(5000);
+  await p
+    .getByText(/평가에 쓸 불량 사진/)
+    .first()
+    .waitFor();
   await shot('settled');
   await c('다음: 학습');
   await b('다시 학습').waitFor();
   await shot('again');
   await train('다시 학습', /^새 모델 결과 보기$/);
   await shot('trained');
+  const comparedAt = Date.now();
   await c(rx(/두 모델이 학습하지 않은 사진 .*으로 비교/));
   await p
     .getByRole('region', { name: '학습하지 않은 사진 비교 결과' })
     .waitFor({ timeout: 120000 });
+  console.log('비교 대기', Date.now() - comparedAt);
   await shot('unseen');
   await c(b('학습'));
   await c('새 모델 결과 보기');
@@ -224,6 +279,7 @@ async function dayTwo() {
   await c('모델');
   await c(b('운영 모델로 지정…'));
   await p.getByRole('textbox').waitFor();
+  await p.getByRole('alertdialog').getByTestId('unseen').getByRole('table').waitFor();
   await shot('switch');
   await fill(p.getByRole('textbox'), '합성 사진의 복귀 연습에만 사용');
   await c(b('운영 모델로 지정'));
@@ -246,16 +302,17 @@ async function dayTwo() {
   await c(b('검색'));
   await c('1회 수정');
   await shot('history');
+  await c('검사 사진 보기');
+  await q('.lightbox .lb-title').filter({ hasText: 'inspect14.png' }).waitFor();
+  await shot('recorded');
+  await key('Escape');
   await c(b('수정 이력 닫기'));
-  await c('검사');
-  await c('열기');
-  await c(p.getByRole('radio', { name: '전체', exact: true }));
-  await c('inspect14.png');
-  await c('목록으로');
 }
 
 async function watchAndSheet() {
   await c('모델');
+  await q('.in-use').getByRole('link', { name: '품목 평가표' }).scrollIntoViewIfNeeded();
+  await shot('operating');
   await c('품목 평가표');
   await c('검사');
   await c('실시간 검사 시작하기');
@@ -293,7 +350,7 @@ async function watchAndSheet() {
 
 async function batch(name) {
   await folder(name);
-  await c('검사 시작');
+  await c(b('검사 시작'));
   await p.getByText(/검사를 마쳤지만 확인할 사진이 남아 있습니다/).waitFor({ timeout: 180000 });
   await wait(700);
   await files(name + '-in');
@@ -351,11 +408,13 @@ async function morning(name, keyboard) {
   await wait(450);
   await c(t('원판 표면').last());
   await p
-    .getByText(/확인 대기 50장/)
+    .getByText(/확인 대기 50장|남은 사진 50장/)
     .first()
     .waitFor();
-  await c('확인 시작');
-  await b('합격으로 확정').waitFor();
+  await c(rx(/^확인 시작/).first());
+  await rx(/^합격으로 확정/)
+    .first()
+    .waitFor();
   const seen = new Set();
   let undo = true;
   await wait(480);
@@ -370,7 +429,7 @@ async function morning(name, keyboard) {
       else await c(rx(/^다음/).first());
     } else {
       if (keyboard) await key(i % 2 ? 'f' : 'p');
-      else await c(b(i % 2 ? '불합격으로 확정' : '합격으로 확정'));
+      else await c(rx(i % 2 ? /^불합격으로 확정/ : /^합격으로 확정/).first());
       if (undo) {
         await wait(400);
         if (keyboard) await key('z');
@@ -386,7 +445,7 @@ async function morning(name, keyboard) {
   }
   console.log(name, n - before, Date.now() - start);
   await p
-    .getByText(/확인 대기 2장/)
+    .getByText(/확인 대기 2장|남은 사진 2장/)
     .first()
     .waitFor();
   await shot(name);
@@ -399,7 +458,7 @@ async function morning(name, keyboard) {
   await logout(colleague);
   await signin(ENGINEER, password);
   await wait(600);
-  await c(t('원판 표면').nth(1));
+  await c(t('원판 표면').last());
   await c('검사');
   await c(t('열기').first());
   await files(name + '-out');
@@ -408,7 +467,10 @@ async function morning(name, keyboard) {
 
 try {
   await dayOne();
+  console.log('첫날 합계', n, total);
+  const dayOnePresses = n;
   await dayTwo();
+  console.log('둘째 날 합계', n - dayOnePresses, total);
   await watchAndSheet();
   if (viewport === small) {
     for (const name of ['mouse', 'click']) {
@@ -418,7 +480,7 @@ try {
     await admin();
     await signin(ENGINEER, password);
     await wait(600);
-    await c(t('원판 표면').nth(1));
+    await c(t('원판 표면').last());
     await c('검사');
     for (const name of ['point', 'board']) {
       await batch(name);
@@ -428,6 +490,23 @@ try {
   } else {
     await admin();
   }
+} catch (error) {
+  console.log('중단', n, error.name);
+  if (n >= 7 && n < 126)
+    await p.screenshot({ path: SHOTS + '/stop.png', mask: [q('input,textarea,code,pre')] });
+  // 계정과 입력값은 실패 기록에 남기지 않습니다.
+  console.log(
+    error.stack
+      .split('\n')
+      .filter((line) => line.includes('first-two-days.mjs:'))
+      .join('\n'),
+  );
+  console.log(
+    (await q('h1:visible,h2:visible,button:visible').allTextContents())
+      .filter((s) => /^[가-힣]/.test(s) && !/[a-zA-Z0-9]{6}/.test(s))
+      .slice(0, 35),
+  );
+  process.exitCode = 1;
 } finally {
   await browser.close();
 }

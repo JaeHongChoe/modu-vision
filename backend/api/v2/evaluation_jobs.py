@@ -213,7 +213,11 @@ def _failure(project, key, page):
 def run(project, kind, fn, *args, wait=None, ended=None):
     """``ended`` is called before anybody learns that the job is over, also when it failed before ``fn`` began."""
     work = _Work(project, kind, None, ended)
-    _workers.submit(contextvars.copy_context().run, work, fn, args)
+    try:
+        _workers.submit(contextvars.copy_context().run, work, fn, args)
+    except Exception as exc:
+        work._leave(exc)
+        raise ApiV2Error(503, "evaluation_start_failed", "평가를 시작하지 못했으니 다시 시도하십시오.") from exc
     return work.answer(WAIT_SECONDS if wait is None else wait)
 
 
@@ -227,13 +231,14 @@ def sheet(project, question, make, wait):
     with _shared_lock:
         work = _shared.get(key)
         if work is None:
-            work = _shared[key] = _Work(project, "sheet", key)
+            work = _Work(project, "sheet", key)
             work.view["progress"] = {"read": 0}
 
             def progress(count):
                 work.view["progress"] = {"read": count}
 
             _sheet_worker.submit(contextvars.copy_context().run, work, make, (work.view["id"], progress))
+            _shared[key] = work
     return work.answer(wait)
 
 
@@ -246,9 +251,10 @@ def results(project, model_id, shared, make):
         make()
         return dict(modelId=model_id)
 
-    work = _shared[shared] = _Work(project, "results", shared)
+    work = _Work(project, "results", shared)
     work.view["modelId"] = model_id   # a page that asked for two models gets two jobs, one after the other
     _workers.submit(contextvars.copy_context().run, work, keep, ())
+    _shared[shared] = work
     return work
 
 

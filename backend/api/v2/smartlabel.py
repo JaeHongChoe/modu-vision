@@ -403,9 +403,13 @@ def start_embeddings(project_id: str, request: Request) -> SmartEmbeddingJob:
                 cancel=cancel,
             )
             _jobs[jid] = entry
-            threading.Thread(
-                target=wrap(precompute), args=(project, jid, rows, cancel), daemon=True
-            ).start()
+            try:
+                threading.Thread(
+                    target=wrap(precompute), args=(project, jid, rows, cancel), daemon=True
+                ).start()
+            except Exception as exc:
+                _jobs.pop(jid, None)
+                raise ApiV2Error(503, "embedding_start_failed", "임베딩 작업을 시작하지 못했으니 다시 시도하십시오.") from exc
             return job_view(entry)
 
 

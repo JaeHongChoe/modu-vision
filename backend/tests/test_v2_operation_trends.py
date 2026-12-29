@@ -838,7 +838,7 @@ def test_search_follows_trend_instants_across_midnight_offsets_and_page_boundari
     query = dict(q=".png", start="2026-12-12", end="2026-12-13", limit=2)
     page = api.get(url, params=query).json()
     assert [item["decisionId"] for item in page["items"]] == ["last", "second"]
-    assert page["nextCursor"] == "second" and page["items"][0]["time"] == times["last"]
+    assert page["nextCursor"] == "second" and page["items"][0]["time"] == "2026-12-12T23:59:59+00:00"
     rest = api.get(url, params=dict(query, after=page["nextCursor"])).json()
     assert [item["decisionId"] for item in rest["items"]] == ["first"] and rest["nextCursor"] is None
     exact = api.get(url, params=dict(query, start=times["first"], end=times["second"])).json()

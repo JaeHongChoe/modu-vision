@@ -224,6 +224,11 @@ describe('검사 목록의 판정 출처', () => {
     }
   });
   it('접수 때의 표본 확인 비율이 100%면 전수 확인을 설명하며 점수와 무관한 표본은 판정을 숨긴다', () => {
+    const sample = row(1, {
+      reason: 'reject_sample',
+      rejectSample: { percent: 100, assignedAt: 1, receivedAt: 1 },
+    });
+    expect(reviewReason(sample)).toContain('100%');
     for (const reason of ['reject_sample', 'audit_sample']) {
       const full = row(1, { reason, fieldAssignment: { percent: 100 } });
       const partial = row(2, { reason, fieldAssignment: { percent: 99 } });

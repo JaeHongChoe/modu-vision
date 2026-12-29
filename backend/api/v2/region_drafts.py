@@ -37,6 +37,8 @@ class DraftCalibration(Strict):
 class ReadingRegionDraft(Strict):
     referencePhotoId: str | None = Field(default=None, max_length=128)
     regions: list[DraftRegion] = Field(default_factory=list, max_length=64)
+    answerRegionIds: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(default=None, max_length=64)
+    checkAnswers: bool = False
     calibration: list[DraftCalibration] = Field(default_factory=list, max_length=256)
     detector: Literal["mobile", "server"] = "mobile"
     recognizer: Literal["mobile", "server"] = "mobile"

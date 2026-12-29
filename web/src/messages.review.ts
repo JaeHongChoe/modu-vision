@@ -126,6 +126,8 @@ export const reviewFlow = {
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
   /** 모델이 무엇이라고 했는가 (한 줄) */
+  keyHelp: '확인 단축키 보기',
+  scoreCaution: '100%여도 틀릴 수 있습니다.',
   confidenceNote: '확신도는 모델의 예측 점수입니다. 100%여도 틀릴 수 있습니다.',
   opinionTitle: '모델 판단',
   exactOpinion: '반올림 전 점수와 판정 기준 보기',
@@ -234,6 +236,7 @@ export const reviewFlow = {
   /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
   handled: {
     title: '사진이 없는 기록',
+    count: '사진 없이 처리 완료',
     reason: '부품 처리 내용',
     submit: '처리 완료로 닫기',
     note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
@@ -261,6 +264,8 @@ export const runStart = {
   },
   policySummary: '이 검사의 판정 기준',
   files: '보고서·파일',
+  backToReview: '수량과 확인으로 돌아가기',
+  backToCounts: '수량으로 돌아가기',
   archiveSummary: '보고서 · 결과 파일 저장 · 보관',
 } as const;
 
@@ -341,7 +346,7 @@ export const heroes = {
   reading: {
     eyebrow: (name: string) => `결과 확인 · ${name}`,
     sentence: (crops: number, exact: number) =>
-      `검증 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
+      `시험 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
     sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
     factChars: (pct: string) => `글자 정확도 ${pct}`,
     factWhole: (pct: string) => `문자열 전체가 맞은 비율 ${pct}`,

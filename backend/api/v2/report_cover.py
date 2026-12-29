@@ -469,6 +469,7 @@ def present_tones(bars):
 
 
 def thresholds(policy, task=None):
+    from .rule_limit import rule_limit
     from .report_sorting import confidence, valid_score
     cutoff = policy.get("reviewThreshold")
     if policy.get("patch"):
@@ -490,13 +491,14 @@ def thresholds(policy, task=None):
         part = "박스" if task == "detection" else "영역"
         if not confidence(cutoff):
             return f"{part} 확신도 기준 기록 없음"
-        floor = min(cutoff, max(.3, round(cutoff - .2, 12)))
+        floor = min(cutoff, max(.3, cutoff - .2))
         band = " · 그 사이는 재검" if floor < cutoff else ""
-        return (f"{part} 최고 확신도 · {confidence(floor)} 미만 또는 {part} 없음은 합격 후보 · "
-                f"{confidence(cutoff)} 이상은 불합격 후보{band}")
+        return (f"{part} 최고 확신도 · {rule_limit(floor, '미만', percent=True)} 미만 또는 {part} 없음은 합격 후보 · "
+                f"{rule_limit(cutoff, '이상', percent=True)} 이상은 불합격 후보{band}")
     if task == "classification":
-        good = confidence(cutoff)
-        bad = confidence(policy.get("defectThreshold"))
+        good = rule_limit(cutoff, "이상", percent=True) if valid_score(cutoff) else None
+        defect = policy.get("defectThreshold")
+        bad = rule_limit(defect, "이상", percent=True) if valid_score(defect) else None
         if not good and not bad:
             return "확신도 기준 기록 없음"
         parts = [f"양품 확신도 {good} 이상은 합격 후보" if good else "양품 기준 기록 없음",
@@ -699,7 +701,7 @@ def model_status(policy, evidence, active):
     if policy.get("regionHold") == "inspection_region_hidden":
         return "held", "가린 곳이 있는 프로젝트라 합격 후보를 모두 재검으로 보냅니다."
     if policy.get("regionHold") == "inspection_region_normal_changed":
-        return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오."
+        return "held", "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 기준으로 다시 평가하십시오."
     if policy.get("regionHold") == "inspection_region_missed":
         return "held", "현재 검사 영역에서 불량을 놓쳤습니다. 놓친 사진의 이름표와 검사 영역을 확인하십시오."
     if policy.get("regionHold") == "inspection_region_incomplete":

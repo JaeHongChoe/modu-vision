@@ -4,7 +4,15 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
-import type { AdminSummary, EarlierCopies, PretrainedFile, UploadProgress } from './setup';
+import type {
+  AdminSummary,
+  BackupControls,
+  CopyRetention,
+  EarlierCopies,
+  SeenSetting,
+  PretrainedFile,
+  UploadProgress,
+} from './setup';
 import { approvalReceipt, currentApproval, type FileAction } from './pretrained';
 import { pretrained as M } from '../messages.adminSetup';
 
@@ -140,7 +148,7 @@ export function useUpgradeComparisons() {
 
 export type UpgradeChange =
   | { kind: 'approve'; reportId: string; reason: string; password: string }
-  | { kind: 'reference'; projectId: string; runId: string | null };
+  | { kind: 'reference'; projectId: string; runId: string | null; expectedRunId: string | null };
 
 /** 승인과 기준 자료 고정. 서버가 돌려준 상태를 그대로 표시한다. */
 export function useUpgradeChange() {
@@ -152,7 +160,7 @@ export function useUpgradeChange() {
     mutationFn: (change: UpgradeChange) =>
       change.kind === 'approve'
         ? site.approveUpgradeComparison(change.reportId, change.reason, change.password)
-        : site.setUpgradeReference(change.projectId, change.runId),
+        : site.setUpgradeReference(change.projectId, change.runId, change.expectedRunId),
     onSuccess: (data) => qc.setQueryData(setupKeys.upgrades, data),
     onError: () => void qc.invalidateQueries({ queryKey: setupKeys.upgrades }),
   });
@@ -172,11 +180,11 @@ export function useBackupControls(fast: boolean) {
 
 export type BackupAction =
   | { kind: 'start'; password: string; accept: boolean }
-  | { kind: 'keep'; password: string; count: number | null }
+  | { kind: 'keep'; password: string; count: number | null; seen: SeenSetting }
   | { kind: 'drill'; password: string }
   | { kind: 'cancelDrill' };
 
-export function useBackupAction() {
+export function useBackupAction(onChanged?: (seen: SeenSetting) => void) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
@@ -184,12 +192,19 @@ export function useBackupAction() {
     retry: false,
     mutationFn: (action: BackupAction) => {
       if (action.kind === 'start') return site.startBackup(action.password, action.accept);
-      if (action.kind === 'keep') return site.setBackupKeep(action.password, action.count);
+      if (action.kind === 'keep')
+        return site.setBackupKeep(action.password, action.count, action.seen);
       if (action.kind === 'drill') return site.startBackupDrill(action.password);
       return site.cancelBackupDrill();
     },
     onSuccess: (controls) => qc.setQueryData(setupKeys.controls, controls),
-    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.controls }),
+    onError: async (error) => {
+      await qc.invalidateQueries({ queryKey: setupKeys.controls });
+      if (error instanceof ApiError && error.code === 'backup_keep_changed') {
+        const keep = qc.getQueryData<BackupControls>(setupKeys.controls)?.keep;
+        if (keep) onChanged?.({ value: keep.count ?? null, source: keep.source });
+      }
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: setupKeys.backups }),
   });
 }
@@ -203,7 +218,7 @@ export function useCopyRetention() {
   });
 }
 
-export function useSetCopyRetention() {
+export function useSetCopyRetention(onChanged?: (seen: SeenSetting) => void) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
@@ -212,17 +227,25 @@ export function useSetCopyRetention() {
     mutationFn: ({
       password,
       days,
+      seen,
       earlier,
     }: {
       password: string;
       days: number | null;
+      seen: SeenSetting;
       earlier: EarlierCopies;
-    }) => site.setCopyRetention(password, days, earlier),
+    }) => site.setCopyRetention(password, days, earlier, seen),
     onSuccess: (setting) => {
       qc.setQueryData(setupKeys.copies, setting);
       void qc.invalidateQueries({ queryKey: setupKeys.copyReports });
     },
-    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copies }),
+    onError: async (error) => {
+      await qc.invalidateQueries({ queryKey: setupKeys.copies });
+      if (error instanceof ApiError && error.code === 'copy_retention_changed') {
+        const setting = qc.getQueryData<CopyRetention>(setupKeys.copies);
+        if (setting) onChanged?.({ value: setting.days ?? null, source: setting.source });
+      }
+    },
   });
 }
 

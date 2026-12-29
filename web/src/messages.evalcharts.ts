@@ -191,6 +191,7 @@ export const evalCharts = {
   resetLooser: '자동 판정 기준은 저장된 판정 기준보다 합격이 쉬워 이 화면에서 적용할 수 없습니다.',
   saved:
     '판정 기준을 저장했습니다. 자동 합격 여부는 새 기준의 저장 평가와 현장 근거에서 확인하십시오.',
+  savedBeforeWarning: '판정 기준을 저장했습니다.',
   resetDone: '자동 판정 기준으로 되돌렸습니다.',
   saveFailed: '판정 기준을 저장하지 못했습니다.',
   blocked: {

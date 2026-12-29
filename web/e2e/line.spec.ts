@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { dialogHelp } from './dialog-help';
 
-// 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
+// 실시간 검사(폴더 감시), 라인 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
 
 test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해 일시 정지·재개·중지한다', async ({
   page,
@@ -129,7 +129,7 @@ test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출
   await page.getByRole('link', { name: '통보(메일)', exact: true }).click();
   await expect(page.locator('#alert-mail-title')).toBeFocused();
   await issued.getByRole('button', { name: '회수' }).click();
-  await dialogHelp(page, '회수하지 않음', '4-라인-api-키와-장비-연결');
+  await dialogHelp(page, '회수하지 않음', '4-라인-키와-장비-연결');
   await page.getByRole('alertdialog').getByRole('button', { name: '회수', exact: true }).click();
   await expect(issued).toContainText('회수함');
   await expect(page.getByRole('button', { name: '회수', exact: true })).toHaveCount(1);
@@ -277,9 +277,9 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
-  await dialogHelp(page, '유지', '결정-통보');
+  await dialogHelp(page, '유지', '통보웹훅');
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  // 같은 화면의 메일 알림 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  // 같은 화면의 메일 통보 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
   await expect(
     page
       .locator('[aria-labelledby="webhook-title"]')
@@ -333,23 +333,23 @@ test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 �
   await page.goto('/admin/line-keys?fake=fast');
   const links = page.getByRole('link', { name: /^설명서의 '.+' 절을 새 탭에서 엽니다/ });
   await expect(links).toHaveCount(3);
-  await expect(page.getByRole('link', { name: /'결정 통보' 절/ })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: /'통보\(웹훅\)' 절/ })).toHaveAttribute(
     'href',
     /\/help\/administrator#/,
   );
-  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다. 저장된 주소를 읽기 전의 칸은 초점을 받지 않는다.
+  // 통보 카드의 입력 칸에 초점을 두고 F1: 통보(웹훅) 절이 열린다. 저장된 주소를 읽기 전의 칸은 초점을 받지 않는다.
   await expect(page.getByLabel('수신 주소')).toBeEnabled();
   await page.getByLabel('수신 주소').focus();
   const opened = context.waitForEvent('page');
   await page.keyboard.press('F1');
   const manual = await opened;
-  await expect(manual.getByRole('heading', { level: 3, name: '결정 통보' })).toBeInViewport();
+  await expect(manual.getByRole('heading', { level: 3, name: '통보(웹훅)' })).toBeInViewport();
   await manual.close();
-  // 메일 카드 안의 칸이면 메일 알림 절
+  // 메일 카드 안의 칸이면 메일 통보 절
   await page.locator('[data-help] input, [data-help] textarea').last().focus();
   const mail = context.waitForEvent('page');
   await page.keyboard.press('F1');
   const mailManual = await mail;
-  await expect(mailManual).toHaveURL(new RegExp(encodeURIComponent('메일-알림')));
+  await expect(mailManual).toHaveURL(new RegExp(encodeURIComponent('통보메일')));
   await mailManual.close();
 });

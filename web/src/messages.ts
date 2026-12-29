@@ -890,15 +890,23 @@ export const train = {
   recapCount: (n: number) => `${num(n)}개`,
   recapEstimate: (speed: string) => `예상 시간 (${speed})`,
   recapEstimatePlain: '예상 시간',
+  firstEstimate: '처음 하는 조건이라 예상 시간을 알 수 없습니다.',
+  estimateRange: ({ shortest, longest }: { shortest: number; longest: number }) => {
+    const time = (seconds: number) => {
+      const s = Math.max(1, Math.round(seconds));
+      return s < 60 ? `${s}초` : `${num(Math.floor(s / 60))}분` + (s % 60 ? ` ${s % 60}초` : '');
+    };
+    return time(shortest) === time(longest) ? time(shortest) : `${time(shortest)}~${time(longest)}`;
+  },
   recapEstimateValue: (seconds: number) => `약 ${durationText(seconds)}`,
   estimateBasis: (runs: number) =>
     runs === 1
       ? '이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 1번의 기록입니다. 실제 시간은 달라질 수 있습니다.'
-      : `이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 ${num(runs)}번의 중앙값입니다.`,
+      : `이 서버에서 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습 ${num(runs)}번의 최단·최장 시간입니다.`,
   /** 자동 학습: 이번에 학습할 모든 후보에 같은 조건의 기록이 있을 때만, 합한 시간을 말한다 */
   recapEstimateAll: (candidates: number) => `예상 시간 · 후보 ${num(candidates)}개 전체`,
   estimateAllBasis:
-    '이 서버에서 후보마다 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습의 기록을 더했습니다. 대기 시간은 넣지 않았고 실제 시간은 달라질 수 있습니다.',
+    '이 서버에서 후보마다 같은 조건(사진 수·사진 크기·속도·장치)으로 끝난 학습의 최단·최장 시간을 각각 더했습니다. 대기 시간은 넣지 않았고 실제 시간은 달라질 수 있습니다.',
   titleDone: '학습 완료',
   titleStopping: '학습을 중지하는 중',
   titleRunning: '모델 학습 중',
@@ -972,13 +980,12 @@ export const train = {
 
 const unreadResults = {
   training: '학습할 때의 평가',
-  reevaluation: '현재 이름표로 다시 평가한 결과',
+  reevaluation: '현재 기준으로 다시 평가한 결과',
   comparison: '모델을 비교한 결과',
 } as const;
 
 export const result = {
-  temperatureAtBound:
-    '이 모델의 점수는 다른 학습의 점수와 비교할 수 없습니다. 점수 보정값이 허용 범위의 한계에 도달했습니다.',
+  temperatureAtBound: '모델마다 점수 기준이 다릅니다. 같은 사진에서 두 모델의 판정을 비교하십시오.',
   filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',
@@ -1901,6 +1908,10 @@ export const assistant = {
       title: '검사할 사진을 확인할 수 없습니다',
       body: '검사를 시작하지 않았습니다. 새로 요청하고 검사할 사진을 다시 첨부하십시오.',
     },
+    inspectionRefused: {
+      title: '검사를 시작하지 않았습니다',
+      body: '불량 위치를 확인하고 모델을 다시 학습하십시오.',
+    },
     inspectionModelMissing: {
       title: '요청한 모델을 찾을 수 없습니다',
       body: '검사를 시작하지 않았습니다. 운영의 모델 탭에서 사용할 모델을 확인한 뒤 다시 요청하십시오.',
@@ -1919,7 +1930,7 @@ export const assistant = {
     },
     notComparable: {
       title: '같은 사진으로 비교할 수 있는 모델을 확인하십시오',
-      body: '모델 목록에서 학습을 마치고 비교 묶음이 같은 모델을 2~5개 선택하십시오.',
+      body: '모델 목록에서 학습을 마치고 사진 구성 기호가 같은 모델을 2~5개 선택하십시오.',
     },
     smartTask: {
       title: '이 프로젝트에서는 스마트 라벨을 지원하지 않습니다',
@@ -2640,10 +2651,10 @@ export const segResult = {
   policyTitle: '판정 기준',
   policyLead:
     '모델이 찾은 영역의 최대 확률로 판정합니다. 이 기준은 이 프로젝트의 모든 검사에 쓰입니다.',
-  policyBar: (ng: string, review: string) =>
+  policyBar: (ng: string, review: string, pass = review) =>
     ng === review
       ? `${ng} 이상은 불합격, ${ng} 미만은 합격 후보입니다.`
-      : `${ng} 이상은 불합격, ${review} 이상 ${ng} 미만은 재검, ${review} 미만은 합격 후보입니다.`,
+      : `${ng} 이상은 불합격, ${review} 이상 ${ng} 미만은 재검, ${pass} 미만은 합격 후보입니다.`,
   policyHeld: '자동 합격 보류 중이거나 비운영 검사이면 합격 후보도 재검합니다.',
   policyAria: '불합격 기준 (영역 확률)',
   policyValue: '불합격 기준',
@@ -2736,7 +2747,7 @@ export const inspection = {
   gateBlockedTag: '검사 시작 불가',
   gateCheckingTag: '검사 가능 여부 확인 중',
   outputRemoved: (name: string) =>
-    `선택한 복사 폴더 ‘${name}’이 등록 목록에 없습니다. 복사할 곳을 다시 선택하십시오.`,
+    `선택한 복사 폴더 ‘${name}’의 등록 정보가 바뀌었습니다. 복사할 곳을 다시 선택하십시오.`,
   outputReset: '복사하지 않음으로 변경',
   outputAgain: '복사할 폴더를 다시 선택하십시오.',
   modelOnly: (id: string) => `모델 ${id}`,
@@ -2754,7 +2765,7 @@ export const inspection = {
   folderCheck: '입력 폴더와 읽기 권한, 사진 수와 용량을 확인한 뒤 다시 검사하십시오.',
   folderAgain: '입력 폴더를 다시 선택하십시오.',
   folderRemoved: (name: string) =>
-    `선택한 ‘${name}’ 폴더가 등록 목록에 없습니다. 다른 폴더를 선택하십시오.`,
+    `선택한 ‘${name}’ 폴더의 등록 정보가 바뀌었습니다. 폴더를 다시 선택하십시오.`,
   folderRegister: '관리에서 폴더 등록',
   folderNone:
     '등록된 입력 폴더가 없습니다. 관리자에게 서버 폴더 등록을 요청하거나 사진을 올려서 검사하십시오.',
@@ -3420,6 +3431,7 @@ export const modelPackage = {
   colRole: '용도',
   roles: {
     'model.onnx': '모델 파일',
+    'recipe.json': '문자를 읽을 위치와 판정 규칙',
     'metadata.json': '이름표 순서, 입력 크기, 판정 기준',
     'LICENCE.txt': '가중치 이용 안내',
     'requirements.txt': '필요한 Python 패키지와 버전',
@@ -3448,6 +3460,8 @@ export const modelPackage = {
   /* 입력 규격 */
   contractTitle: '입력 규격',
   contractLead: '패키지 안의 metadata.json이 알려 주는 값입니다.',
+  readingContract: '문자를 읽을 위치와 판정 규칙은 recipe.json에서 확인하십시오.',
+  readingLicence: '이용 안내 (Apache-2.0.txt)',
   contractModel: '모델',
   contractEngine: '학습 엔진',
   contractInput: '입력 크기',
@@ -3466,6 +3480,9 @@ export const modelPackage = {
   contractSorting: '분류 결과',
   contractPassNote: '양품이나 불량으로 분류해도 확신도가 해당 기준보다 낮으면 재검합니다.',
   contractDefectValue: (pct: number) => `${pct}% 이상이면 불합격 후보`,
+  anomalyLimits: (pass: number, reject: number | null) =>
+    `이상 점수가 ${pass} 미만이면 합격 후보입니다. ${reject === null ? '자동 불합격 기준이 없습니다.' : `${reject} 이상이면 불합격 후보입니다.`} 두 후보에 들지 않는 사진은 재검으로 보냅니다.`,
+  metadataLimits: '정확한 기준값은 metadata.json에 있습니다.',
   contractLocation: (pct: number, lower: number) =>
     `가장 높은 확신도가 ${pct}% 이상이면 불합격 후보입니다. ${lower}% 이상인 곳이 없으면 합격 후보입니다.` +
     (pct > lower ? ' 그 사이는 재검합니다.' : ''),
@@ -3502,6 +3519,8 @@ export const modelPackage = {
   runInput: 'photo.jpg를 원본 사진의 파일 이름으로 바꾸십시오.',
   runCommand: 'python predict.py photo.jpg',
   runCommandRestoration: 'python predict.py photo.jpg derived.png',
+  runReading:
+    '위치별 판독 결과를 JSON으로 출력합니다. 모든 위치가 맞아도 사진은 재검(REVIEW)으로 보냅니다. 합격 후보의 사유는 automatic_pass_not_offered입니다.',
   runInspect: '검사 결과를 JSON으로 출력합니다. 합격 후보는 모두 재검으로 보냅니다.',
   runHeld:
     '합격 후보와 불합격 후보를 모두 재검으로 보냅니다. 불합격 후보는 결과의 사유에 reject_suspended가 표시됩니다.',
@@ -3774,12 +3793,12 @@ export const training = {
   continueSelected: (name: string) => `${name}의 가중치에서 시작합니다.`,
   continueAnomaly: '정상 참조 모델은 이어 학습하지 않고 다시 적합합니다.',
   /* 모델 목록 */
-  modelsLead: '비교 묶음이 같은 모델을 2~5개 선택하십시오.',
-  noComparisonGroup: '비교 묶음이 같은 모델이 없습니다.',
-  compareMissingGroup: '비교 묶음 기록이 없는 모델이 있습니다.',
+  modelsLead: '기호가 같은 모델을 2~5개 선택하십시오.',
+  noComparisonGroup: '기호가 같은 모델이 없습니다.',
+  compareMissingGroup: '사진 구성 기록이 없는 모델이 있습니다.',
   compareMissingRecord:
-    '선택한 모델에 비교 묶음 기록이 없어 비교할 수 없습니다. 같은 사진과 이름표로 다시 학습하고 분할이 같은 모델끼리 비교하십시오.',
-  showComparisonGroup: '‘다른 후보 숨기기’를 해제하면 같은 묶음의 모델을 비교할 수 있습니다.',
+    '선택한 모델에 사진 구성 기록이 없어 비교할 수 없습니다. 같은 사진과 이름표로 다시 학습하고 분할이 같은 모델끼리 비교하십시오.',
+  showComparisonGroup: '‘다른 후보 숨기기’를 해제하면 같은 기호의 모델을 비교할 수 있습니다.',
   prepareComparison: '비교하려면 사진, 이름표와 분할을 그대로 두고 다시 학습하십시오.',
   modelsLoading: '모델 목록을 불러오는 중…',
   modelsFailed: '모델 목록을 불러오지 못했습니다.',
@@ -3789,7 +3808,7 @@ export const training = {
   pickForCompare: '비교에 넣기',
   colModel: '모델',
   colMade: '만든 때',
-  colSplit: '비교 묶음',
+  colSplit: '사진 구성 기호',
   colState: '상태',
   colMetrics: '기록된 평가',
   candidateTag: '후보',
@@ -3816,7 +3835,7 @@ export const training = {
   metricReview: (n: number) => `재검 ${num(n)}장`,
   metricFailed: (n: number) => `판정 실패 ${num(n)}장`,
   metricNote:
-    '같은 사진·이름표·분할로 학습한 모델에는 같은 비교 묶음 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다.',
+    '같은 사진·이름표·분할로 학습한 모델에는 같은 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다.',
   renameOpen: '이름·메모 바꾸기',
   renameTitle: '이름과 메모',
   renameName: '이름',
@@ -3881,10 +3900,10 @@ export const training = {
   compareRemoved: (n: number) => `비교할 수 없게 된 모델 ${num(n)}개를 선택에서 제외했습니다.`,
   compareSelected: (n: number) => `모델 ${num(n)}개 선택`,
   compareClear: '선택 해제',
-  compareOneMore: '같은 묶음에서 모델을 하나 더 선택하십시오.',
-  compareNoPartner: '선택한 모델과 같은 묶음에 비교할 모델이 없습니다.',
-  comparePick: '비교할 모델을 2~5개 고르십시오. 같은 비교 묶음끼리만 비교할 수 있습니다.',
-  compareDifferent: '비교 묶음이 다른 모델은 함께 비교할 수 없습니다.',
+  compareOneMore: '같은 기호의 모델을 하나 더 선택하십시오.',
+  compareNoPartner: '선택한 모델과 같은 기호로 비교할 모델이 없습니다.',
+  comparePick: '비교할 모델을 2~5개 고르십시오. 같은 기호끼리만 비교할 수 있습니다.',
+  compareDifferent: '기호가 다른 모델은 함께 비교할 수 없습니다.',
   comparing: '비교하는 중…',
   compareSlow:
     '모델마다 사진을 판정해 세는 중입니다. 분할·정상 참조 모델은 따로 둔 시험 결과를 먼저 계산하므로 몇 분 걸릴 수 있습니다.',
@@ -4064,7 +4083,7 @@ export const training = {
   msNone: '이 비교의 처리 시간 기록 없음',
   otherTiming: '목록의 측정 기록 보기',
   comparisonTimed: '이 비교에서 측정',
-  reviewShareNote: (pct: number) => `전체의 ${pct}%`,
+  reviewShareNote: (pct: number | string) => `전체의 ${pct}${typeof pct === 'number' ? '%' : ''}`,
   countOf: (n: number) => `${num(n)}장`,
   compareOwn: (total: number) =>
     `각 수치는 모든 모델이 판정한 같은 ${num(total)}장 가운데 해당하는 사진 수입니다.`,

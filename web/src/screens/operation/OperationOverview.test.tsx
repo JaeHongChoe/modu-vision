@@ -36,6 +36,7 @@ function render({
   inspected = 0,
   alert = false,
   unreadable = [] as string[],
+  unreadableLines = [] as string[],
 } = {}) {
   const cache = new QueryClient();
   if (limit)
@@ -70,6 +71,8 @@ function render({
       lineLast: null,
       lastByRun: new Map(),
       unreadable,
+      unreadableLines,
+      unreadableFailed: unreadableLines,
     },
     day: DAY.day,
     timeZone: DAY.timeZone,
@@ -97,6 +100,18 @@ describe('운영 현황', () => {
   ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
     const html = render({ active: 'm1', limit });
     expect(html.split(note)).toHaveLength(3);
+  });
+
+  it('일부를 읽지 못한 라인 불합격은 결정 번호로 찾습니다', () => {
+    const html = render({
+      active: 'm1',
+      inspected: 1,
+      unreadable: ['line-7'],
+      unreadableLines: ['line-7'],
+    });
+    expect(html).toContain('불합격 판정은 불합격으로 셌습니다');
+    expect(html).toContain('href="/p/p1/operate/records?field=decision&amp;q=line-7"');
+    expect(html).not.toContain('inspect/line');
   });
 
   it('오늘 읽지 못한 판정은 짧은 검사 번호와 사진 번호를 보이고 전체 번호로 연결합니다', () => {

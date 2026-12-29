@@ -45,6 +45,7 @@ export function UnseenComparison(props: Props) {
 }
 
 function Offer({ projectId, models, view, operating, fallback }: Props) {
+  const compact = view !== 'models';
   const api = useApi().unseen!;
   const cache = useQueryClient();
   const navigate = useNavigate();
@@ -71,7 +72,6 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
     },
   });
   const cancel = useMutation({ mutationFn: (body: UnseenRequest) => api.stop(projectId, body) });
-  const compact = view !== 'models';
   if (comparison.isPending)
     return (
       <div role="status" className="row small">
@@ -128,20 +128,40 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
       view === 'training' ? (
         <Button onClick={show}>{title} 비교 결과 보기</Button>
       ) : view === 'dialog' ? (
-        <p className="small">
-          <b>학습하지 않은 사진 {total}장</b> · 놓친 불량 / 과검출 / 재검(장) ·{' '}
-          {models
-            .map((id, i) => {
-              const c = result.counts[id]!;
-              const places =
-                c.missedPlaces == null
-                  ? ''
-                  : ` · 놓친 위치 ${c.missedPlaces}곳 · 다른 곳만 표시 ${c.wrongPlacePhotos}장`;
-              return `${i === 0 ? (operating ? '운영 ' : '비교 모델 ') + modelNumber(id) : '후보 ' + modelNumber(id)} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}${places}`;
-            })
-            .join(' → ')}
-          {few ? ' · 사진 부족으로 판단 보류' : ''}
-        </p>
+        <>
+          <b>
+            학습하지 않은 사진 {total}장{few ? ' · 사진 부족으로 판단 보류' : ''}
+          </b>
+          <table className="data-table small">
+            <thead>
+              <tr>
+                <th>현재 기준</th>
+                {models.map((id, i) => (
+                  <th key={id}>
+                    {i === 0 ? (operating ? '운영 ' : '비교 모델 ') : '후보 '}
+                    {modelNumber(id)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              <Workload models={models} result={result} />
+              <tr>
+                <th>놓친 불량 / 과검출</th>
+                {models.map((id) => {
+                  const c = result.counts[id]!;
+                  return (
+                    <td key={id}>
+                      {c.missed}/{defects}장 · {c.rejected}/{good}장
+                      {c.missedPlaces != null &&
+                        ` · 놓친 위치 ${c.missedPlaces}곳 · 다른 곳만 표시 ${c.wrongPlacePhotos}장`}
+                    </td>
+                  );
+                })}
+              </tr>
+            </tbody>
+          </table>
+        </>
       ) : (
         <Results
           key={data.revision}
@@ -194,11 +214,36 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
       )}
       {!compact && (
         <p className="small muted">
-          현재 이름표와 모델별 판정 기준으로 자동 합격 보류 전의 판정을 비교합니다. 이 결과는 운영
-          모델 지정 조건과 자동 합격에 영향을 주지 않습니다.
+          놓친 불량과 과검출은 모델 판정으로 셉니다. 이 결과는 운영 모델 지정 조건과 자동 합격에
+          영향을 주지 않습니다.
         </p>
       )}
     </div>
+  );
+}
+
+export function Workload({ models, result }: { models: string[]; result: UnseenResult }) {
+  const rows = models.map((id) => result.counts[id]!);
+  return (
+    <>
+      <tr>
+        <th>사람이 확인할 사진 (표본 포함 예상)</th>
+        {rows.map(({ toPerson, held }, i) => (
+          <td key={models[i]}>
+            <strong>{toPerson == null ? '미측정' : `${toPerson}장`}</strong>
+            {held && <div className="small">합격 후보 전부 보류</div>}
+          </td>
+        ))}
+      </tr>
+      <tr>
+        <th>모델 판정 · 합격 / 불합격 / 재검</th>
+        {rows.map(({ passed, failed, review }, i) => (
+          <td key={models[i]}>
+            {passed ?? '–'} / {failed ?? '–'} / {review}장
+          </td>
+        ))}
+      </tr>
+    </>
   );
 }
 
@@ -256,6 +301,7 @@ function Results({
           </tr>
         </thead>
         <tbody>
+          <Workload models={models} result={result} />
           <tr>
             <th>놓친 불량</th>
             {models.map((id) => (
@@ -290,12 +336,6 @@ function Results({
               <td key={id}>
                 {counts[id]!.rejected} / {good}장
               </td>
-            ))}
-          </tr>
-          <tr>
-            <th>재검</th>
-            {models.map((id) => (
-              <td key={id}>{counts[id]!.review}장</td>
             ))}
           </tr>
         </tbody>

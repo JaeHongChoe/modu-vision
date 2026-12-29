@@ -27,7 +27,7 @@ def test_the_report_names_what_the_model_was_asked(named, monkeypatch, scores, s
     monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
     report = tables.make_model(None, dict(PROJECT, task="classification"), "m1", datetime.now(timezone.utc))
     rows = [tuple(row) for row in report[0].rows]
-    start = [row[0] for row in rows].index("현재 이름표로 다시 평가")
+    start = [row[0] for row in rows].index("현재 기준으로 다시 평가")
     assert rows[start + 1:start + 1 + len(said)] == said and "놓친 불량" not in dict(rows[start + 1 + len(said):])
     assert [(kpi.label, kpi.value) for kpi in report.cover.kpis] == [
         (name, value if value == "미측정" else f"{value}장") for name, value in said]

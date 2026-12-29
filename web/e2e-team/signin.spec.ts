@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { png, writeFolder } from '../e2e-http/images';
+import { userPages } from './user-pages';
 
 /**
  * 한 PC를 여러 사람이 이어 쓸 때: 로그인하면 오늘에서 시작하고, 앞사람의 화면·요청·초안은 남지 않는다.
@@ -594,7 +595,7 @@ test('사내 계정으로 다른 사람이 로그인해도 열려 있던 다른 
     await applicant.goto('/');
     await company(applicant);
     await expect(applicant.getByRole('alert')).toContainText('계정 사용 신청을 받았습니다.');
-    const { users } = (await send(admin, '/api/session/users')).value;
+    const { users } = await userPages(admin);
     const { id } = users.find((u: { username: string }) => u.username === username);
     expect(
       (await send(admin, `/api/session/users/${id}`, 'PATCH', { disabled: false })).status,
@@ -1096,6 +1097,8 @@ test('로그인 확인에 실패하면 사용자 추가와 변경을 보내지 �
   const password = form.locator('#new-password');
   const temporary = 'T1!' + randomBytes(15).toString('hex');
   await password.fill(temporary);
+  // 계정 확인을 가로채기 전에 프로젝트별 역할을 모두 읽어야 추가 양식을 쓸 수 있다.
+  await expect(form.getByRole('button', { name: '사용자 추가', exact: true })).toBeEnabled();
   let writes = 0;
   await page.route('**/api/session/users**', (route) => {
     if (route.request().method() === 'GET') return route.continue();

@@ -21,7 +21,8 @@ are set by the machine that holds the folder, so no clock is compared with anoth
 there later counts as new, and a photo that is uploaded or sent by the line lies in no folder.
 
 A copy in a pass folder says pass as well. So every copy of such a record goes where a re-check goes, by the same question
-(``holds_copy``), but for the files that lay in a pass folder when the backup was made. The pages go on showing the verdict.
+(``holds_copy``), but for the files that lay in a pass folder when the backup was made and have not left it since
+(``follow_copies``). The pages go on showing the verdict.
 
 Beside the marks stands the lowest revision that a new notice gets (``floor``): the clock of this server can be behind the
 one the original server numbered its last notices with."""
@@ -33,7 +34,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from backend.restore_notices import count_on as count_on, mark as mark, schema as schema
+from backend.restore_notices import count_on as count_on, follow_copies as follow_copies, mark as mark, schema as schema
 from . import history_entries, record_recovery, verdicts
 
 HELD = "restored_pass_held"   # in the delivery record, and the reason in the overview
@@ -161,7 +162,7 @@ def holds_copy(db, identifier, snapshot=None):
     every copy that follows a verdict (``copy_verdict``, ``live_copies.verdict_now``): a machine that reads the folder is told
     a pass by the file. ``snapshot``: the file that is there already, as ``mes.copy_files`` names it (None: one that is about
     to be made). One that lay in a pass folder when the backup was made stays: nobody has to judge the passes of years again
-    because of a restore. No page and no count asks this: the photo keeps the verdict it shows."""
+    because of a restore. Once it has left that folder on this server it is a copy like any other. No page and no count asks this: the photo keeps the verdict it shows."""
     if not marked(db, identifier) or snapshot is not None and db.execute(
             "select 1 from mes.restored_copies where id=? and snapshot=?", (identifier, snapshot)).fetchone():
         return False

@@ -244,7 +244,10 @@ function PreviewBody({
 }) {
   const toast = useToast();
   const save = useReviewThreshold(project.id, project.settingsRevision, {
-    saved: (value) => toast(value === null ? M.resetDone : M.saved),
+    saved: (value, refusal) => {
+      const saved = value === null ? M.resetDone : M.savedBeforeWarning;
+      toast(refusal ? `${saved} ${refusal}` : value === null ? M.resetDone : M.saved);
+    },
     failed: (e) => toast(e instanceof ApiError ? e.message : M.saveFailed),
   });
   const [t, setT] = useState(p.currentThreshold);

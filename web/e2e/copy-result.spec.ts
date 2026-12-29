@@ -41,6 +41,10 @@ test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 �
   // 잠시 뒤 사라지는 알림이 아니라 화면에 남는다
   await page.waitForTimeout(6_000);
   await expect(result).toBeVisible();
+  await page.getByRole('link', { name: '수량과 확인으로 돌아가기' }).click();
+  await expect(page.locator('.run-summary')).toBeFocused();
+  await expect(page.getByRole('button', { name: '확인 시작' })).toBeInViewport();
+  await expect(result).toBeVisible();
 });
 
 test('판정별 복사: 복원한 서버에서 재검 폴더로 보낸 합격의 수를 한 문장으로 말한다', async ({

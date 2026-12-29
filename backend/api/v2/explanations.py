@@ -56,6 +56,7 @@ REASONS = {  # the same sentences as the screen (web/src/messages.explanation.ts
     "busy": "다른 사진을 계산하는 중입니다. 잠시 뒤 다시 켜십시오.",
     "failed": "이 사진은 표시할 수 없습니다.",
     "second_check": "두 사람 확인이 끝나면 볼 수 있습니다.",
+    "blind_sample": "같은 사진이 표본 확인을 기다립니다. 그 사진의 판정을 확정하면 볼 수 있습니다.",
     model_binding.REASON: "검사한 뒤에 모델 파일이 바뀌어 표시할 수 없습니다.",
     "photo_changed": "검사한 뒤에 보관된 사진이 바뀌어 표시할 수 없습니다.",
     "unrecorded": "검사할 때의 모델 파일 기록이 없어 표시할 수 없습니다. 사진을 다시 검사하면 볼 수 있습니다.",
@@ -70,7 +71,7 @@ EVALUATED = {
 }
 # A retry can succeed; every other reason is a property of the stored model and photo.
 TRANSIENT = {"time_limit", "busy", "failed"}
-WITHHELD = {"second_check", model_binding.REASON, "photo_changed", "unrecorded", "answer_changed"}
+WITHHELD = {"second_check", "blind_sample", model_binding.REASON, "photo_changed", "unrecorded", "answer_changed"}
 _known = OrderedDict()
 _known_guard = threading.Lock()
 
@@ -570,9 +571,9 @@ def _require_free_preview(project, request, path):
     if record and record["kind"] == "photo":
         return
     if record:
-        waiting = explanation_access.waiting_rows(project, store.metadata(project)[0], actor(request),
-                                                  record["picture"], file=record["file"])
+        waiting = explanation_access.held_by(project, store.metadata(project)[0], actor(request),
+                                             record["picture"], file=record["file"])
     else:  # saved by an earlier version, which did not write down whether it is a map and of which photo
-        waiting = explanation_access.two_person_check_in_use(project)
+        waiting = explanation_access.anything_waits(project)
     if waiting:
-        raise ApiV2Error(422, "explanation_unavailable", REASONS["second_check"])
+        raise ApiV2Error(422, "explanation_unavailable", REASONS[waiting])

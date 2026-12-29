@@ -35,7 +35,7 @@ def case(server, monkeypatch):
                       for j, k in enumerate(ids)}
             digest = model_manifests.freeze(project, dict(state, photos=frozen), {})
             store.add_job(state, mid, "training", last_state="done", manifestDigest=digest)
-    monkeypatch.setattr(routes, "_model", lambda *a: {})
+    monkeypatch.setattr(routes, "_model", lambda *a, **kwargs: {})
     monkeypatch.setattr(unseen.inspection, "open_runtime", lambda *a: Runtime())
     calls = []
 

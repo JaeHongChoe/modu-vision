@@ -171,7 +171,7 @@ def later(project, entry, photos=()):
     source = entry["manifestDigest"]
     digest = model_manifests.freeze(project, model_manifests.read(project, source)["state"], dict(evaluationOf=source))
     return dict(id="evaluation-1", modelId=HARMED, manifestDigest=digest, trainingManifestDigest=source,
-                label="현재 이름표로 다시 평가", evaluatedAt=1., evaluatedBy="process-token", originalTotal=36, evaluated=36,
+                label="현재 기준으로 다시 평가", evaluatedAt=1., evaluatedBy="process-token", originalTotal=36, evaluated=36,
                 excluded=0, exclusions={}, coverage=1., partial=False, rankingAllowed=True,
                 metrics=dict(modelId=HARMED, total=36, missed=2, photos=list(photos)))
 

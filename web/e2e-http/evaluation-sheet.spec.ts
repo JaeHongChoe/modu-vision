@@ -71,7 +71,8 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   page.on('pageerror', (e) => errors.push(e.message));
   const project = await seed();
   await page.goto(`/p/${project}/operate/model`);
-  await page.getByRole('link', { name: '품목 평가표' }).click();
+  await expect(page.getByRole('link', { name: '품목 평가표' })).toHaveCount(1);
+  await page.locator('.in-use').getByRole('link', { name: '품목 평가표' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '품목 평가표' })).toBeVisible();
 
   // 한도를 정하기 전: 놓친 불량이 없어도 보류한다.

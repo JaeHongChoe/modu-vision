@@ -59,7 +59,14 @@ export function changeRequest(user: User, change: UserChange) {
   const path = 'users/' + user.id;
   switch (change.kind) {
     case 'rename':
-      return { path, method: 'PATCH', body: { display_name: change.display_name } };
+      return {
+        path,
+        method: 'PATCH',
+        body: {
+          display_name: change.display_name,
+          expected_display_name: user.display_name ?? null,
+        },
+      };
     case 'access':
       return { path, method: 'PATCH', body: { disabled: change.disabled } };
     case 'reset':

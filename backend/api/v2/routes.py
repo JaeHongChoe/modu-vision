@@ -85,6 +85,9 @@ class CreateProjectBody(BaseModel):
 
 
 class ProjectPatchBody(BaseModel):
+    expectedName: str | None = None
+    expectedDirectionEnabled: bool | None = None
+    expectedVariant: str | None = None
     model_config = ConfigDict(extra="forbid")
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     directionEnabled: bool = False
@@ -113,18 +116,21 @@ class PhotoSelectionBody(BaseModel):
 
 
 class DeletePhotosBody(PhotoSelectionBody):
+    revisions: dict[str, int] | None = None
     # Optional for ordinary deletion. Duplicate cleanup must preserve the exact reviewed pairs.
     duplicateChecks: dict[str, str] | None = Field(default=None, max_length=5000)
     resolveDuplicate: bool = False
 
 
 class MovePhotosBody(PhotoSelectionBody):
+    expectedNormal: bool | None = None
     reason: str | None = Field(default=None, max_length=500)
     revisions: dict[str, int] | None = None
     label: Optional[str] = Field(max_length=store.MAX_LABEL + 20)
 
 
 class PhotoPatchBody(BaseModel):
+    expectedNormal: bool | None = None
     reason: str | None = Field(default=None, max_length=500)
     existingLabelOnly: bool = False
     revision: Optional[int] = Field(default=None, ge=0)
@@ -427,7 +433,25 @@ async def create_project(request: Request):
     if reason := unavailable_reason(body.task):
         raise ApiV2Error(409, "task_engine_unavailable", reason)
     normal = store.clean_label(body.normalLabel) if body.normalLabel else None  # validated before anything exists
-    project = await run_in_threadpool(_create_project, request, name, body.task, team_default_role=body.teamDefaultRole)
+    from tempfile import TemporaryDirectory
+    from backend.api.routes_project import _write_json
+    root = Path(request.app.state.project_dir).resolve()
+    with TemporaryDirectory(prefix=".creating-", dir=root) as staging:
+        project = await run_in_threadpool(_create_project, request, name, body.task, staging_root=Path(staging),
+                                          team_default_role=body.teamDefaultRole)
+        _initialize_project(request, project, body, normal)
+        path = Path(project["project_dir"])
+        published = root / path.name
+        for key in ("dataset_dir", "models_dir", "reports_dir", "annotations_dir"):
+            project[key] = str(published / Path(project[key]).relative_to(path))
+        project["project_dir"] = str(published)
+        _write_json(path / "project.json", project)
+        request.app.state.context_registry.register_project(project)
+        path.rename(published)
+    return _project_view(project, store.read_state(project), getattr(request.state, "team_actor", None))
+
+
+def _initialize_project(request, project, body, normal):
     with store.transaction(project) as state:
         state["directionEnabled"] = body.directionEnabled
         state["created_by"] = getattr(request.state, "team_actor", {}).get("username", "process-token")
@@ -450,7 +474,6 @@ async def create_project(request: Request):
             state["missRateTarget"] = body.missRateTarget
         if body.targetReviewShare is not None:
             state["targetReviewShare"] = body.targetReviewShare
-    return _project_view(project, store.read_state(project), getattr(request.state, "team_actor", None))
 
 
 def _create_project(request: Request, name: str, task: str, *, staging_root: Path | None = None,
@@ -757,6 +780,23 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 raise ApiV2Error(412, "revision_changed", approval_revision.message(approval_revision.changed(reviewed, current)))
         # Before the name, which is stored in a file of its own.
         store.require_approved(project)
+        if fields & {"name", "directionEnabled", "variant"}:
+            meta = store.metadata(project)[0]
+            actual = {"directionEnabled": meta.get("directionEnabled", False), "variant": meta.get("variant")}
+            if "name" in fields:
+                actual["name"] = projects._load_project(Path(project["project_dir"]))["name"]
+                project["name"] = actual["name"]
+            fields = fields.copy()
+            for key, value in actual.items():
+                if key not in fields:
+                    continue
+                guard = "expected" + key[0].upper() + key[1:]
+                wanted = body.name.strip() if key == "name" and body.name else getattr(body, key)
+                if wanted == value:
+                    fields.discard(key)
+                elif guard in fields and getattr(body, guard) != value:
+                    raise ApiV2Error(409, "project_setting_changed", "프로젝트 정보가 바뀌었으니 현재 값을 다시 확인하십시오.",
+                                     details=actual)
         detector_evaluation = previews = None
         if project["task"] == "detection" and "reviewThreshold" in fields:
             detector_evaluation, previews = _detection_threshold_previews(
@@ -783,6 +823,9 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             with projects._project_context_mutation(project) as fresh:
                 if reviewed is not None and current_name != fresh["name"]:
                     raise ApiV2Error(412, "revision_changed", approval_revision.message([approval_revision.NAME[1]]))
+                if "expectedName" in fields and body.expectedName != fresh["name"] and name != fresh["name"]:
+                    raise ApiV2Error(409, "project_setting_changed", "프로젝트 정보가 바뀌었으니 현재 값을 다시 확인하십시오.",
+                                     details={"name": fresh["name"]})
                 fresh["name"] = name
                 fresh["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 validated = projects.ProjectConfigResponse.model_validate(fresh).model_dump()
@@ -868,11 +911,18 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
         if previews is not None:
             held = (view.get("validationPolicy") or {}).get("reviewAllNormal", True)
             view["validationPolicy"] = previews[held is not False]
+    if "reviewThreshold" in fields and (model_id := active_model(project, state)):
+        from . import localization_gate
+        view["inspectionRefusal"] = (localization_gate.inspection_refusal("detection", detector_evaluation)
+                                     if detector_evaluation is not None else
+                                     localization_gate.operating_refusal(project, model_id, state))
     return view
 
 
 @router.delete("/projects/{project_id}", responses=output.json_response(output.ProjectDeleted), openapi_extra=policy('destructive'))
-def delete_project(project_id: str, request: Request):
+def delete_project(project_id: str, request: Request, expectedName: str | None = None,
+                   expectedPhotos: int | None = None, expectedModels: int | None = None,
+                   expectedHolds: str | None = None):
     """Deletes the project permanently: its whole folder (project.json, photos, unlabeled photos, trained models,
     evaluations, saved split, v2 state). Refused while a training job or an import runs (409), and while the old
     desktop renderer has this project open as its current project (409 project_open). Nothing is recoverable from
@@ -899,17 +949,28 @@ def delete_project(project_id: str, request: Request):
         # Read without storing anything: the project is refused or deleted, never changed first.
         state = store.preview_state(project)
         _check_approval_revision(request, state)
-        from .project_removal import guard_removal, inventory
-        removed = {"photos": len(state["photos"]),
-                   "models": sum(1 for job in state["jobs"].values() if job["kind"] == "training" and job.get("last_state") == "done"),
+        from .project_removal import inventory, summary
+        shown = summary(project, state)
+        try:
+            holds = json.loads(expectedHolds) if expectedHolds is not None else shown["holds"]
+        except ValueError:
+            raise ApiV2Error(422, "invalid_request", "합격 보류 건수를 다시 확인하십시오.") from None
+        if (expectedName is not None and expectedName != shown["name"]
+                or expectedPhotos is not None and expectedPhotos != shown["photos"]
+                or expectedModels is not None and expectedModels != shown["models"]
+                or holds != shown["holds"]):
+            raise ApiV2Error(409, "project_removal_changed", "삭제할 자료가 바뀌었으니 이름과 수량을 다시 확인하십시오.",
+                             details=shown)
+        project["name"] = shown["name"]
+        removed = {"photos": shown["photos"], "models": shown["models"],
                    "trainingRuns": sum(1 for job in state["jobs"].values() if job["kind"] == "training"),
                    "imports": sum(1 for job in state["jobs"].values() if job["kind"] == "import"),
                    "bytes": sum(size for _, size, _ in inventory(project))}
         # First an atomic rename to a hidden name, so a half-removed folder is never listed or opened as a project.
         tombstone = root / f".deleted-{project['id']}-{uuid.uuid4().hex[:8]}"
         from .inspection import actor
-        from .project_removal import open_work, write_record, ending_holds
-        holds = ending_holds(project, state)
+        from .project_removal import guard_removal, open_work, write_record
+        holds = shown["holds"]
         work = open_work(project)
         if work:
             removed.update(secondChecks=work[0], undecided=work[1])
@@ -967,7 +1028,7 @@ def reserve_import(project_id: str, request: Request, body: ImportReservation | 
 
 
 @router.post("/projects/{project_id}/imports", status_code=202, responses=output.json_response(output.JobResponse, 202), openapi_extra=policy('upload', upload='files'))
-async def import_photos(project_id: str, request: Request, jobId: Optional[str] = None):
+async def import_photos(project_id: str, request: Request, jobId: Optional[str] = None, expectedNormalLabel: str | None = None):
     """Multipart: repeated ``files`` with repeated ``relativePaths`` in the same order (browser folder drop), and an
     optional ``label`` that puts every file under that label. Top-level folder names become labels.
 
@@ -988,7 +1049,7 @@ async def import_photos(project_id: str, request: Request, jobId: Optional[str] 
             raise ApiV2Error(409, "upload_interrupted", receiving.INTERRUPTED) from None
         raise
     try:
-        result = await _receive_files(request, project, key, jid)
+        result = await _receive_files(request, project, key, jid, expected_normal=expectedNormalLabel)
     except BaseException as exc:
         receiving.finish(project, jid, False, lost=isinstance(exc, asyncio.CancelledError)
                          or getattr(exc, "code", None) == "upload_interrupted")
@@ -997,7 +1058,7 @@ async def import_photos(project_id: str, request: Request, jobId: Optional[str] 
     return result
 
 
-async def _receive_files(request, project, key, jid, *, handler=None):
+async def _receive_files(request, project, key, jid, *, handler=None, expected_normal=None):
     from starlette.formparsers import MultiPartException
     from starlette.requests import ClientDisconnect
 
@@ -1052,7 +1113,7 @@ async def _receive_files(request, project, key, jid, *, handler=None):
         if handler is not None:
             return await run_in_threadpool(handler, entries)
         return await run_in_threadpool(_import, request, project, entries,
-                                       None if label in (None, "") else str(label), key, jid)
+                                       None if label in (None, "") else str(label), key, jid, expected_normal=expected_normal)
     finally:
         await form.close()
 
@@ -1133,7 +1194,7 @@ def register_imported_classes(state, annotation):
 
 
 def _import(request: Request, project: dict, entries, forced_label: Optional[str], key: Optional[str], jid: str,
-            *, exchange=None) -> dict:
+            *, exchange=None, part_key=None, expected_normal=None) -> dict:
     from PIL import Image, UnidentifiedImageError
     from backend.engine.dataset_loaders import SUPPORTED_IMAGE_EXTENSIONS
     if forced_label is not None:
@@ -1158,6 +1219,8 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
         planned = _plan(entries, forced_label) if exchange is None else [
             (exchanged[path].get("label"), path.name, upload) for path, upload in entries
         ]
+        if project["task"] == "classification":
+            check_import_roles(state, (label for label, _, _ in planned), expected_normal)
         from backend.api.v2 import labelme
         annotations, sidecars = (labelme.annotations(entries, MAX_FILE_BYTES)
                                  if exchange is None and project["task"] in ("anomaly","detection","segmentation") else ({}, set()))
@@ -1291,6 +1354,8 @@ def _import(request: Request, project: dict, entries, forced_label: Optional[str
                 state["photos"][photo_id] = {"name": name, "label": label, "file": file_name, "split": None,
                                              "width": width, "height": height, "sha256": digest, "added_at": time.time(),
                                              "pixelSha256": pixel_digest}
+                if part_key:
+                    state["photos"][photo_id]["groupKey"] = part_key
                 if source_folder:
                     state["photos"][photo_id]["restorationSource"] = {
                         "folder": source_folder, "name": relative.name,
@@ -1605,9 +1670,9 @@ def _record_corrections(request, project, state, ids, label, reason):
     """Keep the reason of an ordinary relabel. A missed defect needs a second person before it becomes good."""
     from .label_requests import identity, refuse_label, refuse_open
     if len(ids) > 1:  # names the missed photos first, so that the page can offer to move the others
-        refuse_label(project, state, ids, label)
+        refuse_label(project, state, ids, label, identity(request))
     refuse_open(state, ids, identity(request))
-    refuse_label(project, state, ids, label)
+    refuse_label(project, state, ids, label, identity(request))
     from .label_undo import remember; remember(request, project, state, ids, label)
     clean = (reason or "").strip()
     for pid in ids:
@@ -1617,6 +1682,22 @@ def _record_corrections(request, project, state, ids, label, reason):
                 previous=photo.get("label"), label=label, reason=clean, at=time.time(),
                 actor=getattr(request.state, "team_actor", {}).get("username", "process-token"),
                 revision=photo.get("revision", 0) + 1))
+
+
+def check_destination(state, label, expected):
+    if expected is None or not label:
+        return
+    current = store.role_key(label) == store.role_key(state.get("normal_label") or "")
+    if current != expected:
+        raise ApiV2Error(409, "label_role_changed", "양품 지정이 바뀌었으니 대상 이름표를 다시 확인하십시오.",
+                         details={"label": label, "normal": current, "normalLabel": state.get("normal_label")})
+
+
+def check_import_roles(state, labels, expected):
+    if expected is not None:
+        for name in set(labels):
+            if name:
+                check_destination(state, name, store.role_key(name) == store.role_key(expected))
 
 
 def _bulk_move(request, project, body):
@@ -1631,9 +1712,12 @@ def _bulk_move(request, project, body):
             detection.check_revision(photo, body.revisions.get(pid))
             legacy_inputs.require_readable(photo)
         label = store.canonical_label(state, store.clean_label(body.label)) if body.label else None
-        if project["task"] == "classification" and label and label not in store.all_labels(state):
-            _refuse_while_busy(request, project, "이름표를 추가")
-            label_names.add(project, state, [label])
+        if project["task"] == "classification":
+            if label and label not in store.all_labels(state):
+                _refuse_while_busy(request, project, "이름표를 추가")
+                label_names.add(project, state, [label])
+            else:
+                check_destination(state, label, body.expectedNormal)
         if project["task"] == "anomaly" and (label not in ("good","defect",None) or
                 label == "good" and any(state["photos"][pid].get("labelmeShapes") for pid in selected)):
             raise ApiV2Error(422,"invalid_role","위치를 표시한 사진은 불량으로 지정하십시오.")
@@ -1755,6 +1839,8 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
             _refuse_while_busy(request, project, "이름표를 추가")
             if project["task"] == "classification":
                 label_names.add(project, state, [label])
+        elif project["task"] == "classification":
+            check_destination(state, label, getattr(part_key, "expectedNormal", None))
 
         keyed = part_key is not None and "groupKey" in part_key.model_fields_set
         if keyed:
@@ -1787,12 +1873,13 @@ def _commit_photos(project: dict, state: dict) -> None:
 
 
 @router.delete("/projects/{project_id}/photos/{photo_id}", responses=output.json_response(output.PhotosDeleted), openapi_extra=policy('destructive'))
-def delete_photo(project_id: str, photo_id: str, request: Request):
+def delete_photo(project_id: str, photo_id: str, request: Request, revision: int | None = None):
     """Removes the photo and its file. Its label stays (empty, if it was the last photo)."""
     project = _project(request)
     if project["task"] not in ("detection","anomaly","segmentation","text_reading","image_enhancement"):
         _classification(project)
-    return _delete_photos(request, project, [photo_id], single=True)
+    return _delete_photos(request, project, [photo_id], single=True,
+                          revisions={photo_id: revision} if revision is not None else None)
 
 
 @router.post("/projects/{project_id}/photos/delete", responses=output.json_response(output.PhotosDeleted), openapi_extra=policy('destructive', DeletePhotosBody))
@@ -1804,16 +1891,17 @@ async def delete_photos(project_id: str, request: Request):
         _classification(project)
     body = await _body(request, DeletePhotosBody)
     return await run_in_threadpool(_delete_photos, request, project, list(dict.fromkeys(body.ids)),
-                                   checks=body.duplicateChecks, resolve=body.resolveDuplicate)
+                                   revisions=body.revisions, checks=body.duplicateChecks, resolve=body.resolveDuplicate)
 
 
 def _delete_photos(request: Request, project: dict, ids: List[str], *, single=False,
-                   checks=None, resolve=False) -> dict:
+                   revisions=None, checks=None, resolve=False) -> dict:
     with store.project_lock(project), moves.journaled(project):
         state = _approved_state(request, project)
         from . import access
         actor = getattr(request.state, "team_actor", None)
         access.require_action(access.role(state, actor), "label" if single else "manage")
+        moves.check_selected(state["photos"], ids, revisions)
         for photo_id in ids:
             photo = _photo(project, state, photo_id)
             if not access.can_delete_photo(state, actor, photo):
@@ -1823,8 +1911,11 @@ def _delete_photos(request: Request, project: dict, ids: List[str], *, single=Fa
         if checks is not None or resolve:
             from . import photo_duplicates
             photo_duplicates.verify(request, project, state, ids, checks, resolve)
-        for photo_id in ids:
-            store.delete_photo(project, state, photo_id)
+        from .label_requests import keep_found_misses
+        keep_found_misses(project, state, ids)
+        with moves.deletion_plan(project):
+            for photo_id in ids:
+                store.delete_photo(project, state, photo_id)
         _commit_photos(project, state)
         model_manifests.collect(project, state)
         return {"inputChanges": _input_changes(project, state), "deleted": ids, "counts": _counts(state, project), "labels": store.all_labels(state), **_roles(project, state)}
@@ -2364,7 +2455,7 @@ def _automatic_estimate(request, project, runs):
         return nothing
     from . import automatic_training
     plans, _ = automatic_training.plan(request, project, runs)
-    total = 0
+    total = shortest = longest = 0
     for index, plan in enumerate(plans):
         speed, candidate, selection = automatic_training.run_settings(runs, len(plans), index, plan)
         found = _candidate_estimate(request, project, TrainingBody(speed=speed, advanced=candidate), selection,
@@ -2372,7 +2463,10 @@ def _automatic_estimate(request, project, runs):
         if found["estimatedSeconds"] is None:
             return nothing
         total += found["estimatedSeconds"]
-    return dict(estimatedSeconds=total, basis=dict(automaticRuns=len(plans)))
+        seconds = [s["seconds"] for s in (found["basis"] or {}).get("samples", [])]
+        shortest += min(seconds, default=found["estimatedSeconds"])
+        longest += max(seconds, default=found["estimatedSeconds"])
+    return dict(estimatedSeconds=total, basis=dict(automaticRuns=len(plans), shortest=shortest, longest=longest))
 
 
 @router.post("/projects/{project_id}/training", status_code=202, responses=output.json_response(output.JobResponse, 202), openapi_extra=policy('compute', StartTrainingBody))
@@ -3477,9 +3571,11 @@ def model_results(project_id: str, model_id: str, request: Request, includeCurre
     replayed = assessment and not (result.get("split") == "test" and assessment.unavailable(recorded))
     counted = result
     if project["task"] == "segmentation" and not unread:
-        # The photos stay as the training left them. What is counted of them is what the pass counts, at the criterion in use.
+        # The photos stay as the training left them, with the criterion of the training (``threshold``). What is counted of
+        # them is what the pass counts, at the criterion in use: the facts, the recall and the sums of this answer.
         from .localization_gate import counted_at
         counted = counted_at(result, store.review_threshold(state))
+        result = dict(result, **{key: counted[key] for key in ("perClass", "passEvidence") if key in result})
     evaluation = None if unread else (
         assessment.facts(result.get("split")) if replayed else summarize(project, facts_state, counted))
     if evaluation and project["task"] == "classification":
@@ -3967,13 +4063,15 @@ def _put_annotation(request, project, photo_id, body):
         detection.update(photo, body, state.get("labels", []))
         if body.reviewed:
             from .label_requests import refuse_missed_to_good
-            refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
+            refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, user=identity(request))
             from .prelabel import require_separate_confirmation
             require_separate_confirmation(project, state, photo_id)
             photo.pop("pendingLabel", None)
             photo["reviewedAt"] = time.time()
             photo["reviewedBy"] = getattr(request.state, "team_actor", {}).get("username", "process-token")
         else:
+            from .label_requests import keep_found_misses
+            keep_found_misses(project, dict(state, photos={photo_id: before}), [photo_id], into=state)
             photo.pop("reviewedBy", None)
             photo.pop("reviewedAt", None)
         return {"inputChanges": _input_changes(project, state), "photo": _photo_view(project, state, photo_id), "counts": detection.counts(state)}
@@ -4475,7 +4573,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
     job = _model(request, project, model_id, kind="managed")
     legacy_inputs.require_usable(job)
     if job.get("enhancementFit"):
-        training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 이름표로 다시 평가할 수 없습니다.")
+        training_options.invalid("복원 모델은 고정된 입력·목표 사진 쌍으로 평가합니다. 현재 기준으로 다시 평가할 수 없습니다.")
     if not job.get("manifestDigest"):
         raise ApiV2Error(409, "model_stale", "기존 모델에는 시험 사진 기록이 없습니다.")
     # Scoring needs the model's own evidence. A damaged historical copy can still contain
@@ -4545,7 +4643,7 @@ def _reevaluate(request, project, model_id, expected_region_revision=None):
     foreign = bool(scores and scores.pop("foreignGood", False))   # the passes of such a model are held at every door
     share = evaluated / len(cohort)
     report = dict(id=uuid.uuid4().hex, modelId=model_id, manifestDigest=digest, trainingManifestDigest=job["manifestDigest"],
-                  label="현재 이름표로 다시 평가", evaluatedAt=time.time(), **limits,
+                  label="현재 기준으로 다시 평가", evaluatedAt=time.time(), **limits,
                   evaluatedBy=getattr(request.state, "team_actor", {}).get("username", "process-token"),
                   originalTotal=len(cohort), evaluated=evaluated, excluded=len(excluded), exclusions=excluded,
                   excludedPhotos=[dict(id=pid, name=cohort[pid]["file"]) for pid in sorted(excluded)],

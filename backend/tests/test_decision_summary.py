@@ -38,7 +38,9 @@ def test_summary_includes_last_line_and_watch_beyond_ten_pages(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10003, passed=0, failed=10001, sorted=0, waiting=2,
-                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[], uncounted=0, uncountedRecords=[])
+                                   confirmed=0, trial=1, lineLast=LAST, lastByWatch={"input-one": LAST}, unreadable=[],
+                                   unreadableLines=[], unreadableFailed=[],
+                                   uncounted=0, uncountedRecords=[])
     assert len(response.content) < 500
 
 
@@ -51,7 +53,8 @@ def test_last_request_uses_the_instant_not_fractional_precision_or_offset(server
             ledger.save(db, line(f"line-{i}", "불합격", when=at))
             ledger.save(db, dict(line(f"folder-{i}", "불합격", when=at), source="watch"))
     summary = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY).json()
-    assert (summary["inspected"], summary["lineLast"], summary["lastByWatch"]) == (6, latest, {"folder": latest})
+    assert (summary["inspected"], summary["lineLast"], summary["lastByWatch"]) == (
+        6, "2026-12-05T04:00:00.000001+00:00", {"folder": "2026-12-05T04:00:00.000001+00:00"})
 
 
 def test_transferred_decisions_are_not_new_confirmation_or_review_candidates(server):
@@ -93,6 +96,10 @@ def test_a_damaged_record_of_the_day_is_named_and_keeps_the_others_from_nobody(s
         # otherwise hold the unreadable verdict. Name it in either case.
         counts = response.raise_for_status().json()
         assert counts["inspected"] == 2 and counts["unreadable"] == ["damaged"]
+        assert counts["unreadableLines"] == ["damaged"]
+        assert counts["unreadableFailed"] == ([] if "verdict" in damage else ["damaged"])
+        result = api.get(f"/api/v2/projects/{pid}/decision-search", params=dict(q="damaged", field="decision"))
+        assert [d["decisionId"] for d in result.raise_for_status().json()["items"]] == ["damaged"]
         assert (counts["failed"], counts["waiting"]) == ((0, 1) if "verdict" in damage else (1, 0))
     else:
         # S101. Nobody can say of which day it is, whose it is or what was decided last: it is in no count, and named.
@@ -179,7 +186,9 @@ def test_summary_counts_current_direct_decisions_and_frozen_categories(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=10, passed=2, failed=1, sorted=4, waiting=3,
-                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[], uncounted=0, uncountedRecords=[])
+                                   confirmed=4, trial=0, lineLast=FIRST, lastByWatch={"new": FIRST}, unreadable=[],
+                                   unreadableLines=[], unreadableFailed=[],
+                                   uncounted=0, uncountedRecords=[])
     with ledger.connection(directory) as db:
         assert before == db.execute("select body from mes.decisions order by id").fetchall()
 
@@ -227,4 +236,6 @@ def test_summary_accepts_a_day_with_fall_back(server):
     response = api.get(f"/api/v2/projects/{pid}/decision-summary", params=day)
     assert response.status_code == 200, response.text
     assert response.json() == dict(inspected=0, passed=0, failed=0, sorted=0, waiting=0,
-                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[], uncounted=0, uncountedRecords=[])
+                                   confirmed=0, trial=0, lineLast=None, lastByWatch={}, unreadable=[],
+                                   unreadableLines=[], unreadableFailed=[],
+                                   uncounted=0, uncountedRecords=[])

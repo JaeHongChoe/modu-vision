@@ -574,7 +574,7 @@ def test_new_evaluation_expires_only_when_its_own_inputs_change(site, monkeypatc
     from backend.assistant.runtime import evaluation_summary
     from backend.tests.test_every_page_answers_as_the_doors_2026_12_26 import report
     assert not evaluation_summary(current).get("reevaluationRequired")
-    assert "현재 이름표로 다시 평가" in report(place)
+    assert "현재 기준으로 다시 평가" in report(place)
     assert not place.api.get(model + "/routing-forecast").raise_for_status().json().get("evaluationOrientation")
     assert not place.api.get(model + "/evaluation-charts").raise_for_status().json().get("evaluationOrientation")
     place.api.get(place.base + "/models").raise_for_status()
@@ -731,7 +731,7 @@ def test_a_new_test_counts_at_the_present_cutoff(site):
         assert row["currentEvaluation"]["metrics"]["missed"] == 1
     preview = lambda: place.api.get(model + "/designation-preview").raise_for_status().json()
     assert preview()["candidate"]["missed"] == 1
-    assert "현재 이름표로 다시 평가" in report(place)
+    assert "현재 기준으로 다시 평가" in report(place)
     with store.transaction(place.project) as state:
         state["review_threshold"] = 1.
     result, item, home = pages()
