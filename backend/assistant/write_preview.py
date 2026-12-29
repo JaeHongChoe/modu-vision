@@ -273,7 +273,9 @@ def _caption(task, photo):
     if task == "anomaly":
         label = ROLES.get(label)
     elif task in ("detection", "segmentation"):
-        kinds = [box["cls"] for box in photo.get("boxes", [])] or photo.get("maskClasses") or []
+        # A mask palette may still list a class after its last pixel was erased.
+        kinds = (photo.get("defectPixels", {}) if task == "segmentation"
+                 else [box["cls"] for box in photo.get("boxes", [])])
         label = ", ".join(dict.fromkeys(kinds)) or ("불량 없음" if photo.get("reviewed") else None)
     return label or "이름표 없음"
 
@@ -290,7 +292,7 @@ def _field_photos(core, user, name, args):
     try:
         with store.project_lock(project):
             state = store.metadata(project)[0]
-            access.require_action(access.role(state, user), "review" if sending else "operate")
+            access.require_action(access.role(state, user), access.ROUTES[name])
             request.state.blind_reader = access.blind_reader(project, state, user)
             with decision_records.connection(store.v2_dir(project)) as db:
                 records = {did: record_recovery.readable(raw) for did, raw in db.execute(
@@ -300,8 +302,16 @@ def _field_photos(core, user, name, args):
             shown = decision_records.decision_response(request, project, [records[did] for did in ids], len(ids), "json")
     except ApiV2Error as exc:
         raise HTTPException(exc.status, exc.message) from None
-    photos = [dict(id=row["decisionId"], name=row.get("name") or row["decisionId"],
-                   label=row.get("verdict") or "판정 없음") for row in shown["items"]]
+    photos = []
+    for row in shown["items"]:
+        if row.get("inspectionDeleted"):
+            from .operation_preview import DELETED
+            raise HTTPException(422, DELETED)
+        latest = (row.get("overrideHistory") or [{}])[-1]
+        label = row.get("verdict")
+        if row.get("sorting") and latest.get("decision") and not latest.get("closureReason"):
+            label = latest["decision"]
+        photos.append(dict(id=row["decisionId"], name=row.get("name") or row["decisionId"], label=label or "판정 없음"))
     return {"cardPhotos": photos}
 
 
@@ -437,7 +447,14 @@ def preview(core, user, name, args, upload=None):
                  "바뀐 뒤 · " + _recipe(setting.recipe.model_dump(exclude_none=True) if setting.recipe else None,
                                         trained_models(state)),
                  "이미 학습한 모델은 바뀌지 않습니다."]
+        return dict(writeChange={"lines": lines}, _sourceModel=(state.get("enhancementRecipe") or {}).get("modelId"))
     elif name == "create_inspection_report":
+        from backend.api.v2 import inspection, store
+        from .operation_preview import DELETED
+
+        project, _ = _project(core, user, project_id)
+        if args.get("jid") in inspection.deleted_run_ids(store.metadata(project)[0]):
+            raise HTTPException(422, DELETED)
         lines = [f"검사 {args.get('jid')}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
     elif name == "create_model_report":
         from backend.api.v2.display_names import model_number, trained_models

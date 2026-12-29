@@ -17,7 +17,7 @@ export function BoxDrawing({
   const [ask] = useState(newPhotoAsk);
   const [failed, setFailed] = useState(false);
   const [selected, select] = useState<number | null>(null);
-  const { width, height, marks, removed } = drawing;
+  const { name, width, height, marks, removed } = drawing;
   const fail = () => {
     onLoaded(false);
     setFailed(true);
@@ -31,6 +31,7 @@ export function BoxDrawing({
     );
   return (
     <div className="ap-targets">
+      <bdi className="tl-decision-name">{name || id}</bdi>
       <b>
         저장할 박스 {marks.length}개 · 삭제할 박스 {removed}개
       </b>
@@ -62,7 +63,7 @@ export function BoxDrawing({
                 y={points.reduce((s, p) => s + p[1], 0) / 4}
                 textAnchor="middle"
                 dominantBaseline="central"
-                fontSize={Math.max(width, height) / 20}
+                fontSize={Math.max(width, height) / 16}
                 stroke="var(--stage)"
                 strokeWidth={Math.max(width, height) / 120}
                 paintOrder="stroke"

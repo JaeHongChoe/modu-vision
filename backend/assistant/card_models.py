@@ -9,7 +9,7 @@ def references(args, found):
     ids = [args.get("model_id"), body.get("modelId"), body.get("transcriptModelId"),
            (body.get("recipe") or {}).get("modelId"), (selection.get("filter") or {}).get("leftOut"),
            (found.get("inspection") or {}).get("modelId"), (found.get("review") or {}).get("modelId"),
-           *(body.get("models") or [])]
+           *(body.get("models") or []), found.pop("_sourceModel", None)]
     return list(dict.fromkeys(mid for mid in ids if isinstance(mid, str) and mid))
 
 

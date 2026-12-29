@@ -290,6 +290,9 @@ def class_change_preview(core, user, name, args):
             # No card, whatever reason the call brings (AD-15).
             raise own_page.missed_defects(exc.message, ids, (exc.details or {}).get("photoIds", ids)) from None
         raise HTTPException(exc.status, exc.message) from None
+    if name == "put_annotation" and (project["task"] != "detection" or len(photos) != 1):
+        from .prelabel_preview import UNFIT
+        raise HTTPException(422, UNFIT)
     if len(photos) != len(ids):
         raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
     # The card must describe the photos as the assistant read them; a newer save by someone else wins.
@@ -304,17 +307,20 @@ def class_change_preview(core, user, name, args):
         raise RevisionError("revision_conflict")
     changes, unchanged, moved = Counter(), 0, []
     if name == "put_annotation":
-        stored = {box.get("id"): box for box in photos[ids[0]].get("boxes", []) if isinstance(box, dict)}
         from copy import deepcopy
         from backend.api.v2 import detection
-        from .prelabel_preview import drawing
+        from .prelabel_preview import UNFIT, drawing
 
         # The editor can omit a rotation while keeping its envelope. Apply that rule here too.
-        after = deepcopy(photos[ids[0]])
+        photo = photos[ids[0]]
+        stored = {box["id"]: box for box in photo["boxes"]}
+        if not state.get("directionEnabled") and any(b.rotated and b.rotated.direction is not None for b in parsed.boxes):
+            raise HTTPException(422, UNFIT)
+        after = deepcopy(photo)
         try:
             detection.update(after, parsed, state.get("labels", []))
         except ApiV2Error as exc:
-            raise HTTPException(exc.status, exc.message) from None
+            raise HTTPException(exc.status, UNFIT if exc.code == "invalid_box" else exc.message) from None
         saved = {box["id"]: box for box in after["boxes"]}
         picture = drawing(after, after["boxes"], len(stored.keys() - saved.keys()))
         for box in stored.keys() | saved.keys():

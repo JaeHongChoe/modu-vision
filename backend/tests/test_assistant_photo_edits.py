@@ -394,6 +394,7 @@ def test_a_detection_box_class_change_waits_for_approval(session, concurrent):
     assert card["target"]["classChange"] == dict(task="detection", unit="box", photoCount=1, boxCount=1,
                                                  changes=[{"from": "긁힘", "to": "찍힘", "count": 1}], unchanged=0,
                                                  moved=[])
+    assert card["target"]["drawing"]["name"] == boxes()["name"]
     assert card["target"]["drawing"]["marks"] == [
         dict(cls="찍힘", points=[[1, 1], [5, 1], [5, 5], [1, 5]])]
     assert [b["cls"] for b in boxes()["boxes"]] == ["긁힘"]

@@ -1679,7 +1679,7 @@ def _record_corrections(request, project, state, ids, label, reason):
     clean = (reason or "").strip()
     for pid in ids:
         photo = state["photos"][pid]
-        if (clean or source) and label and photo.get("label") != label:
+        if (clean or (source and photo.get("label"))) and label and photo.get("label") != label:
             photo.setdefault("labelCorrections", []).append(dict(
                 previous=photo.get("label"), label=label, reason=clean, at=time.time(), **source,
                 actor=getattr(request.state, "team_actor", {}).get("username", "process-token"),

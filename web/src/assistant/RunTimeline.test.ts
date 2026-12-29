@@ -2290,7 +2290,11 @@ it('일시 정지와 다시 시작, 중지할 검사와 변경 결과가 다릅�
   const failed = roleChange('watch_control', {
     ...watched,
     action: 'resume',
-    inspection: { ...watched.inspection, state: 'failed', stopReason: '입력 폴더를 열 수 없습니다.' },
+    inspection: {
+      ...watched.inspection,
+      state: 'failed',
+      stopReason: '입력 폴더를 열 수 없습니다.',
+    },
   });
   expect(failed).toContain('중지 사유 · 입력 폴더를 열 수 없습니다.');
   expect(resume).toContain('실시간 검사를 다시 시작합니다.');
@@ -2420,6 +2424,8 @@ it('일부 사진만 복사했으면 수량과 해당 검사로 안내하고 이
 
 it.each([
   ['assistant_folder_unavailable', '검사에 사용할 서버 폴더를 확인할 수 없습니다'],
+  ['assistant_archive_first', '검사 기록을 먼저 보관하십시오'],
+  ['assistant_inspection_deleted', '이미 삭제한 검사입니다'],
   ['assistant_operation_unavailable', '검사 목록에서 검사 번호와 진행 상태를 확인하십시오.'],
   ['assistant_operation_changed', '서버 폴더나 검사 상태가 바뀌었습니다'],
   ['assistant_watch_busy', '이미 실시간 검사에 사용 중입니다'],
@@ -2524,7 +2530,7 @@ it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 
     });
   expect(card(0.05)).toContain('목표 미검률 · 5% · 현재 설정과 같습니다.');
   expect(card(0.05)).not.toContain('되돌리기 어려울 수 있습니다');
-  expect(card(0.04)).toContain('되돌리기 어려울 수 있습니다');
+  expect(card(0.04)).not.toContain('되돌리기 어려울 수 있습니다');
 });
 
 it('평가 결과가 카드에 없으면 운영 모델 지정을 승인할 수 없다', () => {
@@ -3353,4 +3359,107 @@ it('운영 검사를 거절한 까닭과 다음 할 일을 알린다', () => {
   expect(html).toContain('검사를 시작하지 않았습니다');
   expect(html).toContain(text);
   expect(html).toContain('다시 학습하십시오');
+});
+
+it('판정 사진과 모델 판단을 함께 보이고 가린 점수를 추정하지 않는다', () => {
+  const modelOpinion = {
+    task: 'classification',
+    prediction: '찍힘',
+    normal: '양품',
+    confidence: 0.89,
+  };
+  const card = roleChange('review_inspection', {
+    ...proposal,
+    review: { ...storedPhoto, modelOpinion },
+  });
+  expect(card).toContain('불량 · 확신도 89%');
+  expect(roleChange('review_inspection', proposal)).not.toContain('확신도');
+});
+
+it('5천 장을 제외해도 승인한 목록의 첫 8장만 요청하고 판정 번호가 다르면 사진을 열지 않는다', () => {
+  const tool = 'exclude_photos';
+  const cardPhotos = Array.from({ length: 5000 }, (_, i) => ({
+    id: 'p' + i,
+    name: i + '.png',
+    label: '긁힘',
+  }));
+  const rows = cardPhotos.map(({ id }, i) => ({
+    path: `body.ids[${i}]`,
+    label: '사진 번호',
+    value: id,
+  }));
+  const event = {
+    type: 'approval' as const,
+    requestId: 'selection',
+    text: '사진 제외',
+    tool,
+    target: { project_id: 'demo', cardPhotos, writeChange: { lines: ['사진 제외'] } },
+    writeValues: { tool, count: rows.length, rows },
+  };
+  const html = render([event], 'approval');
+  expect(html).toContain('전체 5,000장');
+  expect(html).toContain('긁힘');
+  expect(html).toContain('다음 항목');
+  expect(html).toContain('/photos/p7/thumbnail?ask=');
+  expect(html).not.toContain('/photos/p8/thumbnail');
+  cardPhotos[0]!.id = 'other';
+  expect(render([event], 'approval')).not.toContain('/thumbnail');
+});
+
+it('모델을 삭제할 때 같은 이름을 구별할 기록과 사라지는 파일을 보인다', () => {
+  const model = '‘표면’ · 모델 번호 abcd123 · 학습 시작 2026-12-10 09:02:40 · 이전 운영 모델';
+  const loss = '학습한 모델 파일을 삭제합니다. 이 모델로 다시 검사할 수 없습니다.';
+  const card = roleChange('delete_model', {
+    project_id: 'demo',
+    model_id: 'job_abcd123',
+    modelLines: [model],
+    loss,
+  });
+  expect(card).toContain(model);
+  expect(card).toContain(loss);
+});
+
+it('사전 박스 확인은 사진 위에 표시한 박스가 빠지거나 사진이 열리기 전에는 승인할 수 없다', () => {
+  const tool = 'review_prelabel';
+  const marks = [
+    {
+      cls: '찍힘',
+      points: [
+        [1, 2],
+        [2, 1],
+        [4, 3],
+        [3, 4],
+      ],
+    },
+  ];
+  const card = (count: number) =>
+    render(
+      [
+        {
+          type: 'approval',
+          requestId: 'confirm',
+          text: '사전 박스 확인',
+          tool,
+          target: {
+            project_id: 'demo',
+            photo_id: 'p1',
+            job_id: 'job_prelabel',
+            action: 'confirm',
+            drawing: { width: 5, height: 5, count, removed: 0, marks, name: '표면.png' },
+            writeChange: { lines: ['사진 확인 완료', '저장한 박스 1개로 사진 확인을 완료합니다.'] },
+          },
+          writeValues: {
+            tool,
+            count: 1,
+            rows: [{ path: 'photo_id', label: '사진 번호', value: 'p1' }],
+          },
+        },
+      ],
+      'approval',
+    );
+  expect(card(1)).toContain('표면.png');
+  expect(card(1)).toContain('1 · 찍힘');
+  expect(card(1)).toContain('points="1,2 2,1 4,3 3,4"');
+  expect(card(1)).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
+  expect(card(2)).toContain('저장할 박스를 모두 표시할 수 없습니다.');
 });

@@ -674,6 +674,7 @@ function WriteValues({
 const RECORDS = ['review_inspection', 'undo_inspection', 'review_region', 'confirm_line'];
 /** 그 작업에서 어느 사진의 몇 번째 기록인지만 말하는 값. 무엇을 기록하는지는 바꾸지 않는다. */
 const WHICH_RECORD = [
+  'modelLines',
   'jid',
   'pid',
   'index',
@@ -739,7 +740,9 @@ function Approval({
     ? []
     : [
         ...(item.target.modelLines ?? []),
-        ...(lines ?? describeApproval(item, props.timeline, person)),
+        ...(lines ?? describeApproval(item, props.timeline, person)).filter(
+          (line) => !item.target.loss || line !== M.approval.irreversible,
+        ),
       ];
   const Targets = item.tool === 'purge_excluded' ? ExcludedTargets : ApprovalTargets;
   const projectEdit = item.tool === 'patch_project';
@@ -790,7 +793,12 @@ function Approval({
             />
           )}
           {pending && props.project && selection && (
-            <SelectionPhotos key={item.requestId} project={props.project} tool={item.tool} photos={selection}/>
+            <SelectionPhotos
+              key={item.requestId}
+              project={props.project}
+              tool={item.tool}
+              photos={selection}
+            />
           )}
           {props.project && photos && (
             <Targets
@@ -998,8 +1006,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_own_page') key = 'ownPage';
     else if (last?.code === 'assistant_missed_defect') key = 'missedDefect';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
-    else if (last?.code === 'assistant_archive_first') key = 'archiveFirst';
-    else if (last?.code === 'assistant_inspection_deleted') key = 'inspectionDeleted';
+    else if (last?.code === 'assistant_drawing_unavailable') key = 'drawingUnavailable';
+    else if (last?.code === 'assistant_archive_first') key = 'operationArchiveFirst';
+    else if (last?.code === 'assistant_inspection_deleted') key = 'operationInspectionDeleted';
     else if (last?.code === 'assistant_decision_unavailable') key = 'decisionUnavailable';
     else if (last?.code === 'assistant_decision_blocked') key = 'decisionBlocked';
     else if (last?.code === 'assistant_decision_claimed') key = 'decisionClaimed';
@@ -1139,6 +1148,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   const body =
     (key === 'cancelled' && cancelledAdvice(timeline)) ||
     told ||
+    (key === 'drawingUnavailable' && last?.text) ||
     permission ||
     (local
       ? isAdmin

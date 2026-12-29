@@ -71,6 +71,7 @@ function validOutline(value: unknown): value is ProposalOutline {
 }
 
 export type Drawing = {
+  name?: string | null;
   width: number;
   height: number;
   count: number;
@@ -80,8 +81,9 @@ export type Drawing = {
 
 function validDrawing(raw: unknown): raw is Drawing {
   if (!raw || typeof raw !== 'object') return false;
-  const { width, height, marks, removed, count } = raw as Drawing;
+  const { name, width, height, marks, removed, count } = raw as Drawing;
   return (
+    (name == null || readable(name)) &&
     Number.isSafeInteger(width) &&
     width > 0 &&
     Number.isSafeInteger(height) &&
@@ -238,11 +240,14 @@ export function approvalPreview(
     return { lines: preview.lines, drawing, values };
   }
   if (preview.warning || !values.length) return preview;
-  if (item.target.cardPhotos !== undefined || (item.decision === null &&
-      ['send_candidate','freeze_holdout','exclude_photos','restore_photos'].includes(item.tool))) {
-    const selection=cardPhotos(item,values);
-    if(!selection) return {warning:L.writeChange.missing};
-    return {...preview,selection,values};
+  if (
+    item.target.cardPhotos !== undefined ||
+    (item.decision === null &&
+      ['send_candidate', 'freeze_holdout', 'exclude_photos', 'restore_photos'].includes(item.tool))
+  ) {
+    const selection = cardPhotos(item, values);
+    if (!selection) return { warning: L.writeChange.missing };
+    return { ...preview, selection, values };
   }
   if (item.pendingFiles !== undefined) {
     const files = item.pendingFiles;

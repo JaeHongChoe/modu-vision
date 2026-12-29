@@ -1829,11 +1829,15 @@ export const assistant = {
       title: '사진과 검사 기록을 대조할 수 없습니다',
       body: '해당 판정을 바꾸지 않았습니다. 사진 원본과 최신 기록을 확인하십시오.',
     },
-    archiveFirst: {
+    drawingUnavailable: {
+      title: '저장할 박스를 모두 표시할 수 없습니다',
+      body: '사진과 이름표에서 박스의 수와 위치를 확인하십시오.',
+    },
+    operationArchiveFirst: {
       title: '검사 기록을 먼저 보관하십시오',
       body: '검사 목록에서 보관한 뒤에 삭제할 수 있습니다.',
     },
-    inspectionDeleted: {
+    operationInspectionDeleted: {
       title: '이미 삭제한 검사입니다',
       body: '작업을 실행하지 않았습니다. 검사 목록에서 다른 검사를 선택하십시오.',
     },

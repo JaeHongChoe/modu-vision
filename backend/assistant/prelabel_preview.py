@@ -13,6 +13,10 @@ UNAVAILABLE = "현재 사진의 사전 박스를 확인할 수 없습니다. 사
 CHANGED = "사진이나 사전 박스가 바뀌어 검수하지 않았습니다. 사진과 이름표에서 최신 제안을 확인하십시오."
 
 
+TOO_MANY = "박스가 100개를 넘어 모두 표시할 수 없습니다. 사진과 이름표에서 확인하십시오."
+UNFIT = "사진에 박스를 표시할 수 없습니다. 사진 원본과 크기, 박스 종류와 좌표를 확인하십시오."
+
+
 def _mark(box, photo):
     """Use the same original-pixel corners as the editor, including the rotation."""
     x, y, w, h = box.x, box.y, box.w, box.h
@@ -26,9 +30,9 @@ def _mark(box, photo):
 
 
 def drawing(photo, boxes, removed=0):
-    """Only geometry and classes, never the authors or other private box metadata."""
+    """Photo caption, geometry and classes, never the authors or other private box metadata."""
     if len(boxes) > 100:
-        raise HTTPException(422, "박스가 100개를 넘어 모두 표시할 수 없습니다. 사진과 이름표에서 확인하십시오.")
+        raise HTTPException(422, TOO_MANY)
     marks = []
     try:
         for raw in boxes:
@@ -37,9 +41,10 @@ def drawing(photo, boxes, removed=0):
             if any(not (0 <= x <= photo["width"] and 0 <= y <= photo["height"]) for x, y in mark["points"]):
                 raise ValueError
             marks.append(dict(cls=box.cls, points=mark["points"]))
-        return dict(width=photo["width"], height=photo["height"], count=len(boxes), removed=removed, marks=marks)
+        return dict(name=photo.get("file") or photo.get("name"), width=photo["width"], height=photo["height"],
+                    count=len(boxes), removed=removed, marks=marks)
     except (KeyError, ValueError, TypeError):
-        raise HTTPException(422, "사진에 박스를 표시할 수 없습니다. 사진 크기와 좌표를 확인하십시오.") from None
+        raise HTTPException(422, UNFIT) from None
 
 
 def _summary(body, photo, batch):
@@ -109,6 +114,6 @@ async def preview(run, base, target, args):
                 or photo["photoVersion"] != body.photoVersion or batch["photoId"] != pid
                 or batch["jobId"] != target["job_id"] or batch["photoVersion"] != body.photoVersion):
             raise failure
-        return _summary(body, photo, batch)
+        return dict(_summary(body, photo, batch), _sourceModel=batch.get("modelId"))
     except (KeyError, TypeError, ValueError):
         raise failure from None

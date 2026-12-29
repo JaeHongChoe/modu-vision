@@ -36,23 +36,31 @@ export type RegionMark = {
   title: string;
   zoom: string;
 };
-function opinionLine(raw: unknown, sorting:boolean) {
-  if(!raw || typeof raw!=='object') return undefined;
-  const facts=raw as Record<string,unknown>;
-  const prediction=readable(facts.prediction)?facts.prediction:null;
-  const confidence=typeof facts.confidence==='number'?scorePercentText(facts.confidence):null;
-  if (sorting && prediction) return I.sortingPrediction(I.sortedKind(prediction),confidence);
-  if(facts.task==='detection' && integer(facts.boxes)) return RF.opinion.found(false,facts.boxes);
-  if(facts.task==='segmentation' && integer(facts.regions)) return RF.opinion.found(true,facts.regions);
-  if(facts.task==='anomaly' || (prediction && readable(facts.normal))) {
-    return modelOpinion(facts as unknown as InspectionRow, facts.task==='anomaly'?'anomaly':'goodbad',
-      readable(facts.normal)?facts.normal:null).line;
+function opinionLine(raw: unknown, sorting: boolean) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const facts = raw as Record<string, unknown>;
+  const prediction = readable(facts.prediction) ? facts.prediction : null;
+  const confidence =
+    typeof facts.confidence === 'number' ? scorePercentText(facts.confidence) : null;
+  if (sorting && prediction) return I.sortingPrediction(I.sortedKind(prediction), confidence);
+  if (facts.task === 'detection' && integer(facts.boxes))
+    return RF.opinion.found(false, facts.boxes);
+  if (facts.task === 'segmentation' && integer(facts.regions))
+    return RF.opinion.found(true, facts.regions);
+  if (facts.task === 'anomaly' || (prediction && readable(facts.normal))) {
+    return modelOpinion(
+      facts as unknown as InspectionRow,
+      facts.task === 'anomaly' ? 'anomaly' : 'goodbad',
+      readable(facts.normal) ? facts.normal : null,
+    ).line;
   }
-  return [prediction??asCurrent(facts.verdict),confidence].filter(Boolean).join(' · ')||undefined;
+  return (
+    [prediction ?? asCurrent(facts.verdict), confidence].filter(Boolean).join(' · ') || undefined
+  );
 }
 
 export type Verification = {
-  opinion?:string;
+  opinion?: string;
   url: string | null;
   photo: string;
   confirm: string;
@@ -344,7 +352,7 @@ export function decisionChange({ tool, target }: ApprovalItem) {
   ];
   const verification: Verification = {
     photo: name,
-    opinion:opinionLine(review.modelOpinion,sorting),
+    opinion: opinionLine(review.modelOpinion, sorting),
     url: failed ? null : base + '/inspections/' + jid + '/photos/' + pid + '/image?size=2048',
     confirm: failed ? D.verifyOriginal : D.verify,
   };

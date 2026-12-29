@@ -170,7 +170,11 @@ export function operationChanges(item: ApprovalItem): string[] | null {
       M.results.inspection.state[run.state]!,
   ];
   if (run.watch && run.state === 'failed')
-    lines.push(readable(run.stopReason) ? '중지 사유 · ' + run.stopReason : '중지 사유가 기록되지 않았습니다.');
+    lines.push(
+      readable(run.stopReason)
+        ? '중지 사유 · ' + run.stopReason
+        : '중지 사유가 기록되지 않았습니다.',
+    );
   if (run.copyTo !== undefined) {
     if (!run.watch || !readable(run.copyTo)) return null;
     lines.push('실시간 복사 폴더 등록 이름 · ' + run.copyTo);

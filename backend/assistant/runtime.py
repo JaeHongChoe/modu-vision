@@ -1604,6 +1604,8 @@ class Runtime:
         from .card_models import references
 
         found = await self._sensitive_target(r, name, target, project, args)
+        if name == "create_reader":
+            found["_sourceModel"] = project.get("activeModelId")
         if ids := references(args or {}, found):
             found["modelLines"] = await asyncio.to_thread(r["card_model_lines"], r["project"], ids)
         # The first call of an import only shows what it would do.
@@ -1994,22 +1996,18 @@ class Runtime:
                 now = sensitive
                 # Reindex compares the approved inventory under lock at write time. A second
                 # preview would replace that revision with a fresh, unapproved one.
-                if not changed and name != "reindex_photos":
+                # A changed archive revision can itself mean deletion. Only its receipt proves it.
+                check_deleted = (name in operation_preview.RUNS or (name in decision_preview.DECISIONS and "jid" in target)
+                                 or name in {"send_candidate", "freeze_holdout", "create_inspection_report"})
+                if (not changed or check_deleted) and name != "reindex_photos":
                     try:
                         with approval_revision.scope(name, resolved, preview=True):
                             now = await self.sensitive_target(r, name, target, current, resolved)
-                        changed = now != sensitive
+                        changed = changed or now != sensitive
                     except HTTPException as exc:
                         if name in operation_preview.OPERATIONS and exc.detail == operation_preview.UNAVAILABLE:
                             reject(412, operation_preview.CHANGED)
-                        raise
-                if changed and name in operation_preview.RUNS:
-                    # The archive revision can change before the second preview. Only a deletion receipt proves loss.
-                    try:
-                        with approval_revision.scope(name, resolved, preview=True):
-                            await asyncio.to_thread(r["check_operation"], name, target)
-                    except HTTPException as exc:
-                        if exc.detail == operation_preview.DELETED:
+                        if not changed or exc.detail == operation_preview.DELETED:
                             raise
                 if changed:
                     # Keep each tool's recovery code, but tell the reviewer exactly which
@@ -2213,6 +2211,8 @@ class Runtime:
                 extra.update(reason="assistant_transcript_unavailable", tool=r.get("active_tool"))
             elif detail == transcript_preview.CHANGED:
                 extra.update(reason="assistant_transcript_changed", tool=r.get("active_tool"))
+            elif detail in (prelabel_preview.TOO_MANY, prelabel_preview.UNFIT):
+                extra.update(reason="assistant_drawing_unavailable", tool=r.get("active_tool"))
             elif detail in (prelabel_preview.UNAVAILABLE, prelabel_preview.CHANGED):
                 extra.update(reason="assistant_prelabel_unavailable", tool="review_prelabel")
             elif status == 422 and detail == NORMAL_LABEL_MISSING:

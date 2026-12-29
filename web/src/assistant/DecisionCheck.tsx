@@ -70,7 +70,11 @@ export function DecisionCheck({
   const view = mark ? '0 0 ' + mark.width + ' ' + mark.height : undefined;
   return (
     <div className="tl-decision">
-      {verification.opinion && <p><b>{reviewFlow.opinionTitle}</b> · {verification.opinion}</p>}
+      {verification.opinion && (
+        <p>
+          <b>{reviewFlow.opinionTitle}</b> · {verification.opinion}
+        </p>
+      )}
       {url &&
         (status === 'failed' ? (
           <>
@@ -117,7 +121,11 @@ export function DecisionCheck({
             )}
             <Drawer open={open} onOpenChange={setOpen} title={D.preview} closeLabel={D.close} wide>
               <bdi className="tl-decision-name">{title}</bdi>
-              {verification.opinion && <p>{reviewFlow.opinionTitle} · {verification.opinion}</p>}
+              {verification.opinion && (
+                <p>
+                  {reviewFlow.opinionTitle} · {verification.opinion}
+                </p>
+              )}
               {mark && (
                 <div className="tl-acts">
                   <Button size="sm" onClick={() => setZoom(!zoom)}>

@@ -363,10 +363,12 @@ def test_refused_operating_inspection_tells_the_reason(session, pair, inspection
     assert end["reason"] == "model_may_not_inspect" and end["text"] == localization_gate.FEW_FOUND
 
 
-def test_inspection_deleted_while_approval_waits_is_named(session, inspection_project):
+@pytest.mark.parametrize("tool", ["review_inspection", "archive_inspection", "create_inspection_report"])
+def test_inspection_deleted_while_approval_waits_is_named(session, inspection_project, tool):
     _, client = session
     args, path, _ = inspection_project
-    rid, _, card = pending(session, "review_inspection", dict(args, body=dict(decision="NG")))
+    target = dict(args, body=dict(decision="NG")) if tool == "review_inspection" else run_target(inspection_project)
+    rid, _, card = pending(session, tool, target)
     client.post(path + "/archive").raise_for_status()
     client.delete(path, params=dict(expectedReviewCount=1)).raise_for_status()
     respond(client, rid, "approval", card, approve=True)
