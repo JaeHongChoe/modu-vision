@@ -116,7 +116,11 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     assert shown() == (None, None) and not any(models().values())
     good_label(project)
     notice, comparison = shown()
-    assert notice is None and FINE_TUNED in comparison and "자동 합격이 열리지 않습니다" in comparison
+    from backend.api.v2 import store
+    with store.transaction(project) as state:
+        compared = {plan.model for plan in training_options.search_choices(project, state)} - {"frozen_resnet18"}
+    assert compared and all(training_options.DISPLAY_NAMES[name] in comparison for name in compared)
+    assert notice is None and "자동 합격이 열리지 않습니다" in comparison
     assert {name for name, text in models().items() if text} == {"efficientnet_b0", "efficientnet_b3"}
     fast = next(m for m in api.get(base + "/catalogue").json()["models"] if m["model"] == "frozen_resnet18")
     assert fast["ranges"] == dict(splitRatios=[0, 1]) and fast["defaults"]["splitRatios"] == [.7, .15, .15]

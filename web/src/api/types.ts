@@ -416,7 +416,11 @@ export interface DeleteProjectResult {
   models: number;
 }
 
+/** 확인된 묶음의 저장 경로. 응답을 놓친 묶음은 전송 없이 접수 내역만 다시 읽는다. */
+export type ImportReceipt = string[] | (() => Promise<string[] | null>);
+
 export interface ImportInput {
+  onReceipt?: (batch: number, receipt: ImportReceipt) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;

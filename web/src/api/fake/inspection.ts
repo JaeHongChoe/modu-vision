@@ -1061,6 +1061,7 @@ export class FakeInspections {
     index: number,
     decision: 'confirm' | 'dismiss',
     evidenceHash: string,
+    shown: 'confirm' | 'dismiss' | null,
   ): InspectionRow {
     const run = this.get(projectId, runId);
     const row = run.rows.find((r) => r.id === rowId);
@@ -1068,6 +1069,11 @@ export class FakeInspections {
     if (!row || !region) throw new ApiError('not_found', '검사 영역을 찾을 수 없습니다.');
     if (region.evidenceHash !== evidenceHash)
       throw new ApiError('evidence_changed', '검사 영역이 변경되었습니다.');
+    if (region.decision !== shown)
+      throw new ApiError(
+        'region_answer_changed',
+        '이 영역의 답이 바뀌어 기록하지 않았습니다. 지금 표시된 답을 확인한 뒤 다시 답하십시오.',
+      );
     region.decision = decision;
     region.sourceRun = null;
     region.reviewer = '시험 사용자';

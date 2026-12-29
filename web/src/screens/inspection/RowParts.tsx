@@ -31,8 +31,10 @@ export function RowThumb({ row }: { row: InspectionRow }) {
  * 확정을 기다리는 사진이 재검으로 온 이유. 상태 낱말 뒤에 이어 쓴다.
  * 표본 확인 사진에는 보이지 않는다: 이유를 읽으면 모델의 판단을 알고 사진을 보게 된다.
  */
-export function RowReason({ row }: { row: InspectionRow }) {
+export function RowReason({ row, usual = null }: { row: InspectionRow; usual?: string | null }) {
   if (!isPending(row) || isAuditSample(row) || !row.reason) return null;
+  // 가장 많은 사유는 표 위에 한 번 있다. 행에는 다른 사유만 쓴다.
+  if (!row.needsReview && usual && reviewReason(row) === usual) return null;
   return row.needsReview ? (
     <span className="note-line">
       {row.reason !== 'legacy_model_inputs' && <>{RF.firstReasonTitle} · </>}

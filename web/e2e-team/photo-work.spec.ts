@@ -815,7 +815,7 @@ test('보기 전용은 분할과 실험용 모델의 평가를 다시 읽고 원
     reader.on('request', (req) => {
       if (/\/(original|full\.jpg)(\?|$)/.test(req.url())) originals.push(req.url());
     });
-    const result = reader.locator('[aria-labelledby="limited-model"]');
+    const result = reader.locator('.result-page');
     const scores = result.locator('.verdict-hero');
     const url = '/p/' + id + '/result';
     const retry = async (resource: string) => {
@@ -826,9 +826,11 @@ test('보기 전용은 분할과 실험용 모델의 평가를 다시 읽고 원
       await expect(scores).toHaveCount(0);
       await reader.unroute(resource);
       await alert.getByRole('button', { name: '다시 시도' }).click();
+      // 읽기만 하는 사람에게는 카드에 단추가 없고, 자세한 수치는 접힘 안에 있다.
+      await result.locator('.result-figures > summary').click();
       await expect(scores).toBeVisible();
       await expect(reader.getByRole('heading', { level: 1 })).toHaveCount(1);
-      await expect(reader.locator('.usebar, .s4-side')).toHaveCount(0);
+      await expect(reader.locator('.use-actions, .s4-side')).toHaveCount(0);
     };
     await retry('**/models/' + first + '/results*');
     await expect(scores).toContainText(/검증|불량 영역/);

@@ -54,9 +54,12 @@ export function conditionNote(row: PassCondition): string | null {
     return row.state === 'blocked' ? E.reason.insufficient_localization! : null;
   if (row.key === 'reentry_missed') return M.reason.reentry_missed!;
   if (!row.reason) return null;
+  // 서버는 부호 대신 문장을 줄 때가 있다 (저장 평가의 선별 기준 안내)
+  if (/[가-힣]/.test(row.reason)) return row.reason;
   return (
     M.reason[row.reason] ??
     (row.key === 'drift' ? E.summary.held[row.reason] : E.reason[row.reason]) ??
+    E.summary.held[row.reason] ??
     M.reason.unknown!
   );
 }

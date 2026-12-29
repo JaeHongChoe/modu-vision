@@ -1940,8 +1940,8 @@ it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장�
         ...more,
       },
     });
-  const returned = '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.';
-  const both = '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.';
+  const returned = '사람들의 의견이 갈린 사진입니다. 사진을 다시 확인하십시오.';
+  const both = '먼저 기록한 의견은 합격, 다른 사람의 의견은 불합격입니다.';
   expect(card({})).not.toContain(returned);
   const inspector = card({ returnedForDisagreement: true });
   expect(inspector).toContain(returned);
@@ -1953,7 +1953,7 @@ it('두 사람의 의견이 다른 사진의 카드는 검토 화면의 문장�
   expect(manager).toContain(returned);
   expect(manager).toContain(both);
   expect(card({ opinions: { standing: 'NG', opinion: null } })).toContain(
-    '불합격 판정에 다른 의견이 기록되어 있습니다.',
+    '먼저 기록한 의견은 불합격이며, 다른 의견이 기록되어 있습니다.',
   );
   for (const bad of [
     { returnedForDisagreement: 'yes' },

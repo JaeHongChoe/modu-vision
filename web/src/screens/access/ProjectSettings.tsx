@@ -57,6 +57,7 @@ import { LabelQualityEntry } from './LabelQuality';
 import { LabelChecksWaiting } from './LabelChecksWaiting';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { VerdictBadge } from '../../components/VerdictBadge';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
 import { PageHead } from '../../components/PageHeading';
@@ -278,9 +279,7 @@ export function ProjectSettings() {
           </>
         ))}
       {/* 로그인 없이 쓰는 설치: 켤 수 없는 까닭을 말하고, 이미 켜져 있으면 여기서 끈다. */}
-      {!team && api?.checkSettings && (
-        <SecondCheck key={id} id={id} api={api} />
-      )}
+      {!team && api?.checkSettings && <SecondCheck key={id} id={id} api={api} />}
     </section>
   );
 }
@@ -452,8 +451,19 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
     });
   };
 
-  const submit = async () => {
+  // 합격을 쉽게 하는 변경은 사유를 적고 한 번 더 누른다. 엄격하게 하는 변경은 바로 저장한다.
+  const lowered =
+    field !== undefined && changed.includes('audit') && auditValue < field.fieldAuditPercent;
+  const [asking, setAsking] = useState(false);
+  const [why, setWhy] = useState('');
+  const submit = async (reason?: string) => {
     if (blocked) return;
+    if (lowered && !reason) {
+      setWhy('');
+      setAsking(true);
+      return;
+    }
+    setAsking(false);
     clear();
     const has = (k: CriteriaField) => changed.includes(k);
     const names = changed.map((k) => E.settings.fieldName[k]).join(', ');
@@ -465,6 +475,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
             fieldAuditPercent: auditValue,
             goodOnlyStartingMode: chosen,
             ...(hasHours ? { fieldPendingHours: hoursValue } : {}),
+            ...(reason ? { reason } : {}),
           }
         : undefined;
     let values = initial;
@@ -733,6 +744,40 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
           </Button>
         </div>
       </form>
+      {asking && lowered && !blocked && (
+        <form
+          className="stack-sm"
+          aria-label={E.settings.lowerTitle(field.fieldAuditPercent, auditValue)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (why.trim().length >= 2) void submit(why.trim());
+          }}
+        >
+          <p>
+            <b>{E.settings.lowerTitle(field.fieldAuditPercent, auditValue)}</b>{' '}
+            {E.settings.lowerEffect}
+          </p>
+          <label>
+            <span className="small">{E.settings.lowerReason}</span>
+            <textarea
+              autoFocus
+              className="input"
+              rows={2}
+              maxLength={500}
+              value={why}
+              onChange={(e) => setWhy(e.target.value)}
+            />
+          </label>
+          <div className="row">
+            <Button type="submit" size="sm" disabled={why.trim().length < 2}>
+              {E.settings.lowerConfirm(auditValue)}
+            </Button>
+            <Button size="sm" onClick={() => setAsking(false)}>
+              {E.settings.lowerKeep}
+            </Button>
+          </div>
+        </form>
+      )}
       {partial && !conflict && <p className="small">{partial}</p>}
       {!refreshing && !conflict && (pending || error || done) && (
         <SaveLine pending={pending} error={error} done={done} />
@@ -1410,13 +1455,7 @@ function PeopleCard({
 
 type CheckSwitch = 'secondCheckBlind' | 'partCheckAllowed';
 
-function SecondCheck({
-  id,
-  api,
-}: {
-  id: string;
-  api: ProjectAccessApi;
-}) {
+function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
   const person = usePersonName();
   const [draft, setDraft] = useState<{ before: number; on: boolean }>();
   const [saved, setSaved] = useState<{ value: number; message: string }>();
@@ -1433,6 +1472,13 @@ function SecondCheck({
     queryKey: ['access', id, 'disagreements'],
     queryFn: () => api.disagreements(id),
     enabled: open && !current.data?.secondCheckUnavailable,
+  });
+  // 설정을 바꾼 뒤에도 폴더가 답하지 않아 옮기지 못한 사본이 있으면 이 자리에서 알린다.
+  const site = useApi();
+  const copies = useQuery({
+    queryKey: ['access', id, 'copies-after-switch'],
+    queryFn: () => site.listPassCopies(id, 0),
+    enabled: false,
   });
   const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
   const stale = draft && applied !== undefined && draft.before !== applied;
@@ -1456,6 +1502,7 @@ function SecondCheck({
       // 비율만 보냈으므로 서버는 가림 설정을 그대로 둔다. 캐시도 그 값을 남긴다.
       cache.setQueryData<CheckSettings>(key, (old) => ({ ...old, secondCheckPercent: value }));
       setDraft(undefined);
+      void copies.refetch();
     },
     onError: async () => {
       await current.refetch();
@@ -1612,11 +1659,6 @@ function SecondCheck({
             <p className="hint" id={field + '-hint'}>
               {!locked && M.second.hint} {applied !== undefined && M.second.nowHint(applied)}
             </p>
-            {valid && draft && !disabled && on !== (applied !== 0) && (
-              <p className="small warn" role="status">
-                {M.second.change(draft.before, value)}
-              </p>
-            )}
             {changing && draft && (
               <p className="small warn" role="status" data-testid="second-raise">
                 {!api.raisePreview || raise.error
@@ -1634,6 +1676,14 @@ function SecondCheck({
             )}
             {(save.isPending || save.error || done) && (
               <SaveLine pending={save.isPending} error={save.error} done={done} />
+            )}
+            {done && Boolean(copies.data?.waiting) && (
+              <p className="small warn" role="status">
+                {M.second.copiesWait(copies.data!.waiting)}{' '}
+                <Link className="link" to={`/p/${encodeURIComponent(id)}/operate`}>
+                  {M.second.copiesOpen}
+                </Link>
+              </p>
             )}
           </div>
         </form>
@@ -1694,9 +1744,9 @@ function SecondCheck({
                     <tr>
                       <th scope="col">{M.second.when}</th>
                       <th scope="col">{M.second.photo}</th>
-                      <th scope="col">{M.second.photoState}</th>
                       <th scope="col">{M.second.first}</th>
                       <th scope="col">{M.second.second}</th>
+                      <th scope="col">{M.second.photoState}</th>
                       <th scope="col">{M.second.comment}</th>
                       <th scope="col">{M.second.basis}</th>
                     </tr>
@@ -1707,6 +1757,14 @@ function SecondCheck({
                         <td className="when">{formatDateTime(d.at) ?? ''}</td>
                         <td>
                           <DisagreementPhoto id={id} item={d} />
+                        </td>
+                        <td>
+                          {person(d.firstReviewer)}
+                          <Opinion of={d.firstOpinion} />
+                        </td>
+                        <td>
+                          {person(d.who)}
+                          <Opinion of={d.laterOpinion} />
                         </td>
                         <td>
                           {d.source === 'photo' ? (
@@ -1728,8 +1786,6 @@ function SecondCheck({
                             </>
                           )}
                         </td>
-                        <td>{person(d.firstReviewer)}</td>
-                        <td>{person(d.who)}</td>
                         <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
                         <td>
                           {d.source === 'photo' ? (
@@ -1759,6 +1815,16 @@ function SecondCheck({
   );
 }
 
+/** 그 사람의 판정. 서버가 의견을 주지 않은 기록에는 아무 말도 하지 않는다. */
+function Opinion({ of }: { of?: string | null }) {
+  if (of !== 'OK' && of !== 'NG') return null;
+  return (
+    <div>
+      <VerdictBadge tone={of === 'OK' ? 'ok' : 'bad'}>{I.verdict[of]}</VerdictBadge>
+    </div>
+  );
+}
+
 /** 이견이 있는 사진의 이름. 검사 사진과 라인 기록은 정리할 수 있는 화면을 연다. */
 function DisagreementPhoto({ id, item }: { id: string; item: Disagreement }) {
   const name = item.photoName ?? M.second.noName;
@@ -1766,13 +1832,20 @@ function DisagreementPhoto({ id, item }: { id: string; item: Disagreement }) {
   const base = `/p/${encodeURIComponent(id)}/operate/inspect/`;
   if (item.source === 'inspection' && item.run && photo)
     return (
-      <Link
-        className="link"
-        to={base + encodeURIComponent(item.run)}
-        state={{ review: true, photoId: photo }}
-      >
-        {name}
-      </Link>
+      <>
+        <Link
+          className="link"
+          to={base + encodeURIComponent(item.run)}
+          state={{ review: true, photoId: photo }}
+        >
+          {name}
+        </Link>
+        <div className="small">
+          <Link className="link" to={base + encodeURIComponent(item.run)}>
+            {item.runDisplayName ?? M.claims.run(formatShortId(item.run))}
+          </Link>
+        </div>
+      </>
     );
   if (item.source === 'line' && item.item)
     return (
@@ -2204,9 +2277,8 @@ function Claims({ id, api }: { id: string; api: ProjectAccessApi }) {
                         )
                       : null;
                   const mine = item.claimedBy === me;
-                  const kind = item.trial
-                    ? `${Q.kinds[item.kind]} · ${O.trial.tag}`
-                    : Q.kinds[item.kind];
+                  const name = item.disputed ? Q.disputed : Q.kinds[item.kind];
+                  const kind = item.trial ? `${name} · ${O.trial.tag}` : name;
                   const detail = claimTarget(item);
                   const reference = JSON.stringify([item.id, item.claimedBy, item.claimedAt]);
                   const suffix = detail ? ' · ' + detail : '';

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { lowWindow as LW } from '../src/messages.lowwindow';
+import { openFaultApp } from './fault-app';
 
 /**
  * 포인터로 기록한 바로 그 자리에서 포인터를 옮기지 않은 채 다른 단추를 누르면 받지 않는다 (confirmGate.ts의 LastAct).
@@ -16,8 +17,16 @@ const CLOSURE_OVER_PASS =
 /** 두 판정 단추의 자리를 서로 바꾼다 */
 const SWAPPED = '.review .decide-buttons { direction: rtl }';
 
-async function startRun(page: Page, query: string) {
-  await page.goto('/p/recent-screw/operate/inspect?fake=fast' + query);
+async function startRun(page: Page, query: string, mixed = false) {
+  const path = '/p/recent-screw/operate/inspect?fake=fast' + query;
+  if (mixed) {
+    await openFaultApp(page, path);
+    await page.evaluate(() => {
+      const access = window.runFaults.api.projectAccess!;
+      const queue = access.queue.bind(access);
+      access.queue = (id, options) => queue(id, { ...options, rejects: undefined });
+    });
+  } else await page.goto(path);
   const helper = page.locator('.assistant-toggle[aria-expanded="true"]');
   if (await helper.count()) await helper.click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
@@ -208,8 +217,14 @@ for (const [width, height] of STACKED)
   });
 
 /** 첫 확인에서 키로 차례대로 확정하고, 오늘에서 두 사람 확인을 맡아 연다. */
-async function openCheck(page: Page, scene: string, firsts: readonly ('f' | 'p')[]) {
-  await startRun(page, `&review=${scene}`);
+async function openCheck(
+  page: Page,
+  scene: string,
+  firsts: readonly ('f' | 'p')[],
+  /** 합격과 불합격의 확인을 나누지 않는 서버 */
+  mixed = false,
+) {
+  await startRun(page, `&review=${scene}`, mixed);
   const p = parts(page);
   for (let i = 0; i < 20 && !(await p.reject.isVisible()); i++) await page.keyboard.press(']');
   for (const key of firsts) {
@@ -306,7 +321,8 @@ test('동의는 기록하는 판정의 일이다: 합격에 대한 동의와 불
 }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1366, height: 668 });
-  const p = await openCheck(page, 'second-inspection-shown', ['f', 'p', 'f', 'p', 'f']);
+  // 합격과 불합격의 확인은 서로 다른 목록이지만, 목록을 나누지 않는 서버에서도 이 규칙은 지켜야 한다.
+  const p = await openCheck(page, 'second-inspection-shown', ['f', 'p', 'f', 'p', 'f'], true);
   const spot = await middle(page, /동의/);
   const review = page.locator('.review');
   const refused: string[] = [];

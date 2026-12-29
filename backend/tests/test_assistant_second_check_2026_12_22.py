@@ -87,10 +87,12 @@ def rounds(session, prelabel_project, monkeypatch, role, first):  # noqa: F811
         counts = it.client.get(f"{it.base}/inspections/{it.run}").raise_for_status().json()["counts"]
         item = hold(it)
         it.upload()
-        calls = verdict_calls(it, item, int(verdict is not None))
+        # An inspector reads a pass that waits with the number of a photo nobody decided (R195).
+        number = int(verdict is not None and (verdict, role) != ("OK", "inspector"))
+        calls = verdict_calls(it, item, number)
         before = kept_records(it)
         # As a screen does, the ordinary decision names the state of the photo that was read.
-        others = [(name, dict(args, body=dict(args["body"], revision=int(verdict is not None))) if name == "review_inspection"
+        others = [(name, dict(args, body=dict(args["body"], revision=number)) if name == "review_inspection"
                    else args) for name, args in it.arguments()]
         outcomes = call_every(session, it.pid, [*calls, *others], handles=it.uploads.values())
         assert kept_records(it) == before
@@ -137,7 +139,7 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             assert view["outcome"] == dict(verdict="NG", secondCheck=None), view
             # What that can be instead is said on every such card, whether or not somebody was first.
             assert view["reviewIfPassWaits"] is True, view
-            cards[verdict] = {key: value for key, value in view.items() if key not in ("photoName", "revision")}
+            cards[verdict] = {key: value for key, value in view.items() if key != "photoName"}
     # What still differs, by a rule of the server and the same on the screens: no report is issued while an opinion waits.
     # The list of what to confirm names an ordinary re-check since the merge with ``rc-guard-1``.
     if seen:
@@ -146,8 +148,8 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
         assert left.keys() == {"download_report"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
 
 
-# The number of a photo's own state, which counts any change of it.
-AS_ANY_RECHECK = re.compile(r'"(?:decisionRevision|revision|stateRevision)": \d+,? ?')
+# The number of the project's state, which counts any change of it. That of the photo itself is no difference (R195).
+AS_ANY_RECHECK = re.compile(r'"stateRevision": \d+,? ?')
 
 
 def difference(one, other):

@@ -63,6 +63,7 @@ import { NextTrainingButton } from '../../components/NextTrainingButton';
 import { useNarrow } from '../../useNarrow';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
+import { collectDropped } from '../../components/files';
 import { PhotoLightbox, type LightboxAction, type PressedBy } from '../../components/PhotoLightbox';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { ProgressBar } from '../../components/ProgressBar';
@@ -161,7 +162,7 @@ interface BoardProps {
   /** 판정 기준을 평가할 사진이 모자라는지 (자동 점검 칸에 둔다) */
   evaluation?: ReactNode;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
-  onImport: (files: File[]) => void;
+  onImport: (files: File[], labelId?: string) => void;
   onReadError: () => void;
   onPick: (labelId?: string) => void;
 }
@@ -603,6 +604,10 @@ export function ClassificationBoard({
               photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
               label: label.name,
               rest: rest.length,
+              pictures: missed.flatMap((id) => {
+                const p = photoOf(id);
+                return p ? [{ id, file: p.file, url: p.preview ?? p.original?.url ?? p.url }] : [];
+              }),
               moveRest: () => rest.length > 0 && moveTo(rest, target, label, undefined, true),
             });
           } else if (isRevisionConflict(err)) {
@@ -1250,7 +1255,8 @@ export function ClassificationBoard({
                 id={`bin-${key}`}
                 aria-label={M.binAria(name, binTotal)}
                 onDragOver={(e) => {
-                  if (!dragIds.current) return;
+                  if (!dragIds.current && !(label && e.dataTransfer.types.includes('Files')))
+                    return;
                   e.preventDefault();
                   setOverBin(key);
                 }}
@@ -1259,6 +1265,16 @@ export function ClassificationBoard({
                 }}
                 onDrop={(e) => {
                   const dragged = dragIds.current;
+                  if (!dragged && label && e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    setOverBin(null);
+                    if (!busy)
+                      void collectDropped(e.dataTransfer).then(
+                        (files) => onImport(files, label.id),
+                        onReadError,
+                      );
+                    return;
+                  }
                   if (!dragged) return;
                   e.preventDefault();
                   dragIds.current = null;
@@ -1743,7 +1759,9 @@ export function ClassificationBoard({
             <>
               {selected.size === 0 && readinessNote}
               <NextTrainingButton
-                variant={training.operate && !training.settings && !selected.size ? 'primary' : 'default'}
+                variant={
+                  training.operate && !training.settings && !selected.size ? 'primary' : 'default'
+                }
                 title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
                 disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
                 onClick={() =>

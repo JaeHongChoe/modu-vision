@@ -184,7 +184,7 @@ def check_good_label(core, user, project_id, label):
 
     project, state = _state(core, user, project_id)
     try:
-        label_requests.refuse_good_class(project, state, label)
+        label_requests.refuse_good_class(project, state, label, keep=False)
     except ApiV2Error as exc:
         raise HTTPException(exc.status, GOOD_LABEL_ON_PAGE) from None
 

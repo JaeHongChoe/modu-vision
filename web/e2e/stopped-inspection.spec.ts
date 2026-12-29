@@ -40,7 +40,9 @@ for (const size of SIZES) {
       ] as const) {
         await page.goto(changed(path));
         await expect(notice(page), name).toHaveCount(1);
-        await expect(notice(page), name).toContainText('운영 모델을 다시 지정하십시오');
+        await expect(notice(page), name).toContainText(
+          '확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오',
+        );
         await expect(
           notice(page).getByRole('button', { name: '운영 모델 다시 지정…' }),
           name,
@@ -52,7 +54,7 @@ for (const size of SIZES) {
       // 운영 현황: 알림은 하나이고, 이 화면으로 가라는 말이 없다
       await page.goto(changed('/p/recent-screw/operate'));
       await expect(notice(page)).toBeInViewport();
-      await expect(page.getByText('운영 모델의 파일이 지정한 뒤에 바뀌어')).toHaveCount(1);
+      await expect(notice(page).getByText('운영 모델 파일이 없거나 바뀌었습니다.')).toHaveCount(1);
       await expect(page.locator('#main')).not.toContainText('운영 → 현황에서');
       await shot(page, 's425-operate');
 
@@ -61,13 +63,13 @@ for (const size of SIZES) {
       const dialog = page.getByRole('alertdialog');
       await expect(dialog.getByRole('heading', { name: '운영 모델 다시 지정' })).toBeVisible();
       await expect(dialog.getByRole('columnheader', { name: '지금 운영 모델' })).toHaveCount(0);
-      const box = await dialog.locator('.dd-verdict').innerText();
-      expect(box.match(/지정하려면 사유를 적으십시오/g)).toHaveLength(1);
+      await expect(dialog).not.toContainText('지정하려면 사유를 적으십시오');
+      await expect(dialog.getByText('지정 사유를 두 글자 이상 적으십시오.')).toHaveCount(1);
       await shot(page, 's433-dialog');
       await dialog.getByRole('textbox').fill('파일을 확인했습니다.');
       await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
       await expect(notice(page)).toHaveCount(0);
-      await expect(page.getByText('운영 모델의 파일이 지정한 뒤에 바뀌어')).toHaveCount(0);
+      await expect(notice(page).getByText('운영 모델 파일이 없거나 바뀌었습니다.')).toHaveCount(0);
     });
 
     test('지정할 수 없는 사람에게는 요청할 사람을 알린다', async ({ page }) => {

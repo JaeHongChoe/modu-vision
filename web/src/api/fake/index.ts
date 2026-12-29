@@ -3460,8 +3460,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         return inspections.startWatch(id, model, watch);
       },
       controlWatch: (id, runId, action) => inspections.control(id, runId, action),
-      reviewRegion: (id, runId, rowId, index, decision, hash) =>
-        inspections.reviewRegion(id, runId, rowId, index, decision, hash),
+      reviewRegion: (id, runId, rowId, index, decision, hash, shown) =>
+        inspections.reviewRegion(id, runId, rowId, index, decision, hash, shown),
     },
     createFakeGpu(
       opts.speedUp,

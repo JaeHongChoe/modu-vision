@@ -33,7 +33,7 @@ for (const [width, height] of [
     await expect(open).toBeVisible();
     await capture('train');
     await open.click();
-    const line = page.locator('.result-model-line');
+    const line = page.locator('.result-title');
     const wrong = page.locator('.wrong [data-photo="' + photo + '"]');
     const strip = page.getByTestId('decision-strip');
     await expect(page).toHaveURL(path + '/result/model/' + latest);
@@ -42,13 +42,8 @@ for (const [width, height] of [
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await expect(wrong).toBeVisible();
     await expect(page.locator('.usebar, .tester')).toHaveCount(0);
-    await expect(page.getByRole('link', { name: '운영 준비로 이동' })).toHaveCount(0);
-    await expect(strip).not.toContainText('현재 운영 모델');
     await expect(page.locator('.result-context')).toContainText('사진을 256×256');
-    const sizes = await strip
-      .locator('.decision-classification strong')
-      .evaluateAll((nodes) => nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)));
-    expect(sizes[0]).toBeGreaterThan(sizes[1]!);
+    await page.locator('.result-figures > summary').click();
     await expect(page.locator('.cm caption')).toHaveText(/행: 정답, 열: 모델 판정.*칸을 누르면/);
     expect(await page.locator('.cm caption').innerText()).toContain('판정\n칸을');
     await capture('named');
@@ -83,10 +78,11 @@ for (const [width, height] of [
     await expect(designate).toHaveCount(0);
     await expect(strip.locator('[data-model-use]')).toHaveAttribute('data-model-use', 'misses');
     await line.getByRole('link', { name: '모델 목록' }).click();
-    const storedLink = page.getByRole('link', { name: '이 모델 결과 보기' }).first();
+    const storedLink = page.getByRole('link', { name: /결과 보기$/ }).first();
     await expect(storedLink).toHaveAttribute('href', path + '/result/model/' + active);
-    await expect(page.getByText(/사진을 256×256/).first()).toBeVisible();
-    await expect(page.locator('.model-table')).toContainText('꼼꼼하게');
+    await page.locator('tr.in-use').getByRole('button', { name: '평가·설정 보기' }).click();
+    await expect(page.locator('.recorded')).toContainText('사진을 256×256');
+    await expect(page.locator('.recorded')).toContainText('학습 강도 꼼꼼하게');
     await storedLink.scrollIntoViewIfNeeded();
     await capture('models');
     await page.route('**' + project, async (route) => {

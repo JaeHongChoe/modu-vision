@@ -249,14 +249,6 @@ describe('단위는 제목과 같다', () => {
     );
   });
 
-  it('현장 적용의 놓친 수는 검출 곳, 그 밖 개이고 조사가 맞는다', () => {
-    expect(applyBar.missedLead(58, weak.unit.detection)).toContain('불량 58곳을 놓쳤습니다');
-    expect(applyBar.missedLead(3)).toContain('불량 3개를 놓쳤습니다');
-    expect(applyBar.missedShort(2, weak.unit.detection)).toBe(
-      '평가 사진에서 놓친 불량이 2곳 있습니다.',
-    );
-  });
-
   it('닫힘 이유는 건이 아니라 개로 센다', () => {
     expect(E.closed.auditMiss(1)).toContain('불량 1개가');
     expect(E.closed.fieldMiss(2)).toContain('불량 2개가');

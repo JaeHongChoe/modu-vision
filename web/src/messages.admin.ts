@@ -166,6 +166,7 @@ export const admin = {
       return `'${name}'${object === '을' || object === '를' ? object : ' 폴더를'} 등록했습니다.`;
     },
     failedAction: '요청을 처리하지 못했습니다.',
+    outsideAllowed: '허용하지 않은 경로입니다. 아래 ‘경로 추가’에서 먼저 허용하십시오.',
   },
   /** 관리 → 서버 폴더: 서버가 읽을 수 있는 경로(허용 경로). 다시 시작하지 않고 바로 적용된다. */
   allowed: {

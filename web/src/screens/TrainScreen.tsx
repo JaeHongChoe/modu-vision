@@ -686,7 +686,10 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         </WarningBox>
       ),
     ],
-    ['large', plan.data?.largePhotos?.warning && <LargePhotoNote estimate={plan.data.largePhotos} />],
+    [
+      'large',
+      plan.data?.largePhotos?.warning && <LargePhotoNote estimate={plan.data.largePhotos} />,
+    ],
     [
       'held-out',
       outlook && (outlook.notice || outlook.changeable) && (
@@ -1001,7 +1004,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </div>
         </Card>
         {!stopping && !reservation && !knownWait && job && job.status === 'running' && (
-          <p className="hint center">
+          <p className="hint">
             {queued || reason
               ? SF.waiting(ahead)
               : project.data.sample
@@ -1012,7 +1015,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         )}
         {job && job.status === 'running' && (
-          <p className="hint center">
+          <p className="hint">
             {R.duringTraining}{' '}
             <Link className="link" to={`/p/${projectId}/data`}>
               {M.backToData}
@@ -1020,7 +1023,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         )}
         {(job?.createdBy || job?.note) && (
-          <p className="hint center">
+          <p className="hint">
             {job.createdBy ? accounts.jobCreator(person(job.createdBy)) : job.note}
           </p>
         )}

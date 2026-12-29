@@ -745,6 +745,9 @@
   gap: var(--s-2);
   flex-wrap: wrap;
 }
+.chips + .det-classes {
+  margin-top: var(--s-2);
+}
 .det-classes input {
   width: 100%;
 }

@@ -9,6 +9,7 @@ import {
   type PassCondition,
   type PassProgress as Progress,
 } from '../../domain/passProgress';
+import { neverOpens } from '../../domain/nextStep';
 import { reviewLoad } from '../../domain/resultDecision';
 import { progress as M } from '../../messages.counts';
 import '../../styles/pass-progress.css';
@@ -21,7 +22,7 @@ function openedText(p: Progress, forecast: RoutingForecast): string | null {
   const load = openedLoad(p, now);
   if (!load || !p.opened) return null;
   const after = perThousandRange(p.opened);
-  if (only) return after ? `허용 후 1,000장 중 사람이 확인할 양(예상) · ${after}` : null;
+  if (only) return after ? M.opened.ranged(load.per, after) : null;
   if (forecast.modelUse && after && range && !load.noGain)
     return M.opened.short(now, load.per) + ` · 현재 ${range}, 허용 후 ${after}`;
   return load.noGain
@@ -34,10 +35,13 @@ function openedText(p: Progress, forecast: RoutingForecast): string | null {
  * 보여 주기만 하며 어떤 판정도 바꾸지 않는다. 예상 시점과 허용 뒤의 양은 예상값으로 표시하고 근거를 함께 적는다.
  */
 
+/** 합격 기준이 없는 모델은 조건을 채워도 열리지 않는다. 남은 조건의 수와 허용 뒤의 양을 말하지 않는다. */
+const withoutLine = (f: RoutingForecast) => !!f.modelUse?.noPassLine || neverOpens(f.holdReason);
+
 /** 접힌 자동 합격 카드의 한 줄 */
 export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
   const p = forecast?.progress;
-  if (!p || !forecast.held) return null;
+  if (!p || !forecast.held || withoutLine(forecast)) return null;
   const { met, total } = progressSummary(p);
   const opened = openedText(p, forecast);
   const pace = p.pace;
@@ -53,7 +57,7 @@ export function PassProgressLine({ forecast }: { forecast?: RoutingForecast }) {
 
 export function PassProgressDetails({ forecast }: { forecast?: RoutingForecast }) {
   const p = forecast?.progress;
-  if (!p || !forecast.held) return null;
+  if (!p || !forecast.held || withoutLine(forecast)) return null;
   const left = p.conditions.filter((row) => row.state !== 'met');
   const met = p.conditions.filter((row) => row.state === 'met');
   const field = p.conditions.find((row) => row.key === 'field_defects');

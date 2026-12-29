@@ -154,8 +154,9 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
     const waiting = /part\.png, 재검 · 두 사람 확인 대기$/;
     await test.step('첫 사람의 합격: 배지와 낭독 문구는 재검, 판정은 보조 문구', async () => {
       await shown('재검', waiting);
-      await expect(row).toContainText('합격으로 확정');
-      await expect(row).toContainText('두 사람 확인 대기');
+      await expect(row).toContainText('첫 판정: 합격');
+      await expect(row).toContainText('두 번째 확인 대기');
+      await expect(row).not.toContainText('합격으로 확정');
       await expect(row.locator('.vbadge.ok')).toHaveCount(0);
     });
     await test.step('검사 담당자의 표도 같다', async () => {
@@ -170,7 +171,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       const undone = await send(page, `${run}/photos/1/decision?${query}`, 'DELETE');
       expect(undone.status).toBe(200);
       await shown('재검', /part\.png, 재검/);
-      await expect(row).not.toContainText('두 사람 확인 대기');
+      await expect(row).not.toContainText('두 번째 확인 대기');
     });
     await test.step('다시 판정한 합격은 두 번째 확인을 기다린다', async () => {
       const [photo] = (await send(page, run + '/photos')).value.items;
@@ -335,9 +336,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         await page.setViewportSize({ width, height });
         await page.goto(`/p/${id}/operate/inspect/${both.next.split('/').at(-1)}`);
         await page.locator('[data-inspection-row="1"]').getByRole('button').first().click();
-        const said = page.getByText(
-          '효력이 남아 있는 판정은 합격, 다른 사람의 의견은 불합격입니다.',
-        );
+        const said = page.getByText('먼저 기록한 의견은 합격, 다른 사람의 의견은 불합격입니다.');
         await said.scrollIntoViewIfNeeded();
         await expect(said).toBeVisible();
       }

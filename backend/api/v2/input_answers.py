@@ -25,7 +25,7 @@ from pathlib import Path
 from . import evidence_units, input_index, missed_evidence, model_manifests, store
 from .duplicate_labels import UPRIGHT, picture
 
-FORM = 1
+FORM = 1           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
 CHANGED = 20_000   # Changed photos beyond which everything is compared anew.
 WRONG = 5_000      # Photos of one later evaluation that are kept by name.
 BASE = "base"
@@ -41,6 +41,7 @@ def _trigger(name, event, row, values):
         BEGIN INSERT INTO photo_changes SELECT {values} WHERE NOT EXISTS(SELECT 1 FROM photo_changes WHERE id={row}.id); END"""
 
 
+# A trigger that is made otherwise needs another name as well: a catalogue keeps the one it has under this name.
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS photo_answers(name TEXT PRIMARY KEY, body TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS photo_changes(id TEXT PRIMARY KEY, split TEXT, body TEXT)",

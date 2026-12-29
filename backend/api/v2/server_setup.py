@@ -4,6 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -567,6 +568,44 @@ def backup_overview(root, team, now=None, person=str):
 def server_backups(request: Request) -> BackupOverview:
     root = Path(request.app.state.project_dir).parent
     return backup_overview(root, hasattr(request.app.state, "team_accounts"), person=person_formatter(request))
+
+
+class HeldProject(BaseModel):
+    id: str
+    name: str
+    count: int
+
+
+class HeldWork(BaseModel):
+    """What a person holds now, over all projects: the items of the review lists that nobody else can take. It frees
+    itself ``review_claims.CLAIM_TTL`` after it was taken. ``unread``: projects that could not be asked."""
+    count: int
+    freeAt: datetime | None = None   # when the last of them is free
+    projects: list[HeldProject] = Field(default_factory=list)
+    unread: int = 0
+
+
+@router.get("/server/held-work", openapi_extra=policy("direct", role="admin"))
+def held_work(request: Request, person: str = Query(min_length=1, max_length=200)) -> HeldWork:
+    """Asked before a person is stopped (S192): how much they hold."""
+    from . import review_claims, store
+    from .paging import visible_projects
+
+    projects, unread, last = [], 0, None
+    for project in visible_projects(request):
+        try:
+            state = store.metadata(project)[0]
+            claims = [claim for item in list(state.get("reviewClaims") or {})
+                      if (claim := review_claims.active_claim(state, item)).get("owner") == person]
+        except Exception:  # one project that cannot be read hides no other
+            logging.getLogger(__name__).exception("Could not read who holds what in a project")
+            unread += 1
+            continue
+        if claims:
+            projects.append(HeldProject(id=project["id"], name=project["name"], count=len(claims)))
+            last = max([*(review_claims.expires_at(claim) for claim in claims), *([last] if last else [])])
+    unread += len(getattr(request.state, "left_out", ()))
+    return HeldWork(count=sum(project.count for project in projects), freeAt=last, projects=projects, unread=unread)
 
 
 @router.get("/server/admin-summary", openapi_extra=policy("direct", role="admin"))

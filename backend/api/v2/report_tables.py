@@ -19,6 +19,7 @@ from . import (
     stored_values, verdict,
 )
 from .access import person_formatter
+from .decision_reasons import SOURCE_WAITING
 from .display_names import (display_zone, inspection_model_name, local_timestamp, model_number, model_reference,
                             task_title, zone_label)
 from .inspection_evidence import read as read_evidence
@@ -975,7 +976,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             stop = stopped.get(pid)
             state = ("미처리" if raw["result"] is None else
                      "두 사람 확인 대기" if waiting else
-                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked else
+                     report_first_page.withdrawn_state(details) or "재검토 필요" if blocked and details.get("returnedFor") != SOURCE_WAITING else
                      "합격 보류 · 재검 필요" if stop else None)
             if value.get("reason") == stored_values.UNREADABLE:
                 state = stored_values.MESSAGE
@@ -1026,7 +1027,8 @@ def make_inspection(request, project, root, generated, job_id=None):
                     revision = (history.standing().get("top") or {}).get("rev")
                 human_passes.count(actions.get((pid, revision)))
             taken.read(pid, automatic, value, final, waiting, details)
-            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
+            row = [pid,value["name"],model_value,label(now["automatic"]),label(final),
+                   review_claims.first_said("pending") if waiting and override == "OK" else label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
                    state or settled_state(final, by_photo.get(pid))]
             criterion = value.get("passCriterion") or {}
@@ -1127,6 +1129,7 @@ def _standing(project, db, spec, jid, state, ledger):
     facts = (f"{inspection.PASS_FACTS} from photos p left join evidence e on e.pid=p.id"
              if table_exists(db, "evidence") else inspection.NO_FACTS)
     stops = pass_stops.Stops(project, state, ledger)
+    stops.ask_inspection(jid, db)
     # A pass whose record cannot be matched waits for no second person: it is named with that reason.
     asked = {pid for pid, outcome in review_claims.inspection_check_outcomes(db, state, jid, list(unconfirmed))
              if outcome == "pending"}

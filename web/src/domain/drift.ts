@@ -34,7 +34,7 @@ export interface MetricSummary {
   knownDays: number;
   /** 검사했지만 이 항목을 계산할 수 없는 날 수 */
   missingDays: number;
-  /** 자동 합격을 보류해 합격 후보를 모두 사람에게 보낸 날 수. 그날의 재검률은 허용 범위와 비교하지 않는다. */
+  /** 자동 합격을 보류해 합격 후보를 모두 사람에게 보낸 날 수. 그날의 재검률에는 허용 범위를 적용하지 않는다. */
   closedDays: number;
   /** 표시 중인 값과 같은 범위의 실제 장수. 알 수 없으면 비워 둔다. */
   count: { part: number; total: number } | null;
@@ -50,6 +50,8 @@ export interface VerdictMix {
 export interface WindowSummary {
   days: DriftDay[];
   volume: number;
+  /** 다른 운영 모델이 판정한 사진. 서버가 아직 세고 있으면 null이며 어느 수에도 들어가지 않는다. */
+  otherModels: number | null;
   mix: VerdictMix;
   sortingCount: number;
   sortedByPerson: number | null;
@@ -164,6 +166,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   let sortedByPerson: number | null = 0;
   let classified = 0;
   let volume = 0;
+  let otherModels: number | null = 0;
   let reviewed = 0;
   let passToFail = 0;
   let failToPass = 0;
@@ -181,6 +184,8 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
     if (d.volume && d.sortedByPerson == null) sortedByPerson = null;
     else if (sortedByPerson != null) sortedByPerson += d.sortedByPerson ?? 0;
     volume += d.volume;
+    if (d.otherModels == null) otherModels = null;
+    else if (otherModels != null) otherModels += d.otherModels;
     reviewed += d.reviewed;
     passToFail += d.passToFail;
     failToPass += d.failToPass;
@@ -206,6 +211,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   return {
     days,
     volume,
+    otherModels,
     mix,
     sortingCount,
     sortedByPerson,

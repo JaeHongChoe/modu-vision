@@ -141,6 +141,16 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
+    folderMode:
+      project.data?.task === 'anomaly'
+        ? 'anomaly'
+        : dataset.data?.kind === 'classification'
+          ? 'labels'
+          : 'flat',
+    labelName: (id) =>
+      dataset.data?.kind === 'classification'
+        ? (dataset.data.labels.find((label) => label.id === id)?.name ?? id)
+        : U.good,
     expectedNormalLabel:
       dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
@@ -265,12 +275,10 @@ function GenericDataScreen() {
 
   const openImport = () => {
     setPickError(null);
-    if (state.phase === 'error') dismiss();
     setTool('import');
   };
   const prepare = (files?: File[], labelId?: string) => {
     if (work?.busy) return;
-    if (files && uploader.resumeDrop(files)) return;
     if (files?.length === 0) {
       setPickError(U.emptyFolder);
       return;
@@ -317,7 +325,6 @@ function GenericDataScreen() {
     ) {
       const detected = anomalyFolderRoles(files);
       if (detected.good + detected.defect + detected.other > 0) {
-        if (state.phase === 'error') dismiss();
         setPending({ files, roles: detected, name: selectedFolder(files) });
         return;
       }
@@ -369,7 +376,7 @@ function GenericDataScreen() {
   const finding = findOpen || filtered;
   const labelFilesHint =
     task === 'location' ? ED.skippedLabels : task === 'segmentation' ? ED.skippedMasks : undefined;
-  const importError = state.phase === 'error' && (
+  const importError = !uploader.choice && state.phase === 'error' && (
     <ImportError
       error={state.error}
       onPick={() => pick(undefined, true)}

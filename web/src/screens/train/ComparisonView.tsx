@@ -9,6 +9,7 @@ import {
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { Pill } from '../../components/Tag';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { WarningBox } from '../../components/Warning';
@@ -18,6 +19,7 @@ import { formatDateTime, formatModelSize } from '../../domain/format';
 import { modelNumber, modelTitle } from '../../domain/modelNames';
 import {
   type FewestMark,
+  comparisonConclusion,
   fewestMarks,
   orderComparison,
   rejectsEveryGood,
@@ -117,6 +119,16 @@ export function ComparisonView({
     if (d === null) return null;
     return d === 0 ? M.diffSame : d < 0 ? M.diffLess(-d) : M.diffMore(d);
   };
+  // 모든 모델에 같은 불량 장수는 표 머리에 한 번만 적는다.
+  const facts = classification ? rows.map((r) => classificationCounts(r, c.total)?.defects) : [];
+  const defects = facts[0] && facts.every((n) => n === facts[0]) ? facts[0] : null;
+  const ending = noDefects
+    ? M.compareNoDefects
+    : noGood
+      ? M.compareNoGood
+      : ranked
+        ? comparisonConclusion(rows, everyGood, numbered, defects)
+        : M.conclusionNone;
   return (
     <Card pad className="stack comparison">
       <div className="row between">
@@ -130,41 +142,20 @@ export function ComparisonView({
           {M.compareClose}
         </Button>
       </div>
-      <WarningBox
-        tone={c.usedForSelection ? 'warn' : 'info'}
-        title={c.usedForSelection ? M.bannerVal : M.bannerTest}
-        body={
-          c.usedForSelection
-            ? M.compareSplitVal(c.total)
-            : `${M.compareSplitTest(c.total)} ${M.compareAfterChoice}`
-        }
-      />
-      {basis && (
-        <p className={c.rankingAllowed === false ? 'small warn-text' : 'small'} role="note">
+      <p data-testid="compare-conclusion">
+        <strong>{ending}</strong>
+      </p>
+      {c.usedForSelection && <p className="small warn-text">{M.compareSplitVal(c.total)}</p>}
+      {basis && (c.rankingAllowed === false || !!c.differentLabelPhotos) && (
+        <p className="small warn-text" role="note">
           {basis}
         </p>
       )}
-      {c.usedForPassPolicy && !c.usedForSelection && <p className="small">{M.comparePolicy}</p>}
       {!c.photoIdsHash ? (
         <p className="small muted">{M.compareNoHash}</p>
       ) : !sameSet ? (
         <WarningBox tone="warn" title={M.compareDifferentSet(totals)} body="" />
       ) : null}
-      <p className="small muted">
-        {sameSet && M.compareOwn(c.total)}{' '}
-        {ranked
-          ? sorting
-            ? M.compareClassificationOrder
-            : classification
-              ? W.compare.criterionOrder
-              : W.compare.order
-          : ''}
-        {ranked && everyGood.size > 0 && ` ${W.compare.lastPlace}`}
-      </p>
-      {noDefects && <p className="small warn-text">{M.compareNoDefects}</p>}
-      {noGood && <p className="small warn-text">{M.compareNoGood}</p>}
-      {classification && !noDefects && <p className="small muted">{M.compareClassificationMiss}</p>}
-      {base && rows.length > 1 && <p className="small muted">{M.diffBaseNote}</p>}
       <div className="table-scroll">
         <table className="data-table comparison-summary">
           <caption className="sr">{M.compareCaption}</caption>
@@ -174,6 +165,7 @@ export function ComparisonView({
               {showInspection && (
                 <th scope="col" className="num">
                   {classification ? M.compareClassificationHead : M.colMissed}
+                  {defects && <div>{M.compareDefects(defects, c.usedForSelection)}</div>}
                 </th>
               )}
               {showInspection && (
@@ -274,6 +266,7 @@ export function ComparisonView({
                     <ClassificationCount
                       row={r}
                       comparison={c}
+                      shared={defects !== null}
                       diff={noDefects ? null : diff(r, (m) => m.missed)}
                       onInspect={
                         paired && c.photos?.length ? () => inspect.current?.(r.modelId) : null
@@ -339,15 +332,40 @@ export function ComparisonView({
           </tbody>
         </table>
       </div>
-      {mostlyReview.length > 0 && (
-        <p className="small">
-          {mostlyReview
-            .map((r) => W.compare.reviewMostly(numbered(r.modelId), r.review, r.total ?? c.total))
-            .join(' ')}{' '}
-          {W.compare.reviewAdvice}
-        </p>
-      )}
-      <p className="small muted">{M.timeNote}</p>
+      <Fold summary={M.compareNotes}>
+        <div className="stack small muted">
+          <p>
+            {c.usedForSelection ? M.bannerVal : M.bannerTest}{' '}
+            {!c.usedForSelection && `${M.compareSplitTest(c.total)} ${M.compareAfterChoice}`}
+          </p>
+          {basis && c.rankingAllowed !== false && !c.differentLabelPhotos && <p>{basis}</p>}
+          {c.usedForPassPolicy && !c.usedForSelection && <p>{M.comparePolicy}</p>}
+          <p>
+            {sameSet && M.compareOwn(c.total)}{' '}
+            {ranked
+              ? sorting
+                ? M.compareClassificationOrder
+                : classification
+                  ? W.compare.criterionOrder
+                  : W.compare.order
+              : ''}
+            {ranked && everyGood.size > 0 && ` ${W.compare.lastPlace}`}
+          </p>
+          {classification && !noDefects && <p>{M.compareClassificationMiss}</p>}
+          {base && rows.length > 1 && <p>{M.diffBaseNote}</p>}
+          {mostlyReview.length > 0 && (
+            <p>
+              {mostlyReview
+                .map((r) =>
+                  W.compare.reviewMostly(numbered(r.modelId), r.review, r.total ?? c.total),
+                )
+                .join(' ')}{' '}
+              {W.compare.reviewAdvice}
+            </p>
+          )}
+          <p>{M.timeNote}</p>
+        </div>
+      </Fold>
       {c.photos && c.photos.length > 0 && (
         <ComparisonPhotos
           inspect={inspect}
@@ -371,11 +389,14 @@ export function ComparisonView({
 function ClassificationCount({
   row,
   comparison,
+  shared,
   diff,
   onInspect,
 }: {
   row: CandidateValidation;
   comparison: ModelComparison;
+  /** 불량 장수가 모든 모델에 같아 표 머리에 이미 있다 */
+  shared: boolean;
   diff: string | null;
   onInspect: (() => void) | null;
 }) {
@@ -392,13 +413,12 @@ function ClassificationCount({
   return (
     <td>
       <div className={`compare-class-count small${facts.errors ? ' warn-text' : ''}`}>
-        <span>{M.compareDefects(facts.defects, comparison.usedForSelection)}</span>
+        {!shared && <span>{M.compareDefects(facts.defects, comparison.usedForSelection)}</span>}
         <strong>{classReview.count(facts.errors)}</strong>
         <span>
           {classReview.criterion} {M.countOf(facts.missed)}
         </span>
         {diff && <span className="diff">{diff}</span>}
-        {!!facts.errors && !facts.missed && <span>{classReview.reviewed}</span>}
         {!!facts.errors &&
           (available && onInspect ? (
             <Button size="sm" onClick={onInspect}>

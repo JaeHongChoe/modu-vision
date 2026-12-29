@@ -13,7 +13,9 @@ export const drift = {
   title: '변화 감지',
   back: '현장에서 배운 것',
   backResult: '운영 현황',
-  lead: '운영 모델의 현장 검사에서 판정이 평소와 달라졌는지 날마다 봅니다.',
+  /** 무엇을 세는지: 날짜는 서버가 준 지정일 */
+  lead: (since: string | null) =>
+    `현재 운영 모델이 판정한 사진만 셉니다${since ? `(${since}부터)` : ''}.`,
   period: '기간',
   periods: { 7: '최근 7일', 30: '최근 30일' } as Record<number, string>,
 
@@ -23,10 +25,11 @@ export const drift = {
     unknown: '아직 판단할 기록이 부족합니다',
   } satisfies Record<MetricState, unknown>,
   headlineNote: {
-    out: '아래 알림에서 그날의 근거 사진을 확인하십시오.',
-    ok: '기록이 있는 날마다 측정한 값을 허용 범위와 비교했습니다.',
+    out: '아래 알림에서 근거 사진을 확인하십시오.',
+    ok: '',
     unknown: '사람이 확인한 검사가 쌓이면 판단합니다.',
   } satisfies Record<MetricState, string>,
+  method: '세는 방법',
 
   through: (at: string, zone: string, day?: string) => {
     const time = operationStamp(at, zone, true) ?? day;
@@ -35,7 +38,9 @@ export const drift = {
   volume: {
     title: '검사량과 현재 판정',
     start: (day: string, zone: string) =>
-      `현장 시간대 ${zone} · ${day}부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다.`,
+      `현장 시간대 ${zone}의 0시를 기준으로 ${day}부터 날마다 셉니다. 마지막 날은 현재까지입니다.`,
+    other: '이전 모델',
+    otherNote: '이전 모델이 판정한 사진은 그림에만 표시하고 아래의 비율에는 넣지 않습니다.',
     total: (count: number) => `${n(count)}장 검사`,
     perDay: (avg: number) => {
       if (avg > 0 && avg < 0.1) return '하루 평균 0.1장 미만';
@@ -46,6 +51,7 @@ export const drift = {
     summary: (days: number, count: number, parts: string[]) =>
       `최근 ${num(days)}일 검사 ${n(count)}장. ${parts.join(', ')}.`,
     part: (label: string, count: number) => `${label} ${n(count)}장`,
+    count: (count: number) => `${n(count)}장`,
     categories: (count: number) => `종류별 결과 ${n(count)}개 보기`,
     classified: (count: number, byPerson: number | null) =>
       `종류 분류 검사 ${n(count)}장${byPerson == null ? '' : ` 중 사람이 종류를 확정한 사진은 ${n(byPerson)}장입니다.`}`,
@@ -80,10 +86,8 @@ export const drift = {
     pixels: '사진 크기 변화',
   } satisfies Record<Metric, string>,
   help: {
-    reviewRate:
-      '검사 당시 재검으로 보낸 비율입니다. 자동 합격을 보류해 보낸 사진과 이후 확정한 사진도 포함합니다.',
-    passToFailRate:
-      '모델이 합격으로 본 사진을 사람이 다시 확인한 경우 중 불합격으로 바꾼 비율입니다.',
+    reviewRate: '처음에 재검으로 보낸 비율',
+    passToFailRate: '모델이 합격으로 본 사진을 사람이 불합격으로 바꾼 비율',
     brightness: '학습 사진 평균과의 차이',
     sharpness: '학습 사진 평균과의 차이',
     pixels: '학습 사진 평균과의 차이',
@@ -98,10 +102,12 @@ export const drift = {
     ok: '정상 범위',
     out: (days: number) => `벗어남 · ${num(days)}일`,
     unknown: '아직 알 수 없음',
-    closed: '비교하지 않음',
+    closed: '적용하지 않음',
   },
-  closed: (days: number) =>
-    `자동 합격을 보류한 ${num(days)}일은 합격 후보를 모두 사람이 확인하므로 허용 범위와 비교하지 않습니다.`,
+  closed: (days: number, all: boolean) =>
+    all ? '자동 합격 보류 중' : `자동 합격을 보류한 ${num(days)}일은 적용하지 않음`,
+  closedNote:
+    '재검률에는 자동 합격을 보류해 보낸 사진과 이후 확정한 사진도 들어갑니다. 자동 합격을 보류한 날에는 합격 후보를 모두 사람이 확인하므로 허용 범위를 적용하지 않습니다.',
   unknownWhy: {
     reviewRate: '재검률을 계산할 수 있는 날이 없습니다.',
     passToFailRate: '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
@@ -113,16 +119,14 @@ export const drift = {
     reviewed
       ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정을 뒤집은 사진은 ${n(count)}장입니다.`
       : '이 기간에는 합격·불합격 변경을 집계할 수 있는 기록이 없습니다.',
-  directions: (pf: number, fp: number) =>
-    `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장) 재검으로 온 사진을 확정한 것은 뒤집은 것으로 세지 않습니다.`,
+  directions: (pf: number, fp: number) => `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장)`,
+  overturnedNote: '재검으로 온 사진을 확정한 것은 뒤집은 것으로 세지 않습니다.',
   inputs: '사진 특성',
   inputsNote: '밝기 · 선명도 · 크기',
 
   alerts: {
     title: '알림',
-    lead: '허용 범위를 벗어난 날과 그 근거가 된 사진입니다.',
-    empty: (days: number) =>
-      `최근 ${num(days)}일 동안 허용 범위를 벗어난 날이 없습니다. 벗어나는 날이 생기면 그날의 근거 사진과 함께 여기에 표시됩니다.`,
+    empty: (days: number) => `최근 ${num(days)}일 동안 허용 범위를 벗어난 날이 없습니다.`,
     line: (metric: string, value: string, limit: string) =>
       `${metric} ${value} · 허용 ${limit} 이하`,
     photos: (count: number) => `근거 사진 ${n(count)}장`,

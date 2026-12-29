@@ -250,7 +250,9 @@ export function OrganizeBar({
   const lots = withCurrent(facets?.lots ?? [], filter.lot);
   const cameras = withCurrent(facets?.cameras ?? [], filter.camera);
   // 값이 있는 사진이 하나도 없는 조건은 고를 것이 없으므로 보이지 않는다
-  const showTaken = Boolean(facets?.taken.first || days.takenFrom || days.takenTo || dayIssue?.range === 'taken');
+  const showTaken = Boolean(
+    facets?.taken.first || days.takenFrom || days.takenTo || dayIssue?.range === 'taken',
+  );
   const count = (c: number) => (c ? ` (${c.toLocaleString('ko-KR')})` : '');
 
   return (
@@ -292,94 +294,98 @@ export function OrganizeBar({
           </label>
         )}
         {(tags.length > 0 || filter.untagged) && (
-        <label className="organize-field" htmlFor={`${id}-tag`}>
-          <span className="organize-cap">{M.bar.tag}</span>
-          <select
-            id={`${id}-tag`}
-            aria-label={M.bar.tag}
-            className="select"
-            value={filter.untagged ? UNTAGGED : filter.tag}
-            onChange={(e) =>
-              e.target.value === UNTAGGED
-                ? set({ tag: '', untagged: true })
-                : set({ tag: e.target.value, untagged: false })
-            }
-          >
-            <option value="">{M.bar.anyTag}</option>
-            <option value={UNTAGGED}>
-              {M.bar.untagged}
-              {count(facets?.untagged ?? 0)}
-            </option>
-            {tags.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.value}
-                {count(t.count)}
+          <label className="organize-field" htmlFor={`${id}-tag`}>
+            <span className="organize-cap">{M.bar.tag}</span>
+            <select
+              id={`${id}-tag`}
+              aria-label={M.bar.tag}
+              className="select"
+              value={filter.untagged ? UNTAGGED : filter.tag}
+              onChange={(e) =>
+                e.target.value === UNTAGGED
+                  ? set({ tag: '', untagged: true })
+                  : set({ tag: e.target.value, untagged: false })
+              }
+            >
+              <option value="">{M.bar.anyTag}</option>
+              <option value={UNTAGGED}>
+                {M.bar.untagged}
+                {count(facets?.untagged ?? 0)}
               </option>
-            ))}
-          </select>
-        </label>
+              {tags.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.value}
+                  {count(t.count)}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {lots.length > 0 && (
-        <label className="organize-field" htmlFor={`${id}-lot`}>
-          <span className="organize-cap">{M.bar.lot}</span>
-          <select
-            id={`${id}-lot`}
-            aria-label={M.bar.lot}
-            className="select"
-            value={filter.lot}
-            onChange={(e) => set({ lot: e.target.value })}
-          >
-            <option value="">{M.bar.anyLot}</option>
-            {lots.map((v) => (
-              <option key={v.value} value={v.value}>
-                {v.value}
-                {count(v.count)}
-              </option>
-            ))}
-          </select>
-        </label>
+          <label className="organize-field" htmlFor={`${id}-lot`}>
+            <span className="organize-cap">{M.bar.lot}</span>
+            <select
+              id={`${id}-lot`}
+              aria-label={M.bar.lot}
+              className="select"
+              value={filter.lot}
+              onChange={(e) => set({ lot: e.target.value })}
+            >
+              <option value="">{M.bar.anyLot}</option>
+              {lots.map((v) => (
+                <option key={v.value} value={v.value}>
+                  {v.value}
+                  {count(v.count)}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {cameras.length > 0 && (
-        <label className="organize-field" htmlFor={`${id}-camera`}>
-          <span className="organize-cap">{M.bar.camera}</span>
-          <select
-            id={`${id}-camera`}
-            aria-label={M.bar.camera}
-            className="select"
-            value={filter.camera}
-            onChange={(e) => set({ camera: e.target.value })}
-          >
-            <option value="">{M.bar.anyCamera}</option>
-            {cameras.map((v) => (
-              <option key={v.value} value={v.value}>
-                {v.value}
-                {count(v.count)}
-              </option>
-            ))}
-          </select>
-        </label>
+          <label className="organize-field" htmlFor={`${id}-camera`}>
+            <span className="organize-cap">{M.bar.camera}</span>
+            <select
+              id={`${id}-camera`}
+              aria-label={M.bar.camera}
+              className="select"
+              value={filter.camera}
+              onChange={(e) => set({ camera: e.target.value })}
+            >
+              <option value="">{M.bar.anyCamera}</option>
+              {cameras.map((v) => (
+                <option key={v.value} value={v.value}>
+                  {v.value}
+                  {count(v.count)}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {showTaken && (
-        <div className="organize-field organize-dates" role="group" aria-labelledby={`${id}-taken`}>
-          <span id={`${id}-taken`} className="organize-cap">
-            {M.bar.takenRange}
-          </span>
-          <div className="organize-range">
-            <OrganizeDay
-              org={org}
-              field="takenFrom"
-              errorId={errorId}
-              max={days.takenTo || undefined}
-            />
-            <span aria-hidden="true">~</span>
-            <OrganizeDay
-              org={org}
-              field="takenTo"
-              errorId={errorId}
-              min={days.takenFrom || undefined}
-            />
+          <div
+            className="organize-field organize-dates"
+            role="group"
+            aria-labelledby={`${id}-taken`}
+          >
+            <span id={`${id}-taken`} className="organize-cap">
+              {M.bar.takenRange}
+            </span>
+            <div className="organize-range">
+              <OrganizeDay
+                org={org}
+                field="takenFrom"
+                errorId={errorId}
+                max={days.takenTo || undefined}
+              />
+              <span aria-hidden="true">~</span>
+              <OrganizeDay
+                org={org}
+                field="takenTo"
+                errorId={errorId}
+                min={days.takenFrom || undefined}
+              />
+            </div>
           </div>
-        </div>
         )}
         <Button
           size="sm"

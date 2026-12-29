@@ -17,6 +17,7 @@ FIELDS = {
     "expectedCount": "확인한 보관 개수",
     "expectedError": "확인한 오류 번호",
     "expectedStop": "확인한 중지 번호",
+    "expectedDecision": "확인한 영역의 기존 답",
     "folderMark": "확인한 등록 폴더", "copyToMark": "확인한 복사 폴더 등록 정보",
     "expectedDirectory": "확인한 복사 폴더",
     "expectedExcluded": "확인한 제외 사진 수",
@@ -51,7 +52,7 @@ FIELDS = {
     "userId": "사용자 번호", "losingAccess": "접근 권한을 잃는 사람", "mode": "방식", "url": "받는 주소",
     "allowedGpuIndices": "허용할 GPU 번호", "maxConcurrentJobs": "동시 작업 수", "keepRecentModels": "최근 모델 보관 수",
     "fieldSettings": "현장 설정", "fieldAuditPercent": "표본 확인 비율", "fieldPendingHours": "표본 확인 기한",
-    "goodOnlyStartingMode": "불량 검증 전 처리", "secondCheckPercent": "두 사람 확인 비율",
+    "goodOnlyStartingMode": "불량 검증 전 처리", "secondCheckPercent": "두 사람 확인",
     "secondCheckBlind": "첫 확인자의 이름과 의견 표시 안 함", "partCheckAllowed": "부품 직접 확인 합격", "visibleMs": "사진 표시 시간",
     "reviewRate": "재검률", "passToFailRate": "합격에서 불합격으로 바뀐 비율",
     "inputRelativeChange": "입력 변화율", "publication": "사진 도착 확인 방법", "quietSeconds": "쓰기 완료 대기 시간",
@@ -159,7 +160,9 @@ def display(field, value, schema):
     if field in {"missRateTarget", "targetReviewShare", "reviewRate", "passToFailRate", "inputRelativeChange",
                  "roiFraction", "pasteFraction", "realFraction"}:
         return format((Decimal(str(value)) * 100).normalize(), "f") + "%"
-    unit = {"secondCheckPercent": "%", "fieldAuditPercent": "%", "fieldPendingHours": "시간",
+    if field == "secondCheckPercent":
+        return "켜짐" if value else "꺼짐"   # a switch: the number is how it is stored
+    unit = {"fieldAuditPercent": "%", "fieldPendingHours": "시간",
             "expectedIntervalSeconds": "초", "quietSeconds": "초", "activeMs": "ms", "visibleMs": "ms"}.get(field, "")
     number = str(int(value)) if type(value) is float and value.is_integer() else str(value)
     return number + unit

@@ -150,10 +150,7 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         )}
         {c.status === 'not_calibrated' && (
           <div className="row">
-            <Button
-              disabled={start.isPending}
-              onClick={() => start.mutate({ modelId })}
-            >
+            <Button disabled={start.isPending} onClick={() => start.mutate({ modelId })}>
               {start.isPending ? M.starting : M.calibrate}
             </Button>
           </div>
@@ -204,9 +201,11 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         <div role="alert" className="stack">
           <p>{error.message}</p>
           {calibration.isError && (
-            <Button size="sm" onClick={() => void calibration.refetch()}>
-              {M.retry}
-            </Button>
+            <div className="row">
+              <Button size="sm" onClick={() => void calibration.refetch()}>
+                {M.retry}
+              </Button>
+            </div>
           )}
         </div>
       )}

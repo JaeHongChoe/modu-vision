@@ -439,12 +439,7 @@ export function TrainingCurvesSection({ projectId }: { projectId: string }) {
               </select>
             </div>
           </div>
-          <TrainingCurvesView
-            projectId={projectId}
-            runId={chosen.id}
-            showValidation
-            live={live}
-          />
+          <TrainingCurvesView projectId={projectId} runId={chosen.id} showValidation live={live} />
         </>
       )}
     </Card>

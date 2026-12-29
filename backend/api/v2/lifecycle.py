@@ -111,6 +111,10 @@ class RemovalSummary(BaseModel):
     photos: int
     models: int
     holds: RejectHolds | None
+    # What still waits in the project, and whether a model is in operation. None: the records cannot be read.
+    undecided: int | None = None
+    secondChecks: int | None = None
+    operating: bool | None = None
 
 
 class ArtifactEvent(BaseModel):
@@ -516,11 +520,14 @@ def verify_cleanup(entry, deleted_at):
 
 @router.get(PROJECT + "/removal-holds", openapi_extra=policy("direct", role="admin"))
 def removal_holds(project_id: str, request: Request, run: str | None = None, includeProject: bool = False) -> RejectHolds | RemovalSummary | None:
-    from .project_removal import ending_holds, summary
+    from .project_removal import ending_holds, open_work, summary
     project = routes._project(request)
     with store.project_lock(project):
         if includeProject and run is None:
-            return summary(project, store.read_state(project))
+            state = store.read_state(project)
+            work = open_work(project) or (None, None)
+            return dict(summary(project, state), secondChecks=work[0], undecided=work[1],
+                        operating=bool(state.get("activeModelId")))
         return ending_holds(project, store.metadata(project)[0], run)
 
 

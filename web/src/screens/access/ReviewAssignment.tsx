@@ -263,7 +263,7 @@ export function ReviewAssignment({
     return (
       <div className="claim-bar claim-photo small">
         <strong>{M.title}</strong>
-        <Pill>{Q.kinds[item.kind]}</Pill>
+        <Pill>{item.disputed ? Q.disputed : Q.kinds[item.kind]}</Pill>
         <LinkButton disabled={save.isPending} onClick={() => save.mutate({ action: 'release' })}>
           {M.release}
         </LinkButton>
@@ -370,7 +370,9 @@ export function ReviewAssignment({
       <div className="meta">
         <p className="row">
           <strong id="claim-title">{expert && !shared ? E.localTitle : M.title}</strong>
-          {(!expert || shared) && <Pill>{correction ? RD.title : Q.kinds[item.kind]}</Pill>}
+          {(!expert || shared) && (
+            <Pill>{correction ? RD.title : item.disputed ? Q.disputed : Q.kinds[item.kind]}</Pill>
+          )}
           {assignmentName}
           {remaining > 1 && <span className="muted">{M.order(remaining)}</span>}
         </p>

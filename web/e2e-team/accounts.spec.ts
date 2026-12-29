@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
+import { manage, openNewUser } from './users';
 import { randomBytes } from 'node:crypto';
 
 // 전용 시험 설치에서만 실행한다 (시험 관리자 MV_TEAM_TEST_PASSWORD). 시험 계정과 프로젝트가 남는다.
@@ -27,6 +28,7 @@ test('임시 비밀번호, 본인 변경, 로그인 만료 뒤 같은 화면으�
   );
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+  await openNewUser(page);
   await user.fill('이름 사용');
   const invalidName =
     '이 로그인 아이디는 쓸 수 없습니다. 영문자, 숫자와 _ . @ - 만 써서 3~80자로 정하십시오. 한글과 띄어쓰기는 표시 이름에 쓰십시오.';
@@ -68,6 +70,7 @@ test('임시 비밀번호, 본인 변경, 로그인 만료 뒤 같은 화면으�
   await page.getByRole('button', { name: '사용자 추가' }).click();
   await expect(page.getByRole('row').filter({ hasText: member })).toContainText('임시 비밀번호');
   const memberRow = page.getByRole('row').filter({ hasText: member });
+  await manage(memberRow);
   await memberRow.getByLabel(member + '의 새 비밀번호').fill(over);
   await memberRow.getByRole('button', { name: '비밀번호 재설정' }).click();
   await expect(page.getByRole('alert')).toContainText('비밀번호는 1,024자 이하로 정하십시오.');
@@ -173,6 +176,7 @@ async function newMember(page: Page, browser: Browser, first = randomBytes(20).t
   await page.goto('/admin/users');
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { level: 1, name: '사용자 관리' })).toBeVisible();
+  await openNewUser(page);
   await page.locator('#new-user').fill(member);
   await page.locator('#new-password').fill(first);
   await page.getByRole('button', { name: '사용자 추가' }).click();
@@ -227,6 +231,7 @@ for (const status of [200, 401]) {
       );
       const disable = async () => {
         const row = page.getByRole('row').filter({ hasText: first });
+        await manage(row);
         await row.getByRole('button', { name: '사용 중지', exact: true }).click();
         await page
           .getByRole('alertdialog')

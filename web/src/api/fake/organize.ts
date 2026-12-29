@@ -588,7 +588,8 @@ export function createFakeOrganize(
           '같은 이름의 시점이 있습니다. 다른 이름을 입력하십시오.',
         );
       const all = catalogue(projectId);
-      if (!all.length) throw new ApiError('no_photos', '사진이 없어 자료 시점을 저장할 수 없습니다.');
+      if (!all.length)
+        throw new ApiError('no_photos', '사진이 없어 자료 시점을 저장할 수 없습니다.');
       const ds = datasetOf(projectId);
       const labels: Record<string, number> = Object.create(null);
       if (ds.kind === 'classification') {

@@ -183,7 +183,10 @@ export const assistantLocal = {
     inspection: { name: '검사 결과', receive: () => '검사 결과 CSV 내려받기' },
     labels: { name: '이름표', receive: () => '이름표 ZIP 내려받기' },
     labelMe: { name: '영역 표시 LabelMe', receive: () => '영역 표시 LabelMe JSON 내려받기' },
-    snapshot: { name: '저장한 시점 사진 목록', receive: () => '저장한 시점 사진 목록 CSV 내려받기' },
+    snapshot: {
+      name: '저장한 시점 사진 목록',
+      receive: () => '저장한 시점 사진 목록 CSV 내려받기',
+    },
     run: (id: string) => '검사 번호 ' + id,
     modelNumber: (id: string) => '모델 번호 ' + id,
     reportNumber: (id: string) => '보고서 번호 ' + id,

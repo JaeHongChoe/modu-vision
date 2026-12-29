@@ -17,6 +17,7 @@ from backend.assistant.catalogue import policy
 from . import alert_mail, decision_records, field_evidence, record_recovery, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
+from .verdict import NO_CUTOFF_FAMILY
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}/drift")
@@ -84,12 +85,17 @@ class DriftDay(BaseModel):
     scores: ScoreSummary | None
     inputs: dict[str, InputComparison]
     alerts: list[DriftAlert]
+    # Photos that another model judged as the operating model of that day, by the totals of the operation trends. They are in
+    # no other number of the day. None: these totals are still being made.
+    otherModels: int | None = None
 
 
 class DriftReport(BaseModel):
     generatedAt: str
     timeZone: str
     activeModelId: str | None
+    # The day of the model's first designation: what is counted here begins there.
+    since: date | None = None
     thresholds: Thresholds
     days: list[DriftDay]
 
@@ -144,13 +150,17 @@ def _measured(row, key):
 
 def _passes_closed(rows):
     """Did automatic pass stay closed for all these photos: the model passed none by itself, and at least one that it saw
-    as good was held for a person? Where the model held them all by its own judgement, nothing was closed."""
+    as good was held for a person? Where the model held them all by its own judgement, nothing was closed. A model that never
+    derives a pass cutoff (``verdict.NO_CUTOFF_FAMILY``) has no candidate either: for it automatic pass is always closed."""
     held = False
     for row in rows:
         if field_evidence.passed_automatically(row) or row.get("verdict") == "합격" and not row.get("humanVerdict"):
             return False
-        held = held or (row.get("modelVerdict") == "REVIEW" and field_evidence.model_passed(row) is True
-                        and field_evidence.assigned(row).get("stream") != "audit")
+        rule = row.get("policy")
+        never = rule.get("noCutoffReason") if isinstance(rule, dict) else None
+        held = held or row.get("modelVerdict") == "REVIEW" and (
+            isinstance(never, str) and never in NO_CUTOFF_FAMILY
+            or field_evidence.model_passed(row) is True and field_evidence.assigned(row).get("stream") != "audit")
     return held
 
 
@@ -262,6 +272,31 @@ def _dated(rows):
     return timed
 
 
+def _since(state, model, zone):
+    from .designation import history
+    for entry in history(state):
+        if model and entry.get("modelId") == model:
+            try:
+                return datetime.fromisoformat(entry["at"]).astimezone(zone).date()
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
+
+
+def _other_models(db, first, last, model, zone):
+    """``{day: photos}`` that other models judged, from the totals of the operation trends, so both pages add up."""
+    from . import operation_trends as trends
+    ready = db.execute("select done from mes.trend_ready where id=?", (trends.FILL_REVISION,)).fetchone()
+    if not ready or not ready[0]:
+        return None
+    found, cache = Counter(), {}
+    for quarter, number in db.execute(
+            "select q,sum(total) from mes.trend_totals where q>=? and q<? and model not in ('',?) group by q",
+            (trends.utc_bound(first, zone), trends.utc_bound(last + timedelta(days=1), zone), model or "")):
+        found[trends.local_day(quarter, zone, cache)] += number
+    return found
+
+
 @router.get("", openapi_extra=policy("read"))
 def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, le=90)) -> DriftReport:
     project = routes._project(request)
@@ -278,11 +313,13 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     with decision_records.reading(directory) as db:
         buckets = []
         modes = {}
+        others = _other_models(db, today - timedelta(days=days - 1), today, model, zone)
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
             rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held))
-            buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
-    return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model,
+            buckets.append(dict(day=day.isoformat(), otherModels=None if others is None else others[day],
+                                **summarize(rows, baseline, limits)))
+    return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model, since=_since(state, model, zone),
                 thresholds=limits.model_dump(), days=buckets)
 
 

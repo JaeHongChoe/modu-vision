@@ -38,7 +38,22 @@ export const TONE: Record<EvidenceState, 'ok' | 'warn'> = {
   unverified: 'warn',
 };
 
-/** 자동 합격 블록의 주 단추: 여는 곳, 이름, 누른 뒤의 일 */
+/** 늘 있는 보류 사유: 근거가 모자라거나 합격 기준이 없다. 까닭은 근거 보기 안에 있다. */
+const ORDINARY = new Set([
+  'miss_bound_exceeded',
+  'no_independent_defect_check',
+  'stored_evaluation_required',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+  'insufficient_localization',
+  'scratch_initialization',
+  'trained_from_nothing',
+  'model_without_pass_cutoff',
+  'more_than_two_labels',
+  'no_training_pass_cutoff',
+]);
+
+/** 자동 합격 블록의 단추: 여는 곳, 이름, 누른 뒤의 일 */
 const ACTION = {
   miss: { path: 'operate/records', label: M.correctMiss, after: M.correctMiss },
   role: { path: 'data', label: M.checkRole, after: M.checkRoleAfter },
@@ -151,6 +166,11 @@ export function PassEvidencePanel({
     box.current?.scrollIntoView({ block: 'start' });
   }, [fromAnchor]);
 
+  const noLine = !!forecast.data?.modelUse?.noPassLine || neverOpens(e.reason);
+  // 늘 있는 보류는 표시만 둔다. 중지, 허용, 기준이 바뀐 경우는 펼치지 않아도 문장이 보인다.
+  const plain =
+    state === 'held' && !e.field?.deletedReview && !closedAgain(e) && ORDINARY.has(e.reason ?? '');
+  const full = open || !plain;
   const trialRelease = state === 'released' && !project.activeModelId;
   const summary = evidenceSummary(e, person, trialRelease);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
@@ -194,7 +214,7 @@ export function PassEvidencePanel({
           {M.title}
         </h2>
         <Pill tone={TONE[state]}>{M.state[state]}</Pill>
-        <p className="evidence-lead">{summary}</p>
+        {full && <p className="evidence-lead">{summary}</p>}
         <button
           type="button"
           className="link evidence-toggle"
@@ -202,18 +222,20 @@ export function PassEvidencePanel({
           aria-controls={`${titleId}-details`}
           onClick={() => setOpen(!open)}
         >
-          {M.details} <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+          {M.details}
         </button>
       </div>
 
-      {state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
+      {full && state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
         <p className="small">{e.passLine.advice}</p>
       )}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
-      {canOperate && stored && (
+      {open && canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
       )}
-      {!unavailable &&
+      {open &&
+        !noLine &&
+        !unavailable &&
         canOperate &&
         !stored &&
         !pending &&
@@ -239,31 +261,31 @@ export function PassEvidencePanel({
           </div>
         )}
 
-      {!orientationHold && <PassProgressLine forecast={forecast.data} />}
+      {open && !orientationHold && <PassProgressLine forecast={forecast.data} />}
       {open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
 
-      {canOperate && e.reason !== 'normal_label_changed' && (
+      {(open || forecast.isError) && canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
           projectId={project.id}
           modelId={e.modelId}
-          variant={open ? 'full' : 'summary'}
+          variant="full"
           afterDesignation={trialRelease}
           designationBlocked={designationBlocked}
         />
       )}
 
-      {action && (
+      {full && action && (
         <div className="evidence-acts">
           {prepare ? (
             <>
-              <a className="btn primary sm" href="#operating-preparation">
+              <a className="btn sm" href="#operating-preparation">
                 {M.prepareInspections}
               </a>
               <span className="small">{M.trialExcluded}</span>
             </>
           ) : (
             <Link
-              className="btn primary sm"
+              className="btn sm"
               to={`/p/${project.id}/${lineRetrain ? 'train/advanced/settings' : ACTION[action].path}`}
               title={
                 e.reason === 'label_added_after_training'
@@ -290,6 +312,7 @@ export function PassEvidencePanel({
             evidence={e}
             state={state}
             manager={manager}
+            noLine={noLine}
             designationBlocked={designationBlocked}
           />
         </div>
@@ -354,6 +377,7 @@ function EvidenceDetails({
   evidence: e,
   state,
   manager,
+  noLine,
   designationBlocked,
 }: {
   designationBlocked?: string;
@@ -361,6 +385,8 @@ function EvidenceDetails({
   evidence: PassEvidence;
   state: EvidenceState;
   manager: boolean;
+  /** 합격 기준이 없는 모델: 놓칠 수 있는 비율은 위 카드의 한 값만 쓴다 */
+  noLine: boolean;
 }) {
   const f = evidenceFigures(e);
   const ff = fieldFigures(e);
@@ -478,17 +504,19 @@ function EvidenceDetails({
                   : M.release.unmeasured}
             </dd>
           </div>
-          <div>
-            <dt>{e.reentry ? M.reentry.allBound : M.fact.bound}</dt>
-            <dd>
-              {f.bound
-                ? f.bound.within
-                  ? M.fact.boundMet(f.bound.upper, f.bound.target)
-                  : M.fact.boundValue(f.bound.upper, f.bound.target)
-                : M.fact.boundNone}
-            </dd>
-          </div>
-          {needed && (
+          {!noLine && (
+            <div>
+              <dt>{e.reentry ? M.reentry.allBound : M.fact.bound}</dt>
+              <dd>
+                {f.bound
+                  ? f.bound.within
+                    ? M.fact.boundMet(f.bound.upper, f.bound.target)
+                    : M.fact.boundValue(f.bound.upper, f.bound.target)
+                  : M.fact.boundNone}
+              </dd>
+            </div>
+          )}
+          {!noLine && needed && (
             <div>
               <dt>{M.fact.needed}</dt>
               <dd>{needed}</dd>
@@ -496,7 +524,7 @@ function EvidenceDetails({
           )}
         </dl>
       )}
-      {!changed && state !== 'goodOnly' && <p className="small muted">{M.boundNote}</p>}
+      {!changed && !noLine && state !== 'goodOnly' && <p className="small muted">{M.boundNote}</p>}
       {!changed && state === 'held' && <ReviewRanking evidence={e} />}
       <p className="small">
         {manager ? (

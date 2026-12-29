@@ -12,6 +12,7 @@ import { formatDateTime } from '../../domain/format';
 import {
   changeSentence,
   chartBars,
+  comparedInRange,
   earningSentences,
   headlineMeasure,
   inputLabel,
@@ -20,12 +21,20 @@ import {
   nextAction,
   rejectedDay,
 } from '../../domain/driftWatch';
+import { summarizeWindow } from '../../domain/drift';
 import { driftWatch as M } from '../../messages.drift';
+import { drift as DAILY } from '../../messages.field';
 import { helpPath } from '../help/manual';
 import { ReadFailure } from '../StorageReadNotice';
 import { operatePath } from './paths';
 
-const TONE = { normal: 'ok', caution: 'warn', held: 'bad', incomplete: 'warn' } as const;
+const TONE = {
+  normal: 'ok',
+  caution: 'warn',
+  held: 'bad',
+  incomplete: 'warn',
+  out: 'warn',
+} as const;
 
 /**
  * 운영 현황의 변화 감지: 상태 하나(정상 · 주의 · 자동 합격 보류), 무엇이 언제부터 몇 장에서 바뀌었는지,
@@ -40,8 +49,18 @@ export function DriftWatchCard({ project }: { project: Project }) {
     enabled: !!field,
     refetchInterval: 30_000,
   });
+  // 변화 감지 화면과 같은 자료와 같은 문장을 쓴다. 두 화면이 서로 다른 결론을 말하지 않게 한다.
+  const days = useQuery({
+    queryKey: ['drift', project.id, 7],
+    queryFn: () => field!.drift(project.id, 7),
+    enabled: !!field,
+  });
   if (!field) return null;
   const w = query.data;
+  const daily = days.data && summarizeWindow(days.data.days, days.data.thresholds);
+  const out = [...(daily?.rates ?? []), ...(daily?.inputs ?? [])]
+    .filter((m) => m.state === 'out')
+    .map((m) => DAILY.metric[m.metric]);
   return (
     <Card
       pad
@@ -55,7 +74,6 @@ export function DriftWatchCard({ project }: { project: Project }) {
           <h2 id={headingId} className="h3">
             {M.title}
           </h2>
-          <p className="small muted">{M.lead}</p>
         </div>
         <span className="row">
           <Link className="link" to={helpPath('drift-watch')} target="_blank">
@@ -73,25 +91,28 @@ export function DriftWatchCard({ project }: { project: Project }) {
           {M.loading}
         </p>
       ) : (
-        <WatchBody project={project} w={w} />
+        <WatchBody project={project} w={w} out={out} />
       )}
     </Card>
   );
 }
 
-function WatchBody({ project, w }: { project: Project; w: DriftWatch }) {
+function WatchBody({ project, w, out }: { project: Project; w: DriftWatch; out: string[] }) {
   const top = headlineMeasure(w);
   const sentence = changeSentence(top, w.reference?.inputSource ?? null);
-  const action = nextAction(w);
+  const action = nextAction(w, out.length > 0);
   const rejected = rejectedDay(w);
-  const shown = rejected ? 'incomplete' : w.state;
+  const said = rejected ?? headline(w, sentence);
+  const quiet = ['normal', 'collecting', 'incomplete'].includes(w.state);
+  const shown = rejected ? 'incomplete' : out.length && quiet ? 'out' : w.state;
   const tone = TONE[shown as keyof typeof TONE];
   return (
     <>
       <div className="drift-watch-state" data-state={shown}>
         <Pill {...(tone ? { tone } : {})}>{M.states[shown] ?? shown}</Pill>
-        <p>{rejected ?? headline(w, sentence)}</p>
+        <p>{out.length ? M.headline.out(DAILY.headline.out(out.length), out) : said}</p>
       </div>
+      {out.length > 0 && <p className="small">{said}</p>}
       {!rejected && w.dailyRejections && <p className="small form-error">{w.dailyRejections}</p>}
       {w.issues?.map((issue) => (
         <p key={issue} className="small form-error" role="alert">
@@ -153,7 +174,7 @@ function headline(w: DriftWatch, sentence: string | null): string {
       if (w.recovered) return M.headline.recovered;
       return sentence ?? M.headline.unknown;
     case 'incomplete':
-      return M.headline.incomplete;
+      return comparedInRange(w) ? M.headline.partial : M.headline.incomplete;
     default:
       return sentence ?? M.headline.incomplete;
   }
@@ -233,15 +254,25 @@ function NextStep({
   useEffect(() => {
     if (released) result.current?.focus();
   }, [released, w.hold]);
-  const text = M.next[action];
-  const link =
-    action === 'camera'
-      ? { to: helpPath('capture-guide'), label: M.next.cameraLink, external: true }
-      : action === 'collect'
-        ? { to: operatePath(project.id, 'model/field'), label: M.next.collectLink, external: false }
-        : action === 'retrain'
-          ? { to: `/p/${project.id}/train`, label: M.next.retrainLink, external: false }
-          : null;
+  // 조치할 수 없는 사람에게는 따를 수 없는 지시를 하지 않는다.
+  const actions = project.access?.actions;
+  const tell = !!actions && !actions.includes('operate') && action !== 'wait' && action !== 'none';
+  const text = tell ? M.next.tell : M.next[action];
+  const link = tell
+    ? null
+    : action === 'evidence'
+      ? { to: operatePath(project.id, 'drift'), label: M.next.evidenceLink, external: false }
+      : action === 'camera'
+        ? { to: helpPath('capture-guide'), label: M.next.cameraLink, external: true }
+        : action === 'collect'
+          ? {
+              to: operatePath(project.id, 'model/field'),
+              label: M.next.collectLink,
+              external: false,
+            }
+          : action === 'retrain'
+            ? { to: `/p/${project.id}/train`, label: M.next.retrainLink, external: false }
+            : null;
   return (
     <div className="drift-next" aria-label={M.next.label} role="group">
       <p>

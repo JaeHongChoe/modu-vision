@@ -304,8 +304,6 @@ test('모델 보고서 인쇄: 첫 쪽에 요약, 그래프 두 개, 서명란�
 }) => {
   await stubPrint(context);
   await page.goto('/p/recent-screw/result?fake=fast');
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const card = page.locator('.report-box').first();
   const popup = await printReport(context, card);
@@ -349,8 +347,7 @@ test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
-  await page.locator('details.run-fold > summary').last().click();
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await card.getByRole('button', { name: '현장 검사 보고서' }).click();
   const popup = await printReport(context, card);
   const cover = popup.locator('section.cover');
@@ -961,6 +958,7 @@ test('백업에서 옮겨 간 사진 원본과 모델 자동 정리에서 각 �
 }) => {
   await page.goto('/admin/storage?fake=fast&project=recent-screw#backup-title');
   await expect(page.locator('#backup-title')).toBeFocused();
+  await page.getByRole('link', { name: '용량과 보관', exact: true }).click();
   const originals = page.locator('[aria-labelledby="originals-title"]');
   await originals.getByRole('button', { name: '재색인', exact: true }).click();
   await dialogHelp(page, '취소', '사진-원본과-재색인');

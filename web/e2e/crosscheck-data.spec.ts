@@ -204,9 +204,7 @@ test('D1 내보내기 창에서 A를 눌러도 사전 박스는 채택되지 않
   await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
   await page.getByRole('button', { name: /사진과 이름표/ }).click();
   await page.locator('.prelabel-panel > summary').click();
-  await page
-    .getByRole('button', { name: '초안 정확도 맞추기', exact: true })
-    .click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   await page
     .getByRole('button', { name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하/ })
     .click();

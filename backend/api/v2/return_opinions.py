@@ -17,7 +17,7 @@ def in_inspection(db, run, pid, state, spec, tables=None, *, for_copy=True):
     history = photo_history.History(db, pid, row, details, recipe, tables=tables)
     if history.damaged:
         return None
-    events = opinions.with_agreements(history.actions(), run, pid, state, recipe.get("trial"))
+    events = opinions.with_agreements(history.actions(), run, pid, state, recipe.get("trial"), recipe.get("mode") == "sorting")
     defect = opinions.read(opinions.from_fold(events)).defect_counts
     # A return of the decision can leave no standing defect, but still require a fresh judgement.
     if for_copy and not defect and history.derive()["needsReview"]:

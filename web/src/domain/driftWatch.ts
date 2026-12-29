@@ -2,7 +2,8 @@ import type { DriftWatch, WatchMeasure } from '../api/generated';
 import { driftWatch as M } from '../messages.drift';
 
 /** 변화 감지 칸의 다음 할 일 하나 */
-export type NextAction = 'camera' | 'size' | 'collect' | 'retrain' | 'reference' | 'wait' | 'none';
+export type NextAction =
+  'camera' | 'size' | 'collect' | 'retrain' | 'reference' | 'evidence' | 'wait' | 'none';
 
 const INPUTS = new Set(['brightness', 'contrast', 'sharpness', 'pixels']);
 
@@ -21,8 +22,20 @@ export function rejectedDay(w: DriftWatch): string | null {
   return w.state === 'normal' || w.state === 'collecting' ? (w.dailyRejections ?? null) : null;
 }
 
-export function nextAction(w: DriftWatch): NextAction {
+/** 계산은 되었고 견준 항목이 모두 범위 안인데 일부 항목만 견주지 못한 상태 */
+export function comparedInRange(w: DriftWatch): boolean {
+  return (
+    w.state === 'incomplete' &&
+    !w.issues?.includes('calculation') &&
+    w.measures.some((m) => m.level === 0) &&
+    w.measures.every((m) => !m.level)
+  );
+}
+
+/** out: 변화 감지 화면의 허용 범위를 벗어난 항목이 있음 */
+export function nextAction(w: DriftWatch, out = false): NextAction {
   if (rejectedDay(w)) return 'camera';
+  if (out && ['normal', 'collecting', 'incomplete'].includes(w.state)) return 'evidence';
   if (w.state === 'no_model') return 'none';
   if (w.state === 'no_reference') return w.reference ? 'none' : 'reference';
   if (w.state === 'incomplete') return 'collect';

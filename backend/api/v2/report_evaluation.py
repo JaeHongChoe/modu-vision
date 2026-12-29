@@ -76,7 +76,8 @@ def hours_text(value):
 
 def waiting_text(sheet):
     """Different photos and records of the ledger are two counts: one photo may have been inspected twice."""
-    return (f"서로 다른 사진 {sheet.photos.total:,}장 중 · 검사 기록 {sheet.selection.records:,}건 중 "
+    rejected = f"자동 불합격 {sheet.waitingRejected:,}장 포함 · " if getattr(sheet, "waitingRejected", None) else ""
+    return (f"{rejected}서로 다른 사진 {sheet.photos.total:,}장 중 · 검사 기록 {sheet.selection.records:,}건 중 "
             f"확인 대기 {sheet.load.waiting:,}건")
 
 

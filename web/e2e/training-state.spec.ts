@@ -41,7 +41,9 @@ test('학습이 도중에 끝나면 학습 화면과 오늘 화면이 실패 시
   await expect(history.getByRole('heading', { name: '학습 기록' })).toBeVisible();
   await expect(history.locator('tbody tr').first()).toContainText('자동 학습');
   await expect(history.locator('tbody tr').first()).toContainText('실패');
-  await expect(history.getByRole('columnheader', { name: '학습에 걸린 시간, 준비 포함 (분:초)' })).toBeVisible();
+  await expect(
+    history.getByRole('columnheader', { name: '학습에 걸린 시간, 준비 포함 (분:초)' }),
+  ).toBeVisible();
   await expect(history.locator('tbody tr').first().locator('td').nth(3)).toHaveText(/^\d+:\d\d$/);
   // 팀에서 시작한 사람의 표시 이름과 긴 로그인 아이디가 함께 와도 표 안에 모두 보인다.
   const wrap = history.locator('.table-wrap');

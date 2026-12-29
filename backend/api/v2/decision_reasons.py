@@ -1,7 +1,7 @@
 """Korean reason text shared by inspection results and decision records."""
 from pydantic import BaseModel
 
-from . import stored_values
+from . import model_binding, stored_values
 from .original_input import INPUT_GUIDANCE
 
 
@@ -36,7 +36,7 @@ MESSAGES = {
     "pass_rule_changed": "검사 중 판정 기준이나 자동 합격 목표가 바뀌어 사람이 판정을 확인합니다.",
     "model_not_designated": "현재 운영 모델과 다른 모델이어서 판정하지 않았습니다.",
     "model_not_ready": "학습이 끝나지 않았거나 학습 결과 파일이 없는 모델이어서 판정하지 않았습니다.",
-    "model_files_changed": "운영 모델의 파일이 지정한 뒤에 바뀌어 판정하지 않았습니다. 운영 모델을 다시 지정할 때까지 사람이 판정합니다.",
+    "model_files_changed": model_binding.NOTICE,
     "model_files_unconfirmed": "운영 모델의 파일이 이 사진을 판정한 파일과 같은지 확인되지 않아 사람이 판정을 확인합니다.",
     "anomaly_review_band": "이상 점수가 합격 후보 기준과 불합격 기준 사이에 있어 사람이 판정합니다.",
     "anomaly_no_reject": "합격 후보가 아니며 자동 불합격 기준이 없어 사람이 판정합니다.",
@@ -84,6 +84,7 @@ MESSAGES = {
     "same_photo_other_part": "사람이 판정한 사진과 같은 사진이 다른 부품 번호로 들어와 사람이 확인합니다. 카메라가 멈추었거나 같은 사진을 다시 보내고 있는지 확인하십시오.",
     "source_decision_changed": "이어받은 판정을 내린 원래 검사에서 그 판정이 바뀌었거나 취소되어 다시 확인해야 합니다.",
     "conflicting_decisions": "같은 사진에 사람이 내린 판정이 서로 달라 다시 확인해야 합니다.",
+    "opinions_differ": "이 사진에 사람들의 의견이 갈려 다시 확인해야 합니다.",
     "deleted_inspection_reject": "기록이 바뀐 검사나 삭제한 검사에서 사람이 같은 사진을 불합격으로 판정했습니다. 그 불합격을 판정한 사람이 이 사진을 다시 합격으로 판정해야 합격이 됩니다.",
     "carried_pass_ended": "다른 기록의 합격을 이어받았던 사진입니다. 이 버전부터 합격은 이어받지 않으므로 사람이 다시 판정해야 합니다.",
     "settlement_open": "이견 정리(양품)를 저장했습니다. 불량 의견이 남아 있어 아직 합격이 아닙니다. 불량 의견을 낸 사람이 철회한 뒤 다시 합격으로 판정하거나, 다른 한 사람이 양품으로 확인하면 합격이 됩니다.",
@@ -164,6 +165,39 @@ def reason_message(code, assignment=None, judged=None):
         if code == "audit_sample":
             return "이 사진에 적용한 표본 확인 비율은 100%입니다. 모델의 판정과 관계없이 사람이 확인합니다."
     return MESSAGES.get(code, "서버가 알려 준 이유 코드입니다.")
+
+
+SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
+
+
+def before_the_source(verdict, reason):
+    """THE ONE SOURCE of what is said instead of ``SOURCE_WAITING`` wherever somebody may read it who is not told that a first
+    opinion waits (R308): what the photo says when nobody decided the earlier one. ``verdict`` and ``reason``: what the
+    model's side gave. None: a re-check of the model without a reason of its own. The photo is a re-check for everybody, so
+    a pass or a reject of the model says that it was one before."""
+    return reason or (None if verdict == "REVIEW" else "inherited_review")
+
+
+def neutral_rows(items):
+    """The photos of an inspection (``current_verdicts``) for such a reader."""
+    for item in items:
+        if not item.get("needsReview") or item.get("returnedFor") != SOURCE_WAITING:
+            continue
+        code = before_the_source(item.pop("recordedVerdict", None) or item.get("verdict"),
+                                 item.get("reason") or item.get("processingError"))
+        kept = item.get("passHoldReason")
+        item.update(needsReview=False, returnedFor=None, verdict="REVIEW", previousDecision=None, reasonCode=code,
+                    reasonMessage=NEVER_OPENS.get(kept) or reason_message(code, item.get("fieldAssignment"), item) if code else None)
+
+
+def neutral_record(row):
+    """A record of the ledger for such a reader. ``reasonBefore`` is what ``decision_records.derive`` kept."""
+    for key in ("reasons", "initialReasons"):
+        codes = stored_values.reason_codes(row.get(key))
+        if SOURCE_WAITING in codes:
+            verdict = row.get("modelVerdict")
+            row[key] = [before_the_source(verdict, row.get("reasonBefore")) or "REVIEW"]
+            row.pop("saidPass", None)
 
 
 def reason_details(codes, assignment=None, judged=None):

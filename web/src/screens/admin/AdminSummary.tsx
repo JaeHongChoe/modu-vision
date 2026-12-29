@@ -487,7 +487,8 @@ function buildTiles(s: Summary, gpu: Tile, team: boolean, changed: boolean): Til
   return tiles;
 }
 
-function RunningVersion() {
+/** 실행 중인 버전. 모든 화면이 같은 이름으로 보인다. */
+export function useRunningVersion() {
   const [version, setVersion] = useState('');
   useEffect(() => {
     const request = new AbortController();
@@ -505,5 +506,10 @@ function RunningVersion() {
       .catch(() => {});
     return () => request.abort();
   }, []);
+  return version;
+}
+
+function RunningVersion() {
+  const version = useRunningVersion();
   return version ? <p className="small muted">{M.version(version)}</p> : null;
 }

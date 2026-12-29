@@ -77,6 +77,7 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
     await page.goto(`/p/${id}/result`);
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검증 사진 16장(양품 8장, 불량 8장)');
     expect(p.normalLabels.length).toBeGreaterThan(0);
@@ -173,6 +174,7 @@ test('위치 검출: 서버의 점수 분포를 보여 주고, 낮은 쪽이 엄
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width: 1366, height: 1000 });
     await page.goto(`/p/${id}/result`);
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검증 사진 10장(양품 5장, 불량 5장)');
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
@@ -204,6 +206,7 @@ test('검출 한도와 자동 합격 보류 안내가 동시에 보이고 수치
   expect(p.automaticPassHeld).toBe(true);
   expect(p.photos.filter((row) => row.overflow != null)).toHaveLength(1);
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const preview = card(page);
   const held = preview.getByText(/지금은 자동 합격이 보류되어 있어/);
   const limited = preview.getByText(/검증 사진 1장에서 박스 수가 한도를 넘어/);
@@ -237,6 +240,7 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
 }) => {
   const id = (await seed(false, true)).classification;
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const slider = card(page).getByRole('slider', { name: '판정 기준' });
   await slider.press('End');
   await card(page).getByRole('button', { name: '판정 기준 저장…' }).click();
@@ -255,18 +259,15 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
     misclassifiedDefects: 2,
     missed: 0,
   });
-  const miss = page.getByTestId('decision-strip').locator('[data-figure="miss"]');
-  await expect(miss).toHaveClass(/is-warn/);
-  await expect(miss).toContainText(/불량을 양품으로 오분류\s*2 \/ 8장.*놓친 불량\s*0 \/ 8장/s);
-  await expect(miss).toContainText('저장한 판정 기준에 따라 오분류한 불량을 모두 재검');
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip.locator('[data-figure="miss"]')).toHaveText(
+    '불량 8장 중 놓친 사진이 없습니다.',
+  );
+  // 모델이 양품으로 본 불량 2장은 판정 기준에 걸려 재검에 있다
+  await expect(strip.locator('[data-row="defect"] td').first()).toHaveText('0');
   await expect(page.locator('body')).not.toContainText('평가에서 놓친 불량 없음');
   await expect(page.locator('body')).not.toContainText('평가 사진의 불량은 모두 찾았습니다');
-  await miss.getByRole('link', { name: '오분류한 불량 사진 보기' }).click();
   const wrong = page.locator('.wrong-group.missed');
-  await expect(wrong).toBeInViewport();
-  const top = (await page.locator('header').first().boundingBox())!;
-  const heading = (await wrong.getByRole('heading').boundingBox())!;
-  expect(heading.y).toBeGreaterThanOrEqual(top.y + top.height);
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 
@@ -389,12 +390,12 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   const missed = saved.evaluationFacts.missed;
   expect(missed).toBe(1);
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const header = page.getByTestId('decision-strip');
-  await expect(header.locator('[data-figure="miss"] .decision-num')).toHaveText(`${missed} / 8장`);
-  await expect(header.locator('[data-figure="miss"]')).toContainText(
-    '시험 불량 · 합격 후보를 재검으로 보내기 전의 판정',
-  );
-  const workload = header.locator('[data-figure="review"]');
+  const headline = header.locator('[data-figure="miss"]');
+  await expect(headline).toHaveText(`불량 8장 중 ${missed}장을 놓쳤습니다.`);
+  await expect(header.locator('[data-row="defect"] td').first()).toContainText(`${missed}놓침`);
+  const workload = page.locator('[data-figure="review"]');
   await expect(workload).toContainText('시험 16장 중 재검');
   await expect(workload).toContainText(
     '비운영 검사에서는 사람이 확인할 사진을 합격·불합격 후보 중에서 따로 뽑지 않습니다.',
@@ -437,9 +438,11 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   const heldOut = updated.evaluationFacts.missed;
   expect([val, heldOut]).toEqual([0, 1]);
   await expect(card(page).locator('[data-tile="missed"] .tp-num')).toHaveText(`${val}장`);
-  await expect(header.locator('[data-figure="miss"] .decision-num')).toHaveText(`${heldOut} / 8장`);
+  await expect(headline).toHaveText(`불량 8장 중 ${heldOut}장을 놓쳤습니다.`);
   await page.goto(`/p/${id}/operate/model`);
   const models = page.getByRole('table', { name: '완료한 모델' });
+  await expect(models.locator('tbody td.num').first()).toHaveText(/^1 \/ (8|16)장$/);
+  await models.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(models).toContainText(`검증 16장: 놓친 불량 ${val}장 · 오분류 3장`);
   await expect(models).toContainText(`시험 16장: 놓친 불량 ${heldOut}장 · 오분류 3장`);
   await expect(models).toContainText(`불량을 양품으로 오분류 2장 · 검증 16장: 놓친 불량 ${val}장`);
@@ -465,8 +468,6 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
     window.print = () => undefined;
   });
   await page.goto(`/p/${id}/result`);
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const report = page.locator('.report-box').first();
   await expect(report.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 60000 });
@@ -490,6 +491,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
 test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장한다', async ({ page }) => {
   const id = (await seed(false, true)).classification;
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   await page
     .locator('.wrong-group.falseAlarm')
     .getByRole('button', { name: '이름표 바꾸기' })

@@ -170,7 +170,7 @@ export const trainingState = {
     duration: '학습에 걸린 시간, 준비 포함 (분:초)',
     who: '시작한 사람',
     kinds: {
-      quick: '빠르게 학습',
+      quick: '기본 학습',
       unrecorded: '종류 기록 없음',
       advanced: '고급 설정 학습',
       automatic: '자동 학습',

@@ -206,7 +206,7 @@ def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewe
     assert not any("3장" in note for note in tables.cover.notes if TAKEN_BACK in note or SENT_BACK in note)
     assert [rows[n][pass_stops.RECORDED_HEADING] for n in (4, 5)] == ["합격", "합격"]
     reasons = {n: rows[n][pass_stops.HEADING] for n in (1, 4, 5)}
-    assert reasons[4] == reason_message("decision_undone") and reasons[5] == report_first_page.DISPUTED_HERE, reasons
+    assert reasons[4] == reason_message("decision_undone") and reasons[5] == reason_message("opinions_differ"), reasons
     assert reasons[1] and "합격" not in reasons[1], reasons
     page, cells = written(tables, tmp_path)
     for sentence in (taken, sent):

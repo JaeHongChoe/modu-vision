@@ -193,12 +193,11 @@ test('한 사람이 합격으로 확정한 사진은 확인 대기에 남고, �
           await expect(count).toHaveText(`남은 사진 ${left}장`);
         }
         await expect(head).toContainText('모두 두 번째 사람의 확인을 기다립니다');
-        await expect(closing).toContainText('직접 확정할 사진을 모두 확인했습니다');
+        await expect(closing).toContainText('6장 확인을 마쳤습니다(합격 3 · 불합격 3)');
         await expect(closing).toContainText('재검 사진 3장이 남아 있습니다.');
         await expect(closing).toContainText('두 번째 사람의 확인을 기다리는 사진 3장');
         await expect(closing).toContainText('‘오늘’에서 확인합니다.');
         await expect(review).not.toContainText('남은 사진 없음');
-        await expect(review).not.toContainText('재검 사진을 모두 확정했습니다');
       });
       await test.step(`${label}: 자신이 합격으로 확정한 사진은 이유를 말하고 두 번째 확인을 받지 않는다`, async () => {
         const reason = review.getByText('두 번째 확인은 다른 사람이 해야 하므로');
