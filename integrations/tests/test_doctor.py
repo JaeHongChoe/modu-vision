@@ -1020,6 +1020,7 @@ def test_the_plc_side_of_the_handshake_is_checked(line_pc, monkeypatch, state, s
 # --------------------------------------------------------------------------- contract with the real server
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux inspection server")
+@pytest.mark.usefixtures("opened_release")  # the server's answers to a line's key
 def test_the_line_key_probe_against_the_real_team_server(team, tmp_path):
     """The doctor's request, sent to the real application over a socket: 422 means a valid key."""
     import uvicorn

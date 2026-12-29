@@ -293,3 +293,18 @@ def test_the_scan_accepts_the_uses_that_are_meant(source):
 ])
 def test_the_scan_finds_planted_test_code(source):
     assert uses_tests(source), source
+
+
+@pytest.mark.usefixtures("opened_release")
+def test_one_that_closes_the_opened_values_itself(monkeypatch):
+    from backend import release_gate
+
+    monkeypatch.setattr(release_gate, "LINE", False)
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+
+
+def test_leaves_the_next_one_on_the_shipped_values():
+    """``monkeypatch`` is undone after ``opened_release`` and puts the opened values back. The two run in this order."""
+    from backend import release_gate
+
+    assert (release_gate.LINE, release_gate.AUTOMATIC_PASS) == (False, False)

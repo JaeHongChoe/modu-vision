@@ -22,6 +22,8 @@ from backend.tests.test_crosscheck_astra_round2_2026_12_22 import server  # noqa
 from backend.tests.test_team_assistant import session  # noqa: F401
 from backend.tests.test_team_server import login
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 pytest_plugins = ["backend.tests.test_team_server"]
 
 # What differs between two runs of the same state: identifiers, digests and the run's own numbers of labels, times, and how long

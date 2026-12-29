@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from . import store
+from . import release_answers, store
 
 FROZEN = "frozen_resnet18"
 ENOUGH = 40
@@ -110,14 +110,17 @@ def before_training(state, model):
     if obstacle := _obstacle():
         return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으며, {obstacle} "
                 "지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
-    return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으므로, 자동 합격을 사용하려면 "
+    use = release_answers.said("자동 합격이 열리지 않으므로, 자동 합격을 사용하려면",
+                               "합격 후보를 내지 않으므로, 합격 후보를 보려면")
+    return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 {use} "
             f"학습 설정에서 ‘{_names()[FROZEN]}’를 선택해 학습해야 합니다.")
 
 
-def before_default(state):
+def before_default(state, single=False):
     """Both sentences for a start without options: ``passLineNotice`` for the training itself and
     ``comparisonPassLineNotice`` for the automatic comparison, whose further candidates are fine-tuned classifiers
-    even where the default is the frozen one. Nothing is said before two labels have photos: the kind is open then."""
+    even where the default is the frozen one. Nothing is said before two labels have photos: the kind is open then.
+    ``single``: nothing is compared here (``automatic_training.single_reason``), so none of them can be chosen."""
     from .training_options import search_choices
     from .verdict import project_normal_classes
     if len({p["label"] for p in state["photos"].values() if p.get("label")}) < 2:
@@ -125,7 +128,7 @@ def before_default(state):
     model = default_model(state)
     notice = before_training(state, model)
     out = dict(passLineNotice=notice)
-    if not notice and not without_line(model) and project_normal_classes(store.all_labels(state), state):
+    if not single and not notice and not without_line(model) and project_normal_classes(store.all_labels(state), state):
         kinds = dict.fromkeys(plan.model for plan in search_choices(dict(task="classification"), state))
         names = " 또는 ".join(f"‘{_names()[kind]}’" for kind in kinds if without_line(kind))
         out["comparisonPassLineNotice"] = (

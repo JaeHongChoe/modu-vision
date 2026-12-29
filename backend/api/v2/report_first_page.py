@@ -94,6 +94,7 @@ class TakenBack:
         self.state, self.run, self.histories, self.created = state, run, histories, _moment(created)
         self.actions = actions
         self.passes, self.untold, self.others, self.reasons, self.waiting = [], [], [], {}, set()
+        self.undecided = {}
         self.withdrawn = dict.fromkeys((MODEL_STOPPED, INPUT_REFUSED), 0)
 
     def read(self, pid, automatic, value, final, waiting, details):
@@ -110,8 +111,9 @@ class TakenBack:
             (self.untold if stood is None else self.passes).append(pid)
             if waiting:
                 self.waiting.add(pid)
-        elif blocked and waits:
-            return   # everybody may read a report: like a photo whose earlier inspection nobody decided (R308)
+        elif blocked and waits:   # everybody may read a report: like a photo whose earlier inspection nobody decided (R308)
+            self.undecided[pid] = before_the_source(automatic, value.get("reason"))
+            return
         elif blocked:
             self.others.append(pid)
         if blocked:
@@ -191,9 +193,13 @@ class TakenBack:
                 undone = (self.histories.get(pid) or [dict(event=None)])[-1]["event"] == "undo"
                 stopped[pid] = dict(message=reason_message("decision_undone" if undone else "changed_evidence"))
         passes = {*self.passes, *self.untold}
-        return dict(taken_back=len(self.passes), untold=len(self.untold),
-                    sent_back=len(set(self.others) | set(stopped) - passes),
-                    withdrawn={state: count for state, count in self.withdrawn.items() if count})
+        counts = dict(taken_back=len(self.passes), untold=len(self.untold),
+                      sent_back=len(set(self.others) | set(stopped) - passes),
+                      withdrawn={state: count for state, count in self.withdrawn.items() if count})
+        for pid, code in self.undecided.items():   # in no sentence: a re-check from the start, for the reason the page gives
+            recorded.pop(pid, None)
+            stopped[pid] = dict(message=reason_message(code) if code else None)
+        return counts
 
 
 def taken_back_notes(returned):

@@ -204,6 +204,15 @@ describe('변화 감지 기간 요약', () => {
     expect(s.alerts.map((a) => a.day)).toEqual(['2026-12-02', '2026-12-01']);
   });
 
+  it('읽을 수 없는 기록은 따로 세고 다른 숫자에는 넣지 않습니다', () => {
+    const s = summarizeWindow(
+      [day({ day: '2026-12-01', unreadableRecords: 2 }), day({ day: '2026-12-02', volume: 3 })],
+      t,
+    );
+    expect([s.unreadable, s.volume]).toEqual([2, 3]);
+    expect(M.volume.unreadable(s.unreadable)).toContain('2건을 읽지 못했습니다');
+  });
+
   it('판정 구성 열쇠가 없으면 0장입니다', () => {
     expect(verdictMix({ verdictMix: { 합격: 3 } })).toEqual({ pass: 3, review: 0, fail: 0 });
   });

@@ -9,7 +9,7 @@ LOSS = {
     "delete_photos": "삭제한 뒤에는 복구할 수 없습니다.",
     "purge_excluded": "제외한 사진의 파일과 기록을 삭제합니다. 프로젝트로 되돌릴 수 없습니다.",
     "delete_region_draft": "저장한 문자 영역과 정답을 삭제합니다. 이전 초안을 복구할 수 없습니다.",
-    "revoke_inference_key": "장비를 다시 연결하려면 새 라인 키가 필요합니다.",
+    "revoke_inference_key": "이번 버전은 새 라인 키를 발급하지 않습니다.",
     "freeze_holdout": "평가용으로 고정한 사진은 학습으로 돌리거나 다른 사진으로 바꿀 수 없습니다.",
     "archive_inspection": "보관한 검사는 진행 목록으로 되돌릴 수 없습니다.",
     "cancel_inspection": "중지한 검사는 이어서 실행할 수 없습니다. 남은 사진은 새 검사에서 처리하십시오.",

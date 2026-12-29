@@ -109,8 +109,7 @@ export const enhancement = {
 
   // 검사 전처리
   recipeTitle: '검사 전처리',
-  recipeLead:
-    '설정하면 다음 학습부터 모델에 고정되고, 폴더 검사와 라인 검사에도 같은 보정이 적용됩니다.',
+  recipeLead: '설정하면 다음 학습부터 모델에 고정되고, 검사에도 같은 보정이 적용됩니다.',
   recipeOff: '꺼짐',
   recipeOffDefault: '꺼짐 (기본)',
   recipeOn: '켜짐',

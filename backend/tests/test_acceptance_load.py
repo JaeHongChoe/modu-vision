@@ -21,6 +21,8 @@ from fastapi.testclient import TestClient
 
 from backend.tests import fault_harness as h
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 ROUTES = [
     "/api/v2/capabilities", "/api/v2/home", "/api/v2/projects", "/api/v2/projects?filter=active",
     "{p}", "{p}/photos?limit=100", "{p}/photos?limit=100&label=NG", "{p}/photos/counts", "{p}/photos/{photo}/thumbnail",

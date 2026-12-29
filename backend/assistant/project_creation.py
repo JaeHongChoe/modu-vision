@@ -148,12 +148,19 @@ def require_access_request(tool, target, words):
 
 # Words that a record keeps as the person's own. Where the page requires them the act has no card (``own_page``, AD-15).
 # Elsewhere they are left out of the call: the model has no words of its own for the person to have said.
-OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "review_action": "note"}
+# A page asks the reason of a changed setting only of whoever makes a pass easier, which has no card (AD-14).
+OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "review_action": "note", "field_settings": "reason",
+             "patch_project": "fieldSettings.reason"}
 
 
 def without_words(tool, body):
-    key = OWN_WORDS.get(tool)
-    return {k: v for k, v in body.items() if k != key} if key and isinstance(body, dict) else body
+    if not isinstance(body, dict):
+        return body
+    part, _, key = OWN_WORDS.get(tool, "").rpartition(".")
+    if part:
+        inner = body.get(part)
+        return dict(body, **{part: {k: v for k, v in inner.items() if k != key}}) if isinstance(inner, dict) else body
+    return {k: v for k, v in body.items() if k != key}
 
 
 def _named_ratio(clauses, key, value):

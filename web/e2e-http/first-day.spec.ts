@@ -183,7 +183,8 @@ test('양품만 있으면 불량 사진 추가를 먼저 권하고 합성 실험
   const reason = await anomalyReason();
   await expect(anomalyLink(page)).toHaveCount(reason ? 0 : 1);
   await expect(main).toContainText(
-    reason ?? '불량 사진으로 검증하기 전까지 합격 후보는 항상 사람이 확인합니다.',
+    reason ??
+      '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
   );
   await capture(page, reason ? '2-good-only-no-engine' : '2-good-only');
 
@@ -205,7 +206,7 @@ test('이상 영역 학습 환경이 있으면 양품만 있는 프로젝트에�
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('radio', { name: /^양품 사진으로 이상 영역 찾기/ })).toBeChecked();
   await expect(page.locator('label.taskcard:has(:checked)')).toContainText(
-    '불량 사진으로 검증하기 전까지 합격 후보는 항상 사람이 확인합니다.',
+    '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
   );
   await capture(page, '2-anomaly-start');
   await page.locator('#main').getByRole('button', { name: '프로젝트 만들기', exact: true }).click();

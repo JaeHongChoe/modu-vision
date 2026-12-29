@@ -13,6 +13,7 @@ import {
   useSetRetention,
   ApiError,
   type DiskReport,
+  useRelease,
 } from '../../api';
 import { useBackups, useCopyReports } from '../../api/setupHooks';
 import { Button } from '../../components/Button';
@@ -199,6 +200,7 @@ function ProjectStorage({
   projectId: string;
   projectName: string | undefined;
 }) {
+  const { line } = useRelease();
   const disk = useProjectDisk(projectId);
   const retention = useRetention(projectId);
   useSettingsAnchor('originals-title', !disk.isPending && !retention.isPending);
@@ -216,7 +218,9 @@ function ProjectStorage({
         projectName={projectName}
         transfer={retention.isSuccess ? retention.data.originalTransfer : undefined}
       />
-      <LineOriginalsCard key={projectId} projectId={projectId} targetKnown={!!projectName} />
+      {line && (
+        <LineOriginalsCard key={projectId} projectId={projectId} targetKnown={!!projectName} />
+      )}
       <RetentionCard projectId={projectId} retention={retention} targetKnown={!!projectName} />
     </>
   );
@@ -240,11 +244,15 @@ function DiskCard({
   retry: () => void;
 }) {
   const b = report.bytes;
+  const { line } = useRelease();
   const rows: [string, number][] = [
     [M.photos, b?.photos],
     [M.models, b?.models],
     [M.runs, b?.runs],
-    [lineOriginals.diskRow, b?.linePhotos],
+    // 라인 연동이 없는 버전에서는 이전 버전이 남긴 사진이 있을 때만 적는다. 합계는 늘 모든 줄의 합이다.
+    ...(line || b?.linePhotos !== 0
+      ? [[lineOriginals.diskRow, b?.linePhotos] satisfies [string, number]]
+      : []),
     [M.caches, b?.caches],
   ];
   const complete = rows.every(([, n]) => knownSize(n));

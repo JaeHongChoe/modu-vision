@@ -74,7 +74,7 @@ def files(plant, *numbers):
 
 
 def listed(plant, state=None, actor=None, **more):
-    request = SimpleNamespace(state=SimpleNamespace(**({"team_actor": actor} if actor else {})))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()), state=SimpleNamespace(**({"team_actor": actor} if actor else {})))
     return list(review_queue.entries(plant.project, {"photos": {}, **(state or {})}, request, **more))
 
 
@@ -185,6 +185,7 @@ def photographed(team, monkeypatch):  # noqa: F811
     return line_, sent, decoded
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_after_a_start_only_the_photos_of_the_page_are_read(photographed):
     line_, sent, decoded = photographed
     get = lambda query: line_.api.get(line_.base + "/review?" + query).json()  # noqa: E731
@@ -198,6 +199,7 @@ def test_after_a_start_only_the_photos_of_the_page_are_read(photographed):
     assert focused["items"][0]["id"] == f"line/{sent[10]['decisionId']}" and len(decoded) == 7
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unreadable_photo_is_named_when_its_page_is_shown_and_no_record_is_lost(photographed):
     line_, sent, decoded = photographed
     with ledger.connection(store.v2_dir(line_.project)) as db:
@@ -224,6 +226,7 @@ def test_an_unreadable_photo_is_named_when_its_page_is_shown_and_no_record_is_lo
     assert summary() == ({"line": 11, "lineWithoutPhoto": 1}, first)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_that_is_put_back_is_looked_at_again(photographed):
     line_, sent, _ = photographed
     with ledger.connection(store.v2_dir(line_.project)) as db:
@@ -306,6 +309,7 @@ def ready(plant):
         return waiting_records.ready(db)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_every_kind_that_waits_is_named(plant, monkeypatch):
     items = kinds()
     files(plant, *range(20))
@@ -345,6 +349,7 @@ def earlier():
             yield item, answers
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_records_of_earlier_versions(plant, monkeypatch):
     rows = list(earlier())
     items, answers = [item for item, _ in rows], rows[-1][1]
@@ -377,6 +382,7 @@ def test_the_records_of_earlier_versions(plant, monkeypatch):
     compare(plant, monkeypatch, everything)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_changes_past_the_index_are_seen_at_once(plant, monkeypatch):
     """A repair, an older version or another tool writes the ledger: the trigger names the record until it is read anew."""
     files(plant, *range(20))

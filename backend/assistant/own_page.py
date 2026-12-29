@@ -87,8 +87,8 @@ def model_in_use():
 
 
 def release(name):
-    return OwnPage(f"{name} 모델의 자동 합격 예외는 허용할 수 없습니다. 목표를 충족하는 새 평가나 현장 표본 확인이 끝나면 "
-                   "자동 합격이 열립니다. 결과 화면에서 평가를 확인하십시오.", screen=RESULT)
+    return OwnPage(f"{name} 모델의 자동 합격 예외는 허용할 수 없습니다. 합격 후보는 사람이 확인합니다. "
+                   "결과 화면에서 평가를 확인하십시오.", screen=RESULT)
 
 
 def looser_rule():

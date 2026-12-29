@@ -124,6 +124,9 @@ class ReviewItem(ClaimView):
     disputed: bool = False
     # Such a photo in the list of the person who made the difference: nobody else in the project may decide it.
     nobodyElse: bool = False
+    # A pass that the model alone gave earlier, while this version opens no automatic pass. The part may have left already,
+    # so these photos are a group of their own, the oldest first.
+    earlierPass: bool = False
     sorting: bool = False
     reason: str | None = None
     defectScore: float | None = None
@@ -332,7 +335,7 @@ def _line_records(db, heads):
             FROM (SELECT id, at, json_array_length(body,'$.overrideHistory') AS revision,
                          json_extract(body,'$.name') AS name, json_extract(body,'$.partId') AS part, {_LINE_COLUMNS},
                          {waiting_records.LINE_DAMAGED} AS damaged, {held} AS restored
-                  FROM mes.decisions WHERE id IN (SELECT value FROM json_each(?))
+                  FROM {waiting_records.READABLE} WHERE id IN (SELECT value FROM json_each(?))
                    AND json_extract(body,'$.source')='api' AND ({held} OR {waits}))""",
         (json.dumps([head["id"].removeprefix("line/") for head in heads]),)).fetchall()}
 
@@ -418,6 +421,7 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
                         UNION ALL SELECT run||'-'||photo FROM mes.trend_run_reviews WHERE pending)
                        THEN stored_bad(cast(body as blob)) ELSE 0 END"""
     paths = ", ".join(f"'$.{key}'" for key in _QUEUE_FIELDS)
+    answered_for = decision_records.ANSWERED.replace("mes.decisions.", "decisions.")
     db.execute(f"""CREATE TEMP TABLE review_items AS
         SELECT id, at, json_extract(body,'$.source') AS source,
                json_extract(body,'$.runId') AS run, json_extract(body,'$.rowId') AS pid,
@@ -430,14 +434,16 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
                -- person answered about (decision_records.held_by_answer); with the check on, a person's pass whose history holds a manager's
                -- settlement (checked by who stands behind it, J5) or ends in no entry of a decision.
                CASE WHEN json_extract(body,'$.verdict')='합격' AND (
-                    {decision_records.ILLEGIBLE} OR {decision_records.ANSWERED} OR ? AND {waiting_records.SETTLED})
+                    {decision_records.ILLEGIBLE} OR {answered_for} OR ? AND {waiting_records.SETTLED})
                     THEN body END AS whole
-        FROM mes.decisions
+        FROM {waiting_records.READABLE}
         WHERE {candidates} json_extract(body,'$.source')!='api'
           AND (damaged OR json_extract(body,'$.verdict')='재검'
                OR (? AND json_extract(latest,'$.event')='decision')
                OR whole IS NOT NULL OR id IN (SELECT value FROM json_each(?)))""",
                (json.dumps(answered), second_checks, second_checks, json.dumps(list(own_rejects))))
+    for identifier in waiting_records.unread(db):
+        decision_records.unreadable_record(identifier)
     db.commit()  # the ledger cannot be detached inside a transaction
     db.execute("DETACH DATABASE mes")
 
@@ -736,6 +742,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
                 yield row("inspection", did, run=run, runDisplayName=run_names[run], photoId=pid, photoName=_text(names.get(did)),
                           defectScore=None, reason=reason, reasonText=pass_stops.shown(reason)["message"],
+                          **({"earlierPass": True} if models.release else {}),
                           **({"stands": number} if number > 1 else {}))
     def pending():
         if (lines is not None and not only_inspection
@@ -804,7 +811,7 @@ def _overview(rows, user, focus=None):
         # Keep photo and inspection second checks in their own sections, and trials separate.
         kind = row["kind"]
         key = (kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False,
-               bool(row.get("confirmsReject")), bool(row.get("disputed")))
+               bool(row.get("confirmsReject")), bool(row.get("disputed")), bool(row.get("earlierPass")))
         number = row.pop("stands", 1)   # one row for so many photos of its inspection (``entries``)
         counts[count_key(row)] += number
         if key not in groups:
@@ -1407,9 +1414,8 @@ def undo_agreement(request, project_id, jid, pid, revision, expected_policy, rec
                 check(db, dict(decisionId=f"{jid}-{pid}", project=project_id))   # as in ``second_in_review``
         if pass_releases.asked():
             _agreement_releases(project, root, pid, item, user)
-        with field_reviews.transaction(project) as state:
+        with field_reviews.transaction(project, undone=dict(run=jid, photoId=pid)) as state:
             answer = review_claims.take_answer_back(state, item, user, now())
-            state["inspectionReviewRevision"] = uuid4().hex   # the evidence that rests on the agreement is counted again
             if answer.get("decision") == "OK" and not answer.get("sorting"):
                 # As for the agreement itself: the notice is queued first and rendered under the project lock, after the
                 # commit below. A receiver that was told the pass gets its correction.
@@ -1431,7 +1437,8 @@ def _agreement_releases(project, root, pid, item, user):
     review_claims.take_answer_back(after, item, user, now())
     with pass_releases.trial(project, root) as db:
         pass_releases.answer(pass_releases.released(
-            project, db, lambda: field_reviews.sync(db, after), own=[f"{root.name}-{pid}"], after=after))
+            project, db, lambda: field_reviews.undone_with(db, state, after, dict(run=root.name, photoId=pid)),
+            own=[f"{root.name}-{pid}"], after=after))
 
 
 def expected_records(request, jid, pid, revision):

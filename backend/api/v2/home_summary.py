@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
-from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, review_counts, routes, store
+from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, release_answers, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
 from . import line_keys, operations_status, unstarted
 
@@ -339,7 +339,7 @@ def summarize(project, actor=None):
     fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
     return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
-                trainingHold=training_hold, passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
+                trainingHold=training_hold, passCriterion=release_answers.public(criterion or None), passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)

@@ -569,6 +569,7 @@ def test_j14_interrupted(reviewers, monkeypatch):
     assert photo(api, second)["decision"] == "REVIEW"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_j14_a_damaged_line_pass_is_the_answer_kept_for_its_request(reviewers, line):
     api, _, base, project = reviewers
     damage(project, "line-pass")
@@ -577,6 +578,7 @@ def test_j14_a_damaged_line_pass_is_the_answer_kept_for_its_request(reviewers, l
     assert line[1]().raise_for_status().json()["verdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("facts", (False, True))
 def test_j14_a_damaged_line_reject_keeps_its_weight(facts, reviewers, line):
     api, other, base, project = reviewers
@@ -592,6 +594,7 @@ def test_j14_a_damaged_line_reject_keeps_its_weight(facts, reviewers, line):
     assert photo(api, run)["decision"] != "OK"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_j14_a_damaged_line_record_whose_picture_is_not_known_can_be_answered(reviewers, line):
     api, other, base, project = reviewers
     url, send = line
@@ -612,6 +615,7 @@ def test_j14_a_damaged_line_record_whose_picture_is_not_known_can_be_answered(re
     is_pass(api, base, run, 2)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("ends", ("the ledger is restored", "a person checks the part"))
 def test_j14_a_damaged_line_record_nothing_is_known_of_holds_until(ends, reviewers, line):
     api, _, base, project = reviewers
@@ -741,6 +745,7 @@ def test_a_row_that_is_no_text_and_whose_inspection_is_gone_is_no_pass(reviewers
     is_pass(api, base, run)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_key_that_is_no_text(reviewers, line):
     """The record knows its key. Where that is lost too, it stands as a re-check somebody can answer, and holds."""
     api, _, base, project = reviewers
@@ -788,6 +793,7 @@ def test_a_row_that_becomes_no_text_while_the_server_runs(reviewers):
     assert trends(api, base) == totals and kept_bytes(project, key(run)) == spoiled
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_that_is_no_text_is_the_answer_kept_for_its_request(reviewers, line):
     api, _, base, project = reviewers
     spoil(project, "line-pass")
@@ -796,6 +802,7 @@ def test_a_line_record_that_is_no_text_is_the_answer_kept_for_its_request(review
     assert line[1]().raise_for_status().json()["verdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_and_its_kept_answer_are_both_no_text(reviewers, line):
     api, _, base, project = reviewers
     spoil(project, "line-pass")
@@ -859,6 +866,7 @@ PAGES = ("/decisions?limit=1000", "/review", "/operations-status", "/operation-t
          "/line-decisions/line-pass/photo")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", (None, "NG", "OK"))
 @pytest.mark.parametrize("kind", DAMAGE)
 def test_r467_one_damaged_line_record_stops_nothing_else(reviewers, line, kind, word):
@@ -889,6 +897,7 @@ def test_r467_one_damaged_line_record_stops_nothing_else(reviewers, line, kind, 
     assert stored(project, "line-pass")["verdict"] == "재검"   # nobody can say what the line was told
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
 @pytest.mark.parametrize("kind", DAMAGE)
 def test_r468_a_confirmed_miss_stays_in_the_count_after_its_record_was_damaged(reviewers, line, kind, elsewhere):
@@ -909,6 +918,7 @@ def test_r468_a_confirmed_miss_stays_in_the_count_after_its_record_was_damaged(r
         assert counted(project) == (True, 0, True)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("settled", ("NG", "OK"))
 @pytest.mark.parametrize("elsewhere", (True, False), ids=("its answer was kept", "known nowhere else"))
 def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(reviewers, line, elsewhere, settled):
@@ -930,6 +940,7 @@ def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(re
         _restart(project)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_r468_a_photo_of_the_sample_goes_on_waiting_after_its_record_was_damaged(reviewers, line):
     api, _, base, project = reviewers
     url, _ = line
@@ -988,6 +999,7 @@ def test_r467_the_damaged_receipt_of_a_skipped_file_stays_one_and_holds_nothing(
         assert [row["decisionId"] for row in found] == [identifier]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("lost", ("null", "x'ff00'"), ids=("no key", "a key that is no text"))
 def test_r467_a_damaged_row_without_a_key_is_found_again(reviewers, line, lost):
     """The row knows its key when its text can be read. Else it stands as a re-check under a key of its own."""

@@ -756,6 +756,8 @@ class LinePhotoPage(BaseModel):
 def decided_line_photos(project_id: str, request: Request, after: str = "",
                         limit: int = Query(default=20, ge=1, le=100)) -> LinePhotoPage:
     """The line's counterpart of ``GET /decisions?reviewedOnly=true``: the latest decision of a person first."""
+    from . import line_keys
+    line_keys.require_line()
     from .line_inference import unreadable_photos
     project = routes._project(request)
     directory = store.v2_dir(project)

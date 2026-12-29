@@ -170,6 +170,7 @@ def test_a_page_of_decisions_reads_the_project_state_as_often_as_one_row_does(fi
     assert counts[0] == counts[1], counts
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_that_cannot_be_read_counts_as_one_that_waits_and_stops_no_page(line_records):  # noqa: F811
     """A manager holds the second check of a line pass whose record then cannot be read. What was said stays hidden
     from them, their reports stay closed, and every list goes on answering."""

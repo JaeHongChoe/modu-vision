@@ -31,6 +31,7 @@ def evidence(project, record):
         return field_evidence.read(db, record["fieldAssignment"]["key"])
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("value", ["unproven", "proven", "", "1"])
 def test_a_pass_of_the_model_is_a_recheck_everywhere(sender, value):  # noqa: F811
     api, base, project, infer, undelivered = sender
@@ -49,6 +50,7 @@ def test_a_pass_of_the_model_is_a_recheck_everywhere(sender, value):  # noqa: F8
     check(undelivered("part", answer["decisionId"], "capture_unproven").json()["reasons"] == HELD[1], "changed by the call")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_reason_wins_over_a_wait_that_came_too_late_and_a_reject_stands(sender, monkeypatch):  # noqa: F811
     _, _, project, infer, _ = sender
     with monkeypatch.context() as patch:
@@ -63,6 +65,7 @@ def test_the_reason_wins_over_a_wait_that_came_too_late_and_a_reject_stands(send
     check(recorded(project, unproven)["modelVerdict"] == "NG", "the model's reject is lost")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("held", ["capture", "not delivered", "stop waiting"])
 def test_a_defect_found_in_a_withheld_pass_is_a_miss_of_the_model(sender, monkeypatch, held):  # noqa: F811
     """The same count as for a pass that reached the line: the model would have let the part go."""
@@ -107,6 +110,7 @@ def kept_as_an_opinion(api, base, project, answer):
     check(not waiting(api, base, answer), "still asked for although a person decided it")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_persons_pass_stays_their_opinion_and_is_no_pass_at_any_exit(sender):  # noqa: F811
     api, base, project, infer, _ = sender
     receiver(project)
@@ -146,6 +150,7 @@ def test_a_proven_pass_of_a_person_is_favourable_evidence_and_an_unproven_one_is
     check([counted(capture="unproven")[name] for name in names] == [1, 0, 0, 0], counted(capture="unproven"))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("passed", ["before the device says so", "after the device says so"])
 def test_a_resend_that_first_says_so_ends_a_persons_pass_too(sender, monkeypatch, passed):  # noqa: F811
     api, base, project, infer, _ = sender
@@ -165,6 +170,7 @@ def test_a_resend_that_first_says_so_ends_a_persons_pass_too(sender, monkeypatch
     check(said(infer("part").raise_for_status().json()) == HELD, "the next resend is a pass")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_a_person_gave_the_same_picture_is_no_way_around_it(reviewers):  # noqa: F811
     """The model alone never passes this photo (the fixture's ``held_pass``): only the person's decision could, and no pass is
     taken over from another record (C1), with the statement about the capture or without it."""
@@ -184,6 +190,7 @@ def test_a_pass_a_person_gave_the_same_picture_is_no_way_around_it(reviewers):  
     check(recorded(project, plain)["capture"] == "unproven", "the resend that says so is not kept")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_resend_that_carries_it_takes_an_earlier_pass_back(sender):  # noqa: F811
     api, base, project, infer, _ = sender
     receiver(project)
@@ -197,6 +204,7 @@ def test_a_resend_that_carries_it_takes_an_earlier_pass_back(sender):  # noqa: F
     check(said(infer("part").raise_for_status().json()) == HELD, "the next resend is a pass")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_commissioning_gets_no_exception(sender):  # noqa: F811
     api, base, project, _, _ = sender
     auth, run = {"Authorization": "Bearer " + line_key(api, base, "시운전")["key"]}, "0123456789abcdef"
@@ -214,6 +222,7 @@ def test_commissioning_gets_no_exception(sender):  # noqa: F811
     check([said(row) for row in kept if row["decisionId"] == answer["decisionId"]] == [HELD], "recorded as a pass")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_device_that_reports_an_unproven_photo_of_a_recheck_is_remembered(sender):  # noqa: F811
     """The record was no pass when the device said so. A person passes it later: still no pass, for the line and in the list."""
     api, base, project, infer, undelivered = sender
@@ -235,6 +244,7 @@ def as_defined(project, record):
     return counted
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("says", ["a resend", "the device"])
 def test_a_reject_is_counted_anew_when_its_photo_turns_out_to_be_unproven(sender, monkeypatch, says):  # noqa: F811
     """It is a miss of the pass, in the count at once. It stays one of a photo that may show another part."""
@@ -253,6 +263,7 @@ def test_a_reject_is_counted_anew_when_its_photo_turns_out_to_be_unproven(sender
     check(as_defined(project, record)["missed"] == 1, "the count did not hear of it")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_that_left_waits_for_nobody_in_the_count(sender):  # noqa: F811
     """Until it was handed over its record was a re-check that waits for a person."""
     _, _, project, infer, _ = sender

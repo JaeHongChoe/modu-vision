@@ -82,7 +82,7 @@ _ENDED = threading.Event()   # the loop that places holds ended although the ser
 WORKERS = 64                 # projects that can be slow at the same time before another one waits for them
 LOCK_WAIT = .5               # a busy project is left after this long and looked at again on the next round
 # The reason a held model's pass criterion shows (designation.pass_criterion), on screens and on each held photo.
-CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다."
+CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다."
 
 
 def now_iso():
@@ -1086,8 +1086,8 @@ def _unreadable(project, model):
     return dict(hold=dict(level=2, measures=[], photos=None, inputs=[], cause="number"),
                 notice=dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="held",
                             level=2, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 확인하고 "
-                                    "해제할 때까지 합격 후보는 사람이 확인합니다."))
+                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 원인을 "
+                                    "확인해야 합니다. 합격 후보는 사람이 확인합니다."))
 
 
 def _start_again(directory, project, model, lost):
@@ -1239,7 +1239,7 @@ def _told(directory, project, model):
     logger.warning("Drift watch cannot reach project %s; its automatic passes are held", project["id"])
     notice = dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="unwatched",
                   level=None, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 다시 감시할 때까지 합격 후보는 사람이 확인합니다.")
+                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 합격 후보는 사람이 확인합니다.")
 
     def send():
         for _ in range(120):   # the ledger answers within a minute, or the notice is given up
@@ -1463,7 +1463,7 @@ def recheck(project, request, expected):
     every photo in one state or the other, and asking again goes on with the rest. Each execution has a row of its own
     (``drift_recalls``: who, when, which hold, how many), counted up in the transaction that sends the photos: one that
     was cut off has its row and its count too. Returns how many were sent."""
-    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, store
+    from . import carried, decision_records, inspection, inspection_counts, live_copies, pass_recall, record_recovery, store
     actor = (getattr(request.state, "team_actor", None) or {}).get("username", "process-token")
     directory, now = store.v2_dir(project), store.metadata(project)[0]
     runs, lines, unsent = {}, [], 0
@@ -1510,7 +1510,11 @@ def recheck(project, request, expected):
                 done = 0
                 for identifier in lines[start:start + RECALL_LINES]:
                     row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
-                    item = json.loads(row[0]) if row else {}
+                    item = record_recovery.readable(row[0]) if row else {}
+                    if item is None:   # no pass any more, and the others are sent back
+                        decision_records.unreadable_record(identifier)
+                        unsent += 1
+                        continue
                     if item.get("verdict") != "합격" or item.get("humanVerdict") or item.get("carriedDecision"):
                         continue  # a person or the line changed it since the list was read
                     # The record itself reaches the webhook and the CSV; one more notice per part would only repeat it.

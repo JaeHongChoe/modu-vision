@@ -96,6 +96,7 @@ def disputed_and_rejected(api, other, base):
 # ------------------------------------------------------------------------------------------------ S333
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_photos_an_earlier_inspection_sends_back_are_no_passes_taken_back(reviewers, monkeypatch, tmp_path):  # noqa: F811
     api, other, base, project = reviewers
     disputed_and_rejected(api, other, base)
@@ -112,6 +113,9 @@ def test_photos_an_earlier_inspection_sends_back_are_no_passes_taken_back(review
     # earlier inspection nobody decided (R308): the sentence is about the one on which two people differ.
     assert " 1장 있습니다" in sentence and "합격" not in sentence and "이유 열" in sentence
     assert all(rows[n][pass_stops.HEADING] for n in (1, 2, 3)) and not any(rows[n][pass_stops.HEADING] for n in (4, 5, 6))
+    # A re-check that had been a pass and gives no reason would say that somebody was first.
+    assert {(rows[n][pass_stops.HEADING], rows[n].get(pass_stops.RECORDED_HEADING)) for n in (2, 3)} == {
+        (reason_message("inherited_review"), None)}
     now = next(bar for bar in tables.cover.charts[0].bars if bar.label == "현재 판정")
     assert next(value for name, value, _ in now.segments if name == "합격") == 3
     page, cells = written(tables, tmp_path)
@@ -521,7 +525,7 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
             if held is not None:
                 patched.setattr(inspection_region, "pass_context", lambda *a, **k: dict(held))
             page, cells, _ = model_report(server, pid, model, tmp_path)
-        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
+        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다." in cell]
         day = line.split("에 현재", 1)[0]
         assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "불량 사진", "놓친 불량", "과검출", "재검")} == {
             "시험 사진": f"{len(tested)}장 ({day})",
@@ -830,6 +834,7 @@ def test_a_duration_is_rounded_half_up():
 # ------------------------------------------------------------------------------------------------ S341
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_evaluation_sheet_says_how_many_good_photos_are_of_a_deleted_inspection(item):  # noqa: F811
     run = "c" * 32
     for number in (1, 2):

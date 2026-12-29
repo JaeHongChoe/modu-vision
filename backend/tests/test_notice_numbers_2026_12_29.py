@@ -8,6 +8,8 @@ from backend.tests.test_notice_follow_2026_12_23 import (
     OWN, PERSON, announced, drain, line, mails, many, percent, settings, team, with_mail,  # noqa: F401
 )
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def spoken_about(case, *ids):
     """Somebody says something on the pictures of these records: the next round compares them (``notice_look``)."""

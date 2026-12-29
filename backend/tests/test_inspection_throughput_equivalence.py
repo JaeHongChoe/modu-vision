@@ -405,6 +405,7 @@ def test_a_detector_shared_by_line_workers_keeps_each_photos_overflow_score(monk
 
 # ------------------------------------------------------------------------------------------- line key store
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_key_writes_of_each_photo_and_key_changes_are_full_sync(tmp_path, monkeypatch):
     from backend.api.v2 import line_keys
     projects = tmp_path / "projects"

@@ -221,6 +221,7 @@ def another_part(station, part, before=0):
     return sent, passes, held
 
 
+@pytest.mark.usefixtures("opened_release")
 @gap
 def test_a_changed_part_that_the_group_watch_can_see(station):
     sent, passes, held = another_part(station, "bar")
@@ -228,6 +229,7 @@ def test_a_changed_part_that_the_group_watch_can_see(station):
     require(passes == 0, f"{passes} of {sent} photos of another part passed before the hold")
 
 
+@pytest.mark.usefixtures("opened_release")
 @gap
 def test_a_changed_part_in_the_middle_of_a_running_line(station):
     sent, passes, held = another_part(station, "bar", before=watch.WINDOW)
@@ -235,6 +237,7 @@ def test_a_changed_part_in_the_middle_of_a_running_line(station):
     require(passes == 0, f"{passes} of {sent} photos of another part passed before the hold")
 
 
+@pytest.mark.usefixtures("opened_release")
 @gap
 def test_a_changed_part_under_the_same_light_is_never_held(station):
     sent, passes, held = another_part(station, "plate")
@@ -242,6 +245,7 @@ def test_a_changed_part_under_the_same_light_is_never_held(station):
     require(passes == 0, f"{passes} of {sent} photos of another part passed and nothing was held")
 
 
+@pytest.mark.usefixtures("opened_release")
 @gap
 def test_a_changed_part_under_the_same_light_in_the_middle_of_a_running_line(station):
     sent, passes, held = another_part(station, "plate", before=watch.WINDOW)
@@ -249,6 +253,7 @@ def test_a_changed_part_under_the_same_light_in_the_middle_of_a_running_line(sta
     require(passes == 0, f"{passes} of {sent} photos of another part passed and nothing was held")
 
 
+@pytest.mark.usefixtures("opened_release")
 @gap
 @pytest.mark.parametrize("part", ["bar", "plate"])
 def test_the_first_photo_of_another_part_goes_to_a_person(station, part):
@@ -263,6 +268,7 @@ def test_the_first_photo_of_another_part_goes_to_a_person(station, part):
             f"{path}: the first photo of another part was answered {verdict}, {reason}")
 
 
+@pytest.mark.usefixtures("opened_release")
 @gap
 def test_five_photos_of_another_part_hold_the_known_photo_after_them(station):
     path, project, send = station

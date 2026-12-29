@@ -196,9 +196,11 @@ for (const [width, height] of [
     await look('unread-detector-tiles');
     const cost = preview.locator('.tp-cost').first();
     await expect(cost.getByRole('heading')).toHaveText(
-      '자동 합격을 허용하면 불량 최소 2장이 합격 처리됩니다',
+      '이 기준에서 불량 최소 2장이 합격 후보가 됩니다.',
     );
-    await expect(cost).toContainText('검증 불량 30장 중 최소 2장이 사람의 확인 없이');
+    await expect(cost).toContainText(
+      '검증 불량 30장 중 최소 2장입니다. 합격 후보는 사람이 확인합니다.',
+    );
     await cost.evaluate((card) => card.scrollIntoView({ block: 'center' }));
     await look('unread-detector-missed');
 
@@ -250,9 +252,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(warning).toBeInViewport();
     await expect(page.getByRole('heading', { name: '자동 합격 기준', exact: true })).toBeVisible();
     await expect(warning).toBeInViewport();
-    await expect(
-      page.getByText(/지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다/),
-    ).toBeVisible();
+    await expect(page.getByText(/지정할 때까지 사진을 재검으로 보냅니다/)).toBeVisible();
     const link = page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' });
     await expect(link).toHaveAttribute('href', `/p/${pending}/data#normal-label`);
     if (process.env.MV_CAPTURE_DIR) {
@@ -265,7 +265,7 @@ test('갱신 때 정하지 못한 양품 이름표는 운영 현황에서 지정
     await expect(choice).toBeInViewport();
     await expect(choice).toHaveValue('');
     await expect(
-      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.'),
+      page.getByText('양품 이름표를 지정할 때까지 사진을 재검으로 보냅니다.'),
     ).toBeVisible();
     if (theme === 'dark') {
       await choice.selectOption('OK');

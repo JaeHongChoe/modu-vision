@@ -601,6 +601,12 @@ export const line = {
       `프로젝트 ${project}의 단일 사진 판정 한 가지입니다. 학습·검사·보고서·설정에는 쓸 수 없습니다.`,
     stateRevoked: '회수함',
     stateActive: '사용 가능',
+    /** 라인 연동을 제공하지 않는 버전에서 이전 버전의 키 */
+    stateLeft: '회수하지 않음',
+    revokeLeft: '회수한 키는 되돌릴 수 없습니다.',
+    /** 라인 연동을 제공하지 않는 버전의 머리 문장과 이름 */
+    introNotices: '프로젝트를 선택한 뒤 통보 방식(웹훅, 메일)을 설정하십시오.',
+    jumpsNotices: '통보 설정 바로가기',
     examplesTitle: '라인 PC 호출 예 (Python)',
     expand: '전체 코드 보기',
     fold: '코드 접기',
@@ -864,7 +870,8 @@ export const line = {
     failed: '저장하지 못했습니다.',
     forbidden: '관리자만 바꿀 수 있습니다.',
   },
-  nav: { keys: '라인 연동', decisions: '결정 기록' },
+  /** notices: 라인 연동을 제공하지 않는 버전에서 같은 화면의 이름 */
+  nav: { keys: '라인 연동', notices: '통보 설정', decisions: '결정 기록' },
   examples: {
     /** 사진 한 장의 판정을 확인하는 예시. 실제 장비에서는 전체 처리 시간에 별도의 기한을 둔다. */
     python: (server: string, project: string, model: string) =>

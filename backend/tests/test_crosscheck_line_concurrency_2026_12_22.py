@@ -10,6 +10,8 @@ from backend.tests.test_drift_watch import _request
 from backend.tests.test_line_prerequisites_2026_12_22 import own_pass, recorded  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("forgotten", [False, True], ids=["in history", "dropped out of the history"])
 def test_released_hold_survives_clock_step_before_record(own_pass, monkeypatch, forgotten):  # noqa: F811

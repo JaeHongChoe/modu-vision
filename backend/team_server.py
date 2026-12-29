@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
-from backend import credential_admission, line_timing
+from backend import credential_admission, line_timing, release_gate
 from backend.credential_admission import FailureWindow
 from backend.engine.shared_accounts import (DEVICE_COOKIE_SECONDS, AccountError, AccountStore, SessionUnavailable,
                                             device_cookie)
@@ -192,7 +192,8 @@ class TeamAccess:
         self.line_checks = FailureWindow(per_peer=120, total=960, reserve=10)
 
     async def __call__(self, scope, receive, send):
-        line = scope['type'] == 'http' and scope['method'] == 'POST' and LINE_INFER.fullmatch(scope['path'])
+        line = (scope['type'] == 'http' and scope['method'] == 'POST' and release_gate.line()
+                and LINE_INFER.fullmatch(scope['path']))
         try:
             return await self._answer(scope, receive, send)
         finally:
@@ -230,6 +231,12 @@ class TeamAccess:
                     from backend import site_time
                     h[site_time.HEADER] = site_time.zone_name()
             await send(message)
+
+        # Before a sign-in, a key or a body is looked at, and before anything is counted or timed.
+        from backend.api.v2 import line_keys
+        if line_keys.refused(request.method, path):
+            return await JSONResponse({"code": release_gate.LINE_CODE, "message": release_gate.LINE_MESSAGE,
+                                       "detail": release_gate.LINE_MESSAGE}, 403)(scope, receive, headers)
 
         async def reject(status, ended=None, code=None):
             if path.startswith("/api/v2/server/inspection-folders") and request.method in {"POST", "PATCH", "DELETE"}:
@@ -518,11 +525,14 @@ def make_app(data, dist, origin, device='cpu', policy=None, behind_proxy=False):
     @asynccontextmanager
     async def lifespan(app):
         async with core.router.lifespan_context(core):
-            await beside(line_timing.start, core.state.project_dir)
+            answers_a_line = release_gate.line()
+            if answers_a_line:
+                await beside(line_timing.start, core.state.project_dir)
             try:
                 yield
             finally:
-                await beside(line_timing.stop, core.state.project_dir)
+                if answers_a_line:
+                    await beside(line_timing.stop, core.state.project_dir)
                 await app.state.assistant.close()
                 from backend.api.routes_training import training_job_manager
                 training_job_manager.abort_all()
@@ -850,6 +860,8 @@ def main():
                 else:
                     print('이미 계정이 있어 첫 관리자를 다시 만들지 않았습니다. 기존 비밀번호를 사용하십시오.')
                 return
+            from backend import line_records
+            line_records.refuse(data)
             if (data / BINDING).is_file() and (previous := old_root(data)) != str(data):
                 migrate(data, previous, restore=True)
             from backend.team_installation import running_installation

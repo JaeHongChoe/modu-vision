@@ -113,7 +113,7 @@ def model_outlook(request, project, model_id):
     def compute():
         seen = {}
         out = routing_forecast.forecast(request, project, model_id, seen)
-        return dict(out, progress=pass_progress.build(project, model_id, seen, out["held"]))
+        return dict(routing_forecast.told(out), progress=pass_progress.build(project, model_id, seen, out["held"]))
     return at_one_moment(compute, lambda: settings(project, model_id))
 
 

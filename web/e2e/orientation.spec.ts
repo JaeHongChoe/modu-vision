@@ -2,13 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 
 /**
  * 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 모델 (가짜 어댑터의 record 장면).
- * turned-learned: 학습 사진만. 평가 수치는 검사 성능이지만 새로 학습할 때까지 자동 합격이 없다.
+ * turned-learned: 학습 사진만. 평가 수치는 검사 성능이지만 이 모델의 자동 합격은 보류한다.
  * turned-photos: 평가 사진만. 수치를 지금의 성능으로 보이지 않는다. turned-checking: 서버가 아직 확인하고 있다.
  */
 const HOLD =
-  '학습 사진 12장을 검사와 다른 방향으로 학습한 모델입니다. 평가 수치와 관계없이 새로 학습할 때까지 자동 합격을 보류하고 합격 후보는 사람이 확인합니다.';
+  '학습 사진 12장을 검사와 다른 방향으로 학습한 모델입니다. 평가 수치와 관계없이 이 모델의 자동 합격은 보류되며 합격 후보는 사람이 확인합니다. 다시 학습하십시오.';
 const LEARNED =
-  '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.';
+  '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.';
 
 async function openDesignation(page: Page, record: string) {
   await page.goto(`/p/recent-screw/operate/model?fake=fast&record=${record}`);
@@ -97,7 +97,7 @@ for (const scene of ['turned-checking', 'turned-learned', 'turned-photos']) {
     await expect(evidence.getByTestId('pass-progress-line')).toHaveCount(0);
     await evidence.getByRole('button', { name: /근거 보기/ }).click();
     await expect(evidence.getByTestId('routing-forecast')).toBeVisible();
-    await expect(evidence).toContainText(/방향 확인 중|새로 학습할 때까지|다시 평가 필요/);
+    await expect(evidence).toContainText(/방향 확인 중|다시 학습하십시오|다시 평가 필요/);
     await expect(evidence.locator('.routing-missing')).toHaveCount(0);
     await expect(evidence.getByTestId('pass-progress')).toHaveCount(0);
   });

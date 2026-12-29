@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
-from backend import inspection_device
+from backend import inspection_device, release_gate
 from backend.assistant.catalogue import policy
 from backend.engine.job_store import UnknownJob
 from . import (
@@ -19,7 +19,7 @@ from . import (
     ledger_mark, line_keys, model_binding, notice_follow, photo_pages, restored_passes, review_claims, routes, store, unread_notices, unstarted,
 )
 from .model_kind import active_model
-from . import server_certificate, stored_values, watch
+from . import release_answers, server_certificate, stored_values, watch
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}")
@@ -638,6 +638,8 @@ UNRECORDED_MESSAGE = ("이 라인의 최근 사진 도착 시각을 기록하지
 
 
 def line_sources(project, active, default, needs_label, *, now):
+    if not release_gate.line():   # a key of an earlier version waits for no photo
+        return []
     sources = line_keys.input_sources(Path(project["project_dir"]).parent, project["id"])
     names = {row[0]: row[5] if line_keys.readable_name(row[5]) else row[0][:8] for row in sources}
     stuck = line_flights.stuck()
@@ -719,6 +721,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     project = routes._project(request)
     state = catalog_state(project)
     result = status(project, state=state)
+    if getattr(request.state, "review_reader", None):
+        result["afterUpgrade"] = None   # what an update left on the disk of the whole server is a matter of its managers
     actor = getattr(request.state, "team_actor", None)
     if not actor or actor["administrator"]:
         result["inspectionFallback"] = inspection_device.fallback()
@@ -729,7 +733,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     minimum = criterion["minimumDefects"]
     if type(minimum) is int and minimum > MAX_SAFE_INTEGER:
         criterion["minimumDefectsExact"] = str(minimum)
-    result["passCriterion"] = criterion
+    result["passCriterion"] = release_answers.public(criterion)
     result["modelFilesChangedAt"] = model_binding.changed_at(state)
     if state.get("designationRemoval") and not model:
         removal = state["designationRemoval"]
@@ -791,7 +795,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["disputedMissCount"] = disputed_misses(db, model, state)
             result["dailyRejections"] = daily_rejections(db, time.time())[1]
             result["passesChanged"] = notice_follow.changes(db)
-            if window := line_commissioning.current(db):
+            if release_gate.line() and (window := line_commissioning.current(db)):
                 result["lineCommissioning"] = dict(keyName=window["keyName"], openedAt=window["openedAt"],
                                                    expiresAt=window["expiresAt"])
             result["activeRejectStop"] = active_reject_stop(db, model)
@@ -935,6 +939,7 @@ def retry_operational_alert(project_id: str, delivery_id: int, request: Request)
         row = db.execute("select body,unixepoch(failed_at) from mes.failed_alerts where id=?", (delivery_id,)).fetchone()
         if not row:
             raise not_found("전송 실패 알림")
+        alert_retries.refuse_line_input(db, row[0])
         if not alert_retries.webhook_enabled(db):
             raise ApiV2Error(409, "webhook_disabled", "통보 주소를 먼저 설정하십시오.")
         if row[1] is not None:

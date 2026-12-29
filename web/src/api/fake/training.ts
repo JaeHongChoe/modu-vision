@@ -242,8 +242,13 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
 }
 
 /** 미세 조정하는 분류 모델: 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
-export const NO_PASS_LINE =
-  '‘분류 경량형’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으므로, 자동 합격을 사용하려면 학습 설정에서 ‘빠른 분류’를 선택해 학습해야 합니다.';
+export const noPassLine = (opened: boolean) =>
+  `‘분류 경량형’ 모델에는 합격선을 정할 수 없어 ${
+    opened
+      ? '자동 합격이 열리지 않으므로, 자동 합격을 사용하려면'
+      : '합격 후보를 내지 않으므로, 합격 후보를 보려면'
+  } 학습 설정에서 ‘빠른 분류’를 선택해 학습해야 합니다.`;
+export const NO_PASS_LINE = noPassLine(false);
 
 export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue {
   const task = taskOfKind(kind);

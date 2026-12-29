@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from contextlib import ExitStack, closing, contextmanager
 from contextvars import ContextVar
+import functools
 import hashlib
 import re
 import json
@@ -14,11 +15,42 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend import release_gate
 from backend.team_upgrade_precheck import readable_review
 from . import read_form
 from .errors import ApiV2Error
 
 KEY_REVISION = "X-Modu-Line-Key-Revision"
+
+# Every address of the line, whatever the project is called and whatever follows. A new one belongs under ``line-``:
+# it is closed with the others then (docs/rebuild/design-release-locks-2026-12-23.md, 1.1).
+_ADDRESSES = re.compile(r"/api/v2/projects/[^/]+/(?:line-.*|(?:field/line-photos|models/[^/]+/infer|inference-keys)(?:/.*)?)", re.DOTALL)
+# The keys of an earlier version can be listed and revoked.
+_KEPT = {"GET": re.compile(r"/api/v2/projects/[^/]+/inference-keys"),
+         "DELETE": re.compile(r"/api/v2/projects/[^/]+/inference-keys/[^/]+")}
+
+
+def refused(method, path):
+    """Does this release refuse the address? The team server asks before it looks at a sign-in, a key or a body, so the
+    answer tells nobody whether a key, a project or a record exists."""
+    if release_gate.line() or not _ADDRESSES.fullmatch(path):
+        return False
+    return not (method in _KEPT and _KEPT[method].fullmatch(path))
+
+
+def require_line():
+    """The first act of whatever serves the line, for a call that did not come through the team server's door."""
+    if not release_gate.line():
+        raise ApiV2Error(403, release_gate.LINE_CODE, release_gate.LINE_MESSAGE)
+
+
+def for_the_line(handler):
+    """``require_line`` ahead of a handler that another decorator wraps."""
+    @functools.wraps(handler)
+    def call(*args, **kwargs):
+        require_line()
+        return handler(*args, **kwargs)
+    return call
 
 
 # Avoid a checkpoint on each close while keeping each transaction durable.
@@ -169,6 +201,7 @@ def _check_name(name):
 
 
 def issue(folder, project, actor, name, monitor=False):
+    require_line()
     _check_name(name)
     secret = secrets.token_urlsafe(32)
     kid = uuid.uuid4().hex
@@ -220,6 +253,7 @@ def _check(db, project, kid, expected):
 
 
 def configure(folder, project, kid, actor, name, monitor, *, expected=None):
+    require_line()
     with connect(folder) as db:
         db.execute("begin immediate")
         _check(db, project, kid, expected)
@@ -236,6 +270,7 @@ def configure(folder, project, kid, actor, name, monitor, *, expected=None):
 
 def error_number(folder, kid):
     """The number of this key's last error (0 for none): what a person who resumes the line now can have seen."""
+    require_line()
     with connect(folder) as db:
         row = db.execute("select number from key_errors where id=?", (kid,)).fetchone()
     return row[0] if row else 0
@@ -243,6 +278,7 @@ def error_number(folder, kid):
 
 def resume(folder, project, kid, actor, *, seen, expected=None):
     """Clear the errors up to number ``seen``. An error found since then stays, and the line is not resumed."""
+    require_line()
     with connect(folder) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
@@ -304,6 +340,7 @@ PER_MINUTE = 120  # requests one key may send in a clock minute
 
 
 def authorize(folder, project, token):
+    require_line()
     with connect(folder) as db:
         db.execute("begin immediate")
         row = db.execute("select id,revoked,window,used from keys where project=? and digest=?",

@@ -101,8 +101,9 @@ _ROUNDS = """from mes.mail_failed f join mes.mail_first_failure a using(id) left
 def _anything_due(db, now):
     """Can ``readmit`` or the sender have something to do? Asked every second of every project, without the write lock."""
     return bool(db.execute(f"""select exists(select 1 from mes.mail_route) and (
-        exists(select 1 from mes.mail_outbox where due<=:now or due>:late)
-        or exists(select 1 {_EXPIRED}) or exists(select 1 {_ROUNDS}))""", _ledger()._times(now)).fetchone()[0])
+        exists(select 1 from mes.mail_outbox where (due<=:now or due>:late) and {alert_retries.sent_now("body")})
+        or exists(select 1 {_EXPIRED} and {alert_retries.sent_now("o.body")})
+        or exists(select 1 {_ROUNDS} and {alert_retries.sent_now("f.body")}))""", _ledger()._times(now)).fetchone()[0])
 
 
 def readmit(db, now):
@@ -110,7 +111,7 @@ def readmit(db, now):
     ledger = _ledger()
     if not db.execute("select 1 from mes.mail_route").fetchone():
         return
-    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED}", ledger._times(now)).fetchall()
+    expired = db.execute(f"select o.id, o.body, a.at, o.attempts {_EXPIRED} and {alert_retries.sent_now('o.body')}", ledger._times(now)).fetchall()
     for oid, body, first, attempts in expired:
         kind = (unread_notices.read(body) or {}).get("type")
         if kind is None:
@@ -121,7 +122,7 @@ def readmit(db, now):
         at = last[0] if last else datetime.fromtimestamp(first, timezone.utc).isoformat()
         db.execute("insert or replace into mes.mail_failed values(?,?,?,?,?)", (oid, kind, body, at, attempts))
         db.execute("delete from mes.mail_outbox where id=?", (oid,))
-    rows = db.execute(f"select f.id,f.body {_ROUNDS}", ledger._times(now)).fetchall()
+    rows = db.execute(f"select f.id,f.body {_ROUNDS} and {alert_retries.sent_now('f.body')}", ledger._times(now)).fetchall()
     db.executemany("insert or replace into mes.mail_round_start values(?,?)", ((oid, now) for oid, _ in rows))
     db.executemany("insert into mes.mail_outbox(id,body) values(?,?)", rows)
     db.executemany("delete from mes.mail_failed where id=?", ((oid,) for oid, _ in rows))
@@ -348,9 +349,10 @@ def _deliver_one(directory, origin):
             return
         db.execute("begin immediate")
         readmit(db, now)
-        while row := db.execute("""select o.id,o.body,o.attempts,r.recipients,r.updated_at
+        while row := db.execute(f"""select o.id,o.body,o.attempts,r.recipients,r.updated_at
                                    from mes.mail_outbox o, mes.mail_route r
-                                   where o.due<=? or o.due>? order by o.id limit 1""",
+                                   where (o.due<=? or o.due>?) and {alert_retries.sent_now("o.body")}
+                                   order by o.id limit 1""",
                                 (now, now + ledger.DUE_HORIZON)).fetchone():
             oid, body, attempts, recipients, updated_at = row
             if (notice := unread_notices.read(body)) is not None:
@@ -629,6 +631,7 @@ def retry_alert_mail(project_id: str, delivery_id: int, request: Request) -> Mai
         row = db.execute("select body,unixepoch(failed_at) from mes.mail_failed where id=?", (delivery_id,)).fetchone()
         if not row:
             raise not_found("전송 실패 메일")
+        alert_retries.refuse_line_input(db, row[0])
         if not db.execute("select 1 from mes.mail_route").fetchone():
             raise ApiV2Error(409, "mail_disabled", "메일 받을 주소를 먼저 저장하십시오.")
         if not mail_transport.summary()["configured"]:

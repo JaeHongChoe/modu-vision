@@ -45,6 +45,7 @@ def at_the_receipt(monkeypatch, happens):
     return done
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", ["OK", "NG"])
 @pytest.mark.parametrize("now, code", [("gone", "copy_folder_missing"), ("another", "copy_folder_other")])
 def test_a_mark_that_changed_while_the_files_were_written_stops_the_whole_copy(  # noqa: F811
@@ -75,6 +76,7 @@ def test_a_mark_that_changed_while_the_files_were_written_stops_the_whole_copy( 
     assert len(exported(share)) == (word == "OK")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_mark_is_read_through_the_handle_of_the_publication(sorted_pass, monkeypatch):  # noqa: F811
     """Another folder at the path says nothing about the one the files are renamed in, neither for it nor against it."""
     api, _, run, share, *_ = sorted_pass
@@ -108,6 +110,7 @@ def three(line):  # noqa: F811
     return api, project, run, share
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_other_model_files_after_the_last_photo_was_asked_stop_the_whole_copy(three, monkeypatch):
     api, project, run, share = three
     before = everything(share / "out")
@@ -120,6 +123,7 @@ def test_other_model_files_after_the_last_photo_was_asked_stop_the_whole_copy(th
     assert export(api, run).json()["copied"] == {"재검": 3}   # the next copy has the verdicts of now
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_settings_that_cannot_be_read_any_more_stop_the_whole_copy(three, monkeypatch):
     api, project, run, share = three
     before = everything(share / "out")
@@ -130,6 +134,7 @@ def test_settings_that_cannot_be_read_any_more_stop_the_whole_copy(three, monkey
     assert everything(share / "out") == before and planned(project) == 0
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_files_are_compared_once_for_the_whole_copy(three, monkeypatch):
     """At the plan, at the last question to each photo, and when it becomes visible: never once for a file."""
     api, project, run, share = three
@@ -147,6 +152,7 @@ def test_the_files_are_compared_once_for_the_whole_copy(three, monkeypatch):
     assert compared.count(0) == 2 and compared.count(1) == 1, compared
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_of_a_person_does_not_wait_for_the_model(sorted_pass, monkeypatch):  # noqa: F811
     api, project, run, share, *_ = sorted_pass
     decide(api, run, api.get(run).json(), 1, "OK", 0, override=True).raise_for_status()
@@ -172,6 +178,7 @@ def at_the_rename(monkeypatch, happens):
     return done
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_watch_publishes_no_pass_of_other_model_files(line, monkeypatch):  # noqa: F811
     api, project, run, share, *_ = line
     seen, replace = [], copies._rename
@@ -189,6 +196,7 @@ def test_a_watch_publishes_no_pass_of_other_model_files(line, monkeypatch):  # n
     assert planned(project) == 0 and not [path for path in (share / "out").iterdir() if path.name.startswith(".")]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("now", ["missing", "other"])
 def test_a_watch_whose_folder_lost_its_mark_goes_on_judging_and_copies_later(line, monkeypatch, now):  # noqa: F811
     api, project, run, share, *_ = line
@@ -227,6 +235,7 @@ def compared(project):
     copies.settle(project, retry=True, wait=None, join=True)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_copy_goes_back_for_a_pass_whose_model_files_change_again(sorted_pass, monkeypatch):  # noqa: F811
     api, project, run, _, _, _, path = sorted_pass
     original, held = weights(project).read_bytes(), path.parents[1] / copies.REVIEW / path.name
@@ -243,6 +252,7 @@ def test_no_copy_goes_back_for_a_pass_whose_model_files_change_again(sorted_pass
     assert path.exists() and not held.exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("way", ["a later pass", "a hold that ended"])
 def test_no_copy_goes_into_a_pass_folder_that_lost_its_mark(sorted_pass, monkeypatch, way):  # noqa: F811
     api, project, run, share, _, _, path = sorted_pass
@@ -286,6 +296,7 @@ def test_a_rename_into_the_pass_folder_that_nobody_asked_for_is_not_made(tmp_pat
     assert (tmp_path / copies.REVIEW / "a.png").exists() and not (tmp_path / copies.PASS).exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_question_of_one_move_is_gone_after_it(sorted_pass, monkeypatch):  # noqa: F811
     """It was asked of one folder and of what one pass rested on. The next move in the same thread has to set its own."""
     _, project, run, *_, path = sorted_pass

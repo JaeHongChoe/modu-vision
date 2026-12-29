@@ -86,7 +86,7 @@ def project(site, monkeypatch):
             imported(api, pid, per_label=per_label, offset=offset)
         v2 = next((site.data / "projects").glob(f"*-{pid}/v2"))
         with decision_records.connection(v2) as db:
-            decision_records.save(db, dict(decisionId=decision, time="2026-12-03T00:00:00Z", modelId="none"))
+            decision_records.save(db, dict(decisionId=decision, time="2026-12-03T00:00:00Z", modelId="none", source="run"))
         return pid
 
     return add
@@ -122,11 +122,14 @@ def prepare(site, archive, *options, **extra):
                     site.checkout / "deploy/teamctl", check=False, **extra)
 
 
+BEFORE, AFTER = "a" * 32 + "-1", "b" * 32 + "-1"   # decisions on photos of two inspections, none of a line
+
+
 def test_the_return_names_what_is_new_and_does_nothing_until_a_person_says_so(site, monkeypatch):
     add = project(site, monkeypatch)
-    pid = add(None, 0, 2, "before")
+    pid = add(None, 0, 2, BEFORE)
     long_ago(site)
-    add(pid, 100, 3, "after")
+    add(pid, 100, 3, AFTER)
     release, before = site.head(), content(site.data)
 
     runs = follow(site, steps=2)
@@ -144,7 +147,7 @@ def test_the_return_names_what_is_new_and_does_nothing_until_a_person_says_so(si
     assert content(kept) == before  # nothing of it was opened by the older release or changed by the return
     v2, = site.data.glob("projects/*/v2")
     with closing(sqlite3.connect(v2 / "line-decisions.sqlite")) as db:
-        assert db.execute("select id from decisions").fetchall() == [("before",)]
+        assert db.execute("select id from decisions").fetchall() == [(BEFORE,)]
     # The restored data belongs to the place where it lies now, and no trace of the place where it was unpacked is left.
     assert json.loads((site.data / team_restore.BINDING).read_text())["root"] == str(site.data)
     assert team_restore.inventory(site.data)[pid]["photos"] == 4
@@ -154,7 +157,8 @@ def test_the_return_names_what_is_new_and_does_nothing_until_a_person_says_so(si
     assert receipt["verified"] and receipt["photos"] == 4
 
 
-KEYS = """import sys; from pathlib import Path; from backend.api.v2 import line_keys
+KEYS = """from backend import release_gate; release_gate.LINE = True  # what an earlier release did
+import sys; from pathlib import Path; from backend.api.v2 import line_keys
 folder = Path(sys.argv[1]) / "projects"
 if sys.argv[2] == "issue": print(line_keys.issue(folder, "0123abcd", "admin", "라인 3")["id"])
 elif sys.argv[2] == "revoke": line_keys.revoke(folder, "0123abcd", sys.argv[3], "admin")
@@ -168,6 +172,7 @@ def line_key(site, *what):
 REVOKED = "라인 키 · 라인 3 · 폐기: 지금 예 → 되돌리면 아니요"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_key_revoked_after_the_backup_is_named_before_the_word_and_kept_in_the_record(site):
     key = line_key(site, "issue")
     long_ago(site)
@@ -187,6 +192,7 @@ def test_a_key_revoked_after_the_backup_is_named_before_the_word_and_kept_in_the
         assert db.execute("select revoked from keys").fetchall() == [(0,)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_key_revoked_after_the_list_was_read_is_asked_about_again(site):
     key = line_key(site, "issue")
     revoke = f'.team-backend/bin/python - "$MV_DATA" revoke {key} <<\'END\'\n{KEYS}END\n'

@@ -898,6 +898,11 @@ def _restore_archive(archive_path: Path, target_dir: Path, *, staging_dir: Path 
             total = sum(int(row["size"]) for row in rows)
             if total > MAX_TOTAL_BYTES or any(not _safe_member(name) for name in expected):
                 raise ArchiveError("Backup exceeds limits or contains an unsafe path")
+            from backend.line_records import CannotOpen, refuse_archive
+            try:
+                refuse_archive(source, archive_path.name)
+            except CannotOpen as exc:
+                raise ArchiveError(str(exc), 409) from exc
             old_project = Path(manifest["original_project_dir"])
             old_source = Path(manifest["original_source_dir"]) if manifest.get("original_source_dir") else None
             if (target_dir == old_project or target_dir.is_relative_to(old_project)

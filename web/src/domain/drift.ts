@@ -50,6 +50,8 @@ export interface VerdictMix {
 export interface WindowSummary {
   days: DriftDay[];
   volume: number;
+  /** 읽을 수 없는 판정 기록 수. 다른 숫자에는 들어 있지 않다. */
+  unreadable: number;
   /** 다른 운영 모델이 판정한 사진. 서버가 아직 세고 있으면 null이며 어느 수에도 들어가지 않는다. */
   otherModels: number | null;
   mix: VerdictMix;
@@ -166,6 +168,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   let sortedByPerson: number | null = 0;
   let classified = 0;
   let volume = 0;
+  let unreadable = 0;
   let otherModels: number | null = 0;
   let reviewed = 0;
   let passToFail = 0;
@@ -184,6 +187,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
     if (d.volume && d.sortedByPerson == null) sortedByPerson = null;
     else if (sortedByPerson != null) sortedByPerson += d.sortedByPerson ?? 0;
     volume += d.volume;
+    unreadable += d.unreadableRecords ?? 0;
     if (d.otherModels == null) otherModels = null;
     else if (otherModels != null) otherModels += d.otherModels;
     reviewed += d.reviewed;
@@ -211,6 +215,7 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   return {
     days,
     volume,
+    unreadable,
     otherModels,
     mix,
     sortingCount,

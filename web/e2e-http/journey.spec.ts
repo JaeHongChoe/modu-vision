@@ -687,9 +687,7 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   await answerNormal(page, '정상');
   await expect(select).toHaveValue('정상');
   await expect.poll(normalOf).toBe('정상');
-  await expect(
-    page.getByText('‘정상’이 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
-  ).toBeVisible();
+  await expect(page.getByText('‘정상’이 양품 이름표입니다.', { exact: true })).toBeVisible();
   await openFind(page);
   await expect(page.getByLabel('사진 이름 검색')).toHaveAttribute('placeholder', '사진 이름 일부');
   // 양품 이름표가 있으니 이름표에 의미 색이 적용된다
@@ -700,9 +698,7 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   // 다른 이름표로 바꾼다
   await select.selectOption('불량');
   await expect.poll(normalOf).toBe('불량');
-  await expect(
-    page.getByText('‘불량’이 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.'),
-  ).toBeVisible();
+  await expect(page.getByText('‘불량’이 양품 이름표입니다.', { exact: true })).toBeVisible();
   await expect(bin(page, '불량').locator('.tag.ok')).toBeVisible();
   await expect(bin(page, '정상').locator('.tag.bad')).toBeVisible();
 

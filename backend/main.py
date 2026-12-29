@@ -47,6 +47,7 @@ def _compat_httpx_init(self, *args, app=None, **kwargs):
     return _orig_httpx_init(self, *args, **kwargs)
 httpx.Client.__init__ = _compat_httpx_init
 
+from backend import line_records, release_gate
 from backend.api.routes_automation import router as automation_router
 from backend.automation.catalog import is_catalog_metadata
 from backend.product_version import VERSION
@@ -355,7 +356,10 @@ async def lifespan(app: FastAPI):
     from backend.server_lock import only_server
     with startup_admission():
         # A second server on the same projects folder must not get as far as recovering its work.
-        async with only_server(app.state.project_dir), _admitted_lifespan(app):yield
+        async with only_server(app.state.project_dir):
+            line_records.refuse(None, projects=app.state.project_dir)   # what came in since the application was made
+            line_records.remember(app.state.project_dir)
+            async with _admitted_lifespan(app):yield
 
 
 INSPECTION_SHUTDOWN_SECONDS = 5
@@ -391,7 +395,8 @@ async def _admitted_lifespan(app: FastAPI):
             drift_watch.dispatch(app).wait(drift_watch.START_WAIT)
             inspection.recover_watches(app)
             inspection_retention.start(app)
-            line_originals.start(app)
+            if release_gate.line():
+                line_originals.start(app)
             evaluation_newness.start_reader(app)
             upgrade_comparisons.start(app)
             from backend.api.v2 import server_care
@@ -489,6 +494,7 @@ def served_app(app: FastAPI):
 
 
 def create_app(project_dir: Optional[str] = None, shared_auth_dir: Optional[str] = None) -> FastAPI:
+    line_records.refuse(None, projects=project_dir or ROOT_DIR / "projects")
     from backend.engine.global_store_paths import startup_admission,validate_startup_scopes
     with startup_admission():
         validate_startup_scopes(project_dir or ROOT_DIR/'projects',shared_auth_dir)

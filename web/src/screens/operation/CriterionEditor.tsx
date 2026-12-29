@@ -9,7 +9,9 @@ import type {
   ReviewedCriterionChange,
 } from '../../api/generated';
 import { actionProblem, storageWarning } from '../../api/storageWarning';
+import { useRelease } from '../../api/release';
 import { Button } from '../../components/Button';
+import { PassNote } from '../../components/ReleaseNote';
 import { TypedConfirmDialog } from '../../components/Dialogs';
 import { recordedModelName } from '../../domain/modelNames';
 import { evidence as E } from '../../messages.evidence';
@@ -132,6 +134,7 @@ export function CriterionEditor({
   onCheck,
   children,
 }: Props) {
+  const { automaticPass } = useRelease();
   const admin = useCanAdminister();
   const cache = useQueryClient();
   const id = project.id;
@@ -484,7 +487,11 @@ export function CriterionEditor({
               </strong>
             </p>
             <p className="warn small">
-              {recheckModel ? M.draftPending : restoration ? M.enhancementScope : M.relaxHint}
+              {recheckModel
+                ? M.draftPending
+                : restoration
+                  ? M.enhancementScope
+                  : M.relaxHint(automaticPass)}
             </p>
             {plan.input.minimumDefects == null ? (
               <p>{M.existing(shownMinimum(input.reviewed))}</p>
@@ -508,9 +515,10 @@ export function CriterionEditor({
                 {M.reason} · <bdi>{plan.input.reason}</bdi>
               </p>
             )}
-            {!recheckModel && input.modelId && !restoration && (
-              <p className="small muted">{M.approvalHint}</p>
-            )}
+            {!recheckModel &&
+              input.modelId &&
+              !restoration &&
+              (automaticPass ? <p className="small muted">{M.approvalHint}</p> : <PassNote />)}
           </div>
         </TypedConfirmDialog>
       )}

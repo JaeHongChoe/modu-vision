@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { useApi, useCapabilities, type Project } from '../../api';
+import { useApi, useCapabilities, useRelease, type Project } from '../../api';
 import type { QueueItem } from '../../api/projectAccess';
 import { lineReview as M } from '../../messages.review';
 import { target } from '../access/TodayQueue';
@@ -12,7 +12,8 @@ export function useLineQueue(project: Project, focus?: string) {
   const navigate = useNavigate();
   const id = project.id;
   const canInspect = project.access?.actions.includes('inspect') ?? true;
-  const enabled = canInspect && Boolean(api?.linePhotoUrl && api.confirmLine);
+  const offered = useRelease().line;
+  const enabled = offered && canInspect && Boolean(api?.linePhotoUrl && api.confirmLine);
   const query = useQuery({
     queryKey: ['review-queue', id, 'line', focus ?? 'start'],
     queryFn: () => api!.queue(id, { kind: 'line', summary: true, focus }),

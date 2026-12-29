@@ -17,6 +17,8 @@ from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.tests.test_one_verdict_at_every_exit import reviewers, stored_evaluation_pass, team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def rows_of(text):
     return list(csv.DictReader(io.StringIO(text)))

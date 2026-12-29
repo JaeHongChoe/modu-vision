@@ -72,6 +72,8 @@ class DriftDay(BaseModel):
     verdictMix: dict[str, int]
     sortingCount: int = 0
     sortedByPerson: int = 0
+    unreadableRecords: int = Field(0, description="Ledger rows of this day that cannot be read, of any model. They are in no "
+                                                  "other number of the day.")
     reviewRate: float | None
     # False: automatic pass was closed all day, so every pass candidate went to a person. That share says nothing about the
     # model or the photos, and it is not compared with the allowance.
@@ -226,7 +228,7 @@ def _with_active_job(db, state):
     return state.extended(jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
 
 
-def day_rows(db, day, model, directory, modes, zone, checks=None, held=None):
+def day_rows(db, day, model, directory, modes, zone, checks=None, held=None, unread=None):
     """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
     pass that waits for its second person counts as a review, and as reviewed by nobody yet. A record that cannot be
     interpreted is named and left out (its pass is held at every exit), and the others are shown. ``held``: the passes that
@@ -234,12 +236,20 @@ def day_rows(db, day, model, directory, modes, zone, checks=None, held=None):
     checks = held.settings(checks or {}) if held else checks
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
-    # A row that is no record keeps the others from nobody: the operation status names it.
-    rows = [stored_values.record(json.loads(r[0])) for r in db.execute(
-        f"select body from mes.decisions where at>=? and at<? and case when {record_recovery.UNREADABLE} then 0 else "
+    # A row that is no record keeps the others from nobody. It is named once, and ``unread`` (a list) takes its identifier.
+    rows = []
+    for identifier, body in db.execute(
+        f"select id,case when not {record_recovery.UNREADABLE} then body end from mes.decisions where at>=? and at<? "
+        f"and case when {record_recovery.UNREADABLE} then 1 else "
         f"(json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) and coalesce(json_extract(body,'$.trial'),0)=0 "
         "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
-        (lower, upper, model))]
+        (lower, upper, model)):
+        if body is None:
+            decision_records.unreadable_record(identifier)
+            if unread is not None:
+                unread.append(identifier)
+        else:
+            rows.append(stored_values.record(json.loads(body)))
     shown = []
     for row in rows:
         if not stored_values.named(row) or stored_values.marks(row):
@@ -316,8 +326,10 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
         others = _other_models(db, today - timedelta(days=days - 1), today, model, zone)
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
-            rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held))
-            buckets.append(dict(day=day.isoformat(), otherModels=None if others is None else others[day],
+            unread = []
+            rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held, unread))
+            buckets.append(dict(day=day.isoformat(), unreadableRecords=len(unread),
+                                otherModels=None if others is None else others[day],
                                 **summarize(rows, baseline, limits)))
     return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model, since=_since(state, model, zone),
                 thresholds=limits.model_dump(), days=buckets)

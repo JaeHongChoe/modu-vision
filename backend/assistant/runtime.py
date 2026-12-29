@@ -313,7 +313,7 @@ WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니�
 WEBHOOK_DISABLED = "이 프로젝트의 통보(웹훅)는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
 DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 결정 기록을 다시 조회한 뒤 요청하십시오."
 WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
-WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
+WEBHOOK_MISSING = "먼저 프로젝트 설정에서 통보 주소와 서명 암호를 설정하십시오."
 GPU_CHANGED = "학습 GPU 설정이 바뀌어 저장하지 않았습니다. 관리 → GPU에서 현재 설정을 확인하십시오."
 GPU_CPU_ONLY = "이 서버는 CPU로 학습하므로 GPU 설정을 변경하지 않았습니다."
 GPU_UNAVAILABLE = "학습에 사용할 GPU를 확인할 수 없어 설정을 변경하지 않았습니다. 관리 → GPU에서 장치 상태와 번호를 확인하십시오."
@@ -719,6 +719,7 @@ class Runtime:
                 "detector",
                 "recognizer",
                 "recordedVerdict",
+                "notShown",
             ):
                 if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v):
                     out[k] = v

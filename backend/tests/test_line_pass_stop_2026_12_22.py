@@ -19,6 +19,8 @@ from backend.tests.test_line_answers_2026_12_22 import notices, outputs, receive
 from backend.tests.test_line_prerequisites_2026_12_22 import check, must, own_pass, recorded  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 RAISED = {"rule": ("passRuleRevision", "pass_rule_changed"), "good label": ("normalRevision", "normal_label_changed")}
 REASONS = {**{name: reason for name, (_, reason) in RAISED.items()}, "region": "inspection_region_changed",
            "another model": "model_not_designated", "designated again": "redesignation_confirmation_required",

@@ -232,7 +232,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     `${base}/models/${candidateId}/evaluation-charts`,
   );
   const criterion = preview!.sweep.find((step) => step.threshold === preview!.currentThreshold)!;
-  expect(candidate.metrics.val.missed).toBe(criterion.opened.missed);
+  expect(candidate.metrics.val.missed).toBe(criterion.passCandidateDefects);
   expect(misclassified).toBeGreaterThanOrEqual(candidate.metrics.val.missed);
   const firstRow = firstTable.locator('tbody tr').first();
   await expect(firstRow).toContainText('양품으로 본 불량');

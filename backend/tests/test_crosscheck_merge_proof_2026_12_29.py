@@ -292,6 +292,7 @@ def test_the_validation_miss_follows_the_pass_line(two, line):  # noqa: F811
     assert at(.6)["rule"] == "held"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_key_that_was_refused_stays_refused_after_the_label_is_gone(site, monkeypatch, line_passes):  # noqa: F811
     place = site(OLD)
     place.train()

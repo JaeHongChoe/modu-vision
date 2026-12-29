@@ -17,7 +17,8 @@ from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.whole_records import drawn
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 def test_detection_box_exactly_at_the_review_floor_goes_to_review():

@@ -2,13 +2,15 @@
 
 ``pass_stops.Stops`` says it of one photo, wherever that photo is shown. A sum, a filter and a work list cannot ask it of every
 photo of a project, so they ask here, of the ledger alone, and ALL OF THEM HERE: the summary of an inspection and its filter,
-the overview, 오늘, the work list, the search and the trends. The three conditions, in the order in which ``CONDITIONS`` names them:
+the overview, 오늘, the work list, the search and the trends. The four conditions, in the order in which ``CONDITIONS`` names them:
 
 - a reject that nobody can link to its photo (``mes.unlinked_words``): it holds every pass of the project;
 - the watch over changes (``pass_stops._change_watch``): it holds the passes the model gave, by what their photos' arrival
   kept (``drift_watch.intake``). A record that kept nothing of it is no pass;
 - what people say of the same picture elsewhere (``carried.standing``): a reject, a dispute, a reject in an inspection that was
-  deleted. It holds the model's passes and a person's own, also one given after that reject.
+  deleted. It holds the model's passes and a person's own, also one given after that reject;
+- this release (``release_gate.automatic_pass``): while it opens no automatic pass, every pass that an earlier one gave by the
+  model alone waits for a person (docs/rebuild/design-release-locks-2026-12-23.md, 3.3).
 
 The other stops of a model's pass (another operating model, a changed criterion, region or good label, other files) end the
 passes of a whole period at once and are no work for a person: such a photo is in no list, and its own page says who can pass it.
@@ -23,6 +25,7 @@ import os
 import time
 from typing import NamedTuple
 
+from backend import release_gate
 from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
 
 MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.trend_lookup where dirty=1)"
@@ -44,6 +47,7 @@ class Held:
     def __init__(self, project=None, state=None, db=None):
         self.project, self.persons, self.rejected = project, {}, {}
         self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
+        self.release = None   # the reason of this release, which holds what nothing else does
         if db is None or not db.execute("select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
             return
         state = state or {}
@@ -54,6 +58,7 @@ class Held:
             self.unlinked = bool(photos)
             self.exempt = photos.pop() if len(photos) == 1 else ""   # it says nothing against itself
         self.watch = _Watch(project, state)
+        self.release = None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
         if self.ready:
             self.closed = self.watch.keys(db)
         self._by_picture(db, state)
@@ -122,7 +127,8 @@ class Held:
             row, (run, _, pid) = record_recovery.readable(body), identifier.rpartition("-")
             if row is None or row.get("trial") or run in self.deleted or not pid.isdecimal() or not _models_own(row):
                 continue
-            reason = self.record(row) or row.get("pixels") and (against(row["pixels"], (run, int(pid)), False) or [None])[0]
+            reason = self._outside(identifier, *_arrival(row)) or row.get("pixels") and (
+                against(row["pixels"], (run, int(pid)), False) or [None])[0] or self.release
             if reason:
                 self.rejected[identifier] = Hold(reason)
 
@@ -133,10 +139,14 @@ class Held:
             return "select null as id,null as reason where 0", ()
         column = "+w.basis" if few or self.unlinked else "w.basis"
         whose, said = f"{column} in ({','.join('?' * len(self.closed))})", list(self.closed)
-        reason = f"case w.basis{' when ? then ?' * len(self.closed)} end" if self.closed else "null"
+        last = f"'{self.release}'" if self.release else "null"
+        reason = f"case w.basis{' when ? then ?' * len(self.closed)} else {last} end" if self.closed else last
         named = [value for pair in self.closed.items() for value in pair]
+        if self.release:
+            whose, said = "1", []
         if self.unlinked:   # it holds every pass but the one it may be about
-            whose, said = f"(w.id is not ? or {whose})", [self.exempt, *said]
+            if not self.release:
+                whose, said = f"(w.id is not ? or {whose})", [self.exempt, *said]
             reason, named = f"case when w.id is not ? then '{record_recovery.UNLINKED}' else {reason} end", [self.exempt, *named]
         return f"select w.id,{reason} as reason from mes.trend_waiting w where {MODEL} and {whose} and {where}", (*named, *said, *args)
 
@@ -151,20 +161,26 @@ class Held:
     @property
     def together(self):
         """Is there a hold over many of the model's passes at once?"""
-        return self.ready and bool(self.unlinked or self.closed)
+        return self.ready and bool(self.unlinked or self.closed or self.release)
 
     def photo(self, identifier, model, known, intake):
         """The reason for this pass of the model, whose record is at hand (``known``: it keeps what it was judged by). None:
         nothing here holds it."""
+        rejected = self.rejected[identifier].reason if identifier in self.rejected else None
+        return self._outside(identifier, model, known, intake) or rejected or self.release
+
+    def _outside(self, identifier, model, known, intake):
         if self.unlinked and identifier != self.exempt:
             return record_recovery.UNLINKED
-        if self.watch and (reason := self.watch.reason(model, known, intake)):
-            return reason
-        return self.rejected[identifier].reason if identifier in self.rejected else None
+        return self.watch.reason(model, known, intake) if self.watch else None
+
+    def first(self, identifier, reason):
+        """``reason``: of the passes that are held together. What was said of the picture goes before that of the release."""
+        return self.rejected[identifier].reason if reason == self.release and identifier in self.rejected else reason
 
     def record(self, row):
         """``photo`` for a stored record that says pass: only a pass the model gave alone is asked about."""
-        return None if not _models_own(row) else self.photo(row.get("decisionId"), row.get("modelId"), isinstance(row.get("passBasis"), dict), row.get("intake"))
+        return None if not _models_own(row) else self.photo(row.get("decisionId"), *_arrival(row))
 
     def of(self, run, *, ledger=None):
         """``{photo: Hold}`` of one inspection."""
@@ -172,7 +188,7 @@ class Held:
         if self.together:
             query, args = self.model("w.id>=? and w.id<?", record_recovery.keys(run), few=True)
             with opened(self.project, ledger) as db:
-                found.update((int(identifier.rpartition("-")[2]), Hold(reason)) for identifier, reason in db.execute(query, args))
+                found.update((int(identifier.rpartition("-")[2]), Hold(self.first(identifier, reason))) for identifier, reason in db.execute(query, args))
         return found
 
     def number(self, run, db):
@@ -193,6 +209,11 @@ class Held:
     def settings(self, state):
         """``state`` for a sum that asks ``decision_records.held_by_answer`` of the passes people gave."""
         return store.copied(state, **{review_claims.HELD_PASSES: {key: hold.reason for key, hold in self.persons.items()}}) if self.persons else state
+
+
+def _arrival(row):
+    """Of a stored record, what the watch over changes is asked with (``Held.photo``)."""
+    return row.get("modelId"), isinstance(row.get("passBasis"), dict), row.get("intake")
 
 
 def _models_own(row):
@@ -292,7 +313,8 @@ TAIL = 200   # so many of them are read at a time
 def waiting_models(project, held, *, grouped=False, only=None, without=()):
     """The model's passes that wait because of this, for the work list: ``(record, reason, number)``. ``grouped``: one of each
     inspection, with the number of its photos that can be opened (``_photos``), for a list that shows sums; else every one, in
-    the order of the records and read in parts. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
+    the order of the records and read in parts. While this release holds them all, the oldest come first: their parts may have
+    left long ago. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
     if not held.rejected and not held.together:
         return
     asked = held.rejected.keys() if only is None else only
@@ -302,7 +324,7 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
     if only is not None:
         for identifier in only:
             if identifier in among or identifier in held.rejected:
-                yield identifier, among.get(identifier) or held.rejected[identifier].reason, 1
+                yield identifier, held.first(identifier, among.get(identifier) or held.rejected[identifier].reason), 1
         return
     alone = sorted(identifier for identifier in held.rejected if identifier not in among and identifier not in without)
     if grouped:
@@ -323,7 +345,8 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                                               (*args, folder.last, json.dumps(sorted(folder.gone))), few=True)
                     number, = db.execute(f"select count(*) from ({query})", given).fetchone()
                 if number:
-                    runs[run] = [*db.execute(f"{query} order by w.id limit 1", given).fetchone(), number]
+                    order = "w.at,w.id" if held.release else "w.id"
+                    runs[run] = [*db.execute(f"{query} order by {order} limit 1", given).fetchone(), number]
         tops = Counter()
         for identifier in alone:
             run, _, pid = identifier.rpartition("-")
@@ -332,18 +355,31 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
             run, _, pid = identifier.rpartition("-")
             if not (folder := _photos(project, run, tops[run])) or int(pid) <= folder.last and int(pid) not in folder.gone:
                 runs.setdefault(run, [identifier, held.rejected[identifier].reason, 0])[2] += 1
-        yield from (tuple(row) for _, row in sorted(runs.items()))
+        found = [row for _, row in sorted(runs.items())]
+        if held.release:
+            with opened(project) as db:
+                times = dict(db.execute("select id,at from mes.trend_waiting where id in (select value from json_each(?))",
+                                        (json.dumps([identifier for identifier, *_ in found]),)))
+            found.sort(key=lambda row: times.get(row[0]) or "")
+        yield from map(tuple, found)
         return
     yield from ((identifier, held.rejected[identifier].reason, 1) for identifier in alone)
-    last = ""
+    last, moment = "", ""
     while held.together:
         with opened(project) as db:
-            query, args = held.model("w.id>?", (last,))
-            rows = db.execute(f"{query} order by w.id limit {TAIL}", args).fetchall()
-        yield from ((identifier, reason, 1) for identifier, reason in rows if identifier not in without)
+            where, order = ("(w.at,w.id)>(?,?)", "w.at,w.id") if held.release else ("w.id>?", "w.id")
+            query, args = held.model(where, (moment, last) if held.release else (last,))
+            rows = db.execute(f"{query} order by {order} limit {TAIL}", args).fetchall()
+            if held.release and rows:
+                moment, = db.execute("select at from mes.trend_waiting where id=?", (rows[-1][0],)).fetchone()
+        yield from ((identifier, held.first(identifier, reason), 1) for identifier, reason in rows if identifier not in without)
         if len(rows) < TAIL:
-            return
+            break
         last = rows[-1][0]
+    if held.release and held.together:   # a record without a time has no place in that order
+        with opened(project) as db:
+            rows = db.execute(*held.model("w.at is null")).fetchall()
+        yield from ((identifier, held.first(identifier, reason), 1) for identifier, reason in rows if identifier not in without)
 
 
 class _Folder(NamedTuple):

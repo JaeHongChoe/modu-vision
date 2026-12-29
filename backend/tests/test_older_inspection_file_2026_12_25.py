@@ -214,6 +214,7 @@ def older(plant, monkeypatch):  # noqa: F811
 
 # ------------------------------------------------------------------ a person's reject
 
+@pytest.mark.usefixtures("opened_release")
 @both_ways
 @pytest.mark.parametrize("completed", (False, True), ids=("running", "completed"))
 def test_a_folder_inspection_keeps_the_reject(older, completed, how):
@@ -232,6 +233,7 @@ def test_a_folder_inspection_keeps_the_reject(older, completed, how):
     older.once_more()
 
 
+@pytest.mark.usefixtures("opened_release")
 @both_ways
 def test_a_live_inspection_keeps_the_reject_of_a_photo_it_judges_again(older, how):
     older.live(admitted=True)
@@ -248,6 +250,7 @@ def test_a_live_inspection_keeps_the_reject_of_a_photo_it_judges_again(older, ho
 
 # ------------------------------------------------------------------ the number of a new photo
 
+@pytest.mark.usefixtures("opened_release")
 @both_ways
 @pytest.mark.parametrize("same", (True, False), ids=("its picture still lies in the folder", "another picture comes"))
 def test_a_new_photo_gets_no_number_that_the_record_knows(older, same, how):
@@ -319,6 +322,7 @@ def a_record_that_is_gone(older):
     lose(older.part.project, older.name + "-2")
 
 
+@pytest.mark.usefixtures("opened_release")
 @both_ways
 @pytest.mark.parametrize("word, after", (
     (an_undo, REVIEW), (a_dispute, REVIEW), (a_pass_that_waits, REVIEW), (a_reject_without_its_history, REJECT),
@@ -336,6 +340,7 @@ def test_what_the_record_knows_is_not_passed_by_the_word_of_the_model(older, wor
     older.once_more()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_of_another_picture_gives_nothing_and_the_photo_waits(older):
     older.folder()
     answer(older.client, older.run, "NG", 2).raise_for_status()
@@ -353,6 +358,7 @@ def test_a_record_of_another_picture_gives_nothing_and_the_photo_waits(older):
 
 # ------------------------------------------------------------------ the stop of a live inspection
 
+@pytest.mark.usefixtures("opened_release")
 @both_ways
 def test_the_stop_keeps_the_reject_of_a_photo_that_was_not_judged(older, how):
     older.live(admitted=True)
@@ -381,6 +387,7 @@ def answer_region(client, older, decision, index=0, evidence=None):
     return client.put(f"{older.run}/photos/2/regions/{index}/decision", json=dict(evidenceHash=evidence, decision=decision))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("then", ("OK", "NG", "the other region"))
 def test_a_confirmed_defect_is_not_lost_when_the_next_person_acts_on_the_older_file(older, monkeypatch, then):
     """The answer is the first thing that meets the older file: no round of the loop and no look at a page came before."""
@@ -440,6 +447,7 @@ def test_every_answer_of_an_inspection_in_step_goes_through(older):
 
 # ------------------------------------------------------------------ the restore command
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("rejected", (True, False), ids=("reject before the backup", "reject after the backup"))
 def test_a_restored_backup_says_what_it_held(older, monkeypatch, tmp_path_factory, rejected):
     """The backup holds the file and the record of one moment, so neither knows more than the other."""
@@ -484,6 +492,7 @@ def test_a_restored_backup_says_what_it_held(older, monkeypatch, tmp_path_factor
 
 # ------------------------------------------------------------------ an inspection in step
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_inspection_in_step_is_what_it_was(older, monkeypatch):
     """Nothing is asked of the record beyond one look per photo, and the numbers follow one another."""
     looked, caught = [], []

@@ -69,6 +69,7 @@ def pytest_runtest_logfinish():
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     """Restore the session stores before fixtures; their per-case monkeypatches still take precedence."""
+    begin_as_shipped()
     for name, value in _SESSION_STORE_ENV.items():
         if value is None:
             os.environ.pop(name, None)
@@ -124,6 +125,49 @@ def real_watch():
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+SHIPPED = '--shipped-release'
+_shipped = {}
+
+
+def begin_as_shipped():
+    """Every test begins on the values of backend/release_gate.py as they ship. A test that opens them (``opened_release``) and
+    closes them itself with ``monkeypatch`` leaves them open: that one is undone last, and puts back what it had found. Each
+    later test of the process would run opened then, and could not fail for the lock."""
+    from backend import release_gate
+
+    if not _shipped:
+        _shipped.update(LINE=release_gate.LINE, AUTOMATIC_PASS=release_gate.AUTOMATIC_PASS)
+    for name, value in _shipped.items():
+        setattr(release_gate, name, value)
+
+
+def pytest_addoption(parser):
+    parser.addoption(SHIPPED, action='store_true', default=False, help=(
+        'the fixture opened_release opens nothing: every test meets the values this release ships with'))
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _release_mode_on_record(request, record_testsuite_property):
+    """Which of the two ways this run (this shard) went, in its result file."""
+    record_testsuite_property('release_values', 'shipped' if request.config.getoption(SHIPPED) else 'opened by name')
+
+
+@pytest.fixture
+def opened_release(request):
+    """Both values of backend/release_gate.py open for one test, for what this release ships closed and a later one
+    opens: a pass by the model alone, an answer to the line. Never on by itself: a test (or a file, with
+    ``pytestmark = pytest.mark.usefixtures("opened_release")``) names it. A child process does not inherit it."""
+    if request.config.getoption(SHIPPED):
+        yield
+        return
+    from backend import release_gate
+
+    with pytest.MonkeyPatch.context() as values:
+        values.setattr(release_gate, 'LINE', True)
+        values.setattr(release_gate, 'AUTOMATIC_PASS', True)
+        yield
 
 
 def pytest_configure(config):

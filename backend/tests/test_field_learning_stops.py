@@ -92,6 +92,7 @@ def test_a_reject_of_the_same_picture_before_the_lock_refuses_a_persons_pass(pat
     assert carried.idle(30)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("path", EXITS)
 def test_a_stop_that_begins_before_the_lock_refuses_a_line_pass(path, team, monkeypatch, later_condition):  # noqa: F811
     line = Line(team, monkeypatch)
@@ -263,6 +264,7 @@ def test_a_second_person_is_not_told_that_a_first_opinion_waits(reviewers, monke
     assert hidden["reason"] == "waits" and hidden["decisionId"] == case.id and "한 사람" not in hidden["message"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_that_cannot_be_read_waits_by_name_and_the_others_answer(team, monkeypatch):  # noqa: F811
     line = Line(team, monkeypatch)
     good, bad, third = (line.confirmed(png(n), word, partId=str(n)) for n, word in ((1, "OK"), (2, "NG"), (3, "NG")))
@@ -291,6 +293,7 @@ def same_photo_twice(line):
     return first["decisionId"], second["decisionId"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_whose_text_is_no_utf8_stops_no_list_of_line_photos(team, monkeypatch):  # noqa: F811
     """The index names it beside the other record of the same photo, and the ledger is read on a connection of its own."""
     line = Line(team, monkeypatch)
@@ -317,6 +320,7 @@ def spoiled(project, identifier):
     return sound
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_whose_part_nobody_can_interpret_is_no_photo_without_a_part(team, monkeypatch):  # noqa: F811
     line = Line(team, monkeypatch)
     first, second = same_photo_twice(line)
@@ -332,6 +336,7 @@ def test_a_record_whose_part_nobody_can_interpret_is_no_photo_without_a_part(tea
         assert refused.json()["details"] == {"staleDecisionId": second}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_that_is_damaged_before_the_lock_is_no_example(team, monkeypatch):  # noqa: F811
     line = Line(team, monkeypatch)
     did = line.confirmed(png(1), "NG", partId="a")["decisionId"]
@@ -422,6 +427,7 @@ def test_a_frozen_pass_that_its_record_supports_no_longer_is_no_truth(held, revi
     assert kept_truth(case) == REVIEW
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_that_its_record_does_not_support_is_not_listed_as_decided(team, monkeypatch):  # noqa: F811
     line = Line(team, monkeypatch)
     first, second = (line.confirmed(png(number), "OK", partId=part)["decisionId"] for number, part in ((1, "a"), (2, "b")))
@@ -506,6 +512,7 @@ def test_a_reject_during_the_comparison_leaves_no_report(reviewers, monkeypatch)
     assert compare(case).raise_for_status().json()["items"][0]["truth"] == "NG"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_frozen_line_pass_is_worth_what_its_record_reads_now(team, monkeypatch):  # noqa: F811
     line = Line(team, monkeypatch)
     item = line.confirmed(png(1), "OK", partId="a")

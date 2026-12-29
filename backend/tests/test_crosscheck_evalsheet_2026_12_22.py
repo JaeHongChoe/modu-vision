@@ -201,6 +201,7 @@ def test_missed_repeat_cannot_be_filtered_out(item):
     check(result["conclusion"], "hold")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_training_photo_still_waits_for_a_person(item):
     ready(item)
     item.add(None, photoHash=TRAINED)
@@ -217,6 +218,7 @@ def test_newly_passed_known_defect(item):
     check((result["misses"]["elsewhere"], result["conclusion"]), (1, "hold"))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("prepare,shade", [(_detection, 11), (_segmentation, 12)], ids=["detection", "segmentation"])
 def test_line_spatial_candidate(server, monkeypatch, tmp_path, prepare, shade):
     from backend.engine import segmentation_runtime
@@ -280,6 +282,7 @@ def test_criterion_round_trip(item, change):
     check(new["misses"]["defectiveParts"], 0)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_restore_of_older_backup(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from backend.main import create_app
@@ -348,6 +351,7 @@ def test_unresolved_risk_outside_period(item, last):
     check(current["conclusion"], "hold")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_waiting_line_pass_reads_like_a_record_nobody_judged(item):
     ready(item)
     row, = item.add(None, candidate=True, name="held.png")

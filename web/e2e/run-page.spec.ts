@@ -765,7 +765,9 @@ for (const open of [false, true])
         return under;
       });
     expect(await covered()).toEqual([]);
-    await expect(page.locator('.review .held-note').first()).toContainText('자동 합격 보류 중');
+    await expect(page.locator('.review .held-note').first()).toContainText(
+      '이번 버전은 자동 합격을 열지 않습니다.',
+    );
     await page.locator('.review').getByText('근거 보기').first().click({ trial: true });
     // 확정 단추는 안내가 있어도 첫 화면에 다 보인다.
     for (const name of ['합격으로 확정', '불합격으로 확정'])

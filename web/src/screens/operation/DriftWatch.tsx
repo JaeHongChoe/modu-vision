@@ -2,11 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type Project } from '../../api';
+import { useRelease } from '../../api/release';
 import type { DriftWatch, WatchSettings } from '../../api/generated';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Segmented } from '../../components/Segmented';
+import { PassNote } from '../../components/ReleaseNote';
 import { Pill } from '../../components/Tag';
 import { formatDateTime } from '../../domain/format';
 import {
@@ -103,6 +105,8 @@ function WatchBody({ project, w, out }: { project: Project; w: DriftWatch; out: 
   const action = nextAction(w, out.length > 0);
   const rejected = rejectedDay(w);
   const said = rejected ?? headline(w, sentence);
+  const { automaticPass } = useRelease();
+  const earning = earningSentences(w);
   const quiet = ['normal', 'collecting', 'incomplete'].includes(w.state);
   const shown = rejected ? 'incomplete' : out.length && quiet ? 'out' : w.state;
   const tone = TONE[shown as keyof typeof TONE];
@@ -119,11 +123,14 @@ function WatchBody({ project, w, out }: { project: Project; w: DriftWatch; out: 
           {issue === 'unscored' ? M.issues.unscored(w.unscored ?? 0) : M.issues[issue]}
         </p>
       ))}
-      {earningSentences(w).map((line) => (
+      {earning.map((line) => (
         <p key={line} className="small">
           {line}
         </p>
       ))}
+      {automaticPass
+        ? earning.length > 0 && <p className="small">{M.earning.people}</p>
+        : (earning.length > 0 || !!w.hold || w.state === 'held') && <PassNote />}
       {w.hold?.cause === 'number' && <p className="small">{M.numberLost}</p>}
       {(w.hold?.inputs ?? []).length > 0 ? (
         <p className="small">

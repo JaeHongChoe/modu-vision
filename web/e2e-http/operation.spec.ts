@@ -754,8 +754,8 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   const dialog = page.getByRole('alertdialog');
   const verdict = dialog.locator('.dd-verdict');
   await expect(dialog).toContainText('재검 예상량을 계산하지 못했습니다');
-  await expect(verdict).toContainText('다시 지정한 뒤 새 부품의 양품·불량 판정을 확인');
-  await expect(verdict).toContainText('불량을 놓치지 않으면서 놓침 상한이 목표 이내');
+  await expect(verdict).toContainText('다시 지정한 뒤 확인한 새 부품만으로는');
+  await expect(verdict).toContainText('자동 합격을 보류합니다');
   await expect(verdict).not.toContainText('평가에서 놓친 불량이 없습니다');
   const failures = dialog.getByRole('cell', { name: '검사 영역 확인 실패' });
   await expect(failures).toHaveCount(2);
@@ -766,7 +766,7 @@ test('운영 모델 되돌리기에서 예상량을 못 받아도 현장 재확�
   await expect(dialog.getByTestId('designation-daily')).toContainText('운영 검사 예상');
   await expect(dialog).not.toContainText('사진이나 이름표 구성이 다릅니다.');
   await expect(dialog).not.toContainText('재검 예상량을 계산하지 못했습니다');
-  await expect(verdict).toContainText('새 부품의 양품·불량 판정을 확인');
+  await expect(verdict).toContainText('다시 지정한 뒤 확인한 새 부품만으로는');
   await dialog.getByRole('button', { name: '취소' }).click();
   const activeOnly = `**/models/${second}/routing-forecast`;
   await page.route(activeOnly, (route) => route.abort('connectionreset'));

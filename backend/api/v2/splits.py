@@ -23,8 +23,12 @@ from collections import defaultdict
 
 from pydantic import BaseModel
 
+from backend import release_gate
+
 from .duplicate_labels import picture
 from .errors import ApiV2Error
+from . import release_answers
+from .release_answers import NotShown
 
 SPLITS = ("train", "val", "test")
 SEED = 42
@@ -426,7 +430,7 @@ class HeldOutOutlook(BaseModel):
     """Before the first training: whether the test part can hold the defects automatic pass asks for (``held_out_outlook``)."""
     defects: int
     """Defect photos a training would use now."""
-    minimum: int
+    minimum: int | None = None
     """Test defects the stored-evaluation condition needs in this project."""
     need: int | None = None
     """Defect photos the project needs in all for ``minimum`` of them to be test photos at the present shares. The
@@ -442,6 +446,8 @@ class HeldOutOutlook(BaseModel):
     notice: str | None = None
     """Once the shares are fixed and the parts of ``now`` are short of ``minimum``: the same sentences the pass condition shows
     (``designation.test_defects_missing``), with the number the coming training would have."""
+    notShown: NotShown | None = None
+    """Set while this release opens no automatic pass: ``minimum``, ``need`` and ``enough`` are None then."""
 
 
 def held_out_outlook(task, state, *, sample=None):
@@ -489,10 +495,15 @@ def held_out_outlook(task, state, *, sample=None):
             side = "test" if "test" in assigned.values() else "val"
             bad = now.testDefects if side == "test" else now.validationDefects
             sample.update(split=side, defects=bad, good=sum(s == side for s in assigned.values()) - bad)
-    minimum = designation.minimum_defects(state)
+    minimum = None if release_answers.closed() else designation.minimum_defects(state)
     changeable = not any(job["kind"] == "training" and job_model_kind(job) == "inspection"
                          for job in state.get("jobs", {}).values())
     out = HeldOutOutlook(defects=len(defective), minimum=minimum, changeable=changeable, now=now)
+    if minimum is None:
+        # How many defects a pass would ask for, and which shares would hold them, is of no use to anybody here. What the
+        # coming training gets is.
+        out.notShown = release_gate.AUTOMATIC_PASS_CODE
+        return out
     if not changeable:
         # The evidence counts parts (``evidence_units``).
         parts = sum(any(pid in defective and assigned.get(pid) == "test" for pid in ids) for ids in groups)

@@ -151,6 +151,7 @@ def test_designating_other_bytes_records_them_and_keeps_passes_on_hold(server, o
     assert entry["filesChanged"] and designation.reentry_at(state, model_id) == datetime.fromisoformat(entry["at"]).timestamp()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_decision_is_stored_with_the_model_that_judged_it(server, operating):
     """A resend, a notice and an export ask with these values (pass_stop), never with those of a later moment."""
     import io

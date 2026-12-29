@@ -118,6 +118,7 @@ def test_counts_after_a_restore_and_withdrawal(plant):  # noqa: F811
     compare_count(plant, "withdrawn")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_objection_and_an_earlier_photo(plant):  # noqa: F811
     percent(plant.manager, plant.base, 0)
     plant.dots = iter([0])
@@ -192,6 +193,7 @@ def test_pending_copies_after_upgrade(server, monkeypatch, reversed_source):  # 
     assert all(photo(api, run)["decision"] != "OK" for run in copies)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_comparison_that_stops_before_the_last_count(plant, request, monkeypatch):  # noqa: F811
     counts_as_evidence(plant)
     run = inspected(plant, ("first", "OK"))

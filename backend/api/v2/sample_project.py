@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from PIL import Image
 from pydantic import BaseModel
 
+from backend import release_gate
 from backend.api.routes_project import _load_project_unfenced, _write_json
 from backend.assistant.catalogue import policy
 from . import duplicate_labels, import_files, model_manifests, response_models, routes, store
@@ -31,7 +32,18 @@ class SampleDetails(BaseModel):
     labels: dict[str, int]
 
 
+class Offered(BaseModel):
+    """Whether this release opens a part of the product (``backend/release_gate.py``)."""
+    offered: bool
+    message: str | None = None
+    """The sentence of the release for a part that it does not open. Absent where the part is open."""
+
+
 class SampleCapabilities(BaseModel):
+    line: Offered
+    """The requests of a line. A page that has no answer to this, or a failed one, takes it as not offered."""
+    automaticPass: Offered
+    """A pass that rests on the model alone. The same: no answer means not offered."""
     unavailableTasks: dict[str, str] = {}
     sampleProject: bool
     sampleProjectDetails: SampleDetails | None = None
@@ -54,11 +66,15 @@ def v2_capabilities() -> SampleCapabilities:
     from .task_availability import unavailable_reason
     unavailable = {task: reason for task in ("text_reading", "image_enhancement", "anomaly")
                    if (reason := unavailable_reason(task))}
+    line, passes = release_gate.line(), release_gate.automatic_pass()
+    parts = dict(unavailableTasks=unavailable,
+                 line=Offered(offered=line, message=None if line else release_gate.LINE_MESSAGE),
+                 automaticPass=Offered(offered=passes, message=None if passes else release_gate.AUTOMATIC_PASS_MESSAGE))
     files = sample_files()
     if not available(files):
-        return SampleCapabilities(sampleProject=False, unavailableTasks=unavailable)
+        return SampleCapabilities(sampleProject=False, **parts)
     labels = {label: len(photos) for label, photos in files.items()}
-    return SampleCapabilities(sampleProject=True, unavailableTasks=unavailable, sampleProjectDetails=SampleDetails(
+    return SampleCapabilities(sampleProject=True, **parts, sampleProjectDetails=SampleDetails(
         photos=sum(labels.values()), labels=labels,
     ))
 

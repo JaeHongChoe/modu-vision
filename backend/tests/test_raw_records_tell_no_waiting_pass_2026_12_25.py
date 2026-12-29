@@ -11,6 +11,8 @@ from backend.tests.test_line_originals import fresh, line  # noqa: F401  (fixtur
 from backend.tests.test_open_totals_2026_12_23 import three  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 KEYS = ("humanVerdict", "carriedDecision", "initialVerdict")
 MISSING = object()
 

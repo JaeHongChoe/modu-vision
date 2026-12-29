@@ -18,14 +18,19 @@ from backend.tests.test_review_claude_guard_2026_12_22 import RUN_QUERIES
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 # Identifiers, digests and times are of the one project or the other. A number of ten digits is a time, or a cursor of one.
-OWN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|(?<![0-9a-zA-Z])(?=[0-9a-f]*\d)[0-9a-f]{8,}(?![0-9a-zA-Z])"
-                 r"|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::[\d.]+)?(?:Z|[+-]\d\d:\d\d)?|\b1[789]\d{8,}(?:\.\d+)?")
+OWN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|(?<![0-9a-zA-Z])1[789]\d{8,}(?:\.\d+)?(?![0-9a-zA-Z])|(?<![0-9a-zA-Z])(?=[0-9a-f]*\d)[0-9a-f]{8,}(?![0-9a-zA-Z])"
+                 r"|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::[\d.]+)?(?:Z|[+-]\d\d:\d\d)?")
 # What counts the changes of a whole inspection, project or ledger, whoever made them and whatever they were: a new photo or a
 # new setting moves it too. How long something took, and the free space of the disk.
 MOVES = re.compile(r"\.(decisionVersion|secondCheckVersion|stateRevision|processingMs|meanMs|medianMs|p95Ms|freeBytes|usedBytes|bytes"
                    r"|pace|ledgerVersion)(\b|\.)")
 # Neither project has a door of its own here: they name both.
 SHARED = ("/api/v2/home", "/api/v2/projects")
+# Names of the two projects that stand in no sentence of the product, of one length.
+NAMES = "큐브갑", "큐브을"
+# The one exception: who may be the second person gets no map of where the model looked while a pass waits. That is an older
+# decision and stands in the manual with its limit (``docs/manual/where-the-model-looked.md``, 두 사람 확인 중의 지도).
+MAP = re.compile(r"/photos(\?.*)? \S*explanationUrl$|/photos/1/explanation(\?\S*)? ")
 FILES = (("get", "/inspections/{jid}/results.csv"), ("post", "/inspections/{jid}/reports"), ("post", "/models/model/reports"))
 
 
@@ -70,7 +75,7 @@ def told(app, api, base, name, runs):
 def apart(one, other):
     return [(door, place, one.get(door, {}).get(place), other.get(door, {}).get(place)) for door in sorted({*one, *other})
             for place in sorted({*one.get(door, {}), *other.get(door, {})})
-            if one.get(door, {}).get(place) != other.get(door, {}).get(place)]
+            if one.get(door, {}).get(place) != other.get(door, {}).get(place) and not MAP.search(f"{door} {place}")]
 
 
 STEPS = {"passed": ([], ["OK"]), "passed again": (["OK", None], ["OK", None, "OK"]),
@@ -81,7 +86,7 @@ STEPS = {"passed": ([], ["OK"]), "passed again": (["OK", None], ["OK", None, "OK
 def test_a_pass_that_waits_reads_as_a_photo_nobody_decided_through_every_door(team, monkeypatch, case):
     app, api = team
     seen = []
-    for name, steps in zip(("가", "나"), STEPS[case]):
+    for name, steps in zip(NAMES, STEPS[case]):
         base, run, summary = project(app, api, monkeypatch, name)
         act(api, run, summary, steps)
         api.headers.update(login(api, "member"))
@@ -98,7 +103,7 @@ def test_the_second_person_sends_back_what_they_were_shown(team, monkeypatch, ca
     """Their number is compared with the one they were shown: the photo's own is refused, as it is on an undecided photo."""
     app, api = team
     answers = []
-    for name, steps in zip(("가", "나"), STEPS[case]):
+    for name, steps in zip(NAMES, STEPS[case]):
         base, run, summary = project(app, api, monkeypatch, name)
         act(api, run, summary, steps)
         api.headers.update(login(api, "member"))
@@ -122,7 +127,8 @@ def test_the_second_person_sends_back_what_they_were_shown(team, monkeypatch, ca
         decide(api, run, summary, 1, "OK", shown, visibleMs=900).raise_for_status()
         api.headers.update(login(api, "admin"))
         assert api.get(run).json()["counts"] == ({"REVIEW": 1} if len(steps) in (0, 2) and steps[-1:] != ["OK"] else {"OK": 1})
-    assert answers[0] == answers[1] and answers[0][0] == (2 if case == "passed again" else 0)
+    assert answers[0] == answers[1], "\n".join(f"{one}\n{other}\n" for one, other in zip(*(a[1] for a in answers)) if one != other)
+    assert answers[0][0] == (2 if case == "passed again" else 0)
 
 
 def test_the_second_person_disagrees_with_the_number_they_were_shown(team, monkeypatch):
@@ -206,7 +212,7 @@ def reason_model(name):
 def test_a_later_inspection_reads_as_if_nobody_had_decided_the_earlier_one(team, monkeypatch, model):
     app, api = team
     seen = []
-    for name, steps in (("가", []), ("나", ["OK"])):
+    for name, steps in zip(NAMES, ([], ["OK"])):
         base, run, summary = project(app, api, monkeypatch, name, model=model)
         act(api, run, summary, steps)
         again = later(api, base, monkeypatch, model)
@@ -221,6 +227,7 @@ def test_a_later_inspection_reads_as_if_nobody_had_decided_the_earlier_one(team,
     assert not (left := apart(*seen)), "\n".join(map(str, left[:40]))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("first", ["OK", "NG"])
 @pytest.mark.parametrize("photo", ["pass", "reject"])
 def test_no_door_says_that_an_earlier_decision_waits(team, monkeypatch, first, photo):
@@ -230,6 +237,13 @@ def test_no_door_says_that_an_earlier_decision_waits(team, monkeypatch, first, p
     model = lambda name: dict(prediction="OK" if photo == "pass" else "NG", confidence=.99,  # noqa: E731
                               verdict="OK" if photo == "pass" else "NG")
     app, api = team
+    # What the photo says where nobody decided the earlier one. Both have to be equal, whatever the word is.
+    base, _, _ = project(app, api, monkeypatch, "미판정")
+    alike = later(api, base, monkeypatch, model)
+    api.headers.update(login(api, "member"))
+    plain, = api.get(alike + "/photos").json()["items"]
+    recorded, = [r for r in api.get(base + "/decisions").json()["items"] if r["decisionId"] == f"{alike.rsplit('/', 1)[1]}-1"]
+    assert plain["verdict"] == "REVIEW" and not plain["needsReview"], plain
     base, run, summary = project(app, api, monkeypatch, "앞선 판정")
     act(api, run, summary, [first])
     again = later(api, base, monkeypatch, model)
@@ -244,10 +258,11 @@ def test_no_door_says_that_an_earlier_decision_waits(team, monkeypatch, first, p
     counts.append({key: value for key, value in api.get(again).json().items() if key in COUNTS})
     assert counts[0] == counts[1] and counts[0]["counts"] == {"REVIEW": 1} and counts[0]["needsReviewCount"] == 0, counts
     row, = api.get(again + "/photos").json()["items"]
-    assert (row["verdict"], row["needsReview"], row["reasonCode"], row.get("recordedVerdict")) == (
-        "REVIEW", False, "inherited_review", None), row
+    facts = "verdict", "needsReview", "reasonCode", "reasonMessage", "recordedVerdict"
+    assert [row.get(key) for key in facts] == [plain.get(key) for key in facts], (row, plain)
     record, = [r for r in api.get(base + "/decisions").json()["items"] if r["decisionId"] == f"{jid}-1"]
-    assert (record["verdict"], record["reasons"], record.get("recordedVerdict")) == ("재검", ["inherited_review"], None), record
+    facts = "verdict", "reasons", "recordedVerdict"
+    assert [record.get(key) for key in facts] == [recorded.get(key) for key in facts], (record, recorded)
     item, = [i for i in api.get(base + "/review").json()["items"] if i.get("run") == jid]
     assert (item["kind"], item.get("reason"), item.get("reasonText")) == ("inspection", None, None), item
     api.post(base + "/review/actions", json=dict(item=item["id"], action="claim")).raise_for_status()

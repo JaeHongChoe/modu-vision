@@ -45,7 +45,7 @@ for (const c of CASES) {
     });
 
     test('운영 현황: 오늘 검사와 운영 추이 칸에 값이 있다', async ({ page }) => {
-      await page.goto('/p/recent-screw/operate?fake=fast&record=today');
+      await page.goto('/p/recent-screw/operate?fake=fast,opened&record=today');
       const today = page.getByRole('region', { name: '오늘 검사' });
       await expect(today.locator('.op-stats > div')).toHaveCount(5);
       // 오늘의 합성 결정 기록은 몇 시에 열어도 230건이다

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import classification_gate, routes, store, training_options
 from backend.api.v2.errors import ApiV2Error
 from backend.api.v2.training_settings import Advanced
@@ -80,14 +81,20 @@ def test_shares_alone_keep_the_automatic_setting_of_the_other_tasks():
     dict(inputSize=224), dict(epochs=3), dict(patience=3), dict(batchSize=8), dict(learningRate=.001), dict(seed=3),
     dict(augmentation="strong"), dict(classWeights={"OK": 1., "NG": 2.}), dict(pretrained=False),
     dict(model="efficientnet_b0"), dict(model="efficientnet_b3"), dict(splitRatios=SHARES, epochs=3)])
-def test_every_other_option_still_switches_the_kind_and_the_check_says_what_that_costs(product, monkeypatch, given):
+@pytest.mark.parametrize("release", ("as shipped", "opened_release"))
+def test_every_other_option_still_switches_the_kind_and_the_check_says_what_that_costs(
+        product, monkeypatch, request, given, release):
+    """The sentence is the one of the release that runs: a closed one promises no automatic pass for another choice."""
+    if release == "opened_release":
+        request.getfixturevalue(release)
     _, project, pid = new_project(product, "classification", 30)
     good_label(project)
     chosen = settings(product, project, Advanced(**given), monkeypatch)
     assert "frozen_backbone" not in chosen and chosen["advanced"]["model"].startswith("efficientnet_")
     checked = product[1].post(f"/api/v2/projects/{pid}/training/preflight", json=dict(speed="fast", advanced=given))
     assert checked.status_code == 200, checked.text
-    assert FAST in checked.json()["passLineNotice"] and "자동 합격이 열리지 않" in checked.json()["passLineNotice"]
+    said = "자동 합격이 열리지 않으므로" if release_gate.automatic_pass() else "합격 후보를 내지 않으므로"
+    assert FAST in checked.json()["passLineNotice"] and said in checked.json()["passLineNotice"]
 
 
 def test_the_fast_classifier_can_be_named_together_with_shares(product, monkeypatch):
@@ -115,6 +122,11 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     good_label(project, None)
     assert shown() == (None, None) and not any(models().values())
     good_label(project)
+    from backend.api.v2 import automatic_training
+    # Where the server trains one model alone, no fine-tuned one can be chosen by a comparison.
+    monkeypatch.setattr(automatic_training, "single_reason", lambda *_: "others_from_nothing")
+    assert shown() == (None, None)
+    monkeypatch.setattr(automatic_training, "single_reason", lambda *_: None)
     notice, comparison = shown()
     from backend.api.v2 import store
     with store.transaction(project) as state:

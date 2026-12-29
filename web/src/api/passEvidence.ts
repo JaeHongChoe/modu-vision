@@ -224,7 +224,7 @@ function readReentry(value: unknown): ReentryEvidence | null {
     !count(caught) ||
     !count(missed) ||
     !count(confirmedGood) ||
-    !count(additionalZeroMissDefectsNeeded) ||
+    !(additionalZeroMissDefectsNeeded === null || count(additionalZeroMissDefectsNeeded)) ||
     (missRateUpper95 !== null &&
       !(typeof missRateUpper95 === 'number' && missRateUpper95 >= 0 && missRateUpper95 <= 1))
   )

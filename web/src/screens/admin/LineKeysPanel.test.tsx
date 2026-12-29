@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StaticRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { Api } from '../../api';
+import { opened } from '../../api/release.fixture';
 import { ApiProvider } from '../../api/context';
 import { keys } from '../../api/hooks';
 import { line as L } from '../../messages.line';
@@ -35,13 +36,15 @@ it('예제 프로그램은 접어 두고 모델이 없다는 안내는 접지 �
     ],
   );
   const html = renderToStaticMarkup(
-    <ApiProvider api={{ site: {}, capabilities: {} } as unknown as Api}>
-      <QueryClientProvider client={cache}>
-        <StaticRouter location="/admin/line-keys">
-          <ProjectLineKeys projectId="p1" projectName="점검" />
-        </StaticRouter>
-      </QueryClientProvider>
-    </ApiProvider>,
+    opened(
+      <ApiProvider api={{ site: {}, capabilities: {} } as unknown as Api}>
+        <QueryClientProvider client={cache}>
+          <StaticRouter location="/admin/line-keys">
+            <ProjectLineKeys projectId="p1" projectName="점검" />
+          </StaticRouter>
+        </QueryClientProvider>
+      </ApiProvider>,
+    ),
   );
   const fold = html.indexOf(`<summary>${lineExample.fold}</summary>`);
   expect(fold).toBeGreaterThan(-1);

@@ -1,5 +1,6 @@
 import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
+import { useRelease } from '../api/release';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
 import { projectRemovalWork, readingHolds, removalWarning } from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
@@ -97,6 +98,7 @@ function focusCreateHeading(heading: HTMLElement | null) {
 /** 첫 화면(오늘): 남은 재검 → 이어하기 → 새 검사 */
 export function StartScreen() {
   usePageTitle(H.title);
+  const { line } = useRelease();
   const preview = useFirstProjects();
   const projects = useProjects();
   useGoneKeeps(projects.data);
@@ -209,7 +211,7 @@ export function StartScreen() {
         <p className="held-note" key={projectId} role="status">
           <Pill tone="warn">{overview.ledgerLoss.tag}</Pill>
           <strong className="note-line">{name}</strong>
-          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress)}
+          {overview.ledgerLoss.home(!!ledgerLoss?.hadAddress, line)}
           <Link to={`${operatePath(projectId)}#op-notices`}>{copyHold.openStatus}</Link>
         </p>
       ))}

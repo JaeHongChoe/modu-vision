@@ -112,6 +112,7 @@ def _first(api, run):
     return api.get(run + "/photos").raise_for_status().json()["items"][0]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("make,happen", [(Case.automatic, rejected_elsewhere), (Case.by_person, rejected_elsewhere),
                                          (Case.by_person, passed_again)])
 def test_a_photo_held_by_a_reject_elsewhere_names_the_photo_of_that_reject(make, happen, reviewers, monkeypatch):  # noqa: F811
@@ -126,6 +127,7 @@ def test_a_photo_held_by_a_reject_elsewhere_names_the_photo_of_that_reject(make,
     assert not _first(case.api, f"{case.base}/inspections/{there['id']}").get("rejectElsewhere")   # it stands on its own
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_who_gives_an_independent_opinion_is_not_told_of_it(reviewers, monkeypatch):  # noqa: F811
     """The check is on: the reject elsewhere waits for a second person, and the one who may be that person learns nothing."""
     case = Case(reviewers, monkeypatch).automatic()
@@ -138,6 +140,7 @@ def test_who_gives_an_independent_opinion_is_not_told_of_it(reviewers, monkeypat
     assert inspector["reasonCode"] == manager["reasonCode"] == "conflicting_decisions"   # today's sentence
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("passed_by_one", (False, True))
 def test_a_photo_of_the_blind_sample_says_no_more_than_one_that_only_waits(passed_by_one, reviewers, monkeypatch):  # noqa: F811
     """The same picture is rejected elsewhere. The one who still owes an answer cannot tell from it which photo was drawn."""
@@ -180,6 +183,7 @@ def test_the_list_says_how_many_photos_of_unreadable_inspections_it_leaves_out(s
     assert not today().get("leftOut")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_list_names_an_inspection_the_last_comparison_could_not_read(reviewers, monkeypatch):  # noqa: F811
     """Its file opens now, and every pass in it says re-check until the next comparison (``unread_runs``)."""
     case = Case(reviewers, monkeypatch).automatic()
@@ -197,6 +201,7 @@ def test_the_list_names_an_inspection_the_last_comparison_could_not_read(reviewe
 
 # ---------------------------------------------------------------- a comparison that becomes due while a photo is read
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("act", ("the list", "a decision", "a photo of the blind sample"))
 def test_a_request_that_has_the_inspection_open_waits_for_no_comparison(act, shift, monkeypatch):  # noqa: F811
     """The comparison reads the inspection, and the request had it open: both waited, and the answer was "come back"."""
@@ -224,6 +229,7 @@ def test_a_request_that_has_the_inspection_open_waits_for_no_comparison(act, shi
     assert _first(manager, case.run)["decision"] == ("NG" if act == "a decision" else row.get("decision"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_who_holds_the_project_does_not_wait_for_a_comparison_that_needs_it(reviewers, monkeypatch):  # noqa: F811
     case = Case(reviewers, monkeypatch).automatic()
     with store.project_lock(case.project):
@@ -235,6 +241,7 @@ def test_who_holds_the_project_does_not_wait_for_a_comparison_that_needs_it(revi
 
 # ---------------------------------------------------------------- a record that nobody can read
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", (lambda body: body.replace(b"part.png", b"p\xffrt.png"), lambda body: body[:-1] + b",}"),
                          ids=("no UTF-8", "a trailing comma"))
 @pytest.mark.parametrize("make", (Case.automatic, Case.by_person))

@@ -432,7 +432,7 @@ for (const [width, height] of [
     await expect(rows.nth(0)).not.toContainText(cause);
     const note = main.getByTestId('scratch-candidates');
     await expect(note).toContainText('사전 학습 파일 없이 처음부터 학습하는 후보가 있습니다');
-    await expect(note).toContainText('자동 합격이 열리지 않으며');
+    await expect(note).toContainText('모두 사람이 확인해야 합니다');
     await shot(page, `search-named-${width}`);
     // 파일이 있는 모델만 남기면 안내도 사라진다
     await rows.nth(1).locator('select').first().selectOption('frozen_resnet18');

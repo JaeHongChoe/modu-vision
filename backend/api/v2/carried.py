@@ -48,7 +48,7 @@ from PIL import Image
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
 from . import record_wait
-from . import approval_revision, decision_reasons, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_reasons, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, stored_values, verdicts
 from .errors import ApiV2Error, record_in_use
 from .verdicts import DELETED_REJECT
 
@@ -85,7 +85,7 @@ LINE_UNLINKED = ("json_extract(body,'$.source')='api' and json_extract(body,'$.v
                  "and json_extract(body,'$.carriedDecision') is null "
                  "and json_extract(body,'$.initialCarriedDecision') is null "
                  "and json_extract(body,'$.sourceDecisionChanged') is null "
-                 "and json_extract(body,'$.initialReasons[0]')='operator_decision'")
+                 "and coalesce(json_extract(body,'$.initialReasons[0]'),json_extract(body,'$.initialReasons'))='operator_decision'")
 # Line records whose stored verdict cannot be read as it is: a first answer of reject that is stored as something
 # else, or a history without a first answer. The derivation never leaves one; a ledger put back by hand can hold one.
 LINE_RESTATE = ("json_extract(body,'$.source')='api' and (json_extract(body,'$.initialVerdict')='불합격' "
@@ -222,6 +222,9 @@ def schema(db):
         try:
             # Finds the line passes that repeat a decision without reading every record.
             db.execute(f"create index if not exists mes.decisions_line_repeat on decisions(id) where {LINE_REPEAT}")
+            made = db.execute("select sql from mes.sqlite_master where name='decisions_line_unlinked'").fetchone()
+            if made and LINE_UNLINKED not in made[0]:   # an earlier version's, which passes over a reason kept as one text
+                db.execute("drop index mes.decisions_line_unlinked")
             db.execute(f"create index if not exists mes.decisions_line_unlinked on decisions(id) where {LINE_UNLINKED}")
             db.execute(f"create index if not exists mes.decisions_line_restate on decisions(id) where {LINE_RESTATE}")
             db.execute(f"create index if not exists mes.decisions_line_rejected on decisions(id) where {LINE_REJECTED}")
@@ -662,9 +665,9 @@ def _rejected_there(record):
 
 def _disputed_there(record):
     """... or that its photo waits because people differ (``record_recovery.word_in``), as far as its reasons say it?"""
-    reasons = record.get("reasons")
+    reasons = stored_values.reason_codes(record.get("reasons"))
     return (record.get("verdict") == "재검" and not record.get("decisionSourceRun") and not record.get("sorting")
-            and isinstance(reasons, list) and reasons[:1] == ["changed_evidence"]
+            and reasons[:1] == ["changed_evidence"]
             and (len(reasons) == 1 or reasons[1] in (verdicts.DISPUTED, verdicts.REGION_DEFECT, verdicts.SETTLEMENT_OPEN)))
 
 
@@ -1749,7 +1752,7 @@ def unlinked_line(item):
     return (isinstance(item, dict) and item.get("source") == "api" and item.get("verdict") == "합격"
             and item.get("humanVerdict") is not None and item.get("carriedDecision") is None
             and item.get("initialCarriedDecision") is None and item.get("sourceDecisionChanged") is None
-            and isinstance(item.get("initialReasons"), list) and item["initialReasons"][:1] == ["operator_decision"]
+            and stored_values.reason_codes(item.get("initialReasons"))[:1] == ["operator_decision"]
             and not any(isinstance(entry, dict) and entry.get("act") for entry in item.get("overrideHistory") or []))
 
 
@@ -3069,7 +3072,8 @@ def _reread(project, root, state, differ=()):
         return {row[0] for row in db.execute(
             "select name from main.sqlite_master where name='change_mark' or name like 'mark!_%' escape '!'")}
 
-    with _reading(root.name), closing(sqlite3.connect(root / "run.sqlite", timeout=30)) as db, decision_records.run_connection(db):
+    with _reading(root.name), closing(sqlite3.connect(root / "run.sqlite", timeout=30,
+                                                             factory=record_wait.Ledger)) as db, decision_records.run_connection(db):
         # Both files are reserved for the whole reading; either is written only when it has to change.
         db.row_factory = sqlite3.Row
         decision_records.attach(db, root.parent.parent)
@@ -3396,9 +3400,9 @@ def _told(db, only=None):
         return {}
     where, args = (("json_extract(decision,'$.verdict')=?", ("불합격",)) if only is None
                    else ("json_extract(decision,'$.decisionId')=?", (only,)))
-    return {row[0]: (row[1], json.loads(row[2] or "[]")) for row in db.execute(
+    return {row[0]: (row[1], stored_values.reason_codes(json.loads(row[2])["reasons"])) for row in db.execute(
         f"""select json_extract(decision,'$.decisionId'),json_extract(decision,'$.verdict'),
-                   json_extract(decision,'$.reasons') from mes.line_requests
+                   json_object('reasons',json_extract(decision,'$.reasons')) from mes.line_requests
             where decision is not null and json_valid(decision) and {where}""", args)}
 
 

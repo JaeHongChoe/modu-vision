@@ -482,9 +482,10 @@ FILL_REVISION = 12
 # - ``sheet_choices`` (since 2): the fields used by evaluation_records.index_choice;
 # - ``trend_waiting`` (since 3): a condition of ``waiting_records`` (5: a line pass whose sample assignment says nothing waits,
 #   and a re-check that a person passed is no longer among the waiting ones of ``trend_line_reviews``;
-#   6: ``PASSED``, the model's own passes by what the change watch is asked with, and a settlement that leaves a reject standing).
+#   6: ``PASSED``, the model's own passes by what the change watch is asked with, and a settlement that leaves a reject standing;
+#   7: a line pass is none while ``release_gate.line()`` is closed).
 # Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
-LOOKUP_REVISION = 6
+LOOKUP_REVISION = 7
 # A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
 FILL_STEP = 100
@@ -533,7 +534,7 @@ def _fill_step(folder, stop, finished):
         if pass_stops.starting(project) or carried.checking(project) is not None:
             return
         # Even attaching the ledger can wait for a lock. Yield to the next project promptly.
-        with closing(sqlite3.connect(":memory:", timeout=.2)) as db:
+        with closing(sqlite3.connect(":memory:", timeout=.2, factory=record_wait.Ledger)) as db:
             decision_records.attach(db, directory)
             if stop.is_set():
                 return

@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from PIL import Image
 
 from backend import line_timing
-from . import carried, decision_records, field_evidence, inspection_evidence, store, stored_values, verdicts
+from . import carried, decision_records, field_evidence, inspection_evidence, line_keys, store, stored_values, verdicts
 from .decision_reasons import reason_details
 from .errors import ApiV2Error
 
@@ -572,6 +572,7 @@ def found(project, key):
 def recover(project):
     """Rejects left over by a process that ended, or by a record that could not be written and was never asked for again:
     each becomes a record that waits for a person, and answers a resend of its request."""
+    line_keys.require_line()
     path = store.v2_dir(project) / decision_records.FILE
     if not path.is_file():
         return 0

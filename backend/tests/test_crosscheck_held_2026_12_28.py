@@ -51,6 +51,7 @@ def _replace_atomically(target: Path, data: bytes) -> None:
     os.replace(tmp, target)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_f1_restart_finds_older_inspection_copy_with_reject(reviewers, own_pass, tmp_path_factory, monkeypatch):  # noqa: F811
     api, other, base, project = reviewers
     _, run1, summary1, _, send = own_pass
@@ -98,6 +99,7 @@ def test_f1_restart_finds_older_inspection_copy_with_reject(reviewers, own_pass,
     )
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_f2_empty_ledger_without_marker_starts_and_passes(reviewers, own_pass):  # noqa: F811
     api, _, base, project = reviewers
     _, _, _, _, send = own_pass
@@ -239,6 +241,7 @@ def test_f7_waiting_watch_lifts_hold_early_and_never_judges_photo(reviewers, tmp
     )
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("repeat", [False, True])
 def test_f3_handover_sends_pass_after_deadline_while_ledger_records_recheck(repeat, reviewers, own_pass, monkeypatch):  # noqa: F811
     api, _, base, project = reviewers
@@ -276,6 +279,7 @@ def test_f3_handover_sends_pass_after_deadline_while_ledger_records_recheck(repe
         assert stored["fieldAssignment"]["automaticPass"] is False and stored["fieldAssignment"]["passWithheld"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site, monkeypatch, line_passes, tmp_path_factory):  # noqa: F811
     place = site(OLD)
     place.train()
@@ -391,6 +395,7 @@ def test_f5_unreadable_ledger_mark_hides_and_erases_unconfirmed_ledger_loss(revi
     assert json.loads(mark_path.read_bytes())["loss"] == disk_loss
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_f8_decomposed_hangul_photo_label_triggers_false_unlearned_defect_hold(site, monkeypatch):  # noqa: F811
     place = site(OLD)
     place.train()

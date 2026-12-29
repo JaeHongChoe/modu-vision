@@ -59,6 +59,7 @@ def keys_missing(file):
     file.write_text(json.dumps(dict(name="Odd")), encoding="utf-8")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", (no_json, keys_missing, "recover_staging"))
 def test_a_receiver_hears_of_a_project_that_never_came_to_its_comparison(plant, told, monkeypatch, damage):  # noqa: F811
     odd, broken = plant.odd, [True]
@@ -184,6 +185,7 @@ def test_a_file_that_opens_in_the_next_round_moves_nothing(plant, told, by_hand)
     plant.works(odd)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("way", WAYS)
 def test_what_waits_in_an_inspection_that_does_not_open_is_held_in_a_new_one_and_on_the_line(plant, monkeypatch, way):  # noqa: F811
     """J3-13: nobody decided the photo, so nothing but that inspection and the ledger knows of it. The model would pass it now."""
@@ -416,6 +418,7 @@ def pages(plant, member, form):  # noqa: F811
     return said, home[1].json()["stoppedProjects"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("while_running", (False, True), ids=("at a start", "while it runs"))
 @pytest.mark.parametrize("form", FORMS)
 def test_one_project_keeps_no_page_from_everybody(plant, told, member, form, while_running):  # noqa: F811

@@ -90,7 +90,7 @@ test('자동 합격 보류: 담당자가 확인한 내용을 적어 해제하고
   await expect(c).toContainText('변화를 판단할 사진을 모으고 있습니다.');
   await expect(c.getByRole('status').filter({ hasText: '보류를 해제했습니다' })).toBeFocused();
   await expect(c).toContainText(
-    '라인 검사대 1: 사진 37장을 비교했습니다. 변화는 100장부터 판단하고, 합격 후보는 200장이 평가 사진과 같은 범위에 있을 때까지 사람이 확인합니다.',
+    '라인 검사대 1: 사진 37장을 비교했습니다. 변화는 100장부터 판단하고, 200장을 확인할 때까지 비교를 계속합니다.',
   );
   await c.getByText('자세히').click();
   await expect(c).toContainText('admin 계정이 해제: 조명을 교체하고 같은 조건으로 다시 촬영함');
@@ -120,7 +120,7 @@ test('비교 기준 없음: 합격 후보를 사람이 확인하고, 담당자�
   await open(page, 'no-reference');
   const c = card(page);
   await expect(c.locator('.drift-watch-state')).toContainText('비교 기준 없음');
-  await expect(c).toContainText('비교 기준이 없는 동안에는 합격 후보를 모두 사람이 확인합니다.');
+  await expect(c).toContainText('비교 기준이 없어 최근 사진이 달라졌는지 판단할 수 없습니다.');
   await c.getByRole('button', { name: '비교 기준 만들기' }).click();
   await expect(c.locator('.drift-watch-state')).toContainText('판단 전');
 });

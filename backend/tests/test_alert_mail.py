@@ -220,6 +220,7 @@ def test_drift_evidence_is_kept_when_only_mail_is_on(project, monkeypatch):
         assert db.execute("select count(*) from mes.mail_outbox").fetchone() == (1,)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_delivery_over_starttls_with_authentication(project, relay):
     app, api, pid, data = project
     base = f"/api/v2/projects/{pid}/alert-mail"

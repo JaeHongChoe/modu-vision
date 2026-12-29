@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { expect, type Page, type Route } from '@playwright/test';
 import { sbStart } from '../src/messages.sbStart';
 import { partImage, png } from './images';
+import { OPENED_ENV } from './opened';
 
 /** 실제 백엔드로 도는 사이트 기능 시험의 공통 도구. 사진은 모두 시험이 만든 합성 PNG다. */
 export const DOCS = resolve(fileURLToPath(new URL('../docs', import.meta.url)));
@@ -67,7 +68,15 @@ export async function unrouteSettled(page: Page) {
 export async function fixture(module: string, ...args: string[]): Promise<string> {
   const { stdout } = await run(
     (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    ['-m', 'web.e2e-http.' + module, join(process.env.MV_E2E_TMP!, 'projects'), ...args],
+    [
+      '-m',
+      // 두 잠금을 연 서버의 자료는 같은 값으로 연 프로세스가 쓴다.
+      ...(process.env.MV_E2E_TMP === process.env[OPENED_ENV + 'MV_E2E_TMP']
+        ? ['web.e2e-line.serve_opened', module]
+        : ['web.e2e-http.' + module]),
+      join(process.env.MV_E2E_TMP!, 'projects'),
+      ...args,
+    ],
     { cwd: resolve('..'), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
   return stdout;

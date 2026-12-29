@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
+from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, release_answers, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, designated, project_model_kind
@@ -565,7 +565,7 @@ def has_misses(facts) -> bool:
 VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. "
 COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
 REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
-               "새로 학습하면 다시 판단합니다.")
+               "저장 평가 근거는 새로 학습할 때 만듭니다.")
 
 
 def _percent(value):
@@ -1286,7 +1286,7 @@ def designation_preview(project_id: str, model_id: str, request: Request, respon
             response.headers[EVIDENCE_HEADER] = _evidence(project, model_id, preview, records)
         if any(measured == model_id for measured, _ in unrecorded):
             response.headers[UNRECORDED_HEADER] = "1"
-        return preview
+        return release_answers.public(preview)
 
     return evaluation_jobs.answered(read)
 
@@ -1448,7 +1448,7 @@ def designations(project_id: str, request: Request):
     state = store.copied(state, jobs=_jobs(project))
     items = []
     for record in reversed(history(state)):
-        item = dict(record)
+        item = release_answers.record(dict(record))
         if item.get("viaAssistant") is not True:
             item.pop("viaAssistant", None)
         if item.get("validation") and not item["validation"].get("defects"):
@@ -1781,11 +1781,11 @@ def model_criterion(project, state, model_id, facts):
         if entry is None and state.get("evaluationInputs") and project.get("project_dir"):
             entry = store.job_entry(project, model_id)
         if inventory:
-            criterion["certification"]["notice"] = "이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 자동 합격을 위해 다시 학습하십시오."
+            criterion["certification"]["notice"] = "이전 평가에 쓴 모델 파일을 확인할 수 없습니다. 다시 학습하십시오."
         elif entry and "evaluationInputs" in state and (change := model_manifests.input_change(state, entry)):
             criterion["certification"]["reason"] = "other_criterion"
             criterion["certification"]["notice"] = (evaluation_orientation.sentence(dict(status="inputs", **change)) +
-                                                       " 자동 합격을 위해 다시 학습하십시오.")
+                                                       " 다시 학습하십시오.")
             if change["change"] == "region":
                 measured = stored_pass_facts(project, state, model_id, True)
                 if (measured and measured.files.origin != "upgrade"
@@ -1968,7 +1968,7 @@ def save_pass_criterion(project_id: str, request: Request, body: PassCriterionCh
             from . import exception_policy
             exception_policy.withdraw(project, state)
         if changed_minimum is None and allow is None:
-            return criterion
+            return release_answers.public(criterion)
         now = datetime.now(timezone.utc)
         record = dict(at=now.isoformat(), actor=_actor(request),
                       modelId=model, reason=reason, minimumDefects=changed_minimum,
@@ -1982,7 +1982,7 @@ def save_pass_criterion(project_id: str, request: Request, body: PassCriterionCh
             state.pop("autoPassException", None)
             state.pop("autoOkOverride", None)
             state.pop("legacyUnverifiedPass", None)
-        return operating_criterion(project, state, model)
+        return release_answers.public(operating_criterion(project, state, model))
 
 
 def initialize_pass_policy(project):
@@ -2145,7 +2145,13 @@ def undesignate_unapproved(project):
 
 
 def describe_field_policy(facts, criterion):
+    """The gate of the operating model as it is shown: the reasons of the stored evaluation and the region first, the
+    release lock last (``field_evidence.hold_for_release``)."""
+    from . import field_evidence
+
     facts = dict(facts, passCriterion=criterion)
+    if field_evidence.held_by_release_only(facts):
+        facts.update(reason=None, reviewAllNormal=False)
     if (criterion.get("regionHold") and (
             criterion["regionHold"] == inspection_region.HIDDEN_REASON or facts.get("autoOkOverride") or facts.get("reason") not in
             ("scratch_initialization", "rotated_pass_not_offered", "insufficient_localization", "overdue_audit", "unverifiable_inputs",
@@ -2156,4 +2162,4 @@ def describe_field_policy(facts, criterion):
     if criterion["rule"] == "held" and not field_held:
         return dict(facts, reason="stored_evaluation_required", reviewAllNormal=True,
                     autoOkOverride=None, verified=False, additionalZeroMissDefectsNeeded=None)
-    return facts
+    return field_evidence.hold_for_release(facts)

@@ -120,6 +120,7 @@ def members(archive):
                 yield item.name, tar.extractfile(item).read()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_backup_holds_no_secret_the_server_keeps(installation, tmp_path):
     from backend.team_restore import backup
 
@@ -136,6 +137,7 @@ def test_a_backup_holds_no_secret_the_server_keeps(installation, tmp_path):
     assert not found, found
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_restored_installation_starts_and_asks_for_the_secrets_it_did_not_carry(installation, tmp_path, capsys):
     from backend.team_restore import backup, restore
     from backend.team_server import make_app
@@ -243,6 +245,7 @@ def test_a_hostile_or_foreign_archive_is_refused_and_writes_nothing_outside(tmp_
         sorted(p.name for p in tmp_path.iterdir())
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_tampered_archive_is_refused(installation, tmp_path):
     """A photo count that does not match the manifest (one photo removed from the archive) fails the check."""
     from backend.team_restore import backup, restore

@@ -3,6 +3,7 @@
  * 용어는 messages.ts의 용어집을 따른다 (재검, 합격 후보, 놓친 불량, 운영 모델, 불량 부품).
  */
 import { thresholdPercent } from './domain/thresholdText';
+import { release } from './messages.release';
 import { calibrationReasons, evaluationName } from './messages.calibration';
 
 const ko = (n: number) => Math.round(n).toLocaleString('ko-KR');
@@ -27,29 +28,30 @@ export const classReview = {
 /** 재검 이유 code → 문장. messages.ts의 inspection.reasons가 이 값을 먼저 쓴다. */
 export const routingReasons: Record<string, string> = {
   redesignation_confirmation_required:
-    '운영 모델을 다시 지정한 뒤 받은 사진입니다. 자동 합격을 다시 허용하기 전에 사람이 판정을 확인합니다.',
+    '운영 모델을 다시 지정한 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.',
   model_not_designated:
     '검사 중 운영 모델이 바뀌어 재검으로 보냈습니다. 사람이 판정을 확인하십시오.',
   automatic_pass_override_revoked: '자동 합격 예외를 해제해 합격 후보도 사람이 확인합니다.',
   pass_rule_changed:
     '검사 중 판정 기준이나 자동 합격 목표가 바뀌었습니다. 사진을 확인하고 판정을 확정하십시오.',
   evidence_check_running:
-    '서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
+    '표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.',
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
-  drift_hold: '변화 감지로 자동 합격을 보류했습니다. 합격 후보는 사람이 확인합니다.',
+  drift_hold:
+    '변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다.',
   drift_no_reference:
     '운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다. 합격 후보는 사람이 확인합니다.',
   drift_calculation_failed:
-    '변화 감지가 최근 사진을 확인하지 못했습니다. 확인을 마칠 때까지 합격 후보는 사람이 확인합니다.',
+    '변화 감지가 최근 사진을 확인하지 못했습니다. 자동으로 다시 확인합니다. 합격 후보는 사람이 확인합니다.',
   drift_collecting:
-    '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 그때까지 합격 후보는 사람이 확인합니다.',
+    '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다. 합격 후보는 사람이 확인합니다.',
   drift_recheck:
     '변화 감지로 자동 합격을 보류하기 전에 자동으로 합격한 사진입니다. 변화가 시작된 뒤의 합격일 수 있어 사람이 다시 확인합니다.',
-  pass_candidate_held:
-    '모델은 합격으로 보았습니다. 자동 합격 근거가 갖추어질 때까지 합격 후보는 사람이 확정합니다.',
-  inherited_review:
-    '같은 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.',
+  pass_candidate_held: `모델은 합격으로 보았습니다. ${release.automaticPass}`,
+  automatic_pass_not_offered: release.automaticPass,
+  line_not_offered: release.line,
+  inherited_review: '같은 사진이 이전 검사에서 확인 대상으로 정해져 사람이 확인합니다.',
   reject_sample:
     '모델이 불합격으로 본 사진 중 무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
   audit_sample: '무작위로 고른 확인 표본입니다. 판정이 맞는지 확인하십시오.',
@@ -88,7 +90,7 @@ export const routing = {
   normalChanged: '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   previousLabels: '학습 당시 이름표로는 현재 재검량을 예측할 수 없습니다.',
   regionMismatch: {
-    held: '학습 때와 검사 영역이 다릅니다. 다시 평가하거나 학습할 때까지 자동 합격을 보류합니다.',
+    held: '학습 때와 검사 영역이 다릅니다. 자동 합격을 보류합니다. 현재 검사 영역으로 다시 평가하거나 학습하십시오.',
     evaluated:
       '현재 검사 영역에서 다시 평가했습니다. 이전 영역의 점수로는 재검량을 예측하지 않습니다.',
   },
@@ -132,25 +134,35 @@ export const routing = {
   breakdownReview: (n: number) => `재검 ${ko(n)}장`,
   breakdownSample: (n: number) => `불합격 중 확인 표본 약 ${estimate(n)}장`,
   breakdownAudit: (n: number) => `자동 판정 후보 중 무작위 확인 표본 약 ${estimate(n)}장`,
-  held: '자동 합격을 보류하는 동안 합격 후보와 확신이 낮은 사진은 사람이 확인하고, 자동 불합격을 멈춘 경우에는 불합격 후보도 재검으로 보냅니다.',
+  held: '합격 후보와 확신이 낮은 사진은 사람이 확인합니다. 자동 불합격을 멈춘 경우에는 불합격 후보도 재검으로 보냅니다.',
   opened:
     '자동 합격이 열려 있어도 재검 사진은 모두 사람이 확인합니다. 자동 합격·불합격 사진 중에서는 무작위 확인 표본만 사람이 확인합니다.',
   /** 자동 합격에 아직 없는 근거 */
   missingTitle: '자동 합격에 아직 필요한 근거',
   nothingMissing: '자동 합격에 필요한 근거를 갖추었습니다.',
-  storedUnmeasured: (minimum: number) =>
-    `자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다. 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`,
+  storedUnmeasured: (minimum?: number | null) =>
+    '자동 합격 기준에 쓸 수 있는 저장 평가가 없습니다.' +
+    (minimum == null ? '' : ` 불량 사진 ${ko(minimum)}장 이상에서 놓친 불량이 없어야 합니다.`),
   classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
   validationExcluded: '필요한 장수에는 독립 시험 사진만 세며 검증 사진은 포함하지 않습니다.',
   /** units: 같은 부품을 한 번씩 세고 독립이 아닌 사진을 뺀 수. 사진 수와 같으면 서버가 주지 않는다. */
-  storedLine: (defects: number, minimum: number, missed: number, units?: number | null) =>
-    units == null
-      ? `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`
-      : `평가 근거: 독립 불량 ${ko(units)}건(비교한 불량 사진 ${ko(defects)}장) / 필요 ${ko(minimum)}건 · 놓친 불량 ${ko(missed)}장`,
+  storedLine: (
+    defects: number,
+    minimum: number | null | undefined,
+    missed: number,
+    units?: number | null,
+  ) =>
+    (units == null
+      ? `평가 근거: 비교한 불량 사진 ${ko(defects)}장`
+      : `평가 근거: 독립 불량 ${ko(units)}건(비교한 불량 사진 ${ko(defects)}장)`) +
+    (minimum == null ? '' : ` / 필요 ${ko(minimum)}${units == null ? '장' : '건'}`) +
+    ` · 놓친 불량 ${ko(missed)}장`,
   leftOutPhotos: (n: number) => `세지 않은 시험 사진 ${ko(n)}장 보기`,
-  storedNeed: (needed: number) =>
-    `불량 비교 사진 ${ko(needed)}장이 더 필요하고, 놓친 불량은 0장이어야 합니다.`,
+  storedNeed: (needed?: number | null) =>
+    needed == null
+      ? ''
+      : `불량 비교 사진 ${ko(needed)}장이 더 필요하고, 놓친 불량은 0장이어야 합니다.`,
   storedMissedLocations: '위치를 찾지 못한 불량이 있어 이 모델로는 평가 근거를 채울 수 없습니다.',
   storedMissed: '평가에서 놓친 불량이 있어 이 모델로는 평가 근거를 채울 수 없습니다.',
   storedMet: '평가 근거는 갖추었습니다.',

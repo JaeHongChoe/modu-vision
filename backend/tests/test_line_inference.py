@@ -5,6 +5,8 @@ import pytest
 from backend.api.v2 import line_keys, line_inference as line, store
 from backend.tests.test_api_v2 import create, server
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def test_keys_revoked_and_scoped(tmp_path):
     folder = tmp_path / "projects"
@@ -359,10 +361,11 @@ def test_unfinished_idempotent_line_request_can_resume_in_new_process(server):
 
 
 def test_interrupted_line_can_resume_after_restart(tmp_path):
+    from backend.tests.release_values import opening
     from backend.tests.test_getitune_journey import live_daemon
     from backend.tests.test_operating_model import mark_designated
 
-    setup = """
+    setup = opening() + """
 from backend.api.v2 import line_inference
 def readiness(request, project, model):
     if model == "sorting":

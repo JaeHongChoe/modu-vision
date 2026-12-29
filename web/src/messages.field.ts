@@ -11,8 +11,7 @@ const n = (v: number) => v.toLocaleString('ko-KR');
 
 export const drift = {
   title: '변화 감지',
-  back: '현장에서 배운 것',
-  backResult: '운영 현황',
+  back: '운영 현황',
   /** 무엇을 세는지: 날짜는 서버가 준 지정일 */
   lead: (since: string | null) =>
     `현재 운영 모델이 판정한 사진만 셉니다${since ? `(${since}부터)` : ''}.`,
@@ -56,6 +55,8 @@ export const drift = {
     classified: (count: number, byPerson: number | null) =>
       `종류 분류 검사 ${n(count)}장${byPerson == null ? '' : ` 중 사람이 종류를 확정한 사진은 ${n(byPerson)}장입니다.`}`,
     noPass: '종류 분류에서는 합격·불합격 변경률을 계산하지 않습니다.',
+    unreadable: (count: number) =>
+      `이 기간의 판정 기록 중 ${n(count)}건을 읽지 못했습니다. 아래 숫자에는 들어 있지 않으며 합격으로도 불합격으로도 세지 않았습니다.`,
     share: (count: number, of: number) => {
       if (!of) return `${n(count)}장`;
       const ratio = count / of;
@@ -148,7 +149,7 @@ export const drift = {
     },
     noRecords: {
       title: '최근 30일 동안 검사한 기록이 없습니다',
-      body: '운영 모델로 폴더나 생산 라인에서 검사하면, 그날부터 검사량과 판정이 여기에 날마다 쌓입니다. 허용 범위는 지금 정해 둘 수 있습니다.',
+      body: '운영 모델로 검사하면, 그날부터 검사량과 판정이 여기에 날마다 쌓입니다. 허용 범위는 지금 정해 둘 수 있습니다.',
     },
   },
 

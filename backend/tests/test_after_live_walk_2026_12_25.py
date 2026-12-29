@@ -158,16 +158,16 @@ def test_the_reject_cards_of_a_photo_with_a_hidden_first_opinion_and_of_one_with
         assert card["type"] == "approval", card
         cards.append(card)
     first, second = (json.loads(json.dumps(card).replace(name, "사진")) for card, name in zip(cards, names))
-    assert first["target"]["override"] is not second["target"]["override"]   # the two requests do differ
+    # The second person is shown the number 0 for both, so the two requests differ in the photo alone.
+    assert [(card["target"]["revision"], card["target"]["override"]) for card in (first, second)] == [(0, False)] * 2
     assert [row["path"] for row in first["writeValues"]["rows"] if row["path"].startswith("body.")] == ["body.decision"]
     for card in (first, second):
         for key in ("requestId", "digest", "timestamp", "seq"):   # one of its own for every card
             card.pop(key, None)
         # What the card compares and never shows (web/src/assistant/decisionApproval.ts): the photo is another one, and
-        # these are the versions of its record.
-        for key in ("pid", "revision", "override", "recordDigest"):
+        # this is the version of its record.
+        for key in ("pid", "recordDigest"):
             card["target"].pop(key)
-        card["target"]["review"].pop("revision")
         card["writeValues"]["rows"] = [row for row in card["writeValues"]["rows"] if row["path"] != "pid"]
     assert first == second
 

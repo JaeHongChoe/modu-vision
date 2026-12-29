@@ -37,7 +37,7 @@ from backend import kept_line_photos
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import (FOLDER, FOLDERS, INDEX, PASSES, REMOVED, REVIEW, file_bytes, file_of, folder,
                                       going as _going, kept_photo, names as _names, unverified_photo, which_kept)
-from . import record_recovery, routes, store
+from . import line_keys, record_recovery, routes, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/line-originals")
@@ -1386,11 +1386,13 @@ def status(project):
 
 @router.get("", openapi_extra=policy("read"))
 def line_original_status(project_id: str, request: Request) -> LineOriginalStatus:
+    line_keys.require_line()
     return status(routes._project(request))
 
 
 @router.put("/settings", openapi_extra=policy("direct", LineOriginalSettingsChange, role="admin"))
 def line_original_settings(project_id: str, request: Request, body: LineOriginalSettingsChange) -> LineOriginalSettings:
+    line_keys.require_line()
     from . import lifecycle
     project = routes._project(request)
     value = body.model_dump(exclude={"expected"})
@@ -1407,6 +1409,7 @@ def line_original_settings(project_id: str, request: Request, body: LineOriginal
 
 @router.get("/{decision_id}", openapi_extra=policy("read"))
 def line_original(project_id: str, decision_id: str, request: Request) -> LineOriginal:
+    line_keys.require_line()
     from . import decision_records
     project = routes._project(request)
     directory = store.v2_dir(project)

@@ -1,12 +1,10 @@
 import { expect, test } from '@playwright/test';
 import type { FieldSettings } from '../src/api/generated';
-import { execFile } from 'node:child_process';
-import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
 import { partImage } from './images';
 import {
   api,
   call,
+  fixture,
   requirePassCandidates,
   switchableRoute,
   trainFast,
@@ -52,11 +50,7 @@ test('운영 현황에서 이미 뽑힌 표본의 묶음 수와 고정 기한을
     'PUT',
   );
   // 담당자 허용으로는 보류가 풀리지 않는다. 저장 평가와 현장에서 확인한 불량 기록(open_gate_fixture)으로 연다.
-  await promisify(execFile)(
-    (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-    ['-m', 'web.e2e-http.open_gate_fixture', join(process.env.MV_E2E_TMP!, 'projects'), id, model],
-    { cwd: resolve('..'), encoding: 'utf8' },
-  );
+  await fixture('open_gate_fixture', id, model);
   const start = await policy();
   expect(start.reason).toBeNull();
   // 격리된 시험 프로젝트에서 모든 표본이 재검으로 가게 한다.

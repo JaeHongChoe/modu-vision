@@ -41,8 +41,8 @@ test('관리 화면은 요약으로 열리고, 확인이 필요한 항목이 먼
   );
   await expect(tiles.and(page.getByLabel('백업', { exact: true }))).toContainText('다음 예약');
   const alerts = tiles.and(page.getByLabel('알림', { exact: true }));
-  const settings = alerts.getByRole('link', { name: '라인 연동 열기', exact: true });
-  await expect(settings).toHaveText('라인 연동 열기');
+  const settings = alerts.getByRole('link', { name: '통보 설정 열기', exact: true });
+  await expect(settings).toHaveText('통보 설정 열기');
   await expect(settings).toHaveAttribute('href', '/admin/line-keys');
   await page.getByRole('link', { name: '사전 학습 파일 열기' }).click();
   await expect(page).toHaveURL(/\/admin\/pretrained/);

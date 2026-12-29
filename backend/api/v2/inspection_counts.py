@@ -116,14 +116,16 @@ def change_number(db):
     return _last_decision(db) + _last_handled(db)
 
 
-def changed_since(db, number):
-    """``(sql, parameters)``: the photos changed after ``change_number`` was ``number``. None when there is no log."""
+def changed_since(db, number, shown=None):
+    """``(sql, parameters)``: the photos changed after ``change_number`` was ``number``. None when there is no log.
+    ``shown``: ``{photo: the last action that the reader is told of}``; of these photos no later one counts."""
     logs, parameters = [], []
     closed = _last_handled(db)
     if _table(db, "decisions"):
         before = "+(SELECT count(*) FROM handled_events h WHERE h.after<d.rowid)" if closed else ""
-        logs.append(f"SELECT d.pid FROM decisions d WHERE d.rowid>? AND d.rowid{before}>?")
-        parameters += [number - closed, number]
+        logs.append(f"SELECT d.pid FROM decisions d WHERE d.rowid>? AND d.rowid{before}>?"
+                    + " AND d.revision<=coalesce((SELECT value FROM json_each(?) WHERE key=d.pid),d.revision)" * bool(shown))
+        parameters += [number - closed, number, *([json.dumps(shown)] if shown else [])]
     if closed:
         logs.append("SELECT pid FROM handled_events WHERE after+id>?")
         parameters.append(number)

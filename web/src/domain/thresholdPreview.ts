@@ -210,12 +210,11 @@ export function saveBlock(p: ThresholdPreview, t: number, canManage: boolean): S
   if (
     !now ||
     !next ||
-    next.opened.missed > now.opened.missed ||
-    (now.test &&
-      (!next.test ||
-        next.test.defects !== now.test.defects ||
-        next.test.total !== now.test.total ||
-        next.test.missed > now.test.missed))
+    next.passCandidateDefects > now.passCandidateDefects ||
+    (now.testPassCandidateDefects != null &&
+      (next.testPassCandidateDefects == null ||
+        next.testDefects !== now.testDefects ||
+        next.testPassCandidateDefects > now.testPassCandidateDefects))
   )
     return 'more_missed';
   return null;
@@ -248,7 +247,9 @@ export function canFoldPreview(p: ThresholdPreview, decided: DecidedMisses): boo
   const counts = now?.opened ?? countOutcomes(p, p.currentThreshold, false);
   const measured = measuredPreview(p, p.currentThreshold, counts);
   if (measured.missed !== 0 || measured.limited > 0) return false;
-  if (!now?.test?.defects || now.test.missed > 0) return false;
+  // 자동 합격을 열지 않는 버전의 서버는 test를 비우고 합격 후보가 되는 불량의 수만 보낸다.
+  const missed = now?.test?.missed ?? now?.testPassCandidateDefects;
+  if (!(now?.test?.defects ?? now?.testDefects) || missed == null || missed > 0) return false;
   if (decided.missed !== 0) return false;
   if ((decided.misclassifiedDefects ?? 0) > 0 || (decided.missedLocations ?? 0) > 0) return false;
   if (p.photos.some((photo) => photo.defective && judgedNormal(p, photo))) return false;

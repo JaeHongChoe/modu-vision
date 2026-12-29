@@ -442,6 +442,7 @@ OPEN_TOTALS = {"operation_trends": [f"/operation-trends?days={days}" for days in
                    end=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()))]}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
 def test_a_total_counts_a_waiting_line_pass_as_undecided(line_records, kept):
     """Every total and file counts a line record that waits for its second person like one nobody decided, for an
@@ -465,6 +466,7 @@ def test_a_total_counts_a_waiting_line_pass_as_undecided(line_records, kept):
     assert [day.get("final") for day in waits["days"]] == [day.get("final") for day in nobody["days"]], (waits, nobody)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_decision_number_of_a_line_photo_is_the_stored_count(line_records):
     app, api, by, put, first_pass, confirm = line_records
     base, decision = put(True)
@@ -488,6 +490,7 @@ def test_the_decision_number_of_a_line_photo_is_the_stored_count(line_records):
     assert ledger_row(api, base, decision)["overrideHistory"][-1]["event"] == "disagreement"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kept", [True, False], ids=["photo", "part"])
 def test_no_refusal_tells_that_a_line_photo_was_passed(line_records, kept):
     """What the second person can try without deciding anything is answered alike for both records, each with the
@@ -576,6 +579,7 @@ def test_second_check_pass_disputes_the_hidden_reject(team, monkeypatch, way):
     assert len(api.get(base + "/review/disagreements").json()["items"]) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.usefixtures("line_passes")   # a pass of the line, which the product does not release yet
 def test_line_pass_over_a_first_reject_still_waits(team, monkeypatch):
     app, api = team

@@ -158,6 +158,7 @@ def test_a_second_check_named_by_its_number_is_unknown_whether_or_not_a_pass_wai
     assert {(answer.status_code, answer.text) for answer in answers} == {(404, answers[2].text)}, answers[0].text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_photo_of_the_line_is_read_when_an_item_is_taken(line, team, monkeypatch):  # noqa: F811
     """Taking an item, and the question before it whether this person's list has the number, hold the project's lock."""
     item = line.send(png(66))

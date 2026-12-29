@@ -4,6 +4,9 @@ import { useId } from 'react';
 import { regionHold } from '../../messages.region';
 import { Link } from 'react-router-dom';
 import { useRoutingForecast, type RoutingForecast } from '../../api/routingForecast';
+import { useRelease } from '../../api/release';
+import { PassNote } from '../../components/ReleaseNote';
+import { release } from '../../messages.release';
 import { result2 } from '../../messages.result2';
 import { common } from '../../messages';
 import { record } from '../../messages.record';
@@ -203,6 +206,7 @@ export function ForecastView({
   titleId: string;
   projectId?: string;
 }) {
+  const { automaticPass } = useRelease();
   const unavailable = f.field?.deletedReview;
   const holdNotice =
     unavailable && f.holdReason === 'overdue_audit'
@@ -346,7 +350,7 @@ export function ForecastView({
           {allBySampling ? M.samplingInherited : M.sampleSetting(f.auditPercent)}
         </p>
       )}
-      {holdNotice && !rotated && (
+      {holdNotice && !rotated && holdNotice !== release.automaticPass && (
         <p className="small">
           <strong>{holdNotice}</strong>
           {/* 결과 확인에서는 근거 보기가 이 문장을 말한다 */}
@@ -362,7 +366,8 @@ export function ForecastView({
           <strong>{record.trainingHold(learned)}</strong>
         </p>
       )}
-      {f.held &&
+      {automaticPass &&
+        f.held &&
         !orientationHold &&
         f.holdReason !== 'rotated_pass_not_offered' &&
         (missing || (!designationBlocked && !holdNotice && !f.regionMismatch && !f.regionHold)) && (
@@ -449,6 +454,8 @@ export function ForecastView({
             <p className="small muted">{M.never}</p>
           </div>
         )}
+      {/* 지정 창은 `지정 후 자동 합격`에서 이 문장을 말한다 */}
+      {!compact && <PassNote />}
     </section>
   );
 }

@@ -323,7 +323,6 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await shot(page, 'result-weak');
   await page.goto('/p/recent-screw/result?fake=fast');
   await expect(page.getByTestId('routing-forecast')).toBeVisible();
-  await shot(page, 'pass-card', page.getByRole('region', { name: '자동 합격' }));
   await page.goto('/p/recent-screw/operate?fake=fast&record=pilot-readiness');
   await h1(page, '운영 현황');
   await expect(page.getByRole('heading', { name: '자동 합격 기준' })).toBeVisible();
@@ -423,7 +422,7 @@ test('관리 화면', async ({ page }) => {
     ['folders', '/admin/folders?fake=fast', /서버 폴더/],
     ['gpu', '/admin/gpus?fake=fast', '서버 GPU'],
     ['storage', '/admin/storage?fake=fast', /저장 공간/],
-    ['line', '/admin/line-keys?fake=fast', /라인 연동/],
+    ['line', '/admin/line-keys?fake=fast', '통보 설정'],
     ['decisions', '/admin/decisions?fake=fast', /결정 기록/],
   ] as const) {
     await page.goto(path);

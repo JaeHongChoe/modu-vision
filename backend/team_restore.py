@@ -21,7 +21,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from backend import data_names, folder_grants, restore_notices, site_time
+from backend import data_names, folder_grants, line_records, restore_notices, site_time
 from backend.restore_notices import _decision_stores, _mark_restored as _mark_restored, _tell_again as _tell_again
 from backend.key_material import private_key as _private_key
 from backend.kept_line_photos import DIGEST as LINE_PHOTO, FOLDERS as LINE_FOLDERS
@@ -1825,6 +1825,12 @@ def skipped_notice(skipped):
             f"{', '.join(skipped['names'])}{more} · 필요한 파일이면 따로 보관하십시오.")
 
 
+def _can_be_opened(root, for_return):
+    """A return gives the data back to the version that made it."""
+    if not for_return:
+        line_records.refuse(root, line_records.RESTORE)
+
+
 def restore_legacy(root, archive_sha256, *, acknowledged=False, for_return=False):
     # Manual tar archives used a top-level data directory. Upgrade archives used ".".
     if not (root / "projects").is_dir():
@@ -1837,6 +1843,7 @@ def restore_legacy(root, archive_sha256, *, acknowledged=False, for_return=False
             wrapper.rename(inner)
             for child in inner.iterdir():
                 child.rename(root / child.name)
+    _can_be_opened(root, for_return)
     migrate(root, old_root(root), restore=True)
     dropped = _drop_subscriptions(root)
     _end_sign_ins(root)
@@ -2109,6 +2116,7 @@ def _restore_locked(root, archive, expected_sha256, *, acknowledged=False, earli
                              "백업할 때와 다릅니다. 백업 파일을 원본과 대조하십시오.")
         if altered:
             raise ValueError(f"재확인 필요 · 기록 저장소 SHA-256 불일치 · {altered}")
+        _can_be_opened(root, for_return)
         migrate(root, manifest["root"], restore=True)
         dropped = _drop_subscriptions(root)
         _end_sign_ins(root)
@@ -2240,6 +2248,7 @@ def main():
         elif args.action == "migrate":
             with data_lock(root):
                 data_names.look_over(root, leave=SKIP | {name.name for name in root.iterdir() if beside_the_data(name.name)})
+                line_records.refuse(root, line_records.MOVE)
                 migrate(root, old_root(root))
         else:
             if not args.archive:

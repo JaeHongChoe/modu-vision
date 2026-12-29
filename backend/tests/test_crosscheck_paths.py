@@ -33,7 +33,8 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_getitune_journey import daemon, trained, unlearned_is_kept  # noqa: F401  (fixtures)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 # What a person states to pass a line record whose photo was not kept.
 PART_CHECKED = dict(partChecked=True, note="부품을 꺼내 직접 확인했습니다.")

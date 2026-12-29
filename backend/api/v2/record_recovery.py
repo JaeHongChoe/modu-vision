@@ -31,7 +31,7 @@ import sqlite3
 
 from PIL import Image
 
-from . import doubted_values, history_entries, inspection_evidence, photo_history, verdicts
+from . import doubted_values, history_entries, inspection_evidence, photo_history, record_wait, stored_values, verdicts
 from .decision_reasons import reason_details
 from .original_input import INPUT_GUIDANCE
 
@@ -247,7 +247,7 @@ def line_record(db, identifier, stub, fact, body=None):
         untouched = bool(fact) and word is None and fact["human"] is None and (
             fact["final"] == {"합격": "P", "불합격": "F"}.get(original["verdict"], "R"))
         if untouched or original["verdict"] == verdicts.LABEL["NG"]:
-            item = dict(original, initialVerdict=original["verdict"], initialReasons=list(original.get("reasons") or []))
+            item = dict(original, initialVerdict=original["verdict"], initialReasons=stored_values.reason_codes(original.get("reasons")))
             if original.get("carriedDecision"):
                 item["initialCarriedDecision"] = original["carriedDecision"]
         else:
@@ -300,7 +300,7 @@ def set_aside(directory, file, home, project_id):
         return 0
     from . import operation_trends
 
-    db = sqlite3.connect(":memory:", timeout=15)
+    db = sqlite3.connect(":memory:", timeout=15, factory=record_wait.Ledger)
     try:
         as_text(db, directory)
         db.execute("attach database ? as mes", (str(path),))
@@ -514,7 +514,7 @@ def _explains(record, history, *, indexed):
         return False
     events = opinions.with_regions(opinions._photo_events(record), answers)
     out = verdicts.photo(history.base, events, {})
-    reasons = record.get("reasons") if isinstance(record.get("reasons"), list) else []
+    reasons = stored_values.reason_codes(record.get("reasons"))
     if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 and reasons[1] != verdicts.waits_for(out):
         return False
     if out["returnedFor"] in (BEHIND, UNMATCHED) and out["returnedFor"] not in reasons:
@@ -523,8 +523,9 @@ def _explains(record, history, *, indexed):
         own, disputes, _ = carried.index_rows(None, None, None, None, out, False)
         return bool(disputes) and (own[0][4], own[0][7]) == ("NG", 0)
     # The undo of a version that wrote no ``act`` does not say what it left. The record does: the photo waits.
+    # And a photo that the model did not pass waits by itself once nobody's word stands on it.
     standing = verdicts.fold(events)
-    return out["needsReview"] or standing["kind"] == "legacy" and standing["by"].get("plain") is None
+    return out["needsReview"] or out["decision"] is None and history.base.get("verdict") == "REVIEW" or standing["kind"] == "legacy" and standing["by"].get("plain") is None
 
 
 def lost_reject(db, run, pid, record, history, *, asked=False):
@@ -932,7 +933,7 @@ def word_in(record, run, pid, pixels):
         return [(run, pid, pixels, name, "NG", 0, trial, 0, None)], []
     if record.get("verdict") != "재검":
         return [], []
-    reasons = record.get("reasons") or []
+    reasons = stored_values.reason_codes(record.get("reasons"))
     waits = reasons[1] if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 else None
     if waits == verdicts.REGION_DEFECT:
         return [(run, pid, pixels, name, "NG", 0, trial, 0, None)], [(run, pid)]

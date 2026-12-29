@@ -45,10 +45,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
+from backend import release_gate
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, photo_history, record_recovery, record_wait, store, stored_values, verdicts,
+    designation, drift_watch, field_evidence, field_reviews, inspection_region, localization_gate, model_binding, photo_history, record_recovery, record_wait, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
@@ -241,9 +242,10 @@ class Stops:
         ``to_line``: the line that sent the photo asks. It gets a person's pass only while nothing changed since the photo
         arrived (``Condition.to_line``). The record then keeps that it was refused (``line_answers.keep_refusal``), and the
         entry ``refused`` says the same at every exit."""
-        if record.get("verdict") == "합격" and (view := stored_values.record(record))["verdict"] != "합격":
+        if record.get("verdict") in stored_values.PASS and (
+                view := stored_values.record(record))["verdict"] not in stored_values.PASS:
             return stored_values.UNREADABLE if stored_values.marks(view) else next(iter(view["reasons"]), stored_values.UNREADABLE)
-        if record.get("verdict") != verdicts.LABEL["OK"] or record.get("sorting"):
+        if record.get("verdict") not in stored_values.PASS or record.get("sorting"):
             return None
         if record.get("trial"):
             if counting or record.get("source") == "api":
@@ -288,10 +290,12 @@ class Stops:
         return reason in (verdicts.CONFLICT, verdicts.DELETED_REJECT)
 
     def momentary(self, record, why):
-        """Is ``why`` only the drift watch without an answer for a moment, so that what was given of this pass stays
-        (``drift_watch.momentary``)? Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
+        """Is ``why`` only the drift watch without an answer for a moment, or the field evidence that is being counted with
+        other settings (``field_reviews.recounting``), so that what was given of this pass stays (``drift_watch.momentary``)?
+        Not where a person rejected the picture elsewhere, for a photo and a line answer alike:
         ``CONDITIONS`` names the watch first, and a person's reject never waits for it. Not for a record that is no pass, whatever its reason was."""
-        return (record.get("verdict") == verdicts.LABEL["OK"] and drift_watch.momentary(self.state, why)
+        return (record.get("verdict") == verdicts.LABEL["OK"]
+                and (why == field_evidence.CHECK_RUNNING or drift_watch.momentary(self.state, why))
                 and not self.rejected(record))
 
     def inspection(self, run):
@@ -793,8 +797,10 @@ def _field(stops, given):
                       inputsKnown=stops.evidence(given.model, "inputs",
                                                  lambda: field_evidence.excluded_inputs(stops.project, given.model)[2]))
         gate = field_evidence.permission(config, field_evidence.read(stops.ledger, config["key"]))
-        if gate["reviewAllNormal"]:
+        if field_evidence.held_on_evidence(gate):   # the release lock is asked last, by its own entry
             return gate["reason"] if gate["reason"] in MESSAGES else "pass_candidate_held"
+        if field_reviews.recounting(stops.ledger):
+            return field_evidence.CHECK_RUNNING
 
     return stops.once(("field", given.model, (given.intake or {}).get("input"),
                        json.dumps(given.config, sort_keys=True)), closed)
@@ -833,11 +839,28 @@ def _rejected(stops, given, *, picture_only=False):
     return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
 
 
+def _release(stops, given):
+    """This release lets no pass out that rests on the model alone, whatever the evidence says."""
+    return None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
+
+
+def _line_offered(stops, given):
+    """This release answers no line, so no line pass of an earlier version leaves it, whoever gave it."""
+    return None if release_gate.line() else release_gate.LINE_CODE
+
+
 def _of(*sources, by):
     return frozenset((source, one) for source in sources for one in by)
 
 
 LASTS = frozenset()   # none of its answers ends by itself
+
+
+def evidence_lets(stops, record):
+    """Does the field evidence leave this pass of a model standing? Only ``field_evidence`` and ``line`` read it."""
+    given = stops._given(record)
+    return (_line if given.source == LINE else _field)(stops, given) is None
+
 
 # Asked in this order; the first that objects names the reason. ``basis`` stands before everything that reads ``judged``.
 CONDITIONS = (
@@ -869,8 +892,12 @@ CONDITIONS = (
               ends=frozenset({"stop_unconfirmed"})),
     Condition("stored_evaluation", _of(PHOTO, by=(OWN,)), _stored_evaluation, every=True, ends=LASTS),
     Condition("region_evaluated", _of(PHOTO, by=(OWN,)), _region_evaluated, every=True, ends=LASTS),
-    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field, every=True, ends=LASTS),
+    Condition("field_evidence", _of(PHOTO, by=(OWN,)), _field, every=True, ends=frozenset({field_evidence.CHECK_RUNNING})),
     Condition("rejected_elsewhere", _of(LINE, PHOTO, by=(OWN, PERSON)), _rejected, every=False, ends=LASTS),
+    # Last: every reason above is one a person can act on.
+    Condition("release", _of(LINE, PHOTO, by=(OWN,)), _release, every=True, ends=LASTS),
+    Condition("line_offered", _of(LINE, by=(OWN, REPEATED, PERSON)), _line_offered, to_line=True, every=False,   # it has no file
+              ends=LASTS),
 )
 
 # The answers that end by themselves, with the one that any question gives when something cannot be read now.
@@ -894,11 +921,12 @@ REASONS = {
         inspection_region.HIDDEN_REASON, inspection_region.CHANGED_REASON, inspection_region.UNREADABLE_REASON,
         *field_evidence.DRIFT_REASONS, field_evidence.REENTRY_REASON,           # the change watch: a hold, or it cannot vouch
         model_binding.REASON, model_binding.UNCONFIRMED,                        # the files of the operating model
+        release_gate.AUTOMATIC_PASS_CODE,                                       # what this release opens at all
         "pass_candidate_held", "label_added_after_training",                    # evaluation and labels
         *field_evidence.MODEL_STOPS, "miss_bound_exceeded", "unverifiable_inputs",   # what was found in the field since
         record_recovery.UNLINKED), EVERY),
     **dict.fromkeys((record_recovery.UNAVAILABLE, record_recovery.BEHIND), INSPECTION),
-    **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "line_pass_not_released", "not_delivered", "no_photo", "photo_incomplete",
+    **dict.fromkeys((verdicts.CAPTURE_UNPROVEN, "line_pass_not_released", release_gate.LINE_CODE, "not_delivered", "no_photo", "photo_incomplete",
                      "unsupported_format", "derived_image", "synthetic", "invalid_request_key", "answer_unconfirmed",
                      "same_photo_other_part"), ANSWER),
     **dict.fromkeys((
@@ -906,6 +934,7 @@ REASONS = {
         "source_decision_waiting", "decision_undone", "first_answer_unknown", "legacy_history", "record_damaged", "settlement_open",
         "region_defect", "drift_recheck", "unverified_source", "restored_pass_held", "operator_decision", "duplicate_content", "sorted_by_model", "no_verdict",
         # Said while the photo is judged, or written into its record by an upgrade: such a photo was no pass from then on.
+        # (Of an earlier pass the first one is only the answer until the count is done: ``Stops.momentary``.)
         field_evidence.CHECK_RUNNING, "field_confirmation", "inherited_review", "reject_suspended", "reject_sample", "audit_sample", "trial_run",
         "anomaly_review_band",
         "anomaly_no_reject", "suspected_capture_fault", "low_confidence", "too_large", "processing_failed", "unreadable",

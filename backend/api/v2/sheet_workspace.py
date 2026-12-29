@@ -163,13 +163,14 @@ def pixels_for_sheet(work, project, state, model, hashes, seen, first, rest, not
 
 
 def prepare(item, task, criterion, regions):
-    from . import evaluation_records as records
+    from . import evaluation_records as records, release_answers
     item["pass"] = (records.passes_now(task, item, criterion, regions)
                     if item["found"] or item["fell"] else records.recorded_pass(item))
     if item["pass"] is None:
         item["wasCandidate"] = records.recorded_pass(item) is True
     if assignment := item.get("fieldAssignment"):
-        item["fieldAssignment"] = {k: v for k, v in assignment.items() if k not in ("config", "key")}
+        item["fieldAssignment"] = release_answers.public(
+            {k: v for k, v in assignment.items() if k not in ("config", "key")})
 
 
 def project_records(work, db, project, state, model, criterion, first, last, now, hashes, groups, progress,

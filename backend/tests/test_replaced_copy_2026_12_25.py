@@ -17,6 +17,8 @@ from backend.tests.test_crosscheck_paths import decide, shade, stop, until  # no
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_pass_copy_place_2026_12_22 import no_round_by_itself  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 PASS, REJECT, REVIEW = copies.FOLDERS
 
 

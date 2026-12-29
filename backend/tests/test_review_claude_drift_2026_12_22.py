@@ -33,7 +33,7 @@ from backend.tests.test_team_server import login, team  # noqa: F401
 from scripts.rebuild import simulate_drift_watch as sim
 
 # "line_passes": the pass path of a line, which the product does not release yet
-pytestmark = pytest.mark.usefixtures("line_passes")
+pytestmark = pytest.mark.usefixtures("opened_release", "line_passes")
 
 
 def defect(reason):

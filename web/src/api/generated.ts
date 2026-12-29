@@ -546,6 +546,7 @@ export type Calibration = {
   canRollback: boolean;
   rejectSafety?: RejectSafety | null;
   history: Array<CalibrationEntry>;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type CalibrationApply = {
@@ -586,7 +587,7 @@ export type CalibrationEntry = {
 
 export type CalibrationOutcome = {
   held: CalibrationRouted;
-  opened: CalibrationRouted;
+  opened?: CalibrationRouted | null;
 };
 
 export type CalibrationPhoto = {
@@ -1447,6 +1448,7 @@ export type DriftDay = {
   };
   sortingCount?: number;
   sortedByPerson?: number;
+  unreadableRecords?: number;
   reviewRate: number | null;
   reviewJudged?: boolean;
   reviewed: number;
@@ -1712,7 +1714,7 @@ export type EvaluationSample = {
   good: number;
   defects: number;
   minimum: number;
-  passMinimum: number;
+  passMinimum?: number | null;
 };
 
 export type EvaluationSheet = {
@@ -2214,12 +2216,13 @@ export type HeldNotices = {
 
 export type HeldOutOutlook = {
   defects: number;
-  minimum: number;
+  minimum?: number | null;
   need?: number | null;
   changeable: boolean;
   now: SplitNumbers;
   enough?: SplitNumbers | null;
   notice?: string | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type HeldOutReplay = {
@@ -3943,6 +3946,11 @@ export type OCRReading = {
   verdict: "OK" | "NG" | "REVIEW";
 };
 
+export type Offered = {
+  offered: boolean;
+  message?: string | null;
+};
+
 export type OpenQuestion = {
   name: string;
   output: string;
@@ -3993,6 +4001,7 @@ export type OperatingEvidence = {
   caught?: number | null;
   missRateUpper95?: number | null;
   additionalZeroMissDefectsNeeded?: number | null;
+  notShown?: "automatic_pass_not_offered" | null;
   threshold?: number | null;
   onlyGoodCalibration?: boolean | null;
   targetReviewShare?: number | null;
@@ -4291,11 +4300,12 @@ export type PassPace = {
 export type PassProgress = {
   conditions: Array<PassCondition>;
   target: number;
-  fieldBase: number;
+  fieldBase?: number | null;
   fieldMissed: number;
   pace?: PassPace | null;
   opened?: OpenedLoad | null;
   openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type PassRecheck = {
@@ -5207,7 +5217,8 @@ export type ReentryEvidence = {
   missed: number;
   confirmedGood: number;
   missRateUpper95: number | null;
-  additionalZeroMissDefectsNeeded: number;
+  additionalZeroMissDefectsNeeded: number | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type RegionBody = {
@@ -5680,6 +5691,7 @@ export type ReviewItem = {
   confirmsReject?: boolean;
   disputed?: boolean;
   nobodyElse?: boolean;
+  earlierPass?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -5795,6 +5807,7 @@ export type RoutingForecast = {
   defectPhotosToAdd?: number | null;
   fastest?: Array<"add_defects_and_retrain" | "retrain_without_misses" | "confirm_defects" | "finish_pass_candidates">;
   progress?: PassProgress | null;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type RunningWork = {
@@ -5821,6 +5834,8 @@ export type RuntimeOption = {
 };
 
 export type SampleCapabilities = {
+  line: Offered;
+  automaticPass: Offered;
   unavailableTasks?: {
     [key: string]: string;
   };
@@ -6260,8 +6275,8 @@ export type StoredEvidence = {
   missedLocations?: number | null;
   units?: number | null;
   leftOut?: number | null;
-  minimum: number;
-  needed: number;
+  minimum?: number | null;
+  needed?: number | null;
   met: boolean;
   certification?: Certification | null;
 };
@@ -6299,9 +6314,12 @@ export type SubscriptionStatusResponse = {
 
 export type SweepPoint = {
   threshold: number;
-  opened: OutcomeCounts;
+  opened?: OutcomeCounts | null;
   held: OutcomeCounts;
   test?: OutcomeCounts | null;
+  passCandidateDefects: number;
+  testDefects?: number | null;
+  testPassCandidateDefects?: number | null;
 };
 
 export type Synthesis = {
@@ -6371,6 +6389,7 @@ export type ThresholdPreview = {
   zeroMissThreshold: number | null;
   photos: Array<PreviewPhoto>;
   sweep: Array<SweepPoint>;
+  notShown?: "automatic_pass_not_offered" | null;
 };
 
 export type Thresholds = {
@@ -6866,6 +6885,7 @@ export type UpgradeReport = {
   photosTotal: number;
   unreadRecords?: Array<UpgradeUnreadRecords>;
   withoutComparison?: boolean;
+  notices?: Array<string>;
   approval?: UpgradeApproval | null;
 };
 

@@ -7,13 +7,12 @@ error instead of a failure. Inference is replaced by a stand-in as in the other 
 """
 from __future__ import annotations
 
-import pytest
-
 import json
 import threading
 import time
 from contextlib import contextmanager
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, live_copies, store
@@ -36,7 +35,8 @@ from backend.tests.test_crosscheck_verdict import (
 from backend.tests.test_review_verdict_fixes_2026_12_18 import carried_line_pass, index_rows
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 class Setup(RuntimeError):

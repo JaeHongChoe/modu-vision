@@ -16,6 +16,8 @@ from backend.tests.test_record_recovery_2026_12_23 import stored
 from backend.tests.test_review_claude_guard_2026_12_22 import line_records  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 NOTE = "부품을 꺼내 표면을 확인했습니다."
 WHOLE = dict(partChecked=True, note=NOTE)
 STATEMENTS = (WHOLE, dict(partChecked=True), dict(note=NOTE))

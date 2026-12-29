@@ -22,12 +22,11 @@ test('결과 확인의 자동 합격 카드는 펼치면 하루에 사람이 확
     await expect(box).toHaveCount(0);
     await card.getByRole('button', { name: /근거 보기/ }).click();
     await expect(card).toContainText(
-      '저장 평가 기준(불량 30장 이상 · 놓친 불량 0장)을 충족한 상태에서 현장 불량 부품 120개',
+      '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.',
     );
     await expect(box).toContainText(/하루 1,000장을 검사할 때 약 \d+장을 사람이 확인합니다\./);
-    await expect(box).toContainText('비교한 불량 사진 7장 / 필요 30장 · 놓친 불량 1장');
-    await expect(box.getByRole('heading', { name: '가장 빠른 방법' })).toBeVisible();
-    await expect(box).toContainText('합격 후보를 자동으로 합격시키지 않습니다');
+    // 하루에 확인할 양은 남고, 여는 데 필요한 수와 방법은 없다
+    await expect(card).not.toContainText(/필요 30장|부품 120개|가장 빠른 방법|아직 필요한 근거/);
     await expect(box).toContainText('시험 사진 40장의 판정');
     await expect(box).toContainText('불합격 6장');
     const overflow = await page.evaluate(
@@ -37,14 +36,17 @@ test('결과 확인의 자동 합격 카드는 펼치면 하루에 사람이 확
   }
 });
 
+// 자동 합격을 여는 조건에 관한 시험이므로 그 기능을 연 서버로 돈다
 test('현장 확인 전에 저장 평가가 모자라면 불량 사진부터 보강한다', async ({ page }) => {
-  await page.goto('/p/sample-detection/result?fake=fast&record=dense-moderate');
+  await page.goto('/p/sample-detection/result?fake=fast,opened&record=dense-moderate');
   const card = page.getByRole('region', { name: '자동 합격' });
   const open = () => card.getByRole('button', { name: /근거 보기/ }).click();
   await open();
   await expect(card).toContainText('저장 평가에 쓸 불량 사진이 없습니다.');
   await expect(card).not.toContainText('놓친 불량 0장');
-  await page.goto('/p/sample-detection/result?fake=fast&record=dense-moderate,saved-evaluation');
+  await page.goto(
+    '/p/sample-detection/result?fake=fast,opened&record=dense-moderate,saved-evaluation',
+  );
   await open();
   await expect(card).toContainText('검증 불량 사진 19장 / 필요 30장');
   await expect(card).toContainText('독립 시험 사진만 세며 검증 사진은 포함하지 않습니다');
@@ -63,20 +65,22 @@ test('현장 확인 전에 저장 평가가 모자라면 불량 사진부터 보
   await add.click();
   await expect(page).toHaveURL(/\/p\/sample-detection\/data$/);
   await page.goto(
-    '/p/sample-detection/result?fake=fast&record=dense-moderate,saved-evaluation&role=inspector',
+    '/p/sample-detection/result?fake=fast,opened&record=dense-moderate,saved-evaluation&role=inspector',
   );
   await expect(card.getByText('보류', { exact: true })).toBeVisible();
   await expect(card.getByRole('link', { name: '불량 사진 추가' })).toHaveCount(0);
 });
 
-test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 남은 근거가 나온다', async ({ page }) => {
+test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 자동 합격의 상태가 나온다', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto('/p/recent-screw/operate/model?fake=fast');
   const models = page.getByRole('table', { name: '완료한 모델' });
   await models.getByRole('button', { name: '운영 모델로 지정…' }).first().click();
   const dialog = page.getByRole('alertdialog');
-  await expect(dialog.locator('.dd-verdict')).toContainText(
-    '자동 합격 보류 중입니다. 합격 후보도 사람이 확인합니다.',
+  await expect(dialog.getByTestId('designation-pass-after')).toHaveText(
+    '지정 후 자동 합격: 보류 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.',
   );
   const workload = dialog.getByTestId('designation-daily');
   await expect(workload).toContainText('시험 40장 중 재검 34장 + 표본 약 0.3장');
@@ -87,8 +91,7 @@ test('운영 모델 지정 대화상자에도 지금 설정의 재검 양과 남
   await expect(dialog.getByRole('button', { name: '취소' })).toBeInViewport({ ratio: 1 });
   const box = dialog.getByTestId('routing-forecast');
   await expect(box).toContainText(/약 \d+장을 사람이 확인합니다/);
-  await expect(box).toContainText('자동 합격에 아직 필요한 근거');
-  await expect(box).not.toContainText('시험 사진 40장의 판정');
+  await expect(box).not.toContainText(/아직 필요한 근거|시험 사진 40장의 판정/);
 });
 
 test('자동 합격이 열린 결과는 재검과 무작위 확인 표본을 사람이 본다고 말하고 남은 근거를 보이지 않는다', async ({

@@ -108,7 +108,7 @@ AREAS = {
             "Unknown is not zero. Use mistakeCount for all mistakes. The list contains at most 100 examples."
         ),
         "evaluation_charts": "Read the model's validation score distribution with missed defects, over-rejections and review counts at each threshold, and the photo IDs behind each confusion cell.",
-        "routing_forecast": "Read how many photos per day the current setting sends to a person, and what evidence automatic pass still needs with the fastest way to get it.",
+        "routing_forecast": "Read how many photos per day the current setting sends to a person. With notShown, this version does not open automatic pass: say only that, never what is missing or when. Otherwise also report the evidence automatic pass still needs and the fastest way to get it.",
         "calibration_preview": "Read the day-one calibration of the operating model: confirmed field photos, current and fitted reject and pass cut-offs, and what changes on the same photos. Applying it needs a person on the screen.",
         "reject_safety": "Read which models have automatic rejection stopped, by calibration or because sampled rejects were overturned too often.",
         "model_photo": "Get a server-only handle for a photo preserved with the selected model.",

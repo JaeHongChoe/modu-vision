@@ -152,6 +152,7 @@ def test_a_told_pass_whose_record_is_no_text_is_told_what_the_comparison_makes_o
     assert (heard(case, 1)[-1], heard(case, 2)[-1]) == (PASS, REJECT)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_note_of_what_was_told_that_is_damaged_loses_no_correction(reviewers, line, monkeypatch):  # noqa: F811
     monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
     case = PERSON(reviewers, line, monkeypatch)

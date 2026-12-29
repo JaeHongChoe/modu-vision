@@ -15,6 +15,8 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_unmatched_records_2026_12_23 import PASS, REVIEW, line_record, waits_unmatched, without_its_key
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 LINE = "line-pass"
 
 

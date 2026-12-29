@@ -206,6 +206,7 @@ def test_both_in_one_unit_and_an_undo_of_each(tmp_path, monkeypatch, first):
         assert not anew
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_start_counts_each_rule_once_and_repairs_what_differs(tmp_path, monkeypatch):
     cfg, counted = config(n=0), []
     again = field_evidence._count_again
@@ -241,6 +242,7 @@ def test_parts_that_do_not_give_the_count_are_not_used(tmp_path, monkeypatch, ca
     assert "counted anew each time" in caplog.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_opened_or_missed_in_a_start_is_told_once(tmp_path):
     cfg = config(n=0)
     with decision_records.connection(tmp_path) as db:
@@ -399,13 +401,14 @@ NOT_JUDGED = frozenset((
     "replaced_before_inspection", "removed_before_inspection", "stopped_before_inspection", "stopped_without_copy",
     "kept_photo_unused", "no_photo", "photo_incomplete", "unsupported_format", "unsupported_depth", "multiple_frames",
     "derived_image", "synthetic", "invalid_request_key", "inference_busy", "commissioning_closed", "duplicate_content",
-    "model_not_ready", "stored_unreadable"))
+    "model_not_ready", "stored_unreadable", "line_not_offered"))
 # A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's
 # word: whatever stopped the pass, or sent the record back, gives nothing and takes nothing away.
 COUNTED = frozenset((
     "evidence_check_running", "drift_no_reference", "drift_calculation_failed", "drift_collecting", "drift_recheck",
     "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "drift_hold", "unverifiable_inputs",
-    "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "inherited_review", "reject_suspended",
+    "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "automatic_pass_not_offered",
+    "inherited_review", "reject_suspended",
     "reject_sample", "audit_sample", "trial_run", "normal_label_required", "normal_label_changed", "label_added_after_training",
     "pass_rule_changed",
     "model_not_designated", "model_files_changed", "model_files_unconfirmed", "anomaly_review_band", "anomaly_no_reject",

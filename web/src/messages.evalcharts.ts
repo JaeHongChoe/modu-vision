@@ -2,24 +2,25 @@
  * 결과 확인의 평가 그래프: 점수 분포, 판정 기준 미리 보기, 누르는 혼동 행렬.
  * 용어는 messages.ts 머리말의 용어집을 따른다 (놓친 불량 / 과검출 / 재검 / 합격 / 불합격 / 확신도 / 검증 사진).
  */
-import type { OutcomeCounts } from './api/evaluationCharts';
+import type { SweepPoint } from './api/evaluationCharts';
 import { shareText } from './domain/resultDecision';
 import type { Outcome, SaveBlock } from './domain/thresholdPreview';
 import { scorePercentText } from './domain/thresholdText';
 import { num } from './domain/num';
+import { release } from './messages.release';
 
 export const labelRequired = '사진과 이름표에서 양품 이름표를 먼저 지정하십시오.';
 export const labelChanged =
   '이 모델의 학습 기록에 현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
 
 const changeScope =
-  '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진은 자동 합격이 보류되고 합격 후보는 재검으로 넘어갑니다.';
+  '새 판정 기준은 다음 접수부터 적용합니다. 새 판정 기준의 현장 근거는 처음부터 다시 모읍니다. 이미 접수해 판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.';
 
 export const evalCharts = {
   title: '판정 기준과 점수 분포',
   previousTitle: '학습 당시 검사 영역의 판정 기준과 점수 분포',
   previousNote:
-    '이전 검사 영역의 검증 점수로 자동 합격을 허용한다고 가정한 계산입니다. 현재 영역에서 놓칠 불량이나 재검 수를 나타내지 않습니다.',
+    '이전 검사 영역의 검증 점수로 계산했습니다. 현재 영역에서 놓칠 불량이나 재검 수를 나타내지 않습니다.',
   previousSave:
     '저장한 판정 기준은 다음 접수부터 적용합니다. 현재 검사 영역에서 다시 평가한 결과를 먼저 확인하십시오.',
   previousPhotos: '학습 당시 검사 영역의 검증 사진',
@@ -70,8 +71,8 @@ export const evalCharts = {
     all: '검증 사진',
   },
   noneLabel: { classification: '점수 없음', detection: '박스 없음' },
-  zones: { pass: '합격', review: '재검', fail: '불합격' } as Record<Outcome, string>,
-  zoneHeld: '합격 (보류 중 재검)',
+  zones: { pass: '합격 후보', review: '재검', fail: '불합격' } as Record<Outcome, string>,
+  zoneHeld: '합격 후보 (사람이 확인)',
   endpoint: '정확히 100%',
   endpointHeld: '합격 후보',
   upperBin: (from: string) => `${from}% 이상 100% 미만`,
@@ -80,7 +81,7 @@ export const evalCharts = {
   legend: {
     good: '실제 양품',
     caught: '실제 불량 (재검·불합격으로 잡음)',
-    missed: '놓친 불량 (합격 처리)',
+    missed: '놓친 불량 (합격 후보)',
     saved: '저장된 판정 기준',
   },
   chartSummary: (lane: string, total: number, missed: string, threshold: string) =>
@@ -102,7 +103,7 @@ export const evalCharts = {
     missed: '놓친 불량',
     rejected: '과검출',
     review: '재검',
-    passed: '자동 합격 양품',
+    passed: '합격 후보 양품',
   },
   /** partial: 장수가 최솟값이면 비율은 말하지 않는다 */
   tileOf: (n: number, of: number, what: string, partial = false) =>
@@ -116,41 +117,56 @@ export const evalCharts = {
   tileOpen: (what: string, n: number) => `${what} ${num(n)}장 사진 보기`,
   photoCount: (n: number) => `${num(n)}장`,
 
-  /** partial: 읽을 수 없거나 판정하지 못한 사진이 있어 장수가 최솟값이다. 이때 비율은 말하지 않는다 */
-  missedCost: (missed: number, defects: number, partial = false) =>
-    `자동 합격을 허용하면 이 기준에서 검증 불량 ${num(defects)}장 중 ${partial ? `최소 ${num(missed)}장` : `${num(missed)}장(${shareText(missed, defects)})`}이 사람의 확인 없이 합격 처리됩니다. 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
+  /**
+   * partial: 읽을 수 없거나 판정하지 못한 사진이 있어 장수가 최솟값이다. 이때 비율은 말하지 않는다.
+   * offered: 자동 합격을 제공하는 버전인가
+   */
+  missedCost: (missed: number, defects: number, partial = false, offered = false) =>
+    `검증 불량 ${num(defects)}장 중 ${partial ? `최소 ${num(missed)}장` : `${num(missed)}장(${shareText(missed, defects)})`}입니다. ${offered ? '자동 합격으로 처리한 합격 후보는 사람이 확인하지 않습니다.' : '합격 후보는 사람이 확인합니다.'} 현장에서는 놓치는 비율이 달라질 수 있습니다.`,
   missedCostTitle: (n: number, partial = false) =>
-    `자동 합격을 허용하면 불량 ${partial ? '최소 ' : ''}${num(n)}장이 합격 처리됩니다`,
-  missedListTitle: '합격 처리되는 불량 사진',
+    `이 기준에서 불량 ${partial ? '최소 ' : ''}${num(n)}장이 합격 후보가 됩니다.`,
+  missedListTitle: '합격 후보가 되는 불량 사진',
   noMissed: '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
   noMissedPartial:
     '저장된 평가의 일부를 읽을 수 없어 이 기준에서 놓치는 불량이 없는지 확인할 수 없습니다.',
   validationBasis: (total: number, defects: number) =>
     `검증 사진 ${num(total)}장 중 불량 ${num(defects)}장으로 확인합니다.`,
-  testImpact: (counts: OutcomeCounts | null | undefined, previous?: OutcomeCounts | null) => {
-    if (!counts) return '따로 둔 시험 사진의 판정 기록이 없어 놓친 불량은 미측정입니다.';
-    const basis = `시험 사진 ${num(counts.total)}장`;
-    if (!counts.defects) return `${basis}에 불량이 없어 놓친 불량은 미측정입니다.`;
+  testImpact: (now?: SweepPoint, previous?: SweepPoint, offered = false) => {
+    const counts = now?.test;
+    const defects = counts?.defects ?? now?.testDefects;
+    const missed = counts?.missed ?? now?.testPassCandidateDefects;
+    if (defects == null || missed == null)
+      return '따로 둔 시험 사진의 판정 기록이 없어 놓친 불량은 미측정입니다.';
+    const basis = counts ? `시험 사진 ${num(counts.total)}장` : '시험 사진';
+    if (!defects) return `${basis}에 불량이 없어 놓친 불량은 미측정입니다.`;
+    const earlier = previous?.test?.missed ?? previous?.testPassCandidateDefects;
     const before =
-      previous && previous.missed !== counts.missed
-        ? ` (저장된 판정 기준에서는 ${num(previous.missed)}장)`
-        : '';
-    const impact = `불량 ${num(counts.defects)}장 중 ${num(counts.missed)}장이 합격 후보입니다${before}.`;
+      earlier != null && earlier !== missed ? ` (저장된 판정 기준에서는 ${num(earlier)}장)` : '';
+    const impact = `불량 ${num(defects)}장 중 ${num(missed)}장이 합격 후보입니다${before}.`;
     return (
-      `${basis} · ${impact} 재검 ${num(counts.review)}장 · 과검출 ${counts.good ? num(counts.rejected) + '장' : '미측정'}.` +
-      (counts.missed
-        ? ' 자동 합격을 허용하면 불량이 통과할 수 있습니다.'
+      `${basis} · ${impact}` +
+      (counts
+        ? ` 재검 ${num(counts.review)}장 · 과검출 ${counts.good ? num(counts.rejected) + '장' : '미측정'}.`
+        : '') +
+      (missed
+        ? offered
+          ? ' 자동 합격으로 처리하면 불량이 통과할 수 있습니다.'
+          : ' 합격 후보는 사람이 확인합니다.'
         : ' 현장에서도 놓치지 않는다는 뜻은 아닙니다.')
     );
   },
   heldNote: (review: number, total: number) =>
     `지금은 자동 합격이 보류되어 있어 합격 후보도 사람이 확인합니다(검증 사진 ${num(total)}장 중 이 기준에서 재검 ${num(review)}장). 아래 네 항목은 자동 합격을 허용한다고 가정한 미리 보기입니다.`,
+  /** 자동 합격을 열지 않는 버전 */
+  lockNote: (review: number, total: number) =>
+    `${release.automaticPass} 검증 사진 ${num(total)}장 중 이 기준에서 재검은 ${num(review)}장입니다.`,
+  tileReviewAll: (total: number) => `검증 사진 ${num(total)}장 중 · 합격 후보 포함`,
 
   /* 실제 × 판정 표 */
   matrix: {
     limited:
-      '박스 한도를 넘긴 사진은 재검에 포함합니다. 합격한 불량이 0장이어도 놓침을 모두 확인한 것은 아닙니다.',
-    caption: '실제 상태와 이 기준의 판정 (검증 사진, 자동 합격이 열렸을 때)',
+      '박스 한도를 넘긴 사진은 재검에 포함합니다. 합격 후보인 불량이 0장이어도 놓침을 모두 확인한 것은 아닙니다.',
+    caption: '실제 상태와 이 기준의 모델 판정 (검증 사진)',
     corner: '실제 \\ 판정',
     good: '양품',
     defect: '불량',
@@ -187,8 +203,7 @@ export const evalCharts = {
   saving: '저장 중…',
   reset: '자동 판정 기준으로 되돌리기',
   resetLooser: '자동 판정 기준은 저장된 판정 기준보다 합격이 쉬워 이 화면에서 적용할 수 없습니다.',
-  saved:
-    '판정 기준을 저장했습니다. 자동 합격 여부는 새 기준의 저장 평가와 현장 근거에서 확인하십시오.',
+  saved: '판정 기준을 저장했습니다. 새 기준의 저장 평가와 현장 근거를 결과 확인에서 확인하십시오.',
   savedBeforeWarning: '판정 기준을 저장했습니다.',
   resetDone: '자동 판정 기준으로 되돌렸습니다.',
   saveFailed: '판정 기준을 저장하지 못했습니다.',
@@ -211,8 +226,9 @@ export const evalCharts = {
     missed: [string, string],
     rejected: [string, string],
     review: [number, number],
+    offered = false,
   ) =>
-    `판정 기준을 ${from}에서 ${to}로 바꿉니다. 자동 합격을 가정한 검증 결과는 놓친 불량 ${missed[0]} → ${missed[1]}, 과검출 ${rejected[0]} → ${rejected[1]}, 재검 ${review[0]}장 → ${review[1]}장입니다. ${changeScope}`,
+    `판정 기준을 ${from}에서 ${to}로 바꿉니다. ${offered ? '자동 합격을 가정한 ' : ''}검증 결과는 놓친 불량 ${missed[0]} → ${missed[1]}, 과검출 ${rejected[0]} → ${rejected[1]}, 재검 ${review[0]}장 → ${review[1]}장입니다. ${changeScope}`,
   confirm: '저장',
   confirmReset: (from: string, to: string) =>
     `판정 기준을 ${from}에서 자동 판정 기준 ${to}로 되돌립니다. 지금보다 합격이 쉬워지지 않습니다. ${changeScope}`,

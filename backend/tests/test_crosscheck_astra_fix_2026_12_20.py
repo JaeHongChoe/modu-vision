@@ -32,6 +32,7 @@ def check(matches, evidence):
         raise Mismatch(evidence)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("percent", [0, 100])
 def test_line_resend_follows_project_sampling(team, monkeypatch, percent):
     app, api = team

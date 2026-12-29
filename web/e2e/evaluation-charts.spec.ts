@@ -6,6 +6,7 @@ import { join } from 'node:path';
 // 가짜 위치 검출: 검증 30장(불량 12), 0.60에서 박스 확신도 33%인 불량 1장을 놓친다.
 // MV_CAPTURE_DIR가 있으면 검토용 화면을 그 폴더에 남긴다 (저장소 밖).
 
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
 const card = (page: Page) => page.getByTestId('threshold-preview');
 const tile = (page: Page, key: string) => card(page).locator(`[data-tile="${key}"]`);
 const capture = async (page: Page, name: string) => {
@@ -35,15 +36,15 @@ for (const width of [1366, 1920]) {
       // 칸과 아래 문장이 같은 비율을 쓴다: 7장 중 1장은 14.2%로 내려 쓰지 않는다
       await expect(tile(page, 'missed')).toContainText('검증 불량 7장 중 14.3%');
       const cost = card(page).getByRole('alert');
-      await expect(cost).toContainText('불량 1장이 합격 처리됩니다');
+      await expect(cost).toContainText('이 기준에서 불량 1장이 합격 후보가 됩니다.');
       await expect(cost).toContainText(
-        '검증 불량 7장 중 1장(14.3%)이 사람의 확인 없이 합격 처리됩니다',
+        '검증 불량 7장 중 1장(14.3%)입니다. 합격 후보는 사람이 확인합니다.',
       );
       await expect(
-        cost.getByRole('list', { name: '합격 처리되는 불량 사진' }).getByRole('listitem'),
+        cost.getByRole('list', { name: '합격 후보가 되는 불량 사진' }).getByRole('listitem'),
       ).toHaveCount(1);
-      await expect(card(page)).toContainText('지금은 자동 합격이 보류되어 있어');
-      await expect(card(page)).toContainText(/검증 사진 40장 중 이 기준에서 재검 [0-9]+장/);
+      await expect(card(page)).toContainText(LOCKED);
+      await expect(card(page)).toContainText(/검증 사진 40장 중 이 기준에서 재검은 [0-9]+장입니다/);
       await expect(card(page).locator('[data-cell="defect-pass"]')).toContainText('놓친 불량');
       // 그림: 놓친 불량 막대가 한 칸, 저장된 판정 기준과 고른 기준이 같으면 점선이 없다
       await expect(card(page).locator('g[data-missed="1"]')).toHaveCount(1);
@@ -63,7 +64,8 @@ for (const width of [1366, 1920]) {
       await expect(card(page)).toContainText(
         '이 기준에서는 검증 불량을 모두 재검이나 불합격으로 보냅니다.',
       );
-      await expect(tile(page, 'review')).toContainText('저장된 판정 기준보다 +');
+      // 합격 후보도 사람이 확인하므로 합격 후보가 재검으로 바뀌어도 확인할 장수는 같다
+      await expect(tile(page, 'review')).toContainText('저장된 판정 기준과 같음');
       await expect(card(page).locator('.sh-frame .sh-line-saved')).toHaveCount(2);
       await expect(save).toBeEnabled();
       await capture(page, `goodbad-${theme}-${width}-zero`);
@@ -77,8 +79,8 @@ for (const width of [1366, 1920]) {
       await expect(card(page).getByTestId('tp-block')).toContainText(
         '저장된 판정 기준보다 합격이 쉬워지는 값은 이 화면에서 저장할 수 없습니다.',
       );
-      // 0.47에서는 재검만 줄고 과검출과 놓친 불량(확신도 66%로 정상 판정)은 그대로다
-      await expect(tile(page, 'review')).toContainText('저장된 판정 기준보다 −3장');
+      // 0.47에서도 과검출과 놓친 불량(확신도 66%로 정상 판정)은 그대로다
+      await expect(tile(page, 'review')).toContainText('저장된 판정 기준과 같음');
       await expect(tile(page, 'rejected')).toContainText('저장된 판정 기준과 같음');
       await expect(tile(page, 'missed')).toContainText('1장');
       if (theme === 'light' && width === 1920)
@@ -92,7 +94,7 @@ for (const width of [1366, 1920]) {
       const dialog = page.getByRole('alertdialog');
       await expect(dialog).toContainText('판정 기준을 60%에서 67%로 바꿉니다.');
       await expect(dialog).toContainText('놓친 불량 1장 → 0장');
-      await expect(dialog).toContainText('자동 합격이 보류되고');
+      await expect(dialog).toContainText('판정 중인 사진의 합격 후보는 재검으로 넘어갑니다.');
       await dialog.getByRole('button', { name: '저장', exact: true }).click();
       await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
       await expect(card(page)).toContainText('저장된 판정 기준 67%');
@@ -153,7 +155,7 @@ test('그림은 키보드로 칸을 옮겨 사진을 열고, 표와 혼동 행�
   await expect(card(page).locator('.sh-tip')).toContainText('놓친 불량 1장');
 
   await card(page).locator('[data-cell="defect-pass"] button').click();
-  await expect(box).toContainText('판정 기준 60% 미리 보기 · 자동 합격 보류 중');
+  await expect(box).toContainText('판정 기준 60% 미리 보기 · ');
   await expect(box).toContainText('불량 → 합격');
   await expect(box).toContainText('모델 판정 양품');
   await expect(box).toContainText('확신도 66%');

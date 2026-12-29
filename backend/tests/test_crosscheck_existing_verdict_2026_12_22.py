@@ -1,12 +1,17 @@
 """A drawn line decision remains drawn after undo, even at zero percent; a resend of the model's own pass asks
 whether a new request could still pass automatically (from the cross-check of the existing product)."""
 
+import pytest
+
 from backend.api.v2 import designation
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401
     Unsafe, check, enable_scoring, line, reviewers,
 )
 from backend.tests.test_team_server import team  # noqa: F401
+
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 
 def test_undo_lower_and_pass_again(reviewers, line):

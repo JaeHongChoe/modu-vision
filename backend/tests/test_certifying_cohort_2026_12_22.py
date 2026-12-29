@@ -4,7 +4,7 @@ import json
 import pytest
 from PIL import Image
 
-from backend.api.v2 import designation, drift_watch, localization_gate, report_cover, routes, routing_forecast, store
+from backend.api.v2 import designation, drift_watch, localization_gate, release_answers, report_cover, routes, routing_forecast, store
 from backend.engine import checkpoint_paths
 from backend.engine.getitune_detection import Detector
 from backend.tests.evaluation_record import measured_files
@@ -20,7 +20,7 @@ def steps(defects):
 VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. " + steps(0)
 COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
 REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
-               "새로 학습하면 다시 판단합니다.")
+               "저장 평가 근거는 새로 학습할 때 만듭니다.")
 STATE = dict(activeModelId="m", photos={}, photoLabels=[])
 
 
@@ -115,7 +115,8 @@ def test_a_reevaluation_says_why_it_does_not_count(tmp_path, monkeypatch):
 def test_the_report_cover_reads_the_same_answer(tmp_path, monkeypatch):
     rows = [row for row in anomaly_rows(60, 0)["photos"] if row["split"] == "val"]
     criterion = stored(tmp_path, monkeypatch, "anomaly", dict(photos=rows))
-    assert report_cover.stored_line(criterion).endswith(VALIDATION_ONLY)
+    said = release_answers.said(VALIDATION_ONLY, release_answers.without_minimum(VALIDATION_ONLY))
+    assert report_cover.stored_line(criterion).endswith(said)
     assert report_cover.stored_bar(criterion).segments == []
 
 

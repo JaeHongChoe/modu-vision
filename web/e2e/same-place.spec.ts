@@ -28,8 +28,11 @@ async function startRun(page: Page, query: string, mixed = false) {
     });
   } else await page.goto(path);
   const helper = page.locator('.assistant-toggle[aria-expanded="true"]');
-  if (await helper.count()) await helper.click();
-  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  // 좁은 창에서는 화면이 자리를 잡는 동안 도우미가 겹치거나 단추가 움직여 누름이 빗나갈 수 있다
+  await expect(async () => {
+    if (await helper.count()) await helper.click({ timeout: 2_000 });
+    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true, timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후)/ }).waitFor();

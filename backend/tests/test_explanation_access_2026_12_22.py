@@ -146,6 +146,7 @@ def test_a_waiting_line_record_that_was_answered_before_the_judgement_is_known_b
     assert owner.get(url).json()["available"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("stored", ["same_file", "other_file"])
 def test_a_reject_of_a_process_that_ended_before_the_comparison_is_known_by_its_picture(team, monkeypatch, stored):  # noqa: F811
     """R290. The reject is kept the moment the model says it. The process ends before the picture is compared, and the
@@ -340,6 +341,7 @@ def test_outsiders_do_not_learn_that_a_project_is_incomplete(team, monkeypatch):
     assert other.get(base).status_code == 404 and other.get(base).json()["code"] == "not_found"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("first", ["timeout", "reject"])
 def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkeypatch, first):  # noqa: F811
     """The answer was a timeout. Its record and the model's reject are written in either order, and the photo is lost

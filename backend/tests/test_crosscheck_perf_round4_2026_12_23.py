@@ -49,6 +49,7 @@ def sample(folder, index, data, label):
     return dict(label=label, path=path, sha256=hashlib.sha256(data).hexdigest())
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_reuse_after_both_classes_agree(classifier, server, station, tmp_path, monkeypatch):
     import onnx
     project, mid, root = classifier
@@ -81,6 +82,7 @@ def test_reuse_after_both_classes_agree(classifier, server, station, tmp_path, m
     require(rows[1]["verdict"] != "OK", str((proof, fresh["verdict"], rows[1]["verdict"])))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_sixth_defect_on_cold_accelerator(classifier, server, station, tmp_path, monkeypatch, fake_openvino):
     project, mid, root = classifier
     api = server[1]
@@ -234,6 +236,7 @@ def test_stopped_without_copy_then_handled(unsecured, quiet_watch):
     assert csv.status_code == 200 and "part.png" in csv.text and "재검" in csv.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_stop_before_commit(classifier, station, monkeypatch):
     project, mid, root = classifier
     write_model(root, (0, 9))
@@ -256,6 +259,7 @@ def test_line_stop_before_commit(classifier, station, monkeypatch):
     require(response["verdict"] != "합격", str(response["reasons"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_and_new_request_after_exclusion(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("part", key="old")["verdict"] == "합격"
@@ -272,6 +276,7 @@ def test_replay_and_new_request_after_exclusion(station, monkeypatch):
     require(old["verdict"] != "합격", str(old["reasons"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_first_registration_reads_back_the_winner(classifier, monkeypatch):
     project, mid, root = classifier
     adopt = model_binding._adopt
@@ -290,6 +295,7 @@ def test_first_registration_reads_back_the_winner(classifier, monkeypatch):
     assert calls == [selected.digest] == [model_binding.recorded(store.metadata(project)[0], mid)["digest"]]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unconfirmed_after_three_attempts(classifier, monkeypatch):
     project, mid, _ = classifier
     calls = []
@@ -302,6 +308,7 @@ def test_unconfirmed_after_three_attempts(classifier, monkeypatch):
     assert (missing.value.status, missing.value.code) == (409, "model_files_unreadable")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_first_reference_answer_discarded(classifier, server, station, tmp_path, monkeypatch, fake_openvino):
     project, mid, root = classifier
     api = server[1]
@@ -340,6 +347,7 @@ def test_first_reference_answer_discarded(classifier, server, station, tmp_path,
         api.put(endpoint, json={"runtime": None}).raise_for_status()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_both_classes_then_one_file_changes(classifier, tmp_path, monkeypatch):
     project, mid, _ = classifier
     photos = {str(i): sample(tmp_path, i, png(i), label) for i, label in enumerate(("NG", "OK"))}
@@ -350,6 +358,7 @@ def test_both_classes_then_one_file_changes(classifier, tmp_path, monkeypatch):
     assert not session_reuse.proven(project, mid, identity)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_legacy_map_trust_begins_at_first_read(classifier, tmp_path):
     from backend.api.v2 import anomaly_scores
 
@@ -367,6 +376,7 @@ def test_legacy_map_trust_begins_at_first_read(classifier, tmp_path):
     assert exc.value.code == "score_map_changed"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_after_activity_write_failure(station, monkeypatch):
     from backend.api.v2 import line_keys
     from backend.tests.test_review_claude_perf_2026_12_22 import REJECT

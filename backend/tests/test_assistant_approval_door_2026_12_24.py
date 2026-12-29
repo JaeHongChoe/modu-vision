@@ -372,6 +372,7 @@ def finished_model(session):  # noqa: F811
     pid, project = detector(session)
     with store.transaction(project) as state:
         store.add_job(state, "job_abcd1234", "training", last_state="done")
+        state["jobs"]["job_abcd1234"]["created_at"] -= 60   # two models of one second are told apart by their numbers
     return pid, project, "job_abcd1234"
 
 
@@ -474,6 +475,22 @@ def test_the_note_of_a_queue_act_is_not_the_models():
     assert project_creation.without_words("describe_model", dict(note="메모")) == dict(note="메모")
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_the_reason_of_a_changed_setting_is_not_the_models(session, nested):  # noqa: F811
+    """The page asks it of whoever makes a pass easier, which has no card. A stricter value is recorded without one."""
+    app, client = session
+    pid = client.post(API, json=dict(name="설정 사유")).json()["id"]
+    now = client.get(f"{API}/{pid}/review/field-settings").raise_for_status().json()
+    body = dict(now, fieldAuditPercent=now["fieldAuditPercent"] + 5, expected=now, reason=INVENTED)
+    rid, card = propose(session, pid, "표본 확인 비율을 5%p 올리십시오.", (
+        ("patch_project", dict(project_id=pid, body=dict(fieldSettings=body))) if nested else
+        ("field_settings", dict(project_id=pid, body=body))))
+    assert card["type"] == "approval" and INVENTED not in json.dumps(card, ensure_ascii=False), card
+    approve(session, rid, card)
+    assert client.get(f"{API}/{pid}/review/field-settings").json()["fieldAuditPercent"] == body["fieldAuditPercent"]
+    assert INVENTED not in json.dumps(store.read_state(project_of(app.state.core, pid)), ensure_ascii=False)
+
+
 # What a card may hold of the words that a page asks a person for. A new approval tool with such a field has to be put
 # here, with the answer to the question of AD-15: does its page require it?
 WORDS_OF_A_PERSON = {
@@ -485,6 +502,8 @@ WORDS_OF_A_PERSON = {
     ("flag_expert", "reason"): "no card",
     ("review_inspection", "closureReason"): "no card",
     ("review_action", "note"): "not required; left out",
+    ("field_settings", "reason"): "asked of whoever makes a pass easier, which has no card (AD-14); otherwise left out",
+    ("patch_project", "reason"): "the same settings inside the project; left out",
     ("ask_label_confirmation", "reason"): "no card",
     ("review_action", "reasons"): "only with an opinion, which has no card",
     ("confirm_line", "note"): "only of a part checked by hand, which has no card",

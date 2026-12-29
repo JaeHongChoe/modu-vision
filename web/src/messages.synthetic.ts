@@ -18,7 +18,8 @@ export const synthetic = {
   goodOnlyAnomaly: '양품 사진만 구할 수 있으면 실험용 유형으로 새 검사를 만들 수 있습니다.',
   goodOnlyAnomalyLink: '양품 사진으로 이상 영역 찾기 시작',
   /** 사진을 넣기 전에 알린다. 불량으로 검증해 근거를 채우기 전에는 자동 합격이 열리지 않는다. */
-  anomalyChecked: '불량 사진으로 검증하기 전까지 합격 후보는 항상 사람이 확인합니다.',
+  anomalyChecked:
+    '불량을 놓치는지는 불량 사진으로만 확인할 수 있습니다. 합격 후보는 사람이 확인합니다.',
   prepareTitle: '양품만으로 합성 학습을 실험합니다',
   prepareFirst: '위에서 합성 전용을 선택하거나 사진과 이름표에서 실제 불량 사진을 추가하십시오.',
   prepareNote:

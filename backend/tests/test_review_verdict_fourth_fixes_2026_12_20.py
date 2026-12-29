@@ -3,9 +3,9 @@ reproductions: RV4-5 where the earlier version's data still names what the line 
 widened enumeration found (RV4-6), and X2 on the same evidence."""
 from __future__ import annotations
 
-import pytest
-
 import json
+
+import pytest
 
 from backend.api.v2 import carried, decision_records, inspection, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
@@ -15,7 +15,8 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, pa
 from backend.tests.test_review_verdict_fourth_2026_12_19 import restart, stored
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 def test_rv4_5_an_earlier_versions_confirmed_line_repeat_is_linked_again_from_its_first_answer(team, monkeypatch):  # noqa: F811

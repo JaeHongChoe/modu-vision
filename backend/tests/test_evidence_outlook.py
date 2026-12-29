@@ -14,12 +14,15 @@ from typing import get_args
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import evidence_outlook as outlook
 from backend.api.v2 import (anomaly, classification_gate, decision_reasons, designation, display_names, drift_watch,
                             field_evidence, inspection_region, localization_gate, report_cover, report_tables, routes,
                             routing_forecast, sequential_gate, store)
 from backend.tests.test_field_evidence import say
+
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 DESIGN = Path(__file__).resolve().parents[2] / "docs/rebuild/design-recheck-guidance-2026-12-22.md"
 ODDS = Path(__file__).resolve().parents[2] / "scripts/research/recheck_burden/odds.py"
@@ -462,7 +465,7 @@ def test_every_state_of_the_evidence_is_worded_once_and_waits_show_their_number(
     assert not set(outlook.CAN_GROW) & set(outlook.CANNOT_OPEN)
     assert outlook.evidence_state("blind_role", accounts=2, blind_accounts=1, waiting=1234).sentence().startswith(
         "근거를 기다리는 사진: 1,234장. ")
-    assert "직행률은 0%" in NONE.sentence()
+    assert NONE.sentence() == release_gate.AUTOMATIC_PASS_MESSAGE
 
 
 def test_a_caller_that_does_not_say_who_can_add_evidence_gets_no_number():

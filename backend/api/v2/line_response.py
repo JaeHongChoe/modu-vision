@@ -101,6 +101,7 @@ class LineResponse(BaseModel):
 def line_response(project_id: str, request: Request, hours: int = Query(24, ge=1, le=24 * line_timing.RETENTION_DAYS),
                   assumedSeconds: float = Query(line_timing.DEFAULT_TIMEOUT, gt=0, le=60), format: Literal["json", "csv"] = "json"):
     """Response times of line requests that got a verdict, and the busy, timed-out, repeated and refused ones counted apart."""
+    line_keys.require_line()
     routes._project(request)
     folder = request.app.state.project_dir
     # Requests still running, and the last moments before now, are left to the next period: they are not over.

@@ -78,7 +78,7 @@ def test_both_switches_are_off_unless_their_variable_is_one():
     assert code == 0 and "iteration run, not a qualification run: API description built 0 times" in said, said
 
 
-def start_the_whole_run(folder, **variables):
+def start_the_whole_run(folder, *options, **variables):
     """Start the gate's script with an interpreter that only writes down that it was called."""
     called = folder / "called"
     interpreter = folder / "python"
@@ -86,15 +86,16 @@ def start_the_whole_run(folder, **variables):
     interpreter.chmod(0o755)
     env = {name: value for name, value in os.environ.items() if name not in (switches.NO_FSYNC, switches.ONE_DESCRIPTION)}
     env.update(variables, TMPDIR=str(folder), VISION_AI_PYTHON=str(interpreter))
-    done = subprocess.run(["bash", "scripts/rebuild/run_backend_tests.sh"], cwd=ROOT, env=env, capture_output=True,
+    done = subprocess.run(["bash", "scripts/rebuild/run_backend_tests.sh", *options], cwd=ROOT, env=env, capture_output=True,
                           text=True, timeout=60)
     return done.returncode, done.stderr, called.exists()
 
 
 @pytest.mark.parametrize("name", [switches.NO_FSYNC, switches.ONE_DESCRIPTION])
 @pytest.mark.parametrize("value", ["1", "yes"])
-def test_the_qualification_run_stops_before_its_first_test_when_a_switch_is_set(tmp_path, name, value):
-    code, said, started = start_the_whole_run(tmp_path, **{name: value})
+@pytest.mark.parametrize("options", [(), ("--shipped-release",)], ids=("opened by name", "shipped"))
+def test_the_qualification_run_stops_before_its_first_test_when_a_switch_is_set(tmp_path, name, value, options):
+    code, said, started = start_the_whole_run(tmp_path, *options, **{name: value})
     assert code == 64 and not started
     assert said.startswith(f"{name} is set: ") and said.count("\n") == 1, said
 

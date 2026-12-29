@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import (
     decision_reasons, decision_records, designation, drift_gate, drift_watch, field_evidence as evidence, inspection_region, live_copies as copies,
     model_binding, pass_stops, record_recovery, store,
@@ -27,6 +28,9 @@ from backend.tests.test_field_evidence import confirm, inspect
 from backend.tests.test_inspection_region import LEFT_HALF
 from backend.tests.test_one_verdict_at_every_exit import MASKED
 from backend.tests.test_pass_copy_place_2026_12_22 import no_round_by_itself  # noqa: F401
+
+# The passes of the model alone are the subject: this release ships them closed.
+pytestmark = pytest.mark.usefixtures("opened_release")
 
 FACTS = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8, reason="miss_bound_exceeded")
 
@@ -226,6 +230,7 @@ CASES = {
     "label_added_after_training": (nothing, new_defect),
     "pass_candidate_held": (nothing, evaluated_again),   # one of the five
     record_recovery.UNLINKED: (nothing, an_unlinked_reject),                                   # one of the five
+    release_gate.AUTOMATIC_PASS_CODE: (nothing, lambda site: site.monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)),
 }
 FIVE = ("unmeasured_pass_miss", "overdue_audit", "miss_bound_exceeded", "pass_candidate_held", record_recovery.UNLINKED)
 SEEN_BY_THE_SETTING = {pass_stops.SECOND_PERSON}   # asked of the record before every other question, never by ``ended_together``
@@ -289,7 +294,7 @@ def test_the_answer_alone_is_enough_and_without_it_the_file_stays(site, reason, 
     change(site)
     with site.ledger() as db:
         answers = {why for _, why in copies._ended_together(site.project, store.metadata(site.project)[0], db)}
-    assert answers == {reason} if reason in FIVE else reason in answers, answers
+    assert answers == {reason} if reason in (*FIVE, release_gate.AUTOMATIC_PASS_CODE) else reason in answers, answers
     with monkeypatch.context() as patch:
         alone(patch, without=answers)
         again(site.project)

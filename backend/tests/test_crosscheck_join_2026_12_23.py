@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+import pytest
+
 from backend.tests.test_api_v2 import save_good_label
 from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
@@ -114,6 +116,7 @@ def test_one_good_in_settlement(reviewers):
     check(row["verdict"] != "합격", (row["verdict"], photo(api, run)["decision"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6 (open, line-contract build R14): 두 사람 확인을 켜도 라인의 한 사람 합격은 그대로입니다")
 def test_line_single_good_after_raise(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
@@ -498,6 +501,7 @@ carried.ensure(project, announce=True)
         assert photo(api, run)["returnedFor"] == "carried_pass_ended"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_waiting_pass_after_undo(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
 
@@ -523,6 +527,7 @@ def test_line_waiting_pass_after_undo(reviewers, line):
     assert resend().raise_for_status().json()["verdict"] == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_legacy_held_photo_and_line(reviewers, line):
     from backend.api.v2 import decision_records
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
@@ -612,6 +617,7 @@ def test_deleted_source_and_catalogue_missing(reviewers, monkeypatch):
     assert all(items[run_id(run) + "-1"]["verdict"] == "재검" for run in copies)
 
 
+@pytest.mark.usefixtures("opened_release")
 @finding("J6b (open, line-contract build R14): 두 사람 확인을 꺼도 라인의 첫 합격은 대기합니다")
 def test_line_wait_after_switch_off(reviewers, line):
     from backend.tests.test_verdict_enumeration import STATED
@@ -647,6 +653,7 @@ def test_undo_completed_photo_settlement(reviewers):
     assert ledger(api, base)[key]["verdict"] != "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_undo_completed_line_settlement(reviewers, line):
     api, other, base, project = reviewers
     url, resend = line

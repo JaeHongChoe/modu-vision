@@ -45,6 +45,7 @@ async def sink(message):
     pass
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_observe_call_cannot_replace_the_answer(line, monkeypatch):
     def fail(*args):
         raise RuntimeError("observer unavailable")
@@ -58,6 +59,7 @@ def test_observe_call_cannot_replace_the_answer(line, monkeypatch):
     assert response.status_code == 200 and response.json()["reasons"] == ["low_confidence"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_setup_failure_is_a_loss(line, monkeypatch):
     def fail(*args):
         raise OSError("entropy source unavailable")
@@ -160,6 +162,7 @@ def test_losses_in_distinct_hours(tmp_path):
     assert sum(end >= now - 3600 for _, end, _ in recorder.missing(tmp_path / timing.FILE, "p")) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_same_timestamp_replay_is_not_a_second_judgment(line, monkeypatch):
     now = time.time()
     monkeypatch.setattr(team_server, "time", SimpleNamespace(time=lambda: now, monotonic=time.monotonic))
@@ -171,6 +174,7 @@ def test_same_timestamp_replay_is_not_a_second_judgment(line, monkeypatch):
     assert (totals["judged"], totals["resent"]) == (1, 1)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_model_switch_does_not_turn_processing_failure_into_judgment(line, monkeypatch):
     project = _project(line.core, line.pid)
 
@@ -231,6 +235,7 @@ def reader(line, role):
     return client
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_both_formats_scope_readers_and_omit_part_photo_and_request_key(line):
     response = line.send(name="unique-image.png", request_key="private-repeat", params={"partId": "private-part"})
     assert response.status_code == 200
@@ -272,6 +277,7 @@ def as_pass(first, **changed):
     return dict(first, verdict="합격", reasons=["OK"], policy=dict(automaticPassSuspended=False), **changed)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_blind_csv_hides_pass_only_resend_reason(line, monkeypatch, stop_reason):
     """Part B (C4): the file of this screen adds no way to read a verdict that another screen hides."""
     line.send(request_key="repeat")
@@ -288,6 +294,7 @@ def test_blind_csv_hides_pass_only_resend_reason(line, monkeypatch, stop_reason)
     assert download.status_code == 200 and MESSAGES[reason] not in download.text and reason not in download.text
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("hours", [1, 24, 168, 720])
 def test_window_excludes_future_rows(line, hours, monkeypatch):
     now = time.time()
@@ -315,6 +322,7 @@ def test_csv_preserves_both_offsets_of_a_repeated_site_hour(monkeypatch):
     assert second[0].endswith("01:30:00.000-05:00")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_does_not_claim_to_know_which_429(line, monkeypatch):
     from scripts.rebuild.measure_inspection_throughput import line_row
     from backend import credential_admission
@@ -326,6 +334,7 @@ def test_replay_does_not_claim_to_know_which_429(line, monkeypatch):
     assert result["outcome"] != "limited"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_redesignated_pass_replay_stays_a_resend(line, monkeypatch, stop_reason):
     line.send(request_key="repeat")
     monkeypatch.setattr(line_inference, "current_answer",
@@ -397,6 +406,7 @@ timing.Recorder()._write(Path(sys.argv[1]), [("request", item)])
     db.close()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_slow_warning_after_measurement_error_cannot_time_out_the_line(line, monkeypatch):
     release = threading.Event()
     logged = threading.Event()
@@ -445,6 +455,7 @@ def test_overflow_recovery(tmp_path, monkeypatch):
     assert len(kept["rows"]) == 2 and "unwritten" in reasons(kept)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_number_claims_what_waiting_would_have_done(line):
     line.send()
     assert not hasattr(timing, "if_waited")

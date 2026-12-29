@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,6 +52,7 @@ COMBINATIONS = list(itertools.product(
     (None, "inspection_region_missed"), (False, True)))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
     """The dangerous error is a list that looks finished while photos are held, or the reverse. Compare it with the
     gates that decide, over every combination, and require that the cause has a name (never ``other``)."""
@@ -70,6 +72,15 @@ def test_a_held_model_never_lists_every_condition_as_met(monkeypatch):
         assert "other" not in by_key(rows), case
         seen.add(held)
     assert seen == {True, False}
+
+
+def test_the_lock_of_the_release_is_named_when_every_other_condition_is_met(monkeypatch):
+    state = {"photoLabels": [], "activeModelId": "m", "fieldAuditPercent": 100, **WATCH_OFF}
+    now = evidence.current_controls(dict(config(state), storedPassFacts=MET), state, stream=drift_watch.ANY_INPUT)
+    gate = gate_of(now, at=10., caught=97)
+    assert gate["reviewAllNormal"] is True
+    unmet = [row for row in listed(monkeypatch, state, gate)[0] if row["state"] != "met"]
+    assert unmet == [dict(key="other", state="unmet", reason="automatic_pass_not_offered")]
 
 
 def test_a_hold_the_list_cannot_name_is_still_shown(monkeypatch):
@@ -98,6 +109,14 @@ def test_unmeasured_is_never_zero(monkeypatch):
         assert rows["stored_missed"]["state"] == "unmeasured" and rows["stored_missed"].get("has") is None
     assert rows["stored_defects"] == dict(key="stored_defects", state="unmet", unit="photo", required=30, has=0,
                                           remaining=30, reason=None)
+
+
+def test_an_evaluation_whose_files_an_upgrade_noted_meets_no_condition(monkeypatch):
+    state = {"photoLabels": [], "activeModelId": "m"}
+    facts = designation.PassFacts(MET)
+    for origin, shown in (("evaluation", "met"), ("upgrade", "unmeasured")):
+        facts.files = SimpleNamespace(same=True, origin=origin)
+        assert by_key(listed(monkeypatch, state, gate_of(config(state)), facts=facts)[0])["stored_defects"]["state"] == shown
 
 
 def test_conditions_that_more_photos_cannot_meet_are_blocked(monkeypatch):
@@ -242,6 +261,7 @@ def test_anomaly_scores_between_the_edges_still_go_to_people():
     assert (load["passed"], load["rejected"], load["review"]) == (1, 1, 2)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_build_reports_nothing_to_estimate_once_open_and_nothing_for_sorting(monkeypatch):
     monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: MET)
     state = {"photoLabels": [], "activeModelId": "m", **WATCH_OFF}

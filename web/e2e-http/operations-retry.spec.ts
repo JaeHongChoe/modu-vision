@@ -548,7 +548,7 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
   await expect(page).toHaveURL(`/p/${id}/operate`);
 });
 
-test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 열고, 없는 프로젝트에는 변경 권한을 표시하지 않는다', async ({
+test('통보 설정에서 알림이 발생한 프로젝트와 전송 경로를 열고, 없는 프로젝트에는 변경 권한을 표시하지 않는다', async ({
   page,
 }) => {
   const one = await api<{ id: string }>('/projects', {
@@ -576,7 +576,7 @@ test('라인 연동에서 알림이 발생한 프로젝트와 전송 경로를 �
   await expect(page.getByRole('button', { name: '키 발급' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '시험 전송' })).toHaveCount(0);
   await page.getByRole('combobox').selectOption(one.id);
-  await expect(page.getByRole('button', { name: '키 발급' })).toBeVisible();
+  await expect(page.locator('#webhook-title')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 

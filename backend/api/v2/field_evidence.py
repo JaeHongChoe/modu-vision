@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from backend import release_gate
 from backend.engine import training_files
 from . import designation, drift_watch, field_reviews, field_tally, inspection_region, opinions, reject_samples, review_claims, store, stored_values, verdicts
 from .field_reviews import sync as sync_reviews
@@ -45,6 +46,7 @@ HELD_REASONS = {"automatic_pass_suspended", "automatic_pass_override_revoked", "
 MISS_STOPS = ("confirmed_pass_miss", "unmeasured_pass_miss")
 MODEL_STOPS = (*MISS_STOPS, "overdue_audit")
 CHECK_RUNNING = "evidence_check_running"
+RELEASE_HOLD = release_gate.AUTOMATIC_PASS_CODE   # the reason of a gate; a photo it holds says ``pass_candidate_held``
 AUTHORITY_REASONS = (*MODEL_STOPS, "label_added_after_training", CHECK_RUNNING, *DRIFT_REASONS, "unverifiable_inputs", REENTRY_REASON,
                      "model_not_designated")
 
@@ -181,9 +183,9 @@ def _recount_stored_evidence(db):
                               where json_extract(body,'$.fieldAssignment.key') is not null)""").fetchall()
             if units:
                 configs = {key: json.loads(raw) for key, raw in units}
-                before = {key: not permission(config, read(db, key))["reviewAllNormal"] for key, config in configs.items()}
+                before = {key: not held_on_evidence(permission(config, read(db, key))) for key, config in configs.items()}
                 recount_withdrawals(db, configs)
-                closed = sum(opened and permission(configs[key], read(db, key))["reviewAllNormal"]
+                closed = sum(opened and held_on_evidence(permission(configs[key], read(db, key)))
                              for key, opened in before.items())
                 db.execute("insert into mes.field_recounts values(?,?,?,?)", (time.time(), len(units), closed, RECOUNT_REASON))
     except BaseException:
@@ -383,7 +385,8 @@ def model_stop(project, model, state):
     with decision_records.connection(directory) as db:
         field_reviews.ensure_current(db, project, state)
         rows = db.execute("select body from mes.field_stops where model=?", (model,))
-        return stop_reason((json.loads(r[0]) for r in rows), store.miss_rate_target(state), time.time())
+        stop = stop_reason((json.loads(r[0]) for r in rows), store.miss_rate_target(state), time.time())
+        return stop or (CHECK_RUNNING if field_reviews.recounting(db) else None)
 
 
 def check_release(project, model, state):
@@ -424,13 +427,33 @@ def permission(config, field, *, at=None):
         reason = config["watchHeld"]
     # The two numbers of the bound mix units on purpose (every miss by itself, catches by part). Whoever shows a count
     # takes the ones that name their unit.
-    return dict(independentDefects=defects, independentMisses=misses, missRateUpper95=bound,
+    return hold_for_release(dict(
+                independentDefects=defects, independentMisses=misses, missRateUpper95=bound,
                 caughtParts=field["caught"], missedRecords=field["missed"],
                 missedRecordsOfOtherRules=field.get("_otherMisses", 0),
                 missUnknownRecords=field.get("missUnknown", 0),
                 additionalZeroMissDefectsNeeded=needed(misses, defects, config["target"]) if reason in (None, "miss_bound_exceeded") else None,
                 reason=reason, **({"reentryEvidence": reentry} if reentry else {}), reviewAllNormal=bool(reason), autoOkOverride=None,
-                verified=verified and not reason, closedAgainReason="confirmed_pass_miss" if reason in MISS_STOPS else None)
+                verified=verified and not reason, closedAgainReason="confirmed_pass_miss" if reason in MISS_STOPS else None))
+
+
+def hold_for_release(gate):
+    """While this release opens no automatic pass, a gate that nothing else holds is held for that: asked after every
+    other reason, it fills an empty one and never replaces one that a person can act on."""
+    if release_gate.automatic_pass() or gate.get("reviewAllNormal") or gate.get("reason"):
+        return gate
+    return dict(gate, reason=RELEASE_HOLD, reviewAllNormal=True, verified=False, autoOkOverride=None,
+                additionalZeroMissDefectsNeeded=None)
+
+
+def held_by_release_only(gate):
+    """Is this gate (or the assignment made by it) held by the release lock and by nothing else?"""
+    return gate.get("reason") == RELEASE_HOLD
+
+
+def held_on_evidence(gate):
+    """Would the gate be held without the release lock? What the stored evidence says, for a question about it."""
+    return bool(gate["reviewAllNormal"]) and not held_by_release_only(gate)
 
 
 def reentry_pending(fresh):
@@ -752,7 +775,8 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
 def _present(db, gate):
     """Only for new answers and the current display. Old passes and gate transitions use permission itself."""
     from . import evidence_check
-    if not gate["reviewAllNormal"] and evidence_check.running(db):
+    # It says more than the release lock.
+    if not held_on_evidence(gate) and (evidence_check.running(db) or field_reviews.recounting(db)):
         return dict(gate, reviewAllNormal=True, reason=CHECK_RUNNING, verified=False, autoOkOverride=None,
                     closedAgainReason=None, additionalZeroMissDefectsNeeded=None)
     return gate
@@ -1429,9 +1453,9 @@ def _after_change(db, key, since):
     return _count_again(db, key, since)
 
 
-def _count_one(db, key, since, identifier, reads=True):
+def _count_one(db, key, since, identifier, reads=True, *, totals=True):
     """The count after one record of the rule was written: by what this record changes, and anew only where nothing is kept.
-    ``reads`` False: the rule had the record until now, and has it no more.
+    ``reads`` False: the rule had the record until now, and has it no more. ``totals``: ``field_tally.change``.
     """
     def read_again(identifiers):
         return [(row, word(row)) for row in _assignments(db, "id in (select value from json_each(?))", (json.dumps(identifiers),))]
@@ -1445,7 +1469,7 @@ def _count_one(db, key, since, identifier, reads=True):
         (row, said), = current
     if not reads:
         said = dict(said, seen=False)
-    return field_tally.change(db, key, since, row, said, read_again) or _count_again(db, key, since)
+    return field_tally.change(db, key, since, row, said, read_again, totals=totals) or _count_again(db, key, since)
 
 
 # Set while a start (or a restore) writes many records: they are counted once at its end (``finish``), and what each of
@@ -1508,6 +1532,63 @@ def recount_withdrawals(db, affected):
         since = _since(db, key, fallback)
         _keep(db, key, _count_one(db, key, since, *one) if one else _after_change(db, key, since))
     _policies(db, {json.loads(key)[0] for key in affected})
+
+
+def keep_part(db, key, identifier):
+    """The parts of a rule after the count reads something else of this record: their sum is asked after the last record
+    (``sum_parts``). Of a rule without parts all is counted then."""
+    from . import evidence_check
+    if field_tally.totals_kept(db, key):
+        _count_one(db, key, _since(db, key), identifier, evidence_check.belongs(db, key, identifier), totals=False)
+
+
+def recount_records(db, written, *, whole=False):
+    """``recount_withdrawals`` where it is known which records changed: ``{rule: the records}``. ``whole``: the rules are counted
+    from all their records."""
+    if whole or _together.get():
+        recount_withdrawals(db, {key: {} for key in written})
+        return
+    for key, identifiers in written.items():
+        for identifier in identifiers:
+            keep_part(db, key, identifier)
+        since = _since(db, key)
+        _keep(db, key, field_tally.totals_of(db, key, since) or _after_change(db, key, since))
+    _policies(db, {json.loads(key)[0] for key in written})
+
+
+def sum_parts(db):
+    """The count of every rule after ``keep_part``."""
+    changed = set()
+    for key, in db.execute("""select key from mes.field_summary union select key from mes.field_tallies
+                              union select rule from mes.field_checks""").fetchall():
+        if _names_a_model(key):
+            since = _since(db, key)
+            _save_count(db, key, field_tally.totals_of(db, key, since) or _after_change(db, key, since), changed)
+    _policies(db, changed)
+
+
+def count_with(db, key, others):
+    """The count of a rule if it read this of these records: ``{record: what would be another one}``
+    (``field_reviews.supposed``)."""
+    since, identifiers, said = _since(db, key), sorted(others), []
+    for start in range(0, len(identifiers), 500):
+        for row in _assignments(db, "id in (select value from json_each(?))", (json.dumps(identifiers[start:start + 500]),)):
+            row.update(others[row["decisionId"]])
+            said.append((row, word(row)))
+    return field_tally.supposed(db, key, since, said) or _totals(
+        [row | others.get(row["decisionId"], {}) for row in _records(db, key)], since)
+
+
+def composed(key, summaries):
+    """What ``read`` says of a rule in a ledger with these summaries (``{rule: its count}``)."""
+    model, field = json.loads(key)[0], dict(summaries.get(key) or empty())
+    rest = {other: count for other, count in summaries.items()
+            if other != key and _names_a_model(other) and json.loads(other)[0] == model}
+    if others := [count for count in rest.values() if count.get("observedPassMiss") or count.get("pendingDeadline") is not None]:
+        field["_otherStops"] = others
+    if misses := sum(would_pass_at(score, other, key) for other, count in rest.items() for score in count.get("missScores") or ()):
+        field["_otherMisses"] = misses
+    return field
 
 
 def _keep(db, key, totals):
@@ -1671,6 +1752,8 @@ def _announce(db, item, before, totals, *, missed, reviewed_at=None):
         db.execute("update mes.decisions set body=json_set(body,'$.fieldOpenedAt',?) where id=?",
                    (at, item["decisionId"]))
     closed = now["reviewAllNormal"] and not prior["reviewAllNormal"]
+    if field_reviews.recounting(db):   # what opens or closes the gate then is the count that is not done: nothing passes
+        opened = closed = False
     kinds = ["field_gate_opened"] if opened else []
     if closed or (missed and (a["stream"] == "audit"
                               or (a["config"].get("goodOnly") and (_model_passed(a) or passed_automatically(item)))
@@ -1739,7 +1822,7 @@ def apply(project, model_id, state, facts):
         notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                             (config["key"],)).fetchone()
     gate.update(registeredUnits=len(units), verifiedOpenedUnits=sum(units.values()))
-    if gate["reviewAllNormal"] and notice and gate["reason"] not in (*MODEL_STOPS, CHECK_RUNNING, "unverifiable_inputs"):
+    if held_on_evidence(gate) and notice and gate["reason"] not in (*MODEL_STOPS, CHECK_RUNNING, "unverifiable_inputs"):
         kind = json.loads(notice[0])["type"]
         if kind != "field_gate_opened":
             gate["closedAgainReason"] = kind

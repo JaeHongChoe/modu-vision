@@ -1,10 +1,10 @@
+import { PassNote } from '../../components/ReleaseNote';
 import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
 import { RegionCard } from '../data/RegionCard';
 import { SmallestDefectCard } from './SmallestDefectCard';
-import { fieldNeeded } from '../../domain/sequentialGate';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,6 +16,7 @@ import {
   useWebhook,
   usePassTargets,
   useReloadPassCriteria,
+  useRelease,
   useProject,
   useSaveFieldSettings,
   type Project,
@@ -339,6 +340,7 @@ function StoredSampling({ id, kinds }: { id: string; kinds: boolean }) {
  * 결과 화면의 "목표 미검률 바꾸기"가 #pass-targets로 이곳을 연다.
  */
 function PassTargets({ project, backTo }: { project: Project; backTo: string | null }) {
+  const { automaticPass } = useRelease();
   const current = useFieldSettings(project.id);
   const saveField = useSaveFieldSettings(project.id);
   const api = useApi();
@@ -527,6 +529,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
         <span className="pill">{E.settings.current(rateText(target))}</span>
       </div>
       <p className="small muted">{E.settings.lead}</p>
+      <PassNote />
       {project.task === 'goodbad' && project.targetReviewShare !== undefined && (
         <p className="small">{E.settings.reviewShare(rateText(project.targetReviewShare))}</p>
       )}
@@ -662,7 +665,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                 <span>%</span>
               </span>
               <p className="hint" id={percentId + '-hint'}>
-                {auditValid ? E.settings.auditHint : E.settings.auditRange}
+                {auditValid ? E.settings.auditHint(automaticPass) : E.settings.auditRange}
                 {auditValid && secondPercent > auditValue
                   ? ` ${E.settings.auditSecond(secondPercent)}`
                   : ''}
@@ -725,9 +728,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                       />
                       <span id={`${modeName}-${m}-label`}>{E.settings.mode[m].label}</span>
                       <span className="hint" id={`${modeName}-${m}`}>
-                        {missValid
-                          ? E.settings.mode[m].cost(fieldNeeded(0, 0, missRate), rateText(missRate))
-                          : E.settings.mode[m].needTarget}
+                        {E.settings.mode[m].cost()}
                       </span>
                     </label>
                   ))}
@@ -1519,6 +1520,7 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
   // 첫 확인자의 이름과 의견 표시 안 함. 서버는 처음에 켜 둔다. 저장 경로는 비율을 함께 받으므로 방금 읽은 비율을 그대로 보낸다.
   const blind = current.isSuccess ? current.data.secondCheckBlind !== false : undefined;
   const partCheck = current.isSuccess ? current.data.partCheckAllowed !== false : undefined;
+  const { line } = useRelease();
   const [switchDone, setSwitchDone] = useState<{ name: CheckSwitch; message: string }>();
   const saveSwitch = useMutation({
     mutationFn: async ({
@@ -1694,38 +1696,41 @@ function SecondCheck({ id, api }: { id: string; api: ProjectAccessApi }) {
                 ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
                 ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
               ] as const
-            ).map(([name, value, label, hint]) => {
-              const saving = saveSwitch.variables?.name === name;
-              const done = switchDone?.name === name ? switchDone.message : '';
-              return (
-                <div className="field" key={name}>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={value ?? true}
-                      disabled={value === undefined || saveSwitch.isPending || save.isPending}
-                      aria-describedby={field + '-' + name}
-                      onChange={(e) => {
-                        if (value === undefined) return;
-                        setSwitchDone(undefined);
-                        saveSwitch.mutate({ name, before: value, on: e.target.checked });
-                      }}
-                    />
-                    {label}
-                  </label>
-                  <p className="hint" id={field + '-' + name}>
-                    {hint}
-                  </p>
-                  {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
-                    <SaveLine
-                      pending={saving && saveSwitch.isPending}
-                      error={saving ? saveSwitch.error : null}
-                      done={done}
-                    />
-                  )}
-                </div>
-              );
-            })}
+            )
+              // 부품 직접 확인은 라인 기록에만 적용하는 설정이다.
+              .filter(([name]) => line || name !== 'partCheckAllowed')
+              .map(([name, value, label, hint]) => {
+                const saving = saveSwitch.variables?.name === name;
+                const done = switchDone?.name === name ? switchDone.message : '';
+                return (
+                  <div className="field" key={name}>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={value ?? true}
+                        disabled={value === undefined || saveSwitch.isPending || save.isPending}
+                        aria-describedby={field + '-' + name}
+                        onChange={(e) => {
+                          if (value === undefined) return;
+                          setSwitchDone(undefined);
+                          saveSwitch.mutate({ name, before: value, on: e.target.checked });
+                        }}
+                      />
+                      {label}
+                    </label>
+                    <p className="hint" id={field + '-' + name}>
+                      {hint}
+                    </p>
+                    {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
+                      <SaveLine
+                        pending={saving && saveSwitch.isPending}
+                        error={saving ? saveSwitch.error : null}
+                        done={done}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
             <h3 className="h4">{M.second.disagreements}</h3>
             {disputes.error ? (
@@ -1965,6 +1970,8 @@ function Connections({
   admin: boolean;
 }) {
   const person = usePersonName();
+  const { line } = useRelease();
+  const words = line ? M.connections : M.connections.notices;
   const [open, setOpen] = useState(false);
   // 연동 양식과 같은 프로젝트별 조회를 쓴다. 저장·발급·회수 직후 요약도 함께 갱신된다.
   const live = Boolean(useApi().site);
@@ -1989,12 +1996,12 @@ function Connections({
   return (
     <details className="adv line-settings" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {M.connections.summary} <span className="muted small">{M.connections.note}</span>
+        {words.summary} <span className="muted small">{words.note}</span>
       </summary>
       <div className="body stack">
-        <p className="small muted">{M.connections.lead}</p>
+        {line && <p className="small muted">{M.connections.lead}</p>}
         {failed ? (
-          <RetryNotice message={M.connections.failed} onRetry={retry} />
+          <RetryNotice message={words.failed} onRetry={retry} />
         ) : !all || !hook ? (
           <p className="muted small" role="status">
             {common.loading}
@@ -2009,11 +2016,17 @@ function Connections({
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <th scope="row">{M.connections.keys}</th>
-                <td>{keys.length ? M.connections.keysOn(keys.length) : M.connections.off}</td>
-                <td>{keys.length ? whoKeys || M.connections.whoUnknown : '—'}</td>
-              </tr>
+              {(line || keys.length > 0) && (
+                <tr>
+                  <th scope="row">{M.connections.keys}</th>
+                  <td>
+                    {keys.length
+                      ? (line ? M.connections.keysOn : M.connections.notices.keysLeft)(keys.length)
+                      : M.connections.off}
+                  </td>
+                  <td>{keys.length ? whoKeys || M.connections.whoUnknown : '—'}</td>
+                </tr>
+              )}
               <tr>
                 <th scope="row">{M.connections.hook}</th>
                 <td>{hook?.enabled ? M.connections.on : M.connections.off}</td>
@@ -2028,7 +2041,7 @@ function Connections({
           {admin && (
             <Link
               className="btn sm"
-              to={`/admin/line-keys?project=${encodeURIComponent(id)}#line-key-title`}
+              to={`/admin/line-keys?project=${encodeURIComponent(id)}#${line || keys.length ? 'line-key-title' : 'webhook-title'}`}
             >
               {M.connections.manage}
             </Link>

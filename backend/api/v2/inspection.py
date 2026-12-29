@@ -55,7 +55,7 @@ from backend.engine.getitune_runtime import classifier
 from backend.engine.getitune_detection import Detector
 from backend.engine.checkpoint_paths import trusted_job_dir
 from backend.api.routes_evaluation import _evaluation_class_semantics
-from . import folder_facts, model_description
+from . import folder_facts, model_description, release_answers
 from .verdict import one_good_class, own_good_class, project_normal_classes
 from . import display_names, restored_passes
 from . import inspection_region, leaving, line_stops, seen_values, smallest_defect, stored_values
@@ -237,7 +237,8 @@ def connection(root, *, timeout=None):
             db.row_factory = sqlite3.Row
             yield db.seal()
         return
-    db = sqlite3.connect(root / "run.sqlite", timeout=record_wait.seconds(root.parent.parent, timeout or 30))
+    db = sqlite3.connect(root / "run.sqlite", timeout=record_wait.seconds(root.parent.parent, timeout or 30),
+                         factory=record_wait.Ledger)
     db.row_factory = sqlite3.Row
     try:
         with decision_records.run_connection(db):
@@ -1076,7 +1077,7 @@ def hold_pass(result, project, recipe, state, field_config, files):
 
     Every inspected photo and the single photo (``judge_single``) are asked here, so that they give one answer."""
     from . import field_evidence
-    if result.get("verdict") != "OK":
+    if not passes_without_the_lock(result):
         return
     model_id = recipe["modelId"]
     reentry = designation.reentry_at(state, model_id)
@@ -1151,7 +1152,7 @@ def _single_policy(project, model_id, result, arrived, files):
     its reason. It draws no sample, records nothing and asks for no person's word on the same photo."""
     from . import drift_watch, field_evidence
     if failed(result) or result.get("verdict") not in ("OK", "REVIEW"):
-        return result
+        return pass_invariant.enforce(result, project["task"])
     if designation.HISTORY not in store.metadata(project)[0]:
         designation.migrate(project)
     recipe = freeze_policy(project, model_id)
@@ -1166,9 +1167,16 @@ def _single_policy(project, model_id, result, arrived, files):
     if config and field_evidence.score_valid(result, recipe):
         assignment = field_evidence.undrawn(project, config, state, field_evidence.model_answer(result, recipe), drift_held,
                                              stream=drift_watch.RUN)
-        result.update(field_evidence.route(result["verdict"], assignment) or {}, fieldAssignment=assignment)
+        routed = field_evidence.route(result["verdict"], assignment) or {}
+        if result["verdict"] == "REVIEW" and result.get("reason") and field_evidence.held_by_release_only(assignment):
+            routed = {}   # Something else stopped this photo already (the region changed meanwhile): its reason stays.
+        result.update(routed, fieldAssignment=assignment)
     good = result["verdict"] == "OK"
     hold_pass(result, project, recipe, state, config, files)
+    if result["verdict"] == "REVIEW" and result.get("reason") == "pass_candidate_held" and not recipe["trial"] and (
+            field_evidence.held_by_release_only(result.get("fieldAssignment") or {"reason": field_evidence.RELEASE_HOLD})):
+        # The region can have changed while the model ran: where nothing else holds the photo, that is its reason.
+        result["reason"] = pass_hold(policy) or result["reason"]
     if good:
         result["heldModelGood"] = True  # The row of a trial leaves this out. Here the page explains the hold with it.
     if state.get("normalLabelRequired"):
@@ -2398,6 +2406,16 @@ def pass_candidate(item, spec):
     return item.get("verdict") == "OK" or bool(held_model_good(item, spec))
 
 
+def passes_without_the_lock(result):
+    """A pass, or a candidate that only the release lock holds: the later questions of its own (the stored evaluation,
+    the region, a trial) are asked of it all the same, so that their reason is the one a person reads."""
+    from . import field_evidence
+
+    return result.get("verdict") == "OK" or (
+        result.get("verdict") == "REVIEW" and result.get("reason") == "pass_candidate_held"
+        and field_evidence.held_by_release_only(result.get("fieldAssignment") or {}))
+
+
 def held_model_good(item, spec):
     if item.get("verdict") != "REVIEW" or failed(item):
         return False
@@ -2631,14 +2649,14 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         # any other inspection stays as a stopped one that operators can open.
         state = "aborted"
     inspection_counts.ensure(root)
-    quick = None
-    if detail and project and (store.v2_dir(project) / decision_records.FILE).is_file():
-        # Before this inspection's file is held: the first opening of the ledger in a process can have tables to add, and
-        # a worker that saves to both files keeps the ledger while it waits for the readers of this one.
-        from . import review_pace
-        with decision_records.reading(store.v2_dir(project)) as ledger_db:
+    directory = root.parent.parent
+    has_ledger = (detail and project is not None or check_state is not None) and (directory / decision_records.FILE).is_file()
+    with (decision_records.beside_inspection(directory) if has_ledger else nullcontext() as ledger_db,
+          connection(root) as db):
+        quick = None
+        if detail and project and ledger_db is not None:
+            from . import review_pace
             quick = review_pace.quick(ledger_db, check_state or {}, run=root.name)
-    with connection(root) as db:
         db.execute("begin")
         recipe = stored_values.run_spec(db)
         recipe["policyRevision"] = policy_revision(root.name, recipe, db)
@@ -2651,6 +2669,7 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
         recipe.setdefault("classes", [])
         held = (recipe["policy"] or {}).get("automaticPassSuspended")
         recipe["automaticPassHeld"] = True if stored_values.marks(recipe) else held
+        recipe["policy"] = release_answers.public(recipe["policy"])
         recipe["heldRejectReviewCount"] = inspection_counts.held_reject_count(db)
         recorded = recipe.pop("holdCountRecorded", False)
         if recorded:
@@ -3378,7 +3397,10 @@ def stopped_passes(db, project, jid, spec, pids, ledger=None):
     joined = f"{PASS_FACTS} from photos p left join evidence e on e.pid=p.id" if _has_evidence(db) else NO_FACTS
     rows = db.execute(f"select p.*, {joined} where p.id in (select value from json_each(?))", (json.dumps(pids),)).fetchall()
     with nullcontext(ledger) if ledger else decision_records.connection(store.v2_dir(project)) as book:
-        return handout_stops(db, pass_stops.Stops(project, store.metadata(project)[0], book), spec, jid, rows, ())
+        stops = pass_stops.Stops(project, store.metadata(project)[0], book)
+        if book is not db:
+            stops.ask_inspection(jid, db)
+        return handout_stops(db, stops, spec, jid, rows, ())
 
 
 @router.get("/inspections/{jid}/rows", responses={200: {"model": InspectionPage}}, openapi_extra=policy("read"), name="inspection_rows")
@@ -3413,7 +3435,7 @@ def inspection_results(
         attach_second_checks(db, request, jid, items)
         attach_undo_records(db, request, jid, items)
         attach_earlier(db, project, request, jid, items)
-        current_verdicts(db, project, jid, items, asked_for=awaitingSecond, reader=actor(request), request=request)
+        current_verdicts(db, project, jid, items, ledger=book, asked_for=awaitingSecond, reader=actor(request), request=request)
         held_now.name_words(db, project, jid, items, getattr(request.state, "blind_reader", None))
         lying = live_copies.away(project, jid, [
             item["id"] for item in items
@@ -3425,7 +3447,7 @@ def inspection_results(
         hide_samples(db, project, request, jid, items)
         return items
 
-    with connection(root) as db:
+    with decision_records.beside_inspection(root.parent.parent) as book, connection(root) as db:
         if order == "defect":
             inspection_counts.ensure_review_order(db)
         db.execute("BEGIN")
@@ -3462,7 +3484,17 @@ def inspection_results(
             rows = db.execute(f"""SELECT * FROM photos
                 WHERE id IN ({changes[0]}) AND id>? AND result IS NOT NULL
                 ORDER BY id LIMIT ?""", (*changes[1], after, limit + 1)).fetchall()
-            return dict(items=page(rows), nextCursor=rows[limit-1]["id"] if len(rows)>limit else None, total=None)
+            listed, plain = rows[:limit], getattr(request.state, "plain_reader", None)
+            if plain and spec["mode"] != "sorting":
+                # That somebody passed a photo is not told, so the photo is no news because of it.
+                state = getattr(request.state, "inspection_check_state", {})
+                passed = [row["id"] for row in listed if row["decision"] == "OK"]
+                if passed and (waits := review_claims.hidden_checks(db, state, jid, plain, passed)):
+                    changes = inspection_counts.changed_since(
+                        db, changedAfter, review_claims.shown_revisions(db, state, jid, plain, waits))
+                    known = {pid for pid, in db.execute(f"SELECT id FROM photos WHERE id IN ({changes[0]})", changes[1])}
+                    listed = [row for row in listed if row["id"] not in waits or row["id"] in known]
+            return dict(items=page(listed), nextCursor=rows[limit-1]["id"] if len(rows)>limit else None, total=None)
         # A withdrawn prediction must not leak through the machine filter or the order of the
         # photos. Keep the normal indexed query unchanged for unaffected runs.
         retired = inspection_counts.has_model_hold(db)
@@ -3728,7 +3760,7 @@ def photo_view(db, root, project_id, item, spec=None, *, reviews=None):
     if returned and details.get("saidPass"):
         item["saidPass"] = True   # for ``current_verdicts``, which takes it out again
     judged = dict(item, policy=spec.get("policy"))
-    return dict(item, reasonCode=code, returnedFor=returned, passHoldReason=never_opens(item.get("reason"), judged),
+    return dict(release_answers.record(item), reasonCode=code, returnedFor=returned, passHoldReason=never_opens(item.get("reason"), judged),
                 reasonMessage=reason_message(returned or code, item.get("fieldAssignment"), judged) if code else None, needsReview=details.get("needsReview", False), decisionSourceRun=details.get("sourceRun"),
                 decisionSourcePhotoId=details.get("sourcePhotoId") if details.get("sourceRun") else None,
                 previousDecision=details.get("previousDecision") if details.get("needsReview") else None,
@@ -4572,6 +4604,11 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         if has_criterion:
             header += ["자동 합격 기준", "자동 합격 예외 사유"]
         show_checks = review_claims.checking(check_state)
+
+        def beside():
+            # Do not leave a borrowed ledger in the caller's thread across a yield.
+            return decision_records.beside_inspection(root.parent.parent, moment.ledger) if moment else nullcontext()
+
         if show_checks:
             header.append("두 사람 확인")
         has_actions = table_exists(db, "decision_actions")
@@ -4579,7 +4616,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             "select distinct pid from decision_actions where case when json_valid(body) then json_extract(body,'$.partChecked') end")}
         if part_checked and reader and show_checks and not sorting:
             # The column itself would tell that somebody passed the part.
-            part_checked -= review_claims.hidden_checks(db, check_state, root.name, reader, list(part_checked))
+            with beside():
+                part_checked -= review_claims.hidden_checks(db, check_state, root.name, reader, list(part_checked))
         through = decision_records.decided_through_assistant(db)
         stops = None
         if moment:
@@ -4618,7 +4656,8 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
         while batch := cursor.fetchmany(256):
             if show_checks:
                 ids = [row["id"] for row in batch if row["decision"]]
-                checks = dict(review_claims.inspection_check_outcomes(db, check_state, root.name, ids))
+                with beside():
+                    checks = dict(review_claims.inspection_check_outcomes(db, check_state, root.name, ids))
                 given = [pid for pid, outcome in checks.items() if outcome in ("agreed", "disagreed")]
                 bases = {pid: review_claims.photo_basis(check_state, root.name, pid, revision) for pid, revision in db.execute(
                     "select pid,max(revision) from decisions where pid in (" + ",".join("?" * len(given)) + ") group by pid", given)} if given else {}

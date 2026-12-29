@@ -24,7 +24,9 @@ import {
   differentNormalRole,
   reasonGiven,
 } from '../../api/designation';
+import { useRelease } from '../../api/release';
 import { ConfirmDialog } from '../../components/Dialogs';
+import { release } from '../../messages.release';
 import { Button } from '../../components/Button';
 import { WarningBox } from '../../components/Warning';
 import { ReviewFigure, RoutingForecastBlock } from '../result/RoutingForecast';
@@ -164,6 +166,7 @@ function Body({
   onClose: () => void;
   onDone?: () => void;
 }) {
+  const offered = useRelease();
   const toast = useToast();
   const designate = useSetActiveModel(projectId);
   const project = useProject(projectId).data;
@@ -389,7 +392,9 @@ function Body({
     (preview.warning === 'no_defect_comparison' && !sorting)
       ? 'bad'
       : use?.code === 'too_few' ||
-          held ||
+          (offered.automaticPass
+            ? held
+            : holdNotice || regionHold || learned || preview.passCriterion?.rule === 'held') ||
           sortOnlyWarning ||
           forecast.isFetching ||
           forecast.isError
@@ -519,7 +524,9 @@ function Body({
         learned ? record.trainingHold(learned) : null,
         use && use.code !== 'usable' ? use.action : null,
         use?.bound ? `${evaluationName(forecast.data?.evaluation?.split)} ${use.bound}` : null,
-        !refusal && held && !holdNotice && !regionHold && !learned ? R2.verdictHeld : null,
+        offered.automaticPass && !refusal && held && !holdNotice && !regionHold && !learned
+          ? R2.verdictHeld
+          : null,
       ].filter((line): line is string => !!line),
     ),
   ];
@@ -564,6 +571,14 @@ function Body({
             </details>
           )}
         </div>
+      )}
+      {!offered.automaticPass && !sorting && project?.task !== 'enhancement' && (
+        <p className="small" data-testid="designation-pass-after">
+          <strong>
+            {M.dialog.passAfter} {evidence.state.held}
+          </strong>{' '}
+          {release.automaticPass}
+        </p>
       )}
       {testNote && <p className="small">{testNote}</p>}
       <ModelReading projectId={projectId} modelId={preview.modelId} task={project?.task} />
@@ -921,13 +936,15 @@ function Body({
             {(again
               ? [M.dialog.againEffect]
               : M.dialog.effects.filter(
-                  (_, i) => i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting)),
+                  (_, i) =>
+                    (i !== 2 || offered.line) &&
+                    (i < 2 || (Boolean(preview.currentModelId) && (i !== 3 || !sorting))),
                 )
             ).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
-          {!sorting && preview.passCriterion && (
+          {offered.automaticPass && !sorting && preview.passCriterion && (
             <p className="small">
               <strong>{M.dialog.passAfter}</strong>{' '}
               {holdNotice

@@ -24,6 +24,7 @@ from PIL import Image
 
 from backend import team_upgrade_precheck
 from backend.api.v2 import carried, inspection, live_copies
+from backend.tests import opened_precheck
 from backend.tests.line_photos import lose_all
 from backend.tests.photo_shown import keep_line_photo, look_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
@@ -35,7 +36,8 @@ from backend.tests.test_crosscheck_verdict import (
     allow_exception, decide, disagree, goodbad, held_pass, model_pass, passed, stand_in, terminal, upload)
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
-pytestmark = pytest.mark.usefixtures("line_passes")  # the pass path, which the product does not release yet
+# The stops of a model's own pass and the pass path of the line are the subject; the product releases neither yet.
+pytestmark = pytest.mark.usefixtures("line_passes", "opened_release")
 
 
 # ------------------------------------------------------------------ RV-1: restore of a backup taken while people work
@@ -1401,7 +1403,7 @@ def test_one_damaged_record_does_not_hide_the_line_passes_from_the_upgrade_repor
         db.execute("insert into meta values(1,?)", (json.dumps(dict(secondCheckPercent=100)),))
 
     def report():
-        text = Path(team_upgrade_precheck.__file__).read_text(encoding="utf-8")
+        text = opened_precheck.script()
         ran = subprocess.run([sys.executable, "-", str(tmp_path)], input=text, capture_output=True, text=True,
                              encoding="utf-8", cwd=tmp_path, timeout=60)
         assert ran.returncode == 0, ran.stderr

@@ -88,7 +88,7 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
 test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출 예를 보이며, 회수한다', async ({
   page,
 }) => {
-  await page.goto('/admin/line-keys?fake=fast');
+  await page.goto('/admin/line-keys?fake=fast,opened');
   await expect(page.getByRole('heading', { level: 1, name: '라인 연동' })).toBeVisible();
   // 호출 예는 키를 발급한 뒤에만, Python 하나로, 응답 기한은 한 값으로 보인다
   await expect(page.getByText(/requests\.post/)).toHaveCount(0);
@@ -159,7 +159,7 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
   const why = '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.';
   const once = async (place: Locator) => {
-    for (const said of ['당시 판정 합격', why])
+    for (const said of ['당시 판정: 합격', why])
       expect((await place.innerText()).split(said)).toHaveLength(2);
   };
   await expect(stopped).toContainText(why);

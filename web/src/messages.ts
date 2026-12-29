@@ -132,7 +132,7 @@ export const errors = {
     ...routingErrors,
     designation_forbidden: '관리자 또는 프로젝트 소유자만 운영 모델을 지정할 수 있습니다.',
     model_not_designated:
-      '현재 운영 모델과 다른 모델로는 실시간 검사나 라인 판정을 할 수 없습니다. 결과 확인의 ‘운영 모델로 지정…’이나 운영 → 모델에서 운영 모델을 지정한 뒤 다시 시작하십시오.',
+      '현재 운영 모델과 다른 모델로는 실시간 검사를 할 수 없습니다. 결과 확인의 ‘운영 모델로 지정…’이나 운영 → 모델에서 운영 모델을 지정한 뒤 다시 시작하십시오.',
     designation_changed: (_server: string, details?: Record<string, unknown>) =>
       details?.setting === 'normal'
         ? '확인하는 동안 양품 이름표가 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.'
@@ -650,12 +650,11 @@ export const board = {
   normalLegacy: '이름으로 자동 구분',
   normalLegacyHint: '사진이 있는 이름표 중 이름으로 양품을 구분합니다.',
   normalLegacyNames: (names: string[]) =>
-    `다음 학습에서 양품으로 볼 이름표는 ${names.map((n) => '‘' + n + '’').join(', ')}입니다. 자동 합격은 별도 조건을 충족해야 합니다.`,
+    `다음 학습에서 양품으로 볼 이름표는 ${names.map((n) => '‘' + n + '’').join(', ')}입니다.`,
   normalLegacyEmpty: '현재 사진으로 학습하면 양품에 해당하는 이름표가 없어 종류만 분류합니다.',
   normalLegacyStop: '자동 구분을 끄고 종류만 분류',
-  normalSet: (name: string) =>
-    `‘${name}’${particle(name, '이/가')} 양품 이름표입니다. 자동 합격은 별도 조건을 충족해야 합니다.`,
-  normalRequired: '양품 이름표를 지정할 때까지 사진을 재검으로 보내고 라인 검사를 중지합니다.',
+  normalSet: (name: string) => `‘${name}’${particle(name, '이/가')} 양품 이름표입니다.`,
+  normalRequired: '양품 이름표를 지정할 때까지 사진을 재검으로 보냅니다.',
   normalUnset: '지정하지 않으면 모델이 판단한 이름표만 표시되며 합격 / 불합격은 표시되지 않습니다.',
   /** 학습 전에 한 번 묻는다 (양품/불량 분류인데 양품 이름표가 없을 때) */
   normalAsk: '어느 이름표가 양품입니까?',
@@ -839,8 +838,7 @@ export const detection = {
     `${split} 사진${n ? ' ' + num(n) + '장' : ''}에서 박스 수가 한도를 넘어 평가를 마치지 못했습니다`,
   partial: (text: string) => `남은 박스만 집계 · ${text}`,
   noDefects: (split: string) => `${split} 사진에 표시된 불량이 없어 위치 성능을 확인할 수 없습니다`,
-  passFromField:
-    '자동 합격에 필요한 현장 근거는 운영 모델을 지정한 뒤 쌓입니다. 비운영 검사는 제외합니다.',
+  passFromField: '현장 근거는 운영 모델을 지정한 뒤 쌓입니다. 비운영 검사는 제외합니다.',
   stale:
     '학습 후 사진이나 박스가 바뀌었습니다. 평가 당시 기록된 누락과 잘못 검출한 위치를 표시합니다.',
   legendTruth: '정답 (실선)',
@@ -2334,7 +2332,7 @@ export const anomaly = {
     correct: '기준으로 구분한 결과가 정답과 일치하는 사진',
   },
   groupBody: {
-    missed: '자동 합격을 허용하면 불량품이 그대로 출하될 수 있습니다. 가장 먼저 확인하십시오.',
+    missed: '모델이 찾지 못해 합격 후보가 된 불량입니다. 가장 먼저 확인하십시오.',
     falseAlarm: '실제 검사에서는 재검이나 불합격이 될 수 있습니다.',
     failed: '원본 사진이 열리는지 확인하고 직접 판정하십시오.',
     correct: '',
@@ -2579,7 +2577,7 @@ export const segResult = {
   factValidation: (defects: number, found: number) =>
     `검증 불량 사진 ${num(defects)}장 중 ${num(found)}장에서 실제 불량 영역을 찾았습니다.`,
   validationNote:
-    '검증 사진은 모델을 고를 때 썼습니다. 자동 합격에 필요한 현장 근거는 운영 모델을 지정한 뒤 쌓입니다. 비운영 검사는 제외합니다.',
+    '검증 사진은 모델을 고를 때 썼습니다. 현장 근거는 운영 모델을 지정한 뒤 쌓입니다. 비운영 검사는 제외합니다.',
   bigCaptionValidation: '불량 위치를 하나 이상 찾은 검증 사진',
   factMissed: (n: number, missed: number) =>
     `시험 불량 ${num(n)}장 중 ${num(missed)}장은 판정 기준으로는 합격입니다 (놓친 불량).`,
@@ -2652,8 +2650,7 @@ export const segResult = {
     correct: '맞게 판정한 사진',
   },
   groupBody: {
-    missed:
-      '모델이 찾지 못한 불량입니다. 자동 합격을 보류 중이면 재검이 되고, 허용 중이면 합격으로 나갈 수 있습니다. 가장 먼저 확인하십시오.',
+    missed: '모델이 찾지 못해 합격 후보가 된 불량입니다. 가장 먼저 확인하십시오.',
     review: '',
     falseAlarm: '양품을 버리거나 다시 검사하게 되는 오류입니다.',
     missedRegions: '불량 사진은 잡았지만 칠해 둔 영역 중 일부를 모델이 찾지 못했습니다.',
@@ -2787,6 +2784,7 @@ export const inspection = {
       '검증에서 불량 위치를 충분히 찾지 못한 모델이라 검사를 시작할 수 없습니다. 결과 화면의 다음 할 일대로 다시 학습하십시오.',
     pretrainedFile: inspectionNeedsPretrained,
     held: '자동 합격 보류 중이므로 모델이 합격으로 본 사진도 사람이 확인합니다.',
+    storedMet: '저장 평가 기준은 충족했습니다.',
     storedHeld:
       '저장 평가 기준은 충족했습니다. 자동 합격은 보류 중이므로 합격 후보도 사람이 확인합니다.',
   },
@@ -2886,7 +2884,7 @@ export const inspection = {
   waitingState: '저장 대기',
   processingDone: '처리 완료 · 확인 대기',
   /** 지금은 재검인 합격이 판정 당시에 받은 판정 (서버 recordedVerdict, 파일의 열 이름은 ‘당시 판정’) */
-  recordedVerdict: (word: string) => `당시 판정 ${word}`,
+  recordedVerdict: (word: string) => `당시 판정: ${word}`,
   secondCheckPending: '두 사람 확인 대기',
   /** 첫 판정 뒤에 적는 지금 상태 */
   secondCheckWaits: '두 번째 확인 대기',
@@ -3022,7 +3020,7 @@ export const inspection = {
   policyOverride: (actor: string) =>
     `${actor} 계정이 이 검사를 접수할 때 자동 합격 예외를 허용했습니다. 그 예외는 더 이상 판정에 쓰지 않습니다.`,
   policyFrozen:
-    '위 기준은 검사 접수 시점의 기록입니다. 각 사진의 자동 합격 여부는 판정 시점의 운영 모델, 저장 평가와 현장 검증 설정에 따라 결정됩니다. 자동 불합격이 중지되면 이후의 불합격 후보를 재검으로 보냅니다.',
+    '위 기준은 검사 접수 시점의 기록입니다. 각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다. 자동 불합격이 중지되면 이후의 불합격 후보를 재검으로 보냅니다.',
   policyMissing:
     '이 검사는 접수 시점의 판정 기준이 기록되지 않았습니다. 지금의 기준은 결과 화면에서 확인하십시오.',
   runSourceFolder: (folder: string) => `서버 폴더 '${folder}'`,

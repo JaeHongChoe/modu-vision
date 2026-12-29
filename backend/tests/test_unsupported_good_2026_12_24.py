@@ -96,13 +96,15 @@ def test_a_calibration_takes_no_such_good_from_a_photo_or_a_line(tmp_path, sourc
 
 
 @pytest.mark.parametrize("who", ["the model", "a person"])
-def test_a_photo_that_could_not_be_processed_and_was_closed_as_a_reject_holds_nothing_else(reviewers, monkeypatch, who):  # noqa: F811
+def test_a_photo_that_could_not_be_processed_and_was_closed_as_a_reject_holds_nothing_else(reviewers, monkeypatch, who, request):  # noqa: F811
     """It has no picture and never had one, so its reject is about no other picture: a fresh photo is a pass in the list and the
     file of its inspection, in the ledger, in the search and in the sums, also after a start that compares everything again.
     The one limit is its file name: the latest decision on a name was a reject, so the next photo of that name is held."""
     from backend.tests.test_crosscheck_verdict import allow_exception, decide, held_pass, model_pass, stand_in, terminal
     from backend.tests.test_unreadable_evidence_2026_12_23 import inspect, words
 
+    if who == "the model":
+        request.getfixturevalue("opened_release")
     api, other, base, project = reviewers
     percent(api, base, 0)
 

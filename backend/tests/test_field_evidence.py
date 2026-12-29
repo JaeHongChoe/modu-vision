@@ -19,6 +19,9 @@ def field_dir(tmp_path):
     directory.mkdir()
     return directory
 
+# The stops of a model's own pass are the subject: with the value closed they would hold for the lock alone.
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def config(model="m", n=12, **extra):
     return evidence.configuration(model, dict(independentDefects=n, independentMisses=0,

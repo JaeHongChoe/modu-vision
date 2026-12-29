@@ -138,6 +138,7 @@ def test_control_f1_corpus_count_across_all_versions():
     assert stay_but_review == 0
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", ["reasonless_return", "unreadable_field_assignment"])
 def test_f2_upgrade_return_checks_pass_held_when_inspection_file_is_gone(
     kind, reviewers, monkeypatch, tmp_path,  # noqa: F811

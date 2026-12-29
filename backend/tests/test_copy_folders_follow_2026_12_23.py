@@ -117,7 +117,8 @@ class Floor:
 
     def say(self, part, word, who=None, **more):
         """A person's verdict, or with ``None`` the undo of their own."""
-        who, row = who or self.api, photo(self.api, part.run, part.pid)
+        who = who or self.api
+        row = photo(who, part.run, part.pid)   # with the number that this person is shown
         revision = row["decisionRevision"]
         if word is None:
             answer = who.delete(f"{part.run}/photos/{part.pid}/decision",
@@ -674,6 +675,7 @@ def rejects_the_picture_elsewhere(floor, part):
     assert carried.idle(30)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("held_by", [another_operating_model, a_drift_hold])
 @pytest.mark.parametrize("person", [rejects_the_photo, rejects_the_picture_elsewhere])
@@ -741,6 +743,7 @@ def test_an_upgrade_moves_no_earlier_copy_until_its_verdict_changes(floor, kind)
 
 # ---------------------------------------------------------------- the model's own pass
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_pass_of_the_model_follows_the_hold_and_its_release(floor, monkeypatch):
     """No person says anything: what stops the pass at every exit takes its file out in the minute loop."""
     from backend.tests.test_crosscheck_paths import allow_exception
@@ -812,6 +815,7 @@ OUTSIDE = {"unlinked_reject": a_reject_nobody_can_link, "inspection_unavailable"
            "conflicting_decisions": a_line_reject_after_the_inspection_was_deleted}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("reason", OUTSIDE)
 def test_the_loop_takes_a_persons_pass_out_when_something_else_ends_it(floor, kind, reason):
@@ -1177,6 +1181,7 @@ def test_the_loop_takes_out_a_persons_pass_that_only_its_receipt_knew(floor, how
     assert folders(floor) == [REVIEW] and floor.issues() is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("how", FORGOTTEN)
 @pytest.mark.parametrize("ends", [a_drift_hold, lambda floor: rejects_the_picture_elsewhere(floor, None)],
@@ -1208,6 +1213,7 @@ def test_a_reject_that_had_not_moved_its_file_takes_it_out_at_the_start(floor, h
     assert folders(floor) == [REJECT] and floor.said(part) == REJECT and floor.issues() is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_first_start_takes_out_a_pass_of_the_earlier_version_that_is_none_now(floor, monkeypatch):
     """Its automatic pass reads as a re-check in this version, and a copy made for a download holds it as a pass."""
     from backend.tests.test_crosscheck_paths import allow_exception

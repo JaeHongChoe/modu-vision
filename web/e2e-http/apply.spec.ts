@@ -897,7 +897,9 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(run.policyRevision).toMatch(/^[0-9a-f]{64}$/);
   expect(run.policy).toMatchObject({ normalLabel: '양품' });
   await openFolds(page);
-  await expect(page.getByText(/각 사진의 자동 합격 여부는 판정 시점의 운영 모델/)).toBeVisible();
+  await expect(
+    page.getByText(/각 사진은 판정할 때의 운영 모델과 설정으로 판정합니다/),
+  ).toBeVisible();
   await expect(page.getByText("서버 폴더 '라인 1 입고'").first()).toBeVisible();
   await expect(page.getByText('양품 이름표: 양품')).toBeVisible();
   // 서버가 줄인 사진: 열 수 있는 사진은 섬네일이 보이고, 열 수 없는 사진은 깨진 그림 대신 이유를 말한다

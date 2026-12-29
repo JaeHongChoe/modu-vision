@@ -1,0 +1,333 @@
+import { randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page, type Request } from '@playwright/test';
+import { confirmKey } from '../e2e/confirm';
+import { downloadInspectionReport } from '../e2e-http/inspection-report';
+import { partImage } from '../e2e-http/images';
+import { importPhotos, login, saveGoodLabel, secondPerson, send, train } from './two-people';
+
+/**
+ * 제품이 나가는 값 그대로인 서버에서 폴더 검사부터 사람의 합격 확정, 판정별 복사, 통보, CSV, 새 보고서까지 간다.
+ * 자동 합격을 열지 않는 것이 이 일을 막지 않는지 본다 (design-release-locks-2026-12-23.md의 T14). 두 번째 확인을 끈
+ * 설정과 모든 합격을 확인하는 설정으로 한 번씩 걷는다. 사진은 시험이 만든 합성 PNG이고, 통보는 이 서버와 같은
+ * 컴퓨터의 시험용 수신기(notice_receiver.py)가 받는다.
+ */
+test.skip(!process.env.MV_TEAM_NOTICES, 'Requires the team server with a notice receiver.');
+test.use({ viewport: { width: 1366, height: 768 }, actionTimeout: 20_000 });
+
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
+const PASS = ['합격', 'OK'];
+
+type Notice = { decisionId?: string; noticeRevision?: number; verdict?: string };
+const notices = (decision: string) => {
+  const file = join(process.env.MV_TEAM_NOTICES!, 'received.jsonl');
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
+  return lines
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Notice)
+    .filter((notice) => notice.decisionId === decision)
+    .sort((a, b) => a.noticeRevision! - b.noticeRevision!)
+    .map((notice) => (PASS.includes(notice.verdict!) ? '합격' : notice.verdict!));
+};
+const told = (decision: string) => expect.poll(() => notices(decision).at(-1), { timeout: 60_000 });
+
+const cells = (line: string) =>
+  line
+    .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+    .map((cell) => cell.replace(/^"|"$/g, '').replaceAll('""', '"'));
+
+test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보고서까지 자동 합격 없이 간다', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(900_000);
+  const work = realpathSync(mkdtempSync(join(tmpdir(), 'confirmed-pass-')));
+  const [input, output] = [join(work, '입고'), join(work, '보관')];
+  mkdirSync(input);
+  mkdirSync(output);
+  const tag = randomBytes(3).toString('hex');
+  const inputName = `입고 ${tag}`;
+  const outputName = `보관 ${tag}`;
+  const photo = (seed: number, defect: boolean) => ({
+    name: `p-${seed}.png`,
+    data: partImage(seed, defect),
+  });
+  for (const { name, data } of [photo(3100, false), photo(3200, false), photo(3300, true)])
+    writeFileSync(join(input, name), data);
+
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const other = await secondPerson(page, browser);
+  let root = '';
+  let folder = '';
+  try {
+    const created = await send(page, '/projects', 'POST', {
+      name: `합격 확정 ${tag}`,
+      task: 'classification',
+    });
+    expect(created.status).toBe(201);
+    const id: string = created.value.id;
+    const project = '/projects/' + id;
+    const seeds = Array.from({ length: 8 }, (_, i) => i);
+    await importPhotos(
+      page,
+      id,
+      seeds.map((i) => photo(2100 + i, false)),
+      '양품',
+    );
+    await importPhotos(
+      page,
+      id,
+      seeds.map((i) => photo(2500 + i, true)),
+      '불량',
+    );
+    expect((await saveGoodLabel(page, project, '양품')).status).toBe(200);
+    const model = await train(page, id, { speed: 'fast' });
+    for (const [path, method, body] of [
+      ['/access/assignment', 'PUT', { userId: other.userId, role: 'inspector' }],
+      ['/review/settings', 'PUT', { secondCheckPercent: 0, secondCheckBlind: false }],
+      [`/models/${model}/active`, 'PUT', { reason: '합격 확정 시험' }],
+      [
+        '/decision-webhook',
+        'PUT',
+        { url: readFileSync(join(process.env.MV_TEAM_NOTICES!, 'url'), 'utf8') },
+      ],
+    ] as const) {
+      const answer = await send(page, project + path, method, body);
+      expect(answer.status, `${path} ${JSON.stringify(answer.value?.message)}`).toBe(200);
+    }
+    const registry = '/server/inspection-folders';
+    const allowed = await send(page, `${registry}/roots`, 'POST', {
+      path: work,
+      password: process.env.MV_TEAM_TEST_PASSWORD!,
+      orderRevision: (await send(page, registry)).value.orderRevision,
+    });
+    expect(allowed.status, JSON.stringify(allowed.value)).toBe(201);
+    root = allowed.value.id;
+    const registered = await send(page, registry, 'POST', {
+      name: inputName,
+      input,
+      output,
+      outputName,
+    });
+    expect(registered.status, JSON.stringify(registered.value)).toBe(201);
+    folder = registered.value.id;
+
+    /** 폴더 검사를 화면에서 시작하고 끝까지 기다린다. 사진 이름마다 번호를 돌려준다. */
+    const inspect = async () => {
+      await page.goto(`/p/${id}/operate/inspect`);
+      await page.getByRole('radio', { name: '서버 폴더' }).check();
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption(inputName);
+      await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+      await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/);
+      const run = new URL(page.url()).pathname.split('/').at(-1)!;
+      const path = `${project}/inspections/${run}`;
+      await expect
+        .poll(async () => (await send(page, path)).value?.state, { timeout: 180_000 })
+        .toMatch(/^(completed|needs_review)$/);
+      const rows = await photos(path);
+      expect(rows).toHaveLength(3);
+      return { run, path, no: (name: string) => rows.find((row) => row.name === name)!.id };
+    };
+    const photos = async (path: string) =>
+      (await send(page, path + '/photos')).value.items as {
+        id: number;
+        name: string;
+        verdict: string;
+        decision: string | null;
+        secondCheck: string | null;
+      }[];
+    const one = async (path: string, no: number) =>
+      (await photos(path)).find((row) => row.id === no)!;
+    const badge = (no: number) => page.locator(`[data-inspection-row="${no}"] .vbadge`);
+    /** 검사 표에서 사진을 열어 키로 확정한다. 다시 묻는 사진이면 한 번 더 누른다. */
+    const decide = async (run: string, no: number, key: 'p' | 'f') => {
+      await page.goto('/');
+      await page.goto(`/p/${id}/operate/inspect/${run}`);
+      await page.locator(`[data-inspection-row="${no}"]`).getByRole('button').first().click();
+      await answer(page, key, (request) => request.url().endsWith(`/photos/${no}/decision`));
+    };
+    const answer = async (as: Page, key: string, mine: (request: Request) => boolean) => {
+      let done = false;
+      const recorded = as
+        .waitForResponse((r) => r.request().method() === 'POST' && mine(r.request()), {
+          timeout: 40_000,
+        })
+        .then((response) => {
+          done = true;
+          return response;
+        });
+      const armed = as.locator('.decide-armed');
+      await confirmKey(as, key);
+      await expect.poll(async () => done || (await armed.isVisible())).toBe(true);
+      if (!done) await confirmKey(as, 'Enter');
+      expect((await recorded).status()).toBe(200);
+    };
+    /** 결과를 내보낸다: 판정별 복사, CSV, 새 보고서. 합격은 사람이 확정한 두 장뿐이다. */
+    const handOut = async (run: string) => {
+      const before = readdirSync(output);
+      await page.goto('/');
+      await page.goto(`/p/${id}/operate/inspect/${run}`);
+      await page.locator('details.run-fold').first().waitFor({ state: 'attached' });
+      await page.evaluate(() =>
+        document
+          .querySelectorAll('details.run-fold')
+          .forEach((fold) => ((fold as HTMLDetailsElement).open = true)),
+      );
+      await page.getByLabel('판정별 복사 폴더').selectOption(outputName);
+      await page.getByRole('button', { name: '복사', exact: true }).click();
+      const copied = page.getByRole('status').filter({ hasText: '판정별 복사를 마쳤습니다' });
+      await expect(copied).toContainText('모두 3장');
+      const [made, ...more] = readdirSync(output).filter((name) => !before.includes(name));
+      expect(more).toEqual([]);
+      const inside = (verdict: string) => readdirSync(join(output, made!, verdict)).length;
+      expect([inside('합격'), inside('불합격')]).toEqual([2, 1]);
+      expect(readdirSync(join(output, made!))).not.toContain('재검');
+
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),
+      ]);
+      const lines = readFileSync((await file.path())!, 'utf8')
+        .replace(/^\uFEFF/, '')
+        .trim()
+        .split(/\r?\n/)
+        .map(cells);
+      const column = (name: string) => lines[0]!.indexOf(name);
+      const listed = lines
+        .slice(1)
+        .map((line) => [line[column('사진')], line[column('현재 판정')]])
+        .sort();
+      expect(listed).toEqual([
+        ['p-3100.png', '합격'],
+        ['p-3200.png', '합격'],
+        ['p-3300.png', '불합격'],
+      ]);
+      expect(lines.slice(1).map((line) => line[column('자동 판정')])).not.toContain('합격');
+
+      const card = page.getByRole('group', { name: '보고서와 CSV' });
+      const report = await downloadInspectionReport(card, false);
+      for (const promise of ['더 확인하고', '남은 조건', '예상 시점', '허용 후', '이후 버전'])
+        expect(report).not.toContain(promise);
+    };
+
+    const first = await inspect();
+    const [a, b, bad] = ['p-3100.png', 'p-3200.png', 'p-3300.png'].map(first.no) as [
+      number,
+      number,
+      number,
+    ];
+    await test.step('모델의 판정만으로는 합격이 없고, 화면이 그 까닭을 말한다', async () => {
+      for (const row of await photos(first.path)) expect(row.verdict).not.toBe('OK');
+      await page.goto('/');
+      await page.goto(`/p/${id}/operate/inspect/${first.run}`);
+      await expect(badge(a)).toBeVisible();
+      await expect(page.locator('[data-inspection-row] .vbadge.ok')).toHaveCount(0);
+      await expect(page.getByText(LOCKED).first()).toBeVisible();
+      await told(`${first.run}-${a}`).toBe('재검');
+    });
+
+    await test.step('확정한 합격을 되돌리면 재검이고, 합격은 돌아오지 않는다', async () => {
+      await decide(first.run, a, 'p');
+      await told(`${first.run}-${a}`).toBe('합격');
+      const undone = page.waitForResponse((r) => r.request().method() === 'DELETE');
+      await page.keyboard.press('z');
+      expect((await undone).status()).toBe(200);
+      const row = await one(first.path, a);
+      expect([row.verdict, row.decision]).toEqual(['REVIEW', null]);
+      await told(`${first.run}-${a}`).toBe('재검');
+      const refused = await send(page, first.path + '/copy', 'POST', { folder: outputName });
+      expect([refused.status, refused.value.code]).toEqual([409, 'needs_review']);
+    });
+
+    await test.step('두 번째 확인을 끈 설정: 한 사람이 확정한 합격이 모든 곳으로 나간다', async () => {
+      await decide(first.run, a, 'p');
+      await decide(first.run, b, 'p');
+      await decide(first.run, bad, 'f');
+      await told(`${first.run}-${a}`).toBe('합격');
+      await told(`${first.run}-${b}`).toBe('합격');
+      await told(`${first.run}-${bad}`).toBe('불합격');
+      await handOut(first.run);
+    });
+
+    const settings = { secondCheckPercent: 100, secondCheckBlind: false };
+    expect((await send(page, project + '/review/settings', 'PUT', settings)).status).toBe(200);
+    const next = await inspect();
+    await test.step('같은 사진의 다음 검사: 이전 합격은 재검이고 사람의 불합격만 이어받는다', async () => {
+      for (const name of ['p-3100.png', 'p-3200.png']) {
+        const row = await one(next.path, next.no(name));
+        expect([row.verdict === 'OK', row.decision]).toEqual([false, null]);
+        expect(notices(`${next.run}-${row.id}`)).not.toContain('합격');
+      }
+      await page.goto('/');
+      await page.goto(`/p/${id}/operate/inspect/${next.run}`);
+      await expect(badge(next.no('p-3300.png'))).toHaveText('불합격');
+      await expect(page.locator('[data-inspection-row] .vbadge.ok')).toHaveCount(0);
+      await told(`${next.run}-${next.no('p-3300.png')}`).toBe('불합격');
+    });
+
+    await test.step('모든 합격을 확인하는 설정: 한 사람의 합격은 아직 재검이다', async () => {
+      for (const name of ['p-3100.png', 'p-3200.png']) {
+        await decide(next.run, next.no(name), 'p');
+        const row = await one(next.path, next.no(name));
+        expect([row.decision, row.secondCheck]).toEqual(['REVIEW', 'pending']);
+      }
+      await page.goto('/');
+      await page.goto(`/p/${id}/operate/inspect/${next.run}`);
+      await expect(badge(next.no('p-3100.png'))).toHaveText('재검');
+      const refused = await send(page, next.path + '/copy', 'POST', { folder: outputName });
+      expect([refused.status, refused.value.code]).toEqual([409, 'needs_review']);
+    });
+
+    await test.step('다른 사람이 동의하면 합격이 모든 곳으로 나간다', async () => {
+      const two = other.second;
+      for (const name of ['p-3100.png', 'p-3200.png'])
+        expect(notices(`${next.run}-${next.no(name)}`)).not.toContain('합격');
+      await two.goto('/');
+      await two
+        .locator('.queue-row', { hasText: `합격 확정 ${tag}` })
+        .filter({ hasText: '두 사람 확인' })
+        .getByRole('button', { name: /맡고 확인 시작/ })
+        .click();
+      for (const left of [1, 0]) {
+        const agree = two.getByRole('button', { name: /판정에 동의/ });
+        await expect(agree).toBeEnabled();
+        await answer(
+          two,
+          'a',
+          (request) =>
+            request.url().endsWith('/review/actions') &&
+            (request.postDataJSON() as { action: string }).action === 'agree',
+        );
+        await expect
+          .poll(
+            async () =>
+              (await photos(next.path)).filter((row) => row.secondCheck === 'pending').length,
+          )
+          .toBe(left);
+      }
+      for (const name of ['p-3100.png', 'p-3200.png']) {
+        const row = await one(next.path, next.no(name));
+        expect([row.decision, row.secondCheck]).toEqual(['OK', 'agreed']);
+        await told(`${next.run}-${row.id}`).toBe('합격');
+      }
+      await handOut(next.run);
+    });
+  } finally {
+    await other.context.close();
+    if (folder) await send(page, `/server/inspection-folders/${folder}`, 'DELETE');
+    if (root) await send(page, `/server/inspection-folders/roots/${root}`, 'DELETE');
+    rmSync(work, { recursive: true, force: true });
+  }
+});

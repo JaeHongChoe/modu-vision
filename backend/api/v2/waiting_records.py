@@ -69,6 +69,9 @@ def asks(item):
     return assignment is not None and not complete(assignment) and not good_without_sample(item)
 
 
+# The ledger for a query over what waits. A row that is no JSON says nothing there (``unread`` names it), and the list of all the
+# others goes on: SQLite ends the whole query at the first such body it is asked about (R28).
+READABLE = "(SELECT id, at, CASE WHEN json_valid(body) THEN body END AS body FROM mes.decisions) AS decisions"
 # Only the candidates that a write or the filling has indexed already are read again by Python.
 LINE_DAMAGED = """CASE WHEN EXISTS (SELECT 1 FROM mes.trend_line_reviews WHERE trend_line_reviews.id=decisions.id)
     THEN stored_bad(cast(body as blob)) ELSE 0 END"""
@@ -172,6 +175,7 @@ def schema(db):
     db.execute("create index if not exists mes.trend_waiting_kind on trend_waiting(kind)")
     db.execute(f"create index if not exists mes.trend_waiting_picture on trend_waiting(digest) where kind={PASSED}")
     db.execute(f"create index if not exists mes.trend_waiting_model on trend_waiting(basis) where kind={PASSED}")
+    db.execute(f"create index if not exists mes.trend_waiting_oldest on trend_waiting(at,id) where kind={PASSED}")
     db.execute("create index if not exists mes.trend_waiting_differs on trend_waiting(id) where differs=1")
     # Another number for a record, or none: what stood under the old one is about nothing any more.
     db.execute("""create trigger if not exists mes.trend_waiting_delete after delete on decisions
@@ -234,6 +238,14 @@ def ready(db):
 _LIVE = f"select id from mes.trend_lookup where dirty=1 union select id from mes.trend_waiting where kind={UNREAD}"
 
 
+def unread(db):
+    """The rows that are no JSON: written while the server runs, since a start sets them aside. All are asked only while the
+    index is not complete, when every query here reads the whole ledger."""
+    among = f"id in ({_LIVE}) and" if ready(db) else ""
+    return [identifier for identifier, in db.execute(
+        f"select id from mes.decisions where {among} not coalesce(json_valid(body),0)").fetchall()]
+
+
 def restored(db):
     """The passes held after a restore, for a query. An older ledger may never have been opened for writing."""
     there = db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone()
@@ -245,7 +257,7 @@ def lines(db):
     basis, waits = line_columns()
     held = restored(db)
     asked = f"""select id,at,{basis} as basis,{FIRST_PERSON} as person,json_extract(body,'$.photoHash') as digest
-                from mes.decisions where :live: json_extract(body,'$.source')='api' and ({held} or {waits})"""
+                from {READABLE} where :live: json_extract(body,'$.source')='api' and ({held} or {waits})"""
     if ready(db):
         live = _LIVE + (" union select id from mes.restored_records where held=1" if held != "0" else "")
         asked = f"""select id,at,basis,person,digest from mes.trend_waiting where kind={LINE} and id not in ({live})

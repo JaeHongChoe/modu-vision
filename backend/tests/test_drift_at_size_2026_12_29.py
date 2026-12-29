@@ -69,6 +69,7 @@ def timed(call):
     return call(), time.monotonic() - start
 
 
+@pytest.mark.usefixtures("opened_release")
 @watched_line
 def test_a_line_request_does_not_wait_for_the_first_numbering(team, monkeypatch):  # noqa: F811
     _, _, project, streams, send = line(team, monkeypatch)
@@ -86,6 +87,7 @@ def test_a_line_request_does_not_wait_for_the_first_numbering(team, monkeypatch)
     until(lambda: send().status_code == 200)
 
 
+@pytest.mark.usefixtures("opened_release")
 @watched_line
 def test_a_page_never_numbers_the_ledger_itself(team, monkeypatch):  # noqa: F811
     api, base, project, _, send = line(team, monkeypatch)
@@ -124,6 +126,7 @@ def test_a_decision_in_its_transaction_is_told_at_once(tmp_path, monkeypatch):
         watch.note_again(db, tmp_path, RUN + "-1", dict(source="run"))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("ended", [False, True])
 def test_the_photos_of_an_inspection_go_back_in_groups(watching, monkeypatch, ended):  # noqa: F811
     api, base, project, *_ = watching

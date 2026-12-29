@@ -214,6 +214,7 @@ def test_an_earlier_pass_that_cannot_be_read_is_counted_and_not_sent(server):  #
     assert api.get(f"/api/v2/projects/{project['id']}/drift/watch/passes").json()["total"] == 0   # no inspection of theirs is there
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("way", WAYS)
 def test_an_inspection_that_does_not_open_keeps_no_earlier_pass_from_the_list(floor, model_copy, way):  # noqa: F811
     """It is named, its passes cannot be sent for now, and every other one is listed and sent."""
@@ -262,6 +263,7 @@ def model_copy(floor, monkeypatch):  # noqa: F811
     return part
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_silent_watch_moves_no_file_for_a_moment_and_every_file_when_it_lasts(floor, model_copy):  # noqa: F811
     """The rule of settings that cannot be read: one round can be a moment, from the second in a row it is none."""
     part, project = model_copy, floor.project
@@ -279,6 +281,7 @@ def test_a_silent_watch_moves_no_file_for_a_moment_and_every_file_when_it_lasts(
     assert floor.files(part.run) == [(part.pid, PASS)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_look_that_keeps_raising_is_no_moment_behind_a_link_either(floor, model_copy, monkeypatch, tmp_path):  # noqa: F811
     """Every failed look notes a new time of its own, and the store of a project is known by its real path while the
     service was started with a data folder that is a link."""
@@ -307,6 +310,7 @@ def test_a_look_that_keeps_raising_is_no_moment_behind_a_link_either(floor, mode
     assert not look_and_round() and floor.files(part.run) == [(part.pid, REVIEW)]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("earlier", (0, 1))
 def test_a_silent_watch_does_not_keep_a_file_that_a_person_rejected_elsewhere(floor, model_copy, monkeypatch, earlier):  # noqa: F811
     """``earlier``: a file of a version that kept no list. It returns by no comparison, and leaves by every one."""
@@ -326,6 +330,7 @@ def test_a_silent_watch_does_not_keep_a_file_that_a_person_rejected_elsewhere(fl
     assert floor.files(part.run) == [(part.pid, REVIEW)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_change_found_at_the_last_moment_keeps_the_file_out_of_the_pass_folder(floor, model_copy, monkeypatch):  # noqa: F811
     """The file was moved out for a while and could return: the watch stores what it found right before the rename."""
     part, project = model_copy, floor.project
@@ -348,6 +353,7 @@ def test_a_change_found_at_the_last_moment_keeps_the_file_out_of_the_pass_folder
     assert found and floor.said(part) == REVIEW and floor.files(part.run) == [(part.pid, REVIEW)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_live_copy_is_no_pass_while_the_watch_does_not_answer_the_last_check(floor, monkeypatch):  # noqa: F811
     """The store of the watch does not answer when the copy is about to become visible: nothing appears in the pass folder.
     The photo is sorted again, and only an answer lets the pass out."""
@@ -398,6 +404,7 @@ def no_slow_round(case):
     case.monkeypatch.setattr(notice_follow, "ROLL", 0)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_receiver_is_told_of_a_silent_watch_only_when_it_lasts(reviewers, line, monkeypatch):  # noqa: F811
     case = OWN(reviewers, line, monkeypatch)
     before = announced(case)
@@ -416,6 +423,7 @@ def test_the_receiver_is_told_of_a_silent_watch_only_when_it_lasts(reviewers, li
     assert told(case, before) == [REVIEW, PASS]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_silent_watch_does_not_hide_a_persons_reject_from_the_receiver(reviewers, line, monkeypatch):  # noqa: F811
     case = OWN(reviewers, line, monkeypatch)
     before = announced(case)
@@ -428,6 +436,7 @@ def test_a_silent_watch_does_not_hide_a_persons_reject_from_the_receiver(reviewe
     assert told(case, before) == [REVIEW]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_silent_watch_excuses_no_line_pass_that_a_person_rejected_elsewhere(own_pass):  # noqa: F811
     """A line record is asked like a photo: the watch stands first in the list of questions, and a person's reject of the
     same picture does not wait until the silence is over."""
@@ -461,6 +470,7 @@ def noted(case):
         db.execute("insert or ignore into mes.notice_look select pixels from mes.notice_told where id=?", (case.record_id,))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_waits_for_a_file_to_open_stays_to_be_compared(reviewers, line, monkeypatch):  # noqa: F811
     """An inspection file that does not open is waited for one round (``unstarted.waited_for``): the noted picture and the
     changed setting wait with it, and the receiver hears of it when the round is over."""
@@ -483,6 +493,7 @@ def test_what_waits_for_a_file_to_open_stays_to_be_compared(reviewers, line, mon
         back()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewers, line, monkeypatch):  # noqa: F811
     """A changed setting and a noted picture stay to be compared: nothing but the watch could be asked meanwhile."""
     case = OWN(reviewers, line, monkeypatch)
@@ -500,6 +511,7 @@ def test_what_changed_while_the_watch_was_silent_is_told_when_it_answers(reviewe
     assert told(case, before) == [REVIEW] and left(case) == (0, None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_comparison_of_a_change_goes_on_from_the_first_record_that_waited(reviewers, line, monkeypatch):  # noqa: F811
     """Several steps of records: those of a person are told at once, and the change ends with the whole number."""
     case = OWN(reviewers, line, monkeypatch)

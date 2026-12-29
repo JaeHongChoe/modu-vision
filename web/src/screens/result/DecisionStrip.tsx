@@ -2,8 +2,10 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi, type Project } from '../../api';
 import type { ModelUse } from '../../api/generated';
+import { useRelease } from '../../api/release';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { EvaluationMisses } from '../../components/EvaluationMisses';
+import { PassNote } from '../../components/ReleaseNote';
 import { Pill } from '../../components/Tag';
 import type { PretrainedState } from '../../domain/denseReading';
 import { neverOpens } from '../../domain/nextStep';
@@ -71,6 +73,7 @@ export function DecisionStrip({
   /** 다음 할 일의 단추 */
   actions?: ReactNode;
 }) {
+  const { automaticPass } = useRelease();
   const modelId = project.activeModelId ?? project.latestModelId ?? null;
   const query = useRoutingForecast(project.id, own ? null : modelId);
   const forecast = query.isError ? null : query.data;
@@ -181,7 +184,7 @@ export function DecisionStrip({
           (verdict === 'held'
             ? neverOpens(reason)
               ? D.verdictWhyNeverOpens
-              : D.verdictWhy.held
+              : automaticPass && D.verdictWhy.held
             : verdict === 'caution' && trains && !project.activeModelId && D.verdictWhy.caution),
       ];
     }
@@ -213,6 +216,9 @@ export function DecisionStrip({
             {headline}
           </strong>
           {text && <p className="decision-sub">{text}</p>}
+          {!own && !stopped && !unsure && !trialOnly && verdict !== 'improve' && (
+            <PassNote className="decision-sub" said={text} />
+          )}
         </div>
         {actions}
       </div>

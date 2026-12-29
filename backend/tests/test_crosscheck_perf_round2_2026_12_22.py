@@ -48,6 +48,7 @@ def judged(station, answer):
     return record["modelVerdict"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_external_tensor_in_an_active_run(station, server, monkeypatch):
     import onnx
     from backend.engine.getitune_runtime import Classifier
@@ -140,6 +141,7 @@ def test_acceleration_cache_after_commit(tmp_path, fake_openvino, change):
     require(used == {"reference": 1}, str(used))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_graph_directory_aba(station, monkeypatch):
     from backend.engine.getitune_runtime import Classifier
 
@@ -181,6 +183,7 @@ def test_line_graph_directory_aba(station, monkeypatch):
     require(answer["verdict"] != "합격", "temporary model passed a reference reject")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(line, "evaluate", lambda *_: release.wait(30) and dict(REJECT))
@@ -197,6 +200,7 @@ def test_timeout_retries_do_not_mask_a_stuck_worker(station, monkeypatch):
         line._executor.submit(lambda: None).result(10)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_status_write_does_not_prevent_replay(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: dict(REJECT))
     first = station.send("a", key="retry")
@@ -313,6 +317,7 @@ def change_region(station):
            include=[dict(kind="rect", points=[[0, 0], [.5, 1]])])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_region_changed_after_pass(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("a", key="original")["verdict"] == "합격"
@@ -326,6 +331,7 @@ def test_region_changed_after_pass(station, monkeypatch):
     require(replay["verdict"] != "합격", str(replay["reasons"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", ["region", "criterion", "designation"])
 def test_change_before_line_commit(station, monkeypatch, change):
     allow_initial_pass(monkeypatch)
@@ -347,6 +353,7 @@ def test_change_before_line_commit(station, monkeypatch, change):
     assert station.ledger()[0]["verdict"] == "재검"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("journal", ["delete", "wal"])
 def test_abrupt_exit_after_commit_before_keeper(tmp_path, journal, monkeypatch):
     # The child exits after SQLite commits but before revoke() returns.
@@ -516,6 +523,7 @@ def test_reload_does_not_mix_detector_and_old_threshold(server, monkeypatch):
     require(results[1] == (None, "REVIEW", "model_files_changed"), str(results))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_keeping_a_connection_is_optional(tmp_path, monkeypatch):
     connect = sqlite3.connect
 
@@ -567,6 +575,7 @@ def test_acceleration_requires_equal_verdict_at_cutoff():
     require("lenient" in kinds and set(kinds) & set(acceleration.REFUSING), str(kinds))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_stateful_folder_classifier_matches_fresh_sessions(station, server, monkeypatch):
     """Ruling 4 after the cross-check: a model whose answers differ between a kept and a fresh session is judged with a
     fresh session for each photo, and its card says so. The product path replaces the earlier direct use of one

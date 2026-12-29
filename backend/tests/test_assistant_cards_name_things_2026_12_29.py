@@ -60,6 +60,7 @@ def faults(card):
     return found
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_card_of_a_writing_tool_shows_an_internal_number_or_a_code(  # noqa: F811
         session, prelabel_project, monkeypatch, tmp_path_factory):
     it = Everything(session, prelabel_project, monkeypatch, tmp_path_factory.mktemp("folders"), decided=True)
@@ -79,6 +80,7 @@ def test_no_card_of_a_writing_tool_shows_an_internal_number_or_a_code(  # noqa: 
         assert "writeValues" not in json.dumps(outcome["provider"], ensure_ascii=False), name
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_thing_without_a_name_is_said_to_have_none(session, prelabel_project, monkeypatch):  # noqa: F811
     it = Everything(session, prelabel_project, monkeypatch)
     runtime = it.app.state.assistant

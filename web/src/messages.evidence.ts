@@ -5,6 +5,7 @@ import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
 import { num } from './domain/num';
 import { labelRequired } from './messages.evalcharts';
+import { release } from './messages.release';
 import { classReview, rotatedPassNotOffered, routing } from './messages.routing';
 
 /**
@@ -45,12 +46,13 @@ export const evidence = {
   summary: {
     held: {
       ...regionHold,
+      automatic_pass_not_offered: release.automaticPass,
       scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
       rotated_pass_not_offered: rotatedPassNotOffered,
       insufficient_localization:
         '검증에서 불량 위치를 찾는 성능을 충분히 확인하지 못해 자동 합격을 보류합니다.',
       miss_bound_exceeded:
-        '합격 후보도 사람이 확인하십시오. 현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없습니다.',
+        '현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없어 자동 합격을 보류합니다.',
       independent_defect_missed:
         '따로 확인한 불량 중 모델이 놓친 것이 있어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       calibration_defect_missed:
@@ -58,18 +60,18 @@ export const evidence = {
       no_independent_defect_check:
         '따로 확인한 불량 사진이 없어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       evidence_check_running:
-        '서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
+        '표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.',
       stored_evaluation_required:
         '지정 모델의 저장 평가가 자동 합격 기준을 충족하지 않아 재검으로 보냅니다.',
       redesignation_confirmation_required:
-        '운영 모델을 다시 지정한 뒤 받은 사진을 확인하고 있습니다. 합격 후보도 사람이 확인합니다.',
+        '운영 모델을 다시 지정한 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.',
       normal_label_required: labelRequired,
       normal_label_changed:
-        '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인한 뒤 새 기준을 사용할 경우 다시 학습하십시오.',
+        '학습 당시와 양품 이름표가 달라 자동 합격을 보류합니다. 양품 이름표를 확인하고, 새 기준을 사용하려면 다시 학습하십시오.',
       trained_from_nothing:
-        '사전 학습 파일 없이 만든 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+        '사전 학습 파일 없이 만든 모델이라 합격 기준이 없습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       model_without_pass_cutoff:
-        '합격 기준을 정하지 않는 종류의 모델이라 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+        '합격 기준을 정하지 않는 종류의 모델입니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       label_added_after_training:
         '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.',
       more_than_two_labels:
@@ -77,7 +79,7 @@ export const evidence = {
       no_training_pass_cutoff:
         '학습할 때 합격 기준을 정하지 못해 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
-        '합격 후보에서 불량을 확인해 자동 합격을 중지했습니다. 당시 검사 조건의 놓침 상한이 목표 이내가 되어야 중지를 해제할 수 있습니다.',
+        '합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘어 자동 합격을 보류합니다.',
       unmeasured_pass_miss:
         '통계에서 제외한 합격 후보에서 불량을 확인해 자동 합격을 중지했습니다. 해당 판정을 확인하십시오. 놓침이 맞으면 프로젝트 담당자가 다시 학습해 다른 모델을 지정해야 합니다.',
       overdue_audit:
@@ -95,7 +97,7 @@ export const evidence = {
       stop_unconfirmed:
         '변화 감지가 찾은 변화를 자동 합격 보류로 저장하는 중입니다. 저장을 마치면 보류로 표시합니다.',
       drift_collecting:
-        '변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 확인을 마칠 때까지 합격 후보는 사람이 확인합니다.',
+        '변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다. 합격 후보는 사람이 확인합니다.',
       other: '근거가 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
     } as Record<string, string>,
     open: (defects: number) =>
@@ -117,7 +119,7 @@ export const evidence = {
         : '양품 사진만으로 기준을 정해 불량을 얼마나 놓치는지는 확인하지 않았습니다. 점수가 높은 사진은 사람이 확인합니다.',
   },
   /** 보류 중 진행 한 줄. 조건(모두 놓치지 않음)은 근거 보기를 열지 않아도 본문에 있다 */
-  progress: (more: number, minimum?: number) => {
+  progress: (more: number, minimum?: number | null) => {
     const stored =
       minimum == null
         ? '저장 평가 기준'
@@ -126,9 +128,11 @@ export const evidence = {
   },
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
+    // 자동 합격을 열지 않는 버전의 서버는 필요한 수를 보내지 않는다 (notShown).
+    const needed = (unit: string) => (s.minimum == null ? '' : ` / 필요 ${ko(s.minimum)}${unit}`);
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장${s.units == null ? ` / 필요 ${ko(s.minimum)}장` : `(독립 불량 ${ko(s.units)}건) / 필요 ${ko(s.minimum)}건`} · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
-      : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
+      ? `${split} 불량 사진 ${ko(s.defects)}장${s.units == null ? needed('장') : `(독립 불량 ${ko(s.units)}건)${needed('건')}`} · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
+      : `저장 평가에 쓸 불량 사진이 없습니다${s.minimum == null ? '' : `. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`}`;
     const errors =
       s.defects && s.misclassifiedDefects != null
         ? `${classReview.count(s.misclassifiedDefects)}(재검 포함) · `
@@ -150,14 +154,13 @@ export const evidence = {
   checkRole: '양품 이름표 확인',
   checkRoleAfter: '사진과 이름표에서 양품으로 지정한 이름표를 확인하십시오.',
   addDefects: '불량 사진 추가',
-  addDefectsAfter:
-    '추가해 다시 학습하면 새 모델이 되며, 자동 합격의 현장 근거는 처음부터 다시 모읍니다.',
-  /** 근거 부족·표본 기한 초과: 보류는 다시 학습이 아니라 현장에서 확인한 검사 결과로 풀린다 */
+  addDefectsAfter: '추가해 다시 학습하면 새 모델이 되며, 현장 근거는 처음부터 다시 모읍니다.',
+  /** 근거 부족·표본 기한 초과: 다시 학습이 아니라 검사 결과를 확인한다 */
   prepareInspections: '검사 결과 확인 준비',
   trialExcluded: '먼저 운영 모델을 지정해야 합니다. 비운영 검사는 현장 근거에 포함되지 않습니다.',
   checkInspections: '검사 결과 확인',
   checkInspectionsAfter:
-    '검사 결과에서 사람이 확인한 불량이 쌓이면 자동 합격 여부를 새로 판단합니다. 다시 학습하면 현장 근거가 처음부터 다시 시작합니다.',
+    '사람이 확인한 불량과 놓친 불량을 현장 근거로 기록합니다. 다시 학습하면 현장 근거가 처음부터 다시 시작합니다.',
   /** 처음부터 학습한 모델: 승인 파일 설치 뒤 다시 학습한다 (단계 이름은 학습) */
   retrain: '다시 학습',
   retrainAfter: '관리자에게 사전 학습 파일 설치를 요청한 뒤 다시 학습하십시오.',
@@ -166,7 +169,7 @@ export const evidence = {
   reason: {
     ...regionHold,
     redesignation_confirmation_required:
-      '다시 지정한 뒤 확인한 양품이 있고, 불량을 놓치지 않았으며 놓침 상한이 목표 이내여야 합니다. 이전에 확인한 사진은 이 조건에 포함되지 않습니다.',
+      '다시 지정한 뒤 처음 들어온 부품만 따로 셉니다. 이전에 확인한 사진은 포함하지 않습니다.',
     scratch_initialization: '승인된 가중치로 다시 학습한 뒤 현장 검사 결과를 확인하십시오.',
     rotated_pass_not_offered: rotatedPassNotOffered,
     insufficient_localization: '불량 위치를 표시한 학습 사진을 보강하고 다시 학습하십시오.',
@@ -180,34 +183,32 @@ export const evidence = {
       '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
     /** 까닭과 할 일은 서버의 passLine.advice가 말한다 (backend/api/v2/pass_line.py) */
     no_training_pass_cutoff: '모델에 합격 기준이 없어 자동 합격을 보류합니다.',
-    evidence_check_running: '대조가 끝나면 자동 합격 조건을 다시 확인합니다.',
+    evidence_check_running: '대조는 자동으로 진행됩니다.',
     confirmed_pass_miss:
-      '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 이전 검사 조건에서 불량을 더 확인해 놓침 상한이 목표에 들거나 잘못된 판정을 바로잡으면 중지 여부를 다시 확인합니다.',
+      '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 판정을 잘못 기록했다면 해당 검사에서 바로잡으십시오.',
     unmeasured_pass_miss:
-      '놓친 불량을 현장 표본으로 셀 수 없어 다른 표본이 늘어도 이 모델의 자동 합격을 허용하지 않습니다. 판정을 잘못 기록한 경우에만 확정 권한이 있는 담당자가 해당 검사에서 바로잡습니다.',
-    overdue_audit:
-      '확인 기한을 넘긴 무작위 표본이 남아 있습니다. 대기 중인 표본을 확인하면 보류 조건을 다시 평가합니다.',
-    unverifiable_inputs:
-      '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없어 자동 합격을 열 수 없습니다.',
+      '놓친 불량을 현장 표본으로 셀 수 없어 이 모델의 자동 합격을 허용하지 않습니다. 판정을 잘못 기록한 경우에만 확정 권한이 있는 담당자가 해당 검사에서 바로잡습니다.',
+    overdue_audit: '확인 기한을 넘긴 무작위 표본이 남아 있습니다. 대기 중인 표본을 확인하십시오.',
+    unverifiable_inputs: '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없습니다.',
     model_evidence_unavailable:
       '저장된 평가에 읽을 수 없는 부분이 있습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.',
     drift_hold:
       '최근 사진이 평가 사진과 달라졌습니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 보류를 해제하십시오.',
     drift_no_reference:
-      '운영 현황의 변화 감지에서 비교 기준 만들기를 누르면 저장된 평가 사진으로 기준을 만듭니다. 그 뒤 받은 사진 200장을 확인하면 자동 합격을 허용할 수 있습니다.',
+      '운영 현황의 변화 감지에서 비교 기준 만들기를 누르면 저장된 평가 사진으로 기준을 만듭니다. 그 뒤 받은 사진은 200장을 확인할 때까지 비교를 계속합니다.',
     drift_calculation_failed:
-      '변화 감지가 최근 사진의 확인을 마치면 자동으로 풀립니다. 계속되면 서버 관리자에게 알리십시오.',
+      '변화 감지가 최근 사진을 자동으로 다시 확인합니다. 계속되면 서버 관리자에게 알리십시오.',
     stop_unconfirmed:
       '저장을 마치면 운영 현황의 변화 감지에 보류로 표시됩니다. 그때 원인을 확인하십시오.',
     drift_collecting:
-      '운영 모델을 지정하거나 변화 감지의 보류를 해제한 뒤에는 입력마다 사진 200장을 먼저 비교합니다. 검사를 계속하면 자동으로 판단합니다.',
+      '운영 모델을 지정하거나 변화 감지의 보류를 해제한 뒤에는 입력마다 사진 200장을 확인할 때까지 비교를 계속합니다. 검사를 계속하십시오.',
     other: '근거가 부족합니다.',
   } as Record<string, string>,
   /** 합격 기준을 정하지 못하는 모델: 자동 합격을 여는 길. 길이 있을 때만 다시 학습을 권한다 (S478). */
   opens: {
     fast_classifier:
       '고급 학습에서 ‘빠른 분류’ 모델로 다시 학습하십시오. 합격 기준은 이 모델만 학습하면서 정합니다. 서버에 이 모델의 사전 학습 파일이 없으면 관리자가 먼저 설치해야 합니다.',
-    none: '합격 기준은 ‘빠른 분류’ 모델만 학습하면서 정합니다. 불량 사진이 모자라서 보류한 것이 아닙니다.',
+    none: '합격 기준은 ‘빠른 분류’ 모델만 학습하면서 정합니다.',
   },
   fact: {
     checked: '따로 확인한 불량',
@@ -266,8 +267,7 @@ export const evidence = {
         : missed > 0
           ? `부품 ${ko(n)}개 (${ko(caught)}개 막음 · ${ko(missed)}개 놓침)`
           : `부품 ${ko(n)}개 (모두 막음)`,
-    good: (n: number) =>
-      `현장에서 양품으로 확인한 ${ko(n)}개는 작업량에는 들어가지만 자동 합격까지 남은 수를 줄이지 않습니다.`,
+    good: (n: number) => `현장에서 양품으로 확인한 ${ko(n)}개는 불량 부품 수에 들어가지 않습니다.`,
     secondPending: (n: number) =>
       `두 사람 확인을 마치지 않은 사진 ${ko(n)}장은 막은 불량으로 세지 않습니다. 놓친 불량은 바로 반영합니다.`,
     deletedReview:
@@ -281,7 +281,7 @@ export const evidence = {
       '현장 확인은 들어온 순서로 셉니다. 앞선 사진이 아직 확인되지 않았으면 뒤에서 막은 불량은 그 사진을 확인한 뒤에 더합니다.',
     approximate:
       '부품 번호 없이 들어온 사진은 비슷한 사진끼리 한 개로 묶어 셉니다. 실제 부품 수와 다를 수 있습니다.',
-    audit: '연 뒤의 표본 확인',
+    audit: '무작위 표본 확인',
     auditValue: (bundles: number, caught: number, missed: number, good: number, pending: number) =>
       [
         `${ko(bundles)}개 뽑음`,
@@ -344,18 +344,17 @@ export const evidence = {
     /** 서버가 이 사유로는 먼저 허용을 받지 않는다 (작업마다 다르다) */
     releaseRefused: {
       miss_bound_exceeded:
-        '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다. 목표를 충족하는 새 평가나 검사자가 따로 확인한 불량 사진이 쌓이면 자동 합격이 열립니다.',
+        '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다.',
       insufficient_localization:
         '불량 위치를 충분히 찾지 못한 모델은 먼저 허용할 수 없습니다. 이름표를 고치고 다시 학습하십시오.',
       scratch_initialization:
         '사전 학습 없이 학습했다는 이유로는 이 작업에서 먼저 허용할 수 없습니다. 다시 학습하십시오.',
-      other:
-        '자동 합격을 먼저 허용할 수 없습니다. 결과 확인에서 보류 사유와 필요한 근거를 확인하십시오.',
+      other: '자동 합격을 먼저 허용할 수 없습니다. 결과 확인에서 보류 사유를 확인하십시오.',
     },
   },
   /** 일하는 화면(검사 결과·한 장씩 확인·오늘)의 한 줄 */
   held: {
-    line: '자동 합격 보류 중 — 모델이 양품으로 본 사진도 확인합니다.',
+    line: '모델이 양품으로 본 사진도 사람이 확인합니다.',
     count: (n: number) => `검사 당시 이 때문에 재검으로 보낸 사진은 ${ko(n)}장입니다.`,
     link: '근거 보기',
   },
@@ -389,7 +388,7 @@ export const evidence = {
     overdueAudit: (project: string) =>
       `${project}에서 확인 기한을 넘긴 표본이 있어 자동 합격을 보류합니다.`,
     defaultHeld: (project: string) =>
-      `${project}에는 저장된 시작 설정이 없어 불량 검증이 끝날 때까지 자동 합격을 보류합니다.`,
+      `${project}에는 저장된 시작 설정과 불량 검증 기록이 없어 자동 합격을 보류합니다.`,
     unverifiedOpened: (project: string) =>
       `${project}에서 담당자 설정에 따라 통계적 검증 없이 자동 합격을 허용합니다.`,
     goodOnlyFirstMiss: (project: string, source?: string) =>
@@ -435,7 +434,7 @@ export const evidence = {
   /** 프로젝트 설정 */
   settings: {
     title: '자동 합격 기준',
-    lead: '모델이 사람의 확인 없이 합격으로 판정해도 되는지를 정하는 목표입니다. 담당자만 바꿀 수 있습니다.',
+    lead: '놓친 불량의 허용 범위와 사람이 확인할 표본을 정합니다. 표본 확인과 중지 판단에 쓰며 담당자만 바꿀 수 있습니다.',
     conflict:
       '다른 곳에서 기준이 바뀌어 저장하지 않았습니다. 현재 기준을 불러온 뒤 바꿀 항목을 다시 입력하십시오.',
     loadingField: '표본 설정을 불러오고 있습니다.',
@@ -487,8 +486,7 @@ export const evidence = {
     checkSaved: (names: string) => `${names} 저장 여부를 확인하지 못했습니다.`,
     readSpace:
       '서버 저장 공간이 부족해 현재 기준을 확인할 수 없습니다. 공간을 확보한 뒤 다시 읽으십시오.',
-    missEffect:
-      '진행 중인 검사의 남은 사진에도 새 목표를 적용하며 담당자의 조기 허용을 해제합니다. 이미 합격한 사진은 기존 판정을 유지합니다.',
+    missEffect: '진행 중인 검사의 남은 사진에도 새 목표를 적용합니다.',
     shareLabel: '확인으로 보낼 양품 비율 (%)',
     shareHint: (n: string) =>
       `이상 영역 모델이 점수가 높은 양품 중 상위 ${n}%를 사람이 확인하도록 기준을 정합니다. 다음 학습부터 적용됩니다.`,
@@ -499,10 +497,13 @@ export const evidence = {
     saved: (names: string) => `저장했습니다: ${names}.`,
     current: (target: string) => `지금 목표 ${target}`,
     auditLabel: '표본 확인 비율 (%)',
-    auditHint:
-      '자동 합격을 연 뒤에는 모델이 판정한 사진 중에서, 보류 중에는 모델이 불합격으로 본 사진 중에서 이 비율을 무작위로 뽑아 사람이 확인합니다. 1~100 사이로, 기본은 5입니다.',
+    auditHint: (offered: boolean) =>
+      (offered
+        ? '자동 합격을 연 뒤에는 모델이 판정한 사진 중에서, 보류 중에는 모델이 불합격으로 본 사진 중에서'
+        : '모델이 불합격으로 본 사진 중에서') +
+      ' 이 비율을 무작위로 뽑아 사람이 확인합니다. 1~100 사이로, 기본은 5입니다.',
     auditCaveat:
-      '표본에서 놓친 불량이 확인되면 즉시 알리고 자동 합격 허용 여부를 다시 계산합니다. 다만 모델이 조금씩 나빠지는 것은 아주 많은 사진을 검사한 뒤에야 드러납니다.',
+      '표본에서 놓친 불량이 확인되면 즉시 알립니다. 다만 모델이 조금씩 나빠지는 것은 아주 많은 사진을 검사한 뒤에야 드러납니다.',
     auditRange: '1~100 사이의 정수로 입력하십시오.',
     /** 표본을 줄이면 놓친 불량을 찾을 사진이 줄어든다. 사유를 적고 한 번 더 누른다. */
     lowerTitle: (from: number, to: number) =>
@@ -518,7 +519,7 @@ export const evidence = {
     hoursUnit: '시간',
     /** 목표를 강화한 뒤: 그 전에 자동 합격으로 기록된 판정 (서버 passesBeforeTightening) */
     passesBeforeTightening: (n: number) =>
-      `목표를 강화하기 전에 자동 합격으로 기록된 판정이 ${ko(n)}건 있습니다. 이미 내린 판정은 유지됩니다.`,
+      `목표를 강화하기 전에 자동 합격으로 기록된 판정이 ${ko(n)}건 있습니다.`,
     passesBeforeTighteningList: '판정 번호 보기',
     auditSecond: (n: number) => `두 사람 확인이 켜져 있어 지금은 이 비율 대신 ${n}%를 뽑습니다.`,
     modeLabel: '양품만으로 학습한 모델의 시작',
@@ -538,10 +539,8 @@ export const evidence = {
           '양품 확인 일이 바로 줄지만, 첫 놓친 불량이 확인될 때까지 불량이 합격으로 나갈 수 있습니다.',
       },
       hold_until_verified: {
-        label: '검증될 때까지 보류 (기본)',
-        needTarget: '목표 미검률을 올바르게 입력하면 확인해야 할 불량 부품 수를 표시합니다.',
-        cost: (n: number, target: string) =>
-          `합격 사진도 사람이 모두 확인해야 하며, 놓친 불량 없이 불량 부품 ${ko(n)}개를 확인해야 자동 합격이 열립니다(목표 미검률 ${target} 기준).`,
+        label: '합격 후보를 사람이 확인 (기본)',
+        cost: () => '모델이 양품으로 본 사진도 모두 사람이 확인합니다.',
       },
     },
   },
@@ -568,7 +567,7 @@ export const evidence = {
 export function routingHold(reason: RoutingForecast['holdReason']) {
   if (!reason) return null;
   return reason === 'redesignation_confirmation_required'
-    ? '이전에 운영한 모델입니다. 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.'
+    ? '이전에 운영한 모델입니다. 다시 지정한 뒤 확인한 새 부품만으로는 불량을 놓칠 위험이 목표 이내라고 확인할 수 없어 자동 합격을 보류합니다.'
     : (evidence.summary.held[reason] ?? evidence.summary.held.other);
 }
 
@@ -592,16 +591,16 @@ export function fieldLimit(reason: string | null | undefined) {
     case 'normal_label_changed':
       return '이 운영 모델은 현재 양품 이름표를 양품으로 배우지 못했습니다. 모든 사진을 사람이 확인합니다. 양품 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'no_field_gate':
-      return '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
+      return '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다. 기준을 정하려면 현재 양품 이름표로 다시 학습하십시오.';
     case 'no_training_pass_cutoff':
-      return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.';
+      return '학습할 때 합격 기준을 정하지 못한 모델입니다. 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'trained_from_nothing':
     case 'model_without_pass_cutoff':
-      return '이 운영 모델은 합격 기준을 정하지 않아 현장 근거를 모아도 자동 합격할 수 없습니다. 합격 기준은 ‘빠른 분류’로 학습한 모델에만 정합니다.';
+      return '이 운영 모델에는 합격 기준이 없습니다. 합격 기준은 ‘빠른 분류’로 학습한 모델에만 정합니다.';
     case 'label_added_after_training':
       return '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.';
     case 'more_than_two_labels':
-      return '이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다. 자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오.';
+      return '이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다. 기준을 정하려면 ‘빠른 분류’로 다시 학습하십시오.';
     default:
       return null;
   }

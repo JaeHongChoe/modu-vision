@@ -13,6 +13,8 @@ from backend.tests.test_crosscheck_verdict import (  # noqa: F401  (stored_evalu
     _STORED_EVALUATION_PASSES, goodbad, model_pass, rows, stand_in, stored_evaluation_pass, terminal, upload,
 )
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 CRITERION = dict(reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=False,
                  passCriterion=dict(rule="stored_evaluation"))
 BUSY = OSError(24, "Too many open files")

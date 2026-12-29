@@ -25,6 +25,8 @@ from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_one_project_stops_no_start_2026_12_23 import settings_are
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def ledger_path(line):
     return store.v2_dir(line.project) / decision_records.FILE
