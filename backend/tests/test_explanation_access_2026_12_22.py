@@ -182,7 +182,8 @@ def test_a_reject_of_a_process_that_ended_before_the_comparison_is_known_by_its_
 
 
 def test_a_damaged_text_of_a_waiting_line_record_stops_no_other_map(team, monkeypatch):  # noqa: F811
-    """One byte that is no UTF-8 made SQLite's whole answer unreadable. The record still waits for what is left of it."""
+    """One byte that is no UTF-8 made SQLite's whole answer unreadable. Until the ledger is compared the record still waits for
+    what is left of it. Then a re-check stands in its place that the next person decides from the beginning (R467)."""
     app, owner = team
     owner.headers.update(login(owner, "admin"))
     project, _, root, url = inspected(app.state.core, owner, monkeypatch)
@@ -192,9 +193,13 @@ def test_a_damaged_text_of_a_waiting_line_record_stops_no_other_map(team, monkey
     with decision_records.connection(store.v2_dir(project)) as db:
         db.execute("update mes.decisions set body=cast(replace(cast(body as blob),cast('damaged' as blob),x'ff') as text)"
                    " where id='line-1'")
+    assert other.get(url).raise_for_status().json()["reasonCode"] == "second_check"   # known by its picture
     said = other.get(unrelated).raise_for_status().json()
     assert said["available"], said
-    assert other.get(url).raise_for_status().json()["reasonCode"] == "second_check"   # known by its picture
+    with decision_records.connection(store.v2_dir(project)) as db:
+        body = json.loads(db.execute("select body from mes.decisions where id='line-1'").fetchone()[0])
+    assert (body["verdict"], body["reasons"], body["humanVerdict"]) == ("재검", ["record_damaged"], None)
+    assert "lineSecondCheck" not in body and other.get(url).raise_for_status().json()["available"]
 
 
 def test_the_waiting_records_are_found_by_index(server, monkeypatch):  # noqa: F811

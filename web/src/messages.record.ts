@@ -137,8 +137,12 @@ export const record = {
   /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
   reevaluateFirst: (f: Pick<Orientation, 'checking'> & { status?: string }) =>
     f.checking ? (f.status === 'files' ? '모델 파일 확인 중' : '방향 확인 중') : '다시 평가 필요',
-  currentEvaluation: (item: CurrentEvaluation) =>
-    `재평가 · ${formatDateTime(item.evaluatedAt)} · 시험 사진 ${counted(item.evaluated)} · 놓친 불량 ${counted(item.metrics.missed)} · 재검 ${counted(item.metrics.review)}`,
+  currentEvaluation: ({ evaluatedAt, evaluated, metrics: m }: CurrentEvaluation) =>
+    `재평가 · ${formatDateTime(evaluatedAt)} · 시험 사진 ${counted(evaluated)} · ` +
+    // 양품 이름표가 없는 종류 분류에는 놓친 불량이 없다. 정답 수를 말한다.
+    (m.defects == null && m.goods == null && m.wrong != null
+      ? `정답 ${num(evaluated - m.wrong)} / ${counted(evaluated)}`
+      : `놓친 불량 ${counted(m.missed)} · 재검 ${counted(m.review)}`),
   previousEvaluation: (at?: string | null) =>
     `이전 평가 기록 · ${at ? formatDateTime(at) : '평가 시각 미기록'} · 현재 검사 성능 아님`,
   earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',

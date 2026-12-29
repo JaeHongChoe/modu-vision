@@ -134,17 +134,19 @@ def _row(raw: dict) -> dict | None:
 
 def observe(project: dict, job_id: str, status: dict) -> None:
     """Keep the engine's epoch history of this training in the project. Called whenever the server reads the
-    training's status; cheap when nothing changed. Never shortens what was kept and never raises."""
+    training's status; cheap when nothing changed. Only a fresh start replaces earlier rounds."""
     try:
         if status.get("job_id") not in (None, job_id):
             return
         history = [row for row in (_row(r) for r in status.get("loss_history") or [] if isinstance(r, dict)) if row]
-        if not history:
+        second = bool((status.get("metrics") or {}).get("firstRounds"))
+        if not history and not second:
             return
         final = status.get("status") in TERMINAL
         total = status.get("total_epochs") or None
         key = (str(project.get("project_dir")), job_id)
-        signature = (len(history), history[-1]["epoch"], history[-1]["train_loss"], final, total)
+        last = history[-1] if history else {}
+        signature = (second, len(history), last.get("epoch"), last.get("train_loss"), final, total)
         if _seen.get(key) == signature:
             return
         path = _path(project, job_id)
@@ -152,12 +154,19 @@ def observe(project: dict, job_id: str, status: dict) -> None:
             return
         with _write_lock:
             saved = read(project, job_id) or {}
+            # A late observation of the first start must never refill the second curve.
+            if saved.get("secondStart") and not second:
+                return
+            if second and not saved.get("secondStart"):
+                saved = {}
             merged = {int(r["epoch"]): r for r in saved.get("epochs", []) if isinstance(r, dict) and "epoch" in r}
             merged.update({r["epoch"]: r for r in history})
             record = {"version": VERSION, "jobId": job_id, "totalEpochs": total or saved.get("totalEpochs"),
                       "final": final or bool(saved.get("final")),
                       "epochs": [merged[e] for e in sorted(merged)],
                       "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            if second:
+                record["secondStart"] = True
             if {k: v for k, v in saved.items() if k != "updatedAt"} != {k: v for k, v in record.items() if k != "updatedAt"}:
                 _write(path, record)
         _seen[key] = signature

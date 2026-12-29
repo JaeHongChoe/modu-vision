@@ -263,11 +263,12 @@ def test_existing_partial_facts_are_reconciled_without_reclassifying_valid_decis
     url = f"/api/v2/projects/{pid}/operation-trends"
     for _ in range(2):
         report = api.get(url).json()
-        assert report["uncertainRecords"] == 2 and report["openLineReviews"] is None
-        assert report["totals"]["total"] == 2 and report["totals"]["failed"] == 2
-        assert report["totals"]["pending"] == 0
+        # Of a record without a text a re-check stands in the ledger (R467); the unknown word stays uncertain.
+        assert report["uncertainRecords"] == 1 and report["openLineReviews"] is None
+        assert report["totals"]["total"] == 3 and report["totals"]["failed"] == 2
+        assert report["totals"]["pending"] == 1
     with ledger.connection(directory) as db:
-        assert db.execute("select body from mes.decisions where id='damaged'").fetchone()[0] == "{"
+        assert db.execute("select body from mes.damaged_decisions where id='damaged'").fetchone()[0] == "{"
 
 
 def test_trends_days_pareto_and_hold(server, monkeypatch):
@@ -799,18 +800,18 @@ def test_old_trends_backfill_line_reviews_once_without_recounting_or_stale_decis
     assert report["totals"]["failed"] == 1
 
 
-@pytest.mark.parametrize("body", [
-    dict(decisionId="bad", source="api", verdict="재검", time="invalid"),
-    {}, ["missing record"],
+@pytest.mark.parametrize("body,open_reviews,uncertain", [
+    (dict(decisionId="bad", source="api", verdict="재검", time="invalid"), None, 1),
+    ({}, None, 1), (["missing record"], 1, 0),   # what is no record at all is a re-check from then on (R467)
 ], ids=["invalid-time", "missing-fields", "wrong-shape"])
-def test_unreadable_line_history_does_not_claim_zero_open_reviews(server, body):
+def test_unreadable_line_history_does_not_claim_zero_open_reviews(server, body, open_reviews, uncertain):
     app, api = server
     pid, _, directory, ledger = seed(app, api)
     url = f"/api/v2/projects/{pid}/operation-trends"
     with ledger.connection(directory) as db:
         db.execute("insert into mes.decisions values(?,?,?)", ("bad", at(), json.dumps(body)))
-    assert api.get(url).json()["openLineReviews"] is None
-    assert api.get(url).json()["uncertainRecords"] == 1
+    assert api.get(url).json()["openLineReviews"] == open_reviews
+    assert api.get(url).json()["uncertainRecords"] == uncertain
     with ledger.connection(directory) as db:
         ledger.save(db, line("bad", "재검"))
     assert api.get(url).json()["openLineReviews"] == 1

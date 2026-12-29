@@ -565,6 +565,7 @@ export interface TimeLeft {
 export type JobStatus = 'running' | 'stopping' | 'done' | 'cancelled' | 'failed';
 
 export interface TrainingJob {
+  secondStart?: boolean;
   /** 서버의 학습 작업 번호입니다. 후보·곡선 기록과 연결할 때 씁니다. */
   sourceId?: string;
   createdBy?: string;

@@ -1,6 +1,8 @@
 # 서버를 다시 켰을 때 표본 집계를 확인하는 방법
 
-**개발 서버에서 이전과 같은 종류의 CPU를 썼을 때 100만 건의 일반 시작은 148.29~151.40초에서 9.83~10.15초로 줄었다.** 이 네 번의 시작과 대조에서 라인 최장 응답은 0.909초였다. 10만 건에서는 13.82~17.29초가 1.00~1.33초로 줄었다. CPU 종류를 섞어 쓴 다른 네 번은 100만 건에서 15.49~18.26초가 걸려 시작 기준 15초를 넘었다. 각 회차의 부하와 초 단위 기록은 아래 표에 있다.
+**최종 코드에서 100만 건의 프로젝트는 9.38초 만에 열렸다.** 개발 서버에서 시작 부하 1.05, 여유 있는 물리 코어 여섯 개로 측정했다. 표본 대조가 이어지는 동안 사진 464장에 판정을 돌려줬다. 라인 최장 응답은 0.411초, 메모리 증가는 최대 18.9 MiB였다. 같은 서버에서 10만 건은 1.09초 만에 열렸고 라인 최장은 0.169초였다(시작 부하 3.73).
+
+병합 전 같은 종류의 CPU로 네 번씩 비교했을 때 100만 건의 일반 시작은 148.29~151.40초에서 9.83~10.15초로 줄었다. 이 네 번의 시작과 대조에서 라인 최장 응답은 0.909초였다. 10만 건에서는 13.82~17.29초가 1.00~1.33초로 줄었다. CPU 종류를 섞어 쓴 다른 네 번은 100만 건에서 15.49~18.26초가 걸려 시작 기준 15초를 넘었다. 각 회차의 부하와 초 단위 기록은 아래 표에 있다.
 
 ## 작업자가 보는 변화
 
@@ -19,13 +21,13 @@
 1. 기록 번호 순으로 원장과 집계에 보관한 행을 함께 읽는다. 양쪽 중 한 곳에만 있는 행, 판정과 이력, 사진과 묶음, 집계에 쓰는 값과 순서가 다른 행을 찾는다.
 2. 한 부품으로 묶인 사진들이 실제로 이어지고, 그 사진의 모든 이름이 같은 부품을 가리키는지 확인한다. 부품별 값을 사진에서 구하고, 규칙별 합계를 부품에서 구한 뒤 화면에 쓰는 요약과 맞춘다.
 3. 차이가 있으면 쓰기 전에 다시 읽는다. 해당 행이나 부품만 고치며, 합계를 내는 도중에 사람이 바꾼 값은 같은 쓰기 안에 남긴다. 이미 더한 부품의 변동만 합계에 보태서 같은 판정을 두 번 세지 않는다.
-4. 별도 연결로 읽는다. 개발 서버의 실측 원장은 SQLite의 `delete` 모드였다. 읽는 동안 쓰기 완료가 늦어질 수 있어 읽기 거래를 끝낸 다음에 쉰다. 40밀리초를 기준으로 기록 또는 부품 사이에서 끊고, 일한 시간 이상 쉰다. 한 부품 자체가 아주 크거나 저장 장치가 멈춘 경우까지 50밀리초를 보장하지는 못한다. 한 부품의 연결 관계를 확인할 때에는 해당 부품의 사진 번호와 묶음 이름을 메모리에 둔다.
+4. 별도 연결로 읽는다. 개발 서버의 실측 원장은 SQLite의 `delete` 모드였다. 읽는 동안 쓰기 완료가 늦어질 수 있어 읽기 트랜잭션를 끝낸 다음에 쉰다. 40밀리초를 기준으로 기록 또는 부품 사이에서 끊고, 일한 시간 이상 쉰다. 한 부품 자체가 아주 크거나 저장 장치가 멈춘 경우까지 50밀리초를 보장하지는 못한다. 한 부품의 연결 관계를 확인할 때에는 해당 부품의 사진 번호와 묶음 이름을 메모리에 둔다.
 5. 서비스가 끝나면 구간 사이에서 멈춘다. 원장이 바뀌거나 읽을 수 없게 되면 새 원장에서 처음부터 다시 확인한다. 한 검사만 다시 읽으라는 요청은 다른 기록의 확인을 되돌리지 않는다.
 
 ## 추가로 확인한 다섯 가지
 
 1. 첫 부품에 사람이 확인한 놓침이 1건 있었는데 쓰기를 마치기 전에 합계 대조를 시작하면 이전 코드가 0건으로 덮어썼다. 이제 쓰기 잠금을 잡고 합계 변경 기록을 시작해 1건과 자동 합격 중단이 유지된다.
-2. 기록, 부품, 합계를 읽을 때 각각 0.5초 넘게 파일을 잠그면 프로젝트가 다시 준비 중이 됐다. 이제 잠긴 구간만 최대 5초 간격으로 재시도한다. 보정과 합계, 최종 저장에서 실패한 거래의 중간값도 버린다.
+2. 기록, 부품, 합계를 읽을 때 각각 0.5초 넘게 파일을 잠그면 프로젝트가 다시 준비 중이 됐다. 이제 잠긴 구간만 최대 5초 간격으로 재시도한다. 보정과 합계, 최종 저장에서 실패한 트랜잭션의 중간값도 버린다.
 3. 예외가 반복되면 프로젝트를 다시 막았다. 이제 프로젝트는 열어 두고 새 자동 합격만 보류한다. 규칙을 다시 만들었으면 1초 후에 그 목록을 새로 읽고, 다른 오류는 한 줄을 기록한 뒤 1분, 2분, 4분 순으로 최대 30분 간격으로 대조만 다시 한다. 시험에서는 두 번 실패한 뒤 스스로 확인을 마쳤다.
 4. 시각이 정수 범위를 넘으면 SQLite에 넣을 때 중단됐다. 접수·배정·표본 기한의 64비트 밖 정수를 양쪽 집계에서 같은 실수로 읽고 절댓값을 10의 300제곱까지로 제한했다. 큰 정수 4종에서 시작과 대조의 결과가 전체 집계와 같았다.
 5. 확인할 검사 수를 아직 모를 때는 업그레이드와 0/0건 대신 서버 시작 안내를 보여 준다. 검사 수를 알게 되면 기존 진행 안내로 바뀐다.
@@ -64,7 +66,7 @@
 | 100만 | 동일 조건 추가 | 14.76 / 14.76 / 8.43 | 9.832 | 274.609 | 0.547 | 0.079 | 483 / 37 / 6 | 968.8 / 969.1 / 969.1 |
 | 100만 | 이전 재현 | 7.53 / 4.49 | 154.497 | 141.067 | 5.643 | 해당 없음 | 0 / 356 / 98 | 746.3 / 5144.2 / 1924.2 |
 
-이전 방식은 시작과 끝의 부하만 기록했다. 재요청은 `ask_again`을 호출한 경우이며, 나머지는 이 호출 없이 시작했다. 아래는 일반 시작에서 단계별로 잰 시간이다. 기타는 전체 시간에서 각 단계 시간을 뺀 값이다.
+이전 방식은 시작과 끝의 부하만 기록했다. 변경 뒤의 최대 부하는 라인 응답 때마다 기록한 값 가운데 가장 큰 값이다. 재요청은 `ask_again`을 호출한 경우이며, 나머지는 이 호출 없이 시작했다. 아래는 일반 시작에서 단계별로 잰 시간이다. 기타는 전체 시간에서 각 단계 시간을 뺀 값이다.
 
 | 건수 | 방식 | 부하(시작 / 최대 / 끝) | 분리 | 이어받은 합격 종료 | 색인 누락 | 미등록 검사 | 달라진 판정 | 라인 이력 | 표본 반영 | 기타 |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -89,16 +91,139 @@
 | 100만 | 동일 조건 추가 | 6.96 / 17.55 / 14.76 | 5.9197 | 0.0007 | 0.0003 | <0.0001 | <0.0001 | 4.1402 | 0.0360 | 0.0527 |
 | 100만 | 동일 조건 추가 | 14.76 / 14.76 / 8.43 | 5.4988 | 0.0007 | 0.0004 | <0.0001 | <0.0001 | 4.2554 | 0.0375 | 0.0395 |
 
+### 병합 뒤 최종 확인
+
+지정된 통합본 `013931c681`을 `32a8d306a9`에서 병합했다. 병합 직후 10만 건 측정 때는 지정한 CPU 일부가 이미 사용 중이었다. 진행 상태 응답을 고친 `fef0ecb885`에서 여유 있는 물리 코어 여섯 개를 골라 두 규모를 다시 확인했다. 위와 같은 개발 서버의 같은 10번 시험이며 대조 중 운영 화면을 회차마다 열 번 열어 모두 200 응답을 받았다.
+
+| 건수 | 시점 | 부하(시작 / 최대 / 끝) | 열릴 때까지 | 추가 대조 | 라인 최장 | 운영 최장 | 200 / 503 / 429 | RSS |
+|---|---|---|---:|---:|---:|---:|---|---|
+| 10만 | 병합 직후 | 20.43 / 20.63 / 19.43 | 1.282 | 32.965 | 0.239 | 0.094 | 80 / 5 / 0 | 763.3 / 781.2 / 781.2 |
+| 10만 | 최종 | 3.73 / 3.73 / 3.10 | 1.086 | 22.291 | 0.169 | 0.045 | 56 / 4 / 0 | 748.2 / 766.0 / 766.0 |
+| 100만 | 최종 | 1.05 / 5.66 / 4.12 | 9.384 | 237.881 | 0.411 | 0.060 | 464 / 35 / 0 | 748.0 / 766.8 / 766.8 |
+
+| 건수 | 시점 | 부하(시작 / 최대 / 끝) | 분리 | 이어받은 합격 종료 | 색인 누락 | 미등록 검사 | 달라진 판정 | 라인 이력 | 표본 반영 | 기타 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10만 | 병합 직후 | 20.43 / 20.63 / 19.43 | 0.6491 | 0.0007 | 0.0001 | <0.0001 | <0.0001 | 0.5318 | 0.0052 | 0.0951 |
+| 10만 | 최종 | 3.73 / 3.73 / 3.10 | 0.5253 | 0.0007 | 0.0001 | <0.0001 | <0.0001 | 0.4137 | 0.0042 | 0.1423 |
+| 100만 | 최종 | 1.05 / 5.66 / 4.12 | 5.2074 | 0.0007 | 0.0001 | <0.0001 | <0.0001 | 4.0839 | 0.0363 | 0.0560 |
+
 ## 남은 일
 
 - 판정 기록을 따로 보관하는 `record_recovery.set_aside`는 모든 행의 문법과 문자 인코딩을 확인한다. `_restate`는 사람이 합격시킨 라인 기록을 찾아 `history_entries`로 각 이력을 읽는다. 두 절차는 이번 작업에서 바꾸지 않기로 한 판정 복구와 이력 해석을 포함한다. 원장을 직접 고친 뒤에도 확인해야 해서 지난번에 읽었다는 이유로 건너뛰지 않았다.
 - `index_gaps`는 사람이 판정한 검사 사진에만 부분 색인을 적용했다. 새 색인을 처음 만드는 시간은 일반 재시작과 구분한다. 이전 원장 형식의 변환과 대량 손상 복구는 일반 재시작 시간에 포함되지 않는다.
 - 전날 기록된 5.3412초(부하 5.83), 5.8530초(4.64)는 당시의 스택이 남아 있지 않다. 그 두 요청이 어디서 멈췄는지는 사후에 확정할 수 없다. 이전 코드의 100만 건 재현(시작 부하 7.53, 끝 4.49)에서는 5.643초가 걸린 503을 포착했다. 첫 3.022초 응답은 비교 스레드를 기다렸다. 5.643초 응답의 0.95초 지점에서 요청은 프로젝트를 열려는 단계에 있었고 시작 스레드는 모든 표본을 메모리에 올려 `summarize`를 실행 중이었다. 이 요청 중 파이썬이 사용하지 않는 객체를 정리하느라 두 차례(1.249초, 1.339초) 멈췄다. 나머지 지연의 원인은 단정할 수 없다.
 
-## 확인한 범위
+## 병합한 뒤의 확인
+
+개발 서버에서 `mvr`로 표의 각 파일을 따로 실행했다. 병합 뒤 32개 파일의 최종 결과는 통과 807건, 기존 예상 실패 60건, 건너뜀 0건, 예상 밖 실패 0건이다. 이 중 병합 직후 요청한 12개 파일에서 통과 400건, 기존 예상 실패 32건을 확인했다. 이전 코드로 따로 재현한 `test_history_entries_c_2026_12_24.py::test_every_value_in_the_assignment_reads_the_same_everywhere[100]`의 정수 범위 오류도 사라졌다.
+
+| 백엔드 시험 파일 | 통과 | 기존 예상 실패 | 건너뜀 |
+|---|---:|---:|---:|
+| `test_crosscheck_explain_merge_2026_12_28.py` | 11 | 2 | 0 |
+| `test_crosscheck_followup_2026_12_19.py` | 8 | 0 | 0 |
+| `test_crosscheck_good_label_seams_2026_12_26.py` | 26 | 1 | 0 |
+| `test_crosscheck_guard_2026_12_22.py` | 33 | 30 | 0 |
+| `test_crosscheck_join_3c_2026_12_24.py` | 10 | 2 | 0 |
+| `test_crosscheck_rounds_sixth_2026_12_26.py` | 39 | 10 | 0 |
+| `test_evidence_outlook.py` | 236 | 11 | 0 |
+| `test_field_evidence.py` | 48 | 0 | 0 |
+| `test_field_tally_2026_12_24.py` | 163 | 0 | 0 |
+| `test_first_opinion_reader_2026_12_23.py` | 25 | 0 | 0 |
+| `test_held_files_2026_12_27.py` | 26 | 0 | 0 |
+| `test_history_entries_2026_12_24.py` | 12 | 0 | 0 |
+| `test_history_entries_b_2026_12_24.py` | 8 | 0 | 0 |
+| `test_history_entries_c_2026_12_24.py` | 8 | 2 | 0 |
+| `test_history_entries_d_2026_12_24.py` | 14 | 0 | 0 |
+| `test_history_entries_line_2026_12_24.py` | 26 | 0 | 0 |
+| `test_review_security_third_2026_12_22.py` | 4 | 0 | 0 |
+| `test_review_security_third_c_au_manual_a_mounted_2026_12_23.py` | 2 | 0 | 0 |
+| `test_review_security_third_c_fx_deploy_1_2026_12_23.py` | 1 | 0 | 0 |
+| `test_review_security_third_c_fx_evalinput_1_2026_12_23.py` | 1 | 0 | 0 |
+| `test_review_security_third_c_fx_verdictout_1_2026_12_23.py` | 5 | 0 | 0 |
+| `test_review_security_third_ft_adminops_1_2026_12_22.py` | 1 | 0 | 0 |
+| `test_review_security_third_ft_upgradecmp_1_2026_12_22.py` | 4 | 0 | 0 |
+| `test_review_security_third_fx_linehard_1_2026_12_22.py` | 2 | 1 | 0 |
+| `test_review_security_third_fx_verdictout_1_2026_12_22.py` | 2 | 0 | 0 |
+| `test_review_security_third_rc_explain_1_2026_12_22.py` | 1 | 0 | 0 |
+| `test_review_security_third_rc_guard_1_2026_12_22.py` | 1 | 1 | 0 |
+| `test_review_security_third_rc_line_1_2026_12_22.py` | 5 | 0 | 0 |
+| `test_review_security_third_rc_perf_1_2026_12_22.py` | 5 | 0 | 0 |
+| `test_scale_requests_2026_12_29.py` | 7 | 0 | 0 |
+| `test_start_count_2026_12_29.py` | 47 | 0 | 0 |
+| `test_unseen_comparison.py` | 26 | 0 | 0 |
+
+- 서버 전용 시험 `backend/tests/test_review_security_third_c_fx_verdictout_1_2026_12_23.py::test_the_other_projects_are_answered_while_one_is_compared[/models/operating/infer]`에서 라인이 먼저 503을 받은 뒤에도 진행 조회는 화면 대기 시간이 끝나기 전까지 대조 중이 아니라고 답했다. 기본 설정과 시험 정리 기능을 끈 상태에서 모두 4건 통과, 1건 실패했다. 첫 503 응답과 동시에 진행 상황을 보여 주도록 고쳐 파일 전체가 5건 통과했다. 수정 뒤 새 시험 47건과 시작을 다루는 두 교차 검증 파일도 다시 실행했다.
+- 마지막 수정 뒤 `mvg` 52365765897에서 197건이 통과했다. 예상 실패, 실패, 건너뜀은 모두 0건이다. 대상은 `test_crosscheck_join_recheck_3_2026_12_23.py`, `test_crosscheck_verdict_second_2026_12_19.py`, `test_deleted_reject_2026_12_23.py`, `test_drift_hold_paths.py`, `test_review_verdict_third_2026_12_19.py`, `test_waiting_pass_outputs_2026_12_22.py`, `test_line_inference.py`, `test_v2_model_kinds.py`이다.
+- 병합 전 `mvg` 52336591259에서는 62개 파일에서 3,242건 통과, 61건 예상 실패, 2건 실패, 건너뜀 0건이었다. `backend/tests/test_evidence_outlook.py::test_the_design_lists_the_same_sentences`는 설계 문서에 문구가 빠져 실패해 문구를 넣었다. `backend/tests/test_crosscheck_join_3c_2026_12_24.py::test_a_comparison_that_stops_before_the_last_count`는 시험 대역이 새 인수를 받지 못해 실패했다. 두 대역에 인수를 추가하고 검증 조건은 유지했다. 두 파일을 개발 서버에서 다시 실행한 결과는 위 표에 포함했다.
+- 병합 뒤 `mvg` 52348690800은 아래 56개 파일에서 2,958건 통과, 48건 기존 예상 실패, 실패와 건너뜀 각 0건이었다. 이 가운데 `test_copy_folders_follow_2026_12_23.py`, `test_deleted_reject_2026_12_23.py`는 새로 추가했다. 첫 62개 파일에만 있던 `test_crosscheck_followup_2026_12_19.py`, `test_crosscheck_join_3c_2026_12_24.py`, `test_evidence_outlook.py`, `test_field_evidence.py`, `test_field_tally_2026_12_24.py`, `test_history_entries_2026_12_24.py`, `test_scale_requests_2026_12_29.py`, `test_start_count_2026_12_29.py`는 위 개발 서버 표에 있다. 같은 시험을 여러 곳에서 실행한 수는 합치지 않았다.
+
+```text
+test_answer_of_the_model_2026_12_25.py
+test_camera_preview_upgrade.py
+test_copy_folders_follow_2026_12_23.py
+test_count_of_both_sides_2026_12_25.py
+test_crosscheck_drift_2026_12_20.py
+test_crosscheck_evalsheet_2026_12_22.py
+test_crosscheck_fixes.py
+test_crosscheck_join_recheck_3_2026_12_23.py
+test_crosscheck_join_recheck_4_2026_12_24.py
+test_crosscheck_join_recheck_6_2026_12_24.py
+test_crosscheck_mutation_2026_12_17.py
+test_crosscheck_resultcounts_2026_12_22.py
+test_crosscheck_verdict_round6_2026_12_22.py
+test_crosscheck_verdict_second_2026_12_19.py
+test_day_one_calibration.py
+test_day_one_routing.py
+test_deleted_reject_2026_12_23.py
+test_drift_watch.py
+test_evaluation_orientation_2026_12_22.py
+test_evaluation_sheet_basis.py
+test_evaluation_sheets.py
+test_every_shared_reason_ends_in_a_round_2026_12_25.py
+test_first_opinion_reader_2026_12_23.py
+test_first_opinion_unseen_2026_12_22.py
+test_good_label_change_waits_for_nobody_2026_12_24.py
+test_good_label_unread_2026_12_25.py
+test_held_files_2026_12_27.py
+test_inspection_carry.py
+test_legacy_decision_projection.py
+test_line_capture_evidence.py
+test_line_commissioning.py
+test_line_inference.py
+test_line_join_2026_12_23.py
+test_line_prerequisites_2026_12_22.py
+test_missed_evidence.py
+test_misses_before_good_label_2026_12_24.py
+test_model_without_the_good_class_2026_12_26.py
+test_notice_fields_2026_12_23.py
+test_one_project_stops_no_start_2026_12_23.py
+test_one_verdict_at_every_exit.py
+test_only_the_learned_good_class_passes_2026_12_26.py
+test_operating_model.py
+test_pass_progress.py
+test_result_agreement_2026_12_25.py
+test_review_claude_guard_2026_12_22.py
+test_review_gemini_recheck_guidance_2026_12_22.py
+test_review_realdata_fixes_2026_12_18.py
+test_review_verdict_fourth_2026_12_19.py
+test_review_verdict_third_2026_12_19.py
+test_unclear_answers_hold_2026_12_25.py
+test_unmatched_records_2026_12_23.py
+test_unreadable_action_2026_12_25.py
+test_unreadable_files_2026_12_24.py
+test_unsupported_good_2026_12_24.py
+test_v2_model_kinds.py
+test_verdict_enumeration.py
+```
+
+- 개발 서버에서 API·웹 API·도우미 적용 범위 생성기 세 개를 각각 `--check`로 확인했다. 모두 일치했다.
+- 개발 서버에서 병합 후 웹 형식 검사와 린트, 단위 시험 336개 파일 3,050건이 통과했다. 첫 린트에서 시험의 줄바꿈 한 곳을 지적해 서식을 맞춘 뒤 다시 실행했다. `mvg` 52358386043에서 실제 백엔드와 연결한 브라우저 시험 20건이 모두 통과했다. 실행 파일은 `web/e2e-http`의 `upgrade-check`, `pass-progress`, `routing`, `training-facts`, `site-time`이다.
+- 개발 서버에서도 `upgrade-check.spec.ts`를 실행해 1건 통과했다. 시험이 첫 응답을 503으로 고정한 상태에서 1366×768과 1920×1080 화면을 원본 크기로 확인했다. 머리글과 본문의 오류 안내에 같은 문장이 한 줄로 보이며 0/0이나 업그레이드 표시는 없다. 전체 건수가 생기면 진행 표시가 나오고 대조가 끝나면 자동으로 다시 읽었다. 화면 사진은 저장소에 넣지 않았다.
+
+## 병합 전 확인한 범위
 
 - 개발 서버 `mvr`에서 새 파일 `test_start_count_2026_12_29.py` 47건이 통과했다. 처음 33건 중 32건이 기능을 뺀 시험에서 실패했다. 먼저 들어온 표본의 확인을 기다려 요약에 아직 드러나지 않는 1건은 보관 행까지 확인하도록 보완해 33건 모두 실패시켰다. 뒤의 14건은 수정 전 코드에서 실제로 모두 실패했다.
-- 첫 `mvg` 실행 52335351235는 265건 통과, 4건 실패, 건너뜀 0건이었다. 시험이 읽기 거래를 열어 둔 채 쓰기를 기다렸다. 거래가 끝난 뒤에 멈추도록 바꾸고 개발 서버에서 30건을 다시 확인했다. 당시 실패한 항목은 아래 목록의 `test_only_new_passes_wait_and_a_real_closure_is_told`, `test_a_decision_on_either_side_is_counted_once` 두 경우, `test_two_projects_stop_exchange_and_start_again`이다.
+- 첫 `mvg` 실행 52335351235는 265건 통과, 4건 실패, 건너뜀 0건이었다. 시험이 읽기 트랜잭션를 열어 둔 채 쓰기를 기다렸다. 거래가 끝난 뒤에 멈추도록 바꾸고 개발 서버에서 30건을 다시 확인했다. 당시 실패한 항목은 아래 목록의 `test_only_new_passes_wait_and_a_real_closure_is_told`, `test_a_decision_on_either_side_is_counted_once` 두 경우, `test_two_projects_stop_exchange_and_start_again`이다.
 - 개발 서버에서 웹 형식 검사와 린트를 통과했고, 단위 시험 336개 파일 3,050건과 브라우저 시험 38건(`evidence`, `field-evidence`, `pass-state`, `routing`)을 통과했다. 임시 시험에서 합성 사진으로 재검 사유를 표시해 브라우저 2건을 추가로 통과했다. 검사한 사진 목록과 한 장씩 확인 화면을 1366×768, 1920×1080 원본 크기로 열었다. 목록에서는 두 줄 또는 한 줄로, 한 장씩 확인에서는 여러 줄로 끝까지 읽히고 판정 단추와 겹치지 않았다.
 
 ### 고치기 전 또는 동작을 뺐을 때 실패한 시험
@@ -157,7 +282,7 @@ backend/tests/test_history_entries_c_2026_12_24.py::test_every_value_in_the_assi
 ```
 
 
-전체 백엔드 시험은 실행하지 않았다. 통합한 코드에서 별도로 실행한다.
+개발 서버에서 이 작업이 시작한 시험, 측정과 브라우저 서버의 종료를 확인했다. 남은 프로세스는 0개였고 작업용 사본을 `mvr --drop`으로 정리했다. 전체 백엔드 시험은 실행하지 않았다. 통합한 코드에서 별도로 실행한다.
 
 ## 안내 문안
 

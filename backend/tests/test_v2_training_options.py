@@ -234,7 +234,11 @@ def test_advanced_journey(tmp_path, unlearned_is_kept):
         settings = api.get(base + f"/models/{models[1]}/results").json()[
             "trainingOptions"
         ]
-        assert all(settings[k] == v for k, v in candidates[1].items())
+        expected = candidates[1]
+        if settings.get("startNumber") == 2:
+            assert settings["firstSeed"] == expected["seed"]
+            expected = dict(expected, seed=expected["seed"] + 1)
+        assert all(settings[k] == v for k, v in expected.items())
         assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 20
         transforms = settings["transforms"]
         assert all(

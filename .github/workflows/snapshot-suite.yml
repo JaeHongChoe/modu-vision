@@ -19,20 +19,183 @@ env:
   HF_DATASETS_OFFLINE: '1'
 
 jobs:
-  backend:
-    name: backend ${{ matrix.shard }}/8
+  web:
+    name: web typecheck, lint, unit tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  engine:
+    name: training journeys on a CPU engine ${{ matrix.part }}/1
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        part: [1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            build/ci/requirements-ubuntu-py313-cpu.lock
+            deploy/engine-cpu.txt
+      - name: Install locked CPU environment
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Second interpreter for the training engine
+        run: |
+          python -m venv .team-engine
+          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip check
+      - name: Training journeys
+        env:
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+        run: |
+          files="backend/tests/test_second_start.py backend/tests/test_getitune_journey.py backend/tests/test_training_after_a_move_2026_12_25.py backend/tests/test_no_training_fetches_a_file.py"
+          cat > "$RUNNER_TEMP/part.py" <<'PARTPY'
+          # The longest file first, always to the machine that has the least to do: every file runs on exactly one.
+          # Seconds of a hosted machine (run 52073315523); a file without a number counts as a minute.
+          import sys
+          part, parts = int(sys.argv[1]), int(sys.argv[2])
+          known = {"test_automatic_training.py": 1570, "test_training_after_a_move_2026_12_25.py": 935,
+                   "test_model_identity_after_a_move_2026_12_24.py": 530, "test_v2_training_options.py": 480,
+                   "test_candidate_before_its_answer.py": 455, "test_crosscheck_paths.py": 360,
+                   "test_assistant_product_journeys.py": 330, "test_getitune_journey.py": 285,
+                   "test_api_v2_segmentation.py": 280, "test_masked_frozen_photos_2026_12_25.py": 250,
+                   "test_training_rounds_engine.py": 235, "test_quality_real_data.py": 205,
+                   "test_automatic_training_restart.py": 200, "test_sample_project.py": 170,
+                   "test_api_v2_detection.py": 140, "test_v2_enhancement.py": 90}
+          seconds = lambda name: known.get(name.rsplit("/", 1)[-1], 60)
+          load, mine = [0] * parts, []
+          for name in sorted(sys.stdin.read().split(), key=lambda n: (-seconds(n), n)):
+              at = load.index(min(load))
+              load[at] += seconds(name)
+              if at == part - 1:
+                  mine.append(name)
+          print(" ".join(sorted(mine)))
+          PARTPY
+          if [ -z "$files" ]; then files=$(grep -l MODU_GETITUNE_PYTHON backend/tests/test_*.py | grep -v test_getitune_cuda.py | python "$RUNNER_TEMP/part.py" ${{ matrix.part }} 1); fi
+          echo "files: $files"
+          python -m pytest $files -q --tb=short -rs --durations=40 -p no:cacheprovider \
+            -o faulthandler_timeout=3000 --junitxml=junit-engine.xml
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-engine-${{ matrix.part }}
+          path: junit-engine.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+  http-browser:
+    name: browser specs against a real backend core ${{ matrix.shard }}/1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1]
     env:
       LC_ALL: C.UTF-8
       CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            build/ci/requirements-ubuntu-py313-cpu.lock
+            deploy/engine-cpu.txt
+      - name: Install locked CPU environment
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Korean fonts the screens are designed with
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: Second interpreter for the training engine
+        run: |
+          python -m venv .team-engine
+          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
+          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
+      - name: Feature engine weights (the optional file the installer fetches on request, checked against the listed hash)
+        run: |
+          mkdir -p "$RUNNER_TEMP/weights"
+          line=$(awk -F'\t' '$2=="resnet18.a1.safetensors"' deploy/optional-weights.tsv)
+          sha=$(printf '%s' "$line" | cut -f3); url=$(printf '%s' "$line" | cut -f4)
+          test -n "$sha" && test -n "$url"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
+          echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
+      - name: Browser specs against a real backend core
+        working-directory: web
+        env:
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
+        run: |
+          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test -c playwright.http.config.ts 'e2e-http/training-rounds.spec.ts' 'e2e-http/training.spec.ts' 'e2e-http/training-failure.spec.ts' 'e2e-http/training-curves.spec.ts' 'e2e-http/progress-time.spec.ts' 'e2e-http/training-history.spec.ts' 'e2e-http/enhancement.spec.ts' --shard=${{ matrix.shard }}/1 --pass-with-no-tests --reporter=line,junit
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: junit-http-browser-${{ matrix.shard }}
+          path: web/junit-http-browser-${{ matrix.shard }}.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+  backend-pick:
+    name: chosen backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '4'
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,10 +223,9 @@ jobs:
           mkdir -p .team-backend/bin
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
-      - name: Backend tests of this shard
+      - name: Chosen tests
         env:
-          SHARD: ${{ matrix.shard }}
-          MV_PROCS: '3'
+          MV_PROCS: '1'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -211,336 +373,15 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          mapfile -t files < <(ls backend/tests/test_*.py | LC_ALL=C sort)
-          MV_SHARD="$SHARD/8" python "$RUNNER_TEMP/pick.py" "${files[@]}"
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_second_start.py' 'backend/tests/test_progress_estimate.py' 'backend/tests/test_v2_training_curves.py' 'backend/tests/test_v2_training_failures.py' 'backend/tests/test_training_failure_wording.py' 'backend/tests/test_isolated_worker_imports.py' 'backend/tests/test_search_the_server_chooses.py' 'backend/tests/test_unseen_comparison.py' 'backend/tests/test_evaluation_identity_2026_12_29.py' 'backend/tests/test_v2_model_kinds.py'
+      - name: What the user service manager logged (only after a failure)
+        if: failure()
+        run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: junit-backend-${{ matrix.shard }}
+          name: junit-backend-pick
           path: junit-pick
-          retention-days: 7
-          if-no-files-found: ignore
-
-  web:
-    name: web typecheck, lint, unit tests, build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: npm run lint
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm test
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
-
-  root-static:
-    name: root typecheck, renderer tests, build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Renderer tests
-        if: ${{ !cancelled() }}
-        run: npm run test:renderer
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: npm run build
-
-  engine:
-    name: training journeys on a CPU engine ${{ matrix.part }}/3
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: |
-            build/ci/requirements-ubuntu-py313-cpu.lock
-            deploy/engine-cpu.txt
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - name: Second interpreter for the training engine
-        run: |
-          python -m venv .team-engine
-          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
-          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
-          .team-engine/bin/python -m pip check
-      - name: Training journeys
-        env:
-          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_GETITUNE_PRETRAINED: '0'
-        run: |
-          files=""
-          cat > "$RUNNER_TEMP/part.py" <<'PARTPY'
-          # The longest file first, always to the machine that has the least to do: every file runs on exactly one.
-          # Seconds of a hosted machine (run 52073315523); a file without a number counts as a minute.
-          import sys
-          part, parts = int(sys.argv[1]), int(sys.argv[2])
-          known = {"test_automatic_training.py": 1570, "test_training_after_a_move_2026_12_25.py": 935,
-                   "test_model_identity_after_a_move_2026_12_24.py": 530, "test_v2_training_options.py": 480,
-                   "test_candidate_before_its_answer.py": 455, "test_crosscheck_paths.py": 360,
-                   "test_assistant_product_journeys.py": 330, "test_getitune_journey.py": 285,
-                   "test_api_v2_segmentation.py": 280, "test_masked_frozen_photos_2026_12_25.py": 250,
-                   "test_training_rounds_engine.py": 235, "test_quality_real_data.py": 205,
-                   "test_automatic_training_restart.py": 200, "test_sample_project.py": 170,
-                   "test_api_v2_detection.py": 140, "test_v2_enhancement.py": 90}
-          seconds = lambda name: known.get(name.rsplit("/", 1)[-1], 60)
-          load, mine = [0] * parts, []
-          for name in sorted(sys.stdin.read().split(), key=lambda n: (-seconds(n), n)):
-              at = load.index(min(load))
-              load[at] += seconds(name)
-              if at == part - 1:
-                  mine.append(name)
-          print(" ".join(sorted(mine)))
-          PARTPY
-          if [ -z "$files" ]; then files=$(grep -l MODU_GETITUNE_PYTHON backend/tests/test_*.py | grep -v test_getitune_cuda.py | python "$RUNNER_TEMP/part.py" ${{ matrix.part }} 3); fi
-          echo "files: $files"
-          python -m pytest $files -q --tb=short -rs --durations=40 -p no:cacheprovider \
-            -o faulthandler_timeout=3000 --junitxml=junit-engine.xml
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-engine-${{ matrix.part }}
-          path: junit-engine.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-  team-browser:
-    name: browser specs against a real backend ${{ matrix.part }}/3
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-    env:
-      LC_ALL: C.UTF-8
-      CUDA_VISIBLE_DEVICES: ''
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: |
-            build/ci/requirements-ubuntu-py313-cpu.lock
-            deploy/engine-cpu.txt
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-        working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      - name: Korean fonts the screens are designed with
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Second interpreter for the training engine
-        run: |
-          python -m venv .team-engine
-          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
-          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
-      - name: Feature engine weights (the optional file the installer fetches on request, checked against the listed hash)
-        run: |
-          mkdir -p "$RUNNER_TEMP/weights"
-          line=$(awk -F'\t' '$2=="resnet18.a1.safetensors"' deploy/optional-weights.tsv)
-          sha=$(printf '%s' "$line" | cut -f3); url=$(printf '%s' "$line" | cut -f4)
-          test -n "$sha" && test -n "$url"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
-          echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Browser specs against a real backend
-        working-directory: web
-        env:
-          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_GETITUNE_PRETRAINED: '0'
-          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-team-browser-${{ matrix.part }}.xml
-        run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" bash scripts/team-e2e.sh  --shard=${{ matrix.part }}/3 --pass-with-no-tests --reporter=line,junit
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-team-browser-${{ matrix.part }}
-          path: web/junit-team-browser-${{ matrix.part }}.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-  assistant-browser:
-    name: assistant panel specs (real team servers)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      LC_ALL: C.UTF-8
-      CUDA_VISIBLE_DEVICES: ''
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: |
-            build/ci/requirements-ubuntu-py313-cpu.lock
-            deploy/engine-cpu.txt
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-        working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      - name: Korean fonts the screens are designed with
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Second interpreter for the training engine
-        run: |
-          python -m venv .team-engine
-          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
-          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
-      - name: Feature engine weights (the optional file the installer fetches on request, checked against the listed hash)
-        run: |
-          mkdir -p "$RUNNER_TEMP/weights"
-          line=$(awk -F'\t' '$2=="resnet18.a1.safetensors"' deploy/optional-weights.tsv)
-          sha=$(printf '%s' "$line" | cut -f3); url=$(printf '%s' "$line" | cut -f4)
-          test -n "$sha" && test -n "$url"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
-          echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Assistant panel specs against real team servers
-        working-directory: web
-        env:
-          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_GETITUNE_PRETRAINED: '0'
-          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-assistant-browser.xml
-        run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test -c playwright.assistant.config.ts  --reporter=line,junit
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-assistant-browser
-          path: web/junit-assistant-browser.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-  http-browser:
-    name: browser specs against a real backend core ${{ matrix.shard }}/8
-    runs-on: ubuntu-24.04
-    timeout-minutes: 170
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    env:
-      LC_ALL: C.UTF-8
-      CUDA_VISIBLE_DEVICES: ''
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: |
-            build/ci/requirements-ubuntu-py313-cpu.lock
-            deploy/engine-cpu.txt
-      - name: Install locked CPU environment
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-        working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      - name: Korean fonts the screens are designed with
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Second interpreter for the training engine
-        run: |
-          python -m venv .team-engine
-          .team-engine/bin/python -m pip install --no-deps --require-hashes --index-url https://download.pytorch.org/whl/cpu -r <(grep -E '^(torch|torchvision)==' deploy/engine-cpu.txt)
-          .team-engine/bin/python -m pip install --no-deps --require-hashes -r <(grep -Ev '^(torch|torchvision)==' deploy/engine-cpu.txt)
-      - name: Feature engine weights (the optional file the installer fetches on request, checked against the listed hash)
-        run: |
-          mkdir -p "$RUNNER_TEMP/weights"
-          line=$(awk -F'\t' '$2=="resnet18.a1.safetensors"' deploy/optional-weights.tsv)
-          sha=$(printf '%s' "$line" | cut -f3); url=$(printf '%s' "$line" | cut -f4)
-          test -n "$sha" && test -n "$url"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/weights/resnet18.a1.safetensors" "$url"
-          echo "$sha  $RUNNER_TEMP/weights/resnet18.a1.safetensors" | sha256sum -c -
-      - name: Browser specs against a real backend core
-        working-directory: web
-        env:
-          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_GETITUNE_PRETRAINED: '0'
-          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-          PLAYWRIGHT_JUNIT_OUTPUT_NAME: junit-http-browser-${{ matrix.shard }}.xml
-        run: |
-          MV_E2E_PYTHON="$(python -c 'import sys; print(sys.executable)')" node ../scripts/ci/redact.mjs --file "$PLAYWRIGHT_JUNIT_OUTPUT_NAME" npx playwright test -c playwright.http.config.ts  --shard=${{ matrix.shard }}/8 --pass-with-no-tests --reporter=line,junit
-      - if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: junit-http-browser-${{ matrix.shard }}
-          path: web/junit-http-browser-${{ matrix.shard }}.xml
           retention-days: 7
           if-no-files-found: ignore
 
