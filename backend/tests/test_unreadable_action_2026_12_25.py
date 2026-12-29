@@ -32,7 +32,7 @@ from backend.tests.test_earlier_records_2026_12_24 import FILES, corpus, inspect
 from backend.tests.test_history_entries_2026_12_24 import key as plant_key, settles
 from backend.tests.test_record_recovery_2026_12_23 import stored
 from backend.tests.test_rejected_picture_elsewhere_2026_12_25 import after_a_start
-from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, kept_actions, listed, set_action, undo_photo, written_again
+from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, at_once, kept_actions, listed, set_action, undo_photo, written_again
 from backend.tests.test_settled_agreement_2026_12_23 import plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
@@ -56,7 +56,7 @@ def said_against(case, word, damaged=True):
         set_action(case.project, case.run, 1, 2, "{")
 
 
-def word_of(row):
+def shown_word(row):
     """What a listed photo says, before the background wrote it as a re-check (``carried.unreadable_action``) and after."""
     return row["decision"] or row["verdict"]
 
@@ -179,12 +179,15 @@ def refused_and_unchanged(case, *answers):
     """Every answer is refused with the one reason; the history, the agreements, the record and the notice stay."""
     stored = lambda: (kept_actions(case.project, case.run, 1), store.metadata(case.project)[0].get("reviewResults"),  # noqa: E731
                       ledger(case.api, case.base)[case.id]["verdict"], exits.notice(case))
-    before = stored()
-    assert before[2:] == (REVIEW, REVIEW)
-    for ask in answers:
-        answer = ask()
-        assert (answer.status_code, answer.json()["code"]) == (409, UNMATCHED), answer.text
-        assert stored() == before
+    assert carried.idle(30)
+    with case.monkeypatch.context() as patch:
+        at_once(patch)
+        before = stored()
+        assert before[2:] == (REVIEW, REVIEW)
+        for ask in answers:
+            answer = ask()
+            assert (answer.status_code, answer.json()["code"]) == (409, UNMATCHED), answer.text
+            assert stored() == before
 
 
 def rejected_by_the_second(case):
@@ -198,6 +201,7 @@ def rejected_by_the_second(case):
 def test_a_second_person_who_is_shown_the_first_opinion_stores_only_a_reject(reviewers, monkeypatch, taken):
     """Whether they took the photo before its action was damaged or after it."""
     case = exits.Case(reviewers, monkeypatch).by_person()
+    at_once(monkeypatch)
     act = second_check(case)
     if taken == "before":
         act("claim").raise_for_status()
@@ -206,6 +210,10 @@ def test_a_second_person_who_is_shown_the_first_opinion_stores_only_a_reject(rev
         act("claim").raise_for_status()
     refused_and_unchanged(case, lambda: act("agree", visibleMs=600), lambda: act("decide", verdict="OK", visibleMs=600),
                           lambda: act("disagree", note="긁힘이 보입니다.", visibleMs=600))
+    exits.compared_again(case)   # the photo waits for a decision now, and no longer for a second person
+    kept = kept_actions(case.project, case.run, 1)
+    late = act("agree", visibleMs=600)
+    assert (late.status_code, late.json()["code"]) == (404, "not_found") and kept_actions(case.project, case.run, 1) == kept, late.text
     rejected_by_the_second(case)
 
 
@@ -287,7 +295,7 @@ def test_the_list_and_the_ledger_agree_on_what_cannot_be_read(reviewers, monkeyp
     with inspection.connection(case.root) as db:
         assert photo_history.unreadable(db) == photo_history.unreadable(db, [1]) == {1}
         assert [said for _, revision, said in photo_history.read_actions(db) if revision] == [None]
-    assert word_of(listed(case.api, case.run)[1]) == "REVIEW" and exits.summary_count(case) == REVIEW
+    assert shown_word(listed(case.api, case.run)[1]) == "REVIEW" and exits.summary_count(case) == REVIEW
     exits.compared_again(case)
     row = listed(case.api, case.run)[1]
     assert (row["verdict"], row["decision"], row["returnedFor"]) == ("REVIEW", None, UNMATCHED), row
@@ -590,7 +598,7 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
         decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
     for pid, said in enumerate(contents.values(), 1):
         set_action(project, run, pid, 1, json.dumps(said))
-    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and word_of(row) == "REVIEW"} == {*unread}   # at once
+    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and shown_word(row) == "REVIEW"} == {*unread}   # at once
     case = exits.Case(reviewers, monkeypatch)
     case.run = run
     exits.compared_again(case)
@@ -640,10 +648,12 @@ def stays_a_re_check(case):
             exits.summary_count, exits.pass_filter, exits.notice, exits.followed_copy)
     for started in (False, True):
         found = {}
-        for exit in here:
-            case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED if exit is exits.report and not started else None)
-            word = exit(case)
-            found[exit.__name__] = word[0] if isinstance(word, tuple) else word
+        with case.monkeypatch.context() as patch:
+            at_once(patch)
+            for exit in here:
+                case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED if exit is exits.report and not started else None)
+                word = exit(case)
+                found[exit.__name__] = word[0] if isinstance(word, tuple) else word
         assert found == dict.fromkeys(found, exits.REVIEW), started
         exits.compared_again(case)
     assert ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
@@ -1314,12 +1324,17 @@ def test_a_pass_nobody_can_read_is_confirmed_by_nobody_in_what_the_ledger_counts
     assert confirmed(case) == (0 if damaged else 1)
 
 
+def results_file(case):
+    """The file alone: the background can have written the photo before its row is."""
+    assert case.api.get(case.run + "/results.csv").raise_for_status()
+
+
 def owed(case):
     return (case.root / carried.OWED).exists()
 
 
 @pytest.mark.parametrize("exit", [exits.photo_list, exits.decision_list, exits.decision_file, exits.notice, exits.followed_copy,
-                                  exits.inspection_file, exits.report])
+                                  results_file, exits.report])
 def test_whoever_meets_the_photo_first_names_its_inspection_once(reviewers, monkeypatch, exit):
     case = Unread(reviewers, monkeypatch).made("newest", "off")
     assert not owed(case) and stored(case.project, case.id)["verdict"] == exits.PASS

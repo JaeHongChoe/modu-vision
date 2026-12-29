@@ -222,7 +222,7 @@ HELD_PASSES = "heldPasses"   # never stored: what a reader adds to the settings 
 def answered_photos(state):
     """The identifiers of the inspected photos about which a second person's answer is kept, whatever it says, and of those
     that wait for the author of a reject where the reader has asked for them (``carried.with_held``)."""
-    return sorted({f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos} | state.get(HELD_PASSES, frozenset()))
+    return sorted({f"{run}-{pid}" for run, photos in _by_photo(state).items() for pid in photos} | (state or {}).get(HELD_PASSES, frozenset()))
 
 
 def answered_against(state, run, pid):
