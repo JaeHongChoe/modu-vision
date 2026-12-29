@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import { useApi, type Project } from '../../api';
+import { data } from '../../messages';
 
 export function useLabelOrder(project: Project | undefined) {
   const api = useApi();
@@ -33,17 +34,17 @@ export function useLabelOrder(project: Project | undefined) {
     <div>
       <label>
         <input type="checkbox" checked={selected} onChange={(e) => setSelected(e.target.checked)} />{' '}
-        추천 순서
+        {data.labelOrder.title}
       </label>
       {selected && (
         <p className="small muted" role="status">
           {query.isError
             ? query.error.message
             : query.isFetching
-              ? '확인할 사진의 순서를 계산하고 있습니다.'
+              ? data.labelOrder.loading
               : items?.length
-                ? '모델의 판정과 사진의 차이를 참고해 미확인 사진을 먼저 표시합니다.'
-                : '추천할 사진이 없습니다.'}
+                ? data.labelOrder.ready
+                : data.labelOrder.empty}
         </p>
       )}
       {selected && query.isError && (

@@ -179,3 +179,24 @@ test.describe('390px 모델 목록', () => {
     await expect(card.getByRole('button', { name: '운영 모델로 지정…' })).toHaveCount(0);
   });
 });
+
+test('자동 확인을 마치지 못한 모델에만 검증 사진 확인 안내가 보인다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/model?fake=fast&record=unchecked');
+  const table = page.getByRole('table', { name: '완료한 모델' });
+  const warning = table.getByText(
+    '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
+    { exact: true },
+  );
+  await expect(warning).toBeVisible();
+  await expect(table.getByRole('row').filter({ hasText: '학습 성과를 자동으로' })).toHaveCount(1);
+});
+
+test('결과 확인에서 보고 있는 모델의 자동 확인 실패를 알린다', async ({ page }) => {
+  await page.goto('/p/recent-screw/result?fake=fast&record=unchecked');
+  await expect(
+    page.getByText(
+      '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
+      { exact: true },
+    ),
+  ).toBeVisible();
+});

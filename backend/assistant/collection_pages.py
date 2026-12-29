@@ -8,7 +8,7 @@ CURSORS = {
     "list_photos": "cursor", "excluded_photos": "cursor",
 }
 OFFSETS = {
-    "list_inspections", "project_models", "review_queue", "disagreements",
+    "list_inspections", "project_models", "review_queue", "disagreements", "list_label_requests",
     "server_queue", "list_inference_keys", "list_registered_folders",
 }
 PROJECTS = {"list_projects", "home_summary"}
@@ -85,6 +85,10 @@ def check(name, args, raw, result, scoped):
                 or not cursor_matches(name, result["items"], cursor)
                 or cursor is not None and str(cursor) == str(args.get(CURSORS[name]))):
             raise HTTPException(502, "다음 조회를 시작할 위치를 확인할 수 없습니다.")
-    elif len(rows) == limit:
+        return
+    places = raw.get("places", len(rows)) if name == "home_summary" else len(rows)
+    if type(places) is not int or not len(rows) <= places <= limit:
+        raise HTTPException(502, "조회한 프로젝트 수를 확인할 수 없습니다.")
+    if places == limit:
         # A full page may be the last one. This is where to check, not a claim of more rows.
-        result["nextOffset"] = args.get("offset", 0) + len(rows)
+        result["nextOffset"] = args.get("offset", 0) + places

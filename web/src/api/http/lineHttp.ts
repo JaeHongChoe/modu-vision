@@ -9,8 +9,8 @@ import type {
   WebhookConfigured,
   WebhookState,
 } from '../line';
-import type { DecisionSummary, KeyList } from '../generated';
-import { searchParams } from '../trends';
+import type { DecisionSummary, KeyList, OperationDay } from '../generated';
+import { searchParams, recordHeaders } from '../trends';
 import type { Http } from './client';
 import { ApiError } from '../types';
 import { line as L } from '../../messages.line';
@@ -59,8 +59,11 @@ export function createHttpLine(
       return run(projectId, started.id);
     },
     // 서버는 일시 정지·재개에 검사 상태를 그대로 돌려준다.
-    controlWatch: (projectId, runId, action) =>
-      http.post<InspectionRun>(`${base(projectId)}/inspections/${enc(runId)}/watch/${action}`),
+    controlWatch: (projectId, runId, action, expectedStop) =>
+      http.post<InspectionRun>(
+        `${base(projectId)}/inspections/${enc(runId)}/watch/${action}` +
+          (expectedStop == null ? '' : `?expectedStop=${expectedStop}`),
+      ),
     async listInferenceKeys(projectId) {
       return (await http.collection<KeyList>(`${base(projectId)}/inference-keys`)).items;
     },
@@ -90,9 +93,10 @@ export function createHttpLine(
         throw new ApiError('line_key_unconfirmed', L.keys.settingsUnknown);
       }
     },
-    async resumeInferenceKey(projectId, keyId) {
+    async resumeInferenceKey(projectId, keyId, expectedError) {
       const resumed = await http.post<boolean>(
-        `${base(projectId)}/inference-keys/${enc(keyId)}/resume`,
+        `${base(projectId)}/inference-keys/${enc(keyId)}/resume` +
+          (expectedError == null ? '' : `?expectedError=${expectedError}`),
       );
       if (resumed !== true)
         throw new ApiError('line_key_unconfirmed', overview.alerts.resumeUnknown);
@@ -108,15 +112,22 @@ export function createHttpLine(
       if (result?.revoked !== true)
         throw new ApiError('line_key_unconfirmed', L.keys.revokeUnknown);
     },
+    operationDay: (projectId) => http.get<OperationDay>(`${base(projectId)}/operation-day`),
     decisionSummary: (projectId, range) =>
       http.get<DecisionSummary>(`${base(projectId)}/decision-summary?${params(range)}`),
     listDecisions: (projectId, query) =>
-      http.get<DecisionPage>(`${base(projectId)}/decisions?${params(query)}`),
+      http.json<DecisionPage>(
+        `${base(projectId)}/decisions?${params(query)}`,
+        recordHeaders(query.timeZone),
+      ),
     async exportDecisions(projectId, { search, ...query }, format) {
       const path = search
         ? `decision-search?format=${format}&${searchParams({ ...search, ...query })}`
         : `decisions?${params(query, { format })}`;
-      const { blob, headers } = await http.blobWithHeaders(`${base(projectId)}/${path}`);
+      const { blob, headers } = await http.blobWithHeaders(
+        `${base(projectId)}/${path}`,
+        recordHeaders(query.timeZone),
+      );
       const count = headers.get('X-Record-Count');
       return {
         blob,
