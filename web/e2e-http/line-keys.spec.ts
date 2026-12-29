@@ -264,7 +264,7 @@ test('키 설정을 대조할 수 없으면 저장과 회수를 막고 목록을
   const row = page.getByRole('row').filter({ hasText: sameName });
   await expect(row.getByRole('button', settings)).toBeDisabled();
   await expect(row.getByRole('button', revoke)).toBeDisabled();
-  await page.unroute('**' + path);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: '발급한 키 다시 읽기' }).click();
   await expect(row.getByRole('button', settings)).toBeEnabled();
   await expect(row.getByRole('button', revoke)).toBeEnabled();
@@ -481,7 +481,7 @@ test('회수에 성공한 뒤 목록을 다시 읽지 못해도 이전 키를 �
   await expect(row.getByText('사용 가능', { exact: true })).toHaveCount(0);
   await expect(row).toHaveCount(0);
   await expect(page.getByText('팀 서버에서만 사용 가능', { exact: true })).toHaveCount(0);
-  await page.unroute(pattern);
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: '다시 시도', exact: true }).click();
   await expect(row).toContainText('회수함');
   await expect(row.getByRole('button', revoke)).toBeDisabled();

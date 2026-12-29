@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Photo } from '../../api/types';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { strip as M } from '../../messages.editor';
@@ -60,8 +60,8 @@ export function EditorStrip({
   reviewed: (id: string) => boolean;
   onFilter: (unreviewedOnly: boolean) => void;
   onPick: (id: string) => void;
-  /** 번호(1부터)로 간다. 갈 수 없으면 이유 문장 */
-  onJump: (n: number) => string | null;
+  /** 번호(1부터)로 간다. */
+  onJump: (n: number) => void;
   flag: (p: Photo) => ReactNode;
   ariaLabel: (p: Photo) => string;
   label: string;
@@ -89,10 +89,9 @@ export function EditorStrip({
   const go = () => {
     const n = photoNumber(jump, total);
     if (n === null) return setJumpError(M.jumpInvalid(total));
-    if (retry && n > allCount) return setJumpError(null);
-    const problem = onJump(n);
-    setJumpError(problem);
-    if (!problem) setJump('');
+    onJump(n);
+    setJumpError(null);
+    setJump('');
   };
   return (
     <div className="det-strip">
@@ -240,7 +239,7 @@ function VirtualStrip({
   const index = list.findIndex((p) => p.id === currentId);
 
   // 지금 사진이 띠에 보이게 한다 (키로 넘기거나 번호로 갈 때).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el || index < 0) return;
     const at = PAD + index * step;
@@ -249,6 +248,7 @@ function VirtualStrip({
     if (at >= pos && at + thumb <= pos + view) return;
     const next = Math.max(0, at - (view - thumb) / 2);
     el.scrollTo(frame.row ? { left: next } : { top: next });
+    setFrame((f) => ({ ...f, scroll: frame.row ? el.scrollLeft : el.scrollTop }));
   }, [index, step, thumb, view, frame.row]);
 
   const items = [];

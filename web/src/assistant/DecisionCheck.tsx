@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { newPhotoAsk, photoToCheck } from '../api/photoAsk';
 import { Button } from '../components/Button';
 import { Drawer } from '../components/Dialogs';
+import { reviewFlow } from '../messages.review';
 import { assistantLocal as L } from '../messages.assistantLocal';
 import type { RegionMark, Verification } from './decisionApproval';
 
@@ -30,30 +32,49 @@ function Outline({ mark }: { mark: RegionMark }) {
 type Props = {
   verification: Verification;
   disabled: boolean;
+  viewport: React.RefObject<HTMLDivElement>;
+  onLoaded: (ready: boolean) => void;
   checked: boolean;
   onCheck: (value: boolean) => void;
 };
 
 /** 사진은 승인을 기다리는 동안에만 화면에서 직접 조회한다. */
-export function DecisionCheck({ verification, disabled, checked, onCheck }: Props) {
-  const { photo, url, confirm, mark } = verification;
+export function DecisionCheck({
+  verification,
+  disabled,
+  checked,
+  onCheck,
+  viewport,
+  onLoaded,
+}: Props) {
+  const { photo, confirm, mark } = verification;
+  // 카드를 열 때와 다시 시도할 때마다 서버에서 새로 받는다. 브라우저의 사본은 사진을 본 기록이 되지 않는다.
+  const [ask, setAsk] = useState(newPhotoAsk);
+  const url = verification.url && photoToCheck(verification.url, ask);
   const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [open, setOpen] = useState(false);
   const [marked, setMarked] = useState(true);
   const [zoom, setZoom] = useState(false);
   const fail = () => {
+    onLoaded(false);
     setStatus('failed');
     onCheck(false);
     setOpen(false);
   };
   const retry = () => {
     onCheck(false);
+    setAsk(newPhotoAsk());
     setStatus('loading');
   };
   const title = mark ? photo + ' · ' + mark.title : photo;
   const view = mark ? '0 0 ' + mark.width + ' ' + mark.height : undefined;
   return (
     <div className="tl-decision">
+      {verification.opinion && (
+        <p>
+          <b>{reviewFlow.opinionTitle}</b> · {verification.opinion}
+        </p>
+      )}
       {url &&
         (status === 'failed' ? (
           <>
@@ -66,11 +87,14 @@ export function DecisionCheck({ verification, disabled, checked, onCheck }: Prop
           </>
         ) : (
           <>
-            <div className="tl-decision-picture">
+            <div ref={viewport} className="tl-decision-picture">
               <img
                 src={url}
                 alt={D.preview + ' · ' + title}
-                onLoad={() => setStatus('loaded')}
+                onLoad={() => {
+                  setStatus('loaded');
+                  onLoaded(true);
+                }}
                 onError={fail}
               />
               {mark && status === 'loaded' && (
@@ -97,6 +121,11 @@ export function DecisionCheck({ verification, disabled, checked, onCheck }: Prop
             )}
             <Drawer open={open} onOpenChange={setOpen} title={D.preview} closeLabel={D.close} wide>
               <bdi className="tl-decision-name">{title}</bdi>
+              {verification.opinion && (
+                <p>
+                  {reviewFlow.opinionTitle} · {verification.opinion}
+                </p>
+              )}
               {mark && (
                 <div className="tl-acts">
                   <Button size="sm" onClick={() => setZoom(!zoom)}>
