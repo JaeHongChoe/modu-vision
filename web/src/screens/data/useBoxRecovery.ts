@@ -55,14 +55,18 @@ export function useBoxOffer(
   const [copy, setCopy] = useState<BoxCopy | null>(null);
   const [preview, setPreview] = useState<BoxCopy | null>(null);
   const [pass, check] = useState(0);
+  const current = useRef({ saved, size: photo?.original });
+  current.current = { saved, size: photo?.original };
+  const revision = saved ? (saved.revision ?? 0) : null;
   useEffect(() => {
     setCopy(null);
     setPreview(null);
-    if (!base || dirty || !saved) return;
+    const { saved: stored, size } = current.current;
+    if (!base || dirty || !stored) return;
     let live = true;
     void newestCopy(store, base).then(async (v) => {
       if (!live || !v) return;
-      if (sameDrawing(v, saved, photo?.original)) {
+      if (sameDrawing(v, stored, size)) {
         await store.delete(v.key, v);
         if (live && !(await store.get(v.key))) check((n) => n + 1);
       } else setCopy(v);
@@ -70,7 +74,7 @@ export function useBoxOffer(
     return () => {
       live = false;
     };
-  }, [base, dirty, saved, photo?.original, pass]);
+  }, [base, dirty, revision, pass]);
   if (!copy || copy.base !== base || !saved || dirty) return null;
   const sameBase =
     copy.revision === (saved.revision ?? null) ||

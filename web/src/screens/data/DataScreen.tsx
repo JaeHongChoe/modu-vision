@@ -175,7 +175,7 @@ function GenericDataScreen() {
   const [clipped, setClipped] = useState(0);
   /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
   const org = useOrganize(projectId, project.data, dataset.data);
-  usePhotoRefresh(projectId, org.editorHeld || uploader.busy);
+  usePhotoRefresh(projectId, org.editorHeld || uploader.busy, dataset.data?.photoRevision);
   const [infoTarget, setInfoTarget] = useState<InfoTarget | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [fileSlot, setFileSlot] = useState<HTMLDivElement | null>(null);

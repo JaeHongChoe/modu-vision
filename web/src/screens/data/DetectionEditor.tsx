@@ -369,7 +369,13 @@ export function DetectionEditor({
     else drawnEarly.tell(cur + 1, cause);
   });
   useHoldEditor(
-    edits.pending || editingProposal || assistBusy || review.busy || !!draft || !!addedBox || !!offer,
+    edits.pending ||
+      editingProposal ||
+      assistBusy ||
+      review.busy ||
+      !!draft ||
+      !!addedBox ||
+      !!offer,
   );
   useClaimedPhoto(photo?.id, {
     shown: image.ready,

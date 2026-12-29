@@ -90,8 +90,8 @@ export function goneKinds(boxes: readonly Box[], classes: readonly string[]) {
 /** Compare the PUT payload after its original-pixel round trip. IDs and stacking order
  * aren't part of the drawing, but coincident boxes still count separately. */
 export function sameDrawing(
-  sent: Annotation,
-  saved: Annotation,
+  sent: Pick<Annotation, 'boxes' | 'reviewed'>,
+  saved: Pick<Annotation, 'boxes' | 'reviewed'>,
   size?: PixelSize,
   renames: ReadonlyMap<string, string> = new Map(),
 ): boolean {

@@ -395,28 +395,35 @@ export function SegmentationEditor({
     const changes = strokes.length > 0;
     const id = photo.id;
     const from = info.revision;
-    void Promise.all([changes ? history.capture() : null, changes ? recovery.keep() : null]).then(
-      ([before]) =>
-        save.mutate(
-          {
-            photoId: id,
-            drawing: drawingSent,
-            // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
-            edit: { revision: from, reviewed, base: 'current', strokes },
+    // 복구본 저장이 멈춰도 서버에는 보낸다.
+    const backup = changes
+      ? Promise.race([recovery.keep(), new Promise((resolve) => setTimeout(resolve, 1000))])
+      : null;
+    void Promise.all([changes ? history.capture() : null, backup]).then(([before]) =>
+      save.mutate(
+        {
+          photoId: id,
+          drawing: drawingSent,
+          // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
+          edit: { revision: from, reviewed, base: 'current', strokes },
+        },
+        {
+          onError: (error) => {
+            if (changes && error instanceof ApiError && error.code === 'revision_conflict')
+              recovery.checkAgain();
           },
-          {
-            onSuccess: (result) => {
-              history.saved(id, before, from, result.mask.revision);
-              recovery.saved(id);
-              setLastSave({ id, revision: result.mask.revision, at: new Date() });
-              done(result.mask);
-            },
-            onSettled: () => {
-              saving.current = false;
-              setSubmitting(false);
-            },
+          onSuccess: (result) => {
+            history.saved(id, before, from, result.mask.revision);
+            recovery.saved(id);
+            setLastSave({ id, revision: result.mask.revision, at: new Date() });
+            done(result.mask);
           },
-        ),
+          onSettled: () => {
+            saving.current = false;
+            setSubmitting(false);
+          },
+        },
+      ),
     );
   };
 
@@ -586,6 +593,7 @@ export function SegmentationEditor({
             onClick={() =>
               reload.mutate(save.variables?.photoId ?? photo.id, {
                 onSuccess: (found) => {
+                  if (found && save.variables?.edit.strokes.length) recovery.checkAgain();
                   save.reset();
                   if (found) toast(M.reloaded);
                 },

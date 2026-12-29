@@ -224,6 +224,12 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(latest.revision).toBe(saved.revision + 1); // 우리 저장은 서버에 반영되지 않았다
   await expect(page.getByText(/칠한 종류: pit, dent/)).toBeVisible();
 
+  // 상대의 저장 결과만 내려받을 때에는 내 복구본을 버리기로 정한다.
+  const pending = page.getByRole('alert').filter({ hasText: '칠한 획 1개' });
+  await expect(pending.getByRole('button', { name: '획 복원' })).toBeEnabled();
+  await pending.getByRole('button', { name: '버리기', exact: true }).click();
+  await expect(pending).toHaveCount(0);
+
   // 이름표 내보내기: 서버가 원본 좌표의 인덱스 PNG와 LabelMe JSON을 준다 (확인한 사진)
   const [pngDownload] = await Promise.all([
     page.waitForEvent('download'),

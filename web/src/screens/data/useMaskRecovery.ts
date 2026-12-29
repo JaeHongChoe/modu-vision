@@ -141,6 +141,11 @@ export function useMaskRecovery({
         JSON.stringify(recorded.strokes) === JSON.stringify(strokes)
       );
     },
+    // 충돌 직후 새 획이 이전 복구본을 덮기 전에 다시 묻는다.
+    checkAgain: () => {
+      setChecking(true);
+      recheck((n) => n + 1);
+    },
     /** 이 사진에 남은 복구본 (고르기 전) */
     offer: pendingOffer ? offer : null,
     /** 복구본을 그린 뒤 서버 마스크가 바뀌었는가 */

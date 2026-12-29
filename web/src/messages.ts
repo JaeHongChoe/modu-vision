@@ -532,6 +532,8 @@ export const upload = {
   /** 일부만 보낸 경우의 결과 한 줄 (바로 아래에 다시 보내기) */
   partialSummary: (added: number, failed: number) =>
     `${num(added)}장 추가 완료 · ${num(failed)}장 전송 실패`,
+  unchecked: (n: number) => `저장 여부를 확인할 파일 ${num(n)}개`,
+  checkFiles: '확인할 파일 보기',
   failedList: '실패한 파일 보기',
   openingBoard: '가져온 사진을 이름표별로 불러오고 있습니다.',
   interrupted: '서비스 연결이 끊겨 사진 가져오기를 완료하지 못했습니다.',
@@ -1245,9 +1247,11 @@ export const server = {
   },
 } as const;
 
-/** 낱말 끝소리에 맞춘 조사 '은/는'을 붙인다 */
-function topic(word: string): string {
-  return josa(word, '은/는');
+// 로그인 전이나 다음 계정의 화면에는 앞사람이 그린 내용의 종류를 알리지 않는다.
+function unsavedTopic(word: string): string {
+  const kinds = accounts.unsavedKinds;
+  const drawing = word === kinds.annotation || word === kinds.mask;
+  return josa(drawing ? kinds.other : word, '은/는');
 }
 
 export const accounts = {
@@ -1327,9 +1331,9 @@ export const accounts = {
     missing: '로그인이 끝났습니다. 다시 로그인하면 보던 화면으로 돌아갑니다.',
   },
   unsaved: (label: string, time: string) =>
-    `로그인이 끝나 ${topic(label)} 저장되지 않았습니다. 본인의 작업이면 다시 로그인한 뒤 대상을 확인하고 처리하십시오. (${time} 확인)`,
+    `로그인이 끝나 ${unsavedTopic(label)} 저장되지 않았습니다. 본인의 작업이면 다시 로그인한 뒤 대상을 확인하고 처리하십시오. (${time} 확인)`,
   unsavedAfter: (label: string, time: string) =>
-    `앞선 로그인이 끝나 ${topic(label)} 저장되지 않았습니다. 본인의 작업이면 로그인 아이디와 대상을 확인한 뒤 다시 처리하십시오. (${time} 확인)`,
+    `앞선 로그인이 끝나 ${unsavedTopic(label)} 저장되지 않았습니다. 본인의 작업이면 로그인 아이디와 대상을 확인한 뒤 다시 처리하십시오. (${time} 확인)`,
   unsavedKinds: {
     decision: '판정',
     annotation: '이름표·박스 변경',
@@ -2489,7 +2493,7 @@ export const segmentation = {
   position: (x: number, y: number) => `십자 표시 위치 ${x}, ${y}`,
   strokeCount: (n: number) => `저장 전 ${n}획`,
   conflict:
-    '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 칠한 영역을 확인하십시오.',
+    '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 저장하지 못한 획은 ‘획 복원’으로 되살릴 수 있습니다.',
   reloadFailed: '최신 마스크를 불러오지 못했습니다. 저장 여부를 확인하려면 다시 불러오십시오.',
   unknown: '마스크 저장 여부를 확인하지 못했습니다. 연결이 돌아오면 저장을 다시 누르십시오.',
   reloaded: '최신 마스크를 다시 불러왔습니다. 칠한 영역을 확인하십시오.',
