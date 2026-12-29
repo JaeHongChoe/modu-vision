@@ -74,8 +74,8 @@ def test_a_claim_lookup_cannot_refuse_a_stored_decision(monkeypatch):
     def busy(_):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(inspection.routes, "_project", lambda _: {})
+    monkeypatch.setattr(inspection.routes, "_project", lambda _: pytest.fail("admitted again"))
     monkeypatch.setattr(store, "metadata", busy)
     decision = dict(decision="NG")
-    request = SimpleNamespace(state=SimpleNamespace())
+    request = SimpleNamespace(state=SimpleNamespace(scoped_project={}))
     assert inspection._claim_ends(request, "run", 1, decision) is decision

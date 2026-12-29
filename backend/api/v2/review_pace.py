@@ -83,13 +83,15 @@ def record(db, item):
 def entries(db):
     # A bulk import can have left every row dirty. Take one snapshot, skip ordinary
     # empty histories as in _populate and release the cursor before Python decodes
-    # the rest. A suspect body still goes to exactly the same reader as before.
+    # the rest. Copy only the history, never a whole project's policies and scores.
+    # A suspect body still goes to exactly the same reader as before.
     rows = db.execute(f"""select events, case when events is null then
         (select case when {record_recovery.UNREADABLE} then cast(body as blob)
             when json_type(body,'$.overrideHistory') not in ('array','null')
-              or json_array_length(body,'$.overrideHistory')>0
-              or json_extract(body,'$.initialReasons[0]')=?
-            then cast(body as blob) else 0 end from mes.decisions d where d.id is p.id)
+              or json_extract(body,'$.initialReasons[0]')=? then cast(body as blob)
+            when json_array_length(body,'$.overrideHistory')>0
+              then '{{"overrideHistory":'||json_extract(body,'$.overrideHistory')||'}}'
+            else 0 end from mes.decisions d where d.id is p.id)
         end from mes.review_pace p""", (record_recovery.DAMAGED,)).fetchall()
     for raw, body in rows:
         if raw is None and body != 0:

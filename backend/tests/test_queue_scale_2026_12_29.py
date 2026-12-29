@@ -139,6 +139,7 @@ def test_what_the_watch_holds_costs_the_same_whatever_the_number_of_passes(plant
     assert many < few * 1.5 + 20, (few, many)
 
 
+@pytest.mark.usefixtures("opened_release")   # a pass by the model alone is a re-check while the release opens none
 def test_a_search_of_the_rechecks_does_not_look_at_every_pass(plant, steps):
     """Few of many records are re-checks: they are named first. It looked through all of them from the newest back
     (3.6 s for 100,000)."""
@@ -153,6 +154,7 @@ def test_a_search_of_the_rechecks_does_not_look_at_every_pass(plant, steps):
     assert (many - few) * 100 / 2800 < 20, (few, many)
 
 
+@pytest.mark.usefixtures("opened_release")   # a pass by the model alone is a re-check while the release opens none
 @pytest.mark.parametrize("some", range(9))
 def test_a_search_of_the_rechecks_finds_them_all_however_many_there_are(plant, monkeypatch, some):
     """A record that two of the lists name counts once, so a list that was cut is never taken for a whole one."""

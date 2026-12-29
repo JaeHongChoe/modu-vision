@@ -9,6 +9,7 @@ from .decision_reasons import DecisionReason
 from .folder_facts import InspectionInput
 from .progress_estimate import InspectionPace
 from .watch import DuplicateFrames, ReplacedPhotos
+from .watch_timing import WatchTimings
 
 
 class PatchCandidate(BaseModel):
@@ -311,6 +312,7 @@ class InspectionStatus(BaseModel):
     queueLength: int | None = None
     # Files without a current completion marker are not yet in the inspection queue.
     waitingForMarker: int | None = None
+    watchTimings: WatchTimings | None = None
     duplicateFrames: DuplicateFrames | None = None
     # Counted in total, processed and REVIEW too, but never inspected.
     replacedPhotos: ReplacedPhotos | None = None

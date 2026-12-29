@@ -2633,6 +2633,7 @@ export type InspectionStatus = {
   stopReason?: string | null;
   queueLength?: number | null;
   waitingForMarker?: number | null;
+  watchTimings?: WatchTimings | null;
   duplicateFrames?: DuplicateFrames | null;
   replacedPhotos?: ReplacedPhotos | null;
   waitsForFile?: InspectionWaits | null;
@@ -7039,6 +7040,12 @@ export type WatchChart = {
   recent: Array<number>;
 };
 
+export type WatchDuration = {
+  count: number;
+  totalMs: number;
+  worstMs: number;
+};
+
 export type WatchEvent = {
   event: "placed" | "released" | "designation_cleared" | "rechecked" | "restarted";
   at: string;
@@ -7135,6 +7142,15 @@ export type WatchReference = {
 export type WatchSettings = {
   holdAt: "severe" | "caution" | "off";
   revision?: number;
+};
+
+export type WatchTimings = {
+  photos: WatchDuration;
+  model: WatchDuration;
+  projectWait: WatchDuration;
+  ledgerWait: WatchDuration;
+  retry: WatchDuration;
+  writing: WatchDuration;
 };
 
 export type WebhookConfigured = {
