@@ -566,6 +566,19 @@ function Body({
       {comparisonNote && <p className="small warn">{comparisonNote}</p>}
       <div className="dd-figures">
         <div className="table-scroll">
+          {peer &&
+            !sorting &&
+            (comparisonNote ||
+              spatial ||
+              project?.task === 'goodbad' ||
+              project?.task === 'anomaly') && (
+              <UnseenComparison
+                view="dialog"
+                operating={!!other}
+                projectId={projectId}
+                models={[peer, preview.modelId]}
+              />
+            )}
           <table className="data-table dd-table">
             <caption className="sr">{M.dialog.validation}</caption>
             <thead>
@@ -699,19 +712,6 @@ function Body({
               </tbody>
             )}
           </table>
-          {peer &&
-            !sorting &&
-            (comparisonNote ||
-              spatial ||
-              project?.task === 'goodbad' ||
-              project?.task === 'anomaly') && (
-              <UnseenComparison
-                view="dialog"
-                operating={!!other}
-                projectId={projectId}
-                models={[peer, preview.modelId]}
-              />
-            )}
           {preview.candidateTraining?.passThreshold != null && (
             <p className="small">
               {M.dialog.passCutoff(thresholdPercent(preview.candidateTraining.passThreshold))}

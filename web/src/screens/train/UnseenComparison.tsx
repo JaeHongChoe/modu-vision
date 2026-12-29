@@ -227,7 +227,7 @@ export function Workload({ models, result }: { models: string[]; result: UnseenR
   return (
     <>
       <tr>
-        <th>사람이 확인할 사진 (예상)</th>
+        <th>사람이 확인할 사진 (표본 포함 예상)</th>
         {rows.map(({ toPerson, held }, i) => (
           <td key={models[i]}>
             <strong>{toPerson == null ? '미측정' : `${toPerson}장`}</strong>

@@ -279,6 +279,7 @@ async function dayTwo() {
   await c('모델');
   await c(b('운영 모델로 지정…'));
   await p.getByRole('textbox').waitFor();
+  await p.getByRole('alertdialog').getByTestId('unseen').getByRole('table').waitFor();
   await shot('switch');
   await fill(p.getByRole('textbox'), '합성 사진의 복귀 연습에만 사용');
   await c(b('운영 모델로 지정'));
