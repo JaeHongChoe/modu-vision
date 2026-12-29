@@ -78,7 +78,11 @@ export function stepItems(
           ? [P.candidateOf(auto.candidate, auto.total), own].filter(Boolean).join(' · ')
           : own;
       item.progress =
-        !inside && !failed && job.totalRounds <= 0 ? null : auto && auto.total > 1 ? automaticFraction(at, job.stageFraction, auto) : job.stageFraction;
+        !inside && !failed && job.totalRounds <= 0
+          ? null
+          : auto && auto.total > 1
+            ? automaticFraction(at, job.stageFraction, auto)
+            : job.stageFraction;
       item.progressLabel = M.progressLabel;
     }
     if (i === 2 && state === 'done' && !failed)

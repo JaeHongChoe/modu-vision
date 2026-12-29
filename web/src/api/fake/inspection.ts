@@ -1212,6 +1212,14 @@ export const FOLDERS = { input: ['2라인 입고', '3라인 입고'], output: ['
 /** 가짜 모델 패키지: 진짜 zip 읽기를 거치도록 저장 방식 zip을 만든다. */
 export function fakePackageBlob(modelId: string, task: TaskKind, name?: string | null): Blob {
   const enc = new TextEncoder();
+  if (task === 'reading') {
+    const zip = buildZip([
+      { name: 'recipe.json', data: enc.encode(JSON.stringify({ suspendOK: true })) },
+      { name: 'predict.py', data: enc.encode('# 예제\n') },
+      { name: 'Apache-2.0.txt', data: enc.encode('Apache-2.0') },
+    ]);
+    return new Blob([zip as BlobPart], { type: 'application/zip' });
+  }
   const meta = {
     modelId,
     modelDisplayName: name ?? null,

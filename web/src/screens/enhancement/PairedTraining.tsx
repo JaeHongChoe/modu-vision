@@ -428,9 +428,16 @@ export function PairedTraining({
                           className="input"
                           aria-label={`${M.sceneLabel} ${i + 1}`}
                           value={p.scene}
-                          aria-invalid={!sceneName(p.scene) || Array.from(sceneName(p.scene)).length > 128}
-                          onChange={(e) => setPairs(pairs.map((row, j) =>
-                            j === i ? { ...row, scene: e.target.value } : row))}
+                          aria-invalid={
+                            !sceneName(p.scene) || Array.from(sceneName(p.scene)).length > 128
+                          }
+                          onChange={(e) =>
+                            setPairs(
+                              pairs.map((row, j) =>
+                                j === i ? { ...row, scene: e.target.value } : row,
+                              ),
+                            )
+                          }
                         />
                       </td>
                       <td>{photoCell(p.highPhotoId)}</td>

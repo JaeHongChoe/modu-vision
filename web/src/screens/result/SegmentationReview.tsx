@@ -969,7 +969,11 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
         </div>
       </label>
       <p className="small" aria-live="polite">
-        {M.policyBar(`${draft}%`, `${ruleLimit(reviewFloor(t), '이상', true)}%`, `${ruleLimit(reviewFloor(t), '미만', true)}%`)}
+        {M.policyBar(
+          `${draft}%`,
+          `${ruleLimit(reviewFloor(t), '이상', true)}%`,
+          `${ruleLimit(reviewFloor(t), '미만', true)}%`,
+        )}
       </p>
       <p className="small muted">{M.policyHeld}</p>
       <p className="small" aria-live="polite">

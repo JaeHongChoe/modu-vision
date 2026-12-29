@@ -21,7 +21,13 @@ import { PageHeading } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
-import { answersFor, cleanRule, draftProblems, readerResultPath, sortReadingOrder } from '../../domain/reading';
+import {
+  answersFor,
+  cleanRule,
+  draftProblems,
+  readerResultPath,
+  sortReadingOrder,
+} from '../../domain/reading';
 import { common } from '../../messages';
 import { reading as M } from '../../messages.reading';
 import { usePageTitle } from '../../usePageTitle';
@@ -87,24 +93,35 @@ export function ReadingTrain({ project }: { project: Project }) {
   const useTranscripts = source === 'transcripts';
   const chosen = useTranscripts && transcriptChoices.some((r) => r.id === transcriptModel);
   const previous = useReader(project.id, chosen ? transcriptModel : null);
-  const transcript = useTranscript(project.id, transcriptModel, chosen ? reference?.id ?? null : null);
+  const transcript = useTranscript(
+    project.id,
+    transcriptModel,
+    chosen ? (reference?.id ?? null) : null,
+  );
   const accepted = transcript.data?.accepted ?? [];
   const available = accepted.filter(Boolean).length;
   const record = previous.data;
-  const sourceProblem = !useTranscripts
-    ? draft.checkAnswers ? T.oldAnswers : ''
-    : readers.isError ? T.readers.failed
-    : readers.isPending ? T.readers.loading
-    : !chosen ? T.pickReader
-    : transcript.isError || previous.isError ? T.transcriptFailed
-    : !record || !transcript.data || transcript.isFetching ? common.loading
-    : record.automatic !== draft.automatic ||
-      record.size[0] !== reference?.width || record.size[1] !== reference?.height ||
+  const sourceProblem = checkSource();
+
+  function checkSource() {
+    if (!useTranscripts) return draft.checkAnswers ? T.oldAnswers : '';
+    if (readers.isError) return T.readers.failed;
+    if (readers.isPending) return T.readers.loading;
+    if (!chosen) return transcriptChoices.length ? T.pickReader : T.transcriptNone;
+    if (transcript.isError || previous.isError) return T.transcriptFailed;
+    if (!record || !transcript.data || transcript.isFetching) return common.loading;
+    if (
+      record.automatic !== draft.automatic ||
+      record.size[0] !== reference?.width ||
+      record.size[1] !== reference?.height ||
       (draft.automatic && record.detector !== draft.detector) ||
       JSON.stringify(record.regions.map((r) => r.box)) !==
-        JSON.stringify(regions.map((r) => draft.automatic ? null : r.box))
-      ? T.differentRegions
-      : available !== regions.length || accepted.length !== regions.length ? T.incomplete : '';
+        JSON.stringify(regions.map((r) => (draft.automatic ? null : r.box)))
+    )
+      return T.differentRegions;
+    return available !== regions.length || accepted.length !== regions.length ? T.incomplete : '';
+  }
+
   const problems = draftProblems(
     { ...draft, regions },
     reference ? { width: reference.width, height: reference.height } : null,
@@ -151,8 +168,10 @@ export function ReadingTrain({ project }: { project: Project }) {
       return { ...d, ...aligned };
     });
 
-  if (photos.isError) return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
-  if (photos.isPending || draftSync.sync.state === 'loading') return <LoadingBlock text={common.loading} />;
+  if (photos.isError)
+    return <ErrorBlock message={M.data.loadFailed} onRetry={() => void photos.refetch()} />;
+  if (photos.isPending || draftSync.sync.state === 'loading')
+    return <LoadingBlock text={common.loading} />;
   if (regions.length === 0 || !reference)
     return (
       <section className="screen">
@@ -294,7 +313,9 @@ export function ReadingTrain({ project }: { project: Project }) {
           <div className="stack">
             {readers.isError ? (
               <ErrorBlock message={T.readers.failed} onRetry={() => void readers.refetch()} />
-            ) : readers.isPending ? <LoadingBlock text={T.readers.loading} /> : transcriptChoices.length === 0 ? (
+            ) : readers.isPending ? (
+              <LoadingBlock text={T.readers.loading} />
+            ) : transcriptChoices.length === 0 ? (
               <p className="muted">{T.transcriptNone}</p>
             ) : (
               <div className="field">
@@ -317,7 +338,12 @@ export function ReadingTrain({ project }: { project: Project }) {
                   <p>{T.available(reference.name, available, regions.length)}</p>
                 )}
                 {chosen && (transcript.isError || previous.isError) && (
-                  <Button onClick={() => { void transcript.refetch(); void previous.refetch(); }}>
+                  <Button
+                    onClick={() => {
+                      void transcript.refetch();
+                      void previous.refetch();
+                    }}
+                  >
                     {common.retry}
                   </Button>
                 )}
@@ -370,12 +396,21 @@ export function ReadingTrain({ project }: { project: Project }) {
               );
             })}
             {draft.checkAnswers && (
-              <Button onClick={() => update({
-                ...answersFor(draft, regions),
-                checkAnswers: false,
-                calibration: draft.calibration.map((c) => ({ ...c, texts: c.texts.slice(0, regions.length) })),
-              })}>
-                {draft.calibration.some((c) => c.texts.length > regions.length) ? T.dropUnmatched : T.checked}
+              <Button
+                onClick={() =>
+                  update({
+                    ...answersFor(draft, regions),
+                    checkAnswers: false,
+                    calibration: draft.calibration.map((c) => ({
+                      ...c,
+                      texts: c.texts.slice(0, regions.length),
+                    })),
+                  })
+                }
+              >
+                {draft.calibration.some((c) => c.texts.length > regions.length)
+                  ? T.dropUnmatched
+                  : T.checked}
               </Button>
             )}
             <div className="field">
@@ -416,7 +451,8 @@ export function ReadingTrain({ project }: { project: Project }) {
 
       <div className="footbar">
         <span className="why" role="status">
-          {engineProblem || sourceProblem ||
+          {engineProblem ||
+            sourceProblem ||
             (problems.length > 0
               ? problems.map((p) => T.problems[p]).join(' ')
               : created
@@ -428,7 +464,12 @@ export function ReadingTrain({ project }: { project: Project }) {
         <Button
           variant="primary"
           size="big"
-          disabled={Boolean(sourceProblem) || problems.length > 0 || Boolean(engineProblem) || create.isPending}
+          disabled={
+            Boolean(sourceProblem) ||
+            problems.length > 0 ||
+            Boolean(engineProblem) ||
+            create.isPending
+          }
           aria-busy={create.isPending}
           onClick={submit}
         >

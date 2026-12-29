@@ -861,7 +861,8 @@ export function policyLines(
     const allHeld = p.reviewThreshold >= 1 && p.automaticPassSuspended !== false;
     lines.push(allHeld ? M.policyPassAll : M.policyPass(review));
     if (!trial && !allHeld && p.automaticPassSuspended) lines.push(M.policySuspended);
-    if (p.defectThreshold !== null) lines.push(M.policyDefect(`${ruleLimit(p.defectThreshold, '미만', true)}%`));
+    if (p.defectThreshold !== null)
+      lines.push(M.policyDefect(`${ruleLimit(p.defectThreshold, '미만', true)}%`));
     if (!trial && p.automaticRejectHeld)
       lines.push(run.modelSwitches?.length ? watchHistory.suspended : calibration.atStart);
     if (!trial && run.heldRejectReviewCount)

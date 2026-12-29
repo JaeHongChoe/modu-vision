@@ -383,34 +383,47 @@ function TranscriptEditor({
 }) {
   const query = useTranscript(projectId, modelId, photo.id);
   const owner = useAccount()?.id;
-  const { save, accept, edit, setEdit, busy } = useTranscriptActions(projectId, modelId, photo.id, owner);
+  const { save, accept, edit, setEdit, busy } = useTranscriptActions(
+    projectId,
+    modelId,
+    photo.id,
+    owner,
+  );
   const count = rec.regions.length;
   const t = query.data;
   const values = edit?.texts ?? t?.draft ?? t?.accepted ?? [];
-  if (!t && !edit) return query.isPending ? <LoadingBlock text={common.loading} /> :
-    <ErrorBlock message={R.readFailed} onRetry={() => void query.refetch()} />;
+  if (!t && !edit)
+    return query.isPending ? (
+      <LoadingBlock text={common.loading} />
+    ) : (
+      <ErrorBlock message={R.readFailed} onRetry={() => void query.refetch()} />
+    );
   const complete = values.length === count && values.every((v) => v.length > 0 && v.length <= 256);
   const conflict = Boolean(t && edit && edit.revision !== t.revision);
   const error = (save.error ?? accept.error) as ApiError | null;
   const unavailable = query.isError || !t;
   const revision = edit?.revision ?? t?.revision ?? 0;
   const stored = t;
-  const corrected = stored?.trainingTexts?.some((text, i) => text !== (stored.draft ?? stored.accepted)?.[i]);
+  const corrected = stored?.trainingTexts?.some(
+    (text, i) => text !== (stored.draft ?? stored.accepted)?.[i],
+  );
   return (
     <div className="stack">
       <img className="read-preview" src={photo.originalUrl} alt={photo.name} />
       {unavailable && <ErrorBlock message={R.readFailed} onRetry={() => void query.refetch()} />}
-      {t && !query.isError && <>
-      {t.accepted && <p className="small">{R.acceptedValue(t.accepted)}</p>}
-      {t.draft && <p className="small">{R.draftValue(t.draft)}</p>}
-      {corrected && t.trainingTexts && (
-        <div className="small">
-          <p>{R.corrected}</p>
-          <p>{R.trainingValue(t.trainingTexts)}</p>
-        </div>
+      {t && !query.isError && (
+        <>
+          {t.accepted && <p className="small">{R.acceptedValue(t.accepted)}</p>}
+          {t.draft && <p className="small">{R.draftValue(t.draft)}</p>}
+          {corrected && t.trainingTexts && (
+            <div className="small">
+              <p>{R.corrected}</p>
+              <p>{R.trainingValue(t.trainingTexts)}</p>
+            </div>
+          )}
+          {!t.accepted && !t.draft && <p className="small muted">{R.noTranscript}</p>}
+        </>
       )}
-      {!t.accepted && !t.draft && <p className="small muted">{R.noTranscript}</p>}
-      </>}
       <div className="grid-fields">
         {Array.from({ length: count }, (_, i) => (
           <label key={i} className="field">
@@ -420,9 +433,12 @@ function TranscriptEditor({
               maxLength={256}
               value={values[i] ?? ''}
               onChange={(e) => {
-                setEdit({ revision, texts: Array.from({ length: count }, (_, k) =>
-                  k === i ? e.target.value : (values[k] ?? ''),
-                ) });
+                setEdit({
+                  revision,
+                  texts: Array.from({ length: count }, (_, k) =>
+                    k === i ? e.target.value : (values[k] ?? ''),
+                  ),
+                });
               }}
             />
           </label>
@@ -444,20 +460,35 @@ function TranscriptEditor({
         >
           {R.accept}
         </Button>
-        {edit && t && !unavailable && <>
-          {conflict && (
-            <Button size="sm" disabled={busy} onClick={() => setEdit({ ...edit, revision: t.revision })}>
-              {R.keep}
+        {edit && t && !unavailable && (
+          <>
+            {conflict && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => setEdit({ ...edit, revision: t.revision })}
+              >
+                {R.keep}
+              </Button>
+            )}
+            <Button size="sm" disabled={busy} onClick={() => setEdit(null)}>
+              {R.discard}
             </Button>
-          )}
-          <Button size="sm" disabled={busy} onClick={() => setEdit(null)}>{R.discard}</Button>
-        </>}
+          </>
+        )}
       </div>
       <p className="small" role="status">
-        {edit ? conflict && !unavailable ? R.conflict : R.unsaved
-          : unavailable || busy ? ''
-          : accept.data?.revision === revision ? R.accepted
-          : save.data?.revision === revision ? R.saved : ''}
+        {edit
+          ? conflict && !unavailable
+            ? R.conflict
+            : R.unsaved
+          : unavailable || busy
+            ? ''
+            : accept.data?.revision === revision
+              ? R.accepted
+              : save.data?.revision === revision
+                ? R.saved
+                : ''}
       </p>
       {error && !conflict && <FormError>{error.message}</FormError>}
     </div>

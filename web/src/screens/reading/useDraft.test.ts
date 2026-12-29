@@ -37,7 +37,10 @@ describe('서버에 두는 영역 초안', () => {
 
 it('예전 순서만 있는 정답은 다시 열어도 확인이 필요하고 영역을 따라간다', () => {
   const draft = fromServer({
-    regions: [{ id: 'first', box: [0, 0, 20, 10] }, { id: 'last', box: [0, 20, 20, 30] }],
+    regions: [
+      { id: 'first', box: [0, 0, 20, 10] },
+      { id: 'last', box: [0, 20, 20, 30] },
+    ],
     calibration: [{ photoId: 'p', texts: ['A', 'B', 'C'] }],
   });
   const moved = answersFor(draft, [...draft.regions].reverse());

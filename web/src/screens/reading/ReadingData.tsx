@@ -308,9 +308,7 @@ export function ReadingData({ project }: { project: Project }) {
                         : M.data.loadFailed}
                     </FormError>
                   )}
-                  {found?.processingError && (
-                    <FormError>{found.processingError}</FormError>
-                  )}
+                  {found?.processingError && <FormError>{found.processingError}</FormError>}
                   {found && found.proposals.length === 0 && (
                     <p className="muted">{M.data.proposalsNone}</p>
                   )}

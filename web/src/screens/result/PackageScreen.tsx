@@ -217,6 +217,7 @@ export function Ready({
   }, [pkg]);
   const c = pkg.contract;
   const restoration = project.task === 'enhancement';
+  const reading = project.task === 'reading';
   const sorting = c.sorting ?? project.classificationMode === 'sorting';
   const normalChanged =
     !sorting && c.region?.approvalBlockedBy === 'inspection_region_normal_changed';
@@ -312,14 +313,19 @@ export function Ready({
 
           <Card pad className="stack">
             <h2>{M.contractTitle}</h2>
-            <p className="small muted">{M.contractLead}</p>
+            <p className="small muted">{reading ? M.readingContract : M.contractLead}</p>
             <dl className="facts-list" data-testid="package-contract">
               <dt>{M.contractModel}</dt>
               <dd>
                 {recordedModelName(c.modelDisplayName, pkg.modelId)}
                 <span className="muted small"> · {T.modelNumber(modelNumber(pkg.modelId))}</span>
               </dd>
-              {restoration ? (
+              {reading ? (
+                <>
+                  <dt>{M.contractSuspend}</dt>
+                  <dd>{c.suspendOK ? M.contractSuspendYes : M.contractUnknown}</dd>
+                </>
+              ) : restoration ? (
                 <>
                   <dt>{M.restoreInput}</dt>
                   <dd>{M.restoreInputValue}</dd>
@@ -390,18 +396,18 @@ export function Ready({
             <p className="small">
               {restoration
                 ? M.runRestore
-                : project.task === 'reading'
+                : reading
                   ? M.runReading
                   : sorting
-                  ? M.runSort
-                  : c.automaticRejectHeld
-                    ? M.runHeld
-                    : M.runInspect}
+                    ? M.runSort
+                    : c.automaticRejectHeld
+                      ? M.runHeld
+                      : M.runInspect}
             </p>
           </Card>
 
           <Card pad className="stack">
-            <h2>{M.licenceTitle}</h2>
+            <h2>{reading ? M.readingLicence : M.licenceTitle}</h2>
             <p className="small">{M.licenceNotice}</p>
             <p className="small muted">
               {c.pretrained === null
@@ -413,7 +419,7 @@ export function Ready({
             {pkg.licence ? (
               <>
                 <p className="small muted">{M.licenceLead}</p>
-                <pre className="licence" tabIndex={0} aria-label={M.licenceTitle}>
+                <pre className="licence" tabIndex={0} aria-label={reading ? M.readingLicence : M.licenceTitle}>
                   {pkg.licence}
                 </pre>
               </>
@@ -449,6 +455,7 @@ function PackageCriteria({
         <dt>{M.contractScore}</dt>
         <dd>
           {rounded && pass !== null ? M.anomalyLimits(pass, reject) : describe(String)}
+          {value !== null && ` ${M.metadataLimits}`}
           {rounded && (
             <Fold summary={M.exactScore}>
               <p className="small">{describe(String)}</p>
@@ -462,7 +469,9 @@ function PackageCriteria({
     return (
       <>
         <dt>{M.contractPatch}</dt>
-        <dd>{value === null ? M.contractUnknown : M.contractPatchValue(ruleLimit(value, '이상'))}</dd>
+        <dd>
+          {value === null ? M.contractUnknown : M.contractPatchValue(ruleLimit(value, '이상'))}
+        </dd>
       </>
     );
   }
@@ -477,6 +486,7 @@ function PackageCriteria({
                 ruleLimit(value, '이상', true),
                 ruleLimit(Math.min(value, Math.max(0.3, value - 0.2)), '미만', true),
               )}
+          {value !== null && ` ${M.metadataLimits}`}
         </dd>
       </>
     );
@@ -485,14 +495,18 @@ function PackageCriteria({
     <>
       <dt>{M.contractPass}</dt>
       <dd>
-        {value === null ? M.contractUnknown : M.contractThresholdValue(ruleLimit(value, '이상', true))}
+        {value === null
+          ? M.contractUnknown
+          : M.contractThresholdValue(ruleLimit(value, '이상', true))}
       </dd>
       <dt>{M.contractReject}</dt>
       <dd>
         {c.defectThreshold === null
           ? M.contractUnknown
           : M.contractDefectValue(ruleLimit(c.defectThreshold, '이상', true))}
-        <p className="small muted">{M.contractPassNote}</p>
+        <p className="small muted">
+          {M.contractPassNote} {M.metadataLimits}
+        </p>
       </dd>
     </>
   );

@@ -1027,4 +1027,6 @@ def test_package_guide_describes_the_exported_model_decision():
     for task, word in (("detection", "박스"), ("segmentation", "영역")):
         location = guide(task, threshold=.6)
         assert f"찾은 {word}의 가장 높은 확신도가 0.6 이상" in location
-        assert f"확신도가 0.3999 이상인 {word}이 없으면 합격 후보" in location
+        subject = "박스가" if task == "detection" else "영역이"
+        assert f"확신도가 0.4 이상인 {subject} 없으면 합격 후보입니다. 그 사이는 재검입니다." in location
+        assert "정확한 기준값은 metadata.json에 있습니다." in location

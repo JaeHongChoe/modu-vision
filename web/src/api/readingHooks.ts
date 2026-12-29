@@ -114,7 +114,12 @@ export function afterTranscriptSave(edit: Edit | null, sent: Edit, revision: num
   return edit.texts.every((v, i) => v === sent.texts[i]) ? null : { ...edit, revision };
 }
 
-export function useTranscriptActions(projectId: string, modelId: string, photoId: string, owner?: string) {
+export function useTranscriptActions(
+  projectId: string,
+  modelId: string,
+  photoId: string,
+  owner?: string,
+) {
   const site = useSiteApi();
   const qc = useQueryClient();
   const key = rk.transcript(projectId, modelId, photoId);
@@ -122,23 +127,31 @@ export function useTranscriptActions(projectId: string, modelId: string, photoId
   const mutationKey = ['transcriptEdit', owner, projectId, modelId, photoId];
   const busy = useIsMutating({ mutationKey }) > 0;
   const { data: edit } = useQuery<Edit | null>({
-    queryKey: mutationKey, enabled: false, initialData: null, gcTime: Infinity,
+    queryKey: mutationKey,
+    enabled: false,
+    initialData: null,
+    gcTime: Infinity,
   });
   const setEdit = (next: Edit | null) => qc.setQueryData(mutationKey, next);
   const set = (t: Transcript) => {
     void qc.cancelQueries({ queryKey: key });
-    qc.setQueryData<Transcript>(key, (old) => old && old.revision > t.revision ? old : t);
+    qc.setQueryData<Transcript>(key, (old) => (old && old.revision > t.revision ? old : t));
   };
   const stale = () => qc.invalidateQueries({ queryKey: key });
   return {
-    edit, setEdit, busy,
+    edit,
+    setEdit,
+    busy,
     save: useMutation({
       mutationKey,
-      mutationFn: (v: Edit) => site.saveTranscript(projectId, modelId, photoId, v.texts, v.revision),
+      mutationFn: (v: Edit) =>
+        site.saveTranscript(projectId, modelId, photoId, v.texts, v.revision),
       onSuccess: (t, sent) => {
         set(t);
-        qc.setQueryData<Edit | null>(mutationKey, (current) =>
-          current && afterTranscriptSave(current, sent, t.revision));
+        qc.setQueryData<Edit | null>(
+          mutationKey,
+          (current) => current && afterTranscriptSave(current, sent, t.revision),
+        );
       },
       onError: stale,
     }),
@@ -149,7 +162,8 @@ export function useTranscriptActions(projectId: string, modelId: string, photoId
       onSuccess: (t, revision) => {
         set(t);
         qc.setQueryData<Edit | null>(mutationKey, (current) =>
-          current?.revision === revision ? { ...current, revision: t.revision } : current);
+          current?.revision === revision ? { ...current, revision: t.revision } : current,
+        );
       },
       onError: stale,
     }),

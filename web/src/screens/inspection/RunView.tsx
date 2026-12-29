@@ -371,7 +371,10 @@ function Run({
             )}
           </div>
           {!receiving && (
-            <ProgressBar value={run.total ? run.processed / run.total : null} label={M.progressAria} />
+            <ProgressBar
+              value={run.total ? run.processed / run.total : null}
+              label={M.progressAria}
+            />
           )}
           {active && !receiving && run.pace && !waits && (
             <p className="small muted" data-testid="inspection-pace">

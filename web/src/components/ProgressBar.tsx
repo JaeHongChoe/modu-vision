@@ -11,7 +11,8 @@ export function ProgressBar({
   style?: React.CSSProperties;
   className?: 'prog' | 'loading-bar';
 }) {
-  const pct = value == null || !Number.isFinite(value) ? undefined : Math.max(0, Math.min(1, value)) * 100;
+  const pct =
+    value == null || !Number.isFinite(value) ? undefined : Math.max(0, Math.min(1, value)) * 100;
   return (
     <div
       className={className}

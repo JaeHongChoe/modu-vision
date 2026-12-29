@@ -142,7 +142,8 @@ export const reading = {
     transcriptFailed: '리더 또는 확정 전사를 읽지 못했습니다. 다시 시도하십시오.',
     incomplete: '참조 사진의 모든 영역에 전사가 필요합니다. 결과 화면에서 먼저 확정하십시오.',
     differentRegions: '참조 사진의 크기와 읽기 방식, 영역이 같은 리더를 선택하십시오.',
-    available: (name: string, n: number, total: number) => `${name} · 영역 ${total}개 중 ${n}개 전사 확정`,
+    available: (name: string, n: number, total: number) =>
+      `${name} · 영역 ${total}개 중 ${n}개 전사 확정`,
     transcriptNote:
       '선택한 리더에서 확정한 모든 사진의 전사를 정답으로 씁니다. 영역과 참조 사진 크기가 같아야 합니다.',
     addPhotos: '정답 사진 추가',
@@ -152,7 +153,8 @@ export const reading = {
     answerFor: (name: string, region: number) => `${name}의 영역 ${region} 정답`,
     answers: (n: number) => `정답 사진 ${num(n)}장`,
     oldAnswers: '이전 초안은 정답을 순서대로 저장했습니다. 사진과 영역별 정답을 확인하십시오.',
-    unmatched: (texts: string[]) => `짝이 없는 정답을 필요한 영역에 옮기십시오. ${texts.join(' · ')}`,
+    unmatched: (texts: string[]) =>
+      `짝이 없는 정답을 필요한 영역에 옮기십시오. ${texts.join(' · ')}`,
     checked: '영역별 정답을 확인했습니다',
     dropUnmatched: '확인을 마치고 짝이 없는 정답 삭제',
     answerHint:

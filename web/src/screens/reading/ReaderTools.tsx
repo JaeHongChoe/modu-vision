@@ -33,7 +33,8 @@ export function ReaderTools({ project }: { project: Project }) {
   const readers = useReaders(project.id);
   const items = readers.data?.items ?? [];
   if (readers.isPending) return <LoadingBlock text={R.loading} />;
-  if (readers.isError) return <RetryNotice message={R.failed} onRetry={() => void readers.refetch()} />;
+  if (readers.isError)
+    return <RetryNotice message={R.failed} onRetry={() => void readers.refetch()} />;
   if (items.length === 0) return <p className="muted">{R.none}</p>;
   return (
     <>
@@ -67,12 +68,17 @@ function ReaderRow({
         {active && <span className="pill ok">{R.active}</span>}
         <span className="small muted">
           {' '}
-          · {detail.isError ? R.unknown : !reader ? R.checking : reader.automatic ? R.auto : R.fixed}
+          ·{' '}
+          {detail.isError ? R.unknown : !reader ? R.checking : reader.automatic ? R.auto : R.fixed}
           {reader?.parent ? ` · ${R.tuned(modelNumber(reader.parent))}` : ''}
         </span>
       </span>
       <div className="row">
-        {detail.isError && <Button size="sm" onClick={() => void detail.refetch()}>{common.retry}</Button>}
+        {detail.isError && (
+          <Button size="sm" onClick={() => void detail.refetch()}>
+            {common.retry}
+          </Button>
+        )}
         <Button size="sm" onClick={() => navigate(readerResultPath(projectId, id))}>
           {R.results}
         </Button>
@@ -228,11 +234,7 @@ function Tune({ project }: { project: Project }) {
       {job.data && !job.isError && (
         <div role="status" className="stack">
           <p>{TU.states[job.data.state]}</p>
-          {running && (
-            <ProgressBar
-              label={TU.states[job.data.state]}
-            />
-          )}
+          {running && <ProgressBar label={TU.states[job.data.state]} />}
           {job.data.error && <FormError>{job.data.error}</FormError>}
         </div>
       )}

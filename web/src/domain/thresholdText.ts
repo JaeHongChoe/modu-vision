@@ -38,8 +38,13 @@ export function scorePercentText(value: number): string {
 
 const trim = (s: string) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s);
 
-/** 조건을 만족한다고 쓴 범위를 넓히지 않는다. 곱셈에서 사라지는 마지막 자리도 원래 단위로 비교한다. */
-export function ruleLimit(value: number, relation: '이상' | '초과' | '미만' | '이하', percent = false) {
+/** 조건을 만족한다고 쓴 범위를 넓히지 않는다. 뺄셈 오차를 먼저 버린다. */
+export function ruleLimit(
+  value: number,
+  relation: '이상' | '초과' | '미만' | '이하',
+  percent = false,
+) {
+  value = Math.round(value * 1_000_000_000) / 1_000_000_000;
   const scale = percent ? 1_000_000 : 10_000;
   const nearest = Math.round(value * scale);
   const upper = relation === '이상' || relation === '초과';

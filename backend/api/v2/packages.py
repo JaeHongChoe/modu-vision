@@ -1,7 +1,6 @@
 """Download the same inference graph and operating point used by the server."""
 
 from collections import Counter
-from .rule_limit import rule_limit
 from importlib.metadata import version
 import json
 from pathlib import Path
@@ -57,6 +56,8 @@ FILE_ROLES = {
 
 
 def _criteria(meta):
+    from .rule_limit import rule_limit
+
     policy = meta["policy"]
     task = meta["task"]
     threshold = policy.get("threshold")
@@ -68,17 +69,19 @@ def _criteria(meta):
         fail = policy.get("failThreshold", threshold)
         return [f"이상 점수가 {rule_limit(threshold, '미만')} 미만이면 합격 후보입니다.",
                 f"이상 점수가 {rule_limit(fail, '이상')} 이상이면 불합격 후보입니다." if fail is not None else "자동 불합격 기준이 없습니다.",
-                "경계에서는 metadata.json의 기준으로 판정합니다."]
+                "두 후보에 들지 않는 사진은 재검으로 보냅니다. 정확한 기준값은 metadata.json에 있습니다."]
     if task == "classification":
         normal = ", ".join(policy["normal"])
         defect = policy["defectThreshold"]
         return [f"양품 이름표({normal})로 분류하고 확신도가 {rule_limit(threshold, '이상')} 이상이면 합격 후보입니다.",
                 f"불량 이름표로 분류하고 확신도가 {rule_limit(defect, '이상')} 이상이면 불합격 후보입니다.",
-                "경계에서는 metadata.json의 기준으로 판정합니다."]
+                "확신도가 해당 기준보다 낮으면 재검으로 보냅니다. 정확한 기준값은 metadata.json에 있습니다."]
     floor = min(threshold, max(0.3, threshold - 0.2))
-    item = "박스" if task == "detection" else "영역"
+    item, particle = ("박스", "가") if task == "detection" else ("영역", "이")
     return [f"찾은 {item}의 가장 높은 확신도가 {rule_limit(threshold, '이상')} 이상이면 불합격 후보입니다.",
-            f"확신도가 {rule_limit(floor, '미만')} 이상인 {item}이 없으면 합격 후보입니다. 경계에서는 metadata.json의 기준으로 판정합니다."]
+            f"확신도가 {rule_limit(floor, '미만')} 이상인 {item}{particle} 없으면 합격 후보입니다."
+            + (" 그 사이는 재검입니다." if floor < threshold else "")
+            + " 정확한 기준값은 metadata.json에 있습니다."]
 
 
 def readme(project, meta, files):

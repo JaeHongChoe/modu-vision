@@ -136,7 +136,9 @@ export function RegionCanvas({
       );
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      const boxes = Array.from(stage.current?.querySelectorAll<HTMLElement>('.region-box[role="button"]') ?? []);
+      const boxes = Array.from(
+        stage.current?.querySelectorAll<HTMLElement>('.region-box[role="button"]') ?? [],
+      );
       const index = boxes.indexOf(e.currentTarget as HTMLElement);
       const next = boxes[index + 1] ?? boxes[index - 1];
       if (!next) onSelect(null);

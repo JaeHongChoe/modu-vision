@@ -3407,6 +3407,7 @@ export const modelPackage = {
   colRole: '용도',
   roles: {
     'model.onnx': '모델 파일',
+    'recipe.json': '문자를 읽을 위치와 판정 규칙',
     'metadata.json': '이름표 순서, 입력 크기, 판정 기준',
     'LICENCE.txt': '가중치 이용 안내',
     'requirements.txt': '필요한 Python 패키지와 버전',
@@ -3435,6 +3436,8 @@ export const modelPackage = {
   /* 입력 규격 */
   contractTitle: '입력 규격',
   contractLead: '패키지 안의 metadata.json이 알려 주는 값입니다.',
+  readingContract: '문자를 읽을 위치와 판정 규칙은 recipe.json에서 확인하십시오.',
+  readingLicence: '이용 안내 (Apache-2.0.txt)',
   contractModel: '모델',
   contractEngine: '학습 엔진',
   contractInput: '입력 크기',
@@ -3454,10 +3457,11 @@ export const modelPackage = {
   contractPassNote: '양품이나 불량으로 분류해도 확신도가 해당 기준보다 낮으면 재검합니다.',
   contractDefectValue: (pct: number) => `${pct}% 이상이면 불합격 후보`,
   anomalyLimits: (pass: number, reject: number | null) =>
-    `이상 점수가 ${pass} 미만이면 합격 후보입니다. ${reject === null ? '자동 불합격 기준이 없습니다.' : `${reject} 이상이면 불합격 후보입니다.`} 경계에서는 반올림 전 기준값을 확인하십시오.`,
+    `이상 점수가 ${pass} 미만이면 합격 후보입니다. ${reject === null ? '자동 불합격 기준이 없습니다.' : `${reject} 이상이면 불합격 후보입니다.`} 두 후보에 들지 않는 사진은 재검으로 보냅니다.`,
+  metadataLimits: '정확한 기준값은 metadata.json에 있습니다.',
   contractLocation: (pct: number, lower: number) =>
     `가장 높은 확신도가 ${pct}% 이상이면 불합격 후보입니다. ${lower}% 이상인 곳이 없으면 합격 후보입니다.` +
-    (pct > lower ? ' 경계에서는 패키지에 저장된 기준으로 판정합니다.' : ''),
+    (pct > lower ? ' 그 사이는 재검합니다.' : ''),
   contractPatchValue: (score: number) => `${score} 이상이면 불합격 후보`,
   contractRegion: '검사 영역',
   regionRevision: (revision: number, evaluated: boolean, normalChanged: boolean) =>
@@ -3491,7 +3495,8 @@ export const modelPackage = {
   runInput: 'photo.jpg를 원본 사진의 파일 이름으로 바꾸십시오.',
   runCommand: 'python predict.py photo.jpg',
   runCommandRestoration: 'python predict.py photo.jpg derived.png',
-  runReading: '위치별 판독 결과를 JSON으로 출력합니다. 모든 위치가 맞아도 사진은 재검(REVIEW)으로 보냅니다. 합격 후보의 사유는 automatic_pass_not_offered입니다.',
+  runReading:
+    '위치별 판독 결과를 JSON으로 출력합니다. 모든 위치가 맞아도 사진은 재검(REVIEW)으로 보냅니다. 합격 후보의 사유는 automatic_pass_not_offered입니다.',
   runInspect: '검사 결과를 JSON으로 출력합니다. 합격 후보는 모두 재검으로 보냅니다.',
   runHeld:
     '합격 후보와 불합격 후보를 모두 재검으로 보냅니다. 불합격 후보는 결과의 사유에 reject_suspended가 표시됩니다.',

@@ -187,15 +187,17 @@ export const DEFAULT_DEGRADATION: Degradation = {
 
 // Python str.strip()은 U+001C~001F도 공백으로 본다. 전송과 장면 집계에 같은 이름을 쓴다.
 export const sceneName = (scene: string) =>
+  // eslint-disable-next-line no-control-regex -- 서버가 양 끝에서 지우는 구분 문자까지 포함한다.
   scene.replace(/^[\p{White_Space}\u001c-\u001f]+|[\p{White_Space}\u001c-\u001f]+$/gu, '');
 
 // 단어 끝 시그마가 달라지지 않도록 글자 단위로 접는다. 점 없는 ı는 I와 다르다.
-export const sceneKey = (scene: string): string => Array.from(sceneName(scene), (c) => {
-  if (c === 'ı') return c;
-  if (c === 'ẞ') return 'ss';
-  if (/\p{Script=Cherokee}/u.test(c)) return c.toUpperCase();
-  return c.toUpperCase().toLowerCase();
-}).join('');
+export const sceneKey = (scene: string): string =>
+  Array.from(sceneName(scene), (c) => {
+    if (c === 'ı') return c;
+    if (c === 'ẞ') return 'ss';
+    if (/\p{Script=Cherokee}/u.test(c)) return c.toUpperCase();
+    return c.toUpperCase().toLowerCase();
+  }).join('');
 
 export function sceneCount(pairs: readonly PairDraft[]): number {
   return new Set(pairs.map((p) => sceneKey(p.scene)).filter(Boolean)).size;
@@ -205,8 +207,8 @@ export function sceneCount(pairs: readonly PairDraft[]): number {
 export function pairProblems(mode: PairMode, pairs: readonly PairDraft[]): string[] {
   const out: string[] = [];
   if (pairs.length > MAX_PAIRS) out.push(`쌍은 ${MAX_PAIRS}개까지 쓸 수 있습니다.`);
-  if (pairs.some((p) => Array.from(sceneName(p.scene)).length > 128))
-    out.push('장면 이름이 너무 깁니다. 표에서 128자 이하로 고치십시오.');
+  const long = pairs.findIndex((p) => Array.from(sceneName(p.scene)).length > 128);
+  if (long >= 0) out.push(`${long + 1}번째 장면 이름이 너무 깁니다. 표에서 128자 이하로 고치십시오.`);
   if (pairs.some((p) => !sceneName(p.scene))) out.push('장면 이름이 비어 있는 쌍이 있습니다.');
   if (mode === 'real') {
     if (pairs.some((p) => !p.lowPhotoId)) out.push('모든 쌍에 복원할 사진이 필요합니다.');

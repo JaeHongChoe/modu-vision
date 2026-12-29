@@ -361,8 +361,12 @@ select:not([class]),
   animation: progress-sweep 1.4s ease-in-out infinite alternate;
 }
 @keyframes progress-sweep {
-  from { transform: translateX(0); }
-  to { transform: translateX(210%); }
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(210%);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.prog, .loading-bar)[role='progressbar']:not([aria-valuenow]) i {

@@ -760,7 +760,10 @@ function ThresholdCard({
         ? M.thresholdAuto(format(current))
         : M.thresholdManual(format(current), format(auto));
     if (format !== String && rounded)
-      return modelPackage.anomalyLimits(ruleLimit(current, '미만'), facts.failThreshold == null ? null : ruleLimit(facts.failThreshold, '이상'));
+      return modelPackage.anomalyLimits(
+        ruleLimit(current, '미만'),
+        facts.failThreshold == null ? null : ruleLimit(facts.failThreshold, '이상'),
+      );
     return current === facts.failThreshold
       ? M.equalBand(format(current))
       : M.band(format(current), facts.failThreshold == null ? null : format(facts.failThreshold));

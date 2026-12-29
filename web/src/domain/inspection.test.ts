@@ -815,11 +815,11 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
     const { lines } = policyLines(r, 'segmentation', null, null);
     expect(lines.some((l) => l.startsWith('불합격: 영역 확률 70% 이상'))).toBe(true);
     expect(lines).toContain('재검: 50% 이상 70% 미만');
-    expect(lines).toContain('합격 후보: 49.9999% 미만');
+    expect(lines).toContain('합격 후보: 50% 미만');
     const detection = policyLines(r, 'location', null, null).lines;
     expect(detection).toContain('불합격: 박스 확신도 70% 이상');
     expect(detection).toContain('재검: 50% 이상 70% 미만');
-    expect(detection).toContain('합격 후보: 49.9999% 미만');
+    expect(detection).toContain('합격 후보: 50% 미만');
     expect(detection).toContain('자동 합격 보류 중: 합격이 될 사진도 재검으로 보냅니다.');
     expect(lines).toContain('자동 합격 보류 중: 합격이 될 사진도 재검으로 보냅니다.');
     const anomaly = policyLines(

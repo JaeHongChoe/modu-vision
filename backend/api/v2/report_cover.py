@@ -488,7 +488,7 @@ def thresholds(policy, task=None):
         if not confidence(cutoff):
             return f"{part} 확신도 기준 기록 없음"
         floor = min(cutoff, max(.3, cutoff - .2))
-        band = " · 경계는 저장된 기준으로 판정" if floor < cutoff else ""
+        band = " · 그 사이는 재검" if floor < cutoff else ""
         return (f"{part} 최고 확신도 · {rule_limit(floor, '미만', percent=True)} 미만 또는 {part} 없음은 합격 후보 · "
                 f"{rule_limit(cutoff, '이상', percent=True)} 이상은 불합격 후보{band}")
     if task == "classification":
@@ -500,7 +500,7 @@ def thresholds(policy, task=None):
         parts = [f"양품 확신도 {good} 이상은 합격 후보" if good else "양품 기준 기록 없음",
                  f"불량 확신도 {bad} 이상은 불합격 후보" if bad else "불량 기준 기록 없음"]
         if good and bad:
-            parts.append("저장된 기준 미만은 재검")
+            parts.append("해당 기준 미만은 재검")
         if policy.get("automaticRejectHeld"):
             parts.append("자동 불합격 중지 · 불합격 후보도 재검")
         return " · ".join(parts)
