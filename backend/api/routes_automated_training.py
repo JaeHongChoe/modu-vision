@@ -146,7 +146,9 @@ def configuration_parents(task:str,dataset_path:str,request:Request,family_datas
     for folder in sorted(root.iterdir()):
         try:
             if folder.is_symlink() or not folder.is_dir():continue
-            metadata=json.loads((folder/'model_meta.json').read_text(encoding='utf-8'));config=metadata.get('training_config')
+            from backend.api.v2 import model_description
+            metadata = model_description.optional(folder / 'model_meta.json')
+            config = metadata.get('training_config')
             if metadata.get('task')!=task or not isinstance(config,dict):continue
             lineage=metadata.get('training_provenance') or {}
             if lineage.get('labelset_id','default')!=project.get('active_labelset_id','default'):continue

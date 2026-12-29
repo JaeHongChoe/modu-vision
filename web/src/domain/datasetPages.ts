@@ -48,13 +48,17 @@ function withPhotos<T extends Paged>(
 export function appendPage<T extends Dataset>(current: T, cursor: string, page: DatasetPage): T {
   if (!isPaged(current) || current.more?.cursor !== cursor || page.dataset.kind !== current.kind)
     return current;
+  // 등록 순서 커서는 지운 사진을 건너뛰지만 앞쪽의 번호는 당겨질 수 있다.
+  if (page.total !== undefined && page.total !== current.more.total && cursor !== '0')
+    return { ...current, more: { cursor: '0', total: page.total, fresh: 0 } };
   const fresh = current.photos.slice(0, current.more.fresh);
   const seen = new Set(fresh.map((p) => p.id));
   const head = [...fresh, ...page.dataset.photos.filter((p) => !seen.has(p.id))];
   const photos = page.next ? [...head, ...keepTail(current.photos, head)] : head;
-  const more = page.next
-    ? { cursor: page.next, total: current.more.total, fresh: head.length }
+  const more: Paged['more'] = page.next
+    ? { cursor: page.next, total: page.total ?? current.more.total, fresh: head.length }
     : undefined;
+  if (more) retainNumbers(current, photos, more);
   const merged =
     current.kind === 'detection'
       ? withPhotos(
@@ -86,10 +90,13 @@ export function appendPage<T extends Dataset>(current: T, cursor: string, page: 
  */
 export function keepLoaded(old: Dataset | undefined, fresh: Dataset): Dataset {
   if (!isPaged(old) || !isPaged(fresh) || !fresh.more || old.kind !== fresh.kind) return fresh;
+  // setQueryData로 붙인 쪽도 structuralSharing을 거친다. 새 첫 쪽만 합친다.
+  if (fresh.more.fresh !== fresh.photos.length) return fresh;
   const tail = keepTail(old.photos, fresh.photos);
   if (tail.length === 0) return fresh;
   const photos = [...fresh.photos, ...tail];
   const more = { ...fresh.more, fresh: fresh.photos.length };
+  retainNumbers(old, photos, more);
   return fresh.kind === 'detection'
     ? withPhotos(
         fresh,
@@ -107,3 +114,77 @@ export function keepLoaded(old: Dataset | undefined, fresh: Dataset): Dataset {
 
 /** 서버가 센 전체 사진 수 (이어 받는 중이면 아직 받지 않은 사진 포함) */
 export const totalPhotos = (d: Paged): number => d.more?.total ?? d.photos.length;
+
+function retainNumbers(old: Paged, photos: Photo[], more: NonNullable<Paged['more']>) {
+  if (!old.more?.ahead || old.more.total !== more.total) return;
+  const ahead: Record<string, number> = {};
+  for (const p of photos.slice(more.fresh)) {
+    const n = old.more.ahead[p.id];
+    if (n && n > more.fresh) ahead[p.id] = n;
+  }
+  if (Object.keys(ahead).length) more.ahead = ahead;
+}
+
+export const positionOf = (d: Paged, i: number) => d.more?.ahead?.[d.photos[i]?.id ?? ''] ?? i + 1;
+
+export const receivedCount = (d: Paged) =>
+  d.more
+    ? Math.min(d.more.total, d.more.fresh + Object.keys(d.more.ahead ?? {}).length)
+    : d.photos.length;
+
+export function atNumber(d: Paged, n: number) {
+  if (!d.more || n <= d.more.fresh) return d.photos[n - 1];
+  const ahead = d.more.ahead;
+  return ahead && d.photos.find((p) => ahead[p.id] === n);
+}
+
+/** 앞쪽과 겹치면 앞쪽을 한 번만 센다. 뒤에서 먼저 읽은 쪽이 이어 받기 커서를 바꾸지 않는다. */
+export function insertWindow(current: Dataset, offset: number, page: DatasetPage): Dataset {
+  if (!isPaged(current) || !current.more || current.kind !== page.dataset.kind) return current;
+  const total = page.total ?? current.more.total;
+  const reset = current.more.total !== total;
+  const fresh = reset ? 0 : current.more.fresh;
+  const ahead: Record<string, number> = {};
+  const photos = current.photos.slice(0, fresh);
+  const seen = new Set(photos.map((p) => p.id));
+  const tail = new Map<number, Photo>();
+  current.photos.slice(fresh).forEach((p, i) => {
+    const n = !reset && current.more?.ahead?.[p.id];
+    if (n) {
+      tail.set(n, p);
+      ahead[p.id] = n;
+    } else tail.set(fresh + i + 1, p);
+  });
+  page.dataset.photos.forEach((p, i) => {
+    const n = offset + i + 1;
+    if (n <= fresh || seen.has(p.id)) return;
+    const old = tail.get(n);
+    if (old) delete ahead[old.id];
+    tail.set(n, p);
+    ahead[p.id] = n;
+  });
+  for (const [n, p] of [...tail].sort(([a], [b]) => a - b)) {
+    if (seen.has(p.id) || (ahead[p.id] && ahead[p.id] !== n)) continue;
+    photos.push(p);
+    seen.add(p.id);
+  }
+  const more = { cursor: reset ? '0' : current.more.cursor, fresh, total, ahead };
+  return current.kind === 'detection'
+    ? withPhotos(
+        current,
+        photos,
+        {
+          annotations: {
+            ...current.annotations,
+            ...(page.dataset as DetectionDataset).annotations,
+          },
+        },
+        more,
+      )
+    : withPhotos(
+        current,
+        photos,
+        { masks: { ...current.masks, ...(page.dataset as SegmentationDataset).masks } },
+        more,
+      );
+}

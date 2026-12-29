@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { confirmKey } from './confirm';
 
-// 재검이 많은 검사의 한 장씩 확인: 키보드만으로 빠르게 확정해도 남은 수가 멈추지 않고 목록의 쪽 경계(100행)를
+// 재검이 많은 검사의 한 장씩 확인: 키보드만으로 빠르게(사진마다 확정 보호의 0.4초가 지나자마자) 확정해도 남은 수가 멈추지 않고 목록의 쪽 경계(100행)를
 // 넘어 다음 사진으로 간다. 확대한 사진은 화살표로 옮기고, 단축키 안내를 Esc로 닫아도 확인 화면은 그대로다.
 // 가짜 어댑터 위에서 돈다. 서버 요청 수는 실서버 시험(e2e-http/review-state)이 잰다.
 
@@ -42,10 +43,10 @@ async function remaining(page: Page): Promise<number> {
 }
 
 test.describe('한 장씩 확인 (재검이 많을 때)', () => {
-  test('F를 빠르게 연달아 눌러도 모두 기록하고 남은 수가 줄며 100장 쪽 경계를 넘는다', async ({
+  test('F를 받을 수 있게 되자마자 연달아 눌러도 모두 기록하고 남은 수가 줄며 100장 쪽 경계를 넘는다', async ({
     page,
   }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     const review = await openBigReview(page);
     // 처리하지 못한 사진(사유를 적어 마감)이 먼저 온다: 점수가 있는 첫 사진까지 넘긴다
     const reject = review.getByRole('button', { name: '불합격으로 확정' });
@@ -58,7 +59,7 @@ test.describe('한 장씩 확인 (재검이 많을 때)', () => {
     let stalls = 0;
     let last = start;
     for (let i = 0; i < presses; i++) {
-      await page.keyboard.press('f');
+      await confirmKey(page, 'f');
       await page.waitForTimeout(60);
       const now = await remaining(page);
       if (now >= last) stalls += 1;
@@ -142,10 +143,11 @@ test.describe('한 장씩 확인 (재검이 많을 때)', () => {
     // 한 쪽만 그리므로 화면이 끝없이 길지 않다 (예전에는 200행에 14,757 px)
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     expect(height).toBeLessThan(6_000);
-    // 한 장씩 확인의 위치도 목록 전체의 장수다 ('+'로 읽은 장수를 말하지 않는다)
+    // 한 장씩 확인의 머리는 남은 사진의 수 하나만 적는다
     await page.getByRole('button', { name: '확인 시작' }).first().click();
     const nav = page.getByRole('group', { name: '사진 넘기기' });
-    await expect(nav.locator('[aria-live]')).toHaveText(`1 / ${total}`);
+    await expect(page.locator('.review-remaining')).toHaveText(/^남은 사진 [\d,]+장$/);
+    await expect(nav).not.toContainText(/\d+ \/ \d+/);
   });
 
   test('단축키 안내는 Esc로 닫히고 확인 화면은 열려 있다', async ({ page }) => {

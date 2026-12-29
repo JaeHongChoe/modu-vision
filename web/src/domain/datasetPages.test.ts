@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { DetectionDataset, Photo } from '../api/types';
-import { appendPage, keepLoaded, keepTail, totalPhotos } from './datasetPages';
+import {
+  appendPage,
+  insertWindow,
+  atNumber,
+  positionOf,
+  receivedCount,
+  keepLoaded,
+  keepTail,
+  totalPhotos,
+} from './datasetPages';
 
 const photo = (i: number): Photo => ({ id: `p${i}`, file: `IMG_${i}.png`, url: '' });
 const range = (a: number, b: number) => Array.from({ length: b - a }, (_, i) => photo(a + i));
@@ -58,4 +67,33 @@ describe('사진 쪽 이어 받기', () => {
     const fresh = det(range(0, 2));
     expect(keepLoaded(det(range(0, 9)), fresh)).toBe(fresh);
   });
+});
+
+it('먼저 연 가운데 쪽과 이어 받은 앞쪽이 만나도 번호와 장수가 맞는다', () => {
+  const first = det(range(0, 3), { cursor: 'c1', total: 10, fresh: 3 });
+  const d = insertWindow(first, 5, { dataset: det(range(5, 8)), next: 'x' }) as DetectionDataset;
+  expect(atNumber(d, 4)).toBeUndefined();
+  expect(positionOf(d, 3)).toBe(6);
+  expect(receivedCount(d)).toBe(6);
+  const a = appendPage(d, 'c1', { dataset: det(range(3, 6)), next: 'c2' });
+  expect(receivedCount(a)).toBe(8);
+  expect(atNumber(a, 7)?.id).toBe('p6');
+  const b = appendPage(a, 'c2', { dataset: det(range(6, 10)), next: null });
+  expect(b.photos).toEqual(range(0, 10));
+});
+
+it('앞에서 지우거나 뒤에 넣어 장수가 바뀌면 커서를 다시 맞춘다', () => {
+  const d = det(range(0, 3), { cursor: 'c1', total: 10, fresh: 3 });
+  const a = insertWindow(d, 5, {
+    dataset: det(range(6, 9)),
+    next: null,
+    total: 8,
+  }) as DetectionDataset;
+  expect(a.more?.cursor).toBe('0');
+  expect(atNumber(a, 6)?.id).toBe('p6');
+  const b = appendPage(a, '0', { dataset: det(range(1, 4)), next: 'c2', total: 8 });
+  expect(atNumber(b, 1)?.id).toBe('p1');
+  expect(appendPage(b, 'c2', { dataset: det(range(4, 7)), next: 'c3', total: 9 }).more?.fresh).toBe(
+    0,
+  );
 });

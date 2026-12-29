@@ -1,7 +1,10 @@
+import { StoredEvidenceNotice } from './StoredEvidenceNotice';
+import { REGION_MATCH_IOU } from '../../api/generated';
 import { JudgeError } from './JudgeError';
-import { useResultModel } from './useResultModel';
+import { useNamedModel, useResultModel } from './useResultModel';
 import { permission } from '../../messages.access';
 import { denseReading } from '../../domain/denseReading';
+import { heldReason } from '../../domain/heldReason';
 import { DenseReadingView } from './DenseReading';
 import { weak as W } from '../../messages.weak';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,15 +28,19 @@ import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
 import { MaskCompare, useMaskLayers, type CompareShow } from '../../components/MaskCompare';
 import { PageHeading } from '../../components/PageHeading';
+import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
+import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { record as R } from '../../messages.record';
 import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import {
+  countedAt,
   groupSegmentationPhotos,
   hasDetectedRegion,
   independentCounts,
+  missedAreas,
   validationGoodOnly,
   percent,
   segmentationPreview,
@@ -41,10 +48,10 @@ import {
   suspensionOf,
   type SegmentationGroup,
 } from '../../domain/segmentation';
-import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
+import { ruleLimit, scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
-import { app, common, segResult as M, verdictWord } from '../../messages';
+import { app, common, result, segResult as M, server, verdictWord } from '../../messages';
 import { mistake as MK } from '../../messages.review';
 import { ConfusionCell } from '../../components/ScoreBlock';
 import { MistakeNote } from '../../components/MistakeNote';
@@ -67,14 +74,22 @@ const tone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 /** 4. 확인하고 쓰기 — 영역 분할. 요약 → 자동 합격 보류 → 사진(놓친 불량 먼저) → 기준·새 사진 판정 */
 export function SegmentationReview({
   project,
-  facts,
+  facts: recorded,
   evidence,
+  partial,
 }: {
   evidence?: Results['passEvidence'];
+  /** 저장된 평가의 일부를 읽을 수 없다 */
+  partial?: boolean;
   project: Project;
   facts: SegmentationResults;
 }) {
   usePageTitle(app.steps.result, project.name);
+  const pinned = useNamedModel();
+  const facts = useMemo(
+    () => countedAt(recorded, project.reviewThreshold ?? recorded.threshold),
+    [recorded, project.reviewThreshold],
+  );
   const dataset = useDataset(project.id, undefined, !facts.manifestDigest);
   const classes = useMemo(
     () =>
@@ -107,15 +122,19 @@ export function SegmentationReview({
         ? facts.validationRecall.object.total - facts.validationRecall.object.hit
         : independentCounts(facts.photos).missedDefects
       : facts.evaluationFacts?.missed;
+  const split = facts.evaluationFacts?.split ?? reading?.split;
+  const total = facts.evaluationFacts?.total ?? facts.photos.filter(p=>p.split===split).length;
   return (
     <section className="screen anomaly-review segmentation-review">
       <SegmentationSummary
         project={project}
         facts={facts}
+        partial={partial}
         showLegacyBound={!evidence}
         holdReason={pass?.reason}
       />
       <DecisionStrip
+        basis={{split,total}}
         project={project}
         verdict={decisionVerdict({
           forbidden,
@@ -123,6 +142,7 @@ export function SegmentationReview({
           noDefects: !!onlyGood || facts.evaluationFacts?.defects === 0,
           held,
         })}
+        holdReason={pass?.reason}
         trialOnly={serverTrialOnly(reading)}
         pretraining={reading?.pretrained}
         pretrained={pretrainedForbids(reading) && inspectionBlock(reading) !== 'recall'}
@@ -141,26 +161,35 @@ export function SegmentationReview({
                 : missedFigure(segMissed, undefined, '장', null)
         }
       />
-      {evidence ? (
+      {pinned ? null : evidence ? (
         <PassEvidencePanel project={project} evidence={evidence} />
       ) : (
         <PassNotice facts={facts} />
       )}
+      <StoredEvidenceNotice project={project} />
       {facts.stale && <WarningBox tone="info" title={M.eyebrowDone} body={M.staleNote} />}
       <Fold summary={M.detailFold}>
         <div className="s4-grid">
           <div className="stack">
             <ClassTable facts={facts} />
-            <Photos facts={facts} classes={classes} maskClasses={maskClasses} sizeOf={sizeOf} />
-          </div>
-          <div className="s4-side">
-            <PolicyCard
-              key={`${facts.modelId}:${facts.threshold}`}
-              project={project}
+            <Photos
+              projectId={project.id}
               facts={facts}
+              classes={classes}
+              maskClasses={maskClasses}
+              sizeOf={sizeOf}
             />
-            <Judge project={project} classes={classes} blocked={forbidden} />
           </div>
+          {!pinned && (
+            <div className="s4-side">
+              <PolicyCard
+                key={`${recorded.modelId}:${recorded.threshold}`}
+                project={project}
+                facts={recorded}
+              />
+              <Judge project={project} classes={classes} blocked={forbidden} />
+            </div>
+          )}
         </div>
       </Fold>
       <ApplyBar
@@ -180,47 +209,71 @@ export function SegmentationReview({
 
 /**
  * 영역 분할 결과의 10초 판단 (제목, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일). 결과 화면과 검사 시작 화면이 같이 쓴다.
- * 새 기본 학습은 시험 사진을 따로 두지 않는다. 서버의 자동 합격 판정과 같이 검증 불량 사진의 영역 수로 센다.
- * 숫자는 서버의 검증 재현율이고, 이전 서버만 검증 행에서 센다.
+ * 시험 사진이 있으면 시험 사진으로, 없으면 검증 사진으로 센다 (서버의 validationRecall과 같은 사진).
+ * 다만 검증 사진에서 위치를 거의 찾지 못한 모델은 시험 사진의 수와 관계없이 서버가 보류하므로
+ * (localization_gate.weaker_segmentation_counts) 그때는 검증 사진의 수를 보인다.
+ * 숫자는 서버의 재현율이고, 이전 서버만 사진 행에서 센다.
  */
 export function segmentationReading(facts: SegmentationResults, holdReason?: string | null) {
-  const validationDefects = facts.photos.filter((p) => p.split === 'val' && p.defective);
-  const validation: Record<string, { found: number; missed: number; false: number }> = {};
-  for (const photo of facts.photos.filter((p) => p.split === 'val'))
-    for (const [cls, c] of Object.entries(photo.perClass)) {
-      const sum = (validation[cls] ??= { found: 0, missed: 0, false: 0 });
-      sum.found += c.found;
-      sum.missed += c.missed;
-      sum.false += c.false;
-    }
-  const localized = validationDefects.filter((p) =>
-    Object.values(p.perClass).some((c) => c.found > 0),
-  ).length;
+  const cohort = (split: 'val' | 'test') => {
+    const photos = facts.photos.filter((p) => p.split === split);
+    const defects = photos.filter((p) => p.defective);
+    const perClass: Record<string, { found: number; missed: number; false: number }> =
+      Object.create(null);
+    for (const photo of photos)
+      for (const [cls, c] of Object.entries(photo.perClass)) {
+        const sum = (perClass[cls] ??= { found: 0, missed: 0, false: 0 });
+        sum.found += c.found;
+        sum.missed += c.missed;
+        sum.false += c.false;
+      }
+    const found = Object.values(perClass).reduce((n, c) => n + c.found, 0);
+    const total = Object.values(perClass).reduce((n, c) => n + c.found + c.missed, 0);
+    return {
+      split,
+      photos,
+      defects,
+      perClass,
+      localized: defects.filter((p) => Object.values(p.perClass).some((c) => c.found > 0)).length,
+      // 서버의 sufficient_localization과 같은 경계
+      insufficient: total > 0 && found <= total * 0.1,
+    };
+  };
+  const validation = cohort('val');
+  const test = cohort('test');
+  const shown = test.photos.length > 0 && !validation.insufficient ? test : validation;
   const reading = denseReading({
-    validationRecall: facts.validationRecall,
-    validationGood: facts.recallFirstSorting?.good,
+    split: shown.split,
+    // 서버의 재현율은 시험 사진이 있으면 시험 사진의 값이다.
+    validationRecall:
+      shown === validation && test.photos.length > 0 ? null : facts.validationRecall,
+    validationGood:
+      shown === test ? test.photos.length - test.defects.length : facts.recallFirstSorting?.good,
     pretrainedWeights: facts.pretrainedWeights,
     pretrainedRequired: facts.pretrainedRequired,
+    inspectionRefusal: facts.inspectionRefusal,
     ...(holdReason !== undefined
       ? { insufficientLocalization: holdReason === 'insufficient_localization' }
       : {}),
-    perClass: validationDefects.length > 0 ? validation : facts.perClass,
+    perClass: shown.defects.length > 0 ? shown.perClass : facts.perClass,
     legacyPhoto:
-      validationDefects.length > 0 ? { hit: localized, total: validationDefects.length } : null,
+      shown.defects.length > 0 ? { hit: shown.localized, total: shown.defects.length } : null,
   });
-  return { reading, validationDefects, localized };
+  return { reading, validationDefects: validation.defects, localized: validation.localized };
 }
 
 export function SegmentationSummary({
   embedded = false,
   project,
   facts,
+  partial = false,
   showLegacyBound,
   holdReason,
 }: {
   project: Project;
   facts: SegmentationResults;
   embedded?: boolean;
+  partial?: boolean;
   showLegacyBound: boolean;
   /** 자동 합격 근거의 보류 사유. insufficient_localization이면 서버가 위치 부족을 판단했다 */
   holdReason?: string | null;
@@ -233,9 +286,14 @@ export function SegmentationSummary({
     w?.weak && w.pretrained && w.pretrained !== 'used' ? W.headline.pretrained[w.pretrained] : null;
   const headline =
     w?.recall === 'zero' && w.object
-      ? W.headline.zero(w.object.total, W.unit.segmentation)
+      ? W.headline.zero(w.object.total, W.unit.segmentation, server.splitWord(w.split))
       : w?.recall === 'low' && w.object
-        ? W.headline.low(w.object.total, w.object.hit, W.unit.segmentation)
+        ? W.headline.low(
+            w.object.total,
+            w.object.hit,
+            W.unit.segmentation,
+            server.splitWord(w.split),
+          )
         : scratchHeadline
           ? scratchHeadline
           : t.defects > 0
@@ -316,9 +374,13 @@ export function SegmentationSummary({
             <p className="eyebrow">
               {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
             </p>
-            <PageHeading>{headline}</PageHeading>
+            <PageHeading>
+              {partial && result.readableOnly}
+              {headline}
+            </PageHeading>
           </>
         )}
+        <p className="small muted">{M.regionMatch(REGION_MATCH_IOU * 100)}</p>
         {!w && facts.recallFirstSorting && (
           <p>{W.sorting(facts.recallFirstSorting, 'segmentation')}</p>
         )}
@@ -487,16 +549,20 @@ function photoOf(p: SegmentationPhoto): Photo {
 }
 
 function Photos({
+  projectId,
   facts,
   classes,
   maskClasses,
   sizeOf,
 }: {
+  projectId: string;
   facts: SegmentationResults;
   classes: readonly string[];
   maskClasses: (p: SegmentationPhoto) => string[];
   sizeOf: (p: SegmentationPhoto) => { width: number; height: number } | undefined;
 }) {
+  const pinned = useNamedModel();
+  const { latest } = useLabelRequests(projectId);
   const groups = groupSegmentationPhotos(facts.photos);
   const flat = groups.flatMap((g) => g.items);
   const testCount = flat.filter((p) => p.split === 'test').length;
@@ -539,6 +605,7 @@ function Photos({
           group={g}
           startIndex={((index += g.items.length), index - g.items.length)}
           shown={shown}
+          requests={latest}
           onZoom={(p) => setZoom(flat.indexOf(p))}
         />
       ))}
@@ -558,27 +625,36 @@ function Photos({
           onClose={() => setZoom(null)}
           caption={() => <PhotoFacts p={row} />}
           controls={(_, ready) => (
-            <CompareControls
-              hasMask={Boolean(row.maskUrl)}
-              legacy={legacy}
-              classColors={classColors}
-              onClassColors={setClassColors}
-              ready={ready}
-              noAreas={
-                row.defective === false &&
-                row.score === 0 &&
-                row.foundRegions?.length === 0 &&
-                row.falseRegions.length === 0 &&
-                row.missedRegions.length === 0
-              }
-              notice={ready ? layers.notice : null}
-              hasPrediction={Boolean(row.predictionUrl)}
-              hasFound={Boolean(row.foundRegions)}
-              show={show}
-              opacity={opacity}
-              onShow={setShow}
-              onOpacity={setOpacity}
-            />
+            <>
+              {!pinned && (
+                <PhotoLabelRequest
+                  projectId={projectId}
+                  photoId={row.photoId}
+                  mistake={groups.some((g) => g.kind !== 'correct' && g.items.includes(row))}
+                />
+              )}
+              <CompareControls
+                hasMask={Boolean(row.maskUrl)}
+                legacy={legacy}
+                classColors={classColors}
+                onClassColors={setClassColors}
+                ready={ready}
+                noAreas={
+                  row.defective === false &&
+                  row.score === 0 &&
+                  row.foundRegions?.length === 0 &&
+                  row.falseRegions.length === 0 &&
+                  row.missedRegions.length === 0
+                }
+                notice={ready ? layers.notice : null}
+                hasPrediction={Boolean(row.predictionUrl)}
+                hasFound={Boolean(row.foundRegions)}
+                show={show}
+                opacity={opacity}
+                onShow={setShow}
+                onOpacity={setOpacity}
+              />
+            </>
           )}
           image={(photo) => {
             const p = row;
@@ -609,9 +685,11 @@ function PhotoGroup({
   group,
   startIndex,
   shown,
+  requests,
   onZoom,
 }: {
   group: SegmentationGroup;
+  requests: ReadonlyMap<string, LabelRequestView>;
   startIndex: number;
   shown: number;
   onZoom: (p: SegmentationPhoto) => void;
@@ -670,6 +748,7 @@ function PhotoGroup({
               <div>
                 <p className="mono name">{p.name}</p>
                 <PhotoFacts p={p} />
+                <PhotoRequestState request={requests.get(p.photoId)} />
               </div>
             </article>
           );
@@ -703,10 +782,8 @@ function PhotoFacts({ p }: { p: SegmentationPhoto }) {
           {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
         </p>
       )}
-      {(p.missedRegions.length > 0 || p.falseRegions.length > 0) && (
-        <p className="small muted">
-          {M.regionCounts(p.missedRegions.length, p.falseRegions.length)}
-        </p>
+      {(missedAreas(p) > 0 || p.falseRegions.length > 0) && (
+        <p className="small muted">{M.regionCounts(missedAreas(p), p.falseRegions.length)}</p>
       )}
     </div>
   );
@@ -843,10 +920,13 @@ function CompareControls({
 /* ---------- 판정 기준 ---------- */
 
 function PolicyCard({ project, facts }: { project: Project; facts: SegmentationResults }) {
-  const save = useReviewThreshold(project.id, project.settingsRevision);
-  const [confirm, setConfirm] = useState(false);
   const toast = useToast();
-  // 결과의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
+  const save = useReviewThreshold(project.id, project.settingsRevision, {
+    saved: (_, refusal) => toast(refusal ? `${M.policySaved} ${refusal}` : M.policySaved),
+    failed: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
+  });
+  const [confirm, setConfirm] = useState(false);
+  // 저장된 평가의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
   const current = project.reviewThreshold ?? facts.threshold;
   const [draft, setDraft] = useState(percent(current));
   // 저장한 뒤 서버가 준 지금 기준으로 칸을 맞춘다 (카드를 다시 만들지 않아 저장 알림이 남는다)
@@ -860,13 +940,9 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
   const manage = project.access?.actions.includes('manage') ?? true;
   const busy = !manage || save.isPending || project.status === 'training';
   const wider = reviewFloor(t) > reviewFloor(current);
-  const revokes = project.passEvidence?.passCriterion?.exceptionEnabled;
   const submit = () => {
     if (busy || !changed) return;
-    save.mutate(t, {
-      onSuccess: () => toast(M.policySaved),
-      onError: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
-    });
+    save.mutate(t);
   };
   return (
     <Card pad className="threshold-card">
@@ -875,7 +951,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
       {!manage && <p className="small muted">{permission.manage}</p>}
       {percent(current) !== percent(facts.threshold) && (
         <p className="small" role="note">
-          {R.thresholdFrozen(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
+          {R.countedAgain(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
         </p>
       )}
       <label className="threshold-form">
@@ -888,6 +964,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
             max={95}
             step={1}
             value={draft}
+            disabled={save.isPending}
             aria-label={M.policyAria}
             onChange={(e) => setDraft(e.target.valueAsNumber)}
           />
@@ -895,7 +972,11 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
         </div>
       </label>
       <p className="small" aria-live="polite">
-        {M.policyBar(`${draft}%`, `${percent(reviewFloor(t))}%`)}
+        {M.policyBar(
+          `${draft}%`,
+          `${ruleLimit(reviewFloor(t), '이상', true)}%`,
+          `${ruleLimit(reviewFloor(t), '미만', true)}%`,
+        )}
       </p>
       <p className="small muted">{M.policyHeld}</p>
       <p className="small" aria-live="polite">
@@ -904,11 +985,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           : M.policyPreviewNone}
         {c.missedDefects > 0 && <strong> {M.policyRisk}</strong>}
       </p>
-      {changed && revokes && (
-        <p className="small" role="note">
-          {common.revokePassException}
-        </p>
-      )}
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -918,7 +994,6 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           c.missedDefects > 0
             ? M.policyPreview(c.split, c.defects, c.missedDefects, c.good, c.flaggedGood)
             : '',
-          revokes ? common.revokePassException : '',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -931,7 +1006,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
           size="sm"
           variant="primary"
           disabled={!changed || busy}
-          onClick={() => (wider || c.missedDefects > 0 || revokes ? setConfirm(true) : submit())}
+          onClick={() => (wider || c.missedDefects > 0 ? setConfirm(true) : submit())}
         >
           {M.policySave}
         </Button>
@@ -1062,6 +1137,7 @@ function JudgeResultView({
             {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
           </p>
         )}
+        {heldReason(p.reason) && <p className="small">{heldReason(p.reason)}</p>}
         <JudgmentNotice judged={result} project={project} blocked={blocked} />
       </div>
       <JudgmentPhoto

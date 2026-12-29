@@ -6,7 +6,14 @@ import { firstGuide as M } from '../../messages.help';
 import type { User } from '../../api/session';
 import { useAccount } from '../TeamSession';
 import { Button } from '../../components/Button';
-import { forgetGuideSeen, guideRole, guideScreen, guideSeen, markGuideSeen } from './guideState';
+import {
+  firstModelGuide,
+  forgetGuideSeen,
+  guideRole,
+  guideScreen,
+  guideSeen,
+  markGuideSeen,
+} from './guideState';
 import { helpPath } from './manual';
 import './help.css';
 
@@ -45,22 +52,25 @@ function Guide({ user }: { user: User }) {
   const projects = useProjects();
   const [closed, setClosed] = useState(false);
   if (closed || guideSeen(user.id)) return null;
-  if (!user.administrator && projects.isPending) return null;
-  if (!user.administrator && projects.isError)
-    return (
-      <section className="first-guide-error card pad notice row" role="alert">
-        <span>{M.projectsFailed}</span>
-        <Button size="sm" disabled={projects.isFetching} onClick={() => void projects.refetch()}>
-          {M.projectsRetry}
-        </Button>
-      </section>
+  if (projects.isError) return null;
+  if (projects.isPending)
+    return user.administrator && guideSeen(firstModelGuide(user.id)) ? null : (
+      <div className="first-guide-space" aria-hidden="true" />
     );
   const role = guideRole(!!user.administrator, projects.data);
+  const seenAs = role === 'adminFirst' ? firstModelGuide(user.id) : user.id;
+  if (guideSeen(seenAs)) return null;
   const guide = M.roles[role];
+  // 새 서버의 관리자에게는 `첫 검사 시작`이 먼저 할 일이다
+  const usersClass = role === 'adminFirst' ? 'btn' : 'btn primary';
   const name =
-    role === 'sample' ? M.roles.sample.name : role === 'none' ? M.start : roles[role].name;
+    role === 'sample'
+      ? M.roles.sample.name
+      : role === 'none'
+        ? M.start
+        : roles[role === 'adminFirst' ? 'admin' : role].name;
   const close = () => {
-    markGuideSeen(user.id);
+    markGuideSeen(seenAs);
     setClosed(true);
   };
   return (
@@ -75,8 +85,20 @@ function Guide({ user }: { user: User }) {
         <p className="first-guide-note">{M.note}</p>
       </div>
       <div className="first-guide-actions">
+        {role === 'adminFirst' && (
+          <Button
+            variant="primary"
+            onClick={() => {
+              const heading = document.getElementById('home-create');
+              heading?.focus({ preventScroll: true });
+              heading?.scrollIntoView({ block: 'start' });
+            }}
+          >
+            {M.startFirst}
+          </Button>
+        )}
         {!!user.administrator && (
-          <Link className="btn primary" to="/admin/users">
+          <Link className={usersClass} to="/admin/users">
             {M.manageUsers}
           </Link>
         )}

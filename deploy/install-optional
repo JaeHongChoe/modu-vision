@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ $(id -u) == 0 ]]; then
+    echo "root 계정으로는 실행할 수 없습니다. 검사 서버를 운영하는 일반 계정으로 다시 실행하십시오." >&2
+    exit 1
+fi
 umask 077
 cd "$(dirname "$0")/.."
 data=$(realpath "${MV_DATA:-$HOME/.local/share/modu-team}")
@@ -26,12 +30,15 @@ verified_asset() (
     trap 'rm -f -- "$scratch"' EXIT
     curl --fail --location --retry 3 --silent --show-error "$url" -o "$scratch"
     printf '%s  %s\n' "$hash" "$scratch" | sha256sum -c --status
-    mv -f -- "$scratch" "$target"
+    mv -fT -- "$scratch" "$target"
 )
 
 want() {
     [[ ${!1:-0} == 1 ]]
 }
+
+# Checking files changes nothing and needs no lock.
+[[ $mode == verify* ]] || . deploy/install-lock
 
 if [[ $mode == all ]]; then
     if want MV_ENABLE_OCR_TRAIN; then
@@ -52,9 +59,12 @@ if [[ $mode == all ]]; then
     fi
     if want MV_ENABLE_ENHANCEMENT; then
         uv venv --allow-existing --python 3.13 "$root/.team-enhancement"
-        uv pip install --python "$root/.team-enhancement/bin/python" --require-hashes -r build/ci/requirements-ubuntu-py313-cpu.lock
-        uv pip install --python "$root/.team-enhancement/bin/python" onnx==1.23.2 safetensors==0.8.0 \
-            'kornia @ git+https://github.com/kornia/kornia.git@7da3e218a97ac74c43b7ac42aef1b0a6f15f63a7'
+        uv pip install --python "$root/.team-enhancement/bin/python" --require-hashes -r <(
+            awk '/^[^[:space:]#]/ {omit = ($0 ~ /^(ultralytics|ultralytics-thop)==/)} !omit' \
+                build/ci/requirements-ubuntu-py313-cpu.lock
+        )
+        uv pip install --python "$root/.team-enhancement/bin/python" --no-deps --require-hashes \
+            --only-binary :all: -r deploy/enhancement.txt
         uv pip check --python "$root/.team-enhancement/bin/python"
     fi
 fi
@@ -80,6 +90,7 @@ fi
 
 while read -r group target hash url; do
     if want "$group"; then
+        refuse_links_out "$data" "weights/$target"
         verified_asset "$url" "$weights/$target" "$hash"
     fi
 done < deploy/optional-weights.tsv
@@ -87,6 +98,7 @@ done < deploy/optional-weights.tsv
 if want MV_ENABLE_ENHANCEMENT; then
     engine=${MODU_ENHANCEMENT_PYTHON:-$root/.team-enhancement/bin/python}
     assets="$weights/realesrnet"
+    refuse_links_out "$data" weights/realesrnet/RealESRNet.onnx{,.sha256}
     if [[ ! -s $assets/RealESRNet.onnx || ! -s $assets/RealESRNet.onnx.sha256 ]] ||
        ! (cd "$assets" && sha256sum -c --status RealESRNet.onnx.sha256); then
         scratch=$(mktemp -d "$assets/.conversion.XXXXXXXX")
