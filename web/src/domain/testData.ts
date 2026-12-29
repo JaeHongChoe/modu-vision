@@ -12,6 +12,7 @@ export function smallDataset(): ClassificationDataset {
   const ids = ['a1', 'a2', 'a3', 'b1', 'b2', 'u1'];
   return {
     kind: 'classification',
+    settingsRevision: null,
     photos: Object.fromEntries(ids.map((id) => [id, photo(id)])),
     labels: [
       { id: 'L1', name: '양품', photoIds: ['a1', 'a2', 'a3'] },
@@ -32,7 +33,7 @@ export function datasetWithCounts(counts: Record<string, number>): Classificatio
     });
     return { id: `L${i}`, name, photoIds };
   });
-  return { kind: 'classification', photos, labels, unlabeled: [] };
+  return { kind: 'classification', photos, labels, unlabeled: [], settingsRevision: null };
 }
 
 export function detectionDataset(

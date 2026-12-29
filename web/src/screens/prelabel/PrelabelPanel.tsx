@@ -14,8 +14,10 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ProgressBar } from '../../components/ProgressBar';
 import { calibrationStatement, prelabelEvidence, prelabelWorkload } from '../../domain/prelabel';
+import { mostlyWrong } from './proposalRules';
 import { modelInputBlocked } from '../../domain/tasks';
 import { prelabelPanel as P } from '../../messages.editor';
+import { proposalMaking as N } from '../../messages.proposals';
 import { prelabel as M } from '../../messages.site';
 
 /** 검출 프로젝트의 사전 박스 시작·진행·중지. 학습을 마친 모델이 있을 때만 보인다. */
@@ -83,13 +85,18 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
     const outcome =
       current?.state === 'stopped' ? (
         <p role="status">
-          {M.cancelled(current.budget === null, current.completedPhotos, current.totalPhotos)}
+          {N.stopped(current.budget === null, current.completedPhotos, current.totalPhotos)}
         </p>
       ) : current?.state === 'failed' ? (
         <p role="alert">{current.error ?? M.failed}</p>
       ) : null;
     const recommended = rows.find((r) => r.budget === 3 && r.threshold !== null)?.budget;
     const chosen = rows.find((r) => r.budget === budget);
+    // 만들기 전에는 단추 옆에, 만든 뒤에는 `다시 만들기` 접힘 안에 둔다(편집기의 높이를 줄이지 않게).
+    const weak = chosen && mostlyWrong(chosen, c.validationPhotos, c.truthBoxes);
+    const warning = weak ? (
+      <p className="prelabel-note warn small">{N.mostlyWrong(weak.wrong, weak.found)}</p>
+    ) : null;
     const startButton =
       targets && chosen?.threshold != null ? (
         <Button
@@ -153,11 +160,12 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         {c.status === 'ready' && made && current && (
           // 만든 뒤에는 한 줄로 접는다. 다시 만들기는 접힘 안에.
           <div className="prelabel-bar">
-            <p role="status">{P.bar(current.totalPhotos)}</p>
+            <p role="status">{N.bar(current.totalPhotos)}</p>
             <details className="adv">
               <summary>{targets ? P.barRemake : P.criteria}</summary>
               <div className="body stack">
                 {choice}
+                {warning}
                 {!!targets && <p className="small">{P.targets(targets)}</p>}
                 {startButton && <div className="row">{startButton}</div>}
               </div>
@@ -167,6 +175,7 @@ export function PrelabelPanel({ project, targets }: { project: Project; targets:
         {c.status === 'ready' && !made && (
           <>
             {startButton && <div className="row">{startButton}</div>}
+            {warning}
             {!rows.some((r) => r.threshold != null) ? (
               <p className="prelabel-note warn">{P.noProposals}</p>
             ) : (
@@ -242,7 +251,7 @@ function BudgetChoice({
   return (
     <fieldset className="budget-choice">
       <legend className="flabel">{M.budgetTitle}</legend>
-      <p className="small muted">{M.budgetHelp}</p>
+      <p className="small muted">{N.budgetHelp}</p>
       {rows.length > 1 &&
         rows.every((row) => row.threshold != null && row.threshold === rows[0]?.threshold) && (
           <p className="small">{P.sameThreshold}</p>
@@ -267,7 +276,7 @@ function BudgetChoice({
                   {prelabelEvidence(row, truthBoxes)} {!disabled && prelabelWorkload(row)}
                 </span>
                 {row.truncatedPhotos > 0 && (
-                  <span className="small warn-text">{M.truncated(row.truncatedPhotos)}</span>
+                  <span className="small warn-text">{N.truncated(row.truncatedPhotos)}</span>
                 )}
               </span>
             </label>
