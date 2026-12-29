@@ -122,7 +122,8 @@ describe('결과 화면의 운영 준비 단추', () => {
     const items = [model('new', '2026-12-22T00:00:00Z'), model('old', '2026-12-01T00:00:00Z')];
     expect(buttons({ activeModelId: 'old' }, { items })).toEqual({
       outside: ['운영 모델로 지정…', '모델 목록에서 고르기'],
-      inside: [],
+      // 접힌 기록에도 같은 모델 줄이 있고, 거기에서는 목록으로 가는 길만 남는다.
+      inside: ['모델 목록에서 고르기'],
     });
   });
 });

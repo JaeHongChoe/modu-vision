@@ -247,56 +247,56 @@ function ReportJob({
       </div>
       {place(
         <>
-      {active && (
-        <p className="small" role="status">
-          {M.creating}
-        </p>
-      )}
-      {!start.isPending && job?.state === 'completed' && (
-        <div className="stack" role="status">
-          {(requestedAt || documentNumber) && (
-            <p className="small muted">
-              {[
-                documentNumber && M.number(documentNumber),
-                requestedAt && M.requestedAt(requestedAt),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
+          {active && (
+            <p className="small" role="status">
+              {M.creating}
             </p>
           )}
-          {issuedAt && <p className="small muted">{M.issuedAt(issuedAt)}</p>}
-          {changed ? (
-            <>
-              <p className="small warn">{model ? M.changedModel : M.changedRun}</p>
-              <details className="adv">
-                <summary>{M.previous}</summary>
-                <div className="body stack">{controls}</div>
-              </details>
-            </>
-          ) : (
-            <>
-              <p className="small">{M.ready}</p>
-              {controls}
-            </>
+          {!start.isPending && job?.state === 'completed' && (
+            <div className="stack" role="status">
+              {(requestedAt || documentNumber) && (
+                <p className="small muted">
+                  {[
+                    documentNumber && M.number(documentNumber),
+                    requestedAt && M.requestedAt(requestedAt),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              )}
+              {issuedAt && <p className="small muted">{M.issuedAt(issuedAt)}</p>}
+              {changed ? (
+                <>
+                  <p className="small warn">{model ? M.changedModel : M.changedRun}</p>
+                  <details className="adv">
+                    <summary>{M.previous}</summary>
+                    <div className="body stack">{controls}</div>
+                  </details>
+                </>
+              ) : (
+                <>
+                  <p className="small">{M.ready}</p>
+                  {controls}
+                </>
+              )}
+            </div>
           )}
-        </div>
-      )}
-      {(job?.state === 'failed' || job?.state === 'interrupted') && (
-        <p className="small" role="alert">
-          {job.state === 'interrupted' ? M.interrupted : (job.error ?? M.failed)}
-        </p>
-      )}
-      {printing === 'blocked' && (
-        <p className="small" role="alert">
-          {P.blocked}
-        </p>
-      )}
-      {error && (
-        <p className="small" role="alert">
-          {error instanceof ApiError ? error.message : M.failed}
-        </p>
-      )}
-      {(!compact || job) && <p className="small muted">{scope}</p>}
+          {(job?.state === 'failed' || job?.state === 'interrupted') && (
+            <p className="small" role="alert">
+              {job.state === 'interrupted' ? M.interrupted : (job.error ?? M.failed)}
+            </p>
+          )}
+          {printing === 'blocked' && (
+            <p className="small" role="alert">
+              {P.blocked}
+            </p>
+          )}
+          {error && (
+            <p className="small" role="alert">
+              {error instanceof ApiError ? error.message : M.failed}
+            </p>
+          )}
+          {(!compact || job) && <p className="small muted">{scope}</p>}
         </>,
       )}
     </div>

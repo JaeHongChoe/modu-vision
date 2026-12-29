@@ -29,8 +29,17 @@ async function shot(page: Page, name: string, target?: Locator) {
   if (!target) await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(200);
   const file = join(OUT, `${name}.png`);
-  if (target) await target.screenshot({ path: file });
-  else {
+  if (target) {
+    // 카드보다 화면이 낮으면 위와 아래에 붙은 막대가 카드 가운데에 찍힌다. 찍는 동안만 감춘다.
+    const bars = (visibility: string) =>
+      page.evaluate((v) => {
+        for (const bar of document.querySelectorAll<HTMLElement>('header.top, .footdock'))
+          bar.style.visibility = v;
+      }, visibility);
+    await bars('hidden');
+    await target.screenshot({ path: file });
+    await bars('');
+  } else {
     // 머리글을 포함한 쪽 전체 (너무 길면 1100px까지). 아래에 붙은 막대가 있으면 막대가 가운데에 끼지 않게 한 화면만 찍는다.
     const height = await page.evaluate(() =>
       document.querySelector('.footdock, .footbar, [data-bottom-bar]')
@@ -40,7 +49,7 @@ async function shot(page: Page, name: string, target?: Locator) {
     await page.screenshot({
       path: file,
       fullPage: true,
-      clip: { x: 0, y: 0, width: 1280, height: Math.min(height, 1100) },
+      clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: Math.min(height, 1100) },
     });
   }
 }
@@ -371,10 +380,10 @@ test('검토 대기와 한 장씩 확인, 맡은 확인', async ({ page }) => {
   await shot(page, 'review');
   await page.goto('/p/recent-screw/settings?fake=fast&role=manager');
   await h1(page, '프로젝트 설정');
-  await shot(page, 'access');
+  await shot(page, 'access', page.locator('#project-access'));
   await page.goto('/p/recent-screw/settings?fake=fast&role=manager');
   await page.getByRole('radio', { name: /^지정한 사람만/ }).check();
-  await shot(page, 'access-preview');
+  await shot(page, 'access-preview', page.locator('#project-access'));
 });
 
 test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) => {
@@ -410,6 +419,8 @@ test('검사 사진의 두 사람 확인과 판정별 복사', async ({ page }) 
     .click();
   await h1(page, '두 사람 확인');
   await expect(page.getByLabel('두 사람 확인 위치')).toHaveText('1번째 · 남은 3장');
+  // 옆 칸의 안내가 확정 단추 위에서 잘리지 않는 높이
+  await page.setViewportSize({ width: 1280, height: 1040 });
   await shot(page, 'second-check');
 });
 
@@ -423,6 +434,8 @@ test('관리 화면', async ({ page }) => {
     ['line', '/admin/line-keys?fake=fast', '통보 설정'],
     ['decisions', '/admin/decisions?fake=fast', /결정 기록/],
   ] as const) {
+    // 결정 기록의 표는 1280 폭에서 시각과 판정이 잘린다
+    await page.setViewportSize({ width: name === 'decisions' ? 1440 : 1280, height: 900 });
     await page.goto(path);
     await h1(page, heading);
     if (name === 'folders') {
@@ -431,9 +444,10 @@ test('관리 화면', async ({ page }) => {
     }
     await shot(page, name);
   }
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   await h1(page, /저장 공간/);
-  await shot(page, 'backups', page.getByRole('region', { name: '백업' }));
+  await shot(page, 'backups', page.getByRole('region', { name: '백업' }).locator('.card').first());
   await page.goto('/admin/storage?fake=fast');
   await h1(page, /저장 공간/);
   await page.getByRole('radio', { name: '최근 모델만 남김' }).check();
@@ -468,7 +482,7 @@ test('프로젝트 설정의 맡은 확인과 두 사람 확인, 맡은 항목�
   await expect(claims.getByRole('row').nth(1)).toContainText('민수');
   const second = page.locator('details.adv').filter({ hasText: '두 사람 확인' });
   await second.locator('summary').click();
-  await shot(page, 'access-claims');
+  await shot(page, 'access-claims', claims);
 
   await page.goto('/?fake=fast&role=labeller');
   await expect(page.locator('.queue-row').first()).toBeVisible();
@@ -478,6 +492,7 @@ test('프로젝트 설정의 맡은 확인과 두 사람 확인, 맡은 항목�
     .getByRole('button', { name: /맡고 확인 시작/ })
     .click();
   await expect(page.locator('.claim-bar')).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 1040 });
   await shot(page, 'review-claimed');
   await page.getByRole('link', { name: '모두비전 오늘' }).click();
   await expect(page.locator('.queue-row').first()).toContainText('내가 맡음');
