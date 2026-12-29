@@ -22,7 +22,7 @@ import { overview } from '../messages.operation';
 import type { TaskKind, Verdict } from '../api/types';
 import { reviewFloor } from './segmentation';
 import { sameLabel } from './searchText';
-import { exactThreshold, thresholdPercent } from './thresholdText';
+import { exactThreshold, ruleLimit } from './thresholdText';
 
 /** 저장 응답이 밀려도 다음 사진을 볼 수 있게 작은 사진만 더 준비합니다.
  * 크기를 모르는 사진과 큰 사진은 두 장, 그 뒤 네 장은 각각 1백만 화소,
@@ -330,11 +330,12 @@ export function reviewReason({
   reasonCode,
   reasonMessage,
   fieldAssignment,
+  rejectSample,
   decision,
   needsReview,
   passHoldReason,
 }: InspectionRow) {
-  if (fieldAssignment?.percent === 100) {
+  if ((fieldAssignment ?? rejectSample)?.percent === 100) {
     if (reason === 'reject_sample') return evidence.audit.rejectAll;
     if (reason === 'audit_sample') return evidence.audit.all;
   }
@@ -496,8 +497,9 @@ export function previousDecisionLine(
 }
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
-export function decisionStatus(row: InspectionRow, who: string | null, sorting = false): string {
+export function decisionStatus(row: InspectionRow, by: string | null, sorting = false): string {
   if (row.handled) return M.handledStatus;
+  const who = by && row.viaAssistant ? M.viaAssistant(by) : by;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);
@@ -629,6 +631,10 @@ export const canOverride = (row: InspectionRow): boolean =>
   !isProcessingFailed(row) &&
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
+/** 모델이 불합격으로 판정했고 아직 사람이 확정하지 않은 사진 */
+export const isUnconfirmedReject = (row: InspectionRow): boolean =>
+  row.verdict === 'NG' && !row.handled && !asksDecision(row) && canOverride(row);
+
 export const canDecide = (row: InspectionRow): boolean =>
   asksDecision(row) || isCarried(row) || canOverride(row);
 
@@ -717,12 +723,17 @@ export function mergeRows(...lists: readonly (readonly InspectionRow[])[]): Insp
   return [...byId.values()];
 }
 
-/** counts.NG에는 ‘NG’라는 종류와 처리 불가 마감이 함께 들어갈 수 있다. */
+/** 종류 이름과 같은 칸에 담긴 처리 불가 마감과 사진 없는 처리 완료는 따로 센다. */
 export function sortingCounts(run: InspectionRun): [string, number][] {
   return Object.entries(run.counts)
     .map(([name, amount]): [string, number] => [
       name,
-      name === 'NG' ? amount - (run.closedFailureCount ?? 0) : amount,
+      amount -
+        (name === 'NG'
+          ? (run.closedFailureCount ?? 0)
+          : name === 'REVIEW'
+            ? (run.handledCount ?? 0)
+            : 0),
     ])
     .filter(([, amount]) => amount > 0);
 }
@@ -776,16 +787,19 @@ export const step = (index: number, delta: number, length: number): number =>
 /**
  * 다음 재검 대기 행의 위치 (현재 다음부터, 없으면 처음부터). 없으면 -1.
  * claimed: 이 화면에서 이미 확정을 눌러 서버에 기록하는 중인 번호 (목록이 다시 읽히기 전에도 건너뛴다).
+ * rejects: 불합격 사진을 확인하는 중이면 확정하지 않은 불합격 사진도 연다. 합격으로 처리한 사진은 열지 않는다.
  */
 export function nextPending(
   rows: readonly InspectionRow[],
   from: number,
   claimed: ReadonlySet<number> = new Set(),
+  rejects = false,
 ): number {
   for (let i = 1; i <= rows.length; i++) {
     const j = (from + i) % rows.length;
     const r = rows[j];
-    if (j !== from && r && asksDecision(r) && !claimed.has(r.id)) return j;
+    if (!r || j === from || claimed.has(r.id)) continue;
+    if (asksDecision(r) || (rejects && isUnconfirmedReject(r))) return j;
   }
   return -1;
 }
@@ -831,7 +845,7 @@ export function policyLines(
   lines.push(M.policyMode[run.mode]);
   if (run.mode === 'sorting') {
     const cutoff = p?.reviewThreshold ?? rowThreshold;
-    if (cutoff !== null) lines.push(M.policySorting(thresholdPercent(cutoff)));
+    if (cutoff !== null) lines.push(M.policySorting(`${ruleLimit(cutoff, '미만', true)}%`));
     if (run.trial) lines.push(M.sortingTrial);
     return { lines, recorded: !!p };
   }
@@ -849,12 +863,13 @@ export function policyLines(
     );
   const classification = task === 'goodbad' || task === 'kinds';
   if (classification) {
-    const review = thresholdPercent(p.reviewThreshold);
+    const review = `${ruleLimit(p.reviewThreshold, '미만', true)}%`;
     // 기준이 100%여도 양품 확신도가 정확히 100%인 사진이 있습니다. 보류 여부는 접수 기록을 따릅니다.
     const allHeld = p.reviewThreshold >= 1 && p.automaticPassSuspended !== false;
     lines.push(allHeld ? M.policyPassAll : M.policyPass(review));
     if (!trial && !allHeld && p.automaticPassSuspended) lines.push(M.policySuspended);
-    if (p.defectThreshold !== null) lines.push(M.policyDefect(thresholdPercent(p.defectThreshold)));
+    if (p.defectThreshold !== null)
+      lines.push(M.policyDefect(`${ruleLimit(p.defectThreshold, '미만', true)}%`));
     if (!trial && p.automaticRejectHeld)
       lines.push(run.modelSwitches?.length ? watchHistory.suspended : calibration.atStart);
     if (!trial && run.heldRejectReviewCount)
@@ -911,12 +926,14 @@ function thresholdLines(task: TaskKind, threshold: number, fail?: number | null)
       ...(typeof fail === 'number' && fail > threshold ? [M.policyAnomalyReview] : []),
     ];
   if (task === 'goodbad' || task === 'kinds') return [];
-  const high = thresholdPercent(threshold);
-  const low = thresholdPercent(reviewFloor(threshold));
+  const floor = reviewFloor(threshold);
+  const high = `${ruleLimit(threshold, '이상', true)}%`;
+  const from = ruleLimit(floor, '이상', true);
+  const to = ruleLimit(threshold, '미만', true);
   return [
     task === 'location' ? M.policyBox(high) : M.policyNg(high),
-    ...(low === high ? [] : [M.policyReview(low, high)]),
-    M.policyBelow(low),
+    ...(from < to ? [M.policyReview(`${from}%`, `${to}%`)] : []),
+    M.policyBelow(`${ruleLimit(floor, '미만', true)}%`),
   ];
 }
 

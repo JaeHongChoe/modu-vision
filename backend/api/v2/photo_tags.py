@@ -22,6 +22,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import Response
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -209,6 +210,8 @@ class PhotoFilter(OrganizeModel):
     checker: Optional[str] = Field(default=None, max_length=200)
     assignee: Optional[str] = Field(default=None, max_length=200)
     unassigned: bool = False
+    # A model: its defective test photos that are no independent evidence (``evidence_units``).
+    leftOut: Optional[str] = Field(default=None, max_length=128)
 
 
 WHOLE_PHOTO = ("classification", "anomaly")
@@ -268,6 +271,11 @@ def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tup
             clauses.append(("EXISTS (SELECT 1 FROM photo_assign w WHERE w.id=p.id AND w.person=?)", (f.assignee,)))
         if f.unassigned:
             clauses.append(("NOT EXISTS (SELECT 1 FROM photo_assign w WHERE w.id=p.id)", ()))
+    if f.leftOut:
+        from . import evidence_units
+        job = db.execute("SELECT body FROM jobs WHERE id=?", (f.leftOut,)).fetchone()
+        ids = evidence_units.left_out(photo_pages.metadata(db)[0], json.loads(job[0])) if job else []
+        clauses.append(("p.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)))
     if f.q and f.q.strip():
         name = store.search_text(f.q.strip().casefold())
         column = "p.filename" if name.isascii() else "search_nfc(p.filename)"
@@ -600,7 +608,28 @@ def select(db, selection: PhotoSelection, task: Optional[str] = None) -> int:
     return db.execute("SELECT count(*) FROM chosen").fetchone()[0]
 
 
+INFO_FIELDS = ("lot", "camera", "taken")
+
+
+def info_snapshot(db, proposed):
+    """Compare by photo, even when two values trade places or fall outside the displayed top values."""
+    digests = {key: hashlib.sha256() for key in INFO_FIELDS}
+    overwritten = 0
+    for pid, *values in db.execute("SELECT id,lot,camera,taken FROM chosen LEFT JOIN photo_info USING(id) ORDER BY id"):
+        different = False
+        for key, value in zip(INFO_FIELDS, values):
+            digests[key].update(json.dumps([pid, value]).encode())
+            if key in proposed and value is not None and value != proposed[key]:
+                different = True
+        overwritten += different
+    return dict(infoRevisions={k: d.hexdigest() for k, d in digests.items()}, overwritten=overwritten)
+
+
 class PhotoSelectionSummary(BaseModel):
+    assignmentCounts: dict[str, int] = {}
+    selectionRevision: Optional[str] = None
+    infoRevisions: dict[str, str] = {}
+    overwritten: int = 0
     photos: int
     tags: list[FacetCount]
     lots: list[FacetCount]
@@ -611,6 +640,7 @@ class PhotoSelectionSummary(BaseModel):
 
 class PhotoSelectionBody(OrganizeModel):
     selection: PhotoSelection
+    proposed: dict[Literal["lot", "camera", "taken"], Optional[str]] = {}
 
 
 @router.post("/photo-organize/summary", response_model=PhotoSelectionSummary, openapi_extra=policy("read", PhotoSelectionBody))
@@ -620,6 +650,13 @@ def photo_selection_summary(project_id: str, request: Request, body: PhotoSelect
     with photo_pages.connection(project) as db:
         ensure(db)
         n = select(db, body.selection, project.get("task"))
+        proposed = {k: parse_taken(v) if k == "taken" else clean_text(v, "LOT" if k == "lot" else "카메라")
+                    for k, v in body.proposed.items()}
+        snapshot = info_snapshot(db, proposed)
+        ensure_work(db)
+        snapshot["assignmentCounts"] = dict(db.execute(
+            "SELECT person,count(*) FROM photo_assign JOIN chosen USING(id) GROUP BY person"))
+        snapshot["selectionRevision"] = selection_revision(row[0] for row in db.execute("SELECT id FROM chosen ORDER BY id"))
         tags = db.execute(f"""SELECT min(t.tag), count(*) c FROM photo_tags t JOIN chosen USING(id)
                               GROUP BY t.folded ORDER BY c DESC, t.folded LIMIT {FACET_LIMIT}""").fetchall()
         values = {}
@@ -628,7 +665,7 @@ def photo_selection_summary(project_id: str, request: Request, body: PhotoSelect
                 WHERE i.{column} IS NOT NULL GROUP BY i.{column} COLLATE NOCASE ORDER BY c DESC LIMIT 50""").fetchall()
         present = db.execute("""SELECT count(i.lot), count(i.camera), count(i.taken), min(i.taken), max(i.taken)
                                 FROM photo_info i JOIN chosen USING(id)""").fetchone()
-    return dict(photos=n, tags=[dict(value=v, count=c) for v, c in tags],
+    return dict(photos=n, **snapshot, tags=[dict(value=v, count=c) for v, c in tags],
                 lots=[dict(value=v, count=c) for v, c in values["lot"]],
                 cameras=[dict(value=v, count=c) for v, c in values["camera"]],
                 taken=dict(first=present[3], last=present[4]),
@@ -642,6 +679,8 @@ class PhotoInfoField(OrganizeModel):
 
 
 class PhotoInfoChange(OrganizeModel):
+    expectedInfo: Optional[dict[str, str]] = None
+    expectedOverwritten: Optional[int] = Field(default=None, ge=0)
     selection: PhotoSelection
     addTags: list[str] = Field(default_factory=list, max_length=20)
     removeTags: list[str] = Field(default_factory=list, max_length=MAX_TAGS_PER_PHOTO)
@@ -697,11 +736,20 @@ def apply_photo_info(project_id: str, request: Request, body: PhotoInfoChange):
     who = actor_name(request)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
+        photo_pages.arrange(db, project)
         n = select(db, body.selection, project.get("task"))
         from . import photo_approval
         photo_approval.verify_selected(db, body)
         if not n:
             raise ApiV2Error(422, "no_photos", "조건에 맞는 사진이 없습니다.")
+        touched = {key: values.get(key) for key in INFO_FIELDS if getattr(body, key).mode != "keep"}
+        if touched and (body.expectedInfo is not None or body.expectedOverwritten is not None):
+            current = info_snapshot(db, touched)
+            if ((body.expectedInfo is not None and any(body.expectedInfo.get(k) != current["infoRevisions"][k]
+                                                      for k in touched))
+                    or (body.expectedOverwritten is not None and body.expectedOverwritten != current["overwritten"])):
+                raise ApiV2Error(409, "photo_info_changed", "촬영 정보가 바뀌었습니다. 현재 값을 다시 확인하십시오.",
+                                 details=current)
         for folded in removing:
             db.execute("DELETE FROM photo_tags WHERE folded=? AND id IN (SELECT id FROM chosen)", (folded,))
         add_tags(db, adding)
@@ -748,9 +796,12 @@ class PhotoInfoCsvProblem(BaseModel):
 
 
 class PhotoInfoCsvResult(BaseModel):
+    overwritten: int = 0
     applied: bool
     rows: int
     matched: int
+    matchedPhotos: int
+    previewToken: str
     columns: list[str]
     problems: list[PhotoInfoCsvProblem]
     problemCount: int
@@ -758,7 +809,7 @@ class PhotoInfoCsvResult(BaseModel):
 
 @router.post("/photo-organize/csv", response_model=PhotoInfoCsvResult, openapi_extra=policy("write", upload="file"))
 def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = File(...),
-                          apply: bool = Query(default=False)):
+                          apply: bool = Query(default=False), previewToken: str | None = Query(default=None)):
     """Read LOT, camera, capture time and tags per photo from a CSV (a header row names the columns). Rows are matched
     on the photo's file name. Without `apply` nothing is written; with it, only matched, valid rows are written."""
     project = readable(request)
@@ -783,6 +834,7 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
         raise ApiV2Error(422, "csv_header", "첫 줄에 '파일' 열과 LOT, 카메라, 촬영일, 태그 중 하나 이상의 열을 적으십시오.")
     who = actor_name(request)
     problems, rows, planned = [], 0, []
+    selected = {}
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
         names = {}
@@ -809,7 +861,32 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
             except ApiV2Error:
                 problems.append(dict(line=line, name=name[:200], reason="invalid_value"))
                 continue
-            planned.append((line, name, next(iter(ids)), change, tags))
+            pid = next(iter(ids))
+            if pid not in selected:
+                selected[pid] = {row[0] for row in db.execute("SELECT folded FROM photo_tags WHERE id=?", (pid,))}
+            existing = selected[pid]
+            additions = {}
+            for tag, folded in tags:
+                if folded not in existing:
+                    additions.setdefault(folded, tag)
+            if len(existing) + len(additions) > MAX_TAGS_PER_PHOTO:
+                problems.append(dict(line=line, name=name[:200], reason="too_many_tags"))
+                continue
+            existing.update(additions)
+            planned.append((line, name, pid, change, [(tag, key) for key, tag in additions.items()]))
+        before, overwritten = {}, set()
+        for _, _, pid, change, _ in planned:
+            previous = db.execute("SELECT lot,camera,taken FROM photo_info WHERE id=?", (pid,)).fetchone()
+            for key, old in zip(INFO_FIELDS, previous or (None, None, None)):
+                if change[key] is not None:
+                    before.setdefault(pid, {})[key] = old
+                    if old is not None and old != change[key]:
+                        overwritten.add(pid)
+        token = hashlib.sha256(json.dumps([project_id, planned, before, problems, list(columns)],
+                                          ensure_ascii=False).encode()).hexdigest()
+        if apply and previewToken != token:
+            raise ApiV2Error(409, "csv_preview_changed", "적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.",
+                             details=dict(matched=len(planned), overwritten=len(overwritten)))
         if apply:
             now = time.time()
             for line, name, pid, change, tags in planned:
@@ -826,7 +903,8 @@ def import_photo_info_csv(project_id: str, request: Request, file: UploadFile = 
             if crowded:
                 raise ApiV2Error(422, "too_many_tags",
                                  f"사진 한 장에는 태그를 {MAX_TAGS_PER_PHOTO}개까지 붙일 수 있습니다. CSV의 태그를 줄이십시오.")
-    return dict(applied=apply, rows=rows, matched=len(planned), columns=sorted(columns, key=columns.get),
+    return dict(applied=apply, rows=rows, matched=len(planned), matchedPhotos=len({p[2] for p in planned}),
+                previewToken=token, overwritten=len(overwritten), columns=sorted(columns, key=columns.get),
                 problems=problems[:50], problemCount=len(problems))
 
 
@@ -855,7 +933,7 @@ class DataSnapshotDiff(BaseModel):
     unchanged: int
 
 
-class DataSnapshot(BaseModel):
+class DataSnapshot(Receipt):
     id: str
     name: str
     note: Optional[str]
@@ -940,9 +1018,15 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
     if not name or CONTROL.search(name):
         raise ApiV2Error(422, "invalid_snapshot_name", "스냅샷 이름을 입력하십시오.")
     note = " ".join(body.note.split()) if body.note else None
-    sid = "s_" + uuid.uuid4().hex
+    from . import one_press
+    key = one_press.number(request, "snapshot")
+    sid = "s_" + (key[:32] if key else uuid.uuid4().hex)
     with store.project_lock(project), photo_pages.connection(project) as db:
         ensure(db)
+        if key and db.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone():
+            row = require_snapshot(db, sid)
+            one_press.check((row[1], row[2]), (name, note))
+            return dict(snapshot_view(row, request, compare(db, sid)), idempotentReplay=True)
         if db.execute("SELECT count(*) FROM snapshots").fetchone()[0] >= MAX_SNAPSHOTS:
             raise ApiV2Error(409, "too_many_snapshots",
                              f"스냅샷은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 스냅샷을 지우십시오.")
@@ -950,6 +1034,7 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
             raise ApiV2Error(409, "snapshot_name_taken", "같은 이름의 스냅샷이 있습니다. 다른 이름을 입력하십시오.")
         if not db.execute("SELECT 1 FROM photos LIMIT 1").fetchone():
             raise ApiV2Error(422, "no_photos", "사진이 없어 스냅샷을 만들 수 없습니다.")
+        photo_pages.arrange(db, project)
         from . import photo_approval
         photo_approval.verify(photo_approval.snapshot, db)
         db.execute(f"""INSERT INTO snapshot_photos SELECT ?, {SNAPSHOT_COLUMNS}

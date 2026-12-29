@@ -12,10 +12,11 @@ import pytest
 
 from backend import release_gate
 from backend.api.v2 import (
-    decision_reasons, decision_records, designation, drift_watch, field_evidence as evidence, inspection_region, live_copies as copies,
+    decision_reasons, decision_records, designation, drift_gate, drift_watch, field_evidence as evidence, inspection_region, live_copies as copies,
     model_binding, pass_stops, record_recovery, store,
 )
 from backend.api.v2.verdicts import LABEL
+from backend.tests import drift_seed
 from backend.tests.test_copy_folder_mark_2026_12_24 import again
 from backend.tests.test_crosscheck_allowed_folders_2026_12_20 import isolated, local  # noqa: F401
 from backend.tests.test_crosscheck_allowed_folders_round2_2026_12_22 import line, sorted_pass  # noqa: F401
@@ -129,7 +130,29 @@ def region(**changes):
 def the_hold_cannot_be_read(site):
     def broken(*args):
         raise OSError("the store of the hold cannot be read")
-    site.monkeypatch.setattr(drift_watch, "overlaps", broken)
+    site.monkeypatch.setattr(drift_watch, "closed_since_intake", broken)
+
+
+def no_look(site):
+    """The loop makes no look of its own, which would answer again or store what was found."""
+    site.monkeypatch.setattr(drift_watch, "tick", lambda *args, **more: None)
+
+
+def the_look_failed(site):
+    """For longer than a moment: in the first round of such a silence no file moves (``drift_watch.momentary``)."""
+    no_look(site)
+    site.monkeypatch.setitem(drift_watch._silent, drift_watch._folder_key(site.directory), 2)
+    drift_gate.fail(site.directory, drift_gate.number(site.directory), "model")
+
+
+def a_change_was_found(site):
+    no_look(site)
+    drift_seed.found(site.project)
+
+
+def the_input_is_not_confirmed_any_more(site):
+    """The suite gives every unconfirmed input its 200 photos (``conftest.drift_watch_already_satisfied``): here none came."""
+    site.monkeypatch.setattr(drift_watch, "unwatched", lambda *args, **more: drift_watch.COLLECTING)
 
 
 def a_miss_nobody_can_measure(site):
@@ -192,6 +215,10 @@ CASES = {
     inspection_region.CHANGED_REASON: (nothing, region()),
     inspection_region.UNREADABLE_REASON: (without_region_in_the_record, region()),
     evidence.DRIFT_HOLD: (nothing, lambda site: hold(site.project)),
+    drift_watch.NO_REFERENCE: (nothing, setting(**{drift_watch.REFERENCE: None})),
+    drift_watch.FAILED: (nothing, the_look_failed),
+    drift_watch.WRITING: (nothing, a_change_was_found),
+    drift_watch.COLLECTING: (nothing, the_input_is_not_confirmed_any_more),
     evidence.REENTRY_REASON: (judged_after_the_second_designation, the_new_sample_is_incomplete_again),
     model_binding.REASON: (nothing, lambda site: weights(site.project).write_bytes(b"other files")),
     model_binding.UNCONFIRMED: (nothing, lambda site: weights(site.project).unlink()),

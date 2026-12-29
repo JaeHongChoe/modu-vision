@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import {
   forwardRef,
   useCallback,
@@ -32,11 +33,12 @@ import {
   rasterToRgba,
   replay,
   sameAreas,
+  cloneRaster,
+  type MaskDrawing,
   type Raster,
 } from '../../domain/mask';
 import { segmentation as M } from '../../messages';
 import { labelEdit as L } from '../../messages.labeledit';
-import { isTyping } from './DetectionEditor';
 import { largestBrush, type MaskTool, type MaskTools } from './useMaskTools';
 
 /** 화면에서 이보다 짧게 끈 것은 누른 것으로 본다 (박스 편집기와 같다) */
@@ -45,6 +47,7 @@ const DRAG_PX = 3;
 export interface MaskCanvasHandle {
   /** 저장하지 않은 획 (서버의 지금 마스크 위에 더한다) */
   strokes: () => MaskStroke[];
+  snapshot: () => MaskDrawing | undefined;
   /** 지금 화면에 칠해진 영역의 수 (저장하지 않은 획 포함) */
   areas: () => number;
   /** 진행 중인 획과 닫지 않은 도형은 아직 저장할 수 없다. */
@@ -452,6 +455,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     ref,
     () => ({
       strokes: () => strokesNow.current,
+      snapshot: () =>
+        work.current
+          ? { raster: cloneRaster(work.current), classes: paletteRef.current }
+          : undefined,
       areas: () => (work.current ? countAreas(work.current) : 0),
       drawing: () => brush.current !== null || draft.length > 0,
       undo,
@@ -654,8 +661,8 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const outsideKey = useRef<(e: globalThis.KeyboardEvent) => void>(() => undefined);
   outsideKey.current = (e) => {
     const t = e.target;
-    if (e.defaultPrevented || e.repeat || e.altKey || isTyping(t)) return;
-    if (t instanceof Element && t.closest('.maskedit, [role="alertdialog"], [role="menu"]')) return;
+    if (e.defaultPrevented || e.repeat || e.altKey || editorKeysBlocked(t)) return;
+    if (t instanceof Element && t.closest('.maskedit')) return;
     const key = e.key.toLowerCase();
     if (e.key === 'Escape' && draft.length > 0) {
       e.preventDefault();
@@ -687,7 +694,7 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     // 도구·크기·표시를 누른 뒤에도 글자 키는 그대로 동작한다. 글자를 쓰는 칸에서만 멈춘다.
-    if (isTyping(target)) return;
+    if (editorKeysBlocked(target)) return;
     const onStage = target === stage.current;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();

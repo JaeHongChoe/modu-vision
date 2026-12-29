@@ -74,6 +74,7 @@ class SmallestDefect(BaseModel):
 
 
 class StatedDefect(BaseModel):
+    expectedPixels: int | None = None
     model_config = ConfigDict(extra="forbid")
     pixels: int | None = Field(ge=1, le=10_000, description="Pixels of the original photo. Null takes the size back.")
 
@@ -209,6 +210,9 @@ def state_smallest_defect(project_id: str, request: Request, body: StatedDefect)
         if not may_edit(state, request):
             raise ApiV2Error(403, "forbidden", "프로젝트 담당자만 찾아야 하는 가장 작은 불량의 크기를 정할 수 있습니다.")
         if body.pixels != state.get(KEY):
+            if "expectedPixels" in body.model_fields_set and body.expectedPixels != state.get(KEY):
+                raise ApiV2Error(409, "smallest_defect_changed", "최소 불량 크기가 바뀌었으니 현재 값을 다시 확인하십시오.",
+                                 details={"pixels": state.get(KEY)})
             access.audit(state, request, "smallest_defect_pixels", previous=state.get(KEY), current=body.pixels)
         if body.pixels is None:
             state.pop(KEY, None)

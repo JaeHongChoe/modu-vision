@@ -474,3 +474,43 @@ def test_a_training_being_published_does_not_replace_the_operating_model(judged,
             assert result["unchanged"] == 2 and not result["notCompared"] and not result["undesignated"]
         db.execute("delete from jobs where id='candidate'")
         assert upgrade_changes._missing_ids(project["folder"], kept) == {"작업": 1}
+
+
+@pytest.mark.parametrize("settings,reply,expected", [
+    ({}, "cuda:0", "cuda:0"),
+    ({"MODU_PATCH_ORT_DEVICE": "cuda:1"}, "cuda:1", "cuda:1"),
+    ({"MV_INSPECTION_DEVICE": "cpu"}, "cpu", "cpu"),
+    ({"MODU_PATCH_ORT_DEVICE": "cuda:1"}, "unusable", "cpu"),
+])
+def test_comparison_probes_service_settings_without_writing_live_record(tmp_path, monkeypatch, settings, reply, expected):
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    checkout = tmp_path / "checkout"
+    (checkout / "backend").mkdir(parents=True)
+    (checkout / "backend/inspection_device.py").touch()
+    live = tmp_path / "state/inspection-device.json"
+    live.parent.mkdir()
+    live.write_text("service")
+    for key in ("MODU_PATCH_ORT_DEVICE", "MV_INSPECTION_DEVICE"):
+        monkeypatch.delenv(key, raising=False)
+
+    def service_settings(root, names):
+        return {key: value for key, value in settings.items() if key in names}
+
+    seen = []
+
+    def probe(cmd, *, env, **kwargs):
+        seen.append({k: env[k] for k in ("MODU_PATCH_ORT_DEVICE", "MV_INSPECTION_DEVICE") if k in env})
+        out = Path(cmd[cmd.index("--data") + 1])
+        (out / "state").mkdir(exist_ok=True)
+        (out / "state/inspection-device.json").write_text("comparison")
+        return SimpleNamespace(returncode=0, stdout=reply + "\n")
+
+    monkeypatch.setitem(sys.modules, "service_environment", SimpleNamespace(service_settings=service_settings))
+    monkeypatch.setattr(comparison.subprocess, "run", probe)
+    found = comparison.environment(tmp_path, checkout)
+    assert seen == [settings]
+    assert found["MODU_PATCH_ORT_DEVICE"] == expected
+    assert live.read_text() == "service"

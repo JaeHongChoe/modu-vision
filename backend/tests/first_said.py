@@ -80,13 +80,21 @@ def read_all(app, api, base, queries, **names):
     for url, params in urls.items():
         answer = api.get(url, params=params)
         fields = body(answer)
+        if url.split("?")[0] == base + "/drift" and answer.status_code == 200:
+            assert datetime.fromisoformat(fields.pop(".generatedAt")).tzinfo
+        if url == base + "/operations-status" and answer.status_code == 200:
+            # The background disk scan may finish between reads.
+            kept = fields.pop(".afterUpgrade", None)
+            assert kept is None or kept.startswith("업데이트를 되돌린 뒤 남은")
         if url == base + "/disk-usage" and answer.status_code == 200:
             # Other writers may change free space between the second and third reads.
             free = fields.pop(".freeBytes")
             assert type(free) is int and free >= 0, free
         if url == base + "/evaluation-sheet-preview" and answer.status_code == 200:
-            # When the preview was worked out: kept until the settings change, which the third reading does.
-            assert datetime.fromisoformat(fields.pop(".selection.end")).tzinfo
+            # When the preview was worked out, and its number: kept until the settings change, which the third reading does.
+            for clock in (".selection.end", ".countedAt"):
+                assert datetime.fromisoformat(fields.pop(clock)).tzinfo
+            assert re.fullmatch("eval_[0-9a-f]{32}", fields.pop(".inputs.previewId"))
         found[url.replace(project, "PROJECT")] = dict(fields, status=answer.status_code, **{
             name: answer.headers.get(name) for name in ("content-disposition", "x-total-count")})
     return found

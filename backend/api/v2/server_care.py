@@ -15,6 +15,7 @@ import time
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel, Field
 
 from backend import backup_drill, backup_schedule, server_settings, upgrade_readiness
@@ -97,6 +98,8 @@ class StartBackup(BaseModel):
 
 
 class KeepChange(BaseModel):
+    expectedCount: int | None = Field(default=None, strict=True)
+    expectedCountSource: Literal["saved", "environment"] | None = None
     password: str = Password
     # None returns to the value of the service environment.
     count: int | None = Field(ge=1, le=9999, strict=True)
@@ -129,6 +132,8 @@ class CopyRetention(BaseModel):
 
 
 class CopyRetentionChange(BaseModel):
+    expectedDays: int | None = Field(default=None, strict=True)
+    expectedDaysSource: Literal["saved", "environment"] | None = None
     password: str = Password
     days: int | None = Field(ge=0, le=36500, strict=True)
     # Copies that are already there. It has to be answered whenever there are some; an answer of yes names how many
@@ -168,7 +173,7 @@ class UpgradeCommands(BaseModel):
     bundleCheck: str
 
 
-class UpgradeReadiness(BaseModel):
+class UpgradeReadiness(Receipt):
     # False: installed from an offline bundle. deploy/upgrade needs a git checkout.
     checkout: bool
     folder: str
@@ -420,13 +425,18 @@ def start_backup(request: Request, body: StartBackup) -> BackupControls:
 @router.put("/server/backups/keep", openapi_extra=policy("direct", KeepChange, role="admin"))
 def set_backup_keep(request: Request, body: KeepChange) -> BackupControls:
     action, root = _Action(request, "server.backup.keep", body.password), data_root(request)
-    schedule = backup_schedule.read(root)
-    if not schedule.ours:
-        block = {"unknown": "schedule_unknown", "missing": "no_schedule", "other": "other_installation"}[schedule.state]
-        action.refuse(409, block, "이 서버의 예약 백업을 확인할 수 없어 보관 개수를 바꾸지 않았습니다.")
-    before = keep_setting(root, schedule)
-    server_settings.save(root, backup_schedule.KEEP, body.count, action.username)
-    action.record(previous=before.count, count=keep_setting(root, schedule).count, saved=body.count is not None)
+    with server_settings.backup_lock:
+        schedule = backup_schedule.read(root)
+        if not schedule.ours:
+            block = {"unknown": "schedule_unknown", "missing": "no_schedule", "other": "other_installation"}[schedule.state]
+            action.refuse(409, block, "이 서버의 예약 백업을 확인할 수 없어 보관 개수를 바꾸지 않았습니다.")
+        before = keep_setting(root, schedule)
+        if (("expectedCount" in body.model_fields_set and body.expectedCount != before.count)
+                or ("expectedCountSource" in body.model_fields_set and body.expectedCountSource != before.source)):
+            raise ApiV2Error(409, "backup_keep_changed", "백업 보관 설정이 바뀌었으므로 현재 개수를 다시 확인하십시오.",
+                             details=dict(count=before.count, source=before.source))
+        server_settings.save(root, backup_schedule.KEEP, body.count, action.username)
+        action.record(previous=before.count, count=keep_setting(root, schedule).count, saved=body.count is not None)
     return backup_controls(request)
 
 
@@ -506,26 +516,32 @@ def copy_retention(request: Request) -> CopyRetention:
 @router.put("/server/copy-retention", openapi_extra=policy("direct", CopyRetentionChange, role="admin"))
 def set_copy_retention(request: Request, body: CopyRetentionChange) -> CopyRetention:
     action, root = _Action(request, "server.copy_retention", body.password), data_root(request)
-    before, rule = _retention_setting(root), inspection_retention.rule(root)
-    days = body.days
-    if days is None:
-        if before.environmentDays is None:
-            action.refuse(409, "environment_invalid", before.error or "서비스 환경의 보관 기한을 확인하십시오.")
-        days = before.environmentDays
-    if days and os.name != "posix":
-        action.refuse(409, "copy_retention_unavailable", "검사 사본 자동 삭제는 Linux 서버에서만 지원합니다.")
-    # A period that stays as it is keeps the copies it covers. Any other one covers what is written from now on.
-    same = days == before.days and rule.after != math.inf
-    scope = dict(after=rule.after, included=rule.included, answeredAt=rule.answered) if same else dict(after=time.time())
-    if days:
-        scope = _earlier_copies(request, action, body, rule, same) or scope
-    if body.days is None and days:
-        # Before the saved period goes: a stop in between leaves that one in force.
-        server_settings.save(root, inspection_retention.ENVIRONMENT, days, action.username, **scope)
-    server_settings.save(root, inspection_retention.SETTING, body.days, action.username, **(scope if body.days else {}))
-    server_settings.save(root, inspection_retention.CONFIRM, None, action.username)  # last: until here nothing is deleted
-    action.record(previous=before.days, days=days, saved=body.days is not None,
-                  **(dict(includedCopies=scope.get("included")) if days else {}))
+    with server_settings.retention_lock:
+        before = _retention_setting(root)
+        if (("expectedDays" in body.model_fields_set and body.expectedDays != before.days)
+                or ("expectedDaysSource" in body.model_fields_set and body.expectedDaysSource != before.source)):
+            raise ApiV2Error(409, "copy_retention_changed", "사본 보관 설정이 바뀌었으므로 현재 기한을 다시 확인하십시오.",
+                             details=dict(days=before.days, source=before.source))
+        rule = inspection_retention.rule(root)
+        days = body.days
+        if days is None:
+            if before.environmentDays is None:
+                action.refuse(409, "environment_invalid", before.error or "서비스 환경의 보관 기한을 확인하십시오.")
+            days = before.environmentDays
+        if days and os.name != "posix":
+            action.refuse(409, "copy_retention_unavailable", "검사 사본 자동 삭제는 Linux 서버에서만 지원합니다.")
+        # A period that stays as it is keeps the copies it covers. Any other one covers what is written from now on.
+        same = days == before.days and rule.after != math.inf
+        scope = dict(after=rule.after, included=rule.included, answeredAt=rule.answered) if same else dict(after=time.time())
+        if days:
+            scope = _earlier_copies(request, action, body, rule, same) or scope
+        if body.days is None and days:
+            # Before the saved period goes: a stop in between leaves that one in force.
+            server_settings.save(root, inspection_retention.ENVIRONMENT, days, action.username, **scope)
+        server_settings.save(root, inspection_retention.SETTING, body.days, action.username, **(scope if body.days else {}))
+        server_settings.save(root, inspection_retention.CONFIRM, None, action.username)  # last: until here nothing is deleted
+        action.record(previous=before.days, days=days, saved=body.days is not None,
+                      **(dict(includedCopies=scope.get("included")) if days else {}))
     inspection_retention.check_now(request.app)
     return copy_retention_view(request, root)
 
@@ -614,9 +630,15 @@ def server_upgrade_readiness(request: Request) -> UpgradeReadiness:
 def check_upgrade_readiness(request: Request) -> UpgradeReadiness:
     action = _Action(request, "server.upgrade.check")
     revision = os.environ.get("MV_RUNNING_REVISION") or upgrade_readiness.source()[1]
-    thread = _check(request.app).start(action.username, revision)
-    if thread is None:
-        action.refuse(409, "check_running", "업그레이드 사전 점검이 이미 진행 중입니다.")
-    _background(request.app, thread)
-    action.record(revision=revision)
+    from . import one_press
+    number = one_press.number(request, "upgrade-check")
+    with one_press.admission(number):
+        check = _check(request.app)
+        if number and (check.record() or {}).get("requestDigest") == number:
+            return server_upgrade_readiness(request).model_copy(update={"idempotentReplay": True})
+        thread = check.start(action.username, revision, **({"request_digest": number} if number else {}))
+        if thread is None:
+            action.refuse(409, "check_running", "업그레이드 사전 점검이 이미 진행 중입니다.")
+        _background(request.app, thread)
+        action.record(revision=revision)
     return server_upgrade_readiness(request)

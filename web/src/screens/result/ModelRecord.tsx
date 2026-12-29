@@ -134,7 +134,7 @@ export function TrainingHistoryNote({
 
 /**
  * 모델의 학습 자료 기록 한 줄: 숫자가 학습 때 고정한 자료의 값이라는 것, 그 뒤 바뀐 사진 수와 그 결과(다음 학습부터 반영),
- * 그리고 `현재 이름표로 다시 평가`와 그 기록. 결과 화면(사용하는 모델)과 모델 목록(펼친 행)이 같은 것을 쓴다.
+ * 그리고 `현재 기준으로 다시 평가`와 그 기록. 결과 화면(사용하는 모델)과 모델 목록(펼친 행)이 같은 것을 쓴다.
  */
 export function ModelRecord({
   projectId,
@@ -207,7 +207,7 @@ export function ModelRecord({
           </LinkButton>
           {run.isPending && (
             <span className="small muted" role="status">
-              {stageText(run.stage, '')}
+              {run.checking ?? stageText(run.stage, '')}
             </span>
           )}
           {run.isSuccess && !run.isPending && (

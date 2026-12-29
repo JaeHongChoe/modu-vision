@@ -119,6 +119,8 @@ export interface AdvancedOptions {
 
 /** 저장된 평가 기록의 요약. 시험을 새로 하지 않고 읽은 값이라 없는 항목은 null이다. */
 export interface MetricSummary {
+  earlierMissed?: number | null;
+  earlierMissedLocations?: number | null;
   total: number | null;
   correct?: number | null;
   failed?: number | null;
@@ -280,6 +282,7 @@ export interface SearchCandidate {
   failure?: TrainingFailure | null;
   /** 학습 중인 후보의 진행 (기존 학습 작업의 단계·회차) */
   progress?: {
+    engineStage?: string | null;
     state: string;
     stage: string;
     waitReason?: string | null;
@@ -376,7 +379,7 @@ export interface CandidateEstimate {
 export interface AutomaticEstimate {
   estimatedSeconds: number | null;
   /** automaticRuns: 더한 후보의 수 */
-  basis: { automaticRuns: number } | null;
+  basis: { automaticRuns: number; shortest: number; longest: number } | null;
 }
 
 export type { ModelDescription as ModelDescriptionPatch } from './generated';

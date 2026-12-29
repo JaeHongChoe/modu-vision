@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useQueryClient, type QueryFilters } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
+import { SharedReadCode } from './sharedReadCode';
 import { common } from '../messages';
 import { ApiError, useCanAdminister } from '../api';
 import { spaceWarning, storageWarning, type ActionProblem } from '../api/storageWarning';
@@ -172,6 +173,13 @@ export function ReadFailure({
 }) {
   if (notOffered(error)) return <NotOffered error={error} />;
   const warning = storageWarning(error);
+  const shared = useContext(SharedReadCode);
+  if (shared && shared(error))
+    return (
+      <p className="small muted" role="status">
+        {message}
+      </p>
+    );
   if (standalone && warning)
     return (
       <StorageProblem

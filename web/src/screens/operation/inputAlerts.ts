@@ -74,7 +74,9 @@ export function inputAlerts(
       ? [
           {
             key: kind + row.id,
-            resume: row.canResume ? { id: row.id, line: kind === A.line } : undefined,
+            resume: row.canResume
+              ? { id: row.id, line: kind === A.line, number: row.stopNumber ?? 0 }
+              : undefined,
             source,
             soloMonitor,
             text: `${source} · ${issues.join(' ')}`,
@@ -94,7 +96,16 @@ export function inputAlerts(
           }))
         : issue === 'copies_not_written'
           ? []
-          : [{ key: issue as string, text: A.storage[issue] }]
+          : [
+              {
+                key: issue as string,
+                text:
+                  A.storage[issue] +
+                  (issue === 'low_disk_space' && status.afterUpgrade
+                    ? ' ' + status.afterUpgrade
+                    : ''),
+              },
+            ]
       ).map((row) => ({ ...row, source: undefined, soloMonitor: false, resume: undefined })),
     ),
   ];

@@ -163,12 +163,14 @@ function Body({
           <div role="status" aria-live="polite" className="stack">
             <h2 className="h3">{X.running.title(runtimeName(view.running.runtime))}</h2>
             <ProgressBar
-              value={view.running.total ? (view.running.done ?? 0) / view.running.total : 0}
-              label={X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
+              value={
+                view.running.total && view.running.done != null
+                  ? view.running.done / view.running.total
+                  : null
+              }
+              label={X.running.progress(view.running.done, view.running.total)}
             />
-            <p className="small">
-              {X.running.progress(view.running.done ?? 0, view.running.total ?? 0)}
-            </p>
+            <p className="small">{X.running.progress(view.running.done, view.running.total)}</p>
             <p className="small muted">{X.running.note}</p>
           </div>
           {canCheck && (
@@ -215,7 +217,10 @@ function Body({
                   {X.runtimes.name.reference}
                   <span className="accel-sub">{X.runtimes.kind.reference}</span>
                 </th>
-                <td>{X.device(view.referenceDevice)}</td>
+                <td>
+                  {view.inspection?.since && '시작 설정 · '}
+                  {X.device(view.referenceDevice)}
+                </td>
                 <td>
                   <span className="pill quiet">{X.runtimes.referenceState}</span>
                 </td>
@@ -344,7 +349,7 @@ function Current({
 }) {
   // 다른 화면과 같은 이름으로 사람을 적는다 (단일 사용자 구성의 내부 계정 이름을 그대로 보이지 않는다)
   const person = usePersonName();
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<AccelerationView['earlierApproval']>(null);
   const release = useReleaseAcceleration(projectId, modelId);
   const earlier = view.earlierApproval;
   return (
@@ -357,7 +362,10 @@ function Current({
       </div>
       <p>
         <b>{X.runtimes.name.reference}</b>
-        <span className="muted"> · {X.device(view.referenceDevice)}</span>
+        <span className="muted">
+          {' · '}
+          {view.inspection?.since ? 'CPU' : X.device(view.referenceDevice)}
+        </span>
         <br />
         {X.current.referenceBody}
       </p>
@@ -386,7 +394,7 @@ function Current({
       )}
       {earlier && canManage && (
         <div>
-          <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(true)}>
+          <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(earlier)}>
             {X.current.release}
           </Button>
         </div>
@@ -397,13 +405,15 @@ function Current({
         </p>
       )}
       <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
+        open={!!confirm}
+        onOpenChange={(open) => !open && setConfirm(null)}
         title={X.current.releaseTitle}
         body={X.current.releaseBody}
         keepLabel={X.current.keep}
         confirmLabel={X.current.releaseConfirm}
-        onConfirm={() => release.mutate(undefined)}
+        onConfirm={() => {
+          if (confirm) release.mutate(confirm);
+        }}
       />
     </Card>
   );

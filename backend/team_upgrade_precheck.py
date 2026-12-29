@@ -37,7 +37,7 @@ def readable_review(text):
 def weight_approved(cache, digest):
     path = cache / f"{digest}.approval.json"
     try:
-        receipt = json.loads(path.read_text(encoding="utf-8")) if not path.is_symlink() else {}
+        receipt = json.loads(path.read_text(encoding="utf-8")) if path.is_file() and not path.is_symlink() else {}
         note = receipt.get("licenceNote")
         return receipt.get("sha256") == digest and readable_review(note)
     except (OSError, ValueError, AttributeError):
@@ -48,7 +48,7 @@ def records_unapproved_weights(project_dir, model_id, cache, *, metadata=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", model_id):
         return True
     model = project_dir / "models" / model_id / "model_meta.json"
-    if model.is_symlink() or model.parent.is_symlink():
+    if model.is_symlink() or model.parent.is_symlink() or metadata is None and not model.is_file():
         return True
     try:
         if metadata is None:  # The standalone upgrade check runs without the API.
@@ -83,7 +83,7 @@ def affected(data, cache, *, normal_checks=None, unread=None):
         if not legacy.is_file():
             continue
         manifest = directory / "project.json"
-        if manifest.is_symlink():
+        if manifest.is_symlink() or manifest.exists() and not manifest.is_file():   # a pipe would be read for ever
             continue
         try:
             project = json.loads(manifest.read_text(encoding="utf-8"))
@@ -640,8 +640,10 @@ def closed_registrations(data):
         return  # An unreadable registry is reported by the server itself, never guessed at here.
     allowed = fixed + [path for path in added if not any(other.is_relative_to(path) for other in fixed)]
     for name, *paths in rows:
-        if any(path and not any(Path(path).is_relative_to(root) for root in allowed) for path in paths):
-            yield name
+        outside = [path for path in paths if path and not any(Path(path).is_relative_to(root) for root in allowed)]
+        if outside:
+            shown = ", ".join(path if one_line(path) else ascii(path) for path in outside)
+            yield f"{name} ({shown})"
 
 
 def signing_certificate(data):
@@ -651,9 +653,10 @@ def signing_certificate(data):
         from cryptography import x509
         certificate = x509.load_pem_x509_certificate((data / "tls/server.crt").read_bytes())
         names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        names = [str(name.value) for name in names if isinstance(name, (x509.DNSName, x509.IPAddress))]
         return (certificate.subject == certificate.issuer
                 and certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
-                and [str(name.value) for name in names][-2:] == ["localhost", "127.0.0.1"])
+                and len(names) >= 3 and names[-2:] == ["localhost", "127.0.0.1"])
     except Exception:
         return False
 

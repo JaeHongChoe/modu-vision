@@ -20,6 +20,10 @@ for a person (``lying``, ``wait_for_a_person``), once for each folder. The first
 are set by the machine that holds the folder, so no clock is compared with another. A file that was copied, renamed or changed
 there later counts as new, and a photo that is uploaded or sent by the line lies in no folder.
 
+A copy in a pass folder says pass as well. So every copy of such a record goes where a re-check goes, by the same question
+(``holds_copy``), but for the files that lay in a pass folder when the backup was made and have not left it since
+(``follow_copies``). The pages go on showing the verdict.
+
 Beside the marks stands the lowest revision that a new notice gets (``floor``): the clock of this server can be behind the
 one the original server numbered its last notices with."""
 from __future__ import annotations
@@ -30,12 +34,17 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from backend.restore_notices import mark as mark, schema as schema
+from backend.restore_notices import count_on as count_on, follow_copies as follow_copies, mark as mark, schema as schema
 from . import history_entries, record_recovery, verdicts
 
 HELD = "restored_pass_held"   # in the delivery record, and the reason in the overview
 MESSAGE = ("복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 {:,}건이 합격이나 분류 결과로 읽히지만 통보를 보류했습니다. "
            "백업 뒤에 원래 서버가 이 부품을 불합격이나 다른 종류로 통보했을 수 있습니다. 사진을 사람이 다시 판정하면 그 판정을 통보합니다.")
+# The same in a project without an address: nothing is told there, and the copies are what is held.
+WITHOUT_ADDRESS = (
+    "복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 {:,}건이 합격이나 분류 결과로 읽히지만 확인을 기다립니다. "
+    "이 프로젝트에는 통보 주소가 없어 판정을 통보하지 않으며, 이 사진을 판정별로 복사하면 재검 폴더에 넣습니다. "
+    "백업 뒤에 원래 서버에서 이 부품을 불합격이나 다른 종류로 판정했을 수 있습니다. 사진을 사람이 다시 판정하면 합격의 사본은 그 판정을 따릅니다. 분류 결과는 판정한 뒤 다시 복사하십시오.")
 SHOWN = 20
 
 
@@ -46,7 +55,7 @@ class RestoredPass(BaseModel):
 
 
 class RestoredPasses(BaseModel):
-    """복원 전의 사진과 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 가운데 합격이나 분류 결과로 읽히지만 통보를 보류한 것. 사람이 다시 판정하면 목록에서 빠진다."""
+    """복원 전의 사진과 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 가운데 합격이나 분류 결과로 읽히지만 통보나 판정별 사본을 보류한 것. 사람이 다시 판정하면 목록에서 빠진다."""
     count: int
     reason: Literal["restored_pass_held"] = "restored_pass_held"
     message: str
@@ -148,6 +157,19 @@ def waits(db, identifier, body):
     return not _decided(record_recovery.readable(body) or {}) - {tuple(word) for word in json.loads(row[0])}
 
 
+def holds_copy(db, identifier, snapshot=None):
+    """Does a copy of this record's pass stay out of the folder of that verdict? The rule of the notices (``waits``), for
+    every copy that follows a verdict (``copy_verdict``, ``live_copies.verdict_now``): a machine that reads the folder is told
+    a pass by the file. ``snapshot``: the file that is there already, as ``mes.copy_files`` names it (None: one that is about
+    to be made). One that lay in a pass folder when the backup was made stays: nobody has to judge the passes of years again
+    because of a restore. Once it has left that folder on this server it is a copy like any other. No page and no count asks this: the photo keeps the verdict it shows."""
+    if not marked(db, identifier) or snapshot is not None and db.execute(
+            "select 1 from mes.restored_copies where id=? and snapshot=?", (identifier, snapshot)).fetchone():
+        return False
+    row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+    return waits(db, identifier, row and row[0])
+
+
 def marked(db, identifier):
     return db.execute("select 1 from mes.restored_records where id=?", (identifier,)).fetchone() is not None
 
@@ -179,11 +201,10 @@ def let_go(db, identifier):
 
 
 def listed(db):
-    """For the operation overview, or None. Without a receiver there is nothing to hold back."""
-    if not db.execute("select 1 from mes.hook").fetchone():
-        return None
+    """For the operation overview, or None."""
+    message = MESSAGE if db.execute("select 1 from mes.hook").fetchone() else WITHOUT_ADDRESS
     count, = db.execute("select count(*) from mes.restored_records where held=1").fetchone()
-    return dict(count=count, message=MESSAGE.format(count), items=[
+    return dict(count=count, message=message.format(count), items=[
         dict(decisionId=identifier, name=name if isinstance(name, str) else None, line=source == "api")
         for identifier, name, source in db.execute(
             """select r.id,json_extract(case when json_valid(d.body) then d.body end,'$.name'),

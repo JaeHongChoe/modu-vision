@@ -37,6 +37,7 @@ _running = {}
 
 
 class EnhancementSetting(Strict):
+    expectedRecipe: ResolvedEnhancementRecipe | None = None
     recipe: EnhancementRecipe | None
 
 
@@ -156,6 +157,10 @@ def set_recipe(project_id: str, request: Request, body: EnhancementSetting):
         if spec and spec["scale"] != 1 and project["task"] != "classification":
             raise ApiV2Error(422, "enhancement_geometry", "검출과 분할의 전처리는 원본 크기를 유지해야 합니다.")
         if spec != state.get("enhancementRecipe"):
+            expected = body.expectedRecipe.model_dump(exclude_none=True) if body.expectedRecipe else None
+            if "expectedRecipe" in body.model_fields_set and expected != state.get("enhancementRecipe"):
+                raise ApiV2Error(409, "enhancement_recipe_changed", "전처리가 바뀌었으니 현재 설정을 다시 확인하십시오.",
+                                 details={"recipe": state.get("enhancementRecipe")})
             from .designation import _actor
             store.criterion_event(state, "enhancement", _actor(request))
         state["enhancementRecipe"] = spec
@@ -391,6 +396,14 @@ def train_worker(project, model, rows, opts, python, stop):
 
 
 def submit(request, project, opts):
+    from . import one_press
+    return one_press.project_job(
+        request, project, "restoration", opts.model_dump(mode="json"),
+        lambda fields: _start_restoration(request, project, opts, fields),
+        lambda jid, entry: routes._job_view(request, project, jid, entry))
+
+
+def _start_restoration(request, project, opts, fields):
     from .lifecycle import check_space
     python = engine()
     if not python:
@@ -423,7 +436,7 @@ def submit(request, project, opts):
 
         with thread_slot() as wrap, photo_pages.connection(project) as db:
             return training_preparation.dispatch(request,project,db,model,prepare,wrap=wrap,
-                                                 enhancementFit=True,epochs=opts.epochs,epoch=0)
+                                                 enhancementFit=True,epochs=opts.epochs,epoch=0, **fields)
 
 
 @router.post(BASE + "/enhancement/training", status_code=202, responses=json_response(JobResponse, 202),

@@ -20,16 +20,29 @@ const cleanup = (at?: string) => (at === undefined ? '' : `?cleanupOf=${enc(at)}
 
 export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
   return {
+    removalSummary: (p) => http.get(`${base(p)}/removal-holds?includeProject=true`),
     removalHolds: (p, run) =>
       http.get<RejectHolds | null>(`${base(p)}/removal-holds${run ? `?run=${enc(run)}` : ''}`),
-    deleteModel: (p, m, at) =>
-      http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${cleanup(at)}`),
+    deleteModel: (p, m, at, seen) => {
+      const query =
+        seen && !at
+          ? '?' +
+            new URLSearchParams({
+              expectedName: seen.name ?? '',
+              expectedNote: seen.note ?? '',
+            })
+          : cleanup(at);
+      return http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${query}`);
+    },
     getInspectionArchive: (p, r) =>
       http.get<InspectionArchive>(`${base(p)}/inspections/${enc(r)}/archive`),
     archiveInspection: (p, r) =>
       http.post<InspectionArchive>(`${base(p)}/inspections/${enc(r)}/archive`),
-    deleteInspection: (p, r, at) =>
-      http.delete<InspectionArchive>(`${base(p)}/inspections/${enc(r)}${cleanup(at)}`),
+    deleteInspection: (p, r, at, count) =>
+      http.delete<InspectionArchive>(
+        `${base(p)}/inspections/${enc(r)}` +
+          (at !== undefined || count === undefined ? cleanup(at) : `?expectedReviewCount=${count}`),
+      ),
     getProjectDisk: (p) => http.get<DiskReport>(`${base(p)}/disk-usage`),
     getServerDisk: () =>
       http.get<Awaited<ReturnType<LifecycleApi['getServerDisk']>>>('/server/disk-usage'),
@@ -52,7 +65,8 @@ export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
       }),
 
     startReport: (p, target) =>
-      http.post<ReportJob>(
+      http.create<ReportJob>(
+        '보고서 만들기가',
         target.kind === 'model'
           ? `${base(p)}/models/${enc(target.modelId)}/reports`
           : target.kind === 'evaluation'

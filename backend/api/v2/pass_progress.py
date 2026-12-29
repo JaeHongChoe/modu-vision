@@ -151,7 +151,9 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     if certified.get("reason") in ("validation_only", "other_criterion", "no_evaluation"):
         facts = None
     compared = (facts or {}).get("defects") or 0
-    rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo"))
+    units = (facts or {}).get("units")
+    rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo")
+                if units is None else count("stored_defects", designation.minimum_defects(state), units, "part"))
     # No defect photo was compared: zero misses would be a claim nobody measured.
     rows.append(count("stored_missed", 0, facts.get("missed") if compared else None, "photo", limit=True))
     for key, name in (("stored_misclassified", "misclassifiedDefects"), ("stored_locations", "missedLocations")):
@@ -186,7 +188,8 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     if not active and designation.would_reenter(state, model_id):
         rows.append(count("reentry_defects", needed(0, 0, target), 0, "part", reason=field_evidence.REENTRY_REASON))
     if active:
-        rows.append(fact("drift", field_evidence.DRIFT_HOLD if drift_watch.held(state, model_id) else None))
+        rows.append(fact("drift", field_evidence.DRIFT_HOLD if drift_watch.held(state, model_id) else
+                         drift_watch.unwatched(state, model_id, drift_watch.ANY_INPUT)))
     if held and all(row["state"] == "met" for row in rows):
         rows.append(fact("other", applied.get("fieldReason") or gate.get("reason") or "unknown"))
     return rows, target, missed

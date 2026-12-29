@@ -89,7 +89,7 @@ def preview(project, percent):
     from . import inspection
 
     state = store.metadata(project)[0]
-    raised = dict(state, secondCheckPercent=percent)
+    raised = store.copied(state, secondCheckPercent=percent)
     found = dict(waiting=0, fallen=0, ended=0, standing=0, deleted=0, passFolder=0, copies=0, lineAnswers=0, notices=0)
     if review_claims.percent(raised) == review_claims.percent(state):
         return found
@@ -123,7 +123,7 @@ def _follow(project, actor):
 
     state = store.metadata(project)[0]
     intent = state.get(FOLLOW)
-    every = dict(state, secondCheckPercent=review_claims.ON)   # whose verdict the setting decides
+    every = state.extended(secondCheckPercent=review_claims.ON)   # whose verdict the setting decides
     reason = REASON if review_claims.checking(state) else OFF
     actor = actor or (intent or {}).get("actor") or "server"
     moved = unread = 0

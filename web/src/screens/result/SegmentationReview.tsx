@@ -1,3 +1,5 @@
+import { segmentationBasis } from '../../domain/resultBasis';
+import { useResultBasis } from './useResultBasis';
 import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { REGION_MATCH_IOU } from '../../api/generated';
 import { JudgeError } from './JudgeError';
@@ -36,9 +38,11 @@ import { useToast } from '../../components/Toast';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
 import {
+  countedAt,
   groupSegmentationPhotos,
   hasDetectedRegion,
   independentCounts,
+  missedAreas,
   validationGoodOnly,
   percent,
   segmentationPreview,
@@ -46,7 +50,7 @@ import {
   suspensionOf,
   type SegmentationGroup,
 } from '../../domain/segmentation';
-import { scorePercentText, thresholdPercent } from '../../domain/thresholdText';
+import { ruleLimit, scorePercentText, thresholdPercent } from '../../domain/thresholdText';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { TASKS } from '../../domain/tasks';
 import { app, common, result, segResult as M, server, verdictWord } from '../../messages';
@@ -72,7 +76,7 @@ const tone = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' } as const;
 /** 4. 확인하고 쓰기 — 영역 분할. 요약 → 자동 합격 보류 → 사진(놓친 불량 먼저) → 기준·새 사진 판정 */
 export function SegmentationReview({
   project,
-  facts,
+  facts: recorded,
   evidence,
   partial,
 }: {
@@ -84,6 +88,10 @@ export function SegmentationReview({
 }) {
   usePageTitle(app.steps.result, project.name);
   const pinned = useNamedModel();
+  const facts = useMemo(
+    () => countedAt(recorded, project.reviewThreshold ?? recorded.threshold),
+    [recorded, project.reviewThreshold],
+  );
   const dataset = useDataset(project.id, undefined, !facts.manifestDigest);
   const classes = useMemo(
     () =>
@@ -116,9 +124,24 @@ export function SegmentationReview({
         ? facts.validationRecall.object.total - facts.validationRecall.object.hit
         : independentCounts(facts.photos).missedDefects
       : facts.evaluationFacts?.missed;
+  const split =
+    reading?.split ??
+    facts.evaluationFacts?.split ??
+    (facts.photos.some((p) => p.split === 'test') ? 'test' : 'val');
+  const basis = useResultBasis(
+    project,
+    segmentationBasis(
+      split,
+      facts.evaluationFacts?.split === split ? facts.evaluationFacts.total : undefined,
+      facts.photos.filter((p) => p.split === split).length,
+      reading?.photo?.total,
+      split === 'val' ? facts.recallFirstSorting?.good : undefined,
+    ),
+  );
   return (
     <section className="screen anomaly-review segmentation-review">
       <SegmentationSummary
+        basis={basis}
         project={project}
         facts={facts}
         partial={partial}
@@ -174,9 +197,9 @@ export function SegmentationReview({
           {!pinned && (
             <div className="s4-side">
               <PolicyCard
-                key={`${facts.modelId}:${facts.threshold}`}
+                key={`${recorded.modelId}:${recorded.threshold}`}
                 project={project}
-                facts={facts}
+                facts={recorded}
               />
               <Judge project={project} classes={classes} blocked={forbidden} />
             </div>
@@ -209,7 +232,8 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
   const cohort = (split: 'val' | 'test') => {
     const photos = facts.photos.filter((p) => p.split === split);
     const defects = photos.filter((p) => p.defective);
-    const perClass: Record<string, { found: number; missed: number; false: number }> = {};
+    const perClass: Record<string, { found: number; missed: number; false: number }> =
+      Object.create(null);
     for (const photo of photos)
       for (const [cls, c] of Object.entries(photo.perClass)) {
         const sum = (perClass[cls] ??= { found: 0, missed: 0, false: 0 });
@@ -253,6 +277,7 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
 }
 
 export function SegmentationSummary({
+  basis,
   embedded = false,
   project,
   facts,
@@ -260,6 +285,7 @@ export function SegmentationSummary({
   showLegacyBound,
   holdReason,
 }: {
+  basis?: string | null;
   project: Project;
   facts: SegmentationResults;
   embedded?: boolean;
@@ -368,6 +394,7 @@ export function SegmentationSummary({
               {partial && result.readableOnly}
               {headline}
             </PageHeading>
+            {basis && <p className="small muted">{basis}</p>}
           </>
         )}
         <p className="small muted">{M.regionMatch(REGION_MATCH_IOU * 100)}</p>
@@ -772,10 +799,8 @@ function PhotoFacts({ p }: { p: SegmentationPhoto }) {
           {M.verdictHeld(verdictWord[p.verdictAtThreshold], verdictWord[p.verdict])}
         </p>
       )}
-      {(p.missedRegions.length > 0 || p.falseRegions.length > 0) && (
-        <p className="small muted">
-          {M.regionCounts(p.missedRegions.length, p.falseRegions.length)}
-        </p>
+      {(missedAreas(p) > 0 || p.falseRegions.length > 0) && (
+        <p className="small muted">{M.regionCounts(missedAreas(p), p.falseRegions.length)}</p>
       )}
     </div>
   );
@@ -914,11 +939,11 @@ function CompareControls({
 function PolicyCard({ project, facts }: { project: Project; facts: SegmentationResults }) {
   const toast = useToast();
   const save = useReviewThreshold(project.id, project.settingsRevision, {
-    saved: () => toast(M.policySaved),
+    saved: (_, refusal) => toast(refusal ? `${M.policySaved} ${refusal}` : M.policySaved),
     failed: (e) => toast(e instanceof ApiError ? e.message : M.policySaveFailed),
   });
   const [confirm, setConfirm] = useState(false);
-  // 결과의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
+  // 저장된 평가의 기준은 학습 때 값이다. 고치는 칸은 프로젝트의 지금 기준을 읽는다.
   const current = project.reviewThreshold ?? facts.threshold;
   const [draft, setDraft] = useState(percent(current));
   // 저장한 뒤 서버가 준 지금 기준으로 칸을 맞춘다 (카드를 다시 만들지 않아 저장 알림이 남는다)
@@ -943,7 +968,7 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
       {!manage && <p className="small muted">{permission.manage}</p>}
       {percent(current) !== percent(facts.threshold) && (
         <p className="small" role="note">
-          {R.thresholdFrozen(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
+          {R.countedAgain(`${percent(facts.threshold)}%`, `${percent(current)}%`)}
         </p>
       )}
       <label className="threshold-form">
@@ -964,7 +989,11 @@ function PolicyCard({ project, facts }: { project: Project; facts: SegmentationR
         </div>
       </label>
       <p className="small" aria-live="polite">
-        {M.policyBar(`${draft}%`, `${percent(reviewFloor(t))}%`)}
+        {M.policyBar(
+          `${draft}%`,
+          `${ruleLimit(reviewFloor(t), '이상', true)}%`,
+          `${ruleLimit(reviewFloor(t), '미만', true)}%`,
+        )}
       </p>
       <p className="small muted">{M.policyHeld}</p>
       <p className="small" aria-live="polite">

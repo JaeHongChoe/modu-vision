@@ -1,3 +1,4 @@
+import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { useId, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -122,7 +123,9 @@ function Stats({ projectId, view }: { projectId: string; view: 'agreement' | 'pe
   const q = useQuery({
     queryKey: ['label-quality', projectId, days],
     queryFn: () => api.stats(projectId, days),
+    ...(view === 'people' ? periodicRead : {}),
   });
+  useRefreshAtMidnight(q.refetch, view === 'people');
   if (q.error) return <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />;
   if (!q.data) return <LoadingBlock />;
   return view === 'agreement' ? (
@@ -340,14 +343,21 @@ function Threshold({
   const api = useApi().labelQuality!;
   const cache = useQueryClient();
   const field = useId();
-  const [draft, setDraft] = useState<string | null>(null);
-  const value = draft ?? String(Math.round(current * 100));
+  const [draft, setDraft] = useState<{ text: string; before?: number } | null>(null);
+  const value = draft?.text ?? String(Math.round(current * 100));
+  const before = draft?.before ?? current;
   const save = useMutation({
-    mutationFn: (v: number) => api.setThreshold(projectId, v / 100),
+    mutationFn: (v: number) => api.setThreshold(projectId, v / 100, before),
+    onError: async () => {
+      await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
+      setDraft((typed) => typed && { text: typed.text });
+    },
     onSuccess: async (_r, v) => {
       await cache.invalidateQueries({ queryKey: ['label-quality', projectId] });
       // A refresh for the previous save must never replace the next edit.
-      setDraft((typed) => (typed !== null && Number(typed) === v ? null : typed));
+      setDraft((typed) =>
+        !typed || Number(typed.text) === v ? null : { ...typed, before: v / 100 },
+      );
     },
   });
   const v = Number(value);
@@ -379,7 +389,7 @@ function Threshold({
                 aria-invalid={!valid}
                 value={value}
                 aria-describedby={field + '-hint'}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => setDraft({ text: e.target.value, before })}
               />
               <span>%</span>
             </span>
@@ -395,7 +405,11 @@ function Threshold({
               {S.thresholdSaved(v)}
             </span>
           )}
-          {save.error && <FormError>{save.error.message}</FormError>}
+          {save.error && (
+            <FormError>
+              {save.error.message} 현재 기준은 {Number((current * 100).toFixed(4))}%입니다.
+            </FormError>
+          )}
         </div>
       </form>
     </Card>

@@ -172,6 +172,11 @@ UNREADABLE = {
     "a setting of a newer release": (lambda data: settings(data, passWithoutAsking=True), "passWithoutAsking"),
     "settings that are no record": (lambda data: sql(data / CATALOG, "update meta set body='[1]'"), "프로젝트 설정"),
     "settings that are gone": (lambda data: (data / CATALOG).unlink(), "프로젝트 설정"),
+    "a table of a newer release": (table(L, "create table pass_without_asking as select 1"), "판정 기록.*pass_without_asking"),
+    "a table of a newer release beside the accounts": (table(A, "create table passes as select 1"), "계정.*passes"),
+    "a store of a newer release": (table("grants.sqlite", "create table t as select 1"), "저장소 · grants.sqlite"),
+    "a store of a newer release in a project": (table(f"projects/{FOLDER}/v2/grants.sqlite", "create table t as select 1"),
+                                                f"저장소 · 검사 · projects/{FOLDER}/v2/grants.sqlite"),
     "a ledger that is no database": (lambda data: (data / LEDGER).write_bytes(b"broken" * 999), "새 기록"),
 }
 
@@ -212,6 +217,34 @@ def test_the_lists_cover_what_the_product_writes(site, tmp_path):
     assert keys - of_a_row - derived <= upgrade_changes.SETTINGS.keys() | upgrade_changes.RECORDS
     assert not upgrade_changes.SETTINGS.keys() & upgrade_changes.RECORDS
     assert CHANGES.keys() == upgrade_changes.ENTRIES.keys()
+
+
+def test_every_table_and_store_of_the_product_is_placed(site, tmp_path):
+    """A table nobody has sorted is told as not compared. It must not stay that way in a release."""
+    from backend import team_contents
+
+    known = {store: tables | {entry.table for entry in upgrade_changes.TABLES if entry.store == store}
+             for store, tables in upgrade_changes.LEFT.items()}
+    product, attached = Path(upgrade_changes.__file__).parent, set()
+    for path in product.rglob("*.py"):
+        if "tests" not in path.relative_to(product).parts:
+            attached |= set(re.findall(r"create table (?:if not exists )?(?:mes|\{place\})\.(\w+)", path.read_text(encoding="utf-8"), re.I))
+    assert {"decisions", "restored_numbers", "copy_files"} <= attached <= known[L]
+    modules = {  # store -> the modules that make tables in it and nowhere else
+        A: "engine/shared_accounts team_sso", F: "folder_grants api/v2/inspection_folders", upgrade_changes.KEYS: "api/v2/line_keys",
+        S: "assistant/runtime assistant/subscription/connections", upgrade_changes.JOBS: "engine/job_store",
+        upgrade_changes.RESOURCES: "engine/shared_scheduler engine/gpu_pool",
+        upgrade_changes.CATALOG: """api/v2/photo_pages api/v2/photo_tags api/v2/photo_work api/v2/label_order api/v2/label_requests
+            api/v2/label_undo api/v2/missed_evidence api/v2/model_binding api/v2/prelabel api/v2/original_transfer"""}
+    for store, names in modules.items():
+        for name in names.split():
+            made = set(re.findall(r"create table (?:if not exists )?(\w+)", (product / f"{name}.py").read_text(encoding="utf-8"), re.I))
+            assert made and made <= known[store], (name, made - known[store])
+    databases = {name for level in (team_contents.ROOT, team_contents.PROJECTS, team_contents.PROJECT, team_contents.V2,
+                                    team_contents.ACCOUNTS, team_contents.ASSISTANT, team_contents.STATE)
+                 for name in level if name.endswith(upgrade_changes.DATABASES)}
+    listed = {name for names in upgrade_changes.STORES.values() for name in names.split()}
+    assert databases <= listed | {store.rpartition("/")[2] for store in upgrade_changes.LEFT}
 
 
 def test_a_return_says_what_is_to_be_done_again_and_ends_the_sessions(site):

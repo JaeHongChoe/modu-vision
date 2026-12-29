@@ -1,3 +1,4 @@
+import { ruleLimit } from './domain/thresholdText';
 /**
  * 라벨링 보조 문구: 보조 도구(점·박스로 영역 제안), 비슷한 곳 찾기, 박스를 영역으로, 확인한 사진으로 만든 초안,
  * 초안 한꺼번에 확인. 용어는 messages.ts의 용어집을 따른다 (초안 = 사람이 채택하기 전까지 라벨이 아닌 제안).
@@ -121,7 +122,7 @@ export const drafts = {
   examplesPaused: '자동 초안 만들기를 껐습니다.',
   examplesOff: '시험 기준을 충족하지 못해 자동으로 초안을 만들지 않습니다.',
   examplesRule: (precision: number, recall: number) =>
-    `초안의 ${Math.round(precision * 100)}% 이상이 맞고 불량 표시의 ${Math.round(recall * 100)}% 이상을 찾아야 합니다.`,
+    `초안의 ${ruleLimit(precision, '이상', true)}% 이상이 맞고 불량 표시의 ${ruleLimit(recall, '이상', true)}% 이상을 찾아야 합니다.`,
   examplesAuto: '다음 사진을 열면 자동으로 만들기',
   examplesAutoWhenReady: '시험을 통과하면 다음 사진에 자동으로 만들기',
   examplesMade: (n: number, photos: number) =>

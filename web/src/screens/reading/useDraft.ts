@@ -1,3 +1,5 @@
+import { hashKey } from '@tanstack/react-query';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, useApi } from '../../api';
 import { ownSignIn, signInIsOwn } from '../../api/ownSignIn';
@@ -30,6 +32,8 @@ export function toServer(d: ReadingDraft): RegionDraftBody {
   return {
     referencePhotoId: d.referencePhotoId,
     regions: d.regions.map((r) => ({ id: r.id, box: r.box, rule: cleanRule(r.rule) })),
+    answerRegionIds: d.answerRegionIds ?? null,
+    checkAnswers: d.checkAnswers ?? false,
     calibration: d.calibration.filter((c) => c.texts.length > 0),
     detector: d.detector,
     recognizer: d.recognizer,
@@ -48,6 +52,8 @@ export function fromServer(d: NonNullable<RegionDraftState['draft']>): ReadingDr
       // 서버는 비운 칸을 null로 돌려준다
       rule: cleanRule(r.rule ?? {}),
     })),
+    answerRegionIds: d.answerRegionIds,
+    checkAnswers: d.checkAnswers,
     calibration: d.calibration ?? [],
     detector: d.detector ?? empty.detector,
     recognizer: d.recognizer ?? empty.recognizer,
@@ -79,6 +85,7 @@ export function useDraft(projectId: string) {
   const loaded = useRef(false);
   const serverOff = useRef(false);
   const pending = useRef<ReadingDraft | null>(null);
+  const unanswered = useRef<ReadingDraft | null>(null);
   const inflight = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const saveRef = useRef<() => void>(() => {});
@@ -98,23 +105,39 @@ export function useDraft(projectId: string) {
       if (!signInIsOwn(owner) && !(await ownSignIn(owner)))
         throw new Error('signed in as another person');
       const res = await api.putRegionDraft(projectId, revision.current, toServer(body));
+      unanswered.current = null;
       revision.current = res.revision;
       if (!pending.current) saveDraft(projectId, body, browserStorage(), owner);
       next = { state: 'saved', at: Date.now() };
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'revision_conflict') {
-        // 다른 PC에서 먼저 저장했다: 그쪽을 불러와 보인다 (이 화면의 마지막 변경은 버린다)
+      const prior = unanswered.current;
+      const conflict = e instanceof ApiError && e.code === 'revision_conflict';
+      if (isUnknownOutcome(e)) unanswered.current = body;
+      if (conflict || isUnknownOutcome(e)) {
         try {
           const res = await api.getRegionDraft(projectId);
-          revision.current = res.revision;
           const d = res.draft ? fromServer(res.draft) : emptyDraft();
-          setDraft(d);
-          saveDraft(projectId, d, browserStorage(), owner);
-          // 떠나면서 보낸 변경은 답을 받지 못했어도 저장되었을 수 있다. 내용이 같으면 바뀐 것이 없다.
-          next =
-            JSON.stringify(toServer(d)) === JSON.stringify(toServer(body))
-              ? { state: 'saved', at: Date.now() }
-              : { state: 'conflict' };
+          const matches = (attempt: ReadingDraft) =>
+            hashKey([toServer(d)]) === hashKey([toServer(attempt)]);
+          if (res.draft && (matches(body) || (prior && matches(prior)))) {
+            revision.current = res.revision;
+            unanswered.current = null;
+            if (!matches(body)) pending.current ??= body;
+            saveDraft(
+              projectId,
+              pending.current ?? d,
+              browserStorage(),
+              owner,
+              pending.current ? { revision: res.revision } : undefined,
+            );
+            next = { state: 'saved', at: Date.now() };
+          } else if (conflict || res.revision !== revision.current) {
+            revision.current = res.revision;
+            pending.current = unanswered.current = null;
+            setDraft(d);
+            saveDraft(projectId, d, browserStorage(), owner);
+            next = { state: 'conflict' };
+          } else pending.current ??= body;
         } catch {
           pending.current = pending.current ?? body;
         }

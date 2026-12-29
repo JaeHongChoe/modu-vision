@@ -220,7 +220,7 @@ async function openCheck(page: Page, scene: string, firsts: readonly ('f' | 'p')
     await expect(armed.or(p.last.getByText(`${no} · `))).toBeVisible();
     if (await armed.count()) {
       await ready(page);
-      await page.keyboard.press(key);
+      await page.keyboard.press('Enter');
     }
     await expect(p.last).toContainText(`${no} · `);
   }
@@ -331,7 +331,7 @@ test('동의는 기록하는 판정의 일이다: 합격에 대한 동의와 불
       await expect(armed.or(p.given.getByText(`${no} · `))).toBeVisible();
       if (await armed.count()) {
         await expect(page.locator('.check-dock .decide-buttons button:disabled')).toHaveCount(0);
-        await page.keyboard.press('a');
+        await page.keyboard.press('Enter');
       }
       await expect(p.given).toContainText(`${no} · `);
     } else {

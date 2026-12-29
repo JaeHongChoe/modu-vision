@@ -118,6 +118,20 @@ def test_the_result_page_says_the_same_in_its_numbers_and_in_its_groups(judged, 
     assert page() == (5, false_alarm, 2)
 
 
+def uncounted(total, earlier):
+    """What the list says of a model whose evaluation does not stand. It names the earlier misses only when there were any."""
+    return dict(total=total, correct=None, failed=None, **({"earlierMissed": earlier} if earlier else {}))
+
+
+def assert_changed_good(listed, preview, result, total, earlier):
+    for notice in (listed["evaluationRequired"], preview["candidateReevaluation"],
+                   result["evaluationOrientation"], result["evaluationRequired"]):
+        assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "good", 0)
+    assert listed["metrics"][result["split"]] == uncounted(total, earlier)
+    assert preview["candidate"] is preview["candidateTest"] is preview["candidateTraining"] is None
+    assert preview["warning"] == "evaluation_not_upright" and preview["reasonRequired"] is True
+
+
 def test_the_numbers_of_the_training_do_not_grow_with_a_later_good_label(judged):
     """Two good photos that the model called defective are misses once NG is good. The training did not count them."""
     client, base, project, bad = judged
@@ -130,13 +144,16 @@ def test_the_numbers_of_the_training_do_not_grow_with_a_later_good_label(judged)
     def shown():
         listed = next(model for model in client.get(base + "/models").json()["items"] if model["id"] == MODEL)
         preview = client.get(f"{base}/models/{MODEL}/designation-preview").json()
-        page = client.get(f"{base}/models/{MODEL}/results").json()["evaluationFacts"]
-        return (listed["metrics"]["test"]["missed"], preview["candidateTraining"]["evaluation"]["missed"],
-                preview["candidate"]["missed"], page["missed"])
+        return listed, preview, client.get(f"{base}/models/{MODEL}/results").json()
 
-    assert shown() == (2, 2, 2, 2)
+    listed, preview, page = shown()
+    assert listed["metrics"]["test"]["missed"] == preview["candidateTraining"]["evaluation"]["missed"] == 2
+    assert preview["candidate"]["missed"] == page["evaluationFacts"]["missed"] == 2
     change_good(client, base, "NG")
-    assert shown() == (2, 2, 4, 4)
+    listed, preview, page = shown()
+    assert_changed_good(listed, preview, page, 9, earlier=2)
+    assert page["evaluationFacts"]["missed"] == 4
+    assert page["confusion"]["cells"] == [[3, 2], [2, 2]]
 
 
 def test_the_model_list_and_the_designation_keep_the_misses_of_a_model_without_recorded_roles(judged):
@@ -224,7 +241,8 @@ def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded):  # noqa: 
     path = f"{base}/models/{MODEL}"
 
     def shown(*, changed=False):
-        facts = client.get(path + "/results").json()["evaluationFacts"]
+        result = client.get(path + "/results").json()
+        facts = result["evaluationFacts"]
         preview = client.get(path + "/designation-preview").json()
         forecast = client.get(path + "/routing-forecast").json()
         listed, = client.get(base + "/models").json()["items"]
@@ -233,16 +251,19 @@ def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded):  # noqa: 
         if changed:
             # The old pass line cannot describe the workload of a different good class.
             assert expected is None and forecast["holdReason"] == "normal_label_changed" and forecast["stored"] is None
+            assert_changed_good(listed, preview, result, 3 + designation.MINIMUM_FLOOR, earlier=3)
+            assert criterion(project)["rule"] == "held" and criterion(project)["facts"] is None
+            return facts["misclassifiedDefects"]
         else:
             assert (expected["good"], expected["goodRejected"]) == (facts["total"] - facts["defects"], 0)
         assert criterion(project)["rule"] == "held"
         return [facts["misclassifiedDefects"], preview["candidate"]["misclassifiedDefects"],
                 preview["candidateTest"]["misclassifiedDefects"], listed["metrics"]["test"]["misclassifiedDefects"],
-                None if changed else forecast["stored"]["misclassifiedDefects"], criterion(project)["facts"]["misclassifiedDefects"]]
+                forecast["stored"]["misclassifiedDefects"], criterion(project)["facts"]["misclassifiedDefects"]]
 
     assert shown() == [3] * 6
     change_good(client, base, "NG")
-    assert shown(changed=True) == [3, 3, 3, 3, None, 3]
+    assert shown(changed=True) == 3
 
 
 # ---------------------------------------------------------------- every place that hands the stored numbers out

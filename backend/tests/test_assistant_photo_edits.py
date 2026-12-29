@@ -148,12 +148,19 @@ def test_label_save_uses_every_revision_the_assistant_read(session, two_photos, 
         changes.insert(0, {"from": None, "to": "재검토", "count": 1})
     assert card["target"]["classChange"] == dict(task="classification", unit="photo", photoCount=len(changes),
                                                  changes=changes, unchanged=0)
-    assert card["target"]["label"] == "재검토" and "ids" not in card["target"]
+    assert card["target"]["label"] == "재검토"
+    # AD-5: a bulk change names each of its photos, as a deletion does. A single photo has its own number on the card.
+    assert set(card["target"].get("ids", [])) == (set(ids) if method == "bulk_move" else set())
     respond(client, rid, "approval", card, approve=True)
     view = wait(client, rid, "done", "failed")
     assert view["state"] == "done"
     after = current(client, project)
     assert after[ids[-1]] == ("재검토", 2)
+    from backend.api.v2 import store
+    from backend.tests.test_crosscheck_verdict import project_of
+
+    saved = store.read_state(project_of(session[0].state.core, project))["photos"][ids[-1]]
+    assert saved["labelCorrections"][-1]["viaAssistant"] is True
     assert after[ids[0]] == (("재검토", 1) if method == "bulk_move" else (None, 0))
 
 
@@ -264,8 +271,9 @@ def test_assistant_reports_storage_pressure_without_calling_the_save_again(sessi
     assert "저장 공간" in view["events"][-1]["text"]
 
 
+@pytest.mark.parametrize("guarded", [False, True])
 @pytest.mark.parametrize("task", ["anomaly", "classification"])
-def test_changing_only_a_group_key_preserves_labels(session, installed_optional_task_engines, task):  # noqa: F811
+def test_changing_only_a_group_key_preserves_labels(session, installed_optional_task_engines, task, guarded):  # noqa: F811
     _, client = session
     project = client.post(API, json={"name": "묶음", "task": task}).json()["id"]
     client.post(f"{API}/{project}/imports", files=[("files", ("sample.png", png()))]).raise_for_status()
@@ -274,6 +282,8 @@ def test_changing_only_a_group_key_preserves_labels(session, installed_optional_
     photo_url = f"{API}/{project}/photos/{pid}"
     client.patch(photo_url, json={"label": label, "revision": 0}).raise_for_status()
     body = {"groupKey": "묶음"}
+    if guarded:
+        body["expectedGroupKey"] = None
     if task == "anomaly":
         body["revision"] = 1
     rid, _ = start_journey(session, "사진의 부품 키를 바꾸십시오.", [
@@ -361,7 +371,8 @@ def test_a_declined_class_change_saves_nothing(session, two_photos, method):
     assert current(client, project) == {pid: (None, 0) for pid in ids}
 
 
-def test_a_detection_box_class_change_waits_for_approval(session):
+@pytest.mark.parametrize("concurrent", [True, False])
+def test_a_detection_box_class_change_waits_for_approval(session, concurrent):
     _, client = session
     project = client.post(API, json={"name": "박스", "task": "detection"}).json()["id"]
     client.post(f"{API}/{project}/labels", json={"name": "긁힘"}).raise_for_status()
@@ -383,7 +394,17 @@ def test_a_detection_box_class_change_waits_for_approval(session):
     assert card["target"]["classChange"] == dict(task="detection", unit="box", photoCount=1, boxCount=1,
                                                  changes=[{"from": "긁힘", "to": "찍힘", "count": 1}], unchanged=0,
                                                  moved=[])
+    assert card["target"]["drawing"]["name"] == boxes()["name"]
+    assert card["target"]["drawing"]["marks"] == [
+        dict(cls="찍힘", points=[[1, 1], [5, 1], [5, 5], [1, 5]])]
     assert [b["cls"] for b in boxes()["boxes"]] == ["긁힘"]
+    if concurrent:
+        client.put(f"{API}/{project}/photos/{pid}/annotation",
+                   json=dict(revision=boxes()["revision"], reviewed=False, boxes=[])).raise_for_status()
+        respond(client, rid, "approval", card, approve=True)
+        assert wait(client, rid, "done", "failed")["state"] == "failed"
+        assert boxes()["boxes"] == []
+        return
     respond(client, rid, "approval", card, approve=True)
     assert wait(client, rid, "done", "failed")["state"] == "done"
     assert [b["cls"] for b in boxes()["boxes"]] == ["찍힘"]
@@ -391,7 +412,8 @@ def test_a_detection_box_class_change_waits_for_approval(session):
 
 @pytest.mark.parametrize("method", ["patch_photo", "bulk_move", "ask_label_confirmation"])
 def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, method):
-    """No card offers the direct change. The card for asking states photo, change and reason, and moves no label."""
+    """No card offers the direct change, whatever reason the request holds: the run ends with the way to the page
+    (``own_page.missed_defects``). Nor is there a card for asking the second person: the page takes the reason (AD-15)."""
     from backend.api.v2 import store
     from backend.tests.test_crosscheck_verdict import project_of
 
@@ -420,18 +442,39 @@ def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, me
     ], project=project)
     view = wait(client, rid, "failed", "approval", "done")
     assert current(client, project)[ids[-1]] == ("NG", 1)
-    if method != "ask_label_confirmation":
-        assert view["state"] == "failed" and view["events"][-1]["status"] == 409, view["events"][-1]
-        assert "다른 사람" in view["events"][-1]["text"]
-        assert not any(event["type"] == "approval" for event in view["events"])
-        return
-    assert view["state"] == "approval", view["events"][-1]
-    card = view["events"][-1]
-    lines = card["target"]["writeChange"]["lines"]
-    assert any("‘NG’ → ‘OK’" in line for line in lines) and any(reason in line for line in lines)
-    assert not store.read_state(directory).get("labelRequests")
-    respond(client, rid, "approval", card, approve=True)
-    assert wait(client, rid, "done", "failed")["state"] == "done"
-    assert current(client, project)[ids[-1]] == ("NG", 1)
-    request, = store.read_state(directory)["labelRequests"].values()
-    assert request["photoId"] == ids[-1] and request["reason"] == reason and request["state"] == "open"
+    end = view["events"][-1]
+    asks = method == "ask_label_confirmation"
+    assert view["state"] == "failed" and (end["status"], end["reason"]) == (
+        409, "assistant_own_page" if asks else "assistant_missed_defect"), end
+    assert ("직접 요청하십시오" if asks else "다른 사람") in end["text"] and reason not in end["text"]
+    assert end["place"]["screen"] == "data" and ids[-1] in end["place"]["photos"]
+    assert not any(event["type"] == "approval" for event in view["events"])
+    after = store.read_state(directory)
+    assert not after["photos"][ids[-1]].get("labelCorrections") and not after.get("labelRequests")
+
+
+def test_bound_exclusion_thumbnails_keep_the_project_access_check(session, two_photos):
+    from contextlib import closing
+    from fastapi.testclient import TestClient
+    from backend.tests.test_team_server import ORIGIN, login
+
+    app, client = session
+    project, ids = two_photos
+    base = f"{API}/{project}"
+    member = next(person for person in app.state.accounts.users() if person["username"] == "member")
+    client.put(base + "/access", json=dict(mode="assigned", losingAccess=[member["id"]])).raise_for_status()
+    rid, _ = start_journey(session, "두 사진을 학습에서 빼십시오.", [
+        ("exclude_photos", dict(project_id=project, body={"ids": ids})),
+        ("final", {"text": "제외했습니다."}),
+    ], project=project)
+    event = wait(client, rid, "approval", "failed")["events"][-1]
+    photos = event["target"]["cardPhotos"]
+    assert [p["id"] for p in photos] == sorted(ids)
+    assert all(p["label"] == "이름표 없음" for p in photos)
+    url = base + "/photos/" + photos[0]["id"] + "/thumbnail"
+    assert client.get(url).is_success
+    with closing(TestClient(app, base_url=ORIGIN)) as peer:
+        peer.headers.update(login(peer, "member"))
+        assert peer.get(url).status_code in (403, 404)
+        assert peer.get(f"{BASE}/runs/{rid}/events").status_code == 404
+    respond(client, rid, "approval", event, approve=False)

@@ -387,7 +387,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                         "미리 학습한 특징은 그대로 두고 이름표를 구분하는 마지막 단계만 학습합니다. "
                                         f"학습 사진이 {FROZEN_MAX_TRAIN_PHOTOS:,}장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 "
                                         "분류 경량형을 기본으로 사용합니다. "
-                                        "이름표가 3개 이상이면 합격 기준을 정하지 않으므로 자동 합격을 보류합니다. "
+                                        "양품 이름표가 있으면 불량 종류의 수와 관계없이 학습하면서 합격선을 정합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
                             trainable=installed, ranges=dict(splitRatios=[0, 1]),
@@ -698,7 +698,7 @@ def compare(request, project, models, split=None, policy_snapshot=None):
 
     if len(models) != len(set(models)):
         invalid("비교할 모델을 서로 다르게 선택하십시오.")
-    snapshots, metrics, digests = [], [], []
+    snapshots, metrics, digests, inputs, scored = [], [], [], [], []
     at_saved_criterion = split is None and project["task"] == "classification"
     regional = project["task"] in inspection_region.SUPPORTED
     settings = policy_snapshot
@@ -724,6 +724,15 @@ def compare(request, project, models, split=None, policy_snapshot=None):
             if project["task"] == "classification" else set()
         snapshots.append((selected, cohort, normal))
         digests.append(digest)
+        inputs.append((model, job, digest, state))
+    first_split, first, first_normal = snapshots[0]
+    keys = {(pid, p["sha256"]) for pid, p in first.items()}
+    if any(s != first_split or {(pid, p["sha256"]) for pid, p in cohort.items()} != keys
+           for s, cohort, _ in snapshots[1:]):
+        raise ApiV2Error(409, "different_split", "평가 사진 구성이 달라 비교할 수 없습니다.",
+                         details={"comparability": "not_comparable"})
+    # Every model has answered whether it can be compared. No score is stored before that, nor before the last is there.
+    for (model, job, digest, state), (selected, cohort, normal) in zip(inputs, snapshots):
         # "-timed": scores kept before per-photo times carried their device and photo size are scored again.
         # "-calls": scores kept before each photo's call (verdict before the hold, score, boxes) was recorded.
         cache_key = ("selection" if split == "val" else selected) + "-timed-calls"
@@ -786,17 +795,14 @@ def compare(request, project, models, split=None, policy_snapshot=None):
                 raise model_files.changed_during_evaluation()
             # Not kept when the score had to make the stored evaluation first: the key names the files without it.
             if isinstance(kept, dict) and (files or not project.get("models_dir")) and now == files:
-                with store.edit_job(project,model) as entry:
-                    entry.setdefault("comparisonScores", {})[cache_key] = cached
+                scored.append((model, cache_key, cached))
         if at_saved_criterion:
             cached = _classification_comparison_facts(project, model, state, cohort, normal, cached)
         metrics.append(cached)
-    first_split, first, normal = snapshots[0]
-    keys = {(pid, p["sha256"]) for pid, p in first.items()}
-    if any(s != first_split or {(pid, p["sha256"]) for pid, p in cohort.items()} != keys
-           for s, cohort, _ in snapshots[1:]):
-        raise ApiV2Error(409, "different_split", "평가 사진 구성이 달라 비교할 수 없습니다.",
-                         details={"comparability": "not_comparable"})
+    for model, cache_key, cached in scored:
+        with store.edit_job(project, model) as entry:
+            entry.setdefault("comparisonScores", {})[cache_key] = cached
+    normal = first_normal
     # The same label can mean a pass for one model and a reject (or a category) for another.
     def answer(photo, good):
         label_good = photo.get("label") in good if good else None
@@ -1016,6 +1022,12 @@ def _retest_cutoff(runtime, normal, own, policy, limits):
     return True
 
 
+def _ordinary(runtime, limits, at_cutoff, ranking):
+    """Whether a good answer is taken at the ordinary decision, because the classifier has no pass line or none in force."""
+    gate = (getattr(runtime, "metadata", None) or {}).get("passGate")
+    return not ranking and gate is not None and (gate.get("cutoff") is None or limits is not None and not at_cutoff)
+
+
 def _score(request, project, models, split, state, ranking_candidates=False, *, comparison=False, bound=None, limits=None):
     """``bound``: the one classifier of ``models``, opened from files whose identity the caller records."""
     import time
@@ -1040,7 +1052,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
     normal, misclassified = classification_comparison(state)
     if comparison:
         # Asked in one place for stored answers and for answers of now, or the same two models would be counted by two rules.
-        state = {**state, verdict.OF_TRAINING: True}
+        state = store.copied(state, **{verdict.OF_TRAINING: True})
 
     entries, proven = [], False
     for model in models:
@@ -1068,7 +1080,9 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 policy = routes._validation_policy(runtime, state) or {}
                 threshold = store.review_threshold(state)
                 at_cutoff = _retest_cutoff(runtime, policy_normal, own, policy, limits)
-                missed = rejected = review = wrong = flagged_good = 0
+                # Without a line in force a good answer is taken at the ordinary decision (``verdict.called_good_counts``).
+                loose = _ordinary(runtime, limits, at_cutoff, ranking_candidates)
+                missed = rejected = review = wrong = flagged_good = unsure = 0
                 calls, answers = [], ([], [])
                 for pid in ids:
                     truth = state["photos"][pid]["label"]
@@ -1079,10 +1093,13 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                         decision = raw = "REVIEW"
                     elif decision == "OK" and (policy.get("reviewAllNormal") or not own or inspection_region.hidden(state)):
                         decision = "REVIEW"
+                    if loose and one and pred in policy_normal:
+                        raw = verdict.verdict(pred, predictions[pid]["confidence"], policy_normal, threshold)
                     # Ranking and safety checks still count every defect classified as good.
                     recorded = bool(state["photos"][pid].get("recordedMiss"))
-                    miss = (recorded or truth not in normal) and (raw == "OK" if (comparison or at_cutoff) and not ranking_candidates
+                    miss = (recorded or truth not in normal) and (raw == "OK" if (comparison and not loose or at_cutoff) and not ranking_candidates
                                                                   else pred in policy_normal)
+                    unsure += raw == "REVIEW" and not miss
                     calls.append(photo_call(pid, dict(prediction=pred, confidence=predictions[pid]["confidence"],
                                                       verdict=decision), raw, missed=miss if normal and one else None))
                     missed += miss
@@ -1096,6 +1113,7 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 entries.append(dict(modelId=model,total=len(ids),photoIdsHash=photo_digest,photos=calls,
                                     missed=missed if normal and one else None,falseRejects=rejected if normal else None,
                                     **({} if own else {"foreignGood": True}),
+                                    **({} if limits is None else {"modelReview": unsure}),
                                     flaggedGood=flagged_good,review=review,wrong=wrong,msPerPhoto=None,
                                     **(answer_counts(*answers) if normal else {}),
                                     sizeBytes=sum(p.stat().st_size for p in root.glob("*.onnx"))))
@@ -1118,12 +1136,14 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
         if not proven:
             model_manifests.prove_originals(project, photos)
             proven = True
-        at_cutoff = False
+        at_cutoff = loose = False
         if limits is not None and task == "classification" and not patch:
             at_cutoff = _retest_cutoff(runtime, policy_normal, own, routes._validation_policy(runtime, state) or {}, limits)
+        if task == "classification" and not patch:
+            loose = _ordinary(runtime, limits, at_cutoff, ranking_candidates)
         oriented_rows = []
         location_hits = 0
-        missed = rejected = review = wrong = flagged_good = 0
+        missed = rejected = review = wrong = flagged_good = unsure = 0
         durations, sizes, calls, answers = [], [], [], ([], [])
         failed = limited = unreadable = 0
         for photo, pid in zip(photos, ids):
@@ -1184,9 +1204,12 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
                 else photo["label"] not in normal
             ) or bool(photo.get("recordedMiss"))
             raw = model_verdict(result)
+            if loose and one and result["prediction"] in policy_normal:
+                raw = verdict.verdict(result["prediction"], result["confidence"], policy_normal, store.review_threshold(state))
             # Keep the per-photo flags and model totals tied to the same recorded decision.
-            miss = defect and (raw == "OK" if task == "classification" and (comparison or at_cutoff) and not ranking_candidates
+            miss = defect and (raw == "OK" if task == "classification" and (comparison and not loose or at_cutoff) and not ranking_candidates
                                else pass_candidate(result, task, policy_normal))
+            unsure += raw == "REVIEW" and not miss
             calls.append(photo_call(pid, result, raw, anomaly=task == "anomaly", patch=patch,
                                     missed=miss if task != "classification" or normal and one else None))
             missed += miss
@@ -1216,6 +1239,8 @@ def _score(request, project, models, split, state, ranking_candidates=False, *, 
             extra.update(answer_counts(*answers))
         if not own:
             extra["foreignGood"] = True
+        if limits is not None and not failed:
+            extra["modelReview"] = unsure   # photos the model itself was not sure of, before any hold
         has_good = task != "detection" or any(not p.get("boxes") for p in photos)
         # The first photo also opens the runtime; it is timed but not counted when there are others.
         warm = 1 if len(durations) > 1 else 0
@@ -1259,7 +1284,8 @@ def compare_models(project_id: str, request: Request, body: Comparison):
     fn = compare
     if project["task"] == "text_reading":
         from .ocr_learning import compare as fn
-    return evaluation_jobs.run(project,"comparison",fn,request,project,body.models)
+    return evaluation_jobs.comparison(request, project, "compare", body.models,
+        lambda receipt: evaluation_jobs.run(project,"comparison",fn,request,project,body.models,receipt=receipt))
 
 
 class Search(BaseModel):
@@ -1754,14 +1780,26 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             metrics = dict(val=None, test=latest["metrics"])
         elif not entry.damaged and (listed_files.awaited(folder) or
                                     not again and not model_binding.listed_evaluation(project, model, entry)):
-            saved = entry.get("evaluation") or entry.get("frozenResults") or {}
+            saved = evaluation_orientation.evaluation_of(entry)
             checking = listed_files.awaited(folder)
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
-        if again:
-            # These counts describe a previous measurement.
-            metrics = {split: metric and dict(total=metric.get("total"), correct=None, failed=None)
-                       for split, metric in metrics.items()}
+        # An upgrade records files only as they are now. Show the losses known
+        # from the earlier evaluation separately from the question of a pass.
+        prior = ((entry.get(model_binding.NOTED) or {}).get("origin") == "upgrade"
+                 and model_binding.EVALUATED not in (entry.get("evaluation") or {}))
+        if again or prior and not latest:
+            for split, metric in metrics.items():
+                if not metric:
+                    continue
+                if not again and project["task"] == "classification" and split != (entry.get("evaluation") or {}).get("split"):
+                    continue  # A replay of the validation scores, not the earlier evaluation.
+                shown = dict(total=metric.get("total"), correct=None, failed=None) if again else dict(metric)
+                if metric.get("missed"):
+                    shown["earlierMissed"] = metric["missed"]
+                if metric.get("missedLocations"):
+                    shown["earlierMissedLocations"] = metric["missedLocations"]
+                metrics[split] = shown
         items.append(
             dict(
                 id=model,
@@ -1789,7 +1827,7 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
                 **({"unreadResults": stored_results.kinds(entry.damaged)} if entry.damaged else {}),
                 metrics=metrics,
                 **({"currentEvaluation": latest} if latest else {}),
-                modelUse=model_use.retested(latest) if latest else (model_use.other_files(project, model, entry) if again else model_use.listed(
+                modelUse=model_use.retested(project, facts_state, model, latest) if latest else (model_use.other_files(project, model, entry) if again else model_use.listed(
                     project, facts_state, folder, entry, assessment, recorded_state, recorded_mode, evaluations)),
                 **({"evaluationRequired": again} if again else {}),
                 recordedClassificationMode=recorded_mode,
@@ -1868,11 +1906,11 @@ def _saved_results(project, folder, entry):
 
 def recorded_role_state(project, entry, state):
     """Read the same training roles for the list and the designation review."""
-    from . import model_manifests
+    from . import input_index
 
     if project["task"] == "classification" and entry.get("manifestDigest"):
         try:
-            return dict(model_manifests.read(project, entry["manifestDigest"])["state"], rolesOfTraining=True)
+            return dict(input_index.recorded_state(project, entry["manifestDigest"]), rolesOfTraining=True)
         except (ApiV2Error, OSError, ValueError, TypeError, KeyError):
             return dict(photos={}, explicit_roles=True)  # Never infer a historic verdict.
     return state
@@ -1911,6 +1949,10 @@ def recorded_test_evidence(project, folder, entry, state):
         saved = _saved_results(project, folder, entry)
         if saved is None:
             return None, problem
+        if project["task"] == "segmentation":
+            from . import store
+            from .localization_gate import counted_at
+            saved = counted_at(saved, store.review_threshold(state))
         facts = designation.test_facts(project, state, saved)
         return missed_evidence.keep_misses(project, state, folder.name, entry, facts), problem
     except (ApiV2Error, OSError):

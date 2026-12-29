@@ -11,11 +11,12 @@ from datetime import datetime, timedelta
 import pytest
 from starlette.responses import Response
 
-from backend.api.v2 import decision_records, line_answers, store
+from backend.api.v2 import decision_records, drift_watch, line_answers, store
+from backend.tests.drift_seed import confirm_inputs
 from backend.tests.release_values import opening
 from backend.tests.test_api_v2 import png
 from backend.tests.test_carried_decisions import as_an_earlier_release_answered
-from backend.tests.test_crosscheck_verdict import DESIGNATED, decide, stand_in, terminal, upload
+from backend.tests.test_crosscheck_verdict import DESIGNATED, decide, project_of, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401
     Unsafe, check, line, reviewers,
 )
@@ -324,6 +325,7 @@ def cut_process():
 
     from backend.api.v2 import designation, field_evidence, model_manifests
     from backend.team_server import make_app
+    from backend.tests.drift_seed import already_satisfied
     from backend.tests.test_crosscheck_verdict import project_of
     from backend.tests.test_crosscheck_verdict_second_2026_12_19 import enable_scoring
     from backend.tests.test_team_server import ORIGIN
@@ -335,6 +337,7 @@ def cut_process():
     patch.setattr(designation, "stored_pass_facts", lambda *_: {"defects": 30, "missed": 0, "split": "test"})
     patch.setattr(model_manifests, "model_state", lambda *args: {"photos": {"t": {"sha256": "a" * 64}}})
     patch.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", 0)
+    already_satisfied(patch)
     enable_scoring(patch, project)
 
     def stop(code):
@@ -382,6 +385,9 @@ def interrupted(api, base, key, phase, code):
                            input=json.dumps([str(api.app.state.team_data), base, key, phase,
                                              line_answers.PASS_RELEASED]))
     assert child.returncode == code
+    # What the process that has ended looked at counts no more. The loop of the running service looks again within seconds.
+    state = store.metadata(project_of(api.app.state.core, base.split("/")[-1]))[0]
+    confirm_inputs(state, "model", f"{drift_watch.LINE}{key['id']}")
 
 
 @pytest.mark.parametrize(("phase", "code"), [("capture", 81), ("after-ng", 82)])

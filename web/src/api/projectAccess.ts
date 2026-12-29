@@ -9,12 +9,15 @@ import type {
   LabelCorrection,
   LabelRejection,
   LineConfirmation,
+  LinePassBasis,
+  LineSettlement as Settlement,
   LineConfirmed,
   LineDecision,
   PassCopyRef,
   ReviewGroup,
   ReviewPacePage,
   ReviewQueueView,
+  ReviewSettingsView,
   backend__api__v2__review_queue__Settings as CheckSettings,
 } from './generated';
 import type { QueryClient } from '@tanstack/react-query';
@@ -128,6 +131,25 @@ export function forgetVerdicts(cache: QueryClient, id: string) {
 export type TodayReview = {
   groups: Record<string, QueueItem[]>;
   unavailable: NonNullable<ReviewQueueView['unavailable']>;
+  /** 지금 읽을 수 없어 목록과 건수에 넣지 못한 검사와 사진 */
+  leftOut?: NonNullable<ReviewQueueView['leftOut']>;
+};
+
+export type Disagreement = {
+  who: string;
+  firstReviewer: string;
+  note: string;
+  at: string;
+  /** photo: 이름표 확인, inspection: 검사 사진, line: 라인 기록 */
+  source?: string;
+  item?: string;
+  run?: string;
+  photoId?: string | number;
+  photoName?: string | null;
+  /** 양품으로 정리했지만 이 사람들의 불합격이 남아 있다 */
+  settled?: { by: string | null; at: string | null; rejectedBy: string[] };
+  /** 의견을 저장할 때까지 첫 확인자의 이름과 의견을 이 계정에 표시하지 않았는가 (저장하지 않은 이전 의견은 없음) */
+  firstOpinionHidden?: boolean;
 };
 
 export type PassCopyRecord = {
@@ -176,22 +198,13 @@ export interface ProjectAccessApi {
   connections(id: string): Promise<[KeyList, WebhookState]>;
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
   /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
-  checkSettings?(id: string): Promise<CheckSettings>;
+  checkSettings?(id: string): Promise<ReviewSettingsView>;
   /** 비율을 percent로 바꾸면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
   raisePreview?(id: string, percent: number): Promise<RaisePreview>;
   /** 기간 안의 사람별 판정 수와 1초 안의 판정·측정하지 않은 판정 수 (담당자·관리자). start 포함, end 제외 */
   reviewPace?(id: string, start: string, end: string): Promise<ReviewPacePage>;
-  disagreements(id: string): Promise<{
-    items: {
-      who: string;
-      firstReviewer: string;
-      note: string;
-      at: string;
-      source?: string;
-      /** 의견을 저장할 때까지 첫 확인자의 이름과 의견을 이 계정에 표시하지 않았는가 (저장하지 않은 이전 의견은 없음) */
-      firstOpinionHidden?: boolean;
-    }[];
-  }>;
+  /** 사람들의 의견이 다른 사진: 정리를 기다리는 것과, 양품으로 정리했지만 불합격이 남아 있는 것 */
+  disagreements(id: string): Promise<{ items: Disagreement[] }>;
   /** includeClaimed는 다른 사람이 맡은 항목을 포함하며 claimedOnly는 맡은 항목만 받는다. 둘 다 관리 권한이 필요하다. */
   queue(
     id: string,
@@ -213,12 +226,12 @@ export interface ProjectAccessApi {
   ): Promise<{ running: boolean; done?: number | null; total?: number | null }>;
   confirmLine?(id: string, decisionId: string, body: LineAnswer): Promise<LineConfirmed>;
   /** 담당자의 이견 정리: 라인 기록에 남길 판정과 사유. 정리할 이견이 없으면 ApiError('nothing_to_settle'). */
-  settleLine?(
-    id: string,
-    decisionId: string,
-    body: { revision: number; verdict: 'OK' | 'NG'; reason: string },
-  ): Promise<LineDecision>;
+  settleLine?(id: string, decisionId: string, body: LineSettlement): Promise<LineDecision>;
+  /** 이 기록을 합격으로 확정할 때 부품을 직접 확인했다는 표시가 필요한지. 서버만 정하며 화면은 따로 계산하지 않는다. */
+  linePassBasis?(id: string, decisionId: string): Promise<LinePassBasis>;
 }
+/** 이견 정리. 볼 수 있는 사진이 없는 기록의 합격은 부품을 직접 확인했다는 표시(partChecked)가 있어야 한다. */
+export type LineSettlement = Settlement & { seen?: SeenRecord };
 /** 서버의 member_revision과 같은 순서. 서버는 저장 잠금 안에서 현재 명단으로 다시 계산한다. */
 async function review(snapshot: Snapshot) {
   if (!globalThis.crypto?.subtle) throw new ApiError('access_unavailable', permission.secureReview);
@@ -333,7 +346,7 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       ]),
     secondCheck: (id, b) => put(base(id) + '/review/settings', b),
     checkSettings: async (id) => {
-      const data = await http.get<CheckSettings>(base(id) + '/review/settings');
+      const data = await http.get<ReviewSettingsView>(base(id) + '/review/settings');
       const n = data?.secondCheckPercent;
       if (!Number.isInteger(n) || n < 0 || n > 100)
         throw new ApiError('invalid_second_check', settings.second.malformed);
@@ -355,10 +368,12 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
         items: QueueItem[];
         otherProjects?: Record<string, QueueItem[]>;
         unavailable?: TodayReview['unavailable'];
+        leftOut?: TodayReview['leftOut'];
       }>(base(first) + '/review?summary=true&includeOtherProjects=true');
       return {
         groups: { ...result.otherProjects, [first]: result.items },
         unavailable: result.unavailable ?? {},
+        leftOut: result.leftOut ?? {},
       };
     },
     queue: (id, options) => {
@@ -389,5 +404,6 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       put<LineConfirmed>(line(id, decisionId) + '/confirmation', body),
     settleLine: (id, decisionId, body) =>
       put<LineDecision>(line(id, decisionId) + '/settlement', body),
+    linePassBasis: (id, decisionId) => http.get(line(id, decisionId) + '/pass-basis'),
   };
 }

@@ -73,7 +73,7 @@ export const evidence = {
       label_added_after_training:
         '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.',
       more_than_two_labels:
-        '이름표가 3개 이상이어서 합격선을 정할 수 없습니다. 자동 합격이 열리지 않으며 양품으로 판정한 사진도 사람이 확인합니다.',
+        '이전 버전에서 이름표 3개 이상으로 학습한 모델이라 합격선이 없습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
         '학습할 때 합격 기준을 정하지 못해 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
@@ -88,6 +88,14 @@ export const evidence = {
         '이 모델의 저장된 평가를 읽을 수 없어 자동 합격을 보류합니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
       drift_hold:
         '최근 사진이 운영 모델의 평가 사진과 달라져 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 해제하십시오.',
+      drift_no_reference:
+        '운영 모델에 비교 기준이 없어 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 담당자가 비교 기준을 만드십시오.',
+      drift_calculation_failed:
+        '변화 감지가 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 시도하며, 계속되면 서버 관리자에게 알리십시오.',
+      stop_unconfirmed:
+        '변화 감지가 찾은 변화를 자동 합격 보류로 저장하는 중입니다. 저장을 마치면 보류로 표시합니다.',
+      drift_collecting:
+        '변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중입니다. 확인을 마칠 때까지 합격 후보는 사람이 확인합니다.',
       other: '근거가 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
     } as Record<string, string>,
     open: (defects: number) =>
@@ -119,7 +127,7 @@ export const evidence = {
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
+      ? `${split} 불량 사진 ${ko(s.defects)}장${s.units == null ? ` / 필요 ${ko(s.minimum)}장` : `(독립 불량 ${ko(s.units)}건) / 필요 ${ko(s.minimum)}건`} · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
     const errors =
       s.defects && s.misclassifiedDefects != null
@@ -183,13 +191,23 @@ export const evidence = {
       '학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없어 자동 합격을 열 수 없습니다.',
     model_evidence_unavailable:
       '저장된 평가에 읽을 수 없는 부분이 있습니다. 서버 관리자에게 이 모델의 저장된 평가를 확인하도록 요청하십시오.',
+    drift_hold:
+      '최근 사진이 평가 사진과 달라졌습니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 보류를 해제하십시오.',
+    drift_no_reference:
+      '운영 현황의 변화 감지에서 비교 기준 만들기를 누르면 저장된 평가 사진으로 기준을 만듭니다. 그 뒤 받은 사진 200장을 확인하면 자동 합격을 허용할 수 있습니다.',
+    drift_calculation_failed:
+      '변화 감지가 최근 사진의 확인을 마치면 자동으로 풀립니다. 계속되면 서버 관리자에게 알리십시오.',
+    stop_unconfirmed:
+      '저장을 마치면 운영 현황의 변화 감지에 보류로 표시됩니다. 그때 원인을 확인하십시오.',
+    drift_collecting:
+      '운영 모델을 지정하거나 변화 감지의 보류를 해제한 뒤에는 입력마다 사진 200장을 먼저 비교합니다. 검사를 계속하면 자동으로 판단합니다.',
     other: '근거가 부족합니다.',
   } as Record<string, string>,
   /** 합격 기준을 정하지 못하는 모델: 자동 합격을 여는 길. 길이 있을 때만 다시 학습을 권한다 (S478). */
   opens: {
     fast_classifier:
       '고급 학습에서 ‘빠른 분류’ 모델로 다시 학습하십시오. 합격 기준은 이 모델만 학습하면서 정합니다. 서버에 이 모델의 사전 학습 파일이 없으면 관리자가 먼저 설치해야 합니다.',
-    none: '합격 기준은 양품과 불량, 이름표가 2개인 분류에서만 정합니다. 불량 사진이 모자라서 보류한 것이 아닙니다.',
+    none: '합격 기준은 ‘빠른 분류’ 모델만 학습하면서 정합니다. 불량 사진이 모자라서 보류한 것이 아닙니다.',
   },
   fact: {
     checked: '따로 확인한 불량',
@@ -443,7 +461,7 @@ export const evidence = {
     shareStep: '새 비율은 0~100 사이의 정수로 입력하십시오.',
     editTargets: '프로젝트 설정에서 목표와 표본 기준 편집',
     reviewShare: (pct: string) =>
-      `확인으로 보낼 양품 비율은 ${pct}입니다. 다음 학습에서 이름표 두 개로 ‘빠른 분류’를 사용할 때 적용합니다.`,
+      `확인으로 보낼 양품 비율은 ${pct}입니다. 다음 학습에서 ‘빠른 분류’를 사용할 때 적용합니다.`,
     modeFixed:
       '불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다. 불량이 합격될 위험을 불량 사진으로 확인할 수 없으므로 합격 후보도 모두 사람이 확인합니다.',
     modelSampling: '양품만으로 학습한 모델의 시작 설정은 이상 영역 검사에서만 씁니다.',
@@ -531,10 +549,10 @@ export const evidence = {
     auditOrder: '표본 확인 사진은 모델 점수와 관계없이 번호 순서로 확인합니다.',
     rankedHint:
       '표본 확인 사진과 점수가 없는 사진은 번호 순서로 먼저 확인합니다. 나머지는 불량 가능성이 높은 사진부터 확인합니다.',
-    column: '불량 가능성',
+    column: '확인 우선순위',
     level: { must: '점수 없음', high: '높음', mid: '보통', low: '낮음' },
     mustTitle: '모델이 점수를 매기지 못한 사진입니다. 사람이 꼭 확인합니다.',
-    score: (pct: number) => `불량 가능성 점수 ${pct} / 100`,
+    score: (pct: number) => `확인 순서를 정하는 점수 ${pct} / 100 · 불량일 확률이 아닙니다.`,
     plain: '번호 순서',
   },
 };
@@ -565,18 +583,18 @@ export function fieldLimit(reason: string | null | undefined) {
     case 'normal_label_required':
       return labelRequired;
     case 'normal_label_changed':
-      return '이 운영 모델은 현재 양품 이름표로 합격 기준을 정하지 못했습니다. 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
+      return '이 운영 모델은 현재 양품 이름표를 양품으로 배우지 못했습니다. 모든 사진을 사람이 확인합니다. 양품 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'no_field_gate':
-      return '이 운영 모델에는 합격 기준이 없어 현장 근거를 모아도 자동 합격할 수 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
+      return '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
     case 'no_training_pass_cutoff':
       return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'trained_from_nothing':
     case 'model_without_pass_cutoff':
-      return '이 운영 모델은 합격 기준을 정하지 않아 현장 근거를 모아도 자동 합격할 수 없습니다. 이름표가 2개이면 ‘빠른 분류’로 다시 학습하십시오.';
+      return '이 운영 모델은 합격 기준을 정하지 않아 현장 근거를 모아도 자동 합격할 수 없습니다. 합격 기준은 ‘빠른 분류’로 학습한 모델에만 정합니다.';
     case 'label_added_after_training':
       return '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다. 새 불량 사진을 포함해 다시 학습하십시오.';
     case 'more_than_two_labels':
-      return '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않습니다. 이 버전에서는 합격 후보를 모두 사람이 확인합니다.';
+      return '이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다. 자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오.';
     default:
       return null;
   }

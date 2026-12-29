@@ -79,6 +79,8 @@ export interface ServerProject {
   normalLabelRequired?: boolean | null;
   legacyNormalLabels?: string[] | null;
   reviewThreshold?: number;
+  defaultReviewThreshold?: number | null;
+  inspectionRefusal?: InspectionRefusal | null;
   activeModelId?: string | null;
   modelFilesChangedAt?: string | null;
   blockedModelIds?: string[] | null;
@@ -179,6 +181,7 @@ export interface ServerTimeEstimate {
 }
 
 export interface ServerJob {
+  engineStage?: string | null;
   splitCounts?: { train: number; val: number; test: number } | null;
   validationOnly?: boolean | null;
   createdBy?: string | null;

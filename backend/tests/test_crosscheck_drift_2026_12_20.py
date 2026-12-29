@@ -1,6 +1,7 @@
 """Independent drift cross-check."""
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ from backend.tests.test_crosscheck_verdict import decide, goodbad, passed, rows,
 from backend.tests.test_drift_hold_paths import NOTE, hold, stored_allowance
 from backend.tests.test_drift_watch import _alerts, _hook, _operating_project, _rows, _save
 from backend.tests.test_assistant_product_journeys import result, session, start_journey, wait  # noqa: F401
-from backend.tests.test_field_evidence import config, confirm, inspect, opened, seed_catches
+from backend.tests.test_field_evidence import config, confirm, inspect, opened, say, seed_catches
 from backend.tests.test_operating_model import _designate, _project, _train_pair
 from backend.tests.test_team_server import login, team  # noqa: F401
 from backend.tests.whole_records import drawn
@@ -65,10 +66,13 @@ def test_stale_release(server):
             (reply.status_code, api.get(path).json()["history"]))
 
 
-def fixed_draw(monkeypatch):
+def fixed_draw(monkeypatch, seed="00" * 32):
     # The real draw for this seed is 76.97%, outside the default 5% audit sample.
     token = field.secrets.token_hex
-    monkeypatch.setattr(field, "secrets", SimpleNamespace(token_hex=lambda n: "00" * n if n == 32 else token(n)))
+    monkeypatch.setattr(field, "secrets", SimpleNamespace(token_hex=lambda n: seed if n == 32 else token(n)))
+
+
+DRAWN = f"{2622:064x}"     # the real draw for this seed is 0.0012%, inside every audit sample
 
 
 def verified_classifier(project, monkeypatch):
@@ -162,7 +166,7 @@ def test_live_copy_carried_during_hold(watching, monkeypatch):
 
 
 def held_cfg(cfg, percent=5):
-    return field.current_controls(cfg, dict(activeModelId="m", driftHold={"modelId": "m"}, fieldAuditPercent=percent))
+    return field.current_controls(cfg, dict(activeModelId="m", driftHold={"modelId": "m"}, fieldAuditPercent=percent), stream="run")
 
 
 # D4: a confirmed miss on a drift-held pass candidate disappears from the miss bound
@@ -193,16 +197,22 @@ def test_credit_under_drift(tmp_path):
         require(field.permission(cfg, totals)["reviewAllNormal"], totals)
 
 
-# D6: a drift hold replaces a mandatory audit draw with an unsampled reject
-def test_audit_cannot_be_shortened(tmp_path):
+# D6: a drift hold replaces a mandatory audit draw with an unsampled reject. The very same photo keeps its audit.
+# Another photo of the lot no longer does: a draw is never handed on through a number (ruling of 2026-12-22).
+# Its own draw decides: whoever is drawn is audited, during a hold too. Each draw is a case, so chance decides nothing.
+@pytest.mark.parametrize("photo, seed", [("sample", "00" * 32), pytest.param("another", "00" * 32, marks=pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="withdrawn by the ruling of 2026-12-22: a number hands on no draw")),
+    ("another", DRAWN)], ids=["sample", "another", "another drawn itself"])
+def test_audit_cannot_be_shortened(tmp_path, monkeypatch, photo, seed):
+    fixed_draw(monkeypatch, seed)
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
         item = inspect(db, cfg, "sample", group="lot", passed=True)
         assert item["fieldAssignment"]["stream"] == "audit"
-        # Same lot. Lowering today's percentage alone does not change its frozen draw.
+        # Lowering today's percentage alone does not change its frozen draw.
         def reject(c):
-            return field.assign(db, c, "another", "lot", "run", None, False, False, rejected=True)
-        assert not field.reject_sampled(cfg["key"], "another", 5)
+            return field.assign(db, c, photo, "lot", "run", None, False, False, rejected=True)
+        assert not field.reject_sampled(cfg["key"], photo, 5)
         ordinary = reject(dict(cfg, percent=5))
         assert field.requires_new_review(ordinary)
         held = reject(held_cfg(cfg))
@@ -255,7 +265,7 @@ def test_tick_retries_same_window(server, monkeypatch):
     with monkeypatch.context() as m:
         def unavailable(*args):
             raise sqlite3.OperationalError("busy")
-        m.setattr(watch, "evaluate", unavailable)
+        m.setattr(watch, "evaluate_inputs", unavailable)
         with pytest.raises(sqlite3.OperationalError):
             watch.tick(directory)
     assert "calculation" in api.get(path).json()["issues"]
@@ -269,16 +279,16 @@ def test_tick_retries_same_window(server, monkeypatch):
 def test_release_during_tick(server, monkeypatch):
     api, path, project, directory = shifted(server)
     watch.tick(directory)
-    evaluate = watch.evaluate
+    evaluate = watch.evaluate_inputs
 
     def concurrent(*args):
         result = evaluate(*args)
-        monkeypatch.setattr(watch, "evaluate", evaluate)
+        monkeypatch.setattr(watch, "evaluate_inputs", evaluate)
         reply = api.post(path + "/release", json=release_body(api, path))
         assert reply.status_code == 200 and reply.json()["photos"] == 0
         return result
 
-    monkeypatch.setattr(watch, "evaluate", concurrent)
+    monkeypatch.setattr(watch, "evaluate_inputs", concurrent)
     watch.tick(directory, force=True)
     status = api.get(path).json()
     assert status["photos"] == 0
@@ -373,6 +383,18 @@ def test_simulated_resolution_change_only():
     require(camera[:4] + camera[5:] == baseline[:4] + baseline[5:], camera)
 
 
+def looked(project, run):
+    """Wait until the live folder was looked at after the last change of the hold: a file found later came later."""
+    now = watch.arrival(store.read_state(project))
+    file = inspection.home(project) / run.rsplit("/", 1)[1] / "run.sqlite"
+
+    def seen():
+        with closing(sqlite3.connect(file)) as db:
+            row = db.execute("select body from arrival_seen where name=''").fetchone()
+        return row and json.loads(row[0]) == now
+    until(seen)
+
+
 def test_real_live_hold_mid_run(watching, monkeypatch):
     api, base, project, start, drop, copies = watching
     stored_allowance(monkeypatch)
@@ -387,9 +409,12 @@ def test_real_live_hold_mid_run(watching, monkeypatch):
     assert rows(api, run)["open.png"][0] == "REVIEW"
     assert rows(api, run)["held.png"][0] == "REVIEW"
     api.post(base + "/drift/watch/release", json=release_body(api, base + "/drift/watch")).raise_for_status()
+    looked(project, run)  # a file that may have come before the release goes to a person
     drop("after.png", 220)
-    until(lambda: passed(api, run) == 2)
-    assert rows(api, run)["held.png"][0] == "REVIEW"
+    # Adjusted: the sum says what the photos say. The two that arrived before the release stay a re-check.
+    until(lambda: rows(api, run).get("after.png", [None])[0] == "OK")
+    assert [rows(api, run)[name][0] for name in ("open.png", "held.png")] == ["REVIEW", "REVIEW"]
+    assert passed(api, run) == 1
 
 
 def test_team_and_assistant_release_surface(team):
@@ -605,7 +630,7 @@ def test_settings_cannot_release_or_change_other_controls(server):
     for reason in ("overdue_audit", "unverifiable_inputs", "stored_evaluation_required"):
         cfg = dict(config("active"), baseReason=reason)
         for state in (before, after):
-            gate = field.permission(field.current_controls(cfg, state), dict(field.empty(), caught=97))
+            gate = field.permission(field.current_controls(cfg, state, stream="run"), dict(field.empty(), caught=97))
             assert gate["reviewAllNormal"] and gate["reason"] == reason
 
 
@@ -614,7 +639,7 @@ def test_confirmation_during_hold_is_only_adverse_evidence(tmp_path, passed, ver
     with ledger.connection(tmp_path) as db:
         cfg = config()
         item = inspect(db, cfg, "prior", passed=passed, score=.1 if passed else .9)
-        item.update(humanVerdict=verdict, overrideHistory=[dict(at=item["time"], decision=verdict)])
+        say(item, verdict, watch.now_iso())
         ledger.save(db, item, field_state=dict(activeModelId="m", driftHold=dict(modelId="m")))
         ledger.save(db, item, field_state=dict(activeModelId="m"))
         totals = field.read(db, cfg["key"])
@@ -629,8 +654,9 @@ def test_live_output_rechecks_after_copy(watching, monkeypatch):
     copy = inspection.copy_file
 
     def delayed(*args):
-        copy(*args)
+        written = copy(*args)
         hold(project)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", delayed)
     drop("late.png", 150)
@@ -643,10 +669,11 @@ def test_measurement_gap_is_not_normal(server, problem):
     app, api = server
     pid, project, directory = _operating_project(app, api)
     recent = _rows(87, "none", 200, datetime.now(timezone.utc))
-    if problem == "missing":
-        recent[-1].pop("inputStats")
-    else:
-        recent[-1].update(source="api", modelVerdict=None, reasons=["timeout"])
+    for row in recent[-10:]:                                # 5 percent of the window (decision of 2026-12-22)
+        if problem == "missing":
+            row.pop("inputStats")
+        else:
+            row.update(modelVerdict=None, reasons=["timeout"])
     _save(directory, recent)
     watch.tick(directory)
     status = api.get(f"/api/v2/projects/{pid}/drift/watch").json()
@@ -659,6 +686,7 @@ def test_release_during_line_inference(team, monkeypatch):
 
     project, send = line_client(team, monkeypatch)
     hold(project)
+    watch.number(store.v2_dir(project))     # what a look does before it can place a hold
     score = line_inference.evaluate
 
     def concurrent(*args):

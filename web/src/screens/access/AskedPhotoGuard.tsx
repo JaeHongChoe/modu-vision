@@ -130,12 +130,12 @@ export function AskedPhotoGuard({
         }
         return api.saveMask(id, photoId, edit);
       },
-      async movePhotos(id, photoIds, target, onProgress, revisions) {
+      async movePhotos(id, photoIds, target, onProgress, ...seen) {
         if (target !== 'unlabeled') {
           const questions = await open(photoIds);
           if (questions.length && (await ask(questions)) === 'wait') throw stays();
         }
-        return api.movePhotos(id, photoIds, target, onProgress, revisions);
+        return api.movePhotos(id, photoIds, target, onProgress, ...seen);
       },
       ...(prelabel && {
         prelabel: {

@@ -24,6 +24,7 @@ import pytest
 from backend.api.v2 import carried, decision_records, designation, drift_watch as watch, field_evidence, inspection
 from backend.api.v2 import line_answers, line_inference, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
+from backend.tests.drift_seed import baseline
 from backend.tests.test_carried_decisions import forget_index, ledger
 from backend.tests.test_crosscheck_paths import until
 from backend.tests.test_crosscheck_verdict import (
@@ -43,7 +44,7 @@ def stored_allowance(monkeypatch):
 
 def hold(project, model="model"):
     with store.transaction(project) as state:
-        state[watch.HOLD] = dict(modelId=model, level=2, placedAt="2026-12-19T00:00:00+00:00", measures=["brightness"])
+        watch.place(state, model, level=2, placedAt="2026-12-19T00:00:00+00:00", measures=["brightness"])
 
 
 def held_review(result):
@@ -149,6 +150,8 @@ def test_the_hold_stops_folder_passes_through_the_upgrade_check_and_release_chan
     assert watch.history(state)[-1]["event"] == "designation_cleared"
     assert {run: rows(api, run) for run in derived} == derived
     assert passed(api, held_again) == 0
+    with store.transaction(project) as state:
+        state[watch.REFERENCE] = baseline("other")   # the stand-in model has no evaluation to make one from
     fresh = upload(api, base, ["c.png", "ng.png"], model="other")
     terminal(api, fresh)
     assert rows(api, fresh) == {"c.png": ("OK", None, None), "ng.png": ("NG", None, None)}

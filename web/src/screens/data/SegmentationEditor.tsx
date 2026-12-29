@@ -1,3 +1,6 @@
+import { own } from '../../domain/own';
+import { shortLabel } from '../../domain/exchange';
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { PhotoEvaluationNote } from '../train/StartChecks';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause } from '../../messages.labeledit';
@@ -48,7 +51,7 @@ import { CheckIcon } from '../../components/icons';
 import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { saveBlob, stemOf } from '../../domain/download';
-import { firstEditorPhoto, nextEditorPhoto } from '../../domain/editorPhotos';
+import { firstEditorPhoto } from '../../domain/editorPhotos';
 import { classColor } from '../../domain/mask';
 import { board, segmentation as M, lightbox } from '../../messages';
 import { DetectionClasses } from './DetectionClasses';
@@ -56,10 +59,10 @@ import { MaskCanvas, type MaskCanvasHandle, type MaskCanvasState } from './MaskC
 import { EditorStrip } from './EditorStrip';
 import { FOOTBAR_RESERVE, useFitHeight } from './useFitHeight';
 import { KeyHelp, maskKeyRows } from './KeyHelp';
-import { isTyping } from './DetectionEditor';
 import { formatDay } from '../../domain/format';
 import { clockText } from './useBoxEdits';
-import { totalPhotos } from '../../domain/datasetPages';
+import { usePhotoJump } from './usePhotoJump';
+import { totalPhotos, positionOf, receivedCount } from '../../domain/datasetPages';
 import { saveState as S, strip as STRIP } from '../../messages.editor';
 import type { Photo } from '../../api';
 import { useEditorPanels } from './useEditorPanels';
@@ -105,7 +108,7 @@ const hasAreas = (mask: MaskInfo | undefined): boolean =>
     : Boolean(mask?.classes.length);
 
 const paintedKinds = (mask: MaskInfo): string[] =>
-  mask.classes.filter((c) => !mask.defectPixels || (mask.defectPixels[c] ?? 0) > 0);
+  mask.classes.filter((c) => !mask.defectPixels || (own(mask.defectPixels, c) ?? 0) > 0);
 
 /** 영역 분할: 사진 목록 + 큰 사진 위에서 결함 영역 칠하기 (마우스·터치·키보드). */
 export function SegmentationEditor({
@@ -157,8 +160,9 @@ export function SegmentationEditor({
   const activeClass = classes.includes(pickedClass) ? pickedClass : (classes[0] ?? '');
   const reloadFailed = save.error instanceof ApiError && save.error.code === 'mask_reload_failed';
   const { query, more } = useEditorDataset(projectId, photo?.id);
-  const received = dataset.more?.fresh ?? photos.length;
-  const stalePhoto = cur >= received;
+  const received = receivedCount(dataset);
+  const stalePhoto =
+    !!dataset.more && cur >= dataset.more.fresh && !dataset.more.ahead?.[photo?.id ?? ''];
   const retryList =
     dataset.more && more.isError && !more.isFetching ? () => void more.refetch() : undefined;
   const reload = useReloadEditedPhoto(projectId);
@@ -168,7 +172,7 @@ export function SegmentationEditor({
   const canLabel = Boolean(project && (project.access?.actions.includes('label') ?? true));
   const assisting = armed && canLabel;
   const [assistBusy, setAssistBusy] = useState(false);
-  const number = cur + 1;
+  const number = positionOf(dataset, cur);
   const history = useMaskProposalHistory(photo?.id, info, save, toast, setAssistBusy, () =>
     toast(L.reopened(number)),
   );
@@ -194,7 +198,7 @@ export function SegmentationEditor({
       ? lastCanvas
       : idle;
   const dirty = canvasState.count > 0;
-  useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy);
+
   useClaimedPhoto(photo?.id, {
     shown: canvasState.ready,
     unsaved: dirty || canvasState.drawing || busySaving,
@@ -210,6 +214,7 @@ export function SegmentationEditor({
     read: () => canvas.current?.strokes() ?? [],
   });
 
+  useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy || !!recovery.offer);
   const waiting = !canvasState.ready || recovery.checking;
   /** 사진이나 마스크를 아직 받는 중이다. 받지 못했으면 그 이유와 다시 불러오는 단추가 사진 자리에 있다. */
   const loading =
@@ -246,7 +251,11 @@ export function SegmentationEditor({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target;
-      if (e.defaultPrevented || isTyping(t) || (t instanceof Element && t.closest('.maskedit')))
+      if (
+        e.defaultPrevented ||
+        editorKeysBlocked(t) ||
+        (t instanceof Element && t.closest('.maskedit'))
+      )
         return;
       pageKey.current(e);
     };
@@ -355,13 +364,26 @@ export function SegmentationEditor({
     describe: (id) => {
       const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
       const saved = data?.kind === 'segmentation' ? data.masks[id] : undefined;
-      const number = photos.findIndex((p) => p.id === id) + 1;
+      const number = positionOf(
+        dataset,
+        photos.findIndex((p) => p.id === id),
+      );
       if (!canLabel || !number || !saved || saved.reviewed || !hasAreas(saved)) return null;
       return { number, content: String(saved.revision), message: L.leftAreas(number) };
     },
     open: (id) => openRef.current(id),
   });
 
+  const travel = usePhotoJump(
+    projectId,
+    dataset,
+    cur,
+    unreviewedOnly,
+    (id) => openRef.current(id),
+    () => setUnreviewedOnly(false),
+    toast,
+    setPhotoId,
+  );
   useEditorPhoto(photo?.id, (id) => openRef.current(id));
   const marksHeld = useMarksHeld(photo?.id);
   const awaits = useAwaitsAnswer(projectId, photo?.id);
@@ -384,17 +406,27 @@ export function SegmentationEditor({
     // 획은 지금 읽는다 (획을 놓자마자 넘겨도 빠지지 않게). 영역이 바뀌는 저장은 저장 전 마스크를 되돌리기 한 단계로 남긴다.
     // 방금 그린 획이 있는데도 직전 화면의 '사진 확인 완료' 동작이 불릴 수 있다.
     const strokes = canvas.current.strokes();
+    const drawingSent = canvas.current.snapshot();
     const changes = strokes.length > 0;
     const id = photo.id;
     const from = info.revision;
-    void (changes ? history.capture() : Promise.resolve(null)).then((before) =>
+    // 복구본 저장이 멈춰도 서버에는 보낸다.
+    const backup = changes
+      ? Promise.race([recovery.keep(), new Promise((resolve) => setTimeout(resolve, 1000))])
+      : null;
+    void Promise.all([changes ? history.capture() : null, backup]).then(([before]) =>
       save.mutate(
         {
           photoId: id,
+          drawing: drawingSent,
           // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
           edit: { revision: from, reviewed, base: 'current', strokes },
         },
         {
+          onError: (error) => {
+            if (changes && error instanceof ApiError && error.code === 'revision_conflict')
+              recovery.checkAgain();
+          },
           onSuccess: (result) => {
             history.saved(id, before, from, result.mask.revision);
             recovery.saved(id);
@@ -420,9 +452,9 @@ export function SegmentationEditor({
       const painted = hasAreas(mask);
       toast(
         !painted
-          ? S.emptyMask(cur + 1)
+          ? S.emptyMask(positionOf(dataset, cur))
           : info.reviewed && !mask.reviewed
-            ? L.reopened(cur + 1)
+            ? L.reopened(positionOf(dataset, cur))
             : M.saved,
       );
       if (painted || !beforeTraining) done?.();
@@ -443,14 +475,13 @@ export function SegmentationEditor({
   };
   openRef.current = (id) => void goToId(id);
   /** 띠에 보이는 목록에서 앞뒤로 */
-  const goTo = (d: number) =>
-    goToId(list[Math.max(0, Math.min(list.length - 1, listIndex + d))]?.id);
+  const goTo = (d: number) => travel.step(d);
 
   const markNoDefect = () => {
     if (marksHeld) return toast(OM.decideFirst);
     if (!showMask) return;
     if (loading) return toast(L.loading);
-    if (waiting) return toast(S.noEmptySave(cur + 1));
+    if (waiting) return toast(S.noEmptySave(positionOf(dataset, cur)));
     if (recovery.offer) return toast(S.recoveryPending);
     if (locked || drawing()) return;
     const areas = canvas.current?.areas() ?? 0;
@@ -461,9 +492,8 @@ export function SegmentationEditor({
     act.spend();
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
       if (!mask.reviewed) return;
-      toast(board.markedNone(cur + 1));
-      const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
-      if (next) setPhotoId(next);
+      toast(board.markedNone(positionOf(dataset, cur)));
+      travel.step(1, true);
     });
   };
 
@@ -479,11 +509,13 @@ export function SegmentationEditor({
     if (act.refused()) return;
     act.spend();
     send(reviewedAfter(info.reviewed, { kind: 'confirm' }), (mask) => {
-      if (!hasAreas(mask)) return toast(S.emptyMask(cur + 1));
-      if (!mask.reviewed) return toast(awaits ? Q.savedOpen(cur + 1) : S.emptyMask(cur + 1));
-      toast(L.confirmedAreas(cur + 1, paintedKinds(mask)));
-      const next = nextEditorPhoto(photos, cur, unreviewedOnly ? reviewed : undefined);
-      if (next) setPhotoId(next);
+      if (!hasAreas(mask)) return toast(S.emptyMask(positionOf(dataset, cur)));
+      if (!mask.reviewed)
+        return toast(
+          awaits ? Q.savedOpen(positionOf(dataset, cur)) : S.emptyMask(positionOf(dataset, cur)),
+        );
+      toast(L.confirmedAreas(positionOf(dataset, cur), paintedKinds(mask)));
+      travel.step(1, true);
     });
   };
   pageKey.current = (e: KeyboardEvent) => {
@@ -523,7 +555,9 @@ export function SegmentationEditor({
     }
   };
 
-  const done = readiness.reviewed;
+  const done = dataset.more
+    ? readiness.reviewed
+    : dataset.photos.filter((p) => reviewed(p.id)).length;
   const warnings = readiness.warnings.map(({ cls, count }) => ({
     id: cls,
     title: cls,
@@ -562,7 +596,10 @@ export function SegmentationEditor({
     save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
-          {M.saveFailed} {save.error.message}
+          {!reloadFailed &&
+            !(save.error instanceof ApiError && save.error.code === 'mask_unknown') &&
+            M.saveFailed}{' '}
+          {save.error.message}
         </span>
         {reloadFailed && (
           <Button
@@ -571,8 +608,9 @@ export function SegmentationEditor({
             onClick={() =>
               reload.mutate(save.variables?.photoId ?? photo.id, {
                 onSuccess: (found) => {
+                  if (found && save.variables?.edit.strokes.length) recovery.checkAgain();
                   save.reset();
-                  if (found) toast(M.conflict);
+                  if (found) toast(M.reloaded);
                 },
               })
             }
@@ -657,7 +695,7 @@ export function SegmentationEditor({
       <div className="det" ref={fit} data-strip={panels.strip} data-side={panels.side}>
         {panels.strip === 'closed' ? (
           <StripRail
-            position={lightbox.position(cur + 1, totalPhotos(dataset))}
+            position={lightbox.position(positionOf(dataset, cur), totalPhotos(dataset))}
             onExpand={panels.toggleStrip}
           />
         ) : (
@@ -674,13 +712,7 @@ export function SegmentationEditor({
             reviewed={reviewed}
             onFilter={setUnreviewedOnly}
             onPick={goToId}
-            onJump={(n) => {
-              const target = photos[n - 1];
-              if (!target || n > received) return STRIP.jumpNotLoaded(n, received);
-              setUnreviewedOnly(false);
-              goToId(target.id);
-              return null;
-            }}
+            onJump={travel.jump}
             flag={(p: Photo) =>
               reviewed(p.id) ? (
                 <CheckIcon size={10} />
@@ -807,16 +839,18 @@ export function SegmentationEditor({
             )}
             {panels.side === 'closed' && saveLine}
             <Button
-              disabled={listIndex <= 0 || navigationLocked || pendingHidden}
+              disabled={!travel.canStep(-1, listIndex > 0) || navigationLocked || pendingHidden}
               onClick={() => goTo(-1)}
             >
               {M.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
             <span className="muted self-center nav-pos">
-              {lightbox.position(cur + 1, totalPhotos(dataset))}
+              {lightbox.position(positionOf(dataset, cur), totalPhotos(dataset))}
             </span>
             <Button
-              disabled={listIndex >= list.length - 1 || navigationLocked || pendingHidden}
+              disabled={
+                !travel.canStep(1, listIndex < list.length - 1) || navigationLocked || pendingHidden
+              }
               onClick={() => goTo(1)}
             >
               {M.next} <kbd aria-hidden="true">]</kbd>
@@ -867,11 +901,12 @@ export function SegmentationEditor({
                         className="chip class-chip"
                         aria-pressed={activeClass === c}
                         aria-label={M.classKey(i + 1, c)}
+                        title={c}
                         disabled={locked}
                         onClick={() => setPickedClass(c)}
                       >
                         <i style={{ background: classColor(classes, c) }} aria-hidden="true" />
-                        {c}
+                        {shortLabel(c, classes)}
                       </button>
                     ))}
                   </div>
@@ -1013,7 +1048,7 @@ export function SegmentationEditor({
                   ? trySynthesis
                     ? SY.onlyGood
                     : SY.needClass
-                  : (readiness.reason ?? M.ready(done))}
+                  : (readiness.reason ?? M.ready(readiness.reviewed))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}

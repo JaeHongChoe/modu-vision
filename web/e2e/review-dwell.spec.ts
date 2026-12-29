@@ -193,9 +193,9 @@ for (const input of ['키', '단추']) {
     await expect(note).toBeVisible();
     const start = await page.evaluate(() => performance.now());
     if (input === '키') {
-      await page.keyboard.down('p');
-      await page.keyboard.down('p');
-      await page.keyboard.up('p');
+      await page.keyboard.down('Enter');
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
     } else {
       const bounds = (await pass.boundingBox())!;
       await page.mouse.click(bounds.x + 10, bounds.y + 10);

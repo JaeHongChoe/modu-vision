@@ -1,7 +1,7 @@
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   useApi,
   useCapabilities,
@@ -10,6 +10,7 @@ import {
   type ReviewEntry,
 } from '../../api';
 import type { Action } from '../../api/generated';
+import { useSaveMutation } from '../../api/saveMutation';
 import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
@@ -25,6 +26,7 @@ import { home as H } from '../../messages.home';
 import { passHold, type PassHolds } from '../../api/homeHooks';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
 import { imported as IM } from '../../messages.secondlabel';
+import { operatePath } from '../operation/paths';
 import { ProjectHeldNote } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
@@ -172,7 +174,15 @@ export interface QueueRows {
   rows: { project: ProjectSummary; item: QueueItem }[];
   failed: boolean;
   missing: { project: ProjectSummary; noPhoto: boolean; checking: boolean }[];
+  /** 지금 읽을 수 없어 목록에서 뺀 검사와 사진 */
+  leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
   pending: boolean;
+}
+
+/** 거절된 맡기·해제와 그 단추가 있던 구역 */
+interface Failure {
+  block: string;
+  message: string;
 }
 
 /** 오늘의 확인 목록. 이어하기가 같은 프로젝트를 다시 그리지 않도록 오늘 화면에서 한 번 읽는다. */
@@ -216,8 +226,27 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
     rows,
     failed: missing.length > 0,
     missing,
+    leftOut: targets.flatMap((project) => {
+      const out = data?.leftOut?.[project.id];
+      return out ? [{ project, ...out }] : [];
+    }),
     pending,
   };
+}
+
+/** 읽을 수 없어 목록에서 뺀 검사: 몇 건인지 한 줄로 말하고, 그 이름이 있는 운영 현황의 안내로 보낸다. */
+export function LeftOutNote({ leftOut }: Pick<QueueRows, 'leftOut'>) {
+  if (!leftOut.length) return null;
+  return (
+    <div className="stack-sm">
+      {leftOut.map(({ project, inspections, photos }) => (
+        <p className="held-note" key={project.id} role="status">
+          {M.leftOut(project.name, inspections, photos)}{' '}
+          <Link to={`${operatePath(project.id)}#op-notices`}>{M.leftOutLink}</Link>
+        </p>
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -242,9 +271,19 @@ export function TodayQueue({
   uncounted?: HomeState['uncounted'];
 }) {
   const { rows, failed, pending } = queue;
+  // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const orphan = (shown: readonly string[]) =>
+    failure && !shown.includes(failure.block) && <FormError>{failure.message}</FormError>;
   if (!rows.length) {
-    if (!failed && !pending) return null;
-    if (!inspectionTotals.length) return <QueueNotice queue={queue} />;
+    if (!failed && !pending) return orphan([]);
+    if (!inspectionTotals.length)
+      return (
+        <>
+          <QueueNotice queue={queue} />
+          {orphan([])}
+        </>
+      );
     // 목록을 기다리는 동안에도 이번에 확인한 재검 수는 남깁니다.
     // 첫 사진을 확인하기 전에는 이전 목록이나 확인 시작 단추를 표시하지 않습니다.
     const total = inspectionTotals.reduce((sum, entry) => sum + entry.total, 0);
@@ -259,6 +298,7 @@ export function TodayQueue({
             {trial > 0 && ` · ${O.trial.count(trial)}`}
           </p>
         </div>
+        {orphan([])}
       </section>
     );
   }
@@ -267,11 +307,20 @@ export function TodayQueue({
   const labels = rows.filter((r) => !isInspection(r.item));
   return (
     <>
+      {orphan(
+        [
+          review.length > 0 && 'home-review',
+          rejects.length > 0 && 'home-rejects',
+          labels.length > 0 && 'home-labels',
+        ].filter((id) => id !== false),
+      )}
       {review.length > 0 && (
         <QueueBlock
           id="home-review"
           title={M.titleReview}
           queue={queue}
+          failure={failure}
+          onFailure={setFailure}
           rows={review}
           primary={primary}
           inspection
@@ -284,6 +333,8 @@ export function TodayQueue({
           id="home-rejects"
           title={M.titleRejects}
           queue={queue}
+          failure={failure}
+          onFailure={setFailure}
           rows={rejects}
           primary={primary && review.length === 0}
           inspection
@@ -295,6 +346,8 @@ export function TodayQueue({
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
+          failure={failure}
+          onFailure={setFailure}
           rows={labels}
           primary={primary && review.length === 0 && rejects.length === 0}
           inspection={false}
@@ -341,6 +394,8 @@ function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals
 
 function QueueBlock({
   queue,
+  failure,
+  onFailure,
   id,
   title,
   rows,
@@ -351,6 +406,8 @@ function QueueBlock({
   uncounted,
 }: {
   queue: QueueRows;
+  failure: Failure | null;
+  onFailure: (failure: Failure | null) => void;
   id: string;
   title: string;
   rows: { project: ProjectSummary; item: QueueItem }[];
@@ -372,18 +429,25 @@ function QueueBlock({
   const shared = Boolean(useCapabilities().teamSettings);
   const [kind, setKind] = useState<Kind | ''>('');
   const [all, setAll] = useState(false);
-  const mutation = useMutation({
+  const mutation = useSaveMutation({
     mutationFn: ({ id, action }: { id: string; action: Action }) => api.act(id, action),
+    // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
     onSuccess: (_data, { id, action }) => {
       if (action.action === 'claim' && action.item.startsWith('second/')) forgetVerdicts(cache, id);
-    },
-    // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
-    onSettled: (_data, error, { action }) =>
-      cache.invalidateQueries({
+      return cache.invalidateQueries({
         queryKey: ['review-queue'],
-        refetchType: !error && action.action === 'claim' ? 'none' : 'active',
-      }),
+        refetchType: action.action === 'claim' ? 'none' : 'active',
+      });
+    },
+    onError: () => cache.invalidateQueries({ queryKey: ['review-queue'] }),
   });
+  const send = (input: { id: string; action: Action }, onSuccess: () => void) => {
+    onFailure(null);
+    mutation.mutate(input, {
+      onSuccess,
+      onError: (error) => onFailure({ block: id, message: error.message }),
+    });
+  };
 
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
@@ -498,9 +562,9 @@ function QueueBlock({
                         onClick={() => {
                           if (start.kind !== 'expert') return go(g.project.id, start);
                           // 단일 사용자의 메모도 서버에서 이 요청만 맡아야 완료할 수 있다.
-                          mutation.mutate(
+                          send(
                             { id: g.project.id, action: { item: start.id, action: 'claim' } },
-                            { onSuccess: () => go(g.project.id, start) },
+                            () => go(g.project.id, start),
                           );
                         }}
                       >
@@ -512,7 +576,7 @@ function QueueBlock({
                         disabled={mutation.isPending}
                         aria-label={M.releaseAria(name, g.project.name)}
                         onClick={() =>
-                          mutation.mutate(
+                          send(
                             {
                               id: g.project.id,
                               action: {
@@ -521,7 +585,7 @@ function QueueBlock({
                                 expectedClaim: expectedClaim(g.mine[0]!),
                               },
                             },
-                            { onSuccess: () => toast(M.released) },
+                            () => toast(M.released),
                           )
                         }
                       >
@@ -544,9 +608,9 @@ function QueueBlock({
                         aria-label={M.claimAria(name, g.project.name)}
                         onClick={() => {
                           const item = start;
-                          mutation.mutate(
+                          send(
                             { id: g.project.id, action: { item: item.id, action: 'claim' } },
-                            { onSuccess: () => go(g.project.id, item) },
+                            () => go(g.project.id, item),
                           );
                         }}
                       >
@@ -567,7 +631,7 @@ function QueueBlock({
           )}
         </div>
       )}
-      {mutation.error && <FormError>{mutation.error.message}</FormError>}
+      {failure?.block === id && <FormError>{failure.message}</FormError>}
     </section>
   );
 }

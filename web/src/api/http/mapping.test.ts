@@ -73,6 +73,7 @@ describe('ids', () => {
   });
   it('이름표 id는 칸 이름과 겹치지 않는다', () => {
     expect(labelId('unlabeled')).not.toBe('unlabeled');
+    expect(labelNameOf(labelId('표면  흠'))).toBe('표면  흠');
     expect(labelNameOf(labelId('양품'))).toBe('양품');
   });
 });
@@ -530,12 +531,12 @@ describe('결과 문장', () => {
     expect(r.confusion).toBeUndefined();
     expect(r.metricsNote).toBeTruthy();
   });
-  it('틀린 사진의 이유는 서버 문장 그대로, 표시·이름표 의심은 없다', () => {
+  it('틀린 사진의 이유와 목록은 같은 확신도, 표시·이름표 의심은 없다', () => {
     const w = resultsFromServer(evaluation(), none).wrong[0];
-    expect(w?.reason).toBe('정답 불량, 모델 판정 양품 (확신도 55%). 검증 사진입니다.');
+    expect(w?.reason).toBe('정답 불량, 모델 판정 양품 (확신도 55.3%). 검증 사진입니다.');
     expect(w?.marks).toEqual([]);
     expect(w?.suspectLabel).toBeUndefined();
-    expect(w?.confidence).toBe(55);
+    expect(w?.confidence).toBe(55.3);
     expect(w?.truth).toEqual({ label: '불량' });
     expect(w?.actions).toEqual([{ action: 'relabel', label: "이름표를 '양품'으로 변경" }]);
   });
@@ -767,6 +768,16 @@ describe('학습 뒤 사진이 바뀐 결과', () => {
 });
 
 describe('긴 학습의 진행', () => {
+  it('두 번째 시작이 남은 동안 완료를 표시하지 않고 같은 작업으로 이어 간다', () => {
+    const first = trainingJobFromServer(
+      job({ stage: 'training', engineStage: 'scratch_first', epoch: 5, epochs: 5 }),
+    );
+    const next = trainingJobFromServer(
+      job({ stage: 'training', engineStage: 'scratch_second', epoch: 5, epochs: 10 }),
+    );
+    expect(first.stageFraction).toBe(0.5);
+    expect(next).toMatchObject({ stageFraction: 0.5, secondStart: true, round: 6 });
+  });
   it('회차 안의 step/steps가 오면 막대가 회차 사이에서도 움직인다', () => {
     const at = (over: Partial<ServerJob>) =>
       trainingJobFromServer(job({ stage: 'training', epochs: 5, ...over })).stageFraction;

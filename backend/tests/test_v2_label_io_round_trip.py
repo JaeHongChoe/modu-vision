@@ -865,3 +865,25 @@ def test_the_folder_list_says_which_folder_holds_folders(server, tmp_path, monke
     assert listed["종류별"] == dict(name="종류별", subfolders=2, photos=False, more=False)
     assert listed["사진만"] == dict(name="사진만", subfolders=0, photos=True, more=False)
     assert str(tmp_path) not in answer.text
+
+
+@pytest.mark.parametrize("format", ["coco", "yolo"])
+def test_export_without_worker_names_imports_without_losing_labels(team, labelled, format):
+    core, browser = team
+    person, source, originals = labelled
+    regular = exported(person, source, format)
+    assert regular == exported(person, source, format + "?omitWorkerNames=false")
+    files = exported(person, source, format + "?omitWorkerNames=true")
+    for name, raw in files:
+        assert all(key not in raw for key in (b'reviewedBy', b'boxAuthors', b'createdBy'))
+        if name in ("annotations.json", "photos.json"):
+            assert b'"workerNamesOmitted": true' in raw
+    importer = browser("importer")
+    project = team_project(importer, f"작업자 제외 {format}")
+    report, job = bring_in(importer, project, [*originals, *files], format=format, reviewed=True)
+    assert job["import"]["added"] == 3 and report["authorsKept"] == 0
+    assert report["unmatchedFiles"] == [] and report["confirmedEmpty"] == [B]
+    marked = saved(core, project)[Path(A).name]
+    assert places(marked["boxes"]) == places(BOXES)
+    assert all("createdBy" not in box for box in marked["boxes"])
+    assert "sourceReviewer" not in marked["importOrigin"]

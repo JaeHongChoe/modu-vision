@@ -1,5 +1,5 @@
 import { num } from './domain/num';
-import { recheckPart } from './messages.inspect';
+import { PASS_BUTTON, passAgain, recheckPart } from './messages.inspect';
 /**
  * 확인·결과 화면의 안전하고 일정한 동작 (검토 4·7·10번, 상세 흐름 검토 6·7번).
  * 기존 용어는 바꾸지 않고 이 파일에서만 더한다.
@@ -25,9 +25,10 @@ export const lineReview = {
   savedPending:
     '합격으로 판정했습니다. 두 사람 확인 대상이어서 다른 사람이 확인할 때까지 재검으로 남습니다.',
   savedDisagreed:
-    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 판정한 사람이 판정을 바꾸거나 담당자가 이견을 정리할 때까지 합격으로 처리하지 않습니다.',
+    '앞선 사람의 판정과 달라 다른 의견으로 기록하고 재검으로 남겼습니다. 담당자가 양품으로 정리해도 불합격을 낸 사람이 판정을 거두거나 한 사람이 더 양품으로 확인해야 합격이 됩니다.',
   /** 사진이 해당 부품의 것임을 증명할 수 없는 기록: 양품 의견은 남지만 합격이 되지 않는다. */
   savedOpinion: '의견을 저장했습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
+  savedBecause: (why: string) => `의견을 저장했습니다. ${why}`,
   savedCheck:
     '부품을 직접 확인한 기록을 남겼습니다. 이 기록의 판정은 재검이며 합격으로 바뀌지 않습니다.',
   more: (n: number) => `확인 대기 ${num(n)}장`,
@@ -57,6 +58,13 @@ export const lineReview = {
     checked: '부품을 직접 확인했습니다',
     noteLabel: '확인한 내용',
     noteHint: '확인한 방법과 결과를 적으십시오. 판정 기록과 CSV에 남습니다.',
+    /** 라인에 답한 합격이 그대로 유효한 기록: 서버가 표시를 요구하지 않을 때만 쓴다. */
+    ruleGiven:
+      '라인에 답한 합격이 유효한 기록입니다. 그대로 합격으로 확정하거나, 부품에 불량이 있으면 불합격으로 확정하십시오.',
+    settleHint:
+      '볼 수 있는 사진이 없는 기록입니다. 부품을 확인한 방법과 결과를 정리 사유에 적으십시오.',
+    settleArmed: (rejects: number) =>
+      `${rejects > 0 ? `불합격 의견 ${num(rejects)}건이 있는` : '이견이 있는'} 이 기록을 합격으로 정리합니다. 부품을 직접 확인해 양품이 확실할 때만 한 번 더 누르십시오.`,
     required: '합격으로 확정하려면 부품을 직접 확인했음을 표시하고 확인한 내용을 입력하십시오.',
   },
   list: '대기 목록 보기',
@@ -84,37 +92,54 @@ export const lineReview = {
 } as const;
 
 /** 한 장씩 확인에서 합격을 기록하는 단추의 이름 */
-const PASS_BUTTON = '합격으로 확정';
 
 /** 사람이 합격으로 판정했지만 지금은 재검인 사진이 무엇을 기다리는가. 합격을 막은 다른 사유는 사유 줄이 말한다. */
 const PASS_NOW = {
   pending: '두 번째 확인을 기다립니다',
   disagreed: '의견이 갈려 재검입니다',
   unmatched: '두 사람 확인 기록을 대조할 때까지 재검입니다',
-  agreed: '지금은 재검입니다',
-  other: '지금은 재검입니다',
 } as const;
 
+/** 재검이 된 사유를 서버가 주지 않은 합격 */
+const CAUSE_UNRECORDED = '재검이 된 사유가 기록에 없습니다';
+
 /** 한 장씩 확인: 제자리에 있는 확정 단추 */
+/** 합격이 재검이 된 사진: 어느 사진 때문인지와, 확인할 일 목록에 없을 때 누가 무엇을 하는지 */
+export const heldPass = {
+  rejected: '불합격으로 판정된 같은 사진',
+  disputed: '사람의 판정이 서로 다른 같은 사진',
+  inspection: (name: string) => `검사 ${name}`,
+  line: '라인 검사',
+  photoNumber: (id: number) => `사진 ${num(id)}번`,
+  noName: '이름 없는 사진',
+  actsHere:
+    '이 사진은 확인할 일 목록에 나오지 않습니다. 합격으로 처리하려면 판정 권한이 있는 사람이 이 화면에서 사진을 확인하고 판정하십시오.',
+};
+
 export const reviewFlow = {
   /** 확정 단추의 단축키 표기 (종류 분류는 번호) */
   keyHint: { pass: 'P', fail: 'F' },
-  passButton: { key: 'P', label: PASS_BUTTON },
+  passButton: { label: PASS_BUTTON },
   /**
    * 사람이 한 일과 사진의 지금 상태. waits는 판정한 합격이 지금은 재검일 때만 준다 (두 사람 확인의 상태, 그 밖의
-   * 사유면 'other'). 재검은 사람이 확정한 것이 아니므로 확정한 판정으로 적지 않는다.
+   * 사유면 'other'). 재검은 사람이 확정한 것이 아니므로 확정한 판정으로 적지 않는다. cause는 두 사람 확인이 아닌
+   * 사유다 (domain/returnedPass.ts). 기록에 없으면 없다고 적는다.
    */
   decidedLine: (
     decision: string,
     who: string | null,
     time: string | null,
     waits: 'pending' | 'agreed' | 'disagreed' | 'unmatched' | 'other' | null = null,
+    cause: string | null = null,
   ) =>
-    `${waits ? `합격 의견을 냈습니다 · ${PASS_NOW[waits]}` : `확정함: ${decision}`}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+    `${waits ? `합격 의견을 냈습니다 · ${waits === 'agreed' || waits === 'other' ? (cause ?? CAUSE_UNRECORDED) : PASS_NOW[waits]}` : `확정함: ${decision}`}${who ? ` · ${who}` : ''}${time ? ` · ${time}` : ''}`,
+  causeUnrecorded: `${CAUSE_UNRECORDED}.`,
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
   /** 모델이 무엇이라고 했는가 (한 줄) */
+  keyHelp: '확인 단축키 보기',
+  scoreCaution: '100%여도 틀릴 수 있습니다.',
   confidenceNote: '확신도는 모델의 예측 점수입니다. 100%여도 틀릴 수 있습니다.',
   opinionTitle: '모델 판단',
   exactOpinion: '반올림 전 점수와 판정 기준 보기',
@@ -139,23 +164,21 @@ export const reviewFlow = {
   reasonTitle: '재검으로 온 이유',
   firstReasonTitle: '처음 재검한 이유',
   returned: '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.',
-  /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 누르기 */
+  /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 확인하기 */
   /** button은 그 화면에서 합격을 기록하는 단추의 이름이다 (두 사람 확인은 이름이 다르다) */
-  passArmed: (key: string, button: string = PASS_BUTTON) =>
-    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
-  passArmedRecheck: (reason: string, key: string, button: string = PASS_BUTTON) =>
-    `${reason} 원본 전체를 확인하고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
-  passArmedCarried: (key: string, button: string = PASS_BUTTON) =>
-    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
+  passArmed: (button: string = PASS_BUTTON) =>
+    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 ${passAgain(button)}`,
+  passArmedRecheck: (reason: string, button: string = PASS_BUTTON) =>
+    `${reason} 원본 전체를 확인하고 ${passAgain(button)}`,
+  passArmedCarried: (button: string = PASS_BUTTON) =>
+    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 ${passAgain(button)}`,
   carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
   carriedNote: '다시 확정하면 새 판정을 사용하며 변경 내역을 기록합니다.',
-  passArmedUnknown: (key: string, button: string = PASS_BUTTON) =>
-    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
-  passArmedIndependent: (key: string) =>
-    `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedUnknown: (button: string = PASS_BUTTON) =>
+    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 ${passAgain(button)}`,
+  passArmedIndependent: `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 ${passAgain()}`,
   /** 사진이 없거나 읽을 수 없는 라인 기록: 볼 원본이 없다. */
-  passArmedPart: (key: string) =>
-    `사진을 볼 수 없는 기록이므로 합격을 한 번 더 확인합니다. 부품을 직접 확인해 양품이 확실할 때만 ‘합격으로 확정’(${key})을 한 번 더 누르십시오.`,
+  passArmedPart: `사진을 볼 수 없는 기록이므로 합격을 한 번 더 확인합니다. 부품을 직접 확인해 ${passAgain()}`,
   passConfirm: '한 번 더 누르면 합격으로 확정',
   /** 이 사진의 앞선 판정: 누가 했는지와 몇 번인지는 말하지 않는다. 본인의 판정만 본인에게 말한다. */
   rejectedBefore: '이 사진은 앞서 불합격으로 판정된 적이 있습니다.',
@@ -187,12 +210,16 @@ export const reviewFlow = {
   /** 동의한 본인에게만. 다른 사람에게는 누가 동의했는지 말하지 않는다. */
   agreedOwn: (who: string) => `이 판정에 동의했습니다${who ? ` · ${who}` : ''}`,
   overturned: '모델 판단과 다르게 확정',
-  remaining: (n: number) => (n === 0 ? '확인 대기 없음' : `확인 대기 ${num(n)}장`),
+  /** 한 장씩 확인의 머리: 이 화면에서 아직 끝나지 않은 사진 */
+  remaining: (n: number) => (n === 0 ? '남은 사진 없음' : `남은 사진 ${num(n)}장`),
   saving: (n: number) => `판정 ${num(n)}장 저장 중`,
   undoing: '확정을 되돌리는 중입니다.',
   unchecked: (n: number) => `모델이 불합격으로 본 사진 ${num(n)}장은 사람이 확인하지 않았습니다.`,
   checkRejects: '불합격 사진 확인',
   doneTitle: '재검 사진을 모두 확정했습니다',
+  /** 불합격 사진을 확인한 뒤의 마침 안내 */
+  rejectsDone: '불합격 사진을 모두 확인했습니다',
+  rejectsHeld: (n: number) => `다른 사람이 맡아 확인하는 불합격 사진 ${num(n)}장`,
   doneTeam: '두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.',
   doneNext:
     '목록으로 돌아가 결과 파일을 내려받거나 판정별 폴더로 복사하십시오. 확정은 모두 서버에 저장되어 있습니다.',
@@ -203,7 +230,7 @@ export const reviewFlow = {
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 한 번 더) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
+    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 Enter로 한 번 더 확인) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
   machine: (word: string) => `기계 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
@@ -219,6 +246,7 @@ export const reviewFlow = {
   /** 사진 없이 남은 기록을 닫기. 볼 사진이 없으므로 판정이 아니다. */
   handled: {
     title: '사진이 없는 기록',
+    count: '사진 없이 처리 완료',
     reason: '부품 처리 내용',
     submit: '처리 완료로 닫기',
     note: '사진이 없어 판정할 수 없습니다. 부품을 어떻게 처리했는지 적고 ‘처리 완료로 닫기’를 누르십시오. 합격이나 불합격으로 세지 않고 검사하지 못한 사진으로 남깁니다.',
@@ -246,6 +274,8 @@ export const runStart = {
   },
   policySummary: '이 검사의 판정 기준',
   files: '보고서·파일',
+  backToReview: '수량과 확인으로 돌아가기',
+  backToCounts: '수량으로 돌아가기',
   archiveSummary: '보고서 · 결과 파일 저장 · 보관',
 } as const;
 
@@ -326,7 +356,7 @@ export const heroes = {
   reading: {
     eyebrow: (name: string) => `결과 확인 · ${name}`,
     sentence: (crops: number, exact: number) =>
-      `검증 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
+      `시험 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
     sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
     factChars: (pct: string) => `글자 정확도 ${pct}`,
     factWhole: (pct: string) => `문자열 전체가 맞은 비율 ${pct}`,

@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { FieldSettings, InspectionPage } from '../src/api/generated';
 import type { RoutingForecast } from '../src/api/routingForecast';
 import { inspection as inspectionText, train as trainText } from '../src/messages';
 import { evidence, holdAdvice } from '../src/messages.evidence';
@@ -47,6 +48,8 @@ async function atBothSizes(page: Page, name: string, at: Locator) {
 
 const COLOURS: Record<string, [number, number, number]> = {
   양품: [110, 130, 60],
+  초록: [110, 130, 60],
+  빨강: [200, 60, 50],
   긁힘: [200, 60, 50],
   찍힘: [50, 80, 200],
 };
@@ -68,7 +71,7 @@ async function project(name: string, labels: string[], each = 24) {
       }),
     ),
   );
-  await api(`/projects/${id}`, { normalLabel: '양품' }, 'PATCH');
+  await api(`/projects/${id}`, { normalLabel: labels[0] }, 'PATCH');
   return id;
 }
 
@@ -120,10 +123,8 @@ for (const labels of [
     const few = page.locator('.warn', { hasText: weak.fewPhotos.title });
     if (facts) {
       await expect(scratch).toContainText(rounds.scratch.cause[facts.reason]('빠른 분류'));
-      // 파일이 자동 합격까지 여는 것은 이름표 2개뿐이다 (S478).
-      await expect(scratch).toContainText(
-        labels.length > 2 ? rounds.scratch.resultAnyway.labels : rounds.scratch.result,
-      );
+      // 빠른 분류의 파일은 이름표 수와 관계없이 자동 합격까지 연다.
+      await expect(scratch).toContainText(rounds.scratch.result);
       await expect(scratch).toContainText(rounds.scratch.strength(facts.rounds));
       await expect(few).toHaveCount(0);
       await expect(page.getByText('학습 방식')).toHaveCount(0);
@@ -321,11 +322,25 @@ async function reportCover(page: Page, id: string, path: string) {
   return cover;
 }
 
-test('이름표가 셋인 모델의 결과 화면은 보류의 까닭으로 이름표 수를 말한다', async ({ page }) => {
+test('이름표가 셋이어도 빠른 분류는 합격선을 정하고, 결과 화면은 이름표 수를 보류의 까닭으로 말하지 않는다', async ({
+  page,
+}) => {
   test.setTimeout(1_200_000);
   const id = await project('이름표 셋의 결과', ['양품', '긁힘', '찍힘']);
   test.skip(Boolean(await fromNothing(id)), '빠른 분류의 파일이 필요하다');
-  await heldBy(page, id, await train(id, {}), 'more_than_two_labels');
+  const model = await train(id, {});
+  const { validationPolicy: policy } = await api<{
+    validationPolicy: { reason: string; effectiveThreshold: number; noPassLine?: boolean };
+  }>(`/projects/${id}/models/${model}/results`);
+  expect(policy.noPassLine).toBeUndefined();
+  expect(policy.effectiveThreshold).toBeGreaterThanOrEqual(0.6);
+  expect(Object.keys(evidence.summary.held)).toContain(policy.reason);
+  await page.goto(`/p/${id}/result`);
+  const strip = page.getByTestId('decision-strip');
+  await expect(strip).toBeVisible({ timeout: 120_000 });
+  await expect(strip).not.toContainText(result2.decision.verdictWhyNeverOpens);
+  await expect(page.locator('#main')).not.toContainText('이름표 3개 이상');
+  await atBothSizes(page, 'three-labels-line', strip);
 });
 
 // 사진 48장으로 처음부터 학습한다. 학습률이 0.01이면 이 나누기에서 배우지 못하고 끝난다(종료 코드 23).
@@ -367,4 +382,68 @@ test('학습 뒤 새 불량 사진이 생기면 결과 화면에서 다시 학�
   });
   await expect(block.getByRole('link', { name: evidence.retrain })).toBeVisible();
   await atBothSizes(page, 'added-defect', block);
+});
+
+test('처음부터 학습한 모델도 확인 비율이 100%면 불합격 사진을 모두 재검 목록에 표시한다', async ({
+  page,
+}) => {
+  test.setTimeout(1_200_000);
+  const id = await project('불합격 확인 표본', ['초록', '빨강'], 48);
+  const model = await train(id, { advanced: FROM_NOTHING });
+  const base = `/projects/${id}/models/${model}`;
+  await api(base + '/active', { reason: '불합격 확인 표본 시험' }, 'PUT');
+  // 짧은 학습은 한 색만 답하거나 확신이 낮을 수 있다. 저장하지 않는 단일 판정으로 가장 확신하는 색을 찾고
+  // 반대 색을 양품으로 정해, 판정 기준을 낮추지 않고도 모델의 불합격이 있는 조건에서 표본을 확인한다.
+  let sure: { photo: Blob; prediction: string; confidence: number } | undefined;
+  for (const colour of [
+    COLOURS.빨강!,
+    COLOURS.초록!,
+    [230, 20, 20],
+    [20, 200, 30],
+    [40, 60, 200],
+    [245, 245, 245],
+    [5, 5, 5],
+  ] as [number, number, number][]) {
+    const photo = new Blob([new Uint8Array(png(64, () => colour))]);
+    const probe = new FormData();
+    probe.append('file', photo, '색상.png');
+    const { status, body } = await call<{ prediction: string; confidence: number }>(
+      base + '/predict',
+      { method: 'POST', body: probe },
+    );
+    expect(status).toBe(200);
+    if (!sure || body.confidence > sure.confidence) sure = { photo, ...body };
+  }
+  const { photo, prediction: defect } = sure!;
+  expect(['초록', '빨강']).toContain(defect);
+  const normalLabel = defect === '빨강' ? '초록' : '빨강';
+  await api(`/projects/${id}`, { normalLabel }, 'PATCH');
+  const settings = `/projects/${id}/review/field-settings`;
+  const before = await api<FieldSettings>(settings);
+  await api(settings, { ...before, expected: before, fieldAuditPercent: 100 }, 'PUT');
+  const probe = new FormData();
+  probe.append('file', photo, '색상.png');
+  const direct = await call(base + '/predict', { method: 'POST', body: probe });
+  expect(direct.body).toMatchObject({ verdict: 'NG', prediction: defect });
+  const form = new FormData();
+  form.append('files', photo, '색상.png');
+  const run = await call<{ id: string }>(base + '/inspections/upload', {
+    method: 'POST',
+    body: form,
+  });
+  expect(run.status).toBe(202);
+  const inspection = `/projects/${id}/inspections/${run.body.id}`;
+  await expect
+    .poll(async () => (await api<{ state: string }>(inspection)).state, { timeout: 180_000 })
+    .toMatch(/completed|needs_review/);
+  const { items } = await api<InspectionPage>(inspection + '/photos');
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    verdict: 'REVIEW',
+    reason: 'reject_sample',
+    rejectSample: { percent: 100 },
+  });
+  await page.goto(`/p/${id}/operate/inspect/${run.body.id}`);
+  await page.getByText(items[0]!.name, { exact: true }).first().click();
+  await atBothSizes(page, 'reject-sample', page.getByText(evidence.audit.rejectAll).first());
 });

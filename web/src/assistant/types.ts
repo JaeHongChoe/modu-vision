@@ -58,6 +58,8 @@ export interface ServerEvent {
   purpose?: string;
   /** attached: 사용자가 첨부한 묶음 수 */
   count?: number;
+  /** error: 사람이 직접 처리할 화면. 서버가 보낸 값은 ownPage.ts에서 확인한 뒤에만 쓴다. */
+  place?: unknown;
   /** progress: 같은 작업의 진행을 한 줄로 갱신하는 키 (작업 ID) */
   progressId?: string;
   /** result: 별칭(label_…)·사진 ID → 화면에 보일 실제 이름 */
@@ -78,7 +80,11 @@ export interface ServerEvent {
     reindex?: unknown;
     removal?: unknown;
     classChange?: unknown;
+    drawing?: unknown;
+    cardPhotos?: unknown;
+    destinationNormal?: boolean;
     writeChange?: unknown;
+    modelLines?: string[];
     comparisonSplit?: 'test' | 'val';
     groupKey?: string | null;
     previousProject?: Record<string, unknown>;
@@ -89,11 +95,14 @@ export interface ServerEvent {
     expectedSettings?: Record<string, unknown>;
     defaultedThresholds?: string[];
     otherSamplePercent?: number;
+    waitingChecks?: unknown;
+    checkChange?: unknown;
     sampleScope?: 'anomaly' | 'sorting' | 'inspection' | 'stored';
     name?: string;
     variant?: string | null;
     directionEnabled?: boolean;
     reviewThreshold?: number | null;
+    defaultReviewThreshold?: number | null;
     targetReviewShare?: number | null;
     missRateTarget?: number | null;
     photo_id?: string;
@@ -175,6 +184,7 @@ export interface ServerEvent {
   projectPhotoCount?: number | null;
   projectModelCount?: number | null;
   recoverable?: boolean | null;
+  loss?: string | null;
   digest?: string;
   answer?: string;
   /** 완료 문구와 별도로 서버에서 확인한 요청 범위. requested도 작업 완료를 뜻하지 않는다. */

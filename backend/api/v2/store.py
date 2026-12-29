@@ -92,6 +92,22 @@ def init_project(project: dict, *, team_default_role: str = "viewer") -> None:
         state_file(project).write_text(json.dumps(dict(_empty_state(), teamDefaultRole=team_default_role)), encoding="utf-8")
 
 
+class State(dict):
+    """A project's settings as they were read, and the project's ``v2`` folder. Facts about the project that are kept
+    outside its settings are found through it (drift_gate); a plain copy does not have it and finds none."""
+    directory: Path | None = None
+
+    def extended(self, **more):
+        state = State(self, **more)
+        state.directory = self.directory
+        return state
+
+
+def copied(state, **more) -> State:
+    """The same settings with other values in some places, of the same project (``State``)."""
+    return state.extended(**more) if isinstance(state, State) else State(state, **more)
+
+
 def read_legacy(project: dict) -> dict:
     path = state_file(project)
     if not path.is_file():
@@ -104,25 +120,38 @@ def read_legacy(project: dict) -> dict:
 
 def preview_state(project: dict) -> dict:
     """Do not finalize partitions, migrate a legacy catalogue or refresh indexes for a card."""
-    from .photo_pages import preview_connection, metadata, records
+    from .photo_pages import arranged_connection, metadata, records
 
-    with project_lock(project), preview_connection(project) as db:
+    with project_lock(project), arranged_connection(project) as db:
         state, _ = metadata(db)
-        return dict(state, photos=records(db, "photos"), jobs=records(db, "jobs"))
+        return state.extended(photos=records(db, "photos"), jobs=records(db, "jobs"))
 
 
-def read_state(project: dict) -> dict:
+def read_state(project: dict, *, few=False) -> dict:
+    """``few``: for a save that changes a few photos. They are read when they are asked for (``photo_rows.Photos``)."""
     from .photo_pages import connection, metadata, records, finish_partitions
     with project_lock(project), connection(project) as db:
         state, _ = metadata(db)
-        from .approval_revision import previewing
-        if not previewing.get():
-            finish_partitions(db,project,state)
-        return dict(state, photos=records(db,"photos"), jobs=records(db,"jobs"))
+        finish_partitions(db,project,state)
+        photos = None if few else records(db,"photos")
+        state = state.extended(photos=photos, jobs=records(db,"jobs"))
+    if few:
+        state["photos"] = _few(project, state)
+    return state
+
+
+def _few(project, state):
+    from . import photo_pages, photo_rows, read_form
+    with photo_pages.connection(project) as db:
+        if read_form.active():
+            return photo_pages.records(db, "photos")
+        return photo_rows.Photos(project, db, state.get(photo_pages.REVISION) or 0)
 
 
 def write_state(project: dict, state: dict) -> None:
+    from . import read_form
     from .photo_pages import connection, replace
+    read_form.require_write()
     with project_lock(project), connection(project) as db:
         replace(db,project,state)
 
@@ -131,14 +160,36 @@ def write_state(project: dict, state: dict) -> None:
 check_before_update: ContextVar[Callable[[dict, dict], None] | None] = ContextVar("check_before_update", default=None)
 
 
+def require_approved(project: dict, state: dict | None = None) -> None:
+    """The final check of an approval, under the project lock and before anything is stored."""
+    check = check_before_update.get()
+    if check is not None:
+        check(project, state if state is not None else preview_state(project))
+
+
+def _next_state(project: dict, few=False) -> dict:
+    """The state a change starts from. The splits that an import left open are arranged in a private copy here and
+    stored together with the change. A change that is refused stores neither."""
+    from .photo_pages import connection, metadata, records
+    with connection(project) as db:
+        state, _ = metadata(db)
+        if not state.get("partitionsPending"):
+            state = state.extended(photos=None if few else records(db, "photos"), jobs=records(db, "jobs"))
+    if "jobs" in state:
+        return state.extended(photos=_few(project, state)) if few else state
+    # The copy counted its own writes. The change is stored over the revision that the catalogue has.
+    return preview_state(project).extended(stateRevision=state.get("stateRevision", 0))
+
+
 @contextmanager
-def transaction(project: dict) -> Iterator[dict]:
-    """Read-modify-write of the project's state under its lock; written only when the block succeeds."""
+def transaction(project: dict, *, few=False) -> Iterator[dict]:
+    """Read-modify-write of the project's state under its lock; written only when the block succeeds. ``few`` as in
+    ``read_state``."""
+    from . import read_form
+    read_form.require_write()
     with project_lock(project):
-        state = read_state(project)
-        check = check_before_update.get()
-        if check is not None:
-            check(project, state)
+        state = _next_state(project, few)
+        require_approved(project, state)
         yield state
         write_state(project, state)
 
@@ -182,15 +233,17 @@ def photo_labels(counts):
 def without_photos(settings: dict, counts: dict) -> dict:
     """The state of a project from its settings and counts alone (``metadata``): every label of today, and no photo."""
     from .model_description import catalogue_labels
-    return dict(settings, photos={}, photoLabels=photo_labels(counts),
-                labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
+    return copied(settings, photos={}, photoLabels=photo_labels(counts),
+                  labels=[*dict.fromkeys([*catalogue_labels(settings), *(counts.get("labels") or {})])])
 
 
 def all_labels(state: dict) -> List[str]:
     """Labels with photos plus labels created empty (state["labels"]); an empty label has no folder, so the engine
     never sees a class without photos."""
     from .model_description import catalogue_labels
-    names = {p["label"] for p in state["photos"].values() if p["label"]} | set(catalogue_labels(state))
+    photos = state["photos"]
+    used = photos.labels() if hasattr(photos, "labels") else {p["label"] for p in photos.values() if p["label"]}
+    names = used | set(catalogue_labels(state))
     return sorted(names, key=str.casefold)
 
 
@@ -447,6 +500,16 @@ def photo_path(project: dict, photo: dict) -> Path:
     return (photos_dir(project) / photo_folder(photo) / photo["file"]) if photo["label"] else (unlabeled_dir(project) / photo["file"])
 
 
+def names_in(folder: Path) -> set:
+    """The names in a folder, without regard to case."""
+    return {name.casefold() for name in os.listdir(folder)}
+
+
+def empty(folder: Path) -> bool:
+    with os.scandir(folder) as entries:
+        return next(entries, None) is None
+
+
 def free_file_name(folder: Path, name: str, taken: set) -> str:
     stem, suffix = os.path.splitext(name)
     candidate, index = name, 1
@@ -478,8 +541,7 @@ def move_photo(project: dict, state: dict, photo_id: str, label: Optional[str]) 
     target_folder = photos_dir(project) / class_folder(label) if label else unlabeled_dir(project)
     old_label = photo["label"]
     target_folder.mkdir(parents=True, exist_ok=True)
-    taken = {p.name.casefold() for p in target_folder.iterdir()}
-    name = free_file_name(target_folder, photo["file"], taken)
+    name = free_file_name(target_folder, photo["file"], names_in(target_folder))
     from . import moves
     moves.record(project, photo_id, source, target_folder / name)
     os.replace(source, target_folder / name)
@@ -487,7 +549,7 @@ def move_photo(project: dict, state: dict, photo_id: str, label: Optional[str]) 
     photo.update(label=label, file=name, storageFolder=class_folder(label) if label else None)
     if label is None:
         photo["split"] = None
-    if old_folder != unlabeled_dir(project) and old_folder.is_dir() and not any(old_folder.iterdir()):
+    if old_folder != unlabeled_dir(project) and old_folder.is_dir() and empty(old_folder):
         old_folder.rmdir()  # an empty folder would still be read as a class with no photos
         if old_label not in state.setdefault("labels", []):
             state["labels"].append(old_label)  # the label stays, empty, until it is deleted
@@ -513,9 +575,19 @@ def assign_splits(state: dict) -> bool:
     the training start can say so. Returns whether anything changed."""
     from . import splits
 
+    custom = splits.chosen("classification", state)
+    photos = state["photos"]
+    if hasattr(photos, "linked"):
+        moved, _ = splits.drawn("classification", state, sticky=not custom, **(custom or dict(seed=SPLIT_SEED)))
+        kept = splits.record(state) if moved else {}
+        photos.load(moved)
+        moved = {pid: side for pid, side in moved.items() if side and not (
+            photos[pid].get("split") in splits.SPLITS and photos[pid].get("sha256") in kept)}
+        for pid, side in moved.items():
+            photos[pid]["split"] = side
+        return bool(moved)
     kept = splits.record(state)
     changed = False
-    custom = splits.chosen("classification", state)
     assigned = splits.assign("classification", state["photos"], kept, state=state, sticky=not custom,
                              **(custom or dict(seed=SPLIT_SEED)))
     for pid, split in assigned.items():
@@ -531,8 +603,12 @@ def assign_splits(state: dict) -> bool:
 def write_split_manifest(project: dict, state: dict, source=None) -> None:
     """Write the engine's saved split for the source: exactly the labeled photos, as the loader requires."""
     from backend.api.routes_dataset import _write_split_manifest
-    assignments = {f"{photo_folder(p)}/{p['file']}": p["split"] for p in state["photos"].values()
-                   if p["label"] and p.get("split") in ("train", "val", "test")}
+    photos = state["photos"]
+    if hasattr(photos, "files"):
+        assignments = {f"{folder}/{file}": split for folder, file, split in photos.files()}
+    else:
+        assignments = {f"{photo_folder(p)}/{p['file']}": p["split"] for p in photos.values()
+                       if p["label"] and p.get("split") in ("train", "val", "test")}
     _write_split_manifest(source or photos_dir(project), assignments, (state.get("customSplit") or {}).get("seed", SPLIT_SEED))
 
 
@@ -576,14 +652,14 @@ def job_entry(project: dict, job_id: str) -> dict:
     """The job if it was started for this project through v2; any other id is 404."""
     if not isinstance(job_id, str) or len(job_id) > 128:
         raise ApiV2Error(404, "not_found", "작업을 이 프로젝트에서 찾을 수 없습니다.")
-    from .approval_revision import previewing
+    from . import read_form
     from .photo_pages import connection
-    mark = None if previewing.get() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
+    mark = None if read_form.active() or read_form.collects() else catalogue_mark(project)  # Before the row, so a later commit is never missed.
     kept, key = _readings.get(), (str(project["project_dir"]), job_id)
     if kept is not None and mark and key in kept and kept[key].mark == mark:
         entry = JobRow(kept[key])
         entry.mark = mark
-        return entry
+        return entry   # nothing is collected here: there would be no mark
     with connection(project) as db:
         row = db.execute("SELECT body FROM jobs WHERE id=?", (job_id,)).fetchone()
     entry = json.loads(row[0]) if row else None
@@ -595,7 +671,7 @@ def job_entry(project: dict, job_id: str) -> dict:
         kept[key] = entry
         entry = JobRow(entry)
         entry.mark = mark
-    return entry
+    return read_form.as_recorded(job_id, entry)
 
 
 def safe_relative_path(raw: object) -> PurePosixPath:
@@ -616,7 +692,8 @@ def safe_relative_path(raw: object) -> PurePosixPath:
 
 @contextmanager
 def edit_job(project, jid):
-    from . import photo_pages
+    from . import photo_pages, read_form
+    read_form.require_write()
     with project_lock(project), photo_pages.connection(project) as db:
         entry = dict(job_entry(project,jid))
         yield entry
@@ -636,4 +713,4 @@ def snapshot_state(project):
     with photo_pages.connection(project) as db:
         db.execute("BEGIN")
         state, _ = photo_pages.metadata(db)
-        return dict(state,photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))
+        return state.extended(photos=photo_pages.records(db,"photos"),jobs=photo_pages.records(db,"jobs"))

@@ -359,13 +359,16 @@ def test_waiting_line_pass_reads_like_a_record_nobody_judged(item):
     for _ in range(2):
         figures, rows, outside = sheets.figures(item.project, store.read_state(item.project))
         body = figures.model_dump(mode="json")
+        body.pop("countedAt")
         body["selection"].pop("end")  # the moment of the request
         made = item.create()
         path = store.v2_dir(item.project) / sheets.FOLDER / f"{made['id']}.json"
         stored = json.loads(path.read_bytes())  # both files are written from this and nothing else
         for key in ("id", "number", "createdAt"):
             stored["sheet"].pop(key)
+        stored["sheet"].pop("countedAt")
         stored["sheet"]["selection"].pop("end")
+        stored["sheet"]["inputs"].pop("previewId")  # unique to each request, like the end time
         listed = item.api.get(item.base + "/evaluation-sheets").json()["items"][0]
         snapshots.append((body, rows, outside, stored, {k: listed[k] for k in ("missedParts", "defectiveParts", "conclusion")}))
         action(item.project, row, "first", "OK") if len(snapshots) == 1 else None
@@ -469,9 +472,12 @@ def test_model_switch_and_size_limit(item, monkeypatch):
     assert item.preview()["basis"]["modelId"] == "next"
     changed = item.api.post(item.base + "/evaluation-sheets", json=request_of(old))
     assert changed.status_code == 409 and changed.json()["code"] == "evaluation_basis_changed"
-    now = datetime.now(timezone.utc)
-    row = dict(arrived=now, moment=now, criterion=None)
-    monkeypatch.setattr(sheets, "read_records", lambda *_: [row] * 100_001)
+    # Exercise the actual streaming reader and its selection limit. It hands
+    # rows to the projection as it goes, without returning a list.
+    assert sheets.MAX_RECORDS == 100_000
+    monkeypatch.setattr(sheets, "MAX_RECORDS", 1)
+    item.clock = datetime.now(timezone.utc)
+    item.add(None, modelId="next", count=2, policy=None)
     refused = item.api.get(item.base + "/evaluation-sheet-preview")
     assert refused.status_code == 409 and refused.json()["code"] == "evaluation_sheet_too_large"
 

@@ -57,11 +57,31 @@ if [[ $mode == upgrade || $mode == return ]]; then
     fi
 fi
 
+# The server can write in the data folder: no name of this tool there is followed as a link (the function of deploy/data-names).
+refuse_foreign() {  # data folder, names below it: every folder on the way is a folder, the last one a file or a folder
+    local data=${1%/} name path part why parts; shift
+    for name; do
+        path=$data why=
+        IFS=/ read -ra parts <<< "$name"
+        for part in "${parts[@]}"; do
+            path+=/$part
+            if [[ -L $path ]]; then why="바로 가기라서"
+            elif [[ -e $path && $path != "$data/$name" && ! -d $path ]]; then why="폴더가 아니라서"
+            elif [[ -e $path && ! -f $path && ! -d $path ]]; then why="일반 파일이 아니라서"; fi
+            if [[ -n $why ]]; then
+                echo "데이터 폴더 안의 항목이 $why 중단했습니다: $path" >&2
+                echo "  가리키는 곳이나 만든 사람을 확인하고 그 항목을 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
+                return 1
+            fi
+        done
+    done
+}
+refuse_foreign "$data" backups/upgrade.lock backups/upgrades/records .before-upgrade/return.json
 mkdir -p "$data/backups"
 stage=$(mktemp -d)  # not in the data folder: the service can write there, and tools run from here
 tools="$stage/tools"
 mkdir "$tools"
-tool_files=(site_time.py service_environment.py kept_line_photos.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
+tool_files=(site_time.py service_environment.py kept_line_photos.py data_names.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
 kept="$data/.before-upgrade"
 way="$checkout/.team-previous"  # the tools of a return: the server cannot write there
 
@@ -124,7 +144,7 @@ if [[ $mode == approve ]]; then
     exit
 fi
 
-exec 9>"$data/backups/upgrade.lock"
+exec 9<>"$data/backups/upgrade.lock"
 if ! flock -n 9; then
     rm -rf -- "$stage"
     echo "Another team upgrade is in progress." >&2
@@ -133,12 +153,11 @@ fi
 
 lost_records() {  # writes the list, prints it, and leaves the digest in $digest
     local text list
-    mkdir -p "$data/backups/upgrades/records"
     list="$data/backups/upgrades/records/$(date -u +%Y%m%dT%H%M%SZ).json"
     text=$(tool upgrade_return.py losses "$data" --list "$list") || return 1
     digest=$(sed -n 's/^digest //p' <<< "$text")
     sed '/^digest /d' <<< "$text"
-    if [[ -n $digest ]]; then echo "전체 목록: $list"; else rm -f -- "$list"; fi
+    if [[ -n $digest ]]; then echo "전체 목록: $list"; fi
 }
 
 # What the last line of every end after the stop says: which version runs, and what the line does when none does.
@@ -150,11 +169,12 @@ run_next() {  # the new version again, after a return that exchanged nothing
         now_runs="새 버전도 시작하지 못했습니다. $none_runs"
     elif ((confirmed)); then
         now_runs="새 버전이 실행 중입니다: $next"
+        report_projects "$next"
     else
         now_runs="새 버전의 시작을 요청했습니다: $next"
     fi
 }
-nothing_exchanged() { grep -Eqs '"phase": "(starting|opened)"' "$kept/return.json"; }  # and the new version may start
+nothing_exchanged() { [[ -f $kept/return.json ]] && grep -Eqs '"phase": "(starting|opened)"' "$kept/return.json"; }  # and the new version may start
 go_on_with() {  # a return that was cut short: the kept tool, since the one of the checkout may be of the previous release by now
     local with=$self
     if [[ -x $way/tools/upgrade ]]; then with=$way/tools/upgrade; fi
@@ -187,6 +207,7 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
     fi
     if ((confirmed)); then now_runs="이전 버전이 실행 중입니다: $previous"; else now_runs="이전 버전의 시작을 요청했습니다: $previous"; fi
     tool upgrade_return.py forget "$data" "$checkout"
+    report_projects "$previous"
     if [[ $mode == return ]]; then
         echo "새 버전에서 기록한 데이터는 $aside에 남겨 두었습니다. 대조를 마친 뒤 지우십시오."
     elif grep -qx keep-aside <<< "$text"; then
@@ -207,6 +228,15 @@ put_back() {  # code, runtimes and data together, then the old service. 0 once i
 }
 
 start_service() { "$controller" start 9>&-; }  # the lock of this upgrade is not the service's
+
+report_projects() {
+    # Older tools kept for a manual return have no project report.
+    if ((confirmed)) && grep -q '^def projects(' "$tools/upgrade_return.py"; then
+        tool upgrade_return.py projects "$data" "$1" ||
+            echo "서비스의 시작은 확인했습니다. 프로젝트별 상태는 운영 현황에서 확인하십시오." >&2
+    fi
+    return 0
+}
 
 confirmed=0
 confirm_start() {  # REVISION [--named]: the health answer must name this revision; --named: no answer without one
@@ -253,6 +283,7 @@ finish() {
                 echo "$unsure" >&2
             elif ((confirmed)); then
                 echo "이전 버전이 실행 중입니다: $previous"
+                report_projects "$previous"
             else
                 echo "이전 버전의 시작을 요청했습니다: $previous"
             fi
@@ -537,6 +568,7 @@ tool upgrade_return.py opened "$data" "$checkout"
 tool_note opened
 if ((confirmed)); then
     echo "Team service started at $next."
+    report_projects "$next"
 else
     echo "새 버전의 시작을 요청했습니다: $next"
 fi
@@ -544,7 +576,7 @@ if compgen -G ".team-backend/lib/python3*/site-packages/tensorrt_libs" >/dev/nul
         ! git diff --quiet "$previous" "$next" -- deploy/runtime-tensorrt.lock; then
     echo "새 버전은 다른 버전의 TensorRT를 씁니다. 설치된 TensorRT는 이전 버전용입니다. deploy/install-runtime tensorrt로 이용 조건을 확인하고 다시 설치한 뒤 서비스를 다시 시작하십시오."
 fi
-echo "라인 입력을 열어도 됩니다. 업그레이드 확인이 남은 프로젝트는 확인이 끝날 때까지 판정 대신 503(upgrade_check_running)으로 답합니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
+echo "서비스와 프로젝트의 준비 상태를 확인한 뒤 라인 입력을 여십시오. 업그레이드 확인이 남은 프로젝트는 확인이 끝날 때까지 판정 대신 503(upgrade_check_running)으로 답합니다. 이제부터 새 버전이 남기는 판정은 되돌리면 사라지므로 자동으로 되돌리지 않습니다. 되돌릴 기록의 목록과 명령은 다음으로 확인합니다."
 return_command "$checkout/deploy/upgrade" ""
 # The installer's own time of the daily backup means the clock of the site. A time somebody chose stays.
 timer=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/modu-team-backup.timer

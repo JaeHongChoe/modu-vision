@@ -54,7 +54,14 @@ test.describe('한 장씩 확인', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await startReview(page);
     const keys = page.getByLabel('한 장씩 확인').getByText(/Z 방금 확정 되돌리기.*Esc 닫기/);
-    await expect(keys).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.locator('.review-opinion').getByText('100%여도 틀릴 수 있습니다.'),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(keys).toBeHidden();
+    const toggle = page.getByText('확인 단축키 보기');
+    await toggle.click();
+    await expect(keys).toBeVisible();
+    await toggle.click();
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
       .toBeLessThanOrEqual(1);
@@ -111,7 +118,7 @@ test.describe('한 장씩 확인', () => {
   test('확정한 사진은 꺼진 단추와 누가·언제를 보이고, Ctrl+Z로도 되돌린다', async ({ page }) => {
     await startReview(page);
     await confirmKey(page, 'p');
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(page.locator('.review-last')).toContainText('합격으로 확정해');
     // 확정한 사진으로 돌아가면 단추는 숨지 않고 꺼진다
     // (확정한 재검은 목록 뒤쪽으로 옮겨 가므로 확정 문장이 나올 때까지 넘긴다)

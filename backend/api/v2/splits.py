@@ -50,7 +50,10 @@ def chosen(task, state, *, total=None):
 
 def needs_test(task, state):
     """Whether the project is large enough that shares without a test part are refused."""
-    return sum(takes_part(task, photo) for photo in state["photos"].values()) >= WITH_TEST
+    photos = state["photos"]
+    if hasattr(photos, "sides") and task in ("classification", "anomaly"):
+        return sum(n for (label, _), n in photos.sides().items() if label) >= WITH_TEST
+    return sum(takes_part(task, photo) for photo in photos.values()) >= WITH_TEST
 
 
 def photos_for(task, state, split, count):
@@ -95,6 +98,8 @@ def record(state):
     if frozen or not any(job.get("kind") == "training" and not job.get("inputReference")
                          for job in (state.get("jobs") or {}).values()):
         return frozen
+    if hasattr(state["photos"], "scan"):
+        return {digest: side for _, _, side, digest in state["photos"].scan() if digest and side in SPLITS}
     return {p["sha256"]: p["split"] for p in state["photos"].values() if p.get("sha256") and p.get("split") in SPLITS}
 
 
@@ -354,6 +359,55 @@ def assign(task, photos, kept, *, ratios=None, seed=SEED, sticky=False, groups=N
     return assigned
 
 
+def drawn(task, state, *, sticky=False, ratios=None, seed=SEED):
+    """``assign`` for the photos of a save (``photo_rows.Photos``): ``({photo: side} where it is another one than now, {(label,
+    side): photos})``. The second is whole for an anomaly project only: it is not needed where every group has a side.
+
+    A photo that is tied to no other one and has its side already (by the record, or ``sticky``) only counts. The others go
+    through ``assign`` with these numbers, as the photos of an import do. ``task``: classification or anomaly."""
+    photos = state["photos"]
+    linked = photos.linked(state)
+    if sticky:
+        waiting = [pid for pid, label in photos.without_side() if label and pid not in linked]
+        if not waiting and not linked:
+            return {}, {}
+        kept = record(state)
+        # Where every group has a side, the shares are not asked, and nothing depends on the other photos.
+        settled = not waiting and all(any(linked[pid]["split"] in SPLITS or linked[pid]["sha256"] in kept for pid in ids)
+                                      for ids in part_groups({pid: p for pid, p in linked.items() if p["label"]}, state))
+    else:
+        kept, settled = record(state), False
+    bins, sides, moved, waiting = {}, defaultdict(int), {}, []
+    of = lambda label: ("defect" if label == "defect" else "good") if task == "anomaly" else label
+    for pid, label, split, digest in () if settled else photos.scan():
+        if pid in linked:
+            continue
+        side = None
+        if label:
+            if digest in kept:
+                side = allowed(task, label, kept[digest])
+            elif sticky and split in SPLITS:
+                side = split
+            else:
+                waiting.append(pid)
+                continue
+            bins.setdefault(of(label), dict.fromkeys(SPLITS, 0))[side] += 1
+        sides[label, side] += 1
+        if side != split:
+            moved[pid] = side
+    photos.load(waiting)
+    rows = {**linked, **{pid: photos[pid] for pid in waiting}}
+    total = sum(n for (label, _), n in sides.items() if label) + sum(bool(photo.get("label")) for photo in rows.values())
+    assigned = assign(task, rows, kept, ratios=ratios, seed=seed, sticky=sticky, groups=part_groups(rows, state),
+                      placed=bins, total=total)
+    for pid, photo in rows.items():
+        side = assigned.get(pid)
+        sides[photo.get("label"), side] += 1
+        if side != photo.get("split"):
+            moved[pid] = side
+    return moved, dict(sides)
+
+
 def _marks(task, photo):
     return len(photo.get("boxes") or ()) if task == "detection" else len(photo.get("defectPixels") or ())
 
@@ -386,7 +440,7 @@ class HeldOutOutlook(BaseModel):
     training share stays at least as large as the test share. None when ``now`` reaches it, when no such share does,
     or when the shares are fixed."""
     notice: str | None = None
-    """Once the shares are fixed and ``now`` is short of ``minimum``: the same sentences the pass condition shows
+    """Once the shares are fixed and the parts of ``now`` are short of ``minimum``: the same sentences the pass condition shows
     (``designation.test_defects_missing``), with the number the coming training would have."""
 
 
@@ -440,8 +494,10 @@ def held_out_outlook(task, state, *, sample=None):
                          for job in state.get("jobs", {}).values())
     out = HeldOutOutlook(defects=len(defective), minimum=minimum, changeable=changeable, now=now)
     if not changeable:
-        if now.testDefects < minimum:
-            out.notice = designation.test_defects_missing(now.testDefects, minimum)
+        # The evidence counts parts (``evidence_units``).
+        parts = sum(any(pid in defective and assigned.get(pid) == "test" for pid in ids) for ids in groups)
+        if parts < minimum:
+            out.notice = designation.test_defects_missing(now.testDefects, minimum, parts)
         return out
     many = 10_000
     held = _goals(task, ("defect",), many, custom["ratios"] if custom else default_ratios(many), bool(custom)).get("test")

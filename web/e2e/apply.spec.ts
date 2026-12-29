@@ -293,7 +293,9 @@ test.describe('폴더 검사', () => {
     );
     // 합격 수만으로 끝난 것으로 읽히지 않는다: 재검 대기와 확인 필요가 먼저 보인다
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
-    await expect(counts).toContainText('확인 대기 8장');
+    const waiting = counts.locator('.c').filter({ hasText: '확인 대기' });
+    await expect(waiting.locator('span')).toHaveText('확인 대기');
+    await expect(waiting).toHaveText('확인 대기 8장');
     // 불합격과 재검이 먼저: 기본 필터는 확인 필요
     const first = page.locator('table.run-table tbody tr').first();
     await expect(first).toContainText('재검');
@@ -308,7 +310,7 @@ test.describe('폴더 검사', () => {
     await page.getByRole('radio', { name: /^불합격/ }).check({ force: true });
     await expect(page.locator('table.run-table tbody tr').first()).toContainText('불합격');
     await page.getByRole('button', { name: '확인 시작', exact: true }).click();
-    await expect(page.locator('.review-remaining')).toHaveText('확인 대기 8장');
+    await expect(page.locator('.review-remaining')).toHaveText('남은 사진 8장');
     await expect(page.locator('.review h2')).toContainText('No. 13');
     await page.keyboard.press('Escape');
     await page.getByRole('radio', { name: /^재검·불합격/ }).check({ force: true });
@@ -322,7 +324,9 @@ test.describe('폴더 검사', () => {
     // 한 장씩 확인: 첫 사진은 불량 가능성이 가장 높은 재검, 번호가 보인다
     await page.getByRole('button', { name: '확인 시작' }).click();
     const review = page.getByLabel('한 장씩 확인');
-    await expect(review.getByRole('group', { name: '사진 넘기기' })).toContainText('목록 위치');
+    await expect(review.getByRole('group', { name: '사진 넘기기' })).not.toContainText(
+      /\d+ \/ \d+/,
+    );
     await expect(review.getByLabel('처리 불가 사유')).toBeVisible();
     await expect(review.locator('.review-side')).not.toContainText('P 합격으로 확정');
     await page.keyboard.press('?');
@@ -342,7 +346,7 @@ test.describe('폴더 검사', () => {
     await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     // 확정은 누른 즉시 서버에 기록된다 (모델이 불량으로 본 사진의 합격은 두 번). 되돌리기도 기록으로 남는다.
     await confirmKey(page, 'p');
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(page.getByText('합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
     await page.keyboard.press('z');
     await expect(
@@ -420,6 +424,8 @@ test.describe('폴더 검사', () => {
     await expect(review.locator('.review-done')).toHaveCount(0);
     await expect(review.getByRole('button', { name: '확정 되돌리기' })).toHaveCount(1);
     await expect(page.locator('.toast')).toHaveCount(0);
+    // 확정하면 다음 불합격이 열린다. 되돌리면 어떻게 되는지는 그 사진에 적혀 있다.
+    await page.keyboard.press('[');
     await expect(
       review.getByText(/모델이 불합격으로 본 사진의 합격을 되돌리면 자동 불합격으로 돌아갑니다/),
     ).toBeVisible();

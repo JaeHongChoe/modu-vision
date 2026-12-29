@@ -20,6 +20,7 @@ import {
   type Retention,
   type RetentionStatus,
 } from './lifecycle';
+import { diskRead, useRefreshAtMidnight } from './siteRefresh';
 import { useAccount } from '../screens/TeamSession';
 
 /** 관리자 전용 동작을 보일지. 팀 로그인이 없는 구성은 서버가 판단하므로 보이고, 팀 로그인은 관리자만 본다. */
@@ -45,7 +46,10 @@ export function useDeleteModel(projectId: string, cleanupOf?: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (modelId: string) => site.deleteModel(projectId, modelId, cleanupOf),
+    mutationFn: (item: string | { id: string; name: string | null; note: string | null }) =>
+      typeof item === 'string'
+        ? site.deleteModel(projectId, item, cleanupOf)
+        : site.deleteModel(projectId, item.id, undefined, item),
     onSettled: () => {
       void refreshInspectionPolicy(qc, projectId);
       void qc.invalidateQueries({ queryKey: keys.projects });
@@ -79,9 +83,15 @@ export function useInspectionRecord(projectId: string, runId: string) {
   return { query, deleted, checking: missing && archive.isFetching };
 }
 
-export function useArchiveActions(projectId: string, runId: string, cleanupOf?: string) {
+export function useArchiveActions(
+  projectId: string,
+  runId: string,
+  cleanupOf?: string,
+  onMoreReviews?: (count: number) => void,
+) {
   const site = useSiteApi();
   const qc = useQueryClient();
+  const api = useApi();
   const archiveKey = lifeKeys.archive(projectId, runId);
   const done = (receipt: InspectionArchive | undefined) => {
     if (receipt?.id === runId) {
@@ -101,7 +111,21 @@ export function useArchiveActions(projectId: string, runId: string, cleanupOf?: 
       onSettled: done,
     }),
     remove: useMutation({
-      mutationFn: () => site.deleteInspection(projectId, runId, cleanupOf),
+      mutationFn: (count: number | void) =>
+        site.deleteInspection(projectId, runId, cleanupOf, count ?? undefined),
+      onError: async (error) => {
+        if (!(error instanceof ApiError && error.code === 'open_reviews_increased')) return;
+        const queryKey = keys.inspection(projectId, runId);
+        await qc.cancelQueries({ queryKey });
+        const current = await qc
+          .fetchQuery({
+            queryKey,
+            queryFn: () => api.getInspection(projectId, runId),
+            staleTime: 0,
+          })
+          .catch(() => null);
+        if (current) onMoreReviews?.(current.reviewCount);
+      },
       onSettled: done,
     }),
   };
@@ -109,20 +133,26 @@ export function useArchiveActions(projectId: string, runId: string, cleanupOf?: 
 
 export function useProjectDisk(projectId: string | undefined) {
   const site = useApi().site;
-  return useQuery({
+  const query = useQuery({
     queryKey: lifeKeys.projectDisk(projectId ?? 'none'),
+    ...diskRead,
     queryFn: () => (site as NonNullable<typeof site>).getProjectDisk(projectId as string),
     enabled: Boolean(site && projectId),
   });
+  useRefreshAtMidnight(query.refetch, Boolean(site && projectId));
+  return query;
 }
 
 export function useServerDisk(enabled = true) {
   const site = useApi().site;
-  return useQuery({
+  const query = useQuery({
     queryKey: lifeKeys.serverDisk,
+    ...diskRead,
     queryFn: () => (site as NonNullable<typeof site>).getServerDisk(),
     enabled: Boolean(site) && enabled,
   });
+  useRefreshAtMidnight(query.refetch, Boolean(site) && enabled);
+  return query;
 }
 
 export function useRetention(projectId: string | undefined) {
@@ -261,6 +291,28 @@ export function useDownloadReport(projectId: string, current: () => Promise<bool
 }
 
 /** 한 번 누를 때 한 번만 읽는다. 열린 확인 창의 경고는 다시 연결해도 그대로 둔다. */
+export function useRemovalSummary() {
+  const site = useApi().site;
+  return useMutation({
+    mutationFn: async (p: {
+      id: string;
+      name: string;
+      photoCount?: number;
+      latestModelId?: string | null;
+    }) =>
+      site?.removalSummary
+        ? site.removalSummary(p.id)
+        : {
+            name: p.name,
+            photos: p.photoCount ?? 0,
+            excluded: 0,
+            models: p.latestModelId ? 1 : 0,
+            holds: site ? await site.removalHolds(p.id) : null,
+          },
+    retry: false,
+  });
+}
+
 export function useRemovalHolds() {
   const site = useApi().site;
   return useMutation({

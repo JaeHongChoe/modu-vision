@@ -81,6 +81,8 @@ def as_text(db, directory):
     db.text_factory = read
     db.create_function("is_text", 1, lambda raw: raw is None or not read(raw).startswith(NO_TEXT), deterministic=True)
     history_entries.register(db)
+    from . import waiting_records
+    waiting_records.register(db)
 
 
 def no_text(directory):
@@ -638,6 +640,8 @@ def _meaning(entry, moved, model):
             meta["visibleMs"] = entry["visibleMs"]
         if isinstance(entry.get("seen"), dict):
             meta["seen"] = entry["seen"]
+        if entry.get("viaAssistant") is True:
+            meta["viaAssistant"] = True
         if meta["kind"] != verdicts.LEGACY:
             return meta
     # An entry of an earlier version, read as ``photo_history.History`` reads its row.
@@ -701,7 +705,7 @@ def _add_answers(history, answers):
     inspection_evidence.region_schema(db)
     details = inspection_evidence.read(db, pid)
     for answer in missing:
-        place = {name: answer[name] for name, kind in (("after", int), ("seq", int), ("held", dict))
+        place = {name: answer[name] for name, kind in (("after", int), ("seq", int), ("held", dict), ("viaAssistant", bool))
                  if type(answer.get(name)) is kind}
         db.execute("""insert into main.region_decisions(pid,evidenceHash,previous,decision,actor,at,place)
                       values(?,?,null,?,?,?,?)""",
@@ -710,8 +714,10 @@ def _add_answers(history, answers):
         for region in (details or {}).get("regions") or []:
             if region.get("evidenceHash") == answer["evidenceHash"]:
                 region.pop("sourcePhotoId", None)
+                region.pop("viaAssistant", None)
                 region.update(decision=answer.get("decision"), sourceRun=None, reviewer=answer.get("actor"),
-                              reviewedAt=answer.get("at"))
+                              reviewedAt=answer.get("at"),
+                              **({"viaAssistant": True} if answer.get("viaAssistant") is True else {}))
     if details:
         db.execute("update main.evidence set details=? where pid=?", (json.dumps(details), pid))
         history.details = details
@@ -729,12 +735,21 @@ def _agrees(fact, out, row):
         return False
     word = None if out["needsReview"] else out["decision"] or row.get("verdict")
     human = out["decision"] if out["decision"] in ("OK", "NG") else None
-    return (fact["final"], fact["human"]) == ({"OK": "P", "NG": "F"}.get(word, "R"), human)
+    # Closing without a photo changes the waiting count, not the verdict the ledger remembers.
+    final = "R" if fact["final"] == "H" else fact["final"]
+    return (final, fact["human"]) == ({"OK": "P", "NG": "F"}.get(word, "R"), human)
 
 
 def keys(run, only=None):
     """The keys of an inspection's records in the ledger, or of the photo ``only``: from the first, up to the second."""
     return (run + "-", run + ".") if only is None else (f"{run}-{only}", f"{run}-{only} ")
+
+
+def unread(db, deleted=()):
+    """``{inspection: since}`` of those that the last comparison could not read. Their passes are held (``pass_stops``)."""
+    if not db.execute("select 1 from mes.sqlite_master where name='unread_runs'").fetchone():
+        return {}
+    return {run: at for run, at in db.execute("select run,at from mes.unread_runs") if run not in deleted}
 
 
 def knows(db, run, pid):
@@ -764,12 +779,13 @@ def skip_key(run, number):
 
 
 def free_skip(db, run, number):
-    """The same for the record of a photo that was skipped (``decision_records.skipped_frame``)."""
+    """The same for the record of a photo that was skipped (``decision_records.skipped_frame``). The keys have 12 digits at
+    least and 13 after a restore, so their order as text is not the order of the numbers."""
     if not db.execute("select 1 from mes.decisions where id=?", (skip_key(run, number),)).fetchone():
         return number
-    last, = db.execute("select max(id) from mes.decisions where id>=? and id<?",
-                       (skip_key(run, number), f"{run}-skip-:")).fetchone()
-    return int(last.rpartition("-")[2]) + 1
+    last, = db.execute("select max(cast(substr(id,length(?1)+1) as integer)) from mes.decisions where id>=?1 and id<?1||':'",
+                       (f"{run}-skip-",)).fetchone()
+    return last + 1
 
 
 def lost_rows(db, run, only=None):

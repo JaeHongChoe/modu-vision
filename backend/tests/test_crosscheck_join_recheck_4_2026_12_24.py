@@ -1,12 +1,13 @@
 """The current decision, the proof it rests on and what is counted after a repair."""
 import json
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from backend.api.v2 import carried, decision_records, field_evidence, inspection, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
+from backend.tests.test_crosscheck_join_recheck_2_2026_12_23 import take
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart, later
@@ -25,6 +26,17 @@ def write(project, run, row):
                           (json.dumps(row, ensure_ascii=False), key(run))).rowcount == 1
 
 
+def day_of_the_work(plant):
+    """``day``, for a test that takes minutes: the 24 hours from the first record of the project on. The day of the server
+    can end while such a test runs, and the pass it asks for is then one of yesterday, correctly."""
+    with book(plant.project) as db:
+        first, = db.execute("select min(at) from mes.decisions").fetchone()
+    first = datetime.fromisoformat(first)
+    first = first if first.tzinfo else first.replace(tzinfo=timezone.utc)
+    return plant.manager.get(plant.base + "/decision-summary", params=dict(
+        start=first.isoformat(), end=(first + timedelta(hours=24)).isoformat())).raise_for_status().json()
+
+
 def views(plant, run):
     api, base = plant.manager, plant.base
     row = stored(plant, run)
@@ -39,7 +51,7 @@ def views(plant, run):
     found = [len(api.get(base + "/decision-search", params=dict(verdict=v)).raise_for_status().json()["items"])
              for v in ("합격", "재검")]
     return (decision_records.legible(row), not odd, bool(assignment) == decision_records.sample_unreadable(row),
-            shown, opened["decision"], counts.get("OK", 0), day(api, base)["passed"], trends(api, base)["passed"],
+            shown, opened["decision"], counts.get("OK", 0), day_of_the_work(plant)["passed"], trends(api, base)["passed"],
             filtered, found)
 
 
@@ -270,8 +282,8 @@ def test_one_decision_then_a_rewrite_of_the_history(plant, how):
         if expected == "재검":
             assert entry(plant.second, base, run)
             says(plant.first, run, "OK").raise_for_status()
-            assert entry(plant.second, base, run)   # theirs too, as an ordinary re-check: the manager's list names the step
             seen.append((ledger(api, base)[key(run)]["verdict"], counted(plant)[0], entry(api, base, run)["kind"]))
+            assert entry(plant.second, base, run)["kind"] == "inspection"   # the inspector is not told that a pass waits
             says(plant.second, run, "OK").raise_for_status()
     check(seen == [("재검", 0, True), ("재검", 1, "second"), ("합격", 0, False)], seen)
 

@@ -233,3 +233,35 @@ test('관리 요약의 공간 부족은 한 번만 알리고 오늘로 돌아갈
   await home.click();
   await expect(page).toHaveURL('/');
 });
+
+test('한 번 끊긴 운영 조회는 함께 읽고 별도 오류는 따로 남긴다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '운영 연결 확인',
+    task: 'classification',
+  });
+  const missed = new Set<string>();
+  const read = new Set<string>();
+  let online = false;
+  await page.route(/\/(operations-status|inspections)(?:\?.*)?$/, (route) => {
+    const path = route.request().url();
+    if (path.includes('archive=deleted'))
+      return route.fulfill({ status: 409, json: { code: 'record_file_in_use' } });
+    if (online) {
+      read.add(path);
+      return route.continue();
+    }
+    missed.add(path);
+    return route.abort('connectionreset');
+  });
+  await page.goto('/p/' + id + '/operate');
+  const retry = page.getByRole('alert').filter({ hasText: '서버에 연결하지 못했습니다.' });
+  await expect(retry).toHaveCount(1);
+  const own = page.getByRole('alert').filter({ hasText: '삭제한 검사의 미처리 내역' });
+  await expect(own.getByRole('button')).toBeVisible();
+  expect(missed.size).toBeGreaterThanOrEqual(2);
+  online = true;
+  await retry.getByRole('button', { name: '다시 시도' }).click();
+  await expect.poll(() => [...read].sort()).toEqual([...missed].sort());
+  await expect(retry).toHaveCount(0);
+  await expect(own).toBeVisible();
+});

@@ -70,3 +70,30 @@ def test_a_failed_attempt_says_why_and_leaves_no_half_pair(tmp_path):
     reply = make(tmp_path)
     assert reply.returncode == 1 and "no entropy" in reply.stderr and "만들지 못했습니다" in reply.stderr
     assert not list((tmp_path / "data/tls").iterdir())
+
+
+def test_manual_pair_from_published_guide_is_not_an_installer_certificate(tmp_path):
+    """The published guide used only the two loopback SANs. The generator always added a name before them."""
+    tls = tmp_path / "data/tls"
+    tls.mkdir(parents=True)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:3072", "-nodes", "-days", "30",
+                    "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+                    "-keyout", "server.key", "-out", "server.crt"], cwd=tls, check=True, capture_output=True)
+    before = certificate(tmp_path)
+    assert make(tmp_path, "--signs-others").returncode != 0
+    assert make(tmp_path, "--renew").returncode == 1
+    assert certificate(tmp_path) == before
+
+
+@pytest.mark.parametrize("prefix,expected", [("", False), ("DNS:localhost,", True), ("DNS:vision,", True)])
+def test_precheck_agrees_with_installer_about_the_published_pair(tmp_path, prefix, expected):
+    from backend.team_upgrade_precheck import signing_certificate
+
+    tls = tmp_path / "data/tls"
+    tls.mkdir(parents=True)
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30",
+                    "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:TRUE",
+                    "-addext", f"subjectAltName={prefix}DNS:localhost,IP:127.0.0.1",
+                    "-keyout", "server.key", "-out", "server.crt"], cwd=tls, check=True, capture_output=True)
+    assert (make(tmp_path, "--signs-others").returncode == 0) is expected
+    assert signing_certificate(tls.parent) is expected

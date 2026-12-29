@@ -57,6 +57,7 @@ export function SheetConclusion({
   /** 저장한 평가표가 지금의 결론이 아닌 이유 */
   outdated?: Outdated;
 }) {
+  const counted = sheet.countedAt ?? ('createdAt' in sheet ? String(sheet.createdAt) : null);
   const held = sheet.conclusion === 'hold';
   const { misses, photos, load, reviewTime, evidence } = sheet;
   const waiting = sheet.waitingPhotos ?? photos.unconfirmed;
@@ -68,6 +69,9 @@ export function SheetConclusion({
           {stored ? M.storedTitle : M.nowTitle}
         </h2>
         <ConclusionPill conclusion={sheet.conclusion} outdated={outdated} />
+        {counted && (
+          <span className="small muted">{M.countedAt(formatStampSeconds(counted) ?? counted)}</span>
+        )}
       </div>
       {outdated && <p role="note">{M.outdatedNote[outdated]}</p>}
       {held ? (

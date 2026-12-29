@@ -2,13 +2,16 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import time
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.api.v2 import decision_records, operation_trends
+from backend.api.v2 import carried, decision_records, notice_follow, operation_trends
 from backend.tests.test_assistant_product_journeys import API, result, session, start_journey, wait
 from backend.tests.test_assistant_project_removal import project_path
+from backend.tests.test_crosscheck_verdict import project_of
+from backend.tests.test_quiet_ledger_2026_12_23 import rounds
 from backend.tests.test_v2_operation_trends import line
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -159,3 +162,28 @@ def test_hold_omits_individual_evidence_and_mismatched_totals_are_refused():
         with pytest.raises(HTTPException) as exc:
             summary({**report, **patch}, lambda _: "label")
         assert exc.value.status_code == 502
+
+
+def test_a_reading_counts_earlier_records_without_storing_the_index(session, project):
+    """화면에서 추이를 연 적이 없는 프로젝트도 도우미가 집계합니다. 집계표는 저장하지 않습니다."""
+    pid, path = project
+    when = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    with decision_records.connection(path) as db:
+        decision_records.save(db, line("one", "합격", when=when))
+    # The first request of any kind makes the server compare the project's records with its inspections once
+    # (``carried.compare``), and its delivery loop then compares them once for the receivers (``notice_follow``). Both
+    # are stored and are not the reading's: they are over before the bytes are taken.
+    session[1].get(f"{API}/{pid}").raise_for_status()
+    kept = project_of(session[0].state.core, pid)
+    assert carried.ready(kept)
+    until = time.monotonic() + 30
+    while not all(notice_follow.first_start(path, change) for change in notice_follow.CHANGES):
+        assert time.monotonic() < until
+    rounds(kept)
+    with decision_records.connection(path) as db:
+        for table in ("trend_facts", "trend_totals", "trend_ready"):
+            db.execute(f"delete from mes.{table}")
+    before = (path / decision_records.FILE).read_bytes()
+    data, _ = read(session, pid, 7)
+    assert data["totals"]["passed"] == 1
+    assert (path / decision_records.FILE).read_bytes() == before

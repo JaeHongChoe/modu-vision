@@ -3,7 +3,7 @@
 An evaluation compares its photos with the record of the training first, which takes tens of milliseconds a photo. No
 request of a page waits for that with many photos. Whoever needs a missing evaluation asks ``evaluated``, and only that
 function decides: a page gets ``NotKnownYet`` with the one job that makes the evaluation, everyone else makes it at
-once. What a reader does with ``NotKnownYet``:
+once. The assistant measures for itself and keeps it in memory only. What a reader does with ``NotKnownYet``:
 
 - It only shows a state (``only_looking``): it says that the state is not known, and after a job that failed that the
   passes are held, until an evaluation is there.
@@ -17,6 +17,7 @@ from concurrent import futures
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from contextlib import closing, contextmanager
 import contextvars
+import itertools
 import json
 import logging
 import sqlite3
@@ -26,21 +27,23 @@ from typing import Literal
 import uuid
 
 from fastapi.responses import JSONResponse
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from . import record_wait
 from . import listed_files, model_manifests, store
 from .approval_revision import previewing
-from .errors import NotKnownYet, not_found
+from .errors import ApiV2Error, NotKnownYet, not_found
 
 
-class EvaluationPending(BaseModel):
+class EvaluationPending(Receipt):
     id: str
     projectId: str
-    kind: Literal["comparison","reevaluation","results"]
+    kind: Literal["comparison","reevaluation","results","sheet"]
     state: Literal["running"]
     stage: Literal["waiting", "evaluating"]
     modelId: str | None = None
+    progress: dict[str, int] | None = None
 
 
 WAIT_SECONDS = 20
@@ -53,10 +56,43 @@ def _write(project, payload):
         db.execute("CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, body TEXT)")
         db.execute("INSERT OR REPLACE INTO receipts VALUES(?,?)",
                    (payload["id"], json.dumps(dict(payload, instance=_instance))))
+        # REPLACE assigns a fresh rowid on completion. Keep the latest 200 and all live work.
+        db.execute("""DELETE FROM receipts WHERE rowid NOT IN
+                      (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 200)
+                      AND CASE WHEN json_valid(CAST(body AS blob)) THEN
+                          json_extract(body, '$.state') != 'running' OR json_extract(body, '$.instance') != ?
+                      ELSE 1 END""", (_instance,))
         db.commit()
 
 
-def status(project, jid):
+def comparison(request, project, kind, inputs, begin):
+    from . import one_press
+    fields = one_press.stamp(request, kind, inputs)
+    if not fields:
+        return begin(None)
+    with one_press.admission(fields["requestDigest"]):
+        receipt = (fields["requestDigest"], fields["inputDigest"])
+        saved = previous(project, *receipt)
+        return saved if saved is not None else begin(receipt)
+
+
+def previous(project, number, fingerprint):
+    from . import one_press
+    try:
+        view = status(project, "eval_" + number[:32], internal=True)
+    except ApiV2Error as exc:
+        if exc.status == 404:
+            return None
+        raise
+    one_press.check(view.pop("inputDigest", None), fingerprint)
+    if view["state"] == "done":
+        return dict(view["result"], idempotentReplay=True)
+    return JSONResponse(status_code=202, content=dict(
+        id=view["id"], projectId=view["projectId"], kind=view["kind"], state="running",
+        stage="waiting", idempotentReplay=True))
+
+
+def status(project, jid, *, internal=False):
     path = store.v2_dir(project) / "evaluation-jobs.sqlite"
     if not path.is_file():
         raise not_found("작업")
@@ -65,9 +101,23 @@ def status(project, jid):
     if not row:
         raise not_found("작업")
     view = json.loads(row[0])
+    if not internal:
+        view.pop("inputDigest", None)
     if view.pop("instance") != _instance and view["state"] == "running":
         view.update(state="failed", stage="failed", error="서버가 다시 시작되었습니다.")
+    elif view["state"] == "running" and view["kind"] == "sheet":
+        # A live count need not be fsynced every few hundred records. The
+        # persisted receipt is enough to detect a restart and holds the final count.
+        with _shared_lock:
+            for work in _shared.values():
+                if work.view["id"] == jid:
+                    view["progress"] = work.view["progress"]
+                    break
     return view
+
+
+class Replaced(ApiV2Error):
+    """A question about a sheet that gave way to a newer one of the same project."""
 
 
 class _Work:
@@ -78,6 +128,15 @@ class _Work:
         self.future, self.guard, self.polling = Future(), threading.Lock(), False
         self.view = dict(id="eval_" + uuid.uuid4().hex, projectId=project["id"], kind=kind,
                          state="running", stage="waiting")
+
+        self.fingerprint = None
+
+    def _save(self, view):
+        if self.fingerprint:
+            view = dict(view, inputDigest=self.fingerprint)
+        if isinstance(view.get("result"), BaseModel):
+            view = dict(view, result=view["result"].model_dump(mode="json"))
+        _write(self.project, view)
 
     def __call__(self, fn, args):
         # The context is a copy of the one that asked: this is neither its page nor its preview of the assistant.
@@ -90,21 +149,22 @@ class _Work:
             with self.guard:
                 self.view["stage"] = "evaluating"
                 if self.polling:
-                    _write(self.project, self.view)
+                    self._save(self.view)
             with model_manifests.pin(self.project):
                 result = fn(*args)
             self._leave(None)
             with self.guard:
-                if self.polling:
-                    _write(self.project, dict(self.view, state="done", stage="done", result=result))
+                if self.polling or self.fingerprint:
+                    self._save(dict(self.view, state="done", stage="done", result=result))
                 self.future.set_result(result)
         except Exception as exc:
-            logging.getLogger(__name__).exception("Evaluation %s failed", self.view["id"])
+            if self.view["kind"] != "sheet" or not isinstance(exc, ApiV2Error):
+                logging.getLogger(__name__).exception("Evaluation %s failed", self.view["id"])
             self._leave(exc)
             with self.guard:
                 try:
                     if self.polling:
-                        _write(self.project, dict(self.view, state="failed", stage="failed",
+                        self._save(dict(self.view, state="failed", stage="failed",
                                code=getattr(exc,"code","evaluation_failed"),
                                error=getattr(exc,"message","평가에 실패했습니다.")))
                 finally:
@@ -118,21 +178,39 @@ class _Work:
             if _shared.get(self.shared) is self:
                 del _shared[self.shared]
                 _failed.pop(self.shared, None)
-                if exc is not None and getattr(exc, "code", None) != "evaluation_files_changed":
+                if self.view["kind"] != "sheet" and exc is not None and getattr(exc, "code", None) != "evaluation_files_changed":
                     _remember(self.project, self.shared, exc)
 
     def answer(self, wait):
         try:
-            return self.future.result(timeout=wait)
-        except TimeoutError:
-            with self.guard:
-                if self.future.done():
-                    return self.future.result()
-                return self._receipt()
+            try:
+                return self.future.result(timeout=wait)
+            except TimeoutError:
+                with self.guard:
+                    if self.future.done():
+                        return self.future.result()
+                    return self._receipt()
+        except Replaced:
+            if wait is None or not self.polling:
+                raise
+            return JSONResponse(status_code=202, content=dict(self.view))   # the job says why it ended (``status``)
+
+    def give_way(self):
+        """A newer question of the project took its place before it began. Nothing was read for it."""
+        error = Replaced(409, "evaluation_sheet_replaced", "같은 프로젝트에서 나중에 요청한 평가표를 먼저 계산합니다. "
+                                                           "잠시 후 다시 요청하십시오.")
+        with self.guard:
+            try:
+                _write(self.project, dict(self.view, state="failed", stage="failed", code=error.code, error=error.message))
+                self.polling = True
+            except (OSError, sqlite3.Error):
+                logging.getLogger(__name__).exception("Evaluation %s has no receipt", self.view["id"])
+            finally:
+                self.future.set_exception(error)
 
     def _receipt(self):
         if not self.polling:
-            _write(self.project, self.view)
+            self._save(self.view)
             self.polling = True
         return JSONResponse(status_code=202, content=dict(self.view))
 
@@ -140,7 +218,7 @@ class _Work:
         """The job as an answer, also when it ended meanwhile: whoever gets it asks again."""
         with self.guard:
             if self.future.done() and not self.polling:
-                _write(self.project, dict(self.view, state="done", stage="done", result={}))
+                self._save(dict(self.view, state="done", stage="done", result={}))
                 return JSONResponse(status_code=202, content=dict(self.view))
             return self._receipt()
 
@@ -200,11 +278,58 @@ def _failure(project, key, page):
     return error
 
 
-def run(project, kind, fn, *args, wait=None, ended=None):
+def run(project, kind, fn, *args, wait=None, ended=None, receipt=None):
     """``ended`` is called before anybody learns that the job is over, also when it failed before ``fn`` began."""
     work = _Work(project, kind, None, ended)
-    _workers.submit(contextvars.copy_context().run, work, fn, args)
+    if receipt:
+        work.view["id"] = "eval_" + receipt[0][:32]
+        work.fingerprint = receipt[1]
+    try:
+        _workers.submit(contextvars.copy_context().run, work, fn, args)
+    except Exception as exc:
+        work._leave(exc)
+        raise ApiV2Error(503, "evaluation_start_failed", "평가를 시작하지 못했으니 다시 시도하십시오.") from exc
     return work.answer(WAIT_SECONDS if wait is None else wait)
+
+
+# The ledger scan has one slot across projects. It never occupies an evaluator
+# that a measurement or a line might need. A project has at most one question that
+# runs and one that waits, and the project whose last turn is longest ago is next:
+# whoever changes the period many times waits for that alone. Saving a sheet uses
+# the numbers of its preview and never stands here.
+_sheet_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="evaluation-sheet")
+_waiting_sheets, _sheet_turns, _turns = {}, {}, itertools.count(1)   # by project, under ``_shared_lock``
+
+
+def _next_sheet():
+    with _shared_lock:
+        project = min(_waiting_sheets, key=lambda name: _sheet_turns.get(name, 0))   # the earlier question of two
+        work, context, make, arguments = _waiting_sheets.pop(project)
+        _sheet_turns[project] = next(_turns)
+    context.run(work, make, arguments)
+
+
+def sheet(project, question, make, wait):
+    key, earlier = ("sheet", question), None
+    with _shared_lock:
+        work = _shared.get(key)
+        if work is None:
+            work = _Work(project, "sheet", key)
+            work.view["progress"] = {"read": 0}
+
+            def progress(count):
+                work.view["progress"] = {"read": count}
+
+            if waits := _waiting_sheets.get(project["id"]):
+                earlier = waits[0]
+                _shared.pop(earlier.shared, None)
+            else:
+                _sheet_worker.submit(_next_sheet)
+            _waiting_sheets[project["id"]] = work, contextvars.copy_context(), make, (work.view["id"], progress)
+            _shared[key] = work
+    if earlier:
+        earlier.give_way()
+    return work.answer(wait)
 
 
 def results(project, model_id, shared, make):
@@ -216,9 +341,10 @@ def results(project, model_id, shared, make):
         make()
         return dict(modelId=model_id)
 
-    work = _shared[shared] = _Work(project, "results", shared)
+    work = _Work(project, "results", shared)
     work.view["modelId"] = model_id   # a page that asked for two models gets two jobs, one after the other
     _workers.submit(contextvars.copy_context().run, work, keep, ())
+    _shared[shared] = work
     return work
 
 
@@ -337,18 +463,23 @@ def in_a_job(project, model_id):
         project, store.job_entry(project, model_id)) > model_manifests.MANY
 
 
-def evaluated(project, model_id, what, have, make, *, job=None, together=None):
+def evaluated(project, model_id, what, have, make, *, job=None, together=None, aside=None):
     """The stored evaluation of a model, or what ``make`` returns. The one place that decides who makes it.
 
     ``have``: reads the stored one, None when there is none. ``make``: makes and stores it, so that ``have`` finds it.
     ``what``: which evaluation of the model it is, with the thresholds for one that depends on them. ``job``: what the
-    job does when the answer to a page needs more than this one."""
+    job does when the answer to a page needs more than this one. ``aside``: makes it and stores nothing. A card or a tool of
+    the assistant changes nothing and starts nothing (``read_form``), so it gets that one."""
     found = have()
     if found is not None:
         return found
     page = _page.get()
     if page is None and listed_files.active():
         raise NotKnownYet(None)
+    if aside is not None and previewing.get():
+        if listed_files.active() or page and page.looking and in_a_job(project, model_id):
+            raise NotKnownYet(None)   # it only shows a state, under a lock
+        return aside()
     if page is None and (together is None or not project.get("id")):
         return make()
     entry = store.job_entry(project, model_id)

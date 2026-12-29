@@ -201,6 +201,9 @@
 .drift-next p {
   margin: 0 0 var(--s-2);
 }
+.drift-next > * + * {
+  margin-top: var(--s-3);
+}
 .drift-release {
   max-width: 560px;
   padding: var(--s-4);
@@ -215,7 +218,8 @@
 .unjudged-names {
   columns: 16rem;
   margin: 0;
-  padding-left: 3.5rem;
+  padding-left: 0;
+  list-style: none;
   font-variant-numeric: tabular-nums;
 }
 .unjudged-names li {

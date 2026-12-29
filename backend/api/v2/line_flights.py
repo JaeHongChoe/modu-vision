@@ -41,6 +41,11 @@ def in_flight(key_id):
         return key_id in _requests
 
 
+def any_request():
+    """Does any line wait for an answer of this process? Work in the background goes on after it."""
+    return bool(_requests)
+
+
 def evaluating(future, key_id, project_id):
     """The photo of this key holds the line evaluation until ``future`` is done."""
     global _evaluation

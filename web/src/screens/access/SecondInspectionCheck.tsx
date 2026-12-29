@@ -12,7 +12,8 @@ import { inspection as I } from '../../messages';
 import { claim as C } from '../../messages.access';
 import { secondCheck as M } from '../../messages.inspect';
 import { lowWindow as LW } from '../../messages.lowwindow';
-import { usePersonName } from '../TeamSession';
+import { useAccount, usePersonName } from '../TeamSession';
+import { dropUnsaved, keepUnsaved } from './unsavedAnswers';
 import { firstDecision, target } from './TodayQueue';
 import { reviewSteps as ST } from '../../messages.steps';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
@@ -28,6 +29,7 @@ import {
 } from '../inspection/useConfirmGate';
 import { MIN_DWELL_MS, type ConfirmToken } from '../inspection/confirmGate';
 import { shownFor } from '../../api/inspection';
+import { shortcutKey } from '../../domain/reviewKeys';
 import type { SeenRecord } from '../../domain/seenRecord';
 
 /** 동의·다른 의견, 또는 첫 확인자의 의견을 표시하지 않는 확인에서 직접 고른 합격·불합격 */
@@ -226,6 +228,14 @@ export function SecondInspectionCheck({
   });
   // 첫 확인자의 이름과 의견을 표시하지 않는 확인: 서버가 보내지 않고, 두 번째 사람이 고른 판정과 비교해 기록한다.
   const blind = item.blind === true;
+  const account = useAccount();
+  const at = photoOf(projectId, item);
+  const place = at && {
+    who: account?.username ?? '',
+    projectId,
+    run: at.run,
+    photo: at.id,
+  };
   const save = useMutation({
     mutationFn: ({ choice, visibleMs, seen }: Given) => {
       const answer = { item: item.id, note, visibleMs, seen };
@@ -237,16 +247,18 @@ export function SecondInspectionCheck({
       );
     },
     onSuccess: () => {
+      if (place) dropUnsaved(place);
       // 이 사진의 기록은 이제 본인의 답으로 바뀐다. 다음 사진이 열릴 때까지 다른 사람이 바꾼 것으로 보지 않는다.
       onAnswered?.();
       if (item.run) settleDecision(cache, projectId, item.run, undefined);
     },
     onError: (error) => {
-      if (
-        !(error instanceof ApiError) ||
-        !['not_found', 'invalid_review', 'claimed'].includes(error.code)
-      )
-        return;
+      const closed =
+        error instanceof ApiError &&
+        ['not_found', 'invalid_review', 'claimed'].includes(error.code);
+      // 오늘로 돌아가도 어느 사진의 답이 저장되지 않았는지 남긴다.
+      if (place) keepUnsaved({ ...place, item, closed });
+      if (!closed) return;
       void cache.invalidateQueries({ queryKey: ['review-queue'] });
       toast(M.stale);
       navigate('/', { replace: true });
@@ -324,11 +336,19 @@ export function SecondInspectionCheck({
     },
   });
   const disarm = useCallback(() => setArmed(false), []);
+  /** 물은 합격에 Enter를 눌렀다 */
+  const confirmArmed = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const {
     press: pressPass,
     notice: passNotice,
     ready: noticeRead,
-  } = useSeenPass(guard?.seen ?? null, armed, disarm, undo.isPending);
+  } = useSeenPass(
+    guard?.seen ?? null,
+    armed,
+    disarm,
+    undo.isPending,
+    (e) => void confirmArmed.current(e),
+  );
   const passReady = pendingPass && noticeRead;
   const undoLast = useCallback(() => {
     if (save.isPending) return void toast(ST.storing);
@@ -344,7 +364,8 @@ export function SecondInspectionCheck({
       if (release.isPending || undo.isPending) return;
       const pass = recordsPass(item, choice);
       if (pass && !passReady) return;
-      const pressed = pressPass(pass, passAsks !== null);
+      const pressed = pressPass(pass, passAsks !== null, token);
+      if (pressed.ignored) return;
       if (pressed.ask) return setArmed(true);
       setArmed(false);
       sending.current = true;
@@ -372,18 +393,15 @@ export function SecondInspectionCheck({
       pressPass,
     ],
   );
+  confirmArmed.current = (e) => {
+    const token = guard && photo !== null ? guard.press(e, photo) : null;
+    if (token) act(blind ? 'OK' : 'agree', token);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (
-        t instanceof HTMLInputElement ||
-        t instanceof HTMLTextAreaElement ||
-        t instanceof HTMLSelectElement ||
-        e.altKey
-      )
-        return;
+      const key = shortcutKey(e);
+      if (key === null || e.altKey) return;
       if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
-      const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         if (last) e.preventDefault();
         if (!e.repeat) undoLast();
@@ -457,9 +475,7 @@ export function SecondInspectionCheck({
       </div>
     );
   const decision = blind ? '' : firstDecision(item);
-  const passButton = blind
-    ? { key: M.blind.passKey, label: M.blind.pass }
-    : { key: M.agreeKey, label: M.agree };
+  const passButton = { label: blind ? M.blind.pass : M.agree };
   const choices: readonly { choice: Choice; label: string; key: string; primary: boolean }[] = blind
     ? [
         { choice: 'OK', label: M.blind.pass, key: M.blind.passKey, primary: false },

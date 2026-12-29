@@ -91,12 +91,12 @@ def test_reinspection_explains_an_inherited_review_after_the_gate_opens(tmp_path
         paired = evidence.assign(db, opened, "paired", "same", "run", None, False, True)
         fresh = evidence.assign(db, opened, "new", None, "run", None, False, True)
     assert evidence.route("OK", before)["reason"] == "pass_candidate_held"
-    for item in (repeated, paired):
-        assert item["stream"] == "held" and not item["newBundle"] and not item["suspended"]
-        assert not item["automaticPass"]
-        assert evidence.route("OK", item) == dict(
-            verdict="REVIEW", heldModelGood=False, reason="inherited_review")
-    assert "같은 부품" in reason_message("inherited_review")
+    assert repeated["stream"] == "held" and not repeated["newBundle"] and not repeated["suspended"]
+    assert not repeated["automaticPass"]
+    assert evidence.route("OK", repeated) == dict(verdict="REVIEW", heldModelGood=False, reason="inherited_review")
+    assert "같은 사진" in reason_message("inherited_review")
+    # Another photo under the same number may be another part: it has a draw of its own (0% here).
+    assert paired["stream"] == "unsampled" and not paired["newBundle"] and paired["automaticPass"]
     assert fresh["automaticPass"] and evidence.route("OK", fresh) is None
 
 
@@ -253,7 +253,7 @@ CLASSIFIED = {  # shade: (truth, (prediction, confidence))
 
 
 @pytest.mark.parametrize(("extra", "engine", "reason", "remedy"), [
-    ("dent", "frozen_classifier", "more_than_two_labels", None),
+    ("dent", "frozen_classifier", "more_than_two_labels", "fast_classifier"),
     (None, "getitune", "trained_from_nothing", "fast_classifier"),
 ])
 def test_a_held_pass_of_a_model_without_a_cutoff_is_not_promised_a_pass(
@@ -789,9 +789,11 @@ def test_forecast_reject_sample_is_the_inspection_draw_photo_by_photo(server, mo
     assert counts["rejectSample"] == len(sampled) and 0 < len(sampled) < len(photos)
     draw = routing_forecast.reject_draw(policy, model_state, 50)
     assert {row["name"] for row in rows if draw(row)} == sampled
-    # Without a field-evidence policy inspection samples no reject, and neither does the forecast.
-    bare = routing_forecast.routed_counts(rows, True, 50, "test", routing_forecast.reject_draw({}, model_state, 50))
-    assert bare["rejectSample"] == 0
+    # Without a pass rule the model id alone identifies the reject draw.
+    draw = routing_forecast.reject_draw({}, model_state, 50, "model")
+    bare = routing_forecast.routed_counts(rows, True, 50, "test", draw)
+    assert bare["rejectSample"] == sum(evidence.reject_sampled("model", photo["sha256"], 50)
+                                       for photo in model_state["photos"].values())
 
 
 

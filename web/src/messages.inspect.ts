@@ -6,6 +6,15 @@ import { num } from './domain/num';
 import { particle } from './domain/josa';
 import type { KeyRow } from './messages.editor';
 
+/** 합격을 기록하는 단추의 이름 (두 사람 확인은 이름이 다르다) */
+export const PASS_BUTTON = '합격으로 확정';
+/**
+ * 한 번 더 확인하는 합격을 기록하는 말. 합격 키와 다른 키(Enter)로만 확정한다: 박자를 타고 같은 키를 두 번 누른 것은
+ * 다시 본 것이 아니다. 단추는 마우스·터치로 다시 누를 수 있다. button은 그 화면에서 합격을 기록하는 단추의 이름이다.
+ */
+export const passAgain = (button: string = PASS_BUTTON) =>
+  `양품이 확실할 때만 Enter 키를 누르거나 ‘${button}’ 단추를 한 번 더 누르십시오.`;
+
 /**
  * 재검은 언제나 현재 판정이 재검인 사진 전체의 수다. 그 가운데 첫 판정만 가리킬 때는 전체에서 떼어 낸 수임을 밝힌다
  * (나머지는 두 번째 사람의 확인만 남은 합격).
@@ -28,8 +37,8 @@ export const watchHistory = {
     normal
       ? `이 사진의 양품 이름표는 ‘${normal}’입니다. 마지막 구간과 다릅니다.`
       : '이 사진에 적용한 양품 이름표를 확인할 수 없습니다. 어떤 부품이 양품인지 프로젝트 담당자에게 확인한 뒤 사진을 보고 판정하십시오.',
-  passAgain: (key: string, button = '합격으로 확정') =>
-    `양품 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 양품이 확실할 때만 ‘${button}’(${key})을 한 번 더 누르십시오.`,
+  passAgain: (button?: string) =>
+    `양품 이름표가 바뀐 검사입니다. 사진과 기준을 확인한 뒤 ${passAgain(button)}`,
   entireImage: '이 구간의 위치 검출 성능을 확인할 수 없습니다. 사진 전체를 확인하십시오.',
   suspended: '이 구간을 시작할 때 자동 불합격이 중지되어 있었습니다.',
   previousRules:
@@ -208,6 +217,7 @@ export const stoppedRun = {
 /** 한 장씩 확인: 키보드만으로 확인하는 데 필요한 안내 */
 export const reviewKeys = {
   waitingMore: '다음 재검 사진을 읽는 중입니다.',
+  waitingReject: '다음 불합격 사진을 읽는 중입니다.',
   /** 단축키 목록(?)의 이 화면 줄에 더한다. 확대·축소(+ − 0)는 사진 보기 줄에 있다. */
   rows: [
     ['↑  ↓  ←  → (확대했을 때)', '확대한 사진 옮기기 (사진 넘기기는 [  ])'],
@@ -232,6 +242,9 @@ export const copyResult = {
   /** 판정 당시의 합격이 지금 검사 영역에서는 합격 근거가 아닌 사진 */
   regionHeld: (count: number) =>
     `검사 영역이 바뀌었거나 가린 곳이 있어, 자동 합격 ${num(count)}장을 합격 폴더 대신 재검 폴더에 넣었습니다.`,
+  /** 복원한 서버에서 사람이 다시 판정하기 전의 합격과 분류 결과 */
+  restoredHeld: (count: number) =>
+    `복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 ${num(count)}장은 사람이 다시 판정할 때까지 합격이나 분류 결과 대신 재검 폴더에 넣었습니다.`,
 } as const;
 
 /** 검사 결과 목록: 수백 장을 한꺼번에 그리지 않고 쪽으로 나눈다 */

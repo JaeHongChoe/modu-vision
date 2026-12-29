@@ -44,6 +44,8 @@ export interface UploadProgress {
 }
 
 /** 이미 있는 출력 사본에 새 보관 기한을 적용할지에 대한 선택 */
+export type SeenSetting = { value: number | null; source: 'environment' | 'saved' };
+
 export type EarlierCopies =
   { includeEarlier: false } | { includeEarlier: true; earlierCopies: number; countedAt: string };
 
@@ -76,13 +78,21 @@ export interface SetupApi {
     password: string,
   ): Promise<UpgradeComparisons>;
   /** 관리자 전용. runId가 null이면 최근 판정한 사진으로 되돌린다. */
-  setUpgradeReference(projectId: string, runId: string | null): Promise<UpgradeComparisons>;
+  setUpgradeReference(
+    projectId: string,
+    runId: string | null,
+    expectedRunId?: string | null,
+  ): Promise<UpgradeComparisons>;
   /** 아래는 모두 관리자 전용이며 비밀번호가 있는 요청은 서버가 본인 확인을 다시 한다. */
   getBackupControls(): Promise<BackupControls>;
   /** 예약 백업과 같은 작업을 시작한다. 응답한 뒤 서버가 멈춘다. */
   startBackup(password: string, acceptInterruption: boolean): Promise<BackupControls>;
   /** null이면 저장한 값을 지우고 서비스 환경 값을 쓴다. */
-  setBackupKeep(password: string, count: number | null): Promise<BackupControls>;
+  setBackupKeep(
+    password: string,
+    count: number | null,
+    seen?: SeenSetting,
+  ): Promise<BackupControls>;
   startBackupDrill(password: string): Promise<BackupControls>;
   cancelBackupDrill(): Promise<BackupControls>;
   getCopyRetention(): Promise<CopyRetention>;
@@ -91,6 +101,7 @@ export interface SetupApi {
     password: string,
     days: number | null,
     earlier: EarlierCopies,
+    seen?: SeenSetting,
   ): Promise<CopyRetention>;
   getUpgradeReadiness(): Promise<UpgradeReadiness>;
   runUpgradeCheck(): Promise<UpgradeReadiness>;

@@ -1018,7 +1018,7 @@ def test_package_guide_describes_the_exported_model_decision():
     moved = readme({"task": "classification"}, {
         "task": "classification", "policy": dict(normal=["양품"], threshold=1., defectThreshold=.6),
         "inspectionRegion": dict(revision=3, evaluated=False, approvalBlockedBy="inspection_region_normal_changed")}, [])
-    assert "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 이름표로 다시 평가하십시오." in moved
+    assert "영역 평가 이후 양품 이름표가 바뀌었습니다. 현재 기준으로 다시 평가하십시오." in moved
     assert "놓친 불량 0장" not in moved
     anomaly = guide("anomaly", threshold=.8901, failThreshold=.9145)
     assert "이상 점수가 0.8901 미만" in anomaly and "이상 점수가 0.9145 이상" in anomaly
@@ -1027,4 +1027,32 @@ def test_package_guide_describes_the_exported_model_decision():
     for task, word in (("detection", "박스"), ("segmentation", "영역")):
         location = guide(task, threshold=.6)
         assert f"찾은 {word}의 가장 높은 확신도가 0.6 이상" in location
-        assert f"확신도가 0.4 이상인 {word}이 없으면 합격 후보" in location
+        subject = "박스가" if task == "detection" else "영역이"
+        assert f"확신도가 0.4 이상인 {subject} 없으면 합격 후보입니다. 그 사이는 재검입니다." in location
+        assert "정확한 기준값은 metadata.json에 있습니다." in location
+
+
+def test_tensorrt_keeps_cuda_fallback_at_reference_precision(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODU_PATCH_ORT_DEVICE", "cuda:1")
+    _, (provider, options), _ = runtime._providers("tensorrt", tmp_path)
+    assert provider == "CUDAExecutionProvider"
+    assert options["device_id"] == 1 and options["use_tf32"] == 0
+
+
+def test_release_compares_the_check_even_for_the_same_runtime(server, model):
+    app, api = server
+    project, mid = model
+    root = root_of(app, mid)
+    path = url(project, mid)
+    apply_record(root, root / "classifier.onnx", checkId="first")
+    before = api.get(path).json()
+    seen = before["earlierApproval"]
+    apply_record(root, root / "classifier.onnx", checkId="second")
+
+    def release(view):
+        return api.put(path, json=dict(runtime=None, expectedRuntime=view["runtime"], expectedCheckId=view["checkId"]))
+
+    assert release(seen).status_code == 409
+    fresh = api.get(path).json()
+    assert fresh["earlierApproval"]["checkId"] == "second" and fresh["events"] == before["events"]
+    assert release(fresh["earlierApproval"]).json()["earlierApproval"] is None

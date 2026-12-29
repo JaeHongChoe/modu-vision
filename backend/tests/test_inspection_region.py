@@ -299,7 +299,11 @@ def test_run_holds_passes_when_the_model_was_not_evaluated_with_the_region(serve
     monkeypatch.setattr(inspection, "crossed_designation", lambda *args: False)
     monkeypatch.setattr(inspection.designation, "stored_pass_facts", lambda *args: None)
     monkeypatch.setattr(inspection.designation, "pass_criterion",
-                        lambda *args, **known: dict(rule="stored_evaluation", facts=None, minimumDefects=30, reason=None))
+                        lambda *args, **known: dict(rule="stored_evaluation", facts=None, minimumDefects=30, reason=None,
+                                                   certification=dict(met=True, cohort="test", reason=None, notice=None)))
+    # Without a criterion that can be read nothing of a model passes, whatever its region says.
+    monkeypatch.setattr(inspection, "policy_view", lambda *args: dict(
+        reviewThreshold=.8, normalLabel="OK", automaticPassSuspended=False, passCriterion=dict(rule="stored_evaluation")))
     evaluated = {}
     monkeypatch.setattr(inspection_region, "held", lambda project, model_id, state:
                         inspection_region.digest_of(state.get(inspection_region.KEY)) not in evaluated)
@@ -399,7 +403,10 @@ def test_masked_training_reevaluation_and_designation_hold(tmp_path, monkeypatch
         # An area is hidden here: that holds every pass, whatever the reassessment found.
         assert status["approvalBlockedBy"] == reassessed["regionHold"] == inspection_region.HIDDEN_REASON
         assert inspection_region.held(project, model_id, store.metadata(project)[0])
-        assert not reassessed.get("daily") and not reassessed.get("evaluation")
+        counts = reassessed["evaluation"]
+        assert counts["photos"] == report.json()["evaluated"] > 0
+        assert counts["passed"] == 0
+        assert reassessed["daily"]["source"] == "example"
         restored = put(api, base, 2, include=[{"kind": "rect", "points": [[0, 0], [0.5, 1]]}], outside="mask",
                        outsideReason="지그")
         assert restored.status_code == 200

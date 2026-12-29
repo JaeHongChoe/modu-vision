@@ -6,6 +6,7 @@ import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
 import { ApiError, type ProjectSummary } from './types';
+import { fieldLimit } from '../messages.evidence';
 import { home } from '../messages.home';
 import { overview } from '../messages.operation';
 import { reviewQueue, waitsToStore } from '../domain/inspection';
@@ -34,6 +35,8 @@ export interface ReviewEntry {
 export type NextAction = HomeProject['nextAction'];
 
 function heldReason(item: HomeProject) {
+  if (item.automaticPassHeld && item.access?.actions.includes('manage') && item.trainingHold)
+    return fieldLimit(item.trainingHold);
   const rule = item.passCriterion;
   if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
     return null;
@@ -43,8 +46,13 @@ function heldReason(item: HomeProject) {
   if (!facts) return overview.passCriterion.unmeasured;
   if (facts.missed) return overview.passCriterion.measured(facts.defects, facts.missed);
   if (facts.missedLocations) return home.heldLocations(facts.missedLocations);
-  if (facts.defects < rule.minimumDefects && Number.isSafeInteger(rule.minimumDefects))
-    return home.heldMinimum(facts.defects, rule.minimumDefects);
+  if (
+    (facts.units ?? facts.defects) < rule.minimumDefects &&
+    Number.isSafeInteger(rule.minimumDefects)
+  )
+    return facts.units == null
+      ? home.heldMinimum(facts.defects, rule.minimumDefects)
+      : home.heldUnits(facts.units, rule.minimumDefects);
   return null;
 }
 

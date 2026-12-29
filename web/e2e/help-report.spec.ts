@@ -938,10 +938,10 @@ test('담당자의 프로젝트 설정에서 연동 바로가기에 맞는 설�
   context,
 }) => {
   for (const [hash, anchor] of [
-    ['line-key-title', '4-라인-api-키와-장비-연결'],
-    ['issued-keys-title', '4-라인-api-키와-장비-연결'],
-    ['alert-mail-title', '메일-알림'],
-    ['webhook-title', '결정-통보'],
+    ['line-key-title', '4-라인-키와-장비-연결'],
+    ['issued-keys-title', '4-라인-키와-장비-연결'],
+    ['alert-mail-title', '통보메일'],
+    ['webhook-title', '통보웹훅'],
   ]) {
     await page.goto('/p/recent-screw/settings?fake=fast&role=manager#' + hash);
     await expect(page.locator('#' + hash)).toBeFocused();

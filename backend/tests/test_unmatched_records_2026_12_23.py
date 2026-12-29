@@ -22,7 +22,7 @@ from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import check, line, reviewers  # noqa: F401
 from backend.tests.test_field_evidence import config, confirm, inspect as sampled
 from backend.tests.line_photos import file_of, lose
-from backend.tests.photo_shown import look_line
+from backend.tests.photo_shown import look_line, settled_line
 from backend.tests.test_join_copy_folders_2026_12_23 import confirms_again, shown_elsewhere
 from backend.tests.test_settled_agreement_2026_12_23 import PASS, REVIEW, inspected, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401
@@ -629,7 +629,9 @@ def test_an_undo_of_the_decision_that_ended_the_wait_brings_it_back(floor, monke
     floor.say(part, word)
     floor.check(part, REJECT if word == "NG" else REVIEW if check else PASS)
     record = stored(place, part.run)
-    assert record["fieldAssignment"] is None and record["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
+    # R469: what is left of it stays with a reject, which may be a miss of the model, and holds up nothing (``rejected_unread``).
+    assert record["fieldAssignment"] == (None if word == "OK" else "damaged")
+    assert record["overrideHistory"][-1]["act"]["sampleUnreadable"] is True and not decision_records.sample_unreadable(record)
     floor.say(part, None)
     for _ in range(3):
         floor.check(part, REVIEW)   # the list, the ledger and the folder
@@ -702,7 +704,8 @@ def test_an_undo_on_a_line_record_whose_assignment_was_damaged_leaves_no_pass(re
         other.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
     without_its_key(project)
     assert waits_unmatched(api, base)
-    api.put(url, json=dict(revision=int(earlier), verdict=word)).raise_for_status()
+    said = dict(partChecked=True, note="checked") if word == "OK" else {}   # the pass is held, so a good rests on the part (R15)
+    api.put(url, json=dict(revision=int(earlier), verdict=word, **said)).raise_for_status()
     assert line_record(project)["overrideHistory"][-1]["act"]["sampleUnreadable"] is True
     assert waits_unmatched(api, base) if word == "OK" else ledger(api, base)["line-pass"]["verdict"] == REJECT
     api.put(url, json=dict(revision=int(earlier) + 1, verdict=None)).raise_for_status()
@@ -722,12 +725,15 @@ def test_a_pass_on_a_line_record_whose_assignment_was_damaged_can_be_contradicte
     url, _ = line
     percent(api, base, 0)
     without_its_key(project)
-    api.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
+    # The line was told that it is a pass and nobody is told so now: a good rests on the part itself (R15).
+    bare = api.put(url, json=dict(revision=0, verdict="OK"))
+    assert (bare.status_code, bare.json()["code"]) == (422, "part_check_required")
+    api.put(url, json=dict(revision=0, verdict="OK", partChecked=True, note="checked")).raise_for_status()
     assert waits_unmatched(api, base)
     other.put(url, json=dict(revision=1, verdict="NG")).raise_for_status()
     assert ledger(api, base)["line-pass"]["verdict"] == REJECT
     settlement = url.rsplit("/", 1)[0] + "/settlement"
-    api.put(settlement, json=dict(revision=2, verdict="OK", reason="checked on the part again")).raise_for_status()
+    settled_line(api, url, 2).raise_for_status()
     for _ in range(2):
         # The reject still counts beside the settlement, so that is the reason given; with it gone the record would wait as before.
         assert ledger(api, base)["line-pass"]["verdict"] == REVIEW
@@ -869,15 +875,34 @@ def test_a_reject_ends_it_too(plant):  # noqa: F811
     assert photo(plant.manager, run)["decision"] == "NG" and day(plant.manager, plant.base)["unreadable"] == []
 
 
-def test_a_day_that_cannot_be_summed_names_the_record(plant):  # noqa: F811
+def test_a_record_that_the_day_cannot_count_is_named(plant):  # noqa: F811
     run = inspected(plant, ("first", "OK"))
     identifier = run_id(run) + "-1"
     with decision_records.connection(plant.directory) as db:
         db.execute("update mes.decisions set body=json_set(body,'$.time','') where id=?", (identifier,))
     bounds = plant.manager.get(plant.base + "/operation-day").json()
-    refused = plant.manager.get(plant.base + "/decision-summary", params={key: bounds[key] for key in ("start", "end")})
-    assert refused.status_code == 409 and refused.json()["details"] == dict(decisionId=identifier)
-    assert refused.json()["code"] == "decision_summary_unavailable" and identifier in refused.json()["message"]
+    summed = plant.manager.get(plant.base + "/decision-summary", params={key: bounds[key] for key in ("start", "end")})
+    counts = summed.raise_for_status().json()
+    assert (counts["inspected"], counts["uncounted"], counts["uncountedRecords"]) == (0, 1, [identifier]), counts
+
+
+@pytest.mark.parametrize("checked", [100, 0], ids=["check on", "check off"])
+def test_the_operation_status_counts_the_passes_that_cannot_be_matched(plant, checked):  # noqa: F811
+    """S100. Such a pass was named in the log of the server only. The manager gets how many there are, and each one's photo."""
+    percent(plant.manager, plant.base, checked)
+    run = inspected(plant, ("first", "OK"), ("second", "OK"))
+
+    def told():
+        return plant.manager.get(plant.base + "/operations-status").raise_for_status().json()["unmatchedPasses"]
+
+    assert told() is None
+    spoil(plant, run, "the last entry is a number")
+    found = told()
+    item, = found["items"]
+    assert (found["count"], item["decisionId"], item["run"], item["photoId"]) == (1, run_id(run) + "-1", run_id(run), 1)
+    assert item["name"] == photo(plant.manager, run)["name"]
+    says(plant.second, run, "NG").raise_for_status()   # somebody decided it again
+    assert told() is None
 
 
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])

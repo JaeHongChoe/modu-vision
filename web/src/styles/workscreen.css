@@ -400,9 +400,10 @@ main:has(.inspection .review-grid) {
     overflow-y: auto;
     scrollbar-width: thin;
   }
-  .review .review-side > .review-last {
+  .review .review-side:has(> .review-info) > .review-last {
     order: 3;
     flex-shrink: 0;
+    min-height: var(--last-h, 5.5em);
   }
   .review .review-side:has(> .review-info) > .review-decide > .decide-status {
     order: 4;
@@ -678,6 +679,7 @@ main:has(.inspection .review-grid) {
   }
   .review {
     --decide-h: 48px;
+    --last-h: 0px;
     gap: var(--s-2);
   }
   .review > .review-notes:not(:has(*)) {
@@ -694,7 +696,6 @@ main:has(.inspection .review-grid) {
     display: none;
   }
   .review .review-last {
-    min-height: 0;
     padding: var(--s-1) var(--s-2);
     gap: var(--s-1);
   }
@@ -740,6 +741,16 @@ main:has(.inspection .review-grid) {
   .review .settle-form .field > .muted {
     display: none;
   }
+  /* 볼 수 있는 사진이 없는 기록의 합격: 정리 사유가 부품을 확인한 근거이므로 안내를 보이고 칸을 줄이지 않는다. */
+  .review .settle-form.settle-form-part {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review .settle-form.settle-form-part textarea {
+    height: auto;
+  }
+  .review .settle-form.settle-form-part .field > .muted {
+    display: block;
+  }
   .review .settle-form fieldset {
     min-width: 0;
     margin: 0;
@@ -751,6 +762,22 @@ main:has(.inspection .review-grid) {
     padding: 0;
   }
 }
+/*
+ * 낮은 창(600~690px): 키 안내는 감추되 '방금 확정' 줄이 나올 자리는 비워 둔다. 첫 확정과 저장하는 동안에도 위의 글이
+ * 움직이지 않는다. 더 낮은 창과 영역 확인이 있는 사진에서는 그 자리를 정리 양식과 영역 확인 단추가 쓴다.
+ */
+@media (min-height: 600px) and (max-height: 690px) {
+  .review {
+    --last-h: 68px;
+  }
+  .review .review-last.review-key-help {
+    display: flex;
+    height: var(--last-h);
+    overflow: hidden;
+    visibility: hidden;
+  }
+}
+
 /* 영역 확인이 있는 사진: 파일 이름, 자동 판정, 재검 이유가 단축키 안내에 밀려 가려지지 않게 한다. */
 @media (max-height: 1000px) {
   .review .review-side:has(> .carry-panel) > .review-key-help {
@@ -760,7 +787,9 @@ main:has(.inspection .review-grid) {
 @media (max-height: 800px) {
   /* 지도 조절과 두 번째 확인 상태가 겹쳐도 사진 정보를 읽을 자리를 둔다. 단축키는 위쪽 단추와 ?로 연다. */
   .review .review-side:has(.explanation-controls):has(.saved-mark) > .review-key-help {
-    display: none;
+    height: var(--last-h, 5.5em);
+    overflow: hidden;
+    visibility: hidden;
   }
   .review {
     --side-pad: var(--s-4);

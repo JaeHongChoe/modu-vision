@@ -347,11 +347,14 @@ def changed_during_evaluation():
 
 
 @contextmanager
-def measuring(root, evidence):
+def measuring(root, evidence, *, adds=False):
     """Around an evaluation that writes ``evidence`` into the model folder: write beside it which files it measured.
 
-    They are read before and after. An evaluation during which a file changed, or one that adds to an evaluation of
-    other files, names no file: ``agree`` is then never true for it. The block calls what it is given once its evaluation
+    They are read before and after. An evaluation during which a file changed is refused, or names no file: ``agree`` is
+    then never true for it. ``adds``: it adds its answers to ``evidence`` as it is, and the same holds if those answers were
+    made with other files. One that writes ``evidence`` anew says nothing about the answers it replaces, so whatever files
+    those were made with, also if nobody knows, it is compared with itself alone and has its own record. Where another
+    stored evaluation stays beside it, the one record is about both, and it counts as one that adds. The block calls what it is given once its evaluation
     is written. One that was stopped or is not kept does not, and leaves the record as it was."""
     root = Path(root)
 
@@ -359,7 +362,8 @@ def measuring(root, evidence):
         found = digests(root)
         return None if found is None else {name: digest for name, digest in found.items() if name != evidence}
 
-    before, earlier, written = model(), measured(root), []
+    adds = adds or any(name != evidence and (root / name).exists() for name in (*EVIDENCE.values(), PATCH_EVIDENCE))
+    before, earlier, written = model(), measured(root) if adds else None, []
     def publish(write=None):
         # Check before replacing even a partial validation record. Older callers that
         # already wrote their result still get an untrusted receipt on a mismatch.
@@ -398,6 +402,7 @@ def measured(root):
 # first use, so it may be added to a model whose files were noted before.
 EVIDENCE = {"anomaly": "anomaly-results.json", "segmentation": "segmentation-results.json",
             "detection": "detection_evaluation.json"}
+PATCH_EVIDENCE = "patch-results.json"
 
 
 def agree(noted, present):

@@ -38,6 +38,8 @@ def _read(record, state, photo, *, for_copy=False):
         # A receipt alone can identify a photo from before the source field. A damaged photos table never comes here.
         if "source" not in record:
             record = dict(record, source="run")
+    if "source" not in record:
+        return None   # nothing says which photo or part the record is about, so an answer about it may be missing here
     return opinions.defect_opinion_stands(record, state)
 
 

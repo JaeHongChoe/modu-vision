@@ -149,7 +149,7 @@ def test_the_whole_time_needs_a_record_of_every_candidate_that_would_run(server,
     if only_default:
         assert "validationOnly" not in first
         durations.record(request, pid, "job_only", first, 35)
-        assert whole() == dict(estimatedSeconds=35, basis={"automaticRuns": 1})
+        assert whole() == dict(estimatedSeconds=35, basis={"automaticRuns": 1, "shortest": 35, "longest": 35})
         assert asked == [first]
         return
     assert first["validationOnly"]
@@ -162,7 +162,9 @@ def test_the_whole_time_needs_a_record_of_every_candidate_that_would_run(server,
         durations.record(request, pid, "job_" + name, {**second, **other}, 1)
     assert whole() == nothing
     durations.record(request, pid, "job_second", second, 754)
-    assert whole() == dict(estimatedSeconds=789, basis={"automaticRuns": 2})
+    assert whole() == dict(estimatedSeconds=789, basis={"automaticRuns": 2, "shortest": 789, "longest": 789})
+    durations.record(request, pid, "job_third", first, 95)
+    assert whole()["basis"] == {"automaticRuns": 2, "shortest": 789, "longest": 849}
     # The precise setting compares more candidates, and one more photo is different work.
     assert whole(4) == nothing
     imported(api, pid, per_label=1, offset=100)
@@ -272,7 +274,7 @@ def test_budget_from_training_endpoint(tmp_path, budget, photos, setup):
         assert plan["estimatedSeconds"] == pytest.approx(rows[0]["progress"]["elapsedSeconds"])
         assert all(r["progress"]["elapsedSeconds"] > 0 for r in rows)
         whole = client.post(f"{base}/training/estimate?automaticRuns={body['candidateBudget']}", json={}).json()
-        assert whole["basis"] == {"automaticRuns": len(rows)}
+        assert whole["basis"]["automaticRuns"] == len(rows)
         assert whole["estimatedSeconds"] == pytest.approx(sum(r["progress"]["elapsedSeconds"] for r in rows))
 
 @pytest.mark.skipif(not os.getenv("MODU_GETITUNE_PYTHON"), reason="isolated product engine required")

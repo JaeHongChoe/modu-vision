@@ -34,12 +34,13 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, Query, Request
 from PIL import Image, ImageDraw
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from backend.engine import similar_regions as engine
-from . import detection, photo_pages, routes, segmentation, smartlabel, store
+from . import detection, photo_pages, read_form, routes, segmentation, smartlabel, store
 from .access import ROUTES
 from .errors import ApiV2Error, not_found
 
@@ -83,7 +84,7 @@ class LabelDraft(BaseModel):
     createdAt: str
 
 
-class DraftPhoto(BaseModel):
+class DraftPhoto(Receipt):
     photoId: str
     file: str
     width: int
@@ -163,7 +164,7 @@ class ExamplesRequest(Strict):
     photoIds: list[str] = Field(min_length=1, max_length=MAX_TARGETS)
 
 
-class DraftJob(BaseModel):
+class DraftJob(Receipt):
     id: str
     kind: Literal["similar", "examples"]
     state: Literal["running", "done", "stopped", "failed"]
@@ -175,7 +176,7 @@ class DraftJob(BaseModel):
     examples: ExampleStatus | None = None
 
 
-class DraftRun(BaseModel):
+class DraftRun(Receipt):
     job: DraftJob | None
     photos: list[DraftPhoto]
 
@@ -225,7 +226,7 @@ def project_for(request):
 @contextmanager
 def drafts_db(project):
     path = store.v2_dir(project) / "label-drafts.sqlite"
-    with closing(sqlite3.connect(path, timeout=30)) as db, db:
+    with closing(read_form.connect(path)) as db, db:
         db.execute(
             "create table if not exists drafts(id text primary key, photo text not null, digest text not null,"
             " created real not null, body text not null)"
@@ -279,6 +280,8 @@ def valid_drafts(photo, rows, labels):
     keep, stale = [], []
     for draft_id, digest, body in rows:
         draft = json.loads(body)
+        draft.pop("requestDigest", None)
+        draft.pop("inputDigest", None)
         box = (draft["x"], draft["y"], draft["w"], draft["h"])
         if (
             digest != photo["sha256"]
@@ -317,12 +320,15 @@ def drafts_for(project, photo_id, labels=None):
     return photo_view(photo, keep)
 
 
-def save_drafts(project, photo, drafts):
+def save_drafts(project, photo, drafts, *, fields=None):
     """Add drafts for one photo, keeping at most MAX_DRAFTS_PER_PHOTO (the newest)."""
     if not drafts:
         return 0
     stamp = time.time()
     with drafts_db(project) as db:
+        if fields:
+            for draft in drafts:
+                draft.update(fields)
         db.executemany(
             "insert into drafts(id, photo, digest, created, body) values(?,?,?,?,?)",
             [(d["id"], photo["id"], photo["sha256"], stamp + i * 1e-6, json.dumps(d)) for i, d in enumerate(drafts)],
@@ -495,7 +501,10 @@ def job_view(entry):
 
 def store_job(project, entry):
     """Write the job's state (start, each photo, end). Old jobs beyond KEPT_JOBS are dropped."""
-    body = json.dumps(job_view(entry), ensure_ascii=False)
+    view = job_view(entry)
+    if "requestDigest" in entry:
+        view.update(requestDigest=entry["requestDigest"], inputDigest=entry["inputDigest"])
+    body = json.dumps(view, ensure_ascii=False)
     with drafts_db(project) as db:
         db.execute(
             "insert into jobs(id, started, updated, boot, body) values(?,?,?,?,?)"
@@ -515,7 +524,7 @@ def stored_job(project, row):
         view.update(state="failed", stage="finished", error=INTERRUPTED)
         with drafts_db(project) as db:
             db.execute("update jobs set body=? where id=?", (json.dumps(view, ensure_ascii=False), jid))
-    return view, updated
+    return job_view(view), updated
 
 
 def latest_job(project):
@@ -564,8 +573,15 @@ class _Progress(dict):
             logging.getLogger(__name__).warning("label draft job not stored: %s", exc)
 
 
-def start_job(project, kind, total, target):
+def start_job(project, kind, total, target, *, request=None, body=None):
+    from . import one_press
+    fields = one_press.stamp(request, kind, body.model_dump(mode="json")) if request else {}
     with _jobs_lock:
+        if fields:
+            with drafts_db(project) as db:
+                found = one_press.existing(db, "jobs", fields)
+            if found:
+                return dict(job_entry(project, found[0]), idempotentReplay=True)
         if any(j["project"] == project["id"] and j["state"] == "running" for j in _jobs.values()):
             raise ApiV2Error(409, "job_active", "초안을 만드는 중입니다. 끝난 뒤 다시 시도하십시오.")
         while len(_jobs) >= 64:
@@ -576,10 +592,9 @@ def start_job(project, kind, total, target):
             entry = _Progress(
                 project, id=uuid.uuid4().hex, project=project["id"], kind=kind, state="running", stage="drafting",
                 completed=0, total=total, made=0, error=None, examples=None, cancel=threading.Event(),
-                started=time.time(),
+                started=time.time(), **fields,
             )
             _jobs[entry["id"]] = entry
-            store_job(project, entry)
 
             def run():
                 try:
@@ -595,7 +610,17 @@ def start_job(project, kind, total, target):
                 # State and stage change together so a poll never sees a finished state with a running stage.
                 entry.update(state=final, stage="finished")
 
-            threading.Thread(target=wrap(run), daemon=True).start()
+            try:
+                store_job(project, entry)
+                threading.Thread(target=wrap(run), daemon=True).start()
+            except Exception as exc:
+                _jobs.pop(entry["id"], None)
+                message = "초안 작업을 시작하지 못했으니 다시 시도하십시오."
+                try:
+                    entry.update(state="failed", stage="finished", error=message)
+                except (OSError, sqlite3.Error):
+                    pass
+                raise ApiV2Error(503, "draft_start_failed", message) from exc
             return job_view(entry)
 
 
@@ -789,6 +814,19 @@ def similar_on(project, photo, cls, examples, source_box, sensitivity, turns, sa
     return engine.find_similar(grey, examples, sensitivity=sensitivity, turns=turns, same_photo=same, exclude=exclude)
 
 
+def _single_photo(request, project, kind, body, begin, view):
+    from . import one_press
+    fields = one_press.stamp(request, kind, body.model_dump(mode="json"))
+    with one_press.admission(fields.get("requestDigest")):
+        if fields:
+            with drafts_db(project) as db:
+                found = one_press.existing(db, "drafts", fields)
+            if found:
+                return dict(view(), idempotentReplay=True)
+        begin(fields)
+        return view()
+
+
 @router.post("/label-drafts/similar", openapi_extra=policy("direct"))
 def find_similar_drafts(project_id: str, request: Request, body: SimilarRequest) -> DraftRun:
     project = project_for(request)
@@ -799,13 +837,14 @@ def find_similar_drafts(project_id: str, request: Request, body: SimilarRequest)
     for pid in body.photoIds:
         targets.append(dict(read_photo(project, pid), id=pid))
 
-    def one(photo):
+    def one(photo, fields=None):
         matches = similar_on(project, photo, cls, [example], box, body.sensitivity, body.turns, photo["id"] == source["id"])
-        return save_drafts(project, photo, drafts_on(project, photo, cls, [example], matches, "similar", None))
+        return save_drafts(project, photo, drafts_on(project, photo, cls, [example], matches, "similar", None),
+                           fields=fields)
 
     if len(targets) == 1:
-        one(targets[0])
-        return dict(job=None, photos=[drafts_for(project, targets[0]["id"], labels)])
+        return _single_photo(request, project, "similar", body, lambda fields: one(targets[0], fields),
+                             lambda: dict(job=None, photos=[drafts_for(project, targets[0]["id"], labels)]))
 
     def run(entry):
         for photo in targets:
@@ -814,7 +853,8 @@ def find_similar_drafts(project_id: str, request: Request, body: SimilarRequest)
             entry["made"] += one(photo)
             entry["completed"] += 1
 
-    return dict(job=start_job(project, "similar", len(targets), run), photos=[])
+    job = start_job(project, "similar", len(targets), run, request=request, body=body)
+    return dict(job=job, photos=[], **({"idempotentReplay": True} if job.get("idempotentReplay") else {}))
 
 
 @router.post("/label-drafts/convert", openapi_extra=policy("direct"))
@@ -826,14 +866,18 @@ def convert_box_drafts(project_id: str, request: Request, body: ConvertRequest) 
     if body.label not in labels:
         raise ApiV2Error(422, "invalid_label", "결함 이름을 선택하십시오.")
     photo = dict(read_photo(project, body.photoId), id=body.photoId)
-    boxes = [clamp_box(b, photo) for b in body.boxes]
-    drafts = [
-        new_draft(body.label, tight, 1.0, "convert", polygons)
-        for polygons, tight in outlines(project, photo, boxes)
-        if polygons
-    ]
-    save_drafts(project, photo, drafts)
-    return drafts_for(project, body.photoId, labels)
+
+    def convert(fields):
+        boxes = [clamp_box(b, photo) for b in body.boxes]
+        drafts = [
+            new_draft(body.label, tight, 1.0, "convert", polygons)
+            for polygons, tight in outlines(project, photo, boxes)
+            if polygons
+        ]
+        save_drafts(project, photo, drafts, fields=fields)
+
+    return _single_photo(request, project, "convert", body, convert,
+                         lambda: drafts_for(project, body.photoId, labels))
 
 
 @router.get("/label-drafts/examples", openapi_extra=policy("direct"))
@@ -886,7 +930,7 @@ def start_example_drafts(project_id: str, request: Request, body: ExamplesReques
                 entry["made"] += save_drafts(project, fresh, made)
             entry["completed"] += 1
 
-    return start_job(project, "examples", 0, run)
+    return start_job(project, "examples", 0, run, request=request, body=body)
 
 
 @router.get("/label-draft-jobs/{jid}", openapi_extra=policy("direct"))

@@ -46,8 +46,16 @@ async function openReview(page: Page, projectId: string, runId: string) {
 
 /** MV_SHOTS가 있으면 그 폴더에 화면을 남긴다. */
 async function capture(page: Page, name: string) {
-  if (process.env.MV_SHOTS)
-    await page.screenshot({ path: join(process.env.MV_SHOTS, `${name}.png`) });
+  if (!process.env.MV_SHOTS) return;
+  const original = page.viewportSize();
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.screenshot({ path: join(process.env.MV_SHOTS, `${name}-${width}.png`) });
+  }
+  if (original) await page.setViewportSize(original);
 }
 
 test('분류: 결과의 크게 보기와 재검 사진에 모델이 본 곳을 겹치고, 켜고 꺼도 검사 기록은 그대로다', async ({

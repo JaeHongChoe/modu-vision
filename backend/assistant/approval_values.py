@@ -45,7 +45,6 @@ APPLIED_DEFAULTS = {
     "patch_photo": frozenset({"body"}),
     "put_region_draft": frozenset({"body.draft"}),
     "review_action": frozenset({"body"}),
-    "review_inspection": frozenset({"body"}),
     "review_prelabel": frozenset({"body"}),
     "search_models": frozenset({"body", "body.candidates[].synthesis"}),
     "send_candidate": frozenset({"body"}),
@@ -58,37 +57,60 @@ CHANGED = "승인한 값과 실행할 값이 달라 작업하지 않았습니다
 
 # Exact locations, not a filter by field name. An OCR rule's 'expected' is a stored value, for example.
 _PRECONDITIONS = {
+    "delete_inspection": {"expectedReviewCount"},
+    "update_user": {"body.expected_display_name"},
+    "set_upgrade_reference": {"body.expectedRunId"},
+    "set_copy_retention": {"body.expectedDays", "body.expectedDaysSource"},
+    "set_backup_keep": {"body.expectedCount", "body.expectedCountSource"},
+    "resume_inference_key": {"expectedError"},
+    "watch_control": {"expectedStop"},
+    "confirm_output_folder": {"expectedDirectory"},
+    "stop_unseen": {"body.runId"},
+    "set_acceleration": {"body.expectedRuntime", "body.expectedCheckId"},
+    "delete_model": {"expectedName", "expectedNote"},
+    "delete_project": {"expectedName", "expectedPhotos", "expectedExcluded", "expectedModels", "expectedHolds"},
+    "set_recipe": {"body.expectedRecipe"},
+    "purge_excluded": {"body.revisions"},
+    "restore_photos": {"body.revisions"},
+    "delete_photo": {"revision"},
     "field_settings": {"body.expected"},
     "confirm_line": {"body.expectedClaim", "body.revision"},
     "send_candidate": {"body.decisionRevision"},
     "freeze_holdout": {"body.decisionRevisions"},
     "drift_thresholds": {"body.revision"},
     "review_action": {"body.expectedClaim"},
-    "delete_photos": {"body.duplicateChecks"},
-    "patch_photo": {"body.revision"},
-    "bulk_move": {"body.revisions"},
+    "delete_photos": {"body.revisions", "body.duplicateChecks"},
+    "patch_photo": {"body.expectedNormal", "body.revision", "body.expectedGroupKey"},
+    "bulk_move": {"body.expectedNormal", "body.revisions"},
     "put_annotation": {"body.revision"},
     "anomaly_auto_ok": {"body.expectedRegionRevision"},
-    "patch_project": {"body.fieldSettings.expected"},
+    "patch_project": {"body.expectedName", "body.expectedVariant", "body.expectedDirectionEnabled", "body.fieldSettings.expected"},
     "activate_model": {"body.expectedActiveModelId", "body.expectedNormalRevision", "body.expectedRegionRevision"},
     "review_prelabel": {"body.revision", "body.photoVersion"},
     "reevaluate": {"expectedRegionRevision"},
     "inspect_uploaded": {"handle"},
     "review_region": {"body.evidenceHash"},
-    "review_inspection": {"body.revision", "body.policyRevision"},
+    # ``override`` says only that something is recorded on the photo already. From a reader who is not told that a first
+    # opinion waits (``access.plain_reader``) it would be the one line that tells it.
+    "review_inspection": {"body.revision", "body.policyRevision", "body.override"},
     "undo_inspection": {"revision", "policyRevision", "records"},
     "delete_region_draft": {"revision"},
-    "import_labels_folder": {"body.previewToken"},
-    "import_staged_labels": {"body.previewToken"},
+    "inspect_folder": {"body.folderMark"},
+    "copy_inspection": {"body.folderMark"},
+    "start_watch": {"body.folderMark", "body.copyToMark"},
+    "import_labels_folder": {"body.expectedNormalLabel", "body.previewToken", "body.folderMark"},
+    "import_staged_labels": {"body.expectedNormalLabel", "body.previewToken", "body.folderMark"},
     "accept": {"body.revision"},
-    "exclude_photos": {"body.selectionRevision"},
-    "apply_photo_info": {"body.selection.selectionRevision"},
-    "assign_photos": {"body.selection.selectionRevision"},
+    "exclude_photos": {"body.revisions", "body.selectionRevision"},
+    "apply_photo_info": {"body.selection.selectionRevision", "body.expectedInfo", "body.expectedOverwritten"},
+    "assign_photos": {"body.selection.selectionRevision", "body.expectedAssigned"},
     "describe_model": {"body.expectedName", "body.expectedNote"},
     "put_region_draft": {"body.revision"},
-    "import_photos": {"handle"},
+    "import_photos": {"expectedNormalLabel", "handle"},
 }
 _ABSENT = object()
+# Decisions that record how long the photo was on screen. The screen measures it, never the tool.
+SCREEN_MEASURED = frozenset({"review_inspection", "confirm_line", "review_action"})
 
 
 def _encoded(value):
@@ -104,7 +126,9 @@ def _concrete(schema):
     return {**schema, **variants[0]} if len(variants) == 1 else schema
 
 
-def _default(name, path, schema, task):
+def _default(name, path, schema, task, known):
+    if path in known:
+        return known[path]
     if path in ("body.missRateTarget", "body.targetReviewShare", "body.reviewThreshold"):
         from backend.api.v2.verdict import DEFAULT_REVIEW_THRESHOLD
         return {"body.missRateTarget": .05, "body.targetReviewShare": .10,
@@ -124,8 +148,10 @@ def _default(name, path, schema, task):
     return schema.get("default", _ABSENT)
 
 
-def _rows(name, schema, args, task):
-    """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval."""
+def _rows(name, schema, args, task, known=None):
+    """Traverse the schema *and* the actual request. An unlabelled or undeclared value blocks approval.
+
+    ``known``: defaults that depend on the project, by path, as the route itself works them out."""
     protected = _PRECONDITIONS.get(name, ())
     rows = []
 
@@ -204,13 +230,13 @@ def _rows(name, schema, args, task):
             or (kind in {"array", "object"} and data != [])
         ):
             raise HTTPException(422, UNAVAILABLE)
-        default = _default(name, path, spec, task)
+        default = _default(name, path, spec, task, known or {})
         def shown(value):
             # An empty list or object reads the same whether it was sent or is the default.
             return "없음" if value in ([], {}) else display(key, value, spec)
 
-        if name == "patch_project" and data is None and path in ("body.missRateTarget", "body.targetReviewShare"):
-            data = default
+        if name in {"create_project", "patch_project"} and data is None and default is not _ABSENT:
+            data = default  # an explicit null returns a project setting to its default
         row = {"path": path, "label": title, "value": shown(data)}
         if default is not _ABSENT:
             row["defaultValue"] = shown(default)
@@ -242,7 +268,7 @@ def canonical_body(name, args):
     if not isinstance(body, dict):
         return args
     values = dict(body)
-    if name in {"review_inspection", "confirm_line"}:
+    if name in SCREEN_MEASURED:
         # Only the person approving the decision supplies the elapsed time.
         values.pop("visibleMs", None)
     elif name in {"patch_project", "patch_photo", "bulk_move"}:
@@ -257,6 +283,8 @@ def canonical_body(name, args):
                 # The editor's temporary ID is replaced by the proposal ID when saved.
                 review.box.id = review.proposalId
             values = review.model_dump(mode="json", exclude_none=True)
+            # Labelling time is measured by the labelling screen. The tool has nothing to report.
+            values.pop("activeMs", None)
         except ValidationError:
             raise HTTPException(422, UNAVAILABLE) from None
     elif name in {"put_region_draft", "create_reader"}:
@@ -287,7 +315,7 @@ def canonical_body(name, args):
         from backend.api.v2.errors import ApiV2Error
 
         schema = {"apply_photo_info": photo_tags.PhotoInfoChange, "assign_photos": photo_work.PhotoAssign,
-                  "exclude_photos": photo_tags.PhotoSelection}.get(name, photo_work.PhotoIds)
+                  "exclude_photos": photo_work.ExcludeSelection}.get(name, photo_work.PhotoIds)
         try:
             values = schema.model_validate(values, strict=True).model_dump(exclude_unset=True)
             selection = values.get("selection") or values
@@ -323,13 +351,13 @@ def canonical_body(name, args):
     return {**args, "body": values}
 
 
-def _card(name, schema, args, target, task):
+def _card(name, schema, args, target, task, known=None):
     if name == "create_project":
         task = args["body"].get("task", "classification")
     if name in settings_preview.SETTINGS:
         # Partial edits retain the previous values of omitted fields, not their schema defaults.
         args = {**args, "body": target["nextSettings"]}
-    rows = _rows(name, schema, args, task)
+    rows = _rows(name, schema, args, task, known)
     return {"tool": name, "count": len(rows), "rows": rows}
 
 
@@ -340,9 +368,9 @@ class ReviewedWrite:
     digest: bytes
 
     @classmethod
-    def prepare(cls, name, schema, args, target, task=None):
+    def prepare(cls, name, schema, args, target, task=None, known=None):
         payload = _wire_args(name, args, target)
-        fields = _card(name, schema, payload, target, task)
+        fields = _card(name, schema, payload, target, task, known)
         return cls(name, fields, hashlib.sha256(_encoded([name, payload, fields])).digest())
 
     def check(self, name, payload, event):

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -19,6 +20,9 @@ from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/defect-book")
 access.ROUTES.update({
+    "remove_defect_class_legacy": "manage",
+    "add_defect_reference_legacy": "manage",
+    "edit_defect_class_legacy": "manage",
     "defect_book": "read", "defect_reference_image": "read", "edit_defect_class": "manage",
     "add_defect_reference": "manage", "remove_defect_reference": "manage", "remove_defect_class": "manage",
 })
@@ -66,7 +70,7 @@ class DefectClassEntry(BaseModel):
     references: list[DefectReferenceView]
 
 
-class DefectBookView(BaseModel):
+class DefectBookView(Receipt):
     version: int
     updatedBy: str | None = None
     updatedAt: str | None = None
@@ -107,7 +111,8 @@ def entry_view(project, cls, entry):
     base = f"/api/v2/projects/{project['id']}/defect-book/references/"
     return dict(cls=cls, definition=entry.get("definition", ""), criteria=entry.get("criteria", ""),
                 updatedBy=entry.get("updatedBy"), updatedAt=entry.get("updatedAt"),
-                references=[dict(r, imageUrl=base + r["id"]) for r in entry.get("references", [])])
+                references=[dict({k: v for k, v in r.items() if k not in ("requestDigest", "inputDigest")},
+                                 imageUrl=base + r["id"]) for r in entry.get("references", [])])
 
 
 def book_view(project, state):
@@ -147,7 +152,9 @@ def defect_book(project_id: str, request: Request) -> dict:
     return book_view(project, store.read_state(project))
 
 
-@router.put("/classes/{cls}", response_model=DefectBookView, response_model_exclude_none=True,
+@router.put("/classes/{cls}", name="edit_defect_class_legacy", response_model=DefectBookView, response_model_exclude_none=True,
+            summary="불량 정의 변경", openapi_extra=policy("write", DefectClassText))
+@router.put("/classes", response_model=DefectBookView, response_model_exclude_none=True,
             summary="불량 정의 변경", openapi_extra=policy("write", DefectClassText))
 def edit_defect_class(project_id: str, cls: str, request: Request, body: DefectClassText) -> dict:
     project = routes._project(request)
@@ -178,7 +185,9 @@ def _opposite_example(project, refs, kind: Kind, image: bytes) -> bool:
     return False
 
 
-@router.post("/classes/{cls}/references", response_model=DefectBookView, response_model_exclude_none=True,
+@router.post("/classes/{cls}/references", name="add_defect_reference_legacy", response_model=DefectBookView, response_model_exclude_none=True,
+             summary="불량 정의서 기준 사진 추가", openapi_extra=policy("write", NewDefectReference))
+@router.post("/classes/references", response_model=DefectBookView, response_model_exclude_none=True,
              summary="불량 정의서 기준 사진 추가", openapi_extra=policy("write", NewDefectReference))
 def add_defect_reference(project_id: str, cls: str, request: Request, body: NewDefectReference) -> dict:
     from PIL import Image, ImageOps
@@ -189,6 +198,13 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
         legacy_inputs.require_readable(photo)
         entry = moved(project, state).setdefault(cls, {"references": []})
         refs = entry.setdefault("references", [])
+        from . import one_press
+        fields = one_press.stamp(request, "reference", [cls, body.model_dump(mode="json")])
+        if fields:
+            for item in refs:
+                if item.get("requestDigest") == fields["requestDigest"]:
+                    one_press.check(item["inputDigest"], fields["inputDigest"])
+                    return dict(book_view(project, state), idempotentReplay=True)
         if sum(r["kind"] == body.kind for r in refs) >= PER_KIND:
             raise ApiV2Error(409, "too_many_references", f"한 구분에 기준 사진은 {PER_KIND}장까지 둘 수 있습니다.")
         try:
@@ -212,7 +228,7 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
         (folder(project) / f"{ref}.jpg").write_bytes(out.getvalue())
         who, at = touch(state, request, "defect_book_reference_added", cls=cls, reference=ref, kind=body.kind)
         refs.append(dict(id=ref, kind=body.kind, caption=body.caption.strip(), width=size[0], height=size[1],
-                         sourceName=photo.get("file"), inputVerified=True, addedBy=who, addedAt=at))
+                         sourceName=photo.get("file"), inputVerified=True, addedBy=who, addedAt=at, **fields))
         return book_view(project, state)
 
 
@@ -234,11 +250,16 @@ def remove_defect_reference(project_id: str, ref: str, request: Request) -> dict
     return book_view(project, store.read_state(project))
 
 
-@router.delete("/classes/{cls}", response_model=DefectBookView, response_model_exclude_none=True,
+@router.delete("/classes/{cls}", name="remove_defect_class_legacy", response_model=DefectBookView, response_model_exclude_none=True,
                summary="없어진 결함 종류의 정의 삭제", openapi_extra=policy("write"))
-def remove_defect_class(project_id: str, cls: str, request: Request) -> dict:
+@router.delete("/classes", response_model=DefectBookView, response_model_exclude_none=True,
+               summary="없어진 결함 종류의 정의 삭제", openapi_extra=policy("write"))
+def remove_defect_class(project_id: str, cls: str, request: Request, expectedVersion: int | None = None) -> dict:
     project = routes._project(request)
     with store.transaction(project) as state:
+        if expectedVersion is not None and expectedVersion != version(state):
+            raise ApiV2Error(409, "defect_book_changed", "불량 정의서가 바뀌었으니 현재 정의를 다시 확인하십시오.",
+                             details={"version": version(state)})
         if cls in class_names(project, state):
             raise ApiV2Error(409, "class_in_use", "지금 쓰는 결함 종류의 정의는 삭제할 수 없습니다. 내용을 고치십시오.")
         entry = moved(project, state).pop(cls, None)

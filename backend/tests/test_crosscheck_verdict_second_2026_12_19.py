@@ -8,7 +8,7 @@ from threading import Event
 
 import pytest
 
-from backend.api.v2 import carried, decision_records, inspection, line_inference, store
+from backend.api.v2 import carried, decision_records, inspection, line_inference, review_claims, store
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_carried_decisions import earlier_runs, forget_index, ledger, photo, run_id, three_runs
 from backend.tests.test_crosscheck_paths import line_pass, sent_by_the_only_line
@@ -154,7 +154,9 @@ def test_resend_of_confirmed_automatic_pass_sees_later_reject(reviewers, line):
     api, other, base, project = reviewers
     url, send = line
     api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
-    api.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
+    # The list holds the model's pass now, so a good on it rests on the part itself (R15).
+    assert ledger(api, base)["line-pass"]["verdict"] == "재검"
+    api.put(url, json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
     run = upload(api, base, ["part.png"])
     decide(other, run, terminal(api, run), 1, "NG", 0, override=True).raise_for_status()
     _restart(project)
@@ -198,8 +200,11 @@ def test_failed_source_read_is_not_evidence_of_a_standing_pass(server, monkeypat
     check(all(records[run_id(copy) + "-1"]["verdict"] != "합격" for copy in copies), "합격 사본")
 
 
+# X7 두 사람 확인 대기 중인 합격을 라인으로 보냅니다. 합격은 다른 기록으로 이어지지 않으므로(C1) 설정을 끈 뒤에도 나가지
+# 않습니다. 두 사람 확인은 끄거나 모든 합격에 적용합니다(C3). 중간 비율은 저장되지 않거나 전체로 읽습니다.
 @finding("X7 두 사람 확인 대기 중인 합격을 라인으로 보냅니다")
-def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch):
+@pytest.mark.parametrize("later", [100, 40, 0])
+def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch, later):
     from backend.tests.test_review_verdict_fixes_2026_12_18 import carried_line_pass
 
     api, _, base, project = reviewers
@@ -207,8 +212,18 @@ def test_pending_inspection_is_not_line_authority(reviewers, line, monkeypatch):
     run = upload(api, base, ["part.png"])
     decide(api, run, terminal(api, run), 1, "OK", 0).raise_for_status()
     assert photo(api, run)["secondCheck"] == "pending"
+    changed = api.put(base + "/review/settings", json={"secondCheckPercent": later})
+    if later == 40:
+        assert changed.status_code == 422 or review_claims.percent(store.read_state(project)) == 100, changed.text
+        assert photo(api, run)["secondCheck"] == "pending"
+    else:
+        changed.raise_for_status()
     result = carried_line_pass(project, monkeypatch, run, png(dot=0), "pending-source")
-    check(result["verdict"] != "합격", (result["verdict"], result["reasons"]))
+    if later:
+        check(result["verdict"] != "합격", (result["verdict"], result["reasons"]))
+    # The helper writes the record as an earlier version did, which carried passes: whoever reads it now gets no pass.
+    listed = ledger(api, base)["pending-source"]
+    check(listed["verdict"] == "재검", (listed["verdict"], listed["reasons"]))
 
 
 def enable_scoring(monkeypatch, project):
@@ -419,7 +434,7 @@ def test_interrupted_decision_rolls_back_and_upgrade_resumes(server, monkeypatch
         assert surfaces(api, base, copy) == (None, True, 0, 1, "재검", True)
 
 
-@finding("X14 라인 자동 합격의 미검출을 현장 집계에서 놓칩니다")
+# X14 라인 자동 합격의 미검출을 현장 집계에서 놓칩니다: 놓침은 되돌린 뒤에도 셉니다(field_evidence.passed_automatically).
 def test_automatic_line_pass_later_rejected_is_a_miss(reviewers, line):
     from backend.api.v2 import field_evidence
 

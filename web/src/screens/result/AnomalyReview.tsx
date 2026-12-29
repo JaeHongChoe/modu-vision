@@ -1,3 +1,6 @@
+import { useResultBasis } from './useResultBasis';
+import { ruleLimit } from '../../domain/thresholdText';
+import { modelPackage } from '../../messages';
 import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { JudgeError } from './JudgeError';
 import { useNamedModel, useResultModel } from './useResultModel';
@@ -93,9 +96,21 @@ export function AnomalyReview({
     facts.evaluationFacts === undefined
       ? facts.independent.defects
       : facts.evaluationFacts?.defects;
+  const measured = scoredAnomalyCounts(facts.independent, facts.photos);
+  const total = measured.defects + measured.good;
+  const basis = useResultBasis(
+    project,
+    total > 0
+      ? { split: 'test', total }
+      : {
+          split: 'val',
+          total: facts.calibration.defects + facts.calibration.good,
+        },
+  );
   return (
     <section className="screen anomaly-review">
       <AnomalySummary
+        basis={basis}
         project={project}
         facts={facts}
         threshold={fmt(facts.threshold)}
@@ -209,12 +224,14 @@ export function ReadOnlyAnomaly({ project, facts }: { project: Project; facts: A
 }
 
 function AnomalySummary({
+  basis,
   project,
   facts,
   threshold,
   embedded = false,
   partial = false,
 }: {
+  basis?: string | null;
   project: Project;
   facts: AnomalyResults;
   threshold: string;
@@ -253,6 +270,7 @@ function AnomalySummary({
               {TASKS.anomaly.title} · {project.name} · {M.eyebrowDone}
             </p>
             <PageHeading>{headline}</PageHeading>
+            {basis && <p className="small muted">{basis}</p>}
           </>
         )}
         {facts.failThreshold !== undefined && <p className="small muted">{M.assessmentLead}</p>}
@@ -749,6 +767,7 @@ function ThresholdCard({
     current,
     facts.threshold,
     banded ? facts.failThreshold : auto,
+    project.defaultReviewThreshold,
   ]);
   const bound = banded ? facts.failThreshold : auto;
   const rounded = [current, facts.threshold, bound].some((t) => t != null && Number(fmt(t)) !== t);
@@ -757,6 +776,11 @@ function ThresholdCard({
       return current === auto
         ? M.thresholdAuto(format(current))
         : M.thresholdManual(format(current), format(auto));
+    if (format !== String && rounded)
+      return modelPackage.anomalyLimits(
+        ruleLimit(current, '미만'),
+        facts.failThreshold == null ? null : ruleLimit(facts.failThreshold, '이상'),
+      );
     return current === facts.failThreshold
       ? M.equalBand(format(current))
       : M.band(format(current), facts.failThreshold == null ? null : format(facts.failThreshold));
@@ -783,6 +807,9 @@ function ThresholdCard({
   // 합격이 쉬워지는지는 지금 검사가 쓰는 기준과 견준다. 정한 값이 없으면 자동 값이 지금 기준이다.
   const automatic = automaticPassThreshold(facts);
   const operating = project.reviewThreshold ?? Math.min(current, automatic ?? current);
+  /** 되돌리면 쓰이는 값. 서버가 말한 값이 먼저이고, 없으면 이 결과에서 같은 식으로 계산한 값이다. */
+  const byDefault = project.defaultReviewThreshold ?? automatic;
+  const resetLabel = M.resetAuto(byDefault === null ? null : fmt(byDefault));
   /** 합격이 쉬워지는 값과 자동 값은 한 번 더 확인한 뒤에 저장한다 */
   const request = (threshold: number | null) => {
     if (locked) return;
@@ -796,9 +823,9 @@ function ThresholdCard({
         open={asked !== null}
         onOpenChange={(open) => !open && setAsked(null)}
         title={asked?.threshold === null ? sfResult.looser.resetTitle : sfResult.looser.title}
-        body={looserText(facts, operating, asked?.threshold ?? automatic, digits)}
+        body={looserText(facts, operating, asked?.threshold ?? byDefault, digits)}
         keepLabel={common.cancel}
-        confirmLabel={asked?.threshold === null ? M.resetAuto : sfResult.looser.accept}
+        confirmLabel={asked?.threshold === null ? resetLabel : sfResult.looser.accept}
         onConfirm={() => asked && !locked && submit(asked.threshold)}
       />
       {banded ? (
@@ -905,7 +932,7 @@ function ThresholdCard({
               </Button>
               {(banded || current !== auto) && (
                 <LinkButton disabled={locked} onClick={() => request(null)}>
-                  {M.resetAuto}
+                  {resetLabel}
                 </LinkButton>
               )}
             </>

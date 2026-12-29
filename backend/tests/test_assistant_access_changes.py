@@ -100,9 +100,13 @@ def test_concurrent_role_change_after_the_last_approval_read_is_preserved(sessio
 
 
 def test_clearing_an_owners_explicit_assignment_restores_manager(session):
+    from backend.api.v2 import store
+    from backend.tests.test_crosscheck_verdict import project_of
+
     app, client, key, base, user = project(session)
     client.put(base + "/owner", json={"userId": user["userId"]}).raise_for_status()
-    client.put(base + "/assignment", json={"userId": user["userId"], "role": "inspector"}).raise_for_status()
+    with store.transaction(project_of(app.state.core, key)) as state:
+        state.setdefault("projectRoles", {})[user["userId"]] = "inspector"   # as an earlier version allowed
     rid, event = change(app, client, key, "assign_role", {"userId": user["userId"], "role": None})
     assert event["target"]["previousRole"] == "inspector"
     assert event["target"]["nextRole"] == "manager"
@@ -155,7 +159,8 @@ def test_restoring_team_access_names_every_new_recipient_and_the_effective_defau
 
 
 def test_the_server_administrator_keeps_their_effective_role_after_an_assignment(session):
-    app, client, key, base, _ = project(session)
+    app, client, key, base, user = project(session)
+    client.put(base + "/owner", json={"userId": user["userId"]}).raise_for_status()   # an owner takes no individual role
     admin = next(u for u in client.get(base).json()["users"] if u["role"] == "admin")
     rid, event = change(app, client, key, "assign_role", {"userId": admin["userId"], "role": "viewer"})
     target = event["target"]

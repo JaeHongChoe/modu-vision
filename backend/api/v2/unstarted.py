@@ -175,15 +175,16 @@ def _role(project, actor):
     return kept is not None, role(kept, actor) if kept is not None else None
 
 
-def notice(project, reason, actor):
-    """``StoppedProject`` for this reader, or None: they have no role in the project."""
+def notice(project, reason, actor, unread=()):
+    """``StoppedProject`` for this reader, or None: they have no role in the project. ``unread``: ``(inspection, since)`` of those
+    that the last comparison could not read (``record_recovery.unread``), beside the ones whose file is found damaged now."""
     key, (known, assigned) = _key(project), _role(project, actor)
     if known and not assigned:
         return None
     with _guard:
         if reason == START and _starts.get(key, {}).get("busy"):
             reason = SUMMARY   # a retry, never advice to restore a healthy file
-        runs = sorted(_inspections.get(key, {}).items(), key=lambda item: item[1]) if reason == INSPECTIONS else []
+        runs = sorted({**dict(unread), **_inspections.get(key, {})}.items(), key=lambda item: item[1]) if reason == INSPECTIONS else []
         mark = _marks.setdefault(key, secrets.token_hex(8))
         since = (_starts[key]["at"] if reason == START and key in _starts else runs[0][1] if runs else _since.get(key))
     return StoppedProject(noticeKey=mark, projectId=project.get("id") if known else None, name=_name(project) if known else None,

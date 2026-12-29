@@ -200,6 +200,19 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   const afterDelete = await api<{ deletedAt?: string }>(`/projects/${id}/models/${older}/results`);
   expect(afterDelete.deletedAt).toBeTruthy();
 
+  const record = `/projects/${id}/inspections/${run.id}`;
+  const { policyRevision } = await api<{ policyRevision: string }>(record);
+  const reviews = await api<{ items: { id: string; decisionRevision: number }[] }>(
+    record + '/photos?verdict=REVIEW',
+  );
+  const first = reviews.items[0]!;
+  const decision = `${record}/photos/${first.id}/decision`;
+  const saved = await api<{ decisionRevision: number }>(decision, {
+    decision: 'NG',
+    revision: first.decisionRevision,
+    policyRevision,
+  });
+
   // 보관 상태를 모르면 보관이나 삭제를 권하지 않습니다.
   let unavailable = true;
   await page.route(
@@ -225,6 +238,19 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
     await expect(other.getByRole('button', { name: '확인 시작' })).toBeVisible();
     await card2.getByRole('button', { name: '검사 삭제' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('결정 기록과 이미 만든 보고서');
+    await test.step('삭제 창을 연 사이 다른 창에서 판정을 취소하면 새 재검 수로 다시 묻는다', async () => {
+      const undo = await other.request.delete(`${backend()}/api/v2${decision}`, {
+        headers: { 'X-Vision-Token': token() },
+        params: { revision: saved.decisionRevision, policyRevision, records: 'undo' },
+      });
+      expect(undo.ok()).toBeTruthy();
+      const current = await api<{ reviewCount: number }>(record);
+      const dialog = page.getByRole('alertdialog');
+      await dialog.getByRole('button', { name: '삭제', exact: true }).click();
+      await expect(dialog).toContainText('남은 재검이 늘었으므로');
+      await expect(dialog).toContainText(`남은 재검 ${current.reviewCount}장`);
+      expect((await api<{ deletedAt: string | null }>(record + '/archive')).deletedAt).toBeNull();
+    });
     await page.getByRole('alertdialog').getByRole('button', { name: '삭제', exact: true }).click();
     await expect(card2).toHaveCount(0);
     const receipt = page.getByRole('heading', { name: '삭제 기록' }).locator('..');

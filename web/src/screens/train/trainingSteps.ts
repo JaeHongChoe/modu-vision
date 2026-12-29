@@ -48,7 +48,7 @@ export function stepItems(
               num(p.total),
             ) + (p.seconds ? R.prep.left(durationText(p.seconds)) : '');
       if (p.total) {
-        item.progress = job.stageFraction;
+        item.progress = p.checked == null ? null : job.stageFraction;
         item.progressLabel = M.stages[0];
       }
     } else if (i === 0 && i <= stage && job.splitCounts) {
@@ -78,7 +78,11 @@ export function stepItems(
           ? [P.candidateOf(auto.candidate, auto.total), own].filter(Boolean).join(' · ')
           : own;
       item.progress =
-        auto && auto.total > 1 ? automaticFraction(at, job.stageFraction, auto) : job.stageFraction;
+        !inside && !failed && job.totalRounds <= 0
+          ? null
+          : auto && auto.total > 1
+            ? automaticFraction(at, job.stageFraction, auto)
+            : job.stageFraction;
       item.progressLabel = M.progressLabel;
     }
     if (i === 2 && state === 'done' && !failed)

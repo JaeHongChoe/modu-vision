@@ -112,6 +112,8 @@ def test_cli_writes_the_state_and_prints_the_device(monkeypatch, tmp_path, capsy
     gpus(monkeypatch, ["RTX A"])
     monkeypatch.delenv("MODU_PATCH_ORT_DEVICE", raising=False)
     monkeypatch.delenv("MV_INSPECTION_DEVICE", raising=False)
+    monkeypatch.setattr(device, "_PROBE_COMMAND",
+                        [sys.executable, "-c", f"print({json.dumps(device.probe())!r})"])
     assert device.main(["probe", "--data", str(tmp_path), "--print-device"]) == 0
     out = capsys.readouterr()
     assert out.out.strip() == "cuda:0" and "GPU 0" in out.err

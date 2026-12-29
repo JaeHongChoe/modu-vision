@@ -250,6 +250,17 @@ def test_a_value_somebody_wrote_stays_and_nobody_is_asked(new):
     assert refused.returncode == 2 and "Europe/Berlim" in refused.stderr and str(environment) in refused.stderr
 
 
+def test_a_zone_that_is_given_and_not_taken_is_said(new):
+    environment, timer = new.files
+    assert "주의: 지금 지정한 시간대" not in register(new, MV_TIMEZONE="Europe/Berlin").stderr
+    assert "주의: 지금 지정한 시간대" not in register(new, MV_TIMEZONE="Europe/Berlin").stderr
+    reply = register(new, MV_TIMEZONE="Asia/Seoul")
+    assert reply.returncode == 0, reply.stderr
+    line, = [line for line in reply.stderr.splitlines() if "지금 지정한 시간대" in line]
+    assert "MV_TIMEZONE=Asia/Seoul" in line and "설치된 Europe/Berlin 시간대를 그대로 둡니다" in line and str(environment) in line
+    assert zone_of(environment) == "Europe/Berlin" and calendar(timer) == "*-*-* 03:00:00 Europe/Berlin"
+
+
 def test_the_installation_says_where_the_zone_is_given_until_a_service_is_registered(new):
     told = "deploy/run으로만 시작한다면 MV_TIMEZONE=Asia/Seoul처럼 지정하십시오"
     first = run(new, "install")

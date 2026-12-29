@@ -101,6 +101,27 @@ def pytest_runtest_teardown(item, nextitem):
         carried.idle(60, drop=True)
 
 
+@pytest.fixture(autouse=True)
+def drift_watch_already_satisfied(request, monkeypatch):
+    """No test sends the 200 photos an input needs before it passes by itself, and most have no watch loop running.
+
+    Where the shipped rule answers "not confirmed yet", and only then, the watch's own store is given what the watch
+    writes after a full window in range, and the shipped rule is asked again. A model a test names in the settings
+    directly, without a designation, gets a comparison baseline with that first write. Everything else stays as
+    shipped: a missing baseline, a failed look, a stalled watch and a change that waits to be stored close the input
+    here too. A test about the 200 photos themselves asks for ``real_watch``."""
+    watch = sys.modules.get('backend.api.v2.drift_watch')
+    if watch is None or 'real_watch' in request.fixturenames:
+        return
+    from backend.tests.drift_seed import already_satisfied
+    already_satisfied(monkeypatch)
+
+
+@pytest.fixture
+def real_watch():
+    """The shipped rule: nothing passes by itself until the drift watch can vouch for the input."""
+
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -154,6 +175,7 @@ def pytest_configure(config):
     (backend/tests/iteration_switches.py)."""
     config.addinivalue_line("markers", "unconfirmed_folders: the output folders of the settings file are not confirmed yet, "
                                        "as after the update of an installation")
+    config.addinivalue_line("markers", "nobody_signs_in: the server under test is asked itself whether it has accounts")
     if os.environ.get('MV_TEST_NO_FSYNC') or os.environ.get('MV_TEST_ONE_API_DESCRIPTION'):
         from backend.tests import iteration_switches
 
@@ -216,6 +238,18 @@ def a_slow_machine_finishes_its_comparison(monkeypatch):
     from backend.api.v2 import carried
 
     monkeypatch.setattr(carried, "START_WAIT_SECONDS", 15.)
+
+
+@pytest.fixture(autouse=True)
+def the_check_may_be_turned_on(request, monkeypatch):
+    """The two-person check cannot be turned on where nobody signs in (``access.has_accounts``). Most tests of what the
+    check does run on the application without a team, name their people in the records, and turn it on through its route:
+    they stand for an installation that has accounts. The tests of the rule itself have the mark ``nobody_signs_in``."""
+    if request.node.get_closest_marker("nobody_signs_in"):
+        return
+    from backend.api.v2 import review_queue
+
+    monkeypatch.setattr(review_queue, "require_accounts", lambda request, state, value: None)
 
 
 @pytest.fixture(autouse=True)

@@ -78,5 +78,25 @@ if (typeof window !== 'undefined') {
   on('blur', () => tracker.releaseAll());
 }
 
+/**
+ * 지금 누르고 있는 키의 되풀이를 뗄 때까지 버린다. 단추가 창이나 다른 단추를 열고 초점을 옮기면, 떼지 않은 Enter의
+ * 되풀이가 새로 연 곳의 단추를 계속 누른다. 한 번의 누름은 한 번의 일이다.
+ */
+export function dropHeldKey() {
+  const onKey = (e: KeyboardEvent) => {
+    if (!e.repeat) return end();
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const end = () => {
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keyup', end, true);
+    window.removeEventListener('blur', end);
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', end, true);
+  window.addEventListener('blur', end);
+}
+
 /** 지금 처리하는 click이나 키가 속한 동작 */
 export const personAct = (): PersonAct => tracker.current;

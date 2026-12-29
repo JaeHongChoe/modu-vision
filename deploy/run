@@ -30,7 +30,7 @@ done
 if [[ -x .team-anomaly/bin/python ]]; then
     export MODU_ANOMALY_PYTHON="${MODU_ANOMALY_PYTHON:-$PWD/.team-anomaly/bin/python}"
 fi
-if [[ -f $data/weights/resnet18.a1.safetensors ]]; then
+if [[ -f $data/weights/resnet18.a1.safetensors || -f $data/weights/wide_resnet50_2.racm_in1k.safetensors ]]; then
     export MODU_ANOMALY_WEIGHTS="${MODU_ANOMALY_WEIGHTS:-$data/weights/resnet18.a1.safetensors}"
 fi
 if [[ -f $data/weights/ppocr-v5-ko/det.onnx || -f $data/weights/ppocr-v5-ko/server_det.onnx ]]; then

@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { photoToCheck, useApi, usePhotoAsk, type Project } from '../../api';
 import { isRevisionConflict } from '../../api/errors';
 import { useOperationDay } from '../../api/operationDay';
-import { expectedClaim, type LineAnswer, type QueueItem } from '../../api/projectAccess';
+import { useMutationWithError } from '../../api/saveMutation';
+import {
+  expectedClaim,
+  type LineAnswer,
+  type LineSettlement,
+  type QueueItem,
+} from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
@@ -13,7 +19,6 @@ import { LoadingBlock } from '../../components/StateMessage';
 import { ZoomStage, type StageHandle } from '../../components/ZoomStage';
 import { common, inspection as I } from '../../messages';
 import { queue as Q } from '../../messages.access';
-import { carryNotice } from '../../messages.inspect';
 import { lowWindow as LW } from '../../messages.lowwindow';
 import { lineReview as M, reviewFlow as R } from '../../messages.review';
 import { lineOriginals } from '../../messages.lineOriginals';
@@ -21,6 +26,7 @@ import { shortcuts } from '../../messages.workscreen';
 import { usePageTitle } from '../../usePageTitle';
 import { useFitHeight } from '../data/useFitHeight';
 import { operationStamp } from '../../domain/operationTime';
+import { shortcutKey } from '../../domain/reviewKeys';
 import { inputZone } from '../operation/inputAlerts';
 import { LineIdentity, LinePending } from './LinePending';
 import { LastSettlement, SettlePanel } from './SettlePanel';
@@ -30,13 +36,12 @@ import type { ConfirmToken } from './confirmGate';
 import { PlaceNote } from './PlaceNote';
 import { acted, confirmButtonHandlers, useConfirmGate, usePendingPass } from './useConfirmGate';
 import { useSeenPass } from './useSeenPass';
+import { lineOutcome, settlementOpen, type Outcome } from './lineOutcome';
 import { useReviewSight } from './ReviewSight';
 
 type Verdict = LineAnswer['verdict'];
 type Change = { item: QueueItem; body: LineAnswer };
-/** 두 사람 확인 대상이면 한 사람의 합격은 대기로, 다른 사람의 다른 판정은 갈린 의견으로 남는다.
- *  저장한 양품 의견으로 판정이 바뀌지 않는 기록은 의견(또는 부품 확인)만 남는다. */
-type Outcome = 'pending' | 'disagreed' | 'open' | 'opinion' | 'checked' | null;
+type Saved = Change & { outcome: Outcome; said: string };
 
 /** 라인 사진은 검사 묶음의 행 번호가 없다. 배정과 판정은 같은 결정 번호로 다시 대조한다. */
 export function LineReview({ project, decisionId }: { project: Project; decisionId: string }) {
@@ -56,7 +61,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const ask = usePhotoAsk();
   const [armed, setArmed] = useState<number | null>(null);
   const pendingPass = usePendingPass(armed);
-  const [saved, setSaved] = useState<(Change & { outcome: Outcome }) | null>(null);
+  const [saved, setSaved] = useState<Saved | null>(null);
   // 사진을 보관하지 않은 기록의 합격: 부품을 직접 확인했다는 표시와 확인한 내용
   const [partChecked, setPartChecked] = useState(false);
   const [note, setNote] = useState('');
@@ -76,7 +81,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     onSuccess: leave,
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', id] }),
   });
-  const save = useMutation({
+  // 거절된 까닭은 새 목록을 기다리지 않고 바로 보인다 (saveMutation.ts).
+  const save = useMutationWithError({
     mutationFn: async ({ body, item }: Change) => {
       if (!shared) return api!.confirmLine!(id, decisionId, body);
       if (body.verdict)
@@ -89,26 +95,29 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     },
     onSuccess: (result, { item, body }) => {
       // 방금 확정한 사진은 대기 목록에서 사라진다. 되돌릴 때에는 저장된 판정의 번호를 쓴다.
-      const latest = result.overrideHistory.at(-1);
-      // 다른 사람의 불합격이 남아 있는 기록의 합격도 확정이 아니라 다른 의견으로 기록된다.
-      const outcome: Outcome =
-        latest?.secondCheck === 'disagreed' || latest?.event === 'disagreement'
-          ? 'disagreed'
-          : body.verdict === 'OK' && latest?.opinion === 'OK'
-            ? latest.partChecked
-              ? 'checked'
-              : 'opinion'
-            : result.reasons.includes('second_check_pending')
-              ? 'pending'
-              : null;
       setSaved(
-        body.verdict ? { item, outcome, body: { ...body, revision: result.revision } } : null,
+        body.verdict
+          ? {
+              item,
+              ...lineOutcome(result, body.verdict),
+              body: { ...body, revision: result.revision },
+            }
+          : null,
       );
     },
     onSettled: async () => {
       await Promise.all(
-        ['review-queue', 'decisions', 'project', 'projects', 'operations-status', 'results'].map(
-          (key) => cache.invalidateQueries({ queryKey: key === 'projects' ? [key] : [key, id] }),
+        // 판정이 거절되었을 때에도 표시가 필요한지 다시 묻는다: 그 사이에 합격이 보류되었을 수 있다.
+        [
+          'review-queue',
+          'decisions',
+          'project',
+          'projects',
+          'operations-status',
+          'results',
+          'line-pass-basis',
+        ].map((key) =>
+          cache.invalidateQueries({ queryKey: key === 'projects' ? [key] : [key, id] }),
         ),
       );
     },
@@ -119,14 +128,13 @@ export function LineReview({ project, decisionId }: { project: Project; decision
    * 의견이 남아 있으면 합격이 아니므로 화면에 남아 그 까닭을 보인다.
    */
   const manager = !project.access || project.access.actions.includes('manage');
-  const settle = useMutation({
-    mutationFn: (v: { revision: number; verdict: 'OK' | 'NG'; reason: string }) =>
-      api!.settleLine!(id, decisionId, v),
+  const settle = useMutationWithError({
+    mutationFn: (v: LineSettlement) => api!.settleLine!(id, decisionId, v),
     onSuccess: (result, { verdict }) => {
       if (!current || !result.reasons.includes('settlement_open')) return void leave();
       setSaved({
         item: current,
-        outcome: 'open',
+        ...settlementOpen,
         body: { verdict, revision: result.overrideHistory.length },
       });
     },
@@ -146,6 +154,15 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const revision = item?.revision;
   const rejectOnly = item?.reason === 'stored_unreadable';
   const noPhoto = item?.photoAvailable === false;
+  // 표시가 필요한지는 서버가 정한다. 답을 받기 전이거나 받지 못하면 표시를 요구한다.
+  const basis = useQuery({
+    queryKey: ['line-pass-basis', id, decisionId, revision],
+    queryFn: () => api!.linePassBasis!(id, decisionId),
+    enabled: Boolean(ready && noPhoto && api?.linePassBasis),
+    staleTime: 0,
+  });
+  const needsStatement =
+    noPhoto && !(basis.data?.statement === false && basis.isFetchedAfterMount && !basis.isError);
   // 이유가 있으면 보관하지 않은(또는 기간이 지나 삭제한) 사진이다. 손상된 사진과 구별해 적는다.
   const unreadable = noPhoto && item?.photoUnreadable === true && !item.originalNote;
   const noPhotoTitle = unreadable ? M.noPhoto.unreadableTitle : M.noPhoto.title;
@@ -184,7 +201,10 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     [noPhoto, sight.smallest],
   );
   const disarm = useCallback(() => setArmed(null), []);
-  const seenPass = useSeenPass(seenFrom, confirm, disarm);
+  const seenPass = useSeenPass(seenFrom, confirm, disarm, false, (e) => {
+    const token = shownKey === null ? null : gate.press(e, shownKey);
+    if (token) decide('OK', token);
+  });
   const passReady = pendingPass && seenPass.ready;
   const guard = { ...gate, photo: shownKey };
   // 의견이 갈린 사진에는 되돌릴 확정이 남아 있지 않다.
@@ -204,14 +224,15 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       return;
     }
     if (!canDecide || (verdict === 'OK' && (rejectOnly || !passReady))) return;
-    const statement = noPhoto && verdict === 'OK';
+    const statement = needsStatement && verdict === 'OK';
     if (statement && !(partChecked && note.trim())) {
       // 사진을 본 사람이 없는 부품이다. 직접 확인했다는 표시와 내용 없이는 합격으로 보내지 않는다.
       setNeedStatement(true);
       setArmed(null);
       return;
     }
-    const pressed = seenPass.press(verdict === 'OK', true);
+    const pressed = seenPass.press(verdict === 'OK', true, token);
+    if (pressed.ignored) return;
     if (pressed.ask) {
       setArmed(revision);
       return;
@@ -237,15 +258,13 @@ export function LineReview({ project, decisionId }: { project: Project; decision
       if (
         e.defaultPrevented ||
         e.altKey ||
-        e.isComposing ||
         e.repeat ||
         busy ||
-        (e.target instanceof HTMLElement &&
-          (e.target.isContentEditable || e.target.closest('input,select,textarea'))) ||
         document.querySelector('[role="dialog"],[role="alertdialog"]')
       )
         return;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
+      if (key === null) return;
       if ((e.metaKey || e.ctrlKey) && (key !== 'z' || e.shiftKey)) return;
       if (key === 'escape') leave();
       else if (key === 'p' || key === 'f') {
@@ -422,8 +441,8 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 </p>
               ) : noPhoto ? (
                 <div className="stack-sm">
-                  <p className="small">{M.noPhoto.rule}</p>
-                  {!saved && (
+                  <p className="small">{needsStatement ? M.noPhoto.rule : M.noPhoto.ruleGiven}</p>
+                  {!saved && needsStatement && (
                     <>
                       {item.secondCheckOn && <p className="small">{M.noPhoto.secondCheck}</p>}
                       <label className="check">
@@ -470,7 +489,11 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                   )}
                 </div>
               ) : (
-                <p>{M.independent}</p>
+                <>
+                  {/* 라인에는 합격으로 답했는데 왜 기다리는지. 모델의 판단은 서버가 넣지 않는다. */}
+                  {item.reasonText && <p className="small">{item.reasonText}</p>}
+                  <p>{M.independent}</p>
+                </>
               )}
               <div className="review-decide">
                 <div className="row decide-buttons">
@@ -512,26 +535,12 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                   ) : confirm ? (
                     <span className="decide-armed" id="line-pass-note">
                       {seenPass.notice(
-                        noPhoto
-                          ? R.passArmedPart(R.keyHint.pass)
-                          : R.passArmedIndependent(R.keyHint.pass),
+                        noPhoto ? R.passArmedPart : R.passArmedIndependent,
                         R.passButton,
                       )}
                     </span>
                   ) : saved && !failed ? (
-                    <strong>
-                      {saved.outcome === 'pending'
-                        ? M.savedPending
-                        : saved.outcome === 'disagreed'
-                          ? M.savedDisagreed
-                          : saved.outcome === 'open'
-                            ? carryNotice.recheckReason.settlement_open
-                            : saved.outcome === 'opinion'
-                              ? M.savedOpinion
-                              : saved.outcome === 'checked'
-                                ? M.savedCheck
-                                : M.saved(saved.body.verdict === 'OK')}
-                    </strong>
+                    <strong>{saved.said}</strong>
                   ) : gate.covered && !noPhoto && canDecide ? (
                     LW.notInView
                   ) : null}
@@ -551,7 +560,16 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                       guard: { ...guard, seen: seenFrom },
                       state: item.disagreement.settlement,
                     }}
-                    onSettle={(verdict, reason) => settle.mutate({ revision, verdict, reason })}
+                    noPhoto={noPhoto}
+                    onSettle={(verdict, reason, visibleMs, seen) =>
+                      settle.mutate({
+                        revision,
+                        verdict,
+                        reason,
+                        ...(verdict === 'OK' && { visibleMs: shownFor(visibleMs) }),
+                        ...(verdict === 'OK' && (noPhoto ? { partChecked: true } : { seen })),
+                      })
+                    }
                   />
                 )}
               {error && (

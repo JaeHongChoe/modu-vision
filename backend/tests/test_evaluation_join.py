@@ -1,9 +1,10 @@
 """The evidence readers agree when a job has distinct selection and test cohorts."""
 import pytest
 
-from backend.api.v2 import designation, localization_gate, pass_progress
+from backend.api.v2 import designation, drift_watch, localization_gate, pass_progress
 
-STATE = dict(photoLabels=[], activeModelId="m")
+# What the evaluation allows is asked here. The change watch holds a model without a comparison set by itself.
+STATE = {"photoLabels": [], "activeModelId": "m", drift_watch.SETTINGS: dict(holdAt="off")}
 TEST = dict(split="test", defects=30, missed=0)
 
 

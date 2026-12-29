@@ -198,3 +198,142 @@ def test_unreadable_evaluation_advises_review_and_holds_passes(model, monkeypatc
     assert not listed.get("modelUse")
     config = dict(key=json.dumps([MODEL, .5, None, "spatial-v2"]))
     assert localization_gate.with_refusal(project, config)["baseReason"] == localization_gate.MISSING
+
+
+def operating(model, task, measured=MEASURED, **kwargs):
+    from backend.tests.test_operating_model import mark_designated
+    api, project, base = model(task, *measured, **kwargs)
+    mark_designated(api.app.state.project_dir, project["id"], MODEL)
+    return api, project, base
+
+
+def upload(api, base):
+    from backend.tests.test_api_v2 import png
+    return api.post(f"{base}/models/{MODEL}/inspections/upload", files={"files": ("image.png", png())})
+
+
+def refused(response, reason):
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["code"] == "model_may_not_inspect"
+    assert body["details"] == {"reason": reason}
+    assert body["message"] == localization_gate.REFUSALS[reason]
+
+
+@pytest.mark.parametrize(("source", "task", "reason"), [
+    ("folder", "detection", "box_limit"), ("upload", "segmentation", "few_photos"),
+    ("watch", "detection", "few_located"),
+])
+def test_operating_start_refused(model, source, task, reason, tmp_path, monkeypatch):
+    from backend.tests.folder_admin import admin_client
+    from backend.tests.test_api_v2 import png
+    measured = ((0, 43), (0, 51)) if reason == "few_located" else MEASURED
+    api, project, base = operating(model, task, measured, **({"countsComplete": False} if reason == "box_limit" else {}))
+    if source == "upload":
+        response = upload(api, base)
+    else:
+        folder = tmp_path / "incoming"
+        folder.mkdir()
+        (folder / "part.png").write_bytes(png())
+        monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
+        admin_client(api.app).post("/api/v2/server/inspection-folders",
+            json={"name": project["id"], "input": str(folder)}).raise_for_status()
+        response = api.post(f"{base}/models/{MODEL}/inspections/{source}", json={"folder": project["id"]})
+    refused(response, reason)
+    assert not api.get(base + "/inspections").json()["items"]
+
+
+@pytest.mark.parametrize("case", ["trial", "evaluation_unreadable", "absent"])
+def test_trial_or_no_adverse_finding_starts(model, case, monkeypatch):
+    from backend.api.v2 import inspection
+    api, _, base = model("detection", *MEASURED) if case == "trial" else operating(model, "detection")
+    if case != "trial":
+        finding = None if case == "absent" else dict(reason=case, message="저장된 평가를 읽지 못했습니다.")
+        monkeypatch.setattr(localization_gate, "recorded_refusal", lambda *_: finding)
+    monkeypatch.setattr(inspection, "launch", lambda *_: None)
+    answer = upload(api, base)
+    assert answer.status_code == 202, answer.text
+    assert answer.json()["trial"] == (case == "trial")
+
+
+def test_threshold_changes_outside_lock_during_read(model, monkeypatch):
+    api, project, base = operating(model, "segmentation", ENOUGH)
+    read = localization_gate.recorded_refusal
+    thresholds = []
+
+    def while_reading(p, mid, state):
+        assert not store.project_lock(p)._is_owned()
+        thresholds.append(state.get("review_threshold"))
+        result = read(p, mid, state)
+        if len(thresholds) == 1:
+            assert result is None
+            with store.transaction(p) as current:
+                current["review_threshold"] = .95
+        return result
+
+    monkeypatch.setattr(localization_gate, "recorded_refusal", while_reading)
+    refused(upload(api, base), "few_located")
+    assert len(thresholds) == 2 and thresholds[-1] == .95
+
+
+@pytest.mark.parametrize("task", DENSE)
+def test_save_threshold_reports_new_refusal(model, task, monkeypatch):
+    from backend.api.v2 import routes
+    api, project, base = operating(model, task, ENOUGH)
+    threshold, reason = .95, "few_located"
+    if task == "detection":   # it takes only a stricter value: there more boxes count, and a photo can reach their limit
+        threshold, reason = .4, "box_limit"
+        monkeypatch.setattr(routes, "_evaluate", lambda *_: detection(
+            *ENOUGH, confidenceThreshold=threshold, truncatedPhotos=1, countsComplete=False))
+    response = api.patch(base, json={"reviewThreshold": threshold}).raise_for_status().json()
+    assert store.metadata(project)[0]["review_threshold"] == threshold
+    assert response["inspectionRefusal"] == dict(reason=reason, message=localization_gate.REFUSALS[reason])
+
+
+def test_line_keeps_answering_without_passing(model):
+    import hashlib
+    from backend.api.v2 import line_inference
+    from backend.tests.test_api_v2 import png
+    _, project, _ = operating(model, "detection")
+    assert localization_gate.recorded_refusal(project, MODEL)["reason"] == "few_photos"
+    data = png()
+    item = dict(decisionId="line", source="api", project=project["id"], time="2026-12-29T01:00:00Z",
+                modelId=MODEL, name="part.png", photoHash=hashlib.sha256(data).hexdigest(),
+                overrideHistory=[], policy={}, regions=[], reasons=["OK"], verdict="합격",
+                fieldScoreValid=True, modelVerdict="OK")
+    line_inference.record_line(project, item, data=data, region_revision=None, wait_limit=None, deadline=None,
+                               answering=False)
+    assert item["verdict"] == "재검" and item["fieldImageAvailable"]
+
+
+@pytest.mark.parametrize("task", DENSE)
+def test_inspection_reuses_only_the_same_evaluation_and_cutoff(task, tmp_path, monkeypatch):
+    from backend.api.v2.inspection_evidence import runtime_stamp
+    project = dict(task=task, models_dir=tmp_path)
+    root = tmp_path / MODEL
+    root.mkdir()
+    weights = root / "weights.bin"
+    weights.write_bytes(b"first")
+    monkeypatch.setattr(store, "catalogue_mark", lambda _: 1)
+    monkeypatch.setattr(store, "v2_dir", lambda _: tmp_path)
+    monkeypatch.setattr(localization_gate.model_binding, "other_files", lambda *_: False)
+    calls = []
+
+    def read(project, model, state):
+        calls.append(model)
+        return RESULT[task](*(ENOUGH if weights.read_bytes() == b"first" else MEASURED))
+
+    monkeypatch.setattr(localization_gate, "_recorded_evaluation", read)
+    gate = localization_gate.InspectionGate()
+    def check(cutoff, held):
+        config = dict(key=json.dumps([MODEL, cutoff, None, "spatial-v2"]), driftHeld=held)
+        result = gate.check(project, config, runtime_stamp(root))
+        assert result["driftHeld"] == held
+        return result.get("baseReason")
+    assert check(.5, False) is None and check(.5, True) is None and len(calls) == 1
+    check(.6, True)
+    assert len(calls) == 2
+    weights.write_bytes(b"second")
+    assert check(.5, False) == localization_gate.WEAK and len(calls) == 3
+    weights.write_bytes(b"first")
+    assert check(.5, False) is None and len(calls) == 4

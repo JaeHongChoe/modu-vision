@@ -12,6 +12,7 @@ with A's photo identifiers in request bodies (delete, move, exclude, restore, fl
 for the administrator, who can see both projects, and for a person who manages B and has no role in A. Nothing in
 A may change.
 """
+import difflib
 import json
 import re
 import sqlite3
@@ -19,6 +20,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.api.v2 import listed_files
 from backend.tests import fault_harness as h
 from backend.tests.test_acceptance_route_matrix import mounted
 
@@ -296,8 +298,11 @@ def test_identifiers_of_one_project_are_missing_identifiers_in_another(scoped):
         if role:
             assert client.put(f"/api/v2/projects/{target}/access/assignment", headers=admin,
                               json={"userId": member_id, "role": role}).is_success
-    # Compare the complete record, including timing, after the asynchronous measurement has settled.
+    # Compare the complete record, including timing, after the asynchronous measurement has settled. A first list has the
+    # files of the model read behind it, and says so until that is done.
     wait_for_model_timings()
+    state_of(client, admin, project)
+    listed_files._reader.submit(lambda: None).result(timeout=15)
     before = state_of(client, admin, project)
     differ = compare(client, admin, other, routes, ids)
     member = sign_in(client, "member")
@@ -305,7 +310,8 @@ def test_identifiers_of_one_project_are_missing_identifiers_in_another(scoped):
     differ += [("member",) + row for row in compare(client, member, other, routes, ids)]
     admin = sign_in(client, "admin")
     after = state_of(client, admin, project)
-    changed = [path for path in before if before[path] != after[path]]
+    changed = {path: list(difflib.unified_diff(before[path].split(", "), after[path].split(", "), lineterm="", n=1))
+               for path in before if before[path] != after[path]}
     assert not differ, differ[:20]
     assert not changed, changed
     assert len(routes) >= 100, len(routes)

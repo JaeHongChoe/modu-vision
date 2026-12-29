@@ -102,6 +102,18 @@ def detection_threshold(meta, override=None):
     return min(DEFAULT_REVIEW_THRESHOLD, meta.get("confidence", DEFAULT_REVIEW_THRESHOLD))
 
 
+# Which way a pass gets easier, by task: a class is accepted from the threshold up; a found place or an anomaly score
+# is a defect from the threshold up.
+_EASIER = {"classification": -1, "detection": 1, "segmentation": 1, "anomaly": 1}
+
+
+def looser_threshold(task, now, proposed):
+    """Would ``proposed`` let more pass than ``now``, the threshold in force? The one answer for the server's refusal,
+    the assistant's card and their tests; the threshold preview of the results asks the same (``stricterOrEqual``)."""
+    side = _EASIER.get(task)
+    return side is not None and now is not None and proposed is not None and (proposed - now) * side > 0
+
+
 def detection_verdict(boxes, threshold):
     if not boxes:
         return "OK"
@@ -128,6 +140,18 @@ def validation_counts(rows, normal, threshold, defect_threshold=None, review_all
     return dict(total=len(rows), good=good, defects=len(rows)-good, missed=missed,
                 rejected=rejected, review=review_good+review_defect,
                 reviewGood=review_good, reviewDefect=review_defect)
+
+
+def called_good_counts(rows, normal, threshold, defect_threshold=None):
+    """What a model without a pass line says at its ordinary decision (``threshold``: the review threshold in force).
+
+    A line of 1 stands in for the missing one where a photo is judged, and nothing reaches it. Counted at that line no
+    good photo passes and no defect is missed, which says nothing about the model. Here every defect that it called good
+    is missed, however sure it was: sending the photo to a person is no finding of the defect."""
+    found = [row for row in rows if row[0] in normal or row[1] not in normal]
+    counts = validation_counts(found, normal, threshold, defect_threshold)
+    missed = len(rows) - len(found)
+    return dict(counts, total=len(rows), defects=counts["defects"] + missed, missed=missed)
 
 
 def validation_policy(rows, normal, override, review_share=None, *, own=True):

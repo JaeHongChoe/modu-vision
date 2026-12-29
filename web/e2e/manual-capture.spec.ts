@@ -241,7 +241,7 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=changed,partial');
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await expect(page.locator('.model-record')).toContainText('사진 3장');
-  await page.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(page.getByText('다시 평가했습니다.')).toBeVisible();
   await page.locator('details.record-history summary').click();
   await shot(page, 'result-reevaluated', page.locator('.model-record'));

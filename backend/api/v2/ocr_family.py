@@ -14,10 +14,10 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
-from backend import release_gate
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from . import routes, store
@@ -78,7 +78,7 @@ class ReaderCalibration(BaseModel):
     enabled: bool
 
 
-class ReaderResponse(BaseModel):
+class ReaderResponse(Receipt):
     model_config = ConfigDict(extra="allow")
     modelId: str
     policyVersion: int
@@ -192,9 +192,16 @@ def catalogue():
     openapi_extra=policy("write", Reader),
 )
 def create_reader(project_id: str, request: Request, body: Reader):
-    from backend.engine import ocr_runtime as engine
-
     project = routes._project(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "reader", body.model_dump(mode="json"),
+        lambda fields: _new_reader(request, project, body, fields),
+        lambda jid, entry: dict(modelId=jid, **read(project, jid)))
+
+
+def _new_reader(request, project, body, fields):
+    from backend.engine import ocr_runtime as engine
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
     if body.transcriptModelId:
@@ -327,7 +334,7 @@ def create_reader(project_id: str, request: Request, body: Reader):
             ):
                 raise ApiV2Error(409, "calibration_changed", "보정 사진과 확정 전사를 다시 확인하십시오.")
             from . import designation, model_binding
-            store.add_job(fresh, model, "training", last_state="done", ocr=True)
+            store.add_job(fresh, model, "training", last_state="done", ocr=True, **fields)
             for sample in body.calibration:
                 fresh["photos"][sample.photoId].setdefault("ocrTranscripts", {})[model] = dict(
                     revision=1, draft=sample.texts, accepted=None, trainingTexts=sample.texts
@@ -374,10 +381,9 @@ def _readme(project, model, files):
         "2. 읽기", "   python predict.py photo.jpg", "   결과는 한 줄의 JSON으로 표준 출력에 나옵니다.", "",
         "3. 결과 읽기",
         "   readings는 위치별로 읽은 글자와 confidence입니다.",
-        *(["   verdict는 OK(합격), NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다."]
-          if release_gate.automatic_pass() else
-          ["   verdict는 NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.",
-           "   이번 버전의 묶음은 합격을 내지 않습니다. 모든 위치가 맞아도 verdict는 REVIEW입니다."]), "",
+        "   verdict는 NG(불량), REVIEW(사람이 확인해야 함) 중 하나이며, reason에 까닭이 있습니다.",
+        "   이번 버전의 묶음은 합격을 내지 않습니다. 모든 위치가 맞아도 verdict는 REVIEW입니다.",
+        "   합격 후보의 reason은 automatic_pass_not_offered입니다.", "",
         "4. 들어 있는 파일",
         *(f"   {name.ljust(width)}  {roles.get(name, 'PP-OCRv5 검출·인식 모델 파일')}" for name in sorted(set(files))), "",
         "5. 이용 조건",
@@ -391,8 +397,8 @@ def package(project, model):
     directory = assets()
     try:
         recipe = read(project, model)
+        recipe["suspendOK"] = True
         recipe["manifestDigest"] = store.job_entry(project, model).get("manifestDigest")
-        recipe["suspendOK"] = not release_gate.automatic_pass()   # read by the standalone part of predict.py
         det, rec = recipe.get("detector", "mobile"), recipe.get("recognizer", "mobile")
         tuned = (
             Path(project["models_dir"]) / model / "tuned.onnx"

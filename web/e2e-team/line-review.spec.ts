@@ -213,7 +213,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
       verdict: 'NG',
     });
     await expect(pass).toBeEnabled();
-    await page.keyboard.press('p');
+    await page.keyboard.press('Enter');
     await expect(review.getByRole('alert')).toContainText('다시 확인');
     await expect(pass).toBeDisabled();
     await expect(fail).toBeDisabled();
@@ -365,7 +365,7 @@ test('라인 재검은 오늘과 운영에서 원본을 열고, 기다림·맡�
       await page.keyboard.press('p');
       await expect(review).toContainText('한 번 더');
       await expect(pass).toBeEnabled();
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       await expect(review).toContainText('다른 사람이 확인할 때까지 재검으로 남습니다');
       expect((await asManager('claim')).status()).toBe(200);
       await page.keyboard.press('z');

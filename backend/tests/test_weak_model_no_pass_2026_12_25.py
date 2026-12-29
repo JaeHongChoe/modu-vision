@@ -12,10 +12,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from httpx import HTTPStatusError
 from PIL import Image
 
 from backend.api.v2 import (decision_records, designation, field_evidence, inspection, line_answers, listed_files,
-                            localization_gate, model_binding, store)
+                            localization_gate, model_binding, routes, store)
 from backend.engine.training_recipes import YOLOX_TINY_SHA256
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_api_v2 import create
@@ -75,7 +76,7 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setattr(Segmenter, "load_files", settings)
     monkeypatch.setattr(Segmenter, "run", mask)
     original = routes._model
-    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None:
+    monkeypatch.setattr(routes, "_model", lambda request, project, model_id, *, kind=None, require_files=True:
                         routes.require_model_kind(project, model_id, kind=kind) if model_id == MODEL
                         else original(request, project, model_id, kind=kind))
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *_: (set(), set(), True))
@@ -192,7 +193,13 @@ class Doors:
                 field.confirm(db, field.inspect(db, config, f"{prefix}{i:03}", group=f"{prefix}part-{i}", score=.97), "NG")
 
     def raised(self):
-        self.api.patch(self.base, json={"reviewThreshold": RAISED}).raise_for_status()
+        """The rule as a project of an earlier version has it stored. This version takes no higher threshold for detection."""
+        if self.project["task"] == "detection":
+            refused = self.api.patch(self.base, json={"reviewThreshold": RAISED})
+            assert (refused.status_code, refused.json()["code"]) == (422, "looser_pass_rule"), refused.text
+        with pytest.MonkeyPatch.context() as earlier:
+            earlier.setattr(routes, "check_pass_rule", lambda *args, **kwargs: None)
+            self.api.patch(self.base, json={"reviewThreshold": RAISED}).raise_for_status()
 
     def listed(self):
         """The model in the list, once the files that the list reads behind its first answer are known (``listed_files``)."""
@@ -255,22 +262,31 @@ class Doors:
 
 @pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", DENSE)
-def test_a_model_too_weak_for_the_raised_threshold_passes_nothing_by_itself(product, task):
+def test_a_model_too_weak_for_the_raised_threshold_passes_nothing_by_itself(product, monkeypatch, task):
     doors = product(task, WEAK)
     doors.confirmed()
     assert doors.pages() == {None} and doors.gate()["reason"] is None
     assert doors.upload() == {("OK", None)} and doors.single() == ("OK", None)   # at the threshold it was made for
 
-    doors.raised()   # the change itself is accepted
+    doors.raised()
     assert doors.pages() == {"few_photos"} and doors.gate()["reason"] == "insufficient_localization"
     doors.confirmed(150)
     gate = doors.gate()
     assert gate["independentDefects"] == 150 and gate["independentMisses"] == 0
     assert gate["reviewAllNormal"] and gate["reason"] == "insufficient_localization" and not gate["verified"]
 
-    assert doors.upload() == {("REVIEW", "pass_candidate_held")}
-    assert doors.folder() == {("REVIEW", "pass_candidate_held")}
-    answers, copies = doors.arrives(doors.watch())
+    for door in (doors.upload, doors.folder, doors.watch):   # no inspection begins with it
+        with pytest.raises(HTTPStatusError) as refused:
+            door()
+        answer = refused.value.response
+        assert (answer.status_code, answer.json()["code"], answer.json()["details"]["reason"]) == (
+            409, "model_may_not_inspect", "few_photos"), answer.text
+    with monkeypatch.context() as earlier:   # one that a version without this refusal began passes nothing either
+        earlier.setattr(localization_gate, "operating_refusal", lambda *_: None)
+        assert doors.upload() == {("REVIEW", "pass_candidate_held")}
+        assert doors.folder() == {("REVIEW", "pass_candidate_held")}
+        run = doors.watch()
+    answers, copies = doors.arrives(run)
     assert answers == {("REVIEW", "pass_candidate_held")} and copies == {"재검"}
     assert doors.line()[0] == "재검"
     verdict, reason = doors.single()

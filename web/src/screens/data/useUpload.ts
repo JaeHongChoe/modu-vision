@@ -1,7 +1,18 @@
+import { isUnknownOutcome } from '../../api/unknownOutcome';
+import { usePageToast } from '../../components/Toast';
+import { upload as M } from '../../messages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, keys, useApi, type ImportProgress, type ImportResult } from '../../api';
 import { newIdempotencyKey } from '../../domain/idempotency';
+
+export function sameDrop(a: File[], b: File[]) {
+  if (a.length !== b.length) return false;
+  const keys = (files: File[]) =>
+    files.map((f) => JSON.stringify([f.name, f.size, f.lastModified])).sort();
+  const old = keys(a);
+  return keys(b).every((v, i) => v === old[i]);
+}
 
 export type UploadState =
   | { phase: 'idle' }
@@ -19,9 +30,13 @@ export function useUpload(
     /** 양품/불량 프로젝트의 지금 이름표 이름 (하위 폴더 없는 폴더를 이름표 없이 가져오는 판단). 그 밖에는 null */
     loneFolderLabels?: () => string[] | null;
     photosOnly?: boolean;
+    expectedNormalLabel?: string;
   } = {},
 ) {
   const api = useApi();
+  const toast = usePageToast();
+  const original = useRef<File[]>();
+  const originalOptions = useRef(options);
   const opts = useRef(options);
   opts.current = options;
   const qc = useQueryClient();
@@ -44,7 +59,8 @@ export function useUpload(
     ) => {
       if (abort.current) return;
       // 처음 드롭만 판단한다. 다시 보내는 파일에는 처음 정한 경로가 붙어 있다.
-      const lone = first && !labelId ? opts.current.loneFolderLabels?.() : null;
+      const settings = originalOptions.current;
+      const lone = first && !labelId ? settings.loneFolderLabels?.() : null;
       const ctrl = new AbortController();
       abort.current = ctrl;
       lastFiles.current = files;
@@ -61,7 +77,8 @@ export function useUpload(
       api
         .importPhotos(projectId, {
           idempotencyKey: key,
-          ...(opts.current.photosOnly ? { photosOnly: true } : {}),
+          expectedNormalLabel: settings.expectedNormalLabel,
+          ...(settings.photosOnly ? { photosOnly: true } : {}),
           ...(files ? { files } : {}),
           ...(labelId ? { labelId } : {}),
           ...(lone ? { loneFolderLabels: lone } : {}),
@@ -91,11 +108,6 @@ export function useUpload(
     [api, projectId, qc],
   );
 
-  const start = useCallback(
-    (files: File[] | undefined, labelId?: string, unlabeledPaths?: ReadonlySet<string>) =>
-      run(files, labelId, newIdempotencyKey(), true, unlabeledPaths),
-    [run],
-  );
   /** 같은 드롭을 같은 키로 다시 보낸다 (이미 들어간 묶음은 서버가 다시 넣지 않는다). */
   const retry = useCallback(
     () => run(lastFiles.current, lastLabel.current, lastKey.current, true, lastUnlabeled.current),
@@ -115,16 +127,54 @@ export function useUpload(
       false,
     );
   }, [run, state, retry]);
+  const resumeDrop = useCallback(
+    (files: File[]) => {
+      if (!original.current) return false;
+      const pending = state.phase === 'finished' && state.result.failed?.length;
+      if (!pending && !(state.phase === 'error' && isUnknownOutcome(state.error))) return false;
+      if (!sameDrop(original.current, files)) {
+        toast(M.finishFirst);
+        return true;
+      }
+      toast(M.continuing);
+      if (pending) retryFailed();
+      else retry();
+      return true;
+    },
+    [state, retry, retryFailed, toast],
+  );
+  const start = useCallback(
+    (files: File[] | undefined, labelId?: string, unlabeledPaths?: ReadonlySet<string>) => {
+      if (abort.current || (files && resumeDrop(files))) return;
+      original.current = files;
+      originalOptions.current = opts.current;
+      run(files, labelId, newIdempotencyKey(), true, unlabeledPaths);
+    },
+    [run, resumeDrop],
+  );
   const cancel = useCallback(() => {
     if (!abort.current) return;
     setState((s) => (s.phase === 'running' ? { ...s, cancelling: true } : s));
     abort.current.abort();
   }, []);
-  const dismiss = useCallback(() => setState({ phase: 'idle' }), []);
+  const dismiss = useCallback(() => {
+    original.current = lastFiles.current = undefined;
+    lastUnlabeled.current = undefined;
+    setState({ phase: 'idle' });
+  }, []);
 
   return useMemo(
-    () => ({ state, busy: state.phase === 'running', start, retry, retryFailed, cancel, dismiss }),
-    [state, start, retry, retryFailed, cancel, dismiss],
+    () => ({
+      state,
+      busy: state.phase === 'running',
+      resumeDrop,
+      start,
+      retry,
+      retryFailed,
+      cancel,
+      dismiss,
+    }),
+    [state, resumeDrop, start, retry, retryFailed, cancel, dismiss],
   );
 }
 

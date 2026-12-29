@@ -27,6 +27,7 @@ it('파일을 읽을 수 없는 모델에만 결과 화면과 같은 안내를 �
       <ApiProvider api={{ site: {} } as Api}>
         <MemoryRouter>
           <ModelsPanel
+            sheet={<a>품목 평가표</a>}
             project={{ id: 'sample' } as Project}
             models={
               {
@@ -48,6 +49,8 @@ it('파일을 읽을 수 없는 모델에만 결과 화면과 같은 안내를 �
   expect(first).toContain(result.filesUnreadable);
   expect(first).not.toContain('운영 모델로 지정…');
   expect(first).toContain('자동 판정 중지');
+  expect(first).toContain('품목 평가표');
+  expect(second).not.toContain('품목 평가표');
   expect(first).toContain('disabled=""');
   expect(second).not.toContain(result.filesUnreadable);
   expect(second).toContain('운영 모델로 지정…');
@@ -78,7 +81,7 @@ it('운영 모델이 합격 기준을 정하지 못했으면 모델 목록에도
       </ApiProvider>
     </QueryClientProvider>,
   );
-  expect(html).toContain('이 버전에서는 합격 후보를 모두 사람이 확인합니다');
+  expect(html).toContain('자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오');
 });
 
 it('다시 평가한 모델에도 시험 사진을 모델 비교에 썼다고 알린다', () => {

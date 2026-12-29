@@ -48,6 +48,8 @@ export interface OrganizeFilter {
   checker: string;
   assignee: string;
   unassigned: boolean;
+  /** 모델 번호. 독립 시험 불량으로 세지 않은 그 모델의 시험 사진 (운영·결과 화면의 링크로 들어온다) */
+  leftOut: string;
 }
 
 export const EMPTY_FILTER: OrganizeFilter = {
@@ -69,6 +71,7 @@ export const EMPTY_FILTER: OrganizeFilter = {
   checker: '',
   assignee: '',
   unassigned: false,
+  leftOut: '',
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -121,7 +124,8 @@ export function isActive(f: OrganizeFilter): boolean {
     f.reviewer ||
     f.checker ||
     f.assignee ||
-    f.unassigned,
+    f.unassigned ||
+    f.leftOut,
   );
 }
 
@@ -149,6 +153,7 @@ export function cleanFilter(f: OrganizeFilter): PhotoFilter {
   if (f.checker) out.checker = f.checker;
   if (f.assignee) out.assignee = f.assignee;
   if (f.unassigned) out.unassigned = true;
+  if (f.leftOut) out.leftOut = f.leftOut;
   return out;
 }
 
@@ -170,6 +175,7 @@ const PARAMS: Record<Exclude<keyof OrganizeFilter, 'untagged' | 'unassigned'>, s
   reviewer: 'by',
   checker: 'checker',
   assignee: 'assignee',
+  leftOut: 'left-out',
 };
 const ALL_PARAMS = [...Object.values(PARAMS), 'untagged', 'unassigned'];
 
@@ -203,6 +209,7 @@ export function filterFromParams(
     checker: get(PARAMS.checker),
     assignee: params.get('unassigned') === '1' ? '' : get(PARAMS.assignee),
     unassigned: params.get('unassigned') === '1',
+    leftOut: get(PARAMS.leftOut),
   };
 }
 

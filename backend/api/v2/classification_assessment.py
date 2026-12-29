@@ -16,7 +16,7 @@ def test_rows(entry, classes):
     return replay(entry, classes)[0]
 
 
-def replay(entry, classes):
+def replay(entry, classes, *, project=None):
     """``(scores, problem)`` for the recorded held-out evaluation.
 
     ``problem`` is None when there is nothing to replay (no held-out record) or the replay
@@ -78,6 +78,16 @@ def replay(entry, classes):
     if frozen and (frozen.get("split") != "test" or frozen.get("confusion") != matrix
                    or frozen.get("total", len(listed)) != len(listed) or frozen.get("usedForSelection")):
         return unusable("fixed_results_mismatch")
+    if project and (digest := entry.get("manifestDigest")):
+        from . import model_manifests
+        from .errors import ApiV2Error
+
+        try:
+            expected = model_manifests.test_photo_ids(project, digest)
+        except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
+            return unusable("manifest_mismatch")
+        if seen != expected:
+            return unusable("manifest_mismatch", len(seen - expected) or count)
     return scores, None
 
 
@@ -89,6 +99,7 @@ class Assessment:
     test: list | None
     held_out_problem: dict | None = None
     classes: list | None = None
+    published_split: str | None = None
 
     def unavailable(self, entry):
         """Why this model's recorded held-out result could not be replayed, or None.
@@ -111,9 +122,16 @@ class Assessment:
         counts = self.policy["counts" if split == "val" else "testCounts"]
         if not counts["defects"]:
             return None
-        return dict(split=split, total=counts["total"], defects=counts["defects"], missed=counts["missed"],
+        errors = sum(t not in self.normal and p in self.normal for t, p, _ in rows)
+        # The published summary counted a good top class on a defect, even when a
+        # later cutoff would send it to review. A replay is not a new measurement.
+        missed = max(errors, counts["missed"]) if self.published_split == split else counts["missed"]
+        # The validation misses at the criterion in use also close the pass.
+        chosen = self.policy["counts"]["missed"] if split == "test" else 0
+        return dict(split=split, **(dict(selectionMissed=chosen) if chosen else {}),
+                    total=counts["total"], defects=counts["defects"], missed=missed,
                     overcalls=counts["rejected"] if counts["good"] else None, missedLocations=None,
-                    misclassifiedDefects=sum(t not in self.normal and p in self.normal for t, p, _ in rows))
+                    misclassifiedDefects=errors)
 
 
 def read(project, state, model_id, entry, *, recorded_roles=None):
@@ -129,13 +147,13 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     if recorded_roles is not None:
         from . import store
         # The recorded role belongs to the labels and history from the same snapshot.
-        state = dict(state, normal_label=recorded_roles.get("normal_label"),
-                     explicit_roles=store.explicit_roles(recorded_roles),
-                     normalLabelRequired=bool(recorded_roles.get("normalLabelRequired")),
-                     normal_aliases=recorded_roles.get("normal_aliases", []),
-                     labelRenames=recorded_roles.get("labelRenames", []),
-                     namesOfOthers=recorded_roles.get("namesOfOthers", []),
-                     labels=store.all_labels(recorded_roles), photos={})
+        state = store.copied(state, normal_label=recorded_roles.get("normal_label"),
+                             explicit_roles=store.explicit_roles(recorded_roles),
+                             normalLabelRequired=bool(recorded_roles.get("normalLabelRequired")),
+                             normal_aliases=recorded_roles.get("normal_aliases", []),
+                             labelRenames=recorded_roles.get("labelRenames", []),
+                             namesOfOthers=recorded_roles.get("namesOfOthers", []),
+                             labels=store.all_labels(recorded_roles), photos={})
     normal = verdict.project_normal_classes(model.metadata["classes"], state)
     if not normal:
         return None
@@ -148,11 +166,16 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
     if not policy:
         return None
     cutoff, reject = policy["effectiveThreshold"], policy["effectiveDefectThreshold"]
-    held_out, problem = replay(entry, model.metadata["classes"])
-    policy["testCounts"] = verdict.validation_counts(held_out, normal, cutoff, reject) if held_out else None
+    held_out, problem = replay(entry, model.metadata["classes"], project=project)
+    policy["testCounts"] = (None if not held_out else
+                            verdict.called_good_counts(held_out, normal, policy["ordinaryThreshold"], reject)
+                            if policy.get("noPassLine") else verdict.validation_counts(held_out, normal, cutoff, reject))
     from . import evaluation_orientation, model_binding
     if model_binding.other_files(project, model_id, entry) or (
             policy.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry)):
         # The recorded figures stay visible. They may not support an automatic pass.
         policy = dict(policy, **routes.MISSING_EVALUATION)
-    return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]))
+    evaluation = entry.get("evaluation") or {}
+    prior = (entry.get(model_binding.NOTED) or {}).get("origin") == "upgrade" and model_binding.EVALUATED not in evaluation
+    return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]),
+                      evaluation.get("split") if prior else None)

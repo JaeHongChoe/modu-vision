@@ -10,12 +10,13 @@ const seedLine = async (
   withoutPhoto = 0,
   damaged = 0,
   unproven = 0,
+  rejected = 0,
 ) =>
   JSON.parse(
     await fixture(
       'line_review_fixture',
       project,
-      ...[count, withoutPhoto, damaged, unproven].map(String),
+      ...[count, withoutPhoto, damaged, unproven, rejected].map(String),
     ),
   ) as [string, string];
 
@@ -93,7 +94,7 @@ test('두 사람 확인 대상인 라인 사진은 한 사람이 합격으로 �
     task: 'classification',
   });
   const [first] = await seedLine(id, 1);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 100 }, 'PUT');
+  await fixture('second_check_fixture', id, '100');
   const pending = async () =>
     (await api<Queue>(`/projects/${id}/review?kind=line`)).items.map((item) => item.id);
   const decision = async () =>
@@ -222,10 +223,10 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
   // 두 사람 확인을 사용하는 동안에만, 앞선 판정이 있는지와 관계없이 양식 위에 같은 안내가 나온다.
   const second = '사진이 없는 기록은 두 번째 확인에서 합격으로 확정할 수 없습니다.';
   await expect(review).not.toContainText(second);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 100 }, 'PUT');
+  await fixture('second_check_fixture', id, '100');
   await page.reload();
   await expect(review).toContainText(second);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 0 }, 'PUT');
+  await fixture('second_check_fixture', id, '0');
   await page.reload();
   await expect(pass).toBeEnabled();
   await expect(review).not.toContainText(second);
@@ -417,4 +418,99 @@ test('사진이 그 부품의 것임을 증명할 수 없는 라인 기록의 �
   await page.getByRole('button', { name: /line-unproven-0\.png.*수정 이력 보기/ }).click();
   await expect(page.getByText('양품 의견 (판정에 반영하지 않음)')).toBeVisible();
   await expect(page.getByText('합격 확정')).toHaveCount(0);
+});
+
+test('사진이 없는 라인 기록의 이견을 합격으로 정리하려면 부품을 직접 확인했다는 표시가 있어야 합니다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '사진 없는 라인 이견',
+    task: 'classification',
+  });
+  const [part] = await seedLine(id, 0, 0, 0, 0, 1);
+  const line = `/projects/${id}/line-decisions/${part}`;
+  const disagrees = await call(`${line}/confirmation`, {
+    method: 'PUT',
+    json: { revision: 1, verdict: 'OK', partChecked: true, note: '외관을 확인함' },
+  });
+  expect(disagrees.status).toBe(200);
+  const bare = await call<{ code: string }>(`${line}/settlement`, {
+    method: 'PUT',
+    json: { revision: 2, verdict: 'OK', reason: '확인함' },
+  });
+  expect([bare.status, bare.body.code]).toEqual([422, 'part_check_required']);
+  const sent: unknown[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && request.url().includes('/settlement'))
+      sent.push(request.postDataJSON());
+  });
+
+  await page.goto(`/p/${id}/operate/inspect/line/${part}`);
+  const panel = page.locator('form.settle-form');
+  const statement = panel.getByRole('checkbox', { name: '부품을 직접 확인했습니다' });
+  const settle = panel.getByRole('button');
+  // 불합격으로 정리할 때에는 표시를 요구하지 않는다.
+  await panel.getByRole('radio', { name: '불합격' }).check();
+  await panel.getByRole('textbox').fill('부품을 꺼내 표면을 다시 확인함');
+  await expect(statement).toHaveCount(0);
+  await expect(settle).toBeEnabled();
+  await panel.getByRole('radio', { name: '합격', exact: true }).check();
+  await expect(
+    panel.getByText('부품을 확인한 방법과 결과를 정리 사유에 적으십시오.'),
+  ).toBeVisible();
+  await expect(settle).toBeDisabled();
+  await statement.check();
+  await settle.click();
+  await expect(panel).toContainText('부품을 직접 확인해 양품이 확실할 때만 한 번 더 누르십시오.');
+  await expect(panel).not.toContainText('사진을 다시 보고');
+  expect(sent).toEqual([]);
+  await settle.click();
+  await expect(page.locator('.decide-status')).toContainText('이견 정리(양품)를 저장했습니다.');
+  expect(sent).toEqual([
+    {
+      revision: 2,
+      verdict: 'OK',
+      reason: '부품을 꺼내 표면을 다시 확인함',
+      visibleMs: expect.any(Number),
+      partChecked: true,
+    },
+  ]);
+});
+
+test('부품을 직접 확인했다는 표시가 필요한지는 서버가 정하고 화면은 그대로 따릅니다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '라인 합격 확인',
+    task: 'classification',
+  });
+  const [part] = await seedLine(id, 0, 1);
+  const told = await call<{ statement: boolean }>(
+    `/projects/${id}/line-decisions/${part}/pass-basis`,
+  );
+  expect(told.body).toEqual({ statement: true });
+  const sent: unknown[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && request.url().includes('/confirmation'))
+      sent.push(request.postDataJSON());
+  });
+  const review = page.locator('.review');
+  const statement = review.getByRole('checkbox', { name: '부품을 직접 확인했습니다' });
+  await page.route('**/pass-basis', (route) => route.abort('failed'));
+  await page.goto(`/p/${id}/operate/inspect/line/${part}`);
+  await expect(statement).toBeVisible();
+  await page.unroute('**/pass-basis');
+  await page.route('**/pass-basis', (route) => route.fulfill({ json: { statement: false } }));
+  await page.reload();
+  await expect(review).toContainText('라인에 답한 합격이 유효한 기록입니다.');
+  await expect(statement).toHaveCount(0);
+  // 그 답이 더는 맞지 않으면 서버가 저장하지 않고, 화면은 다시 물어 표시를 요구한다.
+  await page.unroute('**/pass-basis');
+  const pass = review.getByRole('button', { name: '합격으로 확정', exact: true });
+  await pass.click();
+  await expect(pass).toHaveClass(/armed/);
+  await pass.click();
+  await expect(review.getByRole('alert')).toContainText('부품을 직접 확인했음을 표시하고');
+  expect(sent).toEqual([{ revision: 0, verdict: 'OK', visibleMs: expect.any(Number) }]);
+  await expect(statement).toBeVisible();
 });

@@ -37,15 +37,13 @@ export function trainingTime(
   if (t?.basis === 'unmeasured') return P.unmeasured;
   if (t?.basis === 'done' || t?.basis === 'stopping') return remainingText(t);
   const seconds = t?.seconds ?? t?.remainingSeconds;
-  if (seconds == null || t?.basis === 'estimating') {
+  if (seconds == null || t?.basis === 'estimating' || t?.basis === 'history') {
     if (elapsed == null || elapsed < 30) return P.estimating;
     if (stage === 'candidates') return P.waitingCandidates;
     return stage === 'preparing' ? P.preparing : P.measuringRounds;
   }
   if (seconds <= 0) return P.awaitingProgress;
-  return t?.basis === 'pace'
-    ? `${remainingText(t, true)} · ${P.roundsOnly}`
-    : remainingText(t, true);
+  return `${remainingText(t, true)} · ${P.roundsOnly}`;
 }
 
 /** 자동 학습과 고급 학습은 같은 후보 시험 응답에서 전체와 지금 후보의 시간을 함께 읽는다. */
@@ -62,6 +60,7 @@ export function searchTime(job: Pick<SearchJob, 'timeEstimate' | 'elapsedSeconds
 
 /** 완료한 회차에 지금 회차의 처리량만 더한다. 두 학습 화면의 진행 막대가 같은 값을 쓴다. */
 export function roundFraction(p: {
+  engineStage?: string | null;
   epoch?: number | null;
   epochs?: number | null;
   step?: number | null;
@@ -70,7 +69,9 @@ export function roundFraction(p: {
   if (!p.epochs || p.epochs < 0) return 0;
   const completed = Math.max(0, p.epoch ?? 0);
   const inside = p.steps && p.steps > 0 ? Math.min(1, Math.max(0, (p.step ?? 0) / p.steps)) : 0;
-  return Math.min(1, (completed + inside) / p.epochs);
+  // 남길 회차가 생기기 전에는 한 번 더 학습할 수 있다.
+  const fraction = Math.min(1, (completed + inside) / p.epochs);
+  return p.engineStage === 'scratch_first' ? fraction / 2 : fraction;
 }
 
 /** 현재 회차에서 실제로 처리한 묶음 수를 보인다. 전체와 같은 시간이면 한 번만 보인다. */

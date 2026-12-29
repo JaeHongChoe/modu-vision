@@ -83,7 +83,7 @@ const STATES: State[] = [
       await p.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
       await p.getByRole('button', { name: '설정 적용' }).click();
       await expect(p.getByText(/두 사람 확인을 켰습니다/)).toBeVisible();
-      await expect(p.getByText(/판정이 갈린 사진이 없습니다/)).toBeVisible();
+      await expect(p.getByText(/이견이 있는 사진이 없습니다/)).toBeVisible();
     },
   },
   {

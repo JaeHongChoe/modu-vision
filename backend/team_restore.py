@@ -21,7 +21,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from backend import folder_grants, line_records, restore_notices, site_time
+from backend import data_names, folder_grants, line_records, restore_notices, site_time
 from backend.restore_notices import _decision_stores, _mark_restored as _mark_restored, _tell_again as _tell_again
 from backend.key_material import private_key as _private_key
 from backend.kept_line_photos import DIGEST as LINE_PHOTO, FOLDERS as LINE_FOLDERS
@@ -50,6 +50,9 @@ SECRET_STORES = {
     "line-decisions.sqlite": (("hook", "delete from hook"), ("hook_actor", "delete from hook_actor")),
     # Not a secret, but an archive unpacked by hand must not bring back a permission either.
     "inspection-folders.sqlite": (("roots", folder_grants.suspend),),
+    # It holds no secret. The drift watch writes it several times a second, so it is copied through SQLite as well: its
+    # journal is gone before it could be read, and the file alone could be caught in the middle of a write.
+    "drift-watch.sqlite": (),
 }
 BACKUP_STATUS = "last-success.json"
 BACKUP_HISTORY = "history.json"
@@ -183,12 +186,13 @@ def read_backup_metadata(root, name):
     folder = root / "backups"
     path = folder / name
     try:
-        if folder.is_symlink() or path.is_symlink():
-            raise OSError("백업 기록으로 연결된 파일은 읽을 수 없습니다.")
+        for item in folder, path:
+            if item.is_symlink():
+                raise data_names.foreign(item, data_names.LINK)
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
             raise ValueError("백업 기록 파일을 읽을 수 없습니다.")
-        with path.open("rb") as stream:
+        with data_names.opened(root, Path("backups") / name) as stream:
             value = json.load(stream)
     except FileNotFoundError:
         return None
@@ -518,6 +522,10 @@ def settle(root):
                     print(f"작업 중단 처리 · {job}")
     for catalog in (root / "projects").glob("*/v2/catalog.sqlite"):
         with closing(sqlite3.connect(catalog)) as db, db:
+            # A server that was stopped while it created the project leaves the file without its tables (photo_pages.create).
+            if not db.execute("select 1 from sqlite_master where type='table' and name='jobs'").fetchone():
+                print(f"재확인 필요 · 프로젝트 {catalog.parent.parent.name} · 사진 목록에 작업 기록이 없어 중단 처리할 작업이 없습니다.")
+                continue
             for job, body in db.execute("select id,body from jobs where active=1").fetchall():
                 data = json.loads(body)
                 data.update(
@@ -1228,9 +1236,9 @@ def _archive_tree(tar, root, folder, prefix, settings):
             if _in_flight(Path(relative)):
                 continue
             sidecar = next((relative.removesuffix(suffix) for suffix in ("-wal", "-shm", "-journal")
-                            if relative.endswith(suffix) and _secret_store(relative.removesuffix(suffix))), None)
+                            if relative.endswith(suffix) and _secret_store(relative.removesuffix(suffix)) is not None), None)
             if sidecar:
-                if not (root / sidecar).exists() and sidecar not in orphaned:
+                if _secret_store(sidecar) and not (root / sidecar).exists() and sidecar not in orphaned:
                     withheld.append({"kind": "secret_rows", "path": sidecar})
                     orphaned.add(sidecar)
                 continue
@@ -1239,7 +1247,7 @@ def _archive_tree(tar, root, folder, prefix, settings):
                     raise ValueError("결정 기록 저장소와 비밀 파일의 위치가 같습니다. 설정을 확인하십시오.")
                 continue
             statements = _secret_store(relative)
-            if statements and path.is_file() and not path.is_symlink():
+            if statements is not None and path.is_file() and not path.is_symlink():
                 with _scrubbed_copy(path, statements, folder, prefix) as (copy, removed):
                     if private_key(copy):
                         raise ValueError(f"설정 저장소 {relative}에 개인 키가 남아 있습니다. 내용을 점검한 뒤 다시 백업하십시오.")
@@ -1335,7 +1343,7 @@ def _begin_staging(root, archive):
             if _backup_stage(stale.name, prefix) and not stale.is_symlink() and stale.is_file():
                 stale.unlink(missing_ok=True)
     attempt = os.urandom(16).hex()
-    write_json(receipt, {"attempt": attempt}, durable=True)
+    data_names.write_json(root, Path("backups") / receipt.name, {"attempt": attempt})
     return f".backup-{attempt}-", receipt
 
 
@@ -1592,7 +1600,7 @@ def backup(root, archive, kind="manual", *, started=None, requested_by=None):
     )
     if requested_by:
         record["requestedBy"] = requested_by
-    write_json(_backup_folder(root) / BACKUP_STATUS, record, durable=True)
+    data_names.write_json(root, Path(_backup_folder(root).name) / BACKUP_STATUS, record)
     record_backup(root, record)
     if outside:
         print(f"재확인 필요 · 사전 학습 가중치 폴더 {outside} 항목은 데이터 폴더 밖에 있어 백업에 포함하지 않았습니다. "
@@ -1669,7 +1677,8 @@ def record_backup(root, record):
                 raise ValueError("백업 기록 목록이 아닙니다.")
         except (ValueError, RecursionError):
             # Keep the original bytes for the administrator and report the discontinuity.
-            os.link(path, folder / f"history-unreadable-{time.time_ns()}.json", follow_symlinks=False)
+            os.link(path.name, f"history-unreadable-{time.time_ns()}.json", src_dir_fd=fd, dst_dir_fd=fd,
+                    follow_symlinks=False)
             record = dict(record, historyGap=True)
             history = []
         if record["result"] != "unconfirmed" and record.get("startedAt"):
@@ -1680,7 +1689,7 @@ def record_backup(root, record):
                         record = dict(record, historyGap=True)
                     del history[index]
                     break
-        write_json(path, [record, *history][:BACKUP_HISTORY_LIMIT], durable=True)
+        data_names.write_json(root, Path(folder.name) / path.name, [record, *history][:BACKUP_HISTORY_LIMIT])
     finally:
         os.close(fd)
 
@@ -1776,7 +1785,7 @@ def _record_restore(root, archive_sha256, actual, model_files_checked=None, rese
                    newerThanServer=newer, access=restored_access.for_receipt(access),
                    modelFiles=model_files_checked, photosVerified=photos_verified,
                    resetItems=reset_items, warnings=warnings, **counts)
-    write_json(_backup_folder(root) / RESTORE_STATUS, receipt, durable=True)
+    data_names.write_json(root, Path(_backup_folder(root).name) / RESTORE_STATUS, receipt)
 
 
 def human_size(size):
@@ -2115,6 +2124,8 @@ def _restore_locked(root, archive, expected_sha256, *, acknowledged=False, earli
         waiting = _hold_notifications(root, manifest)
         if not for_return:  # the service can still issue decisions until the exchange
             restore_notices.apply(root)
+        from backend.api.v2 import drift_gate
+        drift_gate.restored(root / "projects", snapshot_at)   # no input passes by itself before new photos were checked
         actual = inventory(root)
         for pid in actual.keys() | manifest["projects"].keys():
             expected = manifest["projects"].get(pid, {})
@@ -2236,6 +2247,7 @@ def main():
             ready_to_back_up(root)
         elif args.action == "migrate":
             with data_lock(root):
+                data_names.look_over(root, leave=SKIP | {name.name for name in root.iterdir() if beside_the_data(name.name)})
                 line_records.refuse(root, line_records.MOVE)
                 migrate(root, old_root(root))
         else:

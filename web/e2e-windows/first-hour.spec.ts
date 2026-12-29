@@ -8,6 +8,7 @@ import { confirmKey } from '../e2e/confirm';
 import { designate } from '../e2e/designate';
 import { resultInspection } from '../e2e/result-actions';
 import { partImage, writeFolder } from '../e2e-http/images';
+import { answerNormal } from '../e2e-http/site-helpers';
 import {
   ask,
   BY_NAME,
@@ -105,7 +106,7 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     expect(text).toContain('\r\n');
-    return csvRows(text.slice(1));
+    return csvRows(text);
   };
   try {
     await test.step('신뢰한 인증서: 경고 없이 열리고 안전한 연결이다', async () => {
@@ -151,14 +152,22 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         .click();
       await expect(page).toHaveURL(/\/data$/);
       id = /\/p\/([^/]+)/.exec(page.url())![1]!;
+      console.time('사진 16장 가져오기');
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: '폴더 선택' }).click();
       await (await chooser).setFiles(writeFolder(work, 8, undefined, false, Date.now() % 100_000));
       await expect(page.getByText(/사진 16장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
+      console.timeEnd('사진 16장 가져오기');
     });
 
-    await test.step('사진 목록: 폴더 이름이 이름표가 되고 사진이 보인다', async () => {
-      await expect(page.getByLabel('양품 이름표', { exact: true })).toHaveValue('정상');
+    await test.step('사진 목록: 제안한 양품 이름표를 사람이 확인하고 사진을 본다', async () => {
+      const normal = page.getByLabel('양품 이름표', { exact: true });
+      await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
+      await expect(normal).toHaveValue('');
+      expect((await ask(page, '/projects/' + id)).value.normalLabel).toBeNull();
+      await answerNormal(page, '정상');
+      await expect(normal).toHaveValue('정상');
+      expect((await ask(page, '/projects/' + id)).value.normalLabel).toBe('정상');
       const photos = page.locator('.thumb img');
       await expect(photos).toHaveCount(16);
       await expect
@@ -172,9 +181,11 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
 
     await test.step('학습하고 결과에서 운영 모델로 지정한다', async () => {
       await page.getByRole('button', { name: /다음: 학습/ }).click();
+      console.time('학습 결과 표시');
       await page.getByRole('button', { name: '학습 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/result$/, { timeout: 1_200_000 });
       await expect(page.locator('.score')).toBeVisible();
+      console.timeEnd('학습 결과 표시');
       await resultInspection(page);
       await designate(
         page,
@@ -182,10 +193,6 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         'Windows PC에서 지정',
       );
       expect((await ask(page, '/projects/' + id)).value.activeModelId).toBeTruthy();
-      // 판정할 사진이 남도록 모든 사진을 사람이 보게 한다
-      expect((await ask(page, '/projects/' + id, 'PATCH', { reviewThreshold: 1 })).status).toBe(
-        200,
-      );
     });
 
     await test.step('브라우저를 닫았다가 다시 연다: 다시 로그인하지 않고 이어서 저장한다', async () => {
@@ -213,12 +220,15 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       const folder = join(work, '검사할 사진');
       mkdirSync(folder);
       const files = Array.from({ length: 6 }, (_, i) => join(folder, `부품 ${i + 1} 앞면.png`));
-      files.forEach((file, i) => writeFileSync(file, partImage(7000 + i, i % 3 === 2)));
+      // 처음부터 학습한 모델은 합격 후보를 재검하지만 불합격은 그대로 남길 수 있다.
+      // 여섯 장 모두 재검에서 시작하도록 흠집 없는 서로 다른 사진을 쓴다.
+      files.forEach((file, i) => writeFileSync(file, partImage(7000 + i, false)));
       await page.goto(`/p/${id}/operate/inspect`);
       await page.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: '사진 선택' }).click();
       await (await chooser).setFiles(files);
+      console.time('사진 6장 검사');
       await page.getByRole('button', { name: '검사 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/operate\/inspect\/[^/]+$/, { timeout: 60_000 });
       run = page.url().split('/').pop()!;
@@ -227,6 +237,12 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
           timeout: 180_000,
         })
         .toMatch(/^(completed|needs_review)$/);
+      console.timeEnd('사진 6장 검사');
+      expect((await ask(page, `/projects/${id}/inspections/${run}`)).value).toMatchObject({
+        processed: 6,
+        reviewCount: 6,
+        trial: false,
+      });
       await page.reload();
       const rows = page.locator('table.run-table tbody tr');
       await expect(rows).toHaveCount(6);
@@ -269,6 +285,9 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       file = page.waitForEvent('download');
       await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
       const records = await csv(file);
+      expect(records.map((row) => row['사진']).sort()).toEqual(
+        results.map((row) => row['사진']).sort(),
+      );
       const record = records.filter((row) => row['사진'] === photo);
       expect(record.map((row) => row['판정'])).toEqual(['불합격']);
       expect(JSON.parse(record[0]!['판정 변경 이력']!).at(-1)).toMatchObject({
@@ -288,8 +307,10 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       await page.goto(`/p/${id}/operate/inspect/${run}`);
       await openRunFolds(page);
       const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+      console.time('보고서 만들기');
       await card.getByRole('button', { name: '현장 검사 보고서', exact: true }).click();
       await expect(card.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
+      console.timeEnd('보고서 만들기');
       const opened = context.waitForEvent('page');
       await card.getByRole('button', { name: '인쇄·PDF로 저장' }).click();
       const popup = await opened;

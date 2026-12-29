@@ -303,7 +303,7 @@ def test_search_and_trends_replace_an_earlier_fill(server):
 
 
 def test_queue_checks_only_indexed_candidates_before_the_fill_ends(server, monkeypatch):
-    from backend.api.v2 import review_queue
+    from backend.api.v2 import waiting_records
     from backend.tests.test_v2_operation_trends import line, seed
 
     _, _, directory, ledger = seed(*server)
@@ -319,8 +319,7 @@ def test_queue_checks_only_indexed_candidates_before_the_fill_ends(server, monke
         for i in range(100):
             ledger.save(db, line(str(i), "합격", answerState="unconfirmed", reasons=[False] if i == 1 else ["OK"]))
         db.commit()
-        review_queue._inspection_snapshot(db, second_checks=False)
-        assert db.execute("select id from review_items where damaged").fetchall() == [("1",)]
+        assert [row[0] for row in waiting_records.lines(db)] == ["1"]
     assert seen == {"1"}
 
 

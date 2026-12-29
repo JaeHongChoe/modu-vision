@@ -1,3 +1,4 @@
+import type { PassViews } from '../api/generated';
 import type { Decision } from '../api/line';
 import { parseDay } from './format';
 
@@ -7,6 +8,7 @@ import { parseDay } from './format';
  * 비운영 검사(운영 모델이 아닌 모델의 일회 검사)는 운영의 수가 아니므로 따로 센다.
  */
 export interface TodayCounts {
+  humanPasses?: PassViews;
   inspected: number;
   pass: number;
   fail: number;
@@ -21,8 +23,13 @@ export interface TodayCounts {
   lineLast: string | null;
   /** 검사 번호별 오늘 마지막 판정 시각 (실시간 검사·폴더 검사. 결정 번호가 `검사번호-사진번호`) */
   lastByRun: Map<string, string>;
-  /** 판정 이력을 해석할 수 없어 재검으로 센 기록의 결정 번호. 서버의 하루 집계만 알려 준다 */
+  /** 판정 이력을 모두 읽지 못한 기록의 결정 번호와 그중 라인 판정 및 불합격. 서버의 하루 집계만 알려 준다 */
   unreadable?: string[];
+  /** 내용을 확인할 수 없어 어느 수에도 넣지 않은 기록의 수와 결정 번호(많으면 일부). 서버의 하루 집계만 알려 준다 */
+  uncounted?: number;
+  uncountedRecords?: string[];
+  unreadableLines?: string[];
+  unreadableFailed?: string[];
 }
 
 const PASS = new Set(['합격', 'OK']);

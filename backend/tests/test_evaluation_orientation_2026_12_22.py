@@ -234,7 +234,8 @@ def test_a_masked_copy_is_judged_by_what_the_evaluation_read(prepared):
     with store.edit_job(project, MODEL) as entry:
         del entry["evaluationOrientation"]
     assert started(project)["evaluationOrientation"] | dict(checkedAt=0) == dict(
-        status="affected", photos=1, unread=0, evaluatedAt="2026-12-01T00:00:00", checkedAt=0)
+        status="affected", photos=1, unread=0, evaluatedAt="2026-12-01T00:00:00", checkedAt=0,
+        looked=dict(evaluation=["2026-12-01T00:00:00", "test", len(TEST)]))
 
 
 def upright(project, photo):

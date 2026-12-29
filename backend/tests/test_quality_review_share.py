@@ -152,7 +152,7 @@ def test_more_photos_are_the_advice_only_for_a_model_that_takes_its_cutoff_from_
     state = {"photoLabels": [], "labels": ["a", "b"]}
     fast = "fast_classifier"
     assert reason(engine="frozen_classifier", pretrained=True) == "no_training_pass_cutoff"
-    # The product fits a cutoff for two labels only, so with a third one photos are not what is missing (R224).
+    # Three labels without the mark of the rule: from a version that fitted a cutoff for two labels only (R224).
     assert reason(engine="frozen_classifier", pretrained=True, classes=["a", "b", "c"],
                   remedy=fast) == "more_than_two_labels"
     assert reason(engine="getitune", pretrained=False, remedy=fast) == "trained_from_nothing"
@@ -160,12 +160,11 @@ def test_more_photos_are_the_advice_only_for_a_model_that_takes_its_cutoff_from_
     # What the earlier model began with is not known here.
     assert reason(engine="getitune", pretrained=False,
                   trainingOptions={"warmStart": "job_1"}, remedy=fast) == "model_without_pass_cutoff"
-    # With three labels no other training opens the pass either, and the labels are the reason for every model (S478).
+    # With three labels the kind of model is the reason, and the fast classifier is what helps, as with two.
     state = {"photoLabels": [], "labels": ["a", "b", "c"]}
-    for pretrained in (False, True):
-        assert reason(engine="getitune", pretrained=pretrained, classes=["a", "b", "c"]) == "more_than_two_labels"
-    # The project has a third label since: a fast classifier would no longer derive a cutoff here.
-    assert reason(engine="getitune", pretrained=False) == "trained_from_nothing"
+    for pretrained, said in ((False, "trained_from_nothing"), (True, "model_without_pass_cutoff")):
+        assert reason(engine="getitune", pretrained=pretrained, classes=["a", "b", "c"], remedy=fast) == said
+        assert reason(engine="getitune", pretrained=pretrained, remedy=fast) == said
     # It stays the reason when another label is the good one now; the forecast still learns that the role changed.
     changed = classification_gate.policy(rows, {"b"}, {"classes": ["a", "b", "c"], "passGate": {
         "normalClass": "a", "cutoff": None}}, groups, state, "m")

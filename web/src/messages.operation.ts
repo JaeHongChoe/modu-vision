@@ -138,9 +138,10 @@ export const operation = {
     colItem: '항목',
     colCandidate: '새 운영 모델',
     colCurrent: '지금 운영 모델',
-    differentGroup: '비교 묶음이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    differentGroup:
+      '사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     unknownGroup:
-      '같은 비교 묶음인지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+      '사진과 이름표 구성이 같은지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     retryCurrent: '지금 운영 모델의 검사 영역 다시 확인',
     rowDefects: '평가 사진의 불량',
     rowMissed: '놓친 불량',
@@ -173,8 +174,10 @@ export const operation = {
     wrongGood: '확신도가 낮아 재검으로 보낸 오분류도 지정 사유를 적어야 합니다.',
     wrongGoodCount: classReview.count,
     /** 서버의 지정 거절 문장(designation.held_out_sentence)과 같은 문장 */
-    heldOutNotRecomputed: (rows: number, unmatched: number) =>
-      `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
+    heldOutNotRecomputed: (rows: number, unmatched: number, reason?: string) =>
+      reason === 'manifest_mismatch'
+        ? '저장된 시험 사진 번호가 학습 기록과 일치하는지 확인할 수 없습니다. 다시 평가하십시오.'
+        : `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
     unreadTitle: '저장된 평가 결과를 읽을 수 없습니다',
     /** 서버의 문장(designation.UNREAD_RESULTS)과 같은 문장 */
     unreadBody: '저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
@@ -221,7 +224,7 @@ export const operation = {
           }`,
       ]
         .filter(Boolean)
-        .join(' · ') + '. 현재 이름표로 센 수입니다.',
+        .join(' · ') + '. 지금의 이름표를 기준으로 센 수입니다.',
     fieldResult: ({
       defects,
       missed,
@@ -337,7 +340,7 @@ export const operation = {
   modelMissing: '평가한 모델의 이름을 확인하지 못했습니다. 운영 모델과 같은지 확인하십시오.',
   compareEntry: '학습 모델 비교',
   compareNeedsTwo: '비교하려면 학습을 한 번 더 진행하십시오.',
-  compareNeedsSameSplit: '같은 비교 묶음에 다른 모델이 없습니다.',
+  compareNeedsSameSplit: '같은 기호의 다른 모델이 없습니다.',
   resultOf: {
     operating: (name: string) => `${name}의 결과입니다.`,
     autoSelected: (name: string) =>
@@ -845,10 +848,10 @@ export const overview = {
     unknown: '종류 미확인',
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
-  /** 복원 전의 사진과 복원 뒤 첫 검사 때 폴더에 있던 사진 가운데 사람이 다시 판정할 때까지 합격이나 분류 결과의 통보를 보류한 것 */
+  /** 복원 전의 사진과 복원 뒤 첫 검사 때 폴더에 있던 사진 가운데 사람이 다시 판정할 때까지 합격이나 분류 결과의 통보나 판정별 사본을 보류한 것 */
   restoredPasses: {
-    title: '복원 뒤 통보를 보류했습니다',
-    listLabel: '통보를 보류한 사진',
+    title: '복원 뒤 합격을 보류했습니다',
+    listLabel: '합격을 보류한 사진',
     item: (name: string | null, id: string) =>
       name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`,
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
@@ -879,7 +882,10 @@ export const overview = {
   returnedInherited: {
     title: '이어받은 판정 일부를 재검으로 되돌렸습니다',
     body: (count: number, when: string | null) =>
-      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 이 판부터 합격은 이어받지 않으므로 이전 버전에서 이어받은 합격은 원래 판정과 관계없이 재검으로 돌렸습니다. 이어받은 불합격은 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐던 경우입니다. 검사 목록에서 해당 사진을 다시 판정하십시오.`,
+      `업데이트하면서 이어받은 판정 ${num(count)}건을 재검으로 되돌렸습니다${when ? ` (${when})` : ''}. 이 판부터 합격은 이어받지 않으므로 이전 버전에서 이어받은 합격은 원래 판정과 관계없이 재검으로 돌렸습니다. 이어받은 불합격은 원래 검사에서 판정이 바뀌었거나 취소되었고, 또는 같은 사진에 사람이 내린 판정이 서로 달랐던 경우입니다. 해당 사진을 다시 판정하십시오.`,
+    listLabel: '재검으로 되돌린 사진',
+    /** 이전 버전이 수만 세었거나, 검사를 삭제했거나, 목록보다 많은 사진 */
+    more: (count: number) => `목록에 없는 ${num(count)}건은 검사 목록에서 확인하십시오.`,
     link: '검사 목록 보기',
   },
   pendingReturns: {
@@ -930,6 +936,11 @@ export const overview = {
     openRun: '검사 열기',
     openLine: '다시 판정',
     more: (count: number) => `그 밖에 ${num(count)}건이 더 있습니다.`,
+  },
+  checkWithoutAccounts: {
+    title: '두 사람 확인을 마칠 수 없는 설정입니다',
+    body: '두 사람 확인이 켜져 있지만 로그인 없이 쓰는 설치에서는 사람을 구분할 수 없습니다. 사람이 합격으로 확정한 사진은 모두 재검으로 남습니다. 팀 서버로 설치해 사람마다 계정을 만들거나, 한 사람의 합격으로 확정하려면 프로젝트 설정에서 두 사람 확인을 끄십시오.',
+    link: '두 사람 확인 설정 열기',
   },
   singleLine: {
     title: '한 사람의 판정으로 합격이 된 라인 사진이 있습니다',
@@ -992,7 +1003,7 @@ export const overview = {
   withdrawnLine: {
     title: '라인에 합격으로 답한 부품을 확인하십시오',
     body: (count: number) =>
-      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없거나, 장비가 합격을 전달하지 못했다고 알렸습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 집계에서는 합격이 아닌 재검으로 셉니다. 판정이 확정될 때까지 이 목록에 남습니다. 두 사람 확인을 사용하면 두 번째 확인까지 마쳐야 확정됩니다.`,
+      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없거나, 장비가 합격을 전달하지 못했다고 알렸거나, 변화 감지가 자동 합격을 보류하기 전의 합격을 담당자가 다시 확인하도록 보냈습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 집계에서는 합격이 아닌 재검으로 셉니다. 판정이 확정될 때까지 이 목록에 남습니다. 두 사람 확인을 사용하면 두 번째 확인까지 마쳐야 확정됩니다.`,
     listLabel: '다시 판정할 라인 사진',
     item: (name: string | null, part: string | null, when: string | null) =>
       `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''}${when ? ` · ${when}` : ''}`,
@@ -1001,6 +1012,7 @@ export const overview = {
       conflicting_decisions: '판정이 서로 다름',
       unverified_source: '원래 판정 확인 불가',
       not_delivered: '장비에 전달하지 못함',
+      drift_recheck: '변화 감지로 다시 확인',
       same_photo_other_part: '다른 부품 번호의 같은 사진',
       carried_pass_ended: '이어받은 합격 종료',
       record_damaged: '결정 기록 손상',
@@ -1018,6 +1030,13 @@ export const overview = {
     },
   },
   /** 불합격으로 판정한 사진의 번호에 다른 사진이 저장된 기록: 운영 현황과 검사 화면 */
+  /** 저장된 판정 기록을 대조할 수 없어 스스로 재검이 된 합격 */
+  unmatchedPass: {
+    title: '판정 기록을 대조할 수 없는 합격이 있습니다',
+    body: (count: number) =>
+      `합격 판정 ${num(count)}건의 기록에 해석할 수 없는 항목이 있거나 검사 이력과 내용이 달라 재검으로 표시합니다. 아래 사진을 다시 판정하십시오. 합격을 저장할 수 없으면 서버 관리자에게 기록 점검을 요청하십시오.`,
+    listLabel: '판정 기록을 대조할 수 없는 사진',
+  },
   displacedReject: {
     title: '사진 번호가 다른 사진으로 바뀐 불합격 기록이 있습니다',
     body: (count: number) =>
@@ -1355,6 +1374,9 @@ export const overview = {
   },
   today: {
     title: '오늘 검사',
+    humanPasses: '사람이 준 합격',
+    withoutEnlargement: '확대 없이 합격',
+    unknownScale: '필요한 배율을 알 수 없음',
     zone: (zone: string, legacy: boolean) =>
       legacy ? `이전 서버 · 브라우저 시간대 ${zone}` : `현장 시간대 ${zone}`,
     since: (day: string, zone: string, legacy: boolean) =>
@@ -1380,10 +1402,14 @@ export const overview = {
     partialTrial: (n: number) => `읽은 기록 중 비운영 검사 ${ko(n)}장을 제외했습니다.`,
     empty: '오늘 기록된 판정이 없습니다.',
     failed: '오늘 판정을 불러오지 못했습니다.',
-    /** 해석할 수 없는 이력이 있는 기록은 재검으로 세고 번호를 말한다 */
     unreadable: (n: number) =>
-      `판정 이력을 해석할 수 없는 사진 ${ko(n)}장을 재검으로 셌습니다. 검사를 열어 다시 판정하십시오.`,
+      `결정 기록 ${ko(n)}건의 일부를 읽지 못했습니다. 불합격 판정은 불합격으로 셌습니다. 아래 기록을 확인하십시오.`,
+    keptReject: '불합격',
     unreadableList: '판정 이력을 해석할 수 없는 사진의 결정 번호',
+    /** 판정, 시각이나 번호를 확인할 수 없는 기록은 어느 수에도 넣지 않는다 */
+    uncounted: (n: number) =>
+      `내용을 확인할 수 없는 결정 기록 ${ko(n)}건을 아래 수에 넣지 않았습니다. 서버 관리자에게 결정 번호를 알려 기록 점검을 요청하십시오.`,
+    uncountedList: '집계에 넣지 않은 결정 번호',
     unavailable: '이 서버는 결정 기록을 제공하지 않아 오늘의 판정 수를 표시할 수 없습니다.',
     records: '기록 보기',
   },

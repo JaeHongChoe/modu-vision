@@ -71,7 +71,8 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   page.on('pageerror', (e) => errors.push(e.message));
   const project = await seed();
   await page.goto(`/p/${project}/operate/model`);
-  await page.getByRole('link', { name: '품목 평가표' }).click();
+  await expect(page.getByRole('link', { name: '품목 평가표' })).toHaveCount(1);
+  await page.locator('.in-use').getByRole('link', { name: '품목 평가표' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '품목 평가표' })).toBeVisible();
 
   // 한도를 정하기 전: 놓친 불량이 없어도 보류한다.
@@ -84,6 +85,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
     '재검률 100.0% · 판정한 검사 기록 160건 중',
   );
   await expect(page.locator('[data-tile="time"]')).toContainText('12분 0초');
+  await expect(conclusion(page)).toContainText('기록을 읽은 때');
   await shot(page, 'limit-unset');
 
   await setLimit(page, '4', '');
@@ -121,6 +123,8 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   await expect(groups.getByRole('row', { name: /^합계/ })).toContainText('160장');
   const report = await signedReport(page, 'report');
   expect(report).toContain('확대 가능');
+  expect(report).toContain('기록을 읽은 때');
+  await expect(conclusion(page)).toContainText('기록을 읽은 때');
   expect(report).toContain('불량 부품 100개 중 합격 후보');
   await shot(page, 'stored');
   const url = page.url();
@@ -402,4 +406,90 @@ test('운영 모델이 없으면 다음에 할 일을, 담당자가 아니면 �
   await expect(page.getByRole('button', { name: '한도 저장' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '확인 저장' })).toHaveCount(0);
   await shot(page, 'read-only');
+});
+
+test('평가표 작업의 진행 건수와 서버 재시작을 알리고 다시 시도하면 작업 결과를 연다', async ({
+  page,
+}) => {
+  const project = await seed();
+  const base = `/projects/${project}`;
+  const result = await api<SheetFigures>(`${base}/evaluation-sheet-preview`);
+  let requests = 0;
+  let phase = 'reading';
+  const receipt = { projectId: project, kind: 'sheet', state: 'running', stage: 'evaluating' };
+  await page.route('**/evaluation-sheet-preview', (route) =>
+    route.fulfill({ status: 202, json: { ...receipt, id: `eval_sheet${++requests}` } }),
+  );
+  await page.route('**/jobs/eval_sheet*', (route) =>
+    route.fulfill({
+      json:
+        phase === 'reading'
+          ? { ...receipt, progress: { read: 12500 } }
+          : phase === 'restart'
+            ? { ...receipt, state: 'failed', error: '서버가 다시 시작되었습니다.' }
+            : { ...receipt, state: 'done', result },
+    }),
+  );
+  const capture = async (name: string) => {
+    for (const [width, height] of [
+      [1366, 768],
+      [1920, 1080],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await noSideScroll(page);
+      if (process.env.MV_CAPTURE_DIR) {
+        await page.screenshot({
+          path: join(process.env.MV_CAPTURE_DIR, `sheet-${name}-${width}.png`),
+          animations: 'disabled',
+        });
+      }
+    }
+  };
+  await page.goto(`/p/${project}/operate/model/evaluation`);
+  await expect(page.getByText(/검사 기록 12,500건을 읽었습니다/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '평가표 만들기' })).toBeDisabled();
+  await capture('reading');
+  phase = 'restart';
+  await expect(page.getByText('서버가 다시 시작되었습니다.')).toBeVisible();
+  await expect(conclusion(page)).toHaveCount(0);
+  await capture('restart');
+  phase = 'ready';
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect(conclusion(page)).toContainText('확대 보류');
+  await expect(page.getByRole('button', { name: '평가표 만들기' })).toBeEnabled();
+  await capture('ready');
+  expect(requests).toBe(2);
+});
+
+test('같은 프로젝트의 더 새로운 요청에 순서를 내준 화면은 오류 없이 스스로 다시 요청한다', async ({ page }) => {
+  const project = await seed();
+  let asked = 0;
+  await page.route(`**/api/v2/projects/${project}/evaluation-sheet-preview*`, async (route) => {
+    asked += 1;
+    if (asked > 1) return route.continue();
+    return route.fulfill({
+      status: 202,
+      json: { id: 'eval_1', projectId: project, kind: 'sheet', state: 'running', stage: 'waiting' },
+    });
+  });
+  await page.route(`**/api/v2/projects/${project}/jobs/eval_1`, (route) =>
+    route.fulfill({
+      json: {
+        id: 'eval_1',
+        projectId: project,
+        kind: 'sheet',
+        state: 'failed',
+        stage: 'failed',
+        code: 'evaluation_sheet_replaced',
+        error: '같은 프로젝트에서 나중에 요청한 평가표를 먼저 계산합니다. 잠시 후 다시 요청하십시오.',
+      },
+    }),
+  );
+  const answered = page.waitForResponse((response) => response.url().includes('/jobs/eval_1'));
+  await page.goto(`/p/${project}/operate/model`);
+  await page.locator('.in-use').getByRole('link', { name: '품목 평가표' }).click();
+  await answered;
+  await expect(page.getByText('나중에 요청한 평가표를 먼저')).toHaveCount(0);
+  await expect(conclusion(page)).toContainText('확대 보류', { timeout: 20_000 });
+  expect(asked).toBe(2);
 });

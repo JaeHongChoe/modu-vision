@@ -35,11 +35,14 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 
 if __package__:
+    from . import data_names
     from .kept_line_photos import kept_photo, which_kept
 else:  # the new release's comparison tools run beside an older installation
+    import data_names
     from kept_line_photos import kept_photo, which_kept
 
 REPORTS = Path("backups") / "upgrades"      # a return leaves the backups folder alone, so reports survive it
@@ -93,7 +96,8 @@ INTERPRETERS = {"VISION_AI_PYTHON": ".team-backend", "MODU_GETITUNE_PYTHON": ".t
                 "MODU_RFDETR_OBB_PYTHON": ".team-rfdetr-obb", "MODU_ENHANCEMENT_PYTHON": ".team-enhancement"}
 WEIGHTS = {"MODU_ANOMALY_WEIGHTS": "resnet18.a1.safetensors", "MODU_RFDETR_OBB_WEIGHTS": "rfdetr/LibreRFDETRn-obb.pt",
            "MODU_REALESRNET_ONNX": "realesrnet/RealESRNet.onnx"}
-SETTINGS = ("CUDA_VISIBLE_DEVICES", "MV_DEVICE", "MODU_PATCH_ORT_SHARED", "MODU_OCR_WEIGHTS", "MODU_REALESRNET_ONNX_SHA256",
+SETTINGS = ("CUDA_VISIBLE_DEVICES", "MV_INSPECTION_DEVICE", "MODU_PATCH_ORT_DEVICE",
+            "MV_DEVICE", "MODU_PATCH_ORT_SHARED", "MODU_OCR_WEIGHTS", "MODU_REALESRNET_ONNX_SHA256",
             "PRETRAINED_WEIGHTS_CACHE_DIR", "OMP_NUM_THREADS", *WEIGHTS, *list(INTERPRETERS)[2:])
 
 
@@ -101,14 +105,14 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    scratch = path.with_name(path.name + ".tmp")
-    with scratch.open("w", encoding="utf-8") as stream:
-        json.dump(value, stream, ensure_ascii=False, allow_nan=False)
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(scratch, path)
+def write_json(path, value, data=None):
+    """``data``: the data folder above ``path``, where the service may write. No folder below it is followed as a link."""
+    data_names.write_json(data or path.parent, path.relative_to(data or path.parent), value, make=data is not None)
+
+
+def _report(data, name):
+    """A report or an approval as it lies in the data folder, where the service may write."""
+    return json.loads(data_names.read(data, REPORTS / name))
 
 
 def readonly(path):
@@ -169,7 +173,7 @@ def in_use(data, unread=None):
 
 def references(data):
     try:
-        return json.loads((data / REFERENCES).read_text(encoding="utf-8")).get("references") or {}
+        return json.loads(data_names.read(data, REFERENCES)).get("references") or {}
     except FileNotFoundError:
         return {}
 
@@ -614,7 +618,7 @@ def approval_for(data, following, blocks):
     """The newest approval of the same release that covers every finding."""
     needed = {key(item) for item in blocks}
     for path in sorted((data / REPORTS).glob("*.approval.json"), reverse=True):
-        found = json.loads(path.read_text(encoding="utf-8"))
+        found = _report(data, path.name)
         if found["next"] == following and needed <= set(found["covers"]):
             return found
     return None
@@ -623,15 +627,14 @@ def approval_for(data, following, blocks):
 def finish(data, following, facts):
     """Write the report and say what it means. Returns the exit status."""
     folder = data / REPORTS
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     approval = approval_for(data, following, facts["blocks"]) if facts["blocks"] else None
     result = "passed" if not facts["blocks"] else "overridden" if approval else "blocked"
     identifier = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}-{following[:12]}"
     report = dict(facts, version=1, id=identifier, next=following, at=now(), result=result, outcome=None,
                   approval={name: approval[name] for name in ("by", "at", "reason", "report")} if approval else None)
-    write_json(folder / f"{identifier}.json", report)
+    write_json(folder / f"{identifier}.json", report, data)
     for old in report_files(data)[KEEP_REPORTS:]:
-        old.unlink()
+        data_names.remove(data, REPORTS / old.name)
     print("\n".join(summary(report)))
     if result == "blocked":
         print(f"보고서: {folder / (identifier + '.json')}")
@@ -719,7 +722,7 @@ def load(data, identifier):
     if not re.fullmatch(r"\d{8}T\d{12}Z-[0-9a-f]{7,12}", identifier):
         raise ValueError("보고서 번호를 확인하십시오.")
     try:
-        return json.loads((data / REPORTS / f"{identifier}.json").read_text(encoding="utf-8"))
+        return _report(data, f"{identifier}.json")
     except FileNotFoundError:
         raise ValueError("해당 보고서가 없습니다. 보고서 번호를 확인하십시오.") from None
 
@@ -735,7 +738,7 @@ def recent(data):
     found = []
     for path in report_files(data):
         try:
-            found.append(json.loads(path.read_text(encoding="utf-8")))
+            found.append(_report(data, path.name))
         except (OSError, ValueError):
             continue
     return found
@@ -743,12 +746,12 @@ def recent(data):
 
 def approval(data, identifier):
     try:
-        return json.loads((data / REPORTS / f"{identifier}.approval.json").read_text(encoding="utf-8"))
+        return _report(data, f"{identifier}.approval.json")
     except FileNotFoundError:
         return None
 
 
-def approve(data, identifier, by, reason):
+def approve(data, identifier, by, reason, *, accounts=None, actor=None):
     """Record that an administrator, who has just proved the password, accepts exactly these findings, and what the
     report could not say: the records nobody could read, and that nothing was compared at all."""
     report, reason = load(data, identifier), " ".join(reason.split())
@@ -756,20 +759,35 @@ def approve(data, identifier, by, reason):
         raise ValueError("승인 사유를 10자 이상 1,000자 이하로 적으십시오.")
     if report["result"] != "blocked":
         raise ValueError("전환을 막은 보고서만 승인할 수 있습니다.")
-    if approval(data, identifier):
-        raise ValueError("이미 승인한 보고서입니다.")
-    found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
-                 covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
-                 withoutComparison=without_comparison(report))
-    write_json(data / REPORTS / f"{identifier}.approval.json", found)
-    return found
+    # Serialize the terminal and web paths on the same Linux installation, including publication.
+    with data_names.opened(data, REPORTS / f"{identifier}.json") as lock:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if approval(data, identifier):
+            raise ValueError("이미 승인한 보고서입니다.")
+        if accounts is None:
+            from backend.engine.shared_accounts import AccountStore
+            accounts = AccountStore(data / "accounts" / "accounts.sqlite")
+        found = dict(report=identifier, next=report["next"], by=by, at=now(), reason=reason,
+                     covers=sorted({key(item) for item in report["blocks"]}), unread=unread_records(report),
+                     withoutComparison=without_comparison(report))
+        audit(accounts, actor or by, found)
+        path = data / REPORTS / f"{identifier}.approval.json"
+        try:
+            write_json(path, found, data)
+        except Exception:
+            accounts.record_action(actor or by, "upgrade.comparison.override", "failed", report=identifier,
+                                   approvedAt=found["at"], reason="승인 파일을 저장하지 못했습니다.")
+            raise
+        return found
 
 
 def audit(accounts, actor, found):
     """In the account store's own audit trail as well, next to the other actions that ask for the password."""
     with accounts._db() as db:
         accounts._audit(db, actor, "upgrade.comparison.override", None, "allowed", report=found["report"],
-                        next=found["next"], findings=len(found["covers"]), reason=found["reason"],
+                        next=found["next"], findings=len(found["covers"]), reason=found["reason"], approvedAt=found["at"],
                         unreadRecords=sum(len(row["records"]) for row in found["unread"]),
                         withoutComparison=bool(found["withoutComparison"]))
 
@@ -795,8 +813,7 @@ def approve_in_terminal(data, identifier):
     except AccountError as exc:
         raise ValueError("비밀번호를 여러 번 틀렸습니다. 잠시 뒤 다시 시도하십시오." if exc.code == "rate_limited"
                          else "사용 중인 관리자 계정과 비밀번호를 확인하십시오.") from None
-    found = approve(data, identifier, name, input("승인 사유(10자 이상) > "))
-    audit(accounts, row["id"], found)
+    found = approve(data, identifier, name, input("승인 사유(10자 이상) > "), accounts=accounts, actor=row["id"])
     print("승인을 기록했습니다. 같은 버전으로 업그레이드를 다시 실행하십시오. " + (
         "그때도 대조하지 못하면 대조 없이 전환합니다." if found["withoutComparison"]
         else "대조한 사진에서 승인한 항목 밖의 변화가 나오면 다시 막습니다."))
@@ -832,13 +849,20 @@ def environment(data, checkout):
     found.setdefault("XDG_CACHE_HOME", str(data / "cache"))
     if libraries := next((checkout / ".team-backend" / "lib").glob("python3*/site-packages/tensorrt_libs"), None):
         found["LD_LIBRARY_PATH"] = ":".join(filter(None, [str(libraries), found.get("LD_LIBRARY_PATH")]))
-    found["MODU_PATCH_ORT_DEVICE"] = "cpu"
+    device = "cpu"
     if (checkout / "backend" / "inspection_device.py").is_file():
-        probe = subprocess.run([sys.executable, "-m", "backend.inspection_device", "probe", "--data", str(data),
-                                "--print-device"], cwd=checkout, env=found, stdout=subprocess.PIPE,
-                               encoding="utf-8", errors="replace")
-        if probe.returncode == 0 and probe.stdout.strip():
-            found["MODU_PATCH_ORT_DEVICE"] = probe.stdout.split()[-1]
+        # The previous release also writes its answer to --data. A comparison never owns the
+        # live service's record, even on versions which have no read-only probe command.
+        with tempfile.TemporaryDirectory() as scratch:
+            try:
+                probe = subprocess.run([sys.executable, "-m", "backend.inspection_device", "probe", "--data", scratch,
+                                        "--print-device"], cwd=checkout, env=dict(found, MV_DATA=scratch),
+                                       stdout=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=135)
+                if probe.returncode == 0 and re.fullmatch(r"cuda:[0-9]+", probe.stdout.strip()):
+                    device = probe.stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    found["MODU_PATCH_ORT_DEVICE"] = device
     if found["MODU_PATCH_ORT_DEVICE"].startswith("cuda"):
         found.setdefault("MODU_PATCH_ORT_SHARED", "1")
     found["MODU_UPGRADE_COMPARISON"] = "1"
@@ -887,7 +911,8 @@ def main():
         elif args.action == "note":
             for report in recent(data):
                 if report["next"] == rest[0]:
-                    write_json(data / REPORTS / f"{report['id']}.json", dict(report, outcome=rest[1], outcomeAt=now()))
+                    write_json(data / REPORTS / f"{report['id']}.json",
+                               dict(report, outcome=rest[1], outcomeAt=now()), data)
                     break
         else:
             approve_in_terminal(data, rest[0])

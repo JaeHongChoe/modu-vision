@@ -294,6 +294,7 @@ describe('HTTP 어댑터', () => {
       },
     };
     const plan = await api.getTrainingPlan('p1', '꼼꼼하게');
+    expect(plan.estimateRange).toEqual({ shortest: 120, longest: 140 });
     expect(plan).toMatchObject({ estimatedMinutes: 2, estimateRuns: 2, estimatedSeconds: 130 });
     estimate = {
       estimatedSeconds: 10.4,
@@ -663,6 +664,32 @@ describe('HTTP 어댑터: 묶음 업로드', () => {
   const isUpload = (c: { method: string; url: string }) =>
     c.method === 'POST' && c.url.includes('/imports?');
 
+  it('첫 묶음 뒤 양품을 지정해도 같은 드롭의 두 번째 묶음을 끝낸다', async () => {
+    let good = '';
+    const s = fakeServer((route) => {
+      if (route.includes('/imports/reserve')) return job(0);
+      if (route.includes('/imports?')) {
+        const query = new URLSearchParams(route.split('?')[1]);
+        if (query.has('expectedNormalLabel') && query.get('expectedNormalLabel') !== good)
+          return new Response(JSON.stringify({ code: 'label_role_changed' }), { status: 409 });
+        good = '양품';
+        return job(1);
+      }
+      return route.includes('/jobs/') ? job(1) : emptyPage;
+    });
+    const api = createHttpApi({ fetch: s.fetchImpl, pollMs: 1, uploadBatch: { files: 1 } });
+    const result = await api.importPhotos('p1', {
+      files: [file('양품/a.png'), file('양품/b.png')],
+      labelId: 'l:양품',
+      expectedNormalLabel: '',
+    });
+    expect(result.added).toBe(2);
+    const sent = s.calls.filter(isUpload);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]?.url).toContain('&expectedNormalLabel=');
+    expect(sent[1]?.url).not.toContain('expectedNormalLabel');
+  });
+
   it('모두 건너뛴 묶음이 연속해도 다음 사진을 가져오고 처음 경로와 장별 이유를 유지한다', async () => {
     let batch = 0;
     const s = fakeServer((route) => {
@@ -949,4 +976,13 @@ it('나중에 프로젝트를 다시 읽어도 허용을 요청한 창에서 확
   const call = s.calls.at(-1)!;
   expect(new Headers(call.headers).get('if-match')).toBe(shown);
   expect(call.body).toEqual(input);
+});
+
+it('잘못 분류한 사진을 볼 때 사진 판 번호가 없으면 수정 요청을 보내지 않는다', async () => {
+  const s = fakeServer(() => ({}));
+  const api = createHttpApi({ fetch: s.fetchImpl });
+  await expect(
+    api.resolveWrongPhoto('p', 'f', 'relabel', { label: '흠', revision: Number.NaN }),
+  ).rejects.toMatchObject({ code: 'revision_required' });
+  expect(s.calls).toHaveLength(0);
 });

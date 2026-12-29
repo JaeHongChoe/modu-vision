@@ -15,7 +15,7 @@ from backend.engine import getitune_adapter, model_files, segmentation_runtime, 
 from backend.engine.getitune_detection import Detector
 from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import OLD, SCRATCH, site, MODEL as CLASSIFIER  # noqa: F401
 from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, recorded
-from backend.tests.stored_result_models import two, WHOLE  # noqa: F401
+from backend.tests.stored_result_models import two, HARMED, WHOLE  # noqa: F401
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_evaluation_orientation_2026_12_22 import prepared, seeded  # noqa: F401
 from backend.tests.test_weak_model_no_pass_2026_12_25 import product  # noqa: F401
@@ -177,6 +177,42 @@ def test_the_comparison_key_names_the_good_role(two, monkeypatch):
         state.update(normal_label="NG", normalRevision=2)
     training_options.compare(None, here, [WHOLE])
     assert set(store.job_entry(here, WHOLE)["comparisonScores"]) > keys
+
+
+@pytest.mark.parametrize("refused", ["the second is not ready", "it knows no photos", "it saw other photos", "it cannot be scored"])
+def test_a_refused_comparison_stores_nothing(two, monkeypatch, refused):
+    """R183. The scores of the first model were stored before the second one was asked."""
+    _, _, here = two("classification")
+
+    def score(_request, _project, models, *_a, **_kw):
+        if refused == "it cannot be scored" and models == [HARMED]:
+            raise ApiV2Error(409, "model_not_ready", "")
+        return {"models": [dict(modelId=models[0])]}
+
+    monkeypatch.setattr(training_options, "_score", score)
+    if refused == "the second is not ready":
+        ready = routes._model
+
+        def lookup(request, project, model_id, *, kind=None, require_files=True):
+            if model_id == HARMED:
+                raise ApiV2Error(409, "model_not_ready", "")
+            return ready(request, project, model_id, kind=kind, require_files=require_files)
+        monkeypatch.setattr(routes, "_model", lookup)
+    elif refused == "it knows no photos":
+        with store.edit_job(here, HARMED) as entry:
+            entry.pop("manifestDigest")
+    elif refused == "it saw other photos":
+        cohort, asked = training_options.comparison_cohort, []
+
+        def fewer(state, split=None):
+            asked.append(split)
+            selected, photos = cohort(state, split)
+            return selected, photos if len(asked) == 1 else dict(list(photos.items())[1:])
+        monkeypatch.setattr(training_options, "comparison_cohort", fewer)
+    with pytest.raises(ApiV2Error) as answer:
+        training_options.compare(None, here, [WHOLE, HARMED])
+    assert answer.value.code == ("different_split" if refused.startswith("it knows") or refused.startswith("it saw") else "model_not_ready")
+    assert not any(store.job_entry(here, model).get("comparisonScores") for model in (WHOLE, HARMED))
 
 
 def scored(here, task, monkeypatch, *, another):
@@ -541,7 +577,7 @@ def test_new_evaluation_expires_only_when_its_own_inputs_change(site, monkeypatc
     from backend.assistant.runtime import evaluation_summary
     from backend.tests.test_every_page_answers_as_the_doors_2026_12_26 import report
     assert not evaluation_summary(current).get("reevaluationRequired")
-    assert "현재 이름표로 다시 평가" in report(place)
+    assert "현재 기준으로 다시 평가" in report(place)
     assert not place.api.get(model + "/routing-forecast").raise_for_status().json().get("evaluationOrientation")
     assert not place.api.get(model + "/evaluation-charts").raise_for_status().json().get("evaluationOrientation")
     place.api.get(place.base + "/models").raise_for_status()
@@ -700,7 +736,7 @@ def test_a_new_test_counts_at_the_present_cutoff(site):
         assert row["currentEvaluation"]["metrics"]["missed"] == 1
     preview = lambda: place.api.get(model + "/designation-preview").raise_for_status().json()
     assert preview()["candidate"]["missed"] == 1
-    assert "현재 이름표로 다시 평가" in report(place)
+    assert "현재 기준으로 다시 평가" in report(place)
     with store.transaction(place.project) as state:
         state["review_threshold"] = 1.
     result, item, home = pages()
@@ -751,30 +787,32 @@ def test_a_retest_keeps_the_use_card_and_the_validation_warning(site, hidden):
         assert item["modelUse"]["missed"] == 6
 
 
-def test_sixty_trainings_keep_one_copy_of_a_mask_and_read_each_record_once(tmp_path, monkeypatch):
-    from backend.api.v2 import model_manifests as manifests
+def test_sixty_trainings_keep_no_mask_in_the_memory_and_read_each_record_once(tmp_path, monkeypatch):
+    from backend.api.v2 import input_index, model_manifests as manifests
 
-    reads = []
     mask = "A" * 10240
-
-    def read(project, digest):
-        reads.append(digest)
-        return dict(state=dict(photos={"p": dict(split="test", sha256="id", maskPng=mask,
-                                                labelmeShapes=[{"text": mask}], reviewed=True)}))
-
-    monkeypatch.setattr(manifests, "read", read)
     project = dict(project_dir=str(tmp_path), task="segmentation")
-    entries = [f"{i:064x}" for i in range(60)]
+    entries = []
+    for i in range(60):
+        data = manifests.encoded(dict(task="segmentation", options=dict(number=i), state=dict(photos={"p": dict(
+            split="test", sha256="id", maskPng=mask, labelmeShapes=[{"text": mask}], reviewed=True)})))
+        entries.append(manifests.digest_bytes(data))
+        folder = manifests.directory(project, entries[-1])
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_bytes(data)
+    reads, read = [], manifests.read
+    monkeypatch.setattr(manifests, "read", lambda project, digest: reads.append(digest) or read(project, digest))
     for _ in range(2):
         groups = [manifests._projection(project, key) for key in entries]
-    assert len(reads) == len(entries)
-    assert len({id(group.rows["p"]) for group in groups}) == 1
-    assert mask not in repr(groups[0].rows["p"].marks)
-    assert mask not in repr(manifests._compared_rows(read(project, "")["state"]["photos"]))
-    monkeypatch.setattr(manifests, "_ROW_LIMIT", 2)
-    for i in range(3):
-        manifests._projection(project, f"{i+100:064x}")
-    assert len(manifests._cohorts) <= 2
+    assert reads == entries
+    assert mask not in repr(groups[0].row(0))
+    assert mask not in repr(manifests._compared_rows(read(project, entries[0])["state"]["photos"]))
+    assert all((manifests.directory(project, key) / input_index.NAME).stat().st_size < 4096 for key in entries)
+    monkeypatch.setattr(input_index, "_CHECKED", 2)
+    monkeypatch.setattr(input_index, "_checked", type(input_index._checked)())
+    for key in entries[:3]:
+        manifests._projection(project, key)
+    assert len(input_index._checked) == 2 and len(reads) == len(entries)
 
 
 def test_forecast_counts_saved_verdicts_after_a_correction_and_a_retest(site):
@@ -803,12 +841,12 @@ def test_projection_uses_every_picture_key_of_the_miss_record(tmp_path, monkeypa
 
     monkeypatch.setattr(missed_evidence, "PICTURE_KEYS", (*missed_evidence.PICTURE_KEYS, ("extraHash", "extra:")))
     row = dict(split="test", sha256="sha", extraHash="digest")
-    monkeypatch.setattr(model_manifests, "read", lambda *_: dict(state=dict(photos=dict(photo=row))))
+    monkeypatch.setattr(model_manifests, "read", lambda *_: dict(task="detection", state=dict(photos=dict(photo=row))))
     record = missed_evidence.Evidence()
     record.names["extra:digest"] = "root"
     record.records["root"] = SimpleNamespace(active=True)
     cohort = model_manifests._projection(dict(project_dir=str(tmp_path)), "1" * 64)
-    assert record.of("photo", cohort.test["photo"]) is record.records["root"]
+    assert record.of("photo", cohort.identity(cohort.tables["tested"][0])) is record.records["root"]
 
 
 def test_no_training_cutoff_counts_a_defect_called_good_without_showing_a_pass_line(site):

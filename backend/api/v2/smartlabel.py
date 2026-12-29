@@ -16,6 +16,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from PIL import Image
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -118,7 +119,7 @@ class Decision(BaseModel):
     label: str | None = None
 
 
-class SmartProposal(BaseModel):
+class SmartProposal(Receipt):
     id: str
     revision: int
     digest: str
@@ -135,7 +136,7 @@ class SmartDecisionResult(BaseModel):
     revision: int
 
 
-class SmartEmbeddingJob(BaseModel):
+class SmartEmbeddingJob(Receipt):
     id: str
     state: Literal["running", "done", "stopped", "failed"]
     completed: int
@@ -238,9 +239,21 @@ def mask_version(photo):
 def create_smart_proposal(
     project_id: str, photo_id: str, request: Request, body: Prompt
 ) -> SmartProposal:
+    from . import one_press
     project = project_for(request)
+    fields = one_press.stamp(request, "proposal", body.model_dump(mode="json"))
+    with one_press.admission(fields.get("requestDigest")):
+        return _propose(project, photo_id, body, fields)
+
+
+def _propose(project, photo_id, body, fields):
+    from . import one_press
     with store.project_lock(project), photo_pages.connection(project) as db:
         photo = one_photo(db, photo_id)
+        saved = photo.get("smartProposal", {})
+        if fields and saved.get("requestDigest") == fields["requestDigest"]:
+            one_press.check(saved["inputDigest"], fields["inputDigest"])
+            return dict(shown(photo), idempotentReplay=True)
         pending_id = photo.get("smartProposal", {}).get("id")
         rev = photo["revision"]
         inputs = payload(project, photo)
@@ -265,6 +278,7 @@ def create_smart_proposal(
             id=uuid.uuid4().hex,
             revision=rev,
             digest=inputs["digest"],
+            **fields,
         )
         db.execute("UPDATE photos SET body=? WHERE id=?", (json.dumps(photo), photo_id))
         return shown(photo)
@@ -379,13 +393,19 @@ def job_view(entry):
 
 @router.post("/smart-embedding-jobs", status_code=202, openapi_extra=policy("write"))
 def start_embeddings(project_id: str, request: Request) -> SmartEmbeddingJob:
+    from . import one_press
     project = project_for(request)
+    key = one_press.number(request, "embeddings")
     photos = store.read_state(project)["photos"]
     rows = [
         {k: p[k] for k in ("width", "height", "sha256", "file") if k in p}
         for p in photos.values()
     ]
     with _jobs_lock:
+        if key:
+            for entry in _jobs.values():
+                if entry["project"] == project_id and entry.get("requestDigest") == key:
+                    return dict(job_view(entry), idempotentReplay=True)
         if any(j["state"] == "running" for j in _jobs.values()):
             raise ApiV2Error(409, "job_active", "임베딩 작업이 진행 중입니다.")
         if len(_jobs) >= 64:
@@ -397,15 +417,20 @@ def start_embeddings(project_id: str, request: Request) -> SmartEmbeddingJob:
             entry = dict(
                 id=jid,
                 project=project_id,
+                requestDigest=key,
                 state="running",
                 completed=0,
                 total=len(rows),
                 cancel=cancel,
             )
             _jobs[jid] = entry
-            threading.Thread(
-                target=wrap(precompute), args=(project, jid, rows, cancel), daemon=True
-            ).start()
+            try:
+                threading.Thread(
+                    target=wrap(precompute), args=(project, jid, rows, cancel), daemon=True
+                ).start()
+            except Exception as exc:
+                _jobs.pop(jid, None)
+                raise ApiV2Error(503, "embedding_start_failed", "임베딩 작업을 시작하지 못했으니 다시 시도하십시오.") from exc
             return job_view(entry)
 
 

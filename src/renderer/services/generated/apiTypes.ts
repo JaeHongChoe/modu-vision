@@ -243,6 +243,8 @@ export type AnswerRead = {
 export type ApplyRequest = {
   runtime: "tensorrt" | "openvino" | null;
   checkId?: string | null;
+  expectedRuntime?: string | null;
+  expectedCheckId?: string | null;
 };
 
 export type ApprovalRequest = {
@@ -769,6 +771,7 @@ export type CheckExample = {
 };
 
 export type CheckReport = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   runtime: "tensorrt" | "openvino";
@@ -855,6 +858,8 @@ export type ComparedBox = {
 };
 
 export type ComparedModel = {
+  earlierMissed?: number | null;
+  earlierMissedLocations?: number | null;
   total?: number | null;
   correct?: number | null;
   failed?: number | null;
@@ -1008,6 +1013,8 @@ export type CopyRetention = {
 };
 
 export type CopyRetentionChange = {
+  expectedDays?: number | null;
+  expectedDaysSource?: "saved" | "environment" | null;
   password: string;
   days: number | null;
   includeEarlier?: boolean | null;
@@ -1092,6 +1099,7 @@ export type DailyLoad = {
 };
 
 export type DataSnapshot = {
+  idempotentReplay?: boolean | null;
   id: string;
   name: string;
   note: string | null;
@@ -1198,6 +1206,7 @@ export type DecisionRecord = {
   verdictTimeUnknown?: boolean | null;
   decisionId: string;
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   time: string;
   project: string;
   source: "api" | "watch" | "run";
@@ -1228,6 +1237,7 @@ export type DecisionRecord = {
   publication?: string | null;
   discovery?: string | null;
   trial?: boolean | null;
+  inspectionDeleted?: boolean | null;
   partId?: string | null;
   handled?: { [key: string]: unknown } | null;
   alignment?: { [key: string]: unknown } | null;
@@ -1240,6 +1250,7 @@ export type DecisionSearchPage = {
 };
 
 export type DecisionSummary = {
+  humanPasses?: PassViews;
   inspected: number;
   passed: number;
   failed: number;
@@ -1252,9 +1263,14 @@ export type DecisionSummary = {
     [key: string]: string;
   };
   unreadable?: Array<string>;
+  uncounted?: number;
+  uncountedRecords?: Array<string>;
+  unreadableLines?: Array<string>;
+  unreadableFailed?: Array<string>;
 };
 
 export type DefectBookView = {
+  idempotentReplay?: boolean | null;
   version: number;
   updatedBy?: string | null;
   updatedAt?: string | null;
@@ -1339,6 +1355,7 @@ export type Designation = {
 };
 
 export type DesignationEntry = {
+  viaAssistant?: boolean | null;
   candidateField?: FieldAssessment | null;
   training?: ClassificationTraining | null;
   classificationMode?: "sorting" | "inspection" | null;
@@ -1497,6 +1514,7 @@ export type DraftEngines = {
 };
 
 export type DraftJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   kind: "similar" | "examples";
   state: "running" | "done" | "stopped" | "failed";
@@ -1516,6 +1534,7 @@ export type DraftList = {
 };
 
 export type DraftPhoto = {
+  idempotentReplay?: boolean | null;
   photoId: string;
   file: string;
   width: number;
@@ -1532,6 +1551,7 @@ export type DraftRegion = {
 };
 
 export type DraftRun = {
+  idempotentReplay?: boolean | null;
   job: DraftJob | null;
   photos: Array<DraftPhoto>;
 };
@@ -1553,6 +1573,7 @@ export type DriftDay = {
   sortingCount?: number;
   sortedByPerson?: number;
   reviewRate: number | null;
+  reviewJudged?: boolean;
   reviewed: number;
   overrideRate: number | null;
   passToFailRate: number | null;
@@ -1573,6 +1594,7 @@ export type DriftEvidence = {
 };
 
 export type DriftReport = {
+  generatedAt: string;
   timeZone: string;
   activeModelId: string | null;
   thresholds: Thresholds;
@@ -1583,7 +1605,12 @@ export type DriftWatch = {
   state: "normal" | "caution" | "held" | "collecting" | "no_reference" | "no_model" | "incomplete";
   issues?: Array<"calculation" | "notice" | "missing" | "unscored">;
   unscored?: number;
+  dailyRejections?: string | null;
   modelId: string | null;
+  input?: string | null;
+  inputName?: string | null;
+  inputs?: Array<WatchInput>;
+  passHold?: "drift_no_reference" | "drift_calculation_failed" | "drift_collecting" | "stop_unconfirmed" | null;
   level: number | null;
   photos: number;
   required: number;
@@ -1719,6 +1746,7 @@ export type EnhancementRecipe = {
 };
 
 export type EnhancementSetting = {
+  expectedRecipe?: ResolvedEnhancementRecipe | null;
   recipe: EnhancementRecipe | null;
 };
 
@@ -1780,6 +1808,8 @@ export type EvaluationRequired = {
 };
 
 export type EvaluationSheet = {
+  idempotentReplay?: boolean | null;
+  countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
   inputsVerified: boolean;
@@ -1877,6 +1907,15 @@ export type ExchangeRequest = {
   actor?: string;
 };
 
+export type ExcludeSelection = {
+  ids?: Array<string> | null;
+  filter?: PhotoFilter | null;
+  selectionRevision?: string | null;
+  revisions?: {
+    [key: string]: number;
+  } | null;
+};
+
 export type ExcludedPage = {
   total: number;
   items: Array<ExcludedPhoto>;
@@ -1884,6 +1923,7 @@ export type ExcludedPage = {
 };
 
 export type ExcludedPhoto = {
+  revision: number;
   id: string;
   name: string;
   label: string | null;
@@ -1960,7 +2000,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;
@@ -2063,6 +2103,7 @@ export type FieldCandidate = {
 };
 
 export type FieldComparison = {
+  idempotentReplay?: boolean | null;
   activeModelId: string;
   candidateId: string;
   items: Array<FieldPrediction>;
@@ -2345,6 +2386,7 @@ export type FlowchartRunRequest = {
 
 export type Folder = {
   folder: string;
+  folderMark?: string | null;
   bundleId?: string | null;
 };
 
@@ -2465,7 +2507,7 @@ export type HeldNotices = {
 };
 
 export type HeldOutReplay = {
-  reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
+  reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
 };
@@ -2512,6 +2554,7 @@ export type HomeProject = {
   automaticRejectHeld?: boolean | null;
   passAuthority?: "verified" | "manager_release" | "unverified_pass" | null;
   passReason?: string | null;
+  trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   passCriterion?: PassCriterion | null;
   latestFieldNotice?: FieldNotice | { [key: string]: unknown } | null;
   latestInputNotice?: InputStoppedNotice | null;
@@ -2626,6 +2669,7 @@ export type InputSource = {
   lastPhotoAt: string | null;
   inputStopped: boolean;
   expectedIntervalSeconds: number;
+  stopNumber?: number | null;
   stopReason?: string | null;
   activityIssue?: string | null;
   canResume?: boolean;
@@ -2647,12 +2691,14 @@ export type InputStoppedNotice = {
 };
 
 export type InspectionCopy = {
+  idempotentReplay?: boolean | null;
   folder: string;
   snapshot: string;
   copied?: {
     [key: string]: number;
   };
   regionHeld?: number;
+  restoredHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -2661,6 +2707,7 @@ export type InspectionDevice = {
   message: string;
   fix?: string | null;
   gpuName?: string | null;
+  since?: string | null;
   checkedAt?: string | null;
 };
 
@@ -2670,6 +2717,12 @@ export type InspectionFallback = {
 };
 
 export type InspectionFolders = {
+  inputMarks: {
+    [key: string]: string;
+  };
+  outputMarks: {
+    [key: string]: string;
+  };
   input: Array<string>;
   inputs?: Array<InspectionInput>;
   output: Array<string>;
@@ -2698,6 +2751,7 @@ export type InspectionInputPhotos = {
 };
 
 export type InspectionReceipt = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   displayName?: string | null;
@@ -2729,6 +2783,8 @@ export type InspectionTime = {
 };
 
 export type KeepChange = {
+  expectedCount?: number | null;
+  expectedCountSource?: "saved" | "environment" | null;
   password: string;
   count: number | null;
 };
@@ -2959,9 +3015,11 @@ export type LabelImport = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken?: string | null;
   jobId?: string | null;
   folder?: string | null;
+  folderMark?: string | null;
 };
 
 export type LabelMoveUndone = {
@@ -2974,6 +3032,11 @@ export type LabelMoveUndone = {
 export type LabelProposal = {
   kind: "label" | "no_defect" | "revise";
   label?: string | null;
+};
+
+export type LabelQualityChange = {
+  agreementThreshold: number;
+  expectedAgreementThreshold?: number | null;
 };
 
 export type LabelQualityRequest = {
@@ -3167,6 +3230,11 @@ export type LedgerLoss = {
   missingSince?: string | null;
 };
 
+export type LeftOut = {
+  inspections: number;
+  photos: number;
+};
+
 export type LegacyHistoryHeld = {
   photos: number;
   lines: number;
@@ -3186,6 +3254,7 @@ export type LicenceReview = {
 
 export type LineAnswer = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3232,6 +3301,7 @@ export type LineConfirmation = {
 
 export type LineConfirmed = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3267,6 +3337,7 @@ export type LineConfirmed = {
 
 export type LineDecision = {
   fieldAssignment?: { [key: string]: unknown } | null;
+  rejectSample?: { [key: string]: unknown } | null;
   approximatePart?: boolean | null;
   partId?: string | null;
   capture?: string | null;
@@ -3364,6 +3435,10 @@ export type LineOriginalStatus = {
   check?: LineOriginalCheck | null;
 };
 
+export type LinePassBasis = {
+  statement: boolean;
+};
+
 export type LinePassStatus = {
   limitBytes: number;
   usedBytes: number;
@@ -3456,6 +3531,8 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+  partChecked?: boolean;
+  visibleMs?: number | null;
 };
 
 export type LineUndecidedRemoved = {
@@ -3513,6 +3590,7 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  idempotentReplay?: boolean | null;
   passThreshold?: number | null;
   failThreshold?: number | null;
   id: string;
@@ -3675,6 +3753,7 @@ export type ModelTiming = {
 };
 
 export type ModelTimingStatus = {
+  idempotentReplay?: boolean | null;
   recentInspections?: Array<InspectionTime>;
   modelId: string;
   timing: ModelTiming | null;
@@ -3697,6 +3776,7 @@ export type ModelUse = {
   rangeOnly: boolean;
   bound: string | null;
   wrongClasses: Array<string>;
+  noPassLine?: boolean;
 };
 
 export type NamedPhoto = {
@@ -3790,12 +3870,14 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
   watches: Array<InputSource>;
   lineKeys: Array<InputSource>;
+  afterUpgrade?: string | null;
   storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable">;
   copyQuestions?: Array<OpenQuestion>;
   backupScheduleRequired?: boolean;
@@ -3828,10 +3910,12 @@ export type OperationsStatus = {
   legacyHistoryHeld?: LegacyHistoryHeld | null;
   unlinkedRejects?: UnlinkedRejects | null;
   displacedRejects?: DisplacedRejects | null;
+  unmatchedPasses?: UnmatchedPasses | null;
   passesChanged?: Array<PassesChanged>;
   stopped?: StoppedProject | null;
   omittedInspectionCount?: number;
   waitingInspections?: Array<WaitingInspections>;
+  secondCheckWithoutAccounts?: boolean;
 };
 
 export type OptimizeFlowRequest = {
@@ -4053,6 +4137,15 @@ export type PassProgress = {
   openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
 };
 
+export type PassRecheck = {
+  holdId: string;
+};
+
+export type PassViews = {
+  withoutEnlargement?: number;
+  unknownScale?: number;
+};
+
 export type PassesChanged = {
   change: string;
   kind: "upgrade" | "setting";
@@ -4085,6 +4178,7 @@ export type PersonCount = {
 };
 
 export type PhotoAssign = {
+  expectedAssigned?: number | null;
   selection?: PhotoSelection | null;
   person?: string | null;
   undoRevision?: string | null;
@@ -4170,13 +4264,21 @@ export type PhotoFilter = {
   checker?: string | null;
   assignee?: string | null;
   unassigned?: boolean;
+  leftOut?: string | null;
 };
 
 export type PhotoIds = {
+  revisions?: {
+    [key: string]: number;
+  } | null;
   ids: Array<string>;
 };
 
 export type PhotoInfoChange = {
+  expectedInfo?: {
+    [key: string]: string;
+  } | null;
+  expectedOverwritten?: number | null;
   selection: PhotoSelection;
   addTags?: Array<string>;
   removeTags?: Array<string>;
@@ -4196,9 +4298,12 @@ export type PhotoInfoCsvProblem = {
 };
 
 export type PhotoInfoCsvResult = {
+  overwritten?: number;
   applied: boolean;
   rows: number;
   matched: number;
+  matchedPhotos: number;
+  previewToken: string;
   columns: Array<string>;
   problems: Array<PhotoInfoCsvProblem>;
   problemCount: number;
@@ -4219,6 +4324,11 @@ export type PhotoLabelCheck = {
   unconfirmed: boolean;
   proposals: Array<LabelProposal>;
   request?: LabelRequestView | null;
+};
+
+export type PhotoRegion = {
+  include: Array<RegionShape>;
+  exclude: Array<RegionShape>;
 };
 
 export type PhotoResponse = {
@@ -4287,9 +4397,20 @@ export type PhotoSelection = {
 
 export type PhotoSelectionBody = {
   selection: PhotoSelection;
+  proposed?: {
+    [key: string]: string | null;
+  };
 };
 
 export type PhotoSelectionSummary = {
+  assignmentCounts?: {
+    [key: string]: number;
+  };
+  selectionRevision?: string | null;
+  infoRevisions?: {
+    [key: string]: string;
+  };
+  overwritten?: number;
   photos: number;
   tags: Array<FacetCount>;
   lots: Array<FacetCount>;
@@ -4312,9 +4433,13 @@ export type PhotoView = {
   maxLevel: number;
   baseLongSide: number;
   photoContent: string;
+  region?: PhotoRegion | null;
 };
 
 export type PhotosExcluded = {
+  revisions: {
+    [key: string]: number;
+  };
   excluded: Array<string>;
 };
 
@@ -4603,6 +4728,8 @@ export type ReadingRegion = {
 export type ReadingRegionDraft_Input = {
   referencePhotoId?: string | null;
   regions?: Array<DraftRegion>;
+  answerRegionIds?: Array<string> | null;
+  checkAnswers?: boolean;
   calibration?: Array<DraftCalibration>;
   detector?: "mobile" | "server";
   recognizer?: "mobile" | "server";
@@ -4613,6 +4740,8 @@ export type ReadingRegionDraft_Input = {
 export type ReadingRegionDraft_Output = {
   referencePhotoId?: string | null;
   regions?: Array<DraftRegion>;
+  answerRegionIds?: Array<string> | null;
+  checkAnswers?: boolean;
   calibration?: Array<DraftCalibration>;
   detector?: "mobile" | "server";
   recognizer?: "mobile" | "server";
@@ -4744,6 +4873,7 @@ export type RegisteredFolder = {
   input: string | null;
   output: string | null;
   outputName?: string | null;
+  outputDirectory?: string | null;
   outputMark?: "confirmed" | "unconfirmed" | "missing" | "other" | null;
   issues?: {
     [key: string]: string;
@@ -4785,6 +4915,7 @@ export type ReportExportRequest = {
 };
 
 export type ReportStatus = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "accepted" | "running" | "completed" | "failed" | "interrupted";
   kind: "model" | "inspection" | "evaluation";
@@ -4981,6 +5112,14 @@ export type RetryingAlert = {
 export type ReturnedInheritedDecisions = {
   count: number;
   at: string | null;
+  items?: Array<ReturnedPhoto>;
+};
+
+export type ReturnedPhoto = {
+  run: string;
+  photoId: number;
+  name: string | null;
+  at: string;
 };
 
 export type Review = {
@@ -5083,6 +5222,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
   };
+  leftOut?: {
+    [key: string]: LeftOut;
+  };
 };
 
 export type ReviewRow = {
@@ -5096,6 +5238,7 @@ export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+  secondCheckUnavailable?: string | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -5280,6 +5423,7 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  afterUpgrade?: string | null;
   backup: BackupStatus;
   unavailableProjects?: number;
 };
@@ -5380,6 +5524,7 @@ export type SheetEvidence = {
 };
 
 export type SheetFigures = {
+  countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
   inputsVerified: boolean;
@@ -5403,6 +5548,7 @@ export type SheetHold = {
 };
 
 export type SheetInputs = {
+  previewId?: string | null;
   modelId: string;
   criterion: string;
   fixedAt: string;
@@ -5548,6 +5694,7 @@ export type SmartDecisionResult = {
 };
 
 export type SmartEmbeddingJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "running" | "done" | "stopped" | "failed";
   completed: number;
@@ -5555,6 +5702,7 @@ export type SmartEmbeddingJob = {
 };
 
 export type SmartProposal = {
+  idempotentReplay?: boolean | null;
   id: string;
   revision: number;
   digest: string;
@@ -5587,7 +5735,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | "drift_recheck";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -5615,9 +5763,11 @@ export type StagedLabelApply = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken: string;
   jobId?: string | null;
   folder?: string | null;
+  folderMark?: string | null;
 };
 
 export type StartBackup = {
@@ -5654,6 +5804,7 @@ export type StartRequest = {
 };
 
 export type StatedDefect = {
+  expectedPixels?: number | null;
   pixels: number | null;
 };
 
@@ -5692,6 +5843,8 @@ export type StoredEvidence = {
   missed?: number | null;
   misclassifiedDefects?: number | null;
   missedLocations?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
   minimum: number;
   needed: number;
   met: boolean;
@@ -5938,6 +6091,19 @@ export type UnlinkedRejects = {
   items: Array<UnlinkedReject>;
 };
 
+export type UnmatchedPass = {
+  decisionId: string;
+  run: string | null;
+  photoId: number | null;
+  name: string | null;
+  at: string;
+};
+
+export type UnmatchedPasses = {
+  count: number;
+  items: Array<UnmatchedPass>;
+};
+
 export type UnnumberedParts = {
   onePhotoPerPart?: boolean;
   by?: string | null;
@@ -5973,16 +6139,47 @@ export type UnseenCounts = {
   missed: number;
   rejected: number;
   review: number;
+  passed?: number | null;
+  failed?: number | null;
+  toPerson?: number | null;
+  held?: boolean | null;
   bound: string | null;
+  missedPlaces?: number | null;
+  wrongPlacePhotos?: number | null;
 };
 
 export type UnseenDifference = {
   photoId: string;
   name: string;
   defect: boolean;
+  missedPlaces?: {
+    [key: string]: number;
+  } | null;
   answers: {
     [key: string]: "OK" | "NG" | "REVIEW";
   };
+};
+
+export type UnseenDrawing = {
+  width: number;
+  height: number;
+  truth: Array<UnseenMark>;
+  missed: Array<UnseenMark>;
+  found: Array<UnseenMark>;
+  wrong: Array<UnseenMark>;
+  mask?: string | null;
+  predicted?: string | null;
+};
+
+export type UnseenMark = {
+  cls: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotated?: RotatedBox | null;
+  area?: number | null;
+  confidence?: number | null;
 };
 
 export type UnseenPreview = {
@@ -5996,14 +6193,19 @@ export type UnseenPreview = {
   processingFailed: Array<string>;
   stale: boolean;
   result: UnseenResult | null;
+  drawings?: {
+    [key: string]: UnseenDrawing;
+  } | null;
 };
 
 export type UnseenReceipt = {
+  idempotentReplay?: boolean | null;
   revision: string;
 };
 
 export type UnseenRequest = {
   models: Array<string>;
+  runId?: string | null;
   revision: string;
 };
 
@@ -6012,6 +6214,7 @@ export type UnseenResult = {
     [key: string]: UnseenCounts;
   };
   differences: Array<UnseenDifference>;
+  places?: number | null;
 };
 
 export type UpdateRow = {
@@ -6115,6 +6318,7 @@ export type UpgradeOverride = {
 };
 
 export type UpgradeReadiness = {
+  idempotentReplay?: boolean | null;
   checkout: boolean;
   folder: string;
   dataFolder: string;
@@ -6145,6 +6349,7 @@ export type UpgradeReference = {
 };
 
 export type UpgradeReferenceChange = {
+  expectedRunId?: string | null;
   runId?: string | null;
 };
 
@@ -6224,6 +6429,9 @@ export type ValidationFacts = {
   misclassifiedDefects?: number | null;
   selectionMissed?: number | null;
   heldOutDefects?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
+  leftOutNames?: Array<string> | null;
   criterion?: CriterionInUse | null;
 };
 
@@ -6259,6 +6467,8 @@ export type WaitingTruth = {
 };
 
 export type Watch = {
+  folderMark?: string | null;
+  copyToMark?: string | null;
   folder: string;
   publication?: "settled" | "rename" | "marker";
   quietSeconds?: number;
@@ -6266,6 +6476,14 @@ export type Watch = {
   temporaryPattern?: string;
   copyTo?: string | null;
   expectedIntervalSeconds?: number | null;
+};
+
+export type WatchCause = {
+  key: string;
+  name?: string | null;
+  measures?: Array<"score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate">;
+  startedAt?: string | null;
+  estimated?: boolean;
 };
 
 export type WatchChart = {
@@ -6276,19 +6494,42 @@ export type WatchChart = {
 };
 
 export type WatchEvent = {
-  event: "placed" | "released" | "designation_cleared";
+  event: "placed" | "released" | "designation_cleared" | "rechecked" | "restarted";
   at: string;
   actor?: string | null;
   note?: string | null;
   level?: number | null;
+  photos?: number | null;
+  unsent?: number | null;
+  interrupted?: boolean | null;
+  cause?: "restored" | "ledger" | "store" | "number" | null;
+  backupAt?: string | null;
 };
 
 export type WatchHold = {
   holdId: string;
   placedAt: string;
+  cause?: "number" | null;
   level: number;
   measures: Array<"score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate">;
   photos?: number | null;
+  inputs?: Array<WatchCause>;
+  passes?: WatchPasses | null;
+  recheck?: WatchRecheck | null;
+};
+
+export type WatchInput = {
+  key: string;
+  name?: string | null;
+  state: "normal" | "caution" | "severe" | "collecting" | "incomplete" | "no_reference";
+  level: number | null;
+  photos: number;
+  unscored: number;
+  issues?: Array<"missing" | "unscored">;
+  windowFrom: string | null;
+  windowTo: string | null;
+  changedAt: string | null;
+  cleared?: boolean;
 };
 
 export type WatchMeasure = {
@@ -6308,6 +6549,32 @@ export type WatchMeasure = {
   above?: number | null;
   expected?: number | null;
   count?: number | null;
+};
+
+export type WatchPass = {
+  decisionId: string;
+  name: string | null;
+  time: string;
+  input: string;
+  inputName?: string | null;
+  partId?: string | null;
+  imageUrl?: string | null;
+};
+
+export type WatchPassList = {
+  photos: Array<WatchPass>;
+  total: number;
+};
+
+export type WatchPasses = {
+  photos: number;
+  unavailable?: number;
+};
+
+export type WatchRecheck = {
+  at: string;
+  actor: string;
+  photos: number;
 };
 
 export type WatchReference = {
@@ -6375,7 +6642,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | "drift_recheck" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -6569,6 +6836,9 @@ export interface ApiRequestBody {
     reviewThreshold?: number | null;
   };
   "PATCH /api/v2/projects/{project_id}": {
+    expectedName?: string | null;
+    expectedDirectionEnabled?: boolean | null;
+    expectedVariant?: string | null;
     name?: string | null;
     directionEnabled?: boolean;
     variant?: string | null;
@@ -6592,9 +6862,12 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/access/owner": OwnershipTransfer;
   "PUT /api/v2/projects/{project_id}/alert-mail": MailRecipients;
   "PUT /api/v2/projects/{project_id}/decision-webhook": Destination;
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": DefectClassText;
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectClassText;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/drift/thresholds": Thresholds;
+  "POST /api/v2/projects/{project_id}/drift/watch/recheck": PassRecheck;
   "POST /api/v2/projects/{project_id}/drift/watch/release": HoldRelease;
   "PUT /api/v2/projects/{project_id}/drift/watch/settings": WatchSettings;
   "POST /api/v2/projects/{project_id}/enhancement/preview": EnhancementPreview;
@@ -6619,7 +6892,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/label-drafts/similar": SimilarRequest;
   "POST /api/v2/projects/{project_id}/label-imports/apply": StagedLabelApply;
   "POST /api/v2/projects/{project_id}/label-imports/folder": LabelImport;
-  "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualityChange;
   "POST /api/v2/projects/{project_id}/label-requests": LabelRequestInput;
   "POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw": WithdrawInput;
   "PATCH /api/v2/projects/{project_id}/labels": {
@@ -6672,15 +6945,19 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/photo-search": PhotoSearchBody;
   "POST /api/v2/projects/{project_id}/photos/delete": {
     ids: Array<string>;
+    revisions?: {
+      [key: string]: number;
+    } | null;
     duplicateChecks?: {
       [key: string]: string;
     } | null;
     resolveDuplicate?: boolean;
   };
-  "POST /api/v2/projects/{project_id}/photos/exclude": PhotoSelection;
+  "POST /api/v2/projects/{project_id}/photos/exclude": ExcludeSelection;
   "POST /api/v2/projects/{project_id}/photos/excluded/delete": PhotoIds;
   "POST /api/v2/projects/{project_id}/photos/move": {
     ids: Array<string>;
+    expectedNormal?: boolean | null;
     reason?: string | null;
     revisions?: {
       [key: string]: number;
@@ -6690,10 +6967,12 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/photos/move/undo": UndoLabelMove;
   "POST /api/v2/projects/{project_id}/photos/restore": PhotoIds;
   "PATCH /api/v2/projects/{project_id}/photos/{photo_id}": {
+    expectedNormal?: boolean | null;
     reason?: string | null;
     existingLabelOnly?: boolean;
     revision?: number | null;
     groupKey?: string | null;
+    expectedGroupKey?: string | null;
     label?: string | null;
   };
   "PUT /api/v2/projects/{project_id}/photos/{photo_id}/annotation": {
@@ -6984,6 +7263,9 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/decision-webhook": WebhookConfigured;
   "POST /api/v2/projects/{project_id}/decision-webhook/test": DeliveryQueued;
   "GET /api/v2/projects/{project_id}/defect-book": DefectBookView;
+  "DELETE /api/v2/projects/{project_id}/defect-book/classes": DefectBookView;
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": DefectBookView;
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": DefectBookView;
   "DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectBookView;
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectBookView;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": DefectBookView;
@@ -6993,6 +7275,8 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/drift": DriftReport;
   "PUT /api/v2/projects/{project_id}/drift/thresholds": Thresholds;
   "GET /api/v2/projects/{project_id}/drift/watch": DriftWatch;
+  "GET /api/v2/projects/{project_id}/drift/watch/passes": WatchPassList;
+  "POST /api/v2/projects/{project_id}/drift/watch/recheck": DriftWatch;
   "POST /api/v2/projects/{project_id}/drift/watch/reference": DriftWatch;
   "POST /api/v2/projects/{project_id}/drift/watch/release": DriftWatch;
   "PUT /api/v2/projects/{project_id}/drift/watch/settings": WatchSettings;
@@ -7047,6 +7331,7 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/line-answers/not-delivered": NotDeliveredResult;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmed;
+  "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis": LinePassBasis;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;
   "GET /api/v2/projects/{project_id}/line-originals": LineOriginalStatus;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettings;

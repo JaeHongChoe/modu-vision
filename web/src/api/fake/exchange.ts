@@ -47,7 +47,7 @@ export function createFakeExchange(
       ? { 긁힘: Math.max(1, count - 1), '긁힘 ': 1 }
       : { scratch: Math.max(1, count), dent: Math.max(1, count - 2), crack: 3 };
     const per: Record<string, number> = Object.create(null);
-    const collisions: Record<string, string> = {};
+    const collisions: Record<string, string> = Object.create(null);
     const newLabels: string[] = [];
     const known = existing(projectId);
     const names = new Map(known.map((n) => [fold(n), n]));
@@ -59,21 +59,24 @@ export function createFakeExchange(
     };
     known.forEach(note);
     for (const name of Object.keys(base)) {
-      if (!(name in options.mapping)) note(name);
+      if (!Object.hasOwn(options.mapping, name)) note(name);
       else if (options.mapping[name]) note(options.mapping[name]!.trim());
     }
     for (const [name, n] of Object.entries(base)) {
       const others = [...(spellings.get(fold(name)) ?? [])].filter((s) => s !== name).sort();
-      if (!(name in options.mapping) && !known.includes(name) && others.length) {
+      if (!Object.hasOwn(options.mapping, name) && !known.includes(name) && others.length) {
         collisions[name] = names.get(fold(name)) ?? others[0]!;
         continue;
       }
-      const target = name in options.mapping ? options.mapping[name]?.trim() : name.trim();
+      const target = Object.hasOwn(options.mapping, name)
+        ? options.mapping[name]?.trim()
+        : name.trim();
       if (target === null || target === undefined) continue;
       per[target] = (per[target] ?? 0) + n;
       const same = names.get(fold(target));
       if (same) collisions[name] = same;
-      else if (scene.has('unknown-labels') && !(name in options.mapping)) newLabels.push(name);
+      else if (scene.has('unknown-labels') && !Object.hasOwn(options.mapping, name))
+        newLabels.push(name);
     }
     return {
       previewToken: JSON.stringify([count, options]),
@@ -142,7 +145,9 @@ export function createFakeExchange(
       if (token !== report.previewToken)
         throw new ApiError('preview_changed', friendlyMessage('preview_changed', ''));
       if (
-        Object.entries(report.classCollisions).some(([s, e]) => s !== e && !(s in options.mapping))
+        Object.entries(report.classCollisions).some(
+          ([s, e]) => s !== e && !Object.hasOwn(options.mapping, s),
+        )
       )
         throw new ApiError('label_spellings', friendlyMessage('label_spellings', ''));
       if (report.newLabels?.length)

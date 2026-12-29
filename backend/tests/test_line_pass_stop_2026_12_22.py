@@ -53,11 +53,10 @@ def stopped(project, monkeypatch, kind):
                 elif kind == "another model":
                     state["activeModelId"] = "other"
                 else:
-                    hold = dict(modelId="model", holdId="h", level=2, placedAt=drift_watch.now_iso(), measures=["brightness"])
+                    drift_watch.place(state, "model", holdId="h", level=2, measures=["brightness"])
                     drift_watch._record(state, event="placed", modelId="model", level=2, measures=["brightness"])
-                    if kind == "hold":
-                        state[drift_watch.HOLD] = hold
-                    else:
+                    if kind != "hold":
+                        state.pop(drift_watch.HOLD)
                         drift_watch._record(state, event="released", modelId="model", holdId="h")
         yield
         if kind in ("hold", "another model"):
@@ -258,7 +257,7 @@ def test_an_error_table_with_only_one_of_the_two_added_columns_is_completed(tmp_
             check(db.execute("select id,at,message,found,number from key_errors").fetchall() == [("k", 1., "before", None, 0)], left)
 
 
-@pytest.mark.parametrize("part", ["basis_changed", "automatic_pass_held", "held_since_time"])
+@pytest.mark.parametrize("part", ["basis_changed", "automatic_pass_held", "closed_since_intake"])
 @pytest.mark.parametrize("error", [OSError("storage interrupted"), sqlite3.OperationalError("disk I/O error"), TypeError("no such field"),
                                    AttributeError("a field of another kind")], ids=["storage", "ledger", "record", "kind"])
 def test_a_list_that_cannot_read_what_it_asks_shows_no_pass(sender, monkeypatch, part, error):  # noqa: F811
@@ -270,7 +269,7 @@ def test_a_list_that_cannot_read_what_it_asks_shows_no_pass(sender, monkeypatch,
     def broken(*_, **__):
         raise error
 
-    monkeypatch.setattr(line_inference, part, broken)
+    monkeypatch.setattr(drift_watch if part == "closed_since_intake" else line_inference, part, broken)
     row = listed(api, base, first)
     check((row["verdict"], row["reasons"]) == ("재검", [pass_stops.UNREADABLE]), row["reasons"])
 

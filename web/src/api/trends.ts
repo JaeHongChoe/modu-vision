@@ -7,7 +7,7 @@ export type { DecisionSearchPage, OperationTrends };
 export interface DecisionSearchQuery {
   timeZone?: string;
   q?: string;
-  field?: 'any' | 'part' | 'name';
+  field?: 'any' | 'part' | 'name' | 'decision';
   /** 모델이 본 불량 종류. 빈 문자열은 종류가 없는 불합격 */
   defectType?: string;
   verdict?: '합격' | '불합격' | '재검' | '건너뜀';

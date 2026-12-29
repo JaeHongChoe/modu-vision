@@ -226,7 +226,16 @@ class _Writer:
         """The caller holds ``changed``. What waits must not stay in memory only because the thread has ended."""
         if self.jobs and (self.thread is None or not self.thread.is_alive()):
             self.thread = threading.Thread(target=self.run, name="LineOriginals", daemon=True)
-            self.thread.start()
+            try:
+                self.thread.start()
+            except RuntimeError:
+                self.thread = None
+                while self.jobs:
+                    _, identifier, digest, at, group, home = self.jobs.popleft()
+                    self.refuse(home, identifier, at, group, "write_failed", digest)
+                self.waiting.clear()
+                self.bytes = 0
+                self.changed.notify_all()
 
     def refuse(self, home, identifier, at, group, reason, digest):
         """The caller holds ``changed``."""
@@ -484,7 +493,7 @@ def explain(project, items):
     if not missing:
         return
     directory = store.v2_dir(project)
-    with decision_records.preview_connection(directory) as db:
+    with decision_records.preview_connection(directory, as_is=True) as db:
         for item in missing:
             row = db.execute("select body from mes.decisions where id=?", (item["id"].removeprefix("line/"),)).fetchone()
             record = record_recovery.readable(row[0]) if row else None
@@ -1454,7 +1463,7 @@ def left_out(directory):
     reading = previewing.set(True)
     try:
         project = decision_records._manifest(directory)
-        with decision_records.preview_connection(directory) as db:
+        with decision_records.preview_connection(directory, as_is=True) as db:
             stops = pass_stops.Stops(project, store.metadata(project)[0], db)
             marked = db.execute("select 1 from mes.sqlite_master where name='restored_records'").fetchone()
             for identifier, digest, word, _ in _walk(directory):

@@ -72,9 +72,10 @@ def test_b2_the_review_screens_pass_over_someone_elses_hidden_reject_is_a_disagr
     _, base, _ = goodbad(app.state.core, api, "가린 확인의 화면 합격")
     assign(app, api, base)
     stand_in(monkeypatch, model_pass)
-    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     run = upload(api, base, ["ng.png"])
     summary = terminal(api, run)
+    # Set after the inspection: under a check of every photo its own reject would have gone to a person (R488).
+    api.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
     decide(api, run, summary, 1, "NG", 0, override=True, visibleMs=617).raise_for_status()   # the first person
     api.headers.update(login(api, "member"))
     shown, = api.get(run + "/photos").json()["items"]

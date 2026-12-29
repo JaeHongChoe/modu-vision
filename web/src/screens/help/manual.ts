@@ -161,7 +161,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/p\/[^/]+\/label-quality/, 'labelling-guide', '1-불량-정의서에-적을-항목'],
   [/^\/admin\/users/, 'administrator', '계정'],
   [/^\/admin\/folders/, 'administrator', '2-서버-폴더-등록'],
-  [/^\/admin\/line-keys/, 'administrator', '4-라인-api-키와-장비-연결'],
+  [/^\/admin\/line-keys/, 'administrator', '4-라인-키와-장비-연결'],
   [/^\/admin\/decisions/, 'administrator', '5-결정-기록과-웹훅'],
   [/^\/admin\/storage/, 'administrator', '7-저장-공간과-보관'],
   [/^\/admin\/upgrade/, 'administrator', '업그레이드-준비'],
@@ -169,7 +169,7 @@ const SCREENS: [RegExp, ManualSlug | '', string][] = [
   [/^\/admin\/pretrained/, 'administrator', '사전-학습-파일-등록'],
   [/^\/admin\/assistant/, 'administrator', '9-도우미-공급자'],
   [/^\/admin/, 'administrator', '6-관리-요약'],
-  [/^\/account/, 'quick-start', '1-로그인'],
+  [/^\/account/, 'quick-start', '로그인'],
   [/^\/$/, 'quick-start', ''],
 ];
 
@@ -312,9 +312,9 @@ export const CARDS = {
   retention: ['administrator', '모델-자동-정리', '모델 자동 정리'],
   linePhotos: ['administrator', '라인-사진-보관', '라인 사진 보관'],
   copyRetention: ['administrator', '검사-출력-사본-보관-기한', '검사 출력 사본 보관 기한'],
-  lineKeys: ['administrator', '4-라인-api-키와-장비-연결', '라인 API 키와 장비 연결'],
-  webhook: ['administrator', '결정-통보', '결정 통보'],
-  mail: ['administrator', '메일-알림', '메일 알림'],
+  lineKeys: ['administrator', '4-라인-키와-장비-연결', '라인 키와 장비 연결'],
+  webhook: ['administrator', '통보웹훅', '통보(웹훅)'],
+  mail: ['administrator', '통보메일', '통보(메일)'],
 } as const satisfies Record<string, readonly [ManualSlug, string, string]>;
 export type CardHelpKey = keyof typeof CARDS;
 

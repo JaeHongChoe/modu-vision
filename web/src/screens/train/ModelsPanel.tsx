@@ -77,7 +77,9 @@ export function ModelsPanel({
   project,
   models,
   catalogue,
+  sheet,
 }: {
+  sheet?: ReactNode;
   project: Project;
   models: UseQueryResult<ModelList>;
   catalogue: CatalogueModel[] | undefined;
@@ -237,7 +239,13 @@ export function ModelsPanel({
     support,
     designated: m.id === active,
     previous: m.id === history.previous,
-    back: m.id === active && active === history.active ? history.back : null,
+    back:
+      m.id === active ? (
+        <>
+          {sheet}
+          {active === history.active && history.back}
+        </>
+      ) : null,
     stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
@@ -257,21 +265,22 @@ export function ModelsPanel({
   if (
     unseenApi &&
     picked.length < 2 &&
-    (project.task === 'goodbad' || project.task === 'anomaly')
+    ['goodbad', 'anomaly', 'location', 'segmentation'].includes(project.task)
   ) {
     // 학습 입력 기록이 없는 모델은 무엇을 학습했는지 알 수 없어 서버가 이 비교도 하지 않는다.
     const known = items.filter((m) => usableModel(m) && !isLegacyModel(m));
     const first = known.find((m) => m.id === picked[0]);
     if (known.length >= 2 && (first || !picked.length))
       hint = !first
-        ? '비교 묶음이 달라도 두 모델을 선택하면 학습하지 않은 사진을 확인할 수 있습니다.'
+        ? '학습 사진이 달라도 두 모델을 선택하면 학습하지 않은 사진을 확인할 수 있습니다.'
         : first.splitDigest?.trim()
-          ? '다른 묶음에서 하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.'
+          ? '기호가 다른 모델을 하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.'
           : '하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.';
   }
   const unseen =
     picked.length === 2 &&
-    (!canCompare ||
+    (['location', 'segmentation'].includes(project.task) ||
+      !canCompare ||
       (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
     !!unseenApi;
   const comparison = (
@@ -317,6 +326,12 @@ export function ModelsPanel({
             </span>
           )}
         </div>
+      )}
+      {project.task === 'reading' && !unseen && (
+        <p className="small muted">
+          문자 읽기는 정답 문자열로 양품과 불량을 구분할 수 없어 학습하지 않은 사진으로 비교하지
+          않습니다.
+        </p>
       )}
       {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
@@ -981,6 +996,7 @@ function Recorded({
         projectId={projectId}
         modelId={item.id}
         name={numberedModelTitle(item, catalogue)}
+        description={{ name: item.name, note: item.note }}
         inUse={inUse}
       />
       <SupportIds

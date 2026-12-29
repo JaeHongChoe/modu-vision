@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from backend.api.v2 import carried, decision_records as ledger, evidence_check as check, field_evidence as field, store
+from backend.api.v2 import carried, decision_records as ledger, evidence_check as check, field_evidence as field, field_tally, store
 from backend.tests.test_field_evidence import config, opened
 from backend.tests.test_field_tally_2026_12_24 import decided, waiting
 
@@ -174,7 +174,7 @@ def test_only_new_passes_wait_and_a_real_closure_is_told(tmp_path, monkeypatch):
             assert not json.loads(db.execute("select gate from mes.field_policy").fetchone()[0])["reviewAllNormal"]
             assert not db.execute("select 1 from mes.field_notices").fetchone()
             for a in (field.assign(db, cfg, "first", "x", None, None, False, True),
-                      field.undrawn(project, cfg, {}, True)):
+                      field.undrawn(project, cfg, {}, True, stream="run")):
                 assert field.route("OK", a) == dict(verdict="REVIEW", heldModelGood=True, reason="evidence_check_running")
             reject = field.assign(db, cfg, "ng", "y", None, None, False, False, rejected=True)
             assert (field.route("NG", reject) or {}).get("verdict", "NG") == "NG"
@@ -507,7 +507,7 @@ def test_busy_slice_retries_only_that_slice(tmp_path, monkeypatch, phase, caplog
         with ledger.connection(folder) as db:
             db.execute("begin exclusive")
             locked.set()
-            assert busy.wait(15)  # a real 0.5 s SQLite timeout
+            assert busy.wait(15)  # a real SQLite busy timeout
             assert carried.ready(project)
         still_open(project, cfg)
     finally:
@@ -642,3 +642,16 @@ def test_rebuilt_rule_restarts_only_the_proof(tmp_path, monkeypatch):
     with ledger.connection(folder) as db:
         assert not check.running(db)
         assert field.read(db, cfg["key"]) == field._recount(db, cfg["key"], None)
+
+
+def test_the_unit_of_a_photo_is_found_by_its_names_however_many_units_there_are(tmp_path):
+    """Every record that is written asks for it. When it read the names of all units, counting 100,000 records anew took
+    314 s, and the time grew with the square of their number. The steps of the database are counted here, not the time."""
+    steps = []
+    with ledger.connection(tmp_path) as db:
+        db.executemany("insert into mes.field_tally_names values(1,1,?,?)",
+                       ((f"{unit}-{name}".encode(), unit) for unit in range(1, 5001) for name in range(3)))
+        db.set_progress_handler(lambda: steps.append(1), 100)
+        found = field_tally._unit_of(db, 1, 1, [b"7-0", b"4000-1", b"new"])
+        db.set_progress_handler(None, 0)
+    assert found == (7, {4000}) and len(steps) < 50

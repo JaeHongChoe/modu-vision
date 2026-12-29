@@ -357,12 +357,9 @@ function heldOutOf({ project, dataset: d }: ProjectRecord, chosen?: number[]) {
   return fakeHeldOut(reviewed.length, bad.length, false, chosen, fixed);
 }
 
-/** 양품 이름표가 있고 이름표가 3개 이상인 분류 */
-const withoutPassLine = ({ project, dataset: d }: ProjectRecord) =>
-  project.task === 'kinds' &&
-  Boolean(project.normalLabel) &&
-  d.kind === 'classification' &&
-  d.labels.length > 2;
+/** 양품 이름표가 있는 종류 분류: 이 가짜 서버의 후보는 모두 합격선을 정할 수 없는 모델이다 */
+const withoutPassLine = ({ project }: ProjectRecord) =>
+  project.task === 'kinds' && Boolean(project.normalLabel);
 
 interface JobRecord {
   id: string;
@@ -687,6 +684,9 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       fieldPendingHours: 24,
       goodOnlyStartingMode: 'hold_until_verified',
     };
+  const secondPercent = new Map<string, number>();
+  const samplePercent = (id: string) =>
+    secondPercent.get(id) ? 100 : fieldSettingsOf(id).fieldAuditPercent;
   function saveFieldSettings(projectId: string, { expected, ...settings }: FieldSettingsChange) {
     rec(projectId);
     // 서버처럼 담당자(또는 관리자)만 바꾸고, 비율은 1~100의 정수다.
@@ -925,6 +925,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return e && evidenceState(e) === 'held' ? (e.reason ?? 'miss_bound_exceeded') : null;
     },
     {
+      samplePercent,
       mode: (id) => {
         const p = rec(id).project;
         if (!fieldTracked(p)) return null;
@@ -932,8 +933,8 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         return {
           suspended: evidenceState(e) === 'held',
           everOpen: fieldStateOf(id).everOpen,
-          percent: fieldSettingsOf(id).fieldAuditPercent,
-          stride: Math.max(1, Math.round(100 / fieldSettingsOf(id).fieldAuditPercent)),
+          percent: samplePercent(id),
+          stride: Math.max(1, Math.round(100 / samplePercent(id))),
         };
       },
       changed: (id, change) => {
@@ -1633,7 +1634,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       const forecast = fakeRoutingForecast(
         modelId,
         trial && evidence?.override ? { ...evidence, override: null } : evidence,
-        fieldSettingsOf(projectId).fieldAuditPercent,
+        samplePercent(projectId),
         projectId === DENSE_DETECTION_ID && modelId === training.latest(projectId)
           ? savedDetection
           : undefined,
@@ -1794,6 +1795,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         },
       },
       secondDone,
+      secondPercent,
     ),
     labelQuality: labelQuality.api,
     labelRequests,
@@ -2535,7 +2537,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         items: known.items.map((item) => ({
           ...item,
           evaluationRequired: required,
-          metrics: { val: bare(item.metrics.val), test: bare(item.metrics.test) },
+          metrics: {
+            val: bare(item.metrics.val),
+            test: required.checking ? { total: 4, earlierMissed: 2 } : bare(item.metrics.test),
+          },
         })),
       };
     },
@@ -2744,6 +2749,24 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                 message:
                   '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
                 heldCount: reentry.held,
+              },
+            }
+          : {}),
+        ...(scene.has('restored-passes')
+          ? {
+              restoredPasses: {
+                count: 21,
+                reason: 'restored_pass_held' as const,
+                message:
+                  '복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 21건이 합격이나 분류 결과로 읽히지만 확인을 기다립니다. 이 프로젝트에는 통보 주소가 없어 판정을 통보하지 않으며, 이 사진을 판정별로 복사하면 재검 폴더에 넣습니다. 백업 뒤에 원래 서버에서 이 부품을 불합격이나 다른 종류로 판정했을 수 있습니다. 사진을 사람이 다시 판정하면 합격의 사본은 그 판정을 따릅니다. 분류 결과는 판정한 뒤 다시 복사하십시오.',
+                items: [
+                  {
+                    decisionId: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b-1829999000123',
+                    name: 'part-000731.png',
+                    line: false,
+                  },
+                  { decisionId: 'line-0f3a', name: 'part-000698.png', line: true },
+                ],
               },
             }
           : {}),
@@ -3183,11 +3206,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           input: [...FOLDERS.input],
           output: ['2라인 입고'],
           outputNames: { '2라인 입고': '출하 검사 결과' },
+          outputMarks: { '2라인 입고': '2라인 입고' },
         };
       const { input, output } = FOLDERS;
       return {
         input: [...input],
         inputs: fakeInputs(input, output, access.role === 'admin'),
+        outputMarks: Object.fromEntries(output.map((name) => [name, name])),
         output: [...output],
         ...(scene.has('copy-folder-held') && {
           outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),
@@ -3299,7 +3324,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return inspections.unjudged(projectId, runId, after);
     },
     async copyInspection(projectId, runId, folder) {
-      return inspections.copy(projectId, runId, folder, rec(projectId).project.name);
+      const made = inspections.copy(projectId, runId, folder, rec(projectId).project.name);
+      if (!scene.has('restored-passes')) return made;
+      // 복원한 서버: 사람이 다시 판정하지 않은 합격은 재검 폴더로 간다
+      // (이 검사는 합격이 없을 수 있어, 그때는 재검의 일부를 보류한 합격으로 센다)
+      const { 합격: passes = 0, ...others } = made.copied ?? {};
+      const review = (others['재검'] ?? 0) + passes;
+      return {
+        ...made,
+        copied: { ...others, 재검: review },
+        restoredHeld: passes || Math.min(review, 12),
+      };
     },
 
     async buildModelPackage(projectId, signal, restorationId) {

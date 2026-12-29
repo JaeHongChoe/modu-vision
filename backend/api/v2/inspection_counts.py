@@ -16,13 +16,24 @@ def installed(db):
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='status_counts'").fetchone())
 
 
-def ready(db):
+def _parts(db):
     found = {row[0] for row in db.execute("""SELECT name FROM sqlite_master
         WHERE (type='table' AND name IN ('status_counts','withdrawn_records','preview_repairs','held_copies_checked'))
         OR (type='index' AND name IN ('held_reject_ids','invalidated_input_ids','invalidated_model_ids',
                                       'handled_ids','decided_photo_ids','unreadable_result_ids'))""")}
     # The index of decided photos exists only where the photos table records who decided (``index_decided``).
-    return len(found - {DECIDED_INDEX}) == 9 and (DECIDED_INDEX in found or not decided_columns(db))
+    if DECIDED_INDEX not in found and not decided_columns(db):
+        found.add(DECIDED_INDEX)
+    return found
+
+
+def shaped(db):
+    """Whether everything a reader needs is there. The remaining marker only concerns copies in a watch's folders."""
+    return len(_parts(db) - {"held_copies_checked"}) == 9
+
+
+def ready(db):
+    return len(_parts(db)) == 10
 
 
 # Audit choices must not leak through their relative position, including at a page boundary.
@@ -317,30 +328,38 @@ def _connect(root):
     return closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=rw", uri=True, timeout=record_wait.seconds(root.parent.parent, 30)))
 
 
+def shape(db, root, stored=False):
+    """Bring one inspection file to the shape that this version reads. ``stored``: also correct its ledger entries.
+    Returns how many photos the checks of its stored inputs held, and what the ledger has to count again."""
+    from . import preview_repair
+
+    if not installed(db):
+        held = initialize(db, legacy_root=root)
+    else:
+        _index_reject_stop(db)
+        _index_handled(db)
+        index_decided(db)
+        held = _check_old_inputs(db, root) + _check_old_models(db, root) + _check_old_results(db, root)
+    db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+    return held, preview_repair.receipts(db, root, stored)
+
+
 def _upgrade(root):
     """Returns whether a watch's pass copies now wait to leave the pass folder, and whether this step held photos."""
-    from . import decision_records, field_evidence, live_copies, preview_repair
+    from . import decision_records, field_evidence, live_copies
 
     queued = 0
-    with _connect(root) as db, db:
+    with _connect(root) as db, decision_records.run_connection(db):
         directory = root.parent.parent
         records = directory / decision_records.FILE
         stored = records.is_file() and not records.is_symlink()
         if stored:
             decision_records.attach(db, directory)
-        db.execute("BEGIN IMMEDIATE")
+        decision_records.reserve_run(db, root)
         # This step holds photos itself when one of the checks of stored inputs has not been made yet.
         holds = not installed(db) or not inputs_checked(db) or not model_inputs_checked(db)
-        if not installed(db):
-            held = initialize(db, legacy_root=root)
-        else:
-            _index_reject_stop(db)
-            _index_handled(db)
-            index_decided(db)
-            held = _check_old_inputs(db, root) + _check_old_models(db, root) + _check_old_results(db, root)
-            holds |= bool(held)
-        db.execute("CREATE TABLE IF NOT EXISTS withdrawn_records(pid INTEGER PRIMARY KEY, body TEXT NOT NULL)")
-        affected = preview_repair.receipts(db, root, stored)
+        held, affected = shape(db, root, stored)
+        holds |= bool(held)
         if stored:
             rows = db.execute(f"""SELECT p.id,p.decision,e.details FROM photos p JOIN evidence e ON e.pid=p.id
                                   WHERE p.id IN ({INVALIDATED}) AND p.id NOT IN (SELECT pid FROM withdrawn_records)""")
@@ -374,6 +393,9 @@ def _upgrade(root):
 
 
 def ensure(root):
+    from . import read_form
+    if read_form.active():
+        return   # inspection.connection reads an older file from a repaired private copy
     with _connect(root) as db:
         if ready(db):
             return

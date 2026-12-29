@@ -37,6 +37,72 @@ CUDA를 선택할 때 두 번째 인자는 `cuda`입니다. 선택한 묶음에�
 
 브라우저에서 인증서가 승인된 주소를 열고 관리자 로그인, 프로젝트 생성, 사진 한 장 열기, 선택한 모델의 판정과 학습을 확인합니다. 시운전과 기존 데이터 검증은 [팀 서버 설치 안내](../deploy.md)를 따릅니다.
 
+### 이미 운영 중인 서비스 교체와 복귀
+
+일반 설치 계정의 사용자 서비스 예입니다. 기존 설치와 데이터, 풀어 놓은 묶음, 아직 없는 새 설치 경로, 보관 폴더를 각각 지정하십시오. 보관 폴더는 데이터와 두 설치 경로 밖에 두고 권한을 제한하십시오. 명령마다 성공을 확인하고 실패하면 다음 단계로 넘어가지 마십시오.
+
+1. 라인 입력과 실시간 검사, 학습을 끝내고 진행 중인 백업이 끝날 때까지 기다리십시오. 아래 경로와 시간대는 현장 값으로 바꾸십시오. 기존 설치에 있던 인증서와 키가 다른 경로에 있으면 따로 보관하고 등록할 때 그 경로를 쓰십시오.
+
+```bash
+old=/srv/vision/versions/OLD
+new=/srv/vision/versions/NEW
+bundle=/srv/vision/modu-vision
+keep=/srv/vision/before-update
+export MV_DATA=/srv/vision/team MV_TIMEZONE=Asia/Seoul
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/modu-team/env"
+umask 077
+mkdir "$keep"
+systemctl --user stop modu-team-backup.timer
+systemctl --user is-active modu-team-backup.service
+```
+
+2. 백업 서비스가 `inactive`이면 서버를 멈추고 자료를 보관하십시오. 외부 출력 폴더의 합격 사본은 백업에 포함되지 않으므로 따로 보관하십시오.
+
+```bash
+systemctl --user disable --now modu-team-backup.timer modu-team.service
+"$old/deploy/backup" "$keep/before.tar.gz"
+sha256sum "$keep/before.tar.gz" > "$keep/before.sha"
+cp -a "$config" "$MV_DATA/tls" "$keep/"
+mv "$units"/modu-team{.service,-backup.service,-backup.timer} "$keep/"
+systemctl --user daemon-reload
+```
+
+3. 같은 `MV_DATA`와 환경 파일을 사용해 새 경로에 설치하고 등록하십시오. 장치와 옵션, 주소·포트는 기존 등록값에 맞추십시오. 비밀번호를 새로 만들라는 안내가 나오면 멈추고 데이터 경로를 확인하십시오.
+
+```bash
+"$bundle/install" "$new" cpu
+cd "$new"
+deploy/install-service --host 0.0.0.0 --port 8443 --origin https://vision.factory:8443 \
+  --cert "$MV_DATA/tls/server.crt" --key "$MV_DATA/tls/server.key"
+systemctl --user is-active modu-team.service modu-team-backup.timer
+```
+
+4. 기존 계정으로 로그인해 운영 모델 번호와 놓친 불량 수, 최근 검사 사진·판정·사본, 통보와 백업 일정을 대조하십시오. 자동 합격 보류 사유를 확인하십시오. 이전 버전이 복사 위치를 기록하지 않은 합격 사본은 판정이 바뀌어도 서버가 옮기지 못합니다. 운영 현황에 나온 폴더와 직접 이름을 바꾼 폴더에서 해당 사본을 재검 폴더로 옮기고 부품을 다시 확인하십시오. 이상이 없으면 이전 설치를 운영 경로에서 빼고 라인 입력을 여십시오. 복귀 기간에는 실행 환경까지 보관하고 기간이 끝난 뒤에만 이전 설치를 삭제하십시오.
+
+```bash
+mv "$old" "$keep/retired"
+```
+
+**복귀할 때** 라인을 멈추고 새 불합격과 평가표를 별도로 남기십시오. 아래는 4단계까지 마쳤을 때의 예입니다. 이전 설치를 옮기지 않았다면 첫 번째 `mv`는 생략하십시오. 새 자료는 다른 곳에 보존하고 이전 설치의 복원 명령으로 교체 전 자료를 원래 경로에 되살립니다.
+
+```bash
+systemctl --user disable --now modu-team-backup.timer modu-team.service
+"$new/deploy/backup" "$keep/after.tar.gz"
+sha256sum -c "$keep/before.sha"
+mv "$keep/retired" "$old"
+mv "$MV_DATA" "$keep/after-data"
+"$old/deploy/restore" "$keep/before.tar.gz"
+mkdir -p "$MV_DATA/tls"
+cp -a "$keep/tls/." "$MV_DATA/tls/"
+cp -a "$keep/env" "$config"
+cp -a "$keep"/modu-team{.service,-backup.service,-backup.timer} "$units/"
+systemctl --user daemon-reload
+systemctl --user enable --now modu-team.service modu-team-backup.timer
+```
+
+다시 로그인해 판정 통보 주소와 도우미 키를 재등록하고 예약 백업을 확인하십시오. 교체 뒤에 남긴 불합격을 다시 반영하고 출력 폴더에서 해당 합격 사본을 치운 뒤 라인을 여십시오.
+
 ## 컨테이너 설치
 
 추출한 묶음의 루트에서 이미지를 만듭니다. 이 준비 호스트에서 Ubuntu 기반 이미지와 OS 패키지를 받습니다. 번들로부터 제품을 설치하는 BuildKit 단계에는 네트워크가 차단됩니다. 현장으로 옮길 때는 승인된 이미지의 tar와 SHA-256, Compose 파일, SBOM·고지를 함께 보냅니다. 현장에서는 `docker load -i`와 사전에 설치한 Docker Compose를 사용합니다. Compose 파일을 운영 디렉터리에 `compose.yaml`로 두고 그 경로에서 아래 명령을 실행합니다.

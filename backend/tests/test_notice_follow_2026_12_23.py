@@ -146,6 +146,13 @@ def objects(name):
     return happen
 
 
+def an_action_nobody_can_read(case):
+    """Damage of the file, which moves no mark."""
+    from backend.tests.test_secondcheck_undo_2026_12_24 import set_action
+
+    set_action(case.project, case.run, 1, 1, "{")
+
+
 def a_defect_was_missed(case):
     """``line`` lets the stored evaluation allow every pass; now it says that the model missed a defect."""
     case.monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=30, missed=1))
@@ -187,6 +194,7 @@ TABLE = {
     # A notice is made from the record of the ledger, which agrees with itself: the facts are the subject of
     # ``test_record_recovery_2026_12_23``.
     "ledger_agrees": [("the ledger says something else", OWN, objects("ledger_agrees"), False)],
+    "actions_read": [("an action in its history that nobody can read", PERSON, an_action_nobody_can_read, False)],
     "unlinked_reject": [
         ("a reject nobody can link to its photo", OWN, unlinked_reject, False),
         ("a reject nobody can link to its photo, a line answer", line_pass, unlinked_reject, False)],
@@ -797,43 +805,69 @@ def test_who_works_on_what_compares_nothing_again(reviewers, line, monkeypatch):
     with store.transaction(case.project) as state:
         state["reviewClaims"] = {}
         state["accessHistory"] = [dict(at="2026-01-01T00:00:00+00:00", event="opened")]
-    monkeypatch.setattr(notice_follow, "_differing", lambda directory, db, rows: pytest.fail("compared") if rows else {})
+    monkeypatch.setattr(notice_follow, "_differing", lambda directory, db, rows: pytest.fail("compared") if rows else ({}, set()))
     notice_follow.follow(case.receiver.directory)
     assert run_id(case.run) in case.record_id
 
 
 
 
-def test_three_model_passes_wait_for_orientation_at_upgrade(reviewers, line, monkeypatch, tmp_path):  # noqa: F811
-    from backend.api.v2 import evaluation_orientation as orientation, live_copies
+@contextmanager
+def orientation_check(case, monkeypatch):
+    """The check of photo orientations runs, and no evaluation of the operating model says anything until it has ended."""
     from threading import Event
 
-    case = photo(Case.automatic)(reviewers, line, monkeypatch)
-    announced(case)
-    many(case, 3)
-    forget(case)
-    directory = case.receiver.directory
-    target = tmp_path / "copies"
+    from backend.api.v2 import evaluation_orientation as orientation
+
+    free, entered, given = Event(), Event(), designation.pass_criterion
+
+    def pause(*_):
+        entered.set()
+        assert free.wait(60)
+
+    def criterion(*args, **known):
+        found = given(*args, **known)
+        return found if orientation.supposing() else dict(found, rule="held")
+
+    assert orientation.idle(60)
+    with monkeypatch.context() as patch:
+        patch.setattr(orientation, "check_project", pause)
+        orientation.schedule(case.project)
+        try:
+            assert entered.wait(20)
+            patch.setattr(designation, "pass_criterion", criterion)
+            yield
+        finally:
+            patch.setattr(designation, "pass_criterion", given)
+            free.set()
+            assert orientation.idle(60)
+
+
+def three_files(case, target):
+    from backend.api.v2 import live_copies
+
     passed = target / PASS
     passed.mkdir(parents=True)
     copies = [(n, f"{n}-part.png", f"part-{n}.png", PASS) for n in range(1, 4)]
-    with decision_records.connection(directory) as db:
+    with decision_records.connection(case.receiver.directory) as db:
         for _, name, *_ in copies:
             (passed / name).write_bytes(b"photo")
         place = target.stat()
         live_copies.plan(db, run_id(case.run), str(target), copies, snapshot="",
                           output=f"{place.st_dev}:{place.st_ino}")
         live_copies.published(db, run_id(case.run), "")
-    assert orientation.idle(60)
-    free, entered = Event(), Event()
-    def pause(*args):
-        entered.set()
-        assert free.wait(60)
-    monkeypatch.setattr(orientation, "check_project", pause)
-    orientation.schedule(case.project)
-    try:
-        assert entered.wait(20)
-        stand._STORED_EVALUATION_PASSES["on"] = False
+    return passed
+
+
+def test_three_model_passes_wait_for_orientation_at_upgrade(reviewers, line, monkeypatch, tmp_path):  # noqa: F811
+    from backend.api.v2 import live_copies
+
+    case = photo(Case.automatic)(reviewers, line, monkeypatch)
+    announced(case)
+    many(case, 3)
+    forget(case)
+    directory, passed = case.receiver.directory, three_files(case, tmp_path / "copies")
+    with orientation_check(case, monkeypatch):
         live_copies.starting(case.project)
         for _ in range(3):
             notice_follow.follow(directory)
@@ -841,12 +875,64 @@ def test_three_model_passes_wait_for_orientation_at_upgrade(reviewers, line, mon
         assert str(directory) in live_copies._starting
         assert len(list(passed.iterdir())) == 3
         assert not case.receiver.queued() and not numbers(case)
-    finally:
-        stand._STORED_EVALUATION_PASSES["on"] = True
-        free.set()
-        assert orientation.idle(60)
     drain(case)
     live_copies._compare_due(case.project)
     assert str(directory) not in live_copies._starting
     assert not numbers(case) and told(case) == [PASS]
     assert len(list(passed.iterdir())) == 3
+
+
+@pytest.mark.parametrize("another_reason", (False, True), ids=("only the check is open", "held by the watch as well"))
+def test_a_pass_that_ended_leaves_while_the_orientation_check_runs(another_reason, reviewers, line, monkeypatch, tmp_path):  # noqa: F811
+    """R460. What ended for another reason leaves with its notice at once. What only waits for the check stays, and no file
+    is moved because of the check and moved back after it."""
+    from backend.api.v2 import live_copies
+
+    case = photo(Case.automatic)(reviewers, line, monkeypatch)
+    before = announced(case)
+    many(case, 3)
+    three_files(case, tmp_path / "copies")
+    live_copies._compare_due(case.project)
+    moves, queue = [], live_copies._queue
+
+    def counted(db, copy, now, *args, **known):
+        done = queue(db, copy, now, *args, **known)
+        if done:
+            moves.append((copy["pid"], now.label))
+        return done
+
+    monkeypatch.setattr(live_copies, "_queue", counted)
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    out = [(1, REVIEW), (2, REVIEW), (3, REVIEW)] if another_reason else []
+    with orientation_check(case, monkeypatch):
+        drain(case)
+        live_copies._compare_due(case.project)
+        assert moves == [] and told(case, before) == []
+        if another_reason:
+            hold(case.project)
+        for _ in range(3):
+            live_copies._compare_due(case.project)
+        drain(case)
+        assert sorted(moves) == out and told(case, before) == [REVIEW] * another_reason
+    for _ in range(3):
+        live_copies._compare_due(case.project)
+    drain(case)
+    assert sorted(moves) == out and told(case, before) == [REVIEW] * another_reason
+
+
+def test_what_the_check_finds_ends_the_passes_after_it(reviewers, line, monkeypatch, tmp_path):  # noqa: F811
+    from backend.api.v2 import live_copies
+
+    case = photo(Case.automatic)(reviewers, line, monkeypatch)
+    before = announced(case)
+    many(case, 3)
+    three_files(case, tmp_path / "copies")
+    monkeypatch.setattr(notice_follow, "ROLL_SECONDS", 0)
+    with orientation_check(case, monkeypatch):
+        assert live_copies._compare_due(case.project) == 0
+        drain(case)
+    given = designation.pass_criterion   # it found turned photos: the evaluation allows no pass
+    monkeypatch.setattr(designation, "pass_criterion", lambda *args, **known: dict(given(*args, **known), rule="held"))
+    assert live_copies._compare_due(case.project) == 3
+    drain(case)
+    assert told(case, before) == [REVIEW]

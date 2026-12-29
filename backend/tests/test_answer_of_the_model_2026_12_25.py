@@ -82,7 +82,8 @@ def open_rule(plant):   # noqa: F811
     with decision_records.connection(plant.directory) as db:
         for number in range(97):
             item = dict(decisionId=f"!{number:03}", time=f"2026-12-01T00:00:00.{number:06}+00:00", modelId="model", reasons=[],
-                        photoHash=f"!{number:03}", overrideHistory=[dict(event="decision", at="2026-12-01T00:00:00+00:00", decision="NG")],
+                        photoHash=f"!{number:03}", overrideHistory=[dict(event="decision", pid=number, revision=1, previous=None, actor="first",
+                                              at="2026-12-01T00:00:00+00:00", decision="NG")],
                         humanVerdict="NG", runId="run", rowId=number,
                         fieldAssignment=field_evidence.assign(db, cfg, f"!{number:03}", f"part-{number}", "run", None, False, False))
             decision_records.save(db, item)
@@ -162,14 +163,14 @@ def test_a_confirmed_reject_of_the_model_is_a_catch_only_for_files_that_are_prov
 @pytest.mark.parametrize("change", CHANGES)
 def test_a_pass_that_the_files_took_back_is_a_miss_of_that_pass(plant, monkeypatch, change):   # noqa: F811
     """Automatic pass is open: the photo would have passed without anybody looking. A reject says what a reject of a pass that
-    went out says, and closes the pass. Where the files are not proven it is among the missed parts as well."""
+    went out says, and closes the pass. It is among the missed parts as well: every good answer that a person rejects is."""
     open_rule(plant)
     judging(monkeypatch, plant.project, GOOD["classification"], change)
     run = inspected(plant)
     given = stored(plant, run)["fieldAssignment"]
     assert (given["stream"], given["automaticPass"], given["passWithheld"]) == ("unsampled", False, True)
     assert photo(plant.manager, run)["reason"] == CHANGES[change]
-    assert after(plant, run, "NG") == gives(observedPassMiss=1, missed=int(change != SAME))
+    assert after(plant, run, "NG") == gives(observedPassMiss=1, missed=1)
 
 
 def test_the_control_without_a_change_counts_as_before(plant, monkeypatch):   # noqa: F811
@@ -241,7 +242,7 @@ def test_a_hold_after_the_draw_leaves_the_miss_of_the_pass(plant, monkeypatch): 
     assert photo(plant.manager, run)["reason"] == inspection.inspection_region.HIDDEN_REASON
     given = stored(plant, run)["fieldAssignment"]
     assert (given["stream"], given["automaticPass"], given["passWithheld"]) == ("unsampled", False, True)
-    assert after(plant, run, "NG") == gives(observedPassMiss=1)
+    assert after(plant, run, "NG") == gives(observedPassMiss=1, missed=1)
 
 
 # ---------------------------------------------------------------- a live inspection
@@ -296,7 +297,7 @@ def test_the_same_on_the_line(sender, monkeypatch, change, word):   # noqa: F811
     now = counted(project, record)
     unproven = int(change != SAME)
     assert {name: now[name] - before[name] for name in COUNTS} == (
-        gives(observedPassMiss=1, missed=unproven) if word == "NG" else gives(confirmedGood=1 - unproven))
+        gives(observedPassMiss=1, missed=1) if word == "NG" else gives(confirmedGood=1 - unproven))
 
 
 def in_a_folder(api, base):
@@ -319,7 +320,7 @@ def repeats_a_reject(api, base, project, monkeypatch, judge):
 
 def is_observed(project, identifier, reject):
     """The part was rejected without a look, because a person had rejected the same evidence. When a person rejects this record
-    too, the model has missed it: observed, and never in the number of the sample as well."""
+    too, the model has missed it: observed, and among the missed parts like every good answer that a person rejects."""
     record = recorded(project, dict(decisionId=identifier))
     given = record["fieldAssignment"]
     assert (record["verdict"], bool(record["carriedDecision"]), record["modelWouldPass"]) == ("불합격", True, True), record["reasons"]
@@ -327,7 +328,7 @@ def is_observed(project, identifier, reject):
     before = counted(project, record)
     reject().raise_for_status()
     now = counted(project, record)
-    assert {name: now[name] - before[name] for name in COUNTS} == gives(observedPassMiss=1)
+    assert {name: now[name] - before[name] for name in COUNTS} == gives(observedPassMiss=1, missed=1)
 
 
 @pytest.mark.usefixtures("opened_release")

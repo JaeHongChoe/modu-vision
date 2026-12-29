@@ -6,6 +6,8 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request
 
+from . import own_page
+
 
 DELETION_UNAVAILABLE = "삭제할 사진 목록을 확인할 수 없습니다. 사진과 이름표에서 대상을 다시 선택하십시오."
 
@@ -116,9 +118,8 @@ def checked_labels(history, name, photo_id, body):
     invalid = "사진과 변경할 이름표를 다시 확인하십시오."
     if not isinstance(body, dict):
         raise HTTPException(422, invalid)
-    if name == "patch_photo" and "groupKey" in body and set(body) <= {"groupKey", "revision"}:
-        # Only the anomaly route accepts a revision alongside a standalone grouping edit.
-        if set(body) == {"groupKey"}:
+    if name == "patch_photo" and "groupKey" in body and set(body) <= {"groupKey", "expectedGroupKey", "revision"}:
+        if "revision" not in body:
             return body
     # Only an explicit null clears a label. Adding a revision to an empty patch must never clear it.
     elif "label" not in body:
@@ -154,6 +155,38 @@ def checked_labels(history, name, photo_id, body):
     return {**body, "revisions": {pid: checked(pid, supplied.get(pid)) for pid in ids}}
 
 
+def bind_destination(body, settings):
+    """Freeze the good role from the human preview, never from provider arguments."""
+    from backend.api.v2 import store
+
+    body = dict(body)
+    body.pop("expectedNormal", None)
+    if isinstance(label := body.get("label"), str) and label:
+        body["expectedNormal"] = store.role_key(label.strip()) == store.role_key(settings.get("normalLabel") or "")
+    return body
+
+
+def changed_photos(name, args, chosen=None):
+    """The photos on the board that a change of photos or labels names. ``chosen``: what a selection picked."""
+    if name in ("patch_photo", "put_annotation", "delete_photo", "review_prelabel"):
+        return [args["photo_id"]]
+    if name in ("bulk_move", "delete_photos", "exclude_photos"):
+        return list(chosen or args["body"].get("ids") or ())
+    return []   # a restored photo is not on the board yet; the others name no photo
+
+
+def refuse_end_of_hold(core, user, name, args, chosen=None):
+    """No card for a change that ends a hold of the operating model (``pass_holds``)."""
+    from backend.api.v2 import pass_holds, store
+
+    scoped = Request({"type": "http", "app": core, "state": {"team_actor": user}})
+    project = core.state.context_registry.local_project(args["project_id"], scoped)
+    if not store.is_v2_project(Path(project["project_dir"])):
+        return
+    if (ends := pass_holds.ends_hold(project, name, args, chosen)) is not False:
+        raise own_page.model_hold(changed_photos(name, args, chosen), ends)
+
+
 def import_counts(raw):
     # Filenames and free-form diagnostics must stay local even for partial imports.
     receipt = raw.get("import")
@@ -174,7 +207,6 @@ def import_counts(raw):
 # Writes that can change the class of a photo or of a detection box. Each one waits for a human approval card that
 # shows how many photos change and from which class to which (owner decision, security cross-check XS-4).
 CLASS_CHANGES = ("patch_photo", "bulk_move", "put_annotation")
-MISSED_ON_PAGE = " 사진은 ‘사진과 이름표’ 화면에서 직접 확인하십시오."
 LABEL_REQUEST_DECISION = "이름표 확인 요청은 다른 사람이 사진을 직접 보고 화면에서 확정합니다. 도우미는 맡기와 맡기 해제만 할 수 있습니다."
 
 
@@ -265,8 +297,13 @@ def class_change_preview(core, user, name, args):
                     label_requests.refuse_missed_to_good(
                         project, state, photos, {ids[0]: dict(photos[ids[0]], boxes=[], reviewed=True)})
     except ApiV2Error as exc:
-        page = MISSED_ON_PAGE if exc.code == "label_confirmation_required" else ""
-        raise HTTPException(exc.status, exc.message + page) from None
+        if exc.code == "label_confirmation_required":
+            # No card, whatever reason the call brings (AD-15).
+            raise own_page.missed_defects(exc.message, ids, (exc.details or {}).get("photoIds", ids)) from None
+        raise HTTPException(exc.status, exc.message) from None
+    if name == "put_annotation" and (project["task"] != "detection" or len(photos) != 1):
+        from .prelabel_preview import UNFIT
+        raise HTTPException(422, UNFIT)
     if len(photos) != len(ids):
         raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
     # The card must describe the photos as the assistant read them; a newer save by someone else wins.
@@ -281,8 +318,22 @@ def class_change_preview(core, user, name, args):
         raise RevisionError("revision_conflict")
     changes, unchanged, moved = Counter(), 0, []
     if name == "put_annotation":
-        stored = {box.get("id"): box for box in photos[ids[0]].get("boxes", []) if isinstance(box, dict)}
-        saved = {box.id: box.model_dump(exclude_none=True) for box in parsed.boxes}
+        from copy import deepcopy
+        from backend.api.v2 import detection
+        from .prelabel_preview import UNFIT, drawing
+
+        # The editor can omit a rotation while keeping its envelope. Apply that rule here too.
+        photo = photos[ids[0]]
+        stored = {box["id"]: box for box in photo["boxes"]}
+        if not state.get("directionEnabled") and any(b.rotated and b.rotated.direction is not None for b in parsed.boxes):
+            raise HTTPException(422, UNFIT)
+        after = deepcopy(photo)
+        try:
+            detection.update(after, parsed, state.get("labels", []))
+        except ApiV2Error as exc:
+            raise HTTPException(exc.status, UNFIT if exc.code == "invalid_box" else exc.message) from None
+        saved = {box["id"]: box for box in after["boxes"]}
+        picture = drawing(after, after["boxes"], len(stored.keys() - saved.keys()))
         for box in stored.keys() | saved.keys():
             old, new = (stored.get(box) or {}).get("cls"), (saved.get(box) or {}).get("cls")
             if old != new:
@@ -312,6 +363,13 @@ def class_change_preview(core, user, name, args):
     if name == "put_annotation":
         summary["boxCount"] = len(parsed.boxes)
         summary["moved"] = sorted(moved, key=lambda row: (row["cls"] or "", json.dumps(row, sort_keys=True)))
+        return {"classChange": summary, "drawing": picture}
+    if name == "bulk_move":
+        # Which photos, as the card of a deletion says. A photo without a readable name is no photo to approve.
+        names = {pid: photos[pid].get("file") for pid in ids}
+        if any(not isinstance(file, str) or not file.strip() for file in names.values()):
+            raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
+        return {"classChange": summary, "ids": ids, "photoNames": names}
     return {"classChange": summary}
 
 

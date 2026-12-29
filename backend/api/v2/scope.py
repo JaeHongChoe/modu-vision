@@ -19,8 +19,10 @@ _PROJECT_ID = re.compile(r"^[0-9a-f]{8}$")
 
 
 def is_collection_path(path: str) -> bool:
-    """The project list/create path, which names no project and so must skip project resolution."""
-    return path in (COLLECTION, COLLECTION + "/")
+    """The project list and every other v2 path that names no project (home, server, capabilities). They must skip
+    project resolution: opening or creating a current project for them would be a change made by a read."""
+    return path in (COLLECTION, COLLECTION + "/") or (
+        path.startswith("/api/v2/") and not path.startswith(COLLECTION + "/"))
 
 
 def path_project_id(path: str) -> Optional[str]:

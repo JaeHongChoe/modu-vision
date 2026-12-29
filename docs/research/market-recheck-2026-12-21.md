@@ -1,35 +1,32 @@
+> 2026-12-23 [출처 대조](market-sources-check-2026-12-23.md)에 따라 본문과 표를 정정하고 원문을 확인하지 못한 항목을 구분했습니다. 수치와 제품 범위는 조사 당시 기준입니다.
+
 # 모두비전 시장 비교 재점검 · 2026년 12월 21일
+
+> **정정 · 2026년 12월 22일.** 이 문서의 등급 21개와 합계, 개발 순위를 바로잡았습니다. **유효한 합계는 앞섬 19, 동등 75, 부분 56, 없음 26입니다.** 12월 21일의 합계(28·80·42·26)와 12월 17일의 합계(35·83·28·30)는 인용하지 마십시오.
+>
+> - [첫 독립 검토](market-recheck-review-2026-12-22.md)가 5개(68, 77, 98, 170, 173번)를, [둘째 독립 검토](market-recheck-review-2-2026-12-22.md)가 16개(5, 21, 52, 56, 57, 59, 60, 66, 74, 76, 112, 113, 137, 152, 172, 174번)를 바로잡았습니다. 20개는 낮추고 98번 하나만 올렸습니다.
+> - 31, 34, 72번은 앞섬을 유지하고 비교 제품에 관한 설명을 고쳤습니다.
+> - 처음 매긴 등급은 7절에 취소선으로 남겼습니다. 앞섬은 공개 문서로 본 잠정 판단이며, 비교 제품에 그 기능이 없다는 뜻이 아닙니다.
 
 ## 1. 한 페이지 요약
 
 **내부 시범은 한 품목의 양품·불량 분류로 시작하고, 사람이 전량 확인하기를 권합니다.** 현장 자료에서 놓친 불량 수와 한 교대의 재검 소요 시간을 함께 확인하기 전에는 자동 출하나 인력 절감의 근거가 부족합니다. [12월 19일 구매자 평가](../rebuild/buyer-evaluation-2026-12-19.md)에서 한 분류 모델은 66장 중 64장을 맞혔지만, 별도 폴더 검사 51장 중 45장이 재검이었고 합격은 0장이었습니다.
 
-[12월 17일 원표](market-benchmark-claude-2026-12-17.md) `b553302d6` 이후 1,157개 커밋을 포함한 통합판 `8a7c9bd985a4598306d7fb6101728b6fd7d4d59d`을 대조했습니다. **상향 4개, 유지 158개, 하향 14개**입니다. 상향 중 3개는 새로 지원한 기능이며 1개는 종전 누락을 바로잡았습니다. 하향에는 기존 제약과 비교 근거를 다시 평가한 결과도 포함됩니다.
+[12월 17일 원표](market-benchmark-claude-2026-12-17.md) `b553302d6` 이후 1,157개 커밋을 포함한 통합판 `8a7c9bd985a4598306d7fb6101728b6fd7d4d59d`을 대조했습니다. 12월 21일 판은 상향 4개, 유지 158개, 하향 14개였고, 정정 뒤에는 **상향 4개, 유지 139개, 하향 33개**입니다. 상향 중 3개는 새로 지원한 기능이며 1개는 종전 누락을 바로잡았습니다. 하향에는 기존 제약과 비교 근거를 다시 평가한 결과도 포함됩니다.
 
-| 상태 | 12월 17일 | 12월 21일 | 증감 |
-|---|---:|---:|---:|
-| 앞섬 | 35 | 28 | −7 |
-| 동등 | 83 | 80 | −3 |
-| 부분 | 28 | 42 | +14 |
-| 없음 | 30 | 26 | −4 |
-| 합계 | 176 | 176 | 0 |
+| 상태 | 12월 17일 | 12월 21일(정정 전) | 12월 22일(정정 뒤) | 12월 17일 대비 |
+|---|---:|---:|---:|---:|
+| 앞섬 | 35 | ~~28~~ | **19** | −16 |
+| 동등 | 83 | ~~80~~ | **75** | −8 |
+| 부분 | 28 | ~~42~~ | **56** | +28 |
+| 없음 | 30 | 26 | **26** | −4 |
+| 합계 | 176 | 176 | 176 | 0 |
 
 - **부품 코드 판독(65번), MQTT 발행(134번), Windows 라인 PC 설치(166번)**가 추가됐습니다. 기존 하드웨어 트리거(135번)도 인정했습니다. 네 항목 모두 부분입니다. 점수 분포가 보류 기준을 넘으면 자동 합격을 보류하고, 연속 입력으로 다음 사진을 합격시키지 않도록 막습니다. 빠른 분류의 근거 그림, 승인 대상 대조, 서버 폴더 권한도 개선됐습니다. 이들 개선은 기존 등급에 포함됩니다.
 - **라인의 제약**은 명확합니다. 실제 검사 서버에서 모의 통신 8가지가 통과했지만 서버는 라인 사진을 한 번에 한 장만 판정합니다. 겹치면 즉시 재검입니다(121번, 동등 → 부분). Windows 라인 PC 절차가 생겼고 서버 운영체제는 미정입니다. 실물 구매와 외부 배포용 사용권 심사는 보류합니다.
-- 기존 권고 30건은 완료 3건, 일부 완료 13건, 미착수 14건입니다. **비교 제품 20개**의 공식 자료에서 12월 17일 뒤 등급을 바꿀 발표를 확인하지 못했습니다. 원표의 비교 제품 열은 유지합니다.
+- 기존 권고 30건은 완료 3건, 일부 완료 13건, 미착수 14건입니다. 12월 18~21일의 새 발표는 찾지 못했습니다. 이전 발표에서 빠뜨린 Neurocle의 문자 지시 기능을 28번에 반영하고 비교 근거를 바로잡았습니다.
 
-| 순위 | 다음 개발 과제 | 완료 조건 |
-|---:|---|---|
-| 1 | 감독 시범 전량 확인 고정 | 모델 교체·재시작 뒤에도 100% 확인 유지 |
-| 2 | 품목별 독립 평가표 | 놓친 불량·미확인·재검 부담을 분모와 함께 판정 |
-| 3 | 재검 인수인계 | 교대 시 미처리 사진과 원본 없는 부품까지 대조 |
-| 4 | 라인 처리 시간과 과부하 | 시간 초과·바쁨을 성공 처리량과 분리 |
-| 5 | Windows 라인 PC 설치 점검 | 설치부터 재시작·복구까지 한 번에 진단 |
-| 6 | 시운전 기록 조회 | 통신 방식별 성공·실패·미시험 구분 |
-| 7 | 부품별 최종 결과 대조 | 서버 판정과 PLC 응답 및 통보 차이 추적 |
-| 8 | 현장 사진 이상 시 재검 | 익숙하지 않은 입력 한 장도 보수적으로 처리 |
-| 9 | 오판정에서 이름표 검토 요청 | 원래 정답을 보존하고 다른 사람이 확인 |
-| 10 | 업데이트 전후 판정 대조 | 동일 사진에서 새로 생긴 합격 위험을 차단 |
+**다음 개발 과제는 총괄 담당자가 2026년 12월 22일에 정한 계획을 따릅니다.** 이번 주에 여덟 가지를 만들고, 목록에 없던 다섯 가지를 더했습니다. 과제와 조건은 [6절](#6-내부-사용-전-개발-순서와-병렬-작업-범위), 이유는 [둘째 독립 검토](market-recheck-review-2-2026-12-22.md) 3절과 4절에 있습니다. 12월 21일의 순위 10개는 6절 끝에 옮겨 두었으며 더는 쓰지 않습니다.
 
 ## 2. 무엇을 인정했는가
 
@@ -41,18 +38,20 @@
 - [제품 상태](../STATUS.md) 61–65행과 과업 조건에 따라 실물 PLC·카메라·MES, C# 클라이언트 빌드, 실제 도우미 공급자, 고객용 오프라인 묶음은 미확인으로 유지합니다. 현행 62행에는 .NET 8 빌드·Checks 기록 링크가 추가돼 있습니다. 이번에 해당 빌드를 확인하지 않았습니다.
 - 이번 조사는 정적 검토입니다. 시험·빌드·브라우저 실행, 화면 캡처, 개발 서버 접속을 하지 않았습니다. 아래 수치는 해당 문서에 기록된 판본의 결과이며, 통합판의 별도 검증 결과는 포함하지 않습니다.
 
-### 12월 17일보다 등급이 달라진 18개 항목
+### 12월 17일보다 등급이 달라진 37개 항목
 
-| 이전 → 현재 | 수 | 7절 행 번호 | 판단 근거 |
+12월 21일 판은 18개였습니다. 12월 22일 정정으로 20개가 새로 들어오고, 원래 등급인 앞섬으로 돌아간 98번이 빠졌습니다.
+
+| 이전 → 현재 | 수 | 12월 21일 판의 행 번호와 근거 | 12월 22일 정정으로 더한 행 번호 |
 |---|---:|---|---|
-| 없음 → 부분 | 4 | 65, 134, 135, 166 | 65·134·166번은 신규 지원입니다. 135번은 당시에도 하드웨어 트리거를 지원했습니다. |
-| 앞섬 → 동등 | 4 | 41, 98, 156, 157 | 경쟁 제품에도 대응 기능이 있고 우위를 입증할 근거가 부족했습니다. |
-| 앞섬 → 부분 | 3 | 136, 138, 176 | 실물·실제 공급자 미확인 또는 별도 설치라는 기존 제약을 반영했습니다. |
-| 동등 → 부분 | 7 | 15, 24, 35, 51, 62, 63, 121 | 121번은 단일 작업자 제한을 확인했고, 나머지는 원표가 과대평가한 동작 범위와 실험 결과를 반영했습니다. |
+| 없음 → 부분 | 4 | 65, 134, 135, 166. 65·134·166번은 신규 지원입니다. 135번은 당시에도 하드웨어 트리거를 지원했습니다. | 없음 |
+| 앞섬 → 동등 | 9 | 41, 156, 157(~~98~~). 경쟁 제품에도 대응 기능이 있고 우위를 입증할 근거가 부족했습니다. | 5, 21, 52, 172, 173, 174 |
+| 앞섬 → 부분 | 7 | 136, 138, 176. 실물·실제 공급자 미확인 또는 별도 설치라는 기존 제약을 반영했습니다. | 60, 74, 77, 113 |
+| 동등 → 부분 | 17 | 15, 24, 35, 51, 62, 63, 121. 121번은 단일 작업자 제한을 확인했고, 나머지는 원표가 과대평가한 동작 범위와 실험 결과를 반영했습니다. | 56, 57, 59, 66, 68, 76, 112, 137, 152, 170 |
 
-웹 화면과 설명서 양쪽에서 확인한 범위만 인정한 초판(`6d0417b3e`)과 비교하면 **30개**가 다릅니다(5, 12, 13, 44, 45, 60, 71, 94, 95, 124–131, 134, 135, 140, 164–170, 172–174번).
+12월 21일 판은 웹 화면과 설명서 양쪽에서 확인한 범위만 인정한 초판(`6d0417b3e`)과 **30개**가 달랐습니다(5, 12, 13, 44, 45, 60, 71, 94, 95, 124–131, 134, 135, 140, 164–170, 172–174번).
 
-172–174번은 원표와 같은 프로젝트 코드의 무상 이용·공개 범위로 평가했습니다. `LICENSE`는 기준일 이후 바뀌지 않았으며 `README.md:251`도 MIT 조건을 명시합니다. 원표에도 동글이 필요 없는 제품이나 가격을 공개한 제품은 있습니다. 세 항목의 앞섬은 원표와 같은 잠정 등급입니다. 외부 모델의 사용 조건과 지원 비용은 별도로 확인해야 합니다.
+172–174번은 원표와 같은 프로젝트 코드의 무상 이용·공개 범위로 평가했습니다. `LICENSE`는 기준일 이후 바뀌지 않았으며 `README.md:251`도 MIT 조건을 명시합니다. 원표에도 동글이 필요 없는 제품이나 가격을 공개한 제품은 있습니다. 12월 21일 판은 세 항목을 원표와 같은 앞섬으로 두었으나, 같은 조건을 갖춘 제품이 공식 문서로 확인되어 12월 22일에 모두 동등으로 바로잡았습니다. 외부 모델의 사용 조건과 지원 비용은 별도로 확인해야 합니다.
 
 ### 설명서 보완 목록
 
@@ -167,26 +166,51 @@ Windows 라인 PC의 PowerShell 설치가 서버 관리 작업을 대신하지 �
 
 ## 6. 내부 사용 전 개발 순서와 병렬 작업 범위
 
-S는 하루, M은 며칠, L은 1주 이상입니다. 개발 규모에 현장 자료 수집·승인 대기 시간은 넣지 않았습니다. 아래 경로는 작업 범위 제안입니다. 화면은 기존 색·간격·버튼을 유지하고 상태, 사유, 다음 조치 순으로 짧은 합니다체를 씁니다. 수치 미확인은 0과 구분합니다. 기존 모듈과 공개 구성 요소부터 활용하며 별도 가중치를 자동으로 받지 않습니다.
+**총괄 담당자의 2026년 12월 22일 계획입니다.** 12월 21일의 순위를 대신합니다. 과제마다 붙인 조건과 순서의 이유는 [둘째 독립 검토](market-recheck-review-2-2026-12-22.md) 3절과 4절에 있습니다. 구현이 끝났다는 뜻이 아니며, 진행 상태는 총괄 담당자가 알린 내용이고 이 문서에서 코드로 확인하지 않았습니다.
 
-| 묶음·순위 | 개발 내용과 완료 조건 | 영향받는 사람과 이유 | 규모 | 담당 화면·모듈 | 코드 외 조건 |
-|---|---|---|:---:|---|---|
-| A 1 | 감독 시범을 시작하면 기존 100% 표본 확인을 고정하고 재시작·모델 교체 뒤에도 유지합니다. 종료 시 책임자와 사유를 기록합니다. | 품질 책임자가 자동 합격 요건 충족 직후에도 전량 확인 약속을 지킬 수 있습니다. | M | 운영 기준 PassSettings, field_settings, auto-pass.md | 종료 권한 결정. 장비 불필요 |
-| A 2 | 모델·기준을 고정한 뒤 새 부품으로 판정표를 만듭니다. 불량 부품 중 합격 후보, 확인 전 건수, 총 재검 시간, 교대 처리 가능 건수를 함께 적습니다. 놓침 1건 또는 근거 부족이면 확대를 보류합니다. | 품질 담당자가 높은 전체 정확도에 가려진 위험과 인력 부담을 확인합니다. | M | ReportButton, reports, reports.md | 독립 정답·교대 자료, 재검 한도 결정 |
-| B 3 | 교대 시 맡은 사람·기한·미처리·사진 없는 라인 기록을 한 목록에서 대조하고 확인된 항목만 닫습니다. | 검사자는 다음 교대에 누락된 부품을 바로 찾습니다. | M | LinePending, ReviewClaim, field_reviews, inspector.md | 교대 기준 결정. 모의 기록으로 개발 |
-| C 4 | 접수부터 응답까지 중앙값·95백분위·최대, 바쁨·기한 초과·재시도와 실제 판정 수를 표시합니다. 단일 작업자를 유지하고 동시 입력을 재생합니다. | 라인 담당자가 빠른 재검 응답을 성공한 추론으로 세지 않습니다. | M | ModelTimingView, line_inference, limits.md | 현장 주기와 입력 간격 필요. 실물 없이 시작 |
-| D 5 | Windows에서 기존 점검 명령을 묶어 권한·인증서·서비스 시작·재시작·제거·원상복구 결과를 남깁니다. | 설치 담당자가 수동 설정 오류와 복구 실패를 인수 전에 찾습니다. | L | integrations/windows, Windows 설치 안내 | Windows 10/11 x64 시험 환경. 서버 운영체제 결정과 독립 |
-| D 6 | 시운전 기록의 통신 방식·버전·응답 대조·미시험 항목을 웹에 읽기 전용으로 표시합니다. 시운전 중에는 운영과 명확히 구별합니다. | 입회자는 모의 통과와 실물 확인을 혼동하지 않습니다. | M | OperationOverview, line_commissioning, commissioning.md | 8개 모의 기록과 오배선 기록 활용. 실물 보류 |
-| E 7 | 부품 번호별로 서버 판정·PLC 기록값·통보 확인 시각을 대조합니다. 번호 없음·불일치·지연이면 별도 확인으로 남깁니다. | 추적 담당자가 서버 합격과 실제 라인 재검이 갈린 부품을 찾습니다. | L | DecisionsPanel, decision_records, integrations/gateway, line-connection.md | 모의 수신기로 시작. 실제 수신 확인 기준은 현장 결정 |
-| F 8 | 사진 한 장의 밝기·선명도·특징 이탈을 확인해 기준 밖이거나 측정에 실패하면 합격 후보를 재검합니다. 기존 불합격은 유지합니다. | 검사자는 최근 100장이 쌓이기 전의 촬영 오류에도 대응합니다. | L | DriftWatch, drift_measures, 신규 사진별 검사 모듈, drift-watch.md | OpenCV 통계부터 사용. 품목별 정상·이탈 표본 필요 |
-| B 9 | 오판정에서 바로 다른 사람에게 확인을 맡기고 원래 이름표와 수정 이유를 보존합니다. 재평가는 별도 결과로 남깁니다. | 이름표 담당자가 모델 오류를 정답 수정으로 덮는 일을 줄입니다. | M | DetectionMistakeGrid, ReviewAssignment, label_quality, labelling-guide.md | 별도 장비·결정 불필요 |
-| G 10 | 업그레이드 전후 동일 자료로 판정·보류·사유를 대조합니다. 불합격·재검이 합격으로 바뀌거나 비교가 빠지면 전환을 막습니다. | 관리자가 이력 복구만으로 발견할 수 없는 판정 변화를 찾습니다. | L | BackupCard, deploy/upgrade, 신규 판정 비교 도구, references.md | 이전 판본·고정 사진과 복구용 사본 필요 |
+### 이번 주에 만드는 여덟 가지
 
-A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호순으로 진행합니다. 1번은 `auto-pass.md:207`의 기존 100% 설정에 시범 기간 고정과 종료 절차를 추가합니다. 3번과 7번은 조회와 대조를 분리합니다. 4번과 8번은 측정과 판정 코드를 분리하고 판정 연결은 통합 때 확인합니다. 공통 라우터·문구 색인·API 생성물·설명서 목차는 개별 작업에서 중복 수정하지 않고 통합 담당자가 한 번에 반영하는 구성을 권합니다.
+| 과제 | 조건 | 관련 항목 |
+|---|---|---|
+| (가) 필요한 라인 사진 보관 | 재검 사진뿐 아니라 합격 사진도 짧은 기간 보관합니다(계획에 반영). 둘째 검토는 불합격, 시간 초과, 바쁨으로 끝난 사진도 넣고, 보관 기한과 용량 상한을 두며, 저장하지 못한 사진 수를 화면에 보이도록 조건을 붙였습니다. | 68, 112, 113, 152 |
+| (나) 응답 시간과 기한 있는 대기 | 대기는 부품 기한(기본 7초)보다 먼저 끝나야 합니다. 늦은 합격을 다음 부품에 쓰지 않습니다. 라인 키마다 분당 120회인 한도도 함께 봅니다. | 121 |
+| (다) 재검 수의 뜻 통일과 자동 합격 진척 | 가장 먼저 합니다. 모든 화면이 같은 정의로 셉니다. | 12월 19일 구매자 평가 |
+| (라) 품목별 평가표 | 새 지표를 만들지 않고 (다)의 수를 그대로 읽습니다. | 12월 19일 구매자 평가 |
+| (마) 이름표 확인 | 놓친 불량의 이름표를 양품으로 바꾸려면 사유와 다른 사람의 확인이 필요합니다. 이전 평가는 별도 결과로 남깁니다. 둘째 검토는 편의 기능으로 보고 뺄 후보로 꼽았으나, 정답을 지키는 규칙으로 좁혀 유지했습니다. | 5절 18번 |
+| (바) 첫날 단순화 | 양품 사진만으로 시작하는 길은 선택 엔진이 설치된 서버에서만 보입니다. 합격 후보는 항상 사람이 확인한다고 먼저 알립니다. | 59 |
+| (사) 웹에서 하는 일상 서버 관리 | 상태 확인과 백업으로 좁힙니다. 웹 프로세스에 복원과 업그레이드 권한을 주지 않습니다. | 168, 170 |
+| (아) 업그레이드 전후 판정 비교와 자동 복귀 | 코드와 데이터를 함께 되돌립니다. 비교는 라인 입력을 다시 열기 전에 끝냅니다. | 170 |
+
+### 목록에 없던 다섯 가지
+
+| 순서 | 과제 | 상태(2026-12-22) | 관련 항목 |
+|---:|---|---|---|
+| 1 | 낯선 사진 한 장을 바로 재검으로 보내기 | 설계 검토로 시작 | 67 |
+| 2 | 부품 위치와 검사 영역 맞추기. 부품과 `가리고 검사하지 않음` 영역의 위치가 맞지 않는 사진을 재검으로 보내는 일부터 합니다. | 시작 | 147 |
+| 3 | 여러 장을 찍는 부품의 종합 판정. 한 면이라도 빠지면 재검입니다. | 시작 전 | 원표에 없음 |
+| 4 | PLC의 품종 신호로 검사 바꾸기. 등록되지 않은 번호는 재검입니다. | 시작 전 | 118 |
+| 5 | 실물 PLC 한 기종의 입회 시운전 기록 | 실물 구매 보류. 보류가 풀리면 첫째로 올립니다. | 127–131 |
+
+### 대체된 12월 21일의 순위
+
+아래 순위는 기록으로만 남깁니다. 1번과 6번을 뺀 이유는 [첫 독립 검토](market-recheck-review-2026-12-22.md) 3.3절에 있습니다. 당시의 완료 조건과 파일 배정은 커밋 `31a72ada5`의 이 문서에서 볼 수 있습니다.
+
+| 이전 순위 | 과제 | 12월 22일 계획에서의 자리 |
+|---:|---|---|
+| 1 | 감독 시범 전량 확인 고정 | 제외. 표본 확인 비율 100%가 이미 저장되고 유지됩니다. |
+| 2 | 품목별 독립 평가표 | (라) |
+| 3 | 재검 인수인계 | 계획에 없음 |
+| 4 | 라인 처리 시간과 과부하 | (나) |
+| 5 | Windows 라인 PC 설치 점검 | 계획에 없음 |
+| 6 | 시운전 기록 조회 | 제외. 라인 PC에서 인쇄용 기록을 이미 만듭니다. |
+| 7 | 부품별 최종 결과 대조 | 계획에 없음 |
+| 8 | 현장 사진 이상 시 재검 | 목록에 없던 과제 1번 |
+| 9 | 오판정에서 이름표 검토 요청 | (마). 범위를 바꿨습니다. |
+| 10 | 업데이트 전후 판정 대조 | (아) |
 
 ## 7. 전체 176개 항목 재판정
 
-각 행은 [원표 2장](market-benchmark-claude-2026-12-17.md)의 같은 번호에 결합합니다. 20개 비교 열과 각주는 원표 그대로이며 여기에는 우리 열과 근거만 표시합니다. 경로를 생략한 설명서 파일은 `docs/manual/` 아래에 있습니다. 외부 실행 항목은 해당 프로그램이나 배포 문서로 연결합니다. 줄 번호는 1절의 통합판 기준입니다. 원표와 같은 기능명을 유지했습니다. 굵은 판정은 변경된 항목입니다.
+각 행은 [원표 2장](market-benchmark-claude-2026-12-17.md)의 같은 번호에 결합합니다. 20개 비교 열과 각주는 원표 그대로이며 여기에는 우리 열과 근거만 표시합니다. 경로를 생략한 설명서 파일은 `docs/manual/` 아래에 있습니다. 외부 실행 항목은 해당 프로그램이나 배포 문서로 연결합니다. 줄 번호는 1절의 통합판 기준입니다. 원표와 같은 기능명을 유지했습니다. 굵은 판정은 변경된 항목입니다. 취소선은 12월 21일에 매긴 등급이고 화살표 뒤가 12월 22일에 바로잡은 등급입니다. ‘첫 검토’는 [첫 독립 검토](market-recheck-review-2026-12-22.md), ‘둘째 검토’는 [둘째 독립 검토](market-recheck-review-2-2026-12-22.md)이며 근거 파일과 공급사 주소는 그 문서에 있습니다.
 
 ### 7.1 데이터 수집·관리 (1–17)
 
@@ -196,7 +220,7 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 2 | COCO 라벨 가져오기 | 동등 | 동등 | `web/src/screens/data/LabelExchange.tsx:66` · `quality.md:167` 3절 | COCO 자료를 미리 봅니다. |
 | 3 | YOLO·Pascal VOC·LabelMe 가져오기와 클래스 대응 미리보기 | 동등 | 동등 | `web/src/screens/data/LabelExchange.tsx:66` · `quality.md:167` 3절 | 형식과 불량 종류 대응을 확인한 뒤 적용합니다. |
 | 4 | 폴더 이름으로 분류 라벨 붙이기 | 동등 | 동등 | `web/src/screens/data/ClassificationBoard.tsx:206` · `quality.md:34` 3절 | 폴더별 이름표를 정리합니다. |
-| 5 | 라벨 내보내기(COCO, YOLO, YOLO-OBB, DOTA, LabelMe) | 앞섬 | 앞섬 | `web/src/screens/data/LabelExchange.tsx:849` · `web/src/domain/exchange.ts:84–85` · `quality.md:184` | 위치 검출에서 다섯 형식을 선택할 수 있으며 그 밖의 내보내기 대상은 COCO와 YOLO입니다. |
+| 5 | 라벨 내보내기(COCO, YOLO, YOLO-OBB, DOTA, LabelMe) | 앞섬 | ~~앞섬~~ → **동등** | `web/src/screens/data/LabelExchange.tsx:849` · `web/src/domain/exchange.ts:84–85` · `quality.md:184` | 위치 검출에서 다섯 형식을 선택할 수 있으며 그 밖의 내보내기 대상은 COCO와 YOLO입니다. **정정 2026-12-22(둘째 검토 2.1절):** Roboflow도 여러 형식으로 내보냅니다. 형식 목록의 차이는 더 엄격한 절차가 아닙니다. |
 | 6 | 중복 사진 찾기 | 동등 | 동등 | `web/src/screens/data/DuplicatePairs.tsx:15` · `quality.md:36` 3절 | 중복 쌍과 이름표 충돌을 대조합니다. |
 | 7 | 손상 파일의 사유 표시 | 앞섬 | 앞섬 | `web/src/messages.ts:1021` · `quality.md:35` 3절 | 손상·형식·용량 등 파일별 제외 사유를 읽습니다. |
 | 8 | 태그·LOT·카메라·날짜 필터 | 동등 | 동등 | `web/src/screens/data/OrganizeBar.tsx:202` · `data-organize.md:33` 1절 | 촬영 정보 누락도 찾습니다. |
@@ -217,27 +241,27 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 18 | 박스 편집 | 동등 | 동등 | `web/src/screens/data/DetectionEditor.tsx:90` · `quality.md:49` 3절 | 위치와 크기를 편집합니다. |
 | 19 | 회전 박스 편집 | 동등 | 동등 | `web/src/screens/data/RotatedControls.tsx:33` · `quality.md:67` 3절 | 회전과 머리 방향을 표시합니다. |
 | 20 | 마스크(붓)·다각형 편집 | 동등 | 동등 | `web/src/screens/data/SegmentationEditor.tsx:85` · `quality.md:111` 3절 | 브러시와 꼭짓점으로 영역을 편집합니다. |
-| 21 | 3200% 확대와 픽셀 RGB 값 읽기 | 앞섬 | 앞섬 | `web/src/components/ZoomStage.tsx:134` · `inspector.md:88` 2절 | 원본 좌표와 색 값을 확인하며 확대 한도는 quality.md:52에 나옵니다. |
+| 21 | 3200% 확대와 픽셀 RGB 값 읽기 | 앞섬 | ~~앞섬~~ → **동등** | `web/src/components/ZoomStage.tsx:134` · `inspector.md:88` 2절 | 원본 좌표와 색 값을 확인하며 확대 한도는 quality.md:52에 나옵니다. **정정 2026-12-22(둘째 검토 2.1절):** MVTec HDevelop의 확대 창도 좌표와 채널별 값을 표시합니다. |
 | 22 | 라벨 중 밝기·대비 보기 조정 | 동등 | 동등 | `web/src/components/ZoomStage.tsx:642` · `quality.md:61` 3절 | 표시만 바꿉니다. |
 | 23 | 실행 취소·다시 실행(50단계) | 동등 | 동등 | `web/src/screens/data/EditorFrame.tsx:64` · `quality.md:80` 3절 | 사진별 최근 50단계를 기억합니다. |
 | 24 | 유사 영역 찾기(한 개 표시 → 비슷한 곳 제안) | 동등 | **부분** | `web/src/screens/data/LabelDrafts.tsx:260` · `limits.md:18` 2절 | 반복 무늬에 한정되며 비공개 데이터 B에서 다른 사진의 불량을 찾은 비율이 6% 이하였습니다. |
 | 25 | 클릭·박스로 윤곽 만들기(SAM 계열) | 부분 | 부분 | `web/src/screens/data/LabelDrafts.tsx:84` · `quality.md:153` 3절 | SAM은 별도 설치하며 없으면 GrabCut을 씁니다. |
 | 26 | 학습한 검출 모델로 사전 라벨 | 동등 | 동등 | `web/src/screens/prelabel/PrelabelPanel.tsx:22` · `quality.md:200` 3절 | 저장한 검출 모델로 제안하고 사람이 검수합니다. |
 | 27 | 사전 라벨 품질 관문(자체 시험·오검출 한도) | 앞섬 | 앞섬 | `web/src/screens/data/LabelDrafts.tsx:84` · `quality.md:147` 3절 | 초안 자체 시험과 사전 박스의 사진당 오검출 선택(quality.md:201)을 따로 제공합니다. |
-| 28 | 문자 프롬프트·영상 언어 모델로 학습 없이 라벨 | 없음 | 없음 | `web/src/screens/data/LabelDrafts.tsx:84` · `quality.md:145` 3절 | 유사 영역과 윤곽 제안에 문자 지시 기반 검출은 없습니다. |
+| 28 | 문자 프롬프트·영상 언어 모델로 학습 없이 라벨 | 없음 | 없음 | `web/src/screens/data/LabelDrafts.tsx:84` · `quality.md:145` 3절 | 이 제품에는 문자 지시 기반 검출이 없습니다. Neurocle은 2026-11-11 Neuro-T·Neuro-R 5.0의 VLM 기반 Prompt Labeler를 발표했습니다. ([근거 1](https://www.neuro-cle.com/en/resource/newsroom/neuro-t-neuro-r-5-0-launch), 2026-12-23) |
 | 29 | 합성 불량 만들기 | 부분 | 부분 | `web/src/screens/data/SyntheticPanel.tsx:23` · `quality.md:215` 3절 | 합성 실험을 열 수 있으나 실제 사진으로 평가해야 합니다. |
 | 30 | 라벨할 사진 우선순위(불확실성·불일치·새로움) | 동등 | 동등 | `web/src/screens/data/useLabelOrder.tsx:36` · `data-organize.md:11` 1절 | 추천 순서를 켭니다. 분류와 위치 검출에 적용합니다. |
-| 31 | 두 사람 독립(가림) 라벨과 클래스별 일치 점수 | 앞섬 | 앞섬 | `web/src/screens/access/SecondLabel.tsx:34` · `labelling-guide.md:66` 4절 | 먼저 표시한 내용을 가리고 제출 뒤 종류별로 대조합니다. |
+| 31 | 두 사람 독립(가림) 라벨과 클래스별 일치 점수 | 앞섬 | 앞섬 | `web/src/screens/access/SecondLabel.tsx:34` · `labelling-guide.md:66` 4절 | LandingLens도 배정할 때 기존 이름표를 숨길 수 있고 2~3명의 일치도를 계산합니다. 분류까지 일치도를 계산하는 점을 차이로 봅니다. ([근거 1](https://landinglens.docs.landing.ai/agreement-based-labeling), 2026-12-23) |
 | 32 | 라벨 검토(승인·반려) | 동등 | 동등 | `web/src/screens/access/ReviewAssignment.tsx:30` · `labelling-guide.md:70` 4절 | 동의하거나 사유를 남겨 반려합니다. |
 | 33 | 라벨 작업 배정과 오늘 할 일 | 동등 | 동등 | `web/src/screens/access/TodayQueue.tsx:69` · `labelling-guide.md:64` 4절 | 다른 사람에게 배정한 확인 작업이 오늘에 보입니다. |
-| 34 | 불량 정의서(버전·기준 사진·변경 이력) | 앞섬 | 앞섬 | `web/src/screens/access/DefectBook.tsx:28` · `labelling-guide.md:21` 1절 | 종류별 기준과 기준 사진을 관리합니다. |
+| 34 | 불량 정의서(버전·기준 사진·변경 이력) | 앞섬 | 앞섬 | `web/src/screens/access/DefectBook.tsx:28` · `labelling-guide.md:21` 1절 | 종류별 기준과 기준 사진을 관리합니다. **비교 칸 정정(2026-12-22, 둘째 검토 2.3절):** LandingLens에도 종류별 설명과 예시 사진을 두는 Label Book이 있습니다. 해당 문서에는 판 번호와 변경 이력이 없어 앞섬을 유지합니다. |
 | 35 | 의심 라벨 찾기(라벨 품질 점검) | 동등 | **부분** | `web/src/screens/access/LabelQuality.tsx:124` · `labelling-guide.md:98` 4절 | 두 표시의 기준 미달과 중복 충돌은 찾지만 전체 사진에서 잘못된 이름표를 자동 선별하는 절차는 확인되지 않습니다. |
 | 36 | 사람별 작업량 | 동등 | 동등 | `web/src/screens/access/LabelQuality.tsx:377` · `labelling-guide.md:100` 4절 | 기간별 작업량을 봅니다. |
 | 37 | 동영상 라벨 | 없음 | 없음 | `web/src/screens/data/DataScreen.tsx:59` · `quality.md:30` 3절 | 사진 단위만 확인했습니다. |
 | 38 | 키포인트(점) 라벨 | 없음 | 없음 | `web/src/screens/data/DetectionEditor.tsx:90` · `quality.md:49` 3절 | 박스와 독립된 점 이름표는 없습니다. |
 | 39 | 촬영 중 바로 라벨(카메라 화면) | 없음 | 없음 | `web/src/screens/data/DataScreen.tsx:59` · `line-connection.md:186` 3절 | 수집과 이름표 편집이 분리됩니다. |
 | 40 | 라벨 형식 변환(박스→다각형 등) | 부분 | 부분 | `web/src/screens/data/LabelDrafts.tsx:84` · `quality.md:146` 3절 | 박스로 영역을 시작하는 범위입니다. |
-| 41 | 라벨 기준 안내서(촬영·라벨 규칙 문서) | 앞섬 | **동등** | `web/src/messages.help.ts:19` · `labelling-guide.md:35` 2절 | 촬영·이름표 지침을 제공하지만 원표의 Roboflow도 문서가 확인되어 더 엄격하다고 볼 비교 근거가 부족합니다. |
+| 41 | 라벨 기준 안내서(촬영·라벨 규칙 문서) | 앞섬 | **동등** | `web/src/messages.help.ts:19` · `labelling-guide.md:35` 2절 | 원표에서 지침이 확인된 열은 Overview.ai입니다. LandingLens에도 촬영 지침이 있습니다. ([근거 1](https://docs.overview.ai/docs/guides/ov80i/train-ai/) · [근거 2](https://landinglens.docs.landing.ai/image-best-practices.md), 2026-12-23) |
 
 ### 7.3 학습 (42–72)
 
@@ -253,37 +277,37 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 49 | 실패 사유를 사람 말로 안내 | 동등 | 동등 | `web/src/screens/train/StartChecks.tsx:6` · `quality.md:429` 4절 | 준비 실패에 따른 조치를 안내합니다. |
 | 50 | 학습 전 데이터 점검 | 동등 | 동등 | `web/src/screens/train/PendingLabelChecks.tsx:6` · `quality.md:430` 4절 | 이름표 충돌과 미확인을 점검합니다. |
 | 51 | 이전 모델에서 이어 학습 | 동등 | **부분** | `web/src/screens/train/SettingsView.tsx:385` · `quality.md:421` 4절 | 기본으로 선택될 수 있는 빠른 분류는 이어 학습을 지원하지 않습니다. |
-| 52 | GPU 공유와 서버 학습 대기열 | 앞섬 | 앞섬 | `web/src/screens/admin/GpuPanel.tsx:244` · `administrator.md:819` 8절 | 장치별로 작업을 나누고 예약·대기 상태를 표시합니다. |
+| 52 | GPU 공유와 서버 학습 대기열 | 앞섬 | ~~앞섬~~ → **동등** | `web/src/screens/admin/GpuPanel.tsx:244` · `administrator.md:819` 8절 | 장치별로 작업을 나누고 예약·대기 상태를 표시합니다. **정정 2026-12-22(둘째 검토 2.1절):** Intel Geti도 학습 대기, 동시 학습 수, 작업별 GPU 선택을 지원합니다. |
 | 53 | GPU 없이(CPU) 학습 | 부분 | 부분 | `web/src/screens/admin/GpuPanel.tsx:45` · `administrator.md:829` 8절 | CPU 모드에서 GPU 설정은 적용하지 않습니다. |
 | 54 | 사전 학습 가중치 해시 검증·관리자 등록·자동 내려받기 금지 | 앞섬 | 앞섬 | `web/src/screens/admin/PretrainedPanel.tsx:32` · `administrator.md:785` 8절 | 승인 대상 해시와 설치 근거를 확인합니다. |
 | 55 | 분류 | 동등 | 동등 | `web/src/screens/TrainScreen.tsx:83` · `quality.md:421` 4절 | 양불과 여러 종류를 분류합니다. |
-| 56 | 객체 검출 | 동등 | 동등 | `web/src/screens/result/DetectionMistakeGrid.tsx:23` · `quality.md:426` 4절 | 승인된 파일을 사용한 검출을 구분합니다. |
-| 57 | 의미 분할 | 동등 | 동등 | `web/src/screens/result/SegmentationReview.tsx:68` · `quality.md:426` 4절 | 마스크 기반 영역을 학습합니다. |
+| 56 | 객체 검출 | 동등 | ~~동등~~ → **부분** | `web/src/screens/result/DetectionMistakeGrid.tsx:23` · `quality.md:426` 4절 | 승인된 파일을 사용한 검출을 구분합니다. **정정 2026-12-22(둘째 검토 2.1절):** 관리자가 승인 파일을 따로 등록해야 운영 모델로 지정할 수 있습니다. 여러 종류이거나 큰 사진의 작은 불량에서는 500장 학습 뒤에도 불량 사진의 8~17%가 합격했습니다. |
+| 57 | 의미 분할 | 동등 | ~~동등~~ → **부분** | `web/src/screens/result/SegmentationReview.tsx:68` · `quality.md:426` 4절 | 마스크 기반 영역을 학습합니다. **정정 2026-12-22(둘째 검토 2.1절):** 56번과 같은 등록 조건이 있고, 균열을 모두 놓친 시험이 있습니다. |
 | 58 | 인스턴스 분할 | 없음 | 없음 | `web/src/screens/data/SegmentationEditor.tsx:85` · `quality.md:111` 3절 | 같은 종류의 개체마다 별도 마스크 번호를 주지 않습니다. |
-| 59 | 양품만으로 이상 탐지 | 동등 | 동등 | `web/src/screens/result/AnomalyReview.tsx:58` · `limits.md:20` 2절 | 양품 기반 이상 위치를 찾습니다. 현장 합격 허용과 구분합니다. |
-| 60 | 이상 탐지 알고리즘 여러 개 선택(PatchCore, PaDiM, FastFlow, STFPM, RD, Dinomaly) | 앞섬 | 앞섬 | `web/src/screens/train/SettingsView.tsx:149,587` · `backend/api/v2/training_options.py:215–229` · `backend/engine/anomalib_recipes.py:38–46` · `quality.md:425` 4절 | 선택 엔진에서 PatchCore 외에 PaDiM·FastFlow·STFPM·RD·Dinomaly를 제공합니다. 학습 가능 여부는 설치한 파일에 따라 달라집니다. |
+| 59 | 양품만으로 이상 탐지 | 동등 | ~~동등~~ → **부분** | `web/src/screens/result/AnomalyReview.tsx:58` · `limits.md:20` 2절 | 양품 기반 이상 위치를 찾습니다. 현장 합격 허용과 구분합니다. **정정 2026-12-22(둘째 검토 2.1절):** 실험용이며 선택 엔진을 따로 설치해야 합니다. 합격 후보는 언제나 사람이 확인합니다. |
+| 60 | 이상 탐지 알고리즘 여러 개 선택(PatchCore, PaDiM, FastFlow, STFPM, RD, Dinomaly) | 앞섬 | ~~앞섬~~ → **부분** | `web/src/screens/train/SettingsView.tsx:149,587` · `backend/api/v2/training_options.py:215–229` · `backend/engine/anomalib_recipes.py:38–46` · `quality.md:425` 4절 | 선택 엔진에서 PatchCore 외에 PaDiM·FastFlow·STFPM·RD·Dinomaly를 제공합니다. 학습 가능 여부는 설치한 파일에 따라 달라집니다. **정정 2026-12-22(둘째 검토 2.1절):** 59번의 선택 엔진과 방법별 가중치 파일이 있어야 학습할 수 있습니다. |
 | 61 | 논리적 이상(배치·구성 이상) 탐지 | 없음 | 없음 | `web/src/screens/result/AnomalyReview.tsx:58` · `limits.md:20` 2절 | 전역 조립 관계를 검증하는 전용 과제를 찾지 못했습니다. |
 | 62 | 패치 분류 | 동등 | **부분** | `web/src/screens/result/PatchReview.tsx:38` · `limits.md:21` 2절 | 원본 패치는 실험용이며 위치 근거와 처리 시간 제약으로 사람이 확인합니다. |
 | 63 | 회전 박스 검출 | 동등 | **부분** | `web/src/screens/result/OrientedViews.tsx:21` · `limits.md:23` 2절 | 회전 검출은 실험용이며 실제 방향 검증과 임의 방향 정렬이 남았습니다. |
 | 64 | 문자 읽기(OCR) | 부분 | 부분 | `web/src/messages.reading.ts:203–234` · `quality.md:133` 3절 · `limits.md:22` 2절 | 고정 영역 모바일 리더의 추가 학습은 별도 설치가 필요하며 내부 시험에서 두 판독기 모두 전량 재검했습니다. |
 | 65 | 바코드·2D 코드 읽기 | 없음 | **부분** | `web/src/screens/admin/DecisionsPanel.tsx:454` · `integrations/collector/part_code.py:48` · `line-connection.md:228–240` 3절 | DataMatrix·QR·Code 128을 읽고 부품 번호로 추적합니다. 합성 사진과 모의 수집으로 확인했으며 실물 판독은 미확인입니다. |
-| 66 | 사진 복원(초해상·잡음 제거) | 동등 | 동등 | `web/src/screens/enhancement/RestorationResults.tsx:86` · `quality.md:478` 4절 | 원본과 복원 결과를 비교합니다. 검사 성능 개선은 미확인입니다. |
+| 66 | 사진 복원(초해상·잡음 제거) | 동등 | ~~동등~~ → **부분** | `web/src/screens/enhancement/RestorationResults.tsx:86` · `quality.md:478` 4절 | 원본과 복원 결과를 비교합니다. 검사 성능 개선은 미확인입니다. **정정 2026-12-22(둘째 검토 2.1절):** 실험용이며 별도 설치가 필요합니다. |
 | 67 | 분포 밖(처음 보는 종류) 사진 경고 | 부분 | 부분 | `web/src/messages.ts:2878` · `limits.md:20` 2절 | 이상 영역의 촬영 이상 의심은 사진 단위지만 모든 모델의 새로운 종류를 판별하지는 않습니다. |
-| 68 | 현장 사진으로 재학습(사람 확인 후) | 동등 | 동등 | `web/src/screens/field/CandidateReview.tsx:166` · `administrator.md:336` 3절 | 확인한 사진을 후보로 나눕니다. |
+| 68 | 현장 사진으로 재학습(사람 확인 후) | 동등 | ~~동등~~ → **부분** | `web/src/screens/field/CandidateReview.tsx:166` · `administrator.md:336` 3절 | 확인한 사진을 후보로 나눕니다. **정정 2026-12-22(첫 검토 2절, 둘째 검토 2.2절에서 확인):** 라인에서 온 사진은 재학습 후보로 보낼 수 없습니다. |
 | 69 | 라벨 없이 실생산 사진으로 자동 학습 | 없음 | 없음 | `web/src/screens/field/CandidateReview.tsx:166` · `administrator.md:336` 3절 | 이름표 승인 없이 생산 사진을 자동 학습하지 않습니다. |
 | 70 | 지식 증류·가지치기로 경량화 | 없음 | 없음 | `web/src/screens/train/SettingsView.tsx:79` · `quality.md:659` 6절 | 후보 시험에서 증류·가지치기를 선택할 수 없습니다. |
 | 71 | 학습 GPU 최소 사양 공개 | 동등 | 동등 | `web/src/screens/train/SettingsView.tsx:538` · `docs/deploy.md:81` · `backend/api/v2/training_options.py:563–567` · `limits.md:53` 4절 | 일반 CUDA 학습의 설정별 메모리 예상 사용량 산식과 가용량의 80% 한도를 공개합니다. 원표가 인용한 장치는 처리 시간 측정용이며 전체 모델 공통 최소 사양은 아닙니다. |
-| 72 | 장수별 기대 성능 안내(얼마나 모아야 하는지) | 앞섬 | 앞섬 | `web/src/screens/TrainScreen.tsx:284` · `labelling-guide.md:143` 5절 | 장수에 따른 실제 검출·분할 결과와 제약을 안내합니다. |
+| 72 | 장수별 기대 성능 안내(얼마나 모아야 하는지) | 앞섬 | 앞섬 | `web/src/screens/TrainScreen.tsx:284` · `labelling-guide.md:143` 5절 | 장수에 따른 실제 검출·분할 결과와 제약을 안내합니다. **비교 칸 보충(2026-12-22, 둘째 검토 2.3절):** Overview.ai가 안내하는 것은 종류별 최소·권장 장수입니다. 원표의 표시(●)는 맞습니다. 장수별로 합격한 불량 수를 잰 표가 있어 앞섬을 유지하지만 경계에 있는 판단입니다. |
 
 ### 7.4 작은 결함·고해상도 (73–78)
 
 | 번호 | 기능 | 12월 17일 | 12월 21일 | 실행 경로와 설명서 | 판단 근거 |
 |---:|---|---|---|---|---|
 | 73 | 검출 타일 학습·추론(크기·겹침 선택) | 동등 | 동등 | `web/src/screens/train/SettingsView.tsx:351` · `capture-guide.md:38` 1절 | 타일 크기와 겹침을 다룹니다. |
-| 74 | 이상 탐지 타일·전체+타일 결합 입력 | 앞섬 | 앞섬 | `web/src/screens/train/SettingsView.tsx:391` · `quality.md:425` 4절 | 전체 사진과 타일을 함께 선택합니다. |
+| 74 | 이상 탐지 타일·전체+타일 결합 입력 | 앞섬 | ~~앞섬~~ → **부분** | `web/src/screens/train/SettingsView.tsx:391` · `quality.md:425` 4절 | 전체 사진과 타일을 함께 선택합니다. **정정 2026-12-22(둘째 검토 2.1절):** 59번의 선택 엔진에서만 동작합니다. |
 | 75 | 큰 사진(25MP 이상) 처리 | 부분 | 부분 | `web/src/screens/train/StartChecks.tsx:71` · `quality.md:431` 4절 | 큰 사진의 조각 수와 시간을 안내하지만 25MP 처리 보장은 없습니다. |
-| 76 | 이상 히트맵(픽셀 단위) | 동등 | 동등 | `web/src/screens/result/AnomalyReview.tsx:58` · `quality.md:534` 5절 | 축소한 열지도에 원본 해상도 경계를 겹칩니다. |
-| 77 | 작은 결함 검출 정확도 관문(위치 정확도) | 앞섬 | 앞섬 | `web/src/screens/result/DenseReading.tsx:10` · `auto-pass.md:85` 2절 | 찾은 위치 비율과 사전 학습 조건을 확인합니다. 작은 불량을 모두 찾는다는 뜻은 아닙니다. |
+| 76 | 이상 히트맵(픽셀 단위) | 동등 | ~~동등~~ → **부분** | `web/src/screens/result/AnomalyReview.tsx:58` · `quality.md:534` 5절 | 축소한 열지도에 원본 해상도 경계를 겹칩니다. **정정 2026-12-22(둘째 검토 2.1절):** 59번의 선택 엔진이 내는 결과입니다. |
+| 77 | 작은 결함 검출 정확도 관문(위치 정확도) | 앞섬 | ~~앞섬~~ → **부분** | `web/src/screens/result/DenseReading.tsx:10` · `auto-pass.md:85` 2절 | 찾은 위치 비율과 사전 학습 조건을 확인합니다. 작은 불량을 모두 찾는다는 뜻은 아닙니다. **정정 2026-12-22(첫 검토 2절, 둘째 검토 2.2절에서 확인):** 조건은 찾은 위치가 전체의 10%를 넘는지와 승인된 파일로 시작했는지뿐입니다. 불량 크기는 구분하지 않습니다. |
 | 78 | 촬영 품질 통계(밝기·선명도·크기) 감시 | 앞섬 | 앞섬 | `web/src/screens/operation/DriftWatch.tsx:31` · `drift-watch.md:34` 어떻게 판단하나 | 밝기·대비·선명도와 크기 변화에 따라 조치합니다. |
 
 ### 7.5 평가·설명 (79–96)
@@ -314,7 +338,7 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 번호 | 기능 | 12월 17일 | 12월 21일 | 실행 경로와 설명서 | 판단 근거 |
 |---:|---|---|---|---|---|
 | 97 | 운영 모델 지정(사유 필수·경고) | 앞섬 | 앞섬 | `web/src/screens/operation/DesignateDialog.tsx:44` · `administrator.md:379` 3절 | 불량 수와 변경 영향을 확인하고 경고 대상은 사유를 남깁니다. |
-| 98 | 운영 모델 지정 이력·되돌리기 | 앞섬 | **동등** | `web/src/screens/operation/DesignationHistory.tsx:21` · `administrator.md:381` 3절 | 되돌리기는 Roboflow 등에도 있으며 이 항목 자체에서 더 강한 복구 보장은 확인되지 않습니다. |
+| 98 | 운영 모델 지정 이력·되돌리기 | 앞섬 | ~~동등~~ → **앞섬** | `web/src/screens/operation/DesignationHistory.tsx:21` · `administrator.md:381` 3절 | 되돌리기는 Roboflow 등에도 있으며 이 항목 자체에서 더 강한 복구 보장은 확인되지 않습니다. **정정 2026-12-22(첫 검토 2절, 둘째 검토 2.2절에서 확인):** Roboflow의 되돌리기는 상위 요금제 전용(○)이어서 앞 문장의 근거가 틀렸습니다. 사유 필수와 고칠 수 없는 이력이 더 엄격합니다. Overview.ai에도 변경 기록과 되돌리기가 있어 차이는 작으므로 강점으로 내세우지 마십시오. |
 | 99 | 순차 통계 자동 합격 관문(독립 불량 부품 97개 무놓침) | 앞섬 | 앞섬 | `web/src/screens/result/PassEvidence.tsx:120` · `limits.md:10` 1절 | 기본 목표에서 무놓침 97개는 현장 조건의 최초 충족점이며 저장 평가도 필요합니다. |
 | 100 | 자동 합격분 무작위 5% 표본 감사 | 앞섬 | 앞섬 | `web/src/screens/operation/PassSettings.tsx:8` · `limits.md:11` 1절 | 표본 확인 기한을 넘기면 다시 보류합니다. |
 | 101 | 재검 대기열과 검사 작업자 화면 | 동등 | 동등 | `web/src/screens/inspection/ReviewMode.tsx:532` · `inspector.md:36` 1절 | 확인 중 반복 키 입력을 막습니다. |
@@ -328,8 +352,8 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 109 | 판정별 사진 사본 출력 | 동등 | 동등 | `web/src/screens/inspection/StartView.tsx:50` · `administrator.md:397` 3절 | 판정별 사본 위치를 설정합니다. |
 | 110 | 운영 추이(수율·불량 파레토·재검률) | 동등 | 동등 | `web/src/screens/operation/TrendsScreen.tsx:59` · `administrator.md:298` 3절 | 기간별 수율·재검과 불량 구성을 확인합니다. |
 | 111 | 변화 감지(재검률·판정 뒤집힘·사진 통계) | 앞섬 | 앞섬 | `web/src/screens/operation/DriftWatch.tsx:31` · `drift-watch.md:33` 어떻게 판단하나 | 점수 분포와 촬영 통계가 달라지면 보류할 수 있습니다. 기존에도 최고 등급이었습니다. |
-| 112 | 현장 판정 사진을 라벨 후보로 보내기 | 동등 | 동등 | `web/src/screens/field/CandidateReview.tsx:166` · `administrator.md:336` 3절 | 평가용을 빼고 이름표 후보로 보냅니다. |
-| 113 | 고정 평가 사진(최대 500장)으로 후보 모델 비교 | 앞섬 | 앞섬 | `web/src/screens/field/FieldComparisonResult.tsx:13` · `administrator.md:342` 3절 | 고정 사진 최대 500장으로 비교합니다. |
+| 112 | 현장 판정 사진을 라벨 후보로 보내기 | 동등 | ~~동등~~ → **부분** | `web/src/screens/field/CandidateReview.tsx:166` · `administrator.md:336` 3절 | 평가용을 빼고 이름표 후보로 보냅니다. **정정 2026-12-22(둘째 검토 2.1절):** 라인에서 온 사진은 후보로 보낼 수 없습니다. 제안 검토는 분류에서만 열립니다. |
+| 113 | 고정 평가 사진(최대 500장)으로 후보 모델 비교 | 앞섬 | ~~앞섬~~ → **부분** | `web/src/screens/field/FieldComparisonResult.tsx:13` · `administrator.md:342` 3절 | 고정 사진 최대 500장으로 비교합니다. **정정 2026-12-22(둘째 검토 2.1절):** 라인에서 온 사진은 평가용으로 고정할 수 없습니다. LandingLens에도 평가 세트와 모델 비교가 있습니다. |
 | 114 | 메일 알림 | 동등 | 동등 | `web/src/screens/admin/AlertMailPanel.tsx:27` · `administrator.md:601` 5절 | 메일 수신 조건을 설정합니다. |
 | 115 | 웹훅(HMAC 서명) | 동등 | 동등 | `web/src/screens/admin/WebhookPanel.tsx:23` · `administrator.md:583` 5절 | 서명 검증과 재전송을 지원합니다. |
 | 116 | 판정 결정 기록 CSV·JSONL | 동등 | 동등 | `web/src/screens/admin/DecisionsPanel.tsx:165` · `administrator.md:552` 5절 | 검색 결과를 두 형식으로 내보냅니다. |
@@ -358,7 +382,7 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 134 | MQTT | 없음 | **부분** | `integrations/gateway/mqtt_output.py:84,106` · `line-connection.md:286–308` 4절 · `web/src/messages.help.ts:22` | TLS와 QoS 1 발행 및 재전송이 추가됐습니다. 시운전 주제로 대조했고 실제 MES 수신은 미확인입니다. |
 | 135 | 디지털 I/O·하드웨어 트리거·엔코더 | 없음 | **부분** | `integrations/collector/sources.py:380–385` · `line-connection.md:19,214–216` 1·3절 · `web/src/messages.help.ts:22` | 원표에서 빠진 카메라 하드웨어 트리거를 인정합니다. 범용 디지털 입출력과 엔코더는 확인하지 못했습니다. |
 | 136 | 연결 실패·시간 초과 시 재검으로 안전 처리 | 앞섬 | **부분** | `web/src/messages.line.ts:887` · `line-connection.md:8` 서두 | 호출 예와 모의 장치에서 재검을 확인하는 범위이며 물리 배출까지 검증하지 못했습니다. |
-| 137 | 서버 없이 장치에서 판정하는 모델 꾸러미 | 동등 | 동등 | `web/src/screens/result/PackageScreen.tsx:37` · `administrator.md:361` 3절 | 서버 없이 판정하며 합격 후보는 항상 재검합니다. |
+| 137 | 서버 없이 장치에서 판정하는 모델 꾸러미 | 동등 | ~~동등~~ → **부분** | `web/src/screens/result/PackageScreen.tsx:37` · `administrator.md:361` 3절 | 서버 없이 판정하며 합격 후보는 항상 재검합니다. **정정 2026-12-22(둘째 검토 2.1절):** 합격을 낼 수 없는 것은 안전한 선택이지만 큰 제약입니다. |
 | 138 | TensorRT·OpenVINO 가속과 판정 동등성 확인 | 앞섬 | **부분** | `web/src/screens/operation/AccelerationInstall.tsx:13` · `administrator.md:458` 3절 | 동등성 비교는 엄격하나 별도 관리자 설치가 필요하며 확인 범위도 평가 사진에 한정됩니다. |
 | 139 | INT8 양자화 | 없음 | 없음 | `web/src/screens/operation/AccelerationScreen.tsx:43` · `administrator.md:453` 3절 | INT8 변환·보정은 제공하지 않습니다. |
 | 140 | Jetson·ARM 엣지 장치 | 부분 | 부분 | `integrations/README.md:44` · `web/src/screens/result/PackageScreen.tsx:37` · `administrator.md:357` 3절 | 장치용 ONNX Runtime과 패키지 실행 절차가 있으며 ARM·Jetson 실기는 미확인입니다. |
@@ -383,7 +407,7 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 149 | 모델·검사 보고서(HTML·XLSX·인쇄 PDF·CSV) | 동등 | 동등 | `web/src/screens/result/ReportButton.tsx:35` · `reports.md:20` 1절 | 모델과 검사 보고서를 만듭니다. |
 | 150 | 보고서 서명란 | 부분 | 부분 | `web/src/screens/result/ReportButton.tsx:35` · `reports.md:90` 3절 | 인쇄 서명란까지 제공합니다. |
 | 151 | 전자 서명·21 CFR Part 11·Annex 11 대응 | 없음 | 없음 | `web/src/screens/result/ReportButton.tsx:35` · `reports.md:98` 4절 | 전자 서명과 규제 검증 근거가 없습니다. |
-| 152 | 감사·리콜용 판정 사진 추적 | 동등 | 동등 | `web/src/screens/admin/DecisionsPanel.tsx:530` · `reports.md:28` 1절 | 부품 번호로 찾고 판정 번호와 사진 해시를 대조합니다. |
+| 152 | 감사·리콜용 판정 사진 추적 | 동등 | ~~동등~~ → **부분** | `web/src/screens/admin/DecisionsPanel.tsx:530` · `reports.md:28` 1절 | 부품 번호로 찾고 판정 번호와 사진 해시를 대조합니다. **정정 2026-12-22(둘째 검토 2.1절):** 라인 사진은 점수를 계산한 뒤 재검이 된 것만 남습니다. 합격, 불합격, 시간 초과, 바쁨으로 끝난 사진은 없습니다. |
 | 153 | 감사 로그 외부 보안 관제(SIEM) 연계 | 없음 | 없음 | `web/src/screens/admin/WebhookPanel.tsx:23` · `administrator.md:584` 5절 | 판정 통보는 전체 감사 로그 송신을 대신할 수 없습니다. |
 | 154 | 보안 인증(SOC 2, ISO 27001) | 없음 | 없음 | `web/src/screens/admin/AdminSummary.tsx:35` · `administrator.md:629` 6절 | 인증 근거를 찾지 못했습니다. |
 | 155 | 구성 요소 사용권 고지·SBOM | 부분 | 부분 | `web/src/screens/admin/PretrainedPanel.tsx:32` · `administrator.md:785` 8절 | 승인 파일의 사용 조건은 확인할 수 있으나 전체 구성 요소 명세 배포는 미확인입니다. |
@@ -392,7 +416,7 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 
 | 번호 | 기능 | 12월 17일 | 12월 21일 | 실행 경로와 설명서 | 판단 근거 |
 |---:|---|---|---|---|---|
-| 156 | 여러 사람이 한 서버에서 동시에 작업 | 앞섬 | **동등** | `web/src/screens/access/ReviewAssignment.tsx:30` · `labelling-guide.md:64` 4절 | 동시 협업은 LandingLens·Roboflow·Superb AI·IBM MVI에도 있고 더 엄격한 비교 조건이 없습니다. |
+| 156 | 여러 사람이 한 서버에서 동시에 작업 | 앞섬 | **동등** | `web/src/screens/access/ReviewAssignment.tsx:30` · `labelling-guide.md:64` 4절 | 협업 기능을 비교했습니다. LandingLens·Roboflow·Superb AI는 주로 클라우드 작업 공간을 쓰며 IBM MVI는 자체 구축 환경에서 협업합니다. ([근거 1](https://landinglens.docs.landing.ai/members.md) · [근거 2](https://docs.roboflow.com/platform/workspaces/roboflow-workspaces), 2026-12-23) |
 | 157 | 역할 7종(관리자·소유자·담당자·팀원·라벨러·검사자·보기) | 앞섬 | **동등** | `web/src/screens/access/ProjectSettings.tsx:81` · `administrator.md:173` 1절 | 역할 구분은 명확하지만 소유자는 별도 제한 역할에 따르며 역할 수만으로 경쟁 제품보다 엄격하다고 판단하기 어렵습니다. |
 | 158 | 프로젝트별 접근 제한 | 동등 | 동등 | `web/src/screens/access/ProjectSettings.tsx:81` · `administrator.md:147` 1절 | 프로젝트별로 기본 역할과 사람별 권한을 정합니다. |
 | 159 | 사내 계정 로그인(OIDC) | 동등 | 동등 | `web/src/screens/SignIn.tsx:17` · `references.md:77` 사내 계정 로그인 설정 | 사내 계정으로 로그인합니다. |
@@ -411,11 +435,11 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 | 167 | Docker 배포 | 부분 | 부분 | `deploy/offline/compose.yaml:1–6` · `docs/rebuild/offline-delivery.md:131` · `docs/STATUS.md:63` | Compose 설정 확인과 OCI 내보내기 기록이 있고 외부 배포는 보류 중입니다. |
 | 168 | 예약 백업 | 동등 | 동등 | `references.md:138–144` 예약 백업 타이머 · `web/src/screens/admin/BackupCard.tsx:82` | 서버에서 예약을 등록하고 화면에서 마지막 성공과 다음 실행 시각을 확인합니다. |
 | 169 | 다른 서버·경로로 복원 | 동등 | 동등 | `administrator.md:728` 7절 · `web/src/screens/admin/BackupCard.tsx:105` | 같은 버전을 준비한 새 서버나 다른 경로로 복원하고 복원 결과를 대조합니다. |
-| 170 | 업그레이드 사전 점검·실패 시 되돌림 | 동등 | 동등 | `deploy/upgrade:63–72` · `docs/deploy.md:506–512` · `references.md:152` 백업과 복구 및 업그레이드 | 사전 점검과 백업을 거치며 실패하면 중지한 상태에서 관리자가 이전 버전과 데이터를 함께 복구합니다. |
+| 170 | 업그레이드 사전 점검·실패 시 되돌림 | 동등 | ~~동등~~ → **부분** | `deploy/upgrade:63–72` · `docs/deploy.md:506–512` · `references.md:152` 백업과 복구 및 업그레이드 | 사전 점검과 백업을 거치며 실패하면 중지한 상태에서 관리자가 이전 버전과 데이터를 함께 복구합니다. **정정 2026-12-22(첫 검토 2절, 둘째 검토 2.2절에서 확인):** 새 버전 설치를 시작한 뒤에 실패하면 자동으로 되돌아가지 않습니다. |
 | 171 | 업그레이드 뒤 기존 모델 계속 사용 | 부분 | 부분 | `web/src/screens/operation/UpgradeNotices.tsx:13` · `administrator.md:417` 3절 | 검사 코드가 바뀌면 기존 사람 판정을 다시 확인합니다. |
-| 172 | 동글 없이 사용(사용권 장치 불필요) | 앞섬 | 앞섬 | `LICENSE:5–9` · `README.md:64–79,251` | 프로젝트 코드를 MIT 조건으로 제공하며 설치·사용에 동글이 필요하지 않습니다. |
-| 173 | 가격 공개 | 앞섬 | 앞섬 | `LICENSE:5–9` · `README.md:251` | 프로젝트 코드의 사용료가 없음을 공개합니다. 설치와 현장 지원의 비용은 이 판단에 포함하지 않았습니다. |
-| 174 | 소스 공개 | 앞섬 | 앞섬 | `README.md:11–14,66–69,251` · `LICENSE:5–9` | 공개 저장소의 프로젝트 코드를 받고 수정·재배포할 수 있습니다. 외부 구성 요소의 조건은 구분합니다. |
+| 172 | 동글 없이 사용(사용권 장치 불필요) | 앞섬 | ~~앞섬~~ → **동등** | `LICENSE:5–9` · `README.md:64–79,251` | 범용 PC에서 동글 없이 쓰는 비교 대상은 LandingLens·Intel Geti·Roboflow입니다. Overview.ai는 전용 카메라에 소프트웨어가 딸려 옵니다. ([근거 1](https://landinglens.docs.landing.ai/landingedge/landingedge-overview.md) · [근거 2](https://github.com/open-edge-platform/geti/blob/develop/LICENSE) · [근거 3](https://docs.overview.ai/docs/guides/ov80i/outputs/), 2026-12-23) |
+| 173 | 가격 공개 | 앞섬 | ~~앞섬~~ → **동등** | `LICENSE:5–9` · `README.md:251` | 프로젝트 코드의 사용료가 없음을 공개합니다. 설치와 현장 지원의 비용은 이 판단에 포함하지 않았습니다. **정정 2026-12-22(첫 검토 2절, 둘째 검토 2.2절에서 확인):** Roboflow도 무료와 유료 요금제를 공개합니다. |
+| 174 | 소스 공개 | 앞섬 | ~~앞섬~~ → **동등** | `README.md:11–14,66–69,251` · `LICENSE:5–9` | 공개 저장소의 프로젝트 코드를 받고 수정·재배포할 수 있습니다. 외부 구성 요소의 조건은 구분합니다. **정정 2026-12-22(둘째 검토 2.1절):** Intel Geti의 소스도 Apache-2.0으로 공개되어 있습니다. |
 | 175 | 화면 언어 | 부분 | 부분 | `web/src/messages.ts:1` · `glossary.md:44` 서두 | 한국어 화면이며 언어 선택은 없습니다. |
 | 176 | 제품 안 설명서(F1)·AI 도우미(승인 카드) | 앞섬 | **부분** | `web/src/assistant/RunTimeline.tsx:824` · `quality.md:238` 3절 | 도움말과 승인 카드는 있지만 실제 공급자와의 왕복과 자유 요청 품질이 미확인입니다. |
 
@@ -425,11 +449,11 @@ A–G는 서로 다른 파일을 맡습니다. 같은 묶음 안에서는 번호
 
 | 검색 묶음 | 공식 자료 주소 | 각 주소 열람·시도일 | 확인 범위 |
 |---:|---|---|---|
-| 1 | [Cognex VPDL·OneVision](https://support.cognex.com/en/resources/release-notes/cognexdeeplearningreleasenotes/english/bxFsISH7R2qqy9NAeS8hDQ) · [MVTec DLT·HALCON·MERLIC](https://www.mvtec.com/press/page/1) | 2026-12-21 | Cognex 배포일 3월 26일, MVTec 보도 자료 |
-| 2 | [Keyence VS](https://www.keyence.com/products/vision/vision-sys/) · [Omron FH](https://www.ia.omron.com/products/family/3210/feature.html) | 2026-12-21 | 제품 기능 페이지 |
+| 1 | [Cognex VPDL·OneVision](https://support.cognex.com/en/resources/release-notes/cognexdeeplearningreleasenotes/english/bxFsISH7R2qqy9NAeS8hDQ) · [MVTec DLT·HALCON·MERLIC](https://www.mvtec.com/press/page/1) | 2026-12-21 | MVTec 보도 자료. Cognex 배포일은 본문 미확인(2026-12-23, 28일 재시도에도 429) |
+| 2 | [Keyence VS](https://www.keyence.com/products/vision/vision-sys/) · [Omron FH](https://www.ia.omron.com/products/family/3210/feature.html) | 2026-12-21 | Keyence 제품 안내. Omron 본문 미확인(2026-12-23, 403) |
 | 3 | [Neurocle](https://www.neuro-cle.com/en/product/neuro-t) · [SAIGE VISION](https://saige.ai/solution/saige-vision/) | 2026-12-21 | 공식 제품 안내 |
 | 4 | [라온피플 NAVI AI PRO](https://laonpeople.com/en/) · [LandingLens](https://landinglens.docs.landing.ai/) | 2026-12-21 | 공식 소식과 문서 첫 화면 |
-| 5 | [Intel Geti](https://www.intel.com/content/www/us/en/developer/tools/tiber/edge-platform/overview.html) · [Zebra Aurora](https://www.zebra.com/us/en/about-zebra/newsroom/press-releases/2024/zebra-technologies-adds-new-deep-learning-tools-to-aurora-machine-vision-software.html) | 2026-12-21 | Intel 플랫폼 소개. Zebra 기존 보도 자료는 열람 오류로 본문 미확인 |
+| 5 | [Intel Geti](https://www.intel.com/content/www/us/en/developer/tools/tiber/edge-platform/overview.html) · [Zebra Aurora](https://www.zebra.com/us/en/about-zebra/newsroom/press-releases/2024/zebra-technologies-adds-new-deep-learning-tools-to-aurora-machine-vision-software.html) | 2026-12-21 | 2026-12-23에 Intel 본문은 미확인(403), Zebra 보도 자료는 2024-08-26 발표로 확인 |
 | 6 | [Teledyne Astrocyte](https://www.teledynevisionsolutions.com/products/astrocyte-ai/) · [Hikrobot VisionMaster](https://www.hikrobotics.com/en/machinevision/visionmaster/) | 2026-12-21 | 제품 페이지. 신규 발표일 확인 불가 |
 | 7 | [SmartMore ViMo](https://global.smartmore.com/smore-vimo.html) · [Siemens Inspekto](https://www.siemens.com/de-ch/company/artificial-intelligence/industrial-ai/inspekto-ai-inspection/) | 2026-12-21 | 제품 소개 |
 | 8 | [Elementary·Rockwell VisionAI](https://www.elementaryml.com/categories/news) · [Roboflow](https://blog.roboflow.com/roboflow-labs-launch/) | 2026-12-21 | Elementary 뉴스와 Roboflow 9월 30일 발표 |

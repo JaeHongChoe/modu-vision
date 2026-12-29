@@ -133,19 +133,7 @@ def create(path, schema):
     from . import carried
 
     directory = path.parent
-    mark = read(directory, report=False, require_open=True)
-    if directory in _unwritten:
-        mark = dict(mark, address=True)
-    if mark and not mark.get("creating"):
-        carried.ledger_exchanged(directory)
-        loss = dict(foundAt=datetime.now(timezone.utc).isoformat(), hadAddress=mark["address"])
-        # A second disappearance must not clear an outstanding warning about a receiver.
-        previous = mark.get("loss")
-        if previous and previous["hadAddress"]:
-            loss.update(hadAddress=True, missingSince=previous.get("missingSince", previous["foundAt"]))
-        save(directory, dict(address=False, creating=True, loss=loss))
-        logging.getLogger(__name__).error("Line ledger missing in %s at %s. Line decisions lost, restore address=%s",
-                                         directory.parent.name, loss["foundAt"], loss["hadAddress"])
+    first(directory)
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
         temp = Path(stream.name)
     try:
@@ -161,6 +149,55 @@ def create(path, schema):
         return True
     finally:
         temp.unlink(missing_ok=True)
+
+
+def numbers_only(db):
+    """Is this the ledger that a restore gave a project that had none (``restore_notices._give_ledgers``)? It holds numbers and
+    no decision, and no server has completed it. For the question whether a ledger was lost it is none."""
+    there = {row[0] for row in db.execute("select name from mes.sqlite_master where type='table'")}
+    return ({"restored_numbers", "decisions"} <= there and "hook" not in there
+            and db.execute("select 1 from mes.decisions limit 1").fetchone() is None)
+
+
+def nothing_judged(project, directory, inspections):
+    """Has nobody judged anything in this project: no ledger, or one of a restore with numbers only, and no sign of a lost
+    one? Whoever opened such a ledger has completed it and written the receipt, so there the receipt is no sign: its loss is."""
+    from .decision_records import FILE as LEDGER
+
+    if not os.path.lexists(directory / LEDGER):
+        return not expected(project, directory, inspections)
+    try:
+        with closing(sqlite3.connect(":memory:", uri=True)) as db:
+            db.execute("attach database ? as mes", ((directory / LEDGER).resolve().as_uri() + "?mode=ro",))
+            if not numbers_only(db):
+                there = {row[0] for row in db.execute("select name from mes.sqlite_master where type='table'")}
+                if not {"restored_numbers", "decisions", "carry_index"} <= there or db.execute(
+                        "select 1 from mes.decisions union all select 1 from mes.carry_index limit 1").fetchone():
+                    return False
+                return ("loss" not in read(directory, report=False) and not _used_key(project, directory)
+                        and not any(_judged(root) for root in inspections))
+    except sqlite3.DatabaseError:
+        return False   # whoever opens it says so
+    return not expected(project, directory, inspections)
+
+
+def first(directory):
+    """Before the first ledger of this project is made: was there one? Then its loss is written down."""
+    from . import carried
+
+    mark = read(directory, report=False, require_open=True)
+    if directory in _unwritten:
+        mark = dict(mark, address=True)
+    if mark and not mark.get("creating"):
+        carried.ledger_exchanged(directory)
+        loss = dict(foundAt=datetime.now(timezone.utc).isoformat(), hadAddress=mark["address"])
+        # A second disappearance must not clear an outstanding warning about a receiver.
+        previous = mark.get("loss")
+        if previous and previous["hadAddress"]:
+            loss.update(hadAddress=True, missingSince=previous.get("missingSince", previous["foundAt"]))
+        save(directory, dict(address=False, creating=True, loss=loss))
+        logging.getLogger(__name__).error("Line ledger missing in %s at %s. Line decisions lost, restore address=%s",
+                                         directory.parent.name, loss["foundAt"], loss["hadAddress"])
 
 
 def _judged(root):

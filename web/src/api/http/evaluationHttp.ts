@@ -20,8 +20,13 @@ export async function settleEvaluation<T>(
   body: unknown,
   pollMs: number,
   onWait?: (stage: EvaluationStage) => void,
+  key?: string,
 ): Promise<T> {
-  const first = await http.postWithStatus<T | EvaluationPending>(path, body);
+  if (!key)
+    return http.admission('모델 비교가', path, body, (number) =>
+      settleEvaluation<T>(http, projectId, path, body, pollMs, onWait, number),
+    );
+  const first = await http.postWithStatus<T | EvaluationPending>(path, body, key);
   if (first.status !== 202) return first.data as T;
   const job = await finished(http.jobs, projectId, first.data as EvaluationPending, pollMs, onWait);
   return job.result as T;
@@ -119,7 +124,7 @@ export function createHttpEvaluations(http: Http, pollMs: number): EvaluationApi
       );
       return items.map(reevaluationFromServer).sort((a, b) => b.evaluatedAt - a.evaluatedAt);
     },
-    async run(projectId, modelId, onWait, expectedRegionRevision) {
+    async run(projectId, modelId, onWait, expectedRegionRevision, key) {
       const revision =
         expectedRegionRevision === undefined
           ? ''
@@ -131,6 +136,7 @@ export function createHttpEvaluations(http: Http, pollMs: number): EvaluationApi
         undefined,
         pollMs,
         onWait,
+        key,
       );
       return reevaluationFromServer(raw);
     },

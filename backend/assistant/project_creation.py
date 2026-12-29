@@ -146,6 +146,16 @@ def require_access_request(tool, target, words):
         raise HTTPException(422, NOT_REQUESTED)
 
 
+# Words that a record keeps as the person's own. Where the page requires them the act has no card (``own_page``, AD-15).
+# Elsewhere they are left out of the call: the model has no words of its own for the person to have said.
+OWN_WORDS = {"patch_photo": "reason", "bulk_move": "reason", "review_action": "note"}
+
+
+def without_words(tool, body):
+    key = OWN_WORDS.get(tool)
+    return {k: v for k, v in body.items() if k != key} if key and isinstance(body, dict) else body
+
+
 def _named_ratio(clauses, key, value):
     pattern = r"(?:" + RATIOS[key][1] + ")" + _VALUE + r"(\d+(?:\.\d+)?|\.\d+)\s*(%|퍼센트)?(?![.\d])"
     numbers = {Decimal(m[1]) / (100 if m[2] else 1)

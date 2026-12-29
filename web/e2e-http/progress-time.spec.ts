@@ -57,7 +57,7 @@ function agrees(text: string, job: SearchJob) {
   const basis = job.timeEstimate?.basis;
   const progress = job.candidates.find((c) => c.state === 'training')?.progress;
   if (progress?.state === 'done') return text.includes('후보 검증 결과 확인 중 · 남은 시간 미정');
-  if (basis === 'estimating') {
+  if (basis === 'estimating' || basis === 'history') {
     if ((job.elapsedSeconds ?? 0) < 30) return text.includes('남은 시간 계산 중');
     if (job.candidates.some((c) => c.state === 'queued'))
       return text.includes('전체 남은 시간 미정 · 다음 후보의 소요 시간을 아직 알 수 없습니다.');
@@ -74,7 +74,6 @@ function agrees(text: string, job: SearchJob) {
       text.includes('지금까지의 진행 속도 기준') &&
       text.includes('최종 검증·저장 시간 제외')
     );
-  if (basis === 'history') return LEFT.test(text) && text.includes('같은 조건의 지난 학습 기준');
   return true;
 }
 

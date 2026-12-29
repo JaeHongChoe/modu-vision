@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { passReasons } from './passReasons';
+import { FAST_PASS_MS, PassRhythm, passReasons } from './passReasons';
 
 const whole = { partNeverSeenAtThisScale: false, originalNotSeen: null };
 
@@ -37,4 +37,32 @@ it('색 표시를 요청한 순간부터 확인하고 나머지 사유를 함께
   expect(
     passReasons({ view: { ...whole, originalNotSeen: 'loading' }, judgement: true, cover: true }),
   ).toEqual(['cover', 'original', 'judgement']);
+});
+
+it('잇달아 빠르게 확정했으면 그 사유를 판정의 사유 앞에 둔다', () => {
+  expect(passReasons({ view: whole, judgement: false, fast: true })).toEqual(['fast']);
+  expect(passReasons({ view: whole, judgement: true, fast: true })).toEqual(['fast', 'judgement']);
+});
+
+describe('잇달아 빠르게 확정한 합격', () => {
+  const quick = (rhythm: PassRhythm, n: number) => {
+    for (let i = 0; i < n; i++) rhythm.recorded(true, FAST_PASS_MS - 1);
+    return rhythm.fast;
+  };
+  it('1초보다 짧게 본 합격 셋이 이어지면 다음 합격을 묻는다', () => {
+    const rhythm = new PassRhythm();
+    expect(quick(rhythm, 2)).toBe(false);
+    expect(quick(rhythm, 1)).toBe(true);
+  });
+  it.each([
+    ['불합격', false, 500, false],
+    ['1초를 본 합격', true, FAST_PASS_MS, false],
+    ['물은 뒤에 확인한 합격', true, 900, true],
+  ] as const)('%s 뒤에는 처음부터 센다', (_, pass, ms, asked) => {
+    const rhythm = new PassRhythm();
+    quick(rhythm, 3);
+    rhythm.recorded(pass, ms, asked);
+    expect(rhythm.fast).toBe(false);
+    expect(quick(rhythm, 2)).toBe(false);
+  });
 });

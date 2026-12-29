@@ -100,7 +100,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     );
     await expect(review.locator('.review-opinion')).toContainText('불량');
     // 확정한 사용자가 목록에 남고, 확정한 사진을 열면 되돌릴 수 있다
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(
       page.getByRole('status').filter({ hasText: /합격으로 확정해 서버에 기록했습니다/ }),
     ).toBeVisible();

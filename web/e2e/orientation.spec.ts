@@ -126,3 +126,21 @@ test('평가 도중 모델을 교체하면 수치 대신 저장하지 않은 이
   ).toBeVisible();
   await expect(page.locator('#main .facts li')).toHaveCount(0);
 });
+
+test('모델 목록은 방향 확인 중에도 이전 평가에서 놓친 불량을 알린다', async ({ page }) => {
+  await page.goto('/p/recent-screw/operate/model?fake=fast&record=turned-checking');
+  const lines = page.locator('#main .metric-line');
+  await expect(lines.filter({ hasText: '방향 확인 중' }).first()).toBeVisible();
+  const earlier = lines.filter({ hasText: '이전 평가 · 시험 4장 · 놓친 불량 2장' }).first();
+  await expect(earlier).toBeVisible();
+  if (process.env.MV_SHOTS) {
+    for (const [width, height] of [
+      [1366, 768],
+      [1920, 1080],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await earlier.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${process.env.MV_SHOTS}/earlier-${width}.png` });
+    }
+  }
+});

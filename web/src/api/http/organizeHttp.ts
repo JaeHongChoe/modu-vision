@@ -107,15 +107,18 @@ export function createHttpOrganize(http: Http): OrganizeApi {
       );
     },
 
-    summary: (projectId, selection) =>
-      http.post(`${base(projectId)}/photo-organize/summary`, { selection }),
+    summary: (projectId, selection, proposed) =>
+      http.post(`${base(projectId)}/photo-organize/summary`, { selection, proposed }),
 
     applyInfo: (projectId, change) => http.post(`${base(projectId)}/photo-organize/apply`, change),
 
-    importInfoCsv(projectId, file, apply) {
+    importInfoCsv(projectId, file, apply, previewToken) {
       const form = new FormData();
       form.append('file', file, file.name);
-      return http.postForm(`${base(projectId)}/photo-organize/csv?apply=${apply}`, form);
+      return http.postForm(
+        `${base(projectId)}/photo-organize/csv?apply=${apply}${previewToken ? '&previewToken=' + encodeURIComponent(previewToken) : ''}`,
+        form,
+      );
     },
 
     async listSnapshots(projectId) {
@@ -125,7 +128,8 @@ export function createHttpOrganize(http: Http): OrganizeApi {
     snapshot: (projectId, id) =>
       http.get<DataSnapshot>(`${base(projectId)}/snapshots/${encodeURIComponent(id)}`),
 
-    createSnapshot: (projectId, body) => http.post(`${base(projectId)}/snapshots`, body),
+    createSnapshot: (projectId, body) =>
+      http.create('스냅샷 만들기가', `${base(projectId)}/snapshots`, body),
 
     deleteSnapshot: (projectId, id) =>
       http.deleteEmpty(`${base(projectId)}/snapshots/${encodeURIComponent(id)}`),
@@ -148,24 +152,25 @@ export function createHttpOrganize(http: Http): OrganizeApi {
       }
     },
 
-    assign: (projectId, selection, person, prepareUndo = false) =>
+    assign: (projectId, selection, person, prepareUndo = false, expectedAssigned) =>
       http.post(
         `${base(projectId)}/photo-organize/assign${prepareUndo ? '?prepareUndo=true' : ''}`,
-        { selection, person },
+        { selection, person, expectedAssigned },
       ),
     undoAssignment: (projectId, undoRevision) =>
       http.post(`${base(projectId)}/photo-organize/assign`, { undoRevision }),
 
     exclude: (projectId, selection) => http.post(`${base(projectId)}/photos/exclude`, selection),
 
-    restore: (projectId, ids) => http.post(`${base(projectId)}/photos/restore`, { ids }),
+    restore: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/restore`, { ids, revisions }),
 
     listExcluded: (projectId, cursor) =>
       http.get(
         `${base(projectId)}/photos/excluded?limit=60${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       ),
 
-    purgeExcluded: (projectId, ids) =>
-      http.post(`${base(projectId)}/photos/excluded/delete`, { ids }),
+    purgeExcluded: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/excluded/delete`, { ids, revisions }),
   };
 }

@@ -169,6 +169,12 @@ export function operationChanges(item: ApprovalItem): string[] | null {
       (run.trial ? '비운영 검사 · ' : '') +
       M.results.inspection.state[run.state]!,
   ];
+  if (run.watch && run.state === 'failed')
+    lines.push(
+      readable(run.stopReason)
+        ? '중지 사유 · ' + run.stopReason
+        : '중지 사유가 기록되지 않았습니다.',
+    );
   if (run.copyTo !== undefined) {
     if (!run.watch || !readable(run.copyTo)) return null;
     lines.push('실시간 복사 폴더 등록 이름 · ' + run.copyTo);
@@ -207,13 +213,14 @@ export function copyNeedsAttention(item: TimelineItem): boolean {
 
 export function copyReceipt(
   title: string,
-  { processed, copiedCount: copied }: Record<string, unknown>,
+  { processed, copiedCount: copied, restoredHeld }: Record<string, unknown>,
 ) {
   if (!count(processed) || !count(copied) || copied > processed)
     return { title, lines: [O.missingCount], warningLines: [0] };
   if (processed === 0) return { title, lines: [O.empty], warningLines: [0] };
   const summary = O.copied(processed, copied);
+  const held = count(restoredHeld) && restoredHeld > 0 ? [O.restoredHeld(restoredHeld)] : [];
   return processed === copied
-    ? { title, lines: [summary] }
-    : { title, lines: [summary, O.partial(processed - copied)], warningLines: [1] };
+    ? { title, lines: [summary, ...held] }
+    : { title, lines: [summary, O.partial(processed - copied), ...held], warningLines: [1] };
 }

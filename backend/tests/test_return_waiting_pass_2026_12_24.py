@@ -95,7 +95,7 @@ def test_a_kept_pass_that_waits_for_its_second_person_keeps_no_copy(site, monkey
 
 
 @pytest.mark.parametrize("history, answers", [
-    ([entry(1), entry(2, "undo", None), entry(3)], answer("agree")),
+    ([entry(1), entry(2, "undo", None, previous="OK"), entry(3)], answer("agree")),
     ([entry(1), entry(2, decision="NG"), entry(3, "undo")], None),
     ([entry(1, stands=True), entry(2, decision=None, actor="second"), entry(3, "undo", actor="second")], answer("disagree")),
     ([entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo"), entry(4)], answer("agree")),
@@ -109,7 +109,7 @@ def test_an_answer_to_another_decision_is_none(site, monkeypatch, history, answe
 
 
 @pytest.mark.parametrize("history", [
-    [entry(1), entry(2, "undo", None), entry(3)],
+    [entry(1), entry(2, "undo", None, previous="OK"), entry(3)],
     [entry(1, stands=True), entry(2, decision="NG"), entry(3, "undo"), entry(4)],
 ])
 def test_an_incomplete_agreement_before_another_decision(site, monkeypatch, history):  # noqa: F811

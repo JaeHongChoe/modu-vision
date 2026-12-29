@@ -92,6 +92,7 @@ import {
 } from './segmentationMapping';
 import { anomalyDataset, localReadiness } from './anomalyMapping';
 import { friendlyMessage, readinessReason, serverNotice } from '../errors';
+import { isUnknownOutcome } from '../unknownOutcome';
 import { newIdempotencyKey } from '../../domain/idempotency';
 import { duplicateSelection, labelKey } from '../../domain/dataset';
 import { anomalyFolderLabel, anomalyFolderRoles } from '../../domain/importRoles';
@@ -106,7 +107,7 @@ import {
   result as R,
 } from '../../messages';
 import { toPixels } from '../../domain/detectionGeometry';
-import { envelope } from '../../domain/rotated';
+import { serverEnvelope } from '../../domain/rotated';
 import {
   detectionAnnotation,
   detectionDataset,
@@ -256,7 +257,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     id: string,
     settings:
       | { normalLabel: string | null; unsettledMisses?: number }
-      | { directionEnabled: boolean }
+      | { directionEnabled: boolean; expectedDirectionEnabled: boolean }
       | { reviewThreshold: number | null }
       | Omit<PassTargetsChange, 'expectedRevision'>,
     expectedRevision?: string,
@@ -326,6 +327,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     if (changes) out.inputChanges = changes;
     if (p.settingsRevision) out.settingsRevision = p.settingsRevision;
     if (typeof p.reviewThreshold === 'number') out.reviewThreshold = p.reviewThreshold;
+    if (typeof p.defaultReviewThreshold === 'number')
+      out.defaultReviewThreshold = p.defaultReviewThreshold;
     if (typeof p.missRateTarget === 'number') out.missRateTarget = p.missRateTarget;
     if (typeof p.targetReviewShare === 'number') out.targetReviewShare = p.targetReviewShare;
     if (Array.isArray(p.passesBeforeTightening))
@@ -368,7 +371,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     const { data, headers } = await http.getWithHeaders<ServerCountsOnly>(
       `/projects/${projectId}/photos/counts`,
     );
-    return { ...data, settingsRevision: headers.get('x-mv-settings-revision') };
+    return {
+      ...data,
+      photoRevision: headers.get('x-mv-photo-revision'),
+      settingsRevision: headers.get('x-mv-settings-revision'),
+    };
   };
 
   /** 조건에 맞는 사진을 want장까지 쪽을 이어 받는다. */
@@ -406,9 +413,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     all = false,
     target?: string,
   ): Promise<{ dataset: Dataset }> {
-    const { counts, duplicateCount, inputIssues, settingsRevision } = await fetchCounts(projectId);
+    const { counts, duplicateCount, inputIssues, settingsRevision, photoRevision } =
+      await fetchCounts(projectId);
     const loaded = (dataset: Dataset) => ({
-      dataset: inputIssues ? { ...dataset, inputIssues } : dataset,
+      dataset: {
+        ...dataset,
+        ...(inputIssues ? { inputIssues } : {}),
+        ...(photoRevision ? { photoRevision } : {}),
+      },
     });
     // 직접 연 사진을 앞에 둔다. 첫 쪽에 없으면 한 장만 더 받고,
     // 칸을 늘려 같은 사진에 도달해도 처음 위치를 유지하며 한 번만 센다.
@@ -672,20 +684,24 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async createProject({ task, name, teamDefaultRole }) {
-      const p = await http.post<ServerProject>('/projects', {
-        name,
-        teamDefaultRole,
-        ...(task === 'location'
-          ? { task: 'detection' }
-          : task === 'reading'
-            ? { task: 'text_reading' }
-            : task === 'enhancement'
-              ? { task: 'image_enhancement' }
-              : task === 'anomaly' || task === 'segmentation'
-                ? { task }
-                : { task: 'classification', variant: task }),
-      });
+    async createProject({ task, name, teamDefaultRole }, key) {
+      const p = await http.post<ServerProject>(
+        '/projects',
+        {
+          name,
+          teamDefaultRole,
+          ...(task === 'location'
+            ? { task: 'detection' }
+            : task === 'reading'
+              ? { task: 'text_reading' }
+              : task === 'enhancement'
+                ? { task: 'image_enhancement' }
+                : task === 'anomaly' || task === 'segmentation'
+                  ? { task }
+                  : { task: 'classification', variant: task }),
+        },
+        key ? { 'Idempotency-Key': key } : undefined,
+      );
       return toProject(p);
     },
 
@@ -711,17 +727,29 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       }
     },
 
-    async renameProject(id, name) {
+    async renameProject(id, name, expectedName) {
       requireProject(id);
       const p = await projectCall(() =>
-        http.patch<ServerProject>(`/projects/${id}`, { name: name.trim() }),
+        http.patch<ServerProject>(`/projects/${id}`, { name: name.trim(), expectedName }),
       );
       return toProject(p);
     },
 
-    async deleteProject(id) {
+    async deleteProject(id, seen) {
       requireProject(id);
-      const r = await projectCall(() => http.delete<ServerProjectDeleted>(`/projects/${id}`));
+      const query = seen
+        ? '?' +
+          new URLSearchParams({
+            expectedName: seen.name,
+            expectedPhotos: String(seen.photos),
+            expectedExcluded: String(seen.excluded),
+            expectedModels: String(seen.models),
+            expectedHolds: JSON.stringify(seen.holds),
+          })
+        : '';
+      const r = await projectCall(() =>
+        http.delete<ServerProjectDeleted>(`/projects/${id}${query}`),
+      );
       marked.delete(id);
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
@@ -737,7 +765,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async setDirectionEnabled(id, enabled) {
       requireProject(id);
-      const p = await projectCall(() => patchSettings(id, { directionEnabled: enabled }));
+      const p = await projectCall(() =>
+        patchSettings(id, { directionEnabled: enabled, expectedDirectionEnabled: !enabled }),
+      );
       return toProject(p);
     },
 
@@ -749,6 +779,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return toProject(await fetchProject(id));
     },
 
+    async getPhotoRevision(projectId) {
+      const { headers } = await http.blobWithHeaders(`/projects/${projectId}/photos/counts`, {
+        cache: 'no-store',
+        headers: { Prefer: 'return=minimal' },
+      });
+      return headers.get('x-mv-photo-revision');
+    },
     async getDataset(projectId, targetPhoto) {
       requireProject(projectId);
       return (await loadDataset(projectId, false, targetPhoto)).dataset;
@@ -770,9 +807,25 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { dataset, total: counts.total };
     },
 
-    async getDatasetMore(projectId, cursor) {
-      const page = await fetchPhotoPage(projectId, cursor);
-      return { dataset: pagedDataset(page.items, page.counts), next: page.nextCursor };
+    async getDatasetMore(projectId, cursor, limit) {
+      let restarted = false;
+      const page = await fetchPhotoPage(projectId, cursor, limit).catch((error: unknown) => {
+        if (!(
+          error instanceof ApiError &&
+          error.code === 'invalid_request' &&
+          cursor.startsWith('name:')
+        ))
+          throw error;
+        // 편집기와 검색은 파일 이름순이다. 이어 받기 기준 사진이 삭제되면 첫 쪽부터 다시 센다.
+        restarted = true;
+        return fetchPhotoPage(projectId, null);
+      });
+      return {
+        ...(restarted ? { restarted } : {}),
+        dataset: pagedDataset(page.items, page.counts),
+        next: page.nextCursor,
+        total: page.counts.total,
+      };
     },
 
     async importPhotos(projectId, input: ImportInput) {
@@ -875,8 +928,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               cancelCurrent();
               break;
             }
+            // 한 번의 드롭은 첫 묶음에서만 양품 지정을 확인한다. 뒤의 묶음은 이미 시작한 가져오기의 일부다.
+            const role =
+              b === 0 && input.expectedNormalLabel !== undefined
+                ? '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)
+                : '';
             const sent = await http.postFormWithProgress<ServerJob>(
-              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}`,
+              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}${role}`,
               form,
               (loaded, all) => {
                 const sentBytes = (loaded / all) * batchBytes;
@@ -893,10 +951,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             if (input.signal?.aborted) break;
             const err =
               e instanceof ApiError ? e : new ApiError('unreachable', common.serverUnreachable);
-            const connectionLost =
-              err.code === 'unreachable' ||
-              err.code === 'upload_interrupted' ||
-              /^http-5\d\d$/.test(err.code);
+            if (err.code === 'label_role_changed') throw err;
+            const connectionLost = isUnknownOutcome(err);
             if (connectionLost && current) {
               const receipt = await http
                 .get<ServerJob>(`/projects/${projectId}/jobs/${current}`)
@@ -1010,7 +1066,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async movePhotos(projectId, photoIds, target, onProgress, revisions) {
+    async movePhotos(projectId, photoIds, target, onProgress, revisions, expectedNormal) {
       const label = target === UNLABELED ? null : labelNameOf(target);
       // 서버가 한 번에 옮긴다: 모두 옮기거나, 오류가 나면 한 장도 옮기지 않는다.
       onProgress?.(0, photoIds.length);
@@ -1019,6 +1075,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           http.post(`/projects/${projectId}/photos/move`, {
             ids: photoIds,
             label,
+            expectedNormal,
             revisions,
           }),
         );
@@ -1036,13 +1093,15 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return (await loadDataset(projectId, false, target)).dataset;
     },
 
-    async removePhotos(projectId, photoIds) {
+    async removePhotos(projectId, photoIds, revisions) {
       if (photoIds.length === 1)
         await projectCall(() =>
-          http.delete(`/projects/${projectId}/photos/${encodeURIComponent(photoIds[0]!)}`),
+          http.delete(
+            `/projects/${projectId}/photos/${encodeURIComponent(photoIds[0]!)}${revisions ? `?revision=${revisions[photoIds[0]!]}` : ''}`,
+          ),
         );
       else if (photoIds.length > 1)
-        await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds });
+        await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds, revisions });
       return (await loadDataset(projectId)).dataset;
     },
     async listDuplicates(projectId) {
@@ -1124,7 +1183,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               // 회전 박스는 픽셀 좌표와 그 외접 사각형(서버가 1e-3 안에서 같아야 받는다)을 보낸다.
               // 축 정렬 박스는 null로 알린다: 빼고 보내면 서버는 외접 사각형이 같은 회전을 그대로 둔다.
               ...(b.rotated
-                ? { rotated: b.rotated, ...envelope(b.rotated) }
+                ? { rotated: b.rotated, ...serverEnvelope(b.rotated, size) }
                 : { rotated: null, ...toPixels(b, size) }),
             })),
           }),
@@ -1139,12 +1198,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async setAnomalyGroup(projectId, photoId, groupKey) {
-      await http.patch(`/projects/${projectId}/photos/${photoId}`, { groupKey });
+    async setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey) {
+      await http.patch(`/projects/${projectId}/photos/${photoId}`, { groupKey, expectedGroupKey });
       return (await loadDataset(projectId)).dataset;
     },
     async setAnomalyThreshold(projectId, reviewThreshold, expectedRevision) {
-      await patchSettings(projectId, { reviewThreshold }, expectedRevision);
+      const saved = await patchSettings(projectId, { reviewThreshold }, expectedRevision);
+      return saved.inspectionRefusal?.message;
     },
     async setPassTargets(projectId, { expectedRevision, ...targets }, revision) {
       // 편집을 시작한 뒤 다른 조회에서 받아 둔 수정 번호로 대신 저장하지 않습니다.
@@ -1192,6 +1252,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               estimatedSeconds: estimate.estimatedSeconds,
               estimatedMinutes: Math.max(1, Math.round(estimate.estimatedSeconds / 60)),
               estimateRuns: estimate.basis.samples.length,
+              estimateRange: estimate.basis.samples.reduce(
+                ({ shortest, longest }, { seconds }) => ({
+                  shortest: Math.min(shortest, seconds),
+                  longest: Math.max(longest, seconds),
+                }),
+                { shortest: estimate.estimatedSeconds, longest: estimate.estimatedSeconds },
+              ),
             }
           : { estimatedMinutes: null };
       const checks = {
@@ -1281,16 +1348,20 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       ).items;
     },
 
-    async startTraining(projectId, options) {
+    async startTraining(projectId, options, key) {
       const speed = SERVER_SPEED[options.speed];
       if (!speed) throw new ApiError('unsupported-speed', M.errors.unsupportedSpeed(options.speed));
-      const raw = await http.post<ServerJob>(`/projects/${projectId}/training`, {
-        speed,
-        ...(options.advanced && Object.keys(options.advanced).length > 0
-          ? { advanced: options.advanced }
-          : {}),
-        ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
-      });
+      const raw = await http.post<ServerJob>(
+        `/projects/${projectId}/training`,
+        {
+          speed,
+          ...(options.advanced && Object.keys(options.advanced).length > 0
+            ? { advanced: options.advanced }
+            : {}),
+          ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
+        },
+        key ? { 'Idempotency-Key': key } : undefined,
+      );
       return mapJob(raw);
     },
 
@@ -1448,8 +1519,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     unseen: {
-      preview(projectId, models) {
-        const params = new URLSearchParams({ first: models[0]!, second: models[1]! });
+      preview(projectId, models, detail) {
+        const params = new URLSearchParams({ first: models[0]!, second: models[1]!, ...detail });
         return http.get<UnseenPreview>(`/projects/${projectId}/models/unseen?${params}`);
       },
       compare(projectId, body, wait) {
@@ -1700,7 +1771,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async resolveWrongPhoto(projectId, wrongIdValue, action, correction) {
       if (action !== 'relabel') throw notReady(M.soonNames.thisAction);
       // Saving the newest revision fetched on click would overwrite an edit made after the page was displayed.
-      if (!correction)
+      if (!correction || !Number.isSafeInteger(correction.revision))
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       await http.patch(`/projects/${projectId}/photos/${encodeURIComponent(wrongIdValue)}`, {
         ...correction,
@@ -1830,6 +1901,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       const folders: InspectionFolders = {
         input: [],
         inputs,
+        inputMarks: Object.create(null),
+        outputMarks: Object.create(null),
         output: [],
         outputNames,
         outputHolds,
@@ -1842,21 +1915,40 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         folders.input.push(...page.input);
         inputs.push(...(page.inputs ?? []));
         folders.output.push(...page.output);
+        Object.assign(folders.inputMarks!, page.inputMarks);
+        Object.assign(folders.outputMarks!, page.outputMarks);
         Object.assign(outputNames, page.outputNames);
         Object.assign(outputHolds, page.outputHolds);
       }
       return folders;
     },
 
-    async startInspection(projectId, source: InspectionSource, expected): Promise<InspectionRun> {
-      const { modelId } = await latestModel(projectId, expected);
-      const headers = expected?.revision ? { 'If-Match': expected.revision } : undefined;
+    async startInspection(
+      projectId,
+      source: InspectionSource,
+      expected,
+      act,
+    ): Promise<InspectionRun> {
+      if (act?.retry && source.kind === 'upload') {
+        const { items } = await http.get<{ items: { id: string }[] }>(
+          `/projects/${projectId}/inspections?idempotencyKey=${encodeURIComponent(act.key)}`,
+        );
+        if (items[0])
+          return http.get<InspectionRun>(`/projects/${projectId}/inspections/${items[0].id}`);
+      }
+      const modelId =
+        act?.retry && expected?.modelId
+          ? expected.modelId
+          : (await latestModel(projectId, expected)).modelId;
+      const headers: Record<string, string> = {};
+      if (expected?.revision) headers['If-Match'] = expected.revision;
+      if (act) headers['Idempotency-Key'] = act.key;
       const base = `/projects/${projectId}/models/${modelId}/inspections`;
       let started: { id: string };
       if (source.kind === 'folder') {
         started = await http.post<{ id: string }>(
           `${base}/folder`,
-          { folder: source.folder },
+          { folder: source.folder, folderMark: source.folderMark },
           headers,
         );
       } else {
@@ -1997,10 +2089,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/unjudged?after=${after}`,
       );
     },
-    copyInspection(projectId, runId, folder): Promise<InspectionCopy> {
-      return http.post<InspectionCopy>(
+    copyInspection(projectId, runId, folder, folderMark): Promise<InspectionCopy> {
+      return http.create<InspectionCopy>(
+        '검사 사진 복사가',
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/copy`,
-        { folder },
+        { folder, folderMark },
       );
     },
 

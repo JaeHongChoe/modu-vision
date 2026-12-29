@@ -359,7 +359,7 @@ test('두 사람 확인 기록을 대조할 수 없으면 첫날 집계와 예�
     api<RoutingForecast>(base + '/models/' + model + '/routing-forecast');
   expect((await count()).confirmed).toBe(270);
   expect((await forecast()).fieldBatch?.photos).toBe(270);
-  await api(base + '/review/settings', { secondCheckPercent: 100 }, 'PUT');
+  await fixture('second_check_fixture', project, '100');
   expect(await count()).toMatchObject({
     confirmed: 0,
     excludedByReview: 270,

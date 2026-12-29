@@ -1,3 +1,4 @@
+import { own } from './own';
 /**
  * 고급 학습 설정의 순수 계산. 화면은 서버의 카탈로그(`GET /training/catalogue`)가 준 범위로 입력 칸을 그리고,
  * 값을 서버와 같은 범위로 검사한 뒤 보낸다. 서버가 다시 검사하므로 여기서는 알아듣기 쉬운 문장을 먼저 줄 뿐이다.
@@ -286,12 +287,12 @@ export function weightNames(ds: Dataset | undefined, synthetic?: string | null):
     const active = ds.classes.filter(
       (name) =>
         name !== 'background' &&
-        (name === synthetic || (ds.readiness.photosPerClass[name] ?? 0) > 0),
+        (name === synthetic || (own(ds.readiness.photosPerClass, name) ?? 0) > 0),
     );
     return ['background', ...active];
   }
   const totals = ds.readiness?.reviewedBoxesPerClass;
-  if (totals) return ds.classes.filter((name) => (totals[name] ?? 0) > 0);
+  if (totals) return ds.classes.filter((name) => (own(totals, name) ?? 0) > 0);
   if (!ds.more) {
     const active = new Set(
       Object.values(ds.annotations).flatMap((a) => (a.reviewed ? a.boxes.map((b) => b.cls) : [])),
@@ -452,8 +453,12 @@ export function differenceFrom(value: number | null, base: number | null): numbe
 }
 
 /** 재검이 비교한 사진의 몇 %인가 (미검이 적어도 전부 재검일 수 있다) */
-export const reviewShare = (review: number, total: number): number =>
-  total > 0 ? Math.min(100, Math.max(0, Math.round((review / total) * 100))) : 0;
+export const reviewShare = (review: number, total: number): number | string => {
+  if (total <= 0 || review <= 0) return 0;
+  if (review >= total) return 100;
+  const rounded = Math.round((review / total) * 100);
+  return rounded === 0 ? '1% 미만' : rounded === 100 ? '99% 초과' : rounded;
+};
 
 type ComparisonInput = Pick<
   ModelListItem,
@@ -642,6 +647,12 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   if (!m || m.total === null) return null;
   const head = split === 'val' ? M.metricVal(m.total) : M.metricTest(m.total);
   const parts: string[] = [];
+  if (m.earlierMissed || m.earlierMissedLocations) {
+    if (m.earlierMissed) parts.push(M.metricMissed(m.earlierMissed));
+    if (m.earlierMissedLocations) parts.push(MC.locationsShort(m.earlierMissedLocations));
+    if (m.missed != null || m.missedLocations != null) parts.push(M.earlierFiles);
+    return `${M.earlierMetric} · ${head} · ${parts.join(' · ')}`;
+  }
   if (m.missed != null) parts.push(M.metricMissed(m.missed));
   if (m.missedLocations) parts.push(MC.locationsShort(m.missedLocations));
   if (m.falseRejects != null) parts.push(M.metricFalse(m.falseRejects));

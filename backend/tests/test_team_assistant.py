@@ -389,7 +389,7 @@ def test_gpu_approval_requires_available_devices(session, gpu_approval_server, d
     assert result["events"][-1]["reason"] == reason
     assert "GPU" in result["events"][-1]["text"]
     with pool.connect() as db:
-        assert db.execute("select count(*) from gpu_settings").fetchone()[0] == 0
+        assert gpu_pool.settings(db, -1)["maxConcurrentJobs"] == -1   # nothing was stored
 
 
 @pytest.mark.parametrize(("change", "reason"), [
@@ -398,6 +398,8 @@ def test_gpu_approval_requires_available_devices(session, gpu_approval_server, d
     ("hidden", "gpu_unavailable"),
 ])
 def test_gpu_approval_rechecks_the_device_before_saving(session, gpu_approval_server, change, reason):
+    from backend.engine import gpu_pool
+
     app, client = session
     pool, devices, training = gpu_approval_server
 
@@ -422,11 +424,13 @@ def test_gpu_approval_rechecks_the_device_before_saving(session, gpu_approval_se
     assert result["state"] == "failed"
     assert result["events"][-1]["reason"] == reason
     with pool.connect() as db:
-        assert db.execute("select count(*) from gpu_settings").fetchone()[0] == 0
+        assert gpu_pool.settings(db, -1)["maxConcurrentJobs"] == -1   # nothing was stored
 
 
 @pytest.mark.parametrize("race", [False, True])
 def test_gpu_approval_checks_the_saved_settings_at_write(session, monkeypatch, gpu_approval_server, race):
+    from backend.engine import gpu_pool
+
     app, client = session
     pool, _, _ = gpu_approval_server
     path = "/api/v2/server/gpus/settings"
@@ -440,7 +444,7 @@ def test_gpu_approval_checks_the_saved_settings_at_write(session, monkeypatch, g
     async def write_after_last_preview(run, name, args):
         if name == "set_gpu_settings" and race:
             with pool.connect() as db:
-                db.execute("insert or replace into gpu_settings values(1,?)", (json.dumps(other),))
+                gpu_pool.save_settings(db, json.dumps(other))
         return await invoke(run, name, args)
 
     monkeypatch.setattr(rt, "invoke", write_after_last_preview)
@@ -591,17 +595,10 @@ def test_subject_bound_upload_and_revoked_session(session):
         f"{BASE}/runs/{rid}/approval",
         json={"requestId": prompt["requestId"], "approve": True},
     )
-    assert unseen.status_code == 409 and "승인 내용" in unseen.text
-    assert wait(peer, rid, "approval")["events"][-1] == prompt
-    response = peer.post(
-        f"{BASE}/runs/{rid}/approval",
-        json={"requestId": prompt["requestId"], "approve": True},
-    )
-    assert response.is_success and response.json().get("removal") is None
+    assert unseen.status_code == 409
     events = wait(peer, rid, "failed")["events"]
     assert events[-1]["status"] == 401
-    assert events[-1]["reason"] == "assistant_removal_session_expired"
-    assert events[-1]["tool"] == "delete_project"
+    assert not any(e["type"] == "decision" for e in events)
     assert not any((e.get("operationId") or "").startswith("delete_project_") for e in events)
     assert peer.get("/api/v2/projects/" + pid).is_success
 

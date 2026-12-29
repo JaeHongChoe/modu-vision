@@ -34,6 +34,8 @@ export interface MetricSummary {
   knownDays: number;
   /** 검사했지만 이 항목을 계산할 수 없는 날 수 */
   missingDays: number;
+  /** 자동 합격을 보류해 합격 후보를 모두 사람에게 보낸 날 수. 그날의 재검률은 허용 범위와 비교하지 않는다. */
+  closedDays: number;
   /** 표시 중인 값과 같은 범위의 실제 장수. 알 수 없으면 비워 둔다. */
   count: { part: number; total: number } | null;
   state: MetricState;
@@ -116,6 +118,7 @@ function metricSummary(days: DriftDay[], metric: Metric, t: Thresholds): MetricS
   let outDays = 0;
   let knownDays = 0;
   let missingDays = 0;
+  let closedDays = 0;
   let count: MetricSummary['count'] = null;
   daily.forEach((v, i) => {
     if (v == null || !Number.isFinite(v)) {
@@ -123,7 +126,8 @@ function metricSummary(days: DriftDay[], metric: Metric, t: Thresholds): MetricS
       return;
     }
     knownDays += 1;
-    if (v > limit) outDays += 1;
+    if (metric === 'reviewRate' && days[i]!.reviewJudged === false) closedDays += 1;
+    else if (v > limit) outDays += 1;
     if (!peak || v > peak.value) {
       peak = { day: days[i]!.day, value: v };
       count = rateCount(days[i]!, metric);
@@ -137,8 +141,20 @@ function metricSummary(days: DriftDay[], metric: Metric, t: Thresholds): MetricS
       overall = count.part / count.total;
     }
   }
-  const state: MetricState = outDays > 0 ? 'out' : knownDays > 0 ? 'ok' : 'unknown';
-  return { metric, daily, overall, peak, limit, outDays, knownDays, missingDays, count, state };
+  const state: MetricState = outDays > 0 ? 'out' : knownDays > closedDays ? 'ok' : 'unknown';
+  return {
+    metric,
+    daily,
+    overall,
+    peak,
+    limit,
+    outDays,
+    knownDays,
+    missingDays,
+    closedDays,
+    count,
+    state,
+  };
 }
 
 export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary {
@@ -178,7 +194,13 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   const sortingOnly = volume > 0 && sortingCount === volume;
   const state: MetricState = outCount
     ? 'out'
-    : rates.every((m) => m.state === 'ok' || (sortingOnly && m.metric === 'passToFailRate'))
+    : rates.some((m) => m.state === 'ok') &&
+        rates.every(
+          (m) =>
+            m.state === 'ok' ||
+            (m.closedDays > 0 && m.closedDays === m.knownDays) ||
+            (sortingOnly && m.metric === 'passToFailRate'),
+        )
       ? 'ok'
       : 'unknown';
   return {

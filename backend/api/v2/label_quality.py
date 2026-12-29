@@ -501,7 +501,7 @@ def second_item(project, state, request, item):
     if not item.startswith("second/photo/"):
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
     with without_photos():  # the caller holds the project's lock
-        row = next((r for r in entries(project, state, request) if r["id"] == item), None)
+        row = next((r for r in entries(project, state, request, held=None) if r["id"] == item), None)
     if not row:
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
     claim = review_claims.active_claim(state, item)
@@ -847,10 +847,20 @@ def label_quality(project_id: str, request: Request, days: int = Query(7, ge=1, 
     )
 
 
+class LabelQualityChange(LabelQualitySettings):
+    expectedAgreementThreshold: float | None = None
+
+
 @router.put("/label-quality/settings", summary="라벨 일치 기준 변경",
-            openapi_extra=policy("write", LabelQualitySettings))
-def label_quality_settings(project_id: str, request: Request, body: LabelQualitySettings) -> LabelQualitySettings:
+            openapi_extra=policy("write", LabelQualityChange))
+def label_quality_settings(project_id: str, request: Request, body: LabelQualityChange) -> LabelQualitySettings:
     with store.transaction(routes._project(request)) as state:
+        current = threshold(state)
+        if current == body.agreementThreshold:
+            return body
+        if "expectedAgreementThreshold" in body.model_fields_set and current != body.expectedAgreementThreshold:
+            raise ApiV2Error(409, "agreement_threshold_changed", "라벨 일치 기준이 바뀌었으니 현재 값을 다시 확인하십시오.",
+                             details={"agreementThreshold": current})
         access.audit(state, request, "label_agreement_threshold", previous=threshold(state),
                      current=body.agreementThreshold)
         state["labelAgreementThreshold"] = body.agreementThreshold

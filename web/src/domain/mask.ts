@@ -155,7 +155,7 @@ export function replay(
 export function pixelsPerClass(r: Raster, palette: readonly string[]): Record<string, number> {
   const counts = new Array<number>(256).fill(0);
   for (const v of r.data) counts[v] = (counts[v] ?? 0) + 1;
-  const out: Record<string, number> = {};
+  const out: Record<string, number> = Object.create(null);
   palette.forEach((name, i) => {
     const n = counts[i + 1] ?? 0;
     if (n > 0) out[name] = n;
@@ -285,4 +285,18 @@ export function sameAreas(a: Raster, before: string[], b: Raster, after: string[
   ];
   for (let i = 0; i < a.data.length; i++) if (map[a.data[i]!] !== b.data[i]) return false;
   return true;
+}
+
+export type MaskDrawing = { raster: Raster; classes: string[] };
+
+export function sameMask(
+  sent: MaskDrawing,
+  edit: { reviewed: boolean; strokes: MaskStroke[] },
+  saved: MaskDrawing & { reviewed: boolean },
+) {
+  // An eraser clearing the final area also clears the confirmation on the server.
+  const reviewed = edit.reviewed && (!edit.strokes.length || sent.raster.data.some(Boolean));
+  return (
+    reviewed === saved.reviewed && sameAreas(sent.raster, sent.classes, saved.raster, saved.classes)
+  );
 }

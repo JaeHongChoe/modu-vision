@@ -28,6 +28,7 @@ DECISION = {
     "policy": {**dict.fromkeys(("threshold", "effectiveThreshold", "reviewThreshold", "normalLabel", "modelCreatedAt",
                                 "automaticPassSuspended", "reason")),
                "passCriterion": ("rule", "reason", "minimumDefects", "ruleRevision")},
+    "rejectSample": ("percent", "receivedAt", "assignedAt"),
     "fieldAssignment": ("stream", "sampled", "percent", "wouldPass", "automaticPass", "suspended", "reason",
                         "assignedAt", "auditDeadline"),
 }

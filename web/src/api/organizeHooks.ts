@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query';
 import { BIN_FIRST_PAGE } from '../domain/selection';
 import { useApi } from './context';
-import { keys } from './hooks';
+import { keys, usePhotoWrite } from './hooks';
 import type {
   DataSnapshotBody,
   OrganizeApi,
@@ -159,14 +159,20 @@ function useSelectionError(projectId: string) {
   };
 }
 
-export function usePhotoSummary(projectId: string, selection: PhotoSelection, enabled: boolean) {
+export function usePhotoSummary(
+  projectId: string,
+  selection: PhotoSelection,
+  enabled: boolean,
+  proposed?: Record<string, string | null>,
+) {
   const organize = useApi().organize;
   const onError = useSelectionError(projectId);
   return useQuery({
-    queryKey: organizeKeys.summary(projectId, JSON.stringify(selection)),
+    queryKey: organizeKeys.summary(projectId, JSON.stringify([selection, proposed])),
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       try {
-        return await need(organize).summary(projectId, selection);
+        return await need(organize).summary(projectId, selection, proposed);
       } catch (error) {
         onError(error);
         throw error;
@@ -193,8 +199,11 @@ export function usePendingPhotoWork(projectId: string) {
     filters: { mutationKey: ['photo-work', projectId], status: 'pending' },
     select: ({ options, state }) => {
       const task = options.mutationKey![2] as PhotoTask;
-      const { input } = state.variables as SaveRequest<string[] | { count: number }, unknown>;
-      return { task, count: Array.isArray(input) ? input.length : input.count };
+      const { input } = state.variables as SaveRequest<
+        { ids: string[] } | { count: number },
+        unknown
+      >;
+      return { task, count: 'ids' in input ? input.ids.length : input.count };
     },
   });
   return tasks[0];
@@ -217,8 +226,8 @@ export function useImportInfoCsv(projectId: string) {
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useMutation({
-    mutationFn: (v: { file: File; apply: boolean }) =>
-      need(organize).importInfoCsv(projectId, v.file, v.apply),
+    mutationFn: (v: { file: File; apply: boolean; previewToken?: string }) =>
+      need(organize).importInfoCsv(projectId, v.file, v.apply, v.previewToken),
     onSuccess: (result) => {
       if (result.applied) void refresh();
     },
@@ -287,8 +296,12 @@ export function useAssignPhotos(projectId: string) {
   return useSaveMutation({
     onError,
     mutationKey: photoWorkKey(projectId, 'assign'),
-    mutationFn: (v: { selection: PhotoSelection; person: string | null; count: number }) =>
-      need(organize).assign(projectId, v.selection, v.person, true),
+    mutationFn: (v: {
+      selection: PhotoSelection;
+      person: string | null;
+      count: number;
+      expectedAssigned: number;
+    }) => need(organize).assign(projectId, v.selection, v.person, true, v.expectedAssigned),
     onSuccess: refresh,
   });
 }
@@ -312,28 +325,38 @@ function useRefreshPhotos(projectId: string) {
       qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
       qc.invalidateQueries({ queryKey: keys.project(projectId) }),
       qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
+      qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) }),
     ]);
 }
 
 export function useExcludePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   const onError = useSelectionError(projectId);
   return useSaveMutation({
-    onError,
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'photo_list_refreshed') return;
+      onError(err);
+      return refresh();
+    },
     mutationKey: photoWorkKey(projectId, 'exclude'),
     mutationFn: (v: { selection: PhotoSelection; count: number }) =>
-      need(organize).exclude(projectId, v.selection),
+      write(() => need(organize).exclude(projectId, v.selection)),
     onSuccess: () => refresh(),
   });
 }
 
 export function useRestorePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'restore'),
-    mutationFn: (ids: string[]) => need(organize).restore(projectId, ids),
+    mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
+      write(() => need(organize).restore(projectId, ids, revisions)),
+    onError: (err) =>
+      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
     onSuccess: () => refresh(),
   });
 }
@@ -350,11 +373,15 @@ export function useExcludedPhotos(projectId: string, enabled: boolean) {
 }
 
 export function usePurgeExcluded(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'purge'),
-    mutationFn: (ids: string[]) => need(organize).purgeExcluded(projectId, ids),
+    mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
+      write(() => need(organize).purgeExcluded(projectId, ids, revisions)),
+    onError: (err) =>
+      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
     onSuccess: refresh,
   });
 }

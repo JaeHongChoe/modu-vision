@@ -17,7 +17,8 @@ import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
 import { recordsQuery } from '../../domain/trends';
-import { Fragment, useId, useRef } from 'react';
+import { SharedReadCode } from '../sharedReadCode';
+import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
 import { useFitHeight } from '../data/useFitHeight';
 import { ActionMessage, ReadFailure, useStorageReadNotice } from '../StorageReadNotice';
 import { storageWarning } from '../../api/storageWarning';
@@ -26,7 +27,13 @@ import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryFilters,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -62,7 +69,7 @@ import { MIN_PHOTOS_TO_BUILD, MIN_REVIEWED_PHOTOS } from '../../domain/checks';
 import { modelTitle, recordedModelName } from '../../domain/modelNames';
 import { evidenceState } from '../../domain/passEvidence';
 import { offersFirstInspection } from '../../domain/nextStep';
-import { evidence as E } from '../../messages.evidence';
+import { evidence as E, fieldLimit } from '../../messages.evidence';
 import { home } from '../../messages.home';
 import { deletedInspection } from '../../messages.deleted';
 import { countScope } from '../../messages.counts';
@@ -97,7 +104,46 @@ import { TrendsLink, TrendsSummary } from './TrendsSummary';
  * ① 지금 할 일(재검·표본 확인) → ② 상태(운영 모델, 자동 합격) → ③ 입력(실시간 검사·라인) → ④ 오늘 검사 → 변화 감지.
  * 모든 수는 서버가 이미 가진 값(검사 목록, 지정 이력, 자동 합격 근거, 결정 기록)에서 온다. 새 지표를 지어내지 않는다.
  */
+const connectionLost = (error: unknown) =>
+  error instanceof ApiError &&
+  ['unreachable', 'network', 'http-502', 'http-503', 'http-504'].includes(error.code);
+
 export function OperationOverview({ project }: { project: Project }) {
+  const client = useQueryClient();
+  const cache = client.getQueryCache();
+  const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
+  const filter: QueryFilters = {
+    type: 'active',
+    predicate: (q) => q.queryKey[1] === project.id && connectionLost(q.state.error),
+  };
+  const group = useSyncExternalStore(
+    subscribe,
+    () => {
+      const failed = cache.findAll(filter);
+      if (failed.length < 2) return null;
+      return failed.every((q) => q.queryKey[0] === 'inspections') ? M.todo.reload : common.retry;
+    },
+    () => null,
+  );
+  return (
+    <SharedReadCode.Provider value={group ? connectionLost : null}>
+      <Overview
+        project={project}
+        outage={
+          group && (
+            <RetryNotice
+              message={common.serverUnreachable}
+              retryLabel={group}
+              onRetry={() => void client.refetchQueries(filter, { cancelRefetch: false })}
+            />
+          )
+        }
+      />
+    </SharedReadCode.Provider>
+  );
+}
+
+function Overview({ project, outage }: { project: Project; outage: React.ReactNode }) {
   usePageTitle(M.title, project.name);
   const calendar = useOperationDay(project.id);
   const clock = calendar.error ? undefined : calendar.data;
@@ -230,6 +276,7 @@ export function OperationOverview({ project }: { project: Project }) {
           <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
         )}
       </div>
+      {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (
         <WarningBox tone="warn" title={M.normalRequired.title} body={M.normalRequired.body}>
@@ -530,7 +577,8 @@ function NoModel({ project, sharedWarning }: PreparationProps) {
   const loading = checkPhotos && counts.isPending;
   const unknown = checkPhotos && !loading && !known;
   const storage = unknown && storageWarning(counts.error);
-  const localRetry = unknown && !(storage && sharedWarning);
+  const shared = useContext(SharedReadCode);
+  const localRetry = unknown && !(storage && sharedWarning) && !shared?.(counts.error);
   const recover = operate && project.status !== 'training' && (sharedWarning || !!storage);
   const shortfall = known
     ? preparationShortfall(project.task, ready, facets.labelStates?.marked)
@@ -621,9 +669,18 @@ function InputWarnings({
   const { site } = useApi();
   const canManage = site && (!project.access || project.access.actions.includes('manage'));
   const resume = useMutation({
-    mutationFn: async ({ id, line }: { id: string; line: boolean; source: string }) => {
-      if (line) await site!.resumeInferenceKey(project.id, id);
-      else await site!.controlWatch(project.id, id, 'resume');
+    mutationFn: async ({
+      id,
+      line,
+      number,
+    }: {
+      id: string;
+      line: boolean;
+      number: number;
+      source: string;
+    }) => {
+      if (line) await site!.resumeInferenceKey(project.id, id, number);
+      else await site!.controlWatch(project.id, id, 'resume', number);
     },
     onSettled: () => inputs.refetch(),
   });
@@ -757,6 +814,7 @@ function Todo({
   const { total, waiting, others, trialCount, first, runs: openCount } = reviewQueue(open);
   const trialOnly = total > 0 && trialCount === total;
   const line = useLineQueue(project);
+  const shared = useContext(SharedReadCode);
   const linePending = line.enabled && line.query.isPending;
   const lineError = line.enabled && line.query.isError;
   const second = useSecondQueue(project);
@@ -811,10 +869,7 @@ function Todo({
           error={runs.error}
           message={M.runsFailed}
           retryLabel={M.todo.reload}
-          onRetry={() => {
-            void runs.refetch();
-            if (removed.isError) void removed.refetch();
-          }}
+          onRetry={() => void runs.refetch()}
         />
       ) : !runs.data ? (
         <p className="small muted" role="status">
@@ -892,9 +947,11 @@ function Todo({
       {lineError ? (
         <div className="row">
           <FormError>{M.todo.lineError}</FormError>
-          <Button size="sm" onClick={() => void line.query.refetch()}>
-            {common.retry}
-          </Button>
+          {!shared?.(line.query.error) && !storageWarning(line.query.error) && (
+            <Button size="sm" onClick={() => void line.query.refetch()}>
+              {common.retry}
+            </Button>
+          )}
         </div>
       ) : (
         line.first && (
@@ -925,13 +982,15 @@ function Todo({
       {secondError ? (
         <div className="row">
           <FormError>{M.todo.secondError}</FormError>
-          <Button
-            size="sm"
-            onClick={() => void second.query.refetch()}
-            disabled={second.query.isFetching}
-          >
-            {common.retry}
-          </Button>
+          {!shared?.(second.query.error) && !storageWarning(second.query.error) && (
+            <Button
+              size="sm"
+              onClick={() => void second.query.refetch()}
+              disabled={second.query.isFetching}
+            >
+              {common.retry}
+            </Button>
+          )}
         </div>
       ) : second.first ? (
         <div className="op-todo-row">
@@ -976,21 +1035,20 @@ function Todo({
           operate={operate}
         />
       )}
-      {!runs.isError &&
-        (removed.isError ? (
-          <ReadFailure
-            error={removed.error}
-            message={M.todo.deletedFailed}
-            onRetry={() => void removed.refetch()}
-          />
-        ) : (
-          runs.isSuccess &&
-          removed.isPending && (
-            <p role="status" className="small muted">
-              {M.loading}
-            </p>
-          )
-        ))}
+      {removed.isError ? (
+        <ReadFailure
+          error={removed.error}
+          message={M.todo.deletedFailed}
+          onRetry={() => void removed.refetch()}
+        />
+      ) : (
+        runs.isSuccess &&
+        removed.isPending && (
+          <p role="status" className="small muted">
+            {M.loading}
+          </p>
+        )
+      )}
       {(incomplete.length > 0 || removed.isError) &&
         total === 0 &&
         operate &&
@@ -1116,7 +1174,12 @@ function Status({
       : recordedModelName(saved?.modelDisplayName, id);
     return title === number ? title : `${title} (${number})`;
   };
-  const limit = useFieldLimit(project, activeId);
+  const fallback = useFieldLimit(project, activeId);
+  const limit =
+    (inputs.isSuccess &&
+      inputs.data.activeModelId === activeId &&
+      fieldLimit(inputs.data.trainingHold)) ||
+    fallback;
   const e = project.passEvidence;
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
@@ -1388,12 +1451,9 @@ function Inputs({
         <p className="small muted">{M.today.zone(today.data.timeZone, today.data.legacy)}</p>
       )}
       {runs.isError ? (
-        <ReadFailure
-          error={runs.error}
-          message={M.inputs.failed}
-          retryLabel={M.inputs.reload}
-          onRetry={() => void runs.refetch()}
-        />
+        <p className="small muted" role="status">
+          {M.inputs.failed}
+        </p>
       ) : runs.isPending ? (
         <p role="status">{M.loading}</p>
       ) : watches.length === 0 ? (
@@ -1508,11 +1568,7 @@ function Today({ project, uncertain }: { project: Project; uncertain: number | n
       ) : today.isError ? (
         <ReadFailure
           error={today.error}
-          message={
-            today.error instanceof ApiError && today.error.code === 'decision_summary_unavailable'
-              ? today.error.message // 어느 기록인지 서버 문장이 말한다
-              : M.today.failed
-          }
+          message={M.today.failed}
           onRetry={() => void today.refetch()}
         />
       ) : !today.data ? (
@@ -1546,8 +1602,10 @@ function TodayFigures({
   uncertain: number | null;
 }) {
   const c = state.counts;
+  const { withoutEnlargement = 0, unknownScale = 0 } = c.humanPasses ?? {};
   const incomplete = state.excluded || (uncertain ?? 0) > 0;
-  const lowerBound = state.capped || incomplete;
+  const uncounted = c.uncounted ?? 0;
+  const lowerBound = state.capped || incomplete || uncounted > 0;
   if (!lowerBound && c.inspected === 0 && c.trial === 0 && uncertain === null) return null;
   if (!lowerBound && c.inspected === 0 && c.trial === 0)
     return <p className="muted">{M.today.empty}</p>;
@@ -1565,21 +1623,40 @@ function TodayFigures({
           {M.today.capped(state.read)}
         </p>
       )}
+      {uncounted > 0 && (
+        <div className="warn small" role="status">
+          <p>{M.today.uncounted(uncounted)}</p>
+          <ul aria-label={M.today.uncountedList}>
+            {(c.uncountedRecords ?? []).slice(0, UNREADABLE_SHOWN).map((id) => (
+              <li key={id}>{id}</li>
+            ))}
+          </ul>
+          {uncounted > UNREADABLE_SHOWN && <p>{M.passCopy.more(uncounted - UNREADABLE_SHOWN)}</p>}
+        </div>
+      )}
       {(c.unreadable?.length ?? 0) > 0 && (
         <div className="warn small" role="status">
           <p>{M.today.unreadable(c.unreadable!.length)}</p>
           <ul aria-label={M.today.unreadableList}>
             {c.unreadable!.slice(0, UNREADABLE_SHOWN).map((id) => {
-              const cut = id.lastIndexOf('-');
+              const line = c.unreadableLines?.includes(id) ?? !id.includes('-');
+              const cut = line ? -1 : id.lastIndexOf('-');
               const run = cut > 0 ? id.slice(0, cut) : id;
               return (
                 <li key={id}>
                   <span title={id}>{formatShortId(run) + id.slice(run.length)}</span>{' '}
+                  {c.unreadableFailed?.includes(id) && <strong>{M.today.keptReject} </strong>}
                   <Link
                     className="link"
-                    to={operatePath(projectId, `inspect/${encodeURIComponent(run)}`)}
+                    to={
+                      line
+                        ? operatePath(projectId, 'records') +
+                          '?field=decision&q=' +
+                          encodeURIComponent(id)
+                        : operatePath(projectId, `inspect/${encodeURIComponent(run)}`)
+                    }
                   >
-                    {M.passCopy.link}
+                    {line ? M.today.records : M.passCopy.link}
                   </Link>
                 </li>
               );
@@ -1630,6 +1707,21 @@ function TodayFigures({
           <span>{M.today.confirmed}</span>
         </div>
       </div>
+      {(withoutEnlargement > 0 || unknownScale > 0) && (
+        <div className="small">
+          <h3 className="h4">{M.today.humanPasses}</h3>
+          {withoutEnlargement > 0 && (
+            <p>
+              {M.today.withoutEnlargement} {n(withoutEnlargement)}
+            </p>
+          )}
+          {unknownScale > 0 && (
+            <p>
+              {M.today.unknownScale} {n(unknownScale)}
+            </p>
+          )}
+        </div>
+      )}
       <p className="small muted">
         {c.trial > 0 && T.apart + ' '}
         {M.today.note}{' '}

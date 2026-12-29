@@ -161,9 +161,10 @@ test('운영 모델 지정 창: 숫자와 한 줄 판정이 먼저, 자세한 �
     .click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('rowheader', { name: '놓친 불량' })).toBeVisible();
-  await expect(dialog.locator('.dd-verdict')).toContainText('장이 합격 후보입니다');
+  await expect(dialog.locator('.dd-verdict')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.locator('.dd-evidence > .dd-verdict ~ .dd-figures')).toBeAttached();
   await expect(dialog.locator('.dd-verdict')).toContainText(
-    /불량 [\d,]+장이 합격 후보입니다\. 지정하려면 사유를 적으십시오\./,
+    /불량 [\d,]+장이 합격 후보입니다\.|합격 후보로 본 불량 · 시험 [\d,]+장 · 검증 [\d,]+장/,
   );
   expect(
     (await dialog.locator('.dd-verdict').innerText()).match(/지정하려면 사유를 적으십시오/g),

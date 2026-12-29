@@ -1,9 +1,7 @@
 """Project-local immutable originals and canonical training inputs."""
 
 from contextlib import closing, contextmanager
-from collections import Counter, OrderedDict
-from weakref import WeakValueDictionary
-from typing import NamedTuple
+from collections import Counter
 import threading
 import errno
 import hashlib
@@ -246,6 +244,9 @@ def freeze(project, state, options, *, edit_baseline=None):
             read(project, digest)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+    if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
+        from . import input_index
+        input_index.prepare(project, digest)   # here nobody waits for it with a save
     return digest
 
 
@@ -503,6 +504,9 @@ def can_reevaluate(project, entry):
         return (counts["test"] or 0) > 0
     # Older manifests and OCR training may have a frozen test cohort without a summary.
     try:
+        if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
+            from . import input_index
+            return input_index.has_test(project, digest)
         photos = read(project, digest)["state"]["photos"]
     except (ApiV2Error, OSError):
         return False
@@ -534,7 +538,24 @@ def _names_of_marks(photo):
     return marks
 
 
-def _good_keys(names):
+def names_of(marks):
+    """Every class name in the marks of ``_marks``."""
+    return {name for name in (marks.get("label"), *(box["cls"] for box in marks.get("boxes") or () if "cls" in box),
+                              *(marks.get("maskClasses") or ()), *(marks.get("defectPixels") or ())) if isinstance(name, str)}
+
+
+def _good_in_force(state, labels):
+    """The named good label. A project of an earlier version may name none: then those of ``labels`` that the verdicts take for good."""
+    from backend.team_upgrade_precheck import implicit_goodbad
+    if state.get("normal_label") or store.explicit_roles(state) and not implicit_goodbad(state):
+        return [state["normal_label"]] if state.get("normal_label") else []
+    from .verdict import normal_classes
+    return sorted(normal_classes(labels, [], None))
+
+
+def _good_keys(state, names):
+    if names == []:
+        names = _good_in_force(state, store.all_labels(state))
     return [_name(name) for name in names] if names is not None else None
 
 
@@ -608,10 +629,8 @@ def _compared_rows(rows, memo=None):
     return result
 
 
-def compare_later(project, state, db, memo):
-    """Check complete later measurements when the catalogue changes, never by opening photos on a list."""
-    from . import missed_evidence
-    evidence = None
+def later_evaluations(project, state):
+    """``(job, evaluation)`` for each complete later evaluation of a model that is there."""
     for job in state["jobs"].values():
         if job.get("deletedAt") or not job.get("manifestDigest") or not isinstance(job.get("evaluations"), list):
             continue
@@ -620,106 +639,66 @@ def compare_later(project, state, db, memo):
                     or item.get("trainingManifestDigest") != job["manifestDigest"] or not item.get("modelFiles")
                     or not isinstance(item.get("manifestDigest"), str)):
                 continue
-            try:
-                trained = _projection(project, job["manifestDigest"])
-                measured = _projection(project, item["manifestDigest"])
-                if not measured.measured or (project["task"] == "classification" and
-                                             measured.normal_names != _good_keys(store.normal_names(state))):
-                    continue
-                if evidence is None:
-                    evidence = missed_evidence.load(project, state, db, stored=True)
-                included, excluded, _ = reevaluation_inputs(project, job, trained.test, state, evidence)
-                if (included and excluded == item.get("exclusions") and item.get("evaluated") == len(included)
-                        and all(p.get("sha256") for p in included.values())
-                        and _compared_rows(included, memo) == measured.measured):
-                    state["evaluationInputs"][item["manifestDigest"]] = dict(
-                        region=measured.region, criterion=criterion(measured.settings, item["modelId"]))
-            except (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError):
+            yield job, item
+
+
+def measured_otherwise(project, job, item, live, evidence, cohort, measured, memo=None):
+    """The photos of ``cohort`` that a new evaluation would see in another way than this one did."""
+    included, excluded, _ = reevaluation_inputs(project, job, cohort, live, evidence)
+    exclusions = item.get("exclusions")
+    wrong = {pid for pid, reason in excluded.items() if pid not in exclusions or exclusions[pid] != reason}
+    whole = {pid: photo for pid, photo in included.items() if photo.get("sha256") and pid not in exclusions}
+    wrong |= included.keys() - whole.keys()
+    pids = [*whole, *excluded]
+    before = dict(zip(pids, measured.find(pids)))
+    wrong |= {pid for pid in excluded if before[pid] >= 0}
+    rows = _compared_rows(whole, memo)
+    return wrong | {pid for pid, row in rows.items() if before[pid] < 0 or measured.tables["measured"][before[pid]].tobytes() != row}
+
+
+def _fits(item, trained, measured):
+    """What does not depend on the photos of today: the evaluation names photos of the training only, each of them once."""
+    exclusions = item.get("exclusions")
+    return (isinstance(exclusions, dict) and len(trained.places(exclusions)) == len(exclusions)
+            and item.get("evaluated") == len(trained.tested) - len(exclusions) > 0
+            and len(trained.places(pid.decode() for pid in measured.tables["pids"].tolist())) == len(measured))
+
+
+def compare_later(project, state, db, memo, look=None):
+    """Check complete later measurements when the catalogue changes, never by opening photos on a list. ``look(job, item,
+    trained, measured)``: the photos that are seen in another way by now, where somebody kept what was found before."""
+    from . import missed_evidence
+    evidence = []
+
+    def everything(job, item, trained, measured):
+        if not evidence:
+            evidence.append(missed_evidence.load(project, state, db, stored=True))
+        cohort = {pid: trained.identity(trained.tables["tested"][row]) for pid, row in trained.tested.items()}
+        return measured_otherwise(project, job, item, state, evidence[0], cohort, measured, memo)
+
+    for job, item in later_evaluations(project, state):
+        try:
+            trained, measured = _projection(project, job["manifestDigest"]), _projection(project, item["manifestDigest"])
+            if not measured.measured or not len(measured) or (project["task"] == "classification" and
+                                         measured.normal_names != _good_keys(state, store.normal_names(state))):
                 continue
+            if _fits(item, trained, measured) and not (look or everything)(job, item, trained, measured):
+                state["evaluationInputs"][item["manifestDigest"]] = dict(
+                    region=measured.region, criterion=criterion(measured.settings, item["modelId"]))
+        except (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
 
 
-class _Cohort(NamedTuple):
-    rows: dict
-    signature: str
-    start: int
-    explicit: bool
-    good: str | None
-    region: str
-    test: dict
-    measured: dict | None
-    normal_names: list | None
-    settings: dict
+def test_photo_ids(project, digest):
+    """The tested photos of a training or of a later evaluation, by what stands beside its record (``input_index``)."""
+    from .input_index import TEST
+    tables = _projection(project, digest).tables
+    return {pid.decode() for pid in tables["pids"][(tables["flags"] & TEST) != 0].tolist()}
 
 
 def _projection(project, digest):
-    stamp = _stamp(directory(project, digest) / "manifest.json")
-    return _cohort(str(Path(project["project_dir"]).resolve()), digest, stamp)
-
-
-# Cache by the cost of all records together. Equal marks can outlive any one record,
-# but have no independent lifetime after eviction.
-_ROW_LIMIT = 400_000
-_cohorts = OrderedDict()
-_shared_rows = WeakValueDictionary()
-_cohort_lock = threading.Lock()
-
-
-class _Row:
-    __slots__ = ("sha", "marks", "carried", "test", "__weakref__")
-
-    def __init__(self, sha, marks, carried, test):
-        self.sha, self.marks, self.carried, self.test = sha, marks, carried, test
-
-
-def _cohort(project_dir, digest, stamp):
-    key = project_dir, digest, stamp
-    with _cohort_lock:
-        if key in _cohorts:
-            _cohorts.move_to_end(key)
-            return _cohorts[key]
-    cohort = _read_cohort(project_dir, digest)
-    with _cohort_lock:
-        _cohorts[key] = cohort
-        total = sum(max(1, len(c.rows), len(c.measured or {})) for c in _cohorts.values())
-        while total > _ROW_LIMIT:
-            _, old = _cohorts.popitem(last=False)
-            total -= max(1, len(old.rows), len(old.measured or {}))
-    return cohort
-
-
-def _read_cohort(project_dir, digest):
-    """A compact projection of an immutable input. The stamp also detects damage or replacement."""
-    from . import inspection_region, missed_evidence
-
-    manifest = read({"project_dir": project_dir}, digest)
-    frozen = manifest["state"]
-    measured = (manifest.get("options") or {}).get("evaluationOf")
-    rows, test, signatures = {}, {}, {}
-    for pid, original in (() if measured else frozen["photos"].items()):
-        if original.get("split") not in ("val", "test"):
-            continue
-        identity = None
-        if original.get("split") == "test":
-            identity = {key: original.get(key) for key, _ in missed_evidence.PICTURE_KEYS}
-        old = missed_evidence.present(original)
-        marks = _marks(old) if old is not None else None
-        sha = original.get("sha256")
-        carried = missed_evidence.flag(original, "carried")
-        signature = signatures[pid] = digest_bytes(encoded([sha, marks, carried, identity]))
-        with _cohort_lock:
-            row = _shared_rows.get(signature)
-            if row is None:
-                row = _shared_rows[signature] = _Row(sha, marks, carried, identity)
-        rows[pid] = row
-        if identity is not None:
-            test[pid] = row.test
-    return _Cohort(rows, digest_bytes(encoded(signatures)), len(frozen.get("labelRenames") or ()),
-                   store.explicit_roles(frozen), frozen.get("normal_label"),
-                   inspection_region.digest_of(frozen.get(inspection_region.APPLIED)), test,
-                   _compared_rows(frozen["photos"]) if measured else None,
-                   _good_keys(store.normal_names(frozen)) if measured else None,
-                   {k: v for k, v in frozen.items() if k in ("review_threshold", "missRateTarget", "autoOkOverride",
-                                                             "calibrations")} if measured else {})
+    from . import input_index
+    return input_index.load(project, digest)
 
 
 def _same_marks(old, photo, spatial):
@@ -733,81 +712,171 @@ def _same_marks(old, photo, spatial):
             and old.get("acceptedText") == photo.get("acceptedText")) or truth(old) == truth(photo)
 
 
-def compare_inputs(project, state, db=None):
+REASONS = ("unreadable", "gone", "photos", "labels")
+
+
+class _Files:
+    """The file digests of all photos, collected when a photo that left the project is asked about."""
+
+    def __init__(self, photos):
+        self.photos, self._found = photos, None
+
+    def __contains__(self, sha):
+        if self._found is None:
+            self._found = {photo.get("sha256") for photo in self.photos.values()}
+        return sha in self._found
+
+
+class Comparison:
+    """The validation and test photos of each record, against photos of the project under the names of today."""
+
+    def __init__(self, project, state, memo=None):
+        self.project, self.state, self.names = project, state, store.all_labels(state)
+        self.memo = {} if memo is None else memo
+        self.renames = len(state.get("labelRenames") or ())
+        self._renamed = dict(state, labelRenames=[(_name(old), _name(new)) for old, new in state.get("labelRenames") or ()])
+        self._compared = [_name(name) for name in self.names]
+        self._names, self._told, self._said = {}, {}, {}
+
+    def other_good(self, cohort):
+        """The good label is another one than in the training."""
+        from . import missed_evidence
+        state = self.state
+        if self.project["task"] != "classification" or not (
+                cohort.explicit or state.get("normal_label") or store.explicit_roles(state)):
+            return False
+        good, labels = ([missed_evidence.present_name(state, name, self.names, renames=cohort.start) for name in found]
+                        for found in (cohort.good, cohort.labels))
+        return {_name(name) for name in good} != {_name(name) for name in _good_in_force(state, labels)}
+
+    def today(self, original, name, start):
+        """The name of today of a class in a record: of a class by its exact spelling, or by its comparison key."""
+        from . import missed_evidence
+        if not original and start > self.renames:
+            start = 0   # as ``missed_evidence.renamed`` reads a number that the log does not have
+        key = original, name, start
+        if key not in self._names:
+            self._names[key] = (_name(missed_evidence.present_name(self.state, name, self.names, renames=start)) if original else
+                                missed_evidence.present_name(self._renamed, name, self._compared, renames=start))
+        return self._names[key]
+
+    def follows(self, cohort):
+        """The names of today of every class in this record. While they are the same, only a changed photo changes an answer."""
+        if self.renames == cohort.start:
+            return None
+        return [self.today(bool(original), name, cohort.start) for original, name in cohort.names]
+
+    def difference(self, cohort, row, photo, files):
+        """In what this photo of a record is another one today: a place in ``REASONS``, or None."""
+        from . import missed_evidence
+        sha, old, carried = row
+        if carried:
+            return 2 if photo is not None or not sha or sha in files else None
+        if not photo:
+            return 1
+        if not sha or not photo.get("sha256"):
+            return 0
+        if sha != photo["sha256"]:
+            return 2
+        if old is None:
+            return 3 if missed_evidence.confirmed(self.project, photo) else None
+        if self.renames != cohort.start:
+            if "originalLabel" in old:
+                old = dict(old, label=self.today(True, old["originalLabel"], cohort.start))
+            else:
+                old = self._renamed_marks(old, cohort.start)
+        spatial = self.project["task"] in ("detection", "segmentation")
+        return None if _same_marks(old, _marks(photo, self.memo), spatial) else 3
+
+    def _renamed_marks(self, old, start):
+        """``missed_evidence.renamed`` with each name looked up once."""
+        old = dict(old)
+        name = lambda value: self.today(False, value, start)
+        if old.get("label"):
+            old["label"] = name(old["label"])
+        if old.get("boxes"):
+            old["boxes"] = [dict(box, cls=name(box["cls"])) for box in old["boxes"]]
+        if old.get("maskClasses"):
+            old["maskClasses"] = [name(cls) for cls in old["maskClasses"]]
+            pixels = Counter()
+            for cls, count in (old.get("defectPixels") or {}).items():
+                pixels[name(cls)] += count
+            old["defectPixels"] = dict(pixels)
+        return old
+
+    def tally(self, cohort, photos, files):
+        """How many photos of the record differ in each of ``REASONS``. Records of one project share nearly all their rows."""
+        key = cohort.signature, cohort.start
+        if key not in self._told:
+            count, texts, said = [0, 0, 0, 0], cohort.tables["rows"].tobytes(), self._said.setdefault((cohort.start, cohort.twins), {})
+            pids = cohort.tables["pids"].tolist()
+            for at in cohort.compared():
+                own = pids[at], texts[16 * at:16 * at + 16]
+                if own not in said:
+                    said[own] = self.difference(cohort, cohort.row(at), photos.get(own[0].decode()), files)
+                if said[own] is not None:
+                    count[said[own]] += 1
+            self._told[key] = count
+        return list(self._told[key])
+
+    @staticmethod
+    def answer(cohort, tally):
+        for reason, n in zip(REASONS, tally):
+            if n:
+                return dict(change=reason, photos=n)
+        # A region edit can update settings alone. The live digest is compared on each reading.
+        return cohort.region
+
+
+def compared_digests(state):
+    return {job["manifestDigest"] for job in state["jobs"].values()
+            if job.get("kind") == "training" and not job.get("deletedAt") and isinstance(job.get("manifestDigest"), str)}
+
+
+UNREAD = (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def compare_inputs(project, state, db=None, *, kept=None):
     """Compare each distinct validation/test cohort once on a catalogue write, never on the line.
 
     A rename follows the same class. Unconfirmed edits still have their original marks.
     No model file or photo is opened. Only the digest and annotations of a named photo count.
+    Which of its test photos are independent evidence is asked at the same time (``evidence_units``).
+
+    All photos of ``state`` are compared. ``kept`` (``input_answers``) is told what a save after this one can go on from.
     """
-    from . import missed_evidence
-    digests = {job["manifestDigest"] for job in state["jobs"].values()
-               if job.get("kind") == "training" and not job.get("deletedAt")
-               and isinstance(job.get("manifestDigest"), str)}
+    from . import evidence_units
+    digests = compared_digests(state)
     if not digests:
         state.pop("evaluationInputs", None)
+        state.pop(evidence_units.KEY, None)
         return
     photos = state["photos"]
     if state.get("labelRequests"):
         from .label_requests import original_photos
         photos = original_photos(project, state)
-    names = store.all_labels(state)
+    comparison, files, found = Comparison(project, state), _Files(photos), {}
 
-    hashes = {p.get("sha256") for p in photos.values()}
-    spatial = project["task"] in ("detection", "segmentation")
-    compared, memo = {}, {}
-    renamed_state = dict(state, labelRenames=[(_name(old), _name(new)) for old, new in state.get("labelRenames") or ()])
-    compared_names = [_name(name) for name in names]
+    def read(digest):
+        if digest not in found:
+            found[digest] = _projection(project, digest)
+        return found[digest]
 
     def matches(digest):
         try:
-            cohort = _projection(project, digest)
-            start, good, region = cohort.start, cohort.good, cohort.region
-            if project["task"] == "classification" and cohort.explicit:
-                if good:
-                    good = missed_evidence.present_name(state, good, names, renames=start)
-                if _name(good) != _name(state.get("normal_label")):
-                    return dict(change="good", photos=0)
-            key = (cohort.signature, start)
-            if key in compared:
-                return compared[key] or region
-            gone = exchanged = labels = unread = 0
-            renaming = len(state.get("labelRenames") or ()) != start
-            for pid, row in cohort.rows.items():
-                sha, old, carried = row.sha, row.marks, row.carried
-                photo = photos.get(pid)
-                if carried:
-                    if photo is not None or not sha or sha in hashes:
-                        exchanged += 1
-                    continue
-                if not photo:
-                    gone += 1
-                    continue
-                if not sha or not photo.get("sha256"):
-                    unread += 1
-                    continue
-                if sha != photo["sha256"]:
-                    exchanged += 1
-                    continue
-                if old is None:
-                    if missed_evidence.confirmed(project, photo):
-                        labels += 1
-                    continue
-                if renaming:
-                    old = missed_evidence.renamed(renamed_state, dict(old, renames=start), compared_names)
-                if not _same_marks(old, _marks(photo, memo), spatial):
-                    labels += 1
-            for reason, n in (("unreadable", unread), ("gone", gone), ("photos", exchanged), ("labels", labels)):
-                if n:
-                    compared[key] = dict(change=reason, photos=n)
-                    return compared[key]
-            compared[key] = None
-            # A region edit can update settings alone. The live digest is compared on each reading.
-            return region
-        except (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError):
+            cohort = read(digest)
+            if comparison.other_good(cohort):
+                return dict(change="good", photos=0)
+            tally = comparison.tally(cohort, photos, files)
+            if kept is not None:
+                kept.tallied(digest, comparison, cohort, tally)
+            return comparison.answer(cohort, tally)
+        except UNREAD:
             return dict(change="unreadable", photos=0)
 
     state["evaluationInputs"] = {digest: matches(digest) for digest in digests}
-    compare_later(project, state, db, memo)
+    evidence_units.compare(project, state, digests, read, db, kept.chains if kept is not None else None)
+    compare_later(project, state, db, comparison.memo)
 
 
 def check_catalogue(project, db, meta, jobs):
@@ -816,18 +885,18 @@ def check_catalogue(project, db, meta, jobs):
     A training can have started from a snapshot older than the last edit, so
     compare it with the catalogue being committed, not its own input.
     """
-    from . import photo_pages
+    from . import evidence_units, input_answers, photo_pages
     if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
         return
-    answers = meta.get("evaluationInputs")
-    if not isinstance(answers, dict):
-        answers = {}
+    answers, units = ({} if not isinstance(meta.get(key), dict) else meta[key] for key in ("evaluationInputs", evidence_units.KEY))
     missing = {mid: job for mid, job in jobs.items() if job.get("kind") == "training" and not job.get("deletedAt")
-               and isinstance(job.get("manifestDigest"), str) and job["manifestDigest"] not in answers}
+               and isinstance(job.get("manifestDigest"), str) and not (job["manifestDigest"] in answers and job["manifestDigest"] in units)}
     if missing:
         snapshot = dict(meta, jobs=missing, photos=photo_pages.records(db, "photos"))
-        compare_inputs(project, snapshot, db)
+        with input_answers.joining(project, db, meta) as kept:
+            compare_inputs(project, snapshot, db, kept=kept)
         meta["evaluationInputs"] = {**answers, **snapshot["evaluationInputs"]}
+        meta[evidence_units.KEY] = {**units, **snapshot[evidence_units.KEY]}
 
 
 def input_change(state, entry):
@@ -932,44 +1001,58 @@ def _training_input(photo):
     return {key: value for key, value in photo.items() if key not in ("inputIssue", "recordedMiss")}
 
 
+def _matches_baseline(photo, digest):
+    photo = _training_input(photo)
+    if digest_bytes(encoded(photo)) == digest:
+        return True
+    # Duplicate checks can add a pixel digest after training. Require the exact
+    # old record (including the source digest) without just that new field.
+    return bool(photo.get("sha256") and photo.get("pixelSha256")
+                and digest_bytes(encoded({k: v for k, v in photo.items() if k != "pixelSha256"})) == digest)
+
+
+def edited(baseline, photo, before):
+    """Whether this photo is another one than when the training started: None, "edited", or "split" where only its side is
+    another one. ``baseline``: the input kept a digest of the photo (``before``) and not the photo itself."""
+    if baseline:
+        return None if _matches_baseline(photo, before) else "edited"
+    before, after = _training_input(before), _training_input(photo)
+    if ("pixelSha256" not in before and after.get("pixelSha256")
+            and before.get("sha256") and before["sha256"] == after.get("sha256")):
+        after = {k: v for k, v in after.items() if k != "pixelSha256"}
+    if after == before:
+        return None
+    return "split" if {**after, "split": None} == {**before, "split": None} else "edited"
+
+
+def _all_edits(project, state, job, ref):
+    from .missed_evidence import flag
+    if job.get("manifestDigest"):
+        manifest = read(project, ref)
+    else:
+        from .training_preparation import recorded
+        manifest = {"state": recorded(project, ref)}
+    baseline = "editBaseline" in manifest
+    frozen, current = manifest["editBaseline"] if baseline else manifest["state"]["photos"], state["photos"]
+    found = {pid: how for pid in current.keys() & frozen.keys() if (how := edited(baseline, current[pid], frozen[pid]))}
+    # Hash-only baselines cannot identify the changed field. Preserve the full
+    # edited list, even when only the training/evaluation assignment changed.
+    return dict(added=sorted(current.keys() - frozen.keys()), edited=sorted(found),
+                removed=sorted(pid for pid in frozen.keys() - current.keys() if baseline or not flag(frozen[pid], "carried")),
+                splitOnlyCount=None if baseline else sum(how == "split" for how in found.values()))
+
+
 def changes(project, state, active):
+    from . import input_answers
     result = []
     for model, job in state["jobs"].items():
         running = job.get("kind") == "training" and job.get("last_state", "queued") in ("queued", "starting", "running", "stopping")
         ref = job.get("manifestDigest") or job.get("inputReference")
         if not (running or model == active) or not ref:
             continue
-        if job.get("manifestDigest"):
-            manifest = read(project, ref)
-        else:
-            from .training_preparation import recorded
-            manifest = {"state": recorded(project, ref)}
-        current = state["photos"]
-        # Hash-only baselines cannot identify the changed field. Preserve the full
-        # edited list, even when only the training/evaluation assignment changed.
-        split_only = None
-        if "editBaseline" in manifest:
-            frozen = manifest["editBaseline"]
-            current = {pid: digest_bytes(encoded(_training_input(photo))) for pid, photo in current.items()}
-            edited = sorted(pid for pid in current.keys() & frozen.keys() if current[pid] != frozen[pid])
-        else:
-            frozen = manifest["state"]["photos"]
-            edited = []
-            split_only = 0
-            for pid in current.keys() & frozen.keys():
-                before = _training_input(frozen[pid])
-                after = _training_input(current[pid])
-                if after == before:
-                    continue
-                edited.append(pid)
-                if {**after, "split": None} == {**before, "split": None}:
-                    split_only += 1
-            edited.sort()
-        added = sorted(current.keys() - frozen.keys())
-        from .missed_evidence import flag
-        removed = sorted(pid for pid in frozen.keys() - current.keys()
-                         if not ("editBaseline" not in manifest and flag(frozen[pid], "carried")))
-        result.append(dict(modelId=model, manifestDigest=ref, running=running,
-                           active=model == active, added=added, removed=removed, edited=edited,
-                           splitOnlyCount=split_only, count=len(added) + len(removed) + len(edited)))
+        found = input_answers.edits(project, state, ref) if job.get("manifestDigest") else None
+        found = found or _all_edits(project, state, job, ref)
+        result.append(dict(modelId=model, manifestDigest=ref, running=running, active=model == active, added=found["added"],
+                           removed=found["removed"], edited=found["edited"], splitOnlyCount=found["splitOnlyCount"],
+                           count=len(found["added"]) + len(found["removed"]) + len(found["edited"])))
     return result

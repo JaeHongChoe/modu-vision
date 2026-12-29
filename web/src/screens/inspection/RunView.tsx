@@ -13,7 +13,7 @@ import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedRegion } from './InspectionRegionNotice';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -45,6 +45,7 @@ import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { RejectElsewhere } from './HeldElsewhere';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
@@ -142,6 +143,22 @@ export function RunView({ project, runId }: { project: Project; runId: string })
   );
 }
 
+/** 손대지 않은 접힘은 `open`을 따른다. 사람이 펴거나 접었거나 안의 칸을 쓰고 있으면, 검사가 끝나도 그대로 둔다. */
+function useFold(open: boolean) {
+  const [chosen, choose] = useState<boolean | null>(null);
+  const shown = chosen ?? open;
+  return {
+    show: () => choose(true),
+    details: {
+      open: shown,
+      onToggle: ({ currentTarget: fold }: SyntheticEvent<HTMLDetailsElement>) => {
+        if (fold.open !== shown) choose(fold.open);
+      },
+    },
+    body: { onFocus: () => choose(true) },
+  };
+}
+
 function Run({
   project,
   run,
@@ -169,6 +186,7 @@ function Run({
   const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
+  const summary = useRef<HTMLDivElement>(null);
   const files = useRef<HTMLDetailsElement>(null);
   const previousDefault = useRef(preferred);
   const filter = selectedFilter ?? (review === null ? preferred : previousDefault.current);
@@ -204,6 +222,8 @@ function Run({
   const policy = policyThreshold(lastRows, project.task);
   const open = openReviewCount(run);
   const pendingStart = open > 0;
+  const policyFold = useFold(!pendingStart && !emptyFolder);
+  const filesFold = useFold(!pendingStart && !emptyFolder);
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
   // 첫 재검 전과 마지막 확정 뒤에도 감시 중지 단추의 자리를 지킨다.
@@ -279,7 +299,6 @@ function Run({
               : {
                   ...list,
                   includesPending: list.includesPending && carriedView !== 'only',
-                  total: list.hasMore ? null : rows.length,
                 }
           }
           onClose={() => setReview(null)}
@@ -354,7 +373,10 @@ function Run({
             )}
           </div>
           {!receiving && (
-            <ProgressBar value={run.total ? run.processed / run.total : 0} label={M.progressAria} />
+            <ProgressBar
+              value={run.total ? run.processed / run.total : null}
+              label={M.progressAria}
+            />
           )}
           {active && !receiving && run.pace && !waits && (
             <p className="small muted" data-testid="inspection-pace">
@@ -388,13 +410,14 @@ function Run({
 
       {!failedIntake && !receiving && (
         <>
-          <div className="run-summary">
+          <div className="run-summary" ref={summary} tabIndex={-1} id="run-summary">
             <Summary run={run} unprocessed={unprocessed} />
             <Button
               size="sm"
               onClick={() => {
                 const fold = files.current;
                 if (!fold) return;
+                filesFold.show();
                 fold.open = true;
                 fold.querySelector('summary')?.focus({ preventScroll: true });
                 fold.scrollIntoView({ block: 'start' });
@@ -556,6 +579,7 @@ function Run({
           )}
           <RunRejectNotice run={run} />
           <Results
+            projectId={project.id}
             run={run}
             machine={machine}
             onMachine={(checked) => {
@@ -590,9 +614,9 @@ function Run({
         </>
       )}
       {/* 판정 기준, 그다음 보관·보고서·결과 저장. 확인할 사진이 남아 있으면 둘 다 접어 둔다. */}
-      <details className="adv run-fold" open={!pendingStart && !emptyFolder}>
+      <details className="adv run-fold" {...policyFold.details}>
         <summary>{RS.policySummary}</summary>
-        <div className="body">
+        <div className="body" {...policyFold.body}>
           <Policy
             run={run}
             task={project.task}
@@ -602,11 +626,23 @@ function Run({
           />
         </div>
       </details>
-      <details ref={files} className="adv run-fold" open={!pendingStart && !emptyFolder}>
+      <details ref={files} className="adv run-fold" {...filesFold.details}>
         <summary>{RS.archiveSummary}</summary>
-        <div className="body stack">
+        <div className="body stack" {...filesFold.body}>
           <RunLifecycle projectId={project.id} run={run} />
           <Outputs project={project} run={run} />
+          {!failedIntake && !receiving && (
+            <a
+              href="#run-summary"
+              onClick={(event) => {
+                event.preventDefault();
+                summary.current?.focus({ preventScroll: true });
+                summary.current?.scrollIntoView({ block: 'center' });
+              }}
+            >
+              {pendingStart || watching ? RS.backToReview : RS.backToCounts}
+            </a>
+          )}
         </div>
       </details>
     </section>
@@ -678,7 +714,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
           { key: 'NG', label: M.verdict.NG, value: run.counts.NG ?? 0, cls: 'b', shape: 'bad' },
           {
             key: 'REVIEW',
-            label: M.reviewPending(run.reviewCount),
+            label: M.reviewPending,
             value: run.reviewCount,
             cls: 'c',
             shape: 'recheck',
@@ -704,16 +740,18 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
             : []),
           {
             key: 'REVIEW',
-            label: M.reviewPending(run.reviewCount),
+            label: M.reviewPending,
             value: run.reviewCount,
             cls: 'c',
             shape: 'recheck',
           },
         ];
+  if (run.handledCount)
+    tiles.push({ key: 'handled', label: RF.handled.count, value: run.handledCount, cls: 'n' });
   if (unprocessed > 0)
     tiles.push({
       key: 'unprocessed',
-      label: M.unprocessed(unprocessed),
+      label: M.unprocessedTile,
       value: unprocessed,
       cls: 'c',
       shape: 'recheck',
@@ -722,11 +760,13 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
     <div className="run-counts" role="group" aria-label={M.summaryAria}>
       {tiles.map((t) => (
         <div key={t.key} className={t.cls}>
-          <b>{t.value.toLocaleString('ko-KR')}</b>
           <span>
             {t.shape && <VerdictShape tone={t.shape} />}
             {t.label}
-          </span>
+          </span>{' '}
+          <div className="run-amount">
+            <b>{t.value.toLocaleString('ko-KR')}</b>장
+          </div>
         </div>
       ))}
     </div>
@@ -805,6 +845,7 @@ function Policy({
 /* ---------- 결과 목록 ---------- */
 
 function Results({
+  projectId,
   run,
   machine,
   onMachine,
@@ -825,6 +866,7 @@ function Results({
   rank,
   onOpen,
 }: {
+  projectId: string;
   anomaly: boolean;
   ranked: boolean;
   rank: (row: InspectionRow) => number | null;
@@ -1017,6 +1059,7 @@ function Results({
                 {pageRows.map((r) => (
                   <Row
                     key={r.id}
+                    projectId={projectId}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1062,6 +1105,7 @@ function Results({
 }
 
 function Row({
+  projectId,
   claim,
   sorting,
   trial,
@@ -1071,6 +1115,7 @@ function Row({
   score,
   onOpen,
 }: {
+  projectId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1151,6 +1196,7 @@ function Row({
           <RowReason row={row} />
         </span>
         <RecordedVerdict row={row} />
+        <RejectElsewhere projectId={projectId} row={row} />
         {decided === 'NG' && row.closureReason && (
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>
@@ -1278,7 +1324,12 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const folders = useInspectionFolders(project.id);
   const copy = useCopyInspection(project.id, run.id);
   const outputs = folders.data?.output ?? [];
-  const { chosen: target, select: setDest, missing } = useFolderChoice(outputs);
+  const {
+    chosen: target,
+    mark,
+    select: setDest,
+    missing,
+  } = useFolderChoice(outputs, true, folders.data?.outputMarks);
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
@@ -1348,7 +1399,19 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
               folders.isError ||
               copyError?.code === 'not_found'
             }
-            onClick={() => copy.mutate(target)}
+            onClick={() =>
+              copy.mutate(
+                { folder: target, mark },
+                {
+                  onError: (error) => {
+                    if (error instanceof ApiError && error.code === 'folder_changed') {
+                      setDest('');
+                      void folders.refetch();
+                    }
+                  },
+                },
+              )
+            }
           >
             {copy.isPending ? M.copying : M.copyAction}
           </Button>
@@ -1362,6 +1425,7 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
           <span className="mono">{CR.where(copy.data.snapshot)}</span>
           {copy.data.copied && <span>{CR.counts(copy.data.copied)}</span>}
           {!!copy.data.regionHeld && <span>{CR.regionHeld(copy.data.regionHeld)}</span>}
+          {!!copy.data.restoredHeld && <span>{CR.restoredHeld(copy.data.restoredHeld)}</span>}
         </div>
       )}
       {active && <p className="small muted">{M.copyActive}</p>}

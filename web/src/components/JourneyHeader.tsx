@@ -20,6 +20,7 @@ interface JourneyHeaderProps {
   trainingRunning: boolean;
   /** 학습 화면에서 확인한 자료 준비 여부. 사진 화면으로 돌아가는 길은 열어 둔다. */
   dataReady?: boolean;
+  photoCount?: number;
   /** 운영 안쪽에서 운영 현황으로 돌아갈 수 있다. */
   insideOperation?: boolean;
   hasProject: boolean;
@@ -42,6 +43,7 @@ export function JourneyHeader({
   reached,
   trainingRunning,
   dataReady = true,
+  photoCount,
   hasProject,
   insideOperation = false,
   noOperate = false,
@@ -61,7 +63,10 @@ export function JourneyHeader({
           const state =
             i === idx
               ? 'cur'
-              : !area && visited && (key !== 'data' || dataReady) && (i < idx || key !== 'train')
+              : !area &&
+                  visited &&
+                  (key !== 'data' || (dataReady && photoCount !== 0)) &&
+                  (i < idx || key !== 'train')
                 ? 'done'
                 : '';
           const can =

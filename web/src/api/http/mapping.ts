@@ -1,3 +1,4 @@
+import { own } from '../../domain/own';
 /**
  * 서버(/api/v2) 값 → 화면 계약(types.ts) 값. 순수 함수만 둔다 (시험 대상).
  * 서버에 없는 사실은 만들지 않는다: 문장은 서버가 준 숫자와 이름으로만 짓는다.
@@ -307,7 +308,7 @@ export function datasetFromServer(
     id: labelId(name),
     name,
     photoIds,
-    count: Math.max(counts.labels[name] ?? 0, photoIds.length),
+    count: Math.max(own(counts.labels, name) ?? 0, photoIds.length),
   }));
   return {
     kind: 'classification',
@@ -408,7 +409,8 @@ export function trainingJobFromServer(
     // 학습 중에는 현재 회차, 검증·저장 이후에는 실제 마친 회차다. 조기 종료 시 목표 횟수를 쓰지 않는다.
     round: stage >= 3 ? epoch : epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
     // 0이면 서버가 아직 총 횟수를 알려 주지 않은 것 (화면은 "총 N번"을 말하지 않는다)
-    totalRounds: epochs,
+    totalRounds: j.engineStage === 'scratch_first' ? 0 : epochs,
+    ...(j.engineStage === 'scratch_second' ? { secondStart: true } : {}),
     trainCount: split.train,
     validationCount: split.validation,
     ...(j.splitCounts
@@ -521,9 +523,15 @@ export function wrongFromMistake(
     marks: [],
     truth: { label: m.truth },
     ai: { label: m.prediction },
-    confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
-    // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
-    reason: m.summary,
+    confidence: m.confidence === null ? 0 : confidencePercent(m.confidence),
+    // 이전 기록은 확신도를 정수로 적었다. 이름표에 들어 있는 글자는 건드리지 않는다.
+    reason:
+      m.confidence === null
+        ? m.summary
+        : m.summary.replace(
+            /\(확신도 \d+%\)(?=\. (검증|시험) 사진입니다\.$)/,
+            `(확신도 ${confidencePercent(m.confidence)}%)`,
+          ),
     ...(m.kind ? { kind: m.kind } : {}),
     ...(current && !current.predictionAvailable ? { predictionGone: true } : {}),
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],

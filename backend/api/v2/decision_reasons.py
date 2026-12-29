@@ -19,13 +19,17 @@ MESSAGES = {
     "unmeasured_pass_miss": "현장 근거로 셀 수 없는 합격 후보에서 불량을 확인했습니다. 해당 판정을 확인하고 놓침이 맞으면 다른 모델을 지정하십시오.",
     "overdue_audit": "기한을 넘긴 표본을 확인할 때까지 자동 합격을 보류합니다.",
     "drift_hold": "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다.",
+    "drift_recheck": "변화 감지로 자동 합격을 보류하기 전에 자동으로 합격한 사진입니다. 변화가 시작된 뒤의 합격일 수 있어 사람이 다시 확인합니다.",
+    "drift_no_reference": "운영 모델에 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없으므로 자동 합격을 보류합니다. 관리 담당자가 운영 현황의 변화 감지에서 비교 기준을 만드십시오.",
+    "drift_calculation_failed": "변화 감지가 지금 최근 사진을 확인하지 못해 자동 합격을 보류합니다. 자동으로 다시 확인하며 확인을 마치면 다시 허용합니다. 계속되면 서버 관리자에게 알리십시오.",
+    "drift_collecting": "변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다. 그동안 합격 후보는 사람이 확인합니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.",
     "redesignation_confirmation_required": "운영 모델을 다시 지정한 뒤 새 부품의 양품·불량 판정을 확인하고, 불량을 놓치지 않으면서 놓침 상한이 목표 이내가 될 때까지 자동 합격을 보류합니다.",
     "field_confirmation": "현장 검증을 위해 사람이 판정을 확인합니다.",
     "pass_candidate_held": "모델은 합격으로 보았으나 자동 합격 근거가 모일 때까지 합격 후보는 사람이 확정합니다.",
     release_gate.AUTOMATIC_PASS_CODE: release_gate.AUTOMATIC_PASS_MESSAGE,
     release_gate.LINE_CODE: release_gate.LINE_MESSAGE,
-    "inherited_review": "같은 부품으로 묶인 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.",
+    "inherited_review": "같은 사진이 이전 검사에서 확인 대상으로 정해져 자동 합격을 허용한 뒤에도 사람이 확인합니다.",
     "reject_suspended": "모델은 불합격으로 보았지만 자동 불합격이 중지되어 사람이 판정을 확인합니다.",
     "reject_sample": "자동 불합격 중 무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
     "audit_sample": "무작위로 고른 확인 표본이어서 사람이 판정을 확인합니다.",
@@ -99,6 +103,7 @@ MESSAGES = {
     "inspection_unavailable": "이 사진의 검사 파일이 없거나 읽을 수 없어 합격으로 두지 않습니다. 부품을 새로 검사하거나 서버 관리자에게 백업 복원을 요청하십시오.",
     "unlinked_reject": "어느 사진의 것인지 확인할 수 없는 불합격 기록이 있어 합격으로 내보내지 않습니다. 운영 현황에서 해당 기록과 해결 방법을 확인하십시오.",
     "unverified_source": "이전 버전에서 이어받은 판정의 원래 판정을 확인할 수 없어 다시 확인해야 합니다.",
+    "restored_pass_held": "복원 전의 사진이거나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진입니다. 사람이 다시 판정할 때까지 합격 통보와 합격 폴더의 사본을 보류합니다.",
     "operator_decision": "작업자가 확인한 판정을 적용했습니다.",
     "inference_busy": "다른 사진을 검사 중이어서 재검으로 보냈습니다.",
     "commissioning_closed": "시운전 기간이 열려 있지 않아 재검으로 보냈습니다. 게이트웨이를 다시 시작해 운영 모드로 돌려놓으십시오.",
@@ -115,15 +120,26 @@ MESSAGES = {
 # ``record_unmatched`` in the list of what to confirm, where the cause is known to be the sample assignment (J3-12).
 SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구분을 해석할 수 없어 합격으로 두지 않습니다. "
                      "다른 사람의 확인으로는 풀리지 않으므로 사진을 다시 판정해야 합니다.")
+# The same on a line record that waits for a person, and after a person's good on a part whose photo was not kept: that good
+# is stored and never becomes a pass (R88, ``waiting_records.GOOD_WITHOUT_SAMPLE``).
+LINE_SAMPLE_UNREADABLE = ("라인에 합격으로 답했지만 판정 기록의 일부를 읽을 수 없어 재검으로 둡니다. "
+                          "사진이나 부품을 확인하고 다시 판정하십시오.")
+GOOD_WITHOUT_SAMPLE = "부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 합격으로 내보내지 않습니다."
 
 
-# A photo the model called good, by a model that never derives a pass cutoff (verdict.NO_CUTOFF_FAMILY). The code of the
+# A photo the model called good, by a model without a pass cutoff (verdict.NO_CUTOFF_FAMILY and the next one). The code of the
 # record stays: every rule about held passes reads it. Only the sentence must not promise a pass that never comes, nor
 # blame the confidence: such a model has no cutoff, so its threshold is 100% and only a rounded 1.0 reaches it.
 NEVER_OPENS = {
     "trained_from_nothing": "사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.",
     "model_without_pass_cutoff": "합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.",
-    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.",
+    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없으므로 재검으로 보냈습니다.",
+    "no_training_pass_cutoff": "학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.",
+}
+
+# The sentence a decision record of an earlier version holds for the same reason. Records keep what was said.
+NEVER_OPENS_BEFORE = {
+    "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.": "more_than_two_labels",
 }
 
 
@@ -144,6 +160,8 @@ def reason_message(code, assignment=None, judged=None):
     if reason := never_opens(code, judged):
         return NEVER_OPENS[reason]
     # Use the draw recorded for this photo, even if today's settings differ.
+    if code == "reject_sample" and assignment is None:
+        assignment = (judged or {}).get("rejectSample")
     if isinstance(assignment, dict) and assignment.get("percent") == 100:
         if code == "reject_sample":
             return "확인 비율이 100%여서 모델이 불합격으로 본 사진을 모두 사람이 확인합니다."

@@ -142,6 +142,14 @@ def readiness(reviewed, totals):
 
 
 def counts(state):
+    if hasattr(state["photos"], "scan"):
+        from . import input_answers
+        sums = input_answers.sums(state["photos"])
+        totals = {c: sums["done:" + c] for c in state.get("labels", [])}
+        return dict(total=sums["total"], roleCounts=dict(good=sums["reviewed"] - sums["defect"], defect=sums["defect"],
+                                                         unreviewed=sums["total"] - sums["reviewed"]),
+                    reviewed=sums["reviewed"], photosPerClass=totals, **{s: sums["split:" + s] for s in ("train", "val", "test")},
+                    **readiness(sums["reviewed"], totals))
     photos = state["photos"].values()
     checked = [p for p in photos if p.get("reviewed")]
     totals = {
@@ -196,7 +204,7 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
     body = await _body(request, MaskEdit)
 
     def save():
-        with store.transaction(project) as state:
+        with store.transaction(project, few=True) as state:
             _refuse_while_busy(request, project, "마스크를 수정", photo_edit=True)
             from .access import check_photo_claim
             check_photo_claim(request, state, photo_id)
@@ -219,13 +227,15 @@ async def put_mask(project_id: str, photo_id: str, request: Request):
             reviewed = body.reviewed and (not body.strokes or bool(photo["defectPixels"]))
             photo.update(revision=body.revision + 1, reviewed=reviewed)
             if reviewed:
-                from .label_requests import refuse_missed_to_good
-                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo})
+                from .label_requests import identity, refuse_missed_to_good
+                refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, user=identity(request))
                 import time
                 photo["reviewedAt"] = time.time()
                 photo.pop("pendingLabel", None)
                 photo["reviewedBy"] = getattr(request.state, "team_actor", {}).get("username", "process-token")
             else:
+                from .label_requests import keep_found_misses
+                keep_found_misses(project, dict(state, photos={photo_id: before}), [photo_id], into=state)
                 photo.pop("reviewedBy", None)
                 photo.pop("reviewedAt", None)
             return dict(inputChanges=_input_changes(project, state), photo=view(project, photo_id, photo), counts=counts(state))

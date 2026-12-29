@@ -323,11 +323,12 @@ def test_the_text_reading_package_answers_no_final_pass(server, tmp_path, monkey
     assert release_gate.AUTOMATIC_PASS_CODE == CODE
 
 
-def test_the_text_reading_package_of_a_release_that_opens_passes_says_so(server, tmp_path, monkeypatch, values):  # noqa: F811
+def test_the_text_reading_package_of_a_release_that_opens_passes_gives_none_either(server, tmp_path, monkeypatch, values):  # noqa: F811
+    """As every other package (``packages.py``): what leaves the server has no person who looks at a re-check."""
     values(True)
     folder = _package(server, tmp_path, monkeypatch)
-    assert json.loads((folder / "recipe.json").read_text(encoding="utf-8"))["suspendOK"] is False
-    assert "OK(합격)" in (folder / "README.txt").read_text(encoding="utf-8")
+    assert json.loads((folder / "recipe.json").read_text(encoding="utf-8"))["suspendOK"] is True
+    assert "OK(합격)" not in (folder / "README.txt").read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- T9: the gate

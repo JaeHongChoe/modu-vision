@@ -1,6 +1,7 @@
 """Versioned detector proposals and human review, stored in the project catalogue."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -20,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.assistant.catalogue import policy
 from backend.engine import training_files
 from backend.engine.getitune_detection import Detector
-from . import detection, model_manifests, photo_pages, prelabel_metrics as metrics, splits, store
+from . import detection, model_manifests, model_version as reviewed_version, photo_pages, prelabel_metrics as metrics, splits, store
 from .errors import ApiV2Error, not_found
 from .response_models import Extensible, JobResponse, PhotoResponse, PhotoBox, json_response
 
@@ -234,12 +235,55 @@ def cancel(project, jid, entry):
     return job_view(jid, entry)
 
 
+# The photos that an approved job was counted for (``target_digest``). Set by the in-process caller only.
+reviewed_targets = ContextVar("reviewed_prelabel_targets", default=None)
+TARGETS_CHANGED = "사전 박스를 만들 사진이 바뀌어 작업을 시작하지 않았습니다. 대상 사진을 다시 확인하십시오."
+
+
+def target_photos(project, state, photo_ids=None):
+    """The photos that a job generates boxes for, with the digest of each: the ones asked for, or every photo that
+    is unreviewed and has no box."""
+    from . import routes
+    from .legacy_inputs import require_readable
+    selected = {}
+    for pid in photo_ids if photo_ids is not None else [
+        pid for pid in routes._ordered(state)
+        if not state["photos"][pid]["reviewed"] and not state["photos"][pid]["boxes"]
+    ]:
+        photo = routes._photo(project, state, pid)
+        require_readable(photo)
+        selected[pid] = photo["sha256"]
+    return selected
+
+
+@contextmanager
+def guard_targets(reviewed):
+    """``reviewed``: the number and digest of the photos on the card, or None for a job that makes no boxes."""
+    token = reviewed_targets.set(reviewed and reviewed[1])
+    try:
+        yield
+    finally:
+        reviewed_targets.reset(token)
+
+
+def target_digest(selected):
+    return hashlib.sha256(json.dumps(sorted(selected.items())).encode()).hexdigest()
+
+
 @router.post("/prelabel-jobs", status_code=202, responses=json_response(PrelabelJobResponse, 202),
              openapi_extra=policy("compute"))
 def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
+    project = project_for(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "prelabel", body.model_dump(mode="json"),
+        lambda fields: _start_boxes(request, project, body, fields),
+        lambda jid, entry: job_view(jid, entry))
+
+
+def _start_boxes(request, project, body, fields):
     from . import routes
     from .inspection import actor
-    project = project_for(request)
     jid = "prelabel_" + uuid.uuid4().hex
     from backend.member_allowances import thread_slot
     with thread_slot() as wrap:
@@ -247,29 +291,24 @@ def start_prelabel(project_id: str, request: Request, body: PrelabelStart):
             routes._model(request, project, body.modelId)
             detector = load_detector(project, body.modelId)
             version = model_version(detector)
+            # After the file has been read: the detector in memory is the one the card was about, or nothing runs.
+            reviewed_version.require(project, body.modelId)
             routes._refuse_while_busy(request, project, "사전 박스를 만들")
             selected = {}
             calibration = read_calibration(db, body.modelId)
             if body.budget is not None:
-                from .legacy_inputs import require_readable
                 if calibration["status"] != "ready" or calibration.get("modelVersion") != version:
                     code = calibration["status"] if calibration.get("modelVersion") == version else "calibration_required"
                     raise ApiV2Error(409, code, "이 모델의 검증 사진으로 사전 박스 기준을 먼저 계산하십시오.")
-                state = store.read_state(project)
-                ids = body.photoIds if body.photoIds is not None else [
-                    pid for pid in routes._ordered(state)
-                    if not state["photos"][pid]["reviewed"] and not state["photos"][pid]["boxes"]
-                ]
-                for pid in ids:
-                    photo = routes._photo(project, state, pid)
-                    require_readable(photo)
-                    selected[pid] = photo["sha256"]
+                selected = target_photos(project, store.preview_state(project), body.photoIds)
+                if (reviewed := reviewed_targets.get()) is not None and reviewed != target_digest(selected):
+                    raise ApiV2Error(412, "revision_changed", TARGETS_CHANGED)
                 if not selected:
                     raise ApiV2Error(422, "no_prelabel_photos", "미확인이고 박스가 없는 사진이 없습니다. 새 사진을 추가한 뒤 다시 시도하십시오.")
             pending = {"jobs": {}}
             store.add_job(pending, jid, "prelabel", modelId=body.modelId, budget=body.budget,
                           modelVersion=version, targets=selected, last_state="queued", stage="queued",
-                          completedPhotos=0, totalPhotos=len(selected), createdAt=now(), created_by=actor(request))
+                          completedPhotos=0, totalPhotos=len(selected), createdAt=now(), created_by=actor(request), **fields)
             entry = pending["jobs"][jid]
             if body.budget is not None:
                 entry["calibration"] = calibration
@@ -713,7 +752,7 @@ def review_prelabel(project_id: str, photo_id: str, job_id: str, request: Reques
         from .label_requests import refuse_missed_to_good, refuse_open
         if body.revision != photo["revision"] or body.action == "confirm":
             refuse_open(dict(state, photos={photo_id: before}), [photo_id], username)
-        refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, db)
+        refuse_missed_to_good(project, state, {photo_id: before}, {photo_id: photo}, db, user=username)
         db.execute("UPDATE prelabel_batches SET body=? WHERE job=? AND photo=?",
                    (json.dumps(batch), job_id, photo_id))
         event = dict(actor=username, at=at, request=payload, labelId=label_id)

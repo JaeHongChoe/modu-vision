@@ -43,10 +43,11 @@ export function CornerHandles() {
   );
 }
 
-/** 사진과 평행한 한 줄로 표시한다. 이름이 길면 각도와 손잡이를 남기고 이름만 줄인다. */
+/** 사진과 평행하게 표시한다. 작은 원본에서도 선택한 이름은 각도 옆에서 줄바꿈한다. */
 export function BoxCaption({
   box,
   name,
+  brief,
   selected,
   stage,
   size,
@@ -54,6 +55,7 @@ export function BoxCaption({
 }: {
   box: Pick<Box, 'x' | 'y' | 'w' | 'h' | 'rotated'>;
   name: string;
+  brief?: string;
   selected: boolean;
   stage: StagePx | null;
   size: Size | null;
@@ -84,6 +86,8 @@ export function BoxCaption({
       : belowFits
         ? below
         : Math.max(2, cy + halfHeight - gap - height);
+  // 박스 위에서는 이름이 두 줄 이상이어도 아래쪽 끝을 손잡이 위에 고정한다.
+  const lift = y === above ? `translateY(calc(${height}px - 100%))` : '';
   // 이름의 실제 폭은 글꼴에 따라 달라지므로 사진 양 끝 제약은 브라우저에서 계산한다.
   const x = `clamp(${2 - cx}px, -50%, calc(${stage.width - cx - 2}px - 100%))`;
   return (
@@ -92,12 +96,15 @@ export function BoxCaption({
         className="box-caption"
         aria-hidden="true"
         data-small={small || undefined}
+        data-compact={stage.width < 180 || undefined}
         style={{
           maxWidth: Math.max(0, stage.width - 4),
-          transform: `rotate(${-(box.rotated?.angle ?? 0)}deg) translate(${x}, ${y - cy}px)`,
+          transform: `rotate(${-(box.rotated?.angle ?? 0)}deg) translate(${x}, ${y - cy}px) ${lift} translateY(var(--caption-offset, 0px))`,
         }}
       >
-        <span className="bl">{name}</span>
+        <span className="bl" title={name}>
+          {brief ?? name}
+        </span>
         {rotation && <span className="angle-badge">{Math.round(rotation.angle * 10) / 10}°</span>}
       </span>
       {handle && (

@@ -46,6 +46,10 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     expect(calls).toEqual([
       { method: 'POST', url: '/server/inspection-folders/f%201/confirm-output' },
     ]);
+    await site.confirmServerFolder('f 1', 'r1', 'actual');
+    expect(calls.at(-1)?.url).toBe(
+      '/server/inspection-folders/f%201/confirm-output?expectedDirectory=actual',
+    );
   });
 
   it('서버의 거절은 code와 문장으로 돌려준다', async () => {
@@ -217,7 +221,7 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
     };
     const { site, calls } = setup(() => ({ items: [item], storageWarning }));
     expect(await site.getHome?.()).toEqual({ items: [item], trainingDevice: null, storageWarning });
-    expect(calls[0]?.url).toBe('/home');
+    expect(calls[0]?.url).toBe('/home?limit=500');
   });
 
   it('요약이 빠진 프로젝트도 한 자리로 세어 103번째 프로젝트까지 읽는다', async () => {
@@ -228,7 +232,10 @@ describe('관리 · 서버 폴더와 첫 화면 요약', () => {
         : { places: 100, items: rows.slice(1, 100) },
     );
     expect((await site.getHome?.())?.items).toEqual(rows.slice(1));
-    expect(calls.map((call) => call.url)).toEqual(['/home', '/home?offset=100&limit=500']);
+    expect(calls.map((call) => call.url)).toEqual([
+      '/home?limit=500',
+      '/home?offset=100&limit=500',
+    ]);
   });
 
   it('세지 못한 프로젝트를 이름과 함께 주고, 그 자리까지 세어 다음 쪽을 읽는다', async () => {

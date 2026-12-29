@@ -16,6 +16,7 @@ import pytest
 
 from backend.api.v2 import carried, decision_records, field_evidence, inspection, operation_trends, record_recovery, store
 from backend.api.v2.decision_reasons import MESSAGES
+from backend.tests.photo_shown import settled_line
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import first_pass, percent
@@ -166,6 +167,25 @@ def test_j4_an_older_file_brings_the_reject_back_whole_and_its_author_can_change
     assert len(stored(project, key(run))["overrideHistory"]) == 2, "added once"
     answer(api, run, "OK").raise_for_status()
     is_pass(api, base, run)
+
+
+def test_j4_what_was_given_on_a_card_of_the_assistant_says_so_after_the_recovery(reviewers, monkeypatch):
+    """The decision and the answer to a region."""
+    case = Case(reviewers, monkeypatch).by_person_with_region()
+    backup = _copy(receipt(case.project, case.run))
+    with monkeypatch.context() as card:
+        card.setattr(inspection.shown, "by_assistant", lambda request: {"viaAssistant": True})
+        region_confirmed(case)
+        answer(case.api, case.run, "NG").raise_for_status()
+    before = stored(case.project, case.id)
+    assert before["overrideHistory"][-1]["viaAssistant"] and before["regionHistory"][-1]["viaAssistant"]
+    _put_back(backup, receipt(case.project, case.run))
+    _restart(case.project)
+    after = stored(case.project, case.id)
+    for history in ("overrideHistory", "regionHistory"):
+        assert [entry.get("viaAssistant") for entry in after[history]] == [entry.get("viaAssistant") for entry in before[history]]
+    assert after["regionDecisions"][0]["viaAssistant"] is True
+    assert photo(case.api, case.run)["viaAssistant"] is True
 
 
 def test_j4_a_pass_the_older_file_does_not_know_waits_for_a_person(reviewers):
@@ -914,8 +934,7 @@ def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(re
     api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
     assert stored(project, "line-pass")["reasons"] == ["conflicting_decisions"]
     _restart(project)
-    api.put(url.replace("/confirmation", "/settlement"),
-            json=dict(revision=2, verdict=settled, reason="부품을 다시 확인함")).raise_for_status()
+    settled_line(api, url, 2, settled).raise_for_status()
     for _ in range(2):
         assert counted(project)[0] is (settled == "NG")
         _restart(project)

@@ -50,6 +50,7 @@ export default tseslint.config(
       'e2e-http/**/*.ts',
       'e2e-assistant/**/*.ts',
       'e2e-windows/**/*.{ts,mjs}',
+      'e2e-tour/**/*.mjs',
       'scripts/**/*.ts',
       'playwright.config.ts',
       'playwright.http.config.ts',

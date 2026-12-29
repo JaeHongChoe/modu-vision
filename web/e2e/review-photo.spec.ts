@@ -71,7 +71,7 @@ for (const kind of ['anomaly', 'segmentation', 'patch']) {
         await expect(page.locator('.zs-paint')).toHaveCount(0);
         expect(await count()).toBe(0);
       }
-      await confirmKey(page, key);
+      await confirmKey(page, key === 'p' ? 'Enter' : key);
       await expect.poll(count).toBe(key === 'p' ? 1 : 2);
     }
     await expect(paint).not.toBeChecked();

@@ -92,6 +92,10 @@ done
 kept_zone=
 [[ ! -f $config/env ]] || kept_zone=$(deploy/site-zone --value "$config/env")
 zone=$(deploy/site-zone "$config/env")
+if [[ -n ${MV_TIMEZONE:-} && -n $kept_zone && $MV_TIMEZONE != "$kept_zone" ]]; then
+    # Asked for in this run, and not taken: the time zone somebody installed is never replaced in passing.
+    echo "주의: 지금 지정한 시간대(MV_TIMEZONE=$MV_TIMEZONE)가 설치된 시간대($kept_zone)와 다릅니다. 설치된 $kept_zone 시간대를 그대로 둡니다. 바꾸려면 서비스 환경 파일의 MV_TIMEZONE을 고친 뒤 다시 실행하십시오: $config/env" >&2
+fi
 # systemd has its own list of zones and does not load a timer that names one it does not know.
 timer_zone=" $zone"
 if [[ ! -f /usr/share/zoneinfo/$zone ]]; then
@@ -185,6 +189,10 @@ done
 mkdir -p -- "$units"
 install -d -m 700 -- "$config"
 if [[ ! -e $config/env ]]; then
+    # No backup exists yet. The overdue alert counts from here instead of starting at once.
+    . deploy/data-names
+    mkdir -p -- "$data"
+    in_data "$data" backups write_line schedule-started ""
     # Times are stored in UTC; the server shows and exports them in this named zone (MV_TIMEZONE=Asia/Seoul).
     cat > "$config/env" <<EOF
 MV_DATA=$data
@@ -197,9 +205,6 @@ MODU_INSPECTION_COPY_RETENTION_DAYS=0
 MODU_BACKUP_MAX_AGE_SECONDS=93600
 EOF
     chmod 600 "$config/env"
-    # No backup exists yet. The overdue alert counts from here instead of starting at once.
-    mkdir -p -- "$data/backups"
-    touch -- "$data/backups/schedule-started"
     echo "서비스 환경 파일을 만들었습니다: $config/env"
     echo "  성공한 백업이 26시간 동안 없으면 알립니다(MODU_BACKUP_MAX_AGE_SECONDS=93600). 예약 주기를 바꾸면 그 간격에 맞춰 알립니다."
     [[ $device != cuda* ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."

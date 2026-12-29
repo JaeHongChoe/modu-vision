@@ -1,3 +1,8 @@
+import { arrangeCaptions } from './arrangeCaptions';
+import { useBoxOffer } from './useBoxRecovery';
+import { boxRecovery as BR } from '../../messages.editor';
+import { shortLabel } from '../../domain/exchange';
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { PhotoEvaluationNote } from '../train/StartChecks';
 import { AllowanceLine } from '../../components/AllowanceLine';
 import { labelEdit as L, type EarlyCause, type FoldedCause } from '../../messages.labeledit';
@@ -52,14 +57,7 @@ import { usualShape } from '../../domain/boxShape';
 import { usePageToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { detectionReadiness, detectionWarnings } from '../../domain/checks';
-import {
-  clamp,
-  KEYBOARD_BOX,
-  rectFromDrag,
-  type Corner,
-  type Point,
-  type Rect,
-} from '../../domain/boxes';
+import { KEYBOARD_BOX, rectFromDrag, type Corner, type Point, type Rect } from '../../domain/boxes';
 import {
   boxCss,
   grabOffset,
@@ -74,7 +72,8 @@ import {
 import { boxColorStyle } from '../../domain/boxColors';
 import { classColor } from '../../domain/mask';
 import type { Rotated } from '../../domain/rotated';
-import { totalPhotos } from '../../domain/datasetPages';
+import { usePhotoJump } from './usePhotoJump';
+import { totalPhotos, positionOf, receivedCount } from '../../domain/datasetPages';
 import { proposalBox } from '../../domain/prelabel';
 import { RotatedControls, ShapePicker } from './RotatedControls';
 import { BoxCaption, CornerHandles, HeadArrow } from './RotatedParts';
@@ -115,15 +114,6 @@ interface EditorProps {
   fileSlot: HTMLDivElement | null;
 }
 
-/** 글자를 쓰거나 고르는 칸. 확인란·라디오·막대는 글자 키를 쓰지 않으므로 편집기의 키를 막지 않는다. */
-export const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement &&
-  (t.isContentEditable ||
-    /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
-    (t instanceof HTMLInputElement &&
-      !['checkbox', 'radio', 'range', 'button', 'submit'].includes(t.type)) ||
-    t.closest('[role="dialog"], [role="alertdialog"]') !== null);
-
 /**
  * 위치 찾기: 사진 띠 + 큰 사진 위에서 박스 그리기 (마우스·터치·키보드).
  * 편집은 화면 상태에 바로 반영하고 저장은 묶어서 보낸다(useBoxEdits). 키는 모든 사진 편집 화면과 같다(KeyHelp).
@@ -160,6 +150,7 @@ export function DetectionEditor({
   const found = photos.findIndex((p) => p.id === photoId);
   const cur = Math.max(0, found);
   const [pickedClass, setCls] = useState('');
+  const [hover, setHover] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   // 고른 박스를 사람이 직접 골랐는가(hand), 방금 그려서 골라졌는가(drawn). 키는 직접 고른 박스만 바꾼다.
   const [held, setHeld] = useState<{ id: string; by: 'hand' | 'drawn' } | null>(null);
@@ -206,8 +197,9 @@ export function DetectionEditor({
 
   const photo = photos[cur];
   const { query, more } = useEditorDataset(projectId, photo?.id);
-  const received = dataset.more?.fresh ?? photos.length;
-  const stalePhoto = cur >= received;
+  const received = receivedCount(dataset);
+  const stalePhoto =
+    !!dataset.more && cur >= dataset.more.fresh && !dataset.more.ahead?.[photo?.id ?? ''];
   const retryList =
     dataset.more && more.isError && !more.isFetching ? () => void more.refetch() : undefined;
   const currentPhoto = useRef(photo?.id);
@@ -237,7 +229,11 @@ export function DetectionEditor({
     paused: hideBoxes || separateDrafts,
     directionEnabled,
     notify: (reason) =>
-      toast(currentPhoto.current === photo?.id ? reason : E.previousReview(cur + 1, reason)),
+      toast(
+        currentPhoto.current === photo?.id
+          ? reason
+          : E.previousReview(positionOf(dataset, cur), reason),
+      ),
     // 사전 박스 검수를 보내기 전에 이 사진의 박스 변경을 저장한다 (같은 리비전으로 보내게).
     settle: async () => {
       if (!photo) return { ok: false };
@@ -256,7 +252,13 @@ export function DetectionEditor({
     rules: confirmRules,
     stagePx: stageSize.read,
   });
-  const boxes = photo ? edits.boxesOf(photo.id) : [];
+  const offer = useBoxOffer(
+    projectId,
+    photo,
+    photo && annotations[photo.id],
+    !!photo && edits.hasChanges(photo.id),
+  );
+  const boxes = offer?.boxes ?? (photo ? edits.boxesOf(photo.id) : []);
   // 이 사진의 불량 표시를 지우는 요청을 맡았으면 지울 표시로 확대하고 윤곽을 표시 바깥에 그린다.
   const removed = useRemovedMarks(
     photo?.id,
@@ -325,7 +327,7 @@ export function DetectionEditor({
     (!photo?.inputIssue && !assisting && !image.ready);
   const missingReview = hasPrelabel && (!review.view || review.query.isError);
   const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
-  const stageLocked = unavailable || separateDrafts || removed.locked;
+  const stageLocked = unavailable || separateDrafts || removed.locked || !!offer;
   const editingProposal = Boolean(review.editBox);
   /** 그리지 못하는 다른 까닭이 있다. 여기서 따로 말하지 않는다. */
   const saidElsewhere = Boolean(
@@ -365,9 +367,17 @@ export function DetectionEditor({
           : null;
   const refusedDrag = useRefusedDrag<EarlyCause | FoldedCause>((cause) => {
     if (cause === 'editing' || cause === 'failed') toast(L.foldedDrag[cause]);
-    else drawnEarly.tell(cur + 1, cause);
+    else drawnEarly.tell(positionOf(dataset, cur), cause);
   });
-  useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
+  useHoldEditor(
+    edits.pending ||
+      editingProposal ||
+      assistBusy ||
+      review.busy ||
+      !!draft ||
+      !!addedBox ||
+      !!offer,
+  );
   useClaimedPhoto(photo?.id, {
     shown: image.ready,
     unsaved: edits.pending || editingProposal,
@@ -455,7 +465,7 @@ export function DetectionEditor({
     photoById: (id: string) => photos.find((p) => p.id === id),
     openPhoto: (id: string) => void goToId(id),
     notify: (message: string) => {
-      toast(reopenedByDraft.current ? L.reopenedByDraft(cur + 1) : message);
+      toast(reopenedByDraft.current ? L.reopenedByDraft(positionOf(dataset, cur)) : message);
       reopenedByDraft.current = false;
     },
     keysPaused:
@@ -487,7 +497,10 @@ export function DetectionEditor({
     describe: (id) => {
       const data = cache.getQueryData<Dataset>(keys.dataset(projectId));
       const saved = data?.kind === 'detection' ? data.annotations[id] : undefined;
-      const number = photos.findIndex((p) => p.id === id) + 1;
+      const number = positionOf(
+        dataset,
+        photos.findIndex((p) => p.id === id),
+      );
       if (!canLabel || !number || !saved?.boxes.length || saved.reviewed) return null;
       return {
         number,
@@ -525,9 +538,19 @@ export function DetectionEditor({
     setPhotoId(id);
     setSel(null);
   };
+  const travel = usePhotoJump(
+    projectId,
+    dataset,
+    cur,
+    unreviewedOnly,
+    (id) => void goToId(id),
+    () => setUnreviewedOnly(false),
+    toast,
+  );
   useEditorPhoto(photo?.id, (id) => void goToId(id));
   /** 띠에 보이는 목록에서 앞뒤로 */
-  const step = (d: 1 | -1) => goToId(list[clamp(listIndex + d, 0, list.length - 1)]?.id);
+  const step = (d: 1 | -1) =>
+    queue.recommended ? goToId(list[listIndex + d]?.id) : travel.step(d);
 
   /**
    * 이 동작으로 확인한 사진이 확인 전이 되면 한 줄로 알린다. 사전 박스가 있는 사진은 박스를 저장하면 언제나 확인
@@ -536,7 +559,7 @@ export function DetectionEditor({
   const sayReopened = (was: boolean) => {
     if (!photo) return;
     const now = edits.reviewedNow(photo.id);
-    if (review.batch ? was || now : was && !now) toast(L.reopened(cur + 1));
+    if (review.batch ? was || now : was && !now) toast(L.reopened(positionOf(dataset, cur)));
   };
   const setBoxes = (next: Box[], group?: string) => {
     if (!photo) return;
@@ -711,8 +734,8 @@ export function DetectionEditor({
       boxes.length > 1
         ? M.boxDeleted
         : confirmed
-          ? L.emptiedConfirmed(cur + 1)
-          : S.emptyBoxes(cur + 1),
+          ? L.emptiedConfirmed(positionOf(dataset, cur))
+          : S.emptyBoxes(positionOf(dataset, cur)),
     );
   };
 
@@ -787,7 +810,7 @@ export function DetectionEditor({
   const confirmProposals = (store: () => Promise<Confirmed | null>) => {
     if (!photo || locked || !review.batch || review.ordered.length || unfinished()) return;
     const id = photo.id;
-    const number = cur + 1;
+    const number = positionOf(dataset, cur);
     const say = (n: number) => toast(n ? L.confirmedBoxes(number, n) : board.markedNone(number));
     // 이미 확인한 사진은 다시 보내지 않는다. 옆 칸을 접었으면 그 상태를 말하는 곳이 없어 한 줄로 답한다.
     if (review.view?.photo.reviewed && review.batch.confirmedAt && !edits.hasChanges(id)) {
@@ -798,7 +821,8 @@ export function DetectionEditor({
     void store().then((saved) => {
       if (!saved || currentPhoto.current !== id) return;
       say(saved.boxes);
-      if (next) void goToId(next);
+      if (!queue.recommended) travel.step(1, true);
+      else if (next) void goToId(next);
     });
   };
 
@@ -819,8 +843,9 @@ export function DetectionEditor({
       const saved = data?.kind === 'detection' ? data.annotations[id] : undefined;
       // 저장하는 동안 박스를 또 바꿨으면 아직 확인 전이다. 이 사진에 머문다.
       if (!saved?.reviewed || !saved.boxes.length) return;
-      toast(L.confirmedBoxes(cur + 1, saved.boxes.length));
-      if (next) void goToId(next);
+      toast(L.confirmedBoxes(positionOf(dataset, cur), saved.boxes.length));
+      if (!queue.recommended) travel.step(1, true);
+      else if (next) void goToId(next);
     });
   };
 
@@ -850,15 +875,16 @@ export function DetectionEditor({
           saved.annotations[id]?.boxes.length)
       )
         return;
-      toast(board.markedNone(cur + 1));
-      if (next) void goToId(next);
+      toast(board.markedNone(positionOf(dataset, cur)));
+      if (!queue.recommended) travel.step(1, true);
+      else if (next) void goToId(next);
     });
   };
 
   // 모든 사진 편집 화면에 같은 키 (검토 4장 4번): [ ] 사진, 1–9 종류, Ctrl+Z 되돌리기, Shift+N 불량 없음, Esc, O
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (assistBusy || e.defaultPrevented || isTyping(e.target) || !photo) return;
+      if (assistBusy || e.defaultPrevented || editorKeysBlocked(e.target) || !photo) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
@@ -896,10 +922,15 @@ export function DetectionEditor({
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  useLayoutEffect(() => {
+    if (stage.current) arrangeCaptions(stage.current, sel, hover);
+  });
   if (!photo) return null;
 
   const server = dataset.readiness;
-  const doneN = server?.reviewed ?? reviewedCount(dataset);
+  const doneN = dataset.more
+    ? (server?.reviewed ?? reviewedCount(dataset))
+    : dataset.photos.filter((p) => reviewed(p.id)).length;
   const total = totalPhotos(dataset);
   const readiness = dataset.inputIssues
     ? { ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
@@ -931,11 +962,12 @@ export function DetectionEditor({
           className="chip class-chip"
           aria-pressed={cls === c}
           title={`${c} (${i + 1})`}
+          aria-label={c}
           disabled={Boolean(locked)}
           onClick={() => pickClass(c)}
         >
           <i style={{ background: classColor(classes, c) }} aria-hidden="true" />
-          {c}
+          {shortLabel(c, classes)}
         </button>
       ))}
     </div>
@@ -950,7 +982,12 @@ export function DetectionEditor({
         status.kind !== 'error' || status.code !== KIND_GONE
           ? null
           : status.photoId !== photo.id
-            ? L.openPhoto(photos.findIndex((p) => p.id === status.photoId) + 1)
+            ? L.openPhoto(
+                positionOf(
+                  dataset,
+                  photos.findIndex((p) => p.id === status.photoId),
+                ),
+              )
             : panels.side === 'closed'
               ? L.kindChoose
               : null
@@ -978,10 +1015,35 @@ export function DetectionEditor({
   return (
     <>
       <BoxExitGuard edits={edits} />
+      {offer && (
+        <div className="mask-recovery" role="alert">
+          <p>{offer.changed ? BR.changed : offer.boxes ? BR.preview : BR.title}</p>
+          <div className="row">
+            {offer.canSave && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={unavailable || separateDrafts || removed.locked}
+                onClick={() =>
+                  offer.boxes ? edits.restore(photo.id, offer.boxes, offer.copy) : offer.show()
+                }
+              >
+                {offer.boxes ? BR.save : BR.restore}
+              </Button>
+            )}
+            <Button size="sm" onClick={() => void offer.discard()}>
+              {BR.discard}
+            </Button>
+          </div>
+        </div>
+      )}
       <EditorFile target={fileSlot} file={photo.file} />
       <div className="det" ref={fit} data-strip={panels.strip} data-side={panels.side}>
         {panels.strip === 'closed' ? (
-          <StripRail position={lightbox.position(cur + 1, total)} onExpand={panels.toggleStrip} />
+          <StripRail
+            position={lightbox.position(positionOf(dataset, cur), total)}
+            onExpand={panels.toggleStrip}
+          />
         ) : (
           <EditorStrip
             onCollapse={panels.collapsible ? panels.toggleStrip : undefined}
@@ -997,13 +1059,7 @@ export function DetectionEditor({
             reviewed={reviewed}
             onFilter={setUnreviewedOnly}
             onPick={goToId}
-            onJump={(n) => {
-              const target = photos[n - 1];
-              if (!target || n > received) return STRIP.jumpNotLoaded(n, received);
-              setUnreviewedOnly(false);
-              goToId(target.id);
-              return null;
-            }}
+            onJump={travel.jump}
             flag={(p: Photo) => {
               const a = annotations[p.id];
               if (a?.reviewed)
@@ -1069,7 +1125,7 @@ export function DetectionEditor({
                 review.batch ||
                 removed.locked
               ))
-                drawnEarly.tell(cur + 1, cause);
+                drawnEarly.tell(positionOf(dataset, cur), cause);
             }}
             onAccepted={async (proposal, revision) => {
               const [x, y, w, h] = proposal.tightBox;
@@ -1083,7 +1139,7 @@ export function DetectionEditor({
                 h: (100 * h) / size.height,
               };
               edits.recordAccepted(photo.id, { boxes, reviewed: reviewed(photo.id) }, revision);
-              if (reviewed(photo.id)) toast(L.reopenedByAssist(cur + 1));
+              if (reviewed(photo.id)) toast(L.reopenedByAssist(positionOf(dataset, cur)));
               cache.setQueryData<Dataset>(keys.dataset(projectId), (d) =>
                 d?.kind === 'detection'
                   ? {
@@ -1165,6 +1221,11 @@ export function DetectionEditor({
                             .join(' ')}
                           data-key={`bx-${b.id}`}
                           data-box-id={b.id}
+                          onPointerEnter={() => {
+                            if (!gesture.current) setHover(b.id);
+                          }}
+                          onPointerLeave={() => setHover(null)}
+                          title={b.cls}
                           disabled={editingProposal || !image.ready}
                           data-angle={shown.rotated?.angle}
                           style={{ ...boxCss(shown, pixelSize), ...boxColorStyle(classes, b.cls) }}
@@ -1189,6 +1250,7 @@ export function DetectionEditor({
                           <BoxCaption
                             box={shown}
                             name={b.cls}
+                            brief={selected || hover === b.id ? b.cls : shortLabel(b.cls, classes)}
                             selected={selected}
                             stage={stageSize.size}
                             size={pixelSize}
@@ -1216,11 +1278,16 @@ export function DetectionEditor({
               </Button>
             )}
             {panels.side === 'closed' && saveLine}
-            <Button disabled={listIndex <= 0} onClick={() => step(-1)}>
+            <Button disabled={!travel.canStep(-1, listIndex > 0)} onClick={() => step(-1)}>
               {L.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
-            <span className="muted self-center nav-pos">{lightbox.position(cur + 1, total)}</span>
-            <Button disabled={listIndex >= list.length - 1} onClick={() => step(1)}>
+            <span className="muted self-center nav-pos">
+              {lightbox.position(positionOf(dataset, cur), total)}
+            </span>
+            <Button
+              disabled={!travel.canStep(1, listIndex < list.length - 1)}
+              onClick={() => step(1)}
+            >
               {L.next} <kbd aria-hidden="true">]</kbd>
             </Button>
           </div>
@@ -1387,7 +1454,7 @@ export function DetectionEditor({
                                   style={{ background: classColor(classes, b.cls) }}
                                   aria-hidden="true"
                                 />
-                                {i + 1}. {b.cls}
+                                {i + 1}. <span title={b.cls}>{shortLabel(b.cls, classes)}</span>
                                 {b.rotated && (
                                   <span className="small muted">
                                     {' '}
@@ -1470,7 +1537,7 @@ export function DetectionEditor({
                 : S.retryBeforeTrain
               : readiness.ready && training.readyNote
                 ? training.readyNote
-                : (readiness.reason ?? M.ready(doneN))}
+                : (readiness.reason ?? M.ready(server?.reviewed ?? reviewedCount(dataset)))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}

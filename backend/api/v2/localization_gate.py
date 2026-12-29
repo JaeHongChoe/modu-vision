@@ -1,10 +1,11 @@
 """Operating permission for spatial models. Checkpoint photos never add field evidence."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
 from backend.engine.training_recipes import PINNED_WEIGHTS
 from . import field_evidence, missed_evidence, model_binding, store, stored_results
-from .errors import NotKnownYet
+from .errors import ApiV2Error, NotKnownYet
 
 
 def shown_scores(evaluation):
@@ -141,6 +142,49 @@ def located_at(rows, threshold):
     return [dict(row, perClass={name: counted(row, name, count) for name, count in row["perClass"].items()}) for row in rows]
 
 
+def counted_at(saved, threshold):
+    """A stored segmentation evaluation as an evaluation at this threshold counts it: the verdict of every photo and the
+    areas that were located (``located_at``), with the sums over them. THE ONE WAY from the rows of the training to a
+    count at the criterion in use: the facts behind a pass, the result page, its report, the model list and the preview of
+    a designation all come through here, also while that criterion is the one the rows were written with. An area that
+    stays below the criterion is no finding, whatever the training wrote.
+
+    The word of a photo is taken again only from a score that agrees with the word at the criterion it was written with. A
+    record that names no criterion, or contradicts itself, keeps what it says: a miss that was written down stays one."""
+    from .verdict import detection_pass_evidence, detection_verdict
+
+    rows = saved.get("photos")
+    if not isinstance(rows, list) or not rows or saved.get("family") == "patch":
+        return saved
+    if any(not isinstance(row.get("perClass"), dict) for row in rows):
+        return saved   # an earlier record without the areas: nothing says what was located
+
+    measured = saved.get("threshold")
+
+    def verdict(row):
+        if type(row.get("score")) not in (int, float) or type(measured) not in (int, float):
+            return row
+        boxes = [dict(confidence=row["score"])] if row["score"] else []
+        if row.get("verdictAtThreshold") != detection_verdict(boxes, measured):
+            return row
+        return dict(row, verdictAtThreshold=detection_verdict(boxes, threshold))
+
+    rows = [verdict(row) for row in located_at(rows, threshold)]
+    counted = dict(saved, threshold=threshold, photos=rows)
+    counted["validationRecall"] = validation_recall("segmentation", counted, segmentation_counts(rows))
+    shown = [row for row in rows if row.get("split") == shown_split(rows)]
+    if isinstance(saved.get("perClass"), dict):
+        counted["perClass"] = {name: dict(sums, **{key: sum(row["perClass"].get(name, {}).get(key, 0) for row in shown)
+                                                   for key in ("found", "missed")})
+                               for name, sums in saved["perClass"].items()}
+    if "falsePasses" in (saved.get("passEvidence") or {}):
+        evidence = detection_pass_evidence([row.get("score") or 0 for row in rows
+                                            if row.get("defective") and row.get("split") == "val"], threshold)
+        counted["passEvidence"] = dict(evidence, **{key: value for key, value in saved["passEvidence"].items()
+                                                    if key not in evidence or key == "allowAutomaticPass"})
+    return counted
+
+
 def _measured_recall(task, result, threshold=None):
     """What this evaluation located, or None when it did not measure it."""
     if task == "detection":
@@ -165,6 +209,38 @@ def recorded_refusal(project, model_id, state=None):
     if saved and model_binding.other_files(project, model_id):
         return None
     return inspection_refusal(project.get("task"), saved, store.review_threshold(state or {}))
+
+
+def operating_refusal(project, model_id, state):
+    """Only an adverse finding stops inspection. Missing or unreadable results still hold passes."""
+    refusal = recorded_refusal(project, model_id, state)
+    if refusal and refusal["reason"] in REFUSALS:
+        return refusal
+
+
+def _criteria(state):
+    return state.get("activeModelId"), state.get("review_threshold")
+
+
+@contextmanager
+def start_lock(project, model_id):
+    """Read the potentially large evaluation before locking the project for admission."""
+    if project["task"] not in ("detection", "segmentation"):
+        with store.project_lock(project):
+            yield None
+        return
+    from . import designation
+    for _ in range(2):
+        state, _counts = store.metadata(project)
+        # An earlier project can acquire its first designation in migrate, inside the lock.
+        operating = state.get("activeModelId") == model_id or designation.HISTORY not in state
+        refusal = operating_refusal(project, model_id, state) if operating else None
+        with store.project_lock(project):
+            if _criteria(store.metadata(project)[0]) == _criteria(state):
+                yield refusal
+                return
+    raise ApiV2Error(409, "inspection_policy_changed",
+                     "검사 모델이나 판정 기준이 바뀌었습니다. 현재 설정을 확인한 뒤 검사를 시작하십시오.")
 
 
 def _recorded_evaluation(project, model_id, state):
@@ -222,6 +298,48 @@ def with_refusal(project, config):
         if result is None or inspection_refusal(project.get("task"), result, store.review_threshold(state)):
             return dict(config, baseReason=WEAK)
     return config
+
+
+class InspectionGate:
+    """Reuse only the localization finding within one inspection. Field controls still change on every photo."""
+
+    def __init__(self):
+        self.last = self.refusal = None
+
+    def check(self, project, config, stamp):
+        basis = json.loads(config["key"])
+        if basis[3:4] != ["spatial-v2"]:
+            return config
+        model, cutoff = basis[:2]
+        # The runtime stamp includes the primary evaluation. Older installations can store
+        # an alternate evaluation beside it, in the catalogue, or in the evaluation ledger.
+        key = self._key(project, model, cutoff, stamp)
+        if key is None or key != self.last:
+            checked = with_refusal(project, config)
+            self.last = key
+            self.refusal = checked["baseReason"] if checked is not config else None
+        return dict(config, baseReason=self.refusal) if self.refusal else config
+
+    @staticmethod
+    def _key(project, model, cutoff, stamp):
+        if stamp is None:
+            return None
+        catalogue = store.catalogue_mark(project)
+        if not catalogue:
+            return None
+        marks = []
+        if project["task"] == "detection":
+            folder = Path(project["models_dir"]) / model
+            for path in (folder / stored_results.DETECTION_FILES[1], store.v2_dir(project) / "evaluation-jobs.sqlite"):
+                try:
+                    st = path.stat()
+                except FileNotFoundError:
+                    marks.append(None)
+                except OSError:
+                    return None
+                else:
+                    marks.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        return model, cutoff, stamp, catalogue, tuple(marks)
 
 
 def policy(project, model_id, state, evaluation):

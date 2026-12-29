@@ -110,16 +110,19 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     await source.selectOption('교대');
     await copy.selectOption('교대');
     await page.getByLabel('안정화 대기 시간(초)').fill('7');
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
     const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+    await expect(start).toBeEnabled();
+    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
     await start.click();
-    await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
+    await expect(
+      page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.'),
+    ).toBeVisible();
     await expect(source).toHaveValue('');
     await expect(page.getByText(/선택한 복사 폴더 ‘교대’/)).toBeVisible();
     await expect(page.getByLabel('안정화 대기 시간(초)')).toHaveValue('7');
     await source.selectOption('라인 1 입고');
     await expect(start).toBeDisabled();
-    await copy.selectOption('');
+    await page.getByRole('button', { name: '복사하지 않음으로 변경' }).click();
     await expect(start).toBeEnabled();
   });
 
@@ -184,9 +187,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
         await expect(todo.getByRole('alert')).toContainText(
           '확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
         );
-        await expect(inputs.getByRole('alert')).toContainText(
-          '실시간 검사가 실행 중인지 확인할 수 없습니다.',
-        );
+        await expect(inputs).toContainText('실시간 검사가 실행 중인지 확인할 수 없습니다.');
         await expect(inputs).not.toContainText('실행 중인 실시간 검사가 없습니다.');
         await expect(todo).not.toContainText('확인할 사진이 없습니다.');
         await expect(start).toHaveCount(0);
@@ -207,7 +208,9 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       await overview.route(runs, (route) => route.abort());
       await missing();
       await overview.unroute(runs);
-      await inputs.getByRole('button', { name: '실시간 검사 다시 불러오기' }).click();
+      const duplicate = inputs.getByRole('button', { name: '실시간 검사 다시 불러오기' });
+      await expect(duplicate).toHaveCount(0);
+      await todo.getByRole('button', { name: '검사 목록 다시 불러오기' }).click();
       await valid();
 
       await overview.getByText('기준 변경').click();
@@ -310,8 +313,10 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
   const csvText = readFileSync((await (await csv).path())!, 'utf8');
   expect(csvText.charCodeAt(0)).toBe(0xfeff);
-  // 시각 열 제목에 표시 시간대를 적는다 (저장은 UTC)
-  expect(csvText).toMatch(/판정 번호,시각\([A-Za-z_/+-]+\),프로젝트,출처/);
+  // 앞의 열은 공개판의 이름과 순서 그대로이고, 표시 시간대를 적은 시각은 맨 뒤에 있다 (저장은 UTC)
+  expect(csvText).toMatch(
+    /^\uFEFF판정 번호,시각,프로젝트,출처,[^\r\n]*,시각\([A-Za-z_/+-]+\),모델 생성 시각\([A-Za-z_/+-]+\)\r?\n/,
+  );
   expect(csvText.split('\n').filter((l) => l.includes('cam-')).length).toBe(8);
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();

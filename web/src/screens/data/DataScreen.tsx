@@ -1,3 +1,4 @@
+import { usePhotoRefresh } from './usePhotoRefresh';
 import { PhotoEvaluationNote } from '../train/StartChecks';
 import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef, useState } from 'react';
@@ -5,7 +6,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
-import { ErrorBlock } from '../../components/StateMessage';
+import { ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageToast } from '../../components/Toast';
 import { isEmptyDataset } from '../../domain/dataset';
@@ -79,7 +81,7 @@ function FormatNotice({
   const location = useLocation();
   const navigate = useNavigate();
   const exclude = () =>
-    work?.exclude(excludableIds, () => {
+    work?.exclude(excludableIds, issues.revisions ?? {}, () => {
       const state = location.state as { photoId?: string } | null;
       if (state?.photoId && excludableIds.includes(state.photoId))
         void navigate(location, { replace: true, state: { ...state, photoId: undefined } });
@@ -139,6 +141,8 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
+    expectedNormalLabel:
+      dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
       project.data?.task === 'goodbad' && dataset.data?.kind === 'classification'
         ? dataset.data.labels.map((l) => l.name)
@@ -171,6 +175,7 @@ function GenericDataScreen() {
   const [clipped, setClipped] = useState(0);
   /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
   const org = useOrganize(projectId, project.data, dataset.data);
+  usePhotoRefresh(projectId, org.editorHeld || uploader.busy, dataset.data?.photoRevision);
   const [infoTarget, setInfoTarget] = useState<InfoTarget | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [fileSlot, setFileSlot] = useState<HTMLDivElement | null>(null);
@@ -215,16 +220,19 @@ function GenericDataScreen() {
       dismiss();
   }, [state, toast, dismiss]);
 
-  if ((project.isError && !retainedProject(project)) || dataset.isError)
-    return (
-      <ErrorBlock
-        message={common.projectLoadFailed}
-        onRetry={() => {
-          void project.refetch();
-          void dataset.refetch();
-        }}
-      />
-    );
+  const failed = (project.isError && !retainedProject(project)) || dataset.isError;
+  const retry = () => {
+    void project.refetch();
+    void dataset.refetch();
+  };
+  if (
+    failed &&
+    (!project.data ||
+      !dataset.data ||
+      (project.isError && !retainedProject(project) && !isUnknownOutcome(project.error)) ||
+      (dataset.isError && !isUnknownOutcome(dataset.error)))
+  )
+    return <ErrorBlock message={common.projectLoadFailed} onRetry={retry} />;
   if (
     !project.data ||
     !dataset.data ||
@@ -256,6 +264,7 @@ function GenericDataScreen() {
   };
   const prepare = (files?: File[], labelId?: string) => {
     if (work?.busy) return;
+    if (files && uploader.resumeDrop(files)) return;
     if (files?.length === 0) {
       setPickError(U.emptyFolder);
       return;
@@ -474,6 +483,7 @@ function GenericDataScreen() {
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
+        {failed && <RetryNotice message={common.projectLoadFailed} onRetry={retry} />}
         {/* 프로젝트 이름은 상단에 있다. 본문 머리에는 검사 유형만 둔다. */}
         {!showBoard && (
           <p className="eyebrow">{normal.setNormal.isPending ? M.normalPending : info.title}</p>

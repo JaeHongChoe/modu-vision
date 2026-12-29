@@ -12,6 +12,10 @@ import { assistantUx as AU } from '../messages.review';
 import { helpPath } from '../screens/help/manual';
 import { announcements, type Signatures } from './announce';
 import { Composer, type ComposerActions } from './Composer';
+import { useKeepFocus } from './keepFocus';
+import { PlaceNote } from '../screens/inspection/PlaceNote';
+import { useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { guardHistoryClick } from './history';
 import { PastRuns } from './PastRuns';
 import { ProviderNotice } from './ProviderNotice';
 import { RunTimeline } from './RunTimeline';
@@ -110,11 +114,14 @@ export function AssistantPanel({
   // 편집기(박스·마스크·읽을 영역)가 열려 있는 화면에서는 좁은 폭에서 아래쪽 반 높이 시트로 연다.
   const editorOpen =
     where === 'data' && (task === 'location' || task === 'segmentation' || task === 'reading');
+  const historyGuard = useConfirmGate(null);
   const [pastOpen, setPastOpen] = useState(false);
   const composer = useRef<ComposerActions>(null);
   const active = view ? isActive(view.state) : false;
   const changedConnection =
     active && !providerBlocked && (run.connectionChanged || connection !== view?.connection);
+  const root = useRef<HTMLElement>(null);
+  useKeepFocus(root);
   const body = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const signatures = useRef<{ id: string; sigs: Signatures | null }>({ id: '', sigs: null });
@@ -212,6 +219,9 @@ export function AssistantPanel({
       <aside
         className={`assistant-panel${editorOpen ? ' over-editor' : ''}`}
         id="assistant-panel"
+        ref={root}
+        // 빈 곳을 눌러도 초점이 화면이 아니라 도우미에 남는다.
+        tabIndex={-1}
         data-assistant-panel
         data-help={helpPath('quality', '도우미')}
         aria-label={M.panelLabel}
@@ -375,6 +385,7 @@ export function AssistantPanel({
               <RunTimeline
                 key={view.id}
                 checkingRemoval={run.checkingRemoval}
+                checkingDecision={run.checkingDecision}
                 unavailable={
                   run.checkingRemoval || !!run.lost || providerBlocked || changedConnection
                 }
@@ -448,6 +459,7 @@ export function AssistantPanel({
           <details
             className="ap-past"
             open={pastOpen}
+            onClickCapture={(event) => guardHistoryClick(event, historyGuard.takes)}
             onToggle={(e) => setPastOpen(e.currentTarget.open)}
           >
             <summary>{M.past.title}</summary>
@@ -463,6 +475,7 @@ export function AssistantPanel({
               }}
             />
           </details>
+          <PlaceNote by={historyGuard.refused} approval />
         </div>
 
         <footer className="ap-foot">

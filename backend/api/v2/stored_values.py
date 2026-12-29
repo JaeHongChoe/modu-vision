@@ -128,7 +128,8 @@ def evaluation(raw):
     for key in ("defects", "missed"):
         if not _count(facts.get(key)):
             facts.wrong(key)
-    facts.fields(("total", "overcalls", "misclassifiedDefects", "missedLocations", "selectionMissed", "heldOutDefects"), _count)
+    facts.fields(("total", "overcalls", "misclassifiedDefects", "missedLocations", "selectionMissed", "heldOutDefects",
+                  "units", "leftOut"), _count)
     facts.fields(("split",), _text)
     criterion = facts.get("criterion")
     if criterion is not None and (not isinstance(criterion, dict) or type(criterion.get("counted")) is not bool
@@ -137,7 +138,7 @@ def evaluation(raw):
         facts.wrong("criterion")
     defects = facts.get("defects")
     if defects is not None:
-        for key in ("missed", "misclassifiedDefects", "missedLocations"):
+        for key in ("missed", "misclassifiedDefects", "missedLocations", "units", "leftOut"):
             if (facts.get(key) or 0) > defects:
                 facts.wrong(key)
         if facts.get("total") is not None and facts["total"] < defects:
@@ -183,7 +184,7 @@ def _reentry(raw):
 def _config(raw):
     config = Read(raw)
     config.child("storedPassFacts", evaluation)
-    config.fields(("driftHeld", "verified", "dense"), _boolean)
+    config.fields(("driftHeld", "verified", "dense", "storedPassRegion"), _boolean)
     config.fields(("missRateTarget", "reviewThreshold"), _number)
     return config
 

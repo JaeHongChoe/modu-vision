@@ -27,6 +27,11 @@ refuse_links_out() {  # data folder, items below it
                 echo "  가리키는 곳을 확인하고 바로 가기를 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
                 exit 1
             fi
+            if [[ -e $path && ! -f $path && ! -d $path ]]; then   # a pipe would let the installation wait for ever
+                echo "데이터 폴더 안의 항목이 일반 파일이 아니라서 중단했습니다: $path" >&2
+                echo "  누가 만들었는지 확인하고 지운 뒤 다시 실행하십시오." >&2
+                exit 1
+            fi
             path=${path%/*}
         done
     done

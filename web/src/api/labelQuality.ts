@@ -76,7 +76,11 @@ export interface LabelQualityApi {
   /** 두 사람 확인을 켤 때 다른 사람의 확인을 기다릴 이름표 수 */
   checksWaiting?(projectId: string): Promise<LabelChecksWaiting>;
   stats(projectId: string, days: number): Promise<LabelQualityView>;
-  setThreshold(projectId: string, agreementThreshold: number): Promise<unknown>;
+  setThreshold(
+    projectId: string,
+    agreementThreshold: number,
+    expectedAgreementThreshold?: number,
+  ): Promise<unknown>;
   book(projectId: string): Promise<DefectBookView>;
   referencePage(
     projectId: string,
@@ -97,7 +101,7 @@ export interface LabelQualityApi {
     ref: { photoId: string; kind: ReferenceKind; caption: string },
   ): Promise<DefectBookView>;
   removeReference(projectId: string, refId: string): Promise<DefectBookView>;
-  removeClass(projectId: string, cls: string): Promise<DefectBookView>;
+  removeClass(projectId: string, cls: string, expectedVersion?: number): Promise<DefectBookView>;
 }
 
 export function labelQualityHttp(http: Http): LabelQualityApi {
@@ -123,8 +127,8 @@ export function labelQualityHttp(http: Http): LabelQualityApi {
     answerRead: (id, item) => http.post(base(id) + '/review/questions/read', { item }),
     checksWaiting: (id) => http.get(base(id) + '/label-quality/waiting'),
     stats: (id, days) => http.get(base(id) + '/label-quality?days=' + days),
-    setThreshold: (id, agreementThreshold) =>
-      put(base(id) + '/label-quality/settings', { agreementThreshold }),
+    setThreshold: (id, agreementThreshold, expectedAgreementThreshold) =>
+      put(base(id) + '/label-quality/settings', { agreementThreshold, expectedAgreementThreshold }),
     book: (id) => http.get(base(id) + '/defect-book'),
     async referencePage(id, name, cursor, limit, signal, tag) {
       const page = await http.json<PhotoSearchPage>(base(id) + '/photo-search', {
@@ -148,12 +152,21 @@ export function labelQualityHttp(http: Http): LabelQualityApi {
       };
     },
     editClass: (id, cls, text) =>
-      put(base(id) + '/defect-book/classes/' + encodeURIComponent(cls), text),
+      put(base(id) + '/defect-book/classes?cls=' + encodeURIComponent(cls), text),
     addReference: (id, cls, ref) =>
-      http.post(base(id) + '/defect-book/classes/' + encodeURIComponent(cls) + '/references', ref),
+      http.create(
+        '기준 사진 등록이',
+        base(id) + '/defect-book/classes/references?cls=' + encodeURIComponent(cls),
+        ref,
+      ),
     removeReference: (id, refId) =>
       http.delete(base(id) + '/defect-book/references/' + encodeURIComponent(refId)),
-    removeClass: (id, cls) =>
-      http.delete(base(id) + '/defect-book/classes/' + encodeURIComponent(cls)),
+    removeClass: (id, cls, expectedVersion) =>
+      http.delete(
+        base(id) +
+          '/defect-book/classes?cls=' +
+          encodeURIComponent(cls) +
+          (expectedVersion === undefined ? '' : '&expectedVersion=' + expectedVersion),
+      ),
   };
 }

@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from backend import compare_readings, team_restore
+from backend import compare_readings, kept_line_photos, team_restore
 from backend.api.v2 import decision_records, field_learning, lifecycle, line_inference, line_originals as photos, store
 from backend.tests.test_api_v2 import create, png, relabel
 from backend.tests.test_crosscheck_paths import line_pass
@@ -384,7 +384,7 @@ def test_backup_before_promotion(line, monkeypatch, tmp_path_factory):
     with decision_records.connection(directory) as db:
         row = json.loads(db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()[0])
         assert row["verdict"] == "재검"
-        if line_inference.kept_photo(db, row["photoHash"]) is None:
+        if kept_line_photos.kept_photo(db, row["photoHash"]) is None:
             raise Violation("Restored pending record lost the original before promotion")
 
 

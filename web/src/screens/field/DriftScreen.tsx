@@ -1,9 +1,11 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';
 import type { DriftAlert, Thresholds } from '../../api/generated';
+import { periodicRead } from '../../api/siteRefresh';
+import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
 import { useProjectManager } from '../../api/lifecycleHooks';
@@ -54,7 +56,20 @@ export function DriftScreen({ id }: { id: string }) {
   const project = useProject(id).data;
   const actions = project?.access?.actions;
   const operate = !actions || actions.includes('operate');
-  const q = useQuery({ queryKey: ['drift', id, 30], queryFn: () => service.drift(id, 30) });
+  const calendar = useOperationDay(id);
+  const q = useQuery({
+    queryKey: ['drift', id, 30],
+    queryFn: () => service.drift(id, 30),
+    ...periodicRead,
+  });
+  const day = calendar.data?.legacy ? undefined : calendar.data?.day;
+  const last = q.data?.days.at(-1)?.day;
+  const previous = Boolean(day && last && day !== last);
+  const { refetch } = q;
+  useEffect(() => {
+    if (previous) void refetch();
+  }, [day, previous, refetch]);
+  const stale = previous || !!q.error || !!calendar.error || q.isPaused;
   const denied =
     q.error instanceof ApiError &&
     ['forbidden', 'unauthorized', 'not_found', 'http-401', 'http-403', 'http-404'].includes(
@@ -73,9 +88,10 @@ export function DriftScreen({ id }: { id: string }) {
         </Link>
       </p>
       {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
-      {q.data && q.error && !denied && (
+      {q.data && stale && !denied && (
         <p className="form-error" role="alert">
-          {M.settings.stale}
+          {M.through(q.data.generatedAt, q.data.timeZone, last)}
+          {q.error && M.settings.stale}
         </p>
       )}
     </div>
@@ -152,7 +168,7 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
+      <Overview stale={stale} s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
@@ -173,6 +189,9 @@ function StateMark({ state }: { state: MetricState }) {
   );
 }
 
+/** 값은 있지만 자동 합격을 보류한 날뿐이라 허용 범위와 비교하지 않는 항목 */
+const closed = (m: MetricSummary) => m.closedDays > 0 && m.closedDays === m.knownDays;
+
 /** 정상 범위 · 벗어남 · 아직 알 수 없음. 판정색을 쓰지 않고 모양과 굵기로 구별한다. */
 function StateBadge({ m }: { m: MetricSummary }) {
   if (m.state === 'out')
@@ -189,10 +208,20 @@ function StateBadge({ m }: { m: MetricSummary }) {
         {M.state.ok}
       </span>
     );
-  return <span className="pill quiet">{M.state.unknown}</span>;
+  return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
-function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone: string }) {
+function Overview({
+  s,
+  period,
+  zone,
+  stale,
+}: {
+  stale: boolean;
+  s: WindowSummary;
+  period: number;
+  zone: string;
+}) {
   const labels = s.days.map((d) => dayLabel(d.day));
   const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
@@ -237,7 +266,7 @@ function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone:
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && <p className="small muted">{M.volume.start(start, zone)}</p>}
+          {start && !stale && <p className="small muted">{M.volume.start(start, zone)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>
@@ -371,7 +400,10 @@ function MetricTable({
                 <td className="val">{M.limit(limitPercent(m.limit))}</td>
                 <td>
                   <StateBadge m={m} />
-                  {m.state === 'unknown' && <span className="why">{why(m.metric)}</span>}
+                  {m.state === 'unknown' && !closed(m) && (
+                    <span className="why">{why(m.metric)}</span>
+                  )}
+                  {m.closedDays > 0 && <span className="why">{M.closed(m.closedDays)}</span>}
                   {m.missingDays > 0 && m.knownDays > 0 && (
                     <span className="why">{M.missing(m.missingDays)}</span>
                   )}

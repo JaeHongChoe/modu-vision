@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { png, writeFolder } from '../e2e-http/images';
+import { userPages } from './user-pages';
 
 /**
  * 한 PC를 여러 사람이 이어 쓸 때: 로그인하면 오늘에서 시작하고, 앞사람의 화면·요청·초안은 남지 않는다.
@@ -481,6 +482,12 @@ test('저장하지 않은 박스가 있는 앞사람의 탭에 남기로 해도 
     await expect(page).toHaveURL('/');
     await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(two.username));
     expect(questions).toHaveLength(1);
+    // 같은 사진을 열어도 앞사람의 복구본이나 복원 안내가 보이지 않는다.
+    await page.goto(`/p/${id}/data`);
+    await expect(canvas).toBeVisible();
+    await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.locator('.stage button.box')).toHaveCount(0);
+    await expect(page.locator('.mask-recovery')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -594,7 +601,7 @@ test('사내 계정으로 다른 사람이 로그인해도 열려 있던 다른 
     await applicant.goto('/');
     await company(applicant);
     await expect(applicant.getByRole('alert')).toContainText('계정 사용 신청을 받았습니다.');
-    const { users } = (await send(admin, '/api/session/users')).value;
+    const { users } = await userPages(admin);
     const { id } = users.find((u: { username: string }) => u.username === username);
     expect(
       (await send(admin, `/api/session/users/${id}`, 'PATCH', { disabled: false })).status,
@@ -1096,6 +1103,8 @@ test('로그인 확인에 실패하면 사용자 추가와 변경을 보내지 �
   const password = form.locator('#new-password');
   const temporary = 'T1!' + randomBytes(15).toString('hex');
   await password.fill(temporary);
+  // 계정 확인을 가로채기 전에 프로젝트별 역할을 모두 읽어야 추가 양식을 쓸 수 있다.
+  await expect(form.getByRole('button', { name: '사용자 추가', exact: true })).toBeEnabled();
   let writes = 0;
   await page.route('**/api/session/users**', (route) => {
     if (route.request().method() === 'GET') return route.continue();

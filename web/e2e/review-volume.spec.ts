@@ -143,10 +143,11 @@ test.describe('한 장씩 확인 (재검이 많을 때)', () => {
     // 한 쪽만 그리므로 화면이 끝없이 길지 않다 (예전에는 200행에 14,757 px)
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     expect(height).toBeLessThan(6_000);
-    // 한 장씩 확인의 위치도 목록 전체의 장수다 ('+'로 읽은 장수를 말하지 않는다)
+    // 한 장씩 확인의 머리는 남은 사진의 수 하나만 적는다
     await page.getByRole('button', { name: '확인 시작' }).first().click();
     const nav = page.getByRole('group', { name: '사진 넘기기' });
-    await expect(nav.locator('[aria-live]')).toHaveText(`1 / ${total}`);
+    await expect(page.locator('.review-remaining')).toHaveText(/^남은 사진 [\d,]+장$/);
+    await expect(nav).not.toContainText(/\d+ \/ \d+/);
   });
 
   test('단축키 안내는 Esc로 닫히고 확인 화면은 열려 있다', async ({ page }) => {

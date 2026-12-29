@@ -115,6 +115,7 @@ export interface InspectionRun {
   folder: string | null;
   /** 이 검사를 시작한 입력 폴더 등록에 딸린 복사 폴더의 지금 이름. 서버가 등록 번호로 찾으며, 알 수 없으면 null */
   ownOutput?: string | null;
+  ownOutputMark?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
   /** 확정·되돌리기를 보낼 때 함께 보낸다. 검사 기준이 바뀌면 달라진다. */
@@ -124,6 +125,7 @@ export interface InspectionRun {
   /** 폴더 감시(실시간 검사)의 접수 설정. 폴더 검사·사진 올리기는 없다. */
   watch?: WatchSettings | null;
   modelSwitches?: InspectionModelSwitch[] | null;
+  stopNumber?: number | null;
   stopReason?: string | null;
   /** 비운영 검사: 운영 모델이 아닌 모델로 한 일회 검사. 결과는 현장 근거가 되지 않는다. */
   trial?: boolean;
@@ -174,6 +176,8 @@ export interface WatchSettings {
 }
 
 export interface InspectionFolders {
+  inputMarks?: Record<string, string>;
+  outputMarks?: Record<string, string>;
   input: string[];
   /** 입력 폴더마다 경로(관리자에게만), 열 수 있는지, 학습 사진을 가져온 폴더인지. 이전 서버에는 없다. */
   inputs?: InspectionInput[];
@@ -199,7 +203,8 @@ export function sameInspectionChoice(expected: InspectionChoice, current: Inspec
 }
 
 export type InspectionSource =
-  { kind: 'folder'; folder: string } | { kind: 'upload'; files: File[] };
+  | { kind: 'folder'; folder: string; folderMark?: string | undefined }
+  | { kind: 'upload'; files: File[] };
 
 /** 패치 모델이 찾은 검사 후보 (원본 사진 픽셀 좌표). 후보 안에 정상 배경이 들어갈 수 있다. */
 export interface PatchCandidate {
@@ -255,7 +260,11 @@ export interface InspectionRow extends AnomalyThresholds {
   reasonMessage?: string | null;
   /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
   passHoldReason?:
-    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
+    | 'trained_from_nothing'
+    | 'model_without_pass_cutoff'
+    | 'more_than_two_labels'
+    | 'no_training_pass_cutoff'
+    | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.
@@ -307,6 +316,16 @@ export interface InspectionRow extends AnomalyThresholds {
   rejectIsOwn?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
+  /** 이 사진의 합격을 막는 같은 사진의 다른 기록. 첫 의견을 가린 채 답할 사람에게는 보내지 않는다. */
+  rejectElsewhere?: {
+    run?: string | null;
+    runDisplayName?: string | null;
+    photoId?: number | null;
+    lineDecisionId?: string | null;
+    photoName?: string | null;
+    /** 불합격 하나가 아니라 사람들의 판정이 서로 다르다 */
+    disputed?: boolean;
+  } | null;
   /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
   recordedVerdict?: string | null;
   /**
@@ -348,6 +367,8 @@ export interface InspectionRow extends AnomalyThresholds {
   /** 처리하지 못한 이유 */
   processingError?: string;
   closureReason?: string | null;
+  /** 지금 판정을 도우미의 승인 카드로 기록했는가. 없으면 알 수 없다 */
+  viaAssistant?: boolean | null;
   /** 사진을 보지 않고 부품을 직접 확인해 합격으로 확정한 기록 (외부 요청만 보낸다) */
   partCheck?: { by?: string | null; at?: string | null; note: string } | null;
   /** 사진 없이 남은 기록을 닫은 내용. 판정이 아니며 어떤 비율에도 들어가지 않는다. */
@@ -387,6 +408,7 @@ export interface InspectionRow extends AnomalyThresholds {
    * rejected는 보류 중 모델이 불합격으로 본 사진이며, sampled이면 사람이 확인하도록 재검으로 보낸 표본이다.
    * 그 밖의 값(당시 합격 여부 등)은 화면이 쓰지 않는다: 표본의 모델 판정을 다른 사진보다 드러내지 않는다.
    */
+  rejectSample?: { percent: number; receivedAt: number; assignedAt: number } | null;
   fieldAssignment?: {
     stream?: 'held' | 'audit' | 'unsampled' | 'rejected' | (string & {});
     sampled?: boolean;
@@ -457,6 +479,8 @@ export interface InspectionCopy {
   copied?: Record<string, number>;
   /** 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수 */
   regionHeld?: number;
+  /** 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 */
+  restoredHeld?: number;
 }
 
 export const isActiveRun = (s: InspectionState): boolean =>

@@ -4,7 +4,7 @@ import { formatDateTime } from './domain/format';
 import { num } from './domain/num';
 import type { ReindexCounts } from './domain/reindex';
 /**
- * 학습 자료 기록(모델마다 학습할 때 고정한 사진·이름표·분할), 현재 이름표로 다시 평가, 모델 비교의 상태,
+ * 학습 자료 기록(모델마다 학습할 때 고정한 사진·이름표·분할), 현재 기준으로 다시 평가, 모델 비교의 상태,
  * 학습 접수 뒤 자료 준비, 원본 확인 실패, 기존 사진 원본 옮기기의 문구.
  * 어조와 용어는 messages.ts 머리의 용어집을 따른다. 한 상태는 한 문장으로 말한다.
  */
@@ -80,6 +80,10 @@ function inputChange({ change, photos }: Orientation) {
 const CHECKING =
   '확인은 자동으로 진행되며 끝날 때까지 자동 합격은 보류됩니다. 확인이 끝난 뒤 이 화면을 다시 여십시오.';
 
+const RETRY_ORIGINAL =
+  '원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다. 이 안내가 계속 남으면 ';
+const RETRY_TRAINING = RETRY_ORIGINAL + '다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.';
+
 export const record = {
   learningCheckFailed:
     '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
@@ -110,28 +114,30 @@ export const record = {
         ' 이전 평가 수치는 현재 검사 성능을 나타내지 않습니다.'
       : checking
         ? `저장된 평가가 사진을 검사와 같은 방향으로 읽었는지 확인하고 있습니다. ${CHECKING}`
-        : (status === 'affected'
-            ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. `
-            : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. `) +
-          (canReevaluate
-            ? '다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 자동 합격에는 새 학습이 필요합니다.'
-            : '다시 평가할 시험 사진이 없고 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.'),
+        : status === 'affected'
+          ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. ` +
+            (canReevaluate
+              ? '다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 자동 합격에는 새 학습이 필요합니다.'
+              : '다시 평가할 시험 사진이 없고 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.')
+          : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. ` +
+            RETRY_ORIGINAL +
+            (canReevaluate
+              ? '다시 평가하십시오. 자동 합격에는 새 학습이 필요합니다.'
+              : '다시 학습하십시오.'),
   /* 학습 사진의 방향 정보를 반영하지 않은 모델. 새로 학습할 때까지 남는다. */
   orientationTraining: ({ status, photos, unread, checking }: Learned) =>
     checking
       ? `이 모델이 검사와 같은 방향의 사진으로 학습되었는지 확인하고 있습니다. ${CHECKING}`
-      : (status === 'affected'
-          ? `이 모델은 학습 사진 중 ${num(photos)}장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. `
-          : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 모델이 검사와 같은 방향의 사진으로 학습되었는지 알 수 없습니다. `) +
-        '자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.',
+      : status === 'affected'
+        ? `이 모델은 학습 사진 중 ${num(photos)}장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.`
+        : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 모델이 검사와 같은 방향의 사진으로 학습되었는지 알 수 없습니다. ${RETRY_TRAINING}`,
   /** 평가 수치는 기준을 충족해도 자동 합격이 열리지 않는 이유. 지정 창과 예상량이 수치 옆에 쓴다. */
   trainingHold: ({ status, photos, unread, checking }: Learned) =>
     checking
       ? '학습 사진의 방향을 확인하고 있어 자동 합격을 보류합니다. 확인은 자동으로 진행됩니다.'
-      : (status === 'affected'
-          ? `학습 사진 ${num(photos)}장을 검사와 다른 방향으로 학습한 모델입니다. `
-          : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못한 모델입니다. `) +
-        '평가 수치와 관계없이 새로 학습할 때까지 자동 합격을 보류하고 합격 후보는 사람이 확인합니다.',
+      : status === 'affected'
+        ? `학습 사진 ${num(photos)}장을 검사와 다른 방향으로 학습한 모델입니다. 평가 수치와 관계없이 새로 학습할 때까지 자동 합격을 보류하고 합격 후보는 사람이 확인합니다.`
+        : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못한 모델입니다. ${RETRY_TRAINING}`,
   trainingHeld: '학습 사진의 방향으로 인한 보류 · 합격 후보 재검',
 
   /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
@@ -150,7 +156,7 @@ export const record = {
     f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null },
   ) =>
     f.status === 'files' && f.checking
-      ? '파일 확인이 끝나면 평가 수치를 표시합니다.'
+      ? '파일 확인이 끝나면 현재 평가 수치를 표시합니다.'
       : f.status === 'files' || f.status === 'inputs'
         ? (f.status === 'files'
             ? '지금의 모델 파일로 평가했는지 확인할 수 없습니다.'
@@ -161,10 +167,10 @@ export const record = {
               ? ' 결과 확인에서 다시 평가하십시오.'
               : ' 다시 학습하십시오.')
         : f.checking
-          ? `평가 사진의 방향을 확인하고 있어 저장된 수치를 표시하지 않습니다. ${CHECKING}`
+          ? `평가 사진의 방향을 확인하고 있습니다. ${CHECKING}`
           : (f.status === 'affected'
-              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
-              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +
+              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 현재 검사 성능을 알 수 없습니다.`
+              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 현재 검사 성능을 알 수 없습니다.`) +
             (f.reevaluatedAt
               ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다. 자동 합격은 다시 학습한 뒤에 열 수 있습니다.'
               : f.canReevaluate
@@ -189,8 +195,8 @@ export const record = {
     return `${what} ${next} 자동 합격의 근거로 쓰려면 다시 학습하십시오.`;
   },
 
-  /* 현재 이름표로 다시 평가 */
-  reevaluate: '현재 이름표로 다시 평가',
+  /* 현재 기준으로 다시 평가 */
+  reevaluate: '현재 기준으로 다시 평가',
   reevaluateNote:
     '학습 당시 시험 사진 가운데 남아 있는 사진을 지금 이름표로 다시 채점합니다. 학습 당시 결과는 그대로 남습니다.',
   reevaluating: '다시 평가하는 중…',
@@ -252,6 +258,10 @@ export const record = {
   thresholdFrozen: (training: string, current: string) =>
     `저장된 평가 결과는 학습 당시 기준 ${training}로 계산했습니다. 현재 기준 ${current}는 새 판정과 검사에 씁니다.`,
 
+  /** 영역 분할: 저장된 평가를 지금 기준에서 다시 센다 */
+  countedAgain: (training: string, current: string) =>
+    `저장된 평가는 학습 당시 기준 ${training}로 계산했습니다. 이 화면의 수치는 현재 기준 ${current}에서 다시 계산한 결과입니다.`,
+
   /* 모델 비교의 상태: 한 문장씩 */
   compare: {
     sameManifest: '같은 사진·이름표·설정으로 학습한 모델들입니다.',
@@ -261,7 +271,7 @@ export const record = {
       `같은 ${validation ? '검증' : '시험'} 사진이지만 ${n.toLocaleString('ko-KR')}장의 정답 이름표가 모델마다 달라 순위를 매기지 않습니다.` +
       (classification ? ' 양품으로 지정한 이름표가 다른 경우도 포함합니다.' : ''),
     notComparable:
-      '평가 사진 구성이나 학습 자료 기록이 달라 비교할 수 없습니다. 같은 비교 묶음의 모델을 고르십시오.',
+      '평가 사진 구성이나 학습 자료 기록이 달라 비교할 수 없습니다. 사진과 이름표 구성이 같은 모델을 고르십시오.',
     legacy: '학습 자료 기록이 없는 이전 모델은 비교할 수 없습니다.',
     waiting: '비교 순서를 기다리는 중입니다.',
     evaluating: '모델마다 평가 사진을 채점하는 중입니다. 이 화면을 떠나도 서버에서 계속합니다.',

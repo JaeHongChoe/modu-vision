@@ -34,11 +34,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.engine import inspection_session as runtime_session, model_files
-from . import access, inspection, model_manifests, routes, store
+from . import access, inspection, model_manifests, read_form, routes, store
 from .errors import ApiV2Error, not_found
 
 router = APIRouter(prefix="/projects/{project_id}/models/{model_id}/acceleration")
@@ -116,7 +117,7 @@ class Timing(BaseModel):
     prepareMs: float | None = None
 
 
-class CheckReport(BaseModel):
+class CheckReport(Receipt):
     id: str
     modelId: str
     runtime: Runtime
@@ -173,6 +174,7 @@ class InspectionDevice(BaseModel):
     message: str
     fix: str | None = None
     gpuName: str | None = None
+    since: str | None = None
     checkedAt: str | None = None
 
 
@@ -228,6 +230,8 @@ def shown_device(device):
 def inspection_device_view():
     from backend import inspection_device
 
+    if fallback := inspection_device.fallback():
+        return dict(device="cpu", **fallback)
     record = inspection_device.read()
     if record and record.get("device") != runtime_session.reference_name():
         record = None  # written by another start; the running server's setting wins
@@ -280,12 +284,14 @@ class ApplyRequest(BaseModel):
     """``runtime`` null removes the approval of an earlier version. A runtime is refused in this version."""
     runtime: Runtime | None
     checkId: str | None = None
+    expectedRuntime: str | None = None
+    expectedCheckId: str | None = None
 
 
 # ---------------------------------------------------------------- persistence
 
 def _db(project):
-    db = sqlite3.connect(store.v2_dir(project) / "acceleration.sqlite", timeout=30)
+    db = read_form.connect(store.v2_dir(project) / "acceleration.sqlite")
     db.execute("CREATE TABLE IF NOT EXISTS checks(id TEXT PRIMARY KEY, model TEXT, started REAL, body TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS events(at REAL, model TEXT, body TEXT)")
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checks_deleted'").fetchone():
@@ -852,6 +858,8 @@ def _view_report(project, model_id, report, current_print):
                              and not runtime_session.availability(report["runtime"])
                              and not _check_problem(_catalog(project), model_id, report["runtime"], report["id"]))
     report.pop("fingerprint", None)
+    report.pop("inputDigest", None)
+    report.pop("requestDigest", None)
     return report
 
 
@@ -895,7 +903,21 @@ def start_acceleration_check(project_id: str, model_id: str, request: Request, b
     project = _target(request, project_id, model_id)
     if (reason := _supported(project, model_id)):
         raise ApiV2Error(422, reason, "이 모델은 가속 실행을 지원하지 않습니다. ONNX 추론 그래프가 있는 검사 모델만 확인할 수 있습니다.")
+    from . import one_press
+    fields = one_press.stamp(request, "acceleration", [model_id, body.model_dump(mode="json")])
+    with one_press.admission(fields.get("requestDigest")):
+        return _begin_check(request, project, model_id, body, fields)
+
+
+def _begin_check(request, project, model_id, body, fields):
+    from . import one_press
     with _lock:
+        if fields:
+            with _db(project) as db:
+                previous = one_press.existing(db, "checks", fields)
+            if previous:
+                return dict(_view_report(project, model_id, _check(project, model_id, previous[0]), None),
+                            idempotentReplay=True)
         if _running:
             raise ApiV2Error(409, "acceleration_check_busy", "다른 동등성 확인이 진행 중입니다. 끝난 뒤 다시 시도하십시오.")
         check_id = "acc_" + uuid.uuid4().hex[:16]
@@ -905,11 +927,26 @@ def start_acceleration_check(project_id: str, model_id: str, request: Request, b
             requestedBy=inspection.actor(request), referenceRuntime=runtime_session.reference_name(),
             referenceDevice=runtime_session.reference_device(), device=runtime_session.device(body.runtime),
             versions=runtime_session.versions()).model_dump()
+        report.update(fields)
         report["fingerprint"] = fingerprint(project, model_id, body.runtime)
         _running[check_id] = dict(report=report, cancel=cancel, project=project["id"])
-    _save(project, report)
-    threading.Thread(target=_run, args=(request, project, model_id, check_id, cancel),
-                     name="acceleration-check", daemon=True).start()
+    recorded = False
+    try:
+        _save(project, report)
+        recorded = True
+        threading.Thread(target=_run, args=(request, project, model_id, check_id, cancel),
+                         name="acceleration-check", daemon=True).start()
+    except Exception as exc:
+        with _lock:
+            _running.pop(check_id, None)
+        if recorded:
+            report.update(state="failed", finishedAt=_now(), error=type(exc).__name__)
+            try:
+                _save(project, report)
+            except Exception:
+                log.exception("Could not close acceleration check %s", check_id)
+        raise ApiV2Error(503, "acceleration_start_failed",
+                         "동등성 확인을 시작하지 못해 실행 자리를 비웠으니 다시 시도하십시오.") from exc
     return _view_report(project, model_id, report, None)
 
 
@@ -939,8 +976,14 @@ def set_acceleration(project_id: str, model_id: str, request: Request, body: App
         raise ApiV2Error(409, NOT_APPLIED, "이번 버전에서는 가속 실행을 판정에 쓰지 않습니다. 모든 사진은 기준 실행으로 판정하며, "
                                            "동등성 확인 결과는 측정 기록으로만 남습니다.")
     root = Path(project["models_dir"]) / model_id
-    record = runtime_session.read_record(root)
-    if record is not None:
-        (root / runtime_session.RECORD).unlink(missing_ok=True)
-        _event(project, model_id, inspection.actor(request), "released", record.get("runtime"), record.get("checkId"))
+    with store.project_lock(project):
+        record = runtime_session.read_record(root)
+        current = {key: (record or {}).get(key) for key in ("runtime", "checkId")}
+        if (("expectedRuntime" in body.model_fields_set and body.expectedRuntime != current["runtime"])
+                or ("expectedCheckId" in body.model_fields_set and body.expectedCheckId != current["checkId"])):
+            raise ApiV2Error(409, "acceleration_changed", "가속 적용 기록이 바뀌었습니다. 현재 기록을 다시 확인하십시오.",
+                             details=current)
+        if record is not None:
+            (root / runtime_session.RECORD).unlink(missing_ok=True)
+            _event(project, model_id, inspection.actor(request), "released", record.get("runtime"), record.get("checkId"))
     return acceleration_status(project_id, model_id, request)

@@ -165,8 +165,12 @@ def earlier_line_answers():
 
 
 def test_line_pass_rules_match_lookup_revision():
-    kept = {2: "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767",
-            3: "6ec80e702cf7ce262c13880263b1927cfa02f2a100daddd1c0aea505806a1da3"}   # no line pass is one: the release answers no line
+    # Revision 4 (R267, a word of nobody behind an earlier undo): no record of the corpus has one, so its answers are the same.
+    # Revision 5 asks more people about such a pass (``waiting_records.line_asked``); what the pass itself is did not change.
+    # Revision 6 (R280, the model's own passes stand in trend_waiting): the rules of a line pass did not change.
+    kept = dict.fromkeys((2, 3, 4, 5, 6), "4d1a08b22c587039cd9c5bd58233c2c2a34adea0e097ae332c512983907cb767")
+    # Revision 7: no line pass is one while the release answers no line.
+    kept[7] = "6ec80e702cf7ce262c13880263b1927cfa02f2a100daddd1c0aea505806a1da3"
     assert earlier_line_answers() == kept.get(trends.LOOKUP_REVISION), (
         "If line pass answers changed, raise operation_trends.LOOKUP_REVISION and record the new digest here.")
 

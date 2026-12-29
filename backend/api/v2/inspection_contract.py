@@ -1,6 +1,7 @@
 """OpenAPI output contracts shared by inspection list and decision handlers."""
 from typing import Literal
 
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import unstarted
@@ -83,6 +84,16 @@ class HandledRecord(BaseModel):
     at: str
 
 
+class RejectElsewhere(BaseModel):
+    """The photo of the same picture whose reject, or whose difference of opinion, keeps this one from being a pass."""
+    run: str | None = None
+    runDisplayName: str | None = None
+    photoId: int | None = None
+    lineDecisionId: str | None = None
+    photoName: str | None = None
+    disputed: bool = False   # people differ there; no reject stands alone
+
+
 class InspectionPhoto(BaseModel):
     appliedNormalLabel: str | None = None
     """Normal label in the policy that admitted this photo. It can change within a watch."""
@@ -112,6 +123,9 @@ class InspectionPhoto(BaseModel):
     # A person passed the photo, and a reject of the same picture that the person asking gave holds it (``carried.held_passes``):
     # their own verdict ends it, and nobody else's does.
     rejectIsOwn: bool = False
+    # Where the word stands that holds this photo (``held_now.name_words``). Absent: nothing elsewhere holds it, its inspection was
+    # deleted, or the asking person has still to give an independent second opinion on one of the two photos.
+    rejectElsewhere: RejectElsewhere | None = None
     # 답한 뒤의 변화로 합격이 재검이 된 까닭 (pass_stops). reasonCode와 같은 사유다.
     handoutStop: DecisionReason | None = None
     # 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다.
@@ -158,12 +172,16 @@ class InspectionPhoto(BaseModel):
     reason: str | None = None
     reasonCode: str | None = None
     reasonMessage: str | None = None
-    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"] | None = None
-    """The model called this photo good and never derives a pass cutoff: why."""
+    rejectSample: dict | None = None
+    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels",
+                            "no_training_pass_cutoff"] | None = None
+    """The model called this photo good and has no pass cutoff: why."""
     processingError: str | None = None
     closureReason: str | None = None
     # A pass given without the photo: who stated that the part itself was checked, and how.
     partCheck: PartStatement | None = None
+    # The decision that stands was given on a card of the assistant. Absent: nothing is known of the way.
+    viaAssistant: bool | None = None
     # A record without a picture that a person closed: what happened to the part. Never a verdict.
     handled: HandledRecord | None = None
     boxes: list[dict] | None = None
@@ -269,11 +287,13 @@ class InspectionStatus(BaseModel):
     folder: str | None
     # The registration this run was started with, if it still has a copy folder. Null when the server cannot tell.
     ownOutput: str | None = None
+    ownOutputMark: str | None = None
     uploadedCount: int | None
     classes: list[str]
     policy: dict | None = None
     watch: dict | None = None
     modelSwitches: list[InspectionModelSwitch] | None = None
+    stopNumber: int | None = None
     stopReason: str | None = None
     queueLength: int | None = None
     # Files without a current completion marker are not yet in the inspection queue.
@@ -295,7 +315,7 @@ class InspectionStatus(BaseModel):
     cleanupPending: bool = False
 
 
-class InspectionReceipt(BaseModel):
+class InspectionReceipt(Receipt):
     id: str
     modelId: str
     displayName: str | None = None
@@ -305,6 +325,8 @@ class InspectionReceipt(BaseModel):
 
 
 class InspectionFolders(BaseModel):
+    inputMarks: dict[str, str]
+    outputMarks: dict[str, str]
     input: list[str]
     inputs: list[InspectionInput] = Field(default_factory=list)
     output: list[str]
@@ -314,7 +336,7 @@ class InspectionFolders(BaseModel):
                                           "one takes copies.")
 
 
-class InspectionCopy(BaseModel):
+class InspectionCopy(Receipt):
     folder: str
     # 판정별 복사 폴더 안에 만든 하위 폴더 (프로젝트·검사 시각·검사 이름·복사 시각)
     snapshot: str
@@ -322,6 +344,8 @@ class InspectionCopy(BaseModel):
     copied: dict[str, int] = {}
     # 판정한 뒤 검사 영역이 바뀌었거나 가린 곳이 있어 합격 대신 재검 폴더에 넣은 사진 수
     regionHeld: int = 0
+    # 복원한 뒤 사람이 다시 판정하지 않아 합격이나 종류 대신 재검 폴더에 넣은 사진 수 (restored_passes)
+    restoredHeld: int = 0
 
 
 class InspectionList(BaseModel):

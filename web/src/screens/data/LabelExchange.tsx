@@ -1,3 +1,4 @@
+import { own } from '../../domain/own';
 import { FolderSelect } from '../../components/FolderSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -95,6 +96,7 @@ function Exchange({
   const preview = usePreviewLabels(projectId);
   const importer = useImportLabels(projectId);
   const cancel = useCancelLabelImport(projectId);
+  const [omitWorkerNames, omit] = useState(false);
   const exporter = useExportLabels(projectId);
 
   const [format, setFormat] = useState<LabelFormat>(initial?.format ?? formats[0] ?? 'coco');
@@ -117,6 +119,8 @@ function Exchange({
   const sourceName = useMemo(() => selectedFolder(files), [files]);
   const limits = useMemo(() => labelUploadLimits(files), [files]);
   const [folder, setFolder] = useState('');
+  const [folderMark, setFolderMark] = useState<string>();
+  const [folderError, setFolderError] = useState('');
   const [rows, setRows] = useState<MappingRows>({});
   const [report, setReport] = useState<{
     preview: LabelPreview;
@@ -143,12 +147,13 @@ function Exchange({
   const baseline = useRef<LabelPreview | null>(null);
 
   const source: LabelSource | null = folder
-    ? { kind: 'folder', folder }
+    ? { kind: 'folder', folder, folderMark }
     : files.length
       ? { kind: 'upload', files }
       : null;
   const headOption = directionEnabled && hasHeadCorner(format) && headCorner;
   const options: LabelImportOptions = {
+    expectedNormalLabel: project?.normalLabel ?? '',
     format,
     reviewed,
     duplicatePolicy,
@@ -210,8 +215,18 @@ function Exchange({
     }
     clearPreview();
     setFiles(picked);
+    setFolderError('');
     setFolder(serverFolder);
+    setFolderMark(own(folders.data?.inputMarks, serverFolder));
     setEmptyFolder(empty);
+  };
+
+  const onError = (error: unknown) => {
+    if (error instanceof ApiError && error.code === 'folder_changed') {
+      chooseSource([]);
+      setFolderError(error.message);
+      void folders.refetch();
+    }
   };
 
   const runPreview = (change: Partial<LabelImportOptions> = {}) => {
@@ -224,6 +239,7 @@ function Exchange({
     preview.mutate(
       { source, options: asked },
       {
+        onError,
         onSuccess: (p) => {
           setReport({ preview: p, options: asked });
           const different = Boolean(
@@ -261,7 +277,7 @@ function Exchange({
     importer.mutate(
       {
         source,
-        options,
+        options: report.options,
         previewToken: report.preview.previewToken,
         onJob: (id) => {
           jobId.current = id;
@@ -269,6 +285,7 @@ function Exchange({
         signal: abort.current.signal,
       },
       {
+        onError,
         onSuccess: (value) => setResult({ value, late: cancelRef.current }),
       },
     );
@@ -295,7 +312,7 @@ function Exchange({
   const p = applied ? undefined : report?.preview;
   // 같게 보이는 철자 중 미리보기 때 매핑하지 않은 것. 사람이 정하기 전에는 가져오지 않는다 (서버도 거절한다).
   const lookalikes = Object.entries(p?.classCollisions ?? {}).filter(
-    ([s, e]) => s !== e && !(s in (report?.options.mapping ?? {})),
+    ([s, e]) => s !== e && !Object.hasOwn(report?.options.mapping ?? {}, s),
   );
   const unknownNames = p?.newLabels ?? [];
   const faulty = (p?.faultyTotal ?? 0) > 0 && !report?.options.leaveOutFaulty;
@@ -436,6 +453,7 @@ function Exchange({
               {byFolder && format === 'folders' && inputFolders.length > 0 && (
                 <p className="small muted">{O.folderHint}</p>
               )}
+              {folderError && <p role="alert">{folderError}</p>}
               {emptyFolder && <p role="alert">{upload.emptyFolder}</p>}
               {files.length > 0 && (
                 <div className="small row">
@@ -615,8 +633,8 @@ function Exchange({
                         <th scope="row">{visibleSpelling(name)}</th>
                         <td>
                           {M.mapCount(
-                            baseline.current?.sourceLabelsPerClass?.[name] ??
-                              baseline.current?.labelsPerClass[name] ??
+                            own(baseline.current?.sourceLabelsPerClass, name) ??
+                              own(baseline.current?.labelsPerClass, name) ??
                               0,
                           )}
                         </td>
@@ -708,7 +726,7 @@ function Exchange({
               )}
               {!mappingChanged &&
                 Object.entries(p.classCollisions)
-                  .filter(([s, e]) => s === e || s in (report?.options.mapping ?? {}))
+                  .filter(([s, e]) => s === e || Object.hasOwn(report?.options.mapping ?? {}, s))
                   .map(([s, e]) => (
                     <p key={s} className="small">
                       {M.collision(s === e ? e : visibleSpelling(s), e)}
@@ -939,18 +957,34 @@ function Exchange({
             }
           </p>
           {task === 'location' && <p className="small muted">{M.rotatedExportNote}</p>}
-          <p className="small muted">{O.exportPeople}</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={omitWorkerNames}
+              disabled={exporter.isPending}
+              onChange={(e) => omit(e.target.checked)}
+            />{' '}
+            작업자 이름 제외
+          </label>
+          <p className="small muted">
+            {omitWorkerNames
+              ? '제외한 작업자 이름은 이 파일을 다시 가져와도 복원되지 않습니다.'
+              : O.exportPeople}
+          </p>
           <div className="row">
             {exportFormatsFor(task).map((f) => (
               <Button
                 key={f}
                 disabled={exporter.isPending}
                 onClick={() =>
-                  exporter.mutate(f, {
-                    onSuccess: ({ blob, filename }) => {
-                      saveBlob(blob, filename);
+                  exporter.mutate(
+                    { format: f, omitWorkerNames },
+                    {
+                      onSuccess: ({ blob, filename }) => {
+                        saveBlob(blob, filename);
+                      },
                     },
-                  })
+                  )
                 }
               >
                 {M.exportLabel[f]}

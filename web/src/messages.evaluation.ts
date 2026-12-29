@@ -238,6 +238,10 @@ export const evaluation = {
   eyebrow: (project: string) => `${project} · 운영 · 모델`,
   lead: '운영 모델과 판정 기준을 고정한 뒤 검사한 새 부품으로, 이 품목에서 모델을 더 넓게 써도 되는지 확인합니다. 모델 설정이나 자동 합격은 바꾸지 않습니다.',
   loading: '검사 기록을 세는 중…',
+  reading: (read: number) =>
+    read
+      ? `평가표를 만드는 중입니다. 검사 기록 ${ko(read)}건을 읽었습니다.`
+      : '평가표를 만들 차례를 기다리고 있습니다.',
   failed: '평가표를 읽지 못했습니다.',
   noServer: '이 화면은 서버에 연결한 경우에만 씁니다.',
   unavailable: {
@@ -430,6 +434,7 @@ export const evaluation = {
   missedOf: (missed: number, parts: number) =>
     parts ? `${ko(missed)}개 / ${ko(parts)}개` : '미측정',
   made: (at: string, by: string) => `${at} · ${by}`,
-  frozen: '만든 때의 기록입니다. 뒤에 바뀐 판정은 들어 있지 않습니다.',
+  countedAt: (at: string) => `기록을 읽은 때 · ${at}`,
+  frozen: '기록을 읽은 뒤에 들어온 사진과 판정은 이 평가표에 반영되지 않습니다.',
   guide: '평가표 읽는 방법',
 } as const;

@@ -16,7 +16,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
-from . import operations_status, unstarted
+from . import line_keys, operations_status, unstarted
 
 router = APIRouter()
 
@@ -68,6 +68,7 @@ class HomeProject(BaseModel):
     automaticRejectHeld: bool | None = None
     passAuthority: Literal["verified", "manager_release", "unverified_pass"] | None = None
     passReason: str | None = None
+    trainingHold: Literal["normal_label_changed", "no_field_gate"] | None = None
     passCriterion: PassCriterion | None = None
     latestFieldNotice: FieldNotice | dict | None = None
     latestInputNotice: operations_status.InputStoppedNotice | None = None
@@ -208,6 +209,7 @@ def model_action(project, state, model_id, designated, latest, last_inspected=No
 
 
 @listed_files.listing()
+@inspection.listed_jobs()
 def summarize(project, actor=None):
     from . import field_evidence
     from .model_kind import project_model_kind
@@ -222,9 +224,9 @@ def summarize(project, actor=None):
         state["jobs"] = dict((jid, json.loads(body)) for jid, body in db.execute("select id, body from jobs"))
     archives = state.get("archivedInspections", {})
     required = field_evidence.pending_archives(project, {jid for jid, info in archives.items() if not info.get("deletedAt")})
-    from . import carried
+    from . import held_now
 
-    runs, names, passes = [], {}, carried.held_passes(project, state)
+    runs, names, passes = [], {}, held_now.read(project, state)
     for root in inspection.home(project).glob("[!.]*"):
         if ((root.name in archives and root.name not in required)
                 or root.is_symlink() or not store.run_file(root)):
@@ -273,6 +275,7 @@ def summarize(project, actor=None):
         stage, action = "model", "train_model"
     reject_held = held = notice = config = authority = pass_reason = criterion = None
     unknown = False
+    training_hold = None
     if designated and project["task"] in ("anomaly", "classification", "detection", "segmentation"):
         policy_state = store.without_photos(state, counts)
         with evaluation_jobs.only_looking():
@@ -286,6 +289,8 @@ def summarize(project, actor=None):
         reject_held = facts.get("automaticRejectHeld")
         criterion = facts.get("passCriterion") or {}
         pass_reason = criterion.get("reason") if held is False else None
+        if held:
+            training_hold = operations_status.training_hold(project, policy_state, designated)
         config = facts.get("fieldConfig")
         if config and held is False:
             authority = "verified" if facts.get("verified") else (
@@ -310,7 +315,7 @@ def summarize(project, actor=None):
             unknown = False
         if (unknown or held is not None) and model_binding.changed_at(state):
             # every photo waits until it is designated again
-            held, unknown, authority, pass_reason = True, False, None, None
+            held, unknown, authority, pass_reason, training_hold = True, False, None, None, None
     if notice and not notice.get("lineDecisionId"):
         run_id = notice.get("runId") or (notice.get("decisionId") or "").partition("-")[0]
         if state.get("archivedInspections", {}).get(run_id, {}).get("deletedAt"):
@@ -334,13 +339,14 @@ def summarize(project, actor=None):
     fresh = model_binding.current_evaluation(project, model_id, state["jobs"][model_id], state) if model_id else None
     return dict(**({"currentEvaluation": fresh} if fresh else {}), ledgerLoss=loss, copyFolderHold=hold, waitsToStore=any(run["state"] == "running" and run.get("waitsForFile") for run in runs) or None,
                 trialReviewCount=trials, automaticPassHeld=held, automaticPassUnknown=unknown, automaticRejectHeld=reject_held,
-                passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
+                trainingHold=training_hold, passCriterion=criterion or None, passAuthority=authority, passReason=pass_reason, latestFieldNotice=notice, latestInputNotice=input_notice, access=access.effective_access(state, actor), projectId=project["id"], name=project["name"], stage=stage, nextAction=action,
                 latestRun=latest, reviewRunId=review_run["id"] if review_run else None, reviewRun=review_run,
                 task=project["task"], coverUrl=routes._thumbnail_url(project, cover[0]) if cover else None,
                 reviewCount=awaiting - blocked, needsReviewCount=blocked, awaitingReviewCount=awaiting)
 
 
 @router.get("/home", openapi_extra=policy("read"))
+@line_keys.input_page()
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []
@@ -389,7 +395,9 @@ def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> Ho
     if free < minimum and (not actor or actor["administrator"] or any(
         item["access"]["role"] == "manager" for item in items
     )):
-        warning = dict(message=DISK_MESSAGE, freeBytes=free, minimumFreeBytes=minimum)
+        from . import upgrade_space
+        kept = upgrade_space.notice(Path(request.app.state.project_dir).parent)
+        warning = dict(message=DISK_MESSAGE + (" " + kept if kept else ""), freeBytes=free, minimumFreeBytes=minimum)
     # The device is shown on the home screen only when training cannot start because of it.
     return {"places": places, "items": items, "uncounted": uncounted, "trainingDevice": training_device.problem(request), "storageWarning": warning,
             "stoppedProjects": unstarted.listed(request, seen)}

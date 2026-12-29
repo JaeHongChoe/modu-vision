@@ -18,6 +18,8 @@ from starlette.requests import Request
 from backend.contracts.josa import josa
 from backend.api.v2 import photo_approval
 
+from . import own_page
+
 WRITES = (
     "exclude_photos", "restore_photos", "purge_excluded", "apply_photo_info", "assign_photos", "create_label", "create_project",
     "create_snapshot", "delete_snapshot", "describe_model", "compare_models", "set_recipe", "create_inspection_report", "create_model_report",
@@ -102,7 +104,7 @@ def _selected(core, user, project_id, selection, action, body=None):
 
     project, _ = _project(core, user, project_id)
     try:
-        with store.project_lock(project), photo_pages.preview_connection(project) as db:
+        with store.project_lock(project), photo_pages.arranged_connection(project) as db:
             state, _ = photo_pages.metadata(db)
             access.require_action(access.role(state, user), action)
             n = photo_tags.select(db, selection, project["task"])
@@ -120,7 +122,7 @@ def _undo(core, user, project_id, revision):
 
     project, request = _project(core, user, project_id)
     try:
-        with store.project_lock(project), photo_pages.preview_connection(project) as db:
+        with store.project_lock(project), photo_pages.arranged_connection(project) as db:
             state, _ = photo_pages.metadata(db)
             access.require_action(access.role(state, user), "manage")
             eligible = {p["value"] for p in photo_work.labellers(request, state)}
@@ -136,7 +138,7 @@ def _excluded(core, user, project_id, ids, action):
 
     project, _ = _project(core, user, project_id)
     try:
-        with store.project_lock(project), photo_pages.preview_connection(project) as db:
+        with store.project_lock(project), photo_pages.arranged_connection(project) as db:
             state, _ = photo_pages.metadata(db)
             access.require_action(access.role(state, user), action)
             bodies = {pid: json.loads(raw) for pid, raw in db.execute(
@@ -156,7 +158,7 @@ def _snapshot_for_removal(core, user, project_id, snapshot_id):
 
     project, _ = _project(core, user, project_id)
     try:
-        with store.project_lock(project), photo_pages.preview_connection(project) as db:
+        with store.project_lock(project), photo_pages.arranged_connection(project) as db:
             state, _ = photo_pages.metadata(db)
             access.require_action(access.role(state, user), "manage")
             _, name, _, _, _, summary = photo_tags.require_snapshot(db, snapshot_id)
@@ -200,29 +202,22 @@ def check_new_label(core, user, project_id, label):
 
 
 def _label_request(core, user, project_id, body):
-    """Each photo with its label now and the proposed one, checked by the same rules as the route."""
+    """There is no card (AD-15): the second person reads the reason as the words of who asks. A request that the route would
+    refuse is refused with its own words, before anybody is sent to a page. The reason of the call is not looked at."""
     from backend.api.v2 import access, label_requests
     from backend.api.v2.errors import ApiV2Error
 
-    asked = _parse(label_requests.LabelRequestInput, body)
+    asked = _parse(label_requests.LabelRequestInput,
+                   {**body, "reason": "사유는 화면에서"} if isinstance(body, dict) else body)
     project, state = _state(core, user, project_id)
     try:
         access.require_action(access.role(state, user), "review")
         rows = label_requests.checked_request(project, state, asked)
     except ApiV2Error as exc:
         raise HTTPException(exc.status, exc.message) from None
-
-    def named(label):
-        return _quote(ROLES.get(label, label) if project["task"] == "anomaly" else label) if label else "이름표 없음"
-
-    lines = [f"사진 {_count(len(rows))}의 이름표 확인을 다른 사람에게 요청합니다."]
-    for photo, proposal, missed in rows:
-        change = (f"{named(photo.get('label'))} → {named(proposal['label'])}" if proposal["kind"] == "label"
-                  else "불량 표시를 모두 지움" if proposal["kind"] == "no_defect" else "불량 표시를 고침")
-        lines.append(f"{_quote(photo['file'])} · {change}" + (" · 모델이 찾지 못한 불량" if missed else ""))
-    lines.append("사유 · " + " ".join(asked.reason.split()))
-    lines.append("다른 사람이 확정하기 전에는 이름표가 바뀌지 않습니다.")
-    return lines
+    board = project["task"] in ("classification", "anomaly") and all(
+        missed and label_requests.is_good(project, state, {"label": proposal["label"]}) for _, proposal, missed in rows)
+    raise own_page.label_confirmation([row.photoId for row in asked.photos], board)
 
 
 def _label_change(core, user, name, args):
@@ -273,12 +268,61 @@ def _label_change(core, user, name, args):
     return {"label": old, "writeChange": {"lines": lines}}
 
 
+def _caption(task, photo):
+    label = photo.get("label")
+    if task == "anomaly":
+        label = ROLES.get(label)
+    elif task in ("detection", "segmentation"):
+        # A mask palette may still list a class after its last pixel was erased.
+        kinds = (photo.get("defectPixels", {}) if task == "segmentation"
+                 else [box["cls"] for box in photo.get("boxes", [])])
+        label = ", ".join(dict.fromkeys(kinds)) or ("불량 없음" if photo.get("reviewed") else None)
+    return label or "이름표 없음"
+
+
+def _field_photos(core, user, name, args):
+    """Use the ledger's own reader policy. Resolve the bytes only on a browser request."""
+    from backend.api.v2 import access, decision_records, record_recovery, store
+    from backend.api.v2.errors import ApiV2Error
+
+    project, request = _project(core, user, args["project_id"])
+    body = args["body"]
+    sending = name == "send_candidate"
+    ids = [body["decisionId"]] if sending else body["decisionIds"]
+    try:
+        with store.project_lock(project):
+            state = store.metadata(project)[0]
+            access.require_action(access.role(state, user), access.ROUTES[name])
+            request.state.blind_reader = access.blind_reader(project, state, user)
+            with decision_records.connection(store.v2_dir(project)) as db:
+                records = {did: record_recovery.readable(raw) for did, raw in db.execute(
+                    "select id,body from mes.decisions where id in (select value from json_each(?))", (json.dumps(ids),))}
+            if len(records) != len(ids) or any(not row or row.get("decisionId") != did for did, row in records.items()):
+                raise HTTPException(422, UNAVAILABLE)
+            shown = decision_records.decision_response(request, project, [records[did] for did in ids], len(ids), "json")
+    except ApiV2Error as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    photos = []
+    for row in shown["items"]:
+        if row.get("inspectionDeleted"):
+            from .operation_preview import DELETED
+            raise HTTPException(422, DELETED)
+        latest = (row.get("overrideHistory") or [{}])[-1]
+        label = row.get("verdict")
+        if row.get("sorting") and latest.get("decision") and not latest.get("closureReason"):
+            label = latest["decision"]
+        photos.append(dict(id=row["decisionId"], name=row.get("name") or row["decisionId"], label=label or "판정 없음"))
+    return {"cardPhotos": photos}
+
+
 def preview(core, user, name, args, upload=None):
     """``{"writeChange": {"lines": [...]}}``: exactly what the call will write."""
     from backend.api.v2 import photo_tags, photo_work
 
     body = args.get("body")
     project_id = args.get("project_id")
+    if name in {"send_candidate", "freeze_holdout"}:
+        return _field_photos(core, user, name, args)
     if name == "compare_models":
         from backend.api.v2.training_options import Comparison
         from .comparison_preview import preview_comparison
@@ -347,7 +391,7 @@ def preview(core, user, name, args, upload=None):
         check_good_label(core, user, project_id, body["normalLabel"])
         return {}
     elif name == "ask_label_confirmation":
-        lines = _label_request(core, user, project_id, body)
+        _label_request(core, user, project_id, body)
     elif name == "create_label":
         check_new_label(core, user, project_id, _parse(_LabelBody, body).name)
         lines = [f"이름표 {josa(_quote(_parse(_LabelBody, body).name.strip()), '을/를')} 추가합니다.",
@@ -363,7 +407,7 @@ def preview(core, user, name, args, upload=None):
 
         snapshot = _parse(photo_tags.DataSnapshotBody, body)
         project, _ = _project(core, user, project_id)
-        with store.project_lock(project), photo_pages.preview_connection(project) as db:
+        with store.project_lock(project), photo_pages.arranged_connection(project) as db:
             review = photo_approval.snapshot(db)
         title = " ".join(snapshot.name.split())
         if not title:
@@ -378,14 +422,14 @@ def preview(core, user, name, args, upload=None):
                  "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
     elif name == "describe_model":
         from backend.api.v2.training_options import ModelDescription
-        from backend.api.v2.display_names import model_number
+        from backend.api.v2.display_names import model_number, trained_models
 
         description = _parse(ModelDescription, body)
         _, state = _state(core, user, project_id)
         entry = state.get("jobs", {}).get(args.get("model_id"))
         if not isinstance(entry, dict):
             raise HTTPException(404, UNAVAILABLE)
-        lines = [f"모델 {model_number(args['model_id'])}의 설명을 바꿉니다."]
+        lines = [f"모델 {model_number(args['model_id'], trained_models(state))}의 설명을 바꿉니다."]
         for field, key, title in (("name", "displayName", "이름"), ("note", "note", "메모")):
             if field in description.model_fields_set:
                 after = (getattr(description, field) or "").strip() or None
@@ -393,20 +437,30 @@ def preview(core, user, name, args, upload=None):
         if len(lines) == 1:
             raise HTTPException(422, UNAVAILABLE)
     elif name == "set_recipe":
+        from backend.api.v2.display_names import trained_models
         from backend.api.v2.enhancement import EnhancementSetting
 
         setting = _parse(EnhancementSetting, body)
         _, state = _state(core, user, project_id)
         lines = ["다음 학습과 검사의 전처리를 바꿉니다.",
-                 "지금 · " + _recipe(state.get("enhancementRecipe")),
-                 "바뀐 뒤 · " + _recipe(setting.recipe.model_dump(exclude_none=True) if setting.recipe else None),
+                 "지금 · " + _recipe(state.get("enhancementRecipe"), trained_models(state)),
+                 "바뀐 뒤 · " + _recipe(setting.recipe.model_dump(exclude_none=True) if setting.recipe else None,
+                                        trained_models(state)),
                  "이미 학습한 모델은 바뀌지 않습니다."]
+        return dict(writeChange={"lines": lines}, _sourceModel=(state.get("enhancementRecipe") or {}).get("modelId"))
     elif name == "create_inspection_report":
+        from backend.api.v2 import inspection, store
+        from .operation_preview import DELETED
+
+        project, _ = _project(core, user, project_id)
+        if args.get("jid") in inspection.deleted_run_ids(store.metadata(project)[0]):
+            raise HTTPException(422, DELETED)
         lines = [f"검사 {args.get('jid')}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
     elif name == "create_model_report":
-        from backend.api.v2.display_names import model_number
+        from backend.api.v2.display_names import model_number, trained_models
 
-        lines = [f"모델 {model_number(args.get('model_id'))}의 보고서 파일을 만듭니다.", "모델과 평가 결과는 바뀌지 않습니다."]
+        _, state = _state(core, user, project_id)
+        lines = [f"모델 {model_number(args.get('model_id'), trained_models(state))}의 보고서 파일을 만듭니다.", "모델과 평가 결과는 바뀌지 않습니다."]
     elif name == "create_smart_proposal":
         lines = [f"사진 {args.get('photo_id')}에 검토 전 자동 제안을 만듭니다.",
                  "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
@@ -442,13 +496,21 @@ def preview(core, user, name, args, upload=None):
     if name in photo_approval.TOOLS:
         # Explicit IDs already appear under execution values. Expand filters and
         # per-photo current values here, including the complete undo assignment.
-        if name in {"apply_photo_info", "assign_photos"} or (name == "exclude_photos" and selection.filter):
+        if name in {"exclude_photos", "restore_photos", "apply_photo_info", "assign_photos"} and not (
+                name == "assign_photos" and assign.undoRevision is not None):
+            rows = [bodies[pid] for pid in review.ids] if name == "restore_photos" else bodies
+            photos = [dict(id=pid, name=photo.get("file") or photo.get("name") or pid, label=_caption(task, photo))
+                      for pid, photo in zip(review.ids, rows)]
+            if name in {"apply_photo_info", "assign_photos"}:
+                lines.extend(review.lines())
+            return {"cardPhotos": photos, "writeChange": {"lines": lines}, "_review": review}
+        if name == "assign_photos":
             lines.extend(review.lines())
         return {"writeChange": {"lines": lines}, "_review": review}
     return {"writeChange": {"lines": lines}}
 
 
-def _recipe(recipe):
+def _recipe(recipe, models=()):
     if not isinstance(recipe, dict):
         return "전처리 없음"
     from backend.api.v2.display_names import model_number
@@ -460,7 +522,7 @@ def _recipe(recipe):
         if value is None:
             continue
         if key == "modelId":
-            value = model_number(value)
+            value = model_number(value, models)
         elif key == "referenceGrid":
             value = ", ".join(f"{v:g}" for v in value)
         parts.append(f"{title} {value}")

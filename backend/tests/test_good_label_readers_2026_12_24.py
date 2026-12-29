@@ -11,6 +11,7 @@ CALLERS = {
         api/v2/automatic_training.py:candidates
         api/v2/unseen_comparison.py:roles
         api/v2/enhancement_audit.py:cohort
+        api/v2/evidence_units.py:_good
         api/v2/inspection_region.py:evaluation_answers
         api/v2/label_requests.py:_changes_between
         api/v2/label_requests.py:is_good
@@ -42,7 +43,7 @@ CALLERS = {
         api/v2/routes.py:_predict_from
         api/v2/training_options.py:_model_good_classes""",
     "reads the rows of an evaluation stored with a model by class name, not the photos of today": """
-        api/v2/model_manifests.py:_read_cohort
+        api/v2/input_index.py:_made
         api/v2/classification_assessment.py:read
         api/v2/designation.py:_preview_photo_counts
         api/v2/designation.py:classification_training
@@ -64,6 +65,7 @@ CALLERS = {
         api/v2/label_names.py:theirs
         api/v2/label_names.py:unshared
         api/v2/missed_evidence.py:_good_names
+        api/v2/missed_evidence.py:keep_found
         api/v2/missed_evidence.py:require_all_read
         api/v2/model_use.py:listed
         api/v2/report_tables.py:model_rows
@@ -72,6 +74,8 @@ CALLERS = {
         api/v2/routes.py:_project_view
         api/v2/routes.py:_roles
         api/v2/label_pairing.py:_relabel
+        api/v2/pass_holds.py:_make
+        api/v2/pass_holds.py:_rename
         api/v2/missed_evidence.py:recorded_label
         api/v2/missed_evidence.py:names_in_use
         api/v2/search_jobs.py:_role_changed
@@ -79,6 +83,7 @@ CALLERS = {
         api/v2/store.py:normal_names
         api/v2/store.py:rename_label
         api/v2/verdict.py:project_normal_classes
+        assistant/api.py:install
         assistant/write_preview.py:_label_change""",
 }
 

@@ -278,6 +278,10 @@ def test_training_cutoff_can_only_be_made_stricter(seeded):
     preview = charts(api, project_id)["preview"]
     assert (preview["source"], preview["adjustable"]) == ("project", True)
     assert preview["currentThreshold"] == pytest.approx(.95)
+    # What a reset would leave in force: the results page and the project give the same value (AD-13).
+    project = api.get(f"/api/v2/projects/{project_id}").json()
+    assert (project["reviewThreshold"], project["defaultReviewThreshold"]) == (
+        preview["currentThreshold"], preview["selectedThreshold"])
     assert preview["selectedThreshold"] == pytest.approx(.91)
     assert preview["currentDefectThreshold"] == pytest.approx(.6)
 
@@ -503,6 +507,15 @@ def test_detection_preview_is_stricter_downwards(seeded):
     assert [r["photoId"] for r in preview["photos"]] == PIDS[:4]
     assert preview["photos"][3]["score"] is None and preview["photos"][0]["defective"] is True
     assert body["photos"][PIDS[1]]["name"] == "plate-1.png"
+    # With a stored threshold of its own the project says the same default. Its evaluation at that threshold was kept.
+    folder = Path(project_of(project_id)["models_dir"]) / MODEL
+    kept = json.loads((folder / "detection_evaluation.json").read_text(encoding="utf-8"))
+    (folder / "detection_evaluation_override.json").write_text(
+        json.dumps(dict(kept, confidenceThreshold=.7, inclusiveCutoff=True)), encoding="utf-8")
+    with store.transaction(project_of(project_id)) as state:
+        state["review_threshold"] = .7
+    project = api.get(f"/api/v2/projects/{project_id}").json()
+    assert (project["reviewThreshold"], project["defaultReviewThreshold"]) == (.7, preview["selectedThreshold"])
 
 
 def test_other_tasks_are_refused(seeded):
@@ -544,12 +557,13 @@ def test_web_fixture_is_the_servers_answer(seeded):
         ("detection", "detection", lambda p: seed_detector(p, detection)),
     ):
         project_id = create(api, name, task)
-        seed(project_of(project_id))
-        if name == "classificationProject":
-            without_a_good_label(project_of(project_id))
+        if name == "classificationProject":   # before the model: over its own threshold this one would be looser
             etag = api.get(f"/api/v2/projects/{project_id}").headers["etag"]
             assert api.patch(f"/api/v2/projects/{project_id}", json={"reviewThreshold": .77},
                              headers={"If-Match": etag}).status_code == 200
+        seed(project_of(project_id))
+        if name == "classificationProject":
+            without_a_good_label(project_of(project_id))
         previews[name] = charts(api, project_id)["preview"]
     text = json.dumps(previews, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     if os.environ.get("MV_WRITE_PREVIEW_FIXTURE") == "1":

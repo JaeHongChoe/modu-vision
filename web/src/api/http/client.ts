@@ -1,3 +1,4 @@
+import { creationRequests } from '../useOnePress';
 import type { EvaluationPending, JobResponse } from '../generated';
 import { askPhotosAgain } from '../photoAsk';
 import { record as R } from '../../messages.record';
@@ -142,8 +143,8 @@ export async function toApiError(res: Response): Promise<ApiError> {
     if (body && typeof body === 'object') {
       const b = body as { code?: unknown; message?: unknown; detail?: unknown; details?: unknown };
       if (typeof b.code === 'string') code = b.code;
-      if (typeof b.message === 'string') message = b.message;
-      else if (typeof b.detail === 'string') message = b.detail;
+      if (typeof b.message === 'string' && b.message.trim()) message = b.message;
+      else if (typeof b.detail === 'string' && b.detail.trim()) message = b.detail;
       if (b.details && typeof b.details === 'object')
         details = b.details as Record<string, unknown>;
     }
@@ -151,7 +152,8 @@ export async function toApiError(res: Response): Promise<ApiError> {
     /* 본문이 JSON이 아니면 기본 문구 */
   }
   if (res.status === 507) code = 'disk_nearly_full';
-  return serverError(code, message, details);
+  const error = serverError(code, message, details);
+  return error.message.trim() ? error : new ApiError(code, common.serverFailed, error.details);
 }
 
 /** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
@@ -169,6 +171,14 @@ export function filenameOf(headers: Headers, fallback: string): string {
 }
 
 export class Http {
+  readonly admission = creationRequests();
+
+  create<T>(subject: string, path: string, body?: unknown): Promise<T> {
+    return this.admission(subject, path, body, (key) =>
+      this.post<T>(path, body, { 'Idempotency-Key': key }),
+    );
+  }
+
   private readonly base: string;
   private readonly doFetch: Fetch;
   private readonly pollMs: number;
@@ -267,6 +277,11 @@ export class Http {
     return { blob: await res.blob(), headers: res.headers };
   }
 
+  /** 조회 결과가 작업이면 호출한 화면이 직접 진행 상황과 결과를 받는다. */
+  async getOnce<T>(path: string): Promise<T> {
+    return (await (await this.request(path, {})).json()) as T;
+  }
+
   get<T>(path: string, signal?: AbortSignal): Promise<T> {
     return this.json<T>(path, signal ? { signal } : {});
   }
@@ -277,12 +292,18 @@ export class Http {
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */
-  async postWithStatus<T>(path: string, body?: unknown): Promise<{ status: number; data: T }> {
+  async postWithStatus<T>(
+    path: string,
+    body?: unknown,
+    key?: string,
+  ): Promise<{ status: number; data: T }> {
     const res = await this.send(path, {
       method: 'POST',
-      ...(body === undefined
-        ? {}
-        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      headers: {
+        ...(key ? { 'Idempotency-Key': key } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: JSON.stringify(body),
     });
     return { status: res.status, data: (await res.json()) as T };
   }
@@ -451,8 +472,10 @@ export class Http {
         } catch {
           /* JSON이 아님 */
         }
-        if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
-        else {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (body == null) reject(new ApiError('unreachable', common.serverUnreachable));
+          else resolve(body as T);
+        } else {
           const b = (body ?? {}) as {
             code?: string;
             message?: string;

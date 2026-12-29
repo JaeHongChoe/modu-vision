@@ -1,8 +1,9 @@
 """The record that a finished training of this version has, for tests that write a model and its evaluation by hand."""
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from backend.api.v2 import model_binding, store
+from backend.api.v2 import model_binding, model_manifests, photo_pages, store
 from backend.engine import model_files
 
 
@@ -20,6 +21,24 @@ def measured_files(root):
 def with_measured_files(project, model):
     with store.edit_job(project, model) as entry:
         entry.update(measured_files(Path(project["models_dir"]) / model))
+
+
+def with_compared_inputs(project, model):
+    """Register the manifest of a hand-written job against the live catalogue, as training does."""
+    with store.project_lock(project), photo_pages.connection(project) as db:
+        meta, _ = photo_pages.metadata(db)
+        model_manifests.check_catalogue(project, db, meta, {model: store.job_entry(project, model)})
+        db.execute("UPDATE meta SET body=? WHERE id=1", (json.dumps(meta),))
+
+
+def project_with_model(root, model, task="detection"):
+    """A project on the disk with one finished training, for a test that gives the figures of the model itself."""
+    project = dict(id="project", name="시험 프로젝트", task=task, project_dir=str(root), models_dir=str(Path(root) / "models"))
+    store.init_project(project)
+    with store.transaction(project) as state:
+        store.add_job(state, model, "training", last_state="done")
+    with_measured_files(project, model)
+    return project
 
 
 def named_by_the_engine(workspace, job, results):

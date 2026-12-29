@@ -1,3 +1,8 @@
+import { useOnePress } from './useOnePress';
+import { isUnknownOutcome } from './unknownOutcome';
+import { decodeMask, maskSource } from '../components/maskImage';
+import { sameMask, type MaskDrawing } from '../domain/mask';
+import type { RemovalSummary } from './generated';
 import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -15,7 +20,7 @@ import type { DuplicateChoice } from '../domain/dataset';
 import { trainingInProgress } from '../domain/tasks';
 import type { OverrideInput } from './anomaly';
 import type { DesignationInput } from './designation';
-import { common, detection, segmentation } from '../messages';
+import { common, detection, segmentation, board } from '../messages';
 import { useApi } from './context';
 import { keepLoadedSharing, useDatasetMore } from './datasetHooks';
 import { evaluationChartsKey } from './evaluationCharts';
@@ -93,9 +98,21 @@ export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useSaveMutation({
-    mutationFn: ({ photoId, groupKey }: { photoId: string; groupKey: string | null }) => {
+    mutationFn: ({
+      photoId,
+      groupKey,
+      expectedGroupKey,
+    }: {
+      photoId: string;
+      groupKey: string | null;
+      expectedGroupKey: string | null;
+    }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
-      return api.setAnomalyGroup(projectId, photoId, groupKey);
+      return api.setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey);
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.code === 'group_key_changed')
+        void qc.invalidateQueries({ queryKey: keys.dataset(projectId) });
     },
     onSuccess: (dataset) => {
       qc.setQueryData(keys.dataset(projectId), dataset);
@@ -224,7 +241,10 @@ export function useAllowances() {
 export function useReviewThreshold(
   projectId: string,
   expectedRevision: string | undefined,
-  tell: { saved: (threshold: number | null) => void; failed: (error: Error) => void },
+  tell: {
+    saved: (threshold: number | null, refusal?: string) => void;
+    failed: (error: Error) => void;
+  },
 ) {
   const api = useApi();
   const qc = useQueryClient();
@@ -233,7 +253,7 @@ export function useReviewThreshold(
       if (!api.setAnomalyThreshold) throw new ApiError('not-available', common.soon);
       return api.setAnomalyThreshold(projectId, threshold, expectedRevision);
     },
-    onSuccess: (_, threshold) => tell.saved(threshold),
+    onSuccess: (refusal, threshold) => tell.saved(threshold, refusal || undefined),
     onError: (error) => tell.failed(error),
     // 거절(다른 곳에서 먼저 바뀜)돼도 최신 기준을 다시 읽는다. 그래프는 새 결과가 준비된 뒤에 읽는다.
     onSettled: async () => {
@@ -294,20 +314,25 @@ export function useSampleInfo() {
 export function useCreateProject() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateProjectInput) => api.createProject(input),
+  const press = useOnePress('프로젝트 만들기가');
+  const mutation = useMutation({
+    mutationFn: (input: CreateProjectInput) =>
+      press.send(input, ({ key }) => api.createProject(input, key)),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(p.id), p);
       void qc.invalidateQueries({ queryKey: keys.projects });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 export function useRenameProject() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; name: string }) => api.renameProject(v.id, v.name),
+    mutationFn: (v: { id: string; name: string; expectedName: string }) =>
+      api.renameProject(v.id, v.name, v.expectedName),
+    onError: () => qc.invalidateQueries({ queryKey: keys.projects }),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(p.id), p);
       void qc.invalidateQueries({ queryKey: keys.projects });
@@ -319,8 +344,9 @@ export function useDeleteProject() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.deleteProject(id),
-    onSuccess: (_r, id) => {
+    mutationFn: ({ id, seen }: { id: string; seen: RemovalSummary }) => api.deleteProject(id, seen),
+    onError: () => qc.invalidateQueries({ queryKey: keys.projects }),
+    onSuccess: (_r, { id }) => {
       qc.removeQueries({ queryKey: keys.project(id) });
       void qc.invalidateQueries({ queryKey: keys.projects });
     },
@@ -369,6 +395,7 @@ export function useSetDirectionEnabled(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (enabled: boolean) => api.setDirectionEnabled(projectId, enabled),
+    onError: () => qc.invalidateQueries({ queryKey: keys.project(projectId) }),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(projectId), p);
       void qc.invalidateQueries({ queryKey: keys.projects });
@@ -459,10 +486,42 @@ export function useEditorDataset(projectId: string, targetPhoto?: string, enable
   return { query, more };
 }
 
+/** Report a reread only after the visible queries really received a new answer. */
+export function usePhotoWrite(projectId: string) {
+  const qc = useQueryClient();
+  return async <T>(write: () => Promise<T>) => {
+    try {
+      return await write();
+    } catch (error) {
+      if (!isUnknownOutcome(error)) throw error;
+      const dataset = keys.dataset(projectId);
+      await Promise.all(
+        [dataset, ['organize', projectId], keys.project(projectId), ['plan', projectId]].map(
+          (queryKey) => qc.invalidateQueries({ queryKey }),
+        ),
+      );
+      if (
+        qc.getQueryState(dataset)?.status !== 'success' ||
+        qc.getQueryState(dataset)?.isInvalidated
+      )
+        throw error;
+      throw new ApiError('photo_list_refreshed', board.refreshed);
+    }
+  };
+}
+
 function useDatasetMutation<V>(projectId: string, fn: (v: V) => Promise<Dataset>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
+    onError: async (err) => {
+      if (!(err instanceof ApiError && err.code === 'photo_selection_changed')) return;
+      await Promise.all(
+        [keys.dataset(projectId), keys.photoMatches(projectId)].map((queryKey) =>
+          qc.invalidateQueries({ queryKey }),
+        ),
+      );
+    },
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: ['plan', projectId] });
@@ -495,6 +554,7 @@ export function useLoadBin(projectId: string, target?: string) {
 }
 
 export function useMovePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
@@ -503,7 +563,11 @@ export function useMovePhotos(projectId: string) {
       target: string;
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
-    }) => api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions),
+      expectedNormal?: boolean;
+    }) =>
+      write(() =>
+        api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.expectedNormal),
+      ),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -511,10 +575,12 @@ export function useMovePhotos(projectId: string) {
     },
     // 칸별 수가 그대로여도 검색한 뒷장의 판은 바뀌었을 수 있다.
     onError: async (error) => {
+      if (error instanceof ApiError && error.code === 'photo_list_refreshed') return;
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
         // 다른 사람이 양품 이름을 바꾼 사이에 보낸 이동은 칸과 양품 지정이 함께 바뀐다.
-        ...(error instanceof ApiError && error.code === 'label_name_used'
+        ...(error instanceof ApiError &&
+        ['label_name_used', 'label_role_changed'].includes(error.code)
           ? [qc.invalidateQueries({ queryKey: keys.project(projectId) })]
           : []),
         ...(isRevisionConflict(error)
@@ -526,8 +592,11 @@ export function useMovePhotos(projectId: string) {
 }
 
 export function useRemovePhotos(projectId: string) {
+  const write = usePhotoWrite(projectId);
   const api = useApi();
-  return useDatasetMutation(projectId, (ids: string[]) => api.removePhotos(projectId, ids));
+  return useDatasetMutation(projectId, (revisions: Record<string, number>) =>
+    write(() => api.removePhotos(projectId, Object.keys(revisions), revisions)),
+  );
 }
 
 export function useDuplicates(projectId: string) {
@@ -615,6 +684,8 @@ async function putSaved(qc: QueryClient, projectId: string, put: (d: Dataset) =>
   if (reading) await qc.cancelQueries({ queryKey });
   qc.setQueryData<Dataset>(queryKey, (previous) => previous && put(previous));
   if (reading) void qc.invalidateQueries({ queryKey });
+  void qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) });
+  void qc.invalidateQueries({ queryKey: ['organize', projectId, 'facets'] });
 }
 
 export function useSaveAnnotation(projectId: string) {
@@ -657,35 +728,41 @@ export function useSaveAnnotation(projectId: string) {
 }
 
 /* ---------- 만들기 ---------- */
-/** 사진 편집 중에는 마지막 숫자를 유지하고, 저장된 변경만 10초마다 모아 다시 읽습니다.
+/** 사진 편집 중에는 이전 안내를 내리고, 저장된 변경만 10초마다 모아 다시 읽습니다.
  * 학습 화면은 이 답을 사용하지 않고 시작 전에 자체 점검을 합니다. */
 export function usePhotoEvaluationSample(projectId: string, dataset: Dataset) {
   const api = useApi();
-  const { data, refetch } = useQuery({
+  const revision = useMemo(() => Symbol(projectId + dataset.kind), [projectId, dataset]);
+  const { data, refetch, isFetching, isError } = useQuery({
     queryKey: ['photoEvaluationSample', projectId],
-    queryFn: async () => (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    gcTime: 0,
+    queryFn: async () => ({
+      revision,
+      sample: (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,
+    }),
     refetchOnMount: 'always',
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
   });
-  const last = useRef<{ id: string; dataset: Dataset; at: number }>();
+  const last = useRef({ id: projectId, revision, at: Date.now() });
   useEffect(() => {
-    if (last.current?.id !== projectId) {
-      last.current = { id: projectId, dataset, at: Date.now() };
+    if (last.current.id !== projectId) {
+      last.current = { id: projectId, revision, at: Date.now() };
       return;
     }
-    if (last.current.dataset === dataset) return;
+    if (last.current.revision === revision || isFetching) return;
     const timer = window.setTimeout(
       () => {
-        last.current = { id: projectId, dataset, at: Date.now() };
+        last.current = { id: projectId, revision, at: Date.now() };
         void refetch();
       },
       Math.max(0, last.current.at + 10_000 - Date.now()),
     );
     return () => window.clearTimeout(timer);
-  }, [projectId, dataset, refetch]);
-  return data;
+  }, [projectId, revision, isFetching, refetch]);
+  if (isError && !isFetching && last.current.revision === revision) return null;
+  return data?.revision === revision ? data.sample : undefined;
 }
 
 export function useTrainingPlan(projectId: string, speed: Speed) {
@@ -739,13 +816,16 @@ export function useTrainingHistory(projectId: string, enabled = true) {
 export function useStartTraining(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (options: TrainingOptions) => api.startTraining(projectId, options),
+  const press = useOnePress('학습이');
+  const mutation = useMutation({
+    mutationFn: (options: TrainingOptions) =>
+      press.send([projectId, options], ({ key }) => api.startTraining(projectId, options, key)),
     onSuccess: (job) => {
       qc.setQueryData(keys.job(job.id), job);
       refreshProject(qc, projectId);
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 function refreshProject(qc: QueryClient, projectId: string) {
@@ -842,7 +922,7 @@ export function useResultsChecking(projectId: string) {
 export function useResolveWrongPhoto(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (v: {
       wrongId: string;
       action: WrongAction;
@@ -854,7 +934,10 @@ export function useResolveWrongPhoto(projectId: string) {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
     },
     onError: async (error) => {
-      if (!isRevisionConflict(error) && !(error instanceof ApiError && error.code === 'not_found'))
+      if (
+        !isRevisionConflict(error) &&
+        !(error instanceof ApiError && ['not_found', 'label_role_changed'].includes(error.code))
+      )
         return;
       await Promise.all(
         [
@@ -918,23 +1001,69 @@ export function useAlignedCrop(projectId: string, input: JudgeInput | null, enab
 
 /* ---------- 영역 분할 ---------- */
 export function useSaveMask(projectId: string) {
-  const readPhoto = useReadEditedPhoto(projectId);
   const api = useApi();
   const qc = useQueryClient();
   const key = keys.dataset(projectId);
+  type Attempt = { photoId: string; edit: MaskEdit; drawing?: MaskDrawing };
+  const unanswered = useRef<Attempt>();
   return useMutation({
-    mutationFn: async ({ photoId, edit }: { photoId: string; edit: MaskEdit }) => {
+    mutationFn: async (attempt: Attempt) => {
+      const { photoId, edit, drawing } = attempt;
       await qc.cancelQueries({ queryKey: key });
+      const previous = unanswered.current;
+      const write = async (body: MaskEdit) => {
+        const result = await api.saveMask(projectId, photoId, body);
+        unanswered.current = undefined;
+        return result;
+      };
       try {
-        return await api.saveMask(projectId, photoId, edit);
+        return await write(edit);
       } catch (error) {
-        if (!isRevisionConflict(error)) throw error;
-        const found = await readPhoto(photoId).catch(() => false);
-        if (!found) throw new ApiError('mask_reload_failed', segmentation.reloadFailed);
-        throw new ApiError(
-          'revision_conflict',
-          error.code === 'revision_required' ? error.message : segmentation.conflict,
+        const conflict = isRevisionConflict(error);
+        if (!conflict && !isUnknownOutcome(error)) throw error;
+        const unknown = new ApiError('mask_unknown', segmentation.unknown);
+        const failed = conflict
+          ? new ApiError('mask_reload_failed', segmentation.reloadFailed)
+          : unknown;
+        if (!conflict) unanswered.current = attempt;
+        // Do not publish a new revision to the canvas until we've compared its pixels.
+        const latest = await api.getDataset(projectId, photoId).catch(() => null);
+        if (latest?.kind !== 'segmentation') throw failed;
+        const mask = latest.masks[photoId];
+        if (!mask || mask.revision <= edit.revision) throw failed;
+        const raster = await decodeMask(maskSource(mask), mask.width, mask.height).catch(
+          () => null,
         );
+        if (!raster) throw failed;
+        const saved = { raster, classes: mask.classes, reviewed: mask.reviewed };
+        if (drawing && sameMask(drawing, edit, saved)) {
+          unanswered.current = undefined;
+          return { mask, readiness: latest.readiness };
+        }
+        if (
+          previous?.photoId === photoId &&
+          previous.edit.revision === edit.revision &&
+          previous.drawing &&
+          sameMask(previous.drawing, previous.edit, saved)
+        ) {
+          // The earlier save won. Only append strokes that still follow that exact prefix.
+          unanswered.current = previous;
+          if (!previous.edit.strokes.every((s, i) => edit.strokes[i] === s)) throw unknown;
+          try {
+            return await write({
+              ...edit,
+              revision: mask.revision,
+              strokes: edit.strokes.slice(previous.edit.strokes.length),
+            });
+          } catch (e) {
+            if (isUnknownOutcome(e) || isRevisionConflict(e)) throw unknown;
+            throw e;
+          }
+        }
+        unanswered.current = undefined;
+        qc.setQueryData(key, latest);
+        void refreshDraftExamples(qc, projectId);
+        throw new ApiError('revision_conflict', segmentation.conflict);
       }
     },
     onSuccess: async ({ mask, readiness }, { photoId }) => {
@@ -1042,14 +1171,19 @@ export function inspectionStartError(qc: QueryClient, projectId: string, error: 
 export function useStartInspection(projectId: string, expected: InspectionChoice) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutationWithError({
-    mutationFn: (source: InspectionSource) => api.startInspection(projectId, source, expected),
+  const press = useOnePress('검사가');
+  const mutation = useMutationWithError({
+    mutationFn: (source: InspectionSource) =>
+      press.send([projectId, expected, source], (act) =>
+        api.startInspection(projectId, source, expected, act),
+      ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
       qc.setQueryData(keys.inspection(projectId, run.id), run);
       void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 /** 검사 하나의 진행. 진행 중이면 1초마다 서버에 묻는다. */
@@ -1331,7 +1465,8 @@ export function useCopyInspection(projectId: string, runId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (folder: string) => api.copyInspection(projectId, runId, folder),
+    mutationFn: ({ folder, mark }: { folder: string; mark: string | undefined }) =>
+      api.copyInspection(projectId, runId, folder, mark),
     onSettled: (result, error) => {
       if (
         result ||
@@ -1565,17 +1700,19 @@ export function useSearch(projectId: string, searchId: string | null | undefined
   return query;
 }
 
-export function useStartSearch(projectId: string) {
+export function useStartSearch(projectId: string, subject = '후보 시험이') {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (v: { input: SearchInput; key: string }) =>
-      api.startSearch(projectId, v.input, v.key),
+  const press = useOnePress(subject);
+  const mutation = useMutation({
+    mutationFn: (v: { input: SearchInput }) =>
+      press.send([projectId, v.input], ({ key }) => api.startSearch(projectId, v.input, key)),
     onSuccess: (job) => {
       qc.setQueryData(keys.search(projectId, job.id), job);
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 export function useCancelSearch(projectId: string) {
@@ -1622,7 +1759,7 @@ export function useInputChanges(projectId: string, enabled = true, pollMs?: numb
   });
 }
 
-/** 현재 이름표로 다시 평가한 기록 (최신 순) */
+/** 현재 기준으로 다시 평가한 기록 (최신 순) */
 export function useReevaluations(projectId: string, modelId: string | null, enabled = true) {
   const api = useApi();
   return useQuery({
@@ -1632,7 +1769,7 @@ export function useReevaluations(projectId: string, modelId: string | null, enab
   });
 }
 
-/** 현재 이름표로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
+/** 현재 기준으로 다시 평가. 큰 프로젝트는 작업으로 넘어가므로 stage로 기다림·채점 중을 알린다. */
 export function useReevaluate(
   projectId: string,
   modelId: string | null,
@@ -1641,9 +1778,12 @@ export function useReevaluate(
   const api = useApi();
   const qc = useQueryClient();
   const [stage, setStage] = useState<EvaluationStage | null>(null);
+  const press = useOnePress('평가가');
   const mutation = useMutation({
     mutationFn: () =>
-      api.evaluations!.run(projectId, modelId as string, setStage, expectedRegionRevision),
+      press.send([projectId, modelId, expectedRegionRevision], ({ key }) =>
+        api.evaluations!.run(projectId, modelId as string, setStage, expectedRegionRevision, key),
+      ),
     onSuccess: (item) => {
       qc.setQueryData<Reevaluation[]>(['reevaluations', projectId, modelId ?? 'none'], (old) => [
         item,
@@ -1665,5 +1805,5 @@ export function useReevaluate(
     },
     onSettled: () => setStage(null),
   });
-  return { ...mutation, stage };
+  return { ...mutation, stage, checking: press.checking };
 }

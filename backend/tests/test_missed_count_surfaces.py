@@ -9,6 +9,7 @@ automatic pass closed and asks for a written reason when designating.
 import pytest
 
 from backend.api.v2 import designation, report_cover, training_options
+from backend.tests.drift_seed import WATCH_OFF
 
 
 def detection_result():
@@ -61,7 +62,7 @@ def test_location_misses_alone_still_warn_and_keep_automatic_pass_closed():
     assert designation.has_misses(facts)
     # The minimum is the floor of 30 at the least, so the evaluation needs that many defect photos.
     enough = dict(facts, split="test", defects=max(facts["defects"], designation.MINIMUM_FLOOR))
-    state = dict(photoLabels=[], activeModelId="m")
+    state = dict(photoLabels=[], activeModelId="m", **WATCH_OFF)
     assert designation.pass_criterion(state, "m", enough)["rule"] == "held"
     located = dict(enough, missedLocations=0)
     assert designation.pass_criterion(state, "m", located)["rule"] == "stored_evaluation"
@@ -71,7 +72,7 @@ def test_location_misses_alone_still_warn_and_keep_automatic_pass_closed():
 
 def test_a_defect_labelled_as_a_normal_class_keeps_the_automatic_pass_closed_even_with_enough_defects():
     facts = dict(split="test", defects=40, missed=0, missedLocations=None, misclassifiedDefects=2)
-    state = dict(photoLabels=[], activeModelId="m")
+    state = dict(photoLabels=[], activeModelId="m", **WATCH_OFF)
     assert designation.has_misses(facts)
     assert designation.pass_criterion(state, "m", facts)["rule"] == "held"
     assert designation.pass_criterion(state, "m", dict(facts, misclassifiedDefects=0))["rule"] == "stored_evaluation"

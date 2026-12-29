@@ -185,21 +185,36 @@ export function createHttpSetup(http: Http): SetupApi {
         reason,
         password,
       }),
-    setUpgradeReference: (projectId, runId) =>
-      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', { runId }),
+    setUpgradeReference: (projectId, runId, expectedRunId) =>
+      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', {
+        runId,
+        expectedRunId,
+      }),
     getBackupControls: () => http.get<BackupControls>('/server/backups/controls'),
     startBackup: (password, acceptInterruption) =>
       json<BackupControls>('/server/backups/start', 'POST', { password, acceptInterruption }),
-    setBackupKeep: (password, count) =>
-      json<BackupControls>('/server/backups/keep', 'PUT', { password, count }),
+    setBackupKeep: (password, count, seen) =>
+      json<BackupControls>('/server/backups/keep', 'PUT', {
+        password,
+        count,
+        expectedCount: seen?.value,
+        expectedCountSource: seen?.source,
+      }),
     startBackupDrill: (password) =>
       json<BackupControls>('/server/backups/drill', 'POST', { password }),
     cancelBackupDrill: () => json<BackupControls>('/server/backups/drill', 'DELETE'),
     getCopyRetention: () => http.get<CopyRetention>('/server/copy-retention'),
-    setCopyRetention: (password, days, earlier) =>
-      json<CopyRetention>('/server/copy-retention', 'PUT', { password, days, ...earlier }),
+    setCopyRetention: (password, days, earlier, seen) =>
+      json<CopyRetention>('/server/copy-retention', 'PUT', {
+        password,
+        days,
+        ...earlier,
+        expectedDays: seen?.value,
+        expectedDaysSource: seen?.source,
+      }),
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
-    runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),
+    runUpgradeCheck: () =>
+      http.create<UpgradeReadiness>('업그레이드 사전 점검이', '/server/upgrade-readiness/check'),
     getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
     confirmCopyRemoval: (password, name, count) =>
       json<CopyReports>('/server/copy-reports/confirm', 'POST', { password, name, count }),

@@ -3,7 +3,7 @@ import { confirmKey } from './confirm';
 
 // 되돌리기와 이전 다음에 누르는 키가 사람이 보고 있는 사진에 닿는다 (src/domain/reviewSteps.ts).
 // 실제 화면을 걸은 기록(2026-12-24): Z는 앞 사진의 확정을 되돌리면서 화면은 다음 사진에 남아, 이어서 누른 키가 보지 않은
-// 사진을 확정했다. '이전'은 확정한 사진이 목록 뒤로 가면 꺼졌고, 목록 위치는 확정할 때마다 2에서 1로 되돌아갔다.
+// 사진을 확정했다. '이전'은 확정한 사진이 목록 뒤로 가면 꺼졌고, 머리의 목록 위치는 확정할 때마다 2에서 1로 되돌아갔다.
 // 가짜 어댑터 위에서 돈다.
 
 const SIZES = [
@@ -54,7 +54,7 @@ async function pass(page: Page) {
   await confirmKey(page, 'p');
   if ((await number(page).innerText()) === no && (await page.locator('.decide-armed').count())) {
     await expect(page.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
   }
   await expect(line(page)).toContainText(`${no} · 합격으로 확정`);
   await expect(number(page)).not.toHaveText(no);
@@ -124,7 +124,7 @@ for (const size of SIZES)
         await expect(line(page)).not.toContainText('확정해 서버에');
         await expect(page.locator('.decide-status')).not.toContainText('확정함');
         await expect(page.locator('.decide-armed')).toHaveCount(0);
-        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${left}장`);
         await expect(number(page)).toHaveText(a);
         // 사진을 본 뒤의 합격은 되돌린 사진에 기록된다
         expect(await pass(page)).toBe(a);
@@ -180,7 +180,7 @@ for (const size of SIZES)
       await undoThenHammer(page, 'key');
       await expect(page.getByText(`${a} · 확정을 되돌렸습니다.`, { exact: false })).toBeVisible();
       await expect(number(page)).toHaveText(a);
-      await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 1}장`);
+      await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${left + 1}장`);
       const rows = await decidedInList(page);
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText(b);
@@ -203,7 +203,7 @@ for (const size of SIZES)
       ] as const) {
         await undoThenHammer(page, key);
         await expect(number(page)).toHaveText(open);
-        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${left}장`);
       }
       await expect(page.locator('.decide-status')).not.toContainText('확정함');
       await expect(page.locator('.decide-armed')).toHaveCount(0);
@@ -256,22 +256,24 @@ for (const size of SIZES)
         await page.locator('.review[data-confirm-photo]').waitFor();
         await act(page);
         await expect(page.getByText(`${b} · 확정을 되돌렸습니다.`, { exact: false })).toBeVisible();
-        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 1}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${left + 1}장`);
         await page.waitForTimeout(700);
         await expect(number(page)).toHaveText(b);
-        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 1}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${left + 1}장`);
         // 사진이 보인 뒤에 새로 누르면 그다음 판정을 되돌린다
         await expect(line(page)).toContainText(`${c} · 합격으로 확정`);
         await expect(undoButton(page)).toBeEnabled();
         await page.keyboard.press('z');
         await expect(number(page)).toHaveText(c);
-        await expect(page.locator('.review-remaining')).toHaveText(`확인 대기 ${left + 2}장`);
+        await expect(page.locator('.review-remaining')).toHaveText(`남은 사진 ${left + 2}장`);
         const rows = await decidedInList(page);
         await expect(rows).toHaveCount(1);
         await expect(rows).toContainText(a);
       });
 
-    test('목록 위치와 이전·다음 단추는 한 번 확정할 때 두 번 바뀌지 않는다', async ({ page }) => {
+    test('열린 사진의 번호와 이전·다음 단추는 한 번 확정할 때 두 번 바뀌지 않는다', async ({
+      page,
+    }) => {
       await openReview(page);
       await page.evaluate(() => {
         const group = document.querySelector('.review-nav')!;
@@ -301,10 +303,9 @@ for (const size of SIZES)
         await page.locator('.review[data-confirm-photo]').waitFor();
         expect((await seen()).length - before, (await seen()).join('  ')).toBeLessThanOrEqual(1);
       }
-      const places = (await seen()).map((s) => Number(/^(\d+) \/ \d+/.exec(s)?.[1]));
-      expect(places.every((n) => n > 0)).toBe(true);
-      expect([...places].sort((x, y) => x - y)).toEqual(places);
-      await expect(nav(page)).toContainText('목록 위치');
+      // 머리의 수는 남은 사진 하나뿐이고, 목록에서 놓인 자리(n / m)는 적지 않는다.
+      await expect(nav(page)).toContainText('재검·불합격');
+      await expect(nav(page)).not.toContainText(/\d+ \/ \d+/);
     });
 
     test('되돌린 뒤 남은 여덟 장은 되돌린 사진부터 정해진 순서로 열리고 하나씩 기록된다', async ({
@@ -320,7 +321,7 @@ for (const size of SIZES)
       );
       await page.getByRole('button', { name: '확인 시작', exact: true }).click();
       await expect(number(page)).toHaveText('No. 13');
-      await expect(page.locator('.review-remaining')).toHaveText('확인 대기 8장');
+      await expect(page.locator('.review-remaining')).toHaveText('남은 사진 8장');
       const reject = page.getByRole('button', { name: '불합격으로 확정', exact: true });
       for (let i = 0; i < 4 && !(await reject.isVisible()); i++) await page.keyboard.press(']');
       expect(await pass(page)).toBe('No. 10');
@@ -348,7 +349,8 @@ for (const size of SIZES)
         }
         await expect(line(page)).toContainText(`${no} · ${word}으로 확정해 서버에 기록했습니다.`);
       }
-      await expect(page.locator('.review-remaining')).toHaveText('확인 대기 없음');
+      // 확인하지 않은 불합격 사진이 있으므로 남은 사진이 없다고 하지 않는다.
+      await expect(page.locator('.review-remaining')).toHaveText('');
       await expect(page.locator('.review-done')).toContainText(
         '모델이 불합격으로 본 사진 5장은 사람이 확인하지 않았습니다.',
       );
@@ -388,7 +390,7 @@ for (const size of SIZES)
         await confirmKey(page, 'p');
         await expect(page.locator('.decide-armed')).toBeVisible();
         await expect(passed).toBeEnabled();
-        await page.keyboard.press('p');
+        await page.keyboard.press('Enter');
         await expect(line(page)).toContainText(`${no} · 합격으로 기록했습니다`);
         return no;
       };

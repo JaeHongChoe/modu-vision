@@ -1,4 +1,5 @@
 """The report's signed first page: summary, two charts, automatic-pass basis, signature block, A4 print layout."""
+import hashlib
 import io
 import json
 from datetime import datetime, timezone
@@ -29,7 +30,7 @@ def first_sheet(xlsx):
         return workbook, bundle.read("xl/worksheets/sheet1.xml").decode()
 
 
-def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
+def test_deleted_model_report_starts_with_unsigned_summary_page(server):  # noqa: F811
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     with store.transaction(project) as state:
@@ -41,8 +42,7 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     html, workbook, sheets = files(api, response, expected_missed=1)
     page = cover_part(html)
     assert html.index('<section class="cover"') < html.index("<h2>보고서 정보</h2>")
-    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "확인 및 승인",
-                 "작성", "검토", "승인", "서명", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
+    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
         assert text in page, text
     assert page.count('<svg class="chart"') == 2
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
@@ -61,7 +61,8 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     assert f"번호 {model_id[:6]}" in page
     first, summary = first_sheet(api.get(f"{prefix}/report-jobs/{response.json()['id']}/xlsx").content)
     assert re.search(r'<sheet name="요약" sheetId="1"', first)
-    assert "자동 합격 상태" in summary and "작성 (성명·서명·일자)" in summary
+    assert "자동 합격 상태" in summary and "성명·서명·일자" not in summary
+    assert "확인 및 승인" not in page and 'class="sign-table"' not in page
     assert f"번호 {model_id[:6]}" in summary
     assert "삭제한 모델" in summary and "4장" in summary
     assert "모델 번호와 삭제 시각을 대조" in page and "자동 합격 기준과 예외 허용" not in page
@@ -88,6 +89,7 @@ def test_retained_model_does_not_recount_removed_photos(server, record, count): 
     html, workbook, sheets = files(api, api.post(prefix + f"/models/{model_id}/reports"))
     page = cover_part(html)
     assert f'k-label">평가 사진</p><p class="k-value">{count}' in page
+    assert 'class="sign-table"' not in page and "성명·서명·일자" not in sheets
     assert "검증 미측정" in page and "시험 12장" in page
     assert "불량 종류별 집계" not in workbook and "사진별 결과" not in workbook
     assert "삭제한 모델" in sheets and "사진별 판정" in sheets
@@ -349,8 +351,8 @@ def test_evidence_chart_keeps_the_actual_minimum_after_it_is_met():
 
 @pytest.mark.parametrize(("task", "expected"), [
     ("classification", ("양품 확신도 100% 이상", "불량 확신도 60% 이상")),
-    ("detection", ("박스", "40% 미만", "60% 이상")),
-    ("segmentation", ("영역", "40% 미만", "60% 이상")),
+    ("detection", ("박스", "40% 미만", "60% 이상", "그 사이는 재검")),
+    ("segmentation", ("영역", "40% 미만", "60% 이상", "그 사이는 재검")),
 ])
 def test_signed_and_detailed_policy_use_named_cutoffs_and_units(task, expected):
     from backend.api.v2.report_tables import policy_rows
@@ -661,6 +663,17 @@ def test_long_reasons_are_clipped_on_the_signed_page_only(named):
     assert ["예외 사유", reason] in cover.rows()
 
 
+def test_the_reason_of_a_hold_is_not_called_an_exception(named):
+    """The signed page names why the automatic pass is held; an exception is only what a manager allowed in writing."""
+    held = dict(rule="held", reason="변화 감지로 자동 합격을 보류했습니다.", minimumDefects=30, facts=None)
+    assert rc.exception_rows({}, held, str) == [["보류 사유", held["reason"]]]
+    assert rc.exception_rows({}, held, str, held=[held["reason"]]) == []            # the page has said it already
+    allowed = dict(rule="manager_exception", reason="담당자가 승인했습니다.")
+    assert rc.exception_rows({}, allowed, str) == [["예외 사유", allowed["reason"]]]
+    names = [name for name, _ in report_tables.policy_rows(dict(passCriterion=held), str, "classification")]
+    assert "자동 합격 보류 사유" in names and "자동 합격 예외 사유" not in names
+
+
 def test_measure_cover_draws_two_before_after_charts(named):
     cover = rc.measure_cover(
         project=dict(name="문자", task="text_reading"), model_id="m", entry={}, generated="2026-12-12 10:00",
@@ -726,39 +739,57 @@ def test_original_geometry_with_corrected_labels_leads_with_the_reassessment(nam
 def test_current_photo_edits_and_original_scores_remain_distinct_in_model_exports(named, monkeypatch, tmp_path):
     import csv
     from datetime import datetime, timezone
-    from backend.api.v2 import model_manifests, photo_pages, report_files, report_tables as tables
+    from backend.api.v2 import model_manifests, report_files, report_tables as tables
+    from backend.tests.evaluation_record import project_with_model, with_compared_inputs
 
+    project = dict(project_with_model(tmp_path / "project", "m1", "classification"), name=PROJECT["name"])
+    photo = dict(file="a.png", name="a.png", label="양품", split="test", width=64, height=64, added_at=1000., revision=1,
+                 sha256=hashlib.sha256(png()).hexdigest())
+    store.photo_path(project, photo).parent.mkdir(parents=True, exist_ok=True)
+    store.photo_path(project, photo).write_bytes(png())
+    with store.transaction(project) as state:
+        state["photos"]["p"] = photo
+        state["jobs"]["m1"]["manifestDigest"] = digest = model_manifests.freeze(project, state, {})
+    with_compared_inputs(project, "m1")
     rows = [dict(name="a.png", truth="양품", defective=False, verdict="REVIEW", verdictAtThreshold="OK")]
     result = dict(split="test", total=1, stale=False, evaluationFacts=dict(split="test", total=1, defects=1, missed=0))
-    entry = dict(manifestDigest="training")
+    entry = dict(manifestDigest=digest)
     policy = dict(regionEvaluation=dict(evaluated=1, originalTotal=1, missed=1),
                   regionHold="inspection_region_missed", automaticPassSuspended=True)
-    project = dict(PROJECT, project_dir=str(tmp_path))
     monkeypatch.setattr(tables, "model_rows", lambda *a: (result, {}, entry, policy, rows, True))
     monkeypatch.setattr(tables, "report_person", lambda _: lambda actor: actor)
     monkeypatch.setattr(tables, "display_zone", lambda _: timezone.utc)
     monkeypatch.setattr(tables, "model_reference", display_names.model_reference)
-    monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
-    monkeypatch.setattr(model_manifests, "read", lambda *_: {"state": {"photos": {"p": {"label": "양품"}}}})
-    from contextlib import nullcontext
-    monkeypatch.setattr(photo_pages, "connection", lambda _: nullcontext(None))
 
-    for label, changes in (("양품", "없음"), ("불량", "있음")):
-        monkeypatch.setattr(photo_pages, "records", lambda *a: {"p": {"label": label}})
+    def exported():
         report = tables.make_model(None, project, "m1", datetime.now(timezone.utc))
-        info = dict(report[0].rows)
-        assert info["데이터 변경"] == changes
-        assert info["판정 집계 범위"] == "학습 당시 이름표"
-        assert info["재평가 · 놓친 불량"] == 1
-        assert "위치 수" not in " ".join(report[-1].columns)
-        assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
-        assert report[-1].columns[1] == "학습 당시 정답"
         csv_path = tmp_path / "evaluation.csv"
         report_files.write_evaluation_csv(csv_path, report)
         with csv_path.open(encoding="utf-8-sig") as stream:
             record, = csv.DictReader(stream)
-        assert record["판정 집계 범위"] == "학습 당시 이름표"
-        assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+        return report, dict(report[0].rows), record
+
+    report, info, record = exported()
+    assert info["데이터 변경"] == "없음"
+    assert info["판정 집계 범위"] == "학습 당시 이름표"
+    assert info["재평가 · 놓친 불량"] == 1
+    assert "위치 수" not in " ".join(report[-1].columns)
+    assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
+    assert report[-1].columns[1] == "학습 당시 정답"
+    assert record["판정 집계 범위"] == "학습 당시 이름표"
+    assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+    assert "다시 평가 필요" not in record
+
+    with store.transaction(project) as state:
+        state["photos"]["p"].update(label="불량", revision=2)
+    report, info, record = exported()
+    reason = "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
+    assert info["데이터 변경"] == "있음" and info["다시 평가 필요"].startswith(reason)
+    assert info["놓친 불량"] == info["과검출"] == info["재검"] == "다시 평가 필요"
+    assert record["놓친 불량"] == "다시 평가 필요" and record["다시 평가 필요"] == info["다시 평가 필요"]
+    assert report[-1].name == "이전 평가 기록 · 현재 검사 성능 아님"   # The original scores, with their date.
+    then = dict(report[-1].rows)
+    assert (then["평가 사진"], then["불량 사진"], then["놓친 불량"], then["사용 제한"]) == (1, 1, 0, reason)
 
 
 def test_held_passes_opposing_passes_and_trial_signature():

@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -186,6 +187,10 @@ def test_inspection_report_refuses_active_and_exports_overrides(server, trial):
     book.transition(run_id, ref.revision, "complete")
     html, workbook, sheets = files(api, api.post(endpoint))
     assert "보고서 &lt;검증&gt;" in html
+    assert ">시험 사진<" not in html and ">시험 사진<" not in sheets
+    assert "모델 시험 사진" in html and "모델 시험 사진" in sheets
+    assert ('class="sign-table"' in html) is not trial
+    assert ("성명·서명·일자" in sheets) is not trial
     assert html.index("=위험.png") < html.index("먼저.png")
     assert "data:image/jpeg;base64," in html
     assert "판정 변경 이력" in workbook and "검토자" in sheets
@@ -336,23 +341,52 @@ def test_sorting_inspection_reports_count_categories_without_inventing_defect_ve
     assert rows[3]["수정 판정"] == rows[3]["현재 판정"] == "불합격"
 
 
+def sorted_photos(project, model_id, entries):
+    """The photos of ``entries`` were the validation photos of this training, beside one photo that it learned from."""
+    from backend.api.v2 import model_manifests
+    from backend.tests.evaluation_record import with_compared_inputs
+    with store.transaction(project) as state:
+        for i, (pid, label, split) in enumerate([*((row["photoId"], row["truth"], "val") for row in entries), ("learned", "A", "train")]):
+            data = png(dot=700 + i)
+            photo = dict(file=f"{pid}.png", name=pid, label=label, split=split, width=64, height=64, added_at=1000. + i,
+                         revision=1, sha256=hashlib.sha256(data).hexdigest())
+            path = store.photo_path(project, photo)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            state["photos"][pid] = photo
+        state["labels"] = ["A", "B"]
+        state["jobs"][model_id]["manifestDigest"] = digest = model_manifests.freeze(project, state, {})
+    with_compared_inputs(project, model_id)
+    return digest
+
+
+def relabelled(project, pid, label):
+    with store.transaction(project) as state:
+        state["photos"][pid].update(label=label, revision=2)
+
+
+SORTED = [
+    dict(photoId="1", name="1", truth="A", prediction="A", confidence=.6),
+    dict(photoId="2", name="2", truth="A", prediction="B", confidence=.5999),
+    dict(photoId="3", name="3", truth="B", prediction="A", confidence=.8),
+    dict(photoId="4", name="4", truth="B", prediction="B", confidence=.75),
+]
+
+
 @pytest.mark.parametrize("complete,cutoff", [(True, .6), (False, .6), (True, .9)])
 def test_sorting_report_separates_prediction_quality_from_review_workload(server, monkeypatch, complete, cutoff):
     from backend.api.v2 import model_manifests
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
-    entries = [
-        dict(photoId="1", name="1", truth="A", prediction="A", confidence=.6),
-        dict(photoId="2", name="2", truth="A", prediction="B", confidence=.5999),
-        dict(photoId="3", name="3", truth="B", prediction="A", confidence=.8),
-        dict(photoId="4", name="4", truth="B", prediction="B", confidence=.75),
-    ]
+    entries = SORTED
     matrix = {"labels": ["A", "B"], "cells": [[1, 1], [1, 1]]}
     result = dict(split="val", total=4, correct=2, confusion=matrix, stale=True, mistakes=entries[1:3])
     with store.transaction(project) as state:
         store.add_job(state, model_id, "training", last_state="done", splitCounts={"train": 8, "val": 4})
+    digest = sorted_photos(project, model_id, entries)
+    relabelled(project, "learned", "B")   # No photo of the evaluation: its figures stand, beside the word about the change.
     monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
-    entry = dict(manifestDigest="digest", evaluation={"predictionRows": entries, "readUpright": True} if complete else {})
+    entry = dict(manifestDigest=digest, evaluation={"predictionRows": entries, "readUpright": True} if complete else {})
     monkeypatch.setattr(model_manifests, "model_state", lambda *_: {"jobs": {model_id: entry}, "photos": {}})
     monkeypatch.setattr(routes, "model_results", lambda *_: result)
     monkeypatch.setattr(inspection, "freeze_policy", lambda *_: {
@@ -378,6 +412,38 @@ def test_sorting_report_separates_prediction_quality_from_review_workload(server
         assert ('k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">1장' in html) is complete
     assert ('k-label">학습 당시 이름표 · 재검 예상</p><p class="k-value">미측정' in html) is not complete
     assert ("59.99%" in sheets) is complete
+
+
+def test_sorting_report_of_an_earlier_evaluation_names_the_change_and_no_missed_defect(server, monkeypatch):
+    from backend.api.v2 import model_manifests
+    api, project, prefix = context(server)
+    model_id = uuid.uuid4().hex
+    result = dict(split="val", total=4, correct=2, stale=True, mistakes=SORTED[1:3],
+                  confusion={"labels": ["A", "B"], "cells": [[1, 1], [1, 1]]})
+    with store.transaction(project) as state:
+        store.add_job(state, model_id, "training", last_state="done", splitCounts={"train": 1, "val": 4})
+    digest = sorted_photos(project, model_id, SORTED)
+    relabelled(project, "1", "B")
+    entry = dict(manifestDigest=digest, evaluation={"predictionRows": SORTED, "readUpright": True})
+    monkeypatch.setattr(routes, "_model", lambda *args, **kwargs: {})
+    monkeypatch.setattr(model_manifests, "model_state", lambda *_: {"jobs": {model_id: entry}, "photos": {}})
+    monkeypatch.setattr(routes, "model_results", lambda *_: result)
+    monkeypatch.setattr(inspection, "freeze_policy", lambda *_: {
+        "mode": "sorting", "policy": {"reviewThreshold": .6}, "policyState": {"review_threshold": .6}})
+    reason = "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
+
+    html, workbook, sheets = files(api, api.post(prefix + f"/models/{model_id}/reports"), expected_csv=[{
+        "평가 사진": "4", "다르게 분류": "다시 평가 필요", "재검 예상": "다시 평가 필요",
+        "다시 평가 필요": reason + " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오."}])
+
+    for document in (html, sheets):
+        for word in (reason, "정답과 같게 분류한 사진", "종류 분류"):
+            assert word in document
+        for word in ("놓친 불량", "자동 합격", "양품 이름표", "불량 종류별", "과검출"):
+            assert word not in document
+    assert "이전 평가 기록 · 현재 검사 성능 아님" in html and "이전 평가 기록 · 현재 검사 성능 아님" in workbook
+    for name in ("다르게 분류", "재검 예상"):
+        assert f'k-label">{name}</p><p class="k-value">다시 평가 필요' in html
 
 
 @pytest.mark.parametrize("deleted", [False, True])
@@ -539,7 +605,8 @@ def test_inspection_spatial_counts_are_recorded_not_inferred_from_verdict(server
     rows = list(csv.DictReader(io.StringIO(api.get(prefix + f"/inspections/{jid}/results.csv").content.decode("utf-8-sig"))))
     assert len(rows) == 7  # CSV exports processed rows only. The printed report also shows the interruption.
     assert list(rows[0])[:5] == ["번호", "사진", "모델 분류", "확신도", "점수"]
-    assert list(rows[0])[-1] == column
+    assert list(rows[0])[12:14] == [column, "당시 판정"]
+    assert list(rows[0])[-1].startswith("검토 시각(")
     for i, count in enumerate(["0", "2", "일부 2개", "확인 불가", "확인 불가", "표본 확인", "확인 불가", "미처리"], 1):
         assert f">{i}.png</td><td>{count}</td>" in decisions
         if i <= len(rows):

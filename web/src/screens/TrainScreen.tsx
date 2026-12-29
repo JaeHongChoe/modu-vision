@@ -2,7 +2,7 @@ import { UnseenComparison } from './train/UnseenComparison';
 import { retainedProject } from '../api/projectFile';
 import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
-import { accounts, server } from '../messages';
+import { onePress, accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
 import { usePersonName } from './TeamSession';
 import { weak as W } from '../messages.weak';
@@ -73,7 +73,6 @@ import { operatePath } from './operation/paths';
 import { operation, overview } from '../messages.operation';
 import { NormalLabelLink } from './operation/PassSettings';
 import { SearchProgress } from './train/SearchPanel';
-import { newIdempotencyKey } from '../domain/idempotency';
 import { ImproveEntry } from './train/ImproveEntry';
 import { record as R } from '../messages.record';
 import { home as H } from '../messages.home';
@@ -146,8 +145,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   usePageTitle(app.steps.train, project.data?.name);
   const markStep = useMarkStep(projectId);
   const start = useStartTraining(projectId);
-  const searchStart = useStartSearch(projectId);
-  const requestKey = useRef(newIdempotencyKey());
+  const searchStart = useStartSearch(projectId, '학습이');
   const [ownSearch, setOwnSearch] = useState<string>();
   const pending = start.isPending || searchStart.isPending;
   const startError = start.error ?? searchStart.error;
@@ -195,7 +193,6 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     void qc.invalidateQueries({ queryKey: keys.plan(projectId, defaultSpeed) });
     setSpeed(defaultSpeed);
     setConfirmed(false);
-    requestKey.current = newIdempotencyKey();
   }, [scratch, onlyDefault, speed, defaultSpeed, qc, projectId]);
   const maxRuns = scratch || onlyDefault ? 2 : speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   const automatic = useAutomaticEstimate(
@@ -331,10 +328,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     searchStart.reset();
     if (maxRuns > 1) {
       searchStart.mutate(
-        { input: { automatic: true, maxRuns, ...confirmations }, key: requestKey.current },
+        { input: { automatic: true, maxRuns, ...confirmations } },
         {
           onSuccess: (j) => {
-            requestKey.current = newIdempotencyKey();
             setOwnSearch(j.id);
             setStartedJobId(undefined);
             setSawRunning(false);
@@ -453,7 +449,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         }
       />
       {smallStudy}
-      {scratch && <ScratchNote facts={scratch} labels={plan.data!.classCount} />}
+      {scratch && <ScratchNote facts={scratch} />}
       {/* 처음부터 학습할 때는 위의 안내가 더 큰 한계를 말한다 */}
       {plan.data && !scratch && fewest && (
         <WarningBox
@@ -499,14 +495,23 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
       ? `/p/${projectId}/result/model/${encodeURIComponent(latestModelId)}`
       : `/p/${projectId}/result`;
   const modelNote = hasModel ? S.earlierModel(Boolean(project.data.activeModelId)) : S.noModel;
-  const startNotice = startError && (
-    <div role="alert">
-      <WarningBox
-        tone="warn"
-        title={M.startFailedTitle}
-        body={startError instanceof ApiError ? startError.message : M.startFailed}
-      />
-    </div>
+  const checking = start.checking ?? searchStart.checking;
+  const startNotice = checking ? (
+    <p role="status">{checking}</p>
+  ) : (
+    startError && (
+      <div role="alert">
+        <WarningBox
+          tone="warn"
+          title={
+            startError instanceof ApiError && startError.code === 'outcome_unknown'
+              ? onePress.unknownTitle
+              : M.startFailedTitle
+          }
+          body={startError instanceof ApiError ? startError.message : M.startFailed}
+        />
+      </div>
+    )
   );
   const last = project.data.lastTraining;
   const firstSplit = !hasModel && !last && (task === 'location' || task === 'segmentation');
@@ -582,6 +587,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   const roles = split?.roleCounts;
   const testGood = roles && split ? roles.good - split.train - split.calibrationGood : null;
   const estimatedSeconds = trainingEstimateSeconds(plan.data);
+  const single = scratch || onlyDefault || speed === '빠르게';
   const recap = plan.isError ? (
     <ErrorBlock
       message={storageWarning(plan.error) ?? M.planFailed}
@@ -614,26 +620,32 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             <span>{A.testGood}</span>
           </div>
         )}
-        {(scratch || onlyDefault || speed === '빠르게') &&
-          caps.trainingEstimate &&
-          estimatedSeconds != null && (
-            <div>
-              <b>{M.recapEstimateValue(estimatedSeconds)}</b>
-              <span>
-                {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
-              </span>
-              {plan.data.estimateRuns ? (
-                <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
-              ) : null}
-            </div>
+        {caps.trainingEstimate &&
+          (single ? estimatedSeconds == null : automatic?.estimatedSeconds === null) && (
+            <span className="small muted">{M.firstEstimate}</span>
           )}
+        {single && caps.trainingEstimate && estimatedSeconds != null && (
+          <div>
+            <b>
+              {plan.data.estimateRange
+                ? M.estimateRange(plan.data.estimateRange)
+                : M.recapEstimateValue(estimatedSeconds)}
+            </b>
+            <span>
+              {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
+            </span>
+            {plan.data.estimateRuns ? (
+              <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
+            ) : null}
+          </div>
+        )}
         {!scratch &&
           !onlyDefault &&
           speed !== '빠르게' &&
           automatic?.estimatedSeconds != null &&
           automatic.basis && (
             <div>
-              <b>{M.recapEstimateValue(automatic.estimatedSeconds)}</b>
+              <b>{M.estimateRange(automatic.basis)}</b>
               <span>{M.recapEstimateAll(automatic.basis.automaticRuns)}</span>
               <span className="small muted">{M.estimateAllBasis}</span>
             </div>
@@ -739,14 +751,22 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         </div>
         <Card pad>
-          {!stopping && automaticRunning && searchJob && (
+          {!stopping && job?.secondStart && job.status === 'running' ? (
             <p className="automatic-progress" role="status">
-              {S.automaticProgress(
-                automaticAt?.candidate ?? searchJob.runs,
-                searchJob.candidates.length,
-                queued,
-              )}
+              {P.secondStart}
             </p>
+          ) : (
+            !stopping &&
+            automaticRunning &&
+            searchJob && (
+              <p className="automatic-progress" role="status">
+                {S.automaticProgress(
+                  automaticAt?.candidate ?? searchJob.runs,
+                  searchJob.candidates.length,
+                  queued,
+                )}
+              </p>
+            )
           )}
           {job && (
             <StepList
@@ -1106,10 +1126,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                   label={M.precision}
                   value={speed}
                   options={caps.speeds}
-                  onChange={(value) => {
-                    requestKey.current = newIdempotencyKey();
-                    setSpeed(value);
-                  }}
+                  onChange={setSpeed}
                 />
               </div>
               <p className="hint field-hint">{M.precisionHint}</p>
@@ -1126,7 +1143,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     onChange={(e) => setImageSize(e.target.value)}
                   >
                     {M.imageSizeOptions.map((o) => (
-                      <option key={o}>{o}</option>
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1139,7 +1158,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     onChange={(e) => setDevice(e.target.value)}
                   >
                     {M.deviceOptions.map((o) => (
-                      <option key={o}>{o}</option>
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
                     ))}
                   </select>
                 </div>

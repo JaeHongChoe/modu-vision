@@ -118,6 +118,10 @@
   flex-direction: column;
   gap: var(--s-1);
 }
+.run-counts .run-amount {
+  order: -1;
+  font-size: var(--fs-sm);
+}
 .run-counts b {
   font-size: var(--fs-num);
   font-variant-numeric: tabular-nums;
@@ -363,7 +367,7 @@
   gap: var(--s-2);
 }
 .review-last {
-  min-height: 5.5em;
+  min-height: var(--last-h, 5.5em);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -882,6 +886,12 @@ span[role='alert']:not([class]) {
 .review-remaining {
   font-weight: 700;
   white-space: nowrap;
+  min-width: 7.5em;
+  text-align: right;
+}
+/* 목록을 읽기 전: 순서와 장수의 자리만 둔다 */
+.order-wait {
+  visibility: hidden;
 }
 .decide-saved {
   display: flex;

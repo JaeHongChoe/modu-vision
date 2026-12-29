@@ -18,7 +18,7 @@ from PIL import Image
 
 from backend import team_restore
 from backend.api.v2 import decision_records as ledger
-from backend.api.v2 import (duplicate_labels, evaluation_newness, inspection_evidence, line_inference, photo_identity,
+from backend.api.v2 import (duplicate_labels, evaluation_newness, inspection_evidence, line_inference, photo_identity, routes,
                             report_evaluation, restored_state, store)
 from backend.api.v2 import evaluation_sheets as sheets
 from backend.main import create_app
@@ -435,9 +435,12 @@ def test_an_enhancement_taken_back_is_two_events(item):
 def test_a_cut_off_taken_back_restarts_the_evidence_and_keeps_the_miss(item):
     ready(item)
     item.add("NG", candidate=True)
-    for value in (.9999, None):
-        changed = item.api.patch(item.base, json=dict(reviewThreshold=value))
-        assert changed.is_success, changed.text
+    assert item.api.patch(item.base, json=dict(reviewThreshold=.9999)).is_success
+    refused = item.api.patch(item.base, json=dict(reviewThreshold=None))
+    assert (refused.status_code, refused.json()["code"]) == (422, "looser_pass_rule"), refused.text
+    with pytest.MonkeyPatch.context() as earlier:   # an earlier version took it back
+        earlier.setattr(routes, "check_pass_rule", lambda *args, **kwargs: None)
+        assert item.api.patch(item.base, json=dict(reviewThreshold=None)).is_success
     sheet = item.preview()
     assert sheet["basis"]["fixedBy"] == "threshold" and sheet["misses"]["defectiveParts"] == 0
     assert dict(code="missed_elsewhere", count=1) in sheet["holds"]
@@ -639,15 +642,16 @@ def test_requests_share_one_computation_until_something_changes(item, monkeypatc
         item.preview()
         assert len(runs) == before + 1, change
     assert {"missed_defects", "restore_unconfirmed"} <= set(codes(item.preview()))
-    # A sheet that is stored is counted anew, never copied from a kept result.
+    # Save exactly the preview, including its end time, without reading the ledger again.
     settle_files()
     expected, before = item.preview()["inputs"], len(runs)
     assert item.api.post(item.base + "/evaluation-sheets", json=dict(expected=expected)).status_code == 201
-    assert len(runs) == before + 1
+    assert len(runs) == before
 
 
-def test_under_a_line_that_never_stops_writing_those_who_waited_share_one_more_computation(item, monkeypatch):
+def test_waiters_share_the_final_moment_when_the_ledger_changes_during_the_read(item, monkeypatch):
     ready(item, defects=3)
+    original_count = item.n
     begun, release, runs, original = threading.Event(), threading.Event(), [], sheets.figures
 
     def counted(*args, **kw):
@@ -664,8 +668,10 @@ def test_under_a_line_that_never_stops_writing_those_who_waited_share_one_more_c
         asked += [pool.submit(sheets.computed, item.project) for _ in range(4)]
         time.sleep(.3)
         release.set()
-        [one.result(60) for one in asked]
-    assert len(runs) == 2
+        results = [one.result(60) for one in asked]
+        assert all(result == results[0] for result in results)
+        assert results[0].selection.records == original_count + 1
+    assert len(runs) == 1
 
 
 def test_a_kept_preview_is_computed_again_after_a_minute(item, monkeypatch):
@@ -690,7 +696,7 @@ def test_a_failed_computation_is_not_kept(item, monkeypatch):
     item.add("NG")
     settle_files()
     original = sheets.figures
-    monkeypatch.setattr(sheets, "figures", lambda *_: 1 / 0)
+    monkeypatch.setattr(sheets, "figures", lambda *args, **kw: 1 / 0)
     with pytest.raises(ZeroDivisionError):
         sheets.computed(item.project)
     monkeypatch.setattr(sheets, "figures", original)

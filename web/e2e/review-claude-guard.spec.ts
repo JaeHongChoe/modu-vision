@@ -35,7 +35,7 @@ test('사진이 한 줄만 보일 때에는 합격 키를 받지 않는다', asy
   await page.waitForTimeout(700);
   await page.keyboard.press('p');
   await page.waitForTimeout(700);
-  if (await page.locator('.decide-armed').count()) await page.keyboard.press('p');
+  if (await page.locator('.decide-armed').count()) await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
   const saved = (await page.locator('.review-last').allTextContents()).join('');
   expect(saved).not.toContain(before + ' · 합격으로 확정');

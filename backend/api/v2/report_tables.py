@@ -30,6 +30,7 @@ METRICS = {"found":"검출", "missed":"찾지 못한 위치 수", "false":"잘�
            "predictedPixels":"예측 픽셀", "matchedRegions":"일치 영역"}
 
 
+CRITERION_REASON = "자동 합격 예외·보류 사유"   # the column of a photo's pass criterion: why it was allowed or held
 PASS_RULE_LABELS = {"stored_evaluation": "저장 평가 기준 충족", "manager_exception": "담당자 서면 예외 허용",
                     "legacy_allowance": "기존 명시적 허용 유지", "held": "기준 미충족 · 합격 후보 재검"}
 
@@ -108,7 +109,7 @@ def policy_rows(policy, person, task=None):
     if criterion.get("rule") in PASS_RULE_LABELS:
         rows.append(["자동 합격 기준", PASS_RULE_LABELS[criterion["rule"]]])
     if criterion.get("reason") and not policy.get("autoOkOverride"):
-        rows.append(["자동 합격 예외 사유", criterion["reason"]])
+        rows.append([f"자동 합격 {report_cover.reason_word(criterion)}", criterion["reason"]])
     if exception := policy.get("autoOkOverride"):
         rows.append(["자동 합격 예외 사유",exception.get("writtenReason") or exception.get("reason")])
         rows.append(["예외 승인자",person(exception.get("actor"))])
@@ -187,6 +188,10 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     task = project["task"]
     if "photos" in result:
         split = result.get("split") or "test"
+        replayed = task == "segmentation" and not policy.get("patch") and policy.get("reviewThreshold") is not None
+        if replayed:   # the places and the verdicts at the criterion in use, as the summary and the table of the classes
+            from .localization_gate import counted_at
+            result = counted_at(result, policy["reviewThreshold"])
         rows = []
         for row in result["photos"]:
             if row.get("split") != split:
@@ -199,7 +204,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
             if not pid and truth and row.get("name"):
                 pid = entry.get("photos",{}).get(f"{truth}/{row['name']}")
             operating = row.get("verdict")
-            if task == "segmentation" and not policy.get("patch") and policy.get("reviewThreshold") is not None:
+            if replayed:
                 # Keep the training evaluation immutable. Replay its scores against
                 # the same threshold and hold a new inspection would receive.
                 from backend.engine.segmentation_runtime import decision
@@ -211,6 +216,8 @@ def rows_for_model(project, model_id, result, entry, state, policy):
                         "allowAutomaticPass": policy.get("automaticPassSuspended") is False,
                     })
                 row = dict(row, verdictAtThreshold=raw)
+            missed = (sum(count["missed"] for count in row["perClass"].values()) if replayed and isinstance(row.get("perClass"), dict)
+                      else len(row["missedRegions"]) if "missedRegions" in row else None)
             if task == "anomaly" and policy.get("reviewThreshold") is not None and "defectThreshold" in policy:
                 operating = anomaly.score_decision(
                     row.get("score"), policy["reviewThreshold"], policy["defectThreshold"],
@@ -218,7 +225,7 @@ def rows_for_model(project, model_id, result, entry, state, policy):
                 )
             rows.append(dict(row, photoId=pid, truth=truth or (None if defect is None else "NG" if defect else "OK"),
                              defective=defect, verdict=operating,
-                             missedObjects=len(row["missedRegions"]) if "missedRegions" in row else None,
+                             missedObjects=missed,
                              falseObjects=len(row["falseRegions"]) if "falseRegions" in row else None))
         return rows, bool(rows) and all(r["verdict"] is not None for r in rows)
     if task == "detection":
@@ -243,6 +250,8 @@ def rows_for_model(project, model_id, result, entry, state, policy):
     normal = {policy["normalLabel"]} if policy.get("normalLabel") in classes else set()
     if not normal or policy.get("reviewThreshold") is None:
         return [dict(row, verdict=None, verdictAtThreshold=None, defective=None) for row in raw], False
+    # No pass line: the ordinary decision, and a defect called good is missed (``verdict.called_good_counts``).
+    ordinary = (result.get("validationPolicy") or {}).get("ordinaryThreshold")
     from .missed_evidence import still_missed
     kept = still_missed(project, model_id, {r["photoId"] for r in raw if r.get("photoId") and r["truth"] in normal})
     result_rows = []
@@ -254,8 +263,10 @@ def rows_for_model(project, model_id, result, entry, state, policy):
         before_guard = decision
         decision = verdict.routed(decision, policy.get("automaticPassSuspended"),
                                   reject_held=policy.get("automaticRejectHeld"))
-        result_rows.append(dict(row, verdict=decision, verdictAtThreshold=before_guard,
-                                defective=row["truth"] not in normal or row.get("photoId") in kept))
+        defective = row["truth"] not in normal or row.get("photoId") in kept
+        if ordinary is not None and row["prediction"] in normal:
+            before_guard = "OK" if defective else verdict.verdict(row["prediction"], row.get("confidence"), normal, ordinary)
+        result_rows.append(dict(row, verdict=decision, verdictAtThreshold=before_guard, defective=defective))
     return result_rows, bool(normal and raw)
 
 
@@ -318,6 +329,8 @@ def model_rows(request, project, model_id, *, recorded_result=None):
                     "normal_label_required" if recipe["policyState"].get("normalLabelRequired") else "normal_label_changed"))
         else:
             policy = inspection.run_policy(project, model_id, state) or {}
+    if (result.get("validationPolicy") or {}).get("noPassLine"):
+        policy["noPassLine"] = True
     if result.get("family") == "patch":
         policy["patch"] = True
     elif project["task"] == "classification" and policy.get("normalLabel"):
@@ -359,8 +372,9 @@ def model_rows(request, project, model_id, *, recorded_result=None):
             missed = f"{count:,}장" if count is not None else "미측정"
             policy["regionNotice"] = (
                 f"{report_cover.region_label(live)}에서 다시 평가한 시험 사진 "
-                f"{summary['evaluated']:,} / {summary['originalTotal']:,}장 · 놓친 불량 {missed}. "
-                "사진별 점수는 학습 당시 이름표로 계산했습니다.")
+                f"{summary['evaluated']:,} / {summary['originalTotal']:,}장 · 놓친 불량 {missed}."
+                # The report of a complete new evaluation has no scores of the training.
+                + ("" if result.get("currentEvaluation") else " 사진별 점수는 학습 당시 이름표로 계산했습니다."))
         elif saved:
             policy["regionNotice"] = report_cover.region_label(saved)
     if not entry.get("deletedAt") and designation.needs_pretrained_file(project, model_id):
@@ -398,7 +412,7 @@ def _classification_validation_line(project, model_id, entry, current, facts, va
     """Only pair counts from the same assessment. Older reports can lack the scored rows."""
     from . import classification_assessment
     from .missed_evidence import keep_misses
-    state = dict(store.without_photos(current, store.metadata(project)[1]), jobs={model_id: entry})
+    state = store.copied(store.without_photos(current, store.metadata(project)[1]), jobs={model_id: entry})
     assessment = missed_evidence.or_unknown(
         project, model_id, lambda: classification_assessment.read(project, state, model_id, entry))
     raw = "미측정"
@@ -458,20 +472,26 @@ def make_model(request, project, model_id, generated, job_id=None):
         date = local_timestamp(fresh["evaluatedAt"], zone)
         judged = scores.get("goods") is not None or scores.get("defects") is not None   # as in model_use.retested
         numbers = [("시험 사진", fresh["evaluated"])]
+        if scores.get("defects") is not None:
+            numbers.append(("불량 사진", scores["defects"]))
         if scores.get("wrong") is not None:
             numbers.append(("정답과 같게 분류한 사진", fresh["evaluated"] - scores["wrong"]))
         # Without a good label there is no reject and no missed defect.
         if judged or scores.get("wrong") is None:
             numbers.append(("놓친 불량", scores.get("missed")))
+        if judged:
+            numbers.append(("과검출", scores.get("falseRejects")))
         numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
-        info.rows.extend([["현재 이름표로 다시 평가", date]] +
+        info.rows.extend([["현재 기준으로 다시 평가", date]] +
                          [[name, value if value is not None else "미측정"] for name, value in numbers])
         tables = Tables([info])
         cover = report_cover.model_cover(**cover_facts, rows=[], policy=policy, policy_known=False,
-                                         sources="시험 사진 재평가", learned=learned)
+                                         sources="시험 사진 재평가", learned=learned, evaluated=fresh["evaluated"])
         cover.kpis = [report_cover.Kpi(name, str(value) + "장" if value is not None else "미측정",
-                                      date, "review") for name, value in numbers]
-        cover.notes = [f"{date}에 현재 이름표로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오."]
+                                      date, "review") for name, value in numbers
+                      # The first page has room for five. The table above keeps this one.
+                      if name != "정답과 같게 분류한 사진" or not judged or scores.get("defects") is None]
+        cover.notes = [f"{date}에 현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오."]
         cover.charts = []
         tables.cover = cover
         return tables
@@ -608,7 +628,11 @@ def make_model(request, project, model_id, generated, job_id=None):
                 else:
                     row.extend([r.get("missedObjects"), r.get("falseObjects")])
             evidence.rows.append(row)
-    tables = Tables([info,class_counts(project["task"],result,rows,limited=limited),evidence])
+    shown = result
+    if project["task"] == "segmentation":
+        from .localization_gate import counted_at
+        shown = counted_at(result, store.review_threshold(cover_facts["current"]))   # as the figures above the table
+    tables = Tables([info,class_counts(project["task"],shown,rows,limited=limited),evidence])
     tables.cover = report_cover.model_cover(**cover_facts, rows=rows, policy=policy, policy_known=policy_known,
                                             sources=sources, learned=learned)
     return tables
@@ -621,7 +645,8 @@ def _unproven_model(info, again, policy, sources, *, sorting, result, zone, lear
     reason = evaluation_orientation.sentence(again)
     head = evaluation_orientation.WAITING if again.get("checking") else evaluation_orientation.AGAIN
     figures = ("다르게 분류", "재검 예상") if sorting else ("놓친 불량", "과검출", "재검")
-    note = reason + ("" if again.get("checking") else " 다시 평가한 결과는 결과 화면의 평가 기록에 있습니다." if again["reevaluatedAt"]
+    note = reason + ("" if again.get("checking") or again.get("status") == "unknown" else
+                     " 다시 평가한 결과는 결과 화면의 평가 기록에 있습니다." if again["reevaluatedAt"]
                      else " 다시 평가하십시오." if again["canReevaluate"] else " 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.")
     info.rows.extend([[head, note]] + [[name, head] for name in figures])
     facts = result.get("evaluationFacts") or {}
@@ -636,8 +661,11 @@ def _unproven_model(info, again, policy, sources, *, sorting, result, zone, lear
     # Apply the change note after replacing the KPIs. No wording about training-time figures when none are shown.
     from . import report_first_page
     bare = {k: v for k, v in result.items() if k not in ("evaluationFacts", "confusion", "photos", "mistakes", "sinceTraining")}
-    cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
-                                     sources=sources, learned=learned)
+    if sorting:   # nothing about missed defects or automatic pass
+        cover = report_sorting.make_model(info, [], policy, sources, **cover_facts, zone=zone, result=bare).cover
+    else:
+        cover = report_cover.model_cover(**cover_facts, zone=zone, result=bare, rows=[], policy=policy, policy_known=False,
+                                         sources=sources, learned=learned)
     cover.kpis = [report_cover.Kpi(name, head, reason, "review")
                   for name in (figures if sorting else ("놓친 불량", "재검률", "과검출"))]
     cover.notes = [f"저장된 평가: {note}"] + ([f"{report_cover.LEARNED}: {learned}"] if learned else [])
@@ -766,10 +794,16 @@ def held_at_intake(db, actions):
 
 def blind_sample(value):
     # Older watches can carry assignment metadata on a closed automatic decision or a
-    # sorted class. Only an actual audit review is blind, including after confirmation.
+    # sorted class. Only an actual audit review is blind, in a report including after confirmation.
     return (value.get("reason") == "audit_sample"
-            or field_evidence.audited(value)
-            and (value.get("verdict") == "REVIEW" or not value.get("decision")))
+            or field_evidence.audited(value) and value.get("verdict") == "REVIEW"
+            or inspection.undecided_sample(value))
+
+
+def _good_answer(periods, pid):
+    """The good label of the model that judged this photo."""
+    policy = periods.specs[bisect_left(periods.ends, pid)].get("policy")
+    return policy.get("normalLabel") if isinstance(policy, dict) else None
 
 
 def inspection_prediction(value, task, *, processed=True):
@@ -827,8 +861,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             info.rows.insert(2, ["검사 기준 변경", f"{len(periods.ends):,}회 · 아래 모델과 기준은 마지막 구간입니다. 구간별로 ‘검사 기준 변경 기록’을 확인하십시오."])
         basis = "비운영 검사 및 사용자 확인 이력 · 현장 판정 아님" if spec.get("trial") else "현장 검사 및 사용자 판정 이력"
         info.rows.extend([["검사 작업",jid],["검사 접수 시각",timestamp(spec.get("createdAt"))],
-                          ["입력 폴더",spec.get("folder")],["집계 근거",basis],
-                          ["시험 사진","해당 없음"]])
+                          ["입력 폴더",spec.get("folder")],["집계 근거",basis]])
         if region := (spec.get("policyState") or {}).get(inspection_region.KEY):
             info.rows.append(["검사 영역", report_cover.region_label(region)])
         # Settings nobody can read say nothing of the region; the column of the stops says that they are not read.
@@ -854,7 +887,7 @@ def make_inspection(request, project, root, generated, job_id=None):
         decisions = Table("사진별 판정", ("번호","사진",model_column,"자동 판정","현재 판정","수정 판정",
                                         "검토자","검토 시각","이전 검사 ID","변경 차수","처리 상태"))
         if not sorting:
-            decisions.columns += ("자동 합격 기준","자동 합격 예외 사유")
+            decisions.columns += ("자동 합격 기준", CRITERION_REASON)
         changes = Table("판정 변경 이력", ("사진 번호","차수","동작","이전 판정","변경 판정","작업자","시각"))
         region_changes = Table("영역 변경 이력", ("사진 번호","영역 식별자","이전 판정","변경 판정","작업자","시각"))
         regions = Table("영역 검토", ("사진 번호","영역 번호","영역 식별자","판정","검토자","시각","이전 검사 ID"))
@@ -888,6 +921,9 @@ def make_inspection(request, project, root, generated, job_id=None):
         outcomes, moments = [], [row[6] for row in changes.rows] + [row[5] for row in region_changes.rows]
         reviewers.update(row[5] for row in changes.rows if row[5])
         reviewers.update(row[4] for row in region_changes.rows if row[4])
+        through, decided = decision_records.through_assistant(db), decision_records.decided_through_assistant(db)
+        for row in changes.rows:   # beside the name, after the names were counted
+            row[5] = decision_records.with_assistant(row[5], (row[0], row[1]) in through)
         by_photo = {}
         progress = review_claims.inspection_check_progress(db, current, jid, by_photo=by_photo)
         if progress:
@@ -902,7 +938,11 @@ def make_inspection(request, project, root, generated, job_id=None):
         if check_summary:
             info.rows.append(["두 사람 확인 이력", check_summary])
             reviewers.update(row[4] for row in checks.rows)
+            for row in checks.rows:
+                row[3] = decision_records.with_assistant(row[3], (row[0], row[1]) in through)
             moments.extend(row[6] for row in checks.rows)
+        from .seen_values import PassViews
+        human_passes = PassViews()
         intake_holds = held_at_intake(db, actions)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
@@ -915,9 +955,9 @@ def make_inspection(request, project, root, generated, job_id=None):
                 # The same per-photo facts as the operating totals. A later return to review cannot
                 # turn an automatic pass at intake into a held pass candidate.
                 intake = {
-                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word)))
-                    for identifier, routed, held, human_word in ledger.execute(
-                        "select id,routed,held,human from mes.trend_facts where id>=? and id<? and trial=0",
+                    identifier: (routed, operation_trends.held_as(dict(held=held, human=human_word, miss=miss)))
+                    for identifier, routed, held, human_word, miss in ledger.execute(
+                        "select id,routed,held,human,miss from mes.trend_facts where id>=? and id<? and trial=0",
                         record_recovery.keys(jid))
                 }
         standing, recorded = (set(unconfirmed), dict(stopped), heading), {}
@@ -951,12 +991,14 @@ def make_inspection(request, project, root, generated, job_id=None):
             actor = person(value["reviewer"])
             if actor:
                 reviewers.add(actor)
+                actor = decision_records.with_assistant(actor, pid in decided)
             if stored and not histories.get(pid):
                 changes.rows.append([pid,1,"기존 판정",None,human(pid,stored),person(raw["reviewer"]),timestamp(raw["reviewedAt"])])
             for index, region in enumerate(details.get("regions",[]),1):
                 if region.get("decision"):
                     regions.rows.append([pid,index,region["evidenceHash"],label(region["decision"]),
-                                         person(region.get("reviewer")),timestamp(region.get("reviewedAt")),region.get("sourceRun")])
+                                         decision_records.with_assistant(person(region.get("reviewer")), region.get("viaAssistant")),
+                                         timestamp(region.get("reviewedAt")),region.get("sourceRun")])
                     if region.get("reviewer"):
                         reviewers.add(person(region["reviewer"]))
             model_value = inspection_prediction(value, task, processed=raw["result"] is not None)
@@ -975,6 +1017,14 @@ def make_inspection(request, project, root, generated, job_id=None):
                 continue
             if said := now.get(pass_stops.RECORDED):
                 recorded[pid] = label(said)
+            if final == override == "OK" and not details.get("sourceRun") and raw["result"] is not None:
+                last = histories[pid][-1] if histories[pid] else None
+                revision = last["revision"] if last else None
+                if last and last["event"] in decision_records.RESTORING:
+                    # An undo can restore an earlier pass. Use the same action as the photo record.
+                    history = photo_history.History(db, pid, photo_history.row_of(db, pid), details, spec)
+                    revision = (history.standing().get("top") or {}).get("rev")
+                human_passes.count(actions.get((pid, revision)))
             taken.read(pid, automatic, value, final, waiting, details)
             row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
@@ -992,7 +1042,9 @@ def make_inspection(request, project, root, generated, job_id=None):
                 counts[("class", "미처리", "미처리")] += 1
                 counts["미처리"] += 1
             outcomes.append(dict(id=pid, automatic=automatic, first=first, final=final, override=override,
-                                 heldMiss=held_as == "held_ng", processed=processed))
+                                 heldMiss=held_as == "held_ng", processed=processed,
+                                 calledGood=(processed and final == "NG" and project["task"] == "classification"
+                                             and category is not None and category == _good_answer(periods, pid))))
             moments.append(timestamp(value["reviewedAt"]))
         decisions.rows = misses + others
         if progress:
@@ -1025,6 +1077,8 @@ def make_inspection(request, project, root, generated, job_id=None):
             opposing = report_cover.opposing_passes(outcomes)
             given = any(row["processed"] and row["first"] == "OK" for row in outcomes)
             info.rows.extend([["놓친 불량 정정", len(misses) if given else "자동 합격 없음"],
+                              *([[report_cover.CALLED_GOOD, sum(row["calledGood"] for row in outcomes)]]
+                                if project["task"] == "classification" else []),
                               ["모델 판단과 다르게 합격", len(opposing)],
                               ["처음 재검", counted["sent"]], ["확인 대기", counted["waiting"]]])
         info.rows.append(["검사 검토자",", ".join(sorted(reviewers)) or None])
@@ -1048,6 +1102,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         generated=report_first_page.in_zone(local_timestamp(generated, zone), zone), document=document_number(job_id), person=person, zone=zone,
         current=current, title="현장 검사 보고서", switches=len(periods.ends),
         returned=returned)
+    if lines := human_passes.lines():
+        tables.cover.facts.append(["사람이 준 합격", " · ".join(lines)])
     if progress:
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     tables.cover.facts.extend(disputed)

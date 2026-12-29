@@ -48,7 +48,9 @@ def keys(db):
               if evidence._names_a_model(key)}
     col = "json_extract(body,'$.fieldAssignment.key')"
     after = ()
-    while found := db.execute(f"""select distinct {col} from mes.decisions indexed by field_records
+    # DISTINCT with ORDER BY consumes the entire first group before LIMIT. The strict
+    # lower bound already skips all duplicates on the next seek.
+    while found := db.execute(f"""select {col} from mes.decisions indexed by field_records
             where {col} is not null {'and ' + col + '>?' if after else ''} order by {col} limit 1""", after).fetchone():
         after = found
         if evidence._names_a_model(found[0]):
@@ -410,7 +412,9 @@ class Proof(threading.Thread):
         refresh, delay, opening = False, 60, .05
         while self.active():
             try:
-                with closing(sqlite3.connect(":memory:", uri=True, timeout=.5)) as db:
+                # A reader waiting for a writer can spend the entire slice in
+                # SQLite before seeing even one row. Retry outside the transaction.
+                with closing(sqlite3.connect(":memory:", uri=True, timeout=SLICE)) as db:
                     record_recovery.as_text(db, self.directory)
                     db.execute("attach database ? as mes", (Path(self.path).as_uri() + "?mode=rw",))
                     if refresh:
