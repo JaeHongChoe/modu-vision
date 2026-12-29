@@ -310,7 +310,8 @@ TAIL = 200   # so many of them are read at a time
 def waiting_models(project, held, *, grouped=False, only=None, without=()):
     """The model's passes that wait because of this, for the work list: ``(record, reason, number)``. ``grouped``: one of each
     inspection, with the number of its photos that can be opened (``_photos``), for a list that shows sums; else every one, in
-    the order of the records and read in parts. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
+    the order of the records and read in parts. While this release holds them all, the oldest come first: their parts may have
+    left long ago. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
     if not held.rejected and not held.together:
         return
     asked = held.rejected.keys() if only is None else only
@@ -341,7 +342,8 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                                               (*args, folder.last, json.dumps(sorted(folder.gone))), few=True)
                     number, = db.execute(f"select count(*) from ({query})", given).fetchone()
                 if number:
-                    runs[run] = [*db.execute(f"{query} order by w.id limit 1", given).fetchone(), number]
+                    order = "w.at,w.id" if held.release else "w.id"
+                    runs[run] = [*db.execute(f"{query} order by {order} limit 1", given).fetchone(), number]
         tops = Counter()
         for identifier in alone:
             run, _, pid = identifier.rpartition("-")
@@ -350,18 +352,31 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
             run, _, pid = identifier.rpartition("-")
             if not (folder := _photos(project, run, tops[run])) or int(pid) <= folder.last and int(pid) not in folder.gone:
                 runs.setdefault(run, [identifier, held.rejected[identifier].reason, 0])[2] += 1
-        yield from (tuple(row) for _, row in sorted(runs.items()))
+        found = [row for _, row in sorted(runs.items())]
+        if held.release:
+            with opened(project) as db:
+                times = dict(db.execute("select id,at from mes.trend_waiting where id in (select value from json_each(?))",
+                                        (json.dumps([identifier for identifier, *_ in found]),)))
+            found.sort(key=lambda row: times.get(row[0]) or "")
+        yield from map(tuple, found)
         return
     yield from ((identifier, held.rejected[identifier].reason, 1) for identifier in alone)
-    last = ""
+    last, moment = "", ""
     while held.together:
         with opened(project) as db:
-            query, args = held.model("w.id>?", (last,))
-            rows = db.execute(f"{query} order by w.id limit {TAIL}", args).fetchall()
+            where, order = ("(w.at,w.id)>(?,?)", "w.at,w.id") if held.release else ("w.id>?", "w.id")
+            query, args = held.model(where, (moment, last) if held.release else (last,))
+            rows = db.execute(f"{query} order by {order} limit {TAIL}", args).fetchall()
+            if held.release and rows:
+                moment, = db.execute("select at from mes.trend_waiting where id=?", (rows[-1][0],)).fetchone()
         yield from ((identifier, held.first(identifier, reason), 1) for identifier, reason in rows if identifier not in without)
         if len(rows) < TAIL:
-            return
+            break
         last = rows[-1][0]
+    if held.release and held.together:   # a record without a time has no place in that order
+        with opened(project) as db:
+            rows = db.execute(*held.model("w.at is null")).fetchall()
+        yield from ((identifier, held.first(identifier, reason), 1) for identifier, reason in rows if identifier not in without)
 
 
 class _Folder(NamedTuple):

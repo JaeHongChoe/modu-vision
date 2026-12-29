@@ -714,6 +714,7 @@ class Runtime:
                 "detector",
                 "recognizer",
                 "recordedVerdict",
+                "notShown",
             ):
                 if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", v):
                     out[k] = v

@@ -180,6 +180,95 @@ def test_the_signed_report_the_home_screen_and_the_assistant_name_no_automatic_p
     assert told["counts"] == {"REVIEW": 1}
 
 
+# ---------------------------------------------------------------- the rows "after 19" of 10.4: a pass of an earlier version
+
+@pytest.mark.parametrize("state", [pytest.param(state, marks=exits.STILL_OPEN if state == exits.UNNAMED else ()) for state in exits.STATES])
+def test_every_count_and_filter_follows_every_state_of_an_earlier_version(state, reviewers, monkeypatch, earlier):  # noqa: F811
+    """Also a pass whose basis nobody kept, and the stops of a whole period: while the value is closed one condition holds
+    them all, so no number has a pass that the lists show as a re-check."""
+    make, happen, before = exits.STATES[state]
+    case = earlier(make, exits.Case(reviewers, monkeypatch))
+    case.expected, case.state, case.happened = _expected(make, before), state, happen
+    if happen is not None:
+        with monkeypatch.context() as then:
+            then.setattr(release_gate, "LINE", True)
+            happen(case)
+    assert {count.__name__: count(case) for count in exits.COUNTS} == {count.__name__: case.expected[0] for count in exits.COUNTS}
+
+
+@pytest.mark.parametrize("role", ("manager", "inspector", "labeller", "viewer"))
+def test_every_role_counts_a_pass_of_an_earlier_version_as_a_recheck(role, reviewers, monkeypatch, earlier):  # noqa: F811
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    users = {user["username"]: user["id"] for user in case.api.app.state.accounts.users()}
+    access = case.base + "/access"
+    losing = case.api.get(access).raise_for_status().json()["losingAccess"]
+    case.api.put(access, json=dict(mode="assigned", losingAccess=losing)).raise_for_status()
+    case.api.put(access + "/assignment", json=dict(userId=users["member"], role=role)).raise_for_status()
+
+    def read(path, **params):
+        return case.other.get(path, params=params).raise_for_status().json()
+
+    summary = read(case.run)
+    assert (summary["counts"].get("OK", 0), summary["counts"]["REVIEW"], summary["reviewCount"]) == (0, 1, 1)
+    assert [len(read(case.run + "/photos", verdict=verdict, current=True)["items"]) for verdict in ("OK", "REVIEW")] == [0, 1]
+    assert [len(read(case.base + "/decision-search", verdict=verdict)["items"]) for verdict in (PASS, REVIEW)] == [0, 1]
+    listed, = [run for run in read(case.base + "/inspections")["items"] if run["id"] == exits.run_id(case.run)]
+    assert (listed["counts"].get("OK", 0), listed["reviewCount"]) == (0, 1)
+    trend = read(case.base + "/operation-trends")
+    assert (trend["totals"]["pass"], trend["totals"]["pending"]) == (0, 1)
+    assert sum(day["pass"] for day in trend["days"]) == 0
+
+
+def test_the_report_and_the_assistant_count_it_as_a_recheck(reviewers, monkeypatch, earlier):  # noqa: F811
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    html, _, _ = files(case.api, case.api.post(case.run + "/reports"))
+    assert SENTENCE in cover_part(html)
+    told = object.__new__(runtime.Runtime).compact(dict(labels={}), case.api.get(case.run).raise_for_status().json())
+    assert told["counts"] == {"REVIEW": 1}
+
+
+def _several(reviewers, monkeypatch, earlier, runs):  # noqa: F811
+    """One earlier pass in each inspection; the time of each is set, the first inspection being the newest."""
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    names = [case.id]
+    for number in range(1, runs):
+        again = earlier(stand.upload, case.api, case.base, ["blank.png"] * number + [f"part-{number}.png"])
+        earlier(stand.terminal, case.api, again)
+        names.append(f"{exits.run_id(again)}-{number + 1}")
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        for age, identifier in enumerate(names):
+            at = f"2026-11-{20 - age:02d}T00:00:00"
+            db.execute("update mes.trend_waiting set at=? where id=?", (at, identifier))
+    return case, names
+
+
+def test_the_review_list_keeps_them_in_a_group_of_their_own_the_oldest_first(reviewers, monkeypatch, earlier):  # noqa: F811
+    case, names = _several(reviewers, monkeypatch, earlier, 3)
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    stand.stand_in(monkeypatch, stand.held_pass)
+    new = stand.upload(case.api, case.base, ["new-0.png", "new-1.png", "new-2.png", "new-3.png", "new-4.png"])
+    stand.terminal(case.api, new)
+    items = case.api.get(case.base + "/review").raise_for_status().json()["items"]
+    old = [item["id"].removeprefix("inspection/") for item in items if item.get("earlierPass")]
+    dated = [identifier for identifier in old if identifier in names]
+    assert dated == list(reversed(names))
+    marks = [bool(item.get("earlierPass")) for item in items]
+    assert marks == sorted(marks) and marks.count(False) == 5   # the new ones first
+    today = case.api.get(case.base + "/review", params=dict(summary=True)).raise_for_status().json()
+    groups = {bool(item.get("earlierPass")): item for item in today["items"] if item["kind"] == "inspection"}
+    assert set(groups) == {False, True} and groups[True]["id"] == "inspection/" + names[-1]
+    assert groups[True]["group"]["total"] == len(old) and today["counts"]["inspection"] == len(items)
+
+
+def test_a_version_that_opens_counts_them_anew_by_itself(reviewers, monkeypatch, earlier):  # noqa: F811
+    """Nothing of the lock is written beside a record: the same rows give the other answer once the value is open."""
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    assert {count.__name__: count(case) for count in exits.COUNTS} == {count.__name__: REVIEW for count in exits.COUNTS}
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
+    case.expected = PASS, PASS, None
+    assert {count.__name__: count(case) for count in exits.COUNTS} == {count.__name__: PASS for count in exits.COUNTS}
+
+
 # ---------------------------------------------------------------- with the lock open: an evaluation whose files nobody measured
 
 def _files_noted(monkeypatch, origin):

@@ -172,6 +172,7 @@ def schema(db):
     db.execute("create index if not exists mes.trend_waiting_kind on trend_waiting(kind)")
     db.execute(f"create index if not exists mes.trend_waiting_picture on trend_waiting(digest) where kind={PASSED}")
     db.execute(f"create index if not exists mes.trend_waiting_model on trend_waiting(basis) where kind={PASSED}")
+    db.execute(f"create index if not exists mes.trend_waiting_oldest on trend_waiting(at,id) where kind={PASSED}")
     db.execute("create index if not exists mes.trend_waiting_differs on trend_waiting(id) where differs=1")
     # Another number for a record, or none: what stood under the old one is about nothing any more.
     db.execute("""create trigger if not exists mes.trend_waiting_delete after delete on decisions

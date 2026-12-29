@@ -119,6 +119,9 @@ class ReviewItem(ClaimView):
     # On Today: one person's reject that a second person confirms. It reads 불합격 for everybody and is no re-check, so it is
     # a list of its own there.
     confirmsReject: bool = False
+    # A pass that the model alone gave earlier, while this version opens no automatic pass. The part may have left already,
+    # so these photos are a group of their own, the oldest first.
+    earlierPass: bool = False
     sorting: bool = False
     reason: str | None = None
     defectScore: float | None = None
@@ -701,6 +704,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     run_names[run] = (spec.get("displayName") or display_names.run_name(spec)) if spec else None
                 yield row("inspection", did, run=run, runDisplayName=run_names[run], photoId=pid, photoName=_text(names.get(did)),
                           defectScore=None, reason=reason, reasonText=pass_stops.shown(reason)["message"],
+                          **({"earlierPass": True} if models.release else {}),
                           **({"stands": number} if number > 1 else {}))
     def pending():
         if (lines is not None and not only_inspection
@@ -769,7 +773,7 @@ def _overview(rows, user, focus=None):
         # Keep photo and inspection second checks in their own sections, and trials separate.
         kind = row["kind"]
         key = (kind, row.get("source"), bool(row.get("trial")), row.get("photoAvailable") is False,
-               bool(row.get("confirmsReject")))
+               bool(row.get("confirmsReject")), bool(row.get("earlierPass")))
         number = row.pop("stands", 1)   # one row for so many photos of its inspection (``entries``)
         counts[count_key(row)] += number
         if key not in groups:

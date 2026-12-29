@@ -5195,6 +5195,7 @@ export type ReviewItem = {
   decision?: string | null;
   blind?: boolean;
   confirmsReject?: boolean;
+  earlierPass?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -6376,6 +6377,7 @@ export type UpgradeReport = {
   photosTotal: number;
   unreadRecords?: Array<UpgradeUnreadRecords>;
   withoutComparison?: boolean;
+  notices?: Array<string>;
   approval?: UpgradeApproval | null;
 };
 
