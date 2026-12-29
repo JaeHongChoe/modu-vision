@@ -138,7 +138,8 @@ export const operation = {
     colItem: '항목',
     colCandidate: '새 운영 모델',
     colCurrent: '지금 운영 모델',
-    differentGroup: '사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    differentGroup:
+      '사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     unknownGroup:
       '사진과 이름표 구성이 같은지 확인하지 못했습니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
     retryCurrent: '지금 운영 모델의 검사 영역 다시 확인',

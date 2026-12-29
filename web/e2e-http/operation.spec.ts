@@ -1038,9 +1038,7 @@ test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지�
   const models = page.locator('main');
   const compare = models.getByRole('checkbox', { name: /비교에 넣기/ });
   await expect(compare).toHaveCount(2);
-  await expect(
-    models.getByText('기호가 같은 모델이 없습니다.', { exact: true }),
-  ).toBeVisible();
+  await expect(models.getByText('기호가 같은 모델이 없습니다.', { exact: true })).toBeVisible();
   await expect(models.getByText(/모델을 2~5개/)).toHaveCount(0);
   await expect(models.getByText('묶음 A', { exact: true })).toBeVisible();
   await expect(models.getByText('묶음 B', { exact: true })).toBeVisible();
@@ -1052,7 +1050,9 @@ test('학습 자료를 추가한 뒤 사진 변경 내역과 운영 모델 지�
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('columnheader', { name: '지금 운영 모델' })).toBeVisible();
   await expect(
-    dialog.getByText('사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.'),
+    dialog.getByText(
+      '사진이나 이름표 구성이 다릅니다. 두 모델의 장수만으로 성능을 비교하지 마십시오.',
+    ),
   ).toBeVisible();
   await dialog.getByRole('button', { name: '취소' }).click();
   expect((await api<{ activeModelId: string }>(path)).activeModelId).toBe(first);

@@ -527,7 +527,8 @@ export function RecordedPhoto({ d }: { d: Decision }) {
   const photo = d.source !== 'api' && photoOfDecision(d.decisionId);
   if (!photo || !Number.isSafeInteger(Number(photo.photoId))) return null;
   const url = api.inspectionImageUrl(d.project, photo.runId, Number(photo.photoId), false, 2560);
-  const content = d.photoHash && /^[a-f0-9]{64}$/.test(d.photoHash) ? '&content=' + d.photoHash : '';
+  const content =
+    d.photoHash && /^[a-f0-9]{64}$/.test(d.photoHash) ? '&content=' + d.photoHash : '';
   return (
     <>
       <LinkButton onClick={() => setShow(true)}>{L.decisions.openPhoto}</LinkButton>

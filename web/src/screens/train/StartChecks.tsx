@@ -298,7 +298,12 @@ export function EvaluationNote({
   sample?: EvaluationSample | null;
   brief?: boolean;
 }) {
-  if (counting) return <p className="small muted" role="status">{C.counting}</p>;
+  if (counting)
+    return (
+      <p className="small muted" role="status">
+        {C.counting}
+      </p>
+    );
   if (!sample) return null;
   const missing = sample.defects < sample.minimum || sample.good < sample.minimum;
   return (

@@ -615,22 +615,25 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
             <span>{A.testGood}</span>
           </div>
         )}
-        {caps.trainingEstimate && (single ? estimatedSeconds == null : automatic?.estimatedSeconds === null) && (
-          <span className="small muted">{M.firstEstimate}</span>
-        )}
-        {single &&
-          caps.trainingEstimate &&
-          estimatedSeconds != null && (
-            <div>
-              <b>{plan.data.estimateRange ? M.estimateRange(plan.data.estimateRange) : M.recapEstimateValue(estimatedSeconds)}</b>
-              <span>
-                {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
-              </span>
-              {plan.data.estimateRuns ? (
-                <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
-              ) : null}
-            </div>
+        {caps.trainingEstimate &&
+          (single ? estimatedSeconds == null : automatic?.estimatedSeconds === null) && (
+            <span className="small muted">{M.firstEstimate}</span>
           )}
+        {single && caps.trainingEstimate && estimatedSeconds != null && (
+          <div>
+            <b>
+              {plan.data.estimateRange
+                ? M.estimateRange(plan.data.estimateRange)
+                : M.recapEstimateValue(estimatedSeconds)}
+            </b>
+            <span>
+              {anomaly || scratch || onlyDefault ? M.recapEstimatePlain : M.recapEstimate(speed)}
+            </span>
+            {plan.data.estimateRuns ? (
+              <span className="small muted">{M.estimateBasis(plan.data.estimateRuns)}</span>
+            ) : null}
+          </div>
+        )}
         {!scratch &&
           !onlyDefault &&
           speed !== '빠르게' &&

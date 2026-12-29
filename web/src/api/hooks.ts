@@ -675,9 +675,10 @@ export function useSaveAnnotation(projectId: string) {
  * 학습 화면은 이 답을 사용하지 않고 시작 전에 자체 점검을 합니다. */
 export function usePhotoEvaluationSample(projectId: string, dataset: Dataset) {
   const api = useApi();
-  const revision = useMemo(() => Symbol(projectId), [projectId, dataset]);
+  const revision = useMemo(() => Symbol(projectId + dataset.kind), [projectId, dataset]);
   const { data, refetch, isFetching, isError } = useQuery({
     queryKey: ['photoEvaluationSample', projectId],
+    gcTime: 0,
     queryFn: async () => ({
       revision,
       sample: (await api.getTrainingPlan(projectId, '빠르게')).evaluationSample ?? null,

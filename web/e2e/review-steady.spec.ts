@@ -54,7 +54,9 @@ test.describe('한 장씩 확인', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await startReview(page);
     const keys = page.getByLabel('한 장씩 확인').getByText(/Z 방금 확정 되돌리기.*Esc 닫기/);
-    await expect(page.locator('.review-opinion').getByText('100%여도 틀릴 수 있습니다.')).toBeInViewport({ ratio: 1 });
+    await expect(
+      page.locator('.review-opinion').getByText('100%여도 틀릴 수 있습니다.'),
+    ).toBeInViewport({ ratio: 1 });
     await expect(keys).toBeHidden();
     const toggle = page.getByText('확인 단축키 보기');
     await toggle.click();

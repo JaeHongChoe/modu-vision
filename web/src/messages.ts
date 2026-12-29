@@ -985,8 +985,7 @@ const unreadResults = {
 } as const;
 
 export const result = {
-  temperatureAtBound:
-    '모델마다 점수 기준이 다릅니다. 같은 사진에서 두 모델의 판정을 비교하십시오.',
+  temperatureAtBound: '모델마다 점수 기준이 다릅니다. 같은 사진에서 두 모델의 판정을 비교하십시오.',
   filesUnreadable,
   /** 결과의 제목 앞: 아래의 수는 읽은 사진만 센 것이다 */
   readableOnly: '읽을 수 있는 사진 기준 · ',

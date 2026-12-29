@@ -477,10 +477,15 @@ function Body({
                                   ? null
                                   : R2.verdictOk;
   const test = counts.find((facts) => facts.split === 'test' && facts.defects > 0);
-  const validation = validationMisses(preview.modelId) ??
+  const validation =
+    validationMisses(preview.modelId) ??
     counts.find((facts) => facts.split === 'val' && facts.defects > 0)?.missed;
   const splitRisk =
-    missedSummary && !refusal && !showTraining && test && validation != null &&
+    missedSummary &&
+    !refusal &&
+    !showTraining &&
+    test &&
+    validation != null &&
     (candidateMissed === test.missed || candidateMissed === validation)
       ? R2.splitRisk(test.missed, validation)
       : null;
@@ -522,7 +527,11 @@ function Body({
               <strong>{use.sentence}</strong> {use.action}{' '}
             </>
           )}
-          {use?.bound && <strong>{evaluationName(forecast.data?.evaluation?.split)} {use.bound} </strong>}
+          {use?.bound && (
+            <strong>
+              {evaluationName(forecast.data?.evaluation?.split)} {use.bound}{' '}
+            </strong>
+          )}
           {!(use?.missed && missedSummary) && verdictTitle && <strong>{verdictTitle}.</strong>}{' '}
           {splitRisk ? (needsReason ? R2.verdictReason : null) : verdictLine}
           {needsReason && !sortOnlyWarning && !missedSummary && <> {R2.verdictReason}</>}

@@ -959,10 +959,16 @@ export function ReviewMode({
   const confirmed = row.decision !== null && !row.decisionSourceRun && !row.needsReview;
   /** '이전'으로 되짚어 연, 이 창에서 판정한 사진 */
   const mine = opened.from !== null && last?.rowId === row.id;
-  const caution = !blind && !independent && !check && !processFailed && row.prediction &&
-    row.confidence != null && (sorting || ((project.task === 'goodbad' || project.task === 'kinds') && normal))
-    ? <span className="small muted"> {RF.scoreCaution}</span>
-    : null;
+  const caution =
+    !blind &&
+    !independent &&
+    !check &&
+    !processFailed &&
+    row.prediction &&
+    row.confidence != null &&
+    (sorting || ((project.task === 'goodbad' || project.task === 'kinds') && normal)) ? (
+      <span className="small muted"> {RF.scoreCaution}</span>
+    ) : null;
   const keyHelp = !check && !locked && (
     <Fold summary={RF.keyHelp}>
       {unavailable
@@ -1323,14 +1329,16 @@ export function ReviewMode({
                 {M.sortingPrediction(
                   M.sortedKind(row.prediction),
                   row.confidence == null ? null : scorePercentText(row.confidence),
-                )}{caution}
+                )}
+                {caution}
               </p>
             )}
             {opinion && (
               <dl className="review-opinion">
                 <dt>{RF.opinionTitle}</dt>
                 <dd className={opinion.hidden ? 'muted' : undefined} title={opinion.exactLine}>
-                  {opinion.line}{caution}
+                  {opinion.line}
+                  {caution}
                 </dd>
                 {row.reason && !isAuditSample(row) && (
                   <>

@@ -129,7 +129,9 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
         <Button onClick={show}>{title} 비교 결과 보기</Button>
       ) : view === 'dialog' ? (
         <>
-          <b>학습하지 않은 사진 {total}장{few ? ' · 사진 부족으로 판단 보류' : ''}</b>
+          <b>
+            학습하지 않은 사진 {total}장{few ? ' · 사진 부족으로 판단 보류' : ''}
+          </b>
           <table className="data-table small">
             <thead>
               <tr>
@@ -212,8 +214,8 @@ function Offer({ projectId, models, view, operating, fallback }: Props) {
       )}
       {!compact && (
         <p className="small muted">
-          놓친 불량과 과검출은 모델 판정으로 셉니다. 이 결과는 운영
-          모델 지정 조건과 자동 합격에 영향을 주지 않습니다.
+          놓친 불량과 과검출은 모델 판정으로 셉니다. 이 결과는 운영 모델 지정 조건과 자동 합격에
+          영향을 주지 않습니다.
         </p>
       )}
     </div>
@@ -236,7 +238,9 @@ export function Workload({ models, result }: { models: string[]; result: UnseenR
       <tr>
         <th>모델 판정 · 합격 / 불합격 / 재검</th>
         {rows.map(({ passed, failed, review }, i) => (
-          <td key={models[i]}>{passed ?? '–'} / {failed ?? '–'} / {review}장</td>
+          <td key={models[i]}>
+            {passed ?? '–'} / {failed ?? '–'} / {review}장
+          </td>
         ))}
       </tr>
     </>

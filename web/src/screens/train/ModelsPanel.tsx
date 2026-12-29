@@ -239,12 +239,13 @@ export function ModelsPanel({
     support,
     designated: m.id === active,
     previous: m.id === history.previous,
-    back: m.id === active ? (
-      <>
-        {sheet}
-        {active === history.active && history.back}
-      </>
-    ) : null,
+    back:
+      m.id === active ? (
+        <>
+          {sheet}
+          {active === history.active && history.back}
+        </>
+      ) : null,
     stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
