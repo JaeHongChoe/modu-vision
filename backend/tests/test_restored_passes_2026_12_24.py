@@ -1002,12 +1002,17 @@ def test_a_line_pass_waiting_after_restore_is_listed_and_can_be_rejected(two_pro
         api.put(path, json={"revision": 0, "verdict": "NG"}).raise_for_status()
         assert not api.get(base + "/review?kind=line").json()["items"]
 
+
 def test_a_held_photo_needs_its_inspection_and_its_photo(case):
     passed_by_a_person(case)
     announced(case)
     backed_up(case)
     rejected_since(case)
     restored(case)
+    percent(case.api, case.base, 100)
+    drain(case)
+    percent(case.api, case.base, 0)
+    drain(case)
     is_held(case)
     run = run_id(case.run)
     item = {}

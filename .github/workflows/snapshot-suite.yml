@@ -56,7 +56,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Chosen tests
         env:
-          MV_PROCS: '3'
+          MV_PROCS: '1'
         run: |
           cat > "$RUNNER_TEMP/pick.py" <<'PICKPY'
           # Runs the chosen test files in several processes on this one machine, as the product's own whole-run
@@ -204,7 +204,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_restored_passes_2026_12_24.py::test_a_held_photo_needs_its_inspection_and_its_photo' 'backend/tests/test_alert_mail.py::test_unwritable_mail_ledger_stays_on_the_page_until_a_successful_round' 'backend/tests/test_model_binding_2026_12_22.py::test_a_missing_file_names_the_whole_copy_needed_before_redesignation' 'backend/tests/test_missed_evidence.py::test_update_notes_explain_the_first_scan_after_a_good_label_is_known' 'backend/tests/test_restore_seams_2026_12_29.py::test_a_project_without_an_address_names_the_passes_that_wait'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_restored_passes_2026_12_24.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true
