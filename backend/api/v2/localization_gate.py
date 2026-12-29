@@ -307,9 +307,10 @@ class InspectionGate:
         self.last = self.refusal = None
 
     def check(self, project, config, stamp):
-        model, cutoff, *rest = json.loads(config["key"])
-        if rest[1:2] != ["spatial-v2"]:
+        basis = json.loads(config["key"])
+        if basis[3:4] != ["spatial-v2"]:
             return config
+        model, cutoff = basis[:2]
         # The runtime stamp includes the primary evaluation. Older installations can store
         # an alternate evaluation beside it, in the catalogue, or in the evaluation ledger.
         key = self._key(project, model, cutoff, stamp)
@@ -329,7 +330,7 @@ class InspectionGate:
         marks = []
         if project["task"] == "detection":
             folder = Path(project["models_dir"]) / model
-            for path in (folder / "detection_evaluation_override.json", store.v2_dir(project) / "evaluation-jobs.sqlite"):
+            for path in (folder / stored_results.DETECTION_FILES[1], store.v2_dir(project) / "evaluation-jobs.sqlite"):
                 try:
                     st = path.stat()
                 except FileNotFoundError:

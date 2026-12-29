@@ -164,8 +164,6 @@ class AccelerationEvent(BaseModel):
     action: Literal["applied", "released"]
     runtime: Runtime | None
     checkId: str | None = None
-    expectedRuntime: str | None = None
-    expectedCheckId: str | None = None
     stricter: int | None = None
 
 
@@ -282,6 +280,8 @@ class ApplyRequest(BaseModel):
     """``runtime`` null removes the approval of an earlier version. A runtime is refused in this version."""
     runtime: Runtime | None
     checkId: str | None = None
+    expectedRuntime: str | None = None
+    expectedCheckId: str | None = None
 
 
 # ---------------------------------------------------------------- persistence

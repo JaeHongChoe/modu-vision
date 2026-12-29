@@ -1440,8 +1440,9 @@ def work(request, project, root):
                         group = recipe.get("bundleId")
                         if not group and recipe.get("folder") and parent != ".":
                             group = next((part for part in reversed(Path(parent).parts) if part in groups), Path(parent).name)
-                        config = localization.check(project, field_evidence.current_controls(
-                            field_config, current_state, enforce_designation=True), carry.runtime_stamp(model_root))
+                        config = field_evidence.current_controls(field_config, current_state, enforce_designation=True)
+                        if project["task"] in ("detection", "segmentation"):
+                            config = localization.check(project, config, carry.runtime_stamp(model_root))
                         config["inputsKnown"] = known
                         config["driftHeld"] = drift_held or config.get("driftHeld", False)
                         field_evidence.sync_reviews(db, current_state)

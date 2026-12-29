@@ -520,13 +520,6 @@ def photo_facets(project_id: str, request: Request):
     with photo_pages.connection(project) as db:
         ensure(db)
         total = db.execute("SELECT count(*) FROM photos").fetchone()[0]
-        proposed = {k: parse_taken(v) if k == "taken" else clean_text(v, "LOT" if k == "lot" else "카메라")
-                    for k, v in body.proposed.items()}
-        snapshot = info_snapshot(db, proposed)
-        ensure_work(db)
-        snapshot["assignmentCounts"] = dict(db.execute(
-            "SELECT person,count(*) FROM photo_assign JOIN chosen USING(id) GROUP BY person"))
-        snapshot["selectionRevision"] = selection_revision(row[0] for row in db.execute("SELECT id FROM chosen ORDER BY id"))
         tags = db.execute(f"""SELECT min(t.tag), count(*) c FROM photo_tags t JOIN photos p USING(id)
                               GROUP BY t.folded ORDER BY c DESC, t.folded LIMIT {FACET_LIMIT}""").fetchall()
         untagged = db.execute("""SELECT count(*) FROM photos p
@@ -656,6 +649,13 @@ def photo_selection_summary(project_id: str, request: Request, body: PhotoSelect
     with photo_pages.connection(project) as db:
         ensure(db)
         n = select(db, body.selection, project.get("task"))
+        proposed = {k: parse_taken(v) if k == "taken" else clean_text(v, "LOT" if k == "lot" else "카메라")
+                    for k, v in body.proposed.items()}
+        snapshot = info_snapshot(db, proposed)
+        ensure_work(db)
+        snapshot["assignmentCounts"] = dict(db.execute(
+            "SELECT person,count(*) FROM photo_assign JOIN chosen USING(id) GROUP BY person"))
+        snapshot["selectionRevision"] = selection_revision(row[0] for row in db.execute("SELECT id FROM chosen ORDER BY id"))
         tags = db.execute(f"""SELECT min(t.tag), count(*) c FROM photo_tags t JOIN chosen USING(id)
                               GROUP BY t.folded ORDER BY c DESC, t.folded LIMIT {FACET_LIMIT}""").fetchall()
         values = {}

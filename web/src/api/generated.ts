@@ -187,6 +187,8 @@ export type AppliedInspectionRegion = {
 export type ApplyRequest = {
   runtime: "tensorrt" | "openvino" | null;
   checkId?: string | null;
+  expectedRuntime?: string | null;
+  expectedCheckId?: string | null;
 };
 
 export type ArchivedInspection = {
@@ -4270,6 +4272,7 @@ export type PersonCount = {
 };
 
 export type PhotoAssign = {
+  expectedAssigned?: number | null;
   selection?: PhotoSelection | null;
   person?: string | null;
   undoRevision?: string | null;
@@ -4378,6 +4381,10 @@ export type PhotoIds = {
 };
 
 export type PhotoInfoChange = {
+  expectedInfo?: {
+    [key: string]: string;
+  } | null;
+  expectedOverwritten?: number | null;
   selection: PhotoSelection;
   addTags?: Array<string>;
   removeTags?: Array<string>;
@@ -4397,6 +4404,7 @@ export type PhotoInfoCsvProblem = {
 };
 
 export type PhotoInfoCsvResult = {
+  overwritten?: number;
   applied: boolean;
   rows: number;
   matched: number;
@@ -4532,9 +4540,20 @@ export type PhotoSelection = {
 
 export type PhotoSelectionBody = {
   selection: PhotoSelection;
+  proposed?: {
+    [key: string]: string | null;
+  };
 };
 
 export type PhotoSelectionSummary = {
+  assignmentCounts?: {
+    [key: string]: number;
+  };
+  selectionRevision?: string | null;
+  infoRevisions?: {
+    [key: string]: string;
+  };
+  overwritten?: number;
   photos: number;
   tags: Array<FacetCount>;
   lots: Array<FacetCount>;
@@ -6564,6 +6583,7 @@ export type UnseenReceipt = {
 
 export type UnseenRequest = {
   models: Array<string>;
+  runId?: string | null;
   revision: string;
 };
 

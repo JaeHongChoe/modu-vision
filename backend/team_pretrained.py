@@ -1,6 +1,7 @@
 """Record a server administrator's approval for an installed pretrained weight file."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -8,8 +9,6 @@ import shutil
 from tempfile import NamedTemporaryFile
 
 from backend.engine.dense_backbones import BACKBONES, WIDE_RESNET
-from datetime import datetime, timezone
-
 from backend.engine.runtime_process_control import atomic_private_json
 from backend.engine.training_recipes import (registration_files, dense_cache, rotated_weight_state,
                                              weight_state)
@@ -27,20 +26,24 @@ def install_anomaly(source, target, size, digest):
     if source.is_symlink() or not source.is_file() or source.stat().st_size != size:
         raise ValueError
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if target.is_symlink():
+        raise ValueError
+    if source == target:
+        with source.open("rb") as data:
+            if hashlib.file_digest(data, "sha256").hexdigest() != digest:
+                raise ValueError
+        return
     with NamedTemporaryFile(dir=target.parent, delete=False) as out:
         temp = Path(out.name)
-    try:
-        with source.open("rb") as src, temp.open("wb") as dst:
-            shutil.copyfileobj(src, dst)
-        with temp.open("rb") as data:
-            if temp.stat().st_size != size or hashlib.file_digest(data, "sha256").hexdigest() != digest:
+        try:
+            with source.open("rb") as src:
+                shutil.copyfileobj(src, out)
+            out.seek(0)
+            if temp.stat().st_size != size or hashlib.file_digest(out, "sha256").hexdigest() != digest:
                 raise ValueError
-        if target.is_symlink():
-            raise ValueError
-        if source != target:
             os.replace(temp, target)
-    finally:
-        temp.unlink(missing_ok=True)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 def installed(recipe, cache):

@@ -369,8 +369,10 @@ export function createFakeAcceleration(options: FakeAccelerationOptions): Accele
       s.running = null;
       return cancelled;
     },
-    release: async (p, m) => {
+    release: async (p, m, seen) => {
       const s = state(p, m);
+      if (seen && (s.earlier?.runtime !== seen.runtime || s.earlier?.checkId !== seen.checkId))
+        throw new ApiError('acceleration_changed','가속 적용 기록이 바뀌었습니다. 현재 기록을 다시 확인하십시오.');
       if (s.earlier) {
         s.events.push({
           at: new Date().toISOString(),

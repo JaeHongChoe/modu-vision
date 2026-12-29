@@ -1,6 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import { api, backend, detectionImage, token, upload, trainFast } from './site-helpers';
 
+async function capture(page: Page, name: string) {
+  const folder=process.env.MV_WRITE_CAPTURES;
+  if (!folder) return;
+  for (const [width,height] of [[1366,768],[1920,1080]] as const){
+    await page.setViewportSize({width,height});
+    await page.screenshot({path:folder+'/'+name+'-'+width+'.png',animations:'disabled'});
+  }
+}
+
 async function windows(page: Page) {
   const name = '자료 확인 ' + Date.now();
   const { id } = await api<{ id: string }>('/projects', { name, task: 'classification' });
@@ -149,6 +158,7 @@ test('다른 창에서 이미 지운 가속 기록을 다시 지우지 않는다
   await page.getByRole('alertdialog').getByRole('button',{name:'지우기'}).click();
   await expect(page.getByText(/가속 적용 기록이 바뀌었습니다/)).toBeVisible();
   await expect(page.getByRole('button', {name:'이전 적용 기록 지우기'})).toHaveCount(0);
+  await capture(page,'acceleration');
 });
 
 test('촬영 정보를 고치던 중 다른 창에서 바꾼 값을 먼저 보여 준다', async ({page}) => {
@@ -165,6 +175,7 @@ test('촬영 정보를 고치던 중 다른 창에서 바꾼 값을 먼저 보�
   await expect(drawer).toContainText('촬영 정보가 바뀌었습니다');
   await expect(drawer).toContainText('먼저 저장');
   await expect(drawer).toContainText('이미 다른 값이 있는 사진 1장');
+  await capture(page,'info');
   await drawer.getByRole('button',{name:'적용'}).click();
   await expect(drawer).toHaveCount(0);
 });
@@ -196,6 +207,7 @@ test('맡기기 창에서 다른 사람이 맡은 수가 늘면 다시 확인한
   await other.evaluate(async id=>{await fetch('/api/v2/projects/'+id+'/photo-organize/assign',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({person:'first'})});},id);
   await dialog.getByRole('button',{name:'맡기기'}).click();
   await expect(dialog).toContainText('다른 사람이 맡은 사진 1장');
+  await capture(page,'assignment');
   await dialog.getByRole('button',{name:'맡기기'}).click();
   await expect(dialog).toHaveCount(0);
 });
@@ -212,6 +224,7 @@ test('CSV를 미리 본 뒤 다른 창에서 바꾼 값은 새 미리 보기로 
   await dialog.getByRole('button',{name:'1장에 적용'}).click();
   await expect(dialog).toContainText('새 미리보기를 확인하십시오');
   await expect(dialog).toContainText('이미 다른 값이 있는 사진 1장');
+  await capture(page,'csv');
   await dialog.getByRole('button',{name:'1장에 적용'}).click();
   await expect(page.getByText('사진 1장에 촬영 정보를 적용했습니다.')).toBeVisible();
 });

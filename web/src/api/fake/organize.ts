@@ -373,6 +373,7 @@ export function createFakeOrganize(
         .sort();
       return {
         photos: ids.length,
+        selectionRevision: revision(ids),
         assignmentCounts: Object.fromEntries(counts(ids.map(id=>s.assigned.get(id)??null)).map(c=>[c.value,c.count])),
         infoRevisions: Object.fromEntries((['lot','camera','taken'] as const).map(k=>[k,JSON.stringify(infos.map(i=>i[k]))])),
         overwritten: infos.filter(i=>(['lot','camera','taken'] as const).some(k=>k in proposed && i[k] && i[k]!==proposed[k])).length,
@@ -410,6 +411,8 @@ export function createFakeOrganize(
         throw new ApiError('nothing_to_change', M.info.nothing);
       const ids = chosen(projectId, change.selection);
       if (!ids.length) throw new ApiError('no_photos', M.bar.noMatch);
+      if(change.expectedInfo && fields.some(([k,c])=>c && c.mode!=='keep' && change.expectedInfo?.[k]!==JSON.stringify(ids.map(id=>infoOf(s,id)[k]))))
+        throw new ApiError('photo_info_changed','촬영 정보가 바뀌었습니다. 현재 값을 다시 확인하십시오.');
       for (const id of ids) {
         const next = tagsOf(s, id).filter((t) => !removing.includes(fold(t)));
         for (const [tag, folded] of adding)
@@ -653,7 +656,7 @@ export function createFakeOrganize(
       return options.people ?? null;
     },
 
-    async assign(projectId, selection, person, prepareUndo = false) {
+    async assign(projectId, selection, person, prepareUndo = false, expectedAssigned) {
       await delay();
       if (!options.people)
         throw new ApiError('team_required', '사진 맡기기는 팀 서버에서 쓸 수 있습니다.');
@@ -665,6 +668,8 @@ export function createFakeOrganize(
       const s = storeOf(projectId);
       const ids = chosen(projectId, selection);
       if (!ids.length) throw new ApiError('no_photos', '조건에 맞는 사진이 없습니다.');
+      if(expectedAssigned!==undefined && ids.filter(id=>s.assigned.has(id) && s.assigned.get(id)!==person).length>expectedAssigned)
+        throw new ApiError('assignment_increased','이미 맡은 사람이 있는 사진이 늘었습니다. 수량을 다시 확인하십시오.');
       forgetAssignments(s, ids.filter(id=>(s.assigned.get(id)??null)!==person));
       const groups = new Map<string | null, string[]>();
       for (const id of [...ids].sort()) {

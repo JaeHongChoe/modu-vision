@@ -156,7 +156,7 @@ function InfoForm({
   const submit = () => {
     if (!canSubmit) return;
     const change: PhotoInfoChange = {
-      selection: target.selection,
+      selection: {...target.selection,selectionRevision: s.selectionRevision ?? target.selection.selectionRevision},
       addTags: adding,
       removeTags: [...removing],
     };
@@ -174,6 +174,7 @@ function InfoForm({
     if (!adding.length && !removing.size && FIELDS.every((f) => modes[f] === 'keep'))
       return setError(M.info.nothing);
     if (Object.keys(proposed).length) {
+      if (!s.infoRevisions || (multiple && preview.data?.overwritten===undefined)) return setError(M.info.loadFailed);
       change.expectedInfo = s.infoRevisions;
       if (multiple) change.expectedOverwritten = preview.data?.overwritten;
     }
@@ -352,7 +353,7 @@ function InfoForm({
           </fieldset>
         ))}
       </div>
-      {multiple && (preview.isError ? <Button onClick={()=>void preview.refetch()}>{common.retry}</Button> :
+      {multiple && !save.isPending && (preview.isError ? <><FormError>{M.info.loadFailed}</FormError><Button onClick={()=>void preview.refetch()}>{common.retry}</Button></> :
         <p role="status">{ready ? `이미 다른 값이 있는 사진 ${preview.data?.overwritten}장` : M.info.loading}</p>)}
       {save.isPending ? (
         <span className="small" role="status">
