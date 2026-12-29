@@ -88,6 +88,9 @@ state["frozenTrainingSplits"] = {p["sha256"]: p["split"] for p in state["photos"
 store.write_state(project, state)
 request = Request({"type":"http","headers":[]})
 routes._project = lambda request: project
+# As in the current two-model fixture, the output files stand in for a completed
+# engine run. The subprocess has no live training job in its own job ledger.
+routes._model = lambda request, project, model_id, *, kind=None: routes.require_model_kind(project, model_id, kind=kind)
 routes._record_results(request, project, mid, "기존 모델", state["jobs"][mid])
 print(json.dumps(training_options.project_models(project["id"], request)["items"][0]["metrics"]))
 """, project=project, state=state, mid=HARMED, details={k: entry[k] for k in ("signature", "splitCounts") if k in entry})
