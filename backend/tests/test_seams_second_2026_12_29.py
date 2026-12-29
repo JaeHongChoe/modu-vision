@@ -169,11 +169,16 @@ def test_an_unknown_answer_holds_while_another_model_is_examined(prepared, part,
 
 def passed_before_the_restore(live, *, by_a_person):
     live.arrives("first.png", 1, 1)
+    until(lambda: places(live, "first.png") == [PASS])   # the watch has made its copy
     if by_a_person:
         decided(live, "first.png", "NG")
         decided(live, "first.png", "OK")
-    settled(live)
-    until(lambda: places(live, "first.png") == [PASS])
+
+    def passed():   # the loop of the server, which goes on with what another hand held
+        settled(live)
+        return places(live, "first.png") == [PASS]
+
+    until(passed)
     live.ends()
 
 
@@ -410,6 +415,7 @@ def test_a_photo_skipped_after_a_restore_gets_the_highest_number_and_the_true_co
     first, root = 1_770_000_000_000, tmp_path / "run"
     with decision_records.connection(tmp_path) as db:
         db.execute("create table snapshots(pid integer primary key, digest text, receivedAt real)")
+        db.execute("create table arrivals(name text primary key, signature text, done integer)")
         watch._ensure_frames(db)
         watch._ensure_publications(db)
         db.execute("insert into snapshots values(1,'same',1)")
