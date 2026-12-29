@@ -356,7 +356,8 @@ describe('운영 모델 재지정 뒤 새 근거', () => {
       { missed: undefined },
       { caught: -1 },
       { confirmedGood: 0.1 },
-      { additionalZeroMissDefectsNeeded: null },
+      { additionalZeroMissDefectsNeeded: undefined },
+      { additionalZeroMissDefectsNeeded: -1 },
       { since: Number.NaN },
       { missRateUpper95: 2 },
     ]) {
@@ -367,6 +368,15 @@ describe('운영 모델 재지정 뒤 새 근거', () => {
       expect(e?.reason).toBe(policy.reason);
       expect(e?.reentry).toBeNull();
     }
+    // 자동 합격을 열지 않는 버전의 서버는 더 필요한 수를 null로 보낸다. 나머지 수는 그대로 보인다.
+    const closed = passEvidenceFromPolicy({
+      ...policy,
+      reentryEvidence: { ...reentryEvidence, additionalZeroMissDefectsNeeded: null },
+    });
+    expect(closed?.reentry).toMatchObject({
+      ...reentryEvidence,
+      additionalZeroMissDefectsNeeded: null,
+    });
     expect(passEvidenceFromPolicy(classification)?.reentry).toBeUndefined();
   });
 });
