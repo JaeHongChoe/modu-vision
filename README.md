@@ -8,7 +8,7 @@
 
 팀이 사진을 모아 이름표를 붙이고, 검사 모델을 학습하고, 결과를 확인한 뒤, 사람이 지정한 모델로 검사합니다. 사용자는 브라우저로 접속합니다.
 
-[![Linux 전체 회귀](https://github.com/JaeHongChoe/modu-vision/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JaeHongChoe/modu-vision/actions/workflows/ci.yml)
+[![전체 회귀](https://github.com/JaeHongChoe/modu-vision/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JaeHongChoe/modu-vision/actions/workflows/ci.yml)
 [![Node.js 24](https://img.shields.io/badge/Node.js-24-339933)](web/package.json)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB)](CONTRIBUTING.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -122,7 +122,7 @@ cd ..
 
 루트의 `npm run dev`와 `npm run web`은 `src/`의 이전 데스크톱 화면을 실행합니다. Electron 앱과 이 로컬 브라우저 경로는 더 이상 개발하지 않습니다. 팀 서버는 `web/`, `backend/`, `integrations/`, `deploy/`에서 개발합니다.
 
-[기존 Linux 소스 검사](.github/workflows/ci.yml)는 이전 앱까지 검사하므로 전체 잠금 파일을 씁니다(`python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock`).
+[이전 앱의 수동 Linux 소스 검사](.github/workflows/legacy-ci.yml)는 이전 앱까지 검사하므로 전체 잠금 파일을 씁니다(`python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock`).
 
 ## 기여와 라이선스
 

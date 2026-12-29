@@ -116,7 +116,8 @@ def ledger_call(row):
         return None
     if row.get("modelWouldPass") is True or row.get("wouldPass") is True:
         return "pass"
-    if row["modelVerdict"] == "NG" or field_evidence.assigned(row).get("rejected") or row.get("sampleOf") == "NG":
+    if (row["modelVerdict"] == "NG" or field_evidence.assigned(row).get("rejected")
+            or row.get("sampleOf") == "NG" or row.get("rejectSample")):
         return "reject"
     return None if unprocessed(row) else "review"
 

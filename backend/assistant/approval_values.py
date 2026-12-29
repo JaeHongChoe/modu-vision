@@ -68,7 +68,7 @@ _PRECONDITIONS = {
     "stop_unseen": {"body.runId"},
     "set_acceleration": {"body.expectedRuntime", "body.expectedCheckId"},
     "delete_model": {"expectedName", "expectedNote"},
-    "delete_project": {"expectedName", "expectedPhotos", "expectedModels", "expectedHolds"},
+    "delete_project": {"expectedName", "expectedPhotos", "expectedExcluded", "expectedModels", "expectedHolds"},
     "set_recipe": {"body.expectedRecipe"},
     "purge_excluded": {"body.revisions"},
     "restore_photos": {"body.revisions"},

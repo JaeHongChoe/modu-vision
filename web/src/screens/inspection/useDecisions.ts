@@ -313,7 +313,7 @@ export function useDecisions(
           },
           (e: unknown) => {
             sent.current.delete(row.id);
-            fail(row, choice.decision, e);
+            fail(row, choice.decision, e, choice.closureReason);
             mark({ type: 'failed', id: row.id });
             rowNotice.current = {
               id: row.id,

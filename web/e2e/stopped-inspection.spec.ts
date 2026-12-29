@@ -40,7 +40,9 @@ for (const size of SIZES) {
       ] as const) {
         await page.goto(changed(path));
         await expect(notice(page), name).toHaveCount(1);
-        await expect(notice(page), name).toContainText('확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오');
+        await expect(notice(page), name).toContainText(
+          '확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오',
+        );
         await expect(
           notice(page).getByRole('button', { name: '운영 모델 다시 지정…' }),
           name,
@@ -87,11 +89,10 @@ for (const size of SIZES) {
       await expect(page.getByRole('heading', { level: 1 })).toContainText('검사를 중지했', {
         timeout: 20_000,
       });
-      const said = await page
-        .getByText(/처리하지 못한 사진 \d+장/)
-        .first()
-        .innerText();
-      const count = Number(/처리하지 못한 사진 (\d+)장/.exec(said)![1]);
+      const tile = page.locator('.run-counts > div').filter({ hasText: '처리하지 못한 사진' });
+      const count = Number((await tile.locator('b').innerText()).replaceAll(',', ''));
+      expect(count).toBeGreaterThan(0);
+      await expect(tile).toHaveText('처리하지 못한 사진 ' + count.toLocaleString('ko-KR') + '장');
       const list = page.getByTestId('unjudged-photos');
       await expect(list.getByRole('listitem')).toHaveCount(0);
       await list.locator('summary').click();

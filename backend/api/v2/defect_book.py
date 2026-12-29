@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Request, Response
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -69,7 +70,7 @@ class DefectClassEntry(BaseModel):
     references: list[DefectReferenceView]
 
 
-class DefectBookView(BaseModel):
+class DefectBookView(Receipt):
     version: int
     updatedBy: str | None = None
     updatedAt: str | None = None
@@ -110,7 +111,8 @@ def entry_view(project, cls, entry):
     base = f"/api/v2/projects/{project['id']}/defect-book/references/"
     return dict(cls=cls, definition=entry.get("definition", ""), criteria=entry.get("criteria", ""),
                 updatedBy=entry.get("updatedBy"), updatedAt=entry.get("updatedAt"),
-                references=[dict(r, imageUrl=base + r["id"]) for r in entry.get("references", [])])
+                references=[dict({k: v for k, v in r.items() if k not in ("requestDigest", "inputDigest")},
+                                 imageUrl=base + r["id"]) for r in entry.get("references", [])])
 
 
 def book_view(project, state):
@@ -196,6 +198,13 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
         legacy_inputs.require_readable(photo)
         entry = moved(project, state).setdefault(cls, {"references": []})
         refs = entry.setdefault("references", [])
+        from . import one_press
+        fields = one_press.stamp(request, "reference", [cls, body.model_dump(mode="json")])
+        if fields:
+            for item in refs:
+                if item.get("requestDigest") == fields["requestDigest"]:
+                    one_press.check(item["inputDigest"], fields["inputDigest"])
+                    return dict(book_view(project, state), idempotentReplay=True)
         if sum(r["kind"] == body.kind for r in refs) >= PER_KIND:
             raise ApiV2Error(409, "too_many_references", f"한 구분에 기준 사진은 {PER_KIND}장까지 둘 수 있습니다.")
         try:
@@ -219,7 +228,7 @@ def add_defect_reference(project_id: str, cls: str, request: Request, body: NewD
         (folder(project) / f"{ref}.jpg").write_bytes(out.getvalue())
         who, at = touch(state, request, "defect_book_reference_added", cls=cls, reference=ref, kind=body.kind)
         refs.append(dict(id=ref, kind=body.kind, caption=body.caption.strip(), width=size[0], height=size[1],
-                         sourceName=photo.get("file"), inputVerified=True, addedBy=who, addedAt=at))
+                         sourceName=photo.get("file"), inputVerified=True, addedBy=who, addedAt=at, **fields))
         return book_view(project, state)
 
 

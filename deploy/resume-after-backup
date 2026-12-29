@@ -11,8 +11,9 @@ cd "$(dirname "$0")/.."
 stopped=.team-service-stopped.log  # written by deploy/backup --stop-service
 [[ -e $stopped && $(<"$stopped") == "$root" ]] || exit 0
 # Another backup or an upgrade at work keeps the service stopped and starts it itself. Neither works behind a link,
-# so a link in place of the lock is no reason to leave the service down.
-if [[ ! -L $root/backups && ! -L $root/backups/upgrade.lock ]]; then
+# so a link or a pipe in place of the lock is no reason to leave the service down.
+. deploy/data-names
+if refuse_foreign "$root" backups/upgrade.lock 2>/dev/null; then
     mkdir -p "$root/backups"
     exec 9<>"$root/backups/upgrade.lock"
     if ! flock -w 10 9; then

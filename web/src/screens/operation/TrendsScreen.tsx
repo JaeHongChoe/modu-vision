@@ -8,7 +8,7 @@ import type { Project } from '../../api';
 import { useApi } from '../../api/context';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ParetoChart, type ParetoBar } from '../../components/ParetoChart';
 import { Segmented } from '../../components/Segmented';
 import { LoadingBlock } from '../../components/StateMessage';
@@ -77,14 +77,12 @@ export function TrendsScreen({ project }: { project: Project }) {
   const available = Boolean(useApi().trends);
   const q = useOperationTrends(project.id, period);
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operatePath(project.id)}>
-        {T.back}
-      </Link>
-      <p className="eyebrow">{A.eyebrow(project.name)}</p>
-      <PageHeading>{T.title}</PageHeading>
-      <p className="lead">{T.lead}</p>
-    </div>
+    <PageHead
+      back={{ to: operatePath(project.id), label: T.back }}
+      above={A.eyebrow(project.name)}
+      title={T.title}
+      lead={T.lead}
+    />
   );
   const picker = (
     <div className="seg-fit">
@@ -98,7 +96,7 @@ export function TrendsScreen({ project }: { project: Project }) {
   );
   if (!available)
     return (
-      <section className="screen page-lg">
+      <section className="screen">
         {head}
         <p className="muted">{T.unavailable}</p>
       </section>
@@ -106,7 +104,7 @@ export function TrendsScreen({ project }: { project: Project }) {
   const data = q.data;
   const ready = !q.error && data && !data.preparing ? data : undefined;
   return (
-    <section className="screen page-lg">
+    <section className="screen">
       <div className="drift-head">
         {head}
         {picker}

@@ -11,20 +11,30 @@ Together means what the division means (``splits.part_groups``): the same file, 
 ``compare`` answers once for each write of the photos, beside ``model_manifests.compare_inputs``, and keeps the answer in the
 settings (``KEY``). The line and the pages only read it (``counted``). Nothing of a training or an evaluation is changed.
 """
+import hashlib
 from collections import defaultdict
 
 import numpy as np
 
 from .duplicate_labels import UPRIGHT, picture
+from .errors import ApiV2Error
 
 KEY = "evidenceUnits"
 NAMED = 3    # Photos that a sentence names.
 LINKS = 20   # Photos of a group that are remembered, to see that one of them left the project.
 
 
+def token(kind, value):
+    """What ties photos together, as a number: equal for equal names, in every process (``input_index`` keeps them)."""
+    return int.from_bytes(hashlib.blake2b(f"{kind}\0{value}".encode("utf-8", "surrogatepass"), digest_size=8).digest(), "little", signed=True)
+
+
+def _names(sha, pixel, part):
+    return [pair for pair in (("file", sha), ("picture", pixel), ("part", part)) if pair[1]]
+
+
 def _tokens(sha, pixel, part):
-    """What ties photos together, as numbers of this process: they are compared, never stored."""
-    return tuple(hash(pair) for pair in (("file", sha), ("picture", pixel), ("part", part)) if pair[1])
+    return tuple(token(*pair) for pair in _names(sha, pixel, part))
 
 
 def tokens(state, photo):
@@ -51,9 +61,9 @@ def _defect(task, photo, good):
 
 
 class Trained:
-    """What the input of a training says of itself, read once with it (``model_manifests._read_cohort``)."""
+    """What the input of a training says of itself, read once with it (``input_index``)."""
 
-    __slots__ = ("test", "learned", "parent", "earlier", "mark")
+    __slots__ = ("test", "learned", "parent", "earlier")
 
     def __init__(self, manifest):
         task, frozen, inherited = manifest.get("task"), manifest["state"], manifest.get("inheritedInputs") or {}
@@ -67,9 +77,8 @@ class Trained:
         # An input from before the learned photos were handed down names the earlier model, and all its photos without
         # their sides. Those stand in where the record of that model cannot be read any more.
         self.parent = None if "learned" in inherited else inherited.get("modelId") or advanced.get("warmStart")
-        self.earlier = packed([[hash(("file", sha)) for sha in inherited.get("hashes") or ()],
-                               [hash(("part", key)) for key in inherited.get("groups") or ()]])
-        self.mark = hash((tuple(self.test.items()), self.learned.tobytes()))
+        self.earlier = packed([[token("file", sha) for sha in inherited.get("hashes") or ()],
+                               [token("part", key) for key in inherited.get("groups") or ()]])
 
 
 class _Links:
@@ -102,15 +111,19 @@ class _Links:
 
 def _live(state):
     """The groups of the photos in the project, and what ties each photo."""
-    links, ties = _Links(), {}
-    for pid, photo in state["photos"].items():
-        ties[pid] = tokens(state, photo)
-        links.add(pid, ties[pid])
+    ties = {pid: tokens(state, photo) for pid, photo in state["photos"].items()}
     # A photo that left the project may have been read upright since. Its picture still ties it to the others.
+    seen = {number for row in ties.values() for number in row}
     for sha, pixel in ((state.get(UPRIGHT) or {}).get("hashes") or {}).items():
-        if hash(("file", sha)) not in links.seen:
+        if token("file", sha) not in seen:
             ties["file:" + sha] = _tokens(sha, pixel, None)
-            links.add("file:" + sha, ties["file:" + sha])
+    return _grouped(ties)
+
+
+def _grouped(ties):
+    links = _Links()
+    for name, own in ties.items():
+        links.add(name, own)
     groups = defaultdict(list)
     for name in {*links.parent, *links.parent.values()}:
         groups[links.root(name)].append(name)
@@ -174,63 +187,239 @@ def _entries(state, live, called_defect, trained, learned, kept):
     return entries
 
 
-def _called_defects(project, state, db):
-    """``ask(pid)``: is this photo of the project a defect today, by its label or by a recorded miss?"""
+def _called_defects(project, state, db, read=None):
+    """``ask(pid)``: is this photo of the project a defect today, by its label or by a recorded miss? ``read`` gives the
+    record of misses."""
     from . import missed_evidence
-    task, good, answers = project["task"], _good(project["task"], state), {}
-    misses = missed_evidence.load(project, state, db, stored=True)
+    task, good, answers, misses = project["task"], _good(project["task"], state), {}, []
+
+    def recorded(pid, photo):
+        if not misses:
+            misses.append(read() if read else missed_evidence.load(project, state, db, stored=True))
+        return bool(misses[0].records and misses[0].of(pid, photo))
 
     def ask(pid):
         if pid not in answers:
             photo = state["photos"].get(pid)
-            answers[pid] = bool(photo) and (_defect(task, photo, good) or bool(misses.records and misses.of(pid, photo)))
+            answers[pid] = bool(photo) and (_defect(task, photo, good) or recorded(pid, photo))
         return answers[pid]
     return ask
 
 
-def compare(project, state, digests, read, db=None):
-    """Keep in ``state`` what ``counted`` reads, for each training input in ``digests``. ``read(digest)`` gives its ``Trained``
-    or raises. An input that cannot be read is None: it speaks for nothing."""
-    from .errors import ApiV2Error
-    odd = (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError)
+ODD = (ApiV2Error, OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def handed_down(jobs, digest, read):
+    """What a model learned from, and the models before it: ``(record, ties of each, digests)``. A digest of None: that one
+    cannot be read, and what the later model wrote down of it stands in."""
+    first = trained = read(digest)
+    parts, chain, seen = [trained.learned], [digest], set()
+    while trained.parent and trained.parent not in seen:
+        seen.add(trained.parent)
+        try:
+            chain.append((jobs.get(trained.parent) or {})["manifestDigest"])
+            earlier = read(chain[-1])
+            parts.append(earlier.learned)
+        except ODD:
+            chain[len(seen):] = [None]
+            parts.append(trained.earlier)
+            break
+        trained = earlier
+    return first, parts, chain
+
+
+def _left(state, entries):
+    """The entries that hang on a photo which has left the project (``_entries``: ``kept``)."""
+    return [entry for entry in entries if any(pid not in state["photos"] for pid in entry["by"])]
+
+
+def _named(state, groups):
+    photos = state["photos"]
+    chosen = [pid for entry in groups if entry["out"] for pid in entry["photos"]]
+    if hasattr(photos, "load"):
+        photos.load(chosen)
+    return sorted(str(photo.get("name") or photo.get("file") or pid) for pid in chosen if (photo := photos.get(pid)))[:NAMED]
+
+
+def compare(project, state, digests, read, db=None, chains=None):
+    """Keep in ``state`` what ``counted`` reads, for each training input in ``digests``. ``read(digest)`` gives its record
+    (``input_index.Input``) or raises. An input that cannot be read is None: it speaks for nothing. ``chains`` is told which
+    records each answer rests on."""
     before = state.get(KEY) if isinstance(state.get(KEY), dict) else {}
     jobs = state.get("jobs") or {}
     live, called_defect, known, answers = None, None, {}, {}
-
-    def handed_down(trained):
-        parts, seen = [trained.learned], set()
-        while trained.parent and trained.parent not in seen:
-            seen.add(trained.parent)
-            try:
-                earlier = read((jobs.get(trained.parent) or {})["manifestDigest"])
-            except odd:
-                parts.append(trained.earlier)
-                break
-            trained = earlier
-            parts.append(trained.learned)
-        return parts
-
     for digest in sorted(digests):
         try:
-            trained = read(digest)
-            if not trained.test:
+            trained, learned, chain = handed_down(jobs, digest, read)
+            if chains is not None:
+                chains[digest] = chain
+            if not trained.tested:
                 answers[digest] = dict(groups=[], names=[])
                 continue
-            old = (before.get(digest) or {}).get("groups") or ()
-            kept = [entry for entry in old if any(pid not in state["photos"] for pid in entry["by"])]
-            learned = handed_down(trained)
-            key = trained.mark, tuple(hash(part.tobytes()) for part in learned), repr(kept)
+            kept = _left(state, (before.get(digest) or {}).get("groups") or ())
+            key = trained.evidence, tuple(hashlib.sha256(part).digest() for part in learned), repr(kept)
             if key not in known:
                 live = live or _live(state)
                 called_defect = called_defect or _called_defects(project, state, db)
                 known[key] = _entries(state, live, called_defect, trained, learned, kept)
-            groups = known[key]
-            out = sorted((str(photo.get("name") or photo.get("file") or pid) for entry in groups if entry["out"]
-                          for pid in entry["photos"] if (photo := state["photos"].get(pid))))
-            answers[digest] = dict(groups=groups, names=out[:NAMED])
-        except odd:
+            answers[digest] = dict(groups=known[key], names=_named(state, known[key]))
+        except ODD:
             answers[digest] = None
     state[KEY] = answers
+
+
+# ---------------------------------------------------------------- after a few photos changed
+
+REACH = 20_000   # Photos that hang together with the changed ones. Beyond it everything is compared anew.
+
+
+class Around:
+    """What the photos of the catalogue are tied to today, asked for a few photos or ties at a time."""
+
+    def __init__(self, state, db):
+        self.db, self.upright = db, (state.get(UPRIGHT) or {}).get("hashes") or {}
+        self._turned = None
+        self.ties, self._holders = {}, {}   # {name: its ties}, {tie: names}
+
+    def _rows(self, column, values):
+        import json
+        from .photo_pages import PIXELS
+        return self.db.execute(
+            f"SELECT id,digest,{PIXELS},json_extract(body,'$.groupKey') FROM photos WHERE {column} IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(values)),)).fetchall()
+
+    def _take(self, rows):
+        for pid, sha, pixel, part in rows:
+            self.ties[pid] = _names(sha, self.upright.get(sha) or pixel, part)
+
+    def look(self, names):
+        """Learn the ties of these names. A photo that is not in the project has none."""
+        new = [name for name in names if name not in self.ties]
+        self._take(self._rows("id", new))
+        for name in new:
+            self.ties.setdefault(name, None)
+
+    def holders(self, ties):
+        from .photo_pages import PIXELS
+        new = {tie for tie in ties if tie not in self._holders}
+        if self._turned is None:
+            self._turned = defaultdict(list)
+            for sha, pixel in self.upright.items():
+                self._turned[pixel].append(sha)
+        for sha in [sha for kind, pixel in list(new) if kind == "picture" for sha in self._turned.get(pixel, ())]:
+            if ("file", sha) not in self._holders:
+                new.add(("file", sha))
+        for tie in new:
+            self._holders[tie] = set()
+        for kind, column in (("file", "digest"), ("picture", PIXELS), ("part", "json_extract(body,'$.groupKey')")):
+            asked = {value for own, value in new if own == kind}
+            if asked:
+                rows = self._rows(column, asked)
+                self._take(rows)
+                for pid, *_ in rows:
+                    for tie in self.ties[pid]:
+                        if tie in new:
+                            self._holders[tie].add(pid)
+        for kind, sha in new:
+            if kind == "file" and not self._holders[kind, sha] and sha in self.upright:
+                name = "file:" + sha   # it left the project, and its picture still ties it to the others
+                self.ties[name] = _names(sha, self.upright[sha], None)
+                self._holders[kind, sha].add(name)
+        for tie in new:
+            if tie[0] == "picture":
+                for sha in self._turned.get(tie[1], ()):
+                    self._holders[tie].update(self._holders["file", sha])
+        return {name for tie in ties for name in self._holders[tie]}
+
+
+def _among(numbers, sorted_ones):
+    """Those of ``numbers`` that are in a table of ``packed``."""
+    at = np.searchsorted(sorted_ones, numbers)
+    inside = at < len(sorted_ones)
+    inside[inside] = sorted_ones[at[inside]] == numbers[inside]
+    return numbers[inside]
+
+
+class _Part:
+    """A few of the tested photos of a record."""
+
+    def __init__(self, trained, rows):
+        self.test = {trained.pid(at): trained.evidence_of(row) for row in sorted(rows)
+                     for at in (int(trained.tables["tested"][row]),)}
+
+
+def _reached(around, trained, entries, names, ties):
+    """Every photo that hangs together with ``names`` or ``ties``, in the project or in the record. None: too many."""
+    of = defaultdict(list)
+    for entry in entries:
+        for pid in entry["photos"]:
+            of[pid].append(entry)
+    reached, seen, new, open_ties = set(), set(), set(names), set(ties)
+    while new or open_ties:
+        reached |= new
+        if len(reached) > REACH:
+            return None
+        around.look(new)
+        places = trained.places(new)
+        for name in new:
+            open_ties.update(around.ties.get(name) or ())
+            if (row := places.get(name)) is not None:
+                open_ties.update(trained.ties_of(row, around.ties.get(name) or ()))
+        found = {pid for name in new for entry in of.get(name, ()) for pid in entry["photos"]}
+        open_ties -= seen
+        seen |= open_ties
+        found |= around.holders(open_ties)
+        found.update(trained.pid(int(trained.tables["tested"][row])) for row in trained.tied([token(*tie) for tie in open_ties]))
+        new, open_ties = found - reached, set()
+    return reached
+
+
+def follow(project, state, digest, read, before, around, called_defect, changed, ties):
+    """The answer for one record after the photos ``changed``: the groups that hang together with one of them, or with one
+    of ``ties`` (what tied a changed photo until now), are answered anew by ``_entries``, and the others stay. None: too much
+    hangs together."""
+    trained, learned, _ = handed_down(state.get("jobs") or {}, digest, read)
+    if not trained.tested:
+        return dict(groups=[], names=[])
+    old = before["groups"]
+    touched = [entry for entry in old if not changed.isdisjoint(entry["photos"]) or not changed.isdisjoint(entry["by"])]
+    names = {*changed, *(pid for entry in touched for pid in (*entry["photos"], *entry["by"]))}
+    reached = _reached(around, trained, old, names, ties)
+    if reached is None:
+        return None
+    rows = list(trained.places(reached).values())
+    own = [entry for entry in old if not reached.isdisjoint(entry["photos"])]
+    stay = [entry for entry in old if reached.isdisjoint(entry["photos"])]
+    new = []
+    if rows:
+        around.look({pid for entry in own for pid in entry["by"]})
+        there = dict(photos={name for name, tied in around.ties.items() if tied is not None and not name.startswith("file:")})
+        live = _grouped({name: tuple(token(*tie) for tie in around.ties[name])
+                         for name in reached if around.ties.get(name) is not None})
+        part = _Part(trained, rows)
+        numbers = np.unique(np.fromiter((number for own_ties in (*live[1].values(), *(row for row, _ in part.test.values()))
+                                         for number in own_ties), np.int64))
+        new = _entries(there, live, called_defect, part, [_among(numbers, tied) for tied in learned],
+                       _left(there, own))
+    if not own and not new:
+        return before
+    places = trained.places({pid for entry in (*stay, *new) for pid in entry["photos"]})
+    groups = sorted([*stay, *new], key=lambda entry: min(places[pid] for pid in entry["photos"]))
+    if not any(entry["out"] for entry in (*own, *new)):
+        return dict(groups=groups, names=before["names"])
+    return dict(groups=groups, names=_named(state, groups))
+
+
+def unsettled(photos, before, after):
+    """The photos whose groups ``compare`` may answer in another way next time, though no photo changes: a group that hangs on
+    a photo which has left the project is made from the answer before it (``_entries``: ``kept``). As soon as the same answer
+    comes out twice, it stays."""
+    key = lambda entry: (tuple(entry["photos"]), entry["out"], tuple(entry["by"]))
+    old, new = ({key(entry): entry for entry in (found or {}).get("groups") or ()} for found in (before, after))
+    other = [*(old[own] for own in old.keys() - new.keys()), *(new[own] for own in new.keys() - old.keys())]
+    if not any(pid not in photos for entry in other for pid in entry["by"]):
+        return []
+    return sorted({pid for entry in other for pid in entry["photos"]})
 
 
 def answer(state, entry):

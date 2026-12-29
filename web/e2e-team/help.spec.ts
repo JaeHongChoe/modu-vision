@@ -25,12 +25,15 @@ async function createProject(page: Page) {
   expect(status).toBe(201);
 }
 
-test('처음 로그인하면 역할별 세 줄 안내가 보이고, 닫으면 다시 보이지 않는다', async ({ page }) => {
+test('처음 로그인하면 역할별 안내가 한 줄로 보이고, 닫으면 다시 보이지 않는다', async ({
+  page,
+}) => {
   await login(page);
   await createProject(page);
   await page.reload();
   const guide = page.getByRole('region', { name: /^처음 오셨습니다 · 관리자 안내/ });
   await expect(guide).toBeVisible();
+  await guide.locator('summary').click();
   await expect(guide.getByRole('listitem')).toHaveCount(3);
   await expect(guide.getByRole('listitem').nth(1)).toHaveText(
     '관리 → 서버 폴더에서 검사할 폴더를 등록합니다. 장비가 사진을 한 장씩 보낼 때는 관리 → 라인 연동에서 라인 키를 발급합니다.',

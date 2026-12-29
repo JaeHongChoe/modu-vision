@@ -57,7 +57,8 @@ def found_misses(project, state, photos):
     comparison of a model called good, by the same reading as ``misses``. Asked only when a defect is about to lose its
     label, so it reads the results of every model; the input record of a result, which holds every photo of the project, only
     where the model may have called one of these photos good, and only once."""
-    slim = dict(state, labels=store.all_labels(dict(state, photos={**state["photos"], **photos})), photos=photos)
+    names = {*store.all_labels(state), *(photo["label"] for photo in photos.values() if photo.get("label"))}
+    slim = dict(state, labels=sorted(names, key=str.casefold), photos=photos)
     today, found = _Today(project, slim, only=set(photos)), {}
     if not today.answers.defective:
         return found

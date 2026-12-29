@@ -33,6 +33,8 @@ import {
   rasterToRgba,
   replay,
   sameAreas,
+  cloneRaster,
+  type MaskDrawing,
   type Raster,
 } from '../../domain/mask';
 import { segmentation as M } from '../../messages';
@@ -45,6 +47,7 @@ const DRAG_PX = 3;
 export interface MaskCanvasHandle {
   /** 저장하지 않은 획 (서버의 지금 마스크 위에 더한다) */
   strokes: () => MaskStroke[];
+  snapshot: () => MaskDrawing | undefined;
   /** 지금 화면에 칠해진 영역의 수 (저장하지 않은 획 포함) */
   areas: () => number;
   /** 진행 중인 획과 닫지 않은 도형은 아직 저장할 수 없다. */
@@ -452,6 +455,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     ref,
     () => ({
       strokes: () => strokesNow.current,
+      snapshot: () =>
+        work.current
+          ? { raster: cloneRaster(work.current), classes: paletteRef.current }
+          : undefined,
       areas: () => (work.current ? countAreas(work.current) : 0),
       drawing: () => brush.current !== null || draft.length > 0,
       undo,

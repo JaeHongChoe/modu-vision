@@ -726,6 +726,7 @@ export type CheckExample = {
 };
 
 export type CheckReport = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   runtime: "tensorrt" | "openvino";
@@ -846,6 +847,7 @@ export type Comparison = {
 };
 
 export type ComparisonResponse = {
+  idempotentReplay?: boolean | null;
   photos?: Array<ComparedPhoto> | null;
   comparability?: string | null;
   manifestDigests?: Array<string> | null;
@@ -1026,6 +1028,7 @@ export type DailyLoad = {
 };
 
 export type DataSnapshot = {
+  idempotentReplay?: boolean | null;
   id: string;
   name: string;
   note: string | null;
@@ -1144,6 +1147,7 @@ export type DecisionSearchPage = {
 };
 
 export type DecisionSummary = {
+  humanPasses?: PassViews;
   inspected: number;
   passed: number;
   failed: number;
@@ -1163,6 +1167,7 @@ export type DecisionSummary = {
 };
 
 export type DefectBookView = {
+  idempotentReplay?: boolean | null;
   version: number;
   updatedBy?: string | null;
   updatedAt?: string | null;
@@ -1231,6 +1236,7 @@ export type DesignationBlocker = {
 };
 
 export type DesignationEntry = {
+  viaAssistant?: boolean | null;
   candidateField?: FieldAssessment | null;
   training?: ClassificationTraining | null;
   classificationMode?: "sorting" | "inspection" | null;
@@ -1381,6 +1387,7 @@ export type DraftEngines = {
 };
 
 export type DraftJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   kind: "similar" | "examples";
   state: "running" | "done" | "stopped" | "failed";
@@ -1400,6 +1407,7 @@ export type DraftList = {
 };
 
 export type DraftPhoto = {
+  idempotentReplay?: boolean | null;
   photoId: string;
   file: string;
   width: number;
@@ -1416,6 +1424,7 @@ export type DraftRegion = {
 };
 
 export type DraftRun = {
+  idempotentReplay?: boolean | null;
   job: DraftJob | null;
   photos: Array<DraftPhoto>;
 };
@@ -1458,6 +1467,7 @@ export type DriftEvidence = {
 };
 
 export type DriftReport = {
+  generatedAt: string;
   timeZone: string;
   activeModelId: string | null;
   thresholds: Thresholds;
@@ -1670,6 +1680,7 @@ export type EvaluationOrientation = {
 };
 
 export type EvaluationPending = {
+  idempotentReplay?: boolean | null;
   id: string;
   projectId: string;
   kind: "comparison" | "reevaluation" | "results" | "sheet";
@@ -1701,6 +1712,7 @@ export type EvaluationSample = {
 };
 
 export type EvaluationSheet = {
+  idempotentReplay?: boolean | null;
   countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
@@ -1951,6 +1963,7 @@ export type FieldCandidate = {
 };
 
 export type FieldComparison = {
+  idempotentReplay?: boolean | null;
   activeModelId: string;
   candidateId: string;
   items: Array<FieldPrediction>;
@@ -2199,7 +2212,7 @@ export type HeldOutOutlook = {
 };
 
 export type HeldOutReplay = {
-  reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
+  reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
 };
@@ -2246,6 +2259,7 @@ export type HomeProject = {
   automaticRejectHeld?: boolean | null;
   passAuthority?: "verified" | "manager_release" | "unverified_pass" | null;
   passReason?: string | null;
+  trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   passCriterion?: PassCriterion | null;
   latestFieldNotice?: FieldNotice | { [key: string]: unknown } | null;
   latestInputNotice?: InputStoppedNotice | null;
@@ -2351,6 +2365,7 @@ export type InputStoppedNotice = {
 };
 
 export type InspectionCopy = {
+  idempotentReplay?: boolean | null;
   folder: string;
   snapshot: string;
   copied?: {
@@ -2366,6 +2381,7 @@ export type InspectionDevice = {
   message: string;
   fix?: string | null;
   gpuName?: string | null;
+  since?: string | null;
   checkedAt?: string | null;
 };
 
@@ -2489,7 +2505,7 @@ export type InspectionPhoto = {
   reasonCode?: string | null;
   reasonMessage?: string | null;
   rejectSample?: { [key: string]: unknown } | null;
-  passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "no_training_pass_cutoff" | null;
   processingError?: string | null;
   closureReason?: string | null;
   partCheck?: PartStatement | null;
@@ -2502,6 +2518,7 @@ export type InspectionPhoto = {
 };
 
 export type InspectionReceipt = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   displayName?: string | null;
@@ -2568,6 +2585,7 @@ export type InspectionStatus = {
   createdAt: string | null;
   folder: string | null;
   ownOutput?: string | null;
+  ownOutputMark?: string | null;
   uploadedCount: number | null;
   classes: Array<string>;
   policy?: { [key: string]: unknown } | null;
@@ -3511,6 +3529,7 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  idempotentReplay?: boolean | null;
   passThreshold?: number | null;
   failThreshold?: number | null;
   id: string;
@@ -3789,6 +3808,7 @@ export type ModelTiming = {
 };
 
 export type ModelTimingStatus = {
+  idempotentReplay?: boolean | null;
   recentInspections?: Array<InspectionTime>;
   modelId: string;
   timing: ModelTiming | null;
@@ -3811,6 +3831,7 @@ export type ModelUse = {
   rangeOnly: boolean;
   bound: string | null;
   wrongClasses: Array<string>;
+  noPassLine?: boolean;
 };
 
 export type ModelsResponse = {
@@ -3845,6 +3866,7 @@ export type NotDeliveredResult = {
 };
 
 export type OCRModelResults = {
+  idempotentReplay?: boolean | null;
   modelId: string;
   policyVersion: number;
   detector: "mobile" | "server";
@@ -3971,12 +3993,14 @@ export type OperationTrends = {
 
 export type OperationsStatus = {
   backgroundFailures?: Array<BackgroundFailure>;
+  trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
   watches: Array<InputSource>;
   lineKeys: Array<InputSource>;
+  afterUpgrade?: string | null;
   storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable">;
   copyQuestions?: Array<OpenQuestion>;
   backupScheduleRequired?: boolean;
@@ -4239,6 +4263,11 @@ export type PassProgress = {
 
 export type PassRecheck = {
   holdId: string;
+};
+
+export type PassViews = {
+  withoutEnlargement?: number;
+  unknownScale?: number;
 };
 
 export type PassesChanged = {
@@ -4898,6 +4927,7 @@ export type ProjectListResponse = {
 };
 
 export type ProjectResponse = {
+  idempotentReplay?: boolean | null;
   inspectionRefusal?: InspectionRefusal | null;
   unlinkedInspections?: number | null;
   blockedModelIds?: Array<string> | null;
@@ -5053,6 +5083,7 @@ export type ReaderRegion = {
 };
 
 export type ReaderResponse = {
+  idempotentReplay?: boolean | null;
   modelId: string;
   policyVersion: number;
   detector: "mobile" | "server";
@@ -5293,6 +5324,7 @@ export type RejectStop = {
 
 export type RemovalSummary = {
   name: string;
+  excluded: number;
   photos: number;
   models: number;
   holds: RejectHolds | null;
@@ -5317,6 +5349,7 @@ export type Reply = {
 };
 
 export type ReportStatus = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "accepted" | "running" | "completed" | "failed" | "interrupted";
   kind: "model" | "inspection" | "evaluation";
@@ -5810,6 +5843,7 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  afterUpgrade?: string | null;
   backup: BackupStatus;
   unavailableProjects?: number;
 };
@@ -6049,6 +6083,7 @@ export type SmartDecisionResult = {
 };
 
 export type SmartEmbeddingJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "running" | "done" | "stopped" | "failed";
   completed: number;
@@ -6056,6 +6091,7 @@ export type SmartEmbeddingJob = {
 };
 
 export type SmartProposal = {
+  idempotentReplay?: boolean | null;
   id: string;
   revision: number;
   digest: string;
@@ -6621,6 +6657,7 @@ export type UnseenPreview = {
 };
 
 export type UnseenReceipt = {
+  idempotentReplay?: boolean | null;
   revision: string;
 };
 
@@ -6732,6 +6769,7 @@ export type UpgradeOverride = {
 };
 
 export type UpgradeReadiness = {
+  idempotentReplay?: boolean | null;
   checkout: boolean;
   folder: string;
   dataFolder: string;
@@ -7343,6 +7381,7 @@ export interface Operations {
       expectedPhotos?: number | null;
       expectedModels?: number | null;
       expectedHolds?: string | null;
+      expectedExcluded?: number | null;
     };
     responses: {
       "200": ProjectDeleted;
@@ -8093,9 +8132,12 @@ export interface Operations {
       modelId?: string | null;
       limit?: number;
       offset?: number;
+      idempotencyKey?: string | null;
     };
     responses: {
-      "200": InspectionList;
+      "200": InspectionList | {
+      [key: string]: Array<InspectionReceipt>;
+    };
       "422": HTTPValidationError;
     };
   };
@@ -9684,6 +9726,7 @@ export interface Operations {
     };
     responses: {
       "200": PhotoCountResponse;
+      "204": void;
       "422": HTTPValidationError;
     };
   };

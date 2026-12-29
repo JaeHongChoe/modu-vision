@@ -33,16 +33,16 @@ const FIELD_REASONS = new Set([
  * - 처음부터 학습(scratch_initialization)과 약한 위치(insufficient_localization)는 다시 학습이다.
  * - 현장 근거 부족(miss_bound_exceeded 등)과 표본 기한 초과는 모든 작업에서 검사 결과 확인이다.
  *   자동 합격은 합격선을 고정한 뒤 현장에서 확인한 불량으로만 열리고, 다시 학습하면 근거가 0에서 다시 시작한다.
- * - 합격선이 없는 모델(no_training_pass_cutoff)은 사진을 더 넣어도 열리지 않는다. 다시 학습해 열 수 있다고 서버가
+ * - 합격선이 없는 모델은 사진을 더 넣는 것만으로는 열리지 않는다. 다시 학습해 열 수 있다고 서버가
  *   알린 때만(passLine.retrain) 다시 학습이고, 그 밖에는 주 단추를 두지 않는다.
  * - 사진이 원인인 사유만 불량 사진 추가다. 그 밖(입력 확인 불가 등)은 주 단추를 두지 않는다.
- *   합격 기준을 정하지 못하는 모델(trained_from_nothing 등)도 사진으로 바뀌지 않으므로 여기에 든다.
  */
 export function holdAction(
   reason: string | null | undefined,
   passLine?: PassEvidence['passLine'],
 ): HoldAction {
-  if (reason === 'no_training_pass_cutoff') return passLine?.retrain ? 'retrain' : 'none';
+  if (reason === 'no_training_pass_cutoff' || neverOpens(reason))
+    return passLine?.retrain ? 'retrain' : 'none';
   if (reason === 'unmeasured_pass_miss') return 'miss';
   if (reason === 'label_added_after_training') return 'retrain';
   if (reason === 'normal_label_changed') return 'role';

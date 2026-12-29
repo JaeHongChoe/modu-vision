@@ -87,7 +87,7 @@ CLOSED_BECAUSE = {
     "no_training_pass_cutoff": "이 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
     "trained_from_nothing": "사전 학습 파일 없이 만든 모델이라 합격선이 없으며, 어떤 사진도 합격 후보가 되지 않습니다.",
     "model_without_pass_cutoff": "합격선을 정하지 않는 종류의 모델이라 어떤 사진도 합격 후보가 되지 않습니다.",
-    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격선을 정하지 않으므로 어떤 사진도 합격 후보가 되지 않습니다.",
+    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
     "label_added_after_training": "학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.",
     "normal_label_changed": "학습할 때와 양품 이름표가 달라 이 모델의 합격선을 쓸 수 없습니다.",
     "independent_defect_missed": "시험 사진의 불량을 합격 후보로 보았습니다.",

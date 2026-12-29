@@ -35,7 +35,7 @@ HELD_REASONS = {
     "no_training_pass_cutoff": "학습 사진만으로 판정 기준을 정할 수 없습니다.",
     "trained_from_nothing": "사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못합니다.",
     "model_without_pass_cutoff": "합격 기준을 정하지 않는 종류의 모델입니다.",
-    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않습니다.",
+    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없습니다.",
     "confirmed_pass_miss": "합격 후보에서 불량을 확인했습니다. 해당 검사 조건의 놓침 상한이 목표를 넘습니다.",
     "unmeasured_pass_miss": "통계에서 제외된 합격 후보에서 불량을 확인해 자동 합격을 보류했습니다.",
     "overdue_audit": "확인 기한을 넘긴 무작위 표본이 남아 있습니다.",
@@ -57,6 +57,7 @@ CUTOFF_REMEDY = {
 }
 FILE_FIRST = "서버에 이 모델의 사전 학습 파일이 없으므로 관리자가 먼저 설치해야 합니다."
 LEARNED = "학습 사진 방향"
+CALLED_GOOD = "모델이 양품으로 보았으나 사람이 불합격으로 확정"
 MODEL_CHART = "정답별 운영 판정 구성 · 표본 확인 전"
 MODEL_DECISION = "운영 판정 (표본 확인 전)"
 MODEL_SCOPE = "현장에서 표본으로 확인하는 합격·불합격 후보는 재검 수에 포함하지 않습니다."
@@ -166,6 +167,10 @@ class Cover:
     deleted: bool = False
     evaluation: bool = False
 
+    @property
+    def signable(self):
+        return not (self.trial or self.deleted)
+
     def rows(self):
         """The same page as label/value rows for the spreadsheet's first sheet."""
         rows = [["문서", self.title], ["문서 번호", self.document], ["생성 시각", self.generated]]
@@ -182,7 +187,7 @@ class Cover:
                     description += " (확인 수 / 필요 수)"
                 rows.append([f"{chart.title} · {bar.label}", description or "기록 없음"])
         rows += [["주의", note] for note in self.notes]
-        if not self.trial:
+        if self.signable:
             rows += [[f"{role} (성명·서명·일자)", None] for role in ("작성", "검토", "승인")]
         return rows
 
@@ -303,11 +308,9 @@ def html(cover):
     if cover.evaluation:
         basis_title = "확대 판단"
         sign_note = "‘확대 가능’은 정한 기준을 충족했다는 뜻이며 불량을 한 건도 놓치지 않는다는 보증이 아닙니다."
-    if cover.deleted:
-        sign_note = "모델 번호와 삭제 시각을 대조하십시오. 삭제한 모델의 평가 기록을 출하 판정에 쓰지 마십시오."
     signers = "".join(f'<tr><th scope="row">{role}</th><td></td><td></td><td></td><td></td></tr>'
                       for role in ("작성", "검토", "승인"))
-    signature = '' if cover.trial else (
+    signature = '' if not cover.signable else (
         '<section class="sign" aria-labelledby="sign-title"><h2 id="sign-title">확인 및 승인</h2>'
         '<table class="sign-table"><thead><tr><th scope="col">구분</th><th scope="col">소속</th>'
         '<th scope="col">성명</th><th scope="col">서명</th><th scope="col">일자</th></tr></thead>'
@@ -315,7 +318,9 @@ def html(cover):
         '<p class="sign-note">서명자는 위 수치가 같은 문서 번호의 상세 기록과 일치함을 확인합니다. '
         f'{sign_note}</p></section>'
     )
-    summary = '요약' if cover.trial else '서명용 요약'
+    if cover.deleted:
+        signature = '<p class="sign-note">모델 번호와 삭제 시각을 대조하십시오. 삭제한 모델의 평가 기록을 출하 판정에 쓰지 마십시오.</p>'
+    summary = '서명용 요약' if cover.signable else '요약'
     return (
         '<p class="screen-note">인쇄(Ctrl+P, macOS는 ⌘P)에서 A4와 ‘PDF로 저장’을 고르십시오. '
         f'첫 쪽은 {summary}, 다음 쪽부터 상세 기록입니다.</p>'
@@ -501,6 +506,10 @@ def thresholds(policy, task=None):
         bad = rule_limit(defect, "이상", percent=True) if valid_score(defect) else None
         if not good and not bad:
             return "확신도 기준 기록 없음"
+        if policy.get("noPassLine") or isinstance(policy.get("noCutoffReason"), str):
+            good = "합격선 없음 · 모델이 양품으로 본 사진은 모두 재검"
+            return " · ".join([good, f"불량 확신도 {bad} 이상은 불합격 후보, 그 미만은 재검" if bad else "불량 기준 기록 없음",
+                               *(["자동 불합격 중지 · 불합격 후보도 재검"] if policy.get("automaticRejectHeld") else [])])
         parts = [f"양품 확신도 {good} 이상은 합격 후보" if good else "양품 기준 기록 없음",
                  f"불량 확신도 {bad} 이상은 불합격 후보" if bad else "불량 기준 기록 없음"]
         if good and bad:
@@ -946,9 +955,10 @@ def evaluated_photos(result, rows):
 
 
 def model_cover(*, project, model_id, entry, result, rows, policy, policy_known, sources, generated, document,
-                person, zone, current, title, learned=None):
-    """``learned``: why this model passes nothing whatever its figures are, when its training photos are the reason."""
-    total = len(rows)
+                person, zone, current, title, learned=None, evaluated=None):
+    """``learned``: why this model passes nothing whatever its figures are, when its training photos are the reason.
+    ``evaluated``: the photos behind the figures where their ``rows`` are not given."""
+    total = len(rows) if evaluated is None else evaluated
     defects = [r for r in rows if r.get("defective") is True]
     goods = [r for r in rows if r.get("defective") is False]
     review = sum(r["verdict"] == "REVIEW" for r in rows)
@@ -974,7 +984,8 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     elif facts:
         missed_value = f"{facts['missed']:,}장"
         missed_note = (f"{SPLIT_NAMES.get(facts.get('split'), '평가')} 불량 사진 {facts['defects']:,}장 중 · "
-                       + ("저장 평가 기준 · 보류 전" if "savedNormalLabel" in policy
+                       + ("모델이 양품으로 본 사진 · 합격선 없음" if policy.get("noPassLine") else
+                          "저장 평가 기준 · 보류 전" if "savedNormalLabel" in policy
                           else "자동 합격 보류 전 판정"))
         missed_tone = "fail" if facts["missed"] else "pass"
     else:
@@ -1177,7 +1188,14 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     opposing = opposing_passes(photos)
     if not spec.get("trial"):
         held = sum(bool(p.get("heldMiss")) for p in photos)
-        facts.append(["합격 보류", f"모델 판단대로였다면 놓쳤을 불량 {held:,}장"])
+        # What the table of the kinds shows as the good label turned to a reject. A signing person reads it here.
+        called = sum(bool(p.get("calledGood")) for p in photos)
+        without = isinstance(policy.get("noCutoffReason"), str)
+        text = (f"합격선이 없는 모델이어서 합격 후보를 내지 않았습니다. {CALLED_GOOD} {called:,}장" if without else
+                f"모델 판단대로였다면 놓쳤을 불량 {held:,}장")
+        if called != held and not without:
+            text += f" · {CALLED_GOOD} {called:,}장. 수가 다른 것은 합격 후보 기준에 못 미쳐 재검으로 보낸 사진과 표본 확인 때문입니다."
+        facts.append(["합격 보류", text])
     if opposing:
         facts.append(["모델 판단과 다르게 합격", "사진 번호 " + ", ".join(map(str, opposing[:12]))
                       + (" 외 · 전체 번호는 ‘모델 판단과 다르게 합격한 사진’에서 확인하십시오." if len(opposing) > 12 else "")])
@@ -1208,6 +1226,8 @@ def inspection_cover(*, project, spec, entry, photos, reviewers, started, ended,
     basis.append(["저장 평가", stored_line(criterion, counted=not closed)])
     if closed:
         basis.append(["보류 사유", closed])
+    elif policy.get("noCutoffReason") == "no_training_pass_cutoff":
+        basis.append(["보류 사유", HELD_REASONS["no_training_pass_cutoff"]])
     elif policy.get("verified") is not None or policy.get("fieldReason"):
         basis.append(["현장 확인", "불량을 놓치는 비율 목표 충족" if policy.get("verified") else
                       (held_reason(policy.get("fieldReason"), policy.get("reentryEvidence")) or "불량을 놓치는 비율 목표 미충족")])

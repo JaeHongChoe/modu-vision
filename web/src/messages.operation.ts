@@ -9,7 +9,12 @@ import type { FieldAssessment, LaterResults } from './api/generated';
 import { particle } from './domain/josa';
 import { formatDateTime, formatShortId } from './domain/format';
 import { num } from './domain/num';
-import { designatedModel, modelFiles, modelFilesNotice, type OperatingModel } from './messages.designated';
+import {
+  designatedModel,
+  modelFiles,
+  modelFilesNotice,
+  type OperatingModel,
+} from './messages.designated';
 import { classReview } from './messages.routing';
 
 const facts = (f: ValidationFacts) =>
@@ -173,8 +178,10 @@ export const operation = {
     wrongGood: '확신도가 낮아 재검으로 보낸 오분류도 지정 사유를 적어야 합니다.',
     wrongGoodCount: classReview.count,
     /** 서버의 지정 거절 문장(designation.held_out_sentence)과 같은 문장 */
-    heldOutNotRecomputed: (rows: number, unmatched: number) =>
-      `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
+    heldOutNotRecomputed: (rows: number, unmatched: number, reason?: string) =>
+      reason === 'manifest_mismatch'
+        ? '저장된 시험 사진 번호가 학습 기록과 일치하는지 확인할 수 없습니다. 다시 평가하십시오.'
+        : `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
     unreadTitle: '저장된 평가 결과를 읽을 수 없습니다',
     /** 서버의 문장(designation.UNREAD_RESULTS)과 같은 문장 */
     unreadBody: '저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
@@ -354,11 +361,11 @@ export const operation = {
 /** 운영 영역: 지정한 운영 모델로 날마다 검사하고 사람이 확인하는 곳. 네 묶음은 현황 · 검사 · 모델 · 기록. */
 export const area = {
   title: '운영',
-  eyebrow: (name: string) => `운영 · ${name}`,
+  eyebrow: (name: string) => `${name} · 운영`,
   tabsLabel: '운영 묶음',
   tabs: { overview: '현황', inspect: '검사', model: '모델', records: '기록' },
-  back: '← 운영 현황',
-  backModel: '← 운영 모델',
+  back: '운영 현황',
+  backModel: '운영 모델',
 } as const;
 
 const ko = (n: number) => n.toLocaleString('ko-KR');
@@ -1378,6 +1385,9 @@ export const overview = {
   },
   today: {
     title: '오늘 검사',
+    humanPasses: '사람이 준 합격',
+    withoutEnlargement: '확대 없이 합격',
+    unknownScale: '필요한 배율을 알 수 없음',
     zone: (zone: string, legacy: boolean) =>
       legacy ? `이전 서버 · 브라우저 시간대 ${zone}` : `현장 시간대 ${zone}`,
     since: (day: string, zone: string, legacy: boolean) =>

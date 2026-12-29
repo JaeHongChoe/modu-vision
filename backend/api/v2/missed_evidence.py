@@ -630,7 +630,11 @@ def start_reading(app):
                 _late.pop(key, None)  # What is left is read with the next reading of the record (``load``).
 
     thread = threading.Thread(target=run, name="MissedDefects", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError:
+        _late.clear()  # As after a failed read, load must finish the work on demand.
+        raise
     decision_records.background(app, thread)
     return thread
 

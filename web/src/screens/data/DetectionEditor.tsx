@@ -1,4 +1,6 @@
 import { arrangeCaptions } from './arrangeCaptions';
+import { useBoxOffer } from './useBoxRecovery';
+import { boxRecovery as BR } from '../../messages.editor';
 import { shortLabel } from '../../domain/exchange';
 import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { PhotoEvaluationNote } from '../train/StartChecks';
@@ -250,7 +252,13 @@ export function DetectionEditor({
     rules: confirmRules,
     stagePx: stageSize.read,
   });
-  const boxes = photo ? edits.boxesOf(photo.id) : [];
+  const offer = useBoxOffer(
+    projectId,
+    photo,
+    photo && annotations[photo.id],
+    !!photo && edits.hasChanges(photo.id),
+  );
+  const boxes = offer?.boxes ?? (photo ? edits.boxesOf(photo.id) : []);
   // 이 사진의 불량 표시를 지우는 요청을 맡았으면 지울 표시로 확대하고 윤곽을 표시 바깥에 그린다.
   const removed = useRemovedMarks(
     photo?.id,
@@ -319,7 +327,7 @@ export function DetectionEditor({
     (!photo?.inputIssue && !assisting && !image.ready);
   const missingReview = hasPrelabel && (!review.view || review.query.isError);
   const unavailable = !!photo?.inputIssue || busy || hideBoxes || (!assisting && missingReview);
-  const stageLocked = unavailable || separateDrafts || removed.locked;
+  const stageLocked = unavailable || separateDrafts || removed.locked || !!offer;
   const editingProposal = Boolean(review.editBox);
   /** 그리지 못하는 다른 까닭이 있다. 여기서 따로 말하지 않는다. */
   const saidElsewhere = Boolean(
@@ -361,7 +369,15 @@ export function DetectionEditor({
     if (cause === 'editing' || cause === 'failed') toast(L.foldedDrag[cause]);
     else drawnEarly.tell(positionOf(dataset, cur), cause);
   });
-  useHoldEditor(edits.pending || editingProposal || assistBusy || review.busy);
+  useHoldEditor(
+    edits.pending ||
+      editingProposal ||
+      assistBusy ||
+      review.busy ||
+      !!draft ||
+      !!addedBox ||
+      !!offer,
+  );
   useClaimedPhoto(photo?.id, {
     shown: image.ready,
     unsaved: edits.pending || editingProposal,
@@ -999,6 +1015,28 @@ export function DetectionEditor({
   return (
     <>
       <BoxExitGuard edits={edits} />
+      {offer && (
+        <div className="mask-recovery" role="alert">
+          <p>{offer.changed ? BR.changed : offer.boxes ? BR.preview : BR.title}</p>
+          <div className="row">
+            {offer.canSave && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={unavailable || separateDrafts || removed.locked}
+                onClick={() =>
+                  offer.boxes ? edits.restore(photo.id, offer.boxes, offer.copy) : offer.show()
+                }
+              >
+                {offer.boxes ? BR.save : BR.restore}
+              </Button>
+            )}
+            <Button size="sm" onClick={() => void offer.discard()}>
+              {BR.discard}
+            </Button>
+          </div>
+        </div>
+      )}
       <EditorFile target={fileSlot} file={photo.file} />
       <div className="det" ref={fit} data-strip={panels.strip} data-side={panels.side}>
         {panels.strip === 'closed' ? (

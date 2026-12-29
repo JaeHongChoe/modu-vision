@@ -38,7 +38,8 @@ SIZE = Value(Annotated[list[POSITIVE], Field(min_length=2, max_length=2)])
 NAMES = Value(list[NAME.form])
 CHANNELS = Value(Annotated[list[float], Field(min_length=3, max_length=3)])
 GATE = Record({}, dict(cutoff=SHARE, normalClass=NAME), dict(
-    trainingDefectGroups=COUNT, allowedTrainingMisses=COUNT, trainingMissTarget=SHARE, cutoffMethod=TEXT))
+    trainingDefectGroups=COUNT, allowedTrainingMisses=COUNT, trainingMissTarget=SHARE, cutoffMethod=TEXT,
+    shortLabels=NAMES))
 CONTRACT = Record(dict(classes=NAMES, model=NAME, inputSize=Value(POSITIVE)), dict(tileSize=COUNT, tileOverlap=COUNT))
 FORM = Record({}, dict(tileSize=COUNT, tileOverlap=COUNT, pretrained_source=TEXT,
                        synthesisCounts=OBJECT, enhancement=OBJECT, training_provenance=OBJECT,

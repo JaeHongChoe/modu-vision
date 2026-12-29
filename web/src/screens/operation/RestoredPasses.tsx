@@ -43,9 +43,7 @@ export function RestoredPasses({
     <div className="warn" role="group" aria-label={M.restoredPasses.title}>
       {!compact && <b>{M.restoredPasses.title}</b>}
       <p>{held.message}</p>
-      <ul aria-label={M.restoredPasses.listLabel}>
-        {held.items.slice(0, 5).map(row)}
-      </ul>
+      <ul aria-label={M.restoredPasses.listLabel}>{held.items.slice(0, 5).map(row)}</ul>
       {remaining.length > 0 && (
         <details>
           <summary>{M.restoredPasses.expand(remaining.length)}</summary>

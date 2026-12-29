@@ -10,12 +10,12 @@ import {
   type ModelListItem,
 } from '../../api';
 import { Button } from '../../components/Button';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { ErrorBlock, PageState } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { numberedModelTitle } from '../../domain/modelNames';
 import { unreportedTestCount, usableModel } from '../../domain/training';
 import { operation as O } from '../../messages.operation';
-import { result as M, server, train, training } from '../../messages';
+import { app, result as M, server, train, training } from '../../messages';
 import { DesignateDialog } from '../operation/DesignateDialog';
 import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { AnomalyReview } from './AnomalyReview';
@@ -64,8 +64,14 @@ function Designate({
 export function NamedResult({ projectId, modelId }: { projectId: string; modelId: string }) {
   const project = useProject(projectId, { watchModels: true });
   if (project.isError)
-    return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
-  if (!project.data) return <LoadingBlock text={M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        error={project.error.message}
+        onRetry={() => void project.refetch()}
+      />
+    );
+  if (!project.data) return <PageState title={app.steps.result} text={M.loading} />;
   return <Stored project={project.data} modelId={modelId} />;
 }
 
@@ -113,7 +119,13 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
     (models.isFetching && !models.isFetchedAfterMount) ||
     results.isPending
   )
-    return <LoadingBlock text={checking ? M.checking : M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        project={project.name}
+        text={checking ? M.checking : M.loading}
+      />
+    );
   const empty = data?.tally?.total === 0;
   const partial = !!data?.unreadResults?.includes('training');
   const failed = error || !data || item?.filesUnreadable || !item || models.isError;

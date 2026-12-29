@@ -347,7 +347,7 @@ def current_evaluation(project, model_id, entry, state=None, *, present=None, ch
                 if change is not None:
                     change.update(difference, evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat())
                 return None
-            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "falseRejects",
+            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "modelReview", "falseRejects",
                       "missedLocations", "misclassifiedDefects")
             return dict(id=item["id"], evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat(),
                         evaluated=item["evaluated"], originalTotal=item["originalTotal"],

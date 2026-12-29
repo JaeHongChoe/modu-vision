@@ -173,7 +173,10 @@ def _classification(project, model_id, entry, state, photos):
         return None, "no_validation_scores"
     rows = [tuple(row) for row in rows]
     gate = "passGate" in model.metadata
-    current = float(facts["effectiveThreshold"])
+    # A model without a pass line is shown at its ordinary decision. The 1 that stands in for its line passes nothing and
+    # would say that no defect was missed.
+    no_line = bool(facts.get("noPassLine"))
+    current = float(facts["ordinaryThreshold"] if no_line else facts["effectiveThreshold"])
     fine = []
     if gate:
         # A project may save a cutoff stricter than the training cutoff (classification_gate.stricter_cutoff);
@@ -196,6 +199,8 @@ def _classification(project, model_id, entry, state, photos):
     held_out = test_rows(entry, model.metadata["classes"])
 
     def at(threshold, held, scores=rows):
+        if no_line and threshold == current and not held:
+            return verdict.called_good_counts(scores, normal, threshold, fixed_defect)
         if gate:
             return verdict.validation_counts(scores, normal, threshold, fixed_defect, held)
         defect = current_defect if threshold == current else threshold

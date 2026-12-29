@@ -21,7 +21,7 @@ import time
 from types import SimpleNamespace
 from urllib.parse import quote
 
-from backend import folder_grants, restore_notices, site_time
+from backend import data_names, folder_grants, restore_notices, site_time
 from backend.restore_notices import _decision_stores, _mark_restored as _mark_restored, _tell_again as _tell_again
 from backend.key_material import private_key as _private_key
 from backend.kept_line_photos import DIGEST as LINE_PHOTO, FOLDERS as LINE_FOLDERS
@@ -186,12 +186,13 @@ def read_backup_metadata(root, name):
     folder = root / "backups"
     path = folder / name
     try:
-        if folder.is_symlink() or path.is_symlink():
-            raise OSError("백업 기록으로 연결된 파일은 읽을 수 없습니다.")
+        for item in folder, path:
+            if item.is_symlink():
+                raise data_names.foreign(item, data_names.LINK)
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
             raise ValueError("백업 기록 파일을 읽을 수 없습니다.")
-        with path.open("rb") as stream:
+        with data_names.opened(root, Path("backups") / name) as stream:
             value = json.load(stream)
     except FileNotFoundError:
         return None
@@ -1342,7 +1343,7 @@ def _begin_staging(root, archive):
             if _backup_stage(stale.name, prefix) and not stale.is_symlink() and stale.is_file():
                 stale.unlink(missing_ok=True)
     attempt = os.urandom(16).hex()
-    write_json(receipt, {"attempt": attempt}, durable=True)
+    data_names.write_json(root, Path("backups") / receipt.name, {"attempt": attempt})
     return f".backup-{attempt}-", receipt
 
 
@@ -1599,7 +1600,7 @@ def backup(root, archive, kind="manual", *, started=None, requested_by=None):
     )
     if requested_by:
         record["requestedBy"] = requested_by
-    write_json(_backup_folder(root) / BACKUP_STATUS, record, durable=True)
+    data_names.write_json(root, Path(_backup_folder(root).name) / BACKUP_STATUS, record)
     record_backup(root, record)
     if outside:
         print(f"재확인 필요 · 사전 학습 가중치 폴더 {outside} 항목은 데이터 폴더 밖에 있어 백업에 포함하지 않았습니다. "
@@ -1676,7 +1677,8 @@ def record_backup(root, record):
                 raise ValueError("백업 기록 목록이 아닙니다.")
         except (ValueError, RecursionError):
             # Keep the original bytes for the administrator and report the discontinuity.
-            os.link(path, folder / f"history-unreadable-{time.time_ns()}.json", follow_symlinks=False)
+            os.link(path.name, f"history-unreadable-{time.time_ns()}.json", src_dir_fd=fd, dst_dir_fd=fd,
+                    follow_symlinks=False)
             record = dict(record, historyGap=True)
             history = []
         if record["result"] != "unconfirmed" and record.get("startedAt"):
@@ -1687,7 +1689,7 @@ def record_backup(root, record):
                         record = dict(record, historyGap=True)
                     del history[index]
                     break
-        write_json(path, [record, *history][:BACKUP_HISTORY_LIMIT], durable=True)
+        data_names.write_json(root, Path(folder.name) / path.name, [record, *history][:BACKUP_HISTORY_LIMIT])
     finally:
         os.close(fd)
 
@@ -1783,7 +1785,7 @@ def _record_restore(root, archive_sha256, actual, model_files_checked=None, rese
                    newerThanServer=newer, access=restored_access.for_receipt(access),
                    modelFiles=model_files_checked, photosVerified=photos_verified,
                    resetItems=reset_items, warnings=warnings, **counts)
-    write_json(_backup_folder(root) / RESTORE_STATUS, receipt, durable=True)
+    data_names.write_json(root, Path(_backup_folder(root).name) / RESTORE_STATUS, receipt)
 
 
 def human_size(size):
@@ -2237,6 +2239,7 @@ def main():
             ready_to_back_up(root)
         elif args.action == "migrate":
             with data_lock(root):
+                data_names.look_over(root, leave=SKIP | {name.name for name in root.iterdir() if beside_the_data(name.name)})
                 migrate(root, old_root(root))
         else:
             if not args.archive:

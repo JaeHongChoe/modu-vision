@@ -720,8 +720,6 @@ def test_the_design_never_advises_to_confirm_folder_defects_for_automatic_pass()
     assert "폴더 검사와 실시간 검사의" not in text
 
 
-@pytest.mark.xfail(strict=True, reason="routing_forecast.forecast shows the validation defects of a model without a pass "
-                                       "line as confirmed field evidence (design-recheck-guidance-2026-12-22.md, G4)")
 def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch):
     applied = {"automaticPassSuspended": True}
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, [], False))

@@ -95,6 +95,7 @@ export function fieldNotice(raw: unknown): FieldNotice | null {
   const rowId = typeof n.rowId === 'number' ? String(n.rowId) : str(n.rowId);
   const line = str(n.lineDecisionId);
   const defects = num(gate?.independentDefects);
+  const misses = num(gate?.independentMisses);
   return {
     kind,
     missSource:
@@ -112,10 +113,7 @@ export function fieldNotice(raw: unknown): FieldNotice | null {
             ? null
             : photoOfDecision(decisionId),
     linePhotoUrl: line ? str(n.linePhotoUrl) : null,
-    basis:
-      kind === 'opened' && defects !== null
-        ? { defects, misses: num(gate?.independentMisses) ?? 0 }
-        : null,
+    basis: kind === 'opened' && defects !== null && misses !== null ? { defects, misses } : null,
     key: [type, decisionId ?? '', time ?? ''].join('|'),
   };
 }

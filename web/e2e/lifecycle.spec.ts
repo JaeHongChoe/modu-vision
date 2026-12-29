@@ -59,7 +59,7 @@ test('검사 보관과 삭제: 보관한 뒤에야 삭제할 수 있다', async 
   await expect(page.locator('.run-fold')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /확인 시작|보고서|복사/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /결과 파일/ })).toHaveCount(0);
-  await page.getByRole('link', { name: '← 검사 목록', exact: true }).click();
+  await page.getByRole('link', { name: '검사 목록', exact: true }).click();
   await expect(page.getByRole('heading', { name: '검사 기록' })).toBeVisible();
 });
 

@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
 import type { EvaluationSheetsApi } from './evaluationSheets';
@@ -395,7 +396,9 @@ export interface PhotoProgress {
   restarted?: boolean;
 }
 
-export type Dataset = ClassificationDataset | DetectionDataset | SegmentationDataset;
+export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDataset) & {
+  photoRevision?: string;
+};
 
 /** 검출·분할 사진 한 쪽과 그다음 쪽의 커서 (마지막 쪽이면 null) */
 export interface DatasetPage {
@@ -1021,6 +1024,7 @@ export interface EvaluationApi {
     modelId: string,
     onWait?: (stage: EvaluationStage) => void,
     expectedRegionRevision?: number,
+    key?: string,
   ): Promise<Reevaluation>;
 }
 
@@ -1109,7 +1113,7 @@ export interface Api {
     first: (projects: ProjectSummary[]) => void;
   }): Promise<ProjectSummary[]>;
   getSampleInfo(): Promise<SampleInfo>;
-  createProject(input: CreateProjectInput): Promise<Project>;
+  createProject(input: CreateProjectInput, key?: string): Promise<Project>;
   createSampleProject(): Promise<Project>;
   getProject(id: string): Promise<Project>;
   /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
@@ -1132,6 +1136,7 @@ export interface Api {
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 
+  getPhotoRevision?(projectId: string): Promise<string | null>;
   getDataset(projectId: string, targetPhoto?: string): Promise<Dataset>;
   /** 읽기 전용 목록과 검사 영역에서는 사진 전체를 등록 순서로 넘긴다. */
   getPhotoPage?(
@@ -1185,7 +1190,7 @@ export interface Api {
   getTrainingPlan(projectId: string, speed: Speed): Promise<TrainingPlan>;
   /** 사람이 시작한 학습의 기록 (최근 것부터). 서버가 주지 않으면 없다 */
   getTrainingHistory?(projectId: string, limit?: number, before?: string): Promise<TrainingRun[]>;
-  startTraining(projectId: string, options: TrainingOptions): Promise<TrainingJob>;
+  startTraining(projectId: string, options: TrainingOptions, key?: string): Promise<TrainingJob>;
   getTrainingJob(jobId: string): Promise<TrainingJob>;
   watchTrainingJob(
     jobId: string,
@@ -1351,6 +1356,7 @@ export interface Api {
     projectId: string,
     source: InspectionSource,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
   listInspections(
     projectId: string,
@@ -1397,7 +1403,7 @@ export interface Api {
     reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
-  /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
+  /** 기록한 확정을 되돌린다 (자동 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,
     runId: string,

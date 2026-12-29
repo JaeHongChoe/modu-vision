@@ -125,11 +125,10 @@ def test_the_screens_before_a_training_say_when_the_default_cannot_get_a_pass_li
     monkeypatch.setattr(training_options, "starts_from_file", lambda model: model == "efficientnet_b0")
     notice, comparison = shown()
     assert FINE_TUNED in notice and FAST in notice and comparison is None
-    # A third label leaves no kind with a pass line.
+    # A third label changes nothing: the fast classifier gets its line against every kind of defect.
     with store.transaction(project) as state:
         state["labels"] = [*state.get("labels", []), "SCRATCH"]
-    notice, comparison = shown()
-    assert "이름표가 3개 이상이어서" in notice and FAST not in notice and comparison is None
+    assert shown()[0] and FAST in shown()[0]
     monkeypatch.setattr(training_options, "frozen_available", lambda: False)
     with store.transaction(project) as state:
         state["labels"] = []
@@ -148,16 +147,16 @@ def test_the_advice_for_a_missing_pass_line_names_its_cause_and_never_more_defec
     from backend.api.v2 import report_cover
 
     monkeypatch.setattr(training_options, "frozen_available", lambda: True)
-    works, none, fast = held("efficientnet_b0"), held("efficientnet_b0", ("OK", "NG", "SCRATCH")), held("frozen_resnet18")
+    works, more, fast = held("efficientnet_b0"), held("frozen_resnet18", ("OK", "NG", "SCRATCH")), held("frozen_resnet18")
     assert all(facts["reason"] == "no_training_pass_cutoff" for facts in (works, fast))
-    assert none["reason"] == "more_than_two_labels" and none["reviewAllNormal"]
-    assert works["passLine"]["cause"] == none["passLine"]["cause"] == "model_kind"
+    assert more["reason"] == "more_than_two_labels" and more["reviewAllNormal"]   # trained by an earlier version
+    assert works["passLine"]["cause"] == more["passLine"]["cause"] == "model_kind"
     assert works["passLine"]["retrain"] and FINE_TUNED in works["passLine"]["advice"] and FAST in works["passLine"]["advice"]
-    assert not none["passLine"]["retrain"] and "이름표가 3개 이상이어서" in none["passLine"]["advice"]
-    assert "다시 학습하십시오" not in none["passLine"]["advice"]
+    assert more["passLine"]["retrain"] and "이전 버전에서 학습한 모델" in more["passLine"]["advice"]
+    assert FAST in more["passLine"]["advice"]
     # The fast classifier normally gets a line; when it finds none, the labels of its training photos are the thing to check.
     assert fast["passLine"]["cause"] == "training_photos" and "이름표가 맞는지" in fast["passLine"]["advice"]
-    for text in (*(facts["passLine"]["advice"] for facts in (works, none, fast)), report_cover.HELD_REASONS["no_training_pass_cutoff"]):
+    for text in (*(facts["passLine"]["advice"] for facts in (works, more, fast)), report_cover.HELD_REASONS["no_training_pass_cutoff"]):
         assert "불량 사진" not in text
     seen = routes._evidence_view("job_a", works, .05)
     assert seen["status"] == "held" and seen["passLine"] == works["passLine"]

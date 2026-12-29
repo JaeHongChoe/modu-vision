@@ -1,3 +1,4 @@
+import { cardPhotos, type CardPhoto } from './cardPhotos';
 import { modelNumber } from '../domain/modelNames';
 import { knownReindex } from '../domain/reindex';
 import { record } from '../messages.record';
@@ -69,7 +70,36 @@ function validOutline(value: unknown): value is ProposalOutline {
   );
 }
 
+export type Drawing = {
+  name?: string | null;
+  width: number;
+  height: number;
+  count: number;
+  removed: number;
+  marks: { cls: string; points: ProposalOutline['points'] }[];
+};
+
+function validDrawing(raw: unknown): raw is Drawing {
+  if (!raw || typeof raw !== 'object') return false;
+  const { name, width, height, marks, removed, count } = raw as Drawing;
+  return (
+    (name == null || readable(name)) &&
+    Number.isSafeInteger(width) &&
+    width > 0 &&
+    Number.isSafeInteger(height) &&
+    height > 0 &&
+    Number.isSafeInteger(removed) &&
+    removed >= 0 &&
+    Array.isArray(marks) &&
+    marks.length === count &&
+    count <= 100 &&
+    marks.every((m) => m && readable(m.cls) && validOutline({ width, height, points: m.points }))
+  );
+}
+
 type Preview = {
+  drawing?: Drawing;
+  selection?: CardPhoto[];
   warning?: string;
   values?: WriteValue[];
   attachments?: WriteValue[];
@@ -188,7 +218,37 @@ export function approvalPreview(
       return { ...preview, warning: L.transcript.missing };
     return { ...preview, values, transcript: draft };
   }
+  if (
+    !preview.warning &&
+    item.decision === null &&
+    (item.tool === 'put_annotation' ||
+      (item.tool === 'review_prelabel' && item.target.action === 'confirm'))
+  ) {
+    const { drawing, photo_id: id } = item.target;
+    if (
+      !id ||
+      !/^[\w-]+$/.test(id) ||
+      !validDrawing(drawing) ||
+      !values.some((row) => row.path === 'photo_id' && row.value === id) ||
+      (item.tool === 'put_annotation' &&
+        drawing.count !== (item.target.classChange as { boxCount: number }).boxCount)
+    )
+      return {
+        ...preview,
+        warning: '저장할 박스를 모두 표시할 수 없습니다. 사진과 이름표에서 확인하십시오.',
+      };
+    return { lines: preview.lines, drawing, values };
+  }
   if (preview.warning || !values.length) return preview;
+  if (
+    item.target.cardPhotos !== undefined ||
+    (item.decision === null &&
+      ['send_candidate', 'freeze_holdout', 'exclude_photos', 'restore_photos'].includes(item.tool))
+  ) {
+    const selection = cardPhotos(item, values);
+    if (!selection) return { warning: L.writeChange.missing };
+    return { ...preview, selection, values };
+  }
   if (item.pendingFiles !== undefined) {
     const files = item.pendingFiles;
     if (!files) return { warning: L.writeChange.otherWindow };

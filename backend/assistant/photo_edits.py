@@ -155,6 +155,17 @@ def checked_labels(history, name, photo_id, body):
     return {**body, "revisions": {pid: checked(pid, supplied.get(pid)) for pid in ids}}
 
 
+def bind_destination(body, settings):
+    """Freeze the good role from the human preview, never from provider arguments."""
+    from backend.api.v2 import store
+
+    body = dict(body)
+    body.pop("expectedNormal", None)
+    if isinstance(label := body.get("label"), str) and label:
+        body["expectedNormal"] = store.role_key(label.strip()) == store.role_key(settings.get("normalLabel") or "")
+    return body
+
+
 def changed_photos(name, args, chosen=None):
     """The photos on the board that a change of photos or labels names. ``chosen``: what a selection picked."""
     if name in ("patch_photo", "put_annotation", "delete_photo", "review_prelabel"):
@@ -290,6 +301,9 @@ def class_change_preview(core, user, name, args):
             # No card, whatever reason the call brings (AD-15).
             raise own_page.missed_defects(exc.message, ids, (exc.details or {}).get("photoIds", ids)) from None
         raise HTTPException(exc.status, exc.message) from None
+    if name == "put_annotation" and (project["task"] != "detection" or len(photos) != 1):
+        from .prelabel_preview import UNFIT
+        raise HTTPException(422, UNFIT)
     if len(photos) != len(ids):
         raise HTTPException(422, CLASS_CHANGE_UNAVAILABLE)
     # The card must describe the photos as the assistant read them; a newer save by someone else wins.
@@ -304,8 +318,22 @@ def class_change_preview(core, user, name, args):
         raise RevisionError("revision_conflict")
     changes, unchanged, moved = Counter(), 0, []
     if name == "put_annotation":
-        stored = {box.get("id"): box for box in photos[ids[0]].get("boxes", []) if isinstance(box, dict)}
-        saved = {box.id: box.model_dump(exclude_none=True) for box in parsed.boxes}
+        from copy import deepcopy
+        from backend.api.v2 import detection
+        from .prelabel_preview import UNFIT, drawing
+
+        # The editor can omit a rotation while keeping its envelope. Apply that rule here too.
+        photo = photos[ids[0]]
+        stored = {box["id"]: box for box in photo["boxes"]}
+        if not state.get("directionEnabled") and any(b.rotated and b.rotated.direction is not None for b in parsed.boxes):
+            raise HTTPException(422, UNFIT)
+        after = deepcopy(photo)
+        try:
+            detection.update(after, parsed, state.get("labels", []))
+        except ApiV2Error as exc:
+            raise HTTPException(exc.status, UNFIT if exc.code == "invalid_box" else exc.message) from None
+        saved = {box["id"]: box for box in after["boxes"]}
+        picture = drawing(after, after["boxes"], len(stored.keys() - saved.keys()))
         for box in stored.keys() | saved.keys():
             old, new = (stored.get(box) or {}).get("cls"), (saved.get(box) or {}).get("cls")
             if old != new:
@@ -335,6 +363,7 @@ def class_change_preview(core, user, name, args):
     if name == "put_annotation":
         summary["boxCount"] = len(parsed.boxes)
         summary["moved"] = sorted(moved, key=lambda row: (row["cls"] or "", json.dumps(row, sort_keys=True)))
+        return {"classChange": summary, "drawing": picture}
     if name == "bulk_move":
         # Which photos, as the card of a deletion says. A photo without a readable name is no photo to approve.
         names = {pid: photos[pid].get("file") for pid in ids}

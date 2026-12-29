@@ -267,7 +267,7 @@ function AnomalySummary({
           <>
             {' '}
             <p className="eyebrow">
-              {TASKS.anomaly.title} · {project.name} · {M.eyebrowDone}
+              {project.name} · {TASKS.anomaly.title} · {M.eyebrowDone}
             </p>
             <PageHeading>{headline}</PageHeading>
             {basis && <p className="small muted">{basis}</p>}

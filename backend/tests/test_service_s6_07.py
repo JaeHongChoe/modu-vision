@@ -91,7 +91,7 @@ def test_every_command_and_path_in_the_guide_is_real():
 
 def test_the_locked_install_commands_and_versions_are_the_ones_ci_runs():
     guide, readme = read('CONTRIBUTING.md'), read('README.md')
-    for workflow, lock in (('windows-native.yml', 'requirements-windows-py313-cpu.lock'), ('ci.yml', 'requirements-ubuntu-py313-cpu.lock')):
+    for workflow, lock in (('legacy-windows-native.yml', 'requirements-windows-py313-cpu.lock'), ('legacy-ci.yml', 'requirements-ubuntu-py313-cpu.lock')):
         steps = yaml.safe_load(read(f'.github/workflows/{workflow}'))
         assert steps['jobs'], workflow
         for job_name, job in steps['jobs'].items():
@@ -209,5 +209,5 @@ def test_reports_have_a_private_channel_that_asks_for_no_details():
 def test_the_pull_request_template_asks_for_the_hygiene_confirmation_and_ci_runs_this_test():
     template = read('.github/PULL_REQUEST_TEMPLATE.md')
     assert re.search(r'- \[ \] 실제 검사 이미지, 고객 데이터, 개인정보, 비밀번호·토큰', template)
-    for workflow in ('ci.yml', 'windows-native.yml'):
+    for workflow in ('legacy-ci.yml', 'legacy-windows-native.yml'):
         assert 'backend/tests/test_service_s6_07.py' in read(f'.github/workflows/{workflow}'), workflow

@@ -371,7 +371,8 @@ export function OperationalNotices({
         <ul>
           {failures.map(({ step, since, cause }) => (
             <li key={step}>
-              <strong>{step}</strong> · {M.backgroundFailures.since(formatDateTime(since) ?? since)} · {cause}
+              <strong>{step}</strong> · {M.backgroundFailures.since(formatDateTime(since) ?? since)}{' '}
+              · {cause}
             </li>
           ))}
         </ul>,

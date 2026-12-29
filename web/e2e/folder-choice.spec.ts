@@ -143,7 +143,7 @@ test('판정별 복사: 다른 라인의 대상만 있으면 고르지 않고 �
   const third = new URL(page.url());
 
   // 두 번째 검사는 자기 입력 폴더의 대상을 고른다. 여기서 1라인으로 바꾼 선택은 이 검사에만 쓴다.
-  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   await inspect(page, '2라인 입고');
   await expect(target(page)).toHaveValue('2라인 입고');
   await target(page).selectOption('1라인 입고');
@@ -440,7 +440,7 @@ for (const { width, height, panel } of [
     // 진행 중인 검사는 폴더 검사의 시작 화면에서 카드 위에 보인다
     await start.click();
     await page.getByRole('heading', { level: 1, name: '실시간으로 검사하는 중입니다' }).waitFor();
-    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    await page.getByRole('button', { name: '검사 목록', exact: true }).click();
     const running = page.locator('.screen > .warn.info').filter({ hasText: LONG });
     await allInView([running], '진행 중인 검사');
     await page.setViewportSize({ width: panel ? 1367 : 1366, height: 650 });

@@ -1,6 +1,6 @@
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   useApi,
@@ -24,10 +24,12 @@ import { claim as C, queue as M } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
 import { passHold, type PassHolds } from '../../api/homeHooks';
+import { keys } from '../../api/hooks';
+import { evidence as E } from '../../messages.evidence';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
 import { imported as IM } from '../../messages.secondlabel';
 import { operatePath } from '../operation/paths';
-import { ProjectHeldNote } from '../result/PassEvidence';
+import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
@@ -246,6 +248,101 @@ export function LeftOutNote({ leftOut }: Pick<QueueRows, 'leftOut'>) {
         </p>
       ))}
     </div>
+  );
+}
+
+const HELD_SHOWN = 3;
+
+/** 재검을 확인하는 프로젝트. 비운영 검사와 이름표의 줄은 자동 합격과 관계가 없다. */
+const passProjects = (rows: readonly { project: ProjectSummary; item?: QueueItem }[]) => [
+  ...new Map(
+    rows
+      .filter(({ item }) => !item || (item.kind === 'inspection' && !item.trial))
+      .map(({ project }) => [project.id, project]),
+  ).values(),
+];
+
+/** 재검 목록 위에 보류로 적은 프로젝트의 번호 */
+export const heldNamed = (
+  rows: readonly { project: ProjectSummary; item?: QueueItem }[],
+  held: PassHolds,
+): ReadonlySet<string> =>
+  new Set(
+    passProjects(rows)
+      .filter((p) => held.get(p.id) === true)
+      .map((p) => p.id),
+  );
+
+/**
+ * 재검 목록에 있는 프로젝트의 자동 합격 상태. 줄마다 되풀이하지 않고 목록 위에 한 번 적으며,
+ * 조건은 이름을 누르면 여는 결과 확인에 있다.
+ */
+export function HeldLine({
+  projects,
+  held,
+  uncounted,
+}: {
+  projects: readonly ProjectSummary[];
+  /** 없으면(이전 서버) 프로젝트의 상세에서 읽는다. null이면 요약을 읽지 못해 모두 모른다. */
+  held?: PassHolds | null;
+  uncounted?: HomeState['uncounted'];
+}) {
+  const api = useApi();
+  const details = useQueries({
+    queries: (held === undefined ? projects : []).map((p) => ({
+      queryKey: keys.project(p.id),
+      queryFn: () => api.getProject(p.id),
+    })),
+  });
+  const state = (p: ProjectSummary, index: number) => {
+    if (held === null || uncounted?.some((u) => u.projectId === p.id)) return null;
+    if (held) return passHold(held, p.id);
+    const detail = details[index]?.data;
+    return detail ? isHeld(detail) : false;
+  };
+  const list = (rows: readonly ProjectSummary[]) =>
+    rows.map((p) => (
+      <Link
+        key={p.id}
+        className="link"
+        aria-label={H.pass.resultAria(p.name)}
+        to={evidencePath(p.id)}
+      >
+        {p.name}
+      </Link>
+    ));
+  const line = (rows: readonly ProjectSummary[], known: boolean) => {
+    if (!rows.length) return null;
+    const label = known ? (
+      <Pill tone="warn">{E.state.held}</Pill>
+    ) : (
+      <span className="pass-flag unknown">{H.passUnknown}</span>
+    );
+    return rows.length > HELD_SHOWN ? (
+      <details className="queue-held">
+        <summary>
+          {label} {H.pass.projects(rows.length)}
+        </summary>
+        <p className="held-note">{list(rows)}</p>
+      </details>
+    ) : (
+      <p className="held-note queue-held">
+        {label}
+        {list(rows)}
+      </p>
+    );
+  };
+  return (
+    <>
+      {line(
+        projects.filter((p, index) => state(p, index) === true),
+        true,
+      )}
+      {line(
+        projects.filter((p, index) => state(p, index) === null),
+        false,
+      )}
+    </>
   );
 }
 
@@ -471,6 +568,11 @@ function QueueBlock({
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
         {inspection && shared && <p className="small muted">{note}</p>}
+        <HeldLine
+          projects={passProjects(rows)}
+          {...(held !== undefined ? { held } : {})}
+          {...(uncounted ? { uncounted } : {})}
+        />
       </div>
       {kinds.length > 1 && (
         <div className="seg-fit">
@@ -541,17 +643,6 @@ function QueueBlock({
                       )}
                       {extra ? ` · ${extra}` : ''}
                     </span>
-                    {g.kind === 'inspection' &&
-                      !trial &&
-                      (held === null || uncounted?.some((u) => u.projectId === g.project.id) ? (
-                        <span className="queue-held pass-flag unknown">{H.passUnknown}</span>
-                      ) : (
-                        <ProjectHeldNote
-                          projectId={g.project.id}
-                          held={held && passHold(held, g.project.id)}
-                          className="queue-held"
-                        />
-                      ))}
                   </span>
                   <span className="acts">
                     {!shared ? (

@@ -145,7 +145,7 @@ export function ProjectLineKeys({
   projectId: string;
   projectName: string;
 }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const team = useAccount() !== null;
   const { search } = useLocation();
   useSettingsAnchor('line-key-title', true);

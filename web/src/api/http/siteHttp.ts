@@ -331,6 +331,7 @@ export function createHttpSite(
         (p) => p.places ?? p.items.length + (p.uncounted?.length ?? 0),
         500,
         signal,
+        500, // 앞쪽 프로젝트의 열람 권한을 다음 쪽에서 모두 다시 확인하는 비용을 줄인다.
       )) {
         for (const item of page.items) projects.set(item.projectId, item);
         for (const project of page.uncounted ?? []) uncounted.set(project.projectId, project);

@@ -1364,12 +1364,6 @@ button.ph-zoom:focus-visible {
 
 /* ===== 넓은 화면의 결과 확인: 1,600px 이상에서 본문을 넓혀 길이를 줄인다 ===== */
 @media (min-width: 1600px) {
-  main:has(> .result-page) {
-    max-width: 1560px;
-  }
-  :root:has(main > .result-page) .top-in {
-    max-width: 1560px;
-  }
   .result-page .card.threshold-preview:has(> .tp-chart) {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
