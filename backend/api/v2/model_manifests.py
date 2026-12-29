@@ -244,6 +244,9 @@ def freeze(project, state, options, *, edit_baseline=None):
             read(project, digest)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+    if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
+        from . import input_index
+        input_index.prepare(project, digest)   # here nobody waits for it with a save
     return digest
 
 

@@ -17,8 +17,10 @@ settings as before.
 """
 import hashlib
 import json
-from collections import Counter, defaultdict
+import threading
+from collections import Counter
 from contextlib import contextmanager
+from pathlib import Path
 
 from . import evidence_units, input_index, missed_evidence, model_manifests, store
 from .duplicate_labels import UPRIGHT, picture
@@ -397,6 +399,62 @@ def compare(project, state, db):
     kept.fold_edits(digests)
     kept.fold_sums()
     kept.keep()
+
+
+def prepare(project):
+    """Behind a start: what the first save would have to find out from every photo and every record. It is stored only if
+    nothing was committed while it was asked, and no lock is held for it. Whoever saves before finds it out alone."""
+    from . import photo_pages, routes
+    if project["task"] not in ("classification", "anomaly", "detection", "segmentation"):
+        return
+    with photo_pages.connection(project) as db:
+        mark, known = store.catalogue_mark(project), _load(db, BASE) is not None
+        meta, _ = photo_pages.metadata(db)
+        state = dict(meta, jobs=photo_pages.records(db, "jobs"))
+        digests = model_manifests.compared_digests(state)
+        for digest in {*digests, *(item["manifestDigest"] for _, item in model_manifests.later_evaluations(project, state))}:
+            input_index.prepare(project, digest)
+        if not digests:
+            return
+        if not known:
+            state["photos"], before = photo_pages.records(db, "photos"), dict(meta.get(evidence_units.KEY) or {})
+            kept, comparison = _Answers(project, state, db, None), model_manifests.Comparison(project, state)
+            kept.memo = comparison.memo
+            state["evaluationInputs"] = {digest: kept.matches(comparison, digest) for digest in digests}
+            kept.units(digests)
+            # The next save goes on from the answer in the settings. One that is not this one is found anew by it.
+            kept.chains = {digest: chain for digest, chain in kept.chains.items() if before.get(digest) == state[evidence_units.KEY][digest]}
+            model_manifests.compare_later(project, state, db, comparison.memo, kept.look)
+            db.commit()
+            db.execute("BEGIN IMMEDIATE")
+            if mark is None or store.catalogue_mark(project) != mark:
+                return
+            kept.keep()
+            db.commit()
+    few = store.read_state(project, few=True)
+    routes._input_changes(project, few)
+    routes._counts(few, project)
+
+
+def prepare_all(app):
+    """After a start, one project after another, away from the requests. A stop is not kept waiting for more than one."""
+    from . import decision_records, unstarted
+    stop = app.state.inspection_shutdown
+
+    def run():
+        for folder in sorted(Path(app.state.project_dir).glob("*/v2")):
+            if stop.is_set():
+                return
+            if folder.is_symlink() or folder.parent.is_symlink() or not (folder / "catalog.sqlite").is_file():
+                continue
+            with unstarted.logged(folder, "Preparing the comparison with the training inputs failed"):
+                if not unstarted.held(folder.parent):
+                    prepare(unstarted.project_of(folder.parent))
+
+    thread = threading.Thread(target=run, name="InputAnswers", daemon=True)
+    thread.start()
+    decision_records.background(app, thread)
+    return thread
 
 
 @contextmanager
