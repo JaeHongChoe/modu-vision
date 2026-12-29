@@ -133,6 +133,11 @@ NEVER_OPENS = {
     "no_training_pass_cutoff": "학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.",
 }
 
+# The sentence a decision record of an earlier version holds for the same reason. Records keep what was said.
+NEVER_OPENS_BEFORE = {
+    "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.": "more_than_two_labels",
+}
+
 
 def never_opens(code, judged):
     """The reason of the model behind a photo it called good, or None. ``judged`` has the ``policy`` the photo was judged

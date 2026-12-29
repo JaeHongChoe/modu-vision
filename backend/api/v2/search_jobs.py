@@ -780,4 +780,7 @@ def resume(app, project, jid, index):
             run(request, project, jid, index)
 
     LOG.info("Resuming search %s at candidate %d after a restart", jid, index + 1)
-    threading.Thread(target=Context().run, args=(scoped,), name="v2-search-" + jid, daemon=True).start()
+    try:
+        threading.Thread(target=Context().run, args=(scoped,), name="v2-search-" + jid, daemon=True).start()
+    except RuntimeError:
+        abandon(project, jid, "탐색 실행기를 시작하지 못했습니다.")

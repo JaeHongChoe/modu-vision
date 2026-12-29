@@ -167,6 +167,10 @@ class Cover:
     deleted: bool = False
     evaluation: bool = False
 
+    @property
+    def signable(self):
+        return not (self.trial or self.deleted)
+
     def rows(self):
         """The same page as label/value rows for the spreadsheet's first sheet."""
         rows = [["문서", self.title], ["문서 번호", self.document], ["생성 시각", self.generated]]
@@ -183,7 +187,7 @@ class Cover:
                     description += " (확인 수 / 필요 수)"
                 rows.append([f"{chart.title} · {bar.label}", description or "기록 없음"])
         rows += [["주의", note] for note in self.notes]
-        if not self.trial:
+        if self.signable:
             rows += [[f"{role} (성명·서명·일자)", None] for role in ("작성", "검토", "승인")]
         return rows
 
@@ -304,11 +308,9 @@ def html(cover):
     if cover.evaluation:
         basis_title = "확대 판단"
         sign_note = "‘확대 가능’은 정한 기준을 충족했다는 뜻이며 불량을 한 건도 놓치지 않는다는 보증이 아닙니다."
-    if cover.deleted:
-        sign_note = "모델 번호와 삭제 시각을 대조하십시오. 삭제한 모델의 평가 기록을 출하 판정에 쓰지 마십시오."
     signers = "".join(f'<tr><th scope="row">{role}</th><td></td><td></td><td></td><td></td></tr>'
                       for role in ("작성", "검토", "승인"))
-    signature = '' if cover.trial else (
+    signature = '' if not cover.signable else (
         '<section class="sign" aria-labelledby="sign-title"><h2 id="sign-title">확인 및 승인</h2>'
         '<table class="sign-table"><thead><tr><th scope="col">구분</th><th scope="col">소속</th>'
         '<th scope="col">성명</th><th scope="col">서명</th><th scope="col">일자</th></tr></thead>'
@@ -316,7 +318,9 @@ def html(cover):
         '<p class="sign-note">서명자는 위 수치가 같은 문서 번호의 상세 기록과 일치함을 확인합니다. '
         f'{sign_note}</p></section>'
     )
-    summary = '요약' if cover.trial else '서명용 요약'
+    if cover.deleted:
+        signature = '<p class="sign-note">모델 번호와 삭제 시각을 대조하십시오. 삭제한 모델의 평가 기록을 출하 판정에 쓰지 마십시오.</p>'
+    summary = '서명용 요약' if cover.signable else '요약'
     return (
         '<p class="screen-note">인쇄(Ctrl+P, macOS는 ⌘P)에서 A4와 ‘PDF로 저장’을 고르십시오. '
         f'첫 쪽은 {summary}, 다음 쪽부터 상세 기록입니다.</p>'

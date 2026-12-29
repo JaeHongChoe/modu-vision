@@ -52,7 +52,6 @@ export const home = {
     retrainModel: '다음: 다시 학습',
     lastResult: '최근 검사 결과 보기',
     openProject: '프로젝트 열기',
-    find: '프로젝트 찾기',
     projectName: '이름으로 찾기',
     keyword: '이름의 일부를 입력하십시오',
     matches: (count: number, total: number) => `전체 ${num(total)}개 중 ${num(count)}개`,
@@ -93,6 +92,7 @@ export const home = {
   pass: {
     title: '자동 합격',
     holds: (n: number) => `자동 합격 보류 · 프로젝트 ${num(n)}개`,
+    projects: (n: number) => `프로젝트 ${num(n)}개`,
     result: '근거 보기',
     resultAria: (name: string) => `'${name}' 자동 합격 근거 보기`,
   },

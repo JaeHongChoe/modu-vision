@@ -62,7 +62,7 @@ def first_sheet(path):
 def first_page(path):
     """The words of the HTML report's first page."""
     page = path.read_text(encoding="utf-8")
-    cover = page[page.index('<section class="cover"'):page.index('<section class="sign"')]
+    cover = page[page.index('<section class="cover"'):page.index('<main class="detail"')]
     return html.unescape(re.sub(r"<[^>]+>", " ", cover))
 
 
@@ -465,7 +465,7 @@ def model_report(server_, pid, model, tmp_path):
     for kind in ("html", "xlsx"):
         (tmp_path / f"model.{kind}").write_bytes(api.get(state["downloadUrls"][kind]).raise_for_status().content)
     whole = (tmp_path / "model.html").read_text(encoding="utf-8")
-    behind = whole[whole.index("</section>", whole.index('<section class="sign"')):]
+    behind = whole[whole.index('<main class="detail"'):]
     return first_page(tmp_path / "model.html"), first_sheet(tmp_path / "model.xlsx"), behind
 
 
@@ -520,9 +520,9 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
             page, cells, _ = model_report(server, pid, model, tmp_path)
         line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
         day = line.split("에 현재", 1)[0]
-        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "정답과 같게 분류한 사진", "놓친 불량", "재검")} == {
+        assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "불량 사진", "놓친 불량", "과검출", "재검")} == {
             "시험 사진": f"{len(tested)}장 ({day})",
-            "정답과 같게 분류한 사진": f"{report_['evaluated'] - scores['wrong']}장 ({day})",
+            "불량 사진": f"{known('defects')} ({day})", "과검출": f"{known('falseRejects')} ({day})",
             "놓친 불량": f"{known('missed')} ({day})", "재검": f"{known('review')} ({day})"}
         assert line in page and sentence in cells
         for text in (reason, never, again_needed, "학습 당시 이름표"):
@@ -595,6 +595,7 @@ def test_the_page_of_a_deleted_model_says_that_a_change_cannot_be_told(server, t
     api.get(url + "/results").raise_for_status()
     api.delete(url).raise_for_status()
     page, cells, _ = model_report(server, pid, model, tmp_path)
+    assert "확인 및 승인" not in page and all("성명·서명·일자" not in cell for cell in cells)
     assert UNKNOWN in page and any(UNKNOWN in cell for cell in cells)
 
 

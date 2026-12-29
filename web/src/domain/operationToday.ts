@@ -1,3 +1,4 @@
+import type { PassViews } from '../api/generated';
 import type { Decision } from '../api/line';
 import { parseDay } from './format';
 
@@ -7,6 +8,7 @@ import { parseDay } from './format';
  * 비운영 검사(운영 모델이 아닌 모델의 일회 검사)는 운영의 수가 아니므로 따로 센다.
  */
 export interface TodayCounts {
+  humanPasses?: PassViews;
   inspected: number;
   pass: number;
   fail: number;

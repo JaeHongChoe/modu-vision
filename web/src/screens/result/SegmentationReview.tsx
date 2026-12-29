@@ -1,3 +1,5 @@
+import { segmentationBasis } from '../../domain/resultBasis';
+import { useResultBasis } from './useResultBasis';
 import { StoredEvidenceNotice } from './StoredEvidenceNotice';
 import { REGION_MATCH_IOU } from '../../api/generated';
 import { JudgeError } from './JudgeError';
@@ -122,9 +124,24 @@ export function SegmentationReview({
         ? facts.validationRecall.object.total - facts.validationRecall.object.hit
         : independentCounts(facts.photos).missedDefects
       : facts.evaluationFacts?.missed;
+  const split =
+    reading?.split ??
+    facts.evaluationFacts?.split ??
+    (facts.photos.some((p) => p.split === 'test') ? 'test' : 'val');
+  const basis = useResultBasis(
+    project,
+    segmentationBasis(
+      split,
+      facts.evaluationFacts?.split === split ? facts.evaluationFacts.total : undefined,
+      facts.photos.filter((p) => p.split === split).length,
+      reading?.photo?.total,
+      split === 'val' ? facts.recallFirstSorting?.good : undefined,
+    ),
+  );
   return (
     <section className="screen anomaly-review segmentation-review">
       <SegmentationSummary
+        basis={basis}
         project={project}
         facts={facts}
         partial={partial}
@@ -260,6 +277,7 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
 }
 
 export function SegmentationSummary({
+  basis,
   embedded = false,
   project,
   facts,
@@ -267,6 +285,7 @@ export function SegmentationSummary({
   showLegacyBound,
   holdReason,
 }: {
+  basis?: string | null;
   project: Project;
   facts: SegmentationResults;
   embedded?: boolean;
@@ -369,12 +388,13 @@ export function SegmentationSummary({
           <>
             {' '}
             <p className="eyebrow">
-              {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
+              {project.name} · {TASKS.segmentation.title} · {M.eyebrowDone}
             </p>
             <PageHeading>
               {partial && result.readableOnly}
               {headline}
             </PageHeading>
+            {basis && <p className="small muted">{basis}</p>}
           </>
         )}
         <p className="small muted">{M.regionMatch(REGION_MATCH_IOU * 100)}</p>

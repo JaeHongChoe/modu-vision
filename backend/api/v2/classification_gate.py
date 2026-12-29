@@ -167,7 +167,9 @@ def policy(rows, normal, meta, groups, state, model_id):
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,
-                independentDefects=n, independentMisses=misses, missRateUpper95=bound,
+                independentDefects=n,
+                # Nothing passes the 1 that stands in for a missing line: no miss could be measured there, which is not 0.
+                independentMisses=misses if valid else None, missRateUpper95=bound if valid else None,
                 additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid and reason != "label_added_after_training" else None,
                 validationRanking=capture, validationReviewRanking=ranked_capture(review_rows), autoOkOverride=record if override else None,
                 limitation="학습과 독립인 불량 묶음의 미검률에 대한 단측 95% 상한입니다. 추가 필요량은 이후 미검이 0건일 때의 값입니다. 같은 부품의 사진은 한 묶음으로 셉니다.")

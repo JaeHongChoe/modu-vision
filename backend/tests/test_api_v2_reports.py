@@ -187,6 +187,10 @@ def test_inspection_report_refuses_active_and_exports_overrides(server, trial):
     book.transition(run_id, ref.revision, "complete")
     html, workbook, sheets = files(api, api.post(endpoint))
     assert "보고서 &lt;검증&gt;" in html
+    assert ">시험 사진<" not in html and ">시험 사진<" not in sheets
+    assert "모델 시험 사진" in html and "모델 시험 사진" in sheets
+    assert ('class="sign-table"' in html) is not trial
+    assert ("성명·서명·일자" in sheets) is not trial
     assert html.index("=위험.png") < html.index("먼저.png")
     assert "data:image/jpeg;base64," in html
     assert "판정 변경 이력" in workbook and "검토자" in sheets

@@ -177,6 +177,10 @@ test('내보내기: COCO와 YOLO zip을 내려받는다', async ({ page }) => {
   await page.getByRole('button', { name: 'COCO로 내보내기' }).click();
   expect((await download).suggestedFilename()).toBe('labels-coco.zip');
   await expect(page.getByText('‘labels-coco.zip’ 파일 내려받기를 시작했습니다.')).toBeVisible();
+  const omit = page.getByRole('checkbox', { name: '작업자 이름 제외' });
+  await expect(omit).not.toBeChecked();
+  await omit.check();
+  await expect(page.getByText(/복원되지 않습니다/)).toBeVisible();
   const second = page.waitForEvent('download');
   await page.getByRole('button', { name: 'YOLO로 내보내기' }).click();
   expect((await second).suggestedFilename()).toBe('labels-yolo.zip');

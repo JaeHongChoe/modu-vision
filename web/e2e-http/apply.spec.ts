@@ -224,6 +224,12 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   expect(latest.revision).toBe(saved.revision + 1); // 우리 저장은 서버에 반영되지 않았다
   await expect(page.getByText(/칠한 종류: pit, dent/)).toBeVisible();
 
+  // 상대의 저장 결과만 내려받을 때에는 내 복구본을 버리기로 정한다.
+  const pending = page.getByRole('alert').filter({ hasText: '칠한 획 1개' });
+  await expect(pending.getByRole('button', { name: '획 복원' })).toBeEnabled();
+  await pending.getByRole('button', { name: '버리기', exact: true }).click();
+  await expect(pending).toHaveCount(0);
+
   // 이름표 내보내기: 서버가 원본 좌표의 인덱스 PNG와 LabelMe JSON을 준다 (확인한 사진)
   const [pngDownload] = await Promise.all([
     page.waitForEvent('download'),
@@ -752,7 +758,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
 
   await (await resultInspection(page)).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
-  await test.step('폴더를 바꾸면 이전 선택과 시작 실패를 지우고, 전송 중에는 입력을 고정한다', async () => {
+  await test.step('폴더를 바꾸면 이전 선택과 접수 확인 안내를 지우고, 전송 중에는 입력을 고정한다', async () => {
     const start = page.getByRole('button', { name: '검사 시작', exact: true });
     const server = page.getByRole('radio', { name: '서버 폴더' });
     const drop = page.locator('#inspection-drop');
@@ -783,7 +789,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
         await wait;
         await route.abort();
       },
-      { times: 1 },
+      { times: 4 },
     );
     const opening = page.waitForRequest(target);
     await start.click();
@@ -798,9 +804,11 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     } finally {
       release();
     }
-    await expect(page.getByText('검사를 시작하지 못했습니다.').first()).toBeVisible();
-    await server.check();
+    const unknown = page.getByText(/검사가 시작되었는지 확인하지 못했습니다/);
+    await expect(unknown).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('검사를 시작하지 못했습니다.')).toHaveCount(0);
+    await server.check();
+    await expect(unknown).toHaveCount(0);
   });
 
   await test.step('선택한 서버 폴더가 없어지면 첫 폴더로 바꾸지 않는다', async () => {
@@ -1103,7 +1111,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(decisions.every((r) => r.decision !== null && r.reviewer)).toBe(true);
   await shot(page, 'inspect-4-done');
 
-  // 결과 파일(CSV): 기계 판정과 사람의 확정을 따로 담는다
+  // 결과 파일(CSV): 자동 판정과 사람의 확정을 따로 담는다
   await openFolds(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -1167,7 +1175,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(copied.every((photo) => photo.startsWith(trial + '_'))).toBe(true);
 
   // 검사 기록: 돌아가면 이 검사가 남아 있다
-  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   await expect(page.getByRole('heading', { name: '검사 기록' })).toBeVisible();
   await expect(page.locator('.run-item')).toHaveCount(1);
 
@@ -1205,7 +1213,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),
   ]);
   expect(partialCsv.suggestedFilename()).toContain(`${trial}_미처리 ${omitted}장_`);
-  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   const stoppedRow = page
     .locator('.run-item')
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });

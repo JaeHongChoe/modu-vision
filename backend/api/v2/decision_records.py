@@ -27,7 +27,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import record_wait
+from . import record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
     record_recovery, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
@@ -478,10 +478,67 @@ def inspection_reason(item, details):
     return item.get("reason") or item.get("processingError")
 
 
+# A committing writer can already hold main exclusively while waiting for our ledger cursor.
+# Its frozen mode is the only fact we can borrow. Never use this for a verdict or a change mark.
+_run_modes = {}
+_mode_lock = threading.Lock()
+
+
+@contextmanager
+def run_connection(db):
+    """Keep the writer's note only until its inspection connection closes (including a failed commit)."""
+    with _mode_lock:
+        _run_modes[db] = None
+    try:
+        with db:
+            yield
+    finally:
+        with _mode_lock:
+            del _run_modes[db]
+
+
+def _file_id(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def reserve_run(db, root):
+    """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
+    db.execute("begin immediate")
+    # Before the first write, even a cache spill cannot yet block readers.
+    try:
+        key = _file_id(root / "run.sqlite")
+    except OSError:
+        return
+    try:
+        sorting = stored_values.run_spec(db).get("mode") == "sorting"
+    except (sqlite3.Error, *ODD):
+        sorting = None   # the ordinary checks decide whether the inspection can be written
+    with _mode_lock:
+        # A live connection can outlast many transactions. Only the latest reservation counts.
+        for writer, note in _run_modes.items():
+            if note and note[0] == key:
+                _run_modes[writer] = None
+        if db in _run_modes:
+            _run_modes[db] = key, sorting
+
+
+def _sorting(path):
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            return stored_values.run_spec(db).get("mode") == "sorting"
+    except sqlite3.OperationalError as exc:
+        if not record_wait.busy(exc):
+            raise
+        key = _file_id(path)
+        with _mode_lock:
+            return any(note == (key, True) for note in _run_modes.values())
+
+
 def begin_run_write(db, root):
     """Reserve both databases before reading either side of a decision update."""
     attach(db, root.parent.parent)
-    db.execute("begin immediate")
+    reserve_run(db, root)
     from . import carried
     carried.began_write(db)
 
@@ -527,9 +584,7 @@ def restore_sorting(record, directory, modes):
         if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                spec = stored_values.run_spec(db)
-                modes[run] = spec.get("mode") == "sorting"
+            modes[run] = _sorting(path)
         except (sqlite3.Error, TypeError, ValueError, OSError, AttributeError):
             return  # Preserve the original record if a run can no longer be read.
     if modes[run]:
@@ -667,6 +722,7 @@ def derive(db, root, project_id, spec, pid, data=None):
                   discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
     if not withdrawn and item.get("rejectSample"):
         record["rejectSample"] = item["rejectSample"]
+        record["modelVerdict"] = "NG"  # initialVerdict still names the review requested by the draw.
     for field in ("rebuiltAt", "verdictTimeUnknown"):
         if field in previous:
             record[field] = previous[field]
@@ -905,6 +961,7 @@ def operation_day(project_id: str, request: Request) -> OperationDay:
 
 
 class DecisionSummary(BaseModel):
+    humanPasses: seen_values.PassViews = Field(default_factory=seen_values.PassViews)
     inspected: int
     passed: int
     failed: int
@@ -1110,6 +1167,8 @@ def decision_summary(project_id: str, request: Request,
             continue
         if verdict in ("합격", "OK"):
             counts.passed += 1
+            if human == "OK" and not sorting and not prior and not carried:
+                counts.humanPasses.count(standing if isinstance(standing, dict) else latest)
         elif verdict in ("불합격", "NG"):
             counts.failed += 1
             if counts.unreadable and counts.unreadable[-1] == identifier:
@@ -1852,17 +1911,16 @@ def ended_unmatched(db, state, reader, reasons):
 def _ends_with_the_second(directory, row, state):
     """Does the answer of a second person end what this record waits for? The inspection is asked as well: until a comparison
     the record is whole and knows nothing of an action there that nobody can read. A file that somebody else holds is
-    waited for a second, not the usual thirty: the reader gets the general sentence then."""
+    never waited for under the ledger cursor: the reader gets the general sentence then."""
     if row.get("source") == "api" or current_check(row, state) != "pending":
         return row.get("source") == "api"
-    from . import inspection
-
     run, pid = row.get("runId"), row.get("rowId")
     root = directory / "inspections" / run if isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run) else None
     if root is None or type(pid) is not int or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
         return True
     try:
-        with inspection.connection(root, timeout=1) as db:
+        with closing(read_form.open_file(root / "run.sqlite", timeout=0)) as db:
+            db.row_factory = sqlite3.Row
             return (pid, "unmatched") not in list(review_claims.inspection_check_outcomes(db, state, run, [pid]))
     except (*ODD, sqlite3.Error):
         return True

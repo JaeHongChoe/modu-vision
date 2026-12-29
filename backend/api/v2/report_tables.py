@@ -479,6 +479,7 @@ def make_model(request, project, model_id, generated, job_id=None):
         # Without a good label there is no reject and no missed defect.
         if judged or scores.get("wrong") is None:
             numbers.append(("놓친 불량", scores.get("missed")))
+        if judged:
             numbers.append(("과검출", scores.get("falseRejects")))
         numbers.append(("재검" if judged else "재검 예상", scores.get("review")))
         info.rows.extend([["현재 기준으로 다시 평가", date]] +
@@ -860,8 +861,7 @@ def make_inspection(request, project, root, generated, job_id=None):
             info.rows.insert(2, ["검사 기준 변경", f"{len(periods.ends):,}회 · 아래 모델과 기준은 마지막 구간입니다. 구간별로 ‘검사 기준 변경 기록’을 확인하십시오."])
         basis = "비운영 검사 및 사용자 확인 이력 · 현장 판정 아님" if spec.get("trial") else "현장 검사 및 사용자 판정 이력"
         info.rows.extend([["검사 작업",jid],["검사 접수 시각",timestamp(spec.get("createdAt"))],
-                          ["입력 폴더",spec.get("folder")],["집계 근거",basis],
-                          ["시험 사진","해당 없음"]])
+                          ["입력 폴더",spec.get("folder")],["집계 근거",basis]])
         if region := (spec.get("policyState") or {}).get(inspection_region.KEY):
             info.rows.append(["검사 영역", report_cover.region_label(region)])
         # Settings nobody can read say nothing of the region; the column of the stops says that they are not read.
@@ -941,6 +941,8 @@ def make_inspection(request, project, root, generated, job_id=None):
             for row in checks.rows:
                 row[3] = decision_records.with_assistant(row[3], (row[0], row[1]) in through)
             moments.extend(row[6] for row in checks.rows)
+        from .seen_values import PassViews
+        human_passes = PassViews()
         intake_holds = held_at_intake(db, actions)
         # A pass that waits for its second person is no pass yet: the report shows it as waiting.
         unconfirmed, stopped, heading, stops = set(), {}, pass_stops.HEADING, None
@@ -1015,6 +1017,14 @@ def make_inspection(request, project, root, generated, job_id=None):
                 continue
             if said := now.get(pass_stops.RECORDED):
                 recorded[pid] = label(said)
+            if final == override == "OK" and not details.get("sourceRun") and raw["result"] is not None:
+                last = histories[pid][-1] if histories[pid] else None
+                revision = last["revision"] if last else None
+                if last and last["event"] in decision_records.RESTORING:
+                    # An undo can restore an earlier pass. Use the same action as the photo record.
+                    history = photo_history.History(db, pid, photo_history.row_of(db, pid), details, spec)
+                    revision = (history.standing().get("top") or {}).get("rev")
+                human_passes.count(actions.get((pid, revision)))
             taken.read(pid, automatic, value, final, waiting, details)
             row = [pid,value["name"],model_value,label(now["automatic"]),label(final),label(now["override"]),
                    actor,timestamp(value["reviewedAt"]),details.get("sourceRun"),inspection.decision_revision(db,value),
@@ -1092,6 +1102,8 @@ def make_inspection(request, project, root, generated, job_id=None):
         generated=report_first_page.in_zone(local_timestamp(generated, zone), zone), document=document_number(job_id), person=person, zone=zone,
         current=current, title="현장 검사 보고서", switches=len(periods.ends),
         returned=returned)
+    if lines := human_passes.lines():
+        tables.cover.facts.append(["사람이 준 합격", " · ".join(lines)])
     if progress:
         tables.cover.facts.append(["현재 판정의 두 사람 확인", text])
     tables.cover.facts.extend(disputed)

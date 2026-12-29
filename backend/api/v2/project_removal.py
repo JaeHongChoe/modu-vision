@@ -313,4 +313,6 @@ def summary(project, state):
     name = routes_project._load_project(Path(project["project_dir"]))["name"]
     models = sum(1 for job in state["jobs"].values() if job["kind"] == "training"
                  and job.get("last_state") == "done" and not job.get("deletedAt"))
-    return dict(name=name, photos=len(state["photos"]), models=models, holds=ending_holds(project, state))
+    with photo_pages.arranged_connection(project) as db:
+        excluded = db.execute("select count(*) from excluded_photos").fetchone()[0]
+    return dict(name=name, photos=len(state["photos"]), excluded=excluded, models=models, holds=ending_holds(project, state))

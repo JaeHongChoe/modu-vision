@@ -99,7 +99,11 @@ export function UploadPanel({
           {/* 결과 한 줄 바로 아래에 다시 보내기. 파일마다의 이유는 접어 두고 펼쳐서 본다. */}
           {result.interrupted && <p>{M.interrupted}</p>}
           <p>
-            <b>{M.partialSummary(result.added, failed.length)}</b>
+            <b>
+              {result.retryOriginal
+                ? M.unchecked(failed.length)
+                : M.partialSummary(result.added, failed.length)}
+            </b>
           </p>
           <div className="acts">
             <Button size="sm" variant="primary" onClick={uploader.retryFailed}>
@@ -117,7 +121,13 @@ export function UploadPanel({
               <p>{M.noReceivedFiles}</p>
             ))}
           <details>
-            <summary>{result.interrupted ? M.resendFiles : M.failedList}</summary>
+            <summary>
+              {result.retryOriginal
+                ? M.checkFiles
+                : result.interrupted
+                  ? M.resendFiles
+                  : M.failedList}
+            </summary>
             <FileRows
               className="upload-list"
               files={failed}

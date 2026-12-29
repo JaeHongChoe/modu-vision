@@ -349,13 +349,13 @@ def _upgrade(root):
     from . import decision_records, field_evidence, live_copies
 
     queued = 0
-    with _connect(root) as db, db:
+    with _connect(root) as db, decision_records.run_connection(db):
         directory = root.parent.parent
         records = directory / decision_records.FILE
         stored = records.is_file() and not records.is_symlink()
         if stored:
             decision_records.attach(db, directory)
-        db.execute("BEGIN IMMEDIATE")
+        decision_records.reserve_run(db, root)
         # This step holds photos itself when one of the checks of stored inputs has not been made yet.
         holds = not installed(db) or not inputs_checked(db) or not model_inputs_checked(db)
         held, affected = shape(db, root, stored)

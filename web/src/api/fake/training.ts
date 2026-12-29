@@ -1,6 +1,5 @@
 import type { binaryEvaluation } from './binaryEvaluation';
 import { pretrainingBlocks } from '../../domain/denseReading';
-import { evidence } from '../../messages.evidence';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import type {
   AdvancedOptions,
@@ -242,8 +241,9 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   };
 }
 
-/** 이름표가 3개 이상인 분류: 어느 모델에도 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
-export const NO_PASS_LINE = evidence.summary.held.more_than_two_labels!;
+/** 미세 조정하는 분류 모델: 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
+export const NO_PASS_LINE =
+  '‘분류 경량형’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으므로, 자동 합격을 사용하려면 학습 설정에서 ‘빠른 분류’를 선택해 학습해야 합니다.';
 
 export function fakeCatalogue(kind: TaskKind, rfdetr = false): TrainingCatalogue {
   const task = taskOfKind(kind);

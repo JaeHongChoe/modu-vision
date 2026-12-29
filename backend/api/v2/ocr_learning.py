@@ -214,6 +214,14 @@ def run_worker(cmd, stop):
 )
 def fine_tune(project_id: str, model_id: str, request: Request, body: Tune):
     project = routes._project(request)
+    from . import one_press
+    return one_press.project_job(
+        request, project, "ocr-tune", [model_id, body.model_dump(mode="json")],
+        lambda fields: _start_tune(project, model_id, request, body, fields),
+        lambda jid, entry: routes._job_view(request, project, jid, entry))
+
+
+def _start_tune(project, model_id, request, body, fields):
     routes._model(request, project, model_id, kind="ocr")
     if project["task"] != "text_reading":
         raise ApiV2Error(422, "wrong_task", "문자 읽기 프로젝트를 선택하십시오.")
@@ -257,7 +265,7 @@ def fine_tune(project_id: str, model_id: str, request: Request, body: Tune):
     with store.project_lock(project), photo_pages.connection(project) as db:
         routes._refuse_while_busy(request,project,"새로 학습")
         with thread_slot() as wrap:
-            return training_preparation.dispatch(request,project,db,model,prepare,wrap=wrap,ocr=True,ocrTune=True,parent=model_id)
+            return training_preparation.dispatch(request,project,db,model,prepare,wrap=wrap,ocr=True,ocrTune=True,parent=model_id, **fields)
 
 
 def train(project, model_id, body, model, recipe, python, stop):

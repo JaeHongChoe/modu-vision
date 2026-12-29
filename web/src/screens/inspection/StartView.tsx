@@ -23,7 +23,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
@@ -177,12 +177,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={onBack}>{M.back}</LinkButton>
-        <p className="eyebrow field-control">{M.eyebrow(project.name)}</p>
-        <PageHeading>{M.title}</PageHeading>
-        {hasModel && !model.blocked && <p className="lead">{sorting ? O.sorting.scope : M.lead}</p>}
-      </div>
+      <PageHead
+        back={{ onClick: onBack, label: M.back }}
+        above={M.eyebrow(project.name)}
+        title={M.title}
+        lead={hasModel && !model.blocked && (sorting ? O.sorting.scope : M.lead)}
+      />
 
       {/* 시작을 막는 저장소 오류와 진행 중인 검사는 시작 막대에 가리지 않도록 카드 위에 둔다 */}
       {!model.blocked && storage && <ErrorBlock message={storage} onRetry={retryStorage} />}
@@ -391,7 +391,7 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </fieldset>
           </Card>
 
-          {start.isError && (
+          {start.isError && startError?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
@@ -419,6 +419,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
           <div className="footbar sticky start-bar">
             <div>
+              {start.checking && <p role="status">{start.checking}</p>}
+              {startError?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {startError.message}
+                </p>
+              )}
               <InputFolderAnswer folder={source} />
               {kind === 'upload' && !reading && !files.length && !gatePending && !forbidden && (
                 <p className="small" role="status">

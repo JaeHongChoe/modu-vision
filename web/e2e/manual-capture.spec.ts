@@ -217,7 +217,7 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
     await page
       .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
       .waitFor({ timeout: 30_000 });
-    if (i === 0) await page.getByRole('button', { name: '← 검사 목록' }).click();
+    if (i === 0) await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   }
   await page.getByRole('button', { name: /^9번 / }).click();
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
@@ -531,7 +531,7 @@ test('이름표 품질: 독립 표시, 반려 사유, 불량 정의서, 일치 �
   await h1(page, '이름표 품질');
   await shot(page, 'defect-book');
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=agreement');
-  await expect(page.locator('.lq-page table').first()).toBeVisible();
+  await expect(page.locator('#main table').first()).toBeVisible();
   await shot(page, 'label-agreement');
   await page.goto('/p/recent-bracket/label-quality?fake=fast&role=manager&view=people');
   await expect(page.getByRole('row', { name: /민수/ })).toBeVisible();

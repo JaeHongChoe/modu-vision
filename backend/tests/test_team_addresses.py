@@ -419,7 +419,7 @@ def test_precheck_reports_all_three_before_refusing_upgrade(tmp_path, monkeypatc
     reply = subprocess.run([sys.executable, 'backend/team_upgrade_precheck.py', str(tmp_path)],
                            cwd=Path(__file__).parents[2], capture_output=True, text=True, timeout=120)
     assert reply.returncode == 3
-    assert '열 수 없는 서버 폴더 | 검사대' in reply.stderr
+    assert f"열 수 없는 서버 폴더 | 검사대 ({tmp_path / 'other'})" in reply.stderr
     assert '시작할 수 없는 설정 | MODU_INSPECTION_ROOTS | ' + str(tmp_path / 'state') in reply.stderr
     assert '자체 서명 인증서 교체 예정' in reply.stderr
 

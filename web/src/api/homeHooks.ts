@@ -6,6 +6,7 @@ import { isOpenRun, type InspectionRun } from './inspection';
 import type { HomeOverview, HomeProject } from './gpu';
 import type { TrainingDeviceState } from './generated';
 import { ApiError, type ProjectSummary } from './types';
+import { fieldLimit } from '../messages.evidence';
 import { home } from '../messages.home';
 import { overview } from '../messages.operation';
 import { reviewQueue, waitsToStore } from '../domain/inspection';
@@ -34,13 +35,16 @@ export interface ReviewEntry {
 export type NextAction = HomeProject['nextAction'];
 
 function heldReason(item: HomeProject) {
+  if (item.automaticPassHeld && item.access?.actions.includes('manage') && item.trainingHold)
+    return fieldLimit(item.trainingHold);
   const rule = item.passCriterion;
   if (!item.automaticPassHeld || !item.access?.actions.includes('manage') || rule?.rule !== 'held')
     return null;
   if (rule.reason) return rule.reason;
   if (rule.regionHold) return overview.passCriterion.differentArea;
   const facts = rule.facts;
-  if (!facts) return overview.passCriterion.unmeasured;
+  // 운영 현황의 상태 줄과 같은 말을 쓴다
+  if (!facts) return overview.state.notEvaluated;
   if (facts.missed) return overview.passCriterion.measured(facts.defects, facts.missed);
   if (facts.missedLocations) return home.heldLocations(facts.missedLocations);
   if (
@@ -71,6 +75,8 @@ export interface HomeState {
     {
       action: NextAction;
       latestRunId: string | null;
+      /** 가장 최근 검사를 접수한 시각 (이어하기의 순서) */
+      latestRunAt?: string | null;
       trial?: boolean;
       currentEvaluation?: HomeProject['currentEvaluation'];
     }
@@ -244,6 +250,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
         action: item.nextAction,
         ...(item.currentEvaluation && { currentEvaluation: item.currentEvaluation }),
         latestRunId: nextRun?.id ?? item.reviewRunId ?? null,
+        latestRunAt: item.latestRun?.createdAt ?? null,
         trial: Boolean(nextRun?.trial),
       });
       // 보류 표지가 이미 "자동 합격 보류"라고 말하므로 보류 규칙의 이름은 되풀이하지 않는다

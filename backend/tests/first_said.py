@@ -80,6 +80,12 @@ def read_all(app, api, base, queries, **names):
     for url, params in urls.items():
         answer = api.get(url, params=params)
         fields = body(answer)
+        if url.split("?")[0] == base + "/drift" and answer.status_code == 200:
+            assert datetime.fromisoformat(fields.pop(".generatedAt")).tzinfo
+        if url == base + "/operations-status" and answer.status_code == 200:
+            # The background disk scan may finish between reads.
+            kept = fields.pop(".afterUpgrade", None)
+            assert kept is None or kept.startswith("업데이트를 되돌린 뒤 남은")
         if url == base + "/disk-usage" and answer.status_code == 200:
             # Other writers may change free space between the second and third reads.
             free = fields.pop(".freeBytes")

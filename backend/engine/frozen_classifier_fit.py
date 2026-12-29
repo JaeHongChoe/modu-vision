@@ -73,13 +73,13 @@ def fit(path):
     splits = min(3, *(len(set(train_groups[y==c])) for c in np.unique(y)))
     partitions = []
     # The labels that leave no cross-fitted scores, and therefore no pass line: too few different photos.
-    short = [classes[c] for c in np.unique(y) if len(set(train_groups[y==c])) < 2]
+    short = [name for c, name in enumerate(classes) if len(set(train_groups[y==c])) < 2]
     if splits >= 2:
         if len(unique_train) == len(y):
             partitions = list(StratifiedKFold(splits, shuffle=True, random_state=42).split(features, y))
         else:
             partitions = list(StratifiedGroupKFold(splits, shuffle=True, random_state=42).split(features, y, train_groups))
-        short = [classes[c] for c in np.unique(y) if any(c not in y[t] for t,_ in partitions)]
+        short = [name for c, name in enumerate(classes) if any(c not in y[t] for t,_ in partitions)]
         if short:
             splits = 0
     normal = recipe.get("normal_classes", [])

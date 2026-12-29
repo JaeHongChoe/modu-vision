@@ -1,5 +1,5 @@
+import { PageHead } from '../../components/PageHeading';
 import { useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button } from '../../components/Button';
 import { ErrorBlock } from '../../components/StateMessage';
 import { formatShortId } from '../../domain/format';
@@ -26,12 +26,11 @@ export function RunReadError({
 }) {
   return (
     <section className="screen">
-      <h1>{runStart.runIdTitle(formatShortId(runId))}</h1>
-      <ErrorBlock message={runErrorMessage(error)} {...(missingRun(error) ? {} : { onRetry })}>
-        <Link className="btn" to={operatePath(projectId, 'inspect')}>
-          {readError.toList}
-        </Link>
-      </ErrorBlock>
+      <PageHead
+        back={{ to: operatePath(projectId, 'inspect'), label: readError.toList }}
+        title={runStart.runIdTitle(formatShortId(runId))}
+      />
+      <ErrorBlock message={runErrorMessage(error)} {...(missingRun(error) ? {} : { onRetry })} />
     </section>
   );
 }

@@ -348,6 +348,9 @@ export function createFakeReading(deps: Deps): ReadingApi & {
         await sleep((200 * epochs) / deps.speedUp);
         if ((job.state as string) === 'stopping') return void (job.state = 'stopped');
         const accepted = [...parent.transcripts.values()].filter((t) => t.accepted).length;
+        const regions = parent.record.regions.length;
+        const crops = Math.max(1, Math.floor(accepted / 5)) * regions;
+        const exact = Math.floor(crops * 0.7);
         const child: ReaderRecord = {
           ...parent.record,
           modelId: id,
@@ -356,20 +359,20 @@ export function createFakeReading(deps: Deps): ReadingApi & {
           metrics: {
             before: {
               all: {
-                crops: Math.max(1, Math.floor(accepted / 5)),
+                crops,
                 characters: 90,
                 edits: 3,
-                exact: 7,
+                exact,
                 characterAccuracy: 0.9667,
-                wholeStringAccuracy: 0.7,
+                wholeStringAccuracy: crops ? exact / crops : 0,
               },
             },
             after: {
               all: {
-                crops: Math.max(1, Math.floor(accepted / 5)),
+                crops,
                 characters: 90,
                 edits: 0,
-                exact: 10,
+                exact: crops,
                 characterAccuracy: 1,
                 wholeStringAccuracy: 1,
               },

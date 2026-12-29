@@ -523,9 +523,15 @@ export function wrongFromMistake(
     marks: [],
     truth: { label: m.truth },
     ai: { label: m.prediction },
-    confidence: m.confidence === null ? 0 : Math.round(m.confidence * 100),
-    // 서버가 정답·예측·확신도로 지은 문장 그대로. 원인(조명·흠집 등)은 말하지 않는다.
-    reason: m.summary,
+    confidence: m.confidence === null ? 0 : confidencePercent(m.confidence),
+    // 이전 기록은 확신도를 정수로 적었다. 이름표에 들어 있는 글자는 건드리지 않는다.
+    reason:
+      m.confidence === null
+        ? m.summary
+        : m.summary.replace(
+            /\(확신도 \d+%\)(?=\. (검증|시험) 사진입니다\.$)/,
+            `(확신도 ${confidencePercent(m.confidence)}%)`,
+          ),
     ...(m.kind ? { kind: m.kind } : {}),
     ...(current && !current.predictionAvailable ? { predictionGone: true } : {}),
     actions: m.photo ? [{ action: 'relabel', label: M.relabelAction(m.prediction) }] : [],

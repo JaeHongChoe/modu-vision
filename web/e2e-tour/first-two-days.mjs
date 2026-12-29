@@ -223,7 +223,7 @@ async function dayOne() {
   await review();
   await files('after');
   await c('수량으로 돌아가기');
-  await c('← 검사 목록');
+  await c('검사 목록');
   await c('현황');
   await wait(850);
   await logout(ENGINEER);
@@ -462,7 +462,7 @@ async function morning(name, keyboard) {
   await c('검사');
   await c(t('열기').first());
   await files(name + '-out');
-  await c('← 검사 목록');
+  await c('검사 목록');
 }
 
 try {
@@ -475,7 +475,7 @@ try {
   if (viewport === small) {
     for (const name of ['mouse', 'click']) {
       await batch(name);
-      await c('← 검사 목록');
+      await c('검사 목록');
     }
     await admin();
     await signin(ENGINEER, password);

@@ -128,12 +128,14 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                                               photo.get("hit", 0) / photo["total"]) < .7))
     validation = result.get("validationPolicy") or {}
     no_line = bool(validation.get("noPassLine"))
-    # A classifier without a file can be the operating model: it is told by its figures and has no pass line.
-    pretrained = (task != "classification" and any(
-                      reason in ("trained_from_nothing", "scratch_initialization")
-                      for reason in (policy.get("fieldReason"), validation.get("reason"), evidence.get("reason")))
-                  or result.get("pretrainedRequired") or policy.get("trainingNotice")
-                  or (result.get("pretrainedWeights") or {}).get("used") is False)
+    # Only detection and segmentation need the file to be the operating model (``designation.needs_pretrained_file``).
+    # A classifier without one may be it: it has no pass line and its figures say what it is worth, whichever record
+    # tells that no file was used.
+    pretrained = task != "classification" and bool(
+        any(reason in ("trained_from_nothing", "scratch_initialization")
+            for reason in (policy.get("fieldReason"), validation.get("reason"), evidence.get("reason")))
+        or result.get("pretrainedRequired") or policy.get("trainingNotice")
+        or (result.get("pretrainedWeights") or {}).get("used") is False)
     if result.get("unreadResults") or result.get("countsComplete") is False:
         return answer({}, pretrained=pretrained, no_line=no_line)
     facts = result.get("evaluationFacts") or {}
@@ -219,9 +221,12 @@ def retested(project, state, model_id, latest):
     review_good = flagged - rejected if None not in (flagged, rejected) and flagged >= rejected else None
     validation = {}
     if project["task"] == "classification":
+        from . import store
         from pathlib import Path
         from backend.engine.getitune_runtime import classifier
         from .routes import _validation_policy
+        if "photos" not in state:   # the report reads the settings alone
+            state = store.without_photos(state, store.metadata(project)[1])
         validation = _validation_policy(classifier(model_id, Path(project["models_dir"])), state) or {}
     no_line = bool(validation.get("noPassLine"))
     if no_line and scores.get("modelReview") is None:

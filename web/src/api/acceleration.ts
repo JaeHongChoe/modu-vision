@@ -46,7 +46,8 @@ export function accelerationService(http: Http): AccelerationApi {
     `/projects/${encodeURIComponent(p)}/models/${encodeURIComponent(m)}/acceleration`;
   return {
     status: (p, m) => http.get<AccelerationView>(base(p, m)),
-    startCheck: (p, m, runtime) => http.post<CheckReport>(`${base(p, m)}/checks`, { runtime }),
+    startCheck: (p, m, runtime) =>
+      http.create<CheckReport>('동등성 확인이', `${base(p, m)}/checks`, { runtime }),
     cancelCheck: (p, m, id) =>
       http.post<CheckReport>(`${base(p, m)}/checks/${encodeURIComponent(id)}/cancel`),
     release: (p, m, seen) =>

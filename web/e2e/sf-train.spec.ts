@@ -46,7 +46,7 @@ test('모델 목록은 이 서버에서 잰 시간이 있으면 그 값을, 없�
   await expect(measured).toContainText('CPU 8스레드 · 사진 1,280×960');
   await expect(measured).toContainText('30장의 중앙값');
   await expect(measured).not.toContainText('참고 속도');
-  await expect(catalogue).toContainText('참고 속도 1.91ms/장');
+  await expect(catalogue).toContainText('참고 속도 1.9 ms/장');
   await expect(catalogue).toContainText('생성 사진 96×96');
   await expect(
     page.getByText('이 서버에서 측정한 판정 시간에는 사진 접수, 사본 저장, 기록 저장 시간이'),
