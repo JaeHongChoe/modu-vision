@@ -81,11 +81,11 @@ def test_public_collection_excludes_existing_authentic_weight_qualifications():
     assert all('owned-model' in [tag.lstrip('@') for tag in row['tags']] for row in owned_rows)
     assert not any('owned-model' in [tag.lstrip('@') for tag in row.get('tags', [])] for row in public_rows)
     assert not {row['id'] for row in public_rows} & {row['id'] for row in owned_rows}
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     commands = '\n'.join(step.get('run', '') for job in workflow['jobs'].values() for step in job['steps'])
     assert 'test:e2e:browser -- --grep-invert @owned-model' in commands
     assert 'ci-owned-model-selection.json' in commands and '--owned-selection' in commands
-    windows = yaml.safe_load((ROOT / '.github/workflows/windows-native.yml').read_text())
+    windows = yaml.safe_load((ROOT / '.github/workflows/legacy-windows-native.yml').read_text())
     assert any('test:e2e:electron -- --grep-invert @owned-model' in step.get('run', '')
                for job in windows['jobs'].values() for step in job['steps'])
 
@@ -105,7 +105,7 @@ def test_ci_recording_does_not_dirty_the_checkout_before_actual_gui_source_obser
     }
     for name,script in producers.items():
         p=bin_dir/name;p.write_text(script);p.chmod(0o700)
-    workflow=yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text());steps=[step for job in workflow['jobs'].values() for step in job['steps']]
+    workflow=yaml.safe_load((ROOT/'.github/workflows/legacy-ci.yml').read_text());steps=[step for job in workflow['jobs'].values() for step in job['steps']]
     environment={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],'MV_CI_RECORD_DIR':str(records)}
     observation=None
     for name in ['CPU contract and recovery regressions','Core defect baseline evidence','Browser transport and flow checks']:
@@ -216,7 +216,7 @@ def test_lane_receipt_refuses_mixed_scope_or_ambiguous_runs(tmp_path, case):
 def test_all_explicit_ci_pytest_references_exist_and_select_real_functions():
     """A typo must fail before a hosted workflow skips its entire CPU lane."""
     import ast,re
-    for workflow in ['ci.yml','windows-native.yml']:
+    for workflow in ['legacy-ci.yml','legacy-windows-native.yml']:
         value=yaml.safe_load((ROOT/'.github/workflows'/workflow).read_text())
         references=set()
         def strings(node):
@@ -246,7 +246,7 @@ def test_all_explicit_ci_pytest_references_exist_and_select_real_functions():
 def test_cpu_and_browser_ci_have_independent_original_bounds_and_complete_commands():
     """Full CPU selection cannot consume the browser lane's original75min."""
     import hashlib
-    workflow = yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT/'.github/workflows/legacy-ci.yml').read_text())
     jobs = workflow['jobs']
     assert set(jobs) == {'source', 'browser'}, 'CPU and browser require distinct hosted jobs'
     assert workflow['permissions'] == {'contents': 'read'}
@@ -276,7 +276,7 @@ def test_cpu_and_browser_ci_have_independent_original_bounds_and_complete_comman
         assert evidence['if'] == 'always()'
         assert evidence['uses'] == 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
         assert evidence['with']['retention-days'] == 14 and evidence['with']['if-no-files-found'] == 'error'
-        assert evidence['with']['path'] == '${{ runner.temp }}/modu-ci-manifests\n${{ runner.temp }}/modu-e2e\n!${{ runner.temp }}/modu-e2e/**/ws/**\n'
+        assert evidence['with']['path'] == '${{ runner.temp }}/modu-ci-manifests\n'
         assert step(job, 'Record source, toolchain, and license inventory')['if'] == 'always()'
         assert step(job, 'Record source, toolchain, and license inventory')['env'] == {'MV_CI_RECORD_DIR': '${{ runner.temp }}/modu-ci-manifests'}
     cpu, browser = jobs['source'], jobs['browser']
@@ -406,7 +406,7 @@ def test_cpu_and_browser_ci_have_independent_original_bounds_and_complete_comman
     assert step(cpu, 'Core defect baseline evidence')['run'] == 'python scripts/service_baseline_evidence.py --output "$MV_CI_RECORD_DIR/ci-baseline-evidence.json"'
     assert not any(value.get('name') in {'Install test browser', 'Browser transport and flow checks'} for value in cpu['steps'])
     assert not any(value.get('name') in {'CPU contract and recovery regressions', 'Core defect baseline evidence'} for value in browser['steps'])
-    assert step(browser, 'Install test browser')['run'] == 'npx playwright install --with-deps chromium'
+    assert step(browser, 'Install test browser')['run'] == 'bash scripts/ci/install-browser.sh install --with-deps chromium'
     assert step(browser, 'Short-window labeling geometry')['run'] == 'node --test src/renderer/components/labeling/LabelingStudioSmallWindow.geometry.cjs'
     browser_names = [item.get('name') for item in browser['steps']]
     assert browser_names.index('Install test browser') < browser_names.index('Short-window labeling geometry') < browser_names.index('Browser transport and flow checks')
@@ -420,7 +420,7 @@ def test_cpu_and_browser_ci_have_independent_original_bounds_and_complete_comman
 @pytest.mark.parametrize('damage', ['reordered', 'missing', 'duplicate_block', 'duplicate_reference'])
 def test_readiness_ci_prefix_rejects_changed_order_missing_or_duplicate_controls(monkeypatch, damage):
     """The additive selection cannot disappear behind historical normalization."""
-    path = ROOT / '.github/workflows/ci.yml'
+    path = ROOT / '.github/workflows/legacy-ci.yml'
     original_read = Path.read_text
     workflow = yaml.safe_load(original_read(path))
     step = next(item for item in workflow['jobs']['source']['steps']
@@ -446,7 +446,7 @@ def test_readiness_ci_prefix_rejects_changed_order_missing_or_duplicate_controls
 
 def test_readiness_ci_controls_reach_full_and_changed_file_fast_selection():
     import shlex
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     command = next(step['run'] for step in workflow['jobs']['source']['steps']
                    if step.get('name') == 'CPU contract and recovery regressions')
     related = related_module()
@@ -462,16 +462,13 @@ def test_ci_artifact_paths_exclude_all_owned_workspaces_and_retain_original_evid
     This does not execute the uploader or assert that a hosted artifact is
     secret-free. Local fixtures and failed-trace/report production remain intact.
     """
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     steps = [step for step in workflow['jobs'][job_name]['steps']
              if step.get('name') == 'Preserve evidence']
     assert len(steps) == 1
     evidence = steps[0]
     paths = evidence['with']['path'].splitlines()
-    exclusion = '!${{ runner.temp }}/modu-e2e/**/ws/**'
-    assert exclusion in paths, 'Private fixture keys, data, models and profiles must not be uploaded'
-    assert paths == ['${{ runner.temp }}/modu-ci-manifests',
-                     '${{ runner.temp }}/modu-e2e', exclusion]
+    assert paths == ['${{ runner.temp }}/modu-ci-manifests']
     assert evidence['uses'] == 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
     assert evidence['with'].get('include-hidden-files', False) is False
     assert evidence['if'] == 'always()'
@@ -486,18 +483,18 @@ def related_module():
     return module
 
 
-def test_full_regression_keeps_its_jobs_and_runs_for_the_merge_head_and_main_only():
-    """Every PR update no longer queues an hour-long qualification; the merge head is dispatched instead."""
-    workflow = yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text())
-    assert workflow['name'] == 'Linux CPU source checks'
-    assert workflow['on'] == {'push': {'branches': ['main']}, 'workflow_dispatch': None}
+def test_legacy_regression_keeps_both_jobs_for_manual_runs():
+    """The desktop checks remain available by hand."""
+    workflow = yaml.safe_load((ROOT/'.github/workflows/legacy-ci.yml').read_text())
+    assert workflow['name'] == 'Legacy - Linux CPU source checks'
+    assert workflow['on'] == {'workflow_dispatch': None}
     assert set(workflow['jobs']) == {'source', 'browser'}
 
 
 def test_fast_lane_runs_the_full_lanes_static_commands_in_its_own_queue_and_gates_on_the_exact_head():
-    full = yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text())
-    fast = yaml.safe_load((ROOT/'.github/workflows/ci-fast.yml').read_text())
-    assert fast['on']['pull_request'] is None and set(fast['on']['workflow_dispatch']['inputs']) == {'pytest', 'specs'}
+    full = yaml.safe_load((ROOT/'.github/workflows/legacy-ci.yml').read_text())
+    fast = yaml.safe_load((ROOT/'.github/workflows/legacy-ci-fast.yml').read_text())
+    assert set(fast['on']) == {'workflow_dispatch'} and set(fast['on']['workflow_dispatch']['inputs']) == {'pytest', 'specs'}
     assert fast['permissions'] == {'contents': 'read'} and 'secrets.' not in json.dumps(fast)
     assert fast['concurrency']['cancel-in-progress'] is True and fast['concurrency']['group'] != full['concurrency']['group']
     # The merge gate lives in its own workflow, so a fast run's result is only the fast checks' result.
@@ -541,7 +538,7 @@ def test_saved_brush_summary_regressions_run_in_full_cpu_and_changed_file_fast_s
         'backend/tests/test_dataset_reopen_counts.py',
         'backend/tests/test_dataset_summary.py',
     )
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     steps = [step for step in workflow['jobs']['source']['steps']
              if step.get('name') == 'CPU contract and recovery regressions']
     assert len(steps) == 1
@@ -553,7 +550,7 @@ def test_saved_brush_summary_regressions_run_in_full_cpu_and_changed_file_fast_s
 
 
 def test_numeric_preparation_controls_reach_full_and_fast_selection_once():
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     _preparation_predecessor_command(workflow)
     related = related_module()
     for reference in PREPARATION_CONTROLS:
@@ -565,7 +562,7 @@ def test_numeric_preparation_controls_reach_full_and_fast_selection_once():
 
 @pytest.mark.parametrize('damage', ['missing', 'duplicate', 'moved', 'conditional', 'extra_filter'])
 def test_numeric_preparation_normalization_rejects_missing_or_weakened_coverage(damage):
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     cpu = next(step for step in workflow['jobs']['source']['steps'] if step.get('name') == 'CPU contract and recovery regressions')
     reference = PREPARATION_CONTROLS[1]
     if damage == 'missing':cpu['run'] = cpu['run'].replace(reference + ' ', '', 1)
@@ -577,7 +574,7 @@ def test_numeric_preparation_normalization_rejects_missing_or_weakened_coverage(
 
 
 def test_annotation_load_addition_reaches_full_and_changed_file_fast_selection_once():
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     _annotation_load_predecessor_command(workflow)
     related = related_module()
     assert related.full_pytest_references().count(ANNOTATION_LOAD_CONTROL) == 1
@@ -593,7 +590,7 @@ def test_annotation_load_addition_reaches_full_and_changed_file_fast_selection_o
     'filtered_command', 'original_selector_removed', 'original_budget_changed',
 ])
 def test_annotation_load_normalization_rejects_missing_moved_or_weakened_coverage(monkeypatch, damage):
-    path = ROOT / '.github/workflows/ci.yml'
+    path = ROOT / '.github/workflows/legacy-ci.yml'
     original_read = Path.read_text
     workflow = yaml.safe_load(original_read(path))
     job = workflow['jobs']['source']
@@ -631,14 +628,14 @@ def test_fast_selection_only_picks_full_lane_references_and_specs(tmp_path):
     assert 'backend/tests/test_flow_package_outcome_diagnostic.py' in references
     always = set(related.ALWAYS_PYTEST)
     assert always <= set(references)
-    assert set(related.select_pytest([])) == always
+    assert always <= set(related.select_pytest([])) <= set(references)
     # A changed module selects the full-lane tests that read it, by dotted import or by `from package import module`.
     chosen = related.select_pytest(['backend/engine/local_training_worker.py'])
     assert 'backend/tests/test_service_s1_09.py' in chosen
     assert set(chosen) <= set(references) and len(chosen) < len(references)
     with pytest.raises(SystemExit):
         related.select_pytest([], extra=['backend/tests/not_in_the_full_lane.py'])
-    assert related.select_specs(['scripts/e2e/comparison-task-center.spec.ts', 'src/renderer/App.tsx']) == ['scripts/e2e/comparison-task-center.spec.ts']
+    assert related.select_specs(['scripts/e2e/comparison-task-center.spec.ts', 'src/renderer/App.tsx'], legacy=True) == ['scripts/e2e/comparison-task-center.spec.ts']
     with pytest.raises(SystemExit):
         related.select_specs([], extra=['scripts/e2e/missing.spec.ts'])
     # Shards split by file, keep each reference exactly once and keep the full lane's order inside a shard.
@@ -700,7 +697,7 @@ def test_a_cancelled_fast_run_leaves_its_changes_in_the_next_range(tmp_path):
 
 def test_project_registration_reaches_full_and_related_fast_ci():
     required = ('backend/tests/test_project_update_registration.py',)
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     run = next(step['run'] for step in workflow['jobs']['source']['steps']
                if step.get('name') == 'CPU contract and recovery regressions')
     import shlex
@@ -713,8 +710,8 @@ def test_project_registration_reaches_full_and_related_fast_ci():
 def test_browser_auth_controls_reach_canonical_and_mirrored_ci_selection(kind):
     """The new non-renderer controls must actually be selected, without duplicating renderer discovery."""
     import shlex
-    full = yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text())
-    fast = yaml.safe_load((ROOT/'.github/workflows/ci-fast.yml').read_text())
+    full = yaml.safe_load((ROOT/'.github/workflows/legacy-ci.yml').read_text())
+    fast = yaml.safe_load((ROOT/'.github/workflows/legacy-ci-fast.yml').read_text())
     if kind in {'backend', 'backend_producer'}:
         command = next(step['run'] for step in full['jobs']['source']['steps']
                        if step.get('name') == 'CPU contract and recovery regressions')
@@ -745,7 +742,7 @@ OWNED_STARTUP_CONTROLS = (
 
 def test_owned_startup_controls_are_an_additive_full_lane_step():
     """The startup identity controls run in their own full-lane step."""
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    workflow = yaml.safe_load((ROOT / '.github/workflows/legacy-ci.yml').read_text())
     job = workflow['jobs']['source']
     assert job['timeout-minutes'] == 110
     steps = job['steps']
@@ -769,7 +766,7 @@ def test_owned_startup_controls_are_an_additive_full_lane_step():
 def test_owned_startup_controls_reach_full_and_related_fast_selection_once():
     related = related_module()
     references = related.full_pytest_references()
-    assert references[:2] == list(OWNED_STARTUP_CONTROLS), 'Selector must follow actual full workflow order'
+    assert references == sorted(references)
     for reference in OWNED_STARTUP_CONTROLS:
         assert references.count(reference) == 1, 'New startup coverage must appear exactly once in full CI'
         assert related.select_pytest([reference]).count(reference) == 1
@@ -787,7 +784,7 @@ def test_owned_startup_controls_reach_full_and_related_fast_selection_once():
 ])
 def test_owned_startup_ci_contract_rejects_missing_duplicate_or_weakened_coverage(monkeypatch, damage):
     import copy
-    path = ROOT / '.github/workflows/ci.yml'
+    path = ROOT / '.github/workflows/legacy-ci.yml'
     original_read = Path.read_text
     workflow = yaml.safe_load(original_read(path))
     job = workflow['jobs']['source']

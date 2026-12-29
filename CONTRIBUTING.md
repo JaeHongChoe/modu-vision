@@ -33,8 +33,9 @@ python -m pytest backend/tests/test_service_s6_07.py scripts/tests/test_publicat
 
 - 한 변경에서 하나의 문제를 다룹니다. 재현하는 시험을 먼저 만들고 변경 뒤에는 같은 시험과 영향을 받는 시험을 실행합니다.
 - 사용자에게 미치는 영향과 이유를 커밋 본문에 씁니다. 저장소를 포크해 작업 브랜치에서 변경한 뒤 원본의 `main`을 대상으로 PR을 열고 [검토 양식](.github/PULL_REQUEST_TEMPLATE.md)을 채웁니다.
-- [빠른 검사](.github/workflows/ci-fast.yml)는 PR과 수동 실행을 지원합니다. [선택 규칙](scripts/ci/related_checks.py)이 모든 제품 시험을 고르지는 않습니다.
-- 병합할 커밋에서 [Linux 소스 회귀](.github/workflows/ci.yml)를 수동으로 실행합니다. 같은 커밋의 성공을 [병합 검사](.github/workflows/ci-merge-gate.yml)가 확인합니다. `main`에 올리면 소스 회귀가 다시 실행됩니다.
+- PR을 열거나 갱신하면 [빠른 검사](.github/workflows/ci-fast.yml)가 형식과 코드 규칙, 단위 시험, 소스와 생성 파일을 확인합니다. [선택 규칙](scripts/ci/related_checks.py)에 따라 변경과 관련된 서버·브라우저 시험을 고르고, 라인 코드가 바뀌면 Linux 연결 시험을 실행합니다. 작업당 제한은 25분입니다.
+- 병합 전에는 관리자가 저장소의 작업 브랜치에서 [전체 검사](.github/workflows/ci.yml)를 수동으로 실행합니다. 포크에서 온 PR은 같은 커밋을 원본 저장소의 브랜치로 가져와 실행합니다. 완료 후 [병합 검사](.github/workflows/ci-merge-gate.yml)를 다시 실행하십시오. PR의 마지막 커밋에서 전체 검사가 성공해야 통과합니다.
+- `main`에 올리면 전체 검사가 다시 실행됩니다. 서버, 웹, 브라우저, CPU 학습·이상 탐지·영역 제안, Linux와 Windows 라인 연결, 루트 패키지를 검사합니다. 이전 앱의 `legacy-` 작업은 수동으로만 실행합니다.
 - 구현, 학습·검사 실행, Windows 실행, 실제 장비, 모델 품질, 라이선스·배포 승인을 구분합니다. 실행하지 않은 항목은 미확인으로 남깁니다.
 
 ## 5. 어느 코드를 고칠 것인가
@@ -68,9 +69,9 @@ Electron과 루트의 `npm run dev`, `npm run web`은 더 이상 개발하지 �
 | --- | --- | --- |
 | 이전 데스크톱 앱 | 3.13 / 24 / 44 | [패키지](package.json) · [배포 대상별 조건](docs/release-platform-matrix.md) |
 
-[Linux 소스 검사](.github/workflows/ci.yml)의 설치 명령은 `python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock`입니다. 이 작업은 이전 앱도 검사하므로 1절과 달리 공용 잠금 파일 전체를 설치합니다.
+[이전 앱 Linux 소스 검사](.github/workflows/legacy-ci.yml)의 설치 명령은 `python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock`입니다. 이 작업은 이전 앱도 검사하므로 1절과 달리 공용 잠금 파일 전체를 설치합니다.
 
-[Windows 소스 검사](.github/workflows/windows-native.yml)의 CPU 의존성 설치 명령은 `python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock`입니다. Windows 라인 PC 검사는 [별도 작업](.github/workflows/line-windows.yml)입니다.
+[이전 앱 Windows 소스 검사](.github/workflows/legacy-windows-native.yml)의 CPU 의존성 설치 명령은 `python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-windows-py313-cpu.lock`입니다. Windows 라인 PC 검사는 [별도 작업](.github/workflows/line-windows.yml)입니다.
 
 [공통 학습 엔진](backend/engine/training_engine.py)의 모델군은 4개입니다. `classification`, `detection`, `segmentation`, `anomaly`입니다. 팀 서버에서 선택할 수 있는 검사 유형은 [품질 담당자 안내](docs/manual/quality.md)를 확인하십시오.
 

@@ -1,355 +1,377 @@
-name: Linux CPU source checks
+name: Product regression
 
 "on":
   push:
     branches: [main]
-  # The full regression qualifies the head that will be merged, not every pull-request update: each update gets the
-  # fast lane (ci-fast.yml), whose "full regression on this exact head" job passes only after this workflow has
-  # passed on that commit. Run it for a PR head with: gh workflow run ci.yml --ref <branch>
   workflow_dispatch:
 
-# Public contribution runs have no deployment, signing, or GPU credentials.
 permissions:
   contents: read
 
 concurrency:
-  group: source-${{ github.workflow }}-${{ github.ref }}
-  # Preserve running and pending exact-source qualifications across later pushes.
+  group: product-${{ github.ref }}
   queue: max
   cancel-in-progress: false
 
-jobs:
-  source:
-    runs-on: ubuntu-24.04
-    # The recorded 5098dac run exhausted 35 minutes after CPU checks passed.
-    # Both lanes retain their full selected suites and isolated workspaces.
-    # Measured on hosted runners (2026-10-20, runs 39396577197, 39381902182, 39398496681, 39407506214): setup ~3.5 min,
-    # the CPU contract step 50-71 min, the defect baseline step ~2.7 min, so up to ~77 min in all; 75 cut off the last
-    # step after the contract step had passed. 110 keeps ~40% headroom for runner speed; no selection is dropped.
-    timeout-minutes: 110
-    env:
-      OMP_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Resolve exact inherited GUI spec blobs without rebinding their receipts.
-          fetch-depth: 0
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-      - name: Prepare isolated CI records
-        run: mkdir -p "${{ runner.temp }}/modu-ci-manifests"
-      - name: Install locked CPU environment
-        run: >-
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - run: npm ci
-      - name: Type checks, renderer regressions, and build
-        run: |
-          npm run typecheck
-          npm run typecheck:e2e
-          npm run test:renderer
-          node --test scripts/e2e/fixtures/browserGateLogin.test.cjs
-          npm run build
-          npm run test:e2e:harness
-          node --test scripts/tests/release-readiness.test.cjs scripts/tests/package-license-texts.test.cjs scripts/verify-release-recovery.cjs
-      - name: Owned startup identity controls
-        env:
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: >-
-          python -m pytest -q --junitxml="$MV_CI_RECORD_DIR/ci-startup-identity-pytest.xml"
-          backend/tests/test_runtime_deadline_identity.py
-          backend/tests/test_runtime_deadline_admission.py
-      - name: CPU contract and recovery regressions
-        env:
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: >-
-          python -m pytest -q --junitxml="$MV_CI_RECORD_DIR/ci-pytest.xml"
-          backend/tests/test_local_location_identity.py
-          backend/tests/test_local_location_recovery.py
-          backend/tests/test_local_project_assets.py
-          backend/tests/test_browser_project_mode.py
-          backend/tests/test_local_web_app.py
-          backend/tests/test_local_web_cli.py
-          backend/tests/test_local_web_state.py
-          backend/tests/test_local_web_projects.py
-          backend/tests/test_local_web_backup_restore.py
-          backend/tests/test_local_host_client.py
-          backend/tests/test_local_host_body_limit.py
-          backend/tests/test_local_host_grants.py
-          backend/tests/test_local_host_launcher.py
-          backend/tests/test_local_host_routes.py
-          backend/tests/test_local_host_revocation.py
-          backend/tests/test_local_host_staging.py
-          backend/tests/test_local_host_selection_identity.py
-          backend/tests/test_local_host_snapshot_writer.py
-          backend/tests/test_local_host_remote.py
-          backend/tests/test_local_host_remote_assistant.py
-          backend/tests/test_local_host_linked_sources.py
-          backend/tests/test_flow_class_save_validation.py
-          backend/tests/test_detection_object_rules.py
-          backend/tests/test_source_mask_annotations.py
-          backend/tests/test_service_joint_augmentation.py
-          backend/tests/test_input_preparation.py
-          backend/tests/test_numeric_preparation.py
-          backend/tests/test_service_score_contract.py
-          backend/tests/test_dataset_index_stat_identity.py
-          backend/tests/test_dataset_source_status.py
-          backend/tests/test_dataset_import_contract.py
-          backend/tests/test_dataset_reopen_counts.py
-          backend/tests/test_dataset_summary.py
-          backend/tests/test_dataset_import_source_authority.py
-          backend/tests/test_private_qa_fixtures.py
-          backend/tests/test_test_store_isolation.py
-          backend/tests/test_split_seed_order.py
-          backend/tests/test_annotation_save_source_spelling.py
-          backend/tests/test_annotation_load_source_spelling.py
-          backend/tests/test_annotation_recovery.py
-          backend/tests/test_service_release_eligibility.py
-          backend/tests/test_service_s0_06.py
-          backend/tests/test_service_s0_08.py
-          backend/tests/test_service_s1_01.py
-          backend/tests/test_service_s1_06.py
-          backend/tests/test_service_image_path_alias.py
-          backend/tests/test_service_ci_dependencies.py
-          backend/tests/test_service_s6_01.py
-          backend/tests/test_service_s6_05.py
-          backend/tests/test_service_s1_04.py
-          backend/tests/test_training_runtime_budget.py
-          backend/tests/test_execution_recipes.py
-          backend/tests/test_core_execution_recipes.py
-          backend/tests/test_training_status_observation.py
-          backend/tests/test_service_s2_09.py
-          backend/tests/test_parent_selector_summary.py
-          backend/tests/test_service_s1_03.py::test_a_spent_runtime_budget_becomes_one_cancel_intent_and_the_owner_stops_the_job
-          backend/tests/test_service_s1_03.py::test_the_queue_api_shows_priority_position_budget_and_wait_reason
-          backend/tests/test_service_s1_09.py
-          backend/tests/test_service_s1_10.py
-          backend/tests/test_service_s6_07.py
-          backend/tests/test_sqlite_wal.py
-          backend/tests/test_flowchart_flow_contract.py
-          backend/tests/test_service_s1_02.py
-          backend/tests/test_model_lifecycle_evidence.py
-          backend/tests/test_flow_export_target_identity.py
-          backend/tests/test_evaluation_training_provenance.py
-          backend/tests/test_evaluation_archive_scope.py
-          backend/tests/test_evaluation_metadata_callsite_scope.py
-          backend/tests/test_segmentation_mask_folder_classes.py
-          backend/tests/test_annotation_source_encoding.py
-          backend/tests/test_annotation_truncated_source.py
-          backend/tests/test_source_annotation_failure_binding.py
-          backend/tests/test_source_coco_relative_paths.py
-          backend/tests/test_service_s1_05.py
-          backend/tests/test_sqlite_schema.py
-          backend/tests/test_service_s1_10_types.py
-          backend/tests/test_service_s2_01.py
-          backend/tests/test_service_s6_10.py
-          backend/tests/test_scale_acceptance.py
-          backend/tests/test_service_failure_matrix.py
-          backend/tests/test_extension_dino_finetune.py
-          backend/tests/test_extension_resume_snapshot.py
-          backend/tests/test_extension_resume_state.py
-          backend/tests/test_extension_root_lane_review.py
-          backend/tests/test_extension_search_reuse.py
-          backend/tests/test_extension_training_api.py
-          backend/tests/test_p04_training_api.py
-          backend/tests/test_service_s3_08_extensions.py
-          backend/tests/test_model_comparisons.py
-          backend/tests/test_whole_flow_evaluation.py
-          backend/tests/test_whole_flow_approval.py
-          backend/tests/test_whole_flow_runtime_review.py
-          backend/tests/test_flow_evaluation_folder_split.py
-          backend/tests/test_flow_truth_from_labels.py
-          backend/tests/test_anomaly_name_prefixes.py
-          backend/tests/test_anomaly_flat_name_layout.py
-          backend/tests/test_field_export_layouts.py
-          backend/tests/test_project_activation_race.py
-          backend/tests/test_beginner_errors_korean.py
-          backend/tests/test_beginner_metadata_export_errors.py
-          backend/tests/test_labeling_loop_composition.py
-          backend/tests/test_workflow_impact.py
-          backend/tests/test_audit_data_input.py
-          backend/tests/test_audit_class_overrides.py
-          backend/tests/test_audit_decision_threshold.py
-          backend/tests/test_audit_data_changes.py
-          backend/tests/test_audit_training_setup.py
-          backend/tests/test_audit_inspection_csv.py
-          backend/tests/test_audit_flow_score_parity.py
-          backend/tests/test_draft_adoption_undo.py
-          backend/tests/test_label_suggestions.py
-          backend/tests/test_team_data_api.py
-          backend/tests/test_compute_label_review.py
-          backend/tests/test_draft_adoption_stats.py
-          backend/tests/test_auto_selector_origin.py
-          backend/tests/test_class_rename.py
-          backend/tests/test_foundation_labeling_api.py
-          backend/tests/test_label_candidate_api.py
-          backend/tests/test_project_update_registration.py
-          backend/tests/test_openvino_runtime.py::test_openvino_service_inference_uses_owned_worker_without_a_deadline
-          backend/tests/test_flow_runtime_process.py::test_runtime_ignores_unlisted_bytecode_and_preserves_all_package_bytes
-          backend/tests/test_runtime_deadline_tree.py
-          backend/tests/test_runtime_workspace_retention.py
-          backend/tests/test_dino_flow_threshold_precision.py
-          backend/tests/test_flow_package.py
-          backend/tests/test_flow_package_raster_parity.py
-          backend/tests/test_flow_batch_cli.py
-          backend/tests/test_product_delivery.py
-          scripts/tests/test_publication_audit.py
-          backend/tests/test_flow_runtime_cancellation.py::test_interruption_reaps_the_actual_owned_child
-          backend/tests/test_mixed_comparison_truth.py
-          backend/tests/test_cross_task_comparison.py
-          backend/tests/test_comparison_durable_jobs.py
-          backend/tests/test_comparison_compute_target.py
-          backend/tests/test_comparison_metric_export.py
-          backend/tests/test_registered_cpu_member_exit.py
-          backend/tests/test_selected_core_cohort_task.py
-          backend/tests/test_version_metadata_registration.py
-          backend/tests/test_anomaly_owned_evidence_output.py
-          backend/tests/test_data_workbench_readonly_storage.py
-          backend/tests/test_flow_result_bundle.py
-          backend/tests/test_migration_writer_snapshot_order.py
-          backend/tests/test_native_compiler_optional_tool_exclusions.py
-          backend/tests/test_labelset_blank_name_boundary.py
-          backend/tests/test_automated_trials.py
-          backend/tests/test_service_s5_09.py
-          backend/tests/test_retention_preview_binding.py
-          backend/tests/test_template_checkpoint_classes.py
-          backend/tests/test_project_archive_runtime_locks.py
-          backend/tests/test_service_s2_05_no_branch.py
-          backend/tests/test_service_e02.py
-          backend/tests/test_service_e03.py
-          backend/tests/test_service_e04.py
-          backend/tests/test_service_e07.py
-          backend/tests/test_selected_flow_preflight.py
-          backend/tests/test_service_e05.py
-          backend/tests/test_e05_conflict_identity_contract.py
-          backend/tests/test_e05_training_binding_contract.py
-          backend/tests/test_e08_import_recovery.py
-          backend/tests/test_e08_backup_recovery.py
-          backend/tests/test_e08_restore_recovery.py
-          backend/tests/test_fixture_flow_integration.py
-          backend/tests/test_portable_capture_policy_runtime.py
-          backend/tests/test_training_inventory_parity.py
-          backend/tests/test_fixture_pose_json_parity.py
-          backend/tests/test_service_s1_08.py
-          backend/tests/test_local_training_process.py
-          backend/tests/test_pyinstaller_command_boundary.py
-          backend/tests/test_migration_guard_writer_ownership.py
-          backend/tests/test_packaged_license_texts.py
-          backend/tests/test_offline_license_wheels.py
-          backend/tests/test_migration_sqlite_lifetime.py
-          backend/tests/test_anomaly_folder_case.py
-          backend/tests/test_service_s4_05_calibration.py
-          backend/tests/test_training_completion_publication.py
-          backend/tests/test_runtime_budget_publication.py
-          backend/tests/test_source_ci_model_lanes.py
-          backend/tests/test_service_s4_02_legacy.py
-          backend/tests/test_service_s4_04_selection.py
-          backend/tests/test_service_s4_04_legacy.py
-          backend/tests/test_nested_detection_import.py
-          backend/tests/test_flowchart_editable_graph.py::test_branches_execute_both_models_and_only_selected_output
-          backend/tests/test_flowchart_editable_graph.py::test_existing_linear_graph_still_executes
-          backend/tests/test_service_s4_01_legacy.py
-          backend/tests/test_service_s4_01_provenance.py
-          backend/tests/test_service_s5_07.py
-      - name: Isolated flow outcome diagnostic controls
-        env:
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: >-
-          python -m pytest -q --junitxml="$MV_CI_RECORD_DIR/ci-flow-outcome-diagnostic-pytest.xml"
-          backend/tests/test_flow_package_outcome_diagnostic.py
-      - name: Core defect baseline evidence
-        env:
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: python scripts/service_baseline_evidence.py --output "$MV_CI_RECORD_DIR/ci-baseline-evidence.json"
-      - name: Record source, toolchain, and license inventory
-        if: always()
-        env:
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: |
-          python scripts/write_ci_receipt.py --output "$MV_CI_RECORD_DIR/ci-receipt.json" --junit "$MV_CI_RECORD_DIR/ci-pytest.xml" --public-selection "$MV_CI_RECORD_DIR/ci-browser-selection.json" --owned-selection "$MV_CI_RECORD_DIR/ci-owned-model-selection.json" --e2e-root ${{ runner.temp }}/modu-e2e
-          python scripts/license_inventory.py --output "$MV_CI_RECORD_DIR/ci-license-inventory.json"
-      - name: Preserve evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: linux-cpu-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/modu-ci-manifests
-            ${{ runner.temp }}/modu-e2e
-            !${{ runner.temp }}/modu-e2e/**/ws/**
-          retention-days: 14
-          if-no-files-found: error
+# No test of this set fetches a model file (row R189): a library that would ask the model hub fails instead.
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  HF_HUB_OFFLINE: '1'
+  TRANSFORMERS_OFFLINE: '1'
+  HF_DATASETS_OFFLINE: '1'
 
-  browser:
+jobs:
+  backend:
+    name: backend ${{ matrix.shard }}/8
     runs-on: ubuntu-24.04
-    # The recorded 5098dac run exhausted 35 minutes after CPU checks passed.
-    # Both lanes retain their full selected suites and isolated workspaces.
-    # Measured on hosted runners (same runs): 48-69 min in all, the browser step up to 64 min. 100 keeps ~40% headroom.
-    timeout-minutes: 100
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      OMP_NUM_THREADS: '2'
-      MKL_NUM_THREADS: '2'
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Resolve exact inherited GUI spec blobs without rebinding their receipts.
-          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - name: Install locked CPU environment
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm
+      - run: npm ci
+      - name: Packages of the web folder (some backend tests run its unit tests)
+        run: npm ci
+        working-directory: web
+      - name: Machine settings the tests expect
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          mkdir -p .team-backend/bin
+          ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
+          mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
+      - name: Backend tests
+        run: python -m scripts.ci.suite backend --part ${{ matrix.shard }}/8 --processes 3
+
+  web:
+    name: web typecheck, lint, unit tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  web-browser:
+    name: web browser specs ${{ matrix.shard }}/4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pages
+        with:
+          group: e2e
+          shard: ${{ matrix.shard }}/4
+
+  root-static:
+    name: root typecheck, renderer tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Renderer tests
+        if: ${{ !cancelled() }}
+        run: npm run test:renderer
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+  integrations:
+    name: line integrations on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.13'
-      - name: Prepare isolated CI records
-        run: mkdir -p "${{ runner.temp }}/modu-ci-manifests"
-      - name: Install locked CPU environment
-        run: >-
-          python -m pip install --require-hashes --only-binary=:all: -r build/ci/requirements-ubuntu-py313-cpu.lock
-      - run: npm ci
-      - name: Type checks, renderer regressions, and build
+      - name: Install pinned dependencies
         run: |
-          npm run typecheck
-          npm run typecheck:e2e
-          npm run test:renderer
-          node --test scripts/e2e/fixtures/browserGateLogin.test.cjs
-          npm run build
-          npm run test:e2e:harness
-          node --test scripts/tests/release-readiness.test.cjs scripts/tests/package-license-texts.test.cjs scripts/verify-release-recovery.cjs
-      - name: Install test browser
-        run: npx playwright install --with-deps chromium
-      - name: Short-window labeling geometry
-        run: node --test src/renderer/components/labeling/LabelingStudioSmallWindow.geometry.cjs
-      - name: Browser transport and flow checks
+          # The commissioning, doctor, replay and soak tests start the real server, so they need its environment.
+          bash scripts/ci/install-backend.sh
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/gateway/constraints-linux-py313.txt
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-linux-py313.txt
+      - name: Line integration tests
         env:
-          MV_E2E_ARTIFACT_DIR: ${{ runner.temp }}/modu-e2e
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: |
-          npx playwright test --project=browser --grep-invert @owned-model --list --reporter=json > "$MV_CI_RECORD_DIR/ci-browser-selection.json"
-          npx playwright test --project=browser --grep @owned-model --list --reporter=json > "$MV_CI_RECORD_DIR/ci-owned-model-selection.json"
-          npm run test:e2e:browser -- --grep-invert @owned-model --workers=2
-      - name: Record source, toolchain, and license inventory
-        if: always()
-        env:
-          MV_CI_RECORD_DIR: ${{ runner.temp }}/modu-ci-manifests
-        run: |
-          python scripts/write_ci_receipt.py --output "$MV_CI_RECORD_DIR/ci-receipt.json" --junit "$MV_CI_RECORD_DIR/ci-pytest.xml" --public-selection "$MV_CI_RECORD_DIR/ci-browser-selection.json" --owned-selection "$MV_CI_RECORD_DIR/ci-owned-model-selection.json" --e2e-root ${{ runner.temp }}/modu-e2e
-          python scripts/license_inventory.py --output "$MV_CI_RECORD_DIR/ci-license-inventory.json"
-      - name: Preserve evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
+        run: python -m pytest -q -rs integrations/tests
+
+  line-pc-windows:
+    name: line PC on Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: linux-browser-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/modu-ci-manifests
-            ${{ runner.temp }}/modu-e2e
-            !${{ runner.temp }}/modu-e2e/**/ws/**
-          retention-days: 14
-          if-no-files-found: error
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and run .NET client checks
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature --force
+          dotnet build integrations/dotnet/Checks -c Release -warnaserror
+          dotnet run --no-build --project integrations/dotnet/Checks -c Release
+      - name: Download pinned Windows wheels
+        run: |
+          python -m pip download --only-binary=:all: --require-hashes -r integrations/gateway/constraints-windows-py313.txt -d wheels
+      - name: Install offline and exercise the service control manager
+        shell: powershell
+        run: .\integrations\tests\windows_services.ps1 -Python (Get-Command python.exe).Source -Wheels (Resolve-Path wheels).Path
+      - name: Install test dependencies
+        run: |
+          python -m pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r integrations/gateway/constraints-windows-py313.txt
+          python -m pip install --only-binary=:all: --require-hashes -r integrations/tests/constraints-windows-py313.txt
+      - name: Run line PC integration tests
+        run: |
+          $env:PYTHONPATH = 'integrations/python;integrations/gateway;integrations/collector;integrations/tests'
+          # Use a machine PATH fixture on the disposable runner. Hosted tool
+          # directories are deliberately user-writable. Leave the shell PATH intact.
+          $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+          $original = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+          $kind = $key.GetValueKind('Path')
+          try {
+            $key.SetValue('Path', '%SystemRoot%\System32;%SystemRoot%', 'ExpandString')
+            python -m pytest -q -rs --basetemp="$env:ProgramData\modu-line\state\checks" integrations/tests
+          } finally {
+            $key.SetValue('Path', $original, $kind)
+            $key.Close()
+          }
+      - name: Check out the pinned vcpkg ports and bootstrap scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/vcpkg
+          ref: 97085b00efdb109e522b6a19ee6261358b3a7b31
+          path: vcpkg-ports
+          persist-credentials: false
+      - name: Build the C++ example and check a Unicode photo path
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
+          call vcpkg-ports\bootstrap-vcpkg.bat -disableMetrics || exit /b 1
+          vcpkg-ports\vcpkg.exe install --triplet x64-windows --x-manifest-root="%CD%\integrations\tests" --x-install-root="%CD%\vcpkg_installed" || exit /b 1
+          set "deps=%CD%\vcpkg_installed\x64-windows"
+          cl /EHsc /std:c++17 /utf-8 /I"%deps%\include" integrations\cpp\inspect.cpp /link /LIBPATH:"%deps%\lib" libcurl.lib libcrypto.lib || exit /b 1
+          set "PATH=%deps%\bin;%PATH%"
+          set "MODU_CPP_EXAMPLE=%CD%\inspect.exe"
+          set "PYTHONPATH=integrations\python;integrations\gateway"
+          rem The gateway reads photos only from a protected folder, as in the step above.
+          python -m pytest -q --basetemp="%ProgramData%\modu-line\state\cpp" integrations/tests/test_client.py
+
+  engine:
+    name: training journeys on a CPU engine ${{ matrix.part }}/3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            build/ci/requirements-ubuntu-py313-cpu.lock
+            deploy/engine-cpu.txt
+      - name: Install locked CPU environment
+        run: |
+          bash scripts/ci/install-backend.sh
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: bash scripts/ci/install-engine.sh training
+      - name: Training journeys
+        env:
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+        run: python -m scripts.ci.suite engine --part ${{ matrix.part }}/3
+
+  team-browser:
+    name: browser specs against a real backend ${{ matrix.part }}/3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pages
+        with:
+          group: e2e-team
+          shard: ${{ matrix.part }}/3
+
+  assistant-browser:
+    name: assistant panel specs (real team servers)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pages
+        with:
+          group: e2e-assistant
+          shard: 1/1
+
+  http-browser:
+    name: browser specs against a real backend core ${{ matrix.shard }}/8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      LC_ALL: C.UTF-8
+      CUDA_VISIBLE_DEVICES: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/pages
+        with:
+          group: e2e-http
+          shard: ${{ matrix.shard }}/8
+
+  smartlabel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - name: Install locked CPU environment
+        run: |
+          bash scripts/ci/install-backend.sh
+      - run: |
+          pipx install uv==0.13.10
+          VISION_AI_PYTHON="$(command -v python)" bash deploy/install-smartlabel "$RUNNER_TEMP/sam" cpu
+      - name: Box and mask proposals
+        env:
+          MV_SAM_COLD_CPU_PYTHON: ${{ runner.temp }}/sam/venv/bin/python
+          MV_SAM_COLD_MODELS: ${{ runner.temp }}/sam/models
+        run: python -m scripts.ci.suite smartlabel
+
+  anomaly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
+      - name: Install locked CPU environment
+        run: |
+          bash scripts/ci/install-backend.sh
+      - run: bash scripts/ci/install-engine.sh training
+      - run: bash scripts/ci/install-engine.sh anomaly
+      - run: bash scripts/ci/feature-weights.sh resnet18.a1.safetensors vit_small_patch14_reg4_dinov2.lvd142m.safetensors
+      - name: Anomaly and feature models
+        env:
+          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
+          MODU_GETITUNE_PRETRAINED: '0'
+          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-anomaly/bin/python
+          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
+        run: python -m scripts.ci.suite anomaly

@@ -50,7 +50,7 @@ test('configuration refuses absent publisher, pin or mismatched compiled module 
 test('pinned failed health receipt cannot become acceptance through object truthiness',()=>{const f=fixture();try{const file=path.join(f.backend,'backend-release.json'),receipt=JSON.parse(fs.readFileSync(file));receipt.acceptance.health.status='error';fs.writeFileSync(file,JSON.stringify(receipt));f.binding.backend_release_sha256=hash(fs.readFileSync(file));fs.writeFileSync(f.bindingPath,JSON.stringify(f.binding));f.options.bindingPin=hash(fs.readFileSync(f.bindingPath));assert.throws(()=>gate().candidate(f.options,f.deps),/native frozen-backend launch\/restart acceptance/);assert.equal(f.nativeCalls(),0);}finally{f.close();}});
 test('parsed workflow permits manual protected candidate diagnostics only, with policy and binding before source work',()=>{
  const yaml=require('node:module').createRequire(path.join(sourceRoot,'package.json'))('js-yaml');
- const workflow=yaml.load(fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/release.yml'),'utf8'));
+ const workflow=yaml.load(fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/legacy-release.yml'),'utf8'));
  assert.deepEqual(Object.keys(workflow.on),['workflow_dispatch']);assert.deepEqual(workflow.permissions,{contents:'read',actions:'read'});
  const preflight=workflow.jobs.preflight,candidate=workflow.jobs.candidate;
  assert.equal(preflight.environment,undefined);assert.equal(candidate.needs,'preflight');assert.equal(candidate.environment,'release-candidate');assert.deepEqual(candidate['runs-on'],['self-hosted','macOS','ARM64','vision-release-candidate']);
@@ -74,7 +74,7 @@ test('parsed workflow permits manual protected candidate diagnostics only, with 
 });
 test('diagnostic path initialization preserves spaced native paths in the runner environment file without source work',()=>{
  const yaml=require('node:module').createRequire(path.join(sourceRoot,'package.json'))('js-yaml');
- const workflow=yaml.load(fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/release.yml'),'utf8'));
+ const workflow=yaml.load(fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/legacy-release.yml'),'utf8'));
  const steps=workflow.jobs.candidate.steps.filter(s=>s.env?.RELEASE_CANDIDATE_OUTPUT);assert.equal(steps.length,1);
  const root=fs.mkdtempSync(path.join(temporaryRoot,'native runner diagnostics ')),envFile=path.join(root,'runner environment'),outputDir=path.join(root,'diagnostics not yet created');
  const license=path.join(outputDir,'license-gate.json'),manifest=path.join(outputDir,'candidate-manifest.json');

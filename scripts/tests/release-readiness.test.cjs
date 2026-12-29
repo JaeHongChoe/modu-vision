@@ -51,7 +51,7 @@ for(const status of ['ok','ready']){
  });
 }
 test('source workflow selects the owned parallel-intent cleanup regressions exactly once',()=>{
- const source=fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/ci.yml'),'utf8');
+ const source=fs.readFileSync(path.resolve(__dirname,'../../.github/workflows/legacy-ci.yml'),'utf8');
  const selection=source.split('\n').filter(line=>line.trim()==='backend/tests/test_runtime_update_parallel_intent.py');
  assert.equal(selection.length,1);
  assert.ok(source.includes('backend/tests/test_application_backend_intent_composition.py'));
