@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { periodicRead, useRefreshAtMidnight } from './siteRefresh';
 import { useApi } from './context';
 import { ApiError } from './types';
 import type { RoutingForecast } from './generated';
@@ -21,8 +22,9 @@ export function useRoutingForecast(projectId: string, modelId: string | null | u
     queryFn: () => api.routingForecast!(projectId, modelId as string),
     enabled: Boolean(modelId && api.routingForecast),
     retry: false,
-    refetchInterval: 60_000,
+    ...periodicRead,
   });
+  useRefreshAtMidnight(refetch, Boolean(modelId && api.routingForecast));
   // 다른 창에서 검사 영역이나 판정 기준을 바꿀 수 있다. 재확인 전에는 지난번 수치를 근거로 쓰지 않는다.
   return {
     data: isFetching || isError ? undefined : data,

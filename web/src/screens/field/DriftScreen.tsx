@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';
 import type { DriftAlert, Thresholds } from '../../api/generated';
+import { periodicRead } from '../../api/siteRefresh';
 import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
@@ -59,8 +60,7 @@ export function DriftScreen({ id }: { id: string }) {
   const q = useQuery({
     queryKey: ['drift', id, 30],
     queryFn: () => service.drift(id, 30),
-    refetchInterval: 30_000,
-    refetchOnWindowFocus: 'always',
+    ...periodicRead,
   });
   const day = calendar.data?.legacy ? undefined : calendar.data?.day;
   const last = q.data?.days.at(-1)?.day;

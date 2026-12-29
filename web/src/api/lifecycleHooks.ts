@@ -20,6 +20,7 @@ import {
   type Retention,
   type RetentionStatus,
 } from './lifecycle';
+import { diskRead, useRefreshAtMidnight } from './siteRefresh';
 import { useAccount } from '../screens/TeamSession';
 
 /** 관리자 전용 동작을 보일지. 팀 로그인이 없는 구성은 서버가 판단하므로 보이고, 팀 로그인은 관리자만 본다. */
@@ -132,22 +133,26 @@ export function useArchiveActions(
 
 export function useProjectDisk(projectId: string | undefined) {
   const site = useApi().site;
-  return useQuery({
+  const query = useQuery({
     queryKey: lifeKeys.projectDisk(projectId ?? 'none'),
-    refetchInterval: 60_000,
+    ...diskRead,
     queryFn: () => (site as NonNullable<typeof site>).getProjectDisk(projectId as string),
     enabled: Boolean(site && projectId),
   });
+  useRefreshAtMidnight(query.refetch, Boolean(site && projectId));
+  return query;
 }
 
 export function useServerDisk(enabled = true) {
   const site = useApi().site;
-  return useQuery({
+  const query = useQuery({
     queryKey: lifeKeys.serverDisk,
-    refetchInterval: 60_000,
+    ...diskRead,
     queryFn: () => (site as NonNullable<typeof site>).getServerDisk(),
     enabled: Boolean(site) && enabled,
   });
+  useRefreshAtMidnight(query.refetch, Boolean(site) && enabled);
+  return query;
 }
 
 export function useRetention(projectId: string | undefined) {

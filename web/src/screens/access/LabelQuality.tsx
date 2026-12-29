@@ -1,3 +1,4 @@
+import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { useId, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -122,9 +123,9 @@ function Stats({ projectId, view }: { projectId: string; view: 'agreement' | 'pe
   const q = useQuery({
     queryKey: ['label-quality', projectId, days],
     queryFn: () => api.stats(projectId, days),
-    // 최근 작업량은 현장 자정이 아니라 지금부터 거꾸로 센 24시간 단위다.
-    refetchInterval: view === 'people' ? 60_000 : false,
+    ...(view === 'people' ? periodicRead : {}),
   });
+  useRefreshAtMidnight(q.refetch, view === 'people');
   if (q.error) return <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />;
   if (!q.data) return <LoadingBlock />;
   return view === 'agreement' ? (
