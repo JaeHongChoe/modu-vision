@@ -52,10 +52,12 @@ def _restart(project, *, upgrade=False, service=False):
 
 def vote(other, base, run, verdict, revision=1):
     """The inspector's own verdict, which is stored as the second opinion. The photo is an ordinary re-check for them
-    (ruling of 2026-12-23): they open it and decide it; one that reads as a reject, by changing it."""
+    (ruling of 2026-12-23): they open it and decide it; one that reads as a reject, by changing it. A pass that waits has
+    for them the number of a photo nobody decided (R195)."""
     row = photo(other, run)
-    assert row["decisionRevision"] == revision, row
-    decide(other, run, terminal(other, run), 1, verdict, revision, override=row["decision"] is None and row["verdict"] != "REVIEW",
+    shown = row["decisionRevision"]
+    assert shown == (0 if (row["decision"], row["verdict"], revision) == (None, "REVIEW", 1) else revision), row
+    decide(other, run, terminal(other, run), 1, verdict, shown, override=row["decision"] is None and row["verdict"] != "REVIEW",
            visibleMs=700).raise_for_status()
     return f"second/inspection/{run_id(run)}-1/{revision}"
 

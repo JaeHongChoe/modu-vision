@@ -844,6 +844,12 @@ def _of(*sources, by):
 LASTS = frozenset()   # none of its answers ends by itself
 
 # Asked in this order; the first that objects names the reason. ``basis`` stands before everything that reads ``judged``.
+def evidence_lets(stops, record):
+    """Does the field evidence leave this pass of a model standing? Only ``field_evidence`` and ``line`` read it."""
+    given = stops._given(record)
+    return (_line if given.source == LINE else _field)(stops, given) is None
+
+
 CONDITIONS = (
     Condition("not_repeated", _of(LINE, PHOTO, by=(REPEATED,)), _repeated, every=False, ends=LASTS),
     # The setting that asks for a second person is one of the settings, which a round compares.

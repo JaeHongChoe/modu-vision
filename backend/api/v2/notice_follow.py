@@ -46,6 +46,8 @@ ROLL = 50            # ... and otherwise, once in ``ROLL_SECONDS``
 ROLL_SECONDS = 2
 LOCK_SECONDS = .5
 PAGE = 500           # records of one reading for a question
+# What the conditions that read the field evidence ask of a pass (``pass_stops.evidence_lets``): the same here, the same answer.
+EVIDENCE_OF = """'$.source','$.modelId','$.lineKey','$.intake.input','$.intake.modelId','$.policy','$.fieldAssignment.config'"""
 KEPT = 20            # changes whose lists are kept
 # What a new version itself changes in the records it finds. A version that ships a condition (a lock that is shut, or
 # opens) adds the name of that change here, and nothing else: ``first_start`` then compares every record once at the
@@ -197,8 +199,27 @@ def expected(project, state, identifiers):
             except decision_records.ODD:
                 return False   # no pass with either setting, as ``_differing`` says it
 
+        def opens(name, item):
+            asked, *_ = stops[name]
+            try:
+                return pass_stops.evidence_lets(asked, item)
+            except decision_records.ODD:
+                return None
+
+        def differs(body):
+            """Does the other evidence change what it says of this pass of a model?"""
+            item, answers = record_recovery.readable(body), []
+            for name, said in (("now", None), ("then", evidence)):
+                token = said is not None and field_evidence.supposed.set(said)
+                try:
+                    answers.append(opens(name, item))
+                finally:
+                    if token:
+                        field_evidence.supposed.reset(token)
+            return None in answers or answers[0] != answers[1]
+
         found = dict(ended=set(), standing=set(), notices=0)
-        for rows in _concerned(db, identifiers, models):
+        for rows in _concerned(db, identifiers, models, differs):
             before, token = passes("now", rows), field_evidence.supposed.set(evidence)
             try:
                 after = passes("then", rows)
@@ -213,10 +234,11 @@ def expected(project, state, identifiers):
     return found
 
 
-def _concerned(db, identifiers, models):
-    """``[(identifier, what was told of it, the record)]``, a page at a time: these records, those of the same pictures, and every
-    record without a person's word that these models judged, which only other evidence concerns: that goes through the whole
-    ledger. Each reading is a short one: while it goes on, nothing can be stored in the ledger."""
+def _concerned(db, identifiers, models, differs):
+    """``[(identifier, what was told of it, the record)]``, a page at a time: these records, those of the same pictures, and the
+    passes of these models that no person decided, which only other evidence concerns: that goes through the whole ledger. What
+    the evidence says is one answer for all that came the same way and were judged by the same rule: ``differs`` is asked of
+    one record of each such group. Each reading is a short one: while it goes on, nothing can be stored in the ledger."""
     def pages(values):
         values = sorted(values)
         return (values[start:start + PAGE] for start in range(0, len(values), PAGE))
@@ -238,16 +260,27 @@ def _concerned(db, identifiers, models):
             union select run||'-'||pid from mes.photo_decisions where pixels in (select value from json_each(:pictures))
             union select run||'-'||pid from mes.copy_files where pixels in (select value from json_each(:pictures))""",
                                                               dict(pictures=json.dumps(page))))
-    place = 0
+    place, groups = 0, {}
     while models:
         end, = db.execute("select max(rowid) from (select rowid from mes.decisions where rowid>? order by rowid limit ?)",
                           (place, PAGE)).fetchone()
         if end is None:
             break
-        asked.update(identifier for identifier, in db.execute("""
-            select id from (select id,case when json_valid(body) then body end as body from mes.decisions where rowid>? and rowid<=?)
-            where json_extract(body,'$.humanVerdict') is null and json_extract(body,'$.modelId') in (select value from json_each(?))""",
-                                                              (place, end, json.dumps(models))))
+        for identifier, group, whole in db.execute(f"""
+                select id,json_extract(body,{EVIDENCE_OF}),
+                    json_extract(body,'$.source') is not 'api' and json_extract(body,'$.passBasis') is null from (
+                    select id,case when json_valid(body) then body end as body from mes.decisions where rowid>? and rowid<=?)
+                where json_extract(body,'$.humanVerdict') is null and json_extract(body,'$.verdict') in ('합격','OK')
+                  and json_extract(body,'$.modelId') in (select value from json_each(?))""",
+                                            (place, end, json.dumps(models))).fetchall():
+            if whole:   # an old record: what it was judged by stands in its inspection
+                asked.add(identifier)
+                continue
+            if group not in groups:
+                body, = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+                groups[group] = differs(body)
+            if groups[group]:
+                asked.add(identifier)
         place = end
     for page in pages(asked):
         yield db.execute("""select d.id,t.verdict,d.body from json_each(?) j join mes.decisions d on d.id=j.value
@@ -689,22 +722,24 @@ def _changes(db, change, identifier, before, passes):
                (change, identifier, before, "합격" if passes else "재검"))
 
 
-def _derived(change):
-    """Can every record of this change be derived when it was compared (``_changed``)? Else it has those the rounds find."""
-    return change.removeprefix(SETTING + "-").partition("-")[2].isdigit()
+def _derived(place):
+    """Can every record of this change be derived when it was compared (``_changed``)? Only when the two-person check itself
+    is another one than before (``mark`` names the one of now). Else the change has the records that the rounds find."""
+    before = place["change"].removeprefix(SETTING + "-").partition("-")[2]
+    return before.isdigit() and before != place["mark"].partition("/")[0]
 
 
 def _ahead(place, identifier):
     """The comparison of the change has not come to this record, whose picture somebody spoke about: it is compared with the
     settings of now for the first time here, and the comparison itself finds its notice in the queue and goes on."""
-    return not _derived(place["change"]) and not place.get("done") and identifier > place["after"]
+    return not _derived(place) and not place.get("done") and identifier > place["after"]
 
 
 def _on_their_way(directory, db, place, rows):
     """Those of these records about which another round queued a notice since the change began that has not left yet: the
     comparison of the change goes past them (``_differing``)."""
     start = place.get("start") or db.execute("select after from mes.notice_start where change=?", (place["change"],)).fetchone()
-    if start is None or _derived(place["change"]):
+    if start is None or _derived(place):
         return {}
     waiting = {oid for oid, in db.execute("select id from mes.outbox where follow=1 and id>?", (start[0],))}
     return _differing(directory, db, [(identifier, verdict, 1, None, body)
