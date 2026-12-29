@@ -203,6 +203,7 @@ export function createFakeOrganize(
       if (f.reviewer && f.reviewer !== options.actor) return false;
       if (f.checker) return false;
       if (f.assignee && s.assigned.get(photo.id) !== f.assignee) return false;
+      if (f.leftOut) return false; // 예시 자료에는 학습 사진과 겹치는 시험 사진이 없다
       if (f.unassigned && s.assigned.has(photo.id)) return false;
       if (snapshot) {
         const row = then.get(photo.id);
@@ -361,7 +362,7 @@ export function createFakeOrganize(
         .map((c) => c.photo.id);
     },
 
-    async summary(projectId, selection) {
+    async summary(projectId, selection, proposed = {}) {
       await delay();
       const s = storeOf(projectId);
       const ids = chosen(projectId, selection);
@@ -372,6 +373,9 @@ export function createFakeOrganize(
         .sort();
       return {
         photos: ids.length,
+        assignmentCounts: Object.fromEntries(counts(ids.map(id=>s.assigned.get(id)??null)).map(c=>[c.value,c.count])),
+        infoRevisions: Object.fromEntries((['lot','camera','taken'] as const).map(k=>[k,JSON.stringify(infos.map(i=>i[k]))])),
+        overwritten: infos.filter(i=>(['lot','camera','taken'] as const).some(k=>k in proposed && i[k] && i[k]!==proposed[k])).length,
         tags: counts(ids.flatMap((id) => tagsOf(s, id))),
         lots: counts(infos.map((i) => i.lot)),
         cameras: counts(infos.map((i) => i.camera)),
@@ -428,7 +432,7 @@ export function createFakeOrganize(
       return { photos: ids.length };
     },
 
-    async importInfoCsv(projectId, file, apply): Promise<PhotoInfoCsvResult> {
+    async importInfoCsv(projectId, file, apply, previewToken): Promise<PhotoInfoCsvResult> {
       await delay();
       const s = storeOf(projectId);
       const text = (await file.text()).replace(/^\uFEFF/, '');
@@ -458,6 +462,7 @@ export function createFakeOrganize(
         byName.set(k, [...(byName.get(k) ?? []), c.photo.id]);
       }
       const problems: PhotoInfoCsvResult['problems'] = [];
+      const selected = new Map<string, Set<string>>();
       const planned: { id: string; cells: string[] }[] = [];
       let rows = 0;
       lines.slice(1).forEach((line, i) => {
@@ -475,8 +480,34 @@ export function createFakeOrganize(
           problems.push({ line: i + 2, name, reason: 'invalid_value' });
           return;
         }
-        planned.push({ id: ids[0] as string, cells });
+        const id = ids[0]!;
+        const combined = new Set(selected.get(id) ?? tagsOf(s, id).map(fold));
+        if (columns.tags !== undefined) {
+          for (const tag of (cells[columns.tags] ?? '').split(/[;|]/))
+            if (tag.trim()) combined.add(cleanTag(tag)[1]);
+        }
+        if (combined.size > 50) {
+          problems.push({ line: i + 2, name, reason: 'too_many_tags' });
+          return;
+        }
+        selected.set(id, combined);
+        planned.push({ id, cells });
       });
+      const overwritten=new Set<string>();
+      const before=planned.map(({id,cells})=>(['lot','camera','taken'] as const).map(k=>{
+        const column=columns[k];
+        const value=column===undefined?'':cells[column]?.trim();
+        if(!value) return null;
+        const old=infoOf(s,id)[k];
+        if(old && old!==(k==='taken'?parseTaken(value):value)) overwritten.add(id);
+        return old;
+      }));
+      const token = JSON.stringify([projectId, columns, planned, before, problems]);
+      if (apply && previewToken !== token)
+        throw new ApiError(
+          'csv_preview_changed',
+          '적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.',
+        );
       if (apply)
         for (const { id, cells } of planned) {
           const cell = (k: string) =>
@@ -499,6 +530,9 @@ export function createFakeOrganize(
         applied: apply,
         rows,
         matched: planned.length,
+        matchedPhotos: selected.size,
+        previewToken: token,
+        overwritten: overwritten.size,
         columns: Object.keys(columns).sort((a, b) => (columns[a] ?? 0) - (columns[b] ?? 0)),
         problems: problems.slice(0, 50),
         problemCount: problems.length,
@@ -529,7 +563,7 @@ export function createFakeOrganize(
       const all = catalogue(projectId);
       if (!all.length) throw new ApiError('no_photos', '사진이 없어 스냅샷을 만들 수 없습니다.');
       const ds = datasetOf(projectId);
-      const labels: Record<string, number> = {};
+      const labels: Record<string, number> = Object.create(null);
       if (ds.kind === 'classification') {
         for (const l of ds.labels) if (l.photoIds.length) labels[l.name] = l.photoIds.length;
       } else {
@@ -631,7 +665,7 @@ export function createFakeOrganize(
       const s = storeOf(projectId);
       const ids = chosen(projectId, selection);
       if (!ids.length) throw new ApiError('no_photos', '조건에 맞는 사진이 없습니다.');
-      forgetAssignments(s, ids);
+      forgetAssignments(s, ids.filter(id=>(s.assigned.get(id)??null)!==person));
       const groups = new Map<string | null, string[]>();
       for (const id of [...ids].sort()) {
         const before = s.assigned.get(id) ?? null;
@@ -683,7 +717,12 @@ export function createFakeOrganize(
       forgetAssignments(s, ids);
       options.setDataset?.(projectId, taken.dataset);
       for (const r of taken.records) s.excluded.set(r.photo.id, r);
-      return { excluded: [...ids] };
+      return {
+        excluded: [...ids],
+        revisions: Object.fromEntries(
+          taken.records.map((r) => [r.photo.id, r.photo.revision ?? 0]),
+        ),
+      };
     },
 
     async restore(projectId, ids) {
@@ -710,6 +749,7 @@ export function createFakeOrganize(
             ds.kind === 'classification'
               ? (ds.labels.find((l) => l.id === r.bin)?.name ?? null)
               : null,
+          revision: r.photo.revision ?? 0,
           excludedAt: r.at,
           excludedBy: options.actor ?? null,
           thumbnailUrl: r.photo.url,

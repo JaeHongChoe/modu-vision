@@ -6,8 +6,9 @@ from pydantic import ValidationError
 
 from backend.api.v2 import training_options as opts
 from backend.api.v2.errors import ApiV2Error
+from backend.tests.learnable_photos import imported_learnable
 from backend.tests.test_api_v2 import create, imported, server, wait
-from backend.tests.test_getitune_journey import live_daemon
+from backend.tests.test_getitune_journey import live_daemon, unlearned_is_kept
 
 
 @pytest.mark.parametrize(
@@ -29,7 +30,8 @@ from backend.tests.test_getitune_journey import live_daemon
         dict(batchSize="4"),
     ],
 )
-def test_invalid_setting(setting):
+def test_invalid_setting(monkeypatch, setting):
+    monkeypatch.setattr(opts, "available", lambda model: False)  # pretrained=True without a file, also where this machine has one
     with pytest.raises((ApiV2Error, ValidationError)):
         opts.resolve(
             "classification", opts.Advanced(**setting), {"pretrained": False}, "cpu"
@@ -94,10 +96,13 @@ def test_synthesis_crop_too_small_for_every_photo_rejected_before_reservation(se
 
 
 @pytest.mark.parametrize("model", ["patch_resnet18", "segnext_t"])
-def test_synthesis_target_is_not_a_paste_donor(server, model):
+def test_synthesis_target_is_not_a_paste_donor(server, model, monkeypatch):
     import json
+    from backend.api.v2 import routes
     from backend.tests.test_api_v2 import png
 
+    monkeypatch.setattr(routes, "_getitune_device", lambda *args, **kwargs: "cpu")
+    monkeypatch.setattr(opts, "available", lambda name: name == opts.BACKBONES["patch_resnet18"][0])
     _, api = server
     pid = create(api, "합성용 양품", "segmentation")
     base = f"/api/v2/projects/{pid}"
@@ -155,25 +160,27 @@ def test_memory_refusal_before_start(monkeypatch):
     not os.getenv("MODU_GETITUNE_PYTHON"),
     reason="isolated training interpreter required",
 )
-def test_advanced_journey(tmp_path):
-    with live_daemon(tmp_path) as start:
+def test_advanced_journey(tmp_path, unlearned_is_kept):
+    with live_daemon(tmp_path, setup=unlearned_is_kept) as start:
         api, _ = start()
         project = create(api)
-        imported(api, project, per_label=12)
+        imported_learnable(api, project, per_label=32)
         base = f"/api/v2/projects/{project}"
         catalogue = api.get(base + "/training/catalogue").json()
         expected = "frozen_resnet18" if opts.frozen_available() else "efficientnet_b0"
         assert catalogue["default"] == expected
         fast = next(m for m in catalogue["models"] if m["model"] == "frozen_resnet18")
-        assert "이름표가 2개" in fast["typicalUse"] and "이름표가 3개 이상" in fast["typicalUse"]
+        assert "이름표가 2개 이상일 때 기본으로" in fast["typicalUse"] and "자동 합격을 보류" in fast["typicalUse"]
+        # R357: above that number only a server with the file of the other model takes the other model.
+        assert "5,195장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 분류 경량형을" in fast["typicalUse"]
         candidates = [
             dict(
                 model=m,
                 inputSize=128,
                 batchSize=4,
-                epochs=1,
-                patience=2,
-                learningRate=0.002,
+                epochs=20,
+                patience=20,
+                learningRate=0.01,
                 seed=7,
                 augmentation=a,
                 classWeights={"OK": 1, "NG": 2},
@@ -200,6 +207,7 @@ def test_advanced_journey(tmp_path):
             and ranked["split"] == "val"
         )
         models = [r["modelId"] for r in ranked["models"]]
+        assert len(models) == 2, ranked["candidates"]
         response = api.patch(base + "/models/" + models[0], json={"name": "후보 A", "note": "기록"})
         assert response.json() == {"id": models[0], "name": "후보 A", "note": "기록"}
         entries = {row["id"]: row for row in api.get(base + "/models").json()["items"]}
@@ -226,8 +234,12 @@ def test_advanced_journey(tmp_path):
         settings = api.get(base + f"/models/{models[1]}/results").json()[
             "trainingOptions"
         ]
-        assert all(settings[k] == v for k, v in candidates[1].items())
-        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 1
+        expected = candidates[1]
+        if settings.get("startNumber") == 2:
+            assert settings["firstSeed"] == expected["seed"]
+            expected = dict(expected, seed=expected["seed"] + 1)
+        assert all(settings[k] == v for k, v in expected.items())
+        assert settings["effectiveBatch"] == 4 and settings["epochsRun"] == 20
         transforms = settings["transforms"]
         assert all(
             "Flip" not in t["class_path"] for t in transforms["cpu"] + transforms["gpu"]
@@ -259,7 +271,22 @@ def test_advanced_journey(tmp_path):
         assert api.patch(base + "/photos/" + edit["id"], json={"label": "NG" if edit["label"] == "OK" else "OK",
                                                               "revision": edit["revision"]}).status_code == 200
         assert api.delete(base + "/photos/" + remove["id"]).status_code == 200
-        assert api.get(results_url).json() == before
+        changed = api.get(results_url).json()
+        for key in ("evaluationOrientation", "evaluationRequired"):
+            notice = changed.pop(key)
+            assert (notice["status"], notice["change"], notice["photos"]) == ("inputs", "gone", 1)
+        earlier = before["operatingEvidence"]
+        evidence = changed.pop("operatingEvidence")
+        criterion = evidence["passCriterion"]
+        assert criterion["rule"] == "held" and criterion["facts"] is None
+        assert criterion["certification"]["reason"] == "other_criterion"
+        assert criterion["certification"]["notice"] == (
+            "평가한 사진 1장이 현재 목록에 없습니다. 자동 합격을 위해 다시 학습하십시오.")
+        assert criterion["approvalRevision"] != earlier["passCriterion"]["approvalRevision"]
+        assert criterion == dict(earlier["passCriterion"], facts=None, certification=criterion["certification"],
+                                 approvalRevision=criterion["approvalRevision"])
+        assert evidence == dict(earlier, passCriterion=criterion)
+        assert dict(changed, operatingEvidence=earlier) == before
         assert api.post(base + "/models/compare", json=dict(models=models)).json() == comparison
         url = base + f"/models/{models[1]}/evaluations"
         evaluated = api.post(url)
@@ -274,6 +301,7 @@ def test_advanced_journey(tmp_path):
         # decision must account for the newly recorded evaluation separately.
         original_evidence = before.pop("operatingEvidence")
         current_evidence = after.pop("operatingEvidence")
+        assert after.pop("currentEvaluation")["id"] == record["id"]
         assert after == before
         assert current_evidence["passCriterion"]["rule"] == "held"
         assert current_evidence["passCriterion"]["facts"] is None
@@ -281,7 +309,7 @@ def test_advanced_journey(tmp_path):
 
 
 @pytest.mark.parametrize("task", ["segmentation", "detection", "anomaly"])
-def test_other_models(tmp_path, task):
+def test_other_models(tmp_path, task, unlearned_is_kept):
     import requests
     from backend.tests.test_api_v2_segmentation import sample
     from backend.tests.test_api_v2_patchcore import upload
@@ -292,7 +320,7 @@ def test_other_models(tmp_path, task):
         and not os.getenv("MODU_ANOMALY_WEIGHTS")
     ):
         pytest.skip("isolated engines and approved weights required")
-    with live_daemon(tmp_path) as start:
+    with live_daemon(tmp_path, setup=unlearned_is_kept) as start:
         api, _ = start()
         project = create(api, task, task)
         base = f"/api/v2/projects/{project}"
@@ -316,7 +344,7 @@ def test_other_models(tmp_path, task):
         reply = requests.post(
             api.base + base + "/training/search",
             headers=api.headers,
-            json=dict(maxRuns=2, candidates=options),
+            json=dict(maxRuns=2, candidates=options, confirmations=["pretrained_required"]),
             timeout=420,
         )
         assert reply.status_code == 202, reply.text
@@ -438,14 +466,14 @@ def test_assistant_receives_search_winner_and_candidate_metrics():
 @pytest.mark.parametrize("automatic", [False, True])
 def test_box_limit_retains_elapsed_time_without_ranking_or_clearing_a_hold(tmp_path, monkeypatch, automatic):
     from PIL import Image
-    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs
+    from backend.api.v2 import model_manifests, model_timing, routes, search_jobs, store
     from backend.engine import patch_runtime
 
     project = dict(task="detection", project_dir=tmp_path, models_dir=tmp_path)
-    photo = dict(name="a.png", split="val", sha256="digest", label=None, boxes=[dict(cls="pit")])
-    state = dict(photos={"a": photo}, jobs={"m": {}})
     source = tmp_path / "a.png"
     Image.new("RGB", (64, 64)).save(source)
+    photo = dict(name="a.png", split="val", sha256=store.sha256_file(source), label=None, boxes=[dict(cls="pit")])
+    state = dict(photos={"a": photo}, jobs={"m": {}})
     monkeypatch.setattr(model_manifests, "object_path", lambda *_: source)
     monkeypatch.setattr(model_timing, "record_comparison", lambda *args: {"medianMs": 3.5})
     monkeypatch.setattr(patch_runtime, "load", lambda *_: object())
@@ -498,3 +526,55 @@ def test_patch_catalogue_describes_the_projects_annotation_method(server, task, 
     for item in patch:
         assert source in item["typicalUse"]
         assert "실제 사진 시험에서는 기본 모델보다 낫다는 근거를 얻지 못했습니다." in item["typicalUse"]
+
+
+@pytest.mark.parametrize("source", ["classification_rows", "live", "validation_rows"])
+def test_an_all_good_candidate_misses_the_recorded_defect(tmp_path, monkeypatch, source):
+    import json
+    from PIL import Image
+    from backend.api.v2 import inspection_region, model_manifests, model_timing, routes, search_jobs, store
+    from backend.engine import getitune_runtime, patch_runtime
+
+    project = dict(task="classification", project_dir=tmp_path, models_dir=tmp_path)
+    root = tmp_path / "m"
+    root.mkdir()
+    photos = {}
+    for index, pid in enumerate(("miss", "good")):
+        path = tmp_path / f"{pid}.png"
+        Image.new("RGB", (16, 16), (index, 0, 0)).save(path)
+        photos[pid] = dict(name=path.name, label="정상", split="val", sha256=store.sha256_file(path))
+    photos["miss"]["recordedMiss"] = {"count": 1}
+    state = dict(photos=photos, jobs={"m": {}}, normalLabel="정상", labels=["정상", "불량"])
+    monkeypatch.setattr(inspection_region, "same_as_training", lambda *_: True)
+    if source == "validation_rows":
+        project["task"] = "segmentation"
+        rows = [dict(photoId=pid, defective=False, split="val", score=0, perClass={}, falseRegions=[])
+                for pid in photos]
+        # A stored validation row outlives a removed project photo. Its own answer still counts.
+        rows.append(dict(rows[0], photoId="removed"))
+        (root / "validation-only.json").write_text(json.dumps(rows), encoding="utf-8")
+    else:
+        answer = dict(prediction="정상", confidence=1.0, verdict="OK")
+        monkeypatch.setattr(getitune_runtime, "classifier", lambda *_: object())
+        if source == "classification_rows":
+            state["jobs"]["m"]["evaluation"] = dict(split="val", readUpright=True, predictionRows=[
+                dict(answer, photoId=pid, truth=photos[pid]["label"]) for pid in photos])
+            monkeypatch.setattr(routes, "_validation_policy", lambda *_: {})
+        else:
+            paths = {p["sha256"]: tmp_path / p["name"] for p in photos.values()}
+            monkeypatch.setattr(model_manifests, "object_path", lambda project, digest: paths[digest])
+            monkeypatch.setattr(patch_runtime, "load", lambda *_: None)
+            monkeypatch.setattr(model_timing, "record_comparison", lambda *_: None)
+            monkeypatch.setattr(routes, "_predict", lambda *args, **kwargs: answer)
+
+    score, = opts._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"]
+    goods = 2 if source == "validation_rows" else 1
+    assert (score["defects"], score["goods"], score["missed"], score["rejectedGoods"]) == (1, goods, 1, 0)
+    assert search_jobs.learned_nothing(score)
+
+    if source == "live":
+        # If that photo has no answer, no partial count may look like a complete evaluation.
+        monkeypatch.setattr(routes, "_predict", lambda *args, **kwargs: None if args[4] == "miss.png" else answer)
+        failed, = opts._score(None, project, ["m"], "val", state, ranking_candidates=True)["models"]
+        assert failed["total"] == 2 and failed["failed"] == 1 and failed["missed"] is None
+        assert "defects" not in failed and "goods" not in failed

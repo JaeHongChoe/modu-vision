@@ -58,4 +58,17 @@ describe('학습 곡선·처리 시간 HTTP 어댑터', () => {
       'POST /projects/p%201/models/job_1/timing',
     ]);
   });
+
+  it('모델 종류마다 잰 시간을 읽고, 이 값을 모르는 이전 서버이면 아무 종류도 없다', async () => {
+    const path = 'GET /projects/p%201/training/estimate?measuredTimes=true';
+    const times = { yolox_tiny: { medianMs: 41.5 } };
+    const read = (body: unknown) =>
+      createHttpApi({
+        fetch: server({ [path]: body }).fetchImpl,
+      }).trainingInsight!.getMeasuredTimes('p 1');
+    expect(await read({ estimatedSeconds: null, basis: null, measuredTimes: times })).toEqual(
+      times,
+    );
+    expect(await read({ estimatedSeconds: null, basis: null })).toEqual({});
+  });
 });

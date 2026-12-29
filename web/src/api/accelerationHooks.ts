@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import type { AccelerationApi, AccelerationRuntime, AccelerationView } from './acceleration';
+import type { AccelerationApi, AccelerationRuntime, AccelerationView, EarlierApproval } from './acceleration';
 
 const key = (projectId: string, modelId: string) => ['acceleration', projectId, modelId] as const;
 
@@ -10,7 +10,7 @@ function useService(): AccelerationApi {
   return service;
 }
 
-/** 가속 실행 상태. 확인이 진행 중이면 1초마다, 아니면 15초마다 다시 읽는다(적용 상태·사용 횟수). */
+/** 가속 실행 상태. 확인이 진행 중이면 1초마다, 아니면 15초마다 다시 읽는다. */
 export function useAcceleration(projectId: string, modelId: string | null) {
   const service = useApi().acceleration;
   return useQuery({
@@ -48,13 +48,5 @@ export const useCancelAccelerationCheck = (projectId: string, modelId: string) =
     s.cancelCheck(projectId, modelId, checkId),
   );
 
-export const useApplyAcceleration = (projectId: string, modelId: string) =>
-  useAccelerationMutation(
-    projectId,
-    modelId,
-    (s, v: { runtime: AccelerationRuntime; checkId: string }) =>
-      s.apply(projectId, modelId, v.runtime, v.checkId),
-  );
-
 export const useReleaseAcceleration = (projectId: string, modelId: string) =>
-  useAccelerationMutation(projectId, modelId, (s) => s.release(projectId, modelId));
+  useAccelerationMutation(projectId, modelId, (s, seen: EarlierApproval) => s.release(projectId, modelId, seen));

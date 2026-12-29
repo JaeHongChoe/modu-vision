@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from backend.api.v2 import store
+from backend.api.v2 import designation, store
 from backend.api.v2.errors import ApiV2Error
 from backend.tests.test_api_v2 import create, server  # noqa: F401
-from backend.tests.test_operating_model import _project, mark_designated
+from backend.tests.test_operating_model import _project, defect_evidence, mark_designated  # noqa: F401
 from backend.tests.test_team_server import login, team  # noqa: F401
 
 
@@ -28,7 +28,7 @@ def test_both_criterion_routes_bind_a_relaxation_to_the_review_and_typed_phrase(
     _, api = server
     base = "/api/v2/projects/" + create(api)
     save(api, base, draft(api, base, minimumDefects=120)).raise_for_status()
-    request = draft(api, base, minimumDefects=5, confirmation="기준 완화")
+    request = draft(api, base, minimumDefects=40, confirmation="기준 완화")
     before = api.get(base + "/designations").json()
     for invalid in [
         {k: v for k, v in request.items() if k not in ("expectedRevision", "confirmation")},
@@ -36,24 +36,26 @@ def test_both_criterion_routes_bind_a_relaxation_to_the_review_and_typed_phrase(
         {k: v for k, v in request.items() if k != "confirmation"},
         dict(request, expectedRevision="short"),
         dict(request, reason="\u200b\u3164"),
-        dict(request, confirmation="자동 합격 허용"),
+        dict(request, confirmation="자동 합격 예외 허용"),
         dict(request, confirmation="기준 완화\u200b"),
     ]:
         assert api.put(base + path, json=invalid).status_code == 422
         assert api.get(base + "/designations").json() == before
     assert api.get(base + "/operations-status").json()["passCriterion"]["minimumDefects"] == 120
     response = api.put(base + path, json=request)
-    assert response.status_code == 200 and response.json()["minimumDefects"] == 5
+    assert response.status_code == 200 and response.json()["minimumDefects"] == 40
     stale = api.put(base + path, json=request)
     assert stale.status_code == 412 and stale.json()["code"] == "pass_criterion_changed"
     after = api.get(base + "/designations").json()["passCriterionHistory"]
-    assert [row["minimumDefects"] for row in after] == [120, 5]
+    assert [row["minimumDefects"] for row in after] == [120, 40]
 
 
+@pytest.mark.usefixtures("defect_evidence")
 @pytest.mark.parametrize("path", ["/pass-criterion", "/operations-status/pass-criterion"])
-def test_exception_release_and_retention_require_different_confirmations(server, path):
+def test_a_relaxation_needs_its_phrase_and_no_exception_can_be_asked_for(server, path):
+    # No model type has an exception: the only relaxation left is a lower minimum, and it needs its own phrase.
     app, api = server
-    pid = create(api)
+    pid = create(api, task="segmentation")
     base = "/api/v2/projects/" + pid
     model = "job_reviewed"
     project = _project(app, pid)
@@ -62,21 +64,25 @@ def test_exception_release_and_retention_require_different_confirmations(server,
         store.add_job(state, model, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, model)
     for edit, word, wrong in [
-        (dict(allowException=True), "자동 합격 허용", "기준 완화"),
-        (dict(minimumDefects=90), "예외 유지", "자동 합격 허용"),
-        (dict(allowException=True), "예외 유지", "자동 합격 허용"),
-        (dict(minimumDefects=20, allowException=False), "기준 완화", "예외 유지"),
+        (dict(minimumDefects=90), None, "기준 완화"),
+        (dict(minimumDefects=60), "기준 완화", "자동 합격 허용"),
+        (dict(minimumDefects=45, allowException=False), "기준 완화", "예외 유지"),
     ]:
         current = draft(api, base, **edit)
         before = api.get(base + "/designations").json()
-        for invalid in [current, dict(current, confirmation=wrong)]:
+        for invalid in [dict(current, confirmation=wrong)] + ([current] if word else []):
             reply = api.put(base + path, json=invalid)
             assert reply.status_code == 422 and reply.json()["code"] == "criterion_confirmation_required"
             assert api.get(base + "/designations").json() == before
         api.put(base + path, json=dict(current, confirmation=word)).raise_for_status()
     summary = api.get(base + "/operations-status").json()["passCriterion"]
-    assert summary["minimumDefects"] == 20 and not summary["exceptionEnabled"]
-    assert len(api.get(base + "/designations").json()["passCriterionHistory"]) == 4
+    assert summary["minimumDefects"] == 45 and not summary["exceptionEnabled"]
+    assert len(api.get(base + "/designations").json()["passCriterionHistory"]) == 3
+    before = api.get(base + "/designations").json()
+    for word in ("자동 합격 허용", "예외 유지", None):
+        reply = api.put(base + path, json=dict(draft(api, base, allowException=True), confirmation=word))
+        assert reply.status_code == 409 and reply.json()["code"] == "exception_unavailable", (word, reply.text)
+    assert api.get(base + "/designations").json() == before
 
 
 def test_simultaneous_overview_edits_share_one_review(server):
@@ -98,50 +104,49 @@ def test_simultaneous_overview_edits_share_one_review(server):
     assert api.get(base + "/operations-status").json()["passCriterion"]["minimumDefects"] == 30
 
 
-@pytest.mark.parametrize("changed", ["minimum", "exception", "evaluation", "redesignated", "target"])
-def test_reviewed_exception_cannot_outlive_its_basis(server, changed):
+@pytest.mark.parametrize("changed", ["minimum", "evaluation", "redesignated", "target"])
+def test_a_reviewed_relaxation_cannot_outlive_its_basis(server, changed, monkeypatch):
+    # The stored evaluation the manager sees is stood in for by a fact record this test can change.
+    stored = dict(split="test", total=60, defects=40, missed=0, overcalls=0, missedLocations=None)
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda *args, **kw: dict(stored))
     app, api = server
-    pid = create(api)
+    pid = create(api, task="segmentation")
     project = _project(app, pid)
     base = "/api/v2/projects/" + pid
     model = "job_criterion"
     (Path(project["models_dir"]) / model).mkdir(parents=True)
     with store.transaction(project) as state:
-        state["normal_label"] = "OK"
-        store.add_job(state, model, "training", last_state="done",
-                      resultSummary=dict(split="test", confusion=dict(labels=["OK", "NG"], cells=[[2, 0], [0, 7]])))
+        store.add_job(state, model, "training", last_state="done")
     mark_designated(app.state.project_dir, pid, model)
     facts = api.get(base + "/operations-status").json()["passCriterion"]["facts"]
-    assert (facts["defects"], facts["missed"], facts["split"]) == (7, 0, "test")
-    proposed = draft(api, base, allowException=True, confirmation="자동 합격 허용")
+    assert (facts["defects"], facts["missed"], facts["split"]) == (40, 0, "test")
+    # The minimum is raised first: it can never go below 30, so a relaxation is a step down from a higher one.
+    save(api, base, draft(api, base, minimumDefects=90)).raise_for_status()
+    proposed = draft(api, base, minimumDefects=35, confirmation="기준 완화")
     assert proposed["expectedModelId"] == model
-    if changed in ("minimum", "exception"):
-        edit = dict(minimumDefects=120) if changed == "minimum" else dict(allowException=True, confirmation="자동 합격 허용")
-        api.put(base + "/pass-criterion", json=dict(draft(api, base, **edit), reason="다른 설정")).raise_for_status()
+    if changed == "minimum":
+        api.put(base + "/pass-criterion", json=dict(draft(api, base, minimumDefects=120), reason="다른 설정")).raise_for_status()
     elif changed == "redesignated":
         mark_designated(app.state.project_dir, pid, model)
     elif changed == "target":
         with store.transaction(project) as state:
             state["missRateTarget"] = 0.01
     else:
-        with store.transaction(project) as state:
-            state["jobs"][model]["resultSummary"]["confusion"]["cells"][1] = [1, 6]
+        stored.update(total=62, defects=41)
     before = api.get(base + "/designations").json()
     stale = save(api, base, proposed)
     assert stale.status_code == 412 and stale.json()["code"] == "pass_criterion_changed"
     assert api.get(base + "/designations").json() == before
-    word = "예외 유지" if changed == "exception" else "자동 합격 허용"
-    result = save(api, base, draft(api, base, allowException=True, confirmation=word))
-    assert result.status_code == 200 and result.json()["exceptionEnabled"]
+    result = save(api, base, draft(api, base, minimumDefects=35, confirmation="기준 완화"))
+    assert result.status_code == 200 and result.json()["rule"] == "stored_evaluation" and not result.json()["exceptionEnabled"]
     assert api.get(base + "/designations").json()["passCriterionHistory"][-1]["reason"] == proposed["reason"]
-    assert save(api, base, draft(api, base, allowException=False)).json()["rule"] == "held"
 
 
 def test_overview_requires_matching_project_reason_and_revision(server):
     _, api = server
     base = "/api/v2/projects/" + create(api)
     new = "/api/v2/projects/" + create(api)
-    current = draft(api, base, minimumDefects=20, confirmation="기준 완화")
+    current = draft(api, base, minimumDefects=60)
     for key, value in [("reason", " "), ("minimumDefects", 0), ("minimumDefects", True),
                        ("minimumDefects", 2**53), ("allowException", "true"),
                        ("expectedRevision", None), ("expectedRevision", "short")]:

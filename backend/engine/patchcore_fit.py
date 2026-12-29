@@ -16,6 +16,9 @@ if __name__ == "__main__" and "--owned" in sys.argv:
     threading.Thread(target=stop_on_owner_exit, daemon=True).start()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if __name__ == "__main__":
+    import stay_offline
+    stay_offline.install()
 from patchcore_tiles import tiles
 import torch
 from anomalib.models.image.patchcore.torch_model import PatchcoreModel
