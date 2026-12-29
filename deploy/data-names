@@ -27,13 +27,15 @@ refuse_foreign() {  # data folder, names below it: every folder on the way is a 
 # Runs a command in a folder of the data, made when it is missing. Each step is entered and then compared with where it
 # has to lie: a link that appears meanwhile is refused too, and what the command writes by a bare name stays there.
 in_data() (  # data folder, folder below it, command
-    local folder=$2 here part parts
+    local folder=$2 here part parts made
     cd -P -- "$1" || exit 1
     here=$(env pwd -P); here=${here%/}
     shift 2
     IFS=/ read -ra parts <<< "$folder"
     for part in "${parts[@]}"; do
-        [[ -e $part || -L $part ]] || mkdir -m 700 -- "$part" || exit 1
+        if [[ ! -e $part && ! -L $part ]]; then   # another run may make it at this moment
+            made=$(mkdir -m 700 -- "$part" 2>&1) || [[ -d $part ]] || { printf '%s\n' "$made" >&2; exit 1; }
+        fi
         here+=/$part
         if [[ -L $part || ! -d $part ]] || ! cd -P -- "$part" || [[ $(env pwd -P) != "$here" ]]; then
             echo "데이터 폴더 안의 항목이 바로 가기이거나 폴더가 아니라서 중단했습니다: $here" >&2

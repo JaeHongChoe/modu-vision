@@ -321,6 +321,13 @@ def test_the_installation_starts_the_count_inside_the_data_folder(tmp_path, kind
         assert stat.S_ISREG(made.lstat().st_mode) and abs(made.stat().st_mtime - datetime.now(timezone.utc).timestamp()) < 60
 
 
+def test_a_folder_that_another_run_makes_at_the_same_moment_is_used(tmp_path):
+    """Two scheduled backups on a new installation: both find no folder, and one is first."""
+    done = subprocess.run(["bash", "-c", '. deploy/data-names; mkdir() { command mkdir "$@"; command mkdir "$@"; }; '
+                           'in_data "$1" backups/scheduled pwd', "-", tmp_path], cwd=REPO, capture_output=True, encoding="utf-8", timeout=20)
+    assert (done.returncode, done.stdout, done.stderr) == (0, f"{tmp_path.resolve()}/backups/scheduled\n", "")
+
+
 @pytest.mark.parametrize("there", ["file", "nothing", "link", "second name"])
 def test_a_full_disk_still_leaves_the_time_of_the_failure(tmp_path, there):
     place = Place(tmp_path)
