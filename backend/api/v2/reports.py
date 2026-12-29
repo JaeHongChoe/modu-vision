@@ -11,6 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
@@ -32,7 +33,7 @@ class KeptChanging(RuntimeError):
     """What decides the passes of the report changed during every writing. Nothing is stored."""
 
 
-class ReportStatus(BaseModel):
+class ReportStatus(Receipt):
     id: str
     state: Literal["accepted","running","completed","failed","interrupted"]
     kind: Literal["model","inspection","evaluation"]
@@ -158,8 +159,16 @@ def generate(request, project, jid, spec):
 
 
 def submit(request, project, kind, target):
-    lifecycle.check_space(project["project_dir"])
+    from . import one_press
+    number = one_press.number(request, "report-" + kind)
+    context = dict(workspace_id="local", project_id=project["id"], actor_id=inspection.actor(request), mode="local")
     with store.project_lock(project):
+        if number:
+            row = ledger().reserved(context, project["project_dir"], "v2_report", number)
+            if row:
+                one_press.check(json.loads(row["spec_json"])["targetId"], target)
+                return view(project, record(project, row["id"])).model_copy(update={"idempotentReplay": True})
+        lifecycle.check_space(project["project_dir"])
         if kind == "inspection":
             inspection.receipt(project,target)
             if ledger().get(target).state in ACTIVE:
@@ -173,8 +182,7 @@ def submit(request, project, kind, target):
                 raise ApiV2Error(409,"report_busy","진행 중인 보고서 생성이 끝난 뒤 다시 시도하십시오.")
             spec = dict(kind=kind,targetId=target)
             book = ledger()
-            job = book.submit(dict(workspace_id="local", project_id=project["id"],
-                actor_id=inspection.actor(request), mode="local"), project["project_dir"],"v2_report",spec)
+            job = book.submit(context, project["project_dir"], "v2_report", spec, idempotency_key=number)
             accepted = view(project,book.record(job.id))
             _pending.add(job.id)
             try:

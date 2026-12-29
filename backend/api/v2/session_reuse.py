@@ -215,5 +215,9 @@ def schedule(project, model_id):
     _checking.add(key)
     # Never waited for at shutdown: a check that did not finish has recorded nothing.
     thread = threading.Thread(target=run, name="session-reuse", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError:
+        _checking.discard(key)
+        raise
     return thread

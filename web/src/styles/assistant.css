@@ -1159,3 +1159,6 @@
 .tl-card.final .tl-toolless {
   margin-top: var(--s-1);
 }
+.ap-targets .ap-proposal-mark img {
+  object-fit: contain;
+}

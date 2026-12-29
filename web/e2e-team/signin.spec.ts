@@ -482,6 +482,12 @@ test('저장하지 않은 박스가 있는 앞사람의 탭에 남기로 해도 
     await expect(page).toHaveURL('/');
     await expect(page.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(two.username));
     expect(questions).toHaveLength(1);
+    // 같은 사진을 열어도 앞사람의 복구본이나 복원 안내가 보이지 않는다.
+    await page.goto(`/p/${id}/data`);
+    await expect(canvas).toBeVisible();
+    await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.locator('.stage button.box')).toHaveCount(0);
+    await expect(page.locator('.mask-recovery')).toHaveCount(0);
   } finally {
     await context.close();
   }

@@ -485,6 +485,7 @@ test('첫날 기준 맞춤의 불합격 기준과 중지를 점수 분포의 장
     await expect(page.getByText('맞춘 기준을 적용했습니다.')).toBeVisible();
     await page.goto(`/p/${project}/result`);
     const preview = page.getByTestId('threshold-preview');
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(preview.locator('[data-tile="missed"]')).toBeVisible();
     if (process.env.MV_CAPTURE_DIR)
       await preview.screenshot({
@@ -507,6 +508,7 @@ test('정확히 100%는 별도 합격 칸을 열고 확대 중에도 기준을 �
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${project}/result`);
   const preview = page.getByTestId('threshold-preview');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const slider = preview.getByRole('slider', { name: '판정 기준' });
   await expect(preview.getByTestId('tp-value')).toHaveText('100%');
   expect

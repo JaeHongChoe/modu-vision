@@ -77,6 +77,7 @@ test('분류: 서버가 계산한 분포·놓친 불량을 보여 주고, 엄격
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
     await page.goto(`/p/${id}/result`);
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검증 사진 16장(양품 8장, 불량 8장)');
     expect(p.normalLabels.length).toBeGreaterThan(0);
@@ -173,6 +174,7 @@ test('위치 검출: 서버의 점수 분포를 보여 주고, 낮은 쪽이 엄
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width: 1366, height: 1000 });
     await page.goto(`/p/${id}/result`);
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검증 사진 10장(양품 5장, 불량 5장)');
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
@@ -204,6 +206,7 @@ test('검출 한도와 자동 합격 보류 안내가 동시에 보이고 수치
   expect(p.automaticPassHeld).toBe(true);
   expect(p.photos.filter((row) => row.overflow != null)).toHaveLength(1);
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const preview = card(page);
   const held = preview.getByText(/지금은 자동 합격이 보류되어 있어/);
   const limited = preview.getByText(/검증 사진 1장에서 박스 수가 한도를 넘어/);
@@ -237,6 +240,7 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
 }) => {
   const id = (await seed(false, true)).classification;
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const slider = card(page).getByRole('slider', { name: '판정 기준' });
   await slider.press('End');
   await card(page).getByRole('button', { name: '판정 기준 저장…' }).click();
@@ -386,6 +390,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   const missed = saved.evaluationFacts.missed;
   expect(missed).toBe(1);
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const header = page.getByTestId('decision-strip');
   const headline = header.locator('[data-figure="miss"]');
   await expect(headline).toHaveText(`불량 8장 중 ${missed}장을 놓쳤습니다.`);
@@ -484,6 +489,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
 test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장한다', async ({ page }) => {
   const id = (await seed(false, true)).classification;
   await page.goto(`/p/${id}/result`);
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   await page
     .locator('.wrong-group.falseAlarm')
     .getByRole('button', { name: '이름표 바꾸기' })

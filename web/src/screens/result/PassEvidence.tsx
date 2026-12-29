@@ -264,7 +264,7 @@ export function PassEvidencePanel({
       {open && !orientationHold && <PassProgressLine forecast={forecast.data} />}
       {open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
 
-      {open && canOperate && e.reason !== 'normal_label_changed' && (
+      {(open || forecast.isError) && canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
           projectId={project.id}
           modelId={e.modelId}

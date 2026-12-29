@@ -106,12 +106,15 @@ test('학습 프로세스가 죽으면 학습 화면과 오늘 화면이 실패 
   await expect(heading).toHaveText('학습에 실패했습니다');
   const again = page.getByRole('button', { name: '다시 학습', exact: true });
   await page.route(/\/training(?:\/search)?$/, (route) => route.abort('connectionreset'), {
-    times: 1,
+    times: 4,
   });
   await again.click();
+  await expect(page.getByText(/시작되었는지 확인하고 있습니다/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '시작하는 중…', exact: true })).toBeDisabled();
   await expect(
-    page.getByRole('alert').filter({ hasText: '학습을 시작하지 못했습니다' }),
-  ).toBeVisible();
+    page.getByRole('alert').filter({ hasText: '접수 여부를 확인하지 못했습니다' }),
+  ).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('학습을 시작하지 못했습니다', { exact: false })).toHaveCount(0);
   await expect(again).toBeEnabled();
 
   // 오늘 화면: 확인이 필요한 학습에 적히고 이어하기 줄이 모델 완성이라 하지 않는다

@@ -549,10 +549,10 @@ export const evidence = {
     auditOrder: '표본 확인 사진은 모델 점수와 관계없이 번호 순서로 확인합니다.',
     rankedHint:
       '표본 확인 사진과 점수가 없는 사진은 번호 순서로 먼저 확인합니다. 나머지는 불량 가능성이 높은 사진부터 확인합니다.',
-    column: '불량 가능성',
+    column: '확인 우선순위',
     level: { must: '점수 없음', high: '높음', mid: '보통', low: '낮음' },
     mustTitle: '모델이 점수를 매기지 못한 사진입니다. 사람이 꼭 확인합니다.',
-    score: (pct: number) => `불량 가능성 점수 ${pct} / 100`,
+    score: (pct: number) => `확인 순서를 정하는 점수 ${pct} / 100 · 불량일 확률이 아닙니다.`,
     plain: '번호 순서',
   },
 };
@@ -583,9 +583,9 @@ export function fieldLimit(reason: string | null | undefined) {
     case 'normal_label_required':
       return labelRequired;
     case 'normal_label_changed':
-      return '이 운영 모델은 현재 양품 이름표로 합격 기준을 정하지 못했습니다. 모든 사진을 사람이 확인합니다. 현재 양품 이름표로 다시 학습하십시오.';
+      return '이 운영 모델은 현재 양품 이름표를 양품으로 배우지 못했습니다. 모든 사진을 사람이 확인합니다. 양품 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'no_field_gate':
-      return '이 운영 모델에는 합격 기준이 없어 현장 근거를 모아도 자동 합격할 수 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
+      return '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다. 자동 합격을 사용하려면 현재 양품 이름표로 다시 학습하십시오.';
     case 'no_training_pass_cutoff':
       return '학습할 때 합격 기준을 정하지 못해 현장 근거만으로는 자동 합격할 수 없습니다. 학습 사진의 이름표를 확인한 뒤 다시 학습하십시오.';
     case 'trained_from_nothing':

@@ -1,3 +1,4 @@
+import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { useId, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -128,7 +129,9 @@ function Stats({ projectId, view }: { projectId: string; view: 'agreement' | 'pe
   const q = useQuery({
     queryKey: ['label-quality', projectId, days],
     queryFn: () => api.stats(projectId, days),
+    ...(view === 'people' ? periodicRead : {}),
   });
+  useRefreshAtMidnight(q.refetch, view === 'people');
   if (q.error) return <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />;
   if (!q.data) return <LoadingBlock />;
   return view === 'agreement' ? (

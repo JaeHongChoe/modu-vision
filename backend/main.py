@@ -406,6 +406,9 @@ async def _admitted_lifespan(app: FastAPI):
             # The first start after an update reads the stored evaluations of a project once more.
             from backend.api.v2 import missed_evidence
             missed_evidence.start_reading(app)
+            # What the first save of a label would have to compare from the beginning.
+            from backend.api.v2 import input_answers
+            input_answers.prepare_all(app)
             from backend.api.v2 import operation_trends
             index_fill = operation_trends.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup

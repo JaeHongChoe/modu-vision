@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 // 최신 백엔드 계약을 화면이 그대로 읽는지 (가짜 어댑터 record=dense-*의 합성 값).
 // 검출·영역 분할 결과는 10초에 읽혀야 한다: 제목, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일 하나.
 
-const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
+const h1 = (page: Page) => page.locator('.result-figures .lead, .verdict-hero h3').first();
 const reading = (page: Page) => page.getByTestId('dense-reading');
 const reliable = (page: Page) => page.locator('.dense-col.is-reliable');
 const unreliable = (page: Page) => page.locator('.dense-col.is-unreliable');

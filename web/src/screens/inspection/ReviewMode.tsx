@@ -655,7 +655,7 @@ export function ReviewMode({
     imageResult && imageResult.rowId === row?.id && imageResult.src === imageSrc;
   const imageReady = !unsupported && Boolean(forCurrentImage && imageResult.ready);
   const withoutPhoto = !!row && isWithoutPhoto(row);
-  const priorClosure = row && withoutPhoto ? failed.get(row.id) : undefined;
+  const priorClosure = row ? failed.get(row.id) : undefined;
   const draft = priorClosure?.revision === row?.decisionRevision ? priorClosure?.note : undefined;
   const imageFailed = Boolean(
     unsupported || withoutPhoto || (forCurrentImage && !imageResult.ready),

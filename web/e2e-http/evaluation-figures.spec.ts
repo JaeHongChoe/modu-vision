@@ -130,6 +130,9 @@ for (const [width, height] of [
     const open = async (damage: string) => {
       const id = (await fixture('evaluation_fixture', 'unread-detector', damage)).trim();
       await page.goto(`/p/${id}/result`);
+      await expect(preview).toBeAttached();
+      const fold = page.locator('[data-testid="threshold-fold"] > summary');
+      if (await fold.count()) await fold.click();
       await expect(preview).toBeVisible();
       await expect(mistakes).toBeVisible();
       await expect(
@@ -156,7 +159,7 @@ for (const [width, height] of [
     await expect(mistakes).toContainText('오류가 없다는 뜻이 아닙니다.');
     await expect(mistakes.getByRole('heading')).not.toContainText('0장');
     const none = page.getByText('평가에서 놓친 불량 없음');
-    const title = page.getByRole('heading', { level: 1 });
+    const title = page.locator('.result-figures .lead');
     await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · 검증 불량 사진 30장 중 30장/);
     await expect(none).toHaveCount(0);
     await expect(preview).not.toContainText('경계');

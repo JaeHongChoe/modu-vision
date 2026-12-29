@@ -537,12 +537,17 @@ export const upload = {
   /** 일부만 보낸 경우의 결과 한 줄 (바로 아래에 다시 보내기) */
   partialSummary: (added: number, failed: number) =>
     `${num(added)}장 추가 완료 · ${num(failed)}장 전송 실패`,
+  unchecked: (n: number) => `저장 여부를 확인할 파일 ${num(n)}개`,
+  checkFiles: '확인할 파일 보기',
   failedList: '실패한 파일 보기',
   openingBoard: '가져온 사진을 이름표별로 불러오고 있습니다.',
   interrupted: '서비스 연결이 끊겨 사진 가져오기를 완료하지 못했습니다.',
   receivedFiles: '저장이 확인된 파일',
   noReceivedFiles: '저장이 확인된 파일이 없습니다.',
   resendFiles: '다시 보낼 파일',
+  continuing: '같은 사진을 다시 선택하셨습니다. 접수 내역을 확인하고 남은 사진을 이어서 보냅니다.',
+  finishFirst:
+    '앞서 보내던 사진이 남아 있습니다. 다시 보내거나 결과를 닫은 뒤 다른 사진을 선택하십시오.',
   checkAndRetry: '저장 여부 확인 후 다시 보내기',
   skippedTitle: (n: number) => `가져오지 않은 파일 ${num(n)}개 — 파일마다 이유를 적었습니다`,
   retryFailed: (n: number) => `실패한 ${num(n)}장 다시 보내기`,
@@ -579,6 +584,7 @@ export const board = {
   notYet: '아직 학습할 수 없습니다: ',
   moving: (done: number, total: number) => `이동 중… ${num(done)} / ${num(total)}장`,
   movingAria: '사진 이동 진행',
+  refreshed: '응답이 끊겨 사진 목록을 다시 읽었습니다. 변경 내용을 확인하십시오.',
   moveFailed: '사진을 이동하지 못했습니다.',
   dedupeDone: (n: number) => `중복 사진 ${num(n)}장을 삭제했습니다.`,
   dedupeFailed: '중복 사진을 삭제하지 못했습니다.',
@@ -1250,9 +1256,11 @@ export const server = {
   },
 } as const;
 
-/** 낱말 끝소리에 맞춘 조사 '은/는'을 붙인다 */
-function topic(word: string): string {
-  return josa(word, '은/는');
+// 로그인 전이나 다음 계정의 화면에는 앞사람이 그린 내용의 종류를 알리지 않는다.
+function unsavedTopic(word: string): string {
+  const kinds = accounts.unsavedKinds;
+  const drawing = word === kinds.annotation || word === kinds.mask;
+  return josa(drawing ? kinds.other : word, '은/는');
 }
 
 export const accounts = {
@@ -1332,9 +1340,9 @@ export const accounts = {
     missing: '로그인이 끝났습니다. 다시 로그인하면 보던 화면으로 돌아갑니다.',
   },
   unsaved: (label: string, time: string) =>
-    `로그인이 끝나 ${topic(label)} 저장되지 않았습니다. 본인의 작업이면 다시 로그인한 뒤 대상을 확인하고 처리하십시오. (${time} 확인)`,
+    `로그인이 끝나 ${unsavedTopic(label)} 저장되지 않았습니다. 본인의 작업이면 다시 로그인한 뒤 대상을 확인하고 처리하십시오. (${time} 확인)`,
   unsavedAfter: (label: string, time: string) =>
-    `앞선 로그인이 끝나 ${topic(label)} 저장되지 않았습니다. 본인의 작업이면 로그인 아이디와 대상을 확인한 뒤 다시 처리하십시오. (${time} 확인)`,
+    `앞선 로그인이 끝나 ${unsavedTopic(label)} 저장되지 않았습니다. 본인의 작업이면 로그인 아이디와 대상을 확인한 뒤 다시 처리하십시오. (${time} 확인)`,
   unsavedKinds: {
     decision: '판정',
     annotation: '이름표·박스 변경',
@@ -1734,7 +1742,10 @@ export const assistant = {
     history: '승인 기록',
     requestHistory: '요청 내용',
     closed: '승인 요청이 끝났습니다.',
-    lead: '실행 뒤에는 되돌리기 어려울 수 있습니다. 대상과 내용을 확인한 뒤 승인하십시오.',
+    expired: '이 요청을 보낸 로그인이 끝나 작업을 실행하지 않았습니다. 새로 요청하십시오.',
+    refused: '서버가 요청을 거부하여 작업을 실행하지 않았습니다.',
+    waiting: '서버에서 아직 결정을 기다리고 있습니다. 요청 내용을 다시 확인하십시오.',
+    checking: '결정이 접수되었는지 아직 알 수 없습니다. 서버에서 처리 상태를 확인하고 있습니다.',
     approve: '승인하고 실행',
     reject: '거절',
     approved: '승인했습니다.',
@@ -1838,6 +1849,18 @@ export const assistant = {
     decisionImage: {
       title: '사진과 검사 기록을 대조할 수 없습니다',
       body: '해당 판정을 바꾸지 않았습니다. 사진 원본과 최신 기록을 확인하십시오.',
+    },
+    drawingUnavailable: {
+      title: '저장할 박스를 모두 표시할 수 없습니다',
+      body: '사진과 이름표에서 박스의 수와 위치를 확인하십시오.',
+    },
+    operationArchiveFirst: {
+      title: '검사 기록을 먼저 보관하십시오',
+      body: '검사 목록에서 보관한 뒤에 삭제할 수 있습니다.',
+    },
+    operationInspectionDeleted: {
+      title: '이미 삭제한 검사입니다',
+      body: '작업을 실행하지 않았습니다. 검사 목록에서 다른 검사를 선택하십시오.',
     },
     decisionUnavailable: {
       title: '판정 대상이나 변경 내용을 확인할 수 없습니다',
@@ -2494,8 +2517,10 @@ export const segmentation = {
   position: (x: number, y: number) => `십자 표시 위치 ${x}, ${y}`,
   strokeCount: (n: number) => `저장 전 ${n}획`,
   conflict:
-    '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 저장하지 못한 변경은 사라졌으니 확인한 뒤 다시 칠하십시오.',
-  reloadFailed: '최신 마스크를 불러오지 못했습니다. 다시 불러오면 저장하지 못한 획이 사라집니다.',
+    '다른 곳에서 이 사진의 마스크를 먼저 수정했습니다. 최신 마스크를 다시 불러왔습니다. 저장하지 못한 획은 ‘획 복원’으로 되살릴 수 있습니다.',
+  reloadFailed: '최신 마스크를 불러오지 못했습니다. 저장 여부를 확인하려면 다시 불러오십시오.',
+  unknown: '마스크 저장 여부를 확인하지 못했습니다. 연결이 돌아오면 저장을 다시 누르십시오.',
+  reloaded: '최신 마스크를 다시 불러왔습니다. 칠한 영역을 확인하십시오.',
   retryLoad: '다시 불러오기',
   maskLoading: '마스크를 불러오는 중…',
   maskFailed: '마스크를 불러오지 못했습니다.',
@@ -2943,7 +2968,8 @@ export const inspection = {
   /* 요약 */
   summaryAria: '판정별 사진 수',
   verdict: { OK: '합격', NG: '불합격', REVIEW: '재검' },
-  reviewPending: (n: number) => `확인 대기 ${num(n)}장`,
+  reviewPending: '확인 대기',
+  unprocessedTile: '처리하지 못한 사진',
   decided: (n: number) => `확정 ${num(n)}장`,
   policyTitle: '이 검사가 쓴 판정 기준',
   policyModel: (id: string) => `모델 ${id}`,
@@ -4133,3 +4159,11 @@ export const training = {
   timeNote:
     '같은 조건의 비교 기록이 있으면 다시 재지 않습니다. 저장한 판정을 그대로 쓰면 이 비교의 처리 시간 기록이 없을 수 있습니다. 모델 목록은 별도 측정값을 우선하고, 없으면 처음 비교할 때 잰 값을 표시합니다.',
 } as const;
+
+export const onePress = {
+  unknownTitle: '접수 여부를 확인하지 못했습니다.',
+  creating: '프로젝트를 만드는 동안 입력 내용을 변경할 수 없습니다.',
+  checking: (subject: string) => `${subject} 시작되었는지 확인하고 있습니다.`,
+  unknown: (subject: string) =>
+    `서버의 응답을 받지 못해 ${subject} 시작되었는지 확인하지 못했습니다. 연결된 뒤 다시 누르십시오. 이미 접수한 작업은 다시 만들지 않습니다.`,
+};

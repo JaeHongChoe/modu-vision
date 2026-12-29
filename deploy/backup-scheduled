@@ -3,16 +3,15 @@ set -euo pipefail
 umask 077
 root=$(realpath -e "${MV_DATA:?MV_DATA를 지정하십시오.}")
 folder="$root/backups/scheduled"
-failure="$root/backups/last-scheduled-failure"
+. "$(dirname "$0")/data-names"
 log=$(mktemp) || log=/dev/null
 trap '[[ $log == /dev/null ]] || rm -f -- "$log"' EXIT
 
 # The administration screen shows the last line of what went wrong. A full disk still leaves the time of the failure.
 record_failure() {
     local reason=${1:-}
-    mkdir -p "$root/backups" 2>/dev/null || true
     [[ -n $reason ]] || reason=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1) || reason=
-    printf '%s\n' "${reason:0:500}" 2>/dev/null > "$failure" || touch -- "$failure" || true
+    in_data "$root" backups write_line last-scheduled-failure "${reason:0:500}" || true
 }
 trap record_failure ERR
 # A server that shuts down during the backup ends it here. Say so instead of leaving only a missing success.
@@ -24,14 +23,14 @@ run() {
     return "$status"
 }
 
-run mkdir -p "$folder"
+run in_data "$root" backups/scheduled true
 run cd "$(dirname "$0")/.."
 python=${VISION_AI_PYTHON:-.team-backend/bin/python}
 # How many to keep, and whether another backup fits: both are settled while the service still runs.
 keep=$(run "$python" -m backend.backup_schedule prepare "$root")
 stamp=$(date -u +%Y%m%dT%H%M%S%NZ)
 run env MV_BACKUP_KIND=scheduled deploy/backup --stop-service "$folder/$stamp.tar.gz"
-rm -f -- "$failure"
+run in_data "$root" backups rm -f -- last-scheduled-failure
 # Only the names given here and by deploy/upgrade rotate, after a successful backup and never the one just made.
 run "$python" -m backend.backup_schedule rotate "$root" "$keep" "$stamp.tar.gz"
 # The copy kept for a return to the previous release has a period as well.

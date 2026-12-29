@@ -1,9 +1,7 @@
-name: Local browser and shared security
+# Manual checks for the retired desktop application only.
+name: Legacy - Local browser and shared security
 
 "on":
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

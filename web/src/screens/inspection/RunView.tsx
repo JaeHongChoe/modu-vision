@@ -712,7 +712,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
           { key: 'NG', label: M.verdict.NG, value: run.counts.NG ?? 0, cls: 'b', shape: 'bad' },
           {
             key: 'REVIEW',
-            label: M.reviewPending(run.reviewCount),
+            label: M.reviewPending,
             value: run.reviewCount,
             cls: 'c',
             shape: 'recheck',
@@ -738,7 +738,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
             : []),
           {
             key: 'REVIEW',
-            label: M.reviewPending(run.reviewCount),
+            label: M.reviewPending,
             value: run.reviewCount,
             cls: 'c',
             shape: 'recheck',
@@ -749,7 +749,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
   if (unprocessed > 0)
     tiles.push({
       key: 'unprocessed',
-      label: M.unprocessed(unprocessed),
+      label: M.unprocessedTile,
       value: unprocessed,
       cls: 'c',
       shape: 'recheck',
@@ -758,11 +758,13 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
     <div className="run-counts" role="group" aria-label={M.summaryAria}>
       {tiles.map((t) => (
         <div key={t.key} className={t.cls}>
-          <b>{t.value.toLocaleString('ko-KR')}</b>
           <span>
             {t.shape && <VerdictShape tone={t.shape} />}
             {t.label}
-          </span>
+          </span>{' '}
+          <div className="run-amount">
+            <b>{t.value.toLocaleString('ko-KR')}</b>장
+          </div>
         </div>
       ))}
     </div>

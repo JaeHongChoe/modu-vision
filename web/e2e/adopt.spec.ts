@@ -465,7 +465,7 @@ test.describe('실험용 패치 모델', () => {
     page,
   }) => {
     await trainPatch(page);
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('실험용 모델의 결과입니다');
+    await expect(page.locator('.verdict-hero')).toContainText('실험용 모델의 결과입니다');
     await expect(
       page.getByText(/자동 출하나 무인 합격 판정의 근거를 얻지 못했습니다/).first(),
     ).toBeVisible();

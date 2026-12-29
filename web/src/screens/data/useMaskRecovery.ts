@@ -42,26 +42,29 @@ export function useMaskRecovery({
   const [offer, setOffer] = useState<Copy | null>(null);
   const restored = useRef<Copy | null>(null);
   const [pass, recheck] = useState(0);
-  const [checking, setChecking] = useState(true);
+  const [checked, setChecked] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const readRef = useRef(read);
   readRef.current = read;
   const base = photo ? recoveryKey(project, photo, owner) : null;
+  // 같은 사진의 복구본을 다시 찾는 동안에는 되돌리기·다시 실행을 계속 받는다.
+  // 다시 찾을 때마다 새 키를 쓰므로 먼저 그린 획의 복구본은 그대로 남는다.
+  const checking = !base || checked !== base;
   const [key, setKey] = useState<string | null>(null);
 
   useEffect(() => {
     setOffer(null);
     restored.current = null;
+    setChecked((last) => (last === base ? last : null));
     setKey(null);
     if (!base) return;
     // A restored foreign copy must not overwrite an older draft by this tab.
     setKey(base + '/' + recoveryWriter() + '/' + Date.now());
     let live = true;
-    setChecking(true);
     void newestCopy(store, base).then((v) => {
       if (!live) return;
       setOffer(v);
-      setChecking(false);
+      setChecked(base);
     });
     return () => {
       live = false;
@@ -90,12 +93,14 @@ export function useMaskRecovery({
     [store],
   );
   const scheduled = useRef<ReturnType<typeof setTimeout> | undefined>();
-  const previous = useRef({ key, count: 0 });
+  const previous = useRef({ key, count: 0, revision });
   useEffect(() => {
     const undone = previous.current.key === key && previous.current.count > 0 && count === 0;
-    previous.current = { key, count };
+    const changed = previous.current.revision !== revision;
+    previous.current = { key, count, revision };
     if (!key || checking || pendingOffer || revision === undefined) return;
     // 마지막 획을 취소한 직후 다른 화면을 열어도 이전 복구본을 제안하지 않는다.
+    if (undone && changed) return; // 새 판을 불러온 것은 사람이 획을 지운 동작이 아니다.
     if (undone) {
       void remove(key);
       return;
@@ -139,6 +144,8 @@ export function useMaskRecovery({
         JSON.stringify(recorded.strokes) === JSON.stringify(strokes)
       );
     },
+    // 충돌 직후 새 획이 이전 복구본을 덮기 전에 다시 묻는다.
+    checkAgain: () => recheck((n) => n + 1),
     /** 이 사진에 남은 복구본 (고르기 전) */
     offer: pendingOffer ? offer : null,
     /** 복구본을 그린 뒤 서버 마스크가 바뀌었는가 */

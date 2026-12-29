@@ -268,6 +268,7 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
 test('판정 기준과 점수 분포', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   const card = page.getByTestId('threshold-preview');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   await card.getByRole('button', { name: /검증 경계/ }).click();
   await expect(card.getByTestId('tp-value')).toHaveText('0.67 (67%)');
   // 포인터 설명이 그림에 남지 않게 치우고, 붙어 있는 머리글이 카드를 덮지 않게 숨긴 뒤 쪽 전체에서 카드만 자른다
@@ -315,7 +316,7 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await expect(page.getByText('사전 학습 없이 처음부터 학습합니다')).toBeVisible();
   await shot(page, 'train');
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('곳만 찾았습니다');
+  await expect(page.getByTestId('decision-strip')).toContainText('놓쳤습니다');
   await shot(page, 'result-weak');
   await page.goto('/p/recent-screw/result?fake=fast');
   await expect(page.getByTestId('routing-forecast')).toBeVisible();

@@ -409,3 +409,32 @@ def test_the_first_day_criterion_holds_for_every_kind_of_defect():
     assert calibration.fit_pass(rows, .91)["reason"] == "no_defect_passes"
     raised = calibration.fit_pass([*rows, dict(truth="NG", normal=True, score=.95)], .91)
     assert raised["changed"] and raised["cutoff"] > .95
+
+
+# ---------------------------------------------------------------- no miss is measured where there is no line
+
+@without_line
+def test_a_model_without_a_line_has_no_miss_rate_and_nobody_reads_a_zero(place, monkeypatch, record, reason):
+    """Nothing reaches the 1 that stands in for the line, so "0 missed, at most 31.3 %" stood beside defects called good."""
+    from backend.api.v2 import designation, evidence_outlook, report_cover, routes
+    monkeypatch.setattr(training_options, "frozen_available", lambda: True)
+    rows = [(GOOD, GOOD, .99)] * 9 + [(CRACK, GOOD, .99)] * 4 + [(CRACK, CRACK, .99)] * 5
+    state = project_state("classification", 3, 3, labels=[GOOD, SCRATCH, CRACK], photoLabels=[GOOD, SCRATCH, CRACK],
+                          normal_label=GOOD, explicit_roles=True)
+    facts = classification_gate.policy(rows, {GOOD}, dict(record, classes=[GOOD, SCRATCH, CRACK]), list(range(18)), state, "m")
+    assert (facts["independentDefects"], facts["independentMisses"], facts["missRateUpper95"]) == (9, None, None)
+    line = classification_gate.policy(rows, {GOOD}, dict(FAST, classes=[GOOD, SCRATCH, CRACK], passGate=LINE), list(range(18)), state, "m")
+    assert (line["independentDefects"], line["independentMisses"]) == (9, 4) and line["missRateUpper95"] > .4   # as before
+    seen = routes._evidence_view("m", facts, .05)
+    assert (seen["independentMisses"], seen["validationMisses"], seen["caught"], seen["missRateUpper95"]) == (None,) * 4
+    assert "놓친 불량 기록 없음" in report_cover.field_bar(seen).text
+    assert evidence_outlook.caught_among(facts) is None and field_evidence.configuration("m", facts, state) is None
+    assert "fieldMissed" not in designation.approval_basis(state, dict(minimumDefects=30, facts=None), .6, policy=facts)
+    assert routes._release_revision(state, facts)
+    # The pages of the product, with the same record.
+    place.train(missed=SCRATCH, **record)
+    evidence = place.api.get(model(place) + "/results").raise_for_status().json()["operatingEvidence"]
+    assert evidence["independentMisses"] is None and evidence["missRateUpper95"] is None
+    assert forecast(place).get("field") is None
+    html = report(place)
+    assert "놓친 불량 0개" not in html and "놓칠 수 있는 비율의 상한" not in html

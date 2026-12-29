@@ -175,7 +175,7 @@ test('학습 중에 이름표를 고치고, 사용 중인 모델의 기록과 �
   await expect(bar).toContainText('다음 학습부터 반영됩니다.');
   const changeNotice = page.locator('#result-history-note');
   await expect(changeNotice).toContainText('학습 후 사진 2장의 이름표나 파일이 바뀌었습니다.');
-  await expect(page.locator('.result-figures > div .lead')).toContainText('학습 당시 이름표');
+  await expect(page.locator('.result-figures .lead')).toContainText('학습 당시 이름표');
   await expect(page.locator('.result-figures .score .cap').first()).toContainText(
     '학습 당시 검사 영역과 이름표',
   );

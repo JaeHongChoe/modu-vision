@@ -167,3 +167,13 @@ export const emptyDetection = {
   skippedLabels:
     '박스가 적힌 파일(JSON·XML·TXT)은 사진 올리기로는 들어오지 않습니다. 도구 → 이름표 가져오기에서 같은 폴더를 골라 사진과 박스를 함께 가져오십시오. 아직 작업하지 않은 사진에 이름표만 추가할 수도 있습니다.',
 } as const;
+
+export const boxRecovery = {
+  title: '이 브라우저에 저장을 확인하지 못한 박스 편집 내용이 있습니다.',
+  changed:
+    '이 사진의 박스가 다른 곳에서 바뀌었습니다. 최신 박스에 새로 그린 박스만 더할 수 있습니다.',
+  preview: '복원한 박스를 확인한 뒤 저장하십시오.',
+  restore: '그리던 박스 복원',
+  save: '복원한 박스 저장',
+  discard: '복구본 버리기',
+};

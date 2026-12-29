@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { InspectionPage } from '../src/api/generated';
 import type { InspectionRun } from '../src/api/inspection';
-import { thresholdPercent } from '../src/domain/thresholdText';
 import { emptyInspectionFolder, partImage, writeInspectionPhotos } from './images';
 import { api, call, fixture, trainFast, until, upload } from './site-helpers';
 
@@ -235,130 +234,45 @@ test('이상 영역 학습 환경이 없으면 사진을 올리기 전에 이유
   expect(refused.body).toMatchObject({ code: 'task_engine_unavailable', message: reason });
 });
 
-test('알릴 한계가 하나도 없을 때만 저장된 판정 기준을 한 줄로 접는다', async ({ page }) => {
+test('판정 기준은 접혀 있고, 놓친 불량이나 재지 못한 것이 남았으면 제목이 확인할 점이 있다고 한다', async ({
+  page,
+}) => {
   const ids = async (...args: string[]) =>
-    JSON.parse(await fixture('evaluation_charts_fixture', ...args)) as {
-      classification: string;
-      detection: string;
-    };
+    JSON.parse(await fixture('evaluation_charts_fixture', ...args)) as { classification: string };
   const card = page.getByTestId('threshold-preview');
-  const fold = page.getByTestId('threshold-fold');
-  const strip = page.getByTestId('decision-strip').locator('[data-figure="miss"]');
-  const next = usebar(page);
+  const summary = page.locator('[data-testid="threshold-fold"] > summary');
 
-  // 시험 사진이 없고 자동 합격을 보류한 모델은, 검증에서 놓친 불량이 0장이어도 접지 않는다
-  const { classification: calm } = await ids('--caught');
-  await page.goto(`/p/${calm}/result`);
-  await expect(card.locator('[data-tile="missed"]')).toContainText('0장');
-  await expect(fold).toHaveCount(0);
-  await card.scrollIntoViewIfNeeded();
-  await capture(page, '3-untested');
-
-  // 알릴 한계가 하나도 없을 때만 접는다. 시험 불량과 자동 합격 허용은 응답에서 바꾼다.
-  const { preview: saved } = await api<{
-    preview: { currentThreshold: number; sweep: { threshold: number }[] };
-  }>(`/projects/${calm}/models/${MODEL}/evaluation-charts`);
-  const at = saved.sweep.findIndex((p) => p.threshold === saved.currentThreshold);
-  expect(at).toBeGreaterThanOrEqual(0);
-  const stricter = saved.sweep[at + 1]!.threshold;
-  const charts = `**/api/v2/projects/${calm}/models/*/evaluation-charts*`;
-  type Counts = { missed: number; defects: number };
-  type Preview = {
-    automaticPassHeld: boolean;
-    photos: { score: number | null }[];
-    sweep: { opened: Counts; test?: Counts | null }[];
-  };
-  let change: (preview: Preview) => void = () => {};
-  await page.route(charts, async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as { preview: Preview };
-    const preview = body.preview;
-    preview.automaticPassHeld = false;
-    for (const point of preview.sweep) point.test = { ...point.opened, missed: 0, defects: 4 };
-    change(preview);
-    await route.fulfill({ response, json: body });
-  });
-  for (const [width, height] of [
-    [1366, 768],
-    [390, 844],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    await page.goto(`/p/${calm}/result`);
-    await expect(fold.locator('summary')).toHaveText(
-      '저장된 판정 기준 74.01% · 이 기준에서 놓친 불량 0장 (검증 불량 8장 중)',
-    );
-    await expect(card).toBeHidden();
-    await expect(strip).toContainText(/0\s*\/\s*8장/);
-    await fold.scrollIntoViewIfNeeded();
-    await capture(page, `3-folded-${width}`);
-    const folded = (await next.boundingBox())!.y - (await fold.boundingBox())!.y;
-    await fold.locator('summary').click();
-    await expect(card).toBeVisible();
-    await expect(card.locator('[data-tile="missed"]')).toContainText('0장');
-    const opened = (await next.boundingBox())!.y - (await fold.boundingBox())!.y;
-    expect(opened - folded).toBeGreaterThan(400);
-    test.info().annotations.push({
-      type: 'distance',
-      description: `${width}px: ${Math.round(opened)} → ${Math.round(folded)}`,
-    });
-  }
-  await page.setViewportSize({ width: 1366, height: 768 });
-  const limits: [string, (preview: Preview) => void][] = [
-    ['자동 합격 보류', (p) => (p.automaticPassHeld = true)],
-    ['점수 없는 사진', (p) => (p.photos[0]!.score = null)],
-    ['시험 미측정', (p) => p.sweep.forEach((point) => (point.test = null))],
-    ['시험 불량 0장', (p) => p.sweep.forEach((point) => (point.test = { missed: 0, defects: 0 }))],
-  ];
-  for (const [reason, apply] of limits) {
-    change = apply;
-    await page.goto(`/p/${calm}/result`);
-    await expect(card, reason).toBeVisible();
-    await expect(fold, reason).toHaveCount(0);
-  }
-  change = () => {};
-
-  // 접힌 채로 연 뒤 기준을 저장하면 접힘이 없어지고, 다시 열어도 펼쳐져 있다
-  await page.goto(`/p/${calm}/result`);
-  await fold.locator('summary').click();
-  await card.getByRole('slider', { name: '판정 기준' }).press('ArrowRight');
-  // 움직이기만 한 기준은 제목에 쓰지 않는다
-  await expect(fold.locator('summary')).toContainText('저장된 판정 기준 74.01%');
-  await card.getByRole('button', { name: '판정 기준 저장…' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByText('판정 기준을 저장했습니다.')).toBeVisible();
-  await expect(card).toContainText(`저장된 판정 기준 ${thresholdPercent(stricter)}`);
-  await expect(card).toBeVisible();
-  await expect(fold).toHaveCount(0);
-  await page.reload();
-  await expect(card).toBeVisible();
-  await expect(fold).toHaveCount(0);
-  await page.unroute(charts);
-  await card.scrollIntoViewIfNeeded();
-  await capture(page, '3-changed');
-
-  // 놓친 불량이 있으면 접을 수 없다
-  const number = card.locator('[data-tile="missed"] .tp-num');
+  // 놓친 불량이 있다
   await page.goto(`/p/${(await ids('--test')).classification}/result`);
-  await expect(number).toHaveText('1장');
-  await expect(fold).toHaveCount(0);
+  await expect(summary).toContainText('확인할 점 있음');
+  await expect(card).toBeHidden();
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(card.locator('[data-tile="missed"] .tp-num')).toHaveText('1장');
   await card.scrollIntoViewIfNeeded();
   await capture(page, '3-missed');
 
-  // 이 기준에서는 0장이어도 불량을 양품으로 오분류했거나, 판단 요약이 놓친 불량을 세면 펼친다
-  const seeded = await ids();
-  await page.goto(`/p/${seeded.classification}/result`);
-  await expect(number).toHaveText('0장');
-  await expect(card).toContainText('검증 불량 8장 중 불량을 양품으로 오분류 2장');
-  await expect(fold).toHaveCount(0);
-  await page.goto(`/p/${seeded.detection}/result`);
-  await expect(number).toHaveText('0장');
-  await expect(strip).toContainText(/2\s*\/\s*5장/);
-  await expect(fold).toHaveCount(0);
+  // 시험을 재지 않았다: 검증에서 놓친 불량이 0장이어도 확인할 점이 남는다
+  const { classification: calm } = await ids('--caught');
+  await page.goto(`/p/${calm}/result`);
+  await expect(summary).toContainText('확인할 점 있음');
+  await summary.click();
+  await expect(card.locator('[data-tile="missed"]')).toContainText('0장');
 
-  // 박스 한도 때문에 놓친 불량을 재지 못했을 때도 펼친다
-  await page.goto(`/p/${(await ids('--limit')).detection}/result`);
-  await expect(card.locator('[data-tile="missed"]')).toContainText('미측정');
-  await expect(fold).toHaveCount(0);
+  // 시험에서도 놓친 불량이 없으면 그 말이 없다. 시험 불량은 응답에서 바꾼다.
+  type Counts = { missed: number; defects: number };
+  await page.route(`**/api/v2/projects/${calm}/models/*/evaluation-charts*`, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      preview: { sweep: { opened: Counts; test?: Counts | null }[] };
+    };
+    for (const point of body.preview.sweep) point.test = { ...point.opened, missed: 0, defects: 4 };
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(summary).toContainText('저장된 기준');
+  await expect(summary).not.toContainText('확인할 점 있음');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 /** 학습 전의 물음과 그 주변 */

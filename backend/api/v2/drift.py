@@ -87,6 +87,7 @@ class DriftDay(BaseModel):
 
 
 class DriftReport(BaseModel):
+    generatedAt: str
     timeZone: str
     activeModelId: str | None
     thresholds: Thresholds
@@ -154,6 +155,9 @@ def _passes_closed(rows):
 
 
 def summarize(rows, baseline, limits):
+    # Earlier inspections recorded the draw as the model's verdict.
+    rows = [dict(r, modelVerdict="NG") if r.get("rejectSample") and r.get("modelVerdict") == "REVIEW" else r
+            for r in rows]
     mix = Counter(r["verdict"] for r in rows)
     # A class called OK or NG is not a pass or reject. Evidence holds and
     # rejected unreadable photos are not confirmed categories either.
@@ -266,7 +270,8 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     limits = Thresholds(**state.get("driftThresholds", {}))
     baseline = state["jobs"].get(model, {}).get("driftBaseline")
     zone = server_zone()
-    today = datetime.now(zone).date()
+    now = datetime.now(zone)
+    today = now.date()
     directory = store.v2_dir(project)
     from . import held_now
     held = held_now.read(project, state)
@@ -277,7 +282,8 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
             day = today-timedelta(days=offset)
             rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held))
             buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
-    return dict(timeZone=zone_name(zone), activeModelId=model, thresholds=limits.model_dump(), days=buckets)
+    return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model,
+                thresholds=limits.model_dump(), days=buckets)
 
 
 @router.put("/thresholds", openapi_extra=policy("write", Thresholds))

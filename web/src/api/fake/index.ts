@@ -3206,11 +3206,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
           input: [...FOLDERS.input],
           output: ['2라인 입고'],
           outputNames: { '2라인 입고': '출하 검사 결과' },
+          outputMarks: { '2라인 입고': '2라인 입고' },
         };
       const { input, output } = FOLDERS;
       return {
         input: [...input],
         inputs: fakeInputs(input, output, access.role === 'admin'),
+        outputMarks: Object.fromEntries(output.map((name) => [name, name])),
         output: [...output],
         ...(scene.has('copy-folder-held') && {
           outputHolds: Object.fromEntries(output.map((name) => [name, 'unconfirmed' as const])),

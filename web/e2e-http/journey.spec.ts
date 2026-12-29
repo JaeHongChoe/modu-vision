@@ -213,7 +213,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
     evaluationFacts: { defects: number; missed: number; misclassifiedDefects?: number } | null;
   }>(`/projects/${projectId}/models/${project.latestModelId}/results`);
   expect(ev.total).toBeGreaterThan(0);
-  const h1 = page.locator('.result-figures > div .lead');
+  const h1 = page.locator('.result-figures .lead');
   // 기준을 적용하기 전의 문장은 놓친 불량이 먼저다. 양품과 불량을 가르는 기준이 없을 때만 정답 수를 쓴다.
   const headline = ev.evaluationFacts?.defects
     ? `검증 불량 ${ev.evaluationFacts.defects}장 중 ${ev.evaluationFacts.missed}장 놓침`
@@ -390,12 +390,15 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
   await expect(page.getByText(/이 기능을 도입하기 전에 끝난 학습/)).toHaveCount(0);
   const again = page.getByRole('button', { name: '다시 학습', exact: true });
   await page.route(/\/training(?:\/search)?$/, (route) => route.abort('connectionreset'), {
-    times: 1,
+    times: 4,
   });
   await again.click();
+  await expect(page.getByText(/시작되었는지 확인하고 있습니다/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '시작하는 중…', exact: true })).toBeDisabled();
   await expect(
-    page.getByRole('alert').filter({ hasText: '학습을 시작하지 못했습니다' }),
-  ).toBeVisible();
+    page.getByRole('alert').filter({ hasText: '접수 여부를 확인하지 못했습니다' }),
+  ).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('학습을 시작하지 못했습니다', { exact: false })).toHaveCount(0);
   await expect(again).toBeEnabled();
   expect(errors).toEqual([]);
 });
@@ -1293,7 +1296,7 @@ test('불량 위치 검출: 실제 사진의 박스와 충돌을 확인하고 �
   );
   // 위치를 놓친 경고가 제목을 차지할 때만 학습 방식을 아래에 따로 표시한다. 서버가 찾은 위치가 적다고 한 때(few_located)이고,
   // 찾은 사진의 비율만 낮은 때(few_photos)에는 제목이 학습 방식을 말한다. operatingEvidence.reason은 둘을 나누지 않는다.
-  const heading = page.locator('.result-figures > div .lead');
+  const heading = page.locator('.result-figures .lead');
   await page.locator('.result-figures > summary').click();
   const trainingCause = '서버 설정에서 사전 학습이 꺼져 있어 처음부터 학습';
   const reading = page.getByTestId('dense-reading');
@@ -1516,12 +1519,14 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   // 현장 근거 계약: 양품만으로 시작한 모델은 기본(검증될 때까지 보류)으로 보류이고, 검증된 것처럼 보이지 않는다
   const passBox = page.getByRole('region', { name: '자동 합격' });
   await expect(passBox.getByText('보류', { exact: true })).toBeVisible();
-  await expect(passBox.getByRole('link', { name: '검사 결과 확인' })).toHaveClass(/primary/);
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('불량 검증 없음');
+  await passBox.getByRole('button', { name: /근거 보기/ }).click();
+  await expect(passBox.getByRole('link', { name: '검사 결과 확인' })).toBeVisible();
+  await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();
+  await expect(page.locator('.anomaly-review .verdict-hero h3')).toContainText('불량 검증 없음');
   await expect(
     page.getByText(/시험 사진에 불량이 없어 불량을 놓치는지 확인하지 못했습니다/),
   ).toBeVisible();
-  await expect(page.locator('.usebar')).toContainText(
+  await expect(page.locator('.anomaly-review')).toContainText(
     '불량 검증 없음: 이 모델이 불량을 얼마나 놓치는지는 확인하지 않았습니다',
   );
   expect((await results()).independent.defects).toBe(0);
@@ -1530,7 +1535,6 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   await expect(summary.locator('.cm tbody tr').last().locator('td')).toHaveText(['0', '0']);
   await expect(summary).not.toContainText('시험에 불량 사진이 없으므로');
   await shot(page, 'anomaly-good-only');
-  await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();
   const goodOnlyPreview = page.locator('.threshold-card');
   await expect(goodOnlyPreview).toContainText(
     '시험 불량 점수가 없어 놓친 불량 수는 알 수 없습니다.',
@@ -1553,7 +1557,9 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   // 머리말은 시험 불량 중 검출한 수, 불확실성은 평이한 문장으로 (원시 상한 백분율을 그대로 쓰지 않는다)
   expect(calibrated.reason).toBe('miss_bound_exceeded');
   const caught = calibrated.independent.defects - calibrated.independent.missedDefects;
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+  // 결과 사진과 기준 적용 전 문장은 사진별 판정과 판정 기준 접힘 안에 있다
+  await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();
+  await expect(page.locator('.anomaly-review .verdict-hero h3')).toHaveText(
     `시험 불량 2장 중 ${caught}장 검출`,
   );
   await expect(page.getByText(/신뢰 상한은/)).toHaveCount(0);
@@ -1561,8 +1567,6 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   // 점수는 반올림해서 표시한다. 원래 값은 판정 기준의 접힘을 직접 열어야 보인다.
   const longScores = page.getByText(/\d\.\d{5,}/);
   await expect(longScores.filter({ visible: true })).toHaveCount(0);
-  // 결과 사진은 사진별 판정과 판정 기준 접힘 안에 있다
-  await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();
   await expect(page.locator('.anomaly-review .ph-zoom img').first()).toBeVisible();
   const splits = (photos: typeof calibrated.photos) =>
     `시험 ${photos.filter((p) => p.split === 'test').length}장 · 검증 ${photos.filter((p) => p.split === 'val').length}장`;

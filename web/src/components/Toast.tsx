@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useCheckingAction } from '../api/useOnePress';
 
 /** 알림 옆의 단추 하나 (예: 되돌리기). 단추가 있으면 알림이 더 오래 남는다. */
 export interface ToastAction {
@@ -135,7 +136,8 @@ export function noticeSpot(
 function visibleBoxes(selector: string): NoticeBox[] {
   const out: NoticeBox[] = [];
   for (const el of document.querySelectorAll<HTMLElement>(selector)) {
-    if (el.closest('[role="dialog"], [role="alertdialog"]')) continue;
+    if (!el.matches('.dialog-base') && el.closest('[role="dialog"], [role="alertdialog"]'))
+      continue;
     const r = el.getBoundingClientRect();
     const box = {
       left: Math.max(0, r.left),
@@ -199,12 +201,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const t = setTimeout(() => setToast(null), toast.action ? 8000 : 3200);
     return () => clearTimeout(t);
   }, [toast]);
+  const checking = useCheckingAction();
   const tray = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = tray.current;
-    if (!toast || toast.announce || !node) return;
+    if (!node || (!checking && (!toast || toast.announce))) return;
+    const notices = Array.from(node.querySelectorAll('.toast'));
     // 가져오기 알림 뒤에 다음 단계 막대가 생겨도 첫 화면부터 단추를 가리지 않는다.
     // 위치만 바뀌므로 다시 렌더링을 기다리지 않고 그리기 전에 맞춘다.
+    // 서랍에서 시작한 작업의 접수 안내도 서랍 뒤에 숨지 않도록 한다.
+    const keepClear = checking ? `${KEEP_CLEAR}, .dialog-base` : KEEP_CLEAR;
     const watched = new Set<Element>();
     const size = new ResizeObserver(() => place());
     const place = () => {
@@ -212,14 +218,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         node.style.left = 'auto';
         node.style.right = '0';
         node.style.width = `${width}px`;
-        const r = (node.firstElementChild ?? node).getBoundingClientRect();
-        return { width: r.width, height: r.height };
+        return {
+          width: Math.max(...notices.map((notice) => notice.getBoundingClientRect().width)),
+          height: node.getBoundingClientRect().height,
+        };
       };
       const spot = noticeSpot(
         { width: document.documentElement.clientWidth, height: window.innerHeight },
         measure,
         visibleBoxes(PHOTOS),
-        visibleBoxes(KEEP_CLEAR),
+        visibleBoxes(keepClear),
         toastBottom,
       );
       node.style.width = 'auto';
@@ -227,7 +235,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       node.style.right = `${spot.right}px`;
       node.style.bottom = `${spot.bottom}px`;
       // 사진 칸의 크기만 바뀌어도 자리를 다시 고른다
-      for (const el of document.querySelectorAll(`${PHOTOS}, ${KEEP_CLEAR}`))
+      for (const el of document.querySelectorAll(`${PHOTOS}, ${keepClear}`))
         if (!watched.has(el)) {
           watched.add(el);
           size.observe(el);
@@ -239,7 +247,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     size.observe(document.body);
     size.observe(node);
     // 한 줄인 채로 글만 길어지면 바깥 칸의 크기는 그대로다
-    if (node.firstElementChild) size.observe(node.firstElementChild);
+    for (const notice of notices) size.observe(notice);
     // 옆 칸처럼 안쪽에서 스크롤되는 곳도 확정 단추를 옮긴다
     window.addEventListener('scroll', place, { passive: true, capture: true });
     window.addEventListener('resize', place);
@@ -249,12 +257,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [toast]);
+  }, [toast, checking]);
   const value = useMemo(() => show, [show]);
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="toasts" aria-live="polite" ref={tray}>
+      <div
+        className="toasts"
+        data-checking={checking ? '' : undefined}
+        aria-live="polite"
+        ref={tray}
+      >
+        {checking && (
+          <div className="toast" role="status" data-over-photo="">
+            {checking}
+          </div>
+        )}
         {toast && (
           <div
             key={toast.id}

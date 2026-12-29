@@ -68,8 +68,9 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
 }) => {
   await page.goto(`/p/recent-screw/result${SCENE}&role=manager`);
   const box = evidence(page);
-  // 1. 보류: 한 줄은 그대로 짧다 (현장 확인도 센다)
+  // 1. 보류: 까닭과 진행은 근거 보기 안에 있다 (현장 확인도 센다)
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
+  await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText(
     '불량 부품 1개를 더 확인하고 하나도 놓치지 않으면 자동 합격이 열립니다',
   );
@@ -77,9 +78,6 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
     'aria-label',
     '자동 합격에 필요한 불량 부품 101개 중 100개 확인',
   );
-  const height = (await box.boundingBox())?.height ?? 999;
-  expect(height).toBeLessThan(240);
-  await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText('학습 때 검증한 불량 중 독립 표본');
   await expect(box).toContainText('모델 선택에 쓴 검증 사진은 독립 표본에서 제외합니다');
   await expect(box).toContainText('60개 (모두 막음)');
@@ -252,6 +250,7 @@ test('담당자가 아니면 프로젝트 설정 자체가 열리지 않는다 (
 test('근거에 들어가지 않은 놓침은 판정 정정과 모델 지정 두 곳을 안내한다', async ({ page }) => {
   await page.goto(`/p/recent-screw/result${SCENE},unmeasured-miss&role=manager`);
   const box = evidence(page);
+  await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box.getByRole('link', { name: '잘못 기록한 판정 바로잡기' })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/records',

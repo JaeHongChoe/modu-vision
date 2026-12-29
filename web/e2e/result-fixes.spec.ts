@@ -17,6 +17,7 @@ test('놓친 불량은 큰 글자로, 위치를 찾지 못한 불량은 제 이�
 
 test('판정 기준 막대는 그림의 기준선과 같은 점수 자리에서 움직인다', async ({ page }) => {
   await page.goto('/p/recent-bracket/result?fake=fast');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const card = page.getByTestId('threshold-preview');
   const slider = card.getByRole('slider', { name: '판정 기준' });
   const value = async () => Number.parseFloat(await card.getByTestId('tp-value').innerText()) / 100;

@@ -87,11 +87,10 @@ for (const size of SIZES) {
       await expect(page.getByRole('heading', { level: 1 })).toContainText('검사를 중지했', {
         timeout: 20_000,
       });
-      const said = await page
-        .getByText(/처리하지 못한 사진 \d+장/)
-        .first()
-        .innerText();
-      const count = Number(/처리하지 못한 사진 (\d+)장/.exec(said)![1]);
+      const tile = page.locator('.run-counts > div').filter({ hasText: '처리하지 못한 사진' });
+      const count = Number((await tile.locator('b').innerText()).replaceAll(',', ''));
+      expect(count).toBeGreaterThan(0);
+      await expect(tile).toHaveText('처리하지 못한 사진 ' + count.toLocaleString('ko-KR') + '장');
       const list = page.getByTestId('unjudged-photos');
       await expect(list.getByRole('listitem')).toHaveCount(0);
       await list.locator('summary').click();

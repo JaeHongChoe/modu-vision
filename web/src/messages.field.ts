@@ -4,6 +4,7 @@
  */
 import type { Metric, MetricState } from './domain/drift';
 import { operation } from './messages.operation';
+import { operationStamp } from './domain/operationTime';
 import { num } from './domain/num';
 
 const n = (v: number) => v.toLocaleString('ko-KR');
@@ -27,6 +28,10 @@ export const drift = {
     unknown: '사람이 확인한 검사가 쌓이면 판단합니다.',
   } satisfies Record<MetricState, string>,
 
+  through: (at: string, zone: string, day?: string) => {
+    const time = operationStamp(at, zone, true) ?? day;
+    return `마지막 집계는 ${time}(${zone})입니다. `;
+  },
   volume: {
     title: '검사량과 현재 판정',
     start: (day: string, zone: string) =>
