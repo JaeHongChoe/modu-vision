@@ -92,8 +92,11 @@ def test_what_a_pass_that_waits_changes_in_the_answer_for_a_photo_the_model_reje
     api, base, _, by, _, _ = three
     by("member", "inspector")
     by("admin")
+    percent(api, base, 0)   # while the check is on, a person looks at the model's own rejects as well (below)
     stand_in(monkeypatch, model_pass)
     run = upload(api, base, ["ng.png", "ng2.png"])
+    terminal(api, run)
+    percent(api, base, 100)
     summary = terminal(api, run)
     by("member")
     nobody = propose(api, base, run, 2)
@@ -105,6 +108,20 @@ def test_what_a_pass_that_waits_changes_in_the_answer_for_a_photo_the_model_reje
     differs = {key: (alone[key], entry[key]) for key in alone if alone[key] != entry[key]}
     assert differs == dict(decision=("NG", "REVIEW"), modelDecision=("NG", None)) and alone.keys() == entry.keys()
     assert (nobody, waits) == tuple(dict(proposedLabel=label, pendingReview=True) for label in ("NG", "REVIEW"))
+
+
+def test_a_pass_that_waits_changes_nothing_in_the_answer_for_a_reject_that_a_person_looks_at(three, monkeypatch):  # noqa: F811
+    """The check was on while the photos were judged: the model's reject waits for a person before anybody decided it."""
+    api, base, _, by, _, _ = three
+    by("member", "inspector")
+    by("admin")
+    stand_in(monkeypatch, model_pass)
+    run = upload(api, base, ["ng.png", "ng2.png"])
+    summary = terminal(api, run)
+    decide(api, run, summary, 1, "OK", 0, override=True).raise_for_status()
+    by("member")
+    waits, nobody = propose(api, base, run, 1), propose(api, base, run, 2)
+    assert waits == nobody and nobody["proposedLabel"] == "REVIEW" and nobody["pendingReview"]
 
 
 def test_a_proposal_of_an_earlier_decision_reads_the_same_whether_or_not_a_pass_waits(three):  # noqa: F811

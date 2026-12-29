@@ -45,18 +45,18 @@
 /* 도형과 사진 이동을 스크롤 없이 함께 볼 수 있게 합니다. */
 @media (min-width: 1101px) {
   .rg .page-head:has(.rg-legend) {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .rg .page-head:has(.rg-legend) h1 {
     grid-column: 1;
     grid-row: 1;
   }
-  .rg .page-head:has(.rg-legend) .crumb {
-    grid-column: 3;
+  .rg .page-head:has(.rg-legend) .page-over {
+    grid-column: 2;
     grid-row: 1;
   }
   .rg .page-head .rg-legend {
-    grid-column: 4;
+    grid-column: 3;
     grid-row: 1;
   }
   .rg .page-head {
@@ -67,9 +67,6 @@
   }
   .rg .page-head .lead {
     margin-top: 0;
-  }
-  .rg .page-head .eyebrow {
-    overflow-wrap: anywhere;
   }
 }
 @media (max-height: 940px) and (min-width: 1101px) {
@@ -95,11 +92,9 @@
 }
 @media (min-width: 1101px) {
   main:has(> .screen.rg) {
-    max-width: 1600px;
     padding-top: var(--s-2);
   }
   .screen.rg {
-    max-width: none;
     gap: var(--s-2);
   }
   .rg-layout {

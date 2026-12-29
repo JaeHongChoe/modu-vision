@@ -2,6 +2,7 @@
 from collections import Counter
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
+from functools import cache
 import json
 import logging
 import os
@@ -121,6 +122,8 @@ class ReviewItem(ClaimView):
     confirmsReject: bool = False
     # People disagree about this photo (``verdicts.DISPUTED``): a list of its own on Today, also with the check switched off.
     disputed: bool = False
+    # Such a photo in the list of the person who made the difference: nobody else in the project may decide it.
+    nobodyElse: bool = False
     sorting: bool = False
     reason: str | None = None
     defectScore: float | None = None
@@ -439,6 +442,18 @@ def _inspection_snapshot(db, state, *, own_rejects=()):
     db.execute("DETACH DATABASE mes")
 
 
+def _unread_passes(db, models, state):
+    """``{inspection: photos}`` of the inspections that the last comparison could not read (``unread_runs``). Their passes are
+    held until one can (``pass_stops._inspection``), and no list asks a person for them: so many are left out. A pass that is
+    held by something else as well is in the list."""
+    found = {}
+    for run in decision_records.record_recovery.unread(db, inspection.deleted_run_ids(state)):
+        passes, = db.execute("select count(*) from mes.trend_facts where id>=? and id<? and final='P' and trial=0",
+                             decision_records.record_recovery.keys(run)).fetchone()
+        found[run] = max(0, passes - models.number(run, db))
+    return found
+
+
 def _run_photo(identifier):
     """A pending item without its original cannot be treated as a completed review."""
     run, _, photo = identifier.rpartition("-")
@@ -476,6 +491,7 @@ def training_label_checks(state, request, task=None):
     return {"labelChecks": {"pending": pending, "below": below}}
 
 
+NOBODY_ELSE = "판정할 수 있는 다른 사람이 없습니다. 이견을 정리하거나 본인의 의견을 되돌리십시오."
 RAISED = "raised"   # on a row of ``entries`` alone: the person asking is the one whose word made the difference
 
 
@@ -508,6 +524,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
     observed_at = review_claims.utc_now()
     role = access.role(state, getattr(request.state,"team_actor",None))
     percent = review_claims.percent(state)
+    somebody_else = cache(lambda: access.others_may(request, state, actor, "inspect"))   # asked only where a row needs it
     def row(kind, identifier, **fields):
         return dict(id=f"{kind}/{identifier}",kind=kind,**fields)
     def second(kind, identifier, first, value, revision, at=None, **fields):
@@ -558,8 +575,10 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
             # Only its author takes a reject back whose inspection is gone. Of every other hold the manager is told as well.
             own_rejects = {did: hold for did, hold in models.persons.items() if actor in hold.people
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
+            unread = _unread_passes(db, models, state)
             _inspection_snapshot(db, state, own_rejects=own_rejects)
             unavailable = inspection.deleted_run_ids(state).union(routes.unlinked_inspections(request, project))
+            left_out.update(unread)
             # Earlier ledger rows only recorded scores while automatic pass was held.
             # Recover their ranking from the original result and frozen run policy.
             db.execute("CREATE TEMP TABLE legacy_ranks(id TEXT PRIMARY KEY, run TEXT, pid INTEGER, score REAL)")
@@ -653,10 +672,13 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     disagrees = entry if blocked and disagreement(entry) else None
                     if disagrees and why is None:
                         why = verdicts.DISPUTED   # an earlier version kept no reason with it
-                    if why == verdicts.DISPUTED:
-                        fields.update(disputed=True, **({RAISED: True} if disagrees and signed_in and disagrees.get("actor") == actor else {}))
                     if why:
                         fields.update(reason=why, reasonText=reason_message(why))
+                    if why == verdicts.DISPUTED:
+                        fields["disputed"] = True
+                        if disagrees and signed_in and disagrees.get("actor") == actor:
+                            # Somebody else's word is asked for. Where nobody else can give it, the photo stays with its author.
+                            fields.update({RAISED: True} if somebody_else() else dict(nobodyElse=True, reasonText=NOBODY_ELSE))
                     yield row("blocked" if blocked else "inspection", did, **fields)
                 else:
                     if not d["overrideHistory"]:

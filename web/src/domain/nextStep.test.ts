@@ -99,18 +99,22 @@ describe('보류의 주 행동은 원인을 따른다', () => {
 
   it('합격선이 없는 모델에는 불량 사진 추가를 두지 않고, 열 수 있는 학습이 있을 때만 다시 학습을 둔다', () => {
     const line = { cause: 'model_kind' as const, advice: '' };
-    expect(holdAction('no_training_pass_cutoff', { ...line, retrain: true })).toBe('retrain');
-    expect(holdAction('no_training_pass_cutoff', { ...line, retrain: false })).toBe('none');
-    expect(holdAction('no_training_pass_cutoff')).toBe('none');
+    // 이전 버전에서 이름표 3개 이상으로 학습한 모델도 다시 학습하면 합격선이 생긴다.
+    for (const reason of [
+      'no_training_pass_cutoff',
+      'more_than_two_labels',
+      'model_without_pass_cutoff',
+      'trained_from_nothing',
+    ]) {
+      expect(holdAction(reason, { ...line, retrain: true })).toBe('retrain');
+      expect(holdAction(reason, { ...line, retrain: false })).toBe('none');
+      expect(holdAction(reason)).toBe('none');
+    }
   });
 
   it('원인을 사진이나 학습으로 풀 수 없으면 주 단추를 두지 않는다', () => {
     expect(holdAction('unverifiable_inputs')).toBe('none');
-    // 합격 기준을 정하지 못하는 모델은 불량 사진을 더해도 같다 (R161).
-    expect(holdAction('trained_from_nothing')).toBe('none');
-    expect(holdAction('model_without_pass_cutoff')).toBe('none');
     expect(holdAction('label_added_after_training')).toBe('retrain');
-    expect(holdAction('more_than_two_labels')).toBe('none');
     expect(holdAction('rotated_pass_not_offered')).toBe('none');
     expect(holdAction('something_new')).toBe('none');
     expect(holdAction(null)).toBe('none');

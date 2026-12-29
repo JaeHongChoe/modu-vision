@@ -59,6 +59,7 @@ export type DesignationWarning =
 export type DesignationOrigin = 'designation' | 'rollback' | 'migration' | 'reader';
 
 export interface DesignationEntry {
+  viaAssistant?: boolean | null;
   candidateField?: FieldAssessment | null;
   training?: ClassificationTraining | null;
   /** 지정 당시의 분류 방식. 예전 기록은 현재 양품 역할로 추정하지 않는다. */
@@ -183,6 +184,7 @@ export interface ApprovalBasis {
 }
 
 export interface PassCriterionRecord {
+  viaAssistant?: boolean;
   origin?: 'upgrade';
   scope?: 'stored_evaluation';
   approvalBasis?: ApprovalBasis;

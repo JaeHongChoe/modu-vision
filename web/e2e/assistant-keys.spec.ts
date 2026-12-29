@@ -21,6 +21,8 @@ interface Case {
   keys: string[];
   /** 화면을 누른 뒤에는 다시 듣는다: 이 키는 화면을 바꾼다 */
   works: string;
+  /** 화면의 제목을 눌러 도우미에서 나온다. 제목이 보이지 않는 화면은 누를 자리를 따로 적는다. */
+  leave?: string;
 }
 
 const drag = async (page: Page, stage: string, from: [number, number], to: [number, number]) => {
@@ -62,6 +64,7 @@ const CASES: Case[] = [
     },
     keys: ['n', 'b', 'u', 'p', 'f', '[', ']'],
     works: 'n',
+    leave: '.review h2',
   },
   {
     name: '사진과 이름표: 고른 사진',
@@ -212,7 +215,7 @@ const CASES: Case[] = [
   },
 ];
 
-for (const { name, open, keys, works } of CASES)
+for (const { name, open, keys, works, leave } of CASES)
   test(`${name}: 도우미에서 누른 키는 화면을 바꾸지 않는다`, async ({ page }) => {
     test.setTimeout(120_000);
     await open(page);
@@ -261,7 +264,8 @@ for (const { name, open, keys, works } of CASES)
     expect(await screen()).toBe(still);
 
     // 화면을 누르면 화면의 키가 다시 듣는다.
-    await page.locator('#main').getByRole('heading', { level: 1 }).click();
+    const main = page.locator('#main');
+    await (leave ? main.locator(leave) : main.getByRole('heading', { level: 1 })).click();
     expect(await inPanel()).toBe(false);
     await page.keyboard.press(works);
     await expect.poll(screen).not.toBe(still);

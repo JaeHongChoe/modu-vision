@@ -320,6 +320,22 @@ def test_assignment_undo_is_atomic_and_bound_to_the_last_assignment(team):
                              json={"filter": {"assignee": person}, "withIds": True, "limit": 0})
         return sorted(answer.json()["ids"])
 
+    selection = dict(ids=ids[:2])
+    def seen():
+        return client.post(path + "/photo-organize/summary", headers=admin,
+                           json=dict(selection=selection)).json()["assignmentCounts"].get("member", 0)
+    def guarded(n):
+        return client.post(endpoint, headers=admin, json=dict(selection=selection, person="admin", expectedAssigned=n))
+
+    before = seen()
+    initial = assign(ids[:1], "member")
+    assert guarded(before).status_code == 409
+    assert owned("member") == ids[:1] and not owned("admin")
+    assign(ids[:1], "member")
+    undo(initial, admin)
+    assign(ids[:1], "member")
+    assert guarded(seen()).status_code == 200 and owned("admin") == ids[:2]
+    assign(ids[:2], None)
     assign(ids[:1], "member")
     batch = assign(ids[:3], "admin")
     assert batch["previous"] == [{"person": "member", "ids": ids[:1]}, {"person": None, "ids": ids[1:3]}]

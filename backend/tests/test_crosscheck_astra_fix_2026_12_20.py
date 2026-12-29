@@ -429,6 +429,9 @@ def test_photo_guard_after_the_last_preview(session, two_photos, monkeypatch, ch
                     await asyncio.to_thread(save, "/apply", selection=selection, removeTags=["선택"])
                     await asyncio.to_thread(save, "/apply", selection={"ids": ids[1:]}, addTags=["선택"])
                 else:
+                    if change == "undo":
+                        # Repeating the current assignment preserves undo. Change away and back instead.
+                        await asyncio.to_thread(save, "/assign", selection=selection, person=None)
                     await asyncio.to_thread(save, "/assign", selection=selection, person=person)
                 seen.append(name)
             return await invoke(run, name, args)

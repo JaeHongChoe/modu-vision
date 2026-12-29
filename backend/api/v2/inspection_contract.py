@@ -1,6 +1,7 @@
 """OpenAPI output contracts shared by inspection list and decision handlers."""
 from typing import Literal
 
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import unstarted
@@ -182,8 +183,9 @@ class InspectionPhoto(BaseModel):
     reasonCode: str | None = None
     reasonMessage: str | None = None
     rejectSample: dict | None = None
-    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels"] | None = None
-    """The model called this photo good and never derives a pass cutoff: why."""
+    passHoldReason: Literal["trained_from_nothing", "model_without_pass_cutoff", "more_than_two_labels",
+                            "no_training_pass_cutoff"] | None = None
+    """The model called this photo good and has no pass cutoff: why."""
     processingError: str | None = None
     closureReason: str | None = None
     # A pass given without the photo: who stated that the part itself was checked, and how.
@@ -295,6 +297,7 @@ class InspectionStatus(BaseModel):
     folder: str | None
     # The registration this run was started with, if it still has a copy folder. Null when the server cannot tell.
     ownOutput: str | None = None
+    ownOutputMark: str | None = None
     uploadedCount: int | None
     classes: list[str]
     policy: dict | None = None
@@ -322,7 +325,7 @@ class InspectionStatus(BaseModel):
     cleanupPending: bool = False
 
 
-class InspectionReceipt(BaseModel):
+class InspectionReceipt(Receipt):
     id: str
     modelId: str
     displayName: str | None = None
@@ -343,7 +346,7 @@ class InspectionFolders(BaseModel):
                                           "one takes copies.")
 
 
-class InspectionCopy(BaseModel):
+class InspectionCopy(Receipt):
     folder: str
     # 판정별 복사 폴더 안에 만든 하위 폴더 (프로젝트·검사 시각·검사 이름·복사 시각)
     snapshot: str

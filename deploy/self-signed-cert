@@ -103,19 +103,23 @@ done
 install -d -m 700 -- "$(dirname -- "$cert")" "$(dirname -- "$key")"
 # Written beside the final names and moved when complete: a failure leaves the present pair as it was. The settings
 # are given in full, because the extensions of the system's openssl.cnf differ and would be added to these.
-rm -f -- "$cert.new" "$key.new"
-trap 'rm -f -- "$cert.new" "$key.new"' EXIT
+# The key is made outside the data folder, where the service cannot put a link in its way.
+work=$(mktemp -d)
+trap 'rm -rf -- "$work" "$cert.new" "$key.new"' EXIT
 if ! reason=$(openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days "$days" -subj "/CN=$common" -extensions leaf \
         -config <(printf '%s\n' '[req]' 'distinguished_name=dn' '[dn]' '[leaf]' 'basicConstraints=critical,CA:FALSE' \
             'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' \
             'subjectKeyIdentifier=hash' "subjectAltName=$san") \
-        -keyout "$key.new" -out "$cert.new" 2>&1); then
+        -keyout "$work/key" -out "$work/cert" 2>&1); then
     printf '%s\n' "$reason" | tail -n 4 >&2
     echo "인증서를 만들지 못했습니다. 위 오류를 확인하십시오." >&2
     exit 1
 fi
-chmod -- 600 "$key.new"
-chmod -- 644 "$cert.new"
+chmod -- 600 "$work/key"
+chmod -- 644 "$work/cert"
+rm -f -- "$cert.new" "$key.new"
+mv -T -- "$work/key" "$key.new"
+mv -T -- "$work/cert" "$cert.new"
 former=
 if ((renew)); then
     stamp=$("$(dirname "$0")/site-zone" --stamp --certificate 2>/dev/null) || stamp=

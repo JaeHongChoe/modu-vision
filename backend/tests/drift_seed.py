@@ -49,6 +49,31 @@ def confirm_inputs(state, model_id, *streams, ledger=None):
                       confirmed=streams, at=watch.now_iso())
 
 
+def already_satisfied(monkeypatch):
+    """What the fixture ``drift_watch_already_satisfied`` of ``backend/conftest.py`` does. A test that starts a server
+    process of its own calls it in there, because no fixture reaches another process."""
+    from backend.api.v2 import photo_pages
+    shipped, write, based = watch.unwatched, photo_pages.write_metadata, set()
+
+    def with_baseline(db, project, state, **more):
+        model, key = state.get("activeModelId"), (str(project["project_dir"]), state.get("activeModelId"))
+        if model and watch.START not in state and key not in based:
+            based.add(key)
+            if (state.get(watch.REFERENCE) or {}).get("modelId") != model:
+                state[watch.REFERENCE] = baseline(model)
+        return write(db, project, state, **more)
+
+    def unwatched(state, model_id, stream, *, ledger=None, gate=None):
+        reason = shipped(state, model_id, stream, ledger=ledger, gate=gate)
+        if reason != watch.COLLECTING or gate is not None or getattr(state, "directory", None) is None:
+            return reason
+        confirm_inputs(state, model_id, watch.RUN if stream == watch.ANY_INPUT else stream, ledger=ledger)
+        return shipped(state, model_id, stream, ledger=ledger, gate=gate)
+
+    monkeypatch.setattr(photo_pages, "write_metadata", with_baseline)
+    monkeypatch.setattr(watch, "unwatched", unwatched)
+
+
 def input_key(project, name):
     """``folder:<name>`` as the watch knows it: by the id of the registration that has this name now."""
     if not name.startswith(watch.FOLDER):

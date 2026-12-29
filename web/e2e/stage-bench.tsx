@@ -153,7 +153,7 @@ function Screen() {
               toolbarEnd={
                 bar && (
                   <Button size="sm" variant="ghost" className="sight-mark">
-                    축소 표시 <kbd>G</kbd>
+                    100%로 확대 <kbd>G</kbd>
                   </Button>
                 )
               }

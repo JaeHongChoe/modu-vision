@@ -89,7 +89,7 @@ test('재검과 불합격을 이어서 확인하고 돌아온 합격의 사유�
       await expect(closing).toHaveCount(0);
       await confirmKey(page, 'f');
     }
-    await expect(closing).toContainText('불합격 사진을 모두 확인했습니다');
+    await expect(closing).toContainText(/장 확인을 마쳤습니다\(합격 0 · 불합격 \d+\)/);
   });
 });
 

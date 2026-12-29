@@ -53,15 +53,20 @@ test.describe('한 장씩 확인', () => {
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await startReview(page);
-    const keys = page.getByLabel('한 장씩 확인').getByText(/Z 방금 확정 되돌리기.*Esc 닫기/);
     await expect(
       page.locator('.review-opinion').getByText('100%여도 틀릴 수 있습니다.'),
     ).toBeInViewport({ ratio: 1 });
-    await expect(keys).toBeHidden();
-    const toggle = page.getByText('확인 단축키 보기');
-    await toggle.click();
-    await expect(keys).toBeVisible();
-    await toggle.click();
+    // 키는 단축키 창에만 있다: 옆 칸에 같은 말의 접기를 두지 않는다
+    await expect(page.getByText('확인 단축키 보기')).toHaveCount(0);
+    await page.keyboard.press('?');
+    const keys = page.getByRole('dialog');
+    await expect(keys).toContainText('합격으로 확정 (모델이 양품으로 본 사진은 한 번');
+    await expect(keys).toContainText('불합격으로 확정');
+    await expect(keys).toContainText('방금 확정한 것 되돌리기');
+    await page.keyboard.press('Escape');
+    // 사진이 창 높이의 60% 이상을 쓴다
+    const photo = (await page.locator('.review .zs-viewport').boundingBox())!;
+    expect(photo.height).toBeGreaterThanOrEqual(0.6 * 768);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
       .toBeLessThanOrEqual(1);
@@ -155,7 +160,10 @@ test.describe('한 장씩 확인', () => {
     const review = page.getByLabel('한 장씩 확인');
     const heading = review.getByRole('heading');
     const no = (await heading.innerText()).match(/No\. \d+/)?.[0] ?? '';
-    // 모델 판단과 재검으로 온 이유가 확정 단추 위에 있다
+    // 재검으로 온 이유는 파일 이름 바로 아래에, 모델 판단은 확정 단추 위에 있다
+    await expect(review.locator('.review-top > .name + .review-why')).toContainText(
+      '재검으로 온 이유',
+    );
     await expect(review.locator('.review-opinion')).toContainText('모델 판단');
     const left = await review.locator('.review-remaining').innerText();
     // 키를 누르고 있어 반복 입력이 와도 한 장만 확정한다
@@ -171,9 +179,9 @@ test.describe('한 장씩 확인', () => {
     const decided = page.locator('table.run-table tbody tr', { hasText: '불합격으로 확정 ·' });
     await expect(decided).toHaveCount(1);
     await expect(decided).toContainText(no);
-    // 판정 칸은 사람의 확정이고, 기계 판정은 상태 칸에 따로 있다
+    // 판정 칸은 사람의 확정이고, 자동 판정은 상태 칸에 따로 있다
     await expect(decided.locator('td').nth(2)).toHaveText('불합격');
-    await expect(decided).toContainText('기계 판정 재검');
+    await expect(decided).toContainText('자동 판정 재검');
     // 확정한 사진을 다시 열면 저장 표시가 분명하다
     await decided.getByRole('button').click();
     await expect(review.locator('.saved-mark')).toHaveText('저장됨');

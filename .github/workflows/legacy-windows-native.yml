@@ -1,7 +1,7 @@
-name: Windows unpackaged CPU checks
+# Manual checks for the retired desktop application only.
+name: Legacy - Windows unpackaged CPU checks
 
 "on":
-  # Windows verification is deferred by the project owner; run explicitly.
   workflow_dispatch:
 
 permissions:
@@ -169,6 +169,5 @@ jobs:
             ci-pytest.xml
             ci-pytest
             !ci-pytest/**/pytest-temp/**
-            ${{ runner.temp }}/modu-e2e
           retention-days: 14
           if-no-files-found: error

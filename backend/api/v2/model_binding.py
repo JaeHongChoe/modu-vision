@@ -21,7 +21,7 @@ Every other part of the product that asks whether a model file changed asks here
 All compare the same identity. The reason a caller reports is ``REASON``, with its own sentence; ``pass_stop`` names its
 reason itself.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 import json
 import logging
@@ -131,11 +131,18 @@ def after_measuring(project, model_id, before):
     return model_files.digest_of(now) if model_files.agree(before, now) else None
 
 
-def finish_evaluation(project, model_id):
+def finish_evaluation(project, model_id, *, designating=False):
     """Before the stamp of the folder is taken for a photo: a model without a recorded identity gets its evaluation
-    now, so that writing it does not look like a change of the model."""
-    if not recorded(store.metadata(project)[0], model_id):
+    now, so that writing it does not look like a change of the model.
+
+    ``designating``: before what a manager's designation is judged by is read. The operating model whose files changed gets
+    the evaluation that it lost now as well; made between the two readings of ``designate``, it would be a change there."""
+    found = recorded(store.metadata(project)[0], model_id)
+    if not found:
         _finish(project, model_id)
+    elif designating and found.get("changedAt"):
+        with suppress(OSError, ValueError):   # ``identity`` says it, after what else speaks against it
+            _finish(project, model_id, designating=True)
 
 
 def threshold_evaluation(project, model_id, cutoff, detector, files):
@@ -340,7 +347,7 @@ def current_evaluation(project, model_id, entry, state=None, *, present=None, ch
                 if change is not None:
                     change.update(difference, evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat())
                 return None
-            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "falseRejects",
+            fields = ("total", "correct", "wrong", "failed", "defects", "goods", "flaggedGood", "missed", "review", "modelReview", "falseRejects",
                       "missedLocations", "misclassifiedDefects")
             return dict(id=item["id"], evaluatedAt=datetime.fromtimestamp(item["evaluatedAt"], timezone.utc).isoformat(),
                         evaluated=item["evaluated"], originalTotal=item["originalTotal"],

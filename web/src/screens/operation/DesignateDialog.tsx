@@ -236,7 +236,9 @@ function Body({
   ].some((f) => f?.missedLocations != null);
   const stale =
     designate.error instanceof ApiError &&
-    ['designation_changed', 'region_changed'].includes(designate.error.code);
+    ['designation_changed', 'designation_evidence_changed', 'region_changed'].includes(
+      designate.error.code,
+    );
   const blocked =
     stale ||
     preview.alreadyDesignated ||
@@ -317,6 +319,7 @@ function Body({
     ? M.dialog.heldOutNotRecomputed(
         preview.candidateHeldOut.rows,
         preview.candidateHeldOut.unmatched,
+        preview.candidateHeldOut.reason,
       )
     : null;
   const heldOutWarning = preview.warning === 'held_out_not_recomputed';

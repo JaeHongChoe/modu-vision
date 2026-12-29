@@ -10,11 +10,11 @@ import {
   type ModelPackage,
   type Project,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
+import { Button } from '../../components/Button';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
 import { anomaly, modelPackage as M, training as T } from '../../messages';
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
@@ -82,15 +82,12 @@ export function PackageScreen({ project }: { project: Project }) {
   const error = build.error instanceof ApiError ? build.error : null;
   return (
     <section className="screen package">
-      <div>
-        <LinkButton onClick={back}>{enhancement ? M.backResult : M.back}</LinkButton>
-        <p className="eyebrow field-control">
-          {enhancement ? `${E.resultsTitle} · ${project.name}` : M.eyebrow(project.name)}
-        </p>
-        <PageHeading>{M.title}</PageHeading>
-        {!blocked && (
-          <p className="lead">{enhancement ? E.packageLead : sorting ? M.sortingLead : M.lead}</p>
-        )}
+      <PageHead
+        back={{ onClick: back, label: enhancement ? M.backResult : M.back }}
+        above={enhancement ? project.name : M.eyebrow(project.name)}
+        title={M.title}
+        lead={!blocked && (enhancement ? E.packageLead : sorting ? M.sortingLead : M.lead)}
+      >
         {enhancement ? (
           model && (
             <div className="stack">
@@ -108,7 +105,7 @@ export function PackageScreen({ project }: { project: Project }) {
         ) : blocked || !hasModel ? null : (
           <ModelNote project={project} />
         )}
-      </div>
+      </PageHead>
 
       {!canExport ? (
         <p role="status">{permission.export}</p>

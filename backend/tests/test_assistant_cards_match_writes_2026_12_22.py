@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from backend.api.v2 import decision_records, photo_pages, project_removal, store
+from backend.api.v2 import decision_records, drift_gate, evaluation_newness, photo_pages, project_removal, store
 from backend.tests.assistant_every_tool import Everything
 from backend.tests.photo_shown import look_line
 from backend.tests.test_api_v2 import png, wait as wait_job
@@ -263,6 +265,26 @@ def test_removal_is_refused_after_any_change_of_the_project(session, prelabel_pr
     assert seen == ["delete_project"], end["events"][-1]
     assert (end["events"][-1]["status"], end["events"][-1]["text"]) == (412, project_removal.CHANGED)
     assert Path(it.project["project_dir"]).is_dir()
+
+
+def test_what_the_server_writes_by_itself_refuses_no_removal(session, prelabel_project, monkeypatch):  # noqa: F811
+    """The change watch keeps its last look every few seconds, and the pixels of inspected photos are read behind their
+    answers. A project in operation could never be deleted with a card that compares these files."""
+    app, client = session
+    it = Everything(session, prelabel_project, monkeypatch)
+    directory = store.v2_dir(it.project)
+
+    def work():
+        with drift_gate._write(directory) as db:
+            db.execute("insert or replace into number(id,last) values(1,(select coalesce(max(last),0)+1 from number))")
+        with closing(sqlite3.connect(directory / evaluation_newness.FILE)) as db, db:
+            db.execute("create table later(id integer)")
+
+    rid, card = propose(session, it.pid, "delete_project")
+    seen = interleaved(app, monkeypatch, "delete_project", work)
+    submit(client, rid, card).raise_for_status()
+    end = wait(client, rid, "failed", "done")
+    assert seen == ["delete_project"] and not Path(it.project["project_dir"]).exists(), end["events"][-1]
 
 
 def test_removal_card_counts_from_the_list_that_the_deletion_walks(session, prelabel_project):  # noqa: F811

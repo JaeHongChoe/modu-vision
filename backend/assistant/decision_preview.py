@@ -394,6 +394,23 @@ def _refuse_pass(db, target, name, root):
         raise own_page.photo_pass(target["jid"], target["pid"], _text(row["name"]))
 
 
+def _model_opinion(row, evidence, recipe):
+    """Only facts the review screen uses. LineReview asks for an independent decision."""
+    from backend.api.v2 import field_evidence, inspection
+
+    shown = inspection.checked_result(row, evidence)
+    if (field_evidence.audited(shown) or inspection.failed(shown)
+            or shown.get("reason") == "legacy_model_inputs"):
+        return {}
+    facts = {key: shown[key] for key in ("verdict", "prediction", "confidence", "score", "threshold",
+                                         "passThreshold", "failThreshold") if shown.get(key) is not None}
+    for key in ("boxes", "regions", "candidates"):
+        if isinstance(shown.get(key), list):
+            facts[key] = len(shown[key])
+    facts.update(task=recipe.get("task"), normal=(recipe.get("policy") or {}).get("normalLabel"))
+    return {"modelOpinion": facts}
+
+
 def _from_inspection(db, target, name, project=None, user=None, state=None, plain=None, reader=None, root=None):
     """``plain``: this account, when somebody's pass waits for the second person and they are not told so
     (``access.plain_reader``): an ordinary re-check for them. The card and every refusal are then made from the photo as
@@ -440,6 +457,7 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
             "policyRevision": policy, "previous": previous, "initial": initial, "initialClass": class_prediction,
             "needsReview": bool(evidence.get("needsReview")), "inherited": bool(evidence.get("sourceRun")),
             "reviewAfterUndo": bool(evidence.get("blockOnUndo"))}
+    view.update(_model_opinion(row, evidence, recipe))
     if state is not None:
         if inspection.came_back(row, evidence, revision, jid, state.get("reviewResults", {})):
             view[RETURNED] = True
@@ -576,6 +594,9 @@ def decision_preview(core, user, name, target):
             state = store.metadata(project)[0]
             access.require_action(access.role(state, user), "inspect")
             owner = (user or {}).get("username", "process-token")
+            if name != "confirm_line" and target["jid"] in inspection.deleted_run_ids(state):
+                from .operation_preview import DELETED
+                raise HTTPException(422, DELETED)
             if claimed_by_other(state, name, target, owner):
                 raise HTTPException(409, CLAIMED)
             ident, second = _identifier(name, target), False

@@ -80,7 +80,7 @@ export function SecondLabel({
   usePageTitle(M.eyebrow);
   if (q.error)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         <Card pad className="notice" role="alert">
           <h2 className="h3">{M.loadFailed}</h2>
           <p>

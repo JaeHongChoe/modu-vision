@@ -180,9 +180,8 @@ test('혼자 쓰는 설치의 재검 확인은 맡지 않고 바로 시작한다
         `모델이 불합격으로 본 사진 ${unchecked}장은 사람이 확인하지 않았습니다.`,
       );
       await expect(link).toBeVisible();
-      await expect(finish).not.toContainText('재검 사진을 모두 확정했습니다');
     } else {
-      await expect(finish).toContainText('재검 사진을 모두 확정했습니다');
+      await expect(finish).toContainText('장 확인을 마쳤습니다(합격 0 · 불합격 ');
       await expect(link).toHaveCount(0);
     }
     expect(await pending()).toBe(0);

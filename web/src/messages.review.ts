@@ -137,8 +137,6 @@ export const reviewFlow = {
   notDecidable: '아직 검사 결과가 없어 판정을 확정할 수 없습니다.',
   failedSort: '처리하지 못한 사진은 종류를 확정할 수 없습니다.',
   failedPass: '처리하지 못한 사진은 합격으로 확정할 수 없습니다.',
-  /** 모델이 무엇이라고 했는가 (한 줄) */
-  keyHelp: '확인 단축키 보기',
   scoreCaution: '100%여도 틀릴 수 있습니다.',
   confidenceNote: '확신도는 모델의 예측 점수입니다. 100%여도 틀릴 수 있습니다.',
   opinionTitle: '모델 판단',
@@ -166,20 +164,18 @@ export const reviewFlow = {
   returned: '사람들의 의견이 갈린 사진입니다. 사진을 다시 확인하십시오.',
   /** 불량 쪽 사진을 합격으로 바꿀 때: 한 번 더 확인하기 */
   /** button은 그 화면에서 합격을 기록하는 단추의 이름이다 (두 사람 확인은 이름이 다르다) */
-  passArmed: (button: string = PASS_BUTTON) =>
-    `모델 판단과 다르게 합격으로 확정합니다. 사진을 다시 보고 ${passAgain(button)}`,
+  passArmed: (button: string = PASS_BUTTON) => `모델 판단과 다르므로 ${passAgain(button)}`,
   passArmedRecheck: (reason: string, button: string = PASS_BUTTON) =>
     `${reason} 원본 전체를 확인하고 ${passAgain(button)}`,
   passArmedCarried: (button: string = PASS_BUTTON) =>
-    `이전 검사에서 사람이 불합격으로 확정한 사진입니다. 사진을 다시 보고 ${passAgain(button)}`,
+    `이전 검사에서 사람이 불합격으로 확정한 사진이므로 ${passAgain(button)}`,
   carriedTitle: (decision: string) => `이전 검사에서 사람이 확정한 판정 · ${decision}`,
   carriedNote: '다시 확정하면 새 판정을 사용하며 변경 내역을 기록합니다.',
   passArmedUnknown: (button: string = PASS_BUTTON) =>
-    `모델이 판정하지 못한 사진을 합격으로 확정합니다. 사진을 다시 보고 ${passAgain(button)}`,
+    `모델이 판정하지 못한 사진이므로 ${passAgain(button)}`,
   passArmedIndependent: `라인 재검은 모델의 판단을 표시하지 않으므로 합격을 한 번 더 확인합니다. 원본 전체를 확인하고 ${passAgain()}`,
   /** 사진이 없거나 읽을 수 없는 라인 기록: 볼 원본이 없다. */
   passArmedPart: `사진을 볼 수 없는 기록이므로 합격을 한 번 더 확인합니다. 부품을 직접 확인해 ${passAgain()}`,
-  passConfirm: '한 번 더 누르면 합격으로 확정',
   /** 이 사진의 앞선 판정: 누가 했는지와 몇 번인지는 말하지 않는다. 본인의 판정만 본인에게 말한다. */
   rejectedBefore: '이 사진은 앞서 불합격으로 판정된 적이 있습니다.',
   ownEarlier: (rejected: boolean) =>
@@ -199,8 +195,6 @@ export const reviewFlow = {
       '검사 이력에 해석할 수 없거나 판정 기록과 내용이 다른 항목이 있어 이 불합격은 이 검사에서 되돌릴 수 없습니다.',
   },
   noUndo: '서버에 저장했습니다. 이 확정은 되돌릴 수 없습니다.',
-  rejectOnlyKeys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
   secondFailed: '두 사람 확인 상태를 불러오지 못했습니다.',
   secondChanged: '서버의 판정이 바뀌었습니다. 목록에서 현재 판정을 확인하십시오.',
   savedTeam: '다른 사람이 확인합니다. 의견이 갈리면 재검으로 돌아갑니다.',
@@ -216,22 +210,20 @@ export const reviewFlow = {
   undoing: '확정을 되돌리는 중입니다.',
   unchecked: (n: number) => `모델이 불합격으로 본 사진 ${num(n)}장은 사람이 확인하지 않았습니다.`,
   checkRejects: '불합격 사진 확인',
-  doneTitle: '재검 사진을 모두 확정했습니다',
-  /** 불합격 사진을 확인한 뒤의 마침 안내 */
-  rejectsDone: '불합격 사진을 모두 확인했습니다',
+  /** 마침 안내: 이 창에서 확인한 장수. 종류 분류에는 합격·불합격이 없다. */
+  done: (total: number, by: { pass: number; fail: number; handled: number } | null) => {
+    const handled = by?.handled ? ` · 처리 완료 ${num(by.handled)}` : '';
+    return by
+      ? `${num(total)}장 확인을 마쳤습니다(합격 ${num(by.pass)} · 불합격 ${num(by.fail)}${handled})`
+      : `${num(total)}장 확인을 마쳤습니다`;
+  },
+  /** 이 화면에서 확정할 것이 없고 다른 검사에 확인할 사진이 있을 때 */
+  nextRun: '다음 검사 확인',
   rejectsHeld: (n: number) => `다른 사람이 맡아 확인하는 불합격 사진 ${num(n)}장`,
   doneTeam: '두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.',
-  doneNext:
-    '목록으로 돌아가 결과 파일을 내려받거나 판정별 폴더로 복사하십시오. 확정은 모두 서버에 저장되어 있습니다.',
-  doneInspector:
-    '확정은 모두 서버에 저장되었습니다. 검사 결과에서 각 사진의 판정을 확인할 수 있습니다.',
-  doneToday: '확정은 모두 서버에 저장되었습니다. 오늘로 돌아가 남은 작업을 확인하십시오.',
-  unavailableKeys: '[ ] 이전·다음 · Z 방금 확정 되돌리기 · Esc 닫기',
   browse: '한 장씩 보기',
   doneBack: '검사 결과로 돌아가기',
-  keys: (overlay: boolean) =>
-    `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 Enter로 한 번 더 확인) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
-  machine: (word: string) => `기계 판정 ${word}`,
+  machine: (word: string) => `자동 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
     label: '처리 불가 마감',
@@ -354,7 +346,7 @@ export const mistake = {
 /** 문자 읽기·사진 복원의 결과 첫 블록 */
 export const heroes = {
   reading: {
-    eyebrow: (name: string) => `결과 확인 · ${name}`,
+    eyebrow: (name: string) => `${name} · 결과 확인`,
     sentence: (crops: number, exact: number) =>
       `시험 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
     sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
@@ -368,7 +360,7 @@ export const heroes = {
     next: '틀리게 읽은 사진은 아래 전사에서 고쳐 확정하십시오. 확정한 전사는 추가 학습에 쓸 수 있습니다.',
   },
   restoration: {
-    eyebrow: (name: string) => `결과 확인 · ${name}`,
+    eyebrow: (name: string) => `${name} · 결과 확인`,
     /** 제목은 사람의 말로 먼저 쓴다. PSNR 값은 아래 수치 줄(factPsnr)에 보조로 둔다. 검사 정확도와는 다른 수치다. */
     better: (split: string) => `${split} 사진에서 복원 후 기준 사진과의 차이가 줄었습니다`,
     worse: (split: string) => `${split} 사진에서 복원 후 기준 사진과의 차이가 커졌습니다`,

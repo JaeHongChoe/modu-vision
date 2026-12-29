@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from backend.api.v2 import decision_records, pass_stops, store, verdicts
+from backend.api.v2 import decision_records, pass_stops, review_queue, store, verdicts
 from backend.api.v2.decision_reasons import reason_message
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
@@ -100,6 +100,27 @@ def test_the_disputed_photo_is_an_entry_of_its_own_and_not_offered_to_who_disagr
         assert "raised" not in item
     for query in ({}, dict(summary="true", includeOtherProjects="true")):
         assert not any(row.get("disputed") for row in _rows(people["second inspector"], case.base, **query)), query
+
+
+def test_a_difference_that_nobody_else_can_end_stays_with_its_author(shift):  # noqa: F811
+    """A photo that waits is named to at least one person who can end it. Somebody else is asked first; once every other
+    account has left or may only look, the author reads what is left to do. (One enabled administrator there always is.)"""
+    case, people = shift
+    manager = people["manager"]
+    _change(people["first inspector"], case.run, 1, "NG").raise_for_status()
+    _change(manager, case.run, 1).raise_for_status()
+    listed = lambda: [[(row["photoId"], row["reasonText"], row["nobodyElse"])  # noqa: E731
+                       for row in _rows(manager, case.base, **query) if row.get("disputed")]
+                      for query in ({}, dict(summary="true", includeOtherProjects="true"))]
+    assert listed() == [[], []]
+    accounts = manager.app.state.accounts
+    users = {user["username"]: user["id"] for user in accounts.users()}
+    for name, user in users.items():
+        if name not in ("admin", "looker"):
+            accounts.set_disabled(user, True, users["admin"])
+    assert listed() == [[("1", review_queue.NOBODY_ELSE, True)]] * 2
+    _change(manager, case.run, 1, "NG", reason="긁힘입니다.").raise_for_status()
+    assert listed() == [[], []]
 
 
 def test_a_photo_sent_back_by_nobodys_difference_is_no_disputed_one(shift):  # noqa: F811

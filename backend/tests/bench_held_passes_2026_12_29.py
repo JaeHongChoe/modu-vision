@@ -35,6 +35,8 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
             when = (datetime.fromisoformat(at).astimezone(timezone.utc) - timedelta(days=number % DAYS)).isoformat()
             mine = dict(kept, runId=run, time=when, intake=dict(kept["intake"], input=f"folder:{number % INPUTS}"))
             shutil.copytree(case.root, case.root.parent / run)
+            for pid in range(2, PER_RUN + 1):
+                (case.root.parent / run / str(pid)).touch()
             db.executemany("insert into mes.decisions(id,at,body) values(?,?,?)", (
                 (f"{run}-{pid}", when, json.dumps(dict(mine, decisionId=f"{run}-{pid}", pixels=f"{number * PER_RUN + pid:064x}"[::-1]),
                                                 ensure_ascii=False)) for pid in range(1, PER_RUN + 1)))
@@ -51,8 +53,6 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
         while not operation_trends._fill_lookup(db):
             pass
         print(f"FILLED {clock() - started:.1f} s, {db.execute('select count(*) from mes.trend_waiting').fetchone()[0]} rows")
-
-    monkeypatch.setattr(store, "file_there", lambda path: True)   # the photos themselves are not copied a million times
 
     now = datetime.now(timezone.utc)
     span = dict(start=(now - timedelta(hours=24)).isoformat(), end=now.isoformat())

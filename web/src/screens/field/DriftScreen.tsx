@@ -1,9 +1,11 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api/context';
 import { isRevisionConflict } from '../../api/errors';
 import type { DriftAlert, Thresholds } from '../../api/generated';
+import { periodicRead } from '../../api/siteRefresh';
+import { useOperationDay } from '../../api/operationDay';
 import { useProject } from '../../api/hooks';
 import { BeforeDesignation } from '../operation/BeforeDesignation';
 import { useProjectManager } from '../../api/lifecycleHooks';
@@ -11,7 +13,7 @@ import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/TrendChart';
@@ -54,18 +56,34 @@ export function DriftScreen({ id }: { id: string }) {
   const project = useProject(id).data;
   const actions = project?.access?.actions;
   const operate = !actions || actions.includes('operate');
-  const q = useQuery({ queryKey: ['drift', id, 30], queryFn: () => service.drift(id, 30) });
+  const calendar = useOperationDay(id);
+  const q = useQuery({
+    queryKey: ['drift', id, 30],
+    queryFn: () => service.drift(id, 30),
+    ...periodicRead,
+  });
+  const day = calendar.data?.legacy ? undefined : calendar.data?.day;
+  const last = q.data?.days.at(-1)?.day;
+  const previous = Boolean(day && last && day !== last);
+  const { refetch } = q;
+  useEffect(() => {
+    if (previous) void refetch();
+  }, [day, previous, refetch]);
+  const stale = previous || !!q.error || !!calendar.error || q.isPaused;
   const denied =
     q.error instanceof ApiError &&
     ['forbidden', 'unauthorized', 'not_found', 'http-401', 'http-403', 'http-404'].includes(
       q.error.code,
     );
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operate ? `/p/${id}/operate/model/field` : `/p/${id}/operate`}>
-        {operate ? M.back : M.backResult}
-      </Link>
-      <PageHeading>{M.title}</PageHeading>
+    <PageHead
+      back={
+        operate
+          ? { to: `/p/${id}/operate/model/field`, label: M.back }
+          : { to: `/p/${id}/operate`, label: M.backResult }
+      }
+      title={M.title}
+    >
       <p className="lead">
         {M.lead}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
@@ -73,23 +91,24 @@ export function DriftScreen({ id }: { id: string }) {
         </Link>
       </p>
       {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
-      {q.data && q.error && !denied && (
+      {q.data && stale && !denied && (
         <p className="form-error" role="alert">
-          {M.settings.stale}
+          {M.through(q.data.generatedAt, q.data.timeZone, last)}
+          {q.error && M.settings.stale}
         </p>
       )}
-    </div>
+    </PageHead>
   );
   if (q.error && (!q.data || denied))
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
       </section>
     );
   if (!q.data)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <LoadingBlock />
       </section>
@@ -111,7 +130,7 @@ export function DriftScreen({ id }: { id: string }) {
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
@@ -137,7 +156,7 @@ export function DriftScreen({ id }: { id: string }) {
     );
   }
   return (
-    <section className="screen page-md">
+    <section className="screen">
       <div className="drift-head">
         {head}
         <div className="seg-fit">
@@ -152,7 +171,7 @@ export function DriftScreen({ id }: { id: string }) {
           />
         </div>
       </div>
-      <Overview s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
+      <Overview stale={stale} s={s} period={Number(period)} zone={report.timeZone || 'UTC'} />
       <Alerts s={s} period={Number(period)} />
       {limits}
     </section>
@@ -195,7 +214,17 @@ function StateBadge({ m }: { m: MetricSummary }) {
   return <span className="pill quiet">{closed(m) ? M.state.closed : M.state.unknown}</span>;
 }
 
-function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone: string }) {
+function Overview({
+  s,
+  period,
+  zone,
+  stale,
+}: {
+  stale: boolean;
+  s: WindowSummary;
+  period: number;
+  zone: string;
+}) {
   const labels = s.days.map((d) => dayLabel(d.day));
   const start = s.days[0]!.day;
   const sortingOnly = s.volume > 0 && s.volume === s.sortingCount;
@@ -240,7 +269,7 @@ function Overview({ s, period, zone }: { s: WindowSummary; period: number; zone:
             <span>{dayLabel(s.days[0]!.day, 'short')}</span>
             <span>{dayLabel(s.days.at(-1)!.day, 'short')}</span>
           </div>
-          {start && <p className="small muted">{M.volume.start(start, zone)}</p>}
+          {start && !stale && <p className="small muted">{M.volume.start(start, zone)}</p>}
         </div>
         <div className="drift-facts">
           <span className="big">{M.volume.total(s.volume)}</span>

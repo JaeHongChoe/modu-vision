@@ -442,12 +442,14 @@ class InspectionFallback(BaseModel):
 
 
 class OperationsStatus(BaseModel):
+    trainingHold: Literal["normal_label_changed", "no_field_gate"] | None = None
     inspectionFallback: InspectionFallback | None = None
     dailyRejections: str | None = None
     ledgerLoss: LedgerLoss | None = None
     activeModelId: str | None
     watches: list[InputSource]
     lineKeys: list[InputSource]
+    afterUpgrade: str | None = None
     storageIssues: list[StorageIssue] = Field(default_factory=list)
     # The clean-ups of the output folders of this server that wait for an administrator.
     copyQuestions: list[copy_records.OpenQuestion] = Field(default_factory=list)
@@ -587,6 +589,28 @@ def _watch_source(project, root, active, default, now):
                 canResume=bool(error) or state == "interrupted", duplicateFrames=duplicates, copiesWaiting=copies)
 
 
+def training_hold(project, state, model):
+    """Describe the operating classifier only when the stored classes and roles establish the cause."""
+    if not model or project.get("task") != "classification" or not state.get("normal_label") or state.get("normalLabelRequired"):
+        return None
+    from . import model_description
+
+    try:
+        meta = model_description.require(project, model)
+        if not meta.get("classes") or meta.get("engine") == "patch":
+            return None
+        _, normal = inspection._classification_roles(project, model, state, meta=meta)
+        if len(normal) != 1:
+            return "normal_label_changed"
+        gate = meta.get("passGate") or {}
+        if not gate.get("normalClass"):
+            return "no_field_gate"
+        if gate["normalClass"] not in normal:
+            return "normal_label_changed"
+    except (model_description.Unread, OSError, ValueError):
+        return None
+
+
 def catalog_state(project):
     with photo_pages.connection(project) as db:
         db.execute("begin")
@@ -643,7 +667,9 @@ def status(project, *, now=None, state=None, unavailable=None):
     active = active_model(project, state)
     default = expected_interval()
     data = Path(project["project_dir"]).parent.parent
+    from . import upgrade_space
     issues = storage_issues(data, now)
+    kept = upgrade_space.notice(data) if "low_disk_space" in issues else None
     if state.get("designationRemoval"):
         issues.append("designation_removed")
     if model_binding.changed_at(state):
@@ -652,7 +678,7 @@ def status(project, *, now=None, state=None, unavailable=None):
     watches = watch_sources(project, active, state.get("archivedInspections", {}), default, now=now, unavailable=unavailable)
     if any(row.get("copiesWaiting") for row in watches):
         issues.append("copies_not_written")
-    return dict(activeModelId=active, normalLabelRequired=needs_label, watches=watches, storageIssues=issues,
+    return dict(activeModelId=active, normalLabelRequired=needs_label, watches=watches, storageIssues=issues, afterUpgrade=kept,
                 copyQuestions=copy_records.open_questions(data) if "copies_confirm" in issues else [],
                 lineKeys=line_sources(project, active, default, needs_label, now=now))
 
@@ -691,6 +717,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["inspectionFallback"] = inspection_device.fallback()
     result["ledgerLoss"] = ledger_mark.read(store.v2_dir(project)).get("loss")
     model = result["activeModelId"]
+    result["trainingHold"] = training_hold(project, state, model)
     criterion, result["passCriterionRevision"] = designation.reviewed_criterion(project, state, model)
     minimum = criterion["minimumDefects"]
     if type(minimum) is int and minimum > MAX_SAFE_INTEGER:
@@ -720,8 +747,6 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if reset := state.get("minimumReset"):
         result["minimumReset"] = dict(at=reset["at"], previousMinimum=reset["previous"], minimum=reset["value"],
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
-    if unstarted.unreadable_inspections(project):
-        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None))
     result["omittedInspectionCount"] = unstarted.omitted_count(project)
     result["waitingInspections"] = unstarted.waiting(project)
     from . import access
@@ -730,10 +755,12 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
         result["backupScheduleRequired"] = not backup_timer_enabled()
     else:
         result["secondCheckWithoutAccounts"] = review_claims.checking(state)
-    directory = store.v2_dir(project)
+    directory, unread = store.v2_dir(project), {}
     if (directory / decision_records.FILE).is_file():
         from . import carried
         carried.ensure(project)
+        with decision_records.reading(directory) as db:
+            unread = decision_records.record_recovery.unread(db, inspection.deleted_run_ids(state))
         result["returnedInheritedDecisions"] = carried.returned(project)
         result["pendingInheritedReturns"], result["withdrawnLinePasses"] = carried.waiting(project)
         result["upgradedLinePasses"] = carried.adopted(project)
@@ -786,6 +813,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
+    if unread or unstarted.unreadable_inspections(project):
+        result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None), unread)
     return result
 
 
@@ -932,6 +961,9 @@ def _storage_notices(current):
     """{(kind, id): (type, message)} of what is wrong with the storage. Each output folder is told of on its own."""
     found = {("storage", issue): (issue, STORAGE_MESSAGES[issue])
              for issue in current["storageIssues"] if issue in STORAGE_MESSAGES}
+    if current.get("afterUpgrade") and "low_disk_space" in current["storageIssues"]:
+        key = "low_disk_space"
+        found["storage", key] = key, STORAGE_MESSAGES[key] + " " + current["afterUpgrade"]
     for row in current.get("copyQuestions", ()):
         found["copies_confirm", row["name"]] = "copies_confirm", (
             f"출력 폴더 ‘{row['name']}’의 사본 정리가 확인을 기다립니다. 지울 사본 {row['count']:,}장 · "

@@ -220,6 +220,7 @@ export function createFakeField(deps: FakeFieldDeps): FieldApi {
       const urls = photosOf(deps.dataset(id)).map((p) => p.url);
       return {
         timeZone: siteZone(),
+        generatedAt: new Date().toISOString(),
         activeModelId: active(id),
         thresholds: { ...LIMITS, ...t },
         days: buildDays(scene, dayList(days), t, urls),

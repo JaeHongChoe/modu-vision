@@ -460,3 +460,39 @@ test('평가표 작업의 진행 건수와 서버 재시작을 알리고 다시 
   await capture('ready');
   expect(requests).toBe(2);
 });
+
+test('같은 프로젝트의 더 새로운 요청에 순서를 내준 화면은 오류 없이 스스로 다시 요청한다', async ({
+  page,
+}) => {
+  const project = await seed();
+  let asked = 0;
+  await page.route(`**/api/v2/projects/${project}/evaluation-sheet-preview*`, async (route) => {
+    asked += 1;
+    if (asked > 1) return route.continue();
+    return route.fulfill({
+      status: 202,
+      json: { id: 'eval_1', projectId: project, kind: 'sheet', state: 'running', stage: 'waiting' },
+    });
+  });
+  await page.route(`**/api/v2/projects/${project}/jobs/eval_1`, (route) =>
+    route.fulfill({
+      json: {
+        id: 'eval_1',
+        projectId: project,
+        kind: 'sheet',
+        state: 'failed',
+        stage: 'failed',
+        code: 'evaluation_sheet_replaced',
+        error:
+          '같은 프로젝트에서 나중에 요청한 평가표를 먼저 계산합니다. 잠시 후 다시 요청하십시오.',
+      },
+    }),
+  );
+  const answered = page.waitForResponse((response) => response.url().includes('/jobs/eval_1'));
+  await page.goto(`/p/${project}/operate/model`);
+  await page.locator('.in-use').getByRole('link', { name: '품목 평가표' }).click();
+  await answered;
+  await expect(page.getByText('나중에 요청한 평가표를 먼저')).toHaveCount(0);
+  await expect(conclusion(page)).toContainText('확대 보류', { timeout: 20_000 });
+  expect(asked).toBe(2);
+});

@@ -154,7 +154,11 @@ export function labelQualityHttp(http: Http): LabelQualityApi {
     editClass: (id, cls, text) =>
       put(base(id) + '/defect-book/classes?cls=' + encodeURIComponent(cls), text),
     addReference: (id, cls, ref) =>
-      http.post(base(id) + '/defect-book/classes/references?cls=' + encodeURIComponent(cls), ref),
+      http.create(
+        '기준 사진 등록이',
+        base(id) + '/defect-book/classes/references?cls=' + encodeURIComponent(cls),
+        ref,
+      ),
     removeReference: (id, refId) =>
       http.delete(base(id) + '/defect-book/references/' + encodeURIComponent(refId)),
     removeClass: (id, cls, expectedVersion) =>

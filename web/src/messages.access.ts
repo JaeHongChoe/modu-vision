@@ -411,7 +411,7 @@ export const queue = {
 } as const;
 
 export const expertCheck = {
-  send: '확인 요청',
+  send: '전문가 확인 요청',
   title: '전문가 확인 요청',
   reason: '확인이 필요한 이유',
   sent: '담당자에게 확인을 요청했습니다.',

@@ -65,7 +65,8 @@ export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
       }),
 
     startReport: (p, target) =>
-      http.post<ReportJob>(
+      http.create<ReportJob>(
+        '보고서 만들기가',
         target.kind === 'model'
           ? `${base(p)}/models/${enc(target.modelId)}/reports`
           : target.kind === 'evaluation'

@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import evidence_units, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
+from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, designated, project_model_kind
@@ -118,7 +118,7 @@ class FieldAssessment(BaseModel):
 class HeldOutReplay(BaseModel):
     """A recorded held-out result whose rows could not be recomputed. The stored figures stand."""
     reason: Literal["missing_photo", "missing_confidence", "duplicate_photo", "incomplete_record",
-                    "confusion_mismatch", "fixed_results_mismatch", "used_for_selection"]
+                    "confusion_mismatch", "fixed_results_mismatch", "manifest_mismatch", "used_for_selection"]
     rows: int
     unmatched: int
 
@@ -158,6 +158,7 @@ class RegionStamp(BaseModel):
 
 
 class DesignationEntry(BaseModel):
+    viaAssistant: bool | None = None
     candidateField: FieldAssessment | None = None
     training: ClassificationTraining | None = None
     classificationMode: Literal["sorting", "inspection"] | None = None
@@ -974,6 +975,8 @@ def held_out_sentence(problem):
     """One plain sentence for a held-out result that could not be recomputed."""
     if not problem:
         return "시험 사진 결과를 다시 계산하지 못해 저장된 결과로 판단했습니다."
+    if problem.get("reason") == "manifest_mismatch":
+        return "저장된 시험 사진 번호가 학습 기록과 일치하는지 확인할 수 없습니다. 다시 평가하십시오."
     return (f"시험 사진 {problem['rows']:,}장 중 {problem['unmatched']:,}장의 기록을 대조하지 못해 "
             "시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.")
 
@@ -1274,8 +1277,12 @@ def designate(request, project, model_id, body: Designation | None):
     # The evaluation behind the preview may take a while; it runs outside the project lock. The write below reads
     # everything again under the lock and refuses when anything it was judged by changed meanwhile. A model without its
     # stored evaluation gets it first (``model_binding``), so that making it later is no such change.
-    model_binding.finish_evaluation(project, model_id)
-    with read_form.with_recorded({}):
+    from .model_manifests import refusing
+    with refusing():
+        model_binding.finish_evaluation(project, model_id, designating=True)
+    field_reviews.counted(project)   # the reading below says whether what was found in the field holds this model
+    measured = {}   # what the reading below had to measure. It is kept with the designation, under the lock
+    with read_form.with_recorded(measured):
         (checked, current, preview), records = _reviewed(request, project, model_id)
     evidence_changed = ApiV2Error(412, "designation_evidence_changed",
                                   "확인한 뒤 지정할 모델의 평가 결과나 모델 파일이 바뀌어 지정하지 않았습니다. "
@@ -1328,7 +1335,8 @@ def designate(request, project, model_id, body: Designation | None):
     model_description.require(project, model_id)
     files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
     if (preview["candidate"] or preview.get("candidateEvaluationFiles")) and not preview.get("candidateReevaluation"):
-        now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
+        with read_form.with_recorded(measured):
+            now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
         if model_binding.in_doubt(now) and not model_binding.in_doubt(preview.get("candidateEvaluationFiles")):
             raise ApiV2Error(409, "designation_changed",
                              "확인하는 동안 모델 파일이 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",
@@ -1376,7 +1384,9 @@ def record_designation(project, state, request, model_id, *, origin, files, **fa
     state.pop("autoPassException", None)
     state.pop("legacyUnverifiedPass", None)
     state.pop("designationRemoval", None)
+    from .shown import by_assistant
     entry = _entry(project, model_id=model_id, actor=_actor(request), origin=origin, previous=current, **facts)
+    entry.update(by_assistant(request))
     if project["task"] == "classification":
         # Freeze the mode in effect here. A later role change must not reinterpret the designation.
         from .inspection import classification_mode
@@ -1407,6 +1417,8 @@ def designations(project_id: str, request: Request):
     items = []
     for record in reversed(history(state)):
         item = dict(record)
+        if item.get("viaAssistant") is not True:
+            item.pop("viaAssistant", None)
         if item.get("validation") and not item["validation"].get("defects"):
             item["validation"] = None
         for id_key, name_key in (("modelId", "modelDisplayName"), ("previousModelId", "previousModelDisplayName")):

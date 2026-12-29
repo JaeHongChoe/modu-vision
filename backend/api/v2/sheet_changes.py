@@ -17,6 +17,7 @@ import time
 from . import (decision_records, evaluation_newness, evaluation_records as records, field_evidence, inspection,
                inspection_region, model_binding, operation_time, pass_stops, record_wait, sheet_workspace, store)
 from .errors import ApiV2Error
+from backend.engine.sqlite_wal import use_no_journal
 
 
 CATCH_UP_SECONDS = 60
@@ -94,8 +95,8 @@ class Snapshot:
         self.stops = None
         self.deleted, self.answers = inspection.deleted_run_ids(state), _answers(state)
         self.index = sqlite3.connect("", check_same_thread=False)
+        use_no_journal(self.index)
         self.index.executescript("""
-            pragma journal_mode=off;
             pragma temp_store=file;
             pragma cache_size=-4096;
             create table refs(id text primary key, run text, file text, pixels text, name text, parts blob, answer blob,

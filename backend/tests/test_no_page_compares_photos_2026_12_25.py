@@ -176,11 +176,14 @@ class Later:
 
 @pytest.mark.parametrize("task", ("detection", "anomaly", "segmentation"))
 def test_the_preview_of_the_assistant_does_not_compare_either(trainings, monkeypatch, compared, task):  # noqa: F811
-    """It reads the project for the card on which a person approves a change."""
+    """It reads the project for the card on which a person approves a change. For a detector it starts nothing at all."""
     with on_the_pages(trainings, monkeypatch, task) as there:
         with approval_revision.scope("get_project", {}, preview=True):
             card = there.api.get(there.base, headers={"x-mv-approval-preview": "1"})
         assert card.status_code == 200 and card.json()["automaticPassState"] == "unknown", card.text
+        ended()
+        assert set(compared) == (set() if task == "detection" else {("model-evaluation", False)})
+        there.api.get(there.base).raise_for_status()
         ended()
         assert set(compared) == {("model-evaluation", False)}
         assert there.api.get(there.base).json()["validationPolicy"]

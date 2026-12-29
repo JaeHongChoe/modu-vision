@@ -303,10 +303,10 @@ def forecast(request, project, model_id, seen=None):
                    regionHold=applied.get("regionHold"))
         if not latest:
             known = False
-    reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
+    reject_held = bool(calibration.project_reject_hold(project, state, model_id))
     if seen is not None:
         seen.update(rows=rows, known=known, rejectHeld=reject_held)
-    if reject_held:
+    if reject_held and rows:
         # automatic rejection is stopped for this model: its rejects go to a person, as in inspection
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "NG" else row for row in rows]
     if known and rows:
@@ -338,7 +338,8 @@ def forecast(request, project, model_id, seen=None):
                              met=certified["met"], certification=certified)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or
     # segmentation model opens by its stored evaluation alone, so confirming rejects is not offered as a way there.
-    if "additionalZeroMissDefectsNeeded" in gate:
+    # A model without a pass line has neither: its defects are those of the validation photos, and no miss was measured.
+    if "additionalZeroMissDefectsNeeded" in gate and gate.get("independentMisses", 0) is not None:
         needed = gate.get("additionalZeroMissDefectsNeeded")
         out["field"] = dict(confirmed=int(gate.get("independentDefects") or 0), missed=int(gate.get("independentMisses") or 0),
                             needed=needed, target=float(gate.get("missRateTarget", store.miss_rate_target(state))),

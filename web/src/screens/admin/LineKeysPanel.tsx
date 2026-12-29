@@ -1,3 +1,4 @@
+import { lineMail } from '../../messages.notify';
 import { useAccount, usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
@@ -49,7 +50,9 @@ export function LineKeysPanel() {
   const project = projects.find((p) => p.id === selected);
   return (
     <div className="stack">
-      <p className="lead">{L.keys.intro}</p>
+      <p className="lead">
+        {L.keys.intro} {lineMail}
+      </p>
       {query.isPending && <LoadingBlock text={L.keys.loading} />}
       {query.isError && (
         <ReadFailure
@@ -142,7 +145,7 @@ export function ProjectLineKeys({
   projectId: string;
   projectName: string;
 }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const team = useAccount() !== null;
   const { search } = useLocation();
   useSettingsAnchor('line-key-title', true);

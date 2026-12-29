@@ -11,6 +11,7 @@ import { formatDateTime, formatShortId } from '../../domain/format';
 import {
   carriedDecisionOf,
   decisionWord,
+  inspectionOutlines,
   previousDecisionLine as previousLine,
   undoneToRecheck,
 } from '../../domain/inspection';
@@ -109,6 +110,9 @@ export function CarryPanel({
   const review = useReviewRegion(projectId, runId);
   const regions = regionMode === 'blind' ? [] : (row.regionDecisions ?? []);
   const visible = regionMode === 'visible';
+  const { outlines, offset } = inspectionOutlines(row);
+  /** 모델이 찾은 불량의 종류. 자리와 짝지을 수 없으면 적지 않는다. */
+  const kindOf = (i: number) => (offset === null ? undefined : outlines[offset + i]?.cls);
   /** 기록하는 중인 영역: 그동안 다른 영역은 바로 답할 수 있다 */
   const [saving, setSaving] = useState<ReadonlySet<number>>(new Set());
   const carried = carriedDecisionOf(row);
@@ -243,14 +247,14 @@ export function CarryPanel({
                 <span>
                   {visible ? (
                     <LinkButton
-                      aria-label={C.regionLocate(i + 1)}
+                      aria-label={C.regionLocate(i + 1, kindOf(i))}
                       aria-pressed={highlighted === i}
                       onClick={() => onHighlight(i)}
                     >
-                      {C.regionLine(i + 1)}
+                      {C.regionLine(i + 1, kindOf(i))}
                     </LinkButton>
                   ) : (
-                    <b>{C.regionLine(i + 1)}</b>
+                    <b>{C.regionLine(i + 1, kindOf(i))}</b>
                   )}{' '}
                   · {saving.has(i) ? RN.regionSaving : stateWord(r.decision)}
                   {r.defectStands && r.decision !== 'confirm' && (

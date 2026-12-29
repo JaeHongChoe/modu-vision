@@ -99,7 +99,7 @@ def undo_label_move(project_id: str, request: Request, body: UndoLabelMove) -> d
         routes._classification(project)
     with store.project_lock(project):
         routes._refuse_while_busy(request, project, "이름표를 되돌릴", photo_edit=True)
-        state = store.read_state(project)
+        state = store.read_state(project, few=True)
         names = store.all_labels(state)
         restore = {}
         for pid, before in _remembered(project, body.revisions, _actor(request)).items():
@@ -119,7 +119,7 @@ def undo_label_move(project_id: str, request: Request, body: UndoLabelMove) -> d
                          identity(request))
         if restore:
             _restore(project, state, restore)
-        duplicates = routes._duplicates(state)
+        duplicates = routes._duplicates(state, list(restore))
         return dict(inputChanges=routes._input_changes(project, state), counts=routes._counts(state, project),
                     items=[routes._photo_view(project, state, pid, duplicates) for pid in restore],
                     changedSince=[pid for pid in body.revisions if pid not in restore])
@@ -136,7 +136,7 @@ def _restore(project, state, restore):
                 state["labels"].append(photo["label"])  # the kind stays, empty, until it is deleted
             folder = store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
             if folder not in taken:
-                taken[folder] = {p.name.casefold() for p in folder.iterdir()} if folder.exists() else set()
+                taken[folder] = store.names_in(folder) if folder.exists() else set()
             source = store.photo_path(project, photo)
             name = store.free_file_name(folder, before["file"], taken[folder])
             plan.append((pid, str(source.relative_to(root)), str((folder / name).relative_to(root))))

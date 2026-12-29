@@ -362,7 +362,7 @@ export function createFakeOrganize(
         .map((c) => c.photo.id);
     },
 
-    async summary(projectId, selection) {
+    async summary(projectId, selection, proposed = {}) {
       await delay();
       const s = storeOf(projectId);
       const ids = chosen(projectId, selection);
@@ -373,6 +373,21 @@ export function createFakeOrganize(
         .sort();
       return {
         photos: ids.length,
+        selectionRevision: revision(ids),
+        assignmentCounts: Object.fromEntries(
+          counts(ids.map((id) => s.assigned.get(id) ?? null)).map((c) => [c.value, c.count]),
+        ),
+        infoRevisions: Object.fromEntries(
+          (['lot', 'camera', 'taken'] as const).map((k) => [
+            k,
+            JSON.stringify(infos.map((i) => i[k])),
+          ]),
+        ),
+        overwritten: infos.filter((i) =>
+          (['lot', 'camera', 'taken'] as const).some(
+            (k) => k in proposed && i[k] && i[k] !== proposed[k],
+          ),
+        ).length,
         tags: counts(ids.flatMap((id) => tagsOf(s, id))),
         lots: counts(infos.map((i) => i.lot)),
         cameras: counts(infos.map((i) => i.camera)),
@@ -407,6 +422,19 @@ export function createFakeOrganize(
         throw new ApiError('nothing_to_change', M.info.nothing);
       const ids = chosen(projectId, change.selection);
       if (!ids.length) throw new ApiError('no_photos', M.bar.noMatch);
+      if (
+        change.expectedInfo &&
+        fields.some(
+          ([k, c]) =>
+            c &&
+            c.mode !== 'keep' &&
+            change.expectedInfo?.[k] !== JSON.stringify(ids.map((id) => infoOf(s, id)[k])),
+        )
+      )
+        throw new ApiError(
+          'photo_info_changed',
+          '촬영 정보가 바뀌었습니다. 현재 값을 다시 확인하십시오.',
+        );
       for (const id of ids) {
         const next = tagsOf(s, id).filter((t) => !removing.includes(fold(t)));
         for (const [tag, folded] of adding)
@@ -490,7 +518,18 @@ export function createFakeOrganize(
         selected.set(id, combined);
         planned.push({ id, cells });
       });
-      const token = JSON.stringify([projectId, columns, planned]);
+      const overwritten = new Set<string>();
+      const before = planned.map(({ id, cells }) =>
+        (['lot', 'camera', 'taken'] as const).map((k) => {
+          const column = columns[k];
+          const value = column === undefined ? '' : cells[column]?.trim();
+          if (!value) return null;
+          const old = infoOf(s, id)[k];
+          if (old && old !== (k === 'taken' ? parseTaken(value) : value)) overwritten.add(id);
+          return old;
+        }),
+      );
+      const token = JSON.stringify([projectId, columns, planned, before, problems]);
       if (apply && previewToken !== token)
         throw new ApiError(
           'csv_preview_changed',
@@ -520,6 +559,7 @@ export function createFakeOrganize(
         matched: planned.length,
         matchedPhotos: selected.size,
         previewToken: token,
+        overwritten: overwritten.size,
         columns: Object.keys(columns).sort((a, b) => (columns[a] ?? 0) - (columns[b] ?? 0)),
         problems: problems.slice(0, 50),
         problemCount: problems.length,
@@ -640,7 +680,7 @@ export function createFakeOrganize(
       return options.people ?? null;
     },
 
-    async assign(projectId, selection, person, prepareUndo = false) {
+    async assign(projectId, selection, person, prepareUndo = false, expectedAssigned) {
       await delay();
       if (!options.people)
         throw new ApiError('team_required', '사진 맡기기는 팀 서버에서 쓸 수 있습니다.');
@@ -652,7 +692,19 @@ export function createFakeOrganize(
       const s = storeOf(projectId);
       const ids = chosen(projectId, selection);
       if (!ids.length) throw new ApiError('no_photos', '조건에 맞는 사진이 없습니다.');
-      forgetAssignments(s, ids);
+      if (
+        expectedAssigned !== undefined &&
+        ids.filter((id) => s.assigned.has(id) && s.assigned.get(id) !== person).length >
+          expectedAssigned
+      )
+        throw new ApiError(
+          'assignment_increased',
+          '이미 맡은 사람이 있는 사진이 늘었습니다. 수량을 다시 확인하십시오.',
+        );
+      forgetAssignments(
+        s,
+        ids.filter((id) => (s.assigned.get(id) ?? null) !== person),
+      );
       const groups = new Map<string | null, string[]>();
       for (const id of [...ids].sort()) {
         const before = s.assigned.get(id) ?? null;

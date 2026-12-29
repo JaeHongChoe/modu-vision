@@ -1,12 +1,14 @@
 """What the pages about two people tell (docs/rebuild/two-person-pages-2026-12-29.md): asked of the real routes."""
+import time
+
 import pytest
 
-from backend.api.v2 import review_queue, store
+from backend.api.v2 import carried, decision_records, inspection, review_queue, store
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict import decide, project_of
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_one_verdict_at_every_exit import (  # noqa: F401  (fixture)
-    SAMPLES, Case, _change, passed_again, percent, rejected_elsewhere, shift,
+    SAMPLES, Case, _change, inspection_unread, passed_again, percent, rejected_elsewhere, shift,
 )
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
@@ -172,3 +174,56 @@ def test_the_list_says_how_many_photos_of_unreadable_inspections_it_leaves_out(s
     assert not [item for item in left["items"] if item.get("run")] and left["leftOut"] == {pid: dict(inspections=1, photos=17)}
     file.write_bytes(kept)
     assert not today().get("leftOut")
+
+
+def test_the_list_names_an_inspection_the_last_comparison_could_not_read(reviewers, monkeypatch):  # noqa: F811
+    """Its file opens now, and every pass in it says re-check until the next comparison (``unread_runs``)."""
+    case = Case(reviewers, monkeypatch).automatic()
+    pid = case.base.rsplit("/", 1)[1]
+    today = lambda: case.api.get(case.base + "/review?summary=true&includeOtherProjects=true").raise_for_status().json().get("leftOut")  # noqa: E731
+    status = lambda: case.api.get(case.base + "/operations-status").raise_for_status().json().get("stopped")  # noqa: E731
+    assert not today() and not status()
+    inspection_unread(case)
+    assert _first(case.api, case.run)["reasonCode"] == "inspection_unavailable"
+    assert today() == {pid: dict(inspections=1, photos=1)}
+    assert (status()["reason"], status()["inspections"]) == ("inspections_unreadable", [run_id(case.run)])   # where the list leads to
+    carried.ask_again(store.v2_dir(case.project), run_id(case.run), read=True)
+    assert _first(case.api, case.run)["verdict"] == "OK" and not today() and not status()
+
+
+# ---------------------------------------------------------------- a comparison that becomes due while a photo is read
+
+@pytest.mark.parametrize("act", ("the list", "a decision", "a photo of the blind sample"))
+def test_a_request_that_has_the_inspection_open_waits_for_no_comparison(act, shift, monkeypatch):  # noqa: F811
+    """The comparison reads the inspection, and the request had it open: both waited, and the answer was "come back"."""
+    case, people = shift
+    manager = people["manager"]
+    if act == "a photo of the blind sample":
+        case.automatic(SAMPLES[act])
+    else:
+        _change(people["first inspector"], case.run, 1, "NG").raise_for_status()
+        _change(people["second inspector"], case.run, 1).raise_for_status()
+        _change(manager, case.run, 1, "OK", reason="먼지입니다.").raise_for_status()
+    row = _first(manager, case.run)
+    summary, real, due = manager.get(case.run).raise_for_status().json(), inspection.photo_view, []
+
+    def view(*args, **kwargs):
+        if not due:
+            due.append(carried.ask_again(store.v2_dir(case.project), "ledger"))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(inspection, "photo_view", view)
+    began = time.monotonic()
+    answer = decide(manager, case.run, summary, 1, "NG", row["decisionRevision"], seen=False) if act == "a decision" else (
+        manager.get(case.run + "/photos"))
+    assert answer.status_code == 200 and due, answer.text
+    assert time.monotonic() - began < carried.START_WAIT_SECONDS
+    assert _first(manager, case.run)["decision"] == ("NG" if act == "a decision" else row.get("decision"))
+
+
+def test_who_holds_the_project_does_not_wait_for_a_comparison_that_needs_it(reviewers, monkeypatch):  # noqa: F811
+    case = Case(reviewers, monkeypatch).automatic()
+    with store.project_lock(case.project):
+        carried.ask_again(store.v2_dir(case.project), "ledger")
+        began = time.monotonic()
+        assert not carried.compare(case.project) and time.monotonic() - began < carried.LINE_WAIT_SECONDS
+    assert _first(case.api, case.run)["verdict"] == "OK"

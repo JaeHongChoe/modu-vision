@@ -9,6 +9,7 @@ from threading import Event, Lock
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -29,6 +30,7 @@ for action in ("preview_unseen", "compare_unseen", "stop_unseen"):
 class UnseenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     models: list[str] = Field(min_length=2, max_length=2)
+    runId: str | None = Field(default=None, min_length=1, max_length=64)
     revision: str = Field(pattern="^[a-f0-9]{64}$")
 
 
@@ -71,7 +73,7 @@ class UnseenPreview(BaseModel):
     drawings: dict[str, spatial.UnseenDrawing] | None = None
 
 
-class UnseenReceipt(BaseModel):
+class UnseenReceipt(Receipt):
     revision: str
 
 
@@ -621,6 +623,11 @@ def evaluate(request, project, body, stop):
              openapi_extra=policy("compute", UnseenRequest))
 def compare_unseen(project_id: str, request: Request, body: UnseenRequest):
     project = routes._project(request)
+    return evaluation_jobs.comparison(request, project, "unseen", body.model_dump(mode="json"),
+        lambda receipt: _begin_comparison(request, project, body, receipt))
+
+
+def _begin_comparison(request, project, body, receipt):
     key = project["project_dir"]
     with _guard:
         if key in _running:
@@ -632,7 +639,7 @@ def compare_unseen(project_id: str, request: Request, body: UnseenRequest):
         with _guard:
             _running.pop(key, None)
 
-    return evaluation_jobs.run(project, "comparison", evaluate, request, project, body, stop, wait=0, ended=ended)
+    return evaluation_jobs.run(project, "comparison", evaluate, request, project, body, stop, wait=0, ended=ended, receipt=receipt)
 
 
 @router.post("/stop", openapi_extra=policy("compute", UnseenRequest))
@@ -640,6 +647,9 @@ def stop_unseen(project_id: str, request: Request, body: UnseenRequest) -> Unsee
     project = routes._project(request)
     with _guard:
         running = _running.get(project["project_dir"])
+        if body.runId and (not running or running[0] != body):
+            raise ApiV2Error(409, "unseen_run_changed", "비교 작업이 바뀌었습니다. 진행 중인 작업을 다시 확인하십시오.",
+                             details=dict(runId=running[0].runId if running else None))
         if running and running[0] == body:
             running[1].set()
     return UnseenReceipt(revision=body.revision)

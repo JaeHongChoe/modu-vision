@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type {
   DecisionPage,
   DecisionRecord,
@@ -90,6 +91,7 @@ export interface LineApi {
     projectId: string,
     options: WatchRequest,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
   controlWatch(
     projectId: string,

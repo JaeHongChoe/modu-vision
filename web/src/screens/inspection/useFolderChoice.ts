@@ -21,7 +21,7 @@ export function folderChoice(
 ) {
   const wanted = picked ?? own ?? '';
   const chosen = options.includes(wanted) ? wanted : '';
-  return { chosen, missing: chosen ? '' : (picked ?? '') };
+  return { chosen, missing: chosen ? '' : wanted };
 }
 
 /**
@@ -46,11 +46,12 @@ export function useFolderChoice(
   const mark = own(marks, choice.chosen);
   const select = (name: string) => setPick({ place, name, mark: own(marks, name) });
   // 미리 고른 복사 폴더도 목록 갱신 때 같은 이름의 다른 등록으로 바뀌지 않게 한다.
-  if (!current && choice.chosen && mark) select(choice.chosen);
-  const changed = current && choice.chosen && mark !== current.mark;
+  const changed =
+    choice.chosen && (current ? mark !== current.mark : !mark || mark !== run?.ownOutputMark);
+  if (!current && choice.chosen && !changed) select(choice.chosen);
   return {
     ...(changed ? { chosen: '', missing: choice.chosen } : choice),
-    mark,
+    mark: changed ? undefined : mark,
     select,
   };
 }

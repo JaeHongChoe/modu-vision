@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
-import type { AccelerationApi, AccelerationRuntime, AccelerationView } from './acceleration';
+import type {
+  AccelerationApi,
+  AccelerationRuntime,
+  AccelerationView,
+  EarlierApproval,
+} from './acceleration';
 
 const key = (projectId: string, modelId: string) => ['acceleration', projectId, modelId] as const;
 
@@ -49,4 +54,6 @@ export const useCancelAccelerationCheck = (projectId: string, modelId: string) =
   );
 
 export const useReleaseAcceleration = (projectId: string, modelId: string) =>
-  useAccelerationMutation(projectId, modelId, (s) => s.release(projectId, modelId));
+  useAccelerationMutation(projectId, modelId, (s, seen: EarlierApproval) =>
+    s.release(projectId, modelId, seen),
+  );

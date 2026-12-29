@@ -147,9 +147,9 @@ async function review() {
     .first()
     .waitFor();
   await shot('review');
-  await t('확인 단축키 보기').click();
+  await p.keyboard.press('?');
   await shot('keys');
-  await t('확인 단축키 보기').click();
+  await p.keyboard.press('Escape');
   while (seen.size < 20) {
     const text = await body();
     if (await t('검사 결과로 돌아가기').isVisible()) break;
@@ -223,7 +223,7 @@ async function dayOne() {
   await review();
   await files('after');
   await c('수량으로 돌아가기');
-  await c('← 검사 목록');
+  await c('검사 목록');
   await c('현황');
   await wait(850);
   await logout(ENGINEER);
@@ -300,7 +300,7 @@ async function dayTwo() {
   }
   await fill(p.getByLabel('검색어', { exact: true }), 'inspect14.png');
   await c(b('검색'));
-  await c('판정 1회');
+  await c(rx(/^확인 · /).first());
   await shot('history');
   await c('검사 사진 보기');
   await q('.lightbox .lb-title').filter({ hasText: 'inspect14.png' }).waitFor();
@@ -462,7 +462,7 @@ async function morning(name, keyboard) {
   await c('검사');
   await c(t('열기').first());
   await files(name + '-out');
-  await c('← 검사 목록');
+  await c('검사 목록');
 }
 
 try {
@@ -475,7 +475,7 @@ try {
   if (viewport === small) {
     for (const name of ['mouse', 'click']) {
       await batch(name);
-      await c('← 검사 목록');
+      await c('검사 목록');
     }
     await admin();
     await signin(ENGINEER, password);

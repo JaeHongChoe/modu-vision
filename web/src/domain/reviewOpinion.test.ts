@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { reviewFlow } from '../messages.review';
 import { shortcuts } from '../messages.workscreen';
 import type { InspectionRow } from '../api/inspection';
 import {
@@ -116,7 +115,7 @@ describe('합격을 한 번 더 확인하는 사유', () => {
     );
     const defect = row({ verdict: 'NG' });
     expect(passConfirmation(defect, modelOpinion(defect, 'location', null), false, null)).toContain(
-      '모델 판단과 다르게 합격으로 확정합니다.',
+      '모델 판단과 다르므로 양품이 확실할 때만',
     );
   });
 });
@@ -185,12 +184,13 @@ describe('모델 판단과 합격 확정의 안전 규칙', () => {
     expect(passNeedsConfirm(opinion(0.99, null))).toBe(true);
     expect(opinion(0.99, null).line).toContain('합격 후보 기준 0.8920 이상');
     expect(opinion(0.99, null).line).not.toContain('자동 불합격 기준이 없어');
-    // 도움말은 코드의 규칙(passNeedsConfirm 등)과 같은 말을 한다: 양품 판단은 한 번, 나머지는 안내 뒤 한 번 더
-    expect(reviewFlow.keys(true)).toContain('모델이 양품으로 본 사진은 한 번');
-    expect(reviewFlow.keys(true)).toContain('0.4초');
-    expect(reviewFlow.keys(true)).toContain('O 모델 표시 숨기기·복원');
-    expect(reviewFlow.keys(false)).not.toContain('O 모델 표시 숨기기·복원');
-    expect(reviewFlow.keys(false)).toContain('안내가 뜬 뒤 Enter로 한 번 더');
+    // 단축키 창은 코드의 규칙(passNeedsConfirm 등)과 같은 말을 한다: 양품 판단은 한 번, 나머지는 안내 뒤 한 번 더
+    const keysShown = shortcuts.reviewBinary(true).map(([key]) => key);
+    for (const key of ['P', 'F', 'Z  /  Ctrl+Z', 'O']) expect(keysShown).toContain(key);
+    expect(shortcuts.reviewBinary(false).map(([key]) => key)).not.toContain('O');
+    expect(shortcuts.reviewBinary(true).find(([key]) => key === 'P')?.[1]).toContain(
+      '모델이 양품으로 본 사진은 한 번',
+    );
     expect(shortcuts.reviewBinary(true).find(([key]) => key === 'P')?.[1]).toContain(
       '안내가 뜬 뒤 Enter로 한 번 더',
     );

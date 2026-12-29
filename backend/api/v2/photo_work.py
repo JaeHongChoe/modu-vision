@@ -93,6 +93,7 @@ def clean_ids(ids) -> list[str]:
 
 
 class PhotoAssign(WorkModel):
+    expectedAssigned: Optional[int] = Field(default=None, ge=0)
     selection: Optional[photo_tags.PhotoSelection] = None
     # account name of the person; null removes the assignment
     person: Optional[str] = Field(default=None, max_length=200)
@@ -208,8 +209,14 @@ def assign_photos(project_id: str, request: Request, body: PhotoAssign, prepareU
             if person != body.person:
                 groups.setdefault(person, []).append(pid)
         result = dict(photos=n, previous=[dict(person=p, ids=ids) for p, ids in groups.items()])
-        # A repeat assignment to the same account is still a later decision. Keep at most one
-        # previous owner per photo, and only when the caller requested a reversible change.
+        assigned = sum(len(ids) for person, ids in groups.items() if person is not None)
+        if body.expectedAssigned is not None and assigned > body.expectedAssigned:
+            raise ApiV2Error(409, "assignment_increased", "이미 맡은 사람이 있는 사진이 늘었습니다. 수량을 다시 확인하십시오.",
+                             details=dict(assigned=assigned))
+        if not groups:
+            return result
+        # Keep the previous undo and timestamps for every unchanged member of a mixed batch.
+        db.execute("DELETE FROM chosen WHERE (SELECT person FROM photo_assign WHERE id=chosen.id) IS ?", (body.person,))
         db.execute("DELETE FROM photo_assignment_undo WHERE id IN (SELECT id FROM chosen)")
         if prepareUndo and groups:
             revision = uuid.uuid4().hex
@@ -307,7 +314,7 @@ def _exclude(request, project, selection):
     from .routes import _approved_state, _photo
     person = actor(request)
     with store.project_lock(project):
-        state = _approved_state(request, project)
+        state = _approved_state(request, project, few=True)
         access.require_action(access.role(state, person), "label")
         if selection.filter is None:
             ids = clean_ids(selection.ids or [])
@@ -339,13 +346,14 @@ def _exclude(request, project, selection):
         # Every file move is journaled before it happens; a failure or a power cut before the catalogue commit puts
         # the files back where the committed catalogue says (moves.recover), as for a label save.
         with moves.journaled(project):
+            planned = [(pid, source, folder / stored_name(pid, state["photos"][pid])) for pid in ids
+                       if (source := store.photo_path(project, state["photos"][pid])).is_file()]
+            moves.record_exclusions(project, planned)
+            for _, source, target in planned:
+                os.replace(source, target)
             for pid in ids:
                 photo = state["photos"].pop(pid)
                 source = store.photo_path(project, photo)
-                target = folder / stored_name(pid, photo)
-                if source.is_file():
-                    moves.record_exclusion(project, pid, source, target)
-                    os.replace(source, target)
                 # A pending request still refers to this photo. Restoration advances its revision.
                 revisions[pid] = photo.get("revision", 0)
                 saved = dict(photo, renames=len(state.get("labelRenames") or ()))
@@ -354,7 +362,8 @@ def _exclude(request, project, selection):
                     folders.add(source.parent)
             if project["task"] == "classification":
                 # Same as deletion: a label whose last photo leaves stays listed (empty) until deleted explicitly.
-                remaining = {p["label"] for p in state["photos"].values()}
+                photos = state["photos"]
+                remaining = photos.labels() if hasattr(photos, "labels") else {p["label"] for p in photos.values()}
                 listed = state.setdefault("labels", [])
                 for label in dict.fromkeys(json.loads(r[3])["label"] for r in rows):
                     if label and label not in remaining and label not in listed:
@@ -363,7 +372,7 @@ def _exclude(request, project, selection):
                 "INSERT OR REPLACE INTO excluded_photos VALUES(?,?,?,?)", rows))
         for path in folders:
             # an empty label folder would still be read as a class with no photos
-            if path.is_dir() and not any(path.iterdir()):
+            if path.is_dir() and store.empty(path):
                 path.rmdir()
     return dict(excluded=ids, revisions=revisions)
 
@@ -407,7 +416,7 @@ def _restore(request, project, ids, revisions=None):
     from .routes import _approved_state
     person = actor(request)
     with store.project_lock(project):
-        state = _approved_state(request, project)
+        state = _approved_state(request, project, few=True)
         access.require_action(access.role(state, person), "label")
         with photo_pages.connection(project) as db:
             ensure(db)
@@ -430,6 +439,7 @@ def _restore(request, project, ids, revisions=None):
         from . import label_requests
         waiting = label_requests.standing(state, found)
         with moves.journaled(project):
+            planned = []
             for pid in ids:
                 photo = found[pid]
                 source = excluded_dir(project) / stored_name(pid, photo)
@@ -439,13 +449,15 @@ def _restore(request, project, ids, revisions=None):
                 folder = store.photo_path(project, dict(photo, file="x")).parent
                 if folder not in names:
                     folder.mkdir(parents=True, exist_ok=True)
-                    names[folder] = {p.name.casefold() for p in folder.iterdir()}
+                    names[folder] = store.names_in(folder)
                 photo["file"] = store.free_file_name(folder, photo["file"], names[folder])
                 target = store.photo_path(project, photo)
                 if source.is_file():
-                    moves.record_exclusion(project, pid, source, target, restoring=True)
-                    os.replace(source, target)
+                    planned.append((pid, source, target))
                 state["photos"][pid] = photo
+            moves.record_exclusions(project, planned, restoring=True)
+            for _, source, target in planned:
+                os.replace(source, target)
             label_requests.follow(state, waiting)
             commit(project, state, lambda db: db.execute(
                 f"DELETE FROM excluded_photos WHERE id IN ({marks})", ids))

@@ -49,12 +49,18 @@ export function createHttpLine(
           body: JSON.stringify({ decision, evidenceHash, expectedDecision: shown }),
         },
       ),
-    async startWatch(projectId, options, expected) {
-      const modelId = await resolveModel(projectId, expected);
+    async startWatch(projectId, options, expected, act) {
+      const modelId =
+        act?.retry && expected?.modelId
+          ? expected.modelId
+          : await resolveModel(projectId, expected);
+      const headers: Record<string, string> = {};
+      if (expected?.revision) headers['If-Match'] = expected.revision;
+      if (act) headers['Idempotency-Key'] = act.key;
       const started = await http.post<{ id: string }>(
         `${base(projectId)}/models/${enc(modelId)}/inspections/watch`,
         options,
-        expected?.revision ? { 'If-Match': expected.revision } : undefined,
+        headers,
       );
       return run(projectId, started.id);
     },

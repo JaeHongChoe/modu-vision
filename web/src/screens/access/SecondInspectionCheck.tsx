@@ -184,6 +184,8 @@ export function SecondInspectionCheck({
     return { items: items.filter((one) => !one.trial === !item.trial) };
   };
   const sending = useRef(false);
+  /** 답하는 사이에 첫 판정이 바뀌어 이 사진의 확인이 없어졌다 */
+  const withdrawn = useRef(false);
   // 한 장씩 확인 화면의 확정 보호를 함께 쓴다: 사진이 다 그려져 0.4초 보인 뒤, 키를 뗀 뒤의 누름만 받는다.
   const guard = useConfirmGuard();
   const photo = guard?.photo ?? null;
@@ -221,6 +223,11 @@ export function SecondInspectionCheck({
   // 기록한 답은 인자로 받는다: 서버가 바로 답하면 화면을 다시 그리기 전에 이어지므로 save의 값은 아직 비어 있다.
   const advance = useMutation({
     mutationFn: async (choice: Choice) => {
+      // 다른 사진을 보는 동안 읽은 목록에는 지금 답한 사진이 남아 있을 수 있다 (되돌린 뒤). 그 사진을 다시 열지 않는다.
+      cache.removeQueries({
+        queryKey: [...key, 'ahead'],
+        predicate: (one) => one.queryKey.at(-1) !== item.id,
+      });
       // 처음 읽은 목록을 다 써도 그사이 새 확정이나 재확정이 들어올 수 있습니다.
       let list = await (rejects ? cache.fetchQuery(ahead).catch(others) : others());
       let next = nextCheck(list.items, item.id);
@@ -260,6 +267,11 @@ export function SecondInspectionCheck({
       if (next && to) {
         setNote('');
         navigate(to.path, { replace: true, state: { ...to.state, ...done } });
+      } else if (withdrawn.current && checked === 0) {
+        // 확인한 사진이 한 장도 없다: 마쳤다고 하지 않고 까닭을 말한다.
+        void cache.invalidateQueries({ queryKey: ['review-queue'] });
+        toast(M.stale);
+        navigate('/', { replace: true });
       } else {
         // 마지막 사진에 머문다: 기록한 답이 보이고, 잘못 눌렀으면 되돌릴 수 있다.
         void cache.invalidateQueries({ queryKey: ['review-queue'] });
@@ -303,6 +315,7 @@ export function SecondInspectionCheck({
       const closed =
         error instanceof ApiError &&
         ['not_found', 'invalid_review', 'claimed'].includes(error.code);
+      withdrawn.current = closed;
       // 오늘로 돌아가도 어느 사진의 답이 저장되지 않았는지 남긴다.
       if (place) keepUnsaved({ ...place, item, closed });
       // 다음 사진이 이미 열렸으면 그 화면을 두고, 저장하지 못한 사진은 이름으로 알린다.
@@ -392,7 +405,8 @@ export function SecondInspectionCheck({
       await cache.resetQueries({
         queryKey: ['inspectionRows', projectId, at.run, 'claimed', at.id],
       });
-      hold(false);
+      // 다른 사진이 열리면 이 칸은 사라진다. 그전에 풀면 아직 보이는 이 사진에 바로 누른 키가 기록된다.
+      if (opened.id === item.id) hold(false);
     },
     onError: () => {
       reopening.current = window.setTimeout(() => hold(false), MIN_DWELL_MS);
@@ -420,7 +434,13 @@ export function SecondInspectionCheck({
   );
   const passReady = pendingPass && noticeRead;
   const undoLast = useCallback(() => {
-    if (save.isPending || lastState === 'sending') return void toast(ST.storing);
+    if (save.isPending || lastState === 'sending') {
+      // 되돌려진 줄 알고 바로 누른 키가 열려 있는 사진에 기록되지 않게 한다.
+      window.clearTimeout(reopening.current);
+      hold(true);
+      reopening.current = window.setTimeout(() => hold(false), MIN_DWELL_MS);
+      return void toast(ST.storing);
+    }
     if (!last || undo.isPending || advance.isPending || release.isPending) return;
     window.clearTimeout(reopening.current);
     hold(true);

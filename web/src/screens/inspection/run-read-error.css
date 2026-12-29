@@ -93,8 +93,3 @@
     flex-basis: 100%;
   }
 }
-@media (max-height: 800px) {
-  .review-side:has(> .unsaved-decisions:not(:empty)) > .review-key-help {
-    display: none;
-  }
-}

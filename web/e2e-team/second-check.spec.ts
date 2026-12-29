@@ -636,7 +636,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await review.getByRole('button', { name: '불합격으로 확정', exact: true }).click();
     }
     const finish = review.locator('.review-done');
-    await expect(finish).toContainText('검사 결과에서 각 사진의 판정을 확인');
+    await expect(finish).toContainText(
+      `${pendingAfterDisagreement}장 확인을 마쳤습니다(합격 0 · 불합격 ${pendingAfterDisagreement})`,
+    );
     await expect(finish).not.toContainText('내려받');
     await expect(finish).not.toContainText('복사');
     await finish.getByRole('button', { name: '검사 결과로 돌아가기' }).click();
@@ -664,7 +666,10 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         disagreed: 0,
         unmatched: 0,
       });
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('첫 판정을 마쳤습니다');
+      // 모두 불합격인 검사는 그 말이 먼저이고, 남은 두 번째 확인은 아래 줄이 말한다 (S133).
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        '검사한 사진이 모두 불합격입니다',
+      );
       await expect(
         page.getByText(`두 사람 확인 대상 ${held.length}장 중 대기 ${pendingAfterDisagreement}장`, {
           exact: false,
@@ -705,7 +710,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
         await overview.unroute(queue);
         await todo.getByRole('button', { name: '다시 시도' }).click();
         await expect(
-          todo.getByRole('button', { name: `두 사람 확인 ${pendingAfterDisagreement}장 시작` }),
+          todo.getByRole('button', {
+            name: `불합격 두 번째 확인 ${pendingAfterDisagreement}장 시작`,
+          }),
         ).toBeVisible();
         await expect(todo).not.toContainText('확인할 사진이 없습니다.');
         await expect(todo.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
@@ -905,7 +912,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(changed.status).toBe(200);
       await second.goto(`/p/${id}/operate/model/calibration`);
-      await expect(second.locator('.calibration .page-head')).toContainText(
+      await expect(second.locator('#main .page-head')).toContainText(
         '번호 ' + modelId.replace(/^job_/, '').slice(0, 6),
       );
       const hasPassGate = await checkCalibration('inspector');

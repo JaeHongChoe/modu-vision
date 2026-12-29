@@ -1,4 +1,6 @@
-import type { Box } from '../api/types';
+import { toPercent, toPixels } from './detectionGeometry';
+import { serverEnvelope, type PixelSize } from './rotated';
+import type { Annotation, Box } from '../api/types';
 
 /** 박스의 종류가 없어져 저장하지 않은 상태 (서버의 코드가 아니다) */
 export const KIND_GONE = 'kind_gone';
@@ -83,4 +85,29 @@ export function goneKinds(boxes: readonly Box[], classes: readonly string[]) {
   for (const b of boxes)
     if (!classes.includes(b.cls)) counts.set(b.cls, (counts.get(b.cls) ?? 0) + 1);
   return [...counts].map(([cls, count]) => ({ cls, count }));
+}
+
+/** Compare the PUT payload after its original-pixel round trip. IDs and stacking order
+ * aren't part of the drawing, but coincident boxes still count separately. */
+export function sameDrawing(
+  sent: Pick<Annotation, 'boxes' | 'reviewed'>,
+  saved: Pick<Annotation, 'boxes' | 'reviewed'>,
+  size?: PixelSize,
+  renames: ReadonlyMap<string, string> = new Map(),
+): boolean {
+  if (sent.reviewed !== saved.reviewed || sent.boxes.length !== saved.boxes.length) return false;
+  const key = (box: Box, sending: boolean) => {
+    const r = box.rotated;
+    const rect =
+      sending && size ? toPercent(r ? serverEnvelope(r, size) : toPixels(box, size), size) : box;
+    // Only absorb floating-point noise from percent → pixels → percent.
+    return JSON.stringify([
+      sending ? followRename(renames, box.cls) : box.cls,
+      ...[rect.x, rect.y, rect.w, rect.h].map((v) => v.toFixed(9)),
+      r && [r.cx, r.cy, r.width, r.height, r.angle, r.direction ?? null],
+    ]);
+  };
+  const expected = sent.boxes.map((b) => key(b, true)).sort();
+  const actual = saved.boxes.map((b) => key(b, false)).sort();
+  return expected.every((v, i) => v === actual[i]);
 }

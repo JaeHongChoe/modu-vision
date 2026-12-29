@@ -74,9 +74,7 @@ async function expectReturned(page: Page, run: string) {
     .filter({ hasText: '의견이 갈려 재검 대기' });
   await expect(back).toHaveCount(2);
   await back.first().locator('.row-open').click();
-  await expect(
-    page.getByRole('note').filter({ hasText: '이 사진에 사람들의 의견이 갈렸습니다.' }),
-  ).toBeVisible();
+  await expect(page.locator('.review-why')).toContainText('사람들의 의견이 갈린 사진입니다.');
   await expect(page.getByRole('button', { name: '불합격으로 확정' })).toBeEnabled();
 }
 

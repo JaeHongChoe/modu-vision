@@ -1,6 +1,13 @@
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { useApi, useCapabilities, type InspectionRow, type InspectionRun } from '../../api';
+import {
+  useApi,
+  useCapabilities,
+  useInspections,
+  type InspectionRow,
+  type InspectionRun,
+} from '../../api';
 import type { Action } from '../../api/generated';
 import type { QueueItem } from '../../api/projectAccess';
 import { useSaveMutation } from '../../api/saveMutation';
@@ -10,6 +17,8 @@ import { inspection as M } from '../../messages';
 import { reviewNext as RN } from '../../messages.reviewnext';
 import { reviewFlow as RF } from '../../messages.review';
 import { target } from '../access/TodayQueue';
+import { reviewEntryState } from './useReviewEntry';
+import { onePress } from './useReviewSteps';
 
 /** 합격인데 사본이 합격 폴더 밖에 있는 사진: 끝내는 일을 이 사람이 할 수 있는 말로 적는다. */
 export function CopyAway({ row }: { row: InspectionRow }) {
@@ -84,6 +93,83 @@ export function CheckRejects({ projectId, run }: { projectId: string; run: Inspe
       >
         {RF.checkRejects}
       </Link>
+    </div>
+  );
+}
+
+/** 마침 안내의 장수: 이 사람이 누른 판정대로 센다. 사진 없이 닫은 기록은 판정이 아니므로 따로 센다. */
+export const answerCounts = (given: readonly (string | undefined)[]) => ({
+  pass: given.filter((d) => d === 'OK').length,
+  fail: given.filter((d) => d === 'NG').length,
+  handled: given.filter((d) => d === 'handled').length,
+});
+
+/** 첫 판정을 기다리는 사진이 있는 다른 검사 가운데 가장 먼저 만든 것. 비운영 검사에서는 비운영 검사만 잇는다. */
+export const nextRun = (runs: readonly InspectionRun[], now: InspectionRun) =>
+  runs
+    .filter(
+      (r) =>
+        r.id !== now.id &&
+        !!r.trial === !!now.trial &&
+        r.reviewCount - (r.unconfirmedPassCount ?? 0) > 0,
+    )
+    .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))[0];
+
+/** 다른 검사가 기다리면 그 검사의 확인을 바로 연다. */
+export function NextRun({
+  projectId,
+  run,
+  takes,
+}: {
+  projectId: string;
+  run: InspectionRun;
+  takes: (act: string) => boolean;
+}) {
+  const navigate = useNavigate();
+  const next = nextRun(useInspections(projectId).data ?? [], run);
+  if (!next) return null;
+  return (
+    <Button
+      variant="primary"
+      {...onePress(() => {
+        if (takes('leave'))
+          navigate(`/p/${projectId}/operate/inspect/${next.id}`, { state: reviewEntryState });
+      })}
+    >
+      {RF.nextRun}
+    </Button>
+  );
+}
+
+/**
+ * 확정할 사진이 없을 때 확정 단추의 자리에 놓이는 마침 안내. 단추는 오른쪽 칸에만 둔다: 왼쪽은 합격 단추가 있던 자리다.
+ */
+export function ReviewEnd({
+  waiting,
+  title,
+  next,
+  backLabel,
+  onBack,
+  children,
+}: {
+  /** 이 검사에 아직 남은 사진이 있다: 끝났다는 색을 쓰지 않는다 */
+  waiting: boolean;
+  title: string;
+  next: ReactNode;
+  backLabel: string;
+  onBack: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className={waiting ? 'review-done waiting' : 'review-done'} role="status">
+      {children}
+      <div className="review-end">
+        <b>{title}</b>
+        <div className="stack-sm">
+          {next}
+          <Button {...onePress(onBack)}>{backLabel}</Button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -252,7 +252,7 @@ CLASSIFIED = {  # shade: (truth, (prediction, confidence))
 
 
 @pytest.mark.parametrize(("extra", "engine", "reason", "remedy"), [
-    ("dent", "frozen_classifier", "more_than_two_labels", None),
+    ("dent", "frozen_classifier", "more_than_two_labels", "fast_classifier"),
     (None, "getitune", "trained_from_nothing", "fast_classifier"),
 ])
 def test_a_held_pass_of_a_model_without_a_cutoff_is_not_promised_a_pass(

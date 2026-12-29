@@ -11,7 +11,7 @@ import pytest
 from backend.api.v2 import decision_records as ledger, drift_watch as watch, field_evidence as field
 from backend.api.v2 import inspection, line_answers, line_inference, store
 from backend.tests import drift_seed
-from backend.tests.photo_shown import look_line
+from backend.tests.photo_shown import settled_line
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_drift_2026_12_20 import Unsafe, require, verified_classifier
 from backend.tests.test_crosscheck_drift_round2_2026_12_22 import defect, place, release
@@ -703,9 +703,7 @@ def test_a_disputed_miss_counts_before_and_after_its_settlement(team, monkeypatc
     assert told() == ("불합격", 1, True, "NG")
     assert says("other", None) == "disputed"
     assert told() == ("재검", 1, True, None)      # still a miss, and nobody's last word until it is settled
-    if settled == "OK":
-        look_line(api, base, first["decisionId"])
-    api.put(url + "/settlement", json=dict(revision=2, verdict=settled, reason="부품을 다시 확인했습니다")).raise_for_status()
+    settled_line(api, url, 2, settled, "부품을 다시 확인했습니다").raise_for_status()
     # A settlement as good takes the miss back only when the one who found it settles so. Somebody else's finding stays
     # until its author agrees: the part is no pass (``settlement_open``) and still a miss.
     assert told() == (("불합격", 1, True, "NG") if settled == "NG" else

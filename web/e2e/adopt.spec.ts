@@ -62,8 +62,8 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     expect(await thumbs.count()).toBeGreaterThan(3);
     // 시작 화면의 검사 기록에도 출처와 시각이 있다
     await page
-      .getByRole('link', { name: '← 검사 목록' })
-      .or(page.getByRole('button', { name: '← 검사 목록' }))
+      .getByRole('link', { name: '검사 목록', exact: true })
+      .or(page.getByRole('button', { name: '검사 목록', exact: true }))
       .click();
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
   });
@@ -96,7 +96,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     // 모델이 불량으로 본 사진의 합격은 한 번 더 눌러야 기록된다 (불합격은 한 번)
     await confirmKey(page, 'p');
     await expect(review.locator('.decide-armed')).toContainText(
-      '모델 판단과 다르게 합격으로 확정합니다',
+      '모델 판단과 다르므로 양품이 확실할 때만',
     );
     await expect(review.locator('.review-opinion')).toContainText('불량');
     // 확정한 사용자가 목록에 남고, 확정한 사진을 열면 되돌릴 수 있다
@@ -224,7 +224,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(page.getByText(/다른 의견으로 기록했습니다/).first()).toBeVisible();
     // 다른 사람의 불합격은 효력이 남아 있고, 담당자가 남길 판정과 사유를 적어야 정리된다.
     const settle = review.getByRole('form', { name: '이견 정리' });
-    await expect(settle).toContainText('불합격 판정에 다른 의견이 기록되어 있습니다.');
+    await expect(settle).toContainText('먼저 기록한 의견은 불합격');
     const submit = settle.getByRole('button', { name: '이견 정리 기록' });
     await expect(submit).toBeDisabled();
     // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 저장된 상태를 말하고, 같은 정리를 다시 묻지 않는다.

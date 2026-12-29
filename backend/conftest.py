@@ -112,27 +112,8 @@ def drift_watch_already_satisfied(request, monkeypatch):
     watch = sys.modules.get('backend.api.v2.drift_watch')
     if watch is None or 'real_watch' in request.fixturenames:
         return
-    from backend.api.v2 import photo_pages
-    from backend.tests.drift_seed import baseline, confirm_inputs
-    shipped, write, based = watch.unwatched, photo_pages.write_metadata, set()
-
-    def with_baseline(db, project, state, **more):
-        model, key = state.get('activeModelId'), (str(project['project_dir']), state.get('activeModelId'))
-        if model and watch.START not in state and key not in based:
-            based.add(key)
-            if (state.get(watch.REFERENCE) or {}).get('modelId') != model:
-                state[watch.REFERENCE] = baseline(model)
-        return write(db, project, state, **more)
-
-    def unwatched(state, model_id, stream, *, ledger=None, gate=None):
-        reason = shipped(state, model_id, stream, ledger=ledger, gate=gate)
-        if reason != watch.COLLECTING or gate is not None or getattr(state, 'directory', None) is None:
-            return reason
-        confirm_inputs(state, model_id, watch.RUN if stream == watch.ANY_INPUT else stream, ledger=ledger)
-        return shipped(state, model_id, stream, ledger=ledger, gate=gate)
-
-    monkeypatch.setattr(photo_pages, 'write_metadata', with_baseline)
-    monkeypatch.setattr(watch, 'unwatched', unwatched)
+    from backend.tests.drift_seed import already_satisfied
+    already_satisfied(monkeypatch)
 
 
 @pytest.fixture

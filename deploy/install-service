@@ -189,6 +189,10 @@ done
 mkdir -p -- "$units"
 install -d -m 700 -- "$config"
 if [[ ! -e $config/env ]]; then
+    # No backup exists yet. The overdue alert counts from here instead of starting at once.
+    . deploy/data-names
+    mkdir -p -- "$data"
+    in_data "$data" backups write_line schedule-started ""
     # Times are stored in UTC; the server shows and exports them in this named zone (MV_TIMEZONE=Asia/Seoul).
     cat > "$config/env" <<EOF
 MV_DATA=$data
@@ -201,9 +205,6 @@ MODU_INSPECTION_COPY_RETENTION_DAYS=0
 MODU_BACKUP_MAX_AGE_SECONDS=93600
 EOF
     chmod 600 "$config/env"
-    # No backup exists yet. The overdue alert counts from here instead of starting at once.
-    mkdir -p -- "$data/backups"
-    touch -- "$data/backups/schedule-started"
     echo "서비스 환경 파일을 만들었습니다: $config/env"
     echo "  성공한 백업이 26시간 동안 없으면 알립니다(MODU_BACKUP_MAX_AGE_SECONDS=93600). 예약 주기를 바꾸면 그 간격에 맞춰 알립니다."
     [[ $device != cuda* ]] || echo "  CUDA_VISIBLE_DEVICES에 이 서버의 GPU 전체를 적었습니다. 허용 범위가 다르면 고치십시오."

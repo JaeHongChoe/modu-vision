@@ -306,8 +306,9 @@ export const carry = {
   regionsTitle: '찾은 영역별 확인',
   regionsLead:
     '영역마다 이전 검사의 확인을 이어받았는지 보고, 이번 검사에서 불량으로 확인하거나 해제합니다. 근거가 달라진 영역은 확인한 기록이 이어지지 않습니다.',
-  regionLine: (n: number) => `영역 ${n}`,
-  regionLocate: (n: number) => `영역 ${n} 위치 보기`,
+  regionLine: (n: number, kind?: string) => (kind ? `영역 ${n} · ${kind}` : `영역 ${n}`),
+  regionLocate: (n: number, kind?: string) =>
+    kind ? `영역 ${n} ${kind} 위치 보기` : `영역 ${n} 위치 보기`,
   regionFocus: '영역을 가리키거나 선택하면 사진에 파란 실선으로 표시합니다.',
   regionHidden: '영역을 확인하거나 해제하려면 ‘찾은 영역 표시’를 켜십시오.',
   regionUnmapped:
@@ -344,11 +345,11 @@ export const line = {
   },
   watch: {
     title: '실시간 검사',
-    eyebrow: (name: string) => `운영 · ${name}`,
+    eyebrow: (name: string) => `${name} · 운영 · 검사`,
     lead: '서버에 등록된 입력 폴더를 계속 지켜보며 새 사진을 판정합니다. 자동 합격 여부는 사진을 판정할 때마다 다시 확인합니다.',
     transition:
       '감시 중 운영 모델을 바꾸면 이미 접수한 사진은 이전 모델로 처리합니다. 이후에 접수하는 사진부터 새 모델을 적용하고 변경 기록을 남깁니다.',
-    back: '← 검사 목록',
+    back: '검사 목록',
     toResult: '결과 화면으로',
     stepFolder: '지켜볼 폴더',
     folderLabel: '서버에 등록된 입력 폴더',
@@ -670,7 +671,7 @@ export const line = {
     noChanges: '이 검사에 사람이 남긴 판정 이력이 없습니다.',
     clock: (zone: string) => `시각은 ${zone} 기준입니다.`,
     openPhoto: '검사 사진 보기',
-    openHistory: (name: string, count: number) => `${name} · 판정 ${num(count)}회 이력 보기`,
+    openHistory: (name: string, said: string) => `${name} · ${said} · 이력 보기`,
     editTitle: '판정 이력',
     closeHistory: '판정 이력 닫기',
     firstDecision: '최초 기록',
@@ -703,8 +704,9 @@ export const line = {
       string,
       string
     >,
-    /** 사람이 확정하거나 되돌린 횟수. 첫 확정도 한 번이므로 수정이라고 하지 않는다. */
-    editedTimes: (n: number) => `판정 ${num(n)}회`,
+    /** 첫 확정은 확인이다. 수정은 사람이 판정을 바꿨을 때만 쓴다. */
+    confirmedBy: (who?: string) => (who ? `확인 · ${who}` : '확인'),
+    changedTimes: (n: number) => `수정 ${num(n)}회`,
     exportTitle: '파일로 내보내기',
     exportLead:
       '위 기간의 결정을 표와 같은 순서로 처음부터 최대 1,000건씩 내려받습니다. 다음 쪽이 있으면 이어서 내려받으십시오.',

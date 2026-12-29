@@ -124,6 +124,14 @@ test('확인 화면은 무엇을 기록하는지, 무엇이 열려 있는지, �
       await who.locator(`[data-inspection-row="${photo}"]`).getByRole('button').first().click();
       await expect(who.locator('.review h2 .mono')).toHaveText(`No. ${photo}`);
     };
+    /** 재검이 끝난 사진까지 모두 보이는 목록 */
+    const list = async (who: Page) => {
+      await who.goto('/');
+      await who.goto(address);
+      await expect(who.locator('[data-inspection-row]').first()).toBeVisible();
+      const all = who.getByRole('radio', { name: /^전체/ });
+      if (await all.count()) await all.check({ force: true });
+    };
     const review = page.locator('.review');
     const heading = review.locator('h2 .mono');
 
@@ -183,9 +191,7 @@ test('확인 화면은 무엇을 기록하는지, 무엇이 열려 있는지, �
     });
 
     await test.step('정리한 뒤 남은 장수를 말하고 다음 사진을 연다 (S217)', async () => {
-      await expect(review).toContainText(
-        '의견이 갈린 사진이 1장 남아 있습니다.',
-      );
+      await expect(review).toContainText('의견이 갈린 사진이 1장 남아 있습니다.');
       await bothSizes(page, 'after-settle');
       await review.getByRole('button', { name: '의견이 갈린 다음 사진' }).click();
       await expect(heading).toHaveText(`No. ${3 - first}`);
@@ -271,38 +277,37 @@ test('확인 화면은 무엇을 기록하는지, 무엇이 열려 있는지, �
     });
 
     await test.step('동의한 합격의 두 이름은 담당자만 읽는다 (S361)', async () => {
-      const items = (await send(second, project + '/review')).value.items as { id: string }[];
-      const item = items.find((entry) => entry.id.startsWith(`second/inspection/${runId}/3/`))!.id;
-      await look(second, run + '/photos/3');
-      for (const action of ['claim', 'agree'])
-        expect(
-          (await send(second, project + '/review/actions', 'POST', { item, action })).status,
-        ).toBe(200);
-      await page.goto(address);
+      // 검사자에게는 합격이 기다린다고 알리지 않는다. 그 사진에 직접 답한 것이 두 번째 의견이 된다.
+      await decide(second, 3, 'OK');
+      await list(page);
       const agreed = page.locator('[data-inspection-row="3"]');
       await expect(agreed).toContainText('admin');
       await expect(agreed).toContainText(username);
-      await second.goto(address);
-      const theirs = second.locator('[data-inspection-row="3"]');
-      await expect(theirs).toContainText('두 사람 확인 동의');
-      await expect(theirs).not.toContainText(username);
+      // 검사자의 목록에는 확인할 사진만 있다. 서버도 그들에게는 두 번째 사람의 이름을 보내지 않는다.
+      const theirs = await row(second, 3);
+      expect(theirs.secondCheck).toBe('agreed');
+      expect(theirs.secondReviewer ?? null).toBeNull();
+      expect((await row(page, 3)).secondReviewer).toBe(username);
     });
 
     await test.step('보기 전용은 판정 단추 없이 앞뒤 사진으로 넘어간다 (S209 b)', async () => {
       const viewer = { userId, role: 'viewer' };
       expect((await send(page, project + '/access/assignment', 'PUT', viewer)).status).toBe(200);
+      await second.goto('/');
       await second.goto(address);
-      await second
-        .locator('[data-inspection-row="3"]')
-        .getByRole('button', { name: 'part-3.png' })
-        .click();
-      await expect(second.getByText('No. 3', { exact: true }).first()).toBeVisible();
+      // 목록의 순서는 모델의 점수가 정한다: 첫 줄에서 다음 사진으로 갔다가 돌아온다
+      const top = second.locator('[data-inspection-row]').first();
+      await expect(top).toBeVisible();
+      const from = (await top.getAttribute('data-inspection-row'))!;
+      await top.getByRole('button').first().click();
+      const shown = second.locator('.review strong.mono').first();
+      await expect(shown).toHaveText(`No. ${from}`);
       await expect(second.getByRole('button', { name: /으로 확정|다른 의견/ })).toHaveCount(0);
       await second.getByRole('button', { name: /^다음/ }).click();
-      await expect(second.getByText('No. 4', { exact: true }).first()).toBeVisible();
+      await expect(shown).not.toHaveText(`No. ${from}`);
       await bothSizes(second, 'reader');
       await second.keyboard.press('[');
-      await expect(second.getByText('No. 3', { exact: true }).first()).toBeVisible();
+      await expect(shown).toHaveText(`No. ${from}`);
     });
 
     await test.step('판정이 모두 같은 검사는 첫 줄이 그렇게 말한다 (S133)', async () => {

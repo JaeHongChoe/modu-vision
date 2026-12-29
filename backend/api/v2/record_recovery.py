@@ -744,6 +744,13 @@ def keys(run, only=None):
     return (run + "-", run + ".") if only is None else (f"{run}-{only}", f"{run}-{only} ")
 
 
+def unread(db, deleted=()):
+    """``{inspection: since}`` of those that the last comparison could not read. Their passes are held (``pass_stops``)."""
+    if not db.execute("select 1 from mes.sqlite_master where name='unread_runs'").fetchone():
+        return {}
+    return {run: at for run, at in db.execute("select run,at from mes.unread_runs") if run not in deleted}
+
+
 def knows(db, run, pid):
     """Does the project's record hold anything for this number of this inspection: a record, an entry of the index, a fact
     of the trends or a text that could not be read? For a photo that gets its number or its first result now it does only

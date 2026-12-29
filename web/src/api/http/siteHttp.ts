@@ -178,9 +178,10 @@ export function createHttpExchange(http: Http): ExchangeApi {
     async cancelLabelImport(projectId, jobId) {
       await http.post(`${base(projectId)}/jobs/${encodeURIComponent(jobId)}/cancel`);
     },
-    async exportLabels(projectId, format) {
+    async exportLabels(projectId, format, omitWorkerNames) {
       const { blob, headers } = await http.blobWithHeaders(
-        `${base(projectId)}/label-exports/${format}`,
+        `${base(projectId)}/label-exports/${format}` +
+          (omitWorkerNames ? '?omitWorkerNames=true' : ''),
       );
       const leftOut = Number(headers.get('X-Photos-Left-Out') ?? 0);
       return { blob, filename: `labels-${format}.zip`, ...(leftOut > 0 ? { leftOut } : {}) };
@@ -330,6 +331,7 @@ export function createHttpSite(
         (p) => p.places ?? p.items.length + (p.uncounted?.length ?? 0),
         500,
         signal,
+        500, // 앞쪽 프로젝트의 열람 권한을 다음 쪽에서 모두 다시 확인하는 비용을 줄인다.
       )) {
         for (const item of page.items) projects.set(item.projectId, item);
         for (const project of page.uncounted ?? []) uncounted.set(project.projectId, project);

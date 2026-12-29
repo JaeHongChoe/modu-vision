@@ -15,14 +15,9 @@ root=$(realpath -m "${MV_DATA:?MV_DATA를 지정하십시오.}")
 cd "$(dirname "$0")/.."
 python=${VISION_AI_PYTHON:-.team-backend/bin/python}
 if [[ $pause == 1 ]]; then
-    # The server may write here. A link in place of the lock would have this script open a file elsewhere.
-    for path in "$root/backups" "$root/backups/upgrade.lock"; do
-        if [[ -L $path ]]; then
-            echo "데이터 폴더 안의 항목이 바로 가기라서 중단했습니다: $path" >&2
-            echo "  가리키는 곳을 확인하고 바로 가기를 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
-            exit 1
-        fi
-    done
+    # A link in place of the lock would have this script open a file elsewhere, a pipe would let it wait.
+    . deploy/data-names
+    refuse_foreign "$root" backups/upgrade.lock
     mkdir -p "$root/backups"
     exec 9<>"$root/backups/upgrade.lock"
     if ! flock -n 9; then

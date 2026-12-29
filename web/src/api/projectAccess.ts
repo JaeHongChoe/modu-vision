@@ -101,6 +101,8 @@ export type QueueItem = {
   confirmsReject?: boolean;
   /** 사람들의 의견이 갈린 사진. 오늘에 따로 한 줄로 둔다. */
   disputed?: boolean;
+  /** 그 의견을 낸 본인에게만: 이 프로젝트에 판정할 수 있는 다른 사람이 없다. 할 일은 reasonText에 있다. */
+  nobodyElse?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
