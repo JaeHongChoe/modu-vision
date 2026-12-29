@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -317,11 +318,12 @@ def test_second_process_during_rename(watching, monkeypatch):  # noqa: F811
             code = ("import sys; from backend.tests.test_crosscheck_drift_round2_2026_12_22 import child_cannot_hold; "
                     "child_cannot_hold(dict(project_dir=sys.argv[1]))")
             subprocess.run([sys.executable, "-c", code, str(project["project_dir"])], check=True, timeout=45)
-            published.append(watch.held(store.read_state(project), "model"))
+            # Read without the project lock: the request holds it, and this is the thread that renames for it.
+            published.append(watch.held(store.metadata(project)[0], "model"))
         return rename(source, dest, **kwargs)
 
     from backend.api.v2 import live_copies
-    monkeypatch.setattr(live_copies, "LOCKED_SECONDS", 60)   # the second process takes longer than a folder may
+    monkeypatch.setattr(live_copies, "LOCKED_SECONDS", 120)   # the second process takes longer than a folder may
     monkeypatch.setattr(os, "rename", racing)
     result = api.post(run + "/copy", json={"folder": "sorted"})
     assert result.status_code in (200, 409), result.text
@@ -566,7 +568,15 @@ def test_gateway_retry_over_release(team, tmp_path, monkeypatch, real_watch):  #
 
     client = modu_line.Client("http://localhost" + base + "/models/operating/infer",
                               headers["Authorization"].removeprefix("Bearer "))
-    monkeypatch.setattr(client, "_connection", Connection)
+    @contextmanager
+    def within(seconds):
+        connection = Connection()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    monkeypatch.setattr(client, "_within", within)
     frames = SimpleNamespace(take=lambda part: (shade(130), "sample.png"), ambiguous=lambda part: False,
                              folder=tmp_path)
     part = gateway["Part"](1, "frame", time.monotonic() + 15)
@@ -584,7 +594,7 @@ def test_delayed_copy_after_history_rollover(watching, monkeypatch):  # noqa: F8
     checks = []
 
     def delayed(*args):
-        copy(*args)
+        written = copy(*args)
         place(project)
         switch(project)
         with store.transaction(project) as state:
@@ -593,6 +603,7 @@ def test_delayed_copy_after_history_rollover(watching, monkeypatch):  # noqa: F8
             for i in range(watch.HISTORY_LIMIT // 2):
                 watch._record(state, event="placed", modelId="next", level=2, measures=["brightness"])
                 watch._record(state, event="released", modelId="next", holdId=str(i), note=NOTE, level=2)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", delayed)
     drop("waiting.png", 144)

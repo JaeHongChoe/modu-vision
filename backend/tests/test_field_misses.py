@@ -36,13 +36,14 @@ def test_a_number_hands_on_no_draw_and_the_same_photo_only_a_review(tmp_path):
         assert stream("e", 100, digest="a") == "audit"                   # not drawn before excuses it from nothing
 
 
-def test_only_an_unseen_pass_under_the_same_number_takes_back_a_catch(tmp_path):
+def test_any_photo_of_a_part_that_was_not_drawn_takes_back_its_catch(tmp_path):
     with ledger.connection(tmp_path) as db:
         cfg = opened(db)
         before = field.read(db, cfg["key"])["caught"]
+        # Nobody looked at this photo of the part, whatever the model said of it: the stricter of two rules (merge of 2026-12-29).
         flagged = inspect(db, dict(cfg, percent=0), "flagged", group="part-0", digest="flagged", score=.9)
         assert flagged["fieldAssignment"]["stream"] == "unsampled"
-        assert field.read(db, cfg["key"])["caught"] == before
+        assert field.read(db, cfg["key"])["caught"] == before - 1
         later = inspect(db, dict(cfg, percent=0), "later", group="part-0", digest="later", passed=True, score=.1)
         assert later["fieldAssignment"]["automaticPass"]
         assert field.read(db, cfg["key"])["caught"] == before - 1

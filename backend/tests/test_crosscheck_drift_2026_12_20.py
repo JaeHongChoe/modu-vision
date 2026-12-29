@@ -651,8 +651,9 @@ def test_live_output_rechecks_after_copy(watching, monkeypatch):
     copy = inspection.copy_file
 
     def delayed(*args):
-        copy(*args)
+        written = copy(*args)
         hold(project)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", delayed)
     drop("late.png", 150)

@@ -34,7 +34,7 @@ def line(did, verdict, *, model_verdict="OK", human=None, when=None, part=None, 
     if would_pass is not None:
         item["modelWouldPass"] = would_pass
     if stream:
-        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m"), stream=stream)
+        item["fieldAssignment"] = drawn(key='["m"]', config=dict(modelId="m", key='["m"]'), stream=stream)
     if human:
         item["initialVerdict"] = extra.get("initialVerdict", "재검")
     return item

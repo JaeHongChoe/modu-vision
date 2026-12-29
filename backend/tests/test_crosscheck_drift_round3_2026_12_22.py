@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import pytest
 
 from backend.api.v2 import decision_records as ledger, drift_watch as watch, field_evidence as field
-from backend.api.v2 import inspection, line_inference, store
+from backend.api.v2 import inspection, line_answers, line_inference, store
 from backend.tests import drift_seed
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 from backend.tests.test_crosscheck_drift_2026_12_20 import Unsafe, require, verified_classifier
@@ -63,12 +63,13 @@ def test_finished_copy(watching, monkeypatch, event):  # noqa: F811
     copy = inspection.copy_file
 
     def during(*args):
-        copy(*args)
+        written = copy(*args)
         if event == "released":
             place(project)
             release(api, base)
         else:
             stop_watching(project, event, monkeypatch)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", during)
     reply = api.post(run + "/copy", json={"folder": "sorted"})
@@ -86,8 +87,9 @@ def test_live_copy(watching, monkeypatch, event):  # noqa: F811
     copy = inspection.copy_file
 
     def during(*args):
-        copy(*args)
+        written = copy(*args)
         stop_watching(project, event, monkeypatch)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", during)
     drop("candidate.png", 147)
@@ -445,13 +447,13 @@ def test_large_upgrade_with_line(team, monkeypatch):  # noqa: F811
             json_object('source','api','modelId','older','lineKey',json_object('id','previous')) from n""")
         n = db.execute("select count(*) from mes.decisions").fetchone()[0]
     entering = threading.Event()
-    reserve = line_inference.reserve
+    reserve = line_answers.take_request
 
-    def entered(*args):
+    def entered(*args, **kwargs):
         entering.set()
-        return reserve(*args)
+        return reserve(*args, **kwargs)
 
-    monkeypatch.setattr(line_inference, "reserve", entered)
+    monkeypatch.setattr(line_answers, "take_request", entered)
     with ThreadPoolExecutor(max_workers=1) as pool:
         with ledger.connection(directory) as db:
             db.execute("begin immediate")
@@ -601,7 +603,7 @@ def test_concurrent_ticks(server, monkeypatch):  # noqa: F811
 
 # T19: replay mistakes a carried pass for a human decision on this very part
 def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
-    from backend.api.v2 import carried
+    from backend.tests.test_carried_decisions import as_an_earlier_release_answered
     from backend.tests.test_crosscheck_verdict import decide
 
     api, base, project, streams, send = line(team, monkeypatch)
@@ -613,7 +615,7 @@ def test_carried_replay_after_release(team, monkeypatch):  # noqa: F811
     api.cookies.clear()
     with monkeypatch.context() as earlier:
         # No pass is carried any more (C1), and nothing to a part with a number: an earlier version answered so.
-        earlier.setattr(carried, "carries_pass", lambda decision, sorting: False)
+        as_an_earlier_release_answered(earlier)
         first = send(part=False)
     first.raise_for_status()
     assert first.json()["verdict"] == "합격" and first.json()["carriedDecision"]

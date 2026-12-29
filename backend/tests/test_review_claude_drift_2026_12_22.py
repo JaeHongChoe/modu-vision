@@ -69,8 +69,9 @@ def test_a_hold_that_begins_during_the_copy_stops_it(watching, monkeypatch):  # 
     copy = inspection.copy_file
 
     def slow(*args):
-        copy(*args)
+        written = copy(*args)
         hold(project)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", slow)
     reply = api.post(run + "/copy", json={"folder": "sorted"})
@@ -100,8 +101,9 @@ def test_a_live_pass_withheld_from_the_pass_folder_waits_for_a_person(watching, 
     copy = inspection.copy_file
 
     def delayed(*args):
-        copy(*args)
+        written = copy(*args)
         hold(project)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", delayed)
     drop("late.png", 150)
@@ -147,8 +149,9 @@ def test_a_repeated_pass_withheld_from_the_pass_folder_waits_for_a_person(watchi
     copy = inspection.copy_file
 
     def delayed(*args):
-        copy(*args)
+        written = copy(*args)
         hold(project)
+        return written
 
     monkeypatch.setattr(inspection, "copy_file", delayed)
     run = start()
@@ -843,7 +846,7 @@ def test_the_designation_preview_speaks_of_the_stored_evaluation(monkeypatch, re
     seen = []
     monkeypatch.setattr(designation, "operating_criterion",
                         lambda project, state, model: seen.append(designation.pass_criterion(state, model, facts)))
-    state = dict(activeModelId="old", driftHold=dict(modelId="old"))
+    state = dict(activeModelId="old", driftHold=dict(modelId="old"), photoLabels=[])
     designation.projected_criterion(dict(task="anomaly"), state, "new")
     designation.projected_criterion(dict(task="anomaly"), state, "old")
     assert [criterion["rule"] for criterion in seen] == ["stored_evaluation"] * 2

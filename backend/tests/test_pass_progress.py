@@ -325,7 +325,10 @@ def test_kept_progress_matches_the_records_after_each_decision(tmp_path):
         check(link, 1)
         change = defect(11, "not a date")
         check(change, 1)
-        check(decided(change, "NG", NOW.astimezone(timezone(timedelta(hours=9))).isoformat()), 2)
+        elsewhere = NOW.astimezone(timezone(timedelta(hours=9))).isoformat()
+        check(decided(change, "NG", elsewhere), 1)   # a history with an entry nobody can date supplies nothing favourable
+        change = defect(11, elsewhere)
+        check(change, 2)
         check(decided(change, "OK", recent), 1)
         field_tally.drop(db, key)
         assert progress.confirmed_parts(db, key, since, received=0) == (1, 1)
