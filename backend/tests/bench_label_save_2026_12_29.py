@@ -11,12 +11,12 @@ import resource
 import statistics
 import sys
 from pathlib import Path
-from time import perf_counter as clock
+from time import perf_counter as clock, process_time, sleep
 
 
 def say(name, times):
     print("RESULT", name, f"median={statistics.median(times):.3f} longest={max(times):.3f} n={len(times)}",
-          f"load={os.getloadavg()[0]:.0f}", f"rss={_rss()}MiB", flush=True)
+          f"cpu={statistics.median(getattr(took, 'cpu', 0) for took in times):.3f}", f"load={os.getloadavg()[0]:.0f}", f"rss={_rss()}MiB", flush=True)
 
 
 def _rss():
@@ -74,6 +74,7 @@ def seeded(root, task, count, models):
             (folder / "manifest.json").write_bytes(manifest)
             write_model(Path(project["models_dir"]) / model)
             store.add_job(state, model, "training", last_state="done", manifestDigest=digest, inputReference=digest,
+                          splitCounts={side: sum(photo["split"] == side for photo in photos.values()) for side in ("train", "val", "test")},
                           **measured_files(Path(project["models_dir"]) / model))
     print("one input record", len(manifest) // 2 ** 20, "MiB, rss", _rss(), "MiB", flush=True)
     return app, api, base, project, list(photos)
@@ -85,16 +86,36 @@ def stored(project, ids):
         return photo_pages.records(db, "photos", f"WHERE id IN ({','.join(map(repr, ids))})")
 
 
+class Took(float):
+    """Seconds, and those of them that this process worked: a busy machine changes these much less."""
+    cpu = 0.
+
+
 def timed(work):
-    start = clock()
+    start, worked = clock(), process_time()
     answer = work()
-    took = clock() - start
+    took = Took(clock() - start)
+    took.cpu = process_time() - worked
     assert answer.status_code == 200, answer.text[:2000]
     return took
 
 
+def quiet(below, seconds):
+    """The times are asked for at a low load of a shared machine: wait for one, but not for ever."""
+    until = clock() + seconds
+    while os.getloadavg()[0] >= below and clock() < until:
+        sleep(5)
+
+
 def main(root, task, count=100_000, models=12, turns=10):
     app, api, base, project, ids = seeded(root, task, count, models)
+    from backend.api.v2 import input_answers, input_index
+    input_index._checked.clear()   # a server that starts, and what it prepares behind its first answers
+    start = clock()
+    input_answers.prepare(project)
+    say("prepared behind a start", [clock() - start])
+    input_index._checked.clear()   # and a save that comes before it checked the records
+    quiet(20, int(os.environ.get("QUIET", 0)))
     many = min(1000, count // 10)
     good, defect = ("good", "defect") if task == "anomaly" else ("OK", "NG")
     tested = [pid for pid in ids[count // 2:] if int(pid[2:], 16) % 3 == 2]

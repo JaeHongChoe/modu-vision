@@ -804,6 +804,7 @@ def test_sixty_trainings_keep_no_mask_in_the_memory_and_read_each_record_once(tm
     assert mask not in repr(manifests._compared_rows(read(project, entries[0])["state"]["photos"]))
     assert all((manifests.directory(project, key) / input_index.NAME).stat().st_size < 4096 for key in entries)
     monkeypatch.setattr(input_index, "_CHECKED", 2)
+    monkeypatch.setattr(input_index, "_checked", type(input_index._checked)())
     for key in entries[:3]:
         manifests._projection(project, key)
     assert len(input_index._checked) == 2 and len(reads) == len(entries)

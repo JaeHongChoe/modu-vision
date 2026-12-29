@@ -294,7 +294,7 @@ def replace(db, project, state, *, first=False):
     if isinstance(photos, photo_rows.Photos):
         photos.write(db)
         with photos.within(db):
-            _replaced(db, project, state, first, input_answers.regrouped(db))
+            _replaced(db, project, state, first, input_answers.regrouped(db, state))
         photos.written(state.get(REVISION) or 0)
         return
     photo_rows.replace(db, project, photos)
@@ -313,15 +313,24 @@ def save(project, state):
 
 def _replaced(db, project, state, first, regrouped):
     if project["task"] == "anomaly" and regrouped:
-        from .anomaly import part_groups
-
-        db.execute("DELETE FROM parts")
-        for group in part_groups(state["photos"], state):
-            db.executemany(
-                "INSERT INTO parts VALUES(?,?)", ((pid, group[0]) for pid in group)
-            )
+        from . import input_answers
+        _write_parts(db, state)
+        input_answers.parted(db, state)
     replace_jobs(db, state["jobs"], project, state)
     write_metadata(db, project, state, first=first)
+
+
+def _write_parts(db, state):
+    """The group of every photo. A photo that shares nothing is a group of its own, and only what changed is written."""
+    from .anomaly import part_groups
+    photos = state["photos"]
+    together = photos.linked(state) if hasattr(photos, "linked") else photos
+    first = {pid: group[0] for group in part_groups(together, state) for pid in group}
+    there = dict(db.execute("SELECT id,gid FROM parts"))
+    ids = [pid for pid, in db.execute("SELECT id FROM photos")]
+    db.executemany("INSERT OR REPLACE INTO parts VALUES(?,?)",
+                   [(pid, first.get(pid, pid)) for pid in ids if there.pop(pid, None) != first.get(pid, pid)])
+    db.executemany("DELETE FROM parts WHERE id=?", ((pid,) for pid in there))
 
 
 def replace_jobs(db, jobs, project, meta):

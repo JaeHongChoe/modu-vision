@@ -12,9 +12,12 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
 from backend.api import routes_dataset
 from backend.api.v2 import (anomaly, detection, evidence_units, input_answers, input_index, missed_evidence, model_manifests,
                             photo_pages, photo_rows, routes, segmentation, splits, store)
+from backend.api.v2.errors import ApiV2Error
 from backend.team_server import make_app
 from backend.tests import label_save_measure as measure
 from backend.tests.evaluation_record import measured_files
@@ -51,7 +54,13 @@ def watch(monkeypatch, seen):
         real = getattr(module, name)
 
         def both(*args, **kwargs):
-            expected = check(*args, **kwargs)
+            try:
+                expected = check(*args, **kwargs)
+            except (OSError, ApiV2Error) as error:   # a record that is gone or damaged: the same refusal as before
+                with pytest.raises(type(error)) as refused:
+                    real(*args, **kwargs)
+                assert str(refused.value) == str(error)
+                raise
             found = real(*args, **kwargs)
             seen[name] += 1
             expected(found)
@@ -72,7 +81,8 @@ def watch(monkeypatch, seen):
             full = {**{key: value for key, value in state.items() if key not in ANSWERS}, **before, "photos": rows}
             measure.compare_inputs(project, full, db)
             for key in ANSWERS:
-                assert state.get(key) == full.get(key), key
+                assert state.get(key) == full.get(key), (key, type(photos).__name__, dict(
+                    found=state.get(key), expected=full.get(key), before=before.get(key)))
         return check
 
     def registered(project, db, meta, jobs):
@@ -124,6 +134,15 @@ def watch(monkeypatch, seen):
             assert list(json.loads(text)["assignments"].items()) == list(assignments.items())
         return check
 
+    def grouped(db, project, state, first, regrouped):
+        """Every save of a whole state wrote the parts of all photos. An import adds its own, and they stay until then."""
+        def check(_):
+            if project["task"] == "anomaly":
+                now = dict(db.execute("SELECT id,gid FROM parts"))
+                full = {pid: group[0] for group in splits.part_groups(photo_pages.records(db, "photos"), state) for pid in group}
+                assert now == full, (regrouped, {pid: (now.get(pid), full.get(pid)) for pid in {*now, *full} if now.get(pid) != full.get(pid)})
+        return check
+
     def divisions(project, state, source=None):
         rows = whole(state)["photos"].values()
         expected = {f"{store.photo_folder(p)}/{p['file']}": p["split"] for p in rows
@@ -138,7 +157,7 @@ def watch(monkeypatch, seen):
             (input_answers, "compare", commit), (model_manifests, "check_catalogue", registered),
             (store, "assign_splits", sides), (anomaly, "divide", divided), (routes, "_counts", counted),
             (routes, "_duplicates", copies), (model_manifests, "changes", edited),
-            (routes_dataset, "_write_split_manifest", manifest), (store, "write_split_manifest", divisions)):
+            (routes_dataset, "_write_split_manifest", manifest), (store, "write_split_manifest", divisions), (photo_pages, "_replaced", grouped)):
         around(module, name, check)
     for module, count in ((detection, measure.detection_counts), (segmentation, measure.segmentation_counts)):
         around(module, "counts", lambda state, count=count: lambda found, expected=count(whole(state)): _same(found, expected))
@@ -241,7 +260,7 @@ class Site:
     # ------------------------------------------------------------ edits: each gives the answer of its request, or None
 
     def names(self):
-        return ["good", "defect"] if self.task == "anomaly" else store.all_labels(self.meta())
+        return ["good", "defect"] if self.task == "anomaly" else store.all_labels(store.without_photos(*store.metadata(self.project)))
 
     def label(self):
         if self.task in ("detection", "segmentation"):
@@ -271,6 +290,8 @@ class Site:
             return None
         pid = self.random.choice(known)
         with store.transaction(self.project, few=True) as state:
+            if not {box["cls"] for box in old[pid].get("boxes", [])} <= set(state["labels"]):
+                return None   # no request writes a box of a label that is gone, and no count knows one
             photo = state["photos"][pid]
             for key in ("boxes", "maskClasses", "defectPixels", "maskPng", "reviewed", "groupKey"):
                 photo.pop(key, None)
@@ -279,7 +300,8 @@ class Site:
         return True
 
     def first(self):
-        job = next(job for job in store.read_state(self.project)["jobs"].values() if job.get("manifestDigest"))
+        job = next(job for job in store.read_state(self.project)["jobs"].values()
+                   if job.get("manifestDigest") and not job.get("deletedAt"))
         return model_manifests.directory(self.project, job["manifestDigest"])
 
     def move(self):
@@ -422,7 +444,7 @@ class Site:
         state = store.read_state(self.project)
         models = [mid for mid, job in state["jobs"].items() if job.get("manifestDigest") and not job.get("deletedAt")]
         if len(models) > 4:
-            return self.forget()
+            self.forget()
         options = {}
         if models and self.random.random() < .4:
             options = dict(config_overrides=dict(advanced=dict(warmStart=self.random.choice(models))))
@@ -472,7 +494,10 @@ class Site:
         if self.task == "classification":
             state.update(labels=store.all_labels(live), normal_label=store.normal_label(live), normal_aliases=live.get("normal_aliases", []),
                          explicit_roles=store.explicit_roles(live), labelRenames=live.get("labelRenames", []))
-        digest = model_manifests.freeze(self.project, state, dict(evaluationOf=job["manifestDigest"], number=self.number))
+        try:
+            digest = model_manifests.freeze(self.project, state, dict(evaluationOf=job["manifestDigest"], number=self.number))
+        except FileExistsError:   # a recorded miss that left and its copy in the test have one file: also before this change
+            return None
         with store.transaction(self.project) as now:
             now["jobs"][model].setdefault("evaluations", []).append(dict(
                 id=uuid.uuid4().hex, modelId=model, partial=False, readUpright=True, trainingManifestDigest=job["manifestDigest"],
@@ -502,14 +527,20 @@ class Site:
     RARE = ("bring", "bring", "purge", "rename", "rename", "another", "drop", "good", "shares", "ask", "ask", "decide", "decide", "miss",
             "turned", "elsewhere", "settings", "train", "evaluate", "evaluate", "backup")
 
-    def edit(self):
-        name = self.random.choice(self.USUAL if self.random.random() < .7 else self.RARE)
-        reply = getattr(self, name)()
+    def edit(self, name=None):
+        name = name or self.random.choice(self.USUAL if self.random.random() < .7 else self.RARE)
+        before = self.meta().get("stateRevision")
+        for _ in range(100):   # after a backup was put back the server looks at its records first
+            reply = getattr(self, name)()
+            if reply in (None, True) or reply.status_code != 503:
+                break
+            time.sleep(.1)
         if reply is None:
             return False
-        if reply is not True and not reply.is_success:
+        # Some answers name the active model after the photos were stored. These models have no files to name.
+        if reply is not True and not reply.is_success and (name != "delete" or self.meta().get("stateRevision") == before):
             assert reply.status_code in (403, 404, 409, 422), (name, reply.status_code, reply.text[:2000])
-            self.refused[name, reply.json().get("code")] += 1
+            self.refused[name, reply.json().get("code"), reply.json().get("message")] += 1
             return False
         self.done[name] += 1
         self.stands()
@@ -517,16 +548,24 @@ class Site:
 
     def stands(self):
         """What the pages read is what a comparison of everything gives, and the kept sums belong to the photos."""
+        few = store.read_state(self.project, few=True)   # first: it finishes what an import left open
         with photo_pages.connection(self.project) as db:
             meta, _ = photo_pages.metadata(db)
             rows, jobs = photo_pages.records(db, "photos"), photo_pages.records(db, "jobs")
         full = dict(meta, photos=rows, jobs=jobs)
-        few = store.read_state(self.project, few=True)
         model = next((mid for mid, job in reversed(jobs.items()) if job.get("manifestDigest") and not job.get("deletedAt")), None)
         _same(routes._counts(few, self.project), measure.counts(full, self.project))
         model_manifests.changes(self.project, few, model)
         assert routes._duplicates(few) == measure.duplicates(full)
         assert list(few["photos"].items()) == list(rows.items())
+        for job in jobs.values():
+            if job.get("manifestDigest") and not job.get("deletedAt"):
+                whole_record = model_manifests.read(self.project, job["manifestDigest"])["state"]
+                roles = input_index.recorded_state(self.project, job["manifestDigest"])
+                assert store.all_labels(roles) == store.all_labels(whole_record) and len(roles["photos"]) == len(whole_record["photos"])
+                assert {**roles, "photos": dict(roles["photos"])} == whole_record
+                assert input_index.has_test(self.project, job["manifestDigest"]) == any(
+                    photo.get("split") == "test" for photo in whole_record["photos"].values())
 
     def previewed(self):
         """The designation preview is the same one after everything was compared anew."""
@@ -534,6 +573,9 @@ class Site:
                       if job.get("manifestDigest") and not job.get("deletedAt")), None)
         if model is None:
             return
+        for _ in range(3):   # a save after a photo left may answer in another way once more (``evidence_units.unsettled``)
+            with store.transaction(self.project):
+                pass
         first = self.api.get(f"{self.base}/models/{model}/designation-preview")
         models = self.api.get(self.base + "/models")
         with photo_pages.connection(self.project) as db:
@@ -542,7 +584,8 @@ class Site:
             pass
         again = self.api.get(f"{self.base}/models/{model}/designation-preview")
         assert (first.status_code, _plain(first.json())) == (again.status_code, _plain(again.json()))
-        assert _plain(models.json()) == _plain(self.api.get(self.base + "/models").json())
+        models, anew = _plain(models.json()), _plain(self.api.get(self.base + "/models").json())
+        assert models == anew, [(one, other) for one, other in zip(models["items"], anew["items"]) if one != other]
 
 
 def _plain(value):
@@ -580,7 +623,11 @@ def sequence(root, monkeypatch, task, seed, edits, *, restarted=False):
         except BaseException:
             print("edits", dict(site.done), "seed", seed, "try", tries)
             raise
+    for name in {*site.USUAL, *site.RARE} - {*site.done, "backup"}:   # a kind that never came to an end by chance
+        for _ in range(60):
+            if site.edit(name):
+                break
     print("RESULT", task, seed, "edits", sum(site.done.values()), dict(site.done), "refused", dict(site.refused), "compared", dict(seen))
-    for name in {*site.USUAL, *site.RARE} - {"backup", "purge", "drop"}:
+    for name in {*site.USUAL, *site.RARE} - {"backup", "purge", "drop", "good"}:
         assert site.done[name] or name in ("rename", "another", "good", "shares"), (name, site.refused)
     return site, seen

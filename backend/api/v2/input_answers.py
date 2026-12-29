@@ -31,6 +31,7 @@ WRONG = 5_000      # Photos of one later evaluation that are kept by name.
 BASE = "base"
 EDITS = "edits:"
 SUMS = "sums"
+PARTS = "parts"
 
 _OPEN = f"EXISTS(SELECT 1 FROM photo_answers WHERE name='{BASE}')"
 
@@ -129,7 +130,7 @@ class _Answers:
 
     def __init__(self, project, state, db, base):
         self.project, self.state, self.db, self.base = project, state, db, base or {}
-        self.tallies, self.chains, self.later, self.found, self._evidence = {}, {}, {}, {}, None
+        self.tallies, self.chains, self.again, self.later, self.found, self._evidence = {}, {}, {}, {}, {}, None
         self.jobs = state.get("jobs") or {}
         self.before, self.now, self.waiting = {}, {}, {}
         if base:
@@ -221,8 +222,7 @@ class _Answers:
     # ------------------------------------------------------------ independent evidence
 
     def _rests_on(self):
-        upright = (self.state.get(UPRIGHT) or {}).get("hashes") or {}
-        return [sorted(evidence_units._good(self.project["task"], self.state)), _mark(upright)]
+        return [sorted(evidence_units._good(self.project["task"], self.state)), _upright(self.state)]
 
     def _new_misses(self):
         """The names under which the record knows a picture that got a row since the last commit."""
@@ -267,8 +267,9 @@ class _Answers:
                     chain = evidence_units.handed_down(self.jobs, digest, self.read)[2]
                     if chain != (self.base.get("chains") or {}).get(digest) or not isinstance(before.get(digest), dict):
                         continue
-                    found = evidence_units.follow(self.project, state, digest, self.read, before[digest], around, ask, changed,
-                                                  ties) if changed else before[digest]
+                    own = changed.union((self.base.get("again") or {}).get(digest, ()))
+                    found = evidence_units.follow(self.project, state, digest, self.read, before[digest], around, ask, own,
+                                                  ties) if own else before[digest]
                     if found is not None:
                         answers[digest], self.chains[digest] = found, chain
                 except evidence_units.ODD:
@@ -278,6 +279,8 @@ class _Answers:
             evidence_units.compare(self.project, state, anew, self.read, self.db, self.chains)
             answers.update(state[evidence_units.KEY])
         state[evidence_units.KEY] = {digest: answers[digest] for digest in sorted(answers)}
+        self.again = {digest: pids for digest in answers
+                      if (pids := evidence_units.unsettled(state["photos"], before.get(digest), answers[digest]))}
 
     # ------------------------------------------------------------ later evaluations
 
@@ -352,8 +355,14 @@ class _Answers:
 
     def keep(self, waiting=None):
         """Written in the commit of the photos. ``waiting``: photos whose evidence nobody has asked about yet."""
-        _store(self.db, BASE, dict(tallies=self.tallies, chains=self.chains, later=self.later, corrected=self.corrected,
-                                   misses=self.misses, rests=getattr(self, "rests", None), waiting=waiting or {}))
+        _store(self.db, BASE, dict(tallies=self.tallies, chains=self.chains, again=self.again, later=self.later,
+                                   corrected=self.corrected, misses=self.misses, rests=getattr(self, "rests", None),
+                                   waiting=waiting or {}))
+        if (parts := _load(self.db, PARTS)) is not None:
+            if parts["changes"] != _changes(self.db) and _tied_otherwise(self.db):
+                self.db.execute("DELETE FROM photo_answers WHERE name=?", (PARTS,))   # written by the next save that writes parts
+            elif parts["changes"]:
+                _store(self.db, PARTS, dict(parts, changes=0))
         self.db.execute("DELETE FROM photo_changes")
 
 
@@ -366,12 +375,29 @@ def _changes(db):
     return db.execute("SELECT count(*) FROM photo_changes").fetchone()[0]
 
 
-def regrouped(db):
-    """Whether a photo came, went, or got another file, picture or part since the last commit: the parts are other ones."""
-    if not ready(db) or _load(db, BASE) is None:
-        return True
-    return any(tied(_photo(None, before)) != tied(_photo(None, now)) for before, now in db.execute(
+def _tied_otherwise(db):
+    """Whether a photo came, went, or got another file, file name, picture or part since the last commit. The names say which
+    photo of a part is its first one (``store.draw_order``)."""
+    own = lambda photo: photo and [*tied(photo), photo.get("file")]
+    return any(own(_photo(None, before)) != own(_photo(None, now)) for before, now in db.execute(
         "SELECT c.body,p.body FROM photo_changes c LEFT JOIN photos p ON p.id=c.id"))
+
+
+def _upright(state):
+    return _mark((state.get(UPRIGHT) or {}).get("hashes") or {})
+
+
+def regrouped(db, state):
+    """Whether the parts of the photos may be other ones than those that were written last (``parted``)."""
+    if not ready(db) or _load(db, BASE) is None or (parts := _load(db, PARTS)) is None:
+        return True
+    return parts["upright"] != _upright(state) or _tied_otherwise(db)
+
+
+def parted(db, state):
+    """The parts were written for the photos as they are now in ``db``."""
+    if ready(db):
+        _store(db, PARTS, dict(upright=_upright(state), changes=_changes(db)))
 
 
 def compare(project, state, db):
@@ -482,14 +508,15 @@ def joining(project, db, meta):
         others.fold_sums()
         if base.get("rests") == others.rests and base.get("waiting") is not None:
             waiting = {**{pid: tied(row) for pid, row in others.before.items()}, **base["waiting"]}
-            others.chains, others.misses = dict(base["chains"]), base["misses"]
+            others.chains, others.again, others.misses = dict(base["chains"]), dict(base.get("again") or {}), base["misses"]
             if not others.before and others.corrected == base["corrected"]:
                 others.later = base["later"]
     yield new
     if waiting is None or len(waiting) > CHANGED:
-        waiting, others.chains, others.later, others.misses = {}, {}, {}, new.misses
+        waiting, others.chains, others.again, others.later, others.misses = {}, {}, {}, {}, new.misses
     others.tallies.update(new.tallies)
     others.chains.update(new.chains)
+    others.again.update(new.again)
     others.keep(waiting)
 
 

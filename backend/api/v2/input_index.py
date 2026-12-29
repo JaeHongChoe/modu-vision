@@ -19,6 +19,7 @@ import struct
 import tempfile
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
 
@@ -31,8 +32,9 @@ FORM = 1
 NAME = f"comparison-{FORM}.bin"
 MAGIC = b"MVINPUT1"
 COMPARED, TEST, CARRIED, DEFECT = 1, 2, 4, 8
-# What was checked in this process: the stamp of a record and of the file beside it. A few hundred bytes for each.
-_CHECKED = 4096
+# What was checked in this process: the stamp of a record and of the file beside it. Half a KiB for each, so at most 10 MiB:
+# 200 projects with 30 models and two later evaluations of each. One beyond it has its digest checked again (0.1 s).
+_CHECKED = 20_000
 _checked: OrderedDict = OrderedDict()
 _lock = threading.Lock()
 _making: dict = {}
@@ -115,6 +117,8 @@ def _made(manifest, data, digest):
     raw = [pid.encode() for pid in photos]
     tables = dict(pids=np.array(raw or [b""], bytes)[:len(raw)], places=np.array(places, np.int64).reshape(-1, 2),
                   flags=np.array(flags, np.uint8), rows=_table(map(_digest, rows), 16))
+    tables["state"] = np.frombuffer(encoded({key: value for key, value in frozen.items() if key != "photos"}), np.uint8)
+    tables["used"] = np.frombuffer(encoded(sorted(spelled)), np.uint8)
     if inline:
         tables["text"] = np.frombuffer(b"".join(rows), np.uint8)
     if "editBaseline" in manifest:
@@ -456,6 +460,46 @@ def _store(path, content):
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
+
+
+class Recorded(Mapping):
+    """The photos of a record for somebody who asks for their labels. Whoever asks for a photo has the record read as a whole."""
+
+    def __init__(self, project, digest, record):
+        self._asked, self._size, self._labels, self._photos = (project, digest), len(record), record.tables["used"].tobytes(), None
+
+    def labels(self):
+        return set(json.loads(self._labels))
+
+    def _read(self):
+        if self._photos is None:
+            self._photos = model_manifests.read(*self._asked)["state"]["photos"]
+        return self._photos
+
+    def __len__(self):
+        return self._size
+
+    def __iter__(self):
+        return iter(self._read())
+
+    def __getitem__(self, pid):
+        return self._read()[pid]
+
+
+def recorded_state(project, digest):
+    """``model_manifests.read(project, digest)["state"]`` for the roles and names of the training."""
+    try:
+        record = load(project, digest)
+        return dict(json.loads(record.tables["state"].tobytes()), photos=Recorded(project, digest, record))
+    except (KeyError, TypeError, AttributeError):   # a record that no comparison can use may still say its roles
+        return model_manifests.read(project, digest)["state"]
+
+
+def has_test(project, digest):
+    try:
+        return bool((load(project, digest).tables["flags"] & TEST).any())
+    except (KeyError, TypeError, AttributeError):
+        return any(photo.get("split") == "test" for photo in model_manifests.read(project, digest)["state"]["photos"].values())
 
 
 def prepare(project, digest):

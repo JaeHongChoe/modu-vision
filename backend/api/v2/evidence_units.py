@@ -400,6 +400,18 @@ def follow(project, state, digest, read, before, around, called_defect, changed,
     return dict(groups=groups, names=_named(state, groups))
 
 
+def unsettled(photos, before, after):
+    """The photos whose groups ``compare`` may answer in another way next time, though no photo changes: a group that hangs on
+    a photo which has left the project is made from the answer before it (``_entries``: ``kept``). As soon as the same answer
+    comes out twice, it stays."""
+    key = lambda entry: (tuple(entry["photos"]), entry["out"], tuple(entry["by"]))
+    old, new = ({key(entry): entry for entry in (found or {}).get("groups") or ()} for found in (before, after))
+    other = [*(old[own] for own in old.keys() - new.keys()), *(new[own] for own in new.keys() - old.keys())]
+    if not any(pid not in photos for entry in other for pid in entry["by"]):
+        return []
+    return sorted({pid for entry in other for pid in entry["photos"]})
+
+
 def answer(state, entry):
     """The kept answer for the model of this job, or None when there is none."""
     answers = state.get(KEY)

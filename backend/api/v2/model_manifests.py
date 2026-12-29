@@ -504,6 +504,9 @@ def can_reevaluate(project, entry):
         return (counts["test"] or 0) > 0
     # Older manifests and OCR training may have a frozen test cohort without a summary.
     try:
+        if project["task"] in ("classification", "anomaly", "detection", "segmentation"):
+            from . import input_index
+            return input_index.has_test(project, digest)
         photos = read(project, digest)["state"]["photos"]
     except (ApiV2Error, OSError):
         return False

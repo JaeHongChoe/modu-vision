@@ -1886,11 +1886,11 @@ def _saved_results(project, folder, entry):
 
 def recorded_role_state(project, entry, state):
     """Read the same training roles for the list and the designation review."""
-    from . import model_manifests
+    from . import input_index
 
     if project["task"] == "classification" and entry.get("manifestDigest"):
         try:
-            return dict(model_manifests.read(project, entry["manifestDigest"])["state"], rolesOfTraining=True)
+            return dict(input_index.recorded_state(project, entry["manifestDigest"]), rolesOfTraining=True)
         except (ApiV2Error, OSError, ValueError, TypeError, KeyError):
             return dict(photos={}, explicit_roles=True)  # Never infer a historic verdict.
     return state
