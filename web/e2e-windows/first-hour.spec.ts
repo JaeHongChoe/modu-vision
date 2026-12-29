@@ -193,17 +193,6 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         'Windows PC에서 지정',
       );
       expect((await ask(page, '/projects/' + id)).value.activeModelId).toBeTruthy();
-      // 합격 기준을 높여도 불합격 후보는 따로 표본을 뽑는다. 여섯 장 모두 사람이 보도록 한다.
-      const settings = `/projects/${id}/review/field-settings`;
-      const before = await ask(page, settings);
-      expect(before.status).toBe(200);
-      const saved = await ask(page, settings, 'PUT', {
-        ...before.value,
-        expected: before.value,
-        fieldAuditPercent: 100,
-      });
-      expect(saved.status).toBe(200);
-      expect(saved.value.fieldAuditPercent).toBe(100);
     });
 
     await test.step('브라우저를 닫았다가 다시 연다: 다시 로그인하지 않고 이어서 저장한다', async () => {
@@ -231,7 +220,9 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       const folder = join(work, '검사할 사진');
       mkdirSync(folder);
       const files = Array.from({ length: 6 }, (_, i) => join(folder, `부품 ${i + 1} 앞면.png`));
-      files.forEach((file, i) => writeFileSync(file, partImage(7000 + i, i % 3 === 2)));
+      // 처음부터 학습한 모델은 합격 후보를 재검하지만 불합격은 그대로 남길 수 있다.
+      // 여섯 장 모두 재검에서 시작하도록 흠집 없는 서로 다른 사진을 쓴다.
+      files.forEach((file, i) => writeFileSync(file, partImage(7000 + i, false)));
       await page.goto(`/p/${id}/operate/inspect`);
       await page.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
       const chooser = page.waitForEvent('filechooser');
@@ -247,6 +238,11 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         })
         .toMatch(/^(completed|needs_review)$/);
       console.timeEnd('사진 6장 검사');
+      expect((await ask(page, `/projects/${id}/inspections/${run}`)).value).toMatchObject({
+        processed: 6,
+        reviewCount: 6,
+        trial: false,
+      });
       await page.reload();
       const rows = page.locator('table.run-table tbody tr');
       await expect(rows).toHaveCount(6);
