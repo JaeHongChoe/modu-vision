@@ -1,3 +1,4 @@
+import { useSaveMutation } from './saveMutation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
@@ -18,7 +19,7 @@ export function useAlertMail(projectId: string | undefined) {
 export function useSetAlertMail(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({
       recipients,
       revision,
