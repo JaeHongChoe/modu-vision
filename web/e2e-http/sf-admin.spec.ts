@@ -72,7 +72,7 @@ test('운영 모델이 없다는 안내가 첫 화면에 먼저 나오고, 지�
     await route.fulfill({ response, json: { ...(await response.json()), failedAlerts } });
   });
   await page.goto(`/p/${id}/operate`);
-  const alerts = page.getByText('운영 알림 전송 실패', { exact: false }).first();
+  const alerts = page.getByText('웹훅 통보 전송 실패', { exact: false }).first();
   await expect(alerts).toBeAttached();
   const missing = page
     .getByText('운영 모델을 지정하면 운영을 시작합니다', { exact: false })

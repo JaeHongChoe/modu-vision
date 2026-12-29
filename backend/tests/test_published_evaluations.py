@@ -190,3 +190,53 @@ print(json.dumps(routes._evaluate(None, project, mid)))
     scores, problem = classification_assessment.replay(entry, ["NG", "OK"], project=project)
     assert not problem and len(scores) == len(seed["photos"])
     assert {row["photoId"] for row in result["predictionRows"]} == set(seed["photos"])
+
+
+FORECAST = """
+import json, sys
+from backend.api.v2 import calibration, designation, report_tables, routing_forecast, store
+inputs = json.load(sys.stdin)
+rows = inputs["rows"]
+photos = {row["photoId"]: dict(sha256=row["photoId"]) for row in rows}
+report_tables.model_rows = lambda *_: (dict(split="test"), dict(photos=photos), {}, dict(automaticPassSuspended=True), rows, True)
+store.read_state = lambda *_: dict(fieldAuditPercent=inputs["percent"])
+store.job_entry = lambda _, model: dict(id=model, kind="training")
+designation.stored_pass_facts = lambda *_: None
+routing_forecast.field_gate = lambda *_: {}
+routing_forecast.daily_volume = lambda *_: None
+calibration.project_reject_hold = lambda *_: False
+print(json.dumps(routing_forecast.forecast(None, dict(task="detection", project_dir=inputs["folder"]), "model")))
+"""
+
+
+@pytest.mark.parametrize("review, rejected, percent", [(8, 0, 5), (6, 10, 50), (6, 10, 0), (0, 10, 100)])
+def test_an_update_moves_the_photos_for_a_person_by_the_sample_of_the_rejects_only(
+        published, tmp_path, review, rejected, percent):
+    """The same evaluation, held, without a pass line. The published release sent none of its rejects to a person (R669)."""
+    from scripts.acceptance import customer_api
+
+    rows = [dict(verdict=verdict, defective=verdict == "NG", photoId=f"{number:064x}")
+            for number, verdict in enumerate(["REVIEW"] * review + ["NG"] * rejected)]
+    inputs = dict(rows=rows, percent=percent, folder=str(tmp_path))
+    before = published(FORECAST, **inputs)
+    base = Path(__file__).resolve().parents[2]
+    env = dict(os.environ, PYTHONPATH=str(base), VISION_AI_STUDIO_USER_DATA_DIR=str(tmp_path / "data"))
+    after = json.loads(subprocess.run([sys.executable, "-c", FORECAST], cwd=base, env=env, text=True, input=json.dumps(inputs),
+                                      stdout=subprocess.PIPE, check=True).stdout.splitlines()[-1])
+    assert before["evaluation"]["rejectSample"] == 0
+
+    def moved(answer):
+        return {field for field in customer_api.changes(before, answer)
+                if field.startswith((".daily", ".evaluation.")) and not field.endswith("+")}
+    if not rejected:   # what the customer installation met
+        assert moved(after) == {".daily.toPersonLow", ".evaluation.personShareLow"}
+        assert after["evaluation"]["personShareLow"] == pytest.approx(
+            percent / 100 + (1 - percent / 100) * before["evaluation"]["personShareLow"])
+    else:
+        assert bool(moved(after)) == bool(percent)
+    assert not moved(customer_api.sampled_rejects(before, after))
+    # A figure that moved for another reason stays a difference.
+    for part, key in (("evaluation", "personShareLow"), ("evaluation", "review"), ("daily", "toPersonHigh")):
+        wrong = dict(after, **{part: dict(after[part], **{key: after[part][key] - .01})})
+        assert f".{part}.{key}" in moved(customer_api.sampled_rejects(before, wrong))
+    assert customer_api.sampled_rejects(before, dict(after, held=False)) == dict(after, held=False)

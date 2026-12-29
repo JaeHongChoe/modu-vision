@@ -518,6 +518,17 @@ function GenericDataScreen() {
           ? M.leadLocation
           : M.leadClassify
     : needsLabels && (labels.length ? M.leadSecondLabel : M.leadFirstLabel);
+  const leadLine = openingBoard ? (
+    <p className="lead" role="status">
+      {U.openingBoard}
+    </p>
+  ) : ds.inputIssues ? null : goodOnly ? (
+    <GoodOnlyLead confirmed={experiment === 'available'} />
+  ) : (
+    lead && <p className="lead">{lead}</p>
+  );
+  // 사진 칸을 다 읽으면 이 줄이 바뀌거나 없어진다. 전송 결과가 있는 동안에는 그 아래에 두어, 펼친 실패 목록이 움직이지 않게 한다.
+  const leadBelow = state.phase === 'finished';
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
@@ -556,15 +567,7 @@ function GenericDataScreen() {
           )}
           <MenuButton label={D.tools} items={tools} disabled={work?.busy || org.editorHeld} />
         </div>
-        {openingBoard && (
-          <p className="lead" role="status">
-            {U.openingBoard}
-          </p>
-        )}
-        {!openingBoard && !ds.inputIssues && goodOnly && (
-          <GoodOnlyLead confirmed={experiment === 'available'} />
-        )}
-        {!openingBoard && !ds.inputIssues && !goodOnly && lead && <p className="lead">{lead}</p>}
+        {!leadBelow && leadLine}
       </div>
       {ds.inputIssues && (
         <FormatNotice
@@ -591,6 +594,7 @@ function GenericDataScreen() {
         allowance={empty && !showBoard && task !== 'anomaly' && !importError}
         labelFilesHint={labelFilesHint}
       />
+      {leadBelow && leadLine && <div className="lead-below">{leadLine}</div>}
       {conflictingFolders && (
         <Drawer
           open

@@ -95,6 +95,8 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
     await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme });
     await page.goto(`/p/${project}/operate/model`);
+    // 가끔 쓰는 두 화면(기준 맞춤과 가속)은 ‘고급 설정’에 접혀 있다
+    await page.locator('summary').filter({ hasText: '고급 설정' }).click();
     await page.getByRole('link', { name: '첫날 기준 맞춤' }).first().click();
     await expect(page.getByRole('heading', { level: 1, name: '첫날 기준 맞춤' })).toBeVisible();
     await expect(page.getByText('270장 / 최소 100장')).toBeVisible();
@@ -127,8 +129,9 @@ test('첫날 기준 맞춤: 확인한 현장 사진으로 맞춘 기준을 사�
       '후보 30장 중 약 28.5장',
     );
     await expect(compare.locator('.defect-risk')).toHaveCount(0);
-    await expect(page.getByText('다시 학습 권고')).toBeVisible();
-    await expect(page.getByRole('link', { name: '현장에서 배운 것으로 다시 학습' })).toBeVisible();
+    // 재검 비율로 다시 학습을 권하는 말은 자동 합격을 연 뒤의 수에 기댄다. 열지 않는 서버는 권하지 않고 화면도 말하지 않는다
+    expect(shown.suggestRetrain).toBe(false);
+    await expect(page.getByText('다시 학습 권고')).toHaveCount(0);
     await noSideScroll(page);
     if (process.env.MV_CAPTURE_DIR)
       await page.screenshot({

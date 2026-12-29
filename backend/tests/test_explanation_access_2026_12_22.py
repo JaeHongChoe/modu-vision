@@ -12,9 +12,9 @@ from backend.api.v2 import (
 )
 from backend.engine import project_labelsets
 from backend.tests.test_api_v2 import png, save_good_label, server  # noqa: F401
-from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, inspected
+from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, inspected, saved_result
 from backend.tests.test_crosscheck_explain_round2_2026_12_22 import local_cache, same_photo  # noqa: F401
-from backend.tests.test_crosscheck_verdict import decide, project_of
+from backend.tests.test_crosscheck_verdict import decide, project_of, terminal
 from backend.tests.test_review_claude_explain_2026_12_22 import join
 from backend.tests.test_review_pace_2026_12_20 import act, second_item
 from backend.tests.test_team_server import login, team  # noqa: F401
@@ -74,6 +74,125 @@ def test_every_address_opens_again_after_the_second_opinion(same_photo, team):  
     assert other.get(evaluation).json()["available"]
     shown = other.get(prior)
     assert shown.is_success and shown.headers["cache-control"] == "no-store"
+
+
+def whole_answers(client, url):
+    """All that this person reads of the photo and of its map: the list, the rows, the single photo, the map and its picture."""
+    run = url.split("/photos/")[0]
+    answers = [client.get(address) for address in (run + "/photos", run + "/rows", run + "/photos?after=0&limit=1", url, url + ".png")]
+    return [(answer.status_code, answer.json()) for answer in answers]
+
+
+def test_a_possible_second_person_gets_no_map_until_the_photo_is_settled(team, monkeypatch):  # noqa: F811
+    """A map that is there before the hidden first pass and gone after it would say that somebody has answered (R195)."""
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    _, _, _, url = inspected(app.state.core, owner, monkeypatch)
+    base, run = url.split("/inspections/")[0], url.split("/photos/")[0]
+    other = join(app, owner, base, "inspector")
+    offered = lambda client: client.get(run + "/photos").json()["items"][0].get("explanationUrl")  # noqa: E731
+    assert other.get(url).json()["available"] and offered(other)   # the check is off
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    before = whole_answers(other, url)
+    assert before[3][1]["reasonCode"] == "undecided" and before[3][1]["reason"] == explanations.REASONS["undecided"]
+    assert before[4][0] == 422 and not offered(other), before
+    assert owner.get(url).json()["available"] and offered(owner)   # an administrator is told that a pass waits
+    summary = owner.get(run).json()
+    decide(owner, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert whole_answers(other, url) == before
+    decide(other, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    for reader in (owner, other):   # both have answered
+        assert reader.get(url).json()["available"] and reader.get(url + ".png").is_success and offered(reader)
+
+
+def test_a_map_of_the_same_picture_elsewhere_does_not_tell_of_a_first_pass(team, monkeypatch):  # noqa: F811
+    """R663. In the evaluation, in another inspection whose decision is settled and in an earlier preview the map holds only what
+    the model computed. Whoever may be the second person has it before the hidden first pass, and gets the same after it."""
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    _, _, photo, _, evaluated = saved_result(app.state.core, owner, monkeypatch, "plain")
+    base = evaluated.split("/models/")[0]
+    other = join(app, owner, base, "inspector")
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    model, data = f"{base}/models/{JOB}", photo.read_bytes()
+
+    def inspected_photo(name):
+        sent = owner.post(model + "/inspections/upload", files=[("files", (name, data, "image/png"))]).raise_for_status()
+        run = f"{base}/inspections/{sent.json()['id']}"
+        return run, terminal(owner, run)
+
+    settled, there = inspected_photo("a.png")
+    for person in (owner, other):
+        decide(person, settled, there, 1, "OK", 0, visibleMs=900).raise_for_status()
+    # An inspector makes no preview; the address of one opens for them.
+    preview = owner.post(model + "/predict?explain=true", files=dict(file=("a.png", data, "image/png"))).raise_for_status().json()
+    run, summary = inspected_photo("b.png")
+    places = [evaluated, evaluated + "/map.png", f"{settled}/photos/1/explanation", f"{settled}/photos/1/explanation.png",
+              preview["heatmapUrl"]]
+
+    def seen():
+        answers = [other.get(place) for place in places]
+        return [(answer.status_code, {key: value for key, value in answer.json().items() if key != "milliseconds"}
+                 if "json" in answer.headers["content-type"] else hashlib.sha256(answer.content).hexdigest()) for answer in answers]
+
+    before = seen()
+    assert [status for status, _ in before] == [200] * 5 and before[0][1]["available"] and before[2][1]["available"], before
+    here = whole_answers(other, f"{run}/photos/1/explanation")
+    assert here[3][1]["reasonCode"] == "undecided"
+    decide(owner, run, summary, 1, "OK", 0, visibleMs=900).raise_for_status()
+    assert seen() == before and whole_answers(other, f"{run}/photos/1/explanation") == here
+    assert "admin" not in str(before)
+
+
+def test_the_painted_photo_does_not_tell_of_a_first_pass(team, monkeypatch):  # noqa: F811
+    """The marks of the model on the photo and on its tiles are the same before the hidden first pass and after it."""
+    from backend.tests.test_crosscheck_verdict import goodbad, stand_in, upload
+
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    box = dict(x=4, y=4, w=20, h=14, cls="NG", confidence=.6)
+    stand_in(monkeypatch, lambda name: dict(prediction="OK", confidence=.6, verdict="REVIEW", boxes=[box], regions=[dict(box)]))
+    _, base, _ = goodbad(app.state.core, owner, "그린 사진")
+    other = join(app, owner, base, "inspector")
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    run = upload(owner, base, ["a.png"])
+    summary = terminal(owner, run)
+
+    def painted():
+        answers = [other.get(f"{run}/photos/1/{path}", params=params) for path in ("image", "view/base.jpg", "view/0/0/0.jpg")
+                   for params in (dict(overlay=True), dict(overlay=True, paint=False), {})]
+        return [(answer.status_code, answer.headers["content-type"], hashlib.sha256(answer.content).hexdigest()) for answer in answers]
+
+    before = painted()
+    assert {status for status, *_ in before} == {200}, before
+    assert before[0] != before[2]   # something is painted
+    decide(owner, run, summary, 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert painted() == before
+
+
+def test_the_first_person_judges_without_the_map_too(team, monkeypatch):  # noqa: F811
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    _, _, _, url = inspected(app.state.core, owner, monkeypatch)
+    base, run = url.split("/inspections/")[0], url.split("/photos/")[0]
+    first = join(app, owner, base, "inspector")
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    decide(first, run, owner.get(run).json(), 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert first.get(url).json()["reasonCode"] == "undecided"   # their own pass waits: the photo is not settled
+    decide(first, run, owner.get(run).json(), 1, "NG", 1, override=True).raise_for_status()
+    assert first.get(url).json()["available"]   # a reject counts at once and hides nothing
+
+
+def test_where_first_opinions_are_shown_the_map_goes_as_before(team, monkeypatch):  # noqa: F811
+    app, owner = team
+    owner.headers.update(login(owner, "admin"))
+    _, _, _, url = inspected(app.state.core, owner, monkeypatch)
+    base, run = url.split("/inspections/")[0], url.split("/photos/")[0]
+    other = join(app, owner, base, "inspector")
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
+    assert other.get(url).json()["available"]
+    decide(owner, run, owner.get(run).json(), 1, "OK", 0, visibleMs=700).raise_for_status()
+    assert other.get(url).json()["reasonCode"] == "second_check" and owner.get(url).json()["available"]
 
 
 def test_the_photo_of_a_preview_stays_visible(same_photo):  # noqa: F811
@@ -156,7 +275,8 @@ def test_a_reject_of_a_process_that_ended_before_the_comparison_is_known_by_its_
     project, _, root, url = inspected(app.state.core, owner, monkeypatch)
     base = url.split("/inspections/")[0]
     other = join(app, owner, base, "inspector")
-    owner.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    # First opinions are shown: where they are not, no map of the undecided photo is offered before the pass either.
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
     data = (root / "1").read_bytes()
     if stored == "other_file":
         out = io.BytesIO()
@@ -354,7 +474,8 @@ def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkey
     project, _, root, url = inspected(app.state.core, owner, monkeypatch)
     base = url.split("/inspections/")[0]
     other = join(app, owner, base, "inspector")
-    owner.put(base + "/review/settings", json={"secondCheckPercent": 100}).raise_for_status()
+    # First opinions are shown: where they are not, no map of the undecided photo is offered before the pass either.
+    owner.put(base + "/review/settings", json=dict(secondCheckPercent=100, secondCheckBlind=False)).raise_for_status()
     original = (root / "1").read_bytes()
     out = io.BytesIO()
     Image.open(io.BytesIO(original)).convert("RGB").save(out, "BMP")

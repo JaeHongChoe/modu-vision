@@ -6,7 +6,7 @@ import json
 import logging
 import sqlite3
 import time
-from statistics import fmean, median
+from statistics import fmean
 from typing import Literal
 
 from PIL import Image, ImageStat, ImageFilter
@@ -14,10 +14,9 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from backend.assistant.catalogue import policy
-from . import alert_mail, decision_records, field_evidence, record_recovery, routes, store, stored_values, verdicts
+from . import alert_mail, decision_records, drift_days, record_recovery, routes, store, stored_values, verdicts
 from .errors import ApiV2Error
 from .operation_time import midnight_utc, server_zone, zone_name
-from .verdict import NO_CUTOFF_FAMILY
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects/{project_id}/drift")
@@ -150,69 +149,8 @@ def _measured(row, key):
     return value if isinstance(value, (int, float)) else None
 
 
-def _passes_closed(rows):
-    """Did automatic pass stay closed for all these photos: the model passed none by itself, and at least one that it saw
-    as good was held for a person? Where the model held them all by its own judgement, nothing was closed. A model that never
-    derives a pass cutoff (``verdict.NO_CUTOFF_FAMILY``) has no candidate either: for it automatic pass is always closed."""
-    held = False
-    for row in rows:
-        if field_evidence.passed_automatically(row) or row.get("verdict") == "합격" and not row.get("humanVerdict"):
-            return False
-        rule = row.get("policy")
-        never = rule.get("noCutoffReason") if isinstance(rule, dict) else None
-        held = held or row.get("modelVerdict") == "REVIEW" and (
-            isinstance(never, str) and never in NO_CUTOFF_FAMILY
-            or field_evidence.model_passed(row) is True and field_evidence.assigned(row).get("stream") != "audit")
-    return held
-
-
 def summarize(rows, baseline, limits):
-    # Earlier inspections recorded the draw as the model's verdict.
-    rows = [dict(r, modelVerdict="NG") if r.get("rejectSample") and r.get("modelVerdict") == "REVIEW" else r
-            for r in rows]
-    mix = Counter(r["verdict"] for r in rows)
-    # A class called OK or NG is not a pass or reject. Evidence holds and
-    # rejected unreadable photos are not confirmed categories either.
-    sorting = [r for r in rows if r.get("sorting")]
-    sorted_by_person = sum(bool(r.get("humanVerdict")) and r["verdict"].startswith("분류 · ") for r in sorting)
-    reviewed = [r for r in rows if not r.get("sorting") and r.get("humanVerdict") in ("OK", "NG")
-                and not verdicts.passed_unproven(r) and r.get("modelVerdict") in ("OK", "NG", "REVIEW")]
-    passes = [r for r in reviewed if r["modelVerdict"] == "OK"]
-    pass_fail = [r for r in passes if r["humanVerdict"] == "NG"]
-    fail_pass = [r for r in reviewed if r["modelVerdict"] == "NG" and r["humanVerdict"] == "OK"]
-    reviews = [r for r in rows if r.get("modelVerdict") == "REVIEW"]
-    # A confident category prediction has a name and an explicit null verdict.
-    # Missing predictions and missing fields must still make the rate unknown.
-    model_known = all(r.get("modelVerdict") in ("OK", "NG", "REVIEW")
-                      or (r.get("sorting") and "modelVerdict" in r and r["modelVerdict"] is None
-                          and r.get("prediction") and r["verdict"].startswith("분류 · ")) for r in rows)
-    review_rate = len(reviews)/len(rows) if rows and model_known else None
-    pass_fail_rate = len(pass_fail)/len(passes) if passes else None
-    scores = [r["score"] for r in rows if isinstance(r.get("score"), (int,float))]
-    alerts = []
-    def check(metric, value, threshold, witnesses):
-        if value is not None and value > threshold:
-            alerts.append(dict(metric=metric, value=value, threshold=threshold, evidence=[evidence(r) for r in witnesses]))
-    judged = not _passes_closed(rows)
-    if judged:
-        check("reviewRate", review_rate, limits.reviewRate, reviews)
-    check("passToFailRate", pass_fail_rate, limits.passToFailRate, pass_fail)
-    inputs = {}
-    for key in FEATURES:
-        values = [_measured(r, key) for r in rows]
-        avg = fmean(values) if values and None not in values else None
-        ref = (baseline or {}).get(key)
-        relative = abs(avg-ref)/max(abs(ref), 1) if ref is not None and avg is not None else None
-        inputs[key] = dict(mean=avg, trainingMean=ref, relativeChange=relative)
-        check(key, relative, limits.inputRelativeChange, rows)
-    status = ("alert" if alerts else "unknown" if review_rate is None or not judged or pass_fail_rate is None
-              or len(scores) != len(rows) or any(v["relativeChange"] is None for v in inputs.values()) else "within_thresholds")
-    return dict(status=status, volume=len(rows), verdictMix=dict(mix), reviewRate=review_rate, reviewJudged=judged, reviewed=len(reviewed),
-                sortingCount=len(sorting), sortedByPerson=sorted_by_person,
-                overrideRate=sum(r["humanVerdict"] != r["modelVerdict"] for r in reviewed)/len(reviewed) if reviewed else None,
-                passToFailRate=pass_fail_rate, passReviewed=len(passes), passToFail=len(pass_fail), failToPass=len(fail_pass),
-                scores=dict(count=len(scores), min=min(scores), median=median(scores), max=max(scores)) if scores else None,
-                inputs=inputs, alerts=alerts)
+    return drift_days.summarize([drift_days.fact(row) for row in rows], baseline, limits)
 
 
 def model_state(project):
@@ -228,50 +166,52 @@ def _with_active_job(db, state):
     return state.extended(jobs={state["activeModelId"]: json.loads(job[0])} if job else {})
 
 
-def day_rows(db, day, model, directory, modes, zone, checks=None, held=None, unread=None):
+def day_rows(db, day, model, directory, modes, zone, checks=None, held=None, unread=None, *, identifier=None):
     """The day's records as they are shown (``decision_records.show_verdict``). ``checks``: catalogue state. A
     pass that waits for its second person counts as a review, and as reviewed by nobody yet. A record that cannot be
     interpreted is named and left out (its pass is held at every exit), and the others are shown. ``held``: the passes that
     are a re-check now because of something outside their inspection (``held_now.read``); what the model said of them stays."""
-    checks = held.settings(checks or {}) if held else checks
+    checks = held.settings(checks or {}) if held and identifier is None else checks
     lower = decision_records._ledger_bound(midnight_utc(day, zone))
     upper = decision_records._ledger_bound(midnight_utc(day + timedelta(days=1), zone))
     # A row that is no record keeps the others from nobody. It is named once, and ``unread`` (a list) takes its identifier.
+    one = "id=? and " if identifier is not None else ""
     rows = []
-    for identifier, body in db.execute(
-        f"select id,case when not {record_recovery.UNREADABLE} then body end from mes.decisions where at>=? and at<? "
+    for key, body in db.execute(
+        f"select id,case when not {record_recovery.UNREADABLE} then body end from mes.decisions where {one}at>=? and at<? "
         f"and case when {record_recovery.UNREADABLE} then 1 else "
         f"(json_extract(body,'$.modelId')=? or {stored_values.NO_MODEL}) and coalesce(json_extract(body,'$.trial'),0)=0 "
         "and json_extract(body,'$.verdict') is not '건너뜀' end order by at,id",
-        (lower, upper, model)):
+        (identifier, lower, upper, model) if one else (lower, upper, model)):
         if body is None:
-            decision_records.unreadable_record(identifier)
+            decision_records.unreadable_record(key)
             if unread is not None:
-                unread.append(identifier)
+                unread.append(key)
         else:
             rows.append(stored_values.record(json.loads(body)))
-    shown = []
-    for row in rows:
-        if not stored_values.named(row) or stored_values.marks(row):
-            # A photo of uncertain origin cannot prove a normal day for any model.
-            row.update(modelVerdict=None, score=None, humanVerdict=None)
-            if row.get("verdict") in ("OK", "합격"):
-                row.update(verdict="재검", reasons=[stored_values.UNREADABLE])
-        try:
+    return [row for row in rows if _shown(row, directory, modes, checks, held)]
+
+
+def _shown(row, directory, modes, checks, held):
+    if not stored_values.named(row) or stored_values.marks(row):
+        # A photo of uncertain origin cannot prove a normal day for any model.
+        row.update(modelVerdict=None, score=None, humanVerdict=None)
+        if row.get("verdict") in ("OK", "합격"):
+            row.update(verdict="재검", reasons=[stored_values.UNREADABLE])
+    try:
+        if directory is not None:
             decision_records.restore_sorting(row, directory, modes)
-            if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
-                decision_records.show_verdict(row, checks or {})
-                row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
-            elif held and row.get("verdict") in ("합격", "OK") and (reason := held.record(row)):
-                row.update(verdict="재검", reasons=[reason])
-            readable = isinstance(row["verdict"], str) and isinstance(row["decisionId"], str)
-        except decision_records.ODD:
-            readable = False
-        if readable:
-            shown.append(row)
-        else:
-            decision_records.uninterpreted(row)
-    return shown
+        if decision_records.pass_held(row, checks or {}) is not None or verdicts.capture_unproven(row):
+            decision_records.show_verdict(row, checks or {})
+            row["humanVerdict"] = row.get("humanVerdict") if row["verdict"] == "불합격" else None
+        elif held and row.get("verdict") in ("합격", "OK") and (reason := held.record(row)):
+            row.update(verdict="재검", reasons=[reason])
+        readable = isinstance(row["verdict"], str) and isinstance(row["decisionId"], str)
+    except decision_records.ODD:
+        readable = False
+    if not readable:
+        decision_records.uninterpreted(row)
+    return readable
 
 
 def _dated(rows):
@@ -319,18 +259,18 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
     today = now.date()
     directory = store.v2_dir(project)
     from . import held_now
-    held = held_now.read(project, state)
     with decision_records.reading(directory) as db:
+        held = held_now.read(project, state, ledger=db)
+        report = drift_days.Days(db, directory, model, state, held, zone, baseline, limits)
         buckets = []
-        modes = {}
         others = _other_models(db, today - timedelta(days=days - 1), today, model, zone)
         for offset in reversed(range(days)):
             day = today-timedelta(days=offset)
             unread = []
-            rows = _dated(day_rows(db, day, model, directory, modes, zone, state, held, unread))
+            summary = report.read(day, unread=unread)
             buckets.append(dict(day=day.isoformat(), unreadableRecords=len(unread),
                                 otherModels=None if others is None else others[day],
-                                **summarize(rows, baseline, limits)))
+                                **summary))
     return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model, since=_since(state, model, zone),
                 thresholds=limits.model_dump(), days=buckets)
 
@@ -376,19 +316,19 @@ def queue_alerts(directory):
     if not (directory / decision_records.FILE).is_file():
         return   # nothing was decided yet, so no day waits here
     with decision_records.connection(directory) as db:
-        dirty = db.execute("select day,model from mes.drift_dirty limit 1").fetchone()
+        dirty = db.execute("select day,model from mes.drift_dirty order by rowid limit 1").fetchone()
         if not dirty:
             return
         manifest = json.loads((directory.parent / "project.json").read_text(encoding="utf-8"))
         project = dict(id=manifest["id"], task=manifest["task"], project_dir=str(directory.parent))
         state = model_state(project)
         from . import held_now
-        held = held_now.read(project, state)
-        db.execute("begin immediate")
         day, model = dirty
-        db.execute("delete from mes.drift_dirty where day=? and model=?", dirty)
         if model != routes.active_model(project,state):
+            db.execute("delete from mes.drift_dirty where day=? and model=?", dirty)
             return
+        version = db.execute("pragma mes.data_version").fetchone()
+        held = held_now.read(project, state, ledger=db)
         limits = Thresholds(**state.get("driftThresholds", {}))
         baseline = state["jobs"][model].get("driftBaseline")
         # Dirty keys identify UTC ledger partitions, including work queued before an upgrade.
@@ -396,12 +336,20 @@ def queue_alerts(directory):
         zone = server_zone()
         first = datetime.fromisoformat(day + "T00:00:00+00:00")
         last = first + timedelta(days=1) - timedelta(microseconds=1)
-        modes = {}
-        for local in sorted({first.astimezone(zone).date(), last.astimezone(zone).date()}):
-            rows = _dated(day_rows(db, local, model, directory, modes, zone, state, held))
-            if not any(row["time"].startswith(day) for row in rows):
+        report = drift_days.Days(db, directory, model, state, held, zone, baseline, limits)
+        summaries = [(local, report.read(local, day))
+                     for local in sorted({first.astimezone(zone).date(), last.astimezone(zone).date()})]
+        # Publish this reading even on a busy line. Another commit may have
+        # marked this same partition again. Requeue it atomically behind any
+        # other days, with drift_sent guarding against duplicate notices.
+        db.execute("begin immediate")
+        if not db.execute("delete from mes.drift_dirty where day=? and model=?", dirty).rowcount:
+            return
+        if version != db.execute("pragma mes.data_version").fetchone():
+            db.execute("insert into mes.drift_dirty(day,model) values(?,?)", dirty)
+        for local, summary in summaries:
+            if summary is None:
                 continue
-            summary = summarize(rows, baseline, limits)
             for alert in summary["alerts"]:
                 key = local.isoformat(), model, alert["metric"]
                 if db.execute("insert or ignore into mes.drift_sent values(?,?,?)", key).rowcount:

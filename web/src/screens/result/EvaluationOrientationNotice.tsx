@@ -1,12 +1,15 @@
 import {
   ApiError,
   useApi,
+  useProject,
   useReevaluate,
   type EvaluationFilesNotice as Files,
   type EvaluationOrientation,
 } from '../../api';
+import { useRoutingForecast } from '../../api/routingForecast';
 import { Button } from '../../components/Button';
 import { FormError } from '../../components/FormError';
+import { adviceOf } from '../../domain/resultUse';
 import { record as M } from '../../messages.record';
 import { stageText } from './ModelRecord';
 
@@ -57,6 +60,10 @@ export function EvaluationFilesNotice({
   reevaluate: boolean;
 }) {
   const open = facts.status !== 'noted' && !facts.reevaluatedAt;
+  const project = useProject(projectId).data;
+  const forecast = useRoutingForecast(projectId, modelId).data;
+  // 서버가 다시 평가를 권하면 첫 카드의 채운 단추가 그 일을 한다. 같은 단추를 두 번 두지 않는다.
+  const advised = !!project && adviceOf(project, forecast)?.step === 'evaluate';
   return (
     <div
       className={`${open ? 'warn' : 'small muted'} result-notice`}
@@ -64,14 +71,23 @@ export function EvaluationFilesNotice({
       data-testid="evaluation-files"
     >
       <p>{M.evaluationFiles(facts, true)}</p>
-      {open && reevaluate && facts.canReevaluate && (
+      {open && reevaluate && !advised && facts.canReevaluate && (
         <Reevaluate projectId={projectId} modelId={modelId} />
       )}
     </div>
   );
 }
 
-function Reevaluate({ projectId, modelId }: { projectId: string; modelId: string | null }) {
+/** filled: 서버가 다시 평가를 권한 카드의 채운 단추 */
+export function Reevaluate({
+  projectId,
+  modelId,
+  filled = false,
+}: {
+  projectId: string;
+  modelId: string | null;
+  filled?: boolean;
+}) {
   const api = useApi();
   const run = useReevaluate(projectId, modelId);
   if (!modelId || !api.evaluations) return null;
@@ -79,7 +95,8 @@ function Reevaluate({ projectId, modelId }: { projectId: string; modelId: string
     <>
       <div className="acts">
         <Button
-          size="sm"
+          size={filled ? 'big' : 'sm'}
+          variant={filled ? 'primary' : 'default'}
           disabled={run.isPending}
           aria-busy={run.isPending}
           onClick={() => run.mutate()}

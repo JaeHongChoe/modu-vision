@@ -48,6 +48,32 @@ test('검사 영역 보류 중에는 최소 불량 사진 수를 낮추는 저�
     },
     'PUT',
   );
+  // 낮추는 저장이 가는 사이에 검사 영역이 바뀌면 서버가 거절하고, 화면은 적은 값을 남긴 채 다시 작성하게 한다.
+  const draft = await page.context().newPage();
+  await draft.goto(`/p/${id}/operate`);
+  await draft.getByText('기준 변경').click();
+  await draft.getByLabel('최소 불량 사진 수').fill('59');
+  await draft.getByLabel('변경 사유').fill('이전 영역을 확인했습니다.');
+  let resume!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  await draft.route('**/pass-criterion', async (route) => {
+    await hold;
+    await route.continue();
+  });
+  const sending = draft.waitForRequest('**/pass-criterion');
+  const answered = draft.waitForResponse('**/pass-criterion');
+  await draft.getByRole('button', { name: '저장', exact: true }).click();
+  const relax = draft.getByRole('alertdialog');
+  await expect(relax.getByRole('button', { name: '확인하고 저장' })).toBeDisabled();
+  await relax.getByRole('textbox').fill('기준 완화');
+  await relax.getByRole('button', { name: '확인하고 저장' }).click();
+  expect((await sending).postDataJSON()).toMatchObject({
+    expectedRegionRevision: 0,
+    confirmation: '기준 완화',
+    minimumDefects: 59,
+  });
   await api(
     `/projects/${id}/inspection-region`,
     {
@@ -65,6 +91,20 @@ test('검사 영역 보류 중에는 최소 불량 사진 수를 낮추는 저�
     },
     'PUT',
   );
+  resume();
+  expect((await answered).status()).toBe(409);
+  await expect(
+    draft.getByText(/검사 영역이 바뀌어 입력한 내용을 저장할 수 없습니다/),
+  ).toBeVisible();
+  await expect(draft.locator('[aria-labelledby="op-status"]')).toContainText(
+    '현재 검사 영역으로 평가하기 전에는',
+  );
+  await expect(draft.getByLabel('최소 불량 사진 수')).toHaveValue('59');
+  await expect(draft.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
+  await draft.getByRole('button', { name: '입력을 지우고 다시 작성' }).click();
+  await expect(draft.getByLabel('최소 불량 사진 수')).toHaveValue('');
+  await expect(draft.getByLabel('최소 불량 사진 수')).toHaveAttribute('placeholder', '60');
+  await draft.close();
   const held = await api<Status>(`/projects/${id}/operations-status`);
   expect(held.passCriterion.regionHold).toBeTruthy();
   expect(held.passCriterion.minimumDefects).toBe(60);
@@ -97,6 +137,10 @@ test('검사 영역 보류 중에는 최소 불량 사진 수를 낮추는 저�
     .filter({ hasText: '지금은 최소 불량 사진 수를 낮출 수 없습니다.' });
   await expect(count).toBeEnabled();
   await expect(count).toHaveAttribute('placeholder', '60');
+  // 이전 영역에서 센 수는 현재 영역의 조건 옆에 놓지 않는다.
+  await expect(page.getByText(/학습 당시의 저장 평가는 현재 검사 영역/)).toBeVisible();
+  await expect(page.getByText(/저장 평가 · 비교한 불량 사진/)).toHaveCount(0);
+  await expect(page.getByText(/저장 평가 기준 충족/)).toHaveCount(0);
   await expect(page.getByText('담당자 예외로 합격시킬 수 없습니다.')).toBeVisible();
   // 사유를 먼저 적어, 저장을 막는 조건이 낮춘 수 하나만 남게 한다.
   await reason.fill('보류 중에 기준을 확인했습니다.');

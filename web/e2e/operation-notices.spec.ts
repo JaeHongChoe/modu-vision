@@ -182,17 +182,18 @@ for (const [width, height] of [
       await capture(page, 'late');
     });
 
-    test('일곱 줄은 한 화면에, 여덟 줄은 낮은 화면에서만 내부 스크롤', async ({ page }) => {
-      for (const n of [7, 8]) {
+    test('여덟 줄은 한 화면에, 열 줄은 낮은 화면에서만 내부 스크롤', async ({ page }) => {
+      for (const n of [8, 10]) {
         await open(
           page,
-          'line-pass-withdrawn,returned-inherited,field-recount' + (n === 8 ? ',pass-changes' : ''),
+          'line-pass-withdrawn,returned-inherited,field-recount,pass-changes' +
+            (n === 10 ? ',minimum-reset,miss-target-reset' : ''),
         );
         await expect(lines(page)).toHaveCount(n);
         await firstAction(page);
         await expect
           .poll(() => group(page).evaluate((el) => el.scrollHeight > el.clientHeight))
-          .toBe(n === 8 && width === 1366);
+          .toBe(n === 10 && width === 1366);
       }
     });
 

@@ -2700,11 +2700,11 @@ def status(root, *, project=None, model_entries=None, model_names=None, check_st
             buckets.append(dict(bucket="REVIEW", pending=1, n=n))
             blocked += n
         buckets = [entry for entry in buckets if entry["n"] > 0]
-        if blocked:
+        if blocked and project is not None:   # without it the question is whether the photos can be copied
+            blocked -= min(blocked, inspection_counts.source_waiting_count(db))
+        if blocked:   # (its two numbers are there only then: they too would say that an earlier decision waits)
             recipe["invalidatedReviewCount"] = inspection_counts.invalidated_review_count(db)
             recipe["modelInputReviewCount"] = inspection_counts.model_review_count(db)
-            if project is not None:   # without it the question is whether the photos can be copied
-                blocked -= min(blocked, inspection_counts.source_waiting_count(db))
         # The decisions log is append-only. Its last row can be found without scanning the photos
         # and changes even when a person confirms the automatic verdict and the totals stay equal.
         # A record that was closed as handled moves the same number without being a decision.
@@ -2934,7 +2934,8 @@ def _inspection_page(project, request, state, archive, modelId, limit, offset):
                 continue
             try:
                 if category == "deleted":
-                    summary = info["summary"]
+                    held = held_now.read(project, state) if held is None else held
+                    summary = release_answers.record(held.deleted_run(jid, info))
                     if not getattr(request.state, "tell_waiting", True) and summary.get("mode") != "sorting":
                         summary = {key: value for key, value in summary.items()
                                    if key not in ("secondChecks", "unconfirmedPassCount")}
@@ -3262,20 +3263,21 @@ def attach_second_checks(db, request, jid, items):
                        regionDecisions=decision_records.unanswered_regions(row.get("regionDecisions"), reader))
             row.pop("partCheck", None)    # there only when somebody stated it: an empty one would tell so
             row.pop("viaAssistant", None)
-        if plain := getattr(request.state, "plain_reader", None):
-            # Nor does the number of the photo's last action tell that there is one more (R195).
-            waits = [pid for pid, row in confirmed.items() if row.get("opinionHidden") and row["decision"] == "OK"]
-            reviews = state.get("reviewResults") if isinstance(state.get("reviewResults"), dict) else {}
-            for pid, number in review_claims.shown_revisions(db, state, jid, plain, waits).items() if waits else ():
-                row = confirmed[pid]
-                row["decisionRevision"] = number
-                if number >= 2 and not row.get("rejectOnly"):
-                    # As on the undecided photo with this number (``photo_view``, ``attach_undo_records``).
-                    returned = reviews.get(f"second/inspection/{jid}-{pid}/{number - 1}")
-                    differs = isinstance(returned, dict) and returned.get("action") == "disagree" or db.execute(
-                        "select 1 from decisions where pid=? and revision=? and event='disagreement' and decision is null",
-                        (pid, number)).fetchone()
-                    row["returnedForDisagreement" if differs else "undoneToRecheck"] = True
+    plain = getattr(request.state, "plain_reader", None)
+    if plain and stored_values.run_spec(db)["mode"] != "sorting":
+        # Nor does the number of the photo's last action tell that there is one more (R195).
+        shown_rows = {row["id"]: row for row in items}
+        reviews = state.get("reviewResults") if isinstance(state.get("reviewResults"), dict) else {}
+        for pid, number in review_claims.told_numbers(db, state, jid, plain, {pid: row.get("decision") for pid, row in shown_rows.items()}).items():
+            row = shown_rows[pid]
+            row["decisionRevision"] = number
+            if row.get("opinionHidden") and number >= 2 and not row.get("rejectOnly"):
+                # As on the undecided photo with this number (``photo_view``, ``attach_undo_records``).
+                returned = reviews.get(f"second/inspection/{jid}-{pid}/{number - 1}")
+                differs = isinstance(returned, dict) and returned.get("action") == "disagree" or db.execute(
+                    "select 1 from decisions where pid=? and revision=? and event='disagreement' and decision is null",
+                    (pid, number)).fetchone()
+                row["returnedForDisagreement" if differs else "undoneToRecheck"] = True
     ended = {row["id"]: row for row in items if row.get("saidPass")}
     for pid in decision_records.ended_unmatched(db, state, reader, {pid: row.get("returnedFor") for pid, row in ended.items()}):
         del ended[pid]["saidPass"]   # so it is after a comparison ended the pass; the model's own stays (``pass_stops.put``)
@@ -3488,12 +3490,10 @@ def inspection_results(
             if plain and spec["mode"] != "sorting":
                 # That somebody passed a photo is not told, so the photo is no news because of it.
                 state = getattr(request.state, "inspection_check_state", {})
-                passed = [row["id"] for row in listed if row["decision"] == "OK"]
-                if passed and (waits := review_claims.hidden_checks(db, state, jid, plain, passed)):
-                    changes = inspection_counts.changed_since(
-                        db, changedAfter, review_claims.shown_revisions(db, state, jid, plain, waits))
+                if numbers := review_claims.told_numbers(db, state, jid, plain, {row["id"]: row["decision"] for row in listed}):
+                    changes = inspection_counts.changed_since(db, changedAfter, numbers)
                     known = {pid for pid, in db.execute(f"SELECT id FROM photos WHERE id IN ({changes[0]})", changes[1])}
-                    listed = [row for row in listed if row["id"] not in waits or row["id"] in known]
+                    listed = [row for row in listed if row["id"] not in numbers or row["id"] in known]
             return dict(items=page(listed), nextCursor=rows[limit-1]["id"] if len(rows)>limit else None, total=None)
         # A withdrawn prediction must not leak through the machine filter or the order of the
         # photos. Keep the normal indexed query unchanged for unaffected runs.
@@ -4175,11 +4175,11 @@ def change_decision(request, project_id, jid, pid, decision, revision, expected_
         # A pass that waits for its second person is an ordinary re-check for somebody who is not told of it: every check
         # below is made on the photo as they are shown it (``current_verdicts``). A reject counts at once for everybody.
         plain = None if disagreement else getattr(request.state, "plain_reader", None)
-        unseen = plain and stood == "OK" and spec.get("mode") != "sorting" and bool(
-            review_claims.hidden_checks(db, state := store.metadata(project)[0], jid, plain, [pid]))
-        expected = current
+        numbers = review_claims.told_numbers(db, store.metadata(project)[0], jid, plain, {pid: stood}) if (
+            plain and spec.get("mode") != "sorting") else {}
+        expected, unseen = numbers.get(pid, current), stood == "OK" and pid in numbers
         if unseen:
-            previous, expected = None, review_claims.shown_revisions(db, state, jid, plain, [pid])[pid]
+            previous = None
         stale = (revision is None and current > 1) or (revision is not None and revision != expected)
         # An action nobody can read, on any row: only a reject can be stored (in a sorting inspection, which has none, a
         # new class). The unreadable action stays where it is, so no later press ever makes the photo a pass.

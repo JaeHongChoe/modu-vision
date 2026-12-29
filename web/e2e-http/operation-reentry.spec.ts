@@ -91,7 +91,7 @@ for (const line of [false, true]) {
     } else {
       // 자동 합격을 열지 않는 버전은 몇 개가 더 필요한지 말하지 않는다. 확인한 수는 남는다.
       await expect(status).toContainText('막은 불량 부품 0개');
-      await expect(status).toContainText(LOCKED);
+      await expect(page.locator('.op-criterion')).toContainText(LOCKED);
       await expect(status).not.toContainText(/97개|더 확인해야/);
     }
     await expect(status.getByRole('link', { name: '누적 근거 보기' })).toHaveAttribute(

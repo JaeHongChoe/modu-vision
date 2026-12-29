@@ -13,7 +13,7 @@ import { retainedProject } from './api/projectFile';
 import { RetryNotice } from './components/StateMessage';
 import { ToastProvider } from './components/Toast';
 import { keys, ReleaseProvider, useCanAdminister, useProject, type ProjectSummary } from './api';
-import { hasTrainedModel } from './domain/tasks';
+import { headerFacts, headerOf, keepHeader } from './lastProject';
 import { useNarrow } from './useNarrow';
 import { admin as adminMessages } from './messages.admin';
 import { BrandMark, ThemeIcon } from './components/icons';
@@ -75,17 +75,21 @@ function Shell() {
   const projectId = match?.params.projectId;
   const reading = useProject(projectId);
   const { data: project, isError: projectUnavailable } = reading;
+  // 프로젝트를 읽지 못해도 마지막으로 읽은 이름과 마친 단계는 머리글에 남긴다.
+  const person = user?.id ?? '';
+  const header = headerOf(person, projectId, reading);
+  useEffect(() => {
+    if (projectId && project?.id === projectId) keepHeader(person, projectId, headerFacts(project));
+  }, [person, projectId, project]);
   const current = stepFromPath(pathname);
   const [trainingLink, shareTrainingLink] = useState<TrainingLink>(null);
   const [dataReady, setDataReady] = useState(true);
   const currentTrainingLink = current === 'data' ? trainingLink : null;
   const running = project?.status === 'training';
-  // 프로젝트 설정에서는 단계를 선택하지 않고 돌아갈 길만 보인다.
+  // 프로젝트 설정, 검사 영역, 이름표 품질에서는 단계를 선택하지 않고 돌아갈 길만 보인다.
   // 고급 학습의 /train/advanced/settings는 학습 단계 안이므로 막대를 그린다.
   const projectSettings = /^\/p\/[^/]+\/(?:settings(?:\/region)?|label-quality)\/?$/.test(pathname);
-  const outsideJourney =
-    /\/label-quality\/?$/.test(pathname) ||
-    /^\/(admin|users|assistant|account|help)(\/|$)/.test(pathname);
+  const outsideJourney = /^\/(admin|users|assistant|account|help)(\/|$)/.test(pathname);
   // 처음에는 공급자를 연결한 뒤에만 도우미를 연다. 연결 전에는 관리의 도우미 설정에서 연결한다.
   const assistantStatus = useQuery({
     queryKey: ['assistant', 'status'],
@@ -103,9 +107,9 @@ function Shell() {
   }, [assistantOn, dock.open, attention]);
 
   // 붙어 있는 머리글의 높이를 CSS 변수로 둔다: 그 아래에 붙는 막대(운영의 묶음 줄)가 머리글에 가려지지 않게 한다.
-  const header = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLElement>(null);
   useEffect(() => {
-    const el = header.current;
+    const el = bar.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const set = () =>
       document.documentElement.style.setProperty(
@@ -129,13 +133,13 @@ function Shell() {
     };
   }, []);
 
-  const reached = new Set<JourneyStep>(['start', ...(project?.reached ?? [])]);
+  const reached = new Set<JourneyStep>(['start', ...(header?.reached ?? [])]);
   if (currentTrainingLink === 'blocked') reached.delete('train');
   else if (currentTrainingLink) reached.add('train');
-  const noTrain = !!project?.access && !project.access.actions.includes('operate');
+  const noTrain = header?.noTrain ?? false;
   if (noTrain) reached.delete('train');
   // 운영은 결과 확인까지 온 프로젝트에서 열린다. 운영 모델이 없으면 운영 현황이 다음 할 일을 알린다.
-  const noOperate = project?.task === 'enhancement';
+  const noOperate = header?.noOperate ?? false;
   if (reached.has('result') && !noOperate) reached.add('operate');
   const go = (step: JourneyStep) => {
     if (step === 'train' && currentTrainingLink) {
@@ -156,7 +160,7 @@ function Shell() {
   const client = useQueryClient();
   const shownName = !projectId
     ? ''
-    : ((project?.id === projectId ? project.name : undefined) ??
+    : (header?.name ??
       client.getQueryData<ProjectSummary[]>(keys.projects)?.find((item) => item.id === projectId)
         ?.name ??
       '');
@@ -166,7 +170,7 @@ function Shell() {
       <a className="sr" href="#main">
         {M.skipToMain}
       </a>
-      <header className="top" ref={header}>
+      <header className="top" ref={bar}>
         <div className="top-in">
           {/* 설정 입구는 프로젝트 이름 옆에 둔다. 도구 칸을 넓히지 않아 진행 단계가 가운데에 남는다. */}
           <div className="top-left">
@@ -217,9 +221,10 @@ function Shell() {
               reached={reached}
               trainingRunning={running}
               dataReady={current !== 'train' || dataReady}
-              photoCount={project?.photoCount}
-              trained={!!project && hasTrainedModel(project)}
+              photoCount={header?.photoCount}
+              trained={header?.trained ?? false}
               hasProject={projectId !== undefined}
+              unread={!header}
               noOperate={noOperate}
               noTrain={noTrain}
               onNavigate={go}
@@ -334,6 +339,7 @@ function Shell() {
           <AssistantDock
             open={dock.open}
             onClose={() => dock.setOpen(false)}
+            onStepAside={dock.stepAside}
             onAttention={onAttention}
             isAdmin={isAdmin}
           />

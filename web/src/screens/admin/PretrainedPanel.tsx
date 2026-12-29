@@ -187,7 +187,14 @@ function FileCard({
         <Pill {...pillTone(item)}>{M.state[item.state]}</Pill>
       </div>
       {!approved && <p className="small">{stateNote(item)}</p>}
-      {approved ? <Fold summary={M.factsTitle}>{facts}</Fold> : facts}
+      {approved ? (
+        <Fold summary={M.factsTitle}>
+          <p className="small">{stateNote(item)}</p>
+          {facts}
+        </Fold>
+      ) : (
+        facts
+      )}
       {actions.approved && (
         <p role="status" className="small form-ok">
           {isOptional(item)

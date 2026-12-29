@@ -4,6 +4,7 @@ import { StaticRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { Api, Project } from '../../api';
 import { ApiProvider } from '../../api/context';
+import { opened } from '../../api/release.fixture';
 import { keys } from '../../api/hooks';
 import { operation, overview as M } from '../../messages.operation';
 import { todayFigures as T } from '../../messages.sfAdmin';
@@ -32,6 +33,7 @@ const project = {
 function render({
   active = null as string | null,
   limit = '',
+  open = false,
   trainingHold = '',
   trial = 0,
   inspected = 0,
@@ -91,15 +93,16 @@ function render({
     read: inspected + trial,
   });
   const api = { site: {}, capabilities: {} } as unknown as Api;
-  return renderToStaticMarkup(
+  const page = (
     <ApiProvider api={api}>
       <QueryClientProvider client={cache}>
         <StaticRouter location="/p/p1/operate">
           <OperationOverview project={{ ...project, task: 'goodbad', activeModelId: active }} />
         </StaticRouter>
       </QueryClientProvider>
-    </ApiProvider>,
+    </ApiProvider>
   );
+  return renderToStaticMarkup(open ? opened(page) : page);
 }
 
 describe('운영 현황', () => {
@@ -124,10 +127,14 @@ describe('운영 현황', () => {
   it.each([
     ['no_field_gate', '기준을 정하려면 현재 양품 이름표로 다시 학습하십시오'],
     ['more_than_two_labels', '기준을 정하려면 ‘빠른 분류’로 다시 학습하십시오'],
-  ])('현황과 자동 합격 기준에서 현장 확인으로 풀리지 않는 사유를 알린다 (%s)', (limit, note) => {
-    const html = render({ active: 'm1', limit });
-    expect(html.split(note)).toHaveLength(3);
-  });
+  ])(
+    '현장 확인으로 풀리지 않는 사유는 현황이 한 번 알리고, 기준은 연 버전에서만 되풀이한다 (%s)',
+    (limit, note) => {
+      const html = render({ active: 'm1', limit });
+      expect(html.split(note)).toHaveLength(2);
+      expect(render({ active: 'm1', limit, open: true }).split(note)).toHaveLength(3);
+    },
+  );
 
   it('일부를 읽지 못한 라인 불합격은 결정 번호로 찾습니다', () => {
     const html = render({

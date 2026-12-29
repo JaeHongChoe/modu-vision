@@ -18,10 +18,12 @@ KINDS = {
     **dict.fromkeys(("job_id", "jobId"), JOB),
     "jid": RUN, "project_id": PROJECT, "kid": KEY, "item": ITEM,
 }
-# What the server needs to find the same record again. It names nothing that a person decides.
+# What the server needs to find the same record again, also a mark of a photo (``id``: the card names a mark by its class and
+# place, as the pages do). It names nothing that a person decides.
 TECHNICAL = frozenset({"revision", "revisions", "operationId", "photoVersion", "proposalId", "answerRegionIds", "selectionRevision",
-                       "policyRevision", "evidenceHash", "pid", "index", "undoRevision", "runId", "visibleMs", "activeMs"})
+                       "policyRevision", "decisionRevision", "decisionRevisions", "evidenceHash", "id", "pid", "index", "undoRevision", "runId", "visibleMs", "activeMs"})
 JOBS = {"training": "모델 학습", "search": "후보 학습", "import": "사진 가져오기", "prelabel": "사전 박스 만들기"}
+FEATURES = "특징 계산"
 
 
 def kind(tool, field):
@@ -62,7 +64,7 @@ def _jobs(state, ids):
         job = state["jobs"].get(ident)
         if job and (name := JOBS.get(job.get("kind"))):
             when = display_names.local_timestamp(job.get("created_at"), seconds=True)
-            names[ident] = f"{name} · {when} 시작" if when else name
+            names[ident] = f"{name} · {when} 접수" if when else name
     return names
 
 
@@ -143,4 +145,9 @@ def names(core, user, tool, args, target, people=()):
         project = core.state.context_registry.local_project(project_id, request)
         if store.is_v2_project(Path(project["project_dir"])):
             found.update(_in_project(project, wanted))
+    # The two cards that stop a job have read it. Its kind is the word that they already say, whichever ledger holds the job.
+    if tool == "cancel_embeddings":
+        found[JOB, args["jid"]] = FEATURES
+    elif tool == "cancel_job" and (job := target.get("job")):
+        found[JOB, args["job_id"]] = JOBS.get(job["kind"])
     return {key: name for key, name in found.items() if isinstance(name, str) and name.strip()}

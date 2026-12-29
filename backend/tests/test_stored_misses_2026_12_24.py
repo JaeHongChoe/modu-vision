@@ -235,6 +235,10 @@ def test_every_view_of_a_replayed_evaluation_keeps_the_misses(seeded):  # noqa: 
     of = {label: [key for key, photo in store.read_state(project)["photos"].items() if photo["label"] == label]
           for label in ("OK", "NG")}
     with store.transaction(project) as state:
+        for key in (*of["NG"][:3], *of["OK"]):   # the photos whose answers are stored are those of the test part
+            state["photos"][key]["split"] = "test"
+        for key in of["NG"][3:]:
+            state["photos"][key]["split"] = "train"
         state["activeModelId"] = MODEL
         state["jobs"][MODEL]["manifestDigest"] = model_manifests.freeze(project, state, {})
     store_results(project, (of["NG"][:3], "NG", "OK"), (of["OK"], "OK", "OK"))

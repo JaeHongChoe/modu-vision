@@ -194,6 +194,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         holdReason={evidence?.reason}
         headline={sorting ? headline : undefined}
         missed={decisionMissed(R, missedNow)}
+        summary={R.evaluationFacts || R.dense || R.detection ? undefined : headline}
         basis={basis}
         errorsLink={canShowErrors ? '#wrong-good' : undefined}
         boxLimit={R.dense?.next === 'boxLimit'}

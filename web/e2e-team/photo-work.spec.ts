@@ -151,8 +151,11 @@ test('분류의 첫 불량과 두 번째 양품을 첫 사람의 누락으로 �
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: '폴더 선택' }).click();
     await (await chooser).setFiles(writeFolder(work, 6));
-    await expect(normal(page)).toBeEnabled({ timeout: 60_000 });
-    await normal(page).selectOption('정상');
+    // 학습할 만큼 모이면 양품은 아래 띠에서 한 번 묻는다. 오른쪽 칸은 답한 뒤에 나온다.
+    const question = page.getByRole('group', { name: /^어느 이름표가 양품입니까/ });
+    await expect(question).toBeVisible({ timeout: 60_000 });
+    await expect(normal(page)).toHaveCount(0);
+    await question.getByRole('button', { name: /^정상 · / }).click();
     await expect(normal(page)).toHaveValue('정상');
     await expect(page.getByText('양품 이름표를 저장하고 있습니다.')).toHaveCount(0);
     await page.getByRole('button', { name: 'p0-1.png', exact: true }).click();
@@ -448,7 +451,8 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
     await expect(
       person.locator('.footbar').getByRole('button', { name: '학습 권한 필요' }),
     ).toBeDisabled();
-    await expect(person.locator('.lead').first()).not.toContainText('다음: 학습');
+    // 사진이 있는 화면에는 머리의 안내 문장이 없다. 화면 어디에서도 할 수 없는 학습을 권하지 않는다.
+    await expect(person.locator('#main')).not.toContainText('다음: 학습');
     await expect(person.locator('.footbar')).not.toContainText('학습할 수 있습니다.');
     // 라벨러는 맡기지 못하고, 남이 올린 사진은 제외하지 못한다
     await thumbs(person).first().click();

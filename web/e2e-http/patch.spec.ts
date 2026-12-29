@@ -70,6 +70,10 @@ test('분할의 실험용 패치 모델은 사전 학습 파일을 썼더라도 
   expect(saved.pretrainedWeights.used).toBe(true);
   expect(saved.pretrainedRequired).toBe(true);
   await page.goto('/');
+  // 처음에는 운영 중이거나 최근에 검사한 다섯 개만 보인다. 검사한 적이 없는 프로젝트는 이름으로 찾는다.
+  await expect(page.locator('.recent-row').first()).toBeVisible();
+  const search = page.getByRole('searchbox', { name: '이름으로 찾기' });
+  if (await search.count()) await search.fill('실험용 위치 확인');
   await expect(
     page.getByRole('button', { name: /^'실험용 위치 확인' 열기\./ }).first(),
   ).toHaveAccessibleName(/다음: 결과 확인 후 다시 학습/);

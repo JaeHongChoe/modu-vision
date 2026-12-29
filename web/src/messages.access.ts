@@ -77,7 +77,7 @@ export const settings = {
   singleLead: '이 프로젝트의 검사 기준, 이름표 품질과 검사 영역을 관리합니다.',
   teamLead: '이 프로젝트의 검사 기준, 접근 권한, 확인 규칙과 현장 연동을 관리합니다.',
   back: '오늘',
-  backToResult: '결과 확인으로 돌아가기',
+  backToResult: '결과 확인',
   backToResultAfterSave: '결과 확인으로 이동',
   saving: '저장 중…',
 
@@ -169,9 +169,11 @@ export const settings = {
         ? '이미 내린 판정 중 재검이 되는 합격은 없습니다. 켠 뒤에 내리는 합격은 모두 두 번째 확인을 기다립니다.'
         : [
             `지금 합격인 판정 ${r.ended}건이 재검이 됩니다.`,
-            // 기다리는 판정에는 다른 이유로 이미 재검인 것도 있다. 그래서 위의 수보다 클 수 있다.
+            // 기다리는 판정에는 다른 이유로 이미 재검인 것도 있을 수 있다. 그때만 위의 수보다 큰 까닭을 말한다.
             r.waiting > 0 &&
-              `한 사람이 합격으로 확정한 판정 ${r.waiting}건은 두 번째 확인을 기다리며, 이 수에는 이미 재검인 판정도 들어 있습니다.`,
+              `한 사람이 합격으로 확정한 판정 ${r.waiting}건은 두 번째 확인을 기다립니다.${
+                r.waiting > r.ended - r.fallen ? ' 이 수에는 이미 재검인 판정도 들어 있습니다.' : ''
+              }`,
             deletedInspection.beforeSwitch(r.ended, r.deleted ?? 0),
             r.fallen > 0 &&
               `모델의 합격 ${r.fallen}건은 한 사람만 확인한 불량이 자동 합격의 근거에서 빠져 재검이 됩니다.`,
@@ -343,7 +345,7 @@ export const settings = {
     title: '프로젝트 설정은 담당자가 바꿉니다',
     refresh: '내 권한 다시 확인',
     body: (role: string) =>
-      `이 프로젝트에서 내 역할은 ‘${role}’입니다. 프로젝트 소유자의 역할을 복구하려면 서버 관리자에게 요청하십시오. 그 밖의 구성원 역할은 프로젝트 담당자도 바꿀 수 있습니다.`,
+      `이 프로젝트에서 내 역할은 ‘${role}’입니다. 설정이나 역할을 바꾸려면 프로젝트 담당자나 서버 관리자에게 요청하십시오.`,
     back: '오늘로',
   },
 } as const;
@@ -515,6 +517,9 @@ export const limited = {
     verdict: '판정',
     open: '확인',
     openAria: (name: string) => `${name} 확인`,
+    /** 판정할 것이 남지 않은 사진: 여는 것뿐이다 */
+    view: '보기',
+    viewAria: (name: string) => `${name} 보기`,
     more: '더 보기',
     empty: '이 검사에는 사진이 없습니다.',
     claimed: '맡은 검사 사진',

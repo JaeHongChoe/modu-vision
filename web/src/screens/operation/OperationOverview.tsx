@@ -1,11 +1,12 @@
 import { PassNote } from '../../components/ReleaseNote';
 import { release } from '../../messages.release';
+import { unknownScaleMeaning } from '../../messages.seen';
 import { OperationalNotices } from './OperationalNotices';
 import { OperatingPill } from './FilesChangedNotice';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { trainingInProgress } from '../../domain/tasks';
-import { NormalLabelLink, PassSettings } from './PassSettings';
+import { forLater, NormalLabelLink, PassSettings } from './PassSettings';
 import {
   pretrainingBlocks,
   recordedPretraining,
@@ -18,6 +19,8 @@ import { FormError } from '../../components/FormError';
 import { useModelGate } from '../inspection/ModelGateNote';
 import { useLineQueue } from '../inspection/useLineQueue';
 import { useSecondQueue } from '../inspection/useSecondQueue';
+import { useReception } from '../inspection/useReception';
+import { receptionFailed } from '../../messages.inputState';
 import { recordsQuery } from '../../domain/trends';
 import { SharedReadCode } from '../sharedReadCode';
 import { Fragment, useCallback, useContext, useId, useRef, useSyncExternalStore } from 'react';
@@ -415,17 +418,13 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
         evidenceError={updates.error}
         checkCriterion={conflict ? checkCriterion : undefined}
         refreshEvidence={updates.isError ? () => void updates.refetch() : undefined}
+        noted={!!criterion && !forLater(project)}
       />
       {criterion}
       {activeId && (
         <>
           {!changed && !storageWarning(status.error) && (
-            <Inputs
-              project={project}
-              activeId={activeId}
-              partial={(uncertain ?? 0) > 0}
-              sources={status.data?.watches}
-            />
+            <Inputs project={project} activeId={activeId} partial={(uncertain ?? 0) > 0} />
           )}
           <Today project={project} uncertain={uncertain} />
           <TrendsSummary project={project} query={trends} />
@@ -1165,7 +1164,10 @@ function Status({
   checkCriterion,
   evidenceError,
   refreshEvidence,
+  noted,
 }: {
+  /** 바로 아래 자동 합격 기준 카드가 잠금 문장을 말한다 */
+  noted: boolean;
   project: Project;
   clock?: InputClock;
   activeId: string | null;
@@ -1201,6 +1203,8 @@ function Status({
     null;
   const limit = retrain ?? fallback;
   const e = project.passEvidence;
+  // 아래 자동 합격 기준 카드와 같은 규칙이다. 이미 있는 근거와 놓친 불량은 숨기지 않는다.
+  const sorts = project.classificationMode === 'sorting' || (!e && forLater(project));
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
   const reentry = own && e.reason === 'redesignation_confirmation_required';
@@ -1288,19 +1292,19 @@ function Status({
               {M.state.history}
             </Link>
           </dd>
-          {stopped && project.classificationMode !== 'sorting' && (
+          {stopped && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
                 <Pill tone={TONE.held}>{E.state.held}</Pill> {O.filesChanged.short}
-                <PassNote />
+                {!noted && <PassNote />}
               </dd>
             </>
           )}
           {!stopped &&
             !e &&
             activeId &&
-            project.classificationMode !== 'sorting' &&
+            !sorts &&
             (project.passState || project.task === 'goodbad' || project.task === 'kinds') && (
               <>
                 <dt>{M.state.autoPass}</dt>
@@ -1329,11 +1333,11 @@ function Status({
                       {inputs.isLoading ? M.loading : M.state.notMeasured}
                     </span>
                   )}
-                  <PassNote />
+                  {!noted && <PassNote />}
                 </dd>
               </>
             )}
-          {!stopped && e && project.classificationMode !== 'sorting' && (
+          {!stopped && e && !sorts && (
             <>
               <dt>{M.state.autoPass}</dt>
               <dd>
@@ -1424,7 +1428,7 @@ function Status({
                 ) : (
                   <span className="muted">{M.state.otherModel}</span>
                 )}
-                {!inputs.isError && <PassNote />}
+                {!inputs.isError && !noted && <PassNote />}
               </dd>
               {inputs.isSuccess &&
                 field &&
@@ -1454,12 +1458,10 @@ function Inputs({
   project,
   activeId,
   partial,
-  sources,
 }: {
   project: Project;
   activeId: string;
   partial: boolean;
-  sources: OperationsStatus['watches'] | undefined;
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
@@ -1468,6 +1470,7 @@ function Inputs({
   const navigate = useNavigate();
   const manage = project.access?.actions.includes('manage') ?? true;
   const watches = (runs.data ?? []).filter(watching);
+  const reception = useReception(project.id, watches);
   const last = (runId: string) => {
     if (today.isError) return M.inputs.unknown;
     if (!today.data) return today.isLoading ? M.inputs.loading : null;
@@ -1510,9 +1513,7 @@ function Inputs({
             const waiting = unprocessedCount(r);
             const interrupted = isInterruptedWatch(r);
             const markers = markerWait(r);
-            const silent =
-              r.state === 'running' &&
-              !!sources?.find((source) => source.id === r.id)?.inputStopped;
+            const arriving = r.state === 'running' ? reception.of(r.id) : null;
             const label = `${M.inputs.watch} · ${r.watch?.folder ?? formatRunName(r.createdAt, r.id)}`;
             return (
               <li key={r.id}>
@@ -1522,14 +1523,14 @@ function Inputs({
                     tone={
                       interrupted
                         ? 'bad'
-                        : r.state === 'running' && !waitsToStore(r) && !silent
+                        : arriving === 'receiving' && !waitsToStore(r)
                           ? 'ok'
                           : 'warn'
                     }
                   >
-                    {waitsToStore(r)
-                      ? runStateText(r)
-                      : (M.inputs.watchState[silent ? 'silent' : r.state] ?? r.state)}
+                    {arriving
+                      ? runStateText(r, arriving)
+                      : (M.inputs.watchState[r.state] ?? r.state)}
                   </Pill>
                   {r.modelId !== activeId && <Pill tone="warn">{M.inputs.otherModel}</Pill>}
                 </span>
@@ -1560,6 +1561,14 @@ function Inputs({
             );
           })}
         </ul>
+      )}
+      {reception.error && (
+        <ReadFailure
+          error={reception.error}
+          message={receptionFailed}
+          onRetry={reception.retry}
+          projectId={project.id}
+        />
       )}
       {runs.isSuccess && watches.length > 0 && <p className="small muted">{M.inputs.watchNote}</p>}
       {lineShown && (
@@ -1759,6 +1768,7 @@ function TodayFigures({
           {unknownScale > 0 && (
             <p>
               {M.today.unknownScale} {n(unknownScale)}
+              <span className="muted"> · {unknownScaleMeaning}</span>
             </p>
           )}
         </div>

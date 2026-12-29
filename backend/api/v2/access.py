@@ -115,8 +115,10 @@ def enforce(request: Request):
             request.state.blind_reader = blind
             if route_name in {"create_inspection_report", "create_model_report", "create_evaluation_sheet_report", "download_report"}:
                 # No report with rows left out is issued: a manager who holds a second check decides or releases it first.
-                from .decision_records import require_unmasked_document
-                require_unmasked_document(project, state, blind)
+                # Whoever may be the second person is asked by the report itself, by its photos (``report_access``).
+                if not plain:
+                    from .decision_records import require_unmasked_document
+                    require_unmasked_document(project, state, blind)
             elif assigned in ("manager", "admin"):
                 # A manager who holds a second check gives their own opinion first.
                 if route_name in ("review_region", "settle_inspection") and str(params.get("pid")).isdecimal():

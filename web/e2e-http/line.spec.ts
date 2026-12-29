@@ -108,6 +108,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     const source = page.getByLabel('서버에 등록된 입력 폴더');
     const copy = page.getByLabel('판정한 사진을 복사할 폴더');
     await source.selectOption('교대');
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await copy.selectOption('교대');
     await page.getByLabel('안정화 대기 시간(초)').fill('7');
     const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
@@ -132,6 +133,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     await page.getByRole('alertdialog').getByRole('button', { name: '중지', exact: true }).click();
     await expect(page.getByText(/접수한 사진이 없어 판정 결과가 없습니다/)).toBeVisible();
     await expect(page.getByText(/처리한 사진이 없어 CSV에 열 이름만/)).toBeVisible();
+    await page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' }).click();
     await expect(page.getByText('처리한 사진이 없어 복사할 수 없습니다.')).toBeVisible();
     await expect(page.getByRole('button', { name: '복사', exact: true })).toHaveCount(0);
     await expect(page.getByLabel('판정별 복사 폴더')).toHaveCount(0);
@@ -161,7 +163,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   // 사진이 들어오는 대로 판정한다
   arrive(['cam-0.png', 'cam-1.png', 'cam-2.png', 'cam-3.png', 'cam-4.png', 'cam-5.png'], 100);
   const panel = page.locator('.watch-panel');
-  const processed = panel.locator('.run-counts > div').first().locator('b');
+  const processed = panel.locator('.watch-counts > div').first().locator('b');
   await expect
     .poll(async () => Number(await processed.textContent()), { timeout: 120_000 })
     .toBe(6);

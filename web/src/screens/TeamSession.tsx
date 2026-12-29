@@ -584,7 +584,8 @@ const ssoInformational = (code: string) =>
 
 export function AccountHeader() {
   const user = useContext(Context);
-  const person = usePersonName();
+  // 본인이 어느 계정으로 로그인했는지는 표시 이름만으로 알 수 없다.
+  const person = usePersonName(true);
   const people = useContext(People);
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
@@ -694,7 +695,7 @@ export function AccountHeader() {
         {/* 이 계정의 모든 세션을 끝낸다 (잃어버린 기기, 공용 PC). 다시 로그인하면 되므로 확인 상자는 두지 않는다. */}
         <button
           type="button"
-          className="btn ghost"
+          className="btn"
           aria-disabled={!!pending}
           aria-busy={pending === 'everywhere'}
           title={M.logoutEverywhereNote}
@@ -928,6 +929,7 @@ export function UsersScreen() {
           )}
           {directory.isError && !message?.review && (
             <ReadFailure
+              block={!storageWarning(directory.error)}
               standalone
               error={directory.error}
               message={U.failed}

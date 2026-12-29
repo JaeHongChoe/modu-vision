@@ -57,9 +57,16 @@ fieldset:not([class]) {
   padding: var(--s-3) var(--s-4) var(--s-4);
   min-width: 0;
 }
+/* 묶음의 이름은 그 내용과 같은 왼쪽 끝에서 시작한다. */
 legend {
-  padding: 0 var(--s-2);
+  padding: 0;
   font-weight: 600;
+}
+/* 테두리가 있는 묶음은 이름 양옆의 선을 비우고, 비운 만큼 왼쪽으로 당겨 같은 끝에 맞춘다. */
+fieldset:not([class]) > legend,
+.exchange-empty > legend {
+  padding: 0 var(--s-2);
+  margin-left: calc(-1 * var(--s-2));
 }
 h1:focus {
   outline: none;

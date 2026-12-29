@@ -29,7 +29,16 @@ for (const [width, height] of [
       const line = page.locator(`[data-model-use="${code}"]`);
       await page.goto(`/p/${id}/operate/model`);
       const table = page.getByRole('table', { name: '완료한 모델' });
-      await expect(table).toContainText(use.sentence);
+      // 상태는 한 낱말이고, 까닭은 그 도움말과 한 번 누른 자리(평가·설정 보기)에 서버의 문장 그대로 있다
+      await expect(table.getByText(use.name, { exact: true })).toHaveAttribute(
+        'title',
+        use.sentence,
+      );
+      await table.getByRole('button', { name: '평가·설정 보기' }).click();
+      await expect(line).toBeVisible();
+      await expect(line).toContainText(use.sentence);
+      await capture('list-open');
+      await page.getByRole('button', { name: '평가·설정 접기' }).click();
       await table.scrollIntoViewIfNeeded();
       await capture('list');
       await table.getByRole('button', { name: '운영 모델로 지정…' }).click();
@@ -64,6 +73,16 @@ for (const [width, height] of [
       // 놓친 불량은 화면 어디에서나 서버의 한 수이고, 표의 줄은 그 분모와 맞는다
       expect(use.missUpper95).not.toBeNull();
       await expect(strip.getByTestId('miss-bound')).toContainText(`최대 ${use.missUpper95}%`);
+      // 상한은 센 수와 함께, 표의 제목은 서버가 센 묶음과 함께 보인다
+      expect(use.missUnits).toBeGreaterThan(0);
+      await expect(strip.getByTestId('miss-bound')).toContainText(
+        use.missUnits === use.defects
+          ? `불량 ${use.missUnits}장 기준`
+          : `독립 불량 ${use.missUnits}건 기준`,
+      );
+      await expect(strip.locator('caption')).toContainText(
+        `${use.split === 'val' ? '검증' : '시험'} 사진 ${use.total}장`,
+      );
       const defects = await strip.locator('[data-row="defect"] td').allInnerTexts();
       expect(defects.map((t) => Number.parseInt(t, 10)).reduce((a, b) => a + b)).toBe(use.defects);
       expect(Number.parseInt(defects[0]!, 10)).toBe(use.missed);

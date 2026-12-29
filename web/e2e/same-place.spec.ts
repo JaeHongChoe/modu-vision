@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openDecidedElsewhere } from './confirm';
 import { lowWindow as LW } from '../src/messages.lowwindow';
 import { openFaultApp } from './fault-app';
 
@@ -28,11 +29,11 @@ async function startRun(page: Page, query: string, mixed = false) {
     });
   } else await page.goto(path);
   const helper = page.locator('.assistant-toggle[aria-expanded="true"]');
-  // 좁은 창에서는 화면이 자리를 잡는 동안 도우미가 겹치거나 단추가 움직여 누름이 빗나갈 수 있다
-  await expect(async () => {
-    if (await helper.count()) await helper.click({ timeout: 2_000 });
-    await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true, timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
+  if (await helper.count()) await helper.click();
+  const folder = page.getByRole('radio', { name: '서버 폴더' });
+  // 좁은 창에서는 아래에 붙은 시작 막대가 이 선택을 가린다: 사람처럼 스크롤해 보이게 한 뒤 고른다
+  await folder.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await folder.check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후)/ }).waitFor();
@@ -378,10 +379,7 @@ async function openSettlement(page: Page) {
     .evaluate((photo) => photo.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await ready(page);
   await page.keyboard.press('Escape');
-  await page
-    .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-    .getByRole('button')
-    .click();
+  await openDecidedElsewhere(page);
   const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
   await record.click();
   // 두 번째 누름은 이 사진이 0.4초 보인 뒤에 받는다
@@ -693,3 +691,25 @@ for (const [width, height] of [
     await expect(card).toHaveCount(0);
     await expect(dock).toContainText('두 작업을 마쳤습니다.');
   });
+
+test('저장하지 못한 판정이 있는 목록을 열자마자 누른 ‘확인’도 그 사진을 연다', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await startRun(page, ',stale-policy');
+  const p = parts(page);
+  await page.getByLabel('처리 불가 사유').fill('파일 손상');
+  await p.close.click();
+  await expect(page.locator('.unsaved-decisions')).toContainText('저장되지 않은 판정이 1장');
+  // 목록이 그려진 바로 그때 누른다: 목록과 함께 놓인 안내 줄은 아무것도 움직이지 않았다
+  await page.evaluate(() => {
+    const press = () => {
+      const row = document.querySelector('table.run-table [data-inspection-row="10"] .row-open');
+      if (!row) return void requestAnimationFrame(press);
+      const at = { bubbles: true, cancelable: true, detail: 1 };
+      row.dispatchEvent(new PointerEvent('pointerdown', at));
+      row.dispatchEvent(new MouseEvent('click', at));
+    };
+    press();
+  });
+  await page.keyboard.press('Escape');
+  await expect(p.heading).toHaveText('No. 10');
+});

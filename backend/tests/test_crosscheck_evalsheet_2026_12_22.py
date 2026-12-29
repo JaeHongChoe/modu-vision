@@ -413,8 +413,10 @@ def test_a_second_person_reads_every_figure_and_gets_no_document(team):  # noqa:
         return [(answer.status_code, answer.json()) for answer in (api.get(base + path) for path in paths)]
 
     for path, (status, body) in zip(documents, answers(documents)):
-        assert (status, body["code"]) == (403, "blind_second_check"), path
-    assert api.post(base + missing + "/reports", headers=member).json()["code"] == "blind_second_check"
+        assert (status, body["code"]) == (404, "not_found"), path   # no such report, whatever waits
+    assert api.post(base + missing + "/reports", headers=member).json()["code"] == "not_found"
+    refused = api.post(base + "/models/model/reports", headers=member)
+    assert (refused.status_code, refused.json()["code"]) == (403, "report_photos_open"), refused.text
     read = answers(figures)
     assert [status for status, _ in read] == [200, 409, 404]  # no operating model yet, no such sheet; never a refusal
     assert read[0][1].pop("canManage") is False

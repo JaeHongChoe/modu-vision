@@ -885,7 +885,8 @@ def _standing(db, pixels, name, *, trial, sorting, fingerprint, own, deleted, ex
         # A settled reject is named before one that waits for its second person.
         final = [r for r in rejects if not r.get("waiting")]
         chosen = max(final or rejects or disputed, key=lambda r: r["seq"]) if rejects or disputed else latest
-        return dict(kind="conflict", row=chosen, decision=chosen["decision"], waiting=bool(chosen.get("waiting")))
+        return dict(kind="conflict", row=chosen, decision=chosen["decision"], waiting=bool(chosen.get("waiting")),
+                    onlyWaits=not rejects and all(row.get("waiting") for row in disputed))   # nobody said anything against it
     result = dict(kind=None, row=None, decision=None)
     if said:
         exact = [r for r in relevant if peer(r) and fingerprint and r["fingerprint"] == fingerprint]

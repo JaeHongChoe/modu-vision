@@ -9,7 +9,9 @@ import { limited as L } from '../../messages.access';
 import { lifecycle } from '../../messages.lifecycle';
 import { runStart as RS } from '../../messages.review';
 import { RunStatus } from './RunStatus';
-import { useSilentInputs } from './useSilentInputs';
+import { ReadFailure } from '../StorageReadNotice';
+import { receptionFailed } from '../../messages.inputState';
+import { useReception } from './useReception';
 
 const count = (n: number | undefined) => (n ?? 0).toLocaleString('ko-KR');
 
@@ -26,12 +28,17 @@ export function RunsTable({
   /** 삭제가 끝나지 않은 검사의 파일 정리를 이어서 할 수 있는 사람 */
   manage?: boolean;
 }) {
-  const silent = useSilentInputs(
-    projectId,
-    runs.some((r) => r.watch && r.state === 'running'),
-  );
+  const reception = useReception(projectId, runs);
   return (
     <div className="table-scroll">
+      {reception.error && (
+        <ReadFailure
+          error={reception.error}
+          message={receptionFailed}
+          onRetry={reception.retry}
+          projectId={projectId}
+        />
+      )}
       <table className="data-table inspector-runs" aria-label={M.runsTitle}>
         <thead>
           <tr>
@@ -78,7 +85,7 @@ export function RunsTable({
                 </th>
                 <td>{runSource(r) || '—'}</td>
                 <td>
-                  <RunStatus run={r} silent={silent.has(r.id)} />{' '}
+                  <RunStatus run={r} reception={reception.of(r.id)} />{' '}
                   {r.deletedAt ? (
                     <Pill tone="bad">{M.deletedTag}</Pill>
                   ) : r.archivedAt ? (

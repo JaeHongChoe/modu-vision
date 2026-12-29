@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -34,6 +36,9 @@ const use: ModelUse = {
     goodRejected: 0,
   },
   missUpper95: 74.9,
+  missUnits: 9,
+  split: 'test',
+  total: 51,
   short: [],
   shortLabel: null,
   step: 'misses',
@@ -68,7 +73,13 @@ function show(
   return renderToStaticMarkup(
     <MemoryRouter>
       <ApiProvider
-        api={{ capabilities: { inspection: true }, evaluationSheets: {} } as unknown as Api}
+        api={
+          {
+            capabilities: { inspection: true },
+            evaluationSheets: {},
+            evaluations: {},
+          } as unknown as Api
+        }
       >
         <QueryClientProvider client={client}>
           <DecisionStrip
@@ -90,7 +101,7 @@ const row = (html: string, name: string) =>
     ...html
       .split(`data-row="${name}"`)[1]!
       .split('</tr>')[0]!
-      .matchAll(/<td class="num[^"]*">(\d+)/g),
+      .matchAll(/<td class="num[^"]*"><span class="use-num">(\d+)/g),
   ].map((m) => Number(m[1]));
 
 describe('결과 화면의 첫 카드', () => {
@@ -106,10 +117,33 @@ describe('결과 화면의 첫 카드', () => {
     expect(html).not.toContain('31.3');
   });
 
+  it('낱말이 붙은 칸과 붙지 않은 칸의 수가 같은 자리에 있다', () => {
+    const cells = show({}).match(/<td class="num[^"]*">.*?<\/td>/gs)!;
+    expect(cells).toHaveLength(6);
+    // 수가 든 자리는 모든 칸에서 같고, 낱말은 그 안에서 수의 왼쪽에 놓인다 (result.css의 .use-num)
+    for (const cell of cells) expect(cell).toMatch(/><span class="use-num">\d+/);
+    const css = readFileSync(resolve(import.meta.dirname, '../../styles/result.css'), 'utf8');
+    expect(css.match(/\.use-num \{[^}]*\}/)?.[0]).toContain('row-reverse');
+  });
+
   it('칸을 다 알지 못하면 표를 만들지 않고, 이전 답의 문장은 그대로 쓴다', () => {
     const html = show({ cells: null, missUpper95: null, bound: '놓칠 수 있는 비율 74.9% 이하' });
     expect(html).not.toContain('<table');
     expect(html).toContain('놓칠 수 있는 비율 74.9% 이하');
+  });
+
+  it('표의 제목은 서버가 센 묶음과 장수를 따르고, 묶음을 모르면 다른 묶음의 이름을 붙이지 않는다', () => {
+    const caption = (html: string) => html.match(/<caption.*?<\/caption>/s)![0];
+    expect(caption(show({}))).toContain('시험 사진 51장');
+    expect(caption(show({ split: 'val', total: 15 }))).toContain('검증 사진 15장');
+    expect(caption(show({ split: 'val', total: 15 }))).not.toContain('51장');
+    expect(caption(show({ split: undefined, total: undefined }))).not.toMatch(/(시험|검증) 사진/);
+  });
+
+  it('상한은 무엇으로 세었는지와 함께만 보인다', () => {
+    expect(show({})).toContain('불량 9장 기준');
+    expect(show({ missUnits: 5, missUpper95: 45.1 })).toContain('독립 불량 5건 기준');
+    expect(show({ missUnits: null })).not.toContain('74.9%');
   });
 
   it('합격 기준이 없는 모델의 첫 칸은 합격 후보가 아니다', () => {
@@ -126,12 +160,27 @@ describe('결과 화면의 첫 카드', () => {
     [{ code: 'too_few', step: 'photos', short: ['good', 'defect'] }, '사진 추가'],
     [{ code: 'not_usable', step: 'photos', shortLabel: '긁힘' }, '‘긁힘’ 사진 추가'],
     [{ code: 'not_usable', step: 'settings' }, '학습 설정 열기'],
+    [{ code: 'misses', step: 'settings' }, '학습 설정 열기'],
+    [{ code: 'usable', missed: 0, step: 'photos', shortLabel: '긁힘' }, '‘긁힘’ 사진 추가'],
+    [{ code: 'usable', missed: 0, step: 'advanced' }, '고급 학습으로 다시 학습'],
+    [{ code: 'too_few', name: '평가 미측정', step: 'records' }, '평가 기록 확인'],
+    [{ code: 'too_few', name: '평가 미측정', step: 'evaluate' }, '현재 기준으로 다시 평가'],
   ] as [Partial<ModelUse>, string][])(
     '채운 단추는 하나이고 모자란 것에 맞는다: %j',
     (change, label) => {
       expect(primaries(show(change))).toEqual([label]);
     },
   );
+
+  it('화면이 모르는 걸음이나 판단에는 채운 단추가 없고 서버의 문장을 그대로 보인다', () => {
+    const step = { step: 'later' } as unknown as Partial<ModelUse>;
+    expect(primaries(show(step))).toEqual([]);
+    const code = { code: 'later', step: null, sentence: '서버가 새로 정한 판단입니다.' };
+    const html = show(code as unknown as Partial<ModelUse>);
+    expect(primaries(html)).toEqual([]);
+    expect(html).toContain('서버가 새로 정한 판단입니다.');
+    expect(html).not.toContain('놓친 사진이 없습니다');
+  });
 
   it('검사에 쓰지 말라는 모델에는 검사 단추가 없고, 학습할 수 없는 사람에게는 할 일을 시키지 않는다', () => {
     const change: Partial<ModelUse> = {

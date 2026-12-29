@@ -2,7 +2,7 @@ import { captureLabelPage } from './label-page';
 import { resultInspection } from './result-actions';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { designate } from './designate';
-import { confirmKey } from './confirm';
+import { confirmKey, openDecidedElsewhere } from './confirm';
 
 /** 한 장씩 확인에서 점수가 없는 사진(처리 실패, 몇 장인지는 처리 시점에 따라 다르다)을 지나 목표 번호까지 넘긴다 */
 async function stepTo(page: Page, heading: Locator, no: string) {
@@ -185,7 +185,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     const other = page.locator('table.run-table tbody tr', {
       hasText: '불합격으로 확정 · 다른 사용자',
     });
-    await other.getByRole('button').click();
+    await openDecidedElsewhere(page);
     // 단추와 안내가 되돌리기가 아니라 다른 의견의 기록이라고 말한다.
     const record = review.getByRole('button', { name: '다른 의견으로 기록', exact: true });
     await expect(record).toBeVisible();
@@ -216,10 +216,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await review.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
     await review.getByRole('button', { name: '불합격으로 마감' }).click();
     await page.keyboard.press('Escape');
-    await page
-      .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-      .getByRole('button')
-      .click();
+    await openDecidedElsewhere(page);
     const record = review.getByRole('button', { name: '다른 의견으로 기록', exact: true });
     await record.click();
     await record.click();
@@ -237,7 +234,8 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(settle.locator('.decide-armed')).toContainText(
       '불합격 의견 1건이 있는 이 사진을 합격으로 정리합니다.',
     );
-    await expect(settle.locator('.decide-armed')).toBeInViewport({ ratio: 1 });
+    // 이 칸은 안에서 끝까지 굴러 한 픽셀 단위로 멈추므로, 맨 아래 줄은 반 픽셀까지 모자랄 수 있다.
+    await expect(settle.locator('.decide-armed')).toBeInViewport({ ratio: 0.99 });
     const again = settle.getByRole('button', { name: '한 번 더 누르면 합격으로 정리' });
     await again.click();
     await expect(
@@ -280,10 +278,10 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     const table = page.getByRole('table', { name: '완료한 모델' });
     await expect(table.getByText('후보', { exact: true })).toHaveCount(2);
     await expect(table.getByText(/^(검증|시험) 사진 \d+장으로 평가$/).first()).toBeVisible();
-    // 놓친 불량, 과검출, 재검은 분모와 함께 숫자 칸에 있다
+    // 불량과 양품의 장수를 받지 않은 모델은 놓친 불량과 과검출에 분모를 붙이지 않는다
     await expect(table.locator('tr.in-use, tbody tr').first().locator('td.num')).toHaveText([
-      /^\d+ \/ \d+장$/,
-      /^\d+ \/ \d+장$/,
+      /^\d+장$/,
+      /^\d+장$/,
       /^\d+ \/ \d+장$/,
     ]);
     // 가장 최근 학습은 후보가 아니라 직접 학습한 모델이다

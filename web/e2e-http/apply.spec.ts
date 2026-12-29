@@ -258,13 +258,13 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await expect(page).toHaveURL(/\/train$/);
   const setup = page
     .locator('details.adv')
-    .filter({ hasText: '사진을 나누는 비율은 첫 학습 전에만' });
+    .filter({ hasText: '학습·검증·시험 비율은 첫 학습 전에만 정할 수 있습니다' });
   await expect(setup.locator('summary')).toBeVisible();
   await setup.locator('summary').click();
   await setup.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
-  await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  await page.locator('.page-over').getByRole('link', { name: '학습', exact: true }).click();
   // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
   await expect(page).toHaveURL(/\/train$/);
   await confirmScratchStart(page);
@@ -1212,7 +1212,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   await shot(page, 'inspect-5-stopped');
   await openFolds(page);
   const omitted = (stopped.total - stopped.processed).toLocaleString('ko-KR');
-  await expect(page.locator('.outputs')).toContainText(`미처리 ${omitted}장`);
+  await expect(page.locator('.run-files')).toContainText(`미처리 ${omitted}장`);
   const [partialCsv] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),

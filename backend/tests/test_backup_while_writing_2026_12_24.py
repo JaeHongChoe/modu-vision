@@ -61,6 +61,7 @@ THROUGH_SQLITE = (
     "projects/dataset_index.sqlite3",
     "projects/{classification}/v2/catalog.sqlite",
     "projects/{classification}/v2/upload-receipts.sqlite",
+    "projects/{classification}/v2/drift-watch.sqlite",
     "projects/{detection}/v2/label-drafts.sqlite",
     "projects/{text_reading}/v2/reading-drafts.sqlite",
     "state/jobs/ledger.sqlite3",
@@ -145,7 +146,7 @@ def run_installation(work):
 def opener(data, folders, place):
     """The product's own way to a store: a context manager that yields a connection and commits at its end."""
     from backend.api.routes_project import _load_project_unfenced
-    from backend.api.v2 import (decision_records, inspection_folders, label_drafts, line_keys, photo_pages, receiving,
+    from backend.api.v2 import (decision_records, drift_gate, inspection_folders, label_drafts, line_keys, photo_pages, receiving,
                                 region_drafts, store)
     from backend.assistant.runtime import Runtime
     from backend.contracts.context import ContextRegistry
@@ -197,6 +198,8 @@ def opener(data, folders, place):
             lambda: lambda item=project("classification"): photo_pages.connection(item),
         "projects/{classification}/v2/upload-receipts.sqlite":
             lambda: lambda item=project("classification"): receiving.receipts(item),
+        "projects/{classification}/v2/drift-watch.sqlite":
+            lambda: lambda directory=store.v2_dir(project("classification")): drift_gate._write(directory),
         "projects/{detection}/v2/label-drafts.sqlite": lambda: lambda item=project("detection"): label_drafts.drafts_db(item),
         "projects/{text_reading}/v2/reading-drafts.sqlite": lambda: reading_drafts,
         "state/jobs/ledger.sqlite3": lambda: JobStore(path)._tx,

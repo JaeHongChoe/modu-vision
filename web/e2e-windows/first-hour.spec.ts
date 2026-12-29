@@ -164,7 +164,7 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
     await test.step('사진 목록: 제안한 양품 이름표를 사람이 확인하고 사진을 본다', async () => {
       const normal = page.getByLabel('양품 이름표', { exact: true });
       await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
-      await expect(normal).toHaveValue('');
+      await expect(normal).toHaveCount(0);
       expect((await ask(page, '/projects/' + id)).value.normalLabel).toBeNull();
       await answerNormal(page, '정상');
       await expect(normal).toHaveValue('정상');
@@ -185,6 +185,8 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       console.time('학습 결과 표시');
       await page.getByRole('button', { name: '학습 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/result$/, { timeout: 1_200_000 });
+      // 맞힌 장수는 접힌 `평가 상세 수치`에 있다
+      await page.locator('.result-figures > summary').click();
       await expect(page.locator('.score')).toBeVisible();
       console.timeEnd('학습 결과 표시');
       await resultInspection(page);

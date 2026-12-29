@@ -3,15 +3,14 @@ import type { CutoffRemedy } from './api/passEvidence';
 import { neverOpens } from './domain/nextStep';
 import { regionHold } from './messages.region';
 import { formatUnix } from './domain/format';
-import { num } from './domain/num';
 import { labelRequired } from './messages.evalcharts';
 import { release } from './messages.release';
 import { classReview, rotatedPassNotOffered, routing } from './messages.routing';
 
 /**
- * 자동 합격의 근거와 그 결과(사람 확인), 목표 미검률 설정. 어조는 합니다체.
+ * 자동 합격의 근거와 그 결과(사람 확인), 놓친 불량 비율 목표 설정. 어조는 합니다체.
  * 용어(messages.ts 머리의 용어집과 같다): 자동 합격(사람 확인 없이 합격으로 판정), 재검(사람에게 보낸 사진, 목록은 재검 목록),
- * 놓친 불량(작업 화면의 말. 담당자 설정에서만 "목표 미검률"), 따로 확인한 불량(학습과 독립인 검증 불량).
+ * 놓친 불량(작업 화면의 말. 담당자 설정에서만 "놓친 불량 비율 목표"), 따로 확인한 불량(학습과 독립인 검증 불량).
  * 상한은 검증으로 계산한 값이다. "보증", "확실히" 같은 말로 쓰지 않는다.
  */
 
@@ -46,6 +45,9 @@ export const evidence = {
   summary: {
     held: {
       ...regionHold,
+      get inspection_region_hidden() {
+        return regionHold.inspection_region_hidden;
+      },
       automatic_pass_not_offered: release.automaticPass,
       scratch_initialization: '사전 학습 파일 없이 만든 모델이라 자동 합격을 보류했습니다.',
       rotated_pass_not_offered: rotatedPassNotOffered,
@@ -54,11 +56,11 @@ export const evidence = {
       miss_bound_exceeded:
         '현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없어 자동 합격을 보류합니다.',
       independent_defect_missed:
-        '따로 확인한 불량 중 모델이 놓친 것이 있어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+        '따로 확인한 불량 중 모델이 놓친 것이 있어, 모델이 합격으로 본 사진도 사람이 확인합니다.',
       calibration_defect_missed:
-        '기준을 정한 사진에서 모델이 놓친 불량이 있어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+        '기준을 정한 사진에서 모델이 놓친 불량이 있어, 모델이 합격으로 본 사진도 사람이 확인합니다.',
       no_independent_defect_check:
-        '따로 확인한 불량 사진이 없어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+        '따로 확인한 불량 사진이 없어, 모델이 합격으로 본 사진도 사람이 확인합니다.',
       evidence_check_running:
         '표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.',
       stored_evaluation_required:
@@ -75,7 +77,7 @@ export const evidence = {
       label_added_after_training:
         '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.',
       more_than_two_labels:
-        '이전 버전에서 이름표 3개 이상으로 학습한 모델이라 합격선이 없습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+        '이전 버전에서 이름표 3개 이상으로 학습한 모델이라 합격 기준이 없습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
       no_training_pass_cutoff:
         '학습할 때 합격 기준을 정하지 못해 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
@@ -87,7 +89,7 @@ export const evidence = {
       unverifiable_inputs:
         '학습과 기준 설정에 사용한 사진을 확인할 수 없어 자동 합격을 보류합니다.',
       model_evidence_unavailable:
-        '이 모델의 저장된 평가를 읽을 수 없어 자동 합격을 보류합니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
+        '이 모델의 저장된 평가를 읽을 수 없어 자동 합격을 보류합니다. 모델이 합격으로 본 사진도 사람이 확인합니다.',
       drift_hold:
         '최근 사진이 운영 모델의 평가 사진과 달라져 자동 합격을 보류합니다. 운영 현황의 변화 감지에서 원인을 확인한 뒤 담당자가 해제하십시오.',
       drift_no_reference:
@@ -98,7 +100,7 @@ export const evidence = {
         '변화 감지가 찾은 변화를 자동 합격 보류로 저장하는 중입니다. 저장을 마치면 보류로 표시합니다.',
       drift_collecting:
         '변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다. 합격 후보는 사람이 확인합니다.',
-      other: '근거가 모자라, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+      other: '근거가 모자라, 모델이 합격으로 본 사진도 사람이 확인합니다.',
     } as Record<string, string>,
     open: (defects: number) =>
       `현장에서 확인한 불량 부품 ${ko(defects)}개로 놓친 불량이 목표 범위 안에 있음을 확인했습니다. 무작위 표본은 사람이 확인하며 표본에 들지 않은 합격 후보만 자동 합격으로 처리합니다.`,
@@ -108,11 +110,11 @@ export const evidence = {
         ? `${actor} 계정이 ${at}에 단일 사진 판정에서만 자동 합격을 허용했습니다. 불량이 통과할 수 있습니다. ${trialScope}`
         : `${actor} 계정이 ${at}에 근거가 부족한 상태에서 자동 합격을 허용했습니다. 불량이 통과할 수 있습니다. 확인 표본과 이전에 확인 대상으로 정한 부품은 사람이 확인합니다.`,
     unverified:
-      '담당자가 불량 검증 없이 합격하도록 정해, 모델이 양품으로 본 사진 중 무작위 표본을 제외한 사진을 자동 합격으로 처리합니다.',
+      '담당자가 불량 검증 없이 합격하도록 정해, 모델이 합격으로 본 사진 중 무작위 표본을 제외한 사진을 자동 합격으로 처리합니다.',
     closedAgain:
-      '현장 확인에서 놓친 불량이 나와 자동 합격을 다시 닫았습니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
+      '현장 확인에서 놓친 불량이 나와 자동 합격을 다시 닫았습니다. 모델이 합격으로 본 사진도 사람이 확인합니다.',
     closedByEvidence:
-      '현장 확인 결과로 근거가 목표를 넘어 자동 합격을 다시 닫았습니다. 모델이 양품으로 본 사진도 사람이 확인합니다.',
+      '현장 확인 결과로 근거가 목표를 넘어 자동 합격을 다시 닫았습니다. 모델이 합격으로 본 사진도 사람이 확인합니다.',
     goodOnly: (share: string | null) =>
       share
         ? `양품 사진만으로 기준을 정해 불량을 얼마나 놓치는지는 확인하지 않았습니다. 점수가 높은 상위 ${share}의 사진은 사람이 확인합니다.`
@@ -168,6 +170,9 @@ export const evidence = {
   details: '근거 보기',
   reason: {
     ...regionHold,
+    get inspection_region_hidden() {
+      return regionHold.inspection_region_hidden;
+    },
     redesignation_confirmation_required:
       '다시 지정한 뒤 처음 들어온 부품만 따로 셉니다. 이전에 확인한 사진은 포함하지 않습니다.',
     scratch_initialization: '승인된 가중치로 다시 학습한 뒤 현장 검사 결과를 확인하십시오.',
@@ -185,7 +190,7 @@ export const evidence = {
     no_training_pass_cutoff: '모델에 합격 기준이 없어 자동 합격을 보류합니다.',
     evidence_check_running: '대조는 자동으로 진행됩니다.',
     confirmed_pass_miss:
-      '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 판정을 잘못 기록했다면 해당 검사에서 바로잡으십시오.',
+      '검사 영역이나 판정 기준을 바꿔도 중지는 유지됩니다. 판정을 잘못 기록했다면 해당 검사에서 바로잡으십시오.',
     unmeasured_pass_miss:
       '놓친 불량을 현장 표본으로 셀 수 없어 이 모델의 자동 합격을 허용하지 않습니다. 판정을 잘못 기록한 경우에만 확정 권한이 있는 담당자가 해당 검사에서 바로잡습니다.',
     overdue_audit: '확인 기한을 넘긴 무작위 표본이 남아 있습니다. 대기 중인 표본을 확인하십시오.',
@@ -291,8 +296,8 @@ export const evidence = {
         ...(pending > 0 ? [`확인 전 ${ko(pending)}개`] : []),
       ].join(' · '),
     auditNone: '아직 뽑힌 사진이 없습니다',
-    /** 여러 모델·합격선을 시도할수록 잘못 열릴 위험이 커지므로 함께 보인다 */
-    units: '이 프로젝트의 모델·합격선',
+    /** 여러 모델·판정 기준을 시도할수록 잘못 열릴 위험이 커지므로 함께 보인다 */
+    units: '이 프로젝트의 모델·판정 기준',
     unitsValue: (registered: number, opened: number) =>
       `${ko(registered)}개 등록 · 그중 현장 검증으로 열린 것 ${ko(opened)}개`,
     unsampled: (n: number) =>
@@ -308,6 +313,9 @@ export const evidence = {
     at: (when: string) => `${when}에 확인`,
     photo: '그 사진 보기',
   },
+  /** 근거의 수가 평가 표의 장수와 다른 까닭 */
+  countedByPart:
+    '근거는 부품으로, 평가 표는 사진으로 셉니다. 같은 부품의 사진은 한 번만 세므로 두 수가 다를 수 있습니다.',
   boundNote:
     '놓칠 수 있는 비율은 지금까지 확인한 불량 부품 수로 95% 신뢰 수준에서 말할 수 있는 최댓값입니다. 부품 번호가 없는 사진은 비슷한 사진을 한 부품으로 세므로 부품 수는 근삿값입니다.',
   ranking: {
@@ -327,7 +335,7 @@ export const evidence = {
   },
   actions: {
     target: '자동 합격 기준 (프로젝트 설정)',
-    managerOnly: '목표 미검률은 담당자가 프로젝트 설정에서 정합니다.',
+    managerOnly: '놓친 불량 비율 목표는 담당자가 프로젝트 설정에서 정합니다.',
     release: '근거가 모자라도 먼저 허용…',
     revoke: '허용 해제',
     revoked: '자동 합격 허용을 해제했습니다.',
@@ -354,7 +362,7 @@ export const evidence = {
   },
   /** 일하는 화면(검사 결과·한 장씩 확인·오늘)의 한 줄 */
   held: {
-    line: '모델이 양품으로 본 사진도 사람이 확인합니다.',
+    line: '모델이 합격으로 본 사진도 사람이 확인합니다.',
     count: (n: number) => `검사 당시 이 때문에 재검으로 보낸 사진은 ${ko(n)}장입니다.`,
     link: '근거 보기',
   },
@@ -365,7 +373,7 @@ export const evidence = {
     trialReset: '운영 모델로 지정하면 단일 사진 판정에서 허용한 예외는 해제됩니다.',
     facts: '지금의 근거',
     model: '모델',
-    target: '목표 미검률',
+    target: '놓친 불량 비율 목표',
     unmeasured: '미측정',
     checkedValue: (n: number, missed: number | null) =>
       n === 0 ? '0개' : `${ko(n)}개 (놓침 ${missed === null ? '미측정' : ko(missed) + '개'})`,
@@ -445,24 +453,12 @@ export const evidence = {
     reloadFailed:
       '현재 기준을 불러오지 못했습니다. 입력은 그대로 남아 있습니다. 다시 시도하십시오.',
     reloaded: '현재 적용 중인 기준을 불러왔습니다.',
-    missLabel: '목표 미검률 (%)',
-    missHint: (n: number) => {
-      const unit = Number.isInteger(n) ? 100 : 1000;
-      const count = (n * unit) / 100;
-      const aim = Number.isInteger(n * 10)
-        ? `불량 ${num(unit)}개 중 합격으로 빠져나갈 수 있는 수를 ${num(Math.round(count))}개 이하로 하려는 목표입니다.`
-        : `불량 중 합격으로 빠져나가는 비율을 ${n}% 이하로 하려는 목표입니다.`;
-      return (
-        aim + ' 새 목표는 0.1~5 사이에서 0.1 단위로 입력하십시오. 5%보다 느슨하게 정할 수 없습니다.'
-      );
-    },
-    missStep: '목표 미검률은 0.1% 단위로 입력하십시오.',
+    missLabel: '놓친 불량 비율 목표 (%)',
+    missStep: '놓친 불량 비율 목표는 0.1% 단위로 입력하십시오.',
     shareStep: '새 비율은 0~100 사이의 정수로 입력하십시오.',
     editTargets: '프로젝트 설정에서 목표와 표본 기준 편집',
     reviewShare: (pct: string) =>
       `확인으로 보낼 양품 비율은 ${pct}입니다. 다음 학습에서 ‘빠른 분류’를 사용할 때 적용합니다.`,
-    modeFixed:
-      '불량 검증 없이 합격을 허용하는 시작 방식은 제공하지 않습니다. 불량이 합격될 위험을 불량 사진으로 확인할 수 없으므로 합격 후보도 모두 사람이 확인합니다.',
     modelSampling: '양품만으로 학습한 모델의 시작 설정은 이상 영역 검사에서만 씁니다.',
     storedSampling: '문자 읽기와 사진 복원에서는 저장한 값으로 자동 합격을 결정하지 않습니다.',
     savedSampling: '저장한 값이 실제로 적용되는지는 모델과 양품 이름표 설정에 따라 다릅니다.',
@@ -479,17 +475,14 @@ export const evidence = {
       `표본과 두 사람 확인 기준을 모두 읽어야 저장할 수 있습니다. ${reason}`,
     savedTargets: (miss: boolean, share: boolean) =>
       miss && share
-        ? '목표 미검률과 확인으로 보낼 양품 비율을 저장했습니다.'
+        ? '놓친 불량 비율 목표와 확인으로 보낼 양품 비율을 저장했습니다.'
         : miss
-          ? '목표 미검률을 저장했습니다.'
+          ? '놓친 불량 비율 목표를 저장했습니다.'
           : '확인으로 보낼 양품 비율을 저장했습니다.',
     checkSaved: (names: string) => `${names} 저장 여부를 확인하지 못했습니다.`,
     readSpace:
       '서버 저장 공간이 부족해 현재 기준을 확인할 수 없습니다. 공간을 확보한 뒤 다시 읽으십시오.',
-    missEffect: '진행 중인 검사의 남은 사진에도 새 목표를 적용합니다.',
     shareLabel: '확인으로 보낼 양품 비율 (%)',
-    shareHint: (n: string) =>
-      `이상 영역 모델이 점수가 높은 양품 중 상위 ${n}%를 사람이 확인하도록 기준을 정합니다. 다음 학습부터 적용됩니다.`,
     shareRange: '0~100 사이의 정수로 입력하십시오.',
     missRange: '0.1 이상 5 이하로 입력하십시오. 기본값 5%보다 느슨하게 정할 수 없습니다.',
     save: '저장',
@@ -497,13 +490,6 @@ export const evidence = {
     saved: (names: string) => `저장했습니다: ${names}.`,
     current: (target: string) => `지금 목표 ${target}`,
     auditLabel: '표본 확인 비율 (%)',
-    auditHint: (offered: boolean) =>
-      (offered
-        ? '자동 합격을 연 뒤에는 모델이 판정한 사진 중에서, 보류 중에는 모델이 불합격으로 본 사진 중에서'
-        : '모델이 불합격으로 본 사진 중에서') +
-      ' 이 비율을 무작위로 뽑아 사람이 확인합니다. 1~100 사이로, 기본은 5입니다.',
-    auditCaveat:
-      '표본에서 놓친 불량이 확인되면 즉시 알립니다. 다만 모델이 조금씩 나빠지는 것은 아주 많은 사진을 검사한 뒤에야 드러납니다.',
     auditRange: '1~100 사이의 정수로 입력하십시오.',
     /** 표본을 줄이면 놓친 불량을 찾을 사진이 줄어든다. 사유를 적고 한 번 더 누른다. */
     lowerTitle: (from: number, to: number) =>
@@ -513,8 +499,6 @@ export const evidence = {
     lowerKeep: '취소',
     lowerConfirm: (to: number) => `${to}%로 낮추기`,
     pendingHoursLabel: '표본 확인 기한 (시간)',
-    pendingHoursHint:
-      '무작위로 뽑힌 표본을 이 시간 안에 확인하지 않으면 자동 합격을 보류합니다. 1~168 사이로, 기본은 24시간입니다. 이미 뽑힌 표본의 기한은 늘어나지 않습니다.',
     pendingHoursRange: '1~168 사이의 정수로 입력하십시오.',
     hoursUnit: '시간',
     /** 목표를 강화한 뒤: 그 전에 자동 합격으로 기록된 판정 (서버 passesBeforeTightening) */
@@ -525,23 +509,19 @@ export const evidence = {
     modeLabel: '양품만으로 학습한 모델의 시작',
     /** 성공 문장에 넣는 항목 이름 */
     fieldName: {
-      miss: '목표 미검률',
+      miss: '놓친 불량 비율 목표',
       share: '확인으로 보낼 양품 비율',
       audit: '표본 확인 비율',
       hours: '표본 확인 기한',
       mode: '양품만으로 학습한 모델의 시작',
     },
     mode: {
+      /** 결과 알약(불량 검증 없음 · 합격 허용)과 같은 말 */
       pass_while_unverified: {
-        /** 결과 알약(불량 검증 없음 · 합격 허용)과 같은 말 */
         label: '불량 검증 없음 · 합격 허용',
-        cost: () =>
-          '양품 확인 일이 바로 줄지만, 첫 놓친 불량이 확인될 때까지 불량이 합격으로 나갈 수 있습니다.',
+        cost: '양품 확인 일이 바로 줄지만, 첫 놓친 불량이 확인될 때까지 불량이 합격으로 나갈 수 있습니다.',
       },
-      hold_until_verified: {
-        label: '합격 후보를 사람이 확인 (기본)',
-        cost: () => '모델이 양품으로 본 사진도 모두 사람이 확인합니다.',
-      },
+      hold_until_verified: { label: '합격 후보를 사람이 확인 (기본)' },
     },
   },
   /** 재검 목록의 순서와 사진마다의 불량 가능성 (서버의 defectScore와 같은 정의) */

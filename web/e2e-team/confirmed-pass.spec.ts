@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   existsSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { confirmKey } from '../e2e/confirm';
 import { downloadInspectionReport } from '../e2e-http/inspection-report';
@@ -42,6 +43,24 @@ const notices = (decision: string) => {
 };
 const told = (decision: string) => expect.poll(() => notices(decision).at(-1), { timeout: 60_000 });
 
+/** 모델이 이 사진을 양품으로 보고, 잠금 때문에 재검으로 보내는가 */
+const passCandidate = (page: Page, path: string, data: Buffer) =>
+  page.evaluate(
+    async ({ path, data }) => {
+      const csrf = document.cookie.split('; ').find((part) => part.startsWith('__Host-mv-csrf='))!;
+      const form = new FormData();
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      form.append('file', new Blob([bytes], { type: 'image/png' }), 'candidate.png');
+      const response = await fetch('/api/v2' + path, {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrf.split('=')[1]! },
+        body: form,
+      });
+      return ((await response.json()) as { heldModelGood?: boolean }).heldModelGood === true;
+    },
+    { path, data: data.toString('base64') },
+  );
+
 const cells = (line: string) =>
   line
     .split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
@@ -63,8 +82,6 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
     name: `p-${seed}.png`,
     data: partImage(seed, defect),
   });
-  for (const { name, data } of [photo(3100, false), photo(3200, false), photo(3300, true)])
-    writeFileSync(join(input, name), data);
 
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
@@ -79,7 +96,7 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
     expect(created.status).toBe(201);
     const id: string = created.value.id;
     const project = '/projects/' + id;
-    const seeds = Array.from({ length: 8 }, (_, i) => i);
+    const seeds = Array.from({ length: 20 }, (_, i) => i);
     await importPhotos(
       page,
       id,
@@ -94,6 +111,19 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
     );
     expect((await saveGoodLabel(page, project, '양품')).status).toBe(200);
     const model = await train(page, id, { speed: 'fast' });
+    // 이 시험은 학습이 아니라 합격의 확정을 본다. 학습된 모델의 자리에 판단이 늘 같은 분류 모델을 써 넣는다: 흠집이 없는
+    // 사진은 합격 후보, 있는 사진은 불합격이다 (settled_model_fixture.py). 지정과 검사는 제품의 서버가 한다.
+    execFileSync(
+      process.env.MV_TEAM_PYTHON!,
+      ['-m', 'web.e2e-team.settled_model_fixture', process.env.MV_TEAM_DATA!, id, model],
+      { cwd: resolve('..'), env: { ...process.env, CUDA_VISIBLE_DEVICES: '' } },
+    );
+    const good = [partImage(3100, false), partImage(3200, false)];
+    for (const data of good)
+      expect(await passCandidate(page, `${project}/models/${model}/predict`, data)).toBe(true);
+    writeFileSync(join(input, 'p-3100.png'), good[0]!);
+    writeFileSync(join(input, 'p-3200.png'), good[1]!);
+    writeFileSync(join(input, 'p-3300.png'), partImage(3300, true));
     for (const [path, method, body] of [
       ['/access/assignment', 'PUT', { userId: other.userId, role: 'inspector' }],
       ['/review/settings', 'PUT', { secondCheckPercent: 0, secondCheckBlind: false }],
@@ -171,7 +201,13 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       const armed = as.locator('.decide-armed');
       await confirmKey(as, key);
       await expect.poll(async () => done || (await armed.isVisible())).toBe(true);
-      if (!done) await confirmKey(as, 'Enter');
+      if (!done) {
+        // 한 번 더 묻는 안내가 0.4초 보인 뒤에 단추가 켜지고, Enter도 그때부터 받는다.
+        await expect(
+          as.getByRole('button', { name: /^(합격으로 확정|판정에 동의)/ }),
+        ).toBeEnabled();
+        await confirmKey(as, 'Enter');
+      }
       expect((await recorded).status()).toBe(200);
     };
     /** 확정한 합격이 없는 동안의 사본: 이 사진들은 재검 폴더에 있고 합격 폴더는 생기지 않는다. */
@@ -246,7 +282,15 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       await page.goto(`/p/${id}/operate/inspect/${first.run}`);
       await expect(badge(a)).toBeVisible();
       await expect(page.locator('[data-inspection-row] .vbadge.ok')).toHaveCount(0);
-      await expect(page.getByText(LOCKED).first()).toBeVisible();
+      // 문장은 화면마다 한 번이고, 표의 행에는 짧은 표시만 있다
+      await expect(page.getByText(LOCKED)).toHaveCount(1);
+      await expect(page.getByText(LOCKED)).toBeVisible();
+      await page.goto(`/p/${id}/operate/records`);
+      const held = page.locator('table.decision-table tbody tr', { hasText: '자동 합격 보류' });
+      await expect(held.first()).toBeVisible();
+      await expect(page.getByText(LOCKED)).toHaveCount(1);
+      await page.goto(`/p/${id}/operate/inspect/${first.run}`);
+      await expect(badge(a)).toBeVisible();
       await told(`${first.run}-${a}`).toBe('재검');
     });
 
@@ -272,8 +316,6 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       await handOut(first.run);
     });
 
-    const settings = { secondCheckPercent: 100, secondCheckBlind: false };
-    expect((await send(page, project + '/review/settings', 'PUT', settings)).status).toBe(200);
     const next = await inspect();
     await test.step('같은 사진의 다음 검사: 이전 합격은 재검이고 사람의 불합격만 이어받는다', async () => {
       for (const name of ['p-3100.png', 'p-3200.png']) {
@@ -288,6 +330,9 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       await told(`${next.run}-${next.no('p-3300.png')}`).toBe('불합격');
     });
 
+    // 두 사람 확인을 켜면 한 사람의 불합격도 두 번째 확인 전에는 이어받지 않으므로, 다음 검사를 마친 뒤에 켠다.
+    const settings = { secondCheckPercent: 100, secondCheckBlind: false };
+    expect((await send(page, project + '/review/settings', 'PUT', settings)).status).toBe(200);
     await test.step('모든 합격을 확인하는 설정: 한 사람의 합격은 아직 재검이다', async () => {
       for (const name of ['p-3100.png', 'p-3200.png']) {
         await decide(next.run, next.no(name), 'p');
@@ -305,12 +350,24 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
       for (const name of ['p-3100.png', 'p-3200.png'])
         expect(notices(`${next.run}-${next.no(name)}`)).not.toContain('합격');
       await two.goto('/');
+      // 불합격의 두 번째 확인은 제목이 다른 묶음에 따로 있다. 여기서는 합격이 기다리는 재검 묶음을 연다.
       await two
+        .getByRole('region', { name: '재검 확인' })
         .locator('.queue-row', { hasText: `합격 확정 ${tag}` })
         .filter({ hasText: '두 사람 확인' })
         .getByRole('button', { name: /맡고 확인 시작/ })
         .click();
-      for (const left of [1, 0]) {
+      // 두 사람 확인을 켜면 앞선 검사의 합격 두 장도 두 번째 확인을 기다린다. 그 검사부터 열리므로 네 장을 차례로 확인한다.
+      const waiting = async () =>
+        [...(await photos(first.path)), ...(await photos(next.path))].filter(
+          (row) => row.secondCheck === 'pending' && row.decision === 'REVIEW',
+        ).length;
+      expect(await waiting()).toBe(4);
+      for (const left of [3, 2, 1, 0]) {
+        // 다음 사진을 여는 동안에는 앞 사진의 단추를 누르지 않는다.
+        await expect(two.locator('.review-decide')).toContainText(
+          `${4 - left}번째 · 남은 ${left + 1}장`,
+        );
         const agree = two.getByRole('button', { name: /판정에 동의/ });
         await expect(agree).toBeEnabled();
         await answer(
@@ -320,12 +377,7 @@ test('폴더 검사에서 사람의 합격 확정, 복사, 통보, CSV, 새 보�
             request.url().endsWith('/review/actions') &&
             (request.postDataJSON() as { action: string }).action === 'agree',
         );
-        await expect
-          .poll(
-            async () =>
-              (await photos(next.path)).filter((row) => row.secondCheck === 'pending').length,
-          )
-          .toBe(left);
+        await expect.poll(waiting).toBe(left);
       }
       for (const name of ['p-3100.png', 'p-3200.png']) {
         const row = await one(next.path, next.no(name));

@@ -424,10 +424,15 @@ for (const viewport of [...sizes, { width: 1093, height: 768 }])
       }),
     ).toBe(2);
     expect(await start.boundingBox()).toEqual(before);
+    // 멈춘 감시는 멈췄다고 말한다
+    await expect(page.locator('.watch-panel .pill')).toHaveText('멈춤');
+    await expect(page.getByRole('button', { name: '다시 시작', exact: true })).toBeVisible();
     await capture(page, 'interrupted');
     await page.evaluate(() => delete document.body.dataset.interrupted);
     await readNow(page);
-    await expect(page.locator('.watch-panel .pill')).toHaveText('멈춤');
+    // 연결이 돌아와 다시 받으면 멈춤이 남지 않는다
+    await expect(page.locator('.watch-panel .pill')).toHaveText('받는 중');
+    await expect(page.getByRole('button', { name: '일시 정지', exact: true })).toBeVisible();
     await start.click();
     await page.locator('.decide-btn.fail').click();
     await expect(page.locator('.review-last')).toContainText('서버에 기록했습니다');

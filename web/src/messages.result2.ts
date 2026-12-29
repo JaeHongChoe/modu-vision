@@ -33,6 +33,7 @@ export const result2 = {
     addClass: { defect: '불량 사진 추가', good: '양품 사진 추가' },
     addLabel: (label: string) => `‘${label}’ 사진 추가`,
     openSettings: '학습 설정 열기',
+    openRecords: '평가 기록 확인',
     openMissed: '놓친 불량 사진 보기',
     /** 합계가 맞는 표 하나 */
     table: {
@@ -51,6 +52,9 @@ export const result2 = {
     },
     bound: (upper: string) => `놓칠 수 있는 비율 최대 ${upper}%`,
     boundBasis: '95% 신뢰, 번호 없는 사진 포함',
+    /** 상한을 센 수. 같은 부품의 사진을 묶어 센 수가 불량 사진 수보다 적으면 `독립 불량`이다 */
+    boundOnPhotos: (count: number) => `불량 ${n(count)}장 기준`,
+    boundOnParts: (count: number) => `독립 불량 ${n(count)}건 기준`,
     badge: {
       ready: '평가 통과',
       caution: '확인 필요',

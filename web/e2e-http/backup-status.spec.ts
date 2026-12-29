@@ -83,6 +83,7 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
     await delay;
     await route.continue();
   });
+  const disk = page.waitForResponse('**/server/disk-usage');
   await tile.getByRole('link', { name: '백업 열기' }).click();
   const heading = page.getByRole('heading', { name: '백업', exact: true });
   try {
@@ -91,10 +92,13 @@ test('백업의 마지막 성공과 그 뒤의 미완료를 구분하고 새 설
   } finally {
     resume();
   }
-  await expect(page.locator('[aria-labelledby="disk-server"] table')).toBeVisible();
+  // 백업은 용량과 따로 열린다. 늦게 온 용량이 백업의 제목에서 초점과 자리를 빼앗지 않는다.
+  await (await disk).finished();
+  await expect(page.locator('[aria-labelledby="disk-server"]')).toHaveCount(0);
   await expect(heading).toBeFocused();
   const top = () => heading.evaluate((h) => h.getBoundingClientRect().top);
-  await expect.poll(top).toBeLessThan(195);
+  // 제목은 화면 이름과 두 구분 바로 아래에 있다: 고정된 머리글에 가리지 않고 화면의 위쪽 절반에 보인다
+  await expect.poll(top).toBeLessThan(768 / 2);
   expect(await top()).toBeGreaterThanOrEqual(65);
   const region = page.getByRole('region', { name: '백업' });
   const history = region.locator('table.backup-history tbody tr');
@@ -501,6 +505,11 @@ test('백업에 실패한 프로젝트의 원본만 열고 오류 문장만으�
   await expect(region).not.toContainText(other.id);
   await region.getByRole('button', { name: '사진 폴더 확인' }).click();
   await expect(region).toContainText('색인과 같습니다');
+  // 원본은 `용량과 보관`에 있다. 백업 기록으로 돌아가 다음 기록을 연다
+  await page
+    .getByRole('navigation', { name: '저장 공간의 구분' })
+    .getByRole('link', { name: '백업', exact: true })
+    .click();
   await rows.last().getByRole('link', { name: '사진 원본 확인' }).click();
   await expect(selected).toHaveValue('');
   const missing = page.getByRole('alert').filter({ hasText: '프로젝트를 찾을 수 없습니다' });

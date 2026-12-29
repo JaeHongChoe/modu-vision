@@ -99,7 +99,7 @@ test('정답으로 리더를 만들고, 읽은 결과와 전사 확정, 폴더 �
   await page.getByRole('button', { name: '결과 확인으로 이동' }).click();
 
   // 읽기: 점수가 낮은 글자가 있으면 가장 낮은 문자를 말하고 재검이다
-  await expect(page.getByText(/^결과 확인 · /)).toBeVisible();
+  await expect(page.getByText(/ · 결과 확인$/)).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await checkReportThemes(page);
   const chooser = page.waitForEvent('filechooser');

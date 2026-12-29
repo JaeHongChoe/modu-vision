@@ -6,6 +6,7 @@ import {
   type ModelTiming,
   type Project,
 } from '../../api';
+import { useRelease } from '../../api/release';
 import type { InspectionTime } from '../../api/generated';
 import { sfTrain as SF } from '../../messages.sfTrain';
 import { Button } from '../../components/Button';
@@ -131,6 +132,7 @@ export function ModelTimingDetails({
   const status = useModelTiming(project.id, modelId);
   const measure = useMeasureModelTiming(project.id);
   const toast = useToast();
+  const { line } = useRelease();
   if (!insight) return null;
   const data = status.data;
   const busy = measure.isPending || Boolean(data?.measuring);
@@ -144,7 +146,13 @@ export function ModelTimingDetails({
         <>
           <TimingFacts timing={data.timing} recent={data.recentInspections} />
           <p className="small muted">
-            {L.fromModel} <LineResponseLink projectId={project.id} />
+            {L.fromModel}
+            {line && (
+              <>
+                {' '}
+                {L.fromModelLine} <LineResponseLink projectId={project.id} />
+              </>
+            )}
           </p>
         </>
       ) : data && !busy ? (

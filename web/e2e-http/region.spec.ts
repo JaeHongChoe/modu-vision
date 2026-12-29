@@ -1,3 +1,4 @@
+import { OPENED } from './opened';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -126,42 +127,46 @@ async function designatedProject(name: string) {
   return { id, modelId };
 }
 
-test('분류 모델에는 자동 합격 예외 확인란이 없고 서버도 직접 호출을 거절한다', async ({ page }) => {
-  test.setTimeout(180_000);
-  const { id, modelId } = await designatedProject('예외 없는 분류');
-  const base = `/projects/${id}`;
-  await page.goto(`/p/${id}/operate`);
-  await page.getByText('기준 변경').click();
-  await expect(page.getByText('담당자 예외로 합격시킬 수 없습니다.')).toBeVisible();
-  await expect(
-    page.getByRole('checkbox', { name: /기준 미충족 시 자동 합격 예외 허용/ }),
-  ).toHaveCount(0);
-  const status = await api<{ passCriterionRevision: string }>(base + '/operations-status');
-  const refused = await call<{ code: string }>(base + '/pass-criterion', {
-    method: 'PUT',
-    json: {
-      expectedModelId: modelId,
-      expectedRevision: status.passCriterionRevision,
-      confirmation: '자동 합격 허용',
-      allowException: true,
-      reason: '직접 호출로 허용해 봅니다.',
-    },
-  });
-  expect(refused.status).toBe(409);
-  expect(refused.body.code).toBe('exception_miss_bound_exceeded');
-  expect(await api(base + '/operations-status')).toMatchObject({
-    passCriterion: { exceptionEnabled: false, minimumDefects: 30 },
-  });
-  // 기준 숫자는 예외 없이도 바꿀 수 있다.
-  await page.getByLabel('최소 불량 사진 수').fill('40');
-  await page.getByLabel('변경 사유').fill('현장 승인 수량을 높였습니다.');
-  const saved = page.waitForResponse('**/pass-criterion');
-  await page.getByRole('button', { name: '저장', exact: true }).click();
-  expect((await saved).status()).toBe(200);
-  expect(await api(base + '/operations-status')).toMatchObject({
-    passCriterion: { exceptionEnabled: false, minimumDefects: 40 },
-  });
-});
+test(
+  '분류 모델에는 자동 합격 예외 확인란이 없고 서버도 직접 호출을 거절한다',
+  { tag: OPENED },
+  async ({ page }) => {
+    test.setTimeout(180_000);
+    const { id, modelId } = await designatedProject('예외 없는 분류');
+    const base = `/projects/${id}`;
+    await page.goto(`/p/${id}/operate`);
+    await page.getByText('기준 변경').click();
+    await expect(page.getByText('담당자 예외로 합격시킬 수 없습니다.')).toBeVisible();
+    await expect(
+      page.getByRole('checkbox', { name: /기준 미충족 시 자동 합격 예외 허용/ }),
+    ).toHaveCount(0);
+    const status = await api<{ passCriterionRevision: string }>(base + '/operations-status');
+    const refused = await call<{ code: string }>(base + '/pass-criterion', {
+      method: 'PUT',
+      json: {
+        expectedModelId: modelId,
+        expectedRevision: status.passCriterionRevision,
+        confirmation: '자동 합격 허용',
+        allowException: true,
+        reason: '직접 호출로 허용해 봅니다.',
+      },
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('exception_miss_bound_exceeded');
+    expect(await api(base + '/operations-status')).toMatchObject({
+      passCriterion: { exceptionEnabled: false, minimumDefects: 30 },
+    });
+    // 기준 숫자는 예외 없이도 바꿀 수 있다.
+    await page.getByLabel('최소 불량 사진 수').fill('40');
+    await page.getByLabel('변경 사유').fill('현장 승인 수량을 높였습니다.');
+    const saved = page.waitForResponse('**/pass-criterion');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    expect((await saved).status()).toBe(200);
+    expect(await api(base + '/operations-status')).toMatchObject({
+      passCriterion: { exceptionEnabled: false, minimumDefects: 40 },
+    });
+  },
+);
 
 test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모델의 자동 합격을 보류하며, 다시 평가한 결과를 확인한다', async ({
   page,
@@ -205,63 +210,11 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await drag(page, [0.12, 0.08], [0.88, 0.92]);
   await page.getByRole('button', { name: '제외 영역 □' }).click();
   await drag(page, [0.8, 0.1], [0.87, 0.25]);
-  // 최소 불량 사진 수는 30장보다 적게 정할 수 없다: 낮추는 저장을 시험하려고 먼저 높여 둔다.
-  const raised = await api<{ passCriterionRevision: string }>(`/projects/${id}/operations-status`);
-  await api(
-    `/projects/${id}/pass-criterion`,
-    {
-      expectedModelId: modelId,
-      expectedRevision: raised.passCriterionRevision,
-      minimumDefects: 60,
-      reason: '낮추는 저장을 시험하려고 먼저 높입니다.',
-    },
-    'PUT',
-  );
-  // Keep the first tab's request in flight while the second one saves a new region.
-  const firstTab = await page.context().newPage();
-  await firstTab.goto(`/p/${id}/operate`);
-  await firstTab.getByText('기준 변경').click();
-  await firstTab.getByLabel('최소 불량 사진 수').fill('59');
-  await firstTab.getByLabel('변경 사유').fill('이전 판을 확인했습니다.');
-  let resume!: () => void;
-  const hold = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  await firstTab.route('**/pass-criterion', async (route) => {
-    await hold;
-    await route.continue();
-  });
-  const sent = firstTab.waitForRequest('**/pass-criterion');
-  const refused = firstTab.waitForResponse('**/pass-criterion');
-  await firstTab.getByRole('button', { name: '저장', exact: true }).click();
-  const relax = firstTab.getByRole('alertdialog');
-  await expect(relax.getByRole('button', { name: '확인하고 저장' })).toBeDisabled();
-  await relax.getByRole('textbox').fill('기준 완화');
-  await relax.getByRole('button', { name: '확인하고 저장' }).click();
-  expect((await sent).postDataJSON()).toMatchObject({
-    expectedRegionRevision: 0,
-    confirmation: '기준 완화',
-    minimumDefects: 59,
-  });
   await page.getByLabel('변경 메모 (선택)').fill('시험용 영역');
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
   await expect(page.getByText('자동 합격 보류 중 · 운영 모델을 다시 평가하십시오')).toBeVisible();
 
-  resume();
-  expect((await refused).status()).toBe(409);
-  await expect(
-    firstTab.getByText(/검사 영역이 바뀌어 입력한 내용을 저장할 수 없습니다/),
-  ).toBeVisible();
-  await expect(firstTab.locator('[aria-labelledby="op-status"]')).toContainText(
-    '현재 검사 영역으로 평가하기 전에는',
-  );
-  await expect(firstTab.getByLabel('최소 불량 사진 수')).toHaveValue('59');
-  await expect(firstTab.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
-  await firstTab.getByRole('button', { name: '입력을 지우고 다시 작성' }).click();
-  await expect(firstTab.getByLabel('최소 불량 사진 수')).toHaveValue('');
-  await expect(firstTab.getByLabel('최소 불량 사진 수')).toHaveAttribute('placeholder', '60');
-  await firstTab.close();
   const saved = await api<RegionState>(`/projects/${id}/inspection-region`);
   expect(saved.region).toMatchObject({ revision: 1, masked: false });
   expect(saved.region.include).toHaveLength(1);
@@ -355,23 +308,10 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   const operator = await page.context().newPage();
   await operator.goto(`/p/${id}/operate`);
   await expect(operator.getByText(/현재 검사 영역으로 평가하기 전에는/).first()).toBeVisible();
-  await expect(operator.getByText(/학습 당시의 저장 평가는 현재 검사 영역/)).toBeVisible();
-  // 이전 영역에서 센 수는 현재 영역의 조건 옆에 놓지 않는다.
-  await expect(operator.getByText(/저장 평가 · 비교한 불량 사진/)).toHaveCount(0);
-  await expect(operator.getByText(/현장에서 확인한 불량 부품이 아직 없습니다/)).toBeVisible();
-  await expect(operator.getByText(/현장에서 확인한 불량 부품이 아직 없습니다/)).not.toContainText(
-    '미측정입니다. ·',
-  );
-  await expect(operator.getByText(/놓친 불량 0개/)).toHaveCount(0);
-  await expect(operator.getByText(/저장 평가 기준 충족/)).toHaveCount(0);
-  await operator.getByText('기준 변경').click();
-  await operator.getByLabel('최소 불량 사진 수').fill('1');
-  await expect(operator.getByText(/최소 불량 사진 수를 낮출 수 없습니다/)).toBeVisible();
-  await expect(operator.getByRole('button', { name: '저장', exact: true })).toBeDisabled();
-  await expect(operator.getByText('담당자 예외로 합격시킬 수 없습니다.')).toBeVisible();
-  await expect(
-    operator.getByRole('checkbox', { name: /기준 미충족 시 자동 합격 예외 허용/ }),
-  ).toHaveCount(0);
+  // 이전 영역에서 센 수와 여는 조건은 운영 현황에 놓지 않는다.
+  const locked = operator.locator('.op-criterion');
+  await expect(locked).toContainText('이번 버전은 자동 합격을 열지 않습니다.');
+  await expect(locked).not.toContainText(/저장 평가|놓친 불량|30장/);
   await operator.close();
   await expect(estimate).toContainText('다시 평가 필요');
   await expect(estimate).toContainText('평가한 뒤 검사 영역이 바뀌었습니다.');
@@ -602,21 +542,33 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   const area = page.locator('.rg-ex');
   await expect(area).not.toContainText('자동 합격이 없습니다');
   await area.getByRole('radio', { name: /가리고 검사하지 않음/ }).check();
-  await expect(area.getByRole('status')).toHaveText(
-    '가린 곳이 있으면 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보내 사람이 확인합니다.',
-  );
+  await expect(area).toContainText('이곳의 불량은 검사하지 않으므로 사유를 남겨야 합니다.');
   await area.getByLabel('가리는 사유').fill('고정 지그 자리');
-  await expect(page.locator('.rg-save')).toContainText('가린 곳이 있는 동안 자동 합격이 없습니다.');
+  await expect(page.locator('.rg-save')).toContainText(
+    '바꾼 뒤에는 새 영역으로 다시 평가하십시오.',
+  );
+  // 이번 버전은 자동 합격을 열지 않으므로, 가림 때문에 없는 것처럼 말하지 않는다
+  await expect(page.locator('main')).not.toContainText('자동 합격이 없습니다');
   await shot(page, '1-drawn');
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
   const confirm = page.getByRole('alertdialog');
-  await expect(confirm).toContainText('자동 합격 없이 합격 후보를 모두 재검으로 보냅니다.');
+  await expect(confirm).toContainText('합격 후보는 사람이 확인합니다.');
   await shot(page, '2-confirm');
   await confirm.getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
   const status = page.locator('.rg-side');
-  await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
-  await expect(status).toContainText('합격 후보도 모두 사람이 확인합니다.');
+  const maskedFact = '가린 곳의 불량은 모델이 볼 수 없습니다.';
+  const maskedNow = `${maskedFact} 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.`;
+  /** 가림을 자동 합격이 없는 까닭으로 말하지 않고, 버전의 문장은 한 화면에 많아야 한 번이다 */
+  const oneReleaseSentence = async (most = 1) => {
+    const text = await page.locator('main').innerText();
+    expect(text).not.toContain('자동 합격이 없습니다');
+    expect(text.split('이번 버전은 자동 합격을 열지 않습니다').length - 1).toBeLessThanOrEqual(
+      most,
+    );
+  };
+  await expect(status).toContainText('가린 곳이 있습니다');
+  await expect(status).toContainText(maskedNow);
   await shot(page, '3-saved');
 
   // 모델이 보는 사진은 서버가 회색으로 칠한 입력이다
@@ -627,7 +579,7 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   // 다시 평가해도 열리지 않는다
   await page.getByRole('button', { name: '운영 모델 다시 평가' }).click();
   await expect(status).toContainText('현재 영역에서 다시 평가한 시험 사진', { timeout: 600_000 });
-  await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
+  await expect(status).toContainText(maskedNow);
   const after = await api<RegionState>(`/projects/${id}/inspection-region`);
   expect(after.activeModel).toMatchObject({
     evaluated: true,
@@ -636,31 +588,26 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   await shot(page, '4-reevaluated');
 
   await page.goto(`/p/${id}/settings`);
-  await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(
-    '가린 곳이 있어 자동 합격이 없습니다.',
-  );
+  await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(maskedNow);
   await page.goto(`/p/${id}/result`);
-  await expect(page.getByTestId('decision-strip')).toContainText(
-    '가린 곳이 있어 자동 합격이 없습니다.',
-  );
+  await expect(page.getByTestId('decision-strip')).toContainText(maskedFact);
+  // 결론과 자동 합격 카드(PassEvidence.tsx)가 한 번씩 말한다
+  await oneReleaseSentence(2);
   await shot(page, '5-result');
   await page.goto(`/p/${id}/operate`);
-  await expect(page.locator('[aria-labelledby="op-status"]')).toContainText(
-    '가린 곳이 있어 자동 합격이 없습니다.',
-  );
+  await expect(page.locator('[aria-labelledby="op-status"]')).toContainText(maskedFact);
+  await oneReleaseSentence();
   await shot(page, '6-operate');
   await page.goto(`/p/${id}/operate/model/package`);
   await page.getByRole('button', { name: '패키지 만들기' }).click();
-  await expect(page.locator('.package-ready')).toContainText(
-    '가린 곳이 있어 자동 합격이 없습니다.',
-  );
+  await expect(page.locator('.package-ready')).toContainText(maskedFact);
+  await oneReleaseSentence();
   await expect(page.locator('.package-ready')).toContainText('가린 곳의 불량은 검사하지 않습니다.');
   await shot(page, '7-package');
 
   await page.goto(`/p/${id}/operate/inspect`);
-  await expect(
-    page.getByText('가린 곳이 있어 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보냅니다.'),
-  ).toBeVisible();
+  await expect(page.getByText('모델은 가린 곳을 볼 수 없습니다.')).toBeVisible();
+  await oneReleaseSentence();
   await shot(page, '8-inspect');
   await page.getByRole('radio', { name: '내 컴퓨터의 사진' }).check({ force: true });
   const chooser = page.waitForEvent('filechooser');

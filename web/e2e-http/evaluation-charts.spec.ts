@@ -339,9 +339,11 @@ test('두 모델의 판정이 모두 같아도 오분류한 불량을 열고 전
   const warnings = table.locator('.compare-class-count.warn-text');
   await expect(warnings).toHaveCount(2);
   await expect(table).not.toContainText('공동 최소');
+  // 두 모델의 불량 장수가 같으므로 분모는 그 칸의 머리에 한 번 적는다.
+  await expect(table.getByRole('columnheader', { name: /시험 불량 사진 8장 중/ })).toHaveCount(1);
   for (const warning of await warnings.all()) {
     await expect(warning).toContainText(
-      /시험 불량 사진 8장 중\s*불량을 양품으로 오분류 2장\s*저장한 판정 기준에서 놓친 불량 0장/,
+      /불량을 양품으로 오분류 2장\s*저장한 판정 기준에서 놓친 불량 0장/,
     );
     await expect(warning).toContainText('오분류한 불량을 모두 재검으로 보냅니다');
   }
@@ -444,7 +446,7 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
   await expect(headline).toHaveText(`불량 8장 중 ${heldOut}장을 놓쳤습니다.`);
   await page.goto(`/p/${id}/operate/model`);
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await expect(models.locator('tbody td.num').first()).toHaveText(/^1 \/ (8|16)장$/);
+  await expect(models.locator('tbody td.num').first()).toHaveText(/^1 \/ 8장$/);
   await models.getByRole('button', { name: '평가·설정 보기' }).click();
   await expect(models).toContainText(`검증 16장: 놓친 불량 ${val}장 · 오분류 3장`);
   await expect(models).toContainText(`시험 16장: 놓친 불량 ${heldOut}장 · 오분류 3장`);
@@ -531,5 +533,7 @@ test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장�
   await expect(notice).toContainText('다시 평가한 뒤 판정 기준이 바뀌었습니다.');
   await expect(page.getByTestId('current-evaluation')).toHaveCount(0);
   await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await expect(page.locator('.record-history > summary').first()).toContainText('평가 당시 합격선');
+  await expect(page.locator('.record-history > summary').first()).toContainText(
+    '평가 당시 합격으로 보는 기준',
+  );
 });

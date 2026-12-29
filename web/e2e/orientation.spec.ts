@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /**
  * 이전 버전에서 방향 정보가 있는 사진을 그대로 읽은 모델 (가짜 어댑터의 record 장면).
@@ -9,6 +9,13 @@ const HOLD =
   '학습 사진 12장을 검사와 다른 방향으로 학습한 모델입니다. 평가 수치와 관계없이 이 모델의 자동 합격은 보류되며 합격 후보는 사람이 확인합니다. 다시 학습하십시오.';
 const LEARNED =
   '이 모델은 학습 사진 중 12장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. 다시 학습하십시오. 이 모델의 자동 합격은 보류됩니다.';
+
+/** 창의 접힌 곳(다른 주의 사항, 자세히)을 모두 연다 */
+async function openAll(dialog: Locator) {
+  const folds = dialog.locator('summary');
+  expect(await folds.count()).toBeGreaterThan(0);
+  for (const fold of await folds.all()) await fold.click();
+}
 
 async function openDesignation(page: Page, record: string) {
   await page.goto(`/p/recent-screw/operate/model?fake=fast&record=${record}`);
@@ -29,8 +36,10 @@ test('지정 창: 학습 사진의 방향으로 인한 보류를 단추보다 �
   await expect(reason).toHaveText(HOLD);
   const button = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
   expect((await reason.boundingBox())!.y).toBeLessThan((await button.boundingBox())!.y);
-  await dialog.locator('summary').click();
-  await expect(dialog).toContainText('학습 사진의 방향으로 인한 보류');
+  await expect(reason).toBeInViewport({ ratio: 1 });
+  await openAll(dialog);
+  // 자동 합격을 열지 않는 버전에서는 지정 후의 상태를 한 줄로 말한다
+  await expect(dialog.getByTestId('designation-pass-after')).toContainText('보류');
   await expect(dialog).not.toContainText('기준 미충족');
 });
 
@@ -41,7 +50,7 @@ test('지정 창: 확인이 끝나지 않은 모델은 다시 평가가 아니�
   await expect(dialog).toContainText('방향 확인 중');
   await expect(dialog).toContainText('확인은 자동으로 진행');
   await expect(dialog).not.toContainText('다시 평가');
-  await dialog.locator('summary').click();
+  await openAll(dialog);
   await expect(dialog).not.toContainText(
     /평가 사진의 불량을 놓치지 않았습니다|평가에서 놓친 불량이 없습니다/,
   );
@@ -54,6 +63,10 @@ test('보기 전용 결과: 학습 사진만 돌아간 모델은 문장과 수�
   const notice = page.getByTestId('evaluation-orientation');
   await expect(notice.getByRole('paragraph')).toHaveText([LEARNED]);
   await expect(notice.getByRole('button')).toHaveCount(0);
+  // 놓친 불량은 누르지 않아도 보이고, 나머지 수치는 한 접힘에 있다
+  await expect(page.locator('[data-figure="miss"]')).toBeInViewport();
+  await expect(page.getByTestId('stored-summary')).toContainText(/불량 \d+장 중 \d+장 놓침/);
+  await page.locator('.result-figures > summary').click();
   await expect(page.locator('#main .facts li').first()).toBeVisible();
 });
 
@@ -61,11 +74,16 @@ test('보기 전용 결과: 평가 사진이 돌아간 모델은 수치도 다�
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&role=viewer');
+  await expect(page.locator('[data-figure="miss"]')).toBeVisible();
+  await expect(page.getByTestId('stored-summary')).toBeVisible();
+  await page.locator('.result-figures > summary').click();
   await expect(page.locator('#main .lead')).toBeVisible();
   await page.goto('/p/recent-screw/result?fake=fast&role=viewer&record=turned-photos');
   const notice = page.getByTestId('evaluation-orientation');
   await expect(notice).toContainText('이 평가의 수치는 검사 성능을 나타내지 않습니다.');
   await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('[data-figure="miss"]')).toHaveCount(0);
+  await expect(page.getByTestId('stored-summary')).toHaveCount(0);
   await expect(page.locator('#main .lead')).toHaveCount(0);
   await expect(page.locator('#main .facts li')).toHaveCount(0);
 });

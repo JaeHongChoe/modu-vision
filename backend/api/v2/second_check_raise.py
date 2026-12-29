@@ -59,10 +59,12 @@ def _spec(db):
 
 def _inspected_passes(db):
     """The records of inspected photos a person passed, from the index of the inspected ones and a page at a time: while a
-    reading of the ledger goes on, nothing can be stored there."""
+    reading of the ledger goes on, nothing can be stored there. The index still names a record that was damaged in the file
+    since, which is no pass whatever the setting."""
     after = ""
-    while page := db.execute(f"""select id,case when json_extract(body,'$.humanVerdict')='OK' then body end from mes.decisions
-                                 where {carried.INSPECTED} and id>? order by id limit 500""", (after,)).fetchall():
+    while page := db.execute(f"""select id,case when json_valid(body) then
+                                               case when json_extract(body,'$.humanVerdict')='OK' then body end end
+                                 from mes.decisions where {carried.INSPECTED} and id>? order by id limit 500""", (after,)).fetchall():
         after = page[-1][0]
         yield from (row for row in page if row[1])
 

@@ -103,7 +103,7 @@ export function PackageScreen({ project }: { project: Project }) {
             </div>
           )
         ) : blocked || !hasModel ? null : (
-          <ModelNote project={project} />
+          <ModelNote project={project} part="name" />
         )}
       </PageHead>
 

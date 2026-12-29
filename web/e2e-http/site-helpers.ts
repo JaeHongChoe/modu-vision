@@ -376,7 +376,8 @@ export async function confirmScratchStart(page: Page, waitMs = 15_000) {
     ? page.locator('.adv-screen').filter({
         hasNot: page.getByText('현재 사진 수와 학습 조건을 확인하고 있습니다.'),
       })
-    : page.locator('.s3:not(.adv-screen):has(.recap)');
+    : // 세 줄의 자리는 읽는 동안에도 있다. 학습 조건을 다 읽은 뒤에야 확인란이 있는지 알 수 있다.
+      page.locator('.s3:not(.adv-screen):has(.recap[aria-busy="false"])');
   const selector = '.start-confirm input[type=checkbox]';
   const required = await screen.evaluate((el, css) => !!el.querySelector(css), selector, {
     timeout: waitMs,

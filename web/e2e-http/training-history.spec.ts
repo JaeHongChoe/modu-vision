@@ -27,6 +27,10 @@ test('실패한 후보를 성능 비교에 넣지 않고, 세 번째 쪽의 이�
   const first = await rows.first().locator('td').first().innerText();
   const sameTime = await rows.nth(1).locator('td').first().innerText();
   await expect(rows.nth(2).locator('td').first()).toHaveText(sameTime);
+  // 가장 최근 학습에 곡선이 없으면 칸이 접혀 있다
+  await page.locator('.curves-panel').waitFor();
+  const closed = page.locator('details.curves-panel > summary');
+  if (await closed.count()) await closed.click();
   const earlyChoices = page.getByRole('combobox', { name: '볼 학습' }).locator('option');
   await expect(earlyChoices).toHaveCount(20);
   const numbers = [];

@@ -1,8 +1,6 @@
 import { formatEventTime } from '../domain/format';
 import { queue as Q } from '../messages.access';
 import { assistantLocal as L } from '../messages.assistantLocal';
-import { question as EQ } from '../messages.secondlabel';
-import type { Verification } from './decisionApproval';
 import type { ApprovalItem } from './timeline';
 
 const R = L.reviewItem;
@@ -24,13 +22,13 @@ function holderOf(raw: unknown): Holder | null | undefined {
 }
 
 /**
- * 확인할 일의 항목을 맡거나 풀거나 넘겨받는 카드와 질문을 끝내는 카드. 서버가 이 사람의 목록에서 읽은 내용만 쓴다.
+ * 확인할 일의 항목을 맡거나 풀거나 넘겨받는 카드. 전문가에게 물은 질문은 사람이 화면에서 답을 적어 끝내므로 카드가 없다. 서버가 이 사람의 목록에서 읽은 내용만 쓴다.
  * 두 사람 확인에서 먼저 확인한 사람과 그 의견은 서버가 보내지 않으며, 카드도 말하지 않는다. 하나라도 읽을 수 없으면 null이다.
  */
 export function reviewItemChange(
   { target }: Pick<ApprovalItem, 'target'>,
   person: (name: string) => string,
-): { lines: string[]; verification?: Verification } | null {
+): { lines: string[] } | null {
   const view = record(target.reviewItem);
   if (!view || typeof view.listed !== 'boolean' || typeof view.kind !== 'string') return null;
   const list = Object.hasOwn(Q.kinds, view.kind)
@@ -67,32 +65,6 @@ export function reviewItemChange(
     case 'takeover':
       if (!view.listed || !holder || holder.mine) return null;
       return { lines: [...lines, held, R.takeover(R.person(person(holder.who)))] };
-    case 'resolve': {
-      const { text, askedBy, askedAt } = record(view.question) ?? {};
-      const stamp = typeof askedAt === 'string' ? formatEventTime(askedAt) : null;
-      const { photoId } = view;
-      if (
-        view.kind !== 'expert' ||
-        !view.listed ||
-        !holder?.mine ||
-        !readable(text) ||
-        !readable(askedBy) ||
-        !stamp ||
-        typeof photoId !== 'string' ||
-        !/^[\w-]+$/.test(photoId) ||
-        !target.project_id
-      )
-        return null;
-      return {
-        lines: [...lines, EQ.asked(person(askedBy), stamp), EQ.askedText(text), ...R.resolve],
-        verification: {
-          title: R.preview,
-          photo: name,
-          url: `/api/v2/projects/${encodeURIComponent(target.project_id)}/photos/${encodeURIComponent(photoId)}/preview`,
-          confirm: R.verify,
-        },
-      };
-    }
     default:
       return null;
   }

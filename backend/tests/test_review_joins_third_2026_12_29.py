@@ -83,6 +83,7 @@ def test_a_comparison_pressed_again_after_a_correction_is_made_anew(action, monk
 @pytest.mark.xfail(strict=True, raises=InternalRecord, reason=(
     "Every status of an inspection carries the server's own record of each copy, with the digests of the request. It "
     "grows with every copy, and no page uses it."))
+@pytest.mark.usefixtures("opened_release")
 def test_the_status_of_an_inspection_does_not_carry_the_record_of_its_copies(sorted_pass):  # noqa: F811
     api, _, run, _, *_ = sorted_pass
     before = api.get(run).raise_for_status().json()

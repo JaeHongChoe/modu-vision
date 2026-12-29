@@ -8,12 +8,12 @@ test('서버 GPU: 장치별 메모리와 쓰고 있는 학습을 보이고, 관�
 }) => {
   await page.goto('/admin/gpus?fake=fast');
   await expect(page.getByRole('heading', { level: 1, name: '서버 GPU' })).toBeVisible();
-  // 관리는 네 단계 밖이다: 여정 막대가 없고, 구역은 서버·생산 라인으로 묶인다
+  // 관리는 네 단계 밖이다: 여정 막대가 없고, 구역은 서버·검사와 통보로 묶인다
   await expect(page.getByRole('navigation', { name: '진행 단계' })).toHaveCount(0);
   const nav = page.getByRole('navigation', { name: '관리 구역' });
   await expect(nav.getByRole('link', { name: 'GPU' })).toHaveAttribute('aria-current', 'page');
   await expect(nav).toContainText('서버');
-  await expect(nav).toContainText('생산 라인');
+  await expect(nav).toContainText('검사와 통보');
   // 동시 학습 수는 정하지 않으면 서버가 보고한 GPU 수가 기본값이다
   await expect(page.getByLabel('동시에 돌 학습 수')).toHaveValue('2');
   await expect(
@@ -211,7 +211,8 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
   const selected = page.locator('table.run-table tbody tr .row-open');
   const count = await selected.count();
   expect(count).toBeGreaterThan(0);
-  const firstChosen = await selected.first().innerText();
+  // 줄의 단추는 '확인'이고 사진의 이름은 그 줄의 머리 칸에 있다
+  const firstChosen = await page.locator('table.run-table tbody tr th').first().innerText();
   await selected.first().click();
   await expect(page.locator('.review-side .name')).toHaveText(firstChosen);
   await expect(page.locator('.review-nav')).toContainText('이어받은 판정만');

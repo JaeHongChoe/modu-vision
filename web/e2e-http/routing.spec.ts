@@ -61,9 +61,8 @@ for (const split of ['test', 'val'] as const) {
       await expect(card.getByRole('heading', { name: /남은 근거|가장 빠른 방법/ })).toHaveCount(0);
       if (split === 'val') {
         expect(f.stored!.certification?.reason).toBe('validation_only');
-        await expect(page.getByTestId('stored-evidence-notice')).toContainText(
-          '독립 시험 불량은 0장',
-        );
+        // 보류의 까닭은 자동 합격 카드가 한 번 말한다. 더 모을 사진 수를 적은 띠는 따로 없다.
+        await expect(page.getByTestId('stored-evidence-notice')).toHaveCount(0);
       }
       if (process.env.MV_CAPTURE_DIR)
         await card.screenshot({

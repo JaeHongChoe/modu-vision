@@ -48,7 +48,7 @@ test.describe('검출 결과 (실데이터 모양)', () => {
       '정답과 짝이 맞지 않은 박스가 15개 있습니다. 같은 불량을 중복으로 표시한 경우도 포함합니다.',
     );
     await page.locator('.result-figures > summary').click();
-    await expect(page.locator('details.dense-details')).toContainText('자동 합격 기준과 별개');
+    await expect(page.locator('.result-figures').getByText(/자동 합격 기준과 별개/)).toBeVisible();
     await expect(reading(page).locator('.weak-next')).toContainText(
       '표시된 위치는 사람이 확인해야 합니다',
     );
@@ -130,12 +130,14 @@ test('검사 금지인 모델은 검사 시작 화면에서 시작하지 못한�
   await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeEnabled();
 });
 
-test('검출·분할 설정: 목표 미검률과 표본 비율이 보이고, 먼저 허용은 서버가 받는 사유에만', async ({
+test('검출·분할 설정: 놓친 불량 비율 목표와 표본 비율이 보이고, 먼저 허용은 서버가 받는 사유에만', async ({
   page,
 }) => {
-  await page.goto('/p/sample-detection/settings?fake=fast&record=dense-moderate&role=manager');
+  await page.goto(
+    '/p/sample-detection/settings?fake=fast,opened&record=dense-moderate&role=manager',
+  );
   const card = page.getByRole('region', { name: '자동 합격 기준' });
-  await expect(card.getByRole('spinbutton', { name: '목표 미검률 (%)' })).toBeVisible();
+  await expect(card.getByRole('spinbutton', { name: '놓친 불량 비율 목표 (%)' })).toBeVisible();
   await expect(card.getByRole('spinbutton', { name: '표본 확인 비율 (%)' })).toBeVisible();
   // 근거 부족(miss_bound_exceeded)은 검출에서 먼저 허용을 받지 않는다
   await expect(card.getByRole('button', { name: /먼저 허용/ })).toHaveCount(0);

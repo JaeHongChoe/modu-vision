@@ -132,10 +132,10 @@ TOOLS = {
     "first count": (lambda p: backup_schedule.begin_count(p.data), ["backups/schedule-started"]),
     "scheduled backup": (Place.scheduled, ["backups/last-scheduled-failure"]),
     "first account": (lambda p: server(p, "init"), ["accounts/accounts.sqlite", "accounts/accounts.sqlite-journal"]),
-    "before an upgrade": (lambda p: undo.refuse_foreign(p.data),
+    "before an upgrade": (lambda p: undo.room(p.data, p.checkout),
                           ["projects/p/v2/line-decisions.sqlite", "projects/p/v2/line-decisions.sqlite-wal", "accounts/accounts.sqlite",
                            "projects/p/v2/line-decisions.sqlite.new-journal", "inspection-folders.sqlite"]),
-    "before a return": (lambda p: undo.refuse_foreign(p.data, p.data / BESIDE),
+    "before a return": (lambda p: undo._ask_first(p.data, p.checkout, p.facts),
                         [BESIDE / "projects/p/v2/line-decisions.sqlite", BESIDE / "accounts/accounts.sqlite"]),
 }
 CASES = [pytest.param(tool, str(name), kind, id=f"{tool}-{Path(name).name}-{kind}")
@@ -182,6 +182,7 @@ def plant(place, name, kind):
 @pytest.mark.parametrize("tool, name, kind", CASES)
 def test_no_tool_leaves_the_data_folder_or_waits_for_ever(tmp_path, monkeypatch, tool, name, kind):
     monkeypatch.delenv("MODU_BACKUP_MAX_AGE_SECONDS", raising=False)
+    monkeypatch.setattr(undo, "_git", lambda *_: "")   # the kept release is on record
     place = Place(tmp_path)
     outside = plant(place, name, kind)
     before, there = facts(outside), sorted(path.name for path in outside.parent.iterdir())
@@ -202,6 +203,8 @@ def test_no_tool_leaves_the_data_folder_or_waits_for_ever(tmp_path, monkeypatch,
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
     assert facts(outside) == before
     assert sorted(path.name for path in outside.parent.iterdir()) == there, "nothing was put beside it either"
+    if tool.startswith("before "):   # asked before anything is changed: it has to say so
+        assert said and "데이터 폴더 안의 항목이" in said, said
     if said is not None and "MV_BACKUP_KEEP" not in said:   # refused: in Korean, and it says where
         assert re.search("바로 가기|하드 링크|일반 파일|데이터 폴더 밖|만들 때와 달라|백업에", said), said
 
@@ -213,11 +216,11 @@ def test_a_refusal_names_the_item_and_what_to_do(tmp_path):
         kept = ledger.read_bytes()
         plant(place, "projects/p/v2/line-decisions.sqlite", kind)
         with pytest.raises(OSError) as refused:
-            undo.refuse_foreign(place.data)
+            undo.room(place.data, place.checkout)
         assert str(ledger) in str(refused.value) and word in str(refused.value) and "다시 실행하십시오" in str(refused.value)
         ledger.unlink()
         ledger.write_bytes(kept)
-    undo.refuse_foreign(place.data)
+    undo.room(place.data, place.checkout)
 
 
 def test_what_an_administrator_arranged_goes_on_working(tmp_path):
@@ -234,7 +237,7 @@ def test_what_an_administrator_arranged_goes_on_working(tmp_path):
     (tmp_path / "out").symlink_to(tmp_path / "disk")
     database(place.data / upgrade_changes.FOLDERS, "create table folders(name text, output text)",
              f"insert into folders values('o','{tmp_path / 'out'}')")
-    undo.refuse_foreign(data)
+    undo.room(data, place.checkout)
     undo._ask_for_the_copy_period(data)
     undo._end_sessions(data)
     assert undo._outputs(data) == {"o": str(tmp_path / "out")}
@@ -316,6 +319,13 @@ def test_the_installation_starts_the_count_inside_the_data_folder(tmp_path, kind
     if kind != "folder":
         made = place.data / "backups/schedule-started"
         assert stat.S_ISREG(made.lstat().st_mode) and abs(made.stat().st_mtime - datetime.now(timezone.utc).timestamp()) < 60
+
+
+def test_a_folder_that_another_run_makes_at_the_same_moment_is_used(tmp_path):
+    """Two scheduled backups on a new installation: both find no folder, and one is first."""
+    done = subprocess.run(["bash", "-c", '. deploy/data-names; mkdir() { command mkdir "$@"; command mkdir "$@"; }; '
+                           'in_data "$1" backups/scheduled pwd', "-", tmp_path], cwd=REPO, capture_output=True, encoding="utf-8", timeout=20)
+    assert (done.returncode, done.stdout, done.stderr) == (0, f"{tmp_path.resolve()}/backups/scheduled\n", "")
 
 
 @pytest.mark.parametrize("there", ["file", "nothing", "link", "second name"])

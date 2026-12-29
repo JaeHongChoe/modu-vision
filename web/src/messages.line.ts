@@ -413,7 +413,6 @@ export const line = {
   // 검사 화면의 감시 상태
   live: {
     title: '실시간 검사',
-    watching: inputState.receiving,
     interrupted: inputState.stopped,
     interruptedAction: '원인을 해결한 뒤 ‘다시 시작’을 누르면 같은 검사를 이어 갑니다.',
     interruptedAsk: '운영 담당자에게 원인을 확인하고 검사를 다시 시작하도록 요청하십시오.',
@@ -604,6 +603,9 @@ export const line = {
     /** 라인 연동을 제공하지 않는 버전에서 이전 버전의 키 */
     stateLeft: '회수하지 않음',
     revokeLeft: '회수한 키는 되돌릴 수 없습니다.',
+    /** 그 카드에는 감시 설정이 없으므로 이름과 번호만 대조하라고 한다 */
+    leftNotRevoked:
+      '라인 키의 회수 상태가 바뀌어 회수하지 않았습니다. 목록에서 키 이름과 번호를 다시 확인하십시오.',
     /** 라인 연동을 제공하지 않는 버전의 머리 문장과 이름 */
     introNotices: '프로젝트를 선택한 뒤 통보 방식(웹훅, 메일)을 설정하십시오.',
     jumpsNotices: '통보 설정 바로가기',
@@ -677,7 +679,8 @@ export const line = {
     noChanges: '이 검사에 사람이 남긴 판정 이력이 없습니다.',
     clock: (zone: string) => `시각은 ${zone} 기준입니다.`,
     openPhoto: '검사 사진 보기',
-    openHistory: (name: string, said: string) => `${name} · ${said} · 이력 보기`,
+    openHistory: (name: string, id: string, said: string) =>
+      `${name} · 결정 번호 ${id} · ${said} · 이력 보기`,
     editTitle: '판정 이력',
     closeHistory: '판정 이력 닫기',
     firstDecision: '최초 기록',

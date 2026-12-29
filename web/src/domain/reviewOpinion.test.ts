@@ -23,7 +23,7 @@ const row = (over: Partial<InspectionRow>): InspectionRow => ({
 
 describe('합격을 한 번 더 누르는 조건 (첫 확인과 두 사람 확인이 함께 쓴다)', () => {
   const good = { lean: 'good' as const, line: '', hidden: false };
-  it('모델이 양품으로 보았고 다른 사유가 없는 사진만 한 번에 받는다', () => {
+  it('모델이 합격으로 보았고 다른 사유가 없는 사진만 한 번에 받는다', () => {
     expect(passAsksTwice(row({}), good, false)).toBe(false);
     expect(passAsksTwice(undefined, null, false)).toBe(false);
     for (const over of [
@@ -189,7 +189,7 @@ describe('모델 판단과 합격 확정의 안전 규칙', () => {
     for (const key of ['P', 'F', 'Z  /  Ctrl+Z', 'O']) expect(keysShown).toContain(key);
     expect(shortcuts.reviewBinary(false).map(([key]) => key)).not.toContain('O');
     expect(shortcuts.reviewBinary(true).find(([key]) => key === 'P')?.[1]).toContain(
-      '모델이 양품으로 본 사진은 한 번',
+      '모델이 합격으로 본 사진은 한 번',
     );
     expect(shortcuts.reviewBinary(true).find(([key]) => key === 'P')?.[1]).toContain(
       '안내가 뜬 뒤 Enter로 한 번 더',

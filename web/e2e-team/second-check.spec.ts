@@ -183,8 +183,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       await expect(row).toContainText('12 / 12장');
       await expect(row).toContainText('완료');
       await expect(row.getByRole('rowheader')).toContainText(number);
-      const open = row.getByRole('link', { name: /검사 열기/ });
-      await expect(open).toHaveAccessibleName(new RegExp(number));
+      const open = row.getByRole('link', { name: `열기 · ${number}`, exact: true });
+      await expect(open).toHaveText('열기');
       await open.click();
       await expect(second.locator('.page-head')).toContainText(number);
       const operation = second.getByRole('button', { name: '운영', exact: true });
@@ -641,6 +641,8 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(finish).toContainText(
       `${pendingAfterDisagreement}장 확인을 마쳤습니다(합격 0 · 불합격 ${pendingAfterDisagreement})`,
     );
+    // 프로젝트의 설정을 읽을 수 없는 검사자도 불합격이 다른 사람의 두 번째 확인을 기다린다는 말을 본다.
+    await expect(finish).toContainText('두 사람 확인 대상은 다른 사람의 ‘오늘’에 표시됩니다.');
     await expect(finish).not.toContainText('내려받');
     await expect(finish).not.toContainText('복사');
     await finish.getByRole('button', { name: '검사 결과로 돌아가기' }).click();

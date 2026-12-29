@@ -1585,8 +1585,16 @@ test('보기 전용은 재검 사진만 골라 가린 곳 때문에 재검한 �
     window.runFaults.change = {
       listInspectionRows: (rows: { items: { verdict?: string }[] }) => ({
         ...rows,
-        items: rows.items.map((row) =>
-          row.verdict === 'REVIEW' ? { ...row, reason: 'inspection_region_hidden' } : row,
+        items: rows.items.map((row, index) =>
+          row.verdict === 'REVIEW'
+            ? {
+                ...row,
+                reason:
+                  index === rows.items.findIndex((r) => r.verdict === 'REVIEW')
+                    ? 'too_large'
+                    : 'inspection_region_hidden',
+              }
+            : row,
         ),
       }),
     };
@@ -1594,9 +1602,16 @@ test('보기 전용은 재검 사진만 골라 가린 곳 때문에 재검한 �
   await page.getByRole('link', { name: /열기/ }).click();
   await page.getByRole('radio', { name: /^재검 / }).check();
   const rows = page.locator('.inspector-results tbody tr');
-  await expect(rows.first()).toContainText('가린 곳의 불량은 모델이 볼 수 없습니다.');
+  // 여러 사진에 같은 사유는 표 위에 한 번 있고, 사유가 다른 사진은 자기 행에 적는다
+  const shared = page.getByText(
+    /^확인 대기 사진의 사유: .*가린 곳의 불량은 모델이 볼 수 없습니다\./,
+  );
+  await expect(shared).toHaveCount(1);
+  await expect(shared).toBeInViewport();
+  await expect(rows.first()).toContainText('사진이 너무 커서 판정하지 못했습니다.');
+  await expect(rows.filter({ hasText: '가린 곳의 불량은' })).toHaveCount(0);
   await expect(rows.filter({ hasNotText: '재검' })).toHaveCount(0);
-  await rows.first().getByRole('button').click();
+  await rows.nth(1).getByRole('button').click();
   await expect(page.locator('.review-side')).toContainText(
     '가린 곳의 불량은 모델이 볼 수 없습니다.',
   );

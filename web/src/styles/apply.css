@@ -161,8 +161,22 @@
 .run-counts .c {
   border-left-color: var(--review);
 }
-.run-counts .n {
+.run-counts .n,
+.run-counts .zero {
   border-left-color: var(--line-strong);
+}
+
+/* 실시간 검사가 받는 파일의 수: 위의 판정 칸과 겹치지 않게 한 줄의 글로 */
+.watch-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-5);
+}
+.watch-counts span {
+  color: var(--text-2);
+}
+.watch-counts b {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 결과 목록 */
@@ -190,6 +204,35 @@
   max-width: 48ch;
   overflow-wrap: anywhere;
   word-break: break-all;
+}
+/* 전화 너비: 표는 가로로 넘기되 한 칸이 한 글자 너비로 눌려 줄이 길어지지 않게 하고, 판정까지 첫 화면에 둔다. */
+@media (max-width: 600px) {
+  .inspector-runs :is(th, td),
+  .run-table :is(th, td),
+  .inspector-results :is(th, td) {
+    padding-inline: var(--s-1);
+  }
+  .inspector-runs tbody th {
+    min-width: 9rem;
+    white-space: normal;
+  }
+  .inspector-runs td:first-of-type {
+    min-width: 8rem;
+    word-break: normal;
+  }
+  .inspector-runs td:nth-of-type(2) {
+    min-width: 9rem;
+  }
+  .run-table tbody th,
+  .inspector-results tbody th[scope='row'] {
+    min-width: 7rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .run-table td:nth-last-of-type(2),
+  .inspector-results td:nth-of-type(4) {
+    min-width: 16rem;
+  }
 }
 .run-table-wrap {
   /* 넘긴 쪽의 첫 줄과 머리글이 고정된 탐색 막대 아래에 오게 한다. */
@@ -410,9 +453,9 @@
   justify-content: space-between;
   min-height: 0;
 }
+/* 아직 확정한 것이 없으면 '방금 확정' 줄의 자리를 비우지 않는다. 확정 단추는 그 위나 아래에 고정되어 줄이 나와도 제자리다. */
 .review-last.no-last {
-  padding: 0;
-  background: transparent;
+  display: none;
 }
 .review-last kbd {
   margin-left: var(--s-1);
@@ -968,11 +1011,19 @@ span[role='alert']:not([class]) {
 .review-end {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: end;
   gap: var(--s-2);
+}
+.review-end > b {
+  grid-column: 1 / -1;
+  font-size: var(--fs-sm);
+}
+.review-end > .stack-sm {
+  grid-column: 2;
 }
 .review-end > .stack-sm > .btn {
   width: 100%;
+  min-height: 36px;
+  padding: var(--s-1) var(--s-2);
   justify-content: center;
   white-space: normal;
 }

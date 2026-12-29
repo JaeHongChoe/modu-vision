@@ -70,7 +70,6 @@ export interface WindowSummary {
   alerts: { day: string; alert: DriftAlert }[];
   /** 벗어난 항목 수 (재검률·합격→불합격·사진 특성) */
   outCount: number;
-  state: MetricState;
 }
 
 /** 서버의 판정 구성 열쇠는 한국어 판정 이름이다 (결정 기록의 verdict). */
@@ -200,18 +199,6 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
   const alerts = days.flatMap((d) => d.alerts.map((alert) => ({ day: d.day, alert }))).reverse();
   const all = [...rates, ...inputs];
   const outCount = all.filter((m) => m.state === 'out').length;
-  const sortingOnly = volume > 0 && sortingCount === volume;
-  const state: MetricState = outCount
-    ? 'out'
-    : rates.some((m) => m.state === 'ok') &&
-        rates.every(
-          (m) =>
-            m.state === 'ok' ||
-            (m.closedDays > 0 && m.closedDays === m.knownDays) ||
-            (sortingOnly && m.metric === 'passToFailRate'),
-        )
-      ? 'ok'
-      : 'unknown';
   return {
     days,
     volume,
@@ -230,7 +217,6 @@ export function summarizeWindow(days: DriftDay[], t: Thresholds): WindowSummary 
     inputs,
     alerts,
     outCount,
-    state,
   };
 }
 

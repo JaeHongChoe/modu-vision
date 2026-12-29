@@ -1,27 +1,27 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, type Project } from '../../api';
 import { useRelease } from '../../api/release';
 import type { DriftWatch, WatchSettings } from '../../api/generated';
+import { periodicRead } from '../../api/siteRefresh';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Fold } from '../../components/Fold';
 import { Segmented } from '../../components/Segmented';
-import { PassNote } from '../../components/ReleaseNote';
 import { Pill } from '../../components/Tag';
 import { formatDateTime } from '../../domain/format';
 import {
-  changeSentence,
   chartBars,
-  comparedInRange,
+  conclusion,
   earningSentences,
-  headlineMeasure,
   inputLabel,
   judgement,
   measureDetail,
+  needsDays,
   nextAction,
   rejectedDay,
+  stateTone,
 } from '../../domain/driftWatch';
 import { summarizeWindow } from '../../domain/drift';
 import { driftWatch as M } from '../../messages.drift';
@@ -29,14 +29,7 @@ import { drift as DAILY } from '../../messages.field';
 import { helpPath } from '../help/manual';
 import { ReadFailure } from '../StorageReadNotice';
 import { operatePath } from './paths';
-
-const TONE = {
-  normal: 'ok',
-  caution: 'warn',
-  held: 'bad',
-  incomplete: 'warn',
-  out: 'warn',
-} as const;
+import { useSameModel } from './useSameModel';
 
 /**
  * 운영 현황의 변화 감지: 상태 하나(정상 · 주의 · 자동 합격 보류), 무엇이 언제부터 몇 장에서 바뀌었는지,
@@ -56,9 +49,15 @@ export function DriftWatchCard({ project }: { project: Project }) {
     queryKey: ['drift', project.id, 7],
     queryFn: () => field!.drift(project.id, 7),
     enabled: !!field,
+    ...periodicRead,
   });
-  if (!field) return null;
   const w = query.data;
+  const same = useSameModel(project.id, [
+    project.activeModelId,
+    w?.modelId,
+    days.data?.activeModelId,
+  ]);
+  if (!field) return null;
   const daily = days.data && summarizeWindow(days.data.days, days.data.thresholds);
   const out = [...(daily?.rates ?? []), ...(daily?.inputs ?? [])]
     .filter((m) => m.state === 'out')
@@ -92,35 +91,60 @@ export function DriftWatchCard({ project }: { project: Project }) {
         <p className="small muted" role="status">
           {M.loading}
         </p>
+      ) : !same || (!days.data && !days.isError && needsDays(w)) ? (
+        <p className="small muted" role="status">
+          {same ? M.loading : M.changed}
+        </p>
       ) : (
-        <WatchBody project={project} w={w} out={out} />
+        <WatchBody
+          project={project}
+          w={w}
+          out={out}
+          unread={
+            days.isError && (
+              <ReadFailure
+                error={days.error}
+                message={M.dailyFailed}
+                onRetry={() => void days.refetch()}
+              />
+            )
+          }
+        />
       )}
     </Card>
   );
 }
 
-function WatchBody({ project, w, out }: { project: Project; w: DriftWatch; out: string[] }) {
-  const top = headlineMeasure(w);
-  const sentence = changeSentence(top, w.reference?.inputSource ?? null);
+function WatchBody({
+  project,
+  w,
+  out,
+  unread,
+}: {
+  project: Project;
+  w: DriftWatch;
+  out: string[];
+  /** 날짜별 판정 변화를 읽지 못했다는 안내. 벗어난 날이 있는지 모르는 채로 정상만 말하지 않는다. */
+  unread: ReactNode;
+}) {
   const action = nextAction(w, out.length > 0);
   const rejected = rejectedDay(w);
-  const said = rejected ?? headline(w, sentence);
+  const said = conclusion(w, out);
   const { automaticPass } = useRelease();
   const earning = earningSentences(w);
-  const quiet = ['normal', 'collecting', 'incomplete'].includes(w.state);
-  const shown = rejected ? 'incomplete' : out.length && quiet ? 'out' : w.state;
-  const tone = TONE[shown as keyof typeof TONE];
+  const tone = stateTone(said.state);
   return (
     <>
-      <div className="drift-watch-state" data-state={shown}>
-        <Pill {...(tone ? { tone } : {})}>{M.states[shown] ?? shown}</Pill>
-        <p>{out.length ? M.headline.out(DAILY.headline.out(out.length), out) : said}</p>
+      <div className="drift-watch-state" data-state={said.state}>
+        <Pill {...(tone ? { tone } : {})}>{M.states[said.state] ?? said.state}</Pill>
+        <p>{said.sentence}</p>
       </div>
-      {out.length > 0 && <p className="small">{said}</p>}
+      {said.also && <p className="small">{said.also}</p>}
+      {unread}
       {!rejected && w.dailyRejections && <p className="small form-error">{w.dailyRejections}</p>}
       {w.issues?.map((issue) => (
         <p key={issue} className="small form-error" role="alert">
-          {issue === 'unscored' ? M.issues.unscored(w.unscored ?? 0) : M.issues[issue]}
+          {issue === 'unscored' ? M.issues.unscored(w.unscored ?? null) : M.issues[issue]}
         </p>
       ))}
       {earning.map((line) => (
@@ -128,19 +152,22 @@ function WatchBody({ project, w, out }: { project: Project; w: DriftWatch; out: 
           {line}
         </p>
       ))}
-      {automaticPass
-        ? earning.length > 0 && <p className="small">{M.earning.people}</p>
-        : (earning.length > 0 || !!w.hold || w.state === 'held') && <PassNote />}
+      {/* 열지 않는 버전의 문장은 이 화면의 상태나 자동 합격 기준 칸이 이미 말했다. 여기서는 상태의 표시만 둔다. */}
+      {automaticPass && earning.length > 0 && <p className="small">{M.earning.people}</p>}
       {w.hold?.cause === 'number' && <p className="small">{M.numberLost}</p>}
       {(w.hold?.inputs ?? []).length > 0 ? (
         <p className="small">
           {M.inputs.cause(w.hold!.inputs!.map((i) => inputLabel(i.key, i.name)).join(', '))}
         </p>
       ) : (
-        w.input && <p className="small muted">{M.inputs.shown(inputLabel(w.input, w.inputName))}</p>
+        // 입력이 올린 사진 하나뿐이거나 위의 문장이 입력마다의 장수를 이미 말했으면 새로 아는 것이 없다.
+        w.input &&
+        (w.input !== 'run' || ((w.inputs?.length ?? 0) > 1 && !earning.length)) && (
+          <p className="small muted">{M.inputs.shown(inputLabel(w.input, w.inputName))}</p>
+        )
       )}
-      {w.input && !w.issues?.includes('unscored') && (
-        <p className="small muted">{M.inputs.unscored(w.unscored ?? 0)}</p>
+      {w.input && w.unscored !== 0 && !w.issues?.includes('unscored') && (
+        <p className="small muted">{M.inputs.unscored(w.unscored ?? null)}</p>
       )}
       {(w.state === 'caution' || w.state === 'held') && (
         <p className="small">
@@ -159,32 +186,10 @@ function WatchBody({ project, w, out }: { project: Project; w: DriftWatch; out: 
       {w.chart && (w.state === 'caution' || w.state === 'held' || w.state === 'normal') && (
         <Chart chart={w.chart} />
       )}
-      <NextStep project={project} w={w} action={action} />
+      <NextStep project={project} w={w} action={action} unread={!!unread} />
       <Details project={project} w={w} />
     </>
   );
-}
-
-function headline(w: DriftWatch, sentence: string | null): string {
-  switch (w.state) {
-    case 'no_model':
-      return M.headline.noModel;
-    case 'no_reference':
-      return w.reference ? M.headline.smallReference : M.headline.noReference;
-    case 'collecting':
-      return earningSentences(w).length
-        ? M.headline.gathering
-        : M.headline.collecting(w.photos, w.required);
-    case 'normal':
-      return M.headline.normal(w.photos);
-    case 'held':
-      if (w.recovered) return M.headline.recovered;
-      return sentence ?? M.headline.unknown;
-    case 'incomplete':
-      return comparedInRange(w) ? M.headline.partial : M.headline.incomplete;
-    default:
-      return sentence ?? M.headline.incomplete;
-  }
 }
 
 function Chart({ chart }: { chart: NonNullable<DriftWatch['chart']> }) {
@@ -245,10 +250,12 @@ function NextStep({
   project,
   w,
   action,
+  unread,
 }: {
   project: Project;
   w: DriftWatch;
   action: ReturnType<typeof nextAction>;
+  unread: boolean;
 }) {
   const field = useApi().field!;
   const qc = useQueryClient();
@@ -264,7 +271,7 @@ function NextStep({
   // 조치할 수 없는 사람에게는 따를 수 없는 지시를 하지 않는다.
   const actions = project.access?.actions;
   const tell = !!actions && !actions.includes('operate') && action !== 'wait' && action !== 'none';
-  const text = tell ? M.next.tell : M.next[action];
+  const text = tell ? M.next.tell : unread && action === 'none' ? M.next.unread : M.next[action];
   const link = tell
     ? null
     : action === 'evidence'

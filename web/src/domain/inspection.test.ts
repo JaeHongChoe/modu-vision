@@ -18,6 +18,8 @@ import {
   reviewRunStatus,
   reviewListLabel,
   reviewReason,
+  saysHold,
+  shortHold,
   secondCheckText,
   runReviewLead,
   isWaitingPass,
@@ -214,6 +216,12 @@ describe('검사 목록의 판정 출처', () => {
   it('합격 후보에는 잠금의 문장을, 합격 기준을 정하지 못하는 모델의 합격 후보에는 그 까닭을 말한다 (S478)', () => {
     const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
     expect(reviewReason(held)).toContain('이번 버전은 자동 합격을 열지 않습니다.');
+    // 표의 행에서는 그 문장 대신 짧은 표시를 쓴다
+    expect(saysHold(reviewReason(held))).toBe(true);
+    expect(shortHold(reviewReason(held)!)).toBe(
+      '모델은 합격으로 보았습니다. 자동 합격 보류.',
+    );
+    expect(shortHold('흐림')).toBe('흐림');
     for (const [passHoldReason, says] of [
       ['more_than_two_labels', '이전 버전에서 이름표 3개 이상으로 학습한'],
       ['no_training_pass_cutoff', '학습 사진으로 합격 기준을 정하지 못한'],
@@ -1341,8 +1349,12 @@ describe('기다리는 검사와 다른 사람의 불합격으로 보류한 합�
     expect(runStateText(run({ state: 'stopping', waitsForFile }))).toBe('중지하는 중');
     expect(runStateText(run({ state: 'paused', waitsForFile }))).toBe('멈춤');
     const watch = { folder: '1라인' } as InspectionRun['watch'];
-    expect(runStateText(run({ state: 'running', watch }))).toBe('받는 중');
-    expect(runStateText(run({ state: 'running', watch }), true)).toBe('사진 없음');
+    const live = run({ state: 'running', watch });
+    expect(runStateText(live, 'receiving')).toBe('받는 중');
+    expect(runStateText(live, 'silent')).toBe('사진 없음');
+    expect(runStateText(live, 'checking')).toBe('수신 확인 중');
+    // 새 사진이 오는지 모르면 받는 중이라고 하지 않는다.
+    expect(runStateText(live)).toBe('수신 미확인');
     expect(reviewRunStatus(run({ state: 'running', waitsForFile }))?.text).toBe('저장 대기');
   });
 

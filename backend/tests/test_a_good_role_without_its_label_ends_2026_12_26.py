@@ -118,6 +118,7 @@ def leave_a_file(place):
     (store.photos_dir(place.project) / OLD / "Thumbs.db").write_bytes(b"x")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("road", [read_again, moved_one_by_one, deleted], ids=lambda road: road.__name__)
 def test_the_role_ends_with_the_write_that_takes_the_last_photo_of_an_unlisted_label(site, monkeypatch, road):  # noqa: F811
     place = site(OLD, listed=False)

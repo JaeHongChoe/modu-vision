@@ -50,7 +50,12 @@ export function ResultTitle({ project, report = true }: { project: Project; repo
         <OperatingPill stopped={operatingStopped(project)} replace={use?.code === 'not_usable'} />
       )}
       {report && shownId && (
-        <ReportButton compact projectId={project.id} target={{ kind: 'model', modelId: shownId }} />
+        <ReportButton
+          compact
+          floating
+          projectId={project.id}
+          target={{ kind: 'model', modelId: shownId }}
+        />
       )}
       <p className="small muted result-model-line" role="note">
         {!shown

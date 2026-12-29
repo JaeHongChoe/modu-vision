@@ -5,16 +5,19 @@ a release that opens no automatic pass.
     MV_BENCH_PASSES=1000000 python -m pytest -s -p no:cacheprovider backend/tests/bench_held_passes_2026_12_29.py
 
 One inspected photo is judged by the real routes. Its record stands for all the others: ``PER_RUN`` in each inspection, every one
-with a picture of its own. The inspections lie on 30 days and came in by ``INPUTS`` inputs. The index of what waits is filled as after an update."""
+with a picture of its own. ``MV_BENCH_SAMPLE=1``: where the time of a question above two seconds goes. The inspections lie on 30 days and came in by ``INPUTS`` inputs. The index of what waits is filled as after an update."""
 import json
 import os
 import shutil
+import sys
+import threading
+from collections import Counter
 from statistics import median
 from datetime import datetime, timedelta, timezone
 from time import perf_counter as clock
 
 from backend import release_gate
-from backend.api.v2 import decision_records, drift_watch, held_now, operation_trends, store
+from backend.api.v2 import carried, decision_records, drift_watch, held_now, inspection, operation_trends, store
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
@@ -24,6 +27,31 @@ from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
 TOTAL, PER_RUN = int(os.environ.get("MV_BENCH_PASSES", 100_000)), 5000
 INPUTS, DAYS = 40, 30
+
+
+def sampled(ask):
+    """The places of this product where the threads stood while ``ask`` ran, the most frequent first."""
+    seen, ended, me = Counter(), threading.Event(), threading.get_ident()
+
+    def look():
+        while not ended.wait(.05):
+            for thread, frame in sys._current_frames().items():
+                place = []
+                while frame and thread != me:
+                    if "/backend/api/" in frame.f_code.co_filename:
+                        place.append(f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}")
+                    frame = frame.f_back
+                if place:
+                    seen[" < ".join(place[:9])] += 1
+    watching = threading.Thread(target=look)
+    watching.start()
+    try:
+        ask()
+    finally:
+        ended.set()
+        watching.join()
+    for place, times in seen.most_common(6):
+        print(f"RESULT   {times * .05:6.2f} s {place}", flush=True)
 
 
 def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
@@ -37,6 +65,13 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
             when = (datetime.fromisoformat(at).astimezone(timezone.utc) - timedelta(days=number % DAYS)).isoformat()
             mine = dict(kept, runId=run, time=when, intake=dict(kept["intake"], input=f"folder:{number % INPUTS}"))
             shutil.copytree(case.root, case.root.parent / run)
+            # The record store follows the copy as it follows the original, or the project is compared before it answers.
+            assert db.execute("insert into mes.carry_runs(run,mark) select ?,mark from mes.carry_runs where run=?",
+                              (run, case.root.name)).rowcount == 1
+            jobs = inspection.ledger()
+            job = jobs.submit(dict(workspace_id="local", project_id=case.project["id"], actor_id="test", mode="local"),
+                              case.project["project_dir"], "inspection", {}, job_id=run)
+            jobs.transition(run, job.revision, "complete")
             for pid in range(2, PER_RUN + 1):
                 (case.root.parent / run / str(pid)).touch()
             db.executemany("insert into mes.decisions(id,at,body) values(?,?,?)", (
@@ -56,6 +91,12 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
             pass
         print(f"FILLED {clock() - started:.1f} s, {db.execute('select count(*) from mes.trend_waiting').fetchone()[0]} rows")
 
+    started = clock()
+    drift_watch.number(folder)
+    print(f"NUMBERED {clock() - started:.1f} s")
+    # The inspections are copies of one with a single photo: no comparison may find that, and it is not what is measured.
+    monkeypatch.setattr(carried, "follows", lambda *_, **__: None)
+    monkeypatch.setattr(carried, "ready", lambda *_, **__: True)
     now = datetime.now(timezone.utc)
     span = dict(start=(now - timedelta(hours=24)).isoformat(), end=now.isoformat())
     PAGES = (("inspection", case.run, {}), ("inspection, a large one", f"{case.base}/inspections/{1:032x}", {}),
@@ -71,13 +112,19 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
 
     def times(state):
         for name, path, params in PAGES:
+            def ask():
+                answer = case.api.get(path, params=params, headers={"accept-encoding": "identity"})  # noqa: B023
+                assert answer.status_code == 200, answer.text
+
             taken = []
             for _ in range(4):
                 began = clock()
-                case.api.get(path, params=params, headers={"accept-encoding": "identity"}).raise_for_status()
+                ask()
                 taken.append(clock() - began)
             print(f"RESULT {state:20} {name:24} first {taken[0]:.3f} median {median(taken[1:]):.3f} max {max(taken):.3f}"
                   f" load {os.getloadavg()[0]:.1f}{' ABOVE' if max(taken) > 2 else ''}", flush=True)
+            if max(taken) > 2 and os.environ.get("MV_BENCH_SAMPLE"):
+                sampled(ask)
         began = clock()
         held = held_now.read(case.project, store.metadata(case.project)[0])
         print(f"RESULT {state:20} the question itself {clock() - began:.3f}, one by one {len(held.rejected)}, arrivals held {len(held.closed)}, "

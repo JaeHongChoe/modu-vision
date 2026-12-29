@@ -826,6 +826,8 @@ def _rejected(stops, given, *, picture_only=False):
         word = carried.standing(stops.ledger, seen and seen[0], name, trial=False,
                                 sorting=False, line=identifier, state=stops.state if own else None,
                                 catalogue=stops.state, deleted=deleted, known=known)
+        if picture_only and word.get("onlyWaits"):
+            return None
         return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
     pixels = given.pixels
     if not pixels:   # a record of an earlier version: the index of the same inspection may know it
@@ -836,6 +838,8 @@ def _rejected(stops, given, *, picture_only=False):
     word = carried.standing(stops.ledger, pixels, None, trial=False, sorting=False, exclude=given.photo,
                             state=None if given.by == PERSON else stops.state, catalogue=stops.state, deleted=deleted,
                             known=known)
+    if picture_only and word.get("onlyWaits"):
+        return None   # a pass that waits for its second person: nobody objected (R308)
     return (word.get("reason") or verdicts.CONFLICT) if verdicts.against_pass(word) else None
 
 

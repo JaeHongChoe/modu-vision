@@ -20,7 +20,7 @@ const page = () =>
     <MemoryRouter>
       <BackupCard />
     </MemoryRouter>,
-  );
+  ).replaceAll('&#x27;', "'");
 
 describe('백업 파일 전체 크기', () => {
   beforeEach(() => {

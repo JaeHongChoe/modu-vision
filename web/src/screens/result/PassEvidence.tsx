@@ -401,7 +401,7 @@ export function totalNeed(e: PassEvidence, needed: number | null) {
 }
 
 /** 접힘 안: 이유, 숫자는 문장으로, 각주, 순위, 설정으로 가는 길 */
-function EvidenceDetails({
+export function EvidenceDetails({
   project,
   evidence: e,
   state,
@@ -556,7 +556,12 @@ function EvidenceDetails({
           )}
         </dl>
       )}
-      {!changed && !noLine && state !== 'goodOnly' && <p className="small muted">{M.boundNote}</p>}
+      {!changed && state !== 'goodOnly' && (
+        <p className="small muted">
+          {M.countedByPart}
+          {!noLine && ` ${M.boundNote}`}
+        </p>
+      )}
       {!changed && state === 'held' && <ReviewRanking evidence={e} />}
       <p className="small">
         {manager ? (

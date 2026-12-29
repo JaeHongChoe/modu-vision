@@ -7,14 +7,15 @@ import { Button } from '../../components/Button';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import type { DenseReading } from '../../domain/denseReading';
 import { inspectionBlock } from '../../domain/nextStep';
-import { stepOf, type UseStep } from '../../domain/resultUse';
+import { adviceOf, stepOf, type UseStep } from '../../domain/resultUse';
 import { apply as M, common } from '../../messages';
 import { enhancement as EM } from '../../messages.enhancement';
 import { result2 as R2 } from '../../messages.result2';
 import { applyBar as AB } from '../../messages.review';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import { operatingStopped } from '../operation/FilesChangedNotice';
-import { ModelNote } from './ModelNote';
+import { Reevaluate } from './EvaluationOrientationNotice';
+import { ModelNote, RECORDS } from './ModelNote';
 
 const D = R2.decision;
 
@@ -50,15 +51,22 @@ export function ApplyBar({
   const measured = forecast.data?.regionEvaluation;
   const orientation = !sorting && !measured && forecast.data?.evaluationOrientation;
   const block = inspectionBlock(reading);
+  const advice = checking || sorting ? null : adviceOf(project, forecast.data);
+  // 사전 학습 파일이 없어 막힌 모델은 파일 등록이 먼저다. 저장한 평가를 쓸 수 없다는 말은 그보다 앞선다.
   const use =
-    checking || block || changed || project.modelFilesChangedAt ? null : forecast.data?.modelUse;
+    block === 'pretrainedFile' && advice?.step !== 'evaluate' && advice?.step !== 'records'
+      ? null
+      : advice;
   const lost = checking ? 0 : changed || orientation ? (measured?.missed ?? 0) : missed;
   const untrained = !!reading?.pretrained && reading.pretrained !== 'used';
-  const step: UseStep = block
-    ? { kind: untrained ? 'advanced' : 'misses' }
-    : use
-      ? stepOf(use)
-      : { kind: untrained ? 'advanced' : lost ? 'misses' : 'inspect' };
+  // 서버가 권한 일이 언제나 먼저다. 서버의 답이 없을 때만 저장한 평가로 고른다.
+  const step: UseStep = use
+    ? stepOf(use)
+    : block
+      ? { kind: untrained ? 'advanced' : 'misses' }
+      : untrained || lost
+        ? { kind: untrained ? 'advanced' : 'misses' }
+        : { kind: checking ? 'none' : 'inspect' };
   const forbidden = block !== null;
   const usable = !forbidden && use?.code !== 'not_usable' && !untrained;
   const go = (label: string, path: string, primary = true) => (
@@ -82,6 +90,15 @@ export function ApplyBar({
   );
   let action: ReactNode;
   if (operatingStopped(project)) action = null;
+  else if (step.kind === 'none') action = null;
+  else if (step.kind === 'evaluate')
+    action = <Reevaluate projectId={projectId} modelId={forecast.data?.modelId ?? null} filled />;
+  else if (step.kind === 'records')
+    action = (
+      <Button variant="primary" size="big" onClick={openRecords}>
+        {D.openRecords}
+      </Button>
+    );
   else if (block === 'pretrainedFile') action = <PretrainedAdminLink button />;
   else if (step.kind === 'photos') action = go(step.label, 'data');
   else if (step.kind === 'settings') action = go(D.openSettings, 'train/advanced/settings');
@@ -105,6 +122,15 @@ export function ApplyBar({
       }}
     />
   );
+}
+
+/** 같은 화면 맨 아래에 접혀 있는 평가 기록을 펼치고 그리로 옮긴다. */
+function openRecords() {
+  const fold = document.querySelector<HTMLDetailsElement>(`#${RECORDS} > details`);
+  if (!fold) return;
+  fold.open = true;
+  fold.scrollIntoView({ block: 'start', behavior: 'instant' });
+  fold.querySelector('summary')?.focus({ preventScroll: true });
 }
 
 /** 결과 화면의 맨 아래: 지정 이력과 모델 기록. 단추는 첫 카드에 있다. */

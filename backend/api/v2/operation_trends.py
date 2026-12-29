@@ -72,8 +72,10 @@ def schema(db):
         last integer not null default 0, done integer not null default 0)""")
 
     # Independent of trend_ready. An upgrade can serve the existing figures during this fill.
+    from . import drift_days
     db.execute("savepoint lookup_schema")
     try:
+        drift_days.schema(db)
         db.execute("create table if not exists mes.trend_lookup_fill(id integer primary key, last integer, done integer)")
         if db.execute("""select count(*) from mes.sqlite_master
                          where name in ('trend_lookup','sheet_choices','trend_waiting')""").fetchone()[0] != 3:
@@ -192,6 +194,9 @@ def _fill_lookup(db):
         for identifier, body, trial, final, human, q, *_ in rows:
             item, facts = decision_records.record_recovery.readable(body), dict(trial=trial, final=final, human=human, q=q)
             check = _lookup(db, identifier, item, facts, mark=not chunk)
+            if not chunk:
+                from . import drift_days
+                drift_days.record(db, identifier)
             # Of the passes only those that count as none (``check``) can wait, and no earlier version had a row for a pass:
             # the filling leaves the many others alone.
             if (trial is not None and isinstance(item, dict) and item.get("source") == "api"
@@ -468,6 +473,8 @@ def record(db, item):
     if identifier is not None:
         ready = db.execute("select done from mes.trend_ready where id=?", (FILL_REVISION,)).fetchone()
         _reconcile(db, identifier, item, keep_first=bool(ready and ready[0]))
+        from . import drift_days
+        drift_days.record(db, identifier)
 
 
 # Reconcile the older indexes. Revision 5 truncated long labels, revision 6 did not distinguish historical sorting runs
@@ -506,7 +513,7 @@ BUSY = "busy"   # a request has the project. A line sends one a second, so the n
 
 def _fill_step(folder, stop, finished):
     """One turn. Hold the deletion lock only for this step, never for the pause or another project."""
-    from . import carried, pass_stops, unstarted
+    from . import carried, drift_days, pass_stops, unstarted
 
     directory = folder / "v2"
     file = directory / decision_records.FILE
@@ -539,7 +546,7 @@ def _fill_step(folder, stop, finished):
             if stop.is_set():
                 return
             changes = db.total_changes
-            if prepare(db, budget=0, directory=directory) is None and _fill_lookup(db):
+            if prepare(db, budget=0, directory=directory) is None and _fill_lookup(db) and drift_days.fill(db):
                 finished[folder] = identity
                 # An index already complete at startup took no write lock and needs no pause.
                 return True if db.total_changes != changes else None
@@ -643,7 +650,10 @@ def prepare(db, budget=None, *, directory=None):
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                     item = None
                 _reconcile(db, identifier, item)
-            last = rows[-1][0] if rows else last
+            if rows:
+                from . import drift_days
+                drift_days.during_trend_fill(db, last, rows[-1][0])
+                last = rows[-1][0]
             finished = len(rows) < size
             if finished:
                 break
@@ -980,6 +990,22 @@ PART_WINDOW = 2048
 HELD_WINDOW = 512
 
 
+SOME = 5_000
+
+
+def _few_that_wait(db):
+    """For a search of the re-checks where few records can be one: ``temp.can_wait`` names them, instead of looking for them
+    among all the others from the newest back. Where there are many a page is full after a few steps that way: False.
+    ``temp.held_models`` has the passes of the model that are held now (``held_now``)."""
+    db.execute("drop table if exists temp.can_wait")
+    db.execute("create temp table can_wait(id text primary key) without rowid")
+    db.execute("""insert or ignore into temp.can_wait select id from (
+        select id from mes.trend_facts where final in ('R','Q','H','S') or human='OK'
+        union select id from mes.trend_lookup where check_q is not null union select id from mes.trend_lookup where dirty=1
+        union select id from temp.held_models) limit ?""", (SOME + 1,))   # each once: a list that was cut is longer than SOME
+    return db.execute("select count(*) from temp.can_wait").fetchone()[0] <= SOME
+
+
 def _part_page(db, filters, args, bounds, times, size, window):
     """None means use the original prefix search. Never join two partial pages."""
     if not db.execute("""select 1 from mes.trend_facts indexed by trend_facts_part
@@ -1093,12 +1119,14 @@ def search_decisions(project_id: str, request: Request,
             with read_form.unsealed(db):   # an empty ledger of a project without one
                 ready(prepare(db, directory=store.v2_dir(project)))
         db.execute("begin")
-        state = None
+        state, records = None, "mes.trend_facts f"
         if verdict or defectType is not None:
             state = store.metadata(project)[0]
             holds = held_now.read(project, state, ledger=db)
             state = holds.settings(state)
             holds.table(db)
+            if verdict == "재검" and not text and _few_that_wait(db):
+                records = "temp.can_wait c cross join mes.trend_facts f on f.id=c.id"
         readable = decision_records.record_recovery.readable   # what is no record is no pass, and is on no page
         db.create_function("pass_held", 1, lambda body: int(
             (item := readable(body)) is None or decision_records.counts_no_pass(item, state)))
@@ -1120,7 +1148,7 @@ def search_decisions(project_id: str, request: Request,
                               HELD_WINDOW if verdict in ("재검", "합격") else PART_WINDOW)
         if rows is None:
             rows = db.execute(
-                "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
+                f"select d.body from {records} join mes.decisions d on d.id=f.id where "
                 + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))
         return [(item, body) for (body,) in rows if (item := readable(body))]
 

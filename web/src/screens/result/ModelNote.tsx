@@ -33,6 +33,9 @@ import { applyBar as AB } from '../../messages.review';
 
 const H = M.history;
 
+/** 결과 화면에서 평가 기록이 접혀 있는 자리 */
+export const RECORDS = 'result-records';
+
 /**
  * 운영 모델을 알린다. 운영 모델은 사람이 지정한 모델 하나뿐이며 저절로 정해지지 않는다.
  * 지정하지 않았으면 이 화면이 보이는 모델(가장 최근 학습)과 `운영 모델로 지정…`(확인 창)을,
@@ -55,8 +58,11 @@ export function ModelNote({
   inspectionNotice?: ReactNode;
   inspectionState?: 'pending' | 'blocked' | 'ready';
   pretrainedBlocked?: boolean;
-  /** 결과 화면은 다음 할 일(첫 카드)과 기록(맨 아래)을 나누어 둔다 */
-  part?: 'all' | 'actions' | 'records';
+  /**
+   * 결과 화면은 다음 할 일(첫 카드)과 기록(맨 아래)을 나누어 둔다.
+   * 모델 패키지는 어느 모델인지만 알린다(`name`): 지정과 그 안내는 운영 → 모델에 있다.
+   */
+  part?: 'all' | 'actions' | 'records' | 'name';
   readiness?: {
     /** 카드가 말하지 않은 막힌 까닭. 없으면 빈 글자 */
     lead: string;
@@ -80,6 +86,7 @@ export function ModelNote({
   const admin = useCanAdminister();
   const sorting = project.classificationMode === 'sorting';
   const records = part === 'records';
+  const nameOnly = part === 'name';
   const used = items.find((i) => i.id === usedId);
   const canOperate = project.access?.canDesignate ?? !project.access;
   // 운영 모델보다 나중에 학습한 모델: 다시 학습해도 운영 모델은 바뀌지 않으므로 따로 알린다
@@ -135,7 +142,7 @@ export function ModelNote({
   const refusal = activeId ? newerRefusal : usedRefusal;
   const spatial = project.task === 'location' || project.task === 'segmentation';
   const refused = !!refusal || (!activeId && spatial && forbidden);
-  const unfit = !activeId && !!readiness?.unfit;
+  const unfit = activeId ? newer?.modelUse?.code === 'not_usable' : !!readiness?.unfit;
   const canStart = canOffer && canOperate && !blocked && !refused && !unfit;
   // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
   // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
@@ -198,15 +205,21 @@ export function ModelNote({
               <p>
                 {M.newer} {modelTitle(newer, catalogue)}
                 <span className="muted"> · {T.modelNumber(modelNumber(newer.id))}</span>{' '}
-                {!records && canOperate && !newerBlocked && !newerRefusal && (
+                {!records && !nameOnly && canOperate && !newerBlocked && !newerRefusal && (
                   <Button size="sm" onClick={() => setDesignating(newer.id)}>
                     {M.designate}
                   </Button>
                 )}{' '}
                 {list}
               </p>
-              {!canOperate && <p>{M.designationLimited}</p>}
-              <p className="muted">{newerBlocked ? newerAdvice : (newerRefusal ?? M.newerNote)}</p>
+              {!nameOnly && (
+                <>
+                  {!canOperate && <p>{M.designationLimited}</p>}
+                  <p className="muted">
+                    {newerBlocked ? newerAdvice : (newerRefusal ?? M.newerNote)}
+                  </p>
+                </>
+              )}
             </>
           )}
         </div>
@@ -224,14 +237,14 @@ export function ModelNote({
               </>
             )}
             {usedId === project.latestAutoModelId ? M.autoSelected : M.latest}{' '}
-            {!records && canOperate && !usedBlocked && !usedRefusal && (
+            {!records && !nameOnly && canOperate && !usedBlocked && !usedRefusal && (
               <Button size="sm" onClick={() => setDesignating(usedId)}>
                 {M.designate}
               </Button>
             )}{' '}
             {list}
           </p>
-          {!canOperate && <p>{M.designationLimited}</p>}
+          {!canOperate && !nameOnly && <p>{M.designationLimited}</p>}
           {!pretrainedBlocked && !(inspection && usedBlocked) && (
             <p className="muted">
               {usedBlocked
@@ -263,10 +276,15 @@ export function ModelNote({
       )}
     </>
   );
-  if (records) return <Fold summary={AB.details}>{details}</Fold>;
+  if (records)
+    return (
+      <div id={RECORDS}>
+        <Fold summary={AB.details}>{details}</Fold>
+      </div>
+    );
   return (
     <>
-      {!record && part === 'all' && <FilesChangedNotice project={project} />}
+      {!record && (part === 'all' || nameOnly) && <FilesChangedNotice project={project} />}
       {readiness ? (
         <div className="model-note stack use-actions">
           {newer && canOperate && (
@@ -325,7 +343,14 @@ export function ModelNote({
                   {M.designate}
                 </Button>
               )}
-              {newer && list}
+              {/* 부적합한 모델의 지정은 확인란이 있는 모델 목록에서만 한다. 길은 연결로 남긴다. */}
+              {unfit && canOperate && !list ? (
+                <LinkButton onClick={() => navigate(operatePath(project.id, 'model'))}>
+                  {M.goToList}
+                </LinkButton>
+              ) : (
+                (newer || unfit) && list
+              )}
               {!newer && readiness.secondary}
             </div>
           )}

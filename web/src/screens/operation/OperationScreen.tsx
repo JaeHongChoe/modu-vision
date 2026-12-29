@@ -160,6 +160,12 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
       {E.open}
     </Link>
   );
+  const canExport = !project.access || project.access.actions.includes('export');
+  const toPackage = (
+    <Link className="btn" to={operatePath(project.id, 'model/package')}>
+      {OM.package}
+    </Link>
+  );
   const inList = models.data?.items.some((item) => item.id === models.data?.activeModelId);
   const held = modelInputBlocked(project);
   const hasModel = hasTrainedModel(project) || !!models.data?.items.length;
@@ -217,26 +223,26 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
           {held && <ModelInputHold project={project} list={false} />}
           {!held && !hasModel && <NoInspectionModel project={project} />}
           <DesignationHistory projectId={project.id} canDesignate={false} />
-          {supportsCalibration(project) && (
-            <p>
-              <Link to={operatePath(project.id, 'model/calibration')}>{C.open}</Link>
-            </p>
-          )}
-          {sheets && (
-            <p>
-              <Link to={operatePath(project.id, 'model/evaluation')}>{E.open}</Link>
-            </p>
+          {(supportsCalibration(project) || sheets || canExport) && (
+            <section className="stack" aria-labelledby="op-model-others">
+              <h2 id="op-model-others">{OM.others}</h2>
+              <div className="row">
+                {supportsCalibration(project) && (
+                  <Link className="btn" to={operatePath(project.id, 'model/calibration')}>
+                    {C.open}
+                  </Link>
+                )}
+                {sheet}
+                {canExport && toPackage}
+              </div>
+            </section>
           )}
         </>
       )}
-      {!project.access || project.access.actions.includes('export') ? (
-        <div className="row">
-          <Link className="btn" to={operatePath(project.id, 'model/package')}>
-            {OM.package}
-          </Link>
-        </div>
-      ) : (
+      {!canExport ? (
         <p className="small muted">{permission.export}</p>
+      ) : (
+        operate && <div className="row">{toPackage}</div>
       )}
     </section>
   );

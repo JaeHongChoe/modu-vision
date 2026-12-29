@@ -56,10 +56,6 @@ details.prelabel-panel > summary {
   padding: 0;
   margin: 0;
 }
-/* 테두리 없는 필드셋의 제목은 다른 칸의 제목과 같은 선에서 시작한다 (기본 legend 여백 8px을 뺀다) */
-.budget-choice > legend {
-  padding: 0;
-}
 .budget-rows {
   display: grid;
   gap: var(--s-2);
@@ -348,7 +344,7 @@ details.prelabel-panel > summary {
   max-width: 16rem;
 }
 .decision-fields .input {
-  height: 36px;
+  height: 40px;
 }
 .decision-fields .day-input {
   width: 8.5em;
@@ -357,7 +353,7 @@ details.prelabel-panel > summary {
   width: auto;
 }
 .decision-fields .btn {
-  min-height: 36px;
+  min-height: 40px;
 }
 .decision-position {
   scroll-margin-block-start: calc(var(--header-h) + var(--s-4));
@@ -387,7 +383,6 @@ details.prelabel-panel > summary {
   font-size: var(--fs-sm);
 }
 .decision-table td > .row {
-  flex-wrap: nowrap;
   gap: var(--s-1);
 }
 .decision-why {
@@ -397,18 +392,21 @@ details.prelabel-panel > summary {
   -webkit-line-clamp: 2;
   white-space: normal;
 }
+/* 시각, 출처, 판정은 표가 좁아져도(관리 화면) 잘리지 않게 글자에 맞춘 폭을 지킨다. */
 .decision-table th:nth-child(1) {
-  width: 11%;
+  width: 150px;
 }
 .decision-table th:nth-child(2) {
   width: 12%;
 }
-.decision-table th:nth-child(3),
-.decision-table th:nth-child(5) {
+.decision-table th:nth-child(3) {
   width: 8%;
 }
 .decision-table th:nth-child(4) {
-  width: 6%;
+  width: 88px;
+}
+.decision-table th:nth-child(5) {
+  width: 100px;
 }
 .decision-table th:nth-child(7) {
   width: 16%;

@@ -8,7 +8,7 @@
 .data-screen.has-board {
   gap: var(--s-3);
 }
-.has-board > div:first-child .lead {
+.has-board > :is(div:first-child, .lead-below) .lead {
   max-width: 100%;
   font-size: var(--fs-ui);
 }

@@ -1,4 +1,3 @@
-import { resultInspection } from './result-actions';
 import { expect, test, type Page } from '@playwright/test';
 import { designate } from './designate';
 
@@ -101,9 +100,25 @@ test('운영 모델을 둔 채 다시 학습하면 최근 모델과 운영 모�
     .getByRole('table', { name: '완료한 모델' })
     .getByRole('checkbox', { checked: true });
   await expect(picks).toHaveCount(2);
-  await expect(
-    page.locator('.model-table').getByText('· 학습 강도 보통', { exact: true }),
-  ).toHaveCount(2);
+  // 학습 강도는 모델마다 '평가·설정 보기' 안에 있다: 다시 학습한 후보 둘은 보통, 운영 모델은 빠르게
+  const speeds: [RegExp, number, string][] = [
+    [/^빠른 분류/, 2, '학습 강도 보통'],
+    [/^분류 정밀형/, 1, '학습 강도 빠르게'],
+  ];
+  for (const [name, count, speed] of speeds) {
+    const rows = page
+      .locator('.model-table tbody tr')
+      .filter({ has: page.getByRole('checkbox', { name }) });
+    await expect(rows).toHaveCount(count);
+    for (let index = 0; index < count; index++) {
+      const row = rows.nth(index);
+      await row.getByRole('button', { name: '평가·설정 보기' }).click();
+      await expect(
+        page.locator('.model-table .model-facts').getByText(speed, { exact: true }),
+      ).toHaveCount(1);
+      await row.getByRole('button', { name: '평가·설정 접기' }).click();
+    }
+  }
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
   await expect(compare).toBeEnabled();
   await picks.first().uncheck();
@@ -333,7 +348,7 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
     '모델',
     '놓친 불량 (불량을 합격 후보로)',
     '과검출 (양품을 불합격)',
-    '재검',
+    '사람이 확인할 사진',
   ]);
   // 음수 개수는 없다: 각 칸은 '0장' 이상이고, 어떤 칸에도 '-숫자'가 없다
   // 모델 이름의 만든 날짜(2026-12-08)는 빼고 본다
@@ -376,7 +391,15 @@ test('모델 목록과 비교: 개수는 음수가 아니고 전체 사진 수 �
     .getByRole('button', { name: '결과 확인', exact: true })
     .click();
   await expect(page.locator('.result-title')).toContainText('운영 중');
-  await (await resultInspection(page)).click();
+  // 나중에 학습한 모델의 지정을 권하는 카드에는 폴더 검사가 없다: 그 검사는 운영 모델로 돈다
+  await expect(page.getByTestId('designation-candidate')).toBeVisible();
+  // 칸의 첫 줄이므로 위에 구분선이 없다
+  await expect(page.getByTestId('designation-candidate')).toHaveCSS('border-top-width', '0px');
+  await expect(page.locator('.usebar').getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: '운영', exact: true }).click();
+  await page.getByRole('link', { name: '검사', exact: true }).click();
   await expect(page).toHaveURL(/\/operate\/inspect$/);
   await expect(page.locator('.inspection .model-note')).toContainText('운영 중');
 });

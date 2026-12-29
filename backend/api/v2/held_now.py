@@ -26,8 +26,10 @@ import time
 from typing import NamedTuple
 
 from backend import release_gate
-from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
+from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, record_wait, review_claims, store, verdicts, waiting_records
 
+# Named in the queries: SQLite takes the index of the kinds instead and reads every pass of the model.
+BASIS = "indexed by trend_waiting_model"
 MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.trend_lookup where dirty=1)"
 
 
@@ -48,7 +50,7 @@ class Held:
         self.project, self.persons, self.rejected = project, {}, {}
         self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
         self.release = None   # the reason of this release, which holds what nothing else does
-        if db is None or not db.execute("select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
+        if db is None or not record_wait.first(db, "select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
             return
         state = state or {}
         self.ready = waiting_records.ready(db)
@@ -58,10 +60,14 @@ class Held:
             self.unlinked = bool(photos)
             self.exempt = photos.pop() if len(photos) == 1 else ""   # it says nothing against itself
         self.watch = _Watch(project, state)
+        # The watch checks which ledger its last look used. A second connection here could
+        # be kept out by the writer waiting for this one. The answer outlives the ledger.
+        self.watch.stops.ledger = db
         self.release = None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
         if self.ready:
             self.closed = self.watch.keys(db)
         self._by_picture(db, state)
+        self.watch.stops.ledger = None
         if self.unlinked:
             self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
                 """select p.run||'-'||p.pid from mes.photo_decisions p join mes.trend_facts f on f.id=p.run||'-'||p.pid
@@ -132,9 +138,10 @@ class Held:
             if reason:
                 self.rejected[identifier] = Hold(reason)
 
-    def model(self, where="1", args=(), *, few=False):
+    def model(self, where="1", args=(), *, few=False, whole=False):
         """``(query, arguments)`` for the model's passes that are held together: ``id`` and ``reason``. ``where``: about ``w``, the
-        rows of ``trend_waiting``. ``few``: it names few of them, so they are found by their identifiers."""
+        rows of ``trend_waiting``. ``few``: it names few of them, so they are found by their identifiers.
+        ``whole``: every row is read, in no order. (A list that is read in parts goes by the identifiers.)"""
         if not self.together:
             return "select null as id,null as reason where 0", ()
         column = "+w.basis" if few or self.unlinked else "w.basis"
@@ -148,13 +155,14 @@ class Held:
             if not self.release:
                 whose, said = f"(w.id is not ? or {whose})", [self.exempt, *said]
             reason, named = f"case when w.id is not ? then '{record_recovery.UNLINKED}' else {reason} end", [self.exempt, *named]
-        return f"select w.id,{reason} as reason from mes.trend_waiting w where {MODEL} and {whose} and {where}", (*named, *said, *args)
+        index = BASIS if whole and not few and not self.unlinked and not self.release else ""
+        return f"select w.id,{reason} as reason from mes.trend_waiting w {index} where {MODEL} and {whose} and {where}", (*named, *said, *args)
 
     def table(self, db):
         """All the passes of the model that are held, in ``temp.held_models`` of this connection, for a query over many records."""
         db.execute("drop table if exists temp.held_models")
         db.execute("create temp table held_models(id text primary key) without rowid")
-        query, args = self.model()
+        query, args = self.model(whole=True)
         db.execute(f"insert or ignore into temp.held_models select id from ({query})", args)
         db.executemany("insert or ignore into temp.held_models values(?)", ((identifier,) for identifier in self.rejected))
 
@@ -198,6 +206,19 @@ class Held:
                                  (*record_recovery.keys(run), json.dumps([f"{run}-{pid}" for pid in named])), few=True)
         return len(named) + db.execute(f"select count(id) from ({query})", args).fetchone()[0]
 
+    def deleted_run(self, run, entry):
+        """The summary that was stored when an inspection was deleted (``entry``: of ``archivedInspections``). A deletion before
+        this release counted what the model alone had passed as passed; the records of the photos stay, so those are counted as
+        waiting here. A deletion under this release has done so itself and says it (``passesHeld``)."""
+        summary = entry["summary"]
+        passes = (summary.get("counts") or {}).get("OK")
+        if not (passes and self.release and self.ready) or entry.get("passesHeld") == self.release or summary.get("mode") == "sorting":
+            return summary
+        with opened(self.project) as db:
+            number = min(passes, self.number(run, db))
+        counts = {**summary["counts"], "OK": passes - number, "REVIEW": summary["counts"].get("REVIEW", 0) + number}
+        return dict(summary, counts={key: n for key, n in counts.items() if n}, reviewCount=summary["reviewCount"] + number)
+
     @cached_property
     def _runs(self):
         found = defaultdict(dict)
@@ -240,15 +261,28 @@ class _Watch:
     def keys(self, db):
         """``{basis: reason}`` of the rows of ``trend_waiting`` that it holds. One record says for all of a basis what was read
         when its photo came in: the index leads from one basis to the next, whatever the number of the records."""
-        found, last = {}, ""
-        while row := db.execute(f"""select basis from mes.trend_waiting where kind={waiting_records.PASSED} and basis>?
-                                    order by basis limit 1""", (last,)).fetchone():
-            last, = row
-            example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w cross join mes.decisions d on d.id=w.id
-                                     where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
-            if example and (reason := self.reason(*waiting_records.arrived(example[0]))):
-                found[last] = reason
+        found = {}
+        for basis, example in _bases(db):
+            if reason := self.reason(*waiting_records.arrived(example)):
+                found[basis] = reason
         return found
+
+
+def _bases(db):
+    """``(basis, what was read when the photo came in)`` of the model's passes, one example for all that came in alike."""
+    last = ""
+    while row := db.execute(f"""select basis from mes.trend_waiting {BASIS} where kind={waiting_records.PASSED} and basis>?
+                                order by basis limit 1""", (last,)).fetchone():
+        last, = row
+        example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w {BASIS} cross join mes.decisions d on d.id=w.id
+                                 where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
+        if example:
+            yield last, example[0]
+
+
+def bases(db, model):
+    """The ``basis`` of every row of ``trend_waiting`` that is a pass of this model."""
+    return [basis for basis, example in _bases(db) if waiting_records.arrived(example)[0] == model]
 
 
 def name_words(db, project, jid, items, blind, *, ledger=None):
@@ -328,7 +362,9 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
         return
     alone = sorted(identifier for identifier in held.rejected if identifier not in among and identifier not in without)
     if grouped:
-        runs = {}
+        runs, rejected = {}, defaultdict(list)
+        for identifier in among:
+            rejected[identifier.rpartition("-")[0]].append(identifier)
         with opened(project) as db:
             # From one inspection to the next: sorting all the rows by their inspection would take most of the time.
             after = ""
@@ -346,7 +382,10 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
                     number, = db.execute(f"select count(*) from ({query})", given).fetchone()
                 if number:
                     order = "w.at,w.id" if held.release else "w.id"
-                    runs[run] = [*db.execute(f"{query} order by {order} limit 1", given).fetchone(), number]
+                    # A picture somebody rejected elsewhere stands for the others: what was said of it is never covered.
+                    shown, reason = db.execute(f"{query} order by w.id in (select value from json_each(?)) desc,{order} limit 1",
+                                               (*given, json.dumps(rejected[run]))).fetchone()
+                    runs[run] = [shown, held.first(shown, reason), number]
         tops = Counter()
         for identifier in alone:
             run, _, pid = identifier.rpartition("-")
@@ -441,4 +480,11 @@ def read(project, state, *, ledger=None):
     if ledger is None and not (store.v2_dir(project) / decision_records.FILE).is_file():
         return Held()
     with opened(project, ledger) as db:
-        return Held(project, state, db)
+        # The caller may already be reading its totals or writing a decision.
+        if db.in_transaction:
+            return Held(project, state, db)
+        db.execute("begin")
+        try:
+            return Held(project, state, db)
+        finally:
+            db.rollback()

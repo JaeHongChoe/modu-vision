@@ -205,7 +205,7 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
     stored = api.get(base + "/decisions").json()
     by("member")
     refused = (confirm(base, decision, revision=1, verdict=None) if line else
-               api.delete(run + "/photos/1/decision", params=dict(revision=3, policyRevision=policy)))
+               api.delete(run + "/photos/1/decision", params=dict(revision=2, policyRevision=policy)))   # as they are shown it
     assert refused.status_code == 409 and "admin" not in refused.text and "합격" not in refused.text, refused.text
     assert refused.json()["code"] == ("revision_conflict" if line else "no_decision")
     if not line:

@@ -10,6 +10,7 @@
 import json
 import re
 import sqlite3
+import time
 
 import pytest
 
@@ -143,12 +144,39 @@ def test_an_inspector_is_told_the_verdict_and_not_that_somebody_was_first(  # no
             # What that can be instead is said on every such card, whether or not somebody was first.
             assert view["reviewIfPassWaits"] is True, view
             cards[verdict] = {key: value for key, value in view.items() if key != "photoName"}
-    # What still differs, by a rule of the server and the same on the screens: no report is issued while an opinion waits.
+    # Nothing differs. (There is no such report here: the refusal of one is in the next case.)
     # The list of what to confirm names an ordinary re-check since the merge with ``rc-guard-1``.
     if seen:
         assert cards[None] == cards["OK"]
         left = difference(seen[None], seen["OK"])
-        assert left.keys() == {"download_report"}, "\n".join(f"{label}: {pair}" for label, pair in left.items())
+        assert not left, "\n".join(f"{label}: {pair}" for label, pair in left.items())
+
+
+def test_a_report_is_refused_in_the_assistant_as_on_the_page(session, prelabel_project, monkeypatch):  # noqa: F811
+    """One that the manager had made. Whoever may be the second person reads why, and the same whether or not somebody passed
+    the photo first."""
+    it = Everything(session, prelabel_project, monkeypatch)
+    it.client.put(it.base + "/access/assignment", json=dict(userId=it.member, role="inspector")).raise_for_status()
+    it.client.put(it.base + "/review/settings", json=dict(secondCheckPercent=100)).raise_for_status()
+    as_admin(it)
+    job = it.client.post(f"{it.base}/inspections/{it.run}/reports").raise_for_status().json()["id"]
+    until = time.monotonic() + 45
+    while it.client.get(f"{it.base}/report-jobs/{job}").raise_for_status().json()["state"] != "completed":
+        assert time.monotonic() < until
+        time.sleep(.05)
+    answers = []
+    for first in (None, "OK"):
+        if first:
+            decide_first(it, first)
+        it.client.headers.update(login(it.client, "member"))
+        page = it.client.get(f"{it.base}/report-jobs/{job}/html")
+        assert (page.status_code, page.json()["code"]) == (403, "report_photos_open")
+        calls = [("report_status", dict(project_id=it.pid, job_id=job)),
+                 ("download_report", dict(project_id=it.pid, job_id=job, format="html"))]
+        outcomes = call_every(session, it.pid, calls)
+        assert [(one.get("status"), one.get("text")) for one in outcomes.values()] == [(403, page.json()["message"])] * 2, outcomes
+        answers.append([told(one) for one in outcomes.values()])
+    assert AS_ANY_RECHECK.sub("", str(answers[0])) == AS_ANY_RECHECK.sub("", str(answers[1]))
 
 
 # The number of the project's state, which counts any change of it. That of the photo itself is no difference (R195).

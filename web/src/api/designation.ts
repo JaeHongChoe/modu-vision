@@ -199,18 +199,27 @@ export interface PassCriterionRecord {
 
 export type { PassCriterionChange } from './generated';
 
+/** 표의 줄에 쓰는 평가의 수. 지정 미리 보기의 평가와 학습 당시의 평가(생성 타입)가 모두 갖는 칸만 읽는다. */
+export type EvaluationFacts = Pick<ValidationFacts, 'defects' | 'missed'> &
+  Partial<
+    Pick<
+      ValidationFacts,
+      'split' | 'total' | 'overcalls' | 'missedLocations' | 'misclassifiedDefects'
+    >
+  >;
+
 /** 검증·시험을 따로 표시한다. 양품으로 확인한 과검출은 놓친 불량이나 위치를 측정한 근거로 쓸 수 없다. */
 export function designationRows(
   metric: 'defects' | 'overcalls' | 'missedLocations',
-  facts: ValidationFacts | null,
-  test?: ValidationFacts | null,
+  facts: EvaluationFacts | null,
+  test?: EvaluationFacts | null,
   photos?: DesignationPreview['candidatePhotos'],
 ) {
   const recorded =
     test && facts && test.split === facts.split
       ? [facts[metric] == null ? test : facts]
       : [test, facts].filter((f) => f != null);
-  const rows = recorded.map((f) => ({ split: f.split, value: f[metric] }));
+  const rows = recorded.map((f) => ({ split: f.split ?? null, value: f[metric] }));
   if (metric === 'missedLocations') return rows;
   for (const counts of photos ?? []) {
     const existing = recorded.find((f) => f.split === counts.split);

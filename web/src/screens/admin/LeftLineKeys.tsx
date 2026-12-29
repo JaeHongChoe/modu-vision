@@ -45,7 +45,7 @@ export function LeftLineKeys({
     ? L.keys.revokeUnknown
     : revoke.error instanceof ApiError
       ? revoke.error.code === 'line_key_changed'
-        ? L.keys.notRevoked
+        ? L.keys.leftNotRevoked
         : revoke.error.code === 'not_found'
           ? L.keys.revokeNotFound
           : revoke.error.message

@@ -29,6 +29,7 @@ import {
   pendingShare,
   pointName,
   rateText,
+  noYieldDrawn,
   yieldText,
   rateTick,
   recordsQuery,
@@ -427,7 +428,7 @@ function Daily({
         <div>
           <h3 className="h4">
             {T.yieldChart.title}
-            {t.yieldRate == null && (
+            {noYieldDrawn(t, points) && (
               <small className="small muted"> · {T.yieldChart.unavailable}</small>
             )}
           </h3>
@@ -724,12 +725,13 @@ function Hold({
         open={open}
       />
     ) : null;
-  // 견줄 확정이 생기기 전에는 0뿐인 표를 보이지 않는다. 놓쳤을 불량이나 알릴 일이 있으면 언제나 보인다.
+  // 견줄 확정이 생기기 전에는 0뿐인 표를 보이지 않는다. 놓쳤을 불량이나 알릴 일, 근거를 모르는 기록이 있으면 언제나 보인다.
   if (
     !partial &&
     (state === 'none' || state === 'open') &&
     !hold?.lastMissDay &&
     !hold?.deletedOpen &&
+    !hold?.basisUnknown &&
     !earlier?.confirmedFail &&
     (!hold || !activeModelId || hold.modelId === activeModelId)
   )

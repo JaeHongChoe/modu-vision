@@ -24,8 +24,8 @@ RUNS = "operate/inspect"
 
 
 class OwnPage(HTTPException):
-    """``place``: the page, on the review screens the one photo or line record, and on the page of the photos those to
-    select (``photos``) or the one to open (``open``)."""
+    """``place``: the page, on the review screens the one photo or line record, on the page of the photos those to
+    select (``photos``) or the one to open (``open``), and on Today the question to answer (``question``)."""
 
     def __init__(self, text, code=REASON, **place):
         super().__init__(409, text)
@@ -142,6 +142,13 @@ def label_confirmation(photos, on_board):
 def expert_request(photo):
     return OwnPage("전문가 확인을 요청하려면 확인이 필요한 이유를 요청하는 사람이 적어야 합니다. 도우미에서는 요청하지 않습니다. "
                    "사진과 이름표 화면에서 사진을 열고 이유를 적은 뒤 직접 요청하십시오.", screen=DATA, open=photo)
+
+
+def expert_answer(item, name):
+    """The end of a question to an expert. The page takes no end without a typed answer, and whoever asked reads it."""
+    named = f"사진 ‘{name}’" if name else "이름을 확인할 수 없는 사진"
+    return OwnPage(f"{named}에 대한 질문의 답은 사람이 화면에서 적어야 하므로, 도우미에서는 질문을 끝내지 않습니다.",
+                   screen="today", question=item)
 
 
 def closing(run, photo, name):

@@ -155,7 +155,7 @@ def test_a_pass_that_was_told_is_corrected_while_a_settled_pass_stands_beside_it
 def test_a_setting_that_cannot_be_carried_out_is_not_stored(plant):
     inspected(plant, *TWO_GOODS)
 
-    def breaks(*args):
+    def breaks(*args, **kwargs):
         raise RuntimeError("the evidence cannot be counted")
     before = store.metadata(plant.project)[0]
     with plant.monkeypatch.context() as patch:

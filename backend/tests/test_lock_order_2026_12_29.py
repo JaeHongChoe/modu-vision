@@ -688,3 +688,37 @@ def test_another_first_read_retries_recovery_but_not_a_stale_snapshot():
             else:
                 assert record_wait.first(db, "select 1").fetchone() == (1,)
             assert db.execute("pragma busy_timeout").fetchone() == (2000,)
+
+
+def test_held_passes_use_one_snapshot_and_leave_the_callers_transaction(tmp_path, monkeypatch):
+    project = dict(id="p", project_dir=str(tmp_path))
+    directory = store.v2_dir(project)
+    root = directory / "inspections" / ("c" * 32)
+    root.mkdir(parents=True)
+    _prepare(root)
+    checked = []
+    by_picture = held_now.Held._by_picture
+
+    def during(held, db, state):
+        # After asking about the watch, before asking about the picture. Even at this
+        # boundary no other connection can publish newer facts than the first query saw.
+        assert held.watch.stops.ledger is db
+        with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as writer:
+            writer.execute("update counter set i=i+1")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                writer.commit()
+        checked.append(True)
+        return by_picture(held, db, state)
+
+    monkeypatch.setattr(held_now.Held, "_by_picture", during)
+    assert held_now.read(project, {}).watch.stops.ledger is None
+    with decision_records.connection(directory) as db:
+        held_now.read(project, {}, ledger=db)
+        assert not db.in_transaction
+        db.execute("begin")
+        held_now.read(project, {}, ledger=db)
+        assert db.in_transaction
+        db.rollback()
+    assert len(checked) == 3
+    with closing(sqlite3.connect(directory / decision_records.FILE, timeout=0)) as writer:
+        writer.execute("begin exclusive")

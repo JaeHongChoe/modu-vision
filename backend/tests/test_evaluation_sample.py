@@ -11,6 +11,7 @@ def in_memory_records(monkeypatch):
     monkeypatch.setattr(missed_evidence, "overlay", lambda project, state: state)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", ["classification", "detection", "segmentation"])
 @pytest.mark.parametrize("n", [4, 5])
 def test_evaluation_sample_counts_photos(task, n):

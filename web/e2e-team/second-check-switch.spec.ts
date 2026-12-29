@@ -150,7 +150,8 @@ test('두 사람 확인을 켜기 전에 재검이 되는 합격 중 삭제한 �
       await page.locator('#second-check').click();
       await page.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
       const notice = page.getByTestId('second-raise');
-      await expect(notice).toContainText('합격 5건이 재검이 됩니다.');
+      await expect(notice).toContainText('지금 합격인 판정 5건이 재검이 됩니다.');
+      await expect(notice).not.toContainText('이미 재검인 판정');
       await expect(notice).toContainText(
         '이 중 5건 모두 삭제한 검사의 기록이므로 해당 검사에서 확인할 수 없고, 재검으로 남습니다.',
       );

@@ -144,11 +144,14 @@ class CopyRetentionChange(BaseModel):
 
 
 class CopyRemoval(BaseModel):
-    """The answer to CopyReport.question of the output folder ``name``. An installation without a team has no accounts:
+    """The answer to the CopyReport.question the person saw: the registration, its name, and the check that asked
+    (``until``, ``count``). When one of them is another by now, nothing is confirmed and the page asks again. An installation without a team has no accounts:
     whoever sits at it answers, and no password is asked for."""
     password: str = Field(default="", max_length=1024)
+    folderId: str = Field(min_length=1, max_length=200)
     name: str = Field(min_length=1, max_length=200)
     count: int = Field(ge=1, strict=True)
+    until: float
 
 
 class UpgradeCheck(BaseModel):
@@ -572,21 +575,23 @@ def confirm_copy_removal(request: Request, body: CopyRemoval) -> copy_records.Co
     """Let the clean-up go on that waits because it would remove most copies of an output folder at once."""
     action, root = _action_here(request, "server.copy_removal", body.password), data_root(request)
     with inspection_folders.registry(request) as db:
-        folder = db.execute("select id,output from folders where name=? and output is not null", (body.name,)).fetchone()
+        folder = db.execute("select id,name,output from folders where id=? and output is not null", (body.folderId,)).fetchone()
     if folder is None:
         action.refuse(404, "output_folder_not_found", "등록한 출력 폴더를 찾을 수 없습니다.")
+    if folder["name"] != body.name:
+        action.refuse(409, "copy_removal_changed", "출력 폴더의 이름이 바뀌었습니다. 폴더와 경로를 다시 확인하십시오.")
     question, rule = None, inspection_retention.rule(root)
     if (root / copy_records.FILE).is_file():
         with copy_records.connection(root) as db:
             question = copy_records.report_of(db, folder["id"], folder["output"]).get("question")
-            if question and rule.days and not rule.unknown and question["count"] == body.count:
+            if question and rule.days and not rule.unknown and (question["count"], question["until"]) == (body.count, body.until):
                 copy_records.answer(db, folder["id"], folder["output"], question, action.username)
                 action.record(folder=body.name, count=body.count)
                 inspection_retention.check_now(request.app)
                 return copy_records.copy_reports(request)
     if question is None or not rule.days or rule.unknown:
         action.refuse(409, "copy_removal_not_waiting", "확인을 기다리는 사본 정리가 없습니다. 현재 상태를 다시 확인하십시오.")
-    action.refuse(409, "copy_removal_changed", f"한 번에 지울 사본이 {question['count']:,}장입니다. 현재 수를 다시 확인하십시오.")
+    action.refuse(409, "copy_removal_changed", f"그사이 새로 점검했습니다. 한 번에 지울 사본이 {question['count']:,}장입니다. 다시 확인하십시오.")
 
 
 # ---------- before an upgrade ----------

@@ -37,8 +37,13 @@ def folder(copied, server, monkeypatch):  # noqa: F811
     copied.period = lambda days=30, after=0: server_settings.save(data, retention.SETTING, days, "admin", after=after)
     copied.check = lambda: (copied.swept(), copied.report())[1]
     copied.report = lambda: admin.get("/api/v2/server/copy-reports").json()["items"][0]
-    copied.confirm = lambda count, password=PASSWORD, name="보관": admin.post(
-        "/api/v2/server/copy-reports/confirm", json=dict(password=password, name=name, count=count))
+    def confirm(count, password=PASSWORD, **other):
+        """The answer of somebody who has just read the page. ``other``: what that person saw instead."""
+        seen = copied.report()
+        body = dict(folderId=seen["folderId"], name=seen["name"], until=(seen["question"] or {}).get("until", 0))
+        return admin.post("/api/v2/server/copy-reports/confirm", json=body | dict(password=password, count=count) | other)
+
+    copied.confirm = confirm
     # Only the check reads this clock; the session of the administrator would end with it.
     copied.clock = lambda days: monkeypatch.setattr(
         retention, "time", SimpleNamespace(**{**vars(time), "time": lambda: time.time() + days * DAY}))
@@ -64,7 +69,7 @@ def test_most_copies_at_once_wait_for_the_administrator(folder):
     assert folder.confirm(25, password="wrong").status_code == 403 and folder.audit()[0] == "denied"
     refused = folder.confirm(24)
     assert (refused.status_code, refused.json()["code"]) == (409, "copy_removal_changed") and "25장" in refused.json()["message"]
-    assert folder.confirm(25, name="없는 폴더").json()["code"] == "output_folder_not_found"
+    assert folder.confirm(25, folderId="없는 등록").json()["code"] == "output_folder_not_found"
     assert folder.check()["question"] and there(over) == 25
 
     answered = folder.confirm(25)
@@ -75,6 +80,20 @@ def test_most_copies_at_once_wait_for_the_administrator(folder):
     assert (there(over), there(fresh), report["removed"], report["question"]) == (0, 10, 25, None)
     refused = folder.confirm(25)
     assert (refused.status_code, refused.json()["code"]) == (409, "copy_removal_not_waiting")
+
+
+def test_an_answer_is_for_the_check_the_person_saw(folder):
+    """R586: the same number of copies in a later check are not the same copies."""
+    over = folder.add("over", 25, 40)
+    folder.period()
+    seen = folder.check()["question"]["until"]
+    time.sleep(0.01)
+    assert folder.check()["question"]["count"] == 25
+    refused = folder.confirm(25, until=seen)
+    assert (refused.status_code, refused.json()["code"]) == (409, "copy_removal_changed")
+    assert folder.check()["question"]["confirmedAt"] is None and there(over) == 25
+    assert folder.confirm(25).status_code == 200
+    assert folder.check()["removed"] == 25 and not there(over)
 
 
 @pytest.mark.parametrize("over,fresh", [(19, 0), (25, 25)], ids=["fewer than twenty", "no more than half"])

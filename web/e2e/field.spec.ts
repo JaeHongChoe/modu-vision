@@ -43,7 +43,7 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
   await many.getByRole('button', { name: '다음', exact: true }).click();
   await expect(many.getByText('9–11 / 11장')).toBeVisible();
 
-  await page.getByRole('radio', { name: '최근 30일' }).check({ force: true });
+  await page.getByRole('radio', { name: '30일' }).check({ force: true });
   await expect(page.locator('.trend-bars g[data-total]')).toHaveCount(30);
   await expect(page.locator('#drift-state')).toHaveText('허용 범위를 벗어난 항목이 3개 있습니다');
   await expect(alerts).toHaveCount(3);
@@ -110,7 +110,13 @@ test('변화 감지의 빈 상태는 무엇이 언제 생기는지 한 번만 �
   await expect(page.getByRole('link', { name: '결과 확인으로' })).toHaveCount(0);
 
   await page.goto(drift('short'));
-  await expect(page.locator('#drift-state')).toHaveText('아직 판단할 기록이 부족합니다');
+  // 맨 위는 운영 현황의 칸과 같은 상태를 말하고, 모르는 항목은 그 줄이 이유와 함께 말한다
+  await expect(page.locator('#drift-state')).toHaveText(
+    '최근 사진 200장이 평가 사진과 같은 범위에 있습니다.',
+  );
+  await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
+    '아직 알 수 없음',
+  );
   await expect(page.getByRole('row', { name: /^합격 → 불합격 변경률/ })).toContainText(
     '모델이 합격으로 본 사진을 사람이 다시 확인한 기록이 아직 없습니다.',
   );

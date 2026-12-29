@@ -105,6 +105,7 @@ def test_a_reject_only_raises_the_pass_cutoff_and_can_lower_the_reject_cutoff():
 
 
 @pytest.mark.parametrize("percent", [0, 100])
+@pytest.mark.usefixtures("opened_release")
 def test_the_evidence_of_a_gate_does_not_count_a_good_and_counts_a_reject(tmp_path, percent):
     names = "confirmedGood", "auditGood", "unsampledGood", "unsampledConfirmations"
     with ledger.connection(tmp_path) as db:

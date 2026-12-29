@@ -1,8 +1,10 @@
 """SQLite wait limits of a GET. Writers and workers have no reading budget."""
+from collections import Counter
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from itertools import count
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -18,7 +20,7 @@ PAGE_SECONDS = 4.5
 _pragmas = count()
 HELD_SECONDS = 2   # a transaction that writes to the ledger for longer is named in the log (``Ledger``)
 _WRITES = re.compile(r"""\s*(begin\s+(immediate|exclusive)|((insert|replace)\s+(or\s+\w+\s+)?into|update(\s+or\s+\w+)?|delete\s+from
-    |create\s[\w\s]+?|drop\s[\w\s]+?|alter\s+table)\s+mes\.)""", re.IGNORECASE | re.VERBOSE)
+    |(?P<schema>create\s[\w\s]+?|drop\s[\w\s]+?|alter\s+table))\s+mes\.)""", re.IGNORECASE | re.VERBOSE)
 _recent = {}
 _lock = Lock()
 _current = ContextVar("record_wait", default=None)
@@ -149,18 +151,76 @@ class _Reading:
             scope = dict(initial, state=initial["state"].copy())
 
 
+# An overwrite of the file itself fires no SQLite trigger. At startup
+# record_recovery.set_aside examines every body. Until the next start, a
+# change outside the observed writers puts the daily reader back on bodies.
+_ledger_files = {}
+_ledger_writers = Counter()
+
+
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+        return st.st_dev, st.st_ino, st.st_size, st.st_ctime_ns, st.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _ledger_path(db):
+    return next((p for _, name, p in sqlite3.Connection.execute(db, "pragma database_list") if name == "mes"), None)
+
+
+def ledger_intact(db):
+    path = _ledger_path(db)
+    if not path:   # private in-memory ledger
+        return True
+    with _lock:
+        return _observed(path)
+
+
+def _observed(path):
+    """Under _lock. A commit can already be visible while its writer is
+    about to record the stamp. Use bodies for that look only."""
+    stamp = _file_stamp(path)
+    known = _ledger_files.setdefault(path, stamp)
+    if known is None:
+        return False
+    if stamp == known:
+        return True
+    if not _ledger_writers[path]:
+        _ledger_files[path] = None
+        logging.getLogger(__name__).warning(
+            "The decision ledger changed outside the observed writes. Daily reports will read records until restart.")
+    return False
+
+
 class Ledger(sqlite3.Connection):
     """A connection that can write to the decision ledger (attached as ``mes``). Nobody else can store there while its
     transaction is open: one that lasted longer than ``HELD_SECONDS`` leaves one line with the functions that began it and
     its duration (R184). Neither the statement nor a value is named: they are text of records."""
     began = None
+    _writing = None
 
     def _run(self, call, sql, *given):
-        if self.began or not _WRITES.match(sql):
+        write = _WRITES.match(sql)
+        if not write:
             return call(sql, *given)
+        if self.began:
+            result = call(sql, *given)
+            if write["schema"]:
+                self._ddl = True
+            return result
+        self._writing = _ledger_path(self)
+        self._changes, self._ddl = self.total_changes, False
+        if self._writing:
+            with _lock:
+                _observed(self._writing)
+                _ledger_writers[self._writing] += 1
         start = monotonic()
         try:
-            return call(sql, *given)
+            result = call(sql, *given)
+            self._ddl = bool(write["schema"])
+            return result
         finally:
             if self.in_transaction:
                 now, frame, codes = monotonic(), sys._getframe(2), []
@@ -169,11 +229,23 @@ class Ledger(sqlite3.Connection):
                     frame = frame.f_back
                 # The wait for another writer lies before the return of ``begin immediate``. A transaction that begins with a
                 # change itself does not tell the two apart.
-                opened = _WRITES.match(sql).group(2)
+                opened = write.group(2)
                 self.began = now if opened else start, 0 if opened else now - start, codes
 
     def _ended(self):
-        if self.began and not self.in_transaction:
+        if not (self.began or self._writing) or self.in_transaction:
+            return
+        if self._writing:
+            # DDL can commit a statement on its own without increasing
+            # total_changes or ever leaving an open transaction.
+            path, self._writing = self._writing, None
+            with _lock:
+                if _ledger_files.get(path) is not None and (self._ddl or self.total_changes != self._changes):
+                    _ledger_files[path] = _file_stamp(path)
+                _ledger_writers[path] -= 1
+                if not _ledger_writers[path]:
+                    del _ledger_writers[path]
+        if self.began:
             (start, first, codes), self.began = self.began, None
             if (held := monotonic() - start) > HELD_SECONDS and self._has_ledger():
                 logging.getLogger(__name__).warning(

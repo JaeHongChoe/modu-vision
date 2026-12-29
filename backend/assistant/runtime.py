@@ -13,6 +13,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
+from backend import release_gate
 from backend.api.v2 import (approval_revision, line_keys, model_version, pass_holds, pass_releases, photo_approval, photo_tags,
                             prelabel, project_removal, read_form)
 from backend.api.v2.access import ACTION_DENIAL, CREATE_DENIAL, CREATING_ROUTES, PATCH_MANAGED_FIELDS
@@ -1095,6 +1096,9 @@ class Runtime:
                 with approval_revision.scope("overview", {}, preview=True):
                     async with r["client"].stream(op["method"], path, params=args, **kw) as response:
                         if not response.is_success:
+                            await response.aread()
+                            if response.status_code == 403:   # why, as the page and every other call here says it
+                                reject(403, server_message(response) or self.permission_detail(r, name))
                             reject(response.status_code)
                         if response.status_code != 202:
                             break
@@ -2287,6 +2291,8 @@ class Runtime:
                 extra.update(reason=comparison_preview.ERRORS[detail], tool=r.get("active_tool"))
             elif isinstance(detail, str) and detail in task_preview.ERRORS:
                 extra.update(reason=task_preview.ERRORS[detail], tool=r.get("active_tool"))
+            elif status == 403 and detail == release_gate.LINE_MESSAGE:
+                extra.update(reason=release_gate.LINE_CODE, tool=r.get("active_tool"))
             elif status == 403 and detail == CREATE_DENIAL:
                 extra["reason"] = "project_creation_not_allowed"
             elif (status == 403 and not r.get("admin")

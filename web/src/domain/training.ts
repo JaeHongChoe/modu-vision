@@ -673,7 +673,8 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
 
 /**
  * 모델 목록 한 줄의 숫자. 서버가 준 한 묶음의 평가만 쓰고 섞거나 더하지 않는다. 시험과 검증이 다 있으면 놓친 불량이
- * 많은 쪽을 보인다. 분모는 서버의 판단(modelUse)이 같은 평가를 말할 때만 불량·양품 장수이고, 아니면 전체 장수다.
+ * 많은 쪽을 보인다. 서버의 판단이 검증에서 더 놓쳤다고 하면(목록에 검증 숫자가 없어도) 그 검증의 수를 보인다: 상태는
+ * `불량 놓침`인데 칸은 0장이면 안 된다. 분모는 서버의 판단(modelUse)이 같은 평가를 말할 때의 불량·양품 장수다. 모르면 비운다.
  */
 export function listedFigures(item: ModelListItem) {
   if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable')
@@ -684,6 +685,25 @@ export function listedFigures(item: ModelListItem) {
   const m = again?.metrics ?? (split === 'test' ? (test ?? val) : val);
   if (!m || m.total == null) return null;
   const use = item.modelUse;
+  if (
+    use?.split === 'val' &&
+    split === 'test' &&
+    use.total != null &&
+    use.missed != null &&
+    use.missed > (m.missed ?? 0)
+  )
+    return {
+      split: 'val' as const,
+      total: use.total,
+      missed: use.missed,
+      missedOf: use.defects,
+      falseRejects: use.cells?.goodRejected ?? null,
+      falseOf: use.good,
+      review: use.review,
+      wrong: null,
+      missedLocations: null,
+      earlierMissed: null,
+    };
   const same =
     !!use &&
     use.missed === (m.missed ?? null) &&
@@ -694,9 +714,9 @@ export function listedFigures(item: ModelListItem) {
     split: again ? ('again' as const) : m === test ? ('test' as const) : ('val' as const),
     total: m.total,
     missed: m.missed ?? null,
-    missedOf: same ? use.defects : m.total,
+    missedOf: same ? use.defects : null,
     falseRejects: m.falseRejects ?? (same ? use.cells?.goodRejected : null) ?? null,
-    falseOf: same ? use.good : m.total,
+    falseOf: same ? use.good : null,
     // 자동 합격 보류로 사람에게 보낸 사진은 빼고 센다. 다시 평가한 기록의 review에는 그 사진이 들어 있다.
     review: (same ? use.review : null) ?? m.review ?? null,
     wrong: m.wrong ?? sortingCounts({ ...m, total: m.total })?.wrong ?? null,

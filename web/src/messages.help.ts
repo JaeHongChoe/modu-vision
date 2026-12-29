@@ -10,6 +10,7 @@ export const pages = [
   { slug: 'quality', title: '품질 담당자 안내' },
   { slug: 'data-organize', title: '자료 정리: 사진 찾기, 태그, 촬영 정보, 자료 시점 저장' },
   { slug: 'inspector', title: '검사 작업자 안내' },
+  { slug: 'inspector-details', title: '검사 작업자: 자세한 설명' },
   { slug: 'auto-pass', title: '자동 합격과 사람 확인' },
   { slug: 'drift-watch', title: '변화 감지와 자동 합격 보류' },
   { slug: 'reports', title: '보고서와 서명' },

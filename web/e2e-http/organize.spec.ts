@@ -44,7 +44,7 @@ test('사진 칸은 첫 두 줄을 가리지 않고 더 보기와 검색에서�
   const shown = () => photos.evaluateAll((cells) => cells.map((c) => c.getAttribute('title')));
   await expect(photos).toHaveCount(60);
   expect(await shown()).toEqual(names.slice(0, 60));
-  await expect(page.getByRole('combobox', { name: '양품 이름표', exact: true })).toBeEnabled();
+  await expect(page.getByRole('group', { name: /^어느 이름표가 양품입니까/ })).toBeVisible();
   // 칸 순서와 관계없이 화면 맨 위 칸에서 한 장을 선택한다.
   const topPhoto = thumbs(page).first();
   await topPhoto.click();
@@ -206,7 +206,11 @@ test('확인 창을 연 뒤 대상 사진이 달라지면 제외와 태그 지�
   await expect(info.getByRole('heading').first()).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('Escape');
   await expect(thumbs(page)).toHaveCount(3);
-  await expect(pick(page, '태그').locator('option')).toHaveCount(2);
+  // 멈춘 지정은 태그를 남기지 않는다. 태그가 하나도 없는 프로젝트에는 태그 조건이 없다.
+  await expect(
+    region.getByRole('button', { name: '맞는 사진 3장에 태그·정보 지정…' }),
+  ).toBeEnabled();
+  await expect(pick(page, '태그')).toHaveCount(0);
   await region.getByRole('button', { name: '맞는 사진 3장에 태그·정보 지정…' }).click();
   await enterTag();
   await submit.click();

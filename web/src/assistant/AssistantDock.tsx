@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 import { useCancelTraining } from '../api';
 import { useQuery } from '@tanstack/react-query';
@@ -24,7 +24,9 @@ export function useDockOpen() {
       /* 무시 */
     }
   }, []);
-  return { open, setOpen };
+  /** 화면을 보이려고 접는다. 사용자가 접은 것이 아니므로 큰 창의 선택을 바꾸지 않는다. */
+  const stepAside = useCallback(() => setOpenState(false), []);
+  return { open, setOpen, stepAside };
 }
 
 export type Attention = 'none' | 'running' | 'waiting';
@@ -81,18 +83,40 @@ export function AssistantToggle({
 export function AssistantDock({
   open,
   onClose,
+  onStepAside,
   onAttention,
   isAdmin,
 }: {
   open: boolean;
   onClose: () => void;
+  onStepAside: () => void;
   onAttention: (a: Attention) => void;
   isAdmin: boolean;
 }) {
   const api = useAssistantApi();
   const match = useMatch('/p/:projectId/*');
   const project = match?.params.projectId;
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
+  // 1366 px 이하에서는 패널과 막이 화면을 덮는다. 도우미의 연결로 다른 화면에 가면 접어서 그 화면을 보인다.
+  // 막이 없는 큰 창과, 편집기 아래쪽 반 높이로 열린 때에는 그대로 둔다.
+  const followed = useRef(false);
+  const place = useRef(key);
+  useEffect(() => {
+    if (!open) return;
+    const pressed = (event: MouseEvent) => {
+      followed.current =
+        event.target instanceof Element && !!event.target.closest('[data-assistant-panel]');
+    };
+    document.addEventListener('click', pressed, true);
+    return () => document.removeEventListener('click', pressed, true);
+  }, [open]);
+  useEffect(() => {
+    if (place.current === key) return;
+    place.current = key;
+    const covered = !!document.querySelector<HTMLElement>('.ap-scrim')?.offsetWidth;
+    if (followed.current && covered) onStepAside();
+    followed.current = false;
+  }, [key, onStepAside]);
   // 누구나 읽을 수 있는 연결 상태로, 요청을 보내기 전에 도우미를 쓸 수 있는지 알린다.
   const status = useQuery({
     queryKey: ['assistant', 'status'],

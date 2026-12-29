@@ -340,7 +340,8 @@ TO_DATE = {
     SERVER + "/clock": ".now",
     PROJECT + "/operation-day": ".now",
     PROJECT + "/line-response": ".end .start .incomplete[].start",
-    PROJECT + "/evaluation-sheet-preview": ".selection.end",
+    # The time and the number of the question itself, new for every one.
+    PROJECT + "/evaluation-sheet-preview": ".selection.end .countedAt .inputs.previewId",
     SERVER + "/copy-reports": ".items[].checkedAt .items[].unrecordedAt",
     SERVER + "/copy-retention": ".countedAt",
     SERVER + "/upgrade-readiness": ".freeBytes",
@@ -420,6 +421,32 @@ def held_without_proof(left, right):
             return False
     return all(held_without_proof(left[key], right[key]) for key in ("items", "validationPolicy", "operatingEvidence")
                if key in left and key in right)
+
+
+def sampled_rejects(left, right):
+    """The forecast without what the sample of the rejects moved. The published release sent no reject of a held model
+    without a pass line to a person. Since 2026-12-29 a share of them goes (reject_samples), so the photos for a person and
+    their range move, by that share alone. Any other difference stays in the answer."""
+    a, b, x, y = (answer.get(key) or {} for key in ("evaluation", "daily") for answer in (left, right))
+    counts = ("photos", "passed", "rejected", "review", "good", "goodRejected")
+    moved = ("rejectSample", "toPerson", "personShare", "personShareLow", "personShareHigh")
+    loads = ("toPerson", "toPersonLow", "toPersonHigh")
+    if (not (a and b and x and y and left["held"] and right["held"]) or a["rejectSample"] or not a["photos"]
+            or left["auditPercent"] != right["auditPercent"] or any(a[key] != b[key] for key in counts)
+            or x["photos"] != y["photos"] or None in (a["personShareLow"], b["personShareLow"])):
+        return right
+    total, drawn, low, high = a["photos"], b["rejectSample"], b["personShareLow"], b["personShareHigh"]
+    if a["rejected"]:   # drawn photo by photo
+        ends = drawn == int(drawn) and low >= a["personShareLow"] and high >= a["personShareHigh"]
+    else:   # none to draw from: only the range of what a line would send, at the project's share
+        rate = right["auditPercent"] / 100
+        ends = all(abs(rate + (1 - rate) * before - after) < 1e-9
+                   for before, after in ((a["personShareLow"], low), (a["personShareHigh"], high)))
+    if not (ends and 0 <= drawn <= a["rejected"] and abs(b["personShare"] - (a["review"] + drawn) / total) < 1e-9
+            and [b["toPerson"], *(y[key] for key in loads)] ==
+            [a["review"] + drawn, *(round(y["photos"] * share) for share in (b["personShare"], low, high))]):
+        return right
+    return dict(right, evaluation=dict(b, **{key: a[key] for key in moved}), daily=dict(y, **{key: x[key] for key in loads}))
 
 
 def same_labels(before, after):
@@ -518,6 +545,10 @@ def snapshot(name, save):
                             b.get("certification") or {}).get("reason") == "no_evaluation":
                         result("no good class or defect cohort: forecast leaves an unmeasured count unknown")
                         right = dict(right, stored=dict(b, missed=0))
+                    kept = sampled_rejects(left, right)
+                    if kept != right:
+                        result("held model without a pass line: a share of its rejects goes to a person since the update")
+                        right = kept
                 fields.update(changes(left, right))
                 if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
                     maps = 0

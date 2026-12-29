@@ -17,9 +17,11 @@ async function sampleResult(page: Page) {
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page).toHaveURL(/\/result$/, { timeout: 20_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+  await expect(page.locator('[data-figure="miss"]')).toHaveText('불량 1장을 놓쳤습니다.');
+  await expect(page.getByTestId('stored-summary')).toHaveText(
     '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
+  await expect(page.getByTestId('stored-summary')).toBeInViewport();
 }
 
 test.describe('모델이 본 곳', () => {
@@ -59,7 +61,8 @@ test.describe('모델이 본 곳', () => {
     await expect(dialog.getByRole('slider', { name: /표시 진하기/ })).toBeEnabled();
     await toggle.uncheck();
     await expect(layer).toHaveCount(0);
-    await expect(dialog.getByRole('slider', { name: /표시 진하기/ })).toBeDisabled();
+    // 끈 동안에는 조절할 것이 없으므로 막대도 없다
+    await expect(dialog.getByRole('slider', { name: /표시 진하기/ })).toHaveCount(0);
     await toggle.check();
     await expect(layer).toBeVisible();
 
@@ -77,7 +80,8 @@ test.describe('모델이 본 곳', () => {
     await expect(toggle).not.toBeChecked();
     await expect(layer).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    await expect(page.locator('[data-figure="miss"]')).toHaveText('불량 1장을 놓쳤습니다.');
+    await expect(page.getByTestId('stored-summary')).toHaveText(
       '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
     );
   });

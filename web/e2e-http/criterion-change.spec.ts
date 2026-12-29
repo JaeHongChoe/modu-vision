@@ -696,7 +696,10 @@ test('기준 완화 확인 중 운영 모델이 바뀌면 원래 모델과 초�
   const modelList = '**/api/v2' + path + '/models*';
   await page.route(modelList, (route) => route.abort('connectionreset'));
   await check.click();
-  await expect(page.getByText('모델 목록을 불러오지 못했습니다.', { exact: true })).toBeVisible();
+  // 까닭 뒤에 할 일이 한 문장으로 붙는다
+  await expect(
+    page.getByRole('alert').filter({ hasText: '모델 목록을 불러오지 못했습니다.' }),
+  ).toBeVisible();
   await expect(reason).toHaveValue('지정 모델 검토');
   await expect(save).toBeDisabled();
   await page.unroute(modelList);

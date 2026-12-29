@@ -49,6 +49,7 @@ def read(session, pid, days, zone="UTC"):
     return history[0], view
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_whole_period_uses_server_midnight_and_no_private_values(session, project, monkeypatch):
     pid, path = project
     instant = datetime.now(timezone.utc).replace(hour=23, minute=56, second=0, microsecond=0) - timedelta(days=3)
@@ -165,6 +166,7 @@ def test_hold_omits_individual_evidence_and_mismatched_totals_are_refused():
         assert exc.value.status_code == 502
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_reading_counts_earlier_records_without_storing_the_index(session, project):
     """화면에서 추이를 연 적이 없는 프로젝트도 도우미가 집계합니다. 집계표는 저장하지 않습니다."""
     pid, path = project

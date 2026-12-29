@@ -56,6 +56,7 @@ import { keepsPage, missingRun } from '../inspection/keepRead';
 import { Segmented } from '../../components/Segmented';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
+import { useReception } from '../inspection/useReception';
 import { RunsTable } from '../inspection/RunsTable';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
@@ -77,6 +78,7 @@ import {
   commonReason,
   decisionStatus,
   heldPassCount,
+  asksReview,
   isPending,
   isAuditSample,
   type RowFilter,
@@ -381,7 +383,6 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
   if (data.anomaly) return <ReadOnlyAnomaly facts={data.anomaly} />;
   return (
     <>
-      <TrainingTimeNote project={project} />
       <p className="lead">
         {data.headline.before}
         <strong>{data.headline.highlight}</strong>
@@ -453,6 +454,10 @@ function ResultView({ project }: { project: Project }) {
   const sorting = project.classificationMode === 'sorting';
   const facts = q.data?.evaluationFacts;
   const ready = !error && !opening && !models.isLoading && usedId && q.data ? q.data : null;
+  const headline =
+    ready && `${ready.headline.before}${ready.headline.highlight}${ready.headline.after}`;
+  const pictured =
+    ready?.dense || ready?.detection || ready?.segmentation || ready?.anomaly || ready?.patch;
   return (
     <section className="screen result-page">
       {ready ? (
@@ -475,16 +480,17 @@ function ResultView({ project }: { project: Project }) {
               <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
             </p>
           )}
+          {/* 카드의 수도 학습 당시의 것이다. 접힌 곳이 아니라 카드보다 먼저 말한다. */}
+          {!again && !ready.patch && !ready.segmentation && !ready.anomaly && (
+            <TrainingTimeNote project={project} />
+          )}
           {!again && showRegion && (
             <DecisionStrip
               project={project}
               verdict="held"
               holdReason={evidence?.reason}
-              headline={
-                sorting
-                  ? `${ready.headline.before}${ready.headline.highlight}${ready.headline.after}`
-                  : undefined
-              }
+              headline={(sorting && headline) || undefined}
+              summary={(!facts && !pictured && headline) || undefined}
               missed={
                 facts
                   ? {
@@ -974,6 +980,7 @@ function ClaimedReview({
 
 function Rows({ project, run, read }: { project: Project; run: InspectionRun; read: boolean }) {
   const person = usePersonName();
+  const reception = useReception(project.id, [run]);
   const [active, setActive] = useState<number | null>(null);
   const [filter, setFilter] = useState<RowFilter>('all');
   const { list, rank, ranked, period } = useReviewRows(project, run, filter, {
@@ -1071,7 +1078,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         )}
       </div>
       <div className="row">
-        <RunStatus run={run} />
+        <RunStatus run={run} reception={reception.of(run.id)} />
         <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
         {run.reviewCount > 0 && <strong>{inspection.needsAttention(run.reviewCount)}</strong>}
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
@@ -1219,10 +1226,14 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                         <td>
                           <Button
                             size="sm"
-                            aria-label={L.rows.openAria(row.name)}
+                            aria-label={
+                              asksReview(row)
+                                ? L.rows.openAria(row.name)
+                                : L.rows.viewAria(row.name)
+                            }
                             onClick={() => openRow(row.id)}
                           >
-                            {L.rows.open}
+                            {asksReview(row) ? L.rows.open : L.rows.view}
                           </Button>
                         </td>
                       )}

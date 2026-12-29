@@ -2,9 +2,14 @@ import { expect, test, type Page } from '@playwright/test';
 
 // 운영 → 모델 → 검사 실행 가속 (가짜 어댑터). 장면은 ?accel= 로 고른다 (api/fake/acceleration.ts).
 
+// 가속은 ‘고급 설정’에 접혀 있다
+const enter = async (page: Page) => {
+  await page.locator('summary').filter({ hasText: '고급 설정' }).click();
+  await page.getByRole('link', { name: '검사 실행 가속' }).click();
+};
 const open = async (page: Page, query = '') => {
   await page.goto(`/p/recent-screw/operate/model?fake=fast${query}`);
-  await page.getByRole('link', { name: '검사 실행 가속' }).click();
+  await enter(page);
   await expect(page).toHaveURL(/\/operate\/model\/acceleration/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('검사 실행 가속');
 };
@@ -79,8 +84,11 @@ test('구조로 확인하지 못한 모델은 연산 이름과 함께 사진마�
 }) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast&accel=unshown');
   const note = /확인되지 않은 연산\(RandomNormalLike\).*사진마다 모델을 새로 준비해 판정합니다/;
-  await expect(page.locator('.in-use').first()).toContainText(note);
-  await page.getByRole('link', { name: '검사 실행 가속' }).click();
+  // 운영 모델의 펼친 칸에 있다
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await models.locator('tr.in-use').getByRole('button', { name: '평가·설정 보기' }).click();
+  await expect(models.locator('.recorded')).toContainText(note);
+  await enter(page);
   await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText(note);
 });
 
@@ -89,8 +97,11 @@ test('이어서 판정하면 결과가 달라지는 모델은 모델 목록과 �
 }) => {
   await page.goto('/p/recent-screw/operate/model?fake=fast&accel=stateful');
   const note = '사진마다 모델을 새로 준비해 판정합니다';
-  await expect(page.locator('.in-use').first()).toContainText(note);
-  await page.getByRole('link', { name: '검사 실행 가속' }).click();
+  // 운영 모델의 펼친 칸에 있다
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await models.locator('tr.in-use').getByRole('button', { name: '평가·설정 보기' }).click();
+  await expect(models.locator('.recorded')).toContainText(note);
+  await enter(page);
   await expect(page.getByRole('region', { name: '현재 실행 방식' })).toContainText(note);
   if (process.env.MV_E2E_SHOTS)
     await page.screenshot({ path: `${process.env.MV_E2E_SHOTS}/stateful.png`, fullPage: true });

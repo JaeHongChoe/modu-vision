@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { confirmKey } from './confirm';
+import { confirmKey, openDecidedElsewhere } from './confirm';
 
 /**
  * 낮은 창에서의 한 장씩 확인: 사진 칸 전체와 확정에 쓰는 모든 단추·칸·안내가 스크롤하지 않아도 함께 보이고,
@@ -310,10 +310,7 @@ for (const screen of SCREENS) {
     await page.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
     await page.getByRole('button', { name: '불합격으로 마감' }).click();
     await page.keyboard.press('Escape');
-    await page
-      .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-      .getByRole('button')
-      .click();
+    await openDecidedElsewhere(page);
     const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
     await record.click();
     await record.click();
@@ -355,10 +352,7 @@ for (const [width, height] of [
     await page.getByLabel('처리 불가 사유').fill('파일을 다시 받습니다.');
     await page.getByRole('button', { name: '불합격으로 마감' }).click();
     await page.keyboard.press('Escape');
-    await page
-      .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-      .getByRole('button')
-      .click();
+    await openDecidedElsewhere(page);
     const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
     await record.click();
     // 두 번째 누름은 이 사진이 0.4초 보인 뒤에 받는다
@@ -579,10 +573,7 @@ test('합격의 자리: 표시된 영역과 이견 정리의 단추가 겹치지
   await page.keyboard.press('Escape');
 
   // 다른 사람이 확정한 사진에 다른 의견을 기록하면 정리할 이견이 된다
-  await page
-    .locator('table.run-table tbody tr', { hasText: '불합격으로 확정 · 다른 사용자' })
-    .getByRole('button')
-    .click();
+  await openDecidedElsewhere(page);
   const record = page.getByRole('button', { name: '다른 의견으로 기록', exact: true });
   await record.waitFor();
   const found = onPass('다른 사람이 확정한 사진', await spots(page), ordinary);

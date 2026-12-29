@@ -326,6 +326,12 @@ table.cm {
   padding-top: var(--s-3);
   overflow-wrap: anywhere;
 }
+/* 위에 나눌 내용이 없으면 구분선을 긋지 않는다 */
+.designation-candidate:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
 .candidate-risk {
   color: var(--fail);
   font-weight: 600;
@@ -1118,7 +1124,25 @@ button.ph-zoom:focus-visible {
 .result-title .result-model-line {
   flex-basis: 100%;
 }
-/* 보고서 단추는 제목 줄의 오른쪽 끝에, 만든 문서는 그 아래 한 줄 전체에 놓인다. */
+/* 보고서 단추는 제목 줄의 오른쪽 끝에 있다. 결과 화면에서 만든 문서는 그 아래의 창에 놓여 판단을 밀지 않는다. */
+.result-title {
+  position: relative;
+}
+.report-panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  z-index: 10;
+  width: min(480px, 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.report-panel > .report-close {
+  align-self: flex-end;
+}
+/* 화면의 머리에 놓이면 모델의 이름 아래에 단추 하나만큼의 사이를 둔다. */
+.page-head > .report-box {
+  margin-top: var(--s-4);
+}
 .report-box.is-compact {
   display: contents;
 }
@@ -1201,8 +1225,13 @@ button.ph-zoom:focus-visible {
 .use-table td.is-bad {
   color: var(--fail);
 }
+.use-num {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: baseline;
+  gap: var(--s-2);
+}
 .use-tag {
-  margin-inline-start: var(--s-2);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
@@ -1468,6 +1497,8 @@ details.adv > .threshold-preview {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-bottom: 0;
+  /* 초점을 받거나 불러온 칸이 아래에 남는 단추 줄 뒤에 가리지 않게 그 높이만큼 비운다 */
+  scroll-padding-bottom: 80px;
 }
 .dd-evidence {
   display: flex;
@@ -1485,6 +1516,34 @@ details.adv > .threshold-preview {
   padding: var(--s-3) 0;
   border-top: 1px solid var(--line);
   background: var(--surface);
+}
+/* 낮은 화면(1366×768)에서도 사유 칸이 단추 줄 위에 온전히 보이도록 사이와 안쪽 여백을 줄인다. */
+@media (max-height: 800px) {
+  .designation-dialog .modal-in {
+    gap: var(--s-2);
+    padding-top: var(--s-3);
+  }
+  .designation-dialog .dd-daily {
+    padding: var(--s-2) var(--s-3);
+  }
+  .designation-dialog .dd-evidence > .adv > summary {
+    padding-block: var(--s-2);
+  }
+  .designation-dialog .modal-acts {
+    padding: var(--s-2) 0;
+  }
+}
+/* 높은 화면에서는 자세한 내용을 넘기는 동안에도 필수 사유 칸이 단추 줄 바로 위에 남는다. */
+@media (min-height: 900px) {
+  .designation-dialog form.modal-in > .field {
+    position: sticky;
+    bottom: 4rem;
+    background: var(--surface);
+    padding-top: var(--s-2);
+  }
+  .designation-dialog .modal-acts {
+    z-index: 1;
+  }
 }
 /* 지정 단추가 꺼진 까닭은 단추 옆에 있다. */
 .dd-needed {

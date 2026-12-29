@@ -11,7 +11,8 @@ import type { PretrainedState } from '../../domain/denseReading';
 import { neverOpens } from '../../domain/nextStep';
 import { decisionVerdict, type DecisionVerdict } from '../../domain/resultDecision';
 import { canTrain } from '../../domain/resumeStep';
-import { statementOf } from '../../domain/resultUse';
+import { resultBasis } from '../../domain/resultBasis';
+import { adviceOf, statementOf } from '../../domain/resultUse';
 import { missCounts as C } from '../../messages';
 import { labelChanged, labelRequired } from '../../messages.evalcharts';
 import { routingHold } from '../../messages.evidence';
@@ -23,6 +24,7 @@ import { weak as W } from '../../messages.weak';
 import { operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
 import { LaterMisses } from './ModelUse';
+import { storedMet } from './useResultBasis';
 
 const D = M.decision;
 
@@ -46,6 +48,7 @@ export function DecisionStrip({
   holdReason,
   missed,
   headline: own,
+  summary,
   basis,
   errorsLink,
   pretrained,
@@ -61,6 +64,8 @@ export function DecisionStrip({
   missed: Missed | null;
   /** 합격과 불합격을 가르지 않는 모델(종류 분류)의 결론. 있으면 판단과 표를 두지 않는다 */
   headline?: string | undefined;
+  /** 분모와 과검출까지 말하는 저장된 평가의 한 문장. 표를 만들 수 없는 이전 결과에만 준다 */
+  summary?: string | undefined;
   /** 어느 사진으로 센 수인가 */
   basis?: string | null | undefined;
   /** 놓친 불량 사진의 자리 */
@@ -91,8 +96,9 @@ export function DecisionStrip({
   const changed = checking || forecast?.regionMismatch || forecast?.regionHold;
   const measured = forecast?.regionEvaluation;
   const orientation = forecast?.evaluationOrientation;
-  const special = own || changed || stopped || labelNotice || trialOnly || pretrained || boxLimit;
-  const use = special ? null : forecast?.modelUse;
+  const advice = own || changed || stopped || labelNotice ? null : adviceOf(project, forecast);
+  // 다른 파일로 한 평가이면 그 평가에서 읽은 위치와 학습 기록의 제한도 지금 모델의 것이 아니다.
+  const use = (trialOnly || pretrained || boxLimit) && advice?.step !== 'evaluate' ? null : advice;
   if (use)
     verdict = decisionVerdict({
       modelUse: use,
@@ -104,6 +110,7 @@ export function DecisionStrip({
     verdict = 'held';
   const said = use && statementOf(use);
   const trains = canTrain(project);
+  const designates = project.access?.canDesignate ?? !project.access;
   const replacing =
     !trains && use?.code === 'not_usable' && !!project.activeModelId && forecast?.held !== false;
   const unsure = checking && verdict !== 'improve' && !trialOnly;
@@ -123,7 +130,6 @@ export function DecisionStrip({
     badge = operation.sorting.title;
     tone = 'warn';
   } else if (stopped) {
-    badge = operation.filesChanged.pill;
     tone = 'bad';
     headline = operation.filesChanged.short;
   } else if (unsure) {
@@ -185,13 +191,28 @@ export function DecisionStrip({
             ? neverOpens(reason)
               ? D.verdictWhyNeverOpens
               : automaticPass && D.verdictWhy.held
-            : verdict === 'caution' && trains && !project.activeModelId && D.verdictWhy.caution),
+            : verdict === 'caution' &&
+              trains &&
+              designates &&
+              !project.activeModelId &&
+              D.verdictWhy.caution),
       ];
     }
   }
   const text = lines.filter(Boolean).join(' ');
   const locations = use || !changed ? missed?.locations : null;
   const cells = use?.cells;
+  // 표의 제목은 서버가 센 묶음과 장수를 따른다. 시험이 깨끗해도 검증에서 놓치면 서버는 검증 사진의 표를 준다.
+  if (use?.split && use.total != null)
+    basis = resultBasis(
+      {
+        split: use.split,
+        total: use.total,
+        classification: project.task === 'goodbad' || project.task === 'kinds',
+      },
+      storedMet(forecast, modelId, use.split),
+    );
+  else if (cells) basis = null;
   return (
     <section
       className="decision"
@@ -205,7 +226,8 @@ export function DecisionStrip({
             <h2 id="operating-preparation" tabIndex={-1}>
               {D.use}
             </h2>
-            <Pill tone={tone}>{badge}</Pill>
+            {/* 판정을 멈춘 모델의 표시는 제목 옆에 있다. 카드는 까닭을 말한다. */}
+            {!stopped && <Pill tone={tone}>{badge}</Pill>}
           </div>
           <strong
             className="decision-verdict"
@@ -227,6 +249,9 @@ export function DecisionStrip({
       )}
       {!own && (
         <div className="use-notes small">
+          {summary && !use && !changed && !orientation && (
+            <span data-testid="stored-summary">{summary}</span>
+          )}
           {basis && !cells && !query.isFetching && <span>{basis}</span>}
           {use && !cells && errorsLink && !!use.missed && (
             <a className="link" href={errorsLink}>
@@ -294,18 +319,21 @@ function UseTable({
   const called = use?.noPassLine;
   const cell = (count: number | undefined, tag?: string, bad = false, href?: string) => (
     <td className={`num${count && bad ? ' is-bad' : ''}`}>
-      {count === undefined ? '–' : count.toLocaleString('ko-KR')}
-      {!!count && tag && (
-        <small className="use-tag">
-          {href ? (
-            <a className="link" href={href} aria-label={D.openMissed}>
-              {tag}
-            </a>
-          ) : (
-            tag
-          )}
-        </small>
-      )}
+      {/* 읽는 순서는 수가 먼저, 보이는 자리는 낱말이 왼쪽이다: 수의 끝이 한 줄에 맞는다 */}
+      <span className="use-num">
+        {count === undefined ? '–' : count.toLocaleString('ko-KR')}
+        {!!count && tag && (
+          <small className="use-tag">
+            {href ? (
+              <a className="link" href={href} aria-label={D.openMissed}>
+                {tag}
+              </a>
+            ) : (
+              tag
+            )}
+          </small>
+        )}
+      </span>
     </td>
   );
   return (
@@ -355,11 +383,14 @@ function UseTable({
 
 function MissBound({ project, use }: { project: Project; use: ModelUse }) {
   const sheets = Boolean(useApi().evaluationSheets);
-  // 이전에 저장한 답에는 수가 없다: 그때는 서버의 문장을 그대로 쓴다.
-  if (use.missUpper95 == null) return use.bound ? <span>{use.bound}</span> : null;
+  // 상한은 무엇으로 세었는지와 함께만 쓴다. 이전 답에는 그 수가 없다: 그때는 서버의 문장을 그대로 쓴다.
+  if (use.missUpper95 == null || use.missUnits == null)
+    return use.bound ? <span>{use.bound}</span> : null;
   return (
     <span data-testid="miss-bound">
-      <b>{D.bound(use.missUpper95.toLocaleString('ko-KR'))}</b> ({D.boundBasis}){' '}
+      <b>{D.bound(use.missUpper95.toLocaleString('ko-KR'))}</b> (
+      {(use.missUnits === use.defects ? D.boundOnPhotos : D.boundOnParts)(use.missUnits)},{' '}
+      {D.boundBasis}){' '}
       {sheets && (
         <Link className="link" to={operatePath(project.id, 'model/evaluation')}>
           품목 평가표

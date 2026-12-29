@@ -6,6 +6,7 @@ import {
   daysWithoutMiss,
   grainFor,
   holdState,
+  noYieldDrawn,
   paretoRows,
   pointName,
   rateText,
@@ -24,6 +25,7 @@ const day = (d: string, total: number, passed: number, failed: number, routed = 
   failed,
   pending: total - passed - failed,
   routed,
+  candidates: 0,
   yieldRate: passed + failed ? passed / (passed + failed) : null,
   reviewRate: total ? routed / total : null,
 });
@@ -59,6 +61,19 @@ describe('운영 추이 점', () => {
     expect(w.reviewRate).toBeCloseTo(80 / 400, 10);
     expect(trendPoints([day('2026-12-01', 0, 0, 0)], 'day')[0]!.yieldRate).toBeNull();
     expect(trendPoints([], 'week')).toEqual([]);
+  });
+
+  it('서버가 비워 둔 수율과 보내지 않은 합격 후보 수를 0장으로 채우지 않습니다', () => {
+    const known = day('2026-12-01', 100, 90, 10);
+    const empty = { ...day('2026-12-02', 30, 19, 1), yieldRate: null };
+    delete empty.candidates;
+    expect(trendPoints([empty], 'day')[0]).toMatchObject({ yieldRate: null, yieldHigh: null });
+    const week = trendPoints([known, empty], 'week')[0]!;
+    expect(week).toMatchObject({ total: 130, passed: 109, candidates: null, yieldRate: null });
+    // 기다리는 사진이 없는 날은 후보도 없으므로 주의 수율을 낼 수 있다.
+    const settled = day('2026-12-02', 20, 19, 1);
+    delete settled.candidates;
+    expect(trendPoints([known, settled], 'week')[0]!.yieldRate).toBeCloseTo(109 / 120, 10);
   });
 
   it('기다리는 합격 후보가 있으면 수율을 범위로, 같게 읽히면 하나로, 5%p보다 넓으면 적지 않습니다', () => {
@@ -193,4 +208,11 @@ describe('확인 대기의 몫', () => {
     expect(pendingShare({ total: 350, pending: 292 })).toBeCloseTo(0.834, 3);
     expect(pendingShare({ total: 0, pending: 0 })).toBeNull();
   });
+});
+
+it('선이 하루라도 그려지면 확인 대기 사진을 확정하라는 말을 하지 않는다', () => {
+  const none = { yieldRate: null };
+  expect(noYieldDrawn(none, [none, none])).toBe(true);
+  expect(noYieldDrawn(none, [{ yieldRate: 0.83 }, none])).toBe(false);
+  expect(noYieldDrawn({ yieldRate: 0.9 }, [none])).toBe(false);
 });

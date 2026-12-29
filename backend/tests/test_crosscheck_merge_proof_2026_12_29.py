@@ -127,6 +127,7 @@ def forecast(client, base):
     return shown["stored"], next(row for row in shown["progress"]["conditions"] if row["key"] == "stored_defects")
 
 
+@pytest.mark.usefixtures("opened_release")   # how much evidence is still needed is told only then
 @pytest.mark.parametrize("task", TASKS)
 def test_a_project_without_a_part_key_keeps_every_number(two, task):  # noqa: F811
     client, base, project, _ = trained(two, task)
@@ -141,6 +142,7 @@ def test_a_project_without_a_part_key_keeps_every_number(two, task):  # noqa: F8
         assert (stored["defects"], stored["needed"], stored["units"], stored["leftOut"]) == (DEFECTS, 0, None, None)
 
 
+@pytest.mark.usefixtures("opened_release")   # how much evidence is still needed is told only then
 @pytest.mark.parametrize("task", TASKS)
 def test_the_left_out_photo_is_named_and_a_key_that_is_taken_away_gives_it_back(two, task):  # noqa: F811
     client, base, project, learned = trained(two, task)
@@ -255,6 +257,7 @@ def test_a_miss_on_a_photo_that_is_left_out_still_closes(two):  # noqa: F811
     assert now["certification"]["reason"] == "missed"
 
 
+@pytest.mark.usefixtures("opened_release")   # how much evidence is still needed is told only then
 def test_the_sentence_names_photos_and_parts(two):  # noqa: F811
     client, base, project, _ = trained(two, "classification")
     key(client, base, "part-1", *tests_of(project))

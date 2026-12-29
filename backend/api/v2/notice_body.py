@@ -35,7 +35,8 @@ DECISION = {
 _ALERT = ("type", "time", "project", "message")
 _INPUT = ("inputType", "inputId", "modelId")
 _FIELD = ("type", "time", "modelId", "decisionId", "runId", "rowId", "lineDecisionId", "goodOnlyUnverified",
-          "goodOnlyFirstMiss", "gate", "previousGate")
+          "goodOnlyFirstMiss", "gate", "previousGate", "history", "message")
+FIELD_NOTICES = ("field_gate_opened", "field_gate_closed", "field_pass_miss")
 # The fields of every other kind of notice, by its ``type``.
 ALERTS = {
     "test": ("type", "project", "time"),
@@ -54,7 +55,7 @@ ALERTS = {
     "line_pass_withdrawn": (*_ALERT, "decisionId", "name", "partId", "reason"),
     # Many records at once (``notice_follow``): how many, and where the list is. No name of a photo or a part.
     "passes_changed": (*_ALERT, "change", "cause", "ended", "standing", "lines", "notices", "list"),
-    "field_gate_opened": _FIELD, "field_gate_closed": _FIELD, "field_pass_miss": _FIELD,
+    **dict.fromkeys(FIELD_NOTICES, _FIELD),
 }
 
 

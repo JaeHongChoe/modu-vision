@@ -16,7 +16,7 @@ test.describe('운영 현황을 연 채로 현장의 날짜가 바뀔 때', () =
   test.use({ timezoneId: 'America/Los_Angeles' });
   test('자정을 지나면 전날 마지막 라인 시각을 쓰지 않는다', async ({ page }) => {
     await page.clock.install({ time: new Date('2026-12-13T14:59:50Z') });
-    await page.goto('/p/recent-screw/operate?fake=fast&record=today');
+    await page.goto('/p/recent-screw/operate?fake=fast,opened&record=today');
     const today = page.getByRole('region', { name: '오늘 검사' });
     const input = page.getByRole('region', { name: '입력' });
     await expect(today).toContainText('2026-12-13 00:00부터');

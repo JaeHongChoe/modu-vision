@@ -355,21 +355,17 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
     (r) => r.processed === 3 && r.state !== 'running' && r.state !== 'accepted',
   );
   await page.goto(`/p/${id}/operate`);
-  // 종류 분류에서는 후속 양품·불량 분류의 기준을 접고, 펼쳐도 상태 안에서만 보인다.
-  const prepare = page.getByText('양품·불량 분류를 위한 기준 설정', { exact: true });
-  await expect(prepare).toBeVisible();
+  // 종류 분류에는 자동 합격 기준이 없고, 이 버전은 나중의 기준을 미리 정하는 칸도 두지 않는다. 양품 이름표로 가는 길은 남는다.
+  await expect(page.getByText('양품·불량 분류를 위한 기준 설정', { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: '사진과 이름표에서 양품 이름표 확인' }),
+  ).toBeVisible();
   const headings = main.getByRole('heading', { level: 2 });
   const overview = ['지금 할 일', '상태', '입력', '오늘 검사', '운영 추이', '변화 감지'];
   const criterion = main.getByRole('heading', { level: 3, name: '자동 합격 기준', exact: true });
   await expect(page.locator('#main h2')).toHaveText(overview);
   await expect(headings).toHaveText(overview);
   await expect(criterion).toHaveCount(0);
-  await prepare.click();
-  await expect(criterion).toBeVisible();
-  await expect(headings).toHaveText(overview);
-  await prepare.click();
-  await expect(criterion).toHaveCount(0);
-  await expect(headings).toHaveText(overview);
   await expect(page.getByRole('region', { name: '상태' })).toContainText('지정 이력 보기');
   // 자동 불합격 중지 알림은 서버가 남긴 중지 기록으로 reject-stop.spec.ts에서 확인한다.
   const list = `**/projects/${id}/inspections?archive=*`;
@@ -653,11 +649,11 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
     .getByRole('link', { name: '결정 기록' })
     .click();
   const editLog = page.getByRole('dialog', { name: '판정 이력' });
-  await page.getByRole('button', { name: '손상.png · 확인 · 이력 보기' }).click();
+  await page.getByRole('button', { name: /^손상\.png · .* · 확인 · 이력 보기$/ }).click();
   await expect(editLog.getByRole('listitem')).toContainText('불합격 마감');
   await expect(editLog.getByRole('listitem')).toContainText('처리 불가 사유 · 다시 촬영합니다.');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '넓은.png · 확인 · 이력 보기' }).click();
+  await page.getByRole('button', { name: /^넓은\.png · .* · 확인 · 이력 보기$/ }).click();
   await expect(editLog.getByRole('listitem')).toContainText('분류 · 갑 확정');
   const openPhoto = editLog.getByRole('button', { name: '검사 사진 보기' });
   await openPhoto.click();
@@ -959,7 +955,7 @@ test('후보 지정 검토는 시험 사진으로 바로 평가하고 모델 비
   expect(requests).toEqual(['preview']);
   await cancel.click();
   await expect(open).toBeFocused();
-  await expect(candidateRow).toContainText(`시험 ${testCount}장`);
+  await expect(candidateRow).toContainText(`시험 사진 ${testCount}장으로 평가`);
   await expect(candidateRow).not.toContainText('시험 기록 없음');
   const after = await list();
   expect(after.items.find((i) => i.id === candidate.id)!.metrics.test?.total).toBe(testCount);

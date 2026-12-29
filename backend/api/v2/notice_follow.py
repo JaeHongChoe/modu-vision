@@ -532,9 +532,13 @@ def settings_mark(directory, db):
     return f"{seen['percent']}/" + hashlib.sha256(f"{seen['settings']}/{stops}".encode()).hexdigest()
 
 
-def _keep(db, place):
+def _began(db, place):
     if place["change"] and place.get("start"):
         db.execute("insert or ignore into mes.notice_start values(?,?,?)", (place["change"], *place["start"]))
+
+
+def _keep(db, place):
+    _began(db, place)
     db.execute("insert or replace into mes.notice_place values(1,?,?,?)", (place["mark"], place["after"], place["change"]))
 
 
@@ -702,6 +706,7 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
             noted = {row[5] for row in rows if row[0] in waits}   # looked at again when the drift watch answers
             db.executemany("delete from mes.notice_look where pixels=?", ((pixels,) for pixels in looked if pixels not in noted))
             if place["change"] and place.get("done"):
+                _began(db, place)   # one round can be the first and the last of a change
                 _tell_people(directory, db, place["change"], place["every"], lost=place["mark"].startswith(UNREAD))
                 _seen.setdefault(str(directory), {})["quiet"] = _last_notice(db), 1
                 place = dict(place, change=None)

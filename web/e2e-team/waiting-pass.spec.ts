@@ -151,7 +151,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
       await expect(row.locator('.vbadge')).toHaveText(badge);
       await expect(row.getByRole('button', { name: spoken })).toBeVisible();
     };
-    const waiting = /part\.png, 재검 · 두 사람 확인 대기$/;
+    const waiting = /part\.png, 재검 · 두 사람 확인 대기 · 확인$/;
     await test.step('첫 사람의 합격: 배지와 낭독 문구는 재검, 판정은 보조 문구', async () => {
       await shown('재검', waiting);
       await expect(row).toContainText('첫 판정: 합격');
@@ -166,7 +166,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
     });
     await test.step('불합격으로 바꿨다가 되돌려도 앞선 합격은 되살아나지 않는다', async () => {
       expect((await decide('NG', 1)).status).toBe(200);
-      await shown('불합격', /part\.png, 불합격$/);
+      await shown('불합격', /part\.png, 불합격 · 확인$/);
       const query = new URLSearchParams({ revision: '2', policyRevision });
       const undone = await send(page, `${run}/photos/1/decision?${query}`, 'DELETE');
       expect(undone.status).toBe(200);
@@ -189,7 +189,7 @@ test('두 사람 확인을 기다리는 합격은 검사 표에서 재검이고,
         expect(
           (await send(second, project + '/review/actions', 'POST', { item, action })).status,
         ).toBe(200);
-      await shown('합격', /part\.png, 합격$/);
+      await shown('합격', /part\.png, 합격 · 확인$/);
     });
     await test.step('같은 사진이 다른 검사에서 불합격이면 합격은 재검이고, 당시 판정과 이유를 옆에 적는다', async () => {
       const again = await upload(

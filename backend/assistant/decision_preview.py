@@ -19,6 +19,7 @@ from pathlib import Path
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from backend import release_gate
 from backend.api.v2 import stored_values
 
 from . import own_page
@@ -431,8 +432,9 @@ def _from_inspection(db, target, name, project=None, user=None, state=None, plai
     recipe = inspection.photo_recipe(db, spec, pid)
     stored_values.apply_photo(row, recipe)
     _require(target.get("decision") != "OK" or row.get("reason") != stored_values.UNREADABLE, stored_values.MESSAGE)
+    if reader and spec.get("mode") != "sorting":   # as the photo gives it (R195)
+        revision = review_claims.told_numbers(db, state or {}, jid, reader, {pid: row["decision"]}).get(pid, revision)
     if plain:
-        revision = review_claims.shown_revisions(db, state or {}, jid, plain, [pid])[pid]   # as the photo gives it (R195)
         row = dict(row, verdict="REVIEW", decision=None, reviewer=None, reviewedAt=None)
         evidence = dict(evidence, regions=decision_records.unanswered_regions(evidence.get("regions"), plain))
     if reader and evidence.get("needsReview") and evidence.get("returnedFor") == SOURCE_WAITING:
@@ -585,6 +587,9 @@ def decision_preview(core, user, name, target):
     from backend.api.v2 import access, decision_records, inspection, line_inference, pass_releases, pass_stops, read_form, review_claims, store
     from backend.api.v2.errors import ApiV2Error
 
+    if name == "confirm_line" and not release_gate.line():
+        # The route refuses it as well. A card would ask a person for a decision that nothing can store.
+        raise HTTPException(403, release_gate.LINE_MESSAGE)
     request = Request({"type": "http", "app": core, "state": {"team_actor": user}})
     project = core.state.context_registry.local_project(target["project_id"], request)
     _require(store.is_v2_project(Path(project["project_dir"])))

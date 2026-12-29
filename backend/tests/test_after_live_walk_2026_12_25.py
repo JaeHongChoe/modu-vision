@@ -240,6 +240,7 @@ def test_the_card_of_a_line_record_names_the_part_and_what_the_line_was_told(ses
     assert view["opinions"] == dict(standing=item["disagreement"]["decision"], opinion=item["disagreement"]["opinion"])
 
 
+@pytest.mark.usefixtures("opened_release")   # a person confirms a line record only where the line is offered
 @pytest.mark.parametrize("kept", [None, "합격"], ids=["nobody knows", "the answer was kept"])
 def test_an_answer_to_the_line_that_nobody_knows_is_not_told_as_a_pass(session, kept):  # noqa: F811
     """The stand-in of a damaged record says that its answer changed, because it may have been a pass. The card and the
@@ -394,6 +395,7 @@ def test_a_refused_pass_keeps_its_sentence_without_the_version_of_the_record(ses
     assert end["text"] == own_page.photo_pass(jid, photo, "a.png").detail
 
 
+@pytest.mark.usefixtures("opened_release")   # a person confirms a line record only where the line is offered
 def test_a_refused_pass_of_a_line_record_keeps_its_sentence_too(session):  # noqa: F811
     app, client = session
     pid, _, project = goodbad(app.state.core, client, "빠진 값")

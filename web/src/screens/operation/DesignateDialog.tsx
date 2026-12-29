@@ -16,6 +16,7 @@ import {
   type DesignationPreview,
   type ModelListItem,
   type MetricSummary,
+  type EvaluationFacts,
   type ValidationFacts,
 } from '../../api';
 import {
@@ -530,7 +531,8 @@ function Body({
                                 : use
                                   ? null
                                   : R2.verdictOk;
-  // 가장 무거운 경고 한 문장만 펼쳐 두고 나머지는 접는다. 순서는 불량이 나가는 것에 가까운 것부터다.
+  const learnedLine = learned ? record.trainingHold(learned) : null;
+  // 가장 무거운 경고 한 문장과 학습 사진의 방향으로 인한 보류의 까닭만 펼쳐 두고 나머지는 접는다. 순서는 불량이 나가는 것에 가까운 것부터다.
   const warnings = [
     ...new Set(
       [
@@ -540,7 +542,7 @@ function Body({
         verdictLine,
         refusal ? null : holdNotice,
         !refusal && regionHold ? region.status.hold[regionHold] : null,
-        learned ? record.trainingHold(learned) : null,
+        learnedLine,
         use && use.code !== 'usable' ? use.action : null,
         use?.bound ? `${evaluationName(forecast.data?.evaluation?.split)} ${use.bound}` : null,
         offered.automaticPass && !refusal && held && !holdNotice && !regionHold && !learned
@@ -549,6 +551,7 @@ function Body({
       ].filter((line): line is string => !!line),
     ),
   ];
+  const folded = warnings.slice(1).filter((line) => line !== learnedLine);
   const evidencePanel = (
     <div className="dd-evidence">
       <AlertDialog.Title asChild>
@@ -577,13 +580,18 @@ function Body({
       {warnings.length > 0 && (
         <div className={`dd-verdict is-${verdictTone}`} data-model-use={use?.code}>
           <p role="status">
-            <strong>{warnings[0]}</strong>
+            <strong data-testid={warnings[0] === learnedLine ? 'designation-learned' : undefined}>
+              {warnings[0]}
+            </strong>
           </p>
-          {warnings.length > 1 && (
+          {learnedLine && warnings[0] !== learnedLine && (
+            <p data-testid="designation-learned">{learnedLine}</p>
+          )}
+          {folded.length > 0 && (
             <details className="adv">
               <summary>{R2.allWarnings}</summary>
               <ul className="body small">
-                {warnings.slice(1).map((line) => (
+                {folded.map((line) => (
                   <li key={line}>{line}</li>
                 ))}
               </ul>
@@ -1177,8 +1185,8 @@ interface MissRow {
 }
 
 interface MissFacts {
-  facts?: ValidationFacts | null | undefined;
-  test?: ValidationFacts | null | undefined;
+  facts?: EvaluationFacts | null | undefined;
+  test?: EvaluationFacts | null | undefined;
   photos?: DesignationPreview['candidatePhotos'];
 }
 
@@ -1195,7 +1203,7 @@ function missRows({
 }): MissRow[] {
   const totals = designationRows('defects', facts ?? null, test, photos);
   const total = (split: string | null | undefined) =>
-    totals.find((row) => row.split === split)?.value ?? null;
+    totals.find((row) => row.split === (split ?? null))?.value ?? null;
   const val =
     validation == null
       ? null

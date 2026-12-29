@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { OperationsStatus, ValidationFacts } from '../src/api/generated';
 import { fixture } from './site-helpers';
 
+const LOCKED = '이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
 const model = 'job_browser_saved_evaluation';
 const cohorts = ['missed', 'zero', 'unmeasured', 'legacy'] as const;
 
@@ -312,7 +313,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
 
         const list = await request.get(`${api}/models`);
         await expect(list).toBeOK();
-        const metrics = (await list.json()).items[0].metrics;
+        const { metrics, modelUse } = (await list.json()).items[0];
         expect(metrics.val?.missed ?? null).toBe(facts?.missed ?? null);
         await page.setViewportSize({
           width: cohort === 'zero' || cohort === 'legacy' ? 1920 : 1280,
@@ -334,18 +335,9 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
           const criterion = page.locator('.card').filter({
             has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }),
           });
-          await expect(criterion).toContainText(
-            '운영 모델을 지정하면 그 모델의 저장 평가 결과를 여기에 표시합니다.',
-          );
-          await expect(criterion).not.toContainText('미측정');
-          await criterion.getByText('최소 불량 사진 수 변경').click();
-          const minimum = criterion.getByRole('textbox', {
-            name: '최소 불량 사진 수',
-            exact: true,
-          });
-          await expect(minimum).toHaveAttribute('inputmode', 'numeric');
-          await expect(minimum).toHaveAttribute('placeholder', '30');
-          await expect(criterion.getByRole('checkbox')).toHaveCount(0);
+          await expect(criterion).toContainText(LOCKED);
+          await expect(criterion).not.toContainText(/미측정|저장 평가/);
+          await expect(criterion.getByRole('link')).toHaveCount(0);
         }
         await page.goto(`/p/${id}/operate/model`);
         const modelTable = page.getByRole('table', { name: '완료한 모델' });
@@ -354,10 +346,16 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         const shot = (name: string) =>
           join(captures!, `${method}-${theme}-${page.viewportSize()!.width}-${name}.png`);
         const evaluation = modelTable.locator('tbody tr').first();
-        if (facts) await expect(evaluation).toContainText(`놓친 불량 ${facts.missed}장`);
+        // 놓친 불량은 그 이름의 칸에 있다. 분모를 알면 서버의 불량 장수와 같아야 한다.
+        const missedColumn = await modelTable
+          .getByRole('columnheader', { name: '놓친 불량', exact: true })
+          .evaluate((head) => (head as HTMLTableCellElement).cellIndex);
+        const listed = evaluation.locator('th, td').nth(missedColumn);
+        if (facts)
+          await expect(listed).toHaveText(new RegExp(`^${facts.missed}(장| / ${facts.defects}장)`));
         else {
-          await expect(evaluation).toContainText('놓친 불량 미측정');
-          await expect(evaluation).not.toContainText(/놓친 불량\s*0/);
+          await expect(listed).toContainText('미측정');
+          await expect(listed).not.toContainText(/\d/);
         }
 
         if (captures) await modelTable.screenshot({ path: shot('list') });
@@ -398,7 +396,16 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         }
         if (captures) await dialog.screenshot({ path: shot('dialog') });
         if (facts?.missed !== 0) await dialog.getByLabel(/지정 사유/).fill('저장된 평가 결과 확인');
-        await dialog.getByRole('button', { name: '운영 모델로 지정', exact: true }).click();
+        const designate = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+        // 검사에 쓰지 말라는 모델은 그 사실을 확인했다고 표시해야 지정할 수 있다.
+        const unfit = dialog.getByRole('checkbox', {
+          name: '검사에 쓰지 말라는 모델임을 확인했습니다',
+        });
+        if (modelUse?.code === 'not_usable') {
+          await expect(designate).toBeDisabled();
+          await unfit.check();
+        } else await expect(unfit).toHaveCount(0);
+        await designate.click();
         await expect(dialog).toBeHidden();
         const history = await request.get(`${api}/designations`);
         await expect(history).toBeOK();
@@ -435,8 +442,10 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             .filter({ has: page.locator('#op-pass-criterion') });
           await expect(savedCard.getByRole('link')).toHaveAttribute(
             'href',
-            '/help/auto-pass#' + encodeURIComponent('저장-평가-기준-변경'),
+            `/p/${id}/result#pass-evidence`,
           );
+          await expect(savedCard).toContainText(LOCKED);
+          await expect(savedCard).not.toContainText(/저장 평가|놓친 불량|30장/);
           if (facts) {
             const checkedStatus = await request.get(`${api}/operations-status`);
             await expect(checkedStatus).toBeOK();
@@ -446,31 +455,11 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
               defects: facts.defects,
               missed: facts.missed,
             });
-            await expect(savedCard).toContainText('검증 사진');
-            await expect(savedCard).toContainText(
-              `비교한 불량 사진 ${facts.defects}장 · 놓친 불량 ${facts.missed}장`,
-            );
-            if (method === 'detection' || method === 'segmentation') {
+            if (method === 'detection' || method === 'segmentation')
               expect(facts.missedLocations).toBe(0);
-              await expect(savedCard).toContainText('위치를 찾지 못한 불량 사진 0장');
-              await expect(savedCard).not.toContainText(
-                '이 평가에는 위치를 찾지 못한 불량 사진 수가 없습니다.',
-              );
-              await expect(savedCard).toContainText('같은 사진이 두 수에 모두');
-            }
-          }
-          if (unmeasuredGoodOnly) {
-            await expect(
-              page.getByText('저장 평가의 불량 비교 결과가 미측정입니다.'),
-            ).toBeVisible();
           }
           if (method === 'detection' || method === 'segmentation') {
             // 어떤 유형에도 담당자 예외가 없다: 선택란이 없고, 서버는 직접 요청도 거절한다.
-            await page.getByText('기준 변경').click();
-            await expect(page.getByRole('checkbox')).toHaveCount(0);
-            await expect(
-              page.getByText(/자동 합격 예외는 어떤 유형에서도 허용하지 않습니다/),
-            ).toBeVisible();
             const refusedStatus = (await (
               await request.get(`${api}/operations-status`)
             ).json()) as OperationsStatus;
@@ -505,12 +494,9 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
             const card = page
               .locator('.card')
               .filter({ has: page.getByRole('heading', { name: '자동 합격 기준', exact: true }) });
-            await expect(card).toContainText(
-              '불량 사진을 30장 이상 비교하고 한 장도 놓치지 않아야 합니다.',
-            );
-            // 보류 여부는 위 상태 카드가 한 번 말한다. 기준 카드는 기준과 잰 값만 보이고 충족·예외로 읽히지 않는다
-            await expect(card).not.toContainText('저장 평가 기준 충족');
-            await expect(card).not.toContainText('담당자 서면 예외 허용');
+            // 기준 카드는 잠금 문장만 말하고, 조건이나 잰 값을 적지 않는다
+            await expect(card).toContainText(LOCKED);
+            await expect(card).not.toContainText(/저장 평가|30장|담당자 서면 예외 허용/);
             await expect(page.getByText('보류', { exact: true }).first()).toBeVisible();
             expect(
               await page.evaluate(() => document.documentElement.scrollWidth),
@@ -556,8 +542,7 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
               '담당자 서면 예외 허용',
             );
             const held = await change({ minimumDefects: 30 });
-            await expect(held).toContainText('불량 사진을 30장 이상 비교하고');
-            await expect(held).not.toContainText('저장 평가 기준 충족');
+            await expect(held).toContainText(LOCKED);
             await expect(page.getByText('보류', { exact: true }).first()).toBeVisible();
           }
           await page.setViewportSize({ width, height: 900 });

@@ -4,6 +4,7 @@ person: nothing that a photo nobody decided does not tell as well (R195, R308).
 Two projects are made alike, except that in one of them somebody passed the first photo. Every door is read in both by the
 person who decides photos there, and both answers are compared as text once the identifiers and times are taken out."""
 import re
+from urllib.parse import quote
 
 import pytest
 
@@ -19,18 +20,15 @@ from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 # Identifiers, digests and times are of the one project or the other. A number of ten digits is a time, or a cursor of one.
 OWN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|(?<![0-9a-zA-Z])1[789]\d{8,}(?:\.\d+)?(?![0-9a-zA-Z])|(?<![0-9a-zA-Z])(?=[0-9a-f]*\d)[0-9a-f]{8,}(?![0-9a-zA-Z])"
-                 r"|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::[\d.]+)?(?:Z|[+-]\d\d:\d\d)?")
+                 r"|\d{4}-\d\d-\d\d_\d{4}|\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::[\d.]+)?(?:Z|[+-]\d\d:\d\d)?")
 # What counts the changes of a whole inspection, project or ledger, whoever made them and whatever they were: a new photo or a
 # new setting moves it too. How long something took, and the free space of the disk.
 MOVES = re.compile(r"\.(decisionVersion|secondCheckVersion|stateRevision|processingMs|meanMs|medianMs|p95Ms|freeBytes|usedBytes|bytes"
-                   r"|pace|ledgerVersion)(\b|\.)")
+                   r"|pace|ledgerVersion|seconds|secondsPerPhoto)(\b|\.)")
 # Neither project has a door of its own here: they name both.
 SHARED = ("/api/v2/home", "/api/v2/projects")
 # Names of the two projects that stand in no sentence of the product, of one length.
 NAMES = "큐브갑", "큐브을"
-# The one exception: who may be the second person gets no map of where the model looked while a pass waits. That is an older
-# decision and stands in the manual with its limit (``docs/manual/where-the-model-looked.md``, 두 사람 확인 중의 지도).
-MAP = re.compile(r"/photos(\?.*)? \S*explanationUrl$|/photos/1/explanation(\?\S*)? ")
 FILES = (("get", "/inspections/{jid}/results.csv"), ("post", "/inspections/{jid}/reports"), ("post", "/models/model/reports"))
 
 
@@ -63,7 +61,7 @@ def told(app, api, base, name, runs):
         for method, path in FILES:
             answer = getattr(api, method)(base + path.replace("{jid}", run.rsplit("/", 1)[1]))
             found[f"{runs.index(run)} {method} {path}"] = dict(enumerate(answer.text.splitlines()), status=answer.status_code)
-    clean = lambda value: OWN.sub("#", str(value).replace(name, "NAME"))  # noqa: E731
+    clean = lambda value: OWN.sub("#", str(value).replace(name, "NAME").replace(quote(name), "NAME"))  # noqa: E731
     doors = {}
     for url, answer in found.items():
         if not url.endswith(SHARED):
@@ -75,7 +73,7 @@ def told(app, api, base, name, runs):
 def apart(one, other):
     return [(door, place, one.get(door, {}).get(place), other.get(door, {}).get(place)) for door in sorted({*one, *other})
             for place in sorted({*one.get(door, {}), *other.get(door, {})})
-            if one.get(door, {}).get(place) != other.get(door, {}).get(place) and not MAP.search(f"{door} {place}")]
+            if one.get(door, {}).get(place) != other.get(door, {}).get(place)]
 
 
 STEPS = {"passed": ([], ["OK"]), "passed again": (["OK", None], ["OK", None, "OK"]),

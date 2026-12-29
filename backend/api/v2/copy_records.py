@@ -510,8 +510,9 @@ def answer(db, registration, output, question, by):
         db.execute("insert or replace into answers values(?,?,?,?,?,?)",
                    (registration, str(output), question["until"], question["count"], time.time(), by))
         db.execute("""update reports set body=json_set(body, '$.question.confirmedAt', ?)
-                      where registration=? and output=? and json_extract(body, '$.question.count')=?""",
-                   (time.time(), registration, str(output), question["count"]))
+                      where registration=? and output=? and json_extract(body, '$.question.count')=?
+                      and json_extract(body, '$.question.until')=?""",
+                   (time.time(), registration, str(output), question["count"], question["until"]))
 
 
 def forget_answer(db, registration):
@@ -541,6 +542,8 @@ class CopyQuestion(BaseModel):
     total: int = Field(ge=1)
     serverTime: float
     newestAt: float
+    # Copies written up to this moment would go. It names the check that asked: the answer sends it back.
+    until: float
     # Set when an administrator has confirmed; the check that follows deletes them.
     confirmedAt: float | None = None
 
@@ -575,6 +578,8 @@ def open_questions(data):
 
 class CopyReport(BaseModel):
     """What the last check of one output folder removed and left."""
+    # The registration. Names can be exchanged between two of them; an answer to ``question`` sends it back.
+    folderId: str
     name: str
     output: str
     checkedAt: float | None = None
@@ -616,5 +621,5 @@ def copy_reports(request: Request) -> CopyReports:
     for body in bodies.values():
         if body.get("error") == _OLD_OUTSIDE_ROOTS:
             body.update(outsideRoots=True, error=OUTSIDE_ROOTS)
-    return CopyReports(items=[CopyReport(**bodies.get(row["id"], {}), name=row["name"], output=row["output"])
+    return CopyReports(items=[CopyReport(**bodies.get(row["id"], {}), folderId=row["id"], name=row["name"], output=row["output"])
                               for row in rows])

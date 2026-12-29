@@ -1152,7 +1152,7 @@ def tick(directory, *, force=False, stop=None):
         signature = _signature(directory, state)
         if (not force and last and last[0] == signature and not state.get(PENDING) and facts and not facts["lost"]
                 and model not in facts["found"] and drift_gate.looking(facts)):
-            if begun - facts["look"]["at"] > drift_gate.STALL / 3 and state.get(REFERENCE):
+            if begun - facts["look"]["at"] > drift_gate.STALL / 3:
                 drift_gate.refresh(directory, begun)
             with _SEEN_LOCK:
                 _SEEN[key] = (signature, begun)

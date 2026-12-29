@@ -12,11 +12,15 @@ const pct = (v: number) => `${Math.round(v * 100).toLocaleString('ko-KR')}%`;
 
 export const driftWatch = {
   title: '변화 감지',
-  daily: '날짜별 판정 변화',
+  daily: '변화 감지',
   manual: '설명서',
   loading: '변화 감지 상태를 불러오는 중입니다.',
+  /** 읽은 상태가 지금 운영 모델의 것이 아님 */
+  changed: '운영 모델이 바뀌어 상태를 다시 확인하고 있습니다.',
   failed: '변화 감지 상태를 불러오지 못했습니다.',
   retry: '다시 불러오기',
+  dailyFailed:
+    '변화 감지의 7일 집계를 불러오지 못했습니다. 허용 범위를 벗어난 날이 있는지 확인할 수 없습니다.',
   states: {
     normal: '정상',
     incomplete: '확인 필요',
@@ -33,8 +37,8 @@ export const driftWatch = {
     missing:
       '일부 항목의 기준이나 최근 측정값이 부족합니다. 자세히에서 항목별 사진 수를 확인하십시오.',
     notice: '알림 등록이 지연되고 있습니다. 자동으로 다시 시도합니다.',
-    unscored: (n: number) =>
-      `판정하지 못한 사진 ${num(n)}장을 비교에서 제외했습니다. 입력을 확인하십시오.`,
+    unscored: (n: number | null) =>
+      `판정하지 못한 사진${n === null ? '' : ` ${num(n)}장`}을 비교에서 제외했습니다. 입력을 확인하십시오.`,
   },
   headline: {
     unknown:
@@ -43,7 +47,7 @@ export const driftWatch = {
     /** 일부 항목만 견줄 수 있을 때: 견준 항목의 결론은 그대로 말한다 */
     partial: '비교한 항목은 평가 사진과 같은 범위에 있습니다.',
     /** 앞의 말은 변화 감지 화면의 제목과 같다 */
-    out: (sentence: string, names: string[]) => `${sentence} (${names.join(', ')}).`,
+    out: (sentence: string, names: readonly string[]) => `${sentence} (${names.join(', ')}).`,
     normal: (n: number) => `최근 사진 ${num(n)}장이 평가 사진과 같은 범위에 있습니다.`,
     /** 입력마다의 문장이 장수와 두 조건을 함께 말할 때 */
     gathering: '변화를 판단할 사진을 모으고 있습니다.',
@@ -92,7 +96,8 @@ export const driftWatch = {
     shown: (name: string) => `${name}의 최근 사진을 비교한 결과입니다.`,
     cause: (names: string) =>
       `보류의 원인이 된 입력: ${names}. 운영 모델을 쓰는 모든 입력의 합격 후보를 사람이 확인합니다.`,
-    unscored: (n: number) => `판정하지 못한 사진 ${num(n)}장`,
+    unscored: (n: number | null) =>
+      n === null ? '판정하지 못한 사진 수 미확인' : `판정하지 못한 사진 ${num(n)}장`,
     table: '입력별 상태',
     input: '입력',
     state: '상태',
@@ -147,6 +152,7 @@ export const driftWatch = {
       '저장된 평가 사진으로 비교 기준을 만드십시오. 운영 모델을 지정하거나 보류를 해제한 뒤 받은 사진부터 비교하며, 200장을 확인할 때까지 비교를 계속합니다.',
     wait: '검사를 계속하십시오. 사진이 모이면 자동으로 판단합니다.',
     none: '할 일이 없습니다.',
+    unread: '변화 감지의 7일 집계를 다시 불러와 벗어난 날이 있는지 확인하십시오.',
     evidence: '벗어난 날의 근거 사진을 확인하십시오.',
     evidenceLink: '근거 사진',
     /** 조치할 권한이 없는 사람 */

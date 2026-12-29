@@ -96,7 +96,7 @@ export interface ServerProject {
     ({ reason?: string | null; autoOkOverride?: unknown } & Record<string, unknown>) | null;
   /** validationPolicy가 없을 때만: 평가 중(unknown) 또는 평가하지 못해 보류(held) */
   automaticPassState?: 'unknown' | 'held' | null;
-  /** 목표 미검률·확인할 양품 비율 (분류·이상 영역) */
+  /** 놓친 불량 비율 목표·확인할 양품 비율 (분류·이상 영역) */
   missRateTarget?: number | null;
   targetReviewShare?: number | null;
   passesBeforeTightening?: string[] | null;

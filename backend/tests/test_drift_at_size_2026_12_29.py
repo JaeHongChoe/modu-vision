@@ -6,6 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -146,7 +147,9 @@ def test_the_photos_of_an_inspection_go_back_in_groups(watching, monkeypatch, en
     def opened(*args, **kwargs):
         if ended and len(groups) == 1:      # a manager ends the hold between the first group and the second
             with store.transaction(project) as state:
-                state.pop(watch.HOLD, None)
+                manager = SimpleNamespace(state=SimpleNamespace(team_actor=dict(username="manager", administrator=False, id="u1")))
+                assert watch.release(state, manager, "조명을 교체함", watch.hold_id(state[watch.HOLD]), None,
+                                     watch.position(store.v2_dir(project)))
         return connect(*args, **kwargs)
 
     with monkeypatch.context() as patch:
@@ -156,7 +159,7 @@ def test_the_photos_of_an_inspection_go_back_in_groups(watching, monkeypatch, en
     sent = 2 if ended else 5
     assert len(groups) == (1 if ended else 3)
     assert sum(row["reasonCode"] == "drift_recheck" for row in by_name(api, run).values()) == sent
-    assert passed(api, run) == 5 - sent
+    assert passed(api, run) == 0   # what came in before the hold does not pass again when the hold ends
     assert sum((row.get("sourceDecisionChanged") or {}).get("reason") == "drift_recheck"
                or row["reasons"] == ["drift_recheck"] for row in records(project)) == sent
     with ledger.connection(store.v2_dir(project)) as db:

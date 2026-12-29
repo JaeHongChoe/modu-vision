@@ -905,16 +905,20 @@ export type CopyQuestion = {
   total: number;
   serverTime: number;
   newestAt: number;
+  until: number;
   confirmedAt?: number | null;
 };
 
 export type CopyRemoval = {
   password?: string;
+  folderId: string;
   name: string;
   count: number;
+  until: number;
 };
 
 export type CopyReport = {
+  folderId: string;
   name: string;
   output: string;
   checkedAt?: number | null;
@@ -1901,7 +1905,7 @@ export type ExplanationResponse = {
   method?: "class_activation" | "patch_similarity" | "reciprocam" | null;
   target?: string | null;
   label: string;
-  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
+  reasonCode?: "unsupported_model" | "model_missing" | "no_prediction" | "unreadable" | "no_evidence" | "time_limit" | "busy" | "failed" | "second_check" | "undecided" | "blind_sample" | "model_files_changed" | "photo_changed" | "unrecorded" | "answer_changed" | null;
   reason?: string | null;
   photoContent?: string | null;
   milliseconds?: number | null;
@@ -3869,6 +3873,9 @@ export type ModelUse = {
   noPassLine?: boolean;
   cells?: UseCells | null;
   missUpper95?: number | null;
+  missUnits?: number | null;
+  split?: "val" | "test" | null;
+  total?: number | null;
   short?: Array<"defect" | "good">;
   shortLabel?: string | null;
   step?: "photos" | "settings" | "advanced" | "install" | "misses" | "inspect" | "records" | "evaluate" | null;

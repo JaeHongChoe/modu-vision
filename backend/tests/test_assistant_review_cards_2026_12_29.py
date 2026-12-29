@@ -1,4 +1,4 @@
-"""확인할 일의 항목을 맡거나 풀거나 넘겨받는 카드와 질문을 끝내는 카드: 무엇이 적히고 언제 거절되는지 확인합니다."""
+"""확인할 일의 항목을 맡거나 풀거나 넘겨받는 카드: 무엇이 적히고 언제 거절되는지 확인합니다. 질문은 화면에서만 끝냅니다."""
 
 import json
 from contextlib import contextmanager
@@ -14,7 +14,7 @@ from backend.tests.test_crosscheck_review_guard_2026_12_20 import assign
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
 from backend.tests.test_review_claude_astra_fix_2026_12_22 import finish, propose, second_check
 from backend.tests.test_review_pace_2026_12_20 import held_run
-from backend.tests.test_team_assistant import session  # noqa: F401
+from backend.tests.test_team_assistant import session, wait  # noqa: F401
 from backend.tests.test_team_server import ORIGIN, login
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -51,7 +51,8 @@ def asked(session):  # noqa: F811
     pid, base, _ = goodbad(app.state.core, client, "질문")
     client.post(base + "/imports", files=[("files", ("a.png", png(), "image/png"))]).raise_for_status()
     photo, = client.get(base + "/photos").json()["items"]
-    assign(app, client, base)
+    user = assign(app, client, base)
+    client.put(base + "/access/assignment", json=dict(userId=user["id"], role="labeller")).raise_for_status()
     with member(client) as peer:
         peer.post(base + "/review/flag", json=dict(photoId=photo["id"], reason=QUESTION)).raise_for_status()
     item, = [row["id"] for row in client.get(base + "/review").json()["items"] if row["kind"] == "expert"]
@@ -59,56 +60,64 @@ def asked(session):  # noqa: F811
     return client, base, pid, photo, item
 
 
-def test_the_card_of_a_question_shows_what_was_asked(session, asked):  # noqa: F811
+@pytest.mark.parametrize("taken", [True, False], ids=["taken", "nobody took it"])
+def test_a_question_is_ended_on_the_page_only(session, asked, taken):  # noqa: F811
+    """The page asks for a typed answer (AD-15). The assistant names the photo and shows the way to this very question."""
     client, base, pid, photo, item = asked
-    rid, card = step(session, pid, item, "resolve", note="모델이 지어낸 답")
-    view = card["target"]["reviewItem"]
-    row, = [r for r in client.get(base + "/review").json()["items"] if r["id"] == item]
-    assert view["kind"] == "expert" and view["listed"] is True
-    assert view["photoId"] == photo["id"] and view["photoName"] == row["photoName"]
-    question = dict(view["question"])
-    assert datetime.fromisoformat(question.pop("askedAt")) == datetime.fromisoformat(row["at"])
-    assert question == dict(text=QUESTION, askedBy="member")
-    assert instant(view["holder"]) == instant(dict(who="admin", at=row["claimedAt"], mine=True))
-    end = finish(client, rid, card)
-    assert end["state"] == "done", end["events"][-1]
-    answer, = client.get(base + "/review/questions", params=dict(photoId=photo["id"])).json()["items"]
-    # What the card says: the question ends, and no answer of the assistant's own is sent.
-    assert (answer["state"], answer["answer"]) == ("answered", "")
+    if not taken:
+        client.post(base + "/review/actions", json=dict(item=item, action="release")).raise_for_status()
+    project = project_of(session[0].state.core, pid)
+    before = store.metadata(project)[0]
+    rid, end = step(session, pid, item, "resolve", note="모델이 지어낸 답")
+    assert (end["type"], end["status"], end["reason"], end["tool"]) == (
+        "error", 409, "assistant_own_page", "review_action"), end
+    name = photo.get("file") or photo.get("name")
+    assert f"‘{name}’" in end["text"] and "질문의 답은 사람이 화면에서 적어야" in end["text"], end
+    assert end["place"] == dict(screen="today", question=item)
+    assert not [event for event in wait(client, rid, "failed")["events"] if event["type"] == "approval"]
+    after = store.metadata(project)[0]
+    for part in ("expertFlags", "reviewResults", "reviewClaims"):
+        assert after.get(part) == before.get(part), part
+    with member(client) as peer:
+        row, = peer.get(base + "/review/questions", params=dict(photoId=photo["id"])).raise_for_status().json()["items"]
+    assert row["state"] != "answered" and not row.get("answer"), row
 
 
-def test_a_question_that_nobody_took_has_no_card(session, asked):  # noqa: F811
-    client, base, pid, _, item = asked
-    client.post(base + "/review/actions", json=dict(item=item, action="release")).raise_for_status()
-    refused(step(session, pid, item, "resolve")[1], review_preview.TAKE_FIRST)
+def test_the_list_opens_with_the_question_that_the_place_names(session, asked):  # noqa: F811
+    """Today shows one row for the questions of a project. The page asks the list for this one."""
+    client, base, pid, photo, item = asked
+    with member(client) as peer:
+        peer.post(base + "/review/flag", json=dict(photoId=photo["id"], reason="다른 질문입니다.")).raise_for_status()
+    ids = [row["id"] for row in client.get(base + "/review").json()["items"] if row["kind"] == "expert"]
+    assert len(ids) == 2 and item in ids
+    for wanted in ids:
+        place = step(session, pid, wanted, "resolve")[1]["place"]
+        row, = client.get(base + "/review", params=dict(summary=True, kind="expert", focus=place["question"])).json()["items"]
+        assert row["id"] == wanted and row["group"]["total"] == 2
 
 
-@pytest.mark.parametrize(("change", "reason"), [
-    ("answered", review_preview.ANSWERED), ("withdrawn", review_preview.WITHDRAWN),
-    ("reworded", review_preview.QUESTION_CHANGED), ("taken over", review_preview.HOLDER_CHANGED),
-])
-def test_a_question_that_moved_on_is_not_settled(session, asked, change, reason):  # noqa: F811
+def test_an_answer_from_the_page_is_read_by_whoever_asked(session, asked):  # noqa: F811
+    client, base, pid, photo, item = asked
+    assert step(session, pid, item, "resolve")[1]["reason"] == "assistant_own_page"
+    client.post(base + "/review/actions", json=dict(item=item, action="resolve", note="긁힘입니다.")).raise_for_status()
+    with member(client) as peer:
+        row, = peer.get(base + "/review/questions", params=dict(photoId=photo["id"])).raise_for_status().json()["items"]
+    assert (row["state"], row["answer"]) == ("answered", "긁힘입니다.")
+    refused(step(session, pid, item, "resolve")[1], review_preview.ANSWERED)
+
+
+def test_a_question_that_is_not_theirs_to_answer_shows_no_way(session, asked):  # noqa: F811
     client, base, pid, photo, item = asked
     project = project_of(session[0].state.core, pid)
-    rid, card = step(session, pid, item, "resolve")
-    assert card["type"] == "approval", card
-    if change == "answered":
-        client.post(base + "/review/actions", json=dict(item=item, action="resolve", note="긁힘입니다.")).raise_for_status()
-    else:
-        with store.transaction(project) as state:
-            if change == "withdrawn":
-                del state["expertFlags"][photo["id"]]
-            elif change == "reworded":
-                state["expertFlags"][photo["id"]]["requests"][item]["reason"] = "다른 질문입니다."
-            else:
-                state["reviewClaims"][item]["owner"] = "member"
-    before = store.metadata(project)[0]
-    end = finish(client, rid, card)
-    last = end["events"][-1]
-    assert (last["status"], last["text"], last["reason"]) == (412, reason, "assistant_review_item"), last
-    after = store.metadata(project)[0]
-    assert after.get("expertFlags") == before.get("expertFlags")
-    assert after.get("reviewResults") == before.get("reviewResults")
+    with store.transaction(project) as state:
+        state["reviewClaims"][item]["owner"] = "member"
+    refused(step(session, pid, item, "resolve")[1], review_preview.HELD)
+    client.headers.update(login(client, "member"))
+    refused(step(session, pid, item, "resolve")[1], review_preview.UNLISTED)   # the list of a labeller has no questions
+    client.headers.update(login(client, "admin"))
+    with store.transaction(project) as state:
+        del state["expertFlags"][photo["id"]]
+    refused(step(session, pid, item, "resolve")[1], review_preview.WITHDRAWN)
 
 
 @pytest.fixture

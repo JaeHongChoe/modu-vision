@@ -73,6 +73,7 @@ def test_the_forecast_and_the_opened_estimate_count_with_one_function():
     assert routing_forecast.routed_counts is review_counts.routed_counts is pass_progress.routed_counts
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_outlook_joins_the_forecast_with_progress_from_the_same_reading(monkeypatch):
     seen_by = {}
 

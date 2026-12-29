@@ -134,8 +134,10 @@
   gap: var(--s-3);
   flex-wrap: wrap;
 }
-.drift-watch-state p {
+.drift-watch-state :is(p, h2) {
   margin: 0;
+}
+.drift-watch-state > :is(p, div) {
   flex: 1 1 20rem;
 }
 .drift-chart {

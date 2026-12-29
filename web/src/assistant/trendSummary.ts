@@ -93,7 +93,7 @@ export function trendLines(r: Record<string, unknown>) {
   };
   if (r.deletedPending) warn(T.deletedPending(r.deletedPending));
   if (pending / total >= PENDING_CAUTION && yieldRate !== null)
-    warn(T.yieldCaution(rateText(pending / total)));
+    warn(T.yieldCaution(rateText(pending / total), passed + failed, candidates));
   if (r.hold && typeof r.hold === 'object') {
     const { held, confirmedPass, confirmedFail, open, basisUnknown } = r.hold as Record<
       string,

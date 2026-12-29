@@ -382,7 +382,7 @@ def preview(core, user, name, args, upload=None):
             task, bodies, review = _selected(core, user, project_id, assign.selection, "manage", assign)
             if not bodies:
                 raise HTTPException(422, UNAVAILABLE)
-            lines = [f"사진 {_count(len(bodies))}을 {_quote(assign.person)}에게 라벨링을 맡깁니다." if assign.person
+            lines = [f"사진 {_count(len(bodies))}의 라벨링을 {_quote(assign.person)}에게 맡깁니다." if assign.person
                      else f"사진 {_count(len(bodies))}의 라벨링 담당을 해제합니다.",
                      "이름표와 박스는 바뀌지 않습니다."]
     elif name in {"rename_label", "delete_label"}:
@@ -456,26 +456,26 @@ def preview(core, user, name, args, upload=None):
         project, _ = _project(core, user, project_id)
         if args.get("jid") in inspection.deleted_run_ids(store.metadata(project)[0]):
             raise HTTPException(422, DELETED)
-        lines = [f"검사 {_name(core, user, name, args, 'jid', args.get('jid'))}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
+        lines = [f"{_thing(core, user, name, args, 'jid', args.get('jid'))}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
     elif name == "create_model_report":
         _state(core, user, project_id)
         lines = ["이 모델의 보고서 파일을 만듭니다.", "모델과 평가 결과는 바뀌지 않습니다."]
     elif name == "create_smart_proposal":
-        lines = [f"사진 {_name(core, user, name, args, 'photo_id', args.get('photo_id'))}에 검토 전 자동 제안을 만듭니다.",
+        lines = [f"{_thing(core, user, name, args, 'photo_id', args.get('photo_id'))}에 검토 전 자동 제안을 만듭니다.",
                  "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
     elif name == "propagate_smart_prompt":
         from backend.api.v2.smartlabel_transfer import SmartTransfer
 
         transfer = _parse(SmartTransfer, body)
         lines = [f"예시 사진 {_count(len(transfer.seeds))}을 바탕으로 "
-                 f"사진 {_name(core, user, name, args, 'target', transfer.target)}에 검토 전 자동 제안을 만듭니다.",
+                 f"{_thing(core, user, name, args, 'target', transfer.target)}에 검토 전 자동 제안을 만듭니다.",
                  "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
     elif name == "generate_synthetic_preview":
         if not isinstance(body, dict) or not isinstance(body.get("photoId"), str):
             raise HTTPException(422, UNAVAILABLE)
         options = body.get("options") if isinstance(body.get("options"), dict) else {}
         kinds = options.get("kinds") if isinstance(options.get("kinds"), list) else []
-        lines = [f"사진 {josa(_name(core, user, name, args, 'photoId', body['photoId']), '으로/로')} 합성 불량 미리 보기를 만들어 저장합니다."]
+        lines = [f"{josa(_thing(core, user, name, args, 'photoId', body['photoId']), '으로/로')} 합성 불량 미리 보기를 만들어 저장합니다."]
         if kinds:
             lines.append("합성할 불량 종류 · " + ", ".join(KINDS.get(kind, str(kind)) for kind in kinds))
         lines.append("미리 보기는 학습 사진에 더해지지 않습니다.")
@@ -511,6 +511,14 @@ def preview(core, user, name, args, upload=None):
             lines.extend(review.lines({ident: text for (what, ident), text in told.items() if what == PHOTO}))
         return {"writeChange": {"lines": lines}, "_review": review}
     return {"writeChange": {"lines": lines}}
+
+
+def _thing(core, user, tool, args, field, ident):
+    """``_name`` in a sentence: 사진 ‘a.png’, or 이름을 확인할 수 없는 사진."""
+    from .card_names import kind, unknown
+
+    what, name = kind(tool, field), _name(core, user, tool, args, field, ident)
+    return name if name == unknown(what) else f"{what} {name}"
 
 
 def _name(core, user, tool, args, field, ident):

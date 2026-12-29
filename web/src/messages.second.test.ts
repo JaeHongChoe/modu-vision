@@ -10,7 +10,7 @@ test('두 사람 확인을 켜는 확인 창은 재검이 되는 합격과 옮�
   const text = raise(on);
   for (const said of [
     '지금 합격인 판정 17건이 재검이 됩니다',
-    '확정한 판정 12건은 두 번째 확인을 기다리며, 이 수에는 이미 재검인 판정도',
+    '확정한 판정 12건은 두 번째 확인을 기다립니다.',
     '모델의 합격 5건',
     '파일 3건은 재검 폴더로',
     '정정 통보 8건을 보냅니다',
@@ -18,6 +18,11 @@ test('두 사람 확인을 켜는 확인 창은 재검이 되는 합격과 옮�
   ])
     expect(text).toContain(said);
   expect(text).not.toContain('보내지 않습니다');
+  // 기다리는 판정이 모두 지금 합격이면 이미 재검인 판정이 있다고 하지 않는다.
+  expect(text).not.toContain('이미 재검인 판정');
+  expect(raise({ ...on, waiting: 13 })).toContain(
+    '13건은 두 번째 확인을 기다립니다. 이 수에는 이미 재검인 판정도 들어 있습니다.',
+  );
   // 삭제한 검사의 합격은 켠 뒤에 확인할 방법이 없으므로 켜기 전에 말한다.
   expect(text).not.toContain('삭제한 검사');
   expect(raise({ ...on, deleted: 5 })).toContain(

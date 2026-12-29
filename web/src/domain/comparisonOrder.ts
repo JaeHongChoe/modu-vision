@@ -7,9 +7,14 @@ import { training as M } from '../messages';
  */
 type Row = CandidateValidation;
 
-/** 첫 기준: 놓친 불량. 종류 분류는 오분류 */
-const first = (m: Row) => (m.missed === null ? (m.wrong ?? 0) : m.missed);
-const rejects = (m: Row) => m.falseRejects ?? 0;
+/**
+ * 첫 기준: 놓친 불량. 종류 분류(`sorting`)는 오분류. 재지 않은 수는 0이 아니라 모르는 수(무한대)로 두어 맨 뒤에 놓는다.
+ * 종류 분류인지는 프로젝트가 정한다: 불량을 가리는 프로젝트에서 놓친 불량을 재지 않은 것은 오분류로 견줄 까닭이 아니다.
+ */
+const firstOf = (sorting: boolean) =>
+  sorting ? (m: Row) => m.wrong ?? Infinity : (m: Row) => m.missed ?? Infinity;
+const rejects = (m: Row) => m.falseRejects ?? Infinity;
+const by = (a: number, b: number) => (a === b ? 0 : a - b);
 
 /**
  * 양품을 모두 불량으로 본 모델과 그 양품 수. 양품 수를 모르거나 판정하지 못한 사진이 있는 모델은 넣지 않는다.
@@ -52,11 +57,16 @@ export function rejectsEveryGood(
 export function orderComparison<T extends Row>(
   models: readonly T[],
   everyGood: ReadonlyMap<string, number>,
+  sorting = false,
 ): T[] {
+  const first = firstOf(sorting);
   const last = (m: Row) => Number(everyGood.has(m.modelId));
   return [...models].sort(
     (a, b) =>
-      last(a) - last(b) || first(a) - first(b) || rejects(a) - rejects(b) || a.review - b.review,
+      last(a) - last(b) ||
+      by(first(a), first(b)) ||
+      by(rejects(a), rejects(b)) ||
+      a.review - b.review,
   );
 }
 
@@ -70,14 +80,17 @@ export interface FewestMark {
 /**
  * 정렬한 비교 행에서 첫 기준이 가장 적은 모델의 표시. 표에 보이는 모든 모델의 수와 견주므로 표시는 글자 그대로 맞다.
  * 양품을 모두 불량으로 본 모델은 표시를 받지 않는다. 그 모델의 놓친 불량이 더 적으면 아무도 받지 않는다.
+ * 첫 기준을 재지 않은 모델이 하나라도 있으면 어느 쪽이 적은지 모르므로 아무도 받지 않는다.
  */
 export function fewestMarks<T extends Row>(
   sorted: readonly T[],
   everyGood: ReadonlyMap<string, number>,
+  sorting = false,
 ): Map<string, FewestMark> {
   const marks = new Map<string, FewestMark>();
   const top = sorted[0];
-  if (!top || everyGood.has(top.modelId)) return marks;
+  const first = firstOf(sorting);
+  if (!top || everyGood.has(top.modelId) || sorted.some((m) => first(m) === Infinity)) return marks;
   const least = Math.min(...sorted.map(first));
   const tied = sorted.filter((m) => first(m) === least);
   if (tied.length === 1 && tied[0] === top) {
@@ -86,7 +99,9 @@ export function fewestMarks<T extends Row>(
   }
   for (const m of tied) if (!everyGood.has(m.modelId)) marks.set(m.modelId, { first: 'tied' });
   const others = tied.filter((m) => m !== top);
-  if (marks.has(top.modelId)) {
+  // 과검출을 일부 모델만 쟀으면 동률을 가를 수 없다.
+  const comparable = new Set(tied.map((m) => m.falseRejects == null)).size === 1;
+  if (comparable && marks.has(top.modelId)) {
     if (others.every((m) => rejects(top) < rejects(m)))
       marks.set(top.modelId, { first: 'tied', tieBreak: 'rejects' });
     else if (others.every((m) => top.review < m.review))
@@ -98,16 +113,20 @@ export function fewestMarks<T extends Row>(
 /**
  * 순위를 매길 수 있는 비교의 결론 한 문장: 놓친 불량(종류 분류는 오분류)이 어느 쪽이 적은지, 그리고 사람이 볼 재검이
  * 어느 쪽이 적은지. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
+ * 첫 기준을 재지 않은 모델이 있으면 순위를 말하지 않는다.
  */
 export function comparisonConclusion(
   rows: readonly Row[],
   everyGood: ReadonlyMap<string, number>,
   name: (id: string) => string,
   defects: number | null,
+  sorting = false,
 ): string {
   const usable = rows.filter((m) => !everyGood.has(m.modelId));
   if (!usable.length) return M.conclusionNoneUsable;
-  const sorting = rows.every((m) => m.missed === null);
+  const first = firstOf(sorting);
+  if (usable.length > 1 && usable.some((m) => first(m) === Infinity))
+    return M.conclusionUnmeasured(sorting);
   const least = (pick: (m: Row) => number) => {
     const n = Math.min(...usable.map(pick));
     const at = usable.filter((m) => pick(m) === n);

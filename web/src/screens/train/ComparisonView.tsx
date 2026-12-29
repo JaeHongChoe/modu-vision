@@ -24,6 +24,7 @@ import {
   orderComparison,
   rejectsEveryGood,
 } from '../../domain/comparisonOrder';
+import { judgesQuality } from '../../domain/tasks';
 import { differenceFrom, reviewShare } from '../../domain/training';
 import { training as M } from '../../messages';
 import { record as R } from '../../messages.record';
@@ -61,7 +62,8 @@ export function ComparisonView({
   const showWrong = c.models.some((r) => r.wrong != null);
   const incomplete = c.models.some((r) => !!r.failed);
   const showInspection = incomplete || c.models.some((r) => r.missed != null);
-  const sorting = showWrong && !showInspection;
+  // 놓친 불량을 재지 않았다고 종류 분류가 되지는 않는다.
+  const sorting = showWrong && !showInspection && !judgesQuality(project);
   const classification =
     showInspection && c.models.some((m) => m.photos?.some((p) => p.prediction));
   const sameSet =
@@ -81,12 +83,13 @@ export function ComparisonView({
   const everyGood = showInspection
     ? rejectsEveryGood(c.models, sameTruth ? c.photos : null, c.total)
     : new Map<string, number>();
-  const rows = ranked ? orderComparison(c.models, everyGood) : c.models;
+  const rows = ranked ? orderComparison(c.models, everyGood, sorting) : c.models;
   // 첫 칸이 같은 모델이 여럿이면 "공동 최소"로 함께 표시한다 (첫 행만 낫다고 읽히지 않게).
   // 순서와 차이는 유지하되, 오분류한 불량이 있거나 장수를 모를 때 '최소'를 강조하지 않는다.
   const highlight =
     !classification || rows.every((r) => classificationCounts(r, c.total)?.errors === 0);
-  const marks = ranked && highlight ? fewestMarks(rows, everyGood) : new Map<string, FewestMark>();
+  const marks =
+    ranked && highlight ? fewestMarks(rows, everyGood, sorting) : new Map<string, FewestMark>();
   const paired = rows.filter((r) => r.photos?.length).length >= 2;
   const byWrong = !showInspection;
   const basis =
@@ -127,7 +130,7 @@ export function ComparisonView({
     : noGood
       ? M.compareNoGood
       : ranked
-        ? comparisonConclusion(rows, everyGood, numbered, defects)
+        ? comparisonConclusion(rows, everyGood, numbered, defects, sorting)
         : M.conclusionNone;
   return (
     <Card pad className="stack comparison">
@@ -431,6 +434,7 @@ function ClassificationCount({
           ) : (
             <span>{classReview.unavailable}</span>
           ))}
+        {!!facts.errors && facts.missed === 0 && <span>{classReview.reviewed}</span>}
       </div>
     </td>
   );

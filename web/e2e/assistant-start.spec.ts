@@ -65,6 +65,22 @@ for (const [width, height] of [
       await expect(panel).toHaveCount(0);
     });
 
+    test('도우미의 연결로 다른 화면에 가면, 덮는 창에서는 패널이 접혀 그 화면이 보인다', async ({
+      page,
+    }) => {
+      await page.goto('/p/recent-screw/data?fake=fast&assistant=idle');
+      const toggle = page.locator('.assistant-toggle');
+      const panel = page.locator('[data-assistant-panel]');
+      await toggle.click();
+      await panel.getByRole('link', { name: '도우미 설정', exact: true }).click();
+      await expect(page).toHaveURL(/\/admin\/assistant/);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(panel).toHaveCount(width === 1366 ? 0 : 1);
+      await expect(page.locator('.ap-scrim:visible')).toHaveCount(0);
+      // 화면을 보이려고 접은 것은 큰 창에서 열어 두겠다는 선택을 바꾸지 않는다
+      expect(await page.evaluate(() => localStorage.getItem('mv-assistant-open'))).toBe('1');
+    });
+
     test('삭제 승인의 거절과 승인 단추가 잘리지 않고 보인다', async ({ page }) => {
       await page.goto('/?fake=fast&assistant=approval');
       await page.getByRole('button', { name: '샘플로 시작' }).click();

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from backend import release_gate
 from backend.api.v2 import decision_records, designation, label_requests, review_claims, routes, store, verdict
 from backend.assistant import decision_preview, own_page, project_creation, tool_help
 from backend.assistant.runtime import Runtime
@@ -142,6 +143,7 @@ def test_the_sentence_does_not_tell_that_a_pass_waits(session, monkeypatch, perc
     assert len(said) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("answer", ["합격", "불합격", "재검"])
 def test_there_is_no_card_for_a_pass_of_a_line_record(session, answer):  # noqa: F811
     app, client = session
@@ -159,6 +161,23 @@ def test_there_is_no_card_for_a_pass_of_a_line_record(session, answer):  # noqa:
     assert row["verdict"] == "불합격"
 
 
+@pytest.mark.parametrize("verdict", ["OK", "NG", None])
+@pytest.mark.parametrize("known", [True, False])
+def test_there_is_no_card_for_a_line_record_while_the_line_is_not_offered(session, verdict, known):  # noqa: F811
+    """R602. The confirmation answers 403, so no person is asked for one. The sentence tells nobody whether the record exists."""
+    app, client = session
+    pid, _, project = goodbad(app.state.core, client, "제공하지 않는 라인")
+    line_record(project, pid, "a" * 32, "재검", 41)
+    ident = ("a" if known else "c") * 32
+    rid, end = propose(session, pid, "라인 기록을 확정하십시오.", (
+        "confirm_line", dict(project_id=pid, decision_id=ident, body=dict(revision=0, verdict=verdict))))
+    events = client.get(f"{BASE}/runs/{rid}/events").json()["events"]
+    assert not [event for event in events if event["type"] == "approval"], events
+    assert tuple(end.get(key) for key in ("type", "status", "reason", "tool", "text")) == (
+        "error", 403, release_gate.LINE_CODE, "confirm_line", release_gate.LINE_MESSAGE), end
+
+
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_without_its_photo_names_the_part(session):  # noqa: F811
     app, client = session
     pid, _, project = goodbad(app.state.core, client, "사진 없는 라인 기록")
@@ -244,6 +263,7 @@ def test_an_inspection_whose_reject_holds_other_passes_is_not_deleted_here(sessi
     assert client.get(run).status_code == 200
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("held", [False, True])
 def test_naming_the_normal_label_has_no_card_and_brings_no_held_pass_back(session, monkeypatch, held):  # noqa: F811
     """The upgrade could not tell the normal label, so the model's earlier passes of the line are re-checks. The page

@@ -75,6 +75,8 @@ def test_no_card_of_a_writing_tool_shows_an_internal_number_or_a_code(  # noqa: 
     row = next(row for row in cards["flag_expert" if "flag_expert" in cards else "exclude_photos"]["writeValues"]["rows"]
                if row.get("id") in it.photos)
     assert row["value"].endswith(".png")
+    # A photo without a name is said once: 이름을 확인할 수 없는 사진, not 사진 이름을 확인할 수 없는 사진.
+    assert not [text for card in cards.values() for _, text in visible(card) if re.search(r"(사진|검사|모델) 이름을 확인할", text)]
     # Neither the names nor the numbers of the card reach the provider.
     for name, outcome in outcomes.items():
         assert "writeValues" not in json.dumps(outcome["provider"], ensure_ascii=False), name
@@ -119,8 +121,9 @@ def test_every_choice_and_every_number_of_a_writing_tool_has_words(session):  # 
     assert numbers <= OWN_WORDS, numbers - OWN_WORDS
 
 
-# Numbers that a person gave themselves, or that the call never shows as a row.
-OWN_WORDS = {("inspect_folder", "bundleId"), ("inspect_uploaded", "bundleId")}
+# The group number of an inspection is a text that a person gave. A copy of an inspection has none: its card is refused with
+# one (``operation_preview``).
+OWN_WORDS = {("inspect_folder", "bundleId"), ("inspect_uploaded", "bundleId"), ("copy_inspection", "bundleId")}
 
 
 @pytest.mark.parametrize("text", ["p_" + "a" * 32, "job_abc123", "b" * 32, "모델 번호 abcdef", "hold_until_verified", "초안 버전 · 3"])

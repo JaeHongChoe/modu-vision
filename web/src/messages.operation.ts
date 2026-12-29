@@ -321,7 +321,7 @@ export const operation = {
     reevaluated: (count: number, missed?: number | null) =>
       `다시 평가한 시험 사진 ${num(count)}장 · ${missed == null ? '놓친 불량 미측정' : `놓친 불량 ${num(missed)}장`}`,
     basis: (minimum: number, target: string) =>
-      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 목표 미검률 ${target}`,
+      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 놓친 불량 비율 목표 ${target}`,
     cutoff: (reject: boolean, value: string) => `${reject ? '불합격' : '판정'} 기준 ${value}`,
     noCutoff: '판정 기준 미기록',
     regionRevision: (revision: number) => `검사 영역 판 ${num(revision)}`,
@@ -673,8 +673,6 @@ export const overview = {
     watch: '실시간 검사',
     watchState: {
       accepted: '시작하는 중',
-      running: inputState.receiving,
-      silent: inputState.silent,
       paused: inputState.stopped,
       stopping: inputState.stopping,
       failed: inputState.stopped,
@@ -709,6 +707,8 @@ export const overview = {
   /** 입력이 멈췄거나 운영 모델과 다른 모델로 도는 입력의 경고 한 줄 */
   passCriterion: {
     title: '자동 합격 기준',
+    /** 자동 합격을 열지 않는 버전: 잠금 문장 다음에 붙는, 지금 확인을 기다리는 수 */
+    waiting: (n: number) => `지금 확인을 기다리는 사진은 ${num(n)}장입니다.`,
     check: '근거 다시 확인',
     conflict: '저장 기준과 프로젝트에서 읽은 근거가 일치하지 않습니다. 근거를 다시 확인하십시오.',
     invalid:
@@ -790,9 +790,8 @@ export const overview = {
     countHint:
       '최소 장수는 30장 이상으로 정할 수 있고, 이 프로젝트의 다음 운영 모델에도 적용됩니다.',
     relax: '최소 불량 사진 수를 낮추시겠습니까?',
-    relaxHint: (offered: boolean) =>
-      '비교한 불량 사진이 더 적어도 저장 평가 기준을 충족할 수 있습니다.' +
-      (offered ? ' 불량이 사람 확인 없이 통과할 수 있습니다.' : ''),
+    relaxHint:
+      '비교한 불량 사진이 더 적어도 저장 평가 기준을 충족할 수 있습니다. 불량이 사람 확인 없이 통과할 수 있습니다.',
     approvalHint: '다른 사유로 자동 합격이 계속 보류될 수 있습니다. 저장 후 상태를 확인하십시오.',
     relaxWord: '기준 완화',
     existing: (n: number | string) => `최소 불량 사진 수 · ${num(n)}장`,
@@ -845,7 +844,7 @@ export const overview = {
   },
   /** 서버를 올리거나 기록을 복원할 때 기본값보다 느슨한 목표를 되돌렸다는 알림 */
   missTargetReset: {
-    title: '목표 미검률을 기본값으로 되돌렸습니다',
+    title: '놓친 불량 비율 목표를 기본값으로 되돌렸습니다',
     values: (previous: string, now: string) => `저장되어 있던 값 ${previous} → 지금 값 ${now}.`,
   },
   /** 서버를 올릴 때 30장보다 적게 저장된 최소 불량 장수를 30장으로 올렸다는 알림 */
@@ -1310,11 +1309,11 @@ export const overview = {
     number: (id: number) => `#${id}`,
   },
   deliveryFailures: {
-    title: '운영 알림 전송 실패',
+    title: '웹훅 통보 전송 실패',
     /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
     heldTitle: '보류한 합격 통보',
     heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
-    retried: '운영 알림 전송 실패 후 재전송',
+    retried: '웹훅 통보 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',
     blocked: '웹훅 전송 보류',
     configure:

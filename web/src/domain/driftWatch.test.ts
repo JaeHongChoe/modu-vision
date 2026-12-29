@@ -3,12 +3,14 @@ import type { DriftWatch, WatchMeasure } from '../api/generated';
 import {
   changeSentence,
   chartBars,
+  conclusion,
   earningSentences,
   headlineMeasure,
   inputLabel,
   measureDetail,
   nextAction,
   rejectedDay,
+  stateTone,
 } from './driftWatch';
 
 function watch(over: Partial<DriftWatch>): DriftWatch {
@@ -217,5 +219,43 @@ describe('비교한 입력의 이름', () => {
     expect(inputLabel(id, null)).toBe('등록을 해제한 폴더');
     expect(inputLabel('unknown', null)).toBe('출처를 확인할 수 없는 사진');
     expect(inputLabel('line:3', '검사대 1')).toBe('라인 검사대 1');
+  });
+});
+
+describe('변화 감지의 결론은 상태마다 다르고, 벗어난 항목은 어느 상태에서도 숨기지 않는다', () => {
+  const out = ['재검률', '밝기 변화'];
+  const beyond = '허용 범위를 벗어난 항목이 2개 있습니다 (재검률, 밝기 변화).';
+
+  it('벗어난 항목이 없으면 서버의 상태를 그대로 말한다', () => {
+    expect(conclusion(watch({}), [])).toEqual({
+      state: 'normal',
+      sentence: '최근 사진 200장이 평가 사진과 같은 범위에 있습니다.',
+      also: null,
+    });
+  });
+
+  it('할 일이 없는 상태에서만 벗어난 항목이 앞선다', () => {
+    for (const state of ['normal', 'collecting', 'incomplete'] as const) {
+      const said = conclusion(watch({ state, photos: 40 }), out);
+      expect([said.state, said.sentence]).toEqual(['out', beyond]);
+      expect(said.also).toBe(conclusion(watch({ state, photos: 40 }), []).sentence);
+    }
+  });
+
+  it('보류, 주의, 비교 기준 없음과 불합격이 몰린 날은 제 문장을 먼저 말한다', () => {
+    const brightness = m('brightness', 2, { n: 200, outside: 124, value: 0.62, direction: 'down' });
+    const scenes = [
+      watch({ state: 'held', measures: [brightness] }),
+      watch({ state: 'caution', measures: [{ ...brightness, level: 1 }] }),
+      watch({ state: 'no_reference', reference: null }),
+      watch({ dailyRejections: '오늘 검사한 20장 중 18장이 불합격입니다.' }),
+    ].map((w) => conclusion(w, out));
+    expect(scenes.map((c) => c.state)).toEqual(['held', 'caution', 'no_reference', 'incomplete']);
+    expect(scenes[3]!.sentence).toBe('오늘 검사한 20장 중 18장이 불합격입니다.');
+    for (const c of scenes) {
+      expect(c.sentence).not.toContain('허용 범위를 벗어난 항목');
+      expect(c.also).toBe(beyond);
+    }
+    expect(scenes.map((c) => stateTone(c.state))).toEqual(['bad', 'warn', undefined, 'warn']);
   });
 });

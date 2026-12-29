@@ -494,10 +494,7 @@ class Site:
         if self.task == "classification":
             state.update(labels=store.all_labels(live), normal_label=store.normal_label(live), normal_aliases=live.get("normal_aliases", []),
                          explicit_roles=store.explicit_roles(live), labelRenames=live.get("labelRenames", []))
-        try:
-            digest = model_manifests.freeze(self.project, state, dict(evaluationOf=job["manifestDigest"], number=self.number))
-        except FileExistsError:   # a recorded miss that left and its copy in the test have one file: also before this change
-            return None
+        digest = model_manifests.freeze(self.project, state, dict(evaluationOf=job["manifestDigest"], number=self.number))
         with store.transaction(self.project) as now:
             now["jobs"][model].setdefault("evaluations", []).append(dict(
                 id=uuid.uuid4().hex, modelId=model, partial=False, readUpright=True, trainingManifestDigest=job["manifestDigest"],

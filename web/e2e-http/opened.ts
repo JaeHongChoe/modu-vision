@@ -6,7 +6,7 @@
 export const OPENED = '@opened';
 export const OPENED_PREFIX = 'opened';
 
-/** 앞의 일곱은 라인 연동, 뒤의 둘은 자동 합격이 열린 뒤의 화면이다. */
+/** 앞의 일곱은 라인 연동, 뒤의 넷은 자동 합격이 열린 뒤의 화면이다 (저장 평가 기준은 그때만 화면에서 바꾼다). */
 export const OPENED_HTTP = [
   'line.spec.ts',
   'line-confirm-click.spec.ts',
@@ -15,6 +15,8 @@ export const OPENED_HTTP = [
   'line-originals.spec.ts',
   'line-response.spec.ts',
   'line-review.spec.ts',
+  'criterion-change.spec.ts',
+  'criterion-restriction.spec.ts',
   'operation-samples.spec.ts',
   'pass-progress.spec.ts',
 ];

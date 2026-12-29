@@ -219,6 +219,9 @@ class RaisePreview(BaseModel):
     notices: int      # notices the receiver gets: a correction of each pass it was told of, a pass when turned off
 
 
+NO_STEP = "항목을 맡고 해당 검토 작업을 선택하십시오."
+
+
 class Action(BaseModel):
     item: str = Field(max_length=256)
     # ``decide``: a blind second check of an inspected photo. The second person gives their own ``verdict``
@@ -1295,6 +1298,15 @@ def require_listed(project, state, request, item):
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
 
 
+def refuse_step(state, request, item, action):
+    """A photo to look at again is judged on its page. A step of a second check sent for it by a person who is not told that a
+    first pass waits is refused before the item is looked up: it is not listed once somebody has passed the photo, and an
+    unknown item would tell it."""
+    if (action in ("resolve", "agree", "disagree", "decide") and item.startswith("inspection/") and review_claims.checking(state)
+            and blind_role(state, access.role(state, getattr(request.state, "team_actor", None)))):
+        raise ApiV2Error(409, "invalid_review", NO_STEP)
+
+
 @router.post("/actions", response_model=ReviewActionView, openapi_extra=policy("write", Action))
 @line_stops.announces(lambda given: given["body"].action in ("disagree", "decide"))
 def review_action(project_id:str,request:Request,body:Action) -> dict:
@@ -1342,10 +1354,8 @@ def second_in_review(request, project_id, jid, pid, body):
             if body.policyRevision != inspection.policy_revision(jid, spec, db):
                 raise ApiV2Error(409, "policy_changed", "검사 기준이 변경되었습니다. 다시 확인하십시오.")
             plain = getattr(request.state, "plain_reader", None)
-            if plain and row["decision"] == "OK" and review_claims.hidden_checks(db, state, jid, plain, [pid]):
-                expected = review_claims.shown_revisions(db, state, jid, plain, [pid])[pid]   # what they were shown (R195)
-            else:
-                expected = inspection.decision_revision(db, dict(id=pid))
+            expected = review_claims.told_numbers(db, state, jid, plain, {pid: row["decision"]}).get(   # what they were shown (R195)
+                pid, inspection.decision_revision(db, dict(id=pid)))
             if body.revision != expected:
                 raise ApiV2Error(409, "revision_conflict", "최신 검사 결과를 다시 확인하십시오.")
             if check := decision_records.check_before_save.get():
@@ -1470,6 +1480,7 @@ def _act(project_id, request, body, *, take=False):
           moves.journaled(project), field_reviews.transaction(project, body) as state):
         if not take:   # ``take``: the number is the server's own (``second_in_review``)
             require_listed(project, state, request, asked)
+            refuse_step(state, request, asked, body.action)
         if body.action in ("claim", "release"):
             body = body.model_copy(update={"item": second_item(project, state, request, body.item)})
         claims=state.setdefault("reviewClaims",{})
@@ -1580,6 +1591,6 @@ def _act(project_id, request, body, *, take=False):
                         del state["expertFlags"][pid]
                 del claims[body.item]
             else:
-                raise ApiV2Error(409,"invalid_review","항목을 맡고 해당 검토 작업을 선택하십시오.")
+                raise ApiV2Error(409, "invalid_review", NO_STEP)
     live_copies.settle(project, join=True)   # after the commit; what a disagreement queued is under way already
     return {"item": asked, **review_claims.claim_fields(claims.get(body.item, {}))}

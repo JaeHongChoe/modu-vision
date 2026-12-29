@@ -74,5 +74,6 @@
 - 학습 사진이 모자란 종류 때문에 합격선이 없을 때 결과 화면의 주 단추는 `다시 학습`입니다. 사진을 먼저 더하라는 말은 단추 위 문장에 있습니다.
 - 자동 비교가 후보를 고르는 규칙(놓친 불량이 가장 적은 모델)은 바꾸지 않았습니다.
 - 기준 커밋에도 있는 실패 2건: `test_api_v2_report_cover.py::test_inspection_report_first_page_counts_corrections`, `test_one_verdict_at_every_exit.py::test_every_way_out_has_a_row`(`held_now._Watch`에 행이 없음).
-- 까닭을 모르는 공개 실행의 실패 5건: `test_review_claude_drift_2026_12_22` 2건, `test_verdict_settlement_2026_12_20` 1건, `test_record_recovery_2026_12_23` 2건. 합격 수나 집계가 기대와 다릅니다. 기준 커밋과 견주지 못했습니다.
+- 까닭을 모르는 공개 실행의 실패 3건: `test_review_claude_drift_2026_12_22` 2건, `test_verdict_settlement_2026_12_20` 1건. 합격 수나 집계가 기대와 다릅니다. 기준 커밋과 견주지 못했습니다.
+- 이 작업과 무관한 `test_record_recovery_2026_12_23`의 실패 2건은 기준 커밋에도 있었습니다. 병합 `4d88cdbd1f`부터 다른 사람이 찾은 놓침은 한 사람이 양품으로 정리해도 남습니다(`opinions`의 규칙). 제품은 그대로 두고 시험의 기대를 이 규칙에 맞췄습니다.
 - `ccb0d70c79`(비교하지 않는 서버에서 비교 안내를 적지 않음)는 아직 시험하지 않았습니다.

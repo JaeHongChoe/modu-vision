@@ -10,6 +10,7 @@ import { ReadFailure } from '../StorageReadNotice';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { formatEventTime, formatGiB } from '../../domain/format';
 import { backups as M } from '../../messages.adminSetup';
+import { siteZoneNote } from '../../messages.sitetime';
 import { schedule as S } from '../../messages.serverCare';
 import { BackupActions } from './BackupActions';
 import { Command } from './CareForm';
@@ -86,6 +87,7 @@ export function BackupCard() {
       )}
       {b?.teamInstall && (
         <Card pad className="stack backup-facts">
+          <p className="small muted">{siteZoneNote.short()}</p>
           <table className="data-table">
             <tbody>
               <tr>

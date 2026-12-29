@@ -45,7 +45,8 @@ def said_against(case, word, damaged=True):
     """Another person's word against the pass, which leaves no reject in the row, and its action cannot be read any more."""
     if word == "reject":
         percent(case.api, case.base, 100)
-        decide(case.other, case.run, case.summary, 1, "NG", 1, override=True).raise_for_status()
+        shown = listed(case.other, case.run)[1]["decisionRevision"]   # 0: this person is not told of the pass
+        decide(case.other, case.run, case.summary, 1, "NG", shown, override=True).raise_for_status()
         percent(case.api, case.base, 0)
     else:
         case.other.delete(case.run + "/photos/1/decision", params=dict(
@@ -813,7 +814,8 @@ def three_people(reviewers, monkeypatch, model=None, check=100):
     def act(step):
         who, what = step.split(":")
         look(people[who], case.run, 1)
-        now = dict(revision=listed(case.api, case.run)[1]["decisionRevision"], policyRevision=case.summary["policyRevision"])
+        # Each sends the number of their own row, as the page does: one who may be the second person is not told of a pass.
+        now = dict(revision=listed(people[who], case.run)[1]["decisionRevision"], policyRevision=case.summary["policyRevision"])
         if what == "undo":
             return people[who].delete(case.run + "/photos/1/decision", params=now)
         if what == "confirm":
@@ -838,7 +840,7 @@ def test_a_repeat_written_over_another_action_opens_no_pass(reviewers, monkeypat
     assert len(said) == 14 and set(said.values()) <= {REVIEW, REJECT}, said
     for step in then.split():
         answer = act(step)
-        assert answer.status_code == 409, answer.text
+        assert answer.status_code == 409 and answer.json()["code"] != "revision_conflict", answer.text
         assert set(in_every_place(case).values()) <= {REVIEW, REJECT}
     exits.compared_again(case)
     said = in_every_place(case)

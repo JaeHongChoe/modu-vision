@@ -241,9 +241,9 @@ function patchEntry(model: string, base: CatalogueModel, task: string): Catalogu
   };
 }
 
-/** 미세 조정하는 분류 모델: 합격선을 정할 수 없다 (backend/api/v2/pass_line.py) */
+/** 미세 조정하는 분류 모델: 합격 기준을 정할 수 없다 (backend/api/v2/pass_line.py) */
 export const noPassLine = (opened: boolean) =>
-  `‘분류 경량형’ 모델에는 합격선을 정할 수 없어 ${
+  `‘분류 경량형’ 모델에는 합격 기준을 정할 수 없어 ${
     opened
       ? '자동 합격이 열리지 않으므로, 자동 합격을 사용하려면'
       : '합격 후보를 내지 않으므로, 합격 후보를 보려면'

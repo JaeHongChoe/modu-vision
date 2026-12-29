@@ -57,12 +57,12 @@ def of_form(cfg, form):
 
 # What a person's reject of each is: ``observedPassMiss``, ``missed`` (every such reject, wherever it was found) and
 # ``unmeasured`` (a pass outside the sample, which later catches cannot outweigh), whether the stop names this record
-# (``stop_notice``), and whether it is told although automatic pass was closed before (``_announce``).
+# (``stop_notice``), and whether it is told although automatic pass was closed before (``_announce``): a part that left as good is.
 FORMS = {
     "a candidate held again": (0, 1, 0, 0, 0),
     "before the gate opened": (0, 1, 0, 0, 0),
-    "passed": (1, 1, 1, 1, 0),
-    "a record of the first version": (1, 1, 1, 0, 0),
+    "passed": (1, 1, 1, 1, 1),
+    "a record of the first version": (1, 1, 1, 0, 1),
     "drawn for the sample": (1, 1, 0, 1, 1),
     "change watch, in the settings": (1, 1, 1, 1, 1),
     "change watch, in the policy of the review": (1, 1, 1, 1, 0),

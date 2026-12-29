@@ -56,8 +56,9 @@ def shows(people, run):
 
 
 def says(people, who, run, word):
-    revision = shows(people, run)["decisionRevision"]
     person = getattr(people, who)
+    # Each person sends the number they are shown: a possible second one is not told how often the photo was decided (R195).
+    revision = person.get(run + "/photos").raise_for_status().json()["items"][0]["decisionRevision"]
     stand.decide(person, run, person.get(run).raise_for_status().json(), 1, word, revision, override=True,
                  visibleMs=600).raise_for_status()
     assert carried.idle(30)

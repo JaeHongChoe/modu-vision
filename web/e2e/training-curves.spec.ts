@@ -135,6 +135,7 @@ test('모델 목록·비교·패키지 화면은 한 장 처리 시간을 잰 �
   );
 
   await expect(main.getByTestId('timing-cell').nth(1)).toContainText('준비 판정 1장 제외');
+  await main.locator('summary').filter({ hasText: '비교 기준과 세는 방법' }).click();
   await expect(main.getByText(/같은 조건의 비교 기록이 있으면 다시 재지 않습니다/)).toBeVisible();
   const comparison = page.getByRole('table', { name: '모델별 비교' });
   await expect(comparison.getByText(/이 비교에서 측정/)).toHaveCount(2);
@@ -186,12 +187,16 @@ test('한 번에 맞추는 학습은 곡선 대신 그 까닭을 말한다', asy
   await expect(main.getByText('첫 회차가 끝나면 곡선이 나타납니다.')).toHaveCount(0);
   await expect(main.getByText(/회차별 기록을 기다리는 중/)).toHaveCount(0);
   // 두 이름표 분류의 자동 학습은 빠른 분류(동결 특징): 진행 중에는 곡선 칸을 두지 않는다
-  const card = curvesCard(page);
+  const card = main.locator('details.curves-panel');
   await expect
     .poll(async () => /\/result/.test(page.url()) || (await card.count()) > 0, { timeout: 40_000 })
     .toBe(true);
   if (/\/result/.test(page.url())) await toTrain(page);
-  await expect(card.getByRole('heading', { name: '학습 곡선' })).toBeVisible();
+  // 그릴 곡선이 없으므로 칸을 펼쳐 두지 않는다. 접기 안에 까닭과 저장된 검증 결과가 있다
+  await expect(card).toBeVisible();
+  await expect(curvesCard(page)).toHaveCount(0);
+  await expect(card.getByLabel('볼 학습')).toBeHidden();
+  await card.getByText('학습 곡선 · 최근 학습에는 없음', { exact: true }).click();
   await expect(card).toContainText('자동 학습 · 완료');
   await expect(card.getByText(/한 번에 맞추는 방식이어서 회차별 곡선이 없습니다/)).toBeVisible();
 });

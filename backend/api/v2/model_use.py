@@ -42,6 +42,13 @@ class ModelUse(BaseModel):
     cells: UseCells | None = None
     # Percent, rounded up: the one-sided 95% bound behind ``bound``. Also known with missed photos.
     missUpper95: float | None = None
+    # What ``missUpper95`` was counted on: the defect photos, or the independent parts when those are fewer.
+    # Known exactly when the bound is, so the page never shows the percentage alone.
+    missUnits: int | None = None
+    # The photos that ``cells`` holds: which part of the evaluation this answer was taken from, and how many.
+    # A clean test may give way to the validation, so a caller cannot tell it from the evaluation it asked about.
+    split: Literal["test", "val"] | None = None
+    total: int | None = None
     # The classes with too few compared photos, and the label ``action`` names when it names one.
     short: list[Literal["defect", "good"]] = []
     shortLabel: str | None = None
@@ -80,9 +87,10 @@ def cells(good, passed, rejected, deferred, defects, missed, review, total):
 
 
 def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False, units=None, no_line=False,
-           helps=None):
+           helps=None, split=None):
     """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class.
     ``units``: the independent parts behind the defects, when that is another number (``evidence_units``).
+    ``split``: the part of the evaluation behind ``counts``.
     ``no_line``: the model has no pass line and ``counts`` are ``verdict.called_good_counts``.
     ``helps``: the step that changes something for a classification model (``pass_line.helps``), before every other."""
     from .pass_line import CONFIRMED, Help
@@ -116,7 +124,9 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
                         defects=defects, missed=missed, review=review, noGoodPass=no_pass,
                         rangeOnly=good is None or good < MIN_COMPARED, bound=bound, wrongClasses=wrong,
                         noPassLine=no_line, cells=cells(good, passed, rejected, deferred, defects, missed, review, total),
-                        missUpper95=upper, short=short, shortLabel=advice.label, step=advice.step).model_dump()
+                        missUpper95=upper, missUnits=None if upper is None else counted,
+                        split=split if split in ("test", "val") else None, total=total,
+                        short=short, shortLabel=advice.label, step=advice.step).model_dump()
 
     retrain = helps or Help("고급 학습에서 다시 학습하십시오.", "advanced")
     confirmed = f" {CONFIRMED}" if no_line else ""
@@ -187,8 +197,8 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
     facts = result.get("evaluationFacts") or {}
     counts = {}
     selection = None
+    split = result.get("split")
     if task == "classification":
-        split = result.get("split")
         counts = (validation.get({"test": "testCounts", "val": "counts"}.get(split)) or {})
         if not counts or (result.get("total") is not None and counts.get("total") != result["total"]):
             # An old confusion table is not a replay at today's criteria.
@@ -225,6 +235,7 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
                         reviewGood=calls.count((False, "REVIEW")), review=sum(v == "REVIEW" for _, v in calls))
 
         counts = measured_counts(rows) if known else {}
+        split = (rows[0].get("split") if counts else None) or facts.get("split") or split
         if not counts and facts.get("missed"):
             counts = dict(defects=facts.get("defects"), missed=facts["missed"])
         if selection:
@@ -232,10 +243,11 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
     use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
                  pretrained=pretrained, blocked=blocked, no_line=no_line,
                  helps=_helps(project, validation) if task == "classification" else None,
+                 split=split,
                  units=facts.get("units") if count(counts.get("defects")) == facts.get("defects") else None)
     # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
     if selection and selection.get("missed") and use["code"] != "not_usable":
-        other = answer(selection, sample=sample)
+        other = answer(selection, sample=sample, split="val")
         if other["code"] == "not_usable" or not use["missed"]:
             return dict(other, sentence="검증 사진에서 확인한 결과입니다. " + other["sentence"])
     return use
@@ -282,7 +294,8 @@ def retested(project, state, model_id, latest):
     return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
                        missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
                        review=scores.get("review") if scores.get("modelReview") is None else scores["modelReview"]),
-                  no_line=no_line, helps=_helps(project, validation) if project["task"] == "classification" else None)
+                  no_line=no_line, split="test",
+                  helps=_helps(project, validation) if project["task"] == "classification" else None)
 
 
 def display(project, state, model_id, result, policy, rows, known):

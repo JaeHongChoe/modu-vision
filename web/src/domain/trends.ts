@@ -24,8 +24,8 @@ export interface TrendPoint {
   passed: number;
   failed: number;
   pending: number;
-  /** 확인 대기 중 모델이나 첫 확인자가 합격으로 본 사진 */
-  candidates: number;
+  /** 확인 대기 중 모델이나 첫 확인자가 합격으로 본 사진. 서버가 보내지 않은 날이 있으면 null */
+  candidates: number | null;
   routed: number;
   /** 수율. 합격 후보가 기다리면 범위의 낮은 쪽 */
   yieldRate: number | null;
@@ -47,6 +47,12 @@ export function yieldRange(passed: number, failed: number, candidates: number) {
   };
 }
 
+/** 기간의 수율도, 그 안의 어느 날의 수율도 없을 때만 ‘확정하면 표시합니다’라고 말한다. 하루라도 있으면 선이 그려진다. */
+export const noYieldDrawn = (
+  totals: Pick<TrendPoint, 'yieldRate'>,
+  points: readonly Pick<TrendPoint, 'yieldRate'>[],
+) => totals.yieldRate == null && points.every((p) => p.yieldRate == null);
+
 function point(days: TrendDay[]): TrendPoint {
   const sum = days.reduce(
     (a, d) => ({
@@ -54,18 +60,39 @@ function point(days: TrendDay[]): TrendPoint {
       passed: a.passed + d.passed,
       failed: a.failed + d.failed,
       pending: a.pending + d.pending,
-      candidates: a.candidates + (d.candidates ?? 0),
+      // 기다리는 사진이 없는 날에는 후보도 없다. 그 밖에 서버가 보내지 않은 수는 0장이 아니라 모르는 수다.
+      candidates: plus(a.candidates, d.candidates ?? (d.pending ? null : 0)),
       routed: a.routed + d.routed,
     }),
-    { total: 0, passed: 0, failed: 0, pending: 0, candidates: 0, routed: 0 },
+    { total: 0, passed: 0, failed: 0, pending: 0, candidates: 0 as number | null, routed: 0 },
   );
   return {
     from: days[0]!.day,
     to: days.at(-1)!.day,
     ...sum,
-    ...yieldRange(sum.passed, sum.failed, sum.candidates),
-    reviewRate: sum.total ? sum.routed / sum.total : null,
+    ...rates(days, sum),
   };
+}
+
+const plus = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+
+/** 하루의 비율은 서버가 준 값 그대로다. 여러 날을 묶을 때만 합계에서 계산하며, 모르는 수가 있으면 비워 둔다. */
+function rates(
+  days: TrendDay[],
+  sum: Pick<TrendPoint, 'total' | 'passed' | 'failed' | 'candidates' | 'routed'>,
+) {
+  const [only] = days;
+  if (days.length === 1 && only)
+    return {
+      yieldRate: only.yieldRate,
+      yieldHigh: only.yieldHigh ?? only.yieldRate,
+      reviewRate: only.reviewRate,
+    };
+  const range =
+    sum.candidates === null
+      ? { yieldRate: null, yieldHigh: null }
+      : yieldRange(sum.passed, sum.failed, sum.candidates);
+  return { ...range, reviewRate: sum.total ? sum.routed / sum.total : null };
 }
 
 /** 월요일에 시작하는 주. 기간의 처음과 끝 주는 짧을 수 있다. */

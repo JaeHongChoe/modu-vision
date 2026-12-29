@@ -51,6 +51,15 @@
 :root:has(.start-bar) {
   scroll-padding-bottom: 8rem;
 }
+/* 전화 너비에서는 막대가 네다섯 줄이 되어 검사할 사진을 고르는 칸을 가린다. 화면에 붙이지 않고 그 칸 바로 아래에 둔다. */
+@media (max-width: 600px) {
+  .start-bar.sticky {
+    position: static;
+  }
+  :root:has(.start-bar) {
+    scroll-padding-bottom: 0;
+  }
+}
 
 /* 장수 한 줄과 판정 안내 두 줄을 미리 둔다. 경로를 볼 수 없는 사람도 선택 전과 같은 줄 수를 쓴다. */
 .inspect-start .start-bar > div:first-child {

@@ -262,7 +262,7 @@ const STATES: State[] = [
     path: drift(),
     ready: h1('변화 감지'),
     prep: async (p) => {
-      await p.getByRole('radio', { name: '최근 30일' }).check({ force: true });
+      await p.getByRole('radio', { name: '30일' }).check({ force: true });
       await expect(p.locator('.trend-bars g[data-total]')).toHaveCount(30);
     },
   },

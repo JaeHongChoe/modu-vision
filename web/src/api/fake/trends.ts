@@ -96,9 +96,15 @@ function yearOf(id: string, scene: string): DayFacts[] {
     const failRate = 0.018 + r() * 0.012 + (age > 200 && age < 215 ? 0.02 : 0);
     const failed = Math.round(total * failRate);
     const reviewRate = 0.2 + 0.15 * Math.min(1, age / 300) + (r() - 0.5) * 0.04;
-    const routed = Math.round(total * reviewRate);
+    // closed-release: 자동 합격이 없으면 모델이 불합격으로 답한 사진(불량의 약 4분의 3)을 빼고 모두 사람이 본다
+    const closed = scene === 'closed-release';
+    const routed = closed ? total - Math.round(failed * 0.75) : Math.round(total * reviewRate);
     const pending =
-      age === 0 ? Math.round(routed * 0.3) : age === 1 ? Math.round(routed * 0.05) : 0;
+      age === 0
+        ? Math.round(routed * (closed ? 0.1 : 0.3))
+        : age === 1 && !closed
+          ? Math.round(routed * 0.05)
+          : 0;
     const held = Math.round(routed * 0.78);
     const heldNg = age === 23 ? 1 : 0;
     // 오늘과 어제의 확인 대기는 모델도 합격으로 보지 못한 사진이다. 합격 후보가 기다리는 장면은 first-day다.

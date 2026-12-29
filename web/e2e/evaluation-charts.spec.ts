@@ -79,8 +79,10 @@ for (const width of [1366, 1920]) {
       await expect(card(page).getByTestId('tp-block')).toContainText(
         '저장된 판정 기준보다 합격이 쉬워지는 값은 이 화면에서 저장할 수 없습니다.',
       );
-      // 0.47에서도 과검출과 놓친 불량(확신도 66%로 정상 판정)은 그대로다
-      await expect(tile(page, 'review')).toContainText('저장된 판정 기준과 같음');
+      // 0.47에서는 확신도 52%인 불량이 재검에서 불합격으로 바뀌어 확인할 장수가 34장에서 33장이 된다.
+      // 과검출과 놓친 불량(확신도 66%로 정상 판정)은 그대로다
+      await expect(tile(page, 'review')).toContainText('33장');
+      await expect(tile(page, 'review')).toContainText('저장된 판정 기준보다 −1장');
       await expect(tile(page, 'rejected')).toContainText('저장된 판정 기준과 같음');
       await expect(tile(page, 'missed')).toContainText('1장');
       if (theme === 'light' && width === 1920)
@@ -163,6 +165,7 @@ test('그림은 키보드로 칸을 옮겨 사진을 열고, 표와 혼동 행�
   await expect(card(page).locator('[data-cell="defect-pass"] button')).toBeFocused();
 
   // 결과 머리의 혼동 행렬: 칸을 누르면 그 칸의 사진이 열린다
+  await page.locator('.result-figures > summary').click();
   const matrix = page.locator('table.cm');
   await expect(matrix).toContainText('칸을 누르면 그 사진이 열립니다.');
   await matrix.getByRole('button', { name: '정답 불량, 모델 판정 양품 1장 사진 보기' }).click();
@@ -240,6 +243,7 @@ test('종류 분류: 양품 이름표가 없으면 기준 미리 보기 대신 �
     '양품에 해당하는 이름표를 지정하지 않아 합격·불합격 기준이 없습니다.',
   );
   await expect(card(page).getByRole('slider')).toHaveCount(0);
+  await page.locator('.result-figures > summary').click();
   await page
     .locator('table.cm')
     .getByRole('button', { name: /정답 와셔, 모델 판정 너트 2장/ })

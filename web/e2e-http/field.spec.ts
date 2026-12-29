@@ -348,6 +348,8 @@ test('현장에서 제안된 이름표를 확인하고 고정한 사진에서 �
     .poll(() => evidence.evaluate((img) => (img as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
   await fieldCapture(page, 'alert');
+  // 변화 감지는 운영 현황으로 돌아간다. 현장에서 배운 것은 모델 묶음에 있다.
+  await page.locator('.op-tabs').getByRole('link', { name: '모델', exact: true }).click();
   await page.getByRole('link', { name: '현장에서 배운 것' }).click();
   for (const photo of rows.items.slice(2)) {
     const proposed = await api<{ photoId: string }>(base + '/field/candidates', {

@@ -157,7 +157,7 @@ def test_three_labels_are_told_the_same_as_two(monkeypatch):
         row["label"] = labels[i % 3]
     assert pass_line.default_model(state) == pass_line.FROZEN
     notices = pass_line.before_default(state)
-    assert notices["passLineNotice"] is None and "합격선을 정할 수 없어" in notices["comparisonPassLineNotice"]
+    assert notices["passLineNotice"] is None and "합격 기준을 정할 수 없어" in notices["comparisonPassLineNotice"]
     # A record of three labels without the mark of the rule is from an earlier version: a new training gets a line.
     line = held(pass_line.FROZEN, labels)["passLine"]
     assert line["retrain"] and "이전 버전에서 학습한 모델" in line["advice"]

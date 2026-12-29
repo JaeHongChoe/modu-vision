@@ -23,7 +23,8 @@ import { useToast } from '../../components/Toast';
 import { DownloadRefusal } from '../../components/FileDownload';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
-import { secondCheckText } from '../../domain/inspection';
+import { saysHold, secondCheckText, shortHold } from '../../domain/inspection';
+import { PassNote } from '../../components/ReleaseNote';
 import { operationBound, operationStamp } from '../../domain/operationTime';
 import { useOperationDay } from '../../api/operationDay';
 import { overview } from '../../messages.operation';
@@ -418,6 +419,7 @@ function RecordListing({
                 : L.decisions.empty}
           </p>
         )}
+        {data?.items.some((d) => saysHold(reasonsOf(d))) && <PassNote />}
         {data && data.items.length > 0 && (
           <div className="table-scroll">
             <table className="data-table decision-table">
@@ -636,7 +638,8 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
           .map((r) => r.message || reasonText(r.code))
           .join(' '),
       }
-    : { verdict: d.verdict, why: reasonsOf(d) };
+    : // 답한 뒤에 판정이 바뀐 기록은 답한 판정이 첫 자동 판정이다. 바뀐 이유는 아래 ‘당시 판정’ 줄이 말한다.
+      { verdict: d.recordedVerdict ?? d.verdict, why: d.recordedVerdict ? '' : reasonsOf(d) };
   return (
     <div className="stack">
       <div className="stack-sm">
@@ -699,7 +702,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
             {d.partCheck.note}
           </p>
         )}
-        {(edited || d.secondCheck) && (
+        {(edited || d.secondCheck || d.recordedVerdict) && (
           <p>
             {M.current} · <b>{verdictLabel(d.verdict)}</b>
             {d.secondCheck && <> · {secondCheckText(d.secondCheck, d.secondOpinionBasis)}</>}
@@ -754,7 +757,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
     d.recordedVerdict && I.recordedVerdict(verdictLabel(d.recordedVerdict)),
     d.secondCheck && secondCheckText(d.secondCheck, d.secondOpinionBasis),
     typeof closure === 'string' && RF.closure.line(closure),
-    reasonsOf(d),
+    shortHold(reasonsOf(d)),
     d.partCheck && I.decisionPart,
   ]
     .filter(Boolean)
@@ -778,7 +781,7 @@ function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) 
           aria-haspopup="dialog"
           aria-label={
             count
-              ? L.decisions.openHistory(d.name, said)
+              ? L.decisions.openHistory(d.name, d.decisionId, said)
               : L.decisions.openDetails(d.name, d.decisionId)
           }
           onClick={() => setOpen(true)}

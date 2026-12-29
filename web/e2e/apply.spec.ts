@@ -491,6 +491,10 @@ test.describe('모델 패키지', () => {
     await page.goto('/p/recent-screw/operate/model/package?fake=fast');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('모델 패키지');
     await expect(page.getByText(/패키지를 만들 때의 판정 기준/)).toBeVisible();
+    // 보고서 단추는 위의 글에 붙지 않는다
+    const note = (await page.locator('.page-head > .model-note').last().boundingBox())!;
+    const report = page.locator('.page-head').getByRole('button', { name: /보고서/ });
+    expect((await report.boundingBox())!.y - note.y - note.height).toBeGreaterThanOrEqual(12);
     await page.getByRole('button', { name: '패키지 만들기' }).click();
     await expect(page.getByText('서버가 패키지를 만드는 중입니다…')).toBeVisible();
     await expect(page.getByRole('heading', { name: '패키지를 만들었습니다' })).toBeVisible();

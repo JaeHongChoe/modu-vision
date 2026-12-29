@@ -6,6 +6,7 @@ import { approvalAct, RunTimeline } from './RunTimeline';
 import { emptyTimeline, foldEvents, openApproval } from './timeline';
 import { approvalPreview } from './approvalPreview';
 import { call, failed, ok } from './testEvents';
+import { release } from '../messages.release';
 import { LastAct, QUESTION_READ_MS } from '../screens/inspection/confirmGate';
 import type { RunState, ServerEvent } from './types';
 
@@ -91,6 +92,15 @@ it('관리자 전용 작업이 거절되면 프로젝트 담당자에게 권한�
   expect(html).toContain('서버 관리자에게 요청하십시오.');
   expect(html).not.toContain('프로젝트 담당자에게 요청');
   expect(render([failed], 'failed')).toContain('프로젝트 담당자에게 요청');
+});
+
+it('이번 버전이 제공하지 않는 라인 기록의 확정은 권한 문제가 아니라 제공하지 않는다고 알린다', () => {
+  const html = render(
+    [{ type: 'error', text: release.line, status: 403, reason: 'line_not_offered' }],
+    'failed',
+  );
+  expect(html).toContain(release.line);
+  expect(html).not.toContain('프로젝트 담당자에게 요청');
 });
 
 it('조회 요청에서 변경을 거절하면 권한 문제가 아니라 조회 요청이라고 알린다', () => {
@@ -2536,7 +2546,7 @@ it('아무것도 바뀌지 않는 카드는 되돌리기 어렵다고 말하지 
       missRateTarget,
       previousProject: { missRateTarget: 0.05 },
     });
-  expect(card(0.05)).toContain('목표 미검률 · 5% · 현재 설정과 같습니다.');
+  expect(card(0.05)).toContain('놓친 불량 비율 목표 · 5% · 현재 설정과 같습니다.');
   expect(card(0.05)).not.toContain('되돌리기 어려울 수 있습니다');
   expect(card(0.04)).not.toContain('되돌리기 어려울 수 있습니다');
 });

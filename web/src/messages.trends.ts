@@ -37,7 +37,7 @@ export const trends = {
       ? `판정이 정해진 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
       : '확정한 사진 없음',
   routed: (routed: number, total: number) => `전체 ${n(total)}장 중 ${n(routed)}장`,
-  back: '운영 현황으로',
+  back: '운영 현황',
   period: '기간',
   periods: { 7: '7일', 30: '30일', 90: '90일', 365: '1년' } as Record<number, string>,
   zone: (zone: string) => `현장 시간대 ${zone} · 매일 0시 기준`,
@@ -65,8 +65,13 @@ export const trends = {
   },
   pendingShare: (share: string) => `확인 대기 ${share}`,
   waiting: (count: number) => `확인 대기 ${n(count)}장`,
-  yieldCaution: (share: string) =>
-    `확인 대기가 검사의 ${share}입니다. 확정분 수율은 확정된 사진만으로 계산하므로 라인의 양품 비율과 다를 수 있습니다.`,
+  /** candidates: 수율의 범위에 넣은 합격 후보 (review_counts.rates) */
+  yieldCaution: (share: string, decided: number, candidates: number) =>
+    `확인 대기가 검사의 ${share}입니다. 확정분 수율은 ${
+      candidates
+        ? `확정된 사진 ${n(decided)}장과 확인을 기다리는 합격 후보 ${n(candidates)}장으로 계산한 범위이므로`
+        : '확정된 사진만으로 계산하므로'
+    } 라인의 양품 비율과 다를 수 있습니다.`,
   deletedPending: (k: number) =>
     `확인 대기 중 ${n(k)}장은 삭제한 검사의 기록입니다. 해당 검사에서 사진을 열거나 판정을 확정할 수 없습니다.`,
   volume: {

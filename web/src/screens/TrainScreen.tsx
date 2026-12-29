@@ -2,6 +2,7 @@ import { UnseenComparison } from './train/UnseenComparison';
 import { retainedProject } from '../api/projectFile';
 import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
+import { startChecks } from '../messages.startChecks';
 import { onePress, accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
 import { usePersonName } from './TeamSession';
@@ -564,7 +565,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     </div>
   );
   // 끝난 학습(실패·중지 포함)의 회차별 곡선. 서버가 보관하므로 다시 시작한 뒤에도 남는다.
-  const curvesSection = <TrainingCurvesSection projectId={projectId} />;
+  const curvesSection = <TrainingCurvesSection key={projectId} projectId={projectId} />;
 
   const split = plan.data?.anomaly;
   // 불량 사진이 없을 때의 한계와 다음 행동은 사진 수 바로 아래에서 한 번만 안내한다.
@@ -598,6 +599,13 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           .filter(Boolean)
           .join(' · ');
   const outlook = passes ? plan.data?.heldOutOutlook : null;
+  const sample = plan.data?.evaluationSample;
+  const noDefects = anomaly && split?.defects === 0;
+  // 자동 합격을 열지 않는 버전의 서버는 필요한 수를 보내지 않는다 (notShown).
+  const testDefects =
+    outlook?.minimum != null &&
+    outlook.now.testDefects < outlook.minimum &&
+    F.testDefects(outlook.now.testDefects, outlook.minimum);
   const missing = !plan.data
     ? []
     : unavailable
@@ -606,11 +614,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           (scratch || plan.data.initializationReason) && F.noPretrained,
           fewest && F.few(fewest.name, labelSize(fewest), W.fewPhotos.enough),
           imbalanceWarning?.title,
-          anomaly && split?.defects === 0 && F.noDefects,
-          // 자동 합격을 열지 않는 버전의 서버는 필요한 수를 보내지 않는다 (notShown).
-          outlook?.minimum != null &&
-            outlook.now.testDefects < outlook.minimum &&
-            F.testDefects(outlook.now.testDefects, outlook.minimum),
+          noDefects && F.noDefects,
+          testDefects,
+          sample && startChecks.evaluationShort(sample, Boolean(noDefects || testDefects)),
         ].filter((text): text is string => Boolean(text));
   const range = single ? plan.data?.estimateRange : automatic?.basis;
   const timeFact = !plan.data

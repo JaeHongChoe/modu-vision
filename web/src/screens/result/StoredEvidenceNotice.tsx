@@ -1,4 +1,5 @@
 import { useRoutingForecast } from '../../api/routingForecast';
+import { useRelease } from '../../api/release';
 import type { Project } from '../../api/types';
 import { LeftOutPhotos } from '../../components/LeftOutPhotos';
 import { neverOpens } from '../../domain/nextStep';
@@ -11,12 +12,15 @@ import { neverOpens } from '../../domain/nextStep';
 const SHOWN = ['validation_only', 'too_few', 'other_criterion', 'reevaluated'];
 
 export function StoredEvidenceNotice({ project }: { project: Project }) {
+  const { automaticPass } = useRelease();
   const modelId = project.activeModelId ?? project.latestModelId;
   const { data: forecast } = useRoutingForecast(project.id, modelId);
   const answer = forecast?.stored?.certification;
   const reason = answer?.reason;
+  // 자동 합격을 열지 않는 버전에서는 바로 위 자동 합격 카드가 보류의 까닭을 말한다. 더 모을 사진 수는 할 일이 아니다.
   const irrelevant =
-    neverOpens(forecast?.holdReason) && (reason === 'too_few' || reason === 'validation_only');
+    (!automaticPass || neverOpens(forecast?.holdReason)) &&
+    (reason === 'too_few' || reason === 'validation_only');
   const notice = !irrelevant && reason && SHOWN.includes(reason) ? answer.notice : null;
   return (
     <>

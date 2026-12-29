@@ -314,7 +314,7 @@ test('운영 추이에서 긴 검색어를 자르지 않고 부품 번호와 사
   await page.getByText('부품 번호·사진 이름 검색', { exact: true }).click();
   const finder = page.getByRole('search', { name: '부품 번호·사진 이름 검색' });
   const input = finder.getByRole('searchbox', { name: '검색어' });
-  const submit = finder.getByRole('button', { name: '조회', exact: true });
+  const submit = finder.getByRole('button', { name: '검색', exact: true });
   const long = 'a'.repeat(128) + '2';
   await input.focus();
   await page.keyboard.insertText(long);
@@ -460,6 +460,7 @@ test('1년은 주마다 묶고, 기록이 없거나 서버가 응답하지 않�
   await page.goto('/p/recent-screw/operate/trends?fake=fast');
   await page.locator('.seg label', { hasText: '1년' }).click();
   await expect(page).toHaveURL(/days=365/);
+  await page.locator('summary', { hasText: '세는 방법' }).click();
   await expect(page.getByText(/주마다\(월요일 시작\) 묶었습니다/)).toBeVisible();
   await expect(
     page.getByText('첫 주와 마지막 주에는 조회 기간에 해당하는 날만 포함합니다.'),
@@ -467,11 +468,10 @@ test('1년은 주마다 묶고, 기록이 없거나 서버가 응답하지 않�
   await expect(page.locator('text.ac-axis-name', { hasText: '주 (시작일)' }).first()).toBeVisible();
   await page.goto('/p/recent-screw/operate/trends?fake=fast&field=empty');
   await expect(page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' })).toBeVisible();
+  // 견줄 확정이 없는 기간에는 보류 기간 대조의 빈 표도 두지 않는다
   await expect(
-    page.getByText(
-      /자동 합격을 보류한 상태에서 현재 운영 모델.*이 합격으로 판단한 사진이 없습니다/,
-    ),
-  ).toBeVisible();
+    page.getByRole('heading', { name: '자동 합격 보류 기간의 모델 판단 대조' }),
+  ).toHaveCount(0);
   await page.goto('/p/recent-screw/operate/trends?fake=fast&field=error');
   await expect(page.getByRole('alert')).toContainText('서버에 연결하지 못했습니다');
 });

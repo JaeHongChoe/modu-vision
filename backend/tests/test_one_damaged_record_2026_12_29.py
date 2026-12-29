@@ -1,6 +1,6 @@
 """One row of the ledger that is no record, written while the server runs, stops no page for the others (R28).
 
-It is named once in the log, it is no pass and no reject, and the page of the day says how many could not be read. A start sets
+Whoever reads it names it once in the log, it is no pass and no reject, and the page of the day says how many could not be read. A start sets
 such a row aside (``record_recovery.set_aside``); here it comes after the start."""
 import logging
 import sqlite3
@@ -10,25 +10,28 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records as ledger, drift_watch, operation_trends as trends, record_recovery
+from backend.api.v2 import carried, decision_records as ledger, drift_watch, operation_trends as trends
 from backend.tests.test_api_v2 import server  # noqa: F401
-from backend.tests.test_queue_scale_2026_12_29 import NOW, RUN, files, photo, plant, waits, write  # noqa: F401
+from backend.tests.test_queue_scale_2026_12_29 import NOW, RUN, files, photo, plant, put, waits, write  # noqa: F401
+from backend.tests.test_v2_operation_trends import line
 
 DAMAGED = {"no JSON": "{", "cut off": '{"decisionId":"broken","verdict":"합격"', "empty": "", "a list": "[1]", "null": "null"}
 
 
 def damage(directory, body, *, name="broken", at=NOW, indexed=True):
-    """Write the row as a fault of the disk leaves it: past the product, and past the indexes that refuse it."""
-    with closing(sqlite3.connect(":memory:")) as db:
-        record_recovery.as_text(db, directory)
-        db.execute("attach database ? as mes", (str(directory / ledger.FILE),))
-        for index, in db.execute("""select name from mes.sqlite_master where type='index' and tbl_name='decisions'
-                                    and sql like '%json%' and sql not like '%json_valid%'""").fetchall():
-            db.execute(f"drop index mes.{index}")
-        db.execute("insert or replace into mes.decisions values(?,?,?)", (name, at, body))
-        db.commit()
+    """A fault of the disk: the bytes of a sound record are others in the file. The schema, the indexes and everything that was
+    kept of the record stay as they were, and nobody was told. (The one that is not there yet is a pass of a line.)"""
+    with ledger.connection(directory) as db:
+        if not db.execute("select 1 from mes.decisions where id=?", (name,)).fetchone():
+            put(db, dict(line(name, "합격", when=at), modelId="active"))
+    with ledger.connection(directory) as db:
+        sound = db.execute("select body from mes.decisions where id=?", (name,)).fetchone()[0].encode()
         while indexed and not trends._fill_lookup(db):
             pass
+    file = directory / ledger.FILE
+    content = file.read_bytes()
+    assert sound in content and len(body.encode()) <= len(sound)
+    file.write_bytes(content.replace(sound, body.encode().ljust(len(sound))))
 
 
 @pytest.fixture
@@ -52,7 +55,8 @@ def test_the_review_list_goes_on(plant, named, body, indexed):  # noqa: F811
     assert [plant.api.get(plant.base + path).raise_for_status().json() for path in asked] == before
     today = plant.api.get(plant.base + "/review", params=dict(summary="true", includeOtherProjects="true")).json()
     assert plant.project["id"] not in (today.get("unavailable") or {})
-    assert len(named()) <= 1 and (len(named()) == 1 or body in ("[1]", "null"))
+    # The list does not read a pass of the line, so it may not have met this one. The page of the day names it (below).
+    assert len(named()) <= 1
     assert all("no pass and no reject" in line for line in named())
 
 
@@ -63,6 +67,34 @@ def test_a_damaged_photo_that_waited_keeps_the_others_in_the_list(plant, named):
     damage(plant.directory, "{", name=f"{RUN}-1", indexed=False)
     found = plant.api.get(plant.base + "/review").raise_for_status().json()["items"]
     assert {item["id"] for item in found} == {"line/w00001", f"inspection/{RUN}-2"}
+
+
+@pytest.mark.parametrize("door", ["/decisions", "/review", "/operations-status", "/drift?days=1"])
+def test_a_ledger_without_the_indexes_of_this_version_opens_with_a_damaged_record(plant, door):  # noqa: F811
+    """After an update. Many of these indexes read each record and refuse one that is no JSON, so the start of the project
+    puts it aside before they are made, whichever page is asked for first."""
+    files(plant, 1, 2)
+    write(plant, [photo(1, "재검"), photo(2, "재검")])
+    plant.api.get(plant.base + "/decisions").raise_for_status()
+    damage(plant.directory, "{", name=f"{RUN}-1")
+    with closing(sqlite3.connect(plant.directory / ledger.FILE)) as db:
+        gone = [name for name, in db.execute("""select name from sqlite_master where type='index' and tbl_name='decisions'
+                                                and sql is not null""")]
+        for name in gone:
+            db.execute(f'drop index "{name}"')
+        db.execute("update carry_index set version=4")   # the last comparison was that of an earlier version
+        db.commit()
+        with pytest.raises(sqlite3.OperationalError, match="malformed JSON"):
+            db.execute("create index refused on decisions(json_extract(body,'$.modelId'))")
+    carried._built.clear()   # a process that starts
+    ledger.forget(plant.directory)
+    first = plant.api.get(plant.base + door).status_code
+    assert first in (200, 503) and carried.idle(30), first   # 503: the records are being compared
+    assert plant.api.get(plant.base + door).status_code == 200
+    with ledger.connection(plant.directory) as db:
+        assert {name for name, in db.execute("select name from mes.sqlite_master where type='index'")} >= set(gone)
+        assert db.execute("select id,json_extract(body,'$.verdict') from mes.decisions order by id").fetchall() == [
+            (f"{RUN}-1", "재검"), (f"{RUN}-2", "재검")]
 
 
 @pytest.mark.parametrize("body", DAMAGED.values(), ids=DAMAGED)
@@ -76,9 +108,11 @@ def test_the_day_goes_on_and_says_how_many(plant, named, body):  # noqa: F811
     before = day()
     assert before["unreadableRecords"] == 0
     damage(plant.directory, body, at=at)
-    assert day() == dict(before, unreadableRecords=1) == day()
-    line, = named()
-    assert "no pass and no reject" in line
+    after = day()
+    assert after == dict(before, unreadableRecords=1), (after, before)
+    assert day() == after
+    said, = named()
+    assert "no pass and no reject" in said
 
 
 def test_an_unreadable_record_is_a_photo_without_a_judgement_to_the_watch(plant, named):  # noqa: F811

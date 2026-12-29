@@ -43,7 +43,10 @@ test('결정 기록의 기간·검색·판정은 표 위 한 줄에 있고 좁�
     expect(at.x + at.width).toBeLessThanOrEqual(edge.x + edge.width + 1);
     expect(at.height).toBeGreaterThanOrEqual(40);
   }
-  expect((await bottoms())[0]).toBe((await bottoms())[2]);
+  // 기간 두 칸이 한 묶음이고, 검색어·찾을 곳·판정이 한 묶음이다.
+  const narrow = await bottoms();
+  expect(narrow[1]).toBe(narrow[0]);
+  expect(new Set(narrow.slice(2, 5)).size).toBe(1);
 });
 
 test('조회한 판정은 주소에 남고, 화면이 다시 그려져도 고르던 칸에 초점이 있다', async ({

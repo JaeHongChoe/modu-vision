@@ -287,7 +287,7 @@ def _kept_names():
 
 def complete(db):
     """Does the attached ledger have everything that this version keeps in one?"""
-    return _kept_names() <= {row[0] for row in db.execute("select name from mes.sqlite_master")}
+    return _kept_names() <= {row[0] for row in record_wait.first(db, "select name from mes.sqlite_master")}
 
 
 _COLUMNS = """select t.name,c.name from mes.sqlite_master t, pragma_table_info(t.name,'mes') c
@@ -2069,11 +2069,14 @@ def _before_the_pass(row, entries, state, reader):
             isinstance(entry, dict) and type(entry.get("revision")) is int for entry in entries):
         return []
     run, _, pid = str(row.get("decisionId")).rpartition("-")
-    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries]
+    said = [(entry["revision"], entry.get("decision"), entry.get("actor") == reader) for entry in entries
+            if not review_claims.untold(entry.get("decision"), entry.get("previous", ""), entry.get("actor") == reader)]
     number = review_claims.shown_number(said, said[-1][0], review_claims.numbers_shown(state, run, pid, reader)) if said else 0
     kept = [entry for entry in entries if entry["revision"] <= number]
     if kept and kept[-1].get("decision") is not None:
-        kept[-1] = {"revision": number}   # a decision that they knew and that is none any more
+        # A decision that they knew and that is none any more. While it stood they read that there was one and not whose
+        # (a reject that waits for its second person), so it is not said now either.
+        return [{"revision": entry["revision"]} for entry in kept[:-1]] + [{"revision": number}]
     return kept
 
 
@@ -2164,6 +2167,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
         if ended and row.get("verdict") == "재검":   # the same for every reader; left out below where a second person is asked
             row[pass_stops.RECORDED] = "합격"
         before = [row["modelReason"]] if row.get("modelReason") else row.get("initialReasons") or []
+        row_reasons = row.get("initialReasons") or []
         row.pop("firstAnswer", None)   # what this answer says, never what a record holds
         # Asked of the record as it is kept, and of a page only: a file has the fields it always had.
         first = (dict(verdict=initial_verdict(row), reasonDetails=reason_details(before, row.get("fieldAssignment"), row))
@@ -2187,9 +2191,12 @@ def decision_response(request, project, rows, limit, format, moment=None):
             entries = row.get("overrideHistory") or []
             row.update(humanVerdict=None, overrideHistory=[{"revision": index + 1} for index in range(len(entries))])
             if row.get("verdict") == "재검":
-                # That the record cannot be matched names nobody: the photo says it to everybody too.
-                row.update(reasons=row["reasons"] if _names(row, NOT_MATCHED) else list(before),
-                           overrideHistory=_before_the_pass(row, entries, review_state, blind))
+                # That the record cannot be matched names nobody: the photo says it to everybody too. Which of its entries
+                # this reader knew nobody can say then, so there are none.
+                if _names(row, NOT_MATCHED):
+                    row["overrideHistory"] = []
+                else:
+                    row.update(reasons=list(before), overrideHistory=_before_the_pass(row, entries, review_state, blind))
             if row.get("regionDecisions"):
                 row["regionDecisions"] = unanswered_regions(row["regionDecisions"], blind)
             # The keys too are those of a record nobody decided. That of an inspected photo has its first answer and an
@@ -2200,7 +2207,10 @@ def decision_response(request, project, rows, limit, format, moment=None):
                     row.pop(key, None)
             if kept:
                 row["carriedDecision"] = None
-            first = None
+            if row.get("source") == "api" or row.get("verdict") != "재검" or not row["overrideHistory"]:
+                first = None   # (a photo with a history that they know has one, as where nobody passed it since)
+            elif first:   # with the reason that a photo has which nobody has passed since
+                first["reasonDetails"] = reason_details(row_reasons, row.get("fieldAssignment"), row)
         if first and not undecided_sample(row):
             row["firstAnswer"] = first
         if blind and row.get("source") == "api":
@@ -3123,6 +3133,9 @@ def _deliver_one(directory):
         elif notice.get("type") in OPERATIONAL_ALERTS:
             from .operations_status import STORAGE_MESSAGES
             notice["message"] = STORAGE_MESSAGES[notice["type"]]
+        elif notice.get("type") in notice_body.FIELD_NOTICES:   # it can have waited while a version took the place of another
+            from .field_evidence import notice_now
+            notice = notice_now(notice)
         kept = notice_body.alert(notice)
         if kept != json.loads(body):
             body = json.dumps(kept, ensure_ascii=False)

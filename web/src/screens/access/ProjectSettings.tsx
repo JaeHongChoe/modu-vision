@@ -336,11 +336,10 @@ function StoredSampling({ id, kinds }: { id: string; kinds: boolean }) {
 }
 
 /**
- * 자동 합격 기준 (담당자): 목표 미검률, 현장 표본 비율과 이상 영역의 확인할 양품 비율. 검출·영역 분할도 같은 목표와 표본을 쓴다. 목표를 바꾸면 서버는 허용 여부만 다시 판단한다.
- * 결과 화면의 "목표 미검률 바꾸기"가 #pass-targets로 이곳을 연다.
+ * 자동 합격 기준 (담당자): 놓친 불량 비율 목표, 현장 표본 비율과 이상 영역의 확인할 양품 비율. 검출·영역 분할도 같은 목표와 표본을 쓴다. 목표를 바꾸면 서버는 허용 여부만 다시 판단한다.
+ * 결과 화면의 "놓친 불량 비율 목표 바꾸기"가 #pass-targets로 이곳을 연다.
  */
 function PassTargets({ project, backTo }: { project: Project; backTo: string | null }) {
-  const { automaticPass } = useRelease();
   const current = useFieldSettings(project.id);
   const saveField = useSaveFieldSettings(project.id);
   const api = useApi();
@@ -427,6 +426,13 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
     latest.revision === null ||
     changed.length === 0 ||
     !valid;
+
+  // 고칠 값과 지금 적용되는 비율만 칸 아래에 적는다. 항목의 뜻과 바꾸면 생기는 일은 설명서에 있다.
+  const auditHint = !auditValid
+    ? E.settings.auditRange
+    : secondPercent > auditValue
+      ? E.settings.auditSecond(secondPercent)
+      : null;
 
   const clear = () => {
     setSaveResult(undefined);
@@ -530,9 +536,6 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
       </div>
       <p className="small muted">{E.settings.lead}</p>
       <PassNote />
-      {project.task === 'goodbad' && project.targetReviewShare !== undefined && (
-        <p className="small">{E.settings.reviewShare(rateText(project.targetReviewShare))}</p>
-      )}
       {reading && (
         <p role="status" className="small muted">
           {E.settings.reading}
@@ -590,22 +593,23 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
               required
               value={miss}
               aria-invalid={miss !== '' && !missValid}
-              aria-describedby={`${missId}-hint ${missId}-effect`}
+              aria-describedby={missValid ? undefined : missId + '-hint'}
               onChange={(e) => edit({ miss: e.target.value })}
             />
             <span>%</span>
           </span>
-          <p className="hint" id={missId + '-hint'}>
-            {missValid
-              ? E.settings.missHint(missValue)
-              : missRange
-                ? E.settings.missStep
-                : E.settings.missRange}
-          </p>
-          <p className="hint" id={missId + '-effect'}>
-            {E.settings.missEffect}
-          </p>
+          {!missValid && (
+            <p className="hint" id={missId + '-hint'}>
+              {missRange ? E.settings.missStep : E.settings.missRange}
+            </p>
+          )}
         </div>
+        {project.task === 'goodbad' && project.targetReviewShare !== undefined && (
+          <>
+            <span className="form-label">{E.settings.shareLabel}</span>
+            <div className="form-control">{rateText(project.targetReviewShare)}</div>
+          </>
+        )}
         {anomaly && (
           <>
             <label className="form-label" htmlFor={shareId}>
@@ -625,18 +629,16 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                   required
                   value={share}
                   aria-invalid={share !== '' && !shareValid}
-                  aria-describedby={shareId + '-hint'}
+                  aria-describedby={shareValid ? undefined : shareId + '-hint'}
                   onChange={(e) => edit({ share: e.target.value })}
                 />
                 <span>%</span>
               </span>
-              <p className="hint" id={shareId + '-hint'}>
-                {shareValid
-                  ? E.settings.shareHint(String(shareValue))
-                  : shareRange
-                    ? E.settings.shareStep
-                    : E.settings.shareRange}
-              </p>
+              {!shareValid && (
+                <p className="hint" id={shareId + '-hint'}>
+                  {shareRange ? E.settings.shareStep : E.settings.shareRange}
+                </p>
+              )}
             </div>
           </>
         )}
@@ -659,20 +661,16 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                   required
                   value={percent}
                   aria-invalid={percent !== '' && !auditValid}
-                  aria-describedby={`${percentId}-hint ${percentId}-caveat`}
+                  aria-describedby={auditHint ? percentId + '-hint' : undefined}
                   onChange={(e) => edit({ audit: e.target.value })}
                 />
                 <span>%</span>
               </span>
-              <p className="hint" id={percentId + '-hint'}>
-                {auditValid ? E.settings.auditHint(automaticPass) : E.settings.auditRange}
-                {auditValid && secondPercent > auditValue
-                  ? ` ${E.settings.auditSecond(secondPercent)}`
-                  : ''}
-              </p>
-              <p className="hint" id={percentId + '-caveat'}>
-                {E.settings.auditCaveat}
-              </p>
+              {auditHint && (
+                <p className="hint" id={percentId + '-hint'}>
+                  {auditHint}
+                </p>
+              )}
             </div>
             {hasHours && (
               <>
@@ -693,14 +691,16 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                       required
                       value={hours}
                       aria-invalid={hours !== '' && !hoursValid}
-                      aria-describedby={hoursId + '-hint'}
+                      aria-describedby={hoursValid ? undefined : hoursId + '-hint'}
                       onChange={(e) => edit({ hours: e.target.value })}
                     />
                     <span>{E.settings.hoursUnit}</span>
                   </span>
-                  <p className="hint" id={hoursId + '-hint'}>
-                    {hoursValid ? E.settings.pendingHoursHint : E.settings.pendingHoursRange}
-                  </p>
+                  {!hoursValid && (
+                    <p className="hint" id={hoursId + '-hint'}>
+                      {E.settings.pendingHoursRange}
+                    </p>
+                  )}
                 </div>
               </>
             )}
@@ -723,16 +723,11 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
                         value={m}
                         checked={chosen === m}
                         aria-labelledby={`${modeName}-${m}-label`}
-                        aria-describedby={`${modeName}-${m}`}
                         onChange={() => edit({ mode: m })}
                       />
                       <span id={`${modeName}-${m}-label`}>{E.settings.mode[m].label}</span>
-                      <span className="hint" id={`${modeName}-${m}`}>
-                        {E.settings.mode[m].cost()}
-                      </span>
                     </label>
                   ))}
-                  <p className="hint">{E.settings.modeFixed}</p>
                 </div>
               </>
             )}
@@ -1273,7 +1268,10 @@ function PeopleCard({
     );
   };
   const q = search.trim();
-  const matches = q ? s.users.filter((u) => person(u.username).includes(q)) : s.users;
+  // 표에는 표시 이름만 보이지만 로그인 아이디로도 찾는다.
+  const matches = q
+    ? s.users.filter((u) => person(u.username).includes(q) || u.username.includes(q))
+    : s.users;
   const pages = Math.max(1, Math.ceil(matches.length / PAGE));
   const at = Math.min(page, pages - 1);
   const shown = matches.slice(at * PAGE, at * PAGE + PAGE);

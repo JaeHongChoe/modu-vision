@@ -41,6 +41,13 @@ export function whileRead<T>(
     key[5] === row.decision;
   return same ? last : secondCheckOf(row);
 }
+/**
+ * 이 확정에 두 사람 확인의 상태를 적는가. 서버가 사진이나 검사에 실어 보낸 것으로만 안다: 팀 서버라는 것만으로는 말하지
+ * 않고, 검사자는 프로젝트의 설정을 읽을 수 없으므로 설정을 묻지 않는다.
+ */
+export const tellsSecondCheck = (run: InspectionRun, row: InspectionRow, mine: boolean): boolean =>
+  Boolean(row.secondCheck || (!mine && run.secondChecks));
+
 /** 두 번째 확인을 기다리는 사진의 확정 단추를 누를 수 없는 이유 */
 export const pendingReason = (row: InspectionRow): string =>
   row.decision !== 'REVIEW'

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { ApiError } from '../../api';
 import { useCopyRetention, useSetCopyRetention } from '../../api/setupHooks';
 import { Card } from '../../components/Card';
@@ -8,6 +8,7 @@ import { LoadingBlock } from '../../components/StateMessage';
 import { formatEventTime } from '../../domain/format';
 import { care as C, copies as M } from '../../messages.serverCare';
 import { ReadFailure } from '../StorageReadNotice';
+import { SharedReadCode } from '../sharedReadCode';
 import { CardHelpLink, cardHelpProps } from '../help/CardHelp';
 import { afterConflict, editSetting, type SettingDraft } from './settingDraft';
 import { CareForm, wholeNumber } from './CareForm';
@@ -16,6 +17,7 @@ import { useSettingsAnchor } from './useSettingsAnchor';
 /** 저장 공간 화면의 출력 사본 보관 기한. 서비스 환경 값과 화면에서 저장한 값의 우선순위를 함께 보인다. */
 export function CopyRetentionCard({ team }: { team: boolean }) {
   const setting = useCopyRetention();
+  const shared = useContext(SharedReadCode);
   const [draft, setDraft] = useState<SettingDraft>(null);
   const save = useSetCopyRetention((current) => setDraft((d) => afterConflict(d, current)));
   const [include, setInclude] = useState(false);
@@ -64,7 +66,11 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
           block
           standalone
           error={setting.error}
-          message={setting.error instanceof ApiError ? setting.error.message : M.loadFailed}
+          message={
+            setting.error instanceof ApiError && !shared?.(setting.error)
+              ? setting.error.message
+              : M.loadFailed
+          }
           onRetry={() => void setting.refetch()}
         />
       )}

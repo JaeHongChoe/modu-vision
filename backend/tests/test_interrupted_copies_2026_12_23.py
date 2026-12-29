@@ -91,6 +91,7 @@ def test_a_copy_that_was_never_published_is_no_missing_part(watching, monkeypatc
     assert not live_copies.issues(project)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_watch_copy_that_was_visible_when_the_server_stopped_follows_its_record(watching, monkeypatch):  # noqa: F811
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200
@@ -118,6 +119,7 @@ def test_a_watch_copy_that_was_visible_when_the_server_stopped_follows_its_recor
     assert not live_copies.issues(project)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_watch_copy_goes_to_the_verdict_of_now_when_the_copying_continues(watching, monkeypatch):  # noqa: F811
     api, base, project, start, drop, copies = watching
     assert allow_exception(api, base).status_code == 200

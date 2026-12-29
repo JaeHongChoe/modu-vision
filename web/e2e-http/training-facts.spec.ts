@@ -201,6 +201,8 @@ test('불량 위치 검출: 파일 없이 시작하기 전에 잰 결과를 말�
   const note = page.locator('.warn', { hasText: S.title });
   await expect(note).toContainText(S.detection);
   await atBothSizes(page, 'detection-nothing', note);
+  // 필요한 것과 한계는 접힌 안내 안에 있다. 시작을 막는 것과 확인할 것만 밖에 있다.
+  await page.locator('details.train-details > summary').click();
   const notice = page.locator('.location-notice');
   await notice.getByText(result2.location.details, { exact: true }).click();
   const boards = notice.getByText(trainingState.location.boards);
@@ -234,7 +236,9 @@ async function heldBy(page: Page, id: string, model: string, reason: string) {
   if (await said.isVisible()) await atBothSizes(page, `held-${reason}-why`, said);
   const advice = holdAdvice(reason, forecast.remedy);
   await page.getByRole('button', { name: evidence.details }).first().click();
-  await atBothSizes(page, `held-${reason}-advice`, main.getByText(advice).first());
+  await expect(page.getByRole('button', { name: evidence.details, expanded: true })).toHaveCount(1);
+  await expect(main.getByText(advice)).toHaveCount(0);
+  await expect(main).toContainText(evidence.summary.held[reason]!);
   await sameAnswerElsewhere(page, id, model, reason, advice);
 }
 
@@ -252,7 +256,8 @@ async function sameAnswerElsewhere(
   await expect(dialog).toContainText(evidence.summary.held[reason]!, { timeout: 60_000 });
   await atBothSizes(page, `designate-${reason}`, dialog);
   await dialog.getByText(result2.designate.details, { exact: true }).click();
-  await atBothSizes(page, `designate-${reason}-advice`, dialog.getByText(advice).first());
+  // 이 버전에는 자동 합격을 여는 길이 없으므로 어느 화면도 그 길을 권하지 않는다. 뒤의 화면도 마저 본다.
+  await expect.soft(dialog.getByText(advice)).toHaveCount(0);
   await expect(dialog).not.toContainText('30장');
 
   await api(`/projects/${id}/models/${model}/active`, { reason: '보류 이유 확인' }, 'PUT');
@@ -286,16 +291,17 @@ async function sameAnswerElsewhere(
     await expect(page.getByText(inspectionText.reasons.pass_candidate_held!)).toHaveCount(0);
   }
 
-  // 운영 모델의 보류를 설정 화면도 같은 까닭과 할 일로 말한다.
+  // 설정 화면도 자동 합격을 여는 길을 권하지 않는다.
   await page.goto(`/p/${id}/settings`);
-  const refused = page.getByText(`${evidence.summary.held[reason]} ${advice}`).first();
-  await atBothSizes(page, `settings-${reason}`, refused);
+  await expect(page.locator('#pass-targets')).toBeVisible();
+  await expect(page.getByText(advice)).toHaveCount(0);
   // 다시 학습할 때 후보가 하나인 까닭이 파일이면 학습 강도 대신 그 계획을 말한다 (R283).
   const { singleReason } = await api<{ singleReason: string | null }>(
     `/projects/${id}/training/estimate?speed=fast`,
   );
   if (singleReason === 'others_from_nothing') {
     await page.goto(`/p/${id}/train`);
+    await page.locator('details.train-details > summary').click();
     await atBothSizes(page, `again-${reason}`, page.getByText(trainText.onlyDefault.again));
   }
 
@@ -325,7 +331,7 @@ async function reportCover(page: Page, id: string, path: string) {
   return cover;
 }
 
-test('이름표가 셋이어도 빠른 분류는 합격선을 정하고, 결과 화면은 이름표 수를 보류의 까닭으로 말하지 않는다', async ({
+test('이름표가 셋이어도 빠른 분류는 합격 기준을 정하고, 결과 화면은 이름표 수를 보류의 까닭으로 말하지 않는다', async ({
   page,
 }) => {
   test.setTimeout(1_200_000);

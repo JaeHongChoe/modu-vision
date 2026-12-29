@@ -221,6 +221,7 @@ def freeze(project, state, options, *, edit_baseline=None):
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=root.parent))
     try:
         folders = {}
+        staged = {}
         for photo in photos.values():
             if flag(photo, "unreadable"):
                 continue  # A recorded miss without its picture is counted as a miss, not read.
@@ -231,6 +232,16 @@ def freeze(project, state, options, *, edit_baseline=None):
                 dest = stage / "photos" / folder / photo["file"]
                 if photo.get("storageFolder"):
                     folders[folder] = photo["label"]
+                if options.get("evaluationOf"):
+                    # A surviving copy can stand for a deleted miss and for itself. Keep both test
+                    # IDs in the manifest and scores, but stage their common picture only once.
+                    key = folder, photo["file"]
+                    if key in staged:
+                        if staged[key] != photo["sha256"]:
+                            raise ApiV2Error(409, "photo_integrity",
+                                             "서로 다른 시험 사진의 저장 위치가 같아 평가할 수 없습니다. 원본 사진을 확인하십시오.")
+                        continue
+                    staged[key] = photo["sha256"]
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 place_photo(original, dest, snapshot.get(APPLIED))
         if folders:

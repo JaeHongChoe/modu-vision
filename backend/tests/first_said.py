@@ -11,6 +11,7 @@ import re
 from datetime import datetime
 
 from backend.api.v2 import store
+from backend.api.v2.explanations import REASONS
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_review_pace_2026_12_20 import period
 
@@ -18,7 +19,7 @@ from backend.tests.test_review_pace_2026_12_20 import period
 SAID = re.compile(
     r"\.(decision|humanVerdict|previousDecision|recordedVerdict|reviewer|reviewedAt|reviewerNote|note|partCheck|settlement|"
     r"secondCheck|secondChecks|secondOpinionBasis|firstReviewer|unconfirmedPassCount|trialUnconfirmedPassCount|"
-    r"secondChecksPending|saidPass|undoRecords|fieldReviewPolicy|initialVerdict|initialReasons|reasonDetails|lineSecondCheck)(\b|\{|\[)|\.overrideHistory(\[|$)|\.(reasonCode|reasonMessage|reasons|handoutStop)(\b|\{|\[)"
+    r"secondChecksPending|saidPass|undoRecords|fieldReviewPolicy|initialVerdict|initialReasons|reasonDetails|firstAnswer|lineSecondCheck)(\b|\{|\[)|\.overrideHistory(\[|$)|\.(reasonCode|reasonMessage|reasons|handoutStop)(\b|\{|\[)"
     r"|\.(수정 판정|검토자|검토 시각.*|당시 판정|두 사람 확인|첫 확인자의 이름과 의견 표시 여부|사유|재검토 사유|판정 이력|판정 변경 이력|부품 직접 확인|"
     r"확정한 사람|확정 시각.*|비고|사유 상세)$|\{\}$")   # ``{}``: how many of those fields a row has at all
 # In a total, only how many second opinions wait is kept from who is not told that one waits.
@@ -28,10 +29,13 @@ WAITING = re.compile(r"\.(unconfirmedPassCount|trialUnconfirmedPassCount|secondC
 WORK = re.compile(r"\.items\[\d+\]\.(nextAction|reviewRunId|reviewRun\b.*)$")
 # Which photos this person has taken: a manager's own second check is among them while the first opinion is not shown.
 TAKEN = re.compile(r"\.reviewClaims\.\d+$")
+# The number of a photo: that of one nobody decided, while its only decision is a pass that waits (R195).
+NUMBER = re.compile(r"\.decisionRevision$")
 # A report says who decided what: it is refused, whole, to who is not shown the first opinion.
 REPORT = re.compile(r"/report-jobs/[^/]+/[^/]+$")
 # The queue offers a second check only to who is shown that one waits; the setting is what the comparison switches.
-APART = re.compile(r"/review(\?|$|/)|awaitingSecond=true|/access")
+# What changed since is asked with the photos of the actions that a person is told of (R195).
+APART = re.compile(r"/review(\?|$|/)|awaitingSecond=true|/access|changedAfter=")
 
 
 def leaves(value, at=""):
@@ -126,10 +130,18 @@ def only_what_was_said(found, *expected):
     """Every difference is a field of what was said, and it is empty for the person who is not shown it."""
     found = [entry for entry in found if not (entry[0] == "/api/v2/home" and WORK.search(entry[1]))]
     found = [entry for entry in found if not (TAKEN.search(entry[1]) and entry[2] == "mine")]
+    numbers = [entry for entry in found if NUMBER.search(entry[1])]
+    assert all(entry[2:] == (0, 1) for entry in numbers), numbers
+    found = [entry for entry in found if entry not in numbers]
     refused = [entry for entry in found if REPORT.search(entry[0])]
-    assert not refused or {entry[1]: entry[2] for entry in refused}.items() >= {
-        "status": 403, ".code": "blind_second_check"}.items(), refused
+    # (A manager who holds a second check is told that one waits, and reads why; a photo that is open is said to the others.)
+    assert {entry[2] for entry in refused if entry[1] == "status"} <= {403}, refused
+    assert {entry[2] for entry in refused if entry[1] == ".code"} <= {"report_photos_open", "blind_second_check"}, refused
     found = [entry for entry in found if entry not in refused]
+    # Why no map is offered: who is not told that a second person is awaited reads that the photo is not settled.
+    unsettled = [entry for entry in found if re.search(r"/photos/\d+/explanation(\.png)?$", entry[0]) and entry[2:] in (
+        ("undecided", "second_check"), (REASONS["undecided"], REASONS["second_check"]))]
+    found = [entry for entry in found if entry not in unsettled]
     other = [entry for entry in found if not (WAITING if TOTAL.search(entry[0]) else SAID).search(entry[1])]
     assert not other, other[:20]
     kept = [entry for entry in found if entry[2] not in (None, "", 0, "[]") and not re.search(r"\{\}$|\[\]$|\.reason|사유", entry[1])
