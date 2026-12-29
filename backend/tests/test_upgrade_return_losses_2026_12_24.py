@@ -378,3 +378,26 @@ def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa:
     exchanged = datetime.fromisoformat(restored["finishedAt"])
     assert before <= exchanged <= datetime.now(timezone.utc)
     assert any(exchanged.astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:%M:%S") in line for line in notes)
+
+
+def test_return_names_records_and_shows_first_five_sheets(site):  # noqa: F811
+    from backend.tests.test_upgrade_changes_2026_12_23 import settings
+
+    data, _ = site
+    sheets = [dict(id=str(n), number=f"S-{n}", createdAt=f"2026-12-29T0{n}:00Z") for n in range(7)]
+    settings(data, evaluationSheets=sheets, uprightPixels={"hashes": {}}, fieldComparisons={"model": {"count": 1}})
+    sql(data / CATALOG, "create table if not exists label_requests(id,photo,at,state,body)",
+        "insert into label_requests values('request','p1','today','open','{}')",
+        """update photos set body='{"boxes":[{"cls":"dent"}]}' where id='p1'""",
+        "insert into photos(id) values('new')")
+    job(data, "model", kind="training", last_state="done")
+    root = (data / CATALOG).parent
+    (root / "reports/report").mkdir(parents=True)
+    sql(root / "unseen-comparisons.sqlite", "create table reports(pair,body)", "insert into reports values('pair','{}')")
+    rows = upgrade_return.losses(data)
+    text = "\n".join(upgrade_return.loss_text(rows))
+    assert "평가표 7건" in text and "S-4 · 2026-12-29T04:00Z" in text and "S-5" not in text
+    assert "S-6" in upgrade_return.again_text(rows)
+    assert "uprightPixels" not in text and "비교하지 못함" not in text
+    for label in ("추가한 사진", "이름표를 바꾼 사진", "학습한 모델", "보고서", "현장 비교", "미사용 사진 비교", "이름표 확인 요청"):
+        assert label + " 1건" in text

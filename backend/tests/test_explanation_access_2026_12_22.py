@@ -380,3 +380,20 @@ def test_late_reject_without_kept_photo_hides_other_file_of_picture(team, monkey
         revision=0, verdict="OK", visibleMs=900, partChecked=True, note="부품을 직접 확인함")).raise_for_status()
     assert other.get(url + ".png").status_code == 422
     assert other.get(url).json()["reasonCode"] == "second_check"
+
+
+def test_published_inspection_uses_its_saved_grid_only_on_its_own_photo(server, monkeypatch):  # noqa: F811
+    _, _, root, url = inspected(*server, monkeypatch)
+    api = server[1]
+    details(root, lambda d: d.pop("mapModel"))
+    with inspection.connection(root) as db:
+        db.execute("""update photos set result=json_set(result,'$.classificationCAM',json('[[0,255],[0,0]]'))
+                      where id=1""")
+    monkeypatch.setattr(explanations, "_load", lambda *_: pytest.fail("must not recompute"))
+    response = api.get(url).raise_for_status().json()
+    assert response["available"] and response["target"] == "NG"
+    with Image.open(io.BytesIO(api.get(response["mapUrl"]).raise_for_status().content)) as layer:
+        assert layer.mode == "RGBA" and layer.getbbox()
+    Image.new("RGB", (80, 40), "white").save(root / "1", format="PNG")
+    assert api.get(url).json()["reasonCode"] == "photo_changed"
+    assert api.get(url + ".png").status_code == 422

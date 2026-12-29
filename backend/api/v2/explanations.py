@@ -16,7 +16,7 @@ import os
 import sqlite3
 from pathlib import Path
 import threading
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -318,6 +318,21 @@ def _result_source(project, model_id, photo_id, reader):
     return model, current(), target, state.get(inspection_region.APPLIED), check
 
 
+class _SavedMap(NamedTuple):
+    grid: list
+
+
+def _saved_overlay(grid, data):
+    # Published inspections kept the grid for the recorded prediction, in bytes.
+    if (not isinstance(grid, list) or not grid or not isinstance(grid[0], list) or not grid[0]
+            or any(not isinstance(row, list) or len(row) != len(grid[0])
+                   or any(type(x) is not int or not 0 <= x <= 255 for x in row) for row in grid)
+            or min(map(min, grid)) != 0 or max(map(max, grid)) != 255):
+        raise Unavailable("unreadable")
+    with Image.open(io.BytesIO(data)) as source:
+        return overlay(grid, ImageOps.exif_transpose(source).size)
+
+
 def _inspection_source(project, jid, pid, archives, reader):
     from . import field_evidence
     from . import inspection, inspection_region
@@ -357,6 +372,18 @@ def _inspection_source(project, jid, pid, archives, reader):
     region = inspection.scored_region(spec, item)
     if not region and (item.get("inspectionRegion") or (spec.get("policyState") or {}).get(inspection_region.KEY)):
         raise Unavailable("unreadable")
+    if "classificationCAM" in item and "mapModel" not in details:
+        # The old release stored the drawing itself. No inference with today's files.
+        data = _read(path)
+
+        def check_saved():
+            if not details.get("pixels"):
+                raise Unavailable("unrecorded")
+            if _read(path) != data or explanation_access.picture(data) != details["pixels"]:
+                raise Unavailable("photo_changed")
+            explanation_access.require_free(project, reader, data, row=(jid, pid))
+
+        return _SavedMap(item["classificationCAM"]), data, item["prediction"], region, check_saved
     model = _load(project, model_id, details.get("mapModel"))
 
     def check():
@@ -384,6 +411,8 @@ def _answer(request, source, url, *, evaluation=False, picture=False, wanted=Non
         project = routes._project(request, read_only=True)
         model, data, target, region, check = source(project)
         check()
+        if isinstance(model, _SavedMap):
+            return _saved_overlay(model.grid, data), None, None, "reciprocam", target, check, hashlib.sha256(data).hexdigest()
         png, reason, outcome = _png([project["id"], model.root.name, method(model)], model, data, target,
                                     project=project, region=region)
         return png, reason, outcome, method(model), target, check, hashlib.sha256(data).hexdigest()

@@ -29,10 +29,13 @@ def test_project_roles_read_and_export_their_own_decision_records_only(team, rol
     exported = client.get(own + "/decisions", params={"format": "csv"})
     assert exported.status_code == 200 and exported.headers["content-type"].startswith("text/csv")
     header = exported.content.decode("utf-8-sig").splitlines()[0]
-    # 사람이 읽는 모델 이름과 짧은 번호가 앞에, 지원 문의용 전체 식별자는 맨 끝에 있다
-    # 시각 열 제목은 표시 시간대를 적는다 (저장은 UTC)
-    assert re.match(r"판정 번호,시각\([^)]+\),프로젝트,출처,모델,모델 번호,모델 생성 시각\([^)]+\),", header)
-    assert header.endswith(",모델 식별자(지원용)")
+    # The published columns remain a prefix for positional readers. New fields follow them.
+    assert header.split(",")[:26] == [
+        "판정 번호", "시각", "프로젝트", "출처", "모델", "모델 번호", "모델 생성 시각",
+        "판정 기준 버전", "판정 기준", "사진 해시", "사진", "판정", "사유", "영역", "판정 변경 이력",
+        "영역 판정", "이전 검사 번호", "게시", "검사 설정", "사유 상세", "자동 합격 기준", "자동 합격 예외 사유",
+        "검사 구분", "두 사람 확인", "부품 번호", "모델 식별자(지원용)"]
+    assert re.search(r",시각\([^)]+\),모델 생성 시각\([^)]+\)$", header)
     # 다른 프로젝트의 기록은 그 프로젝트가 있다는 것도 알리지 않는다
     assert client.get(other + "/decisions").status_code == 404
     assert client.get(other + "/decisions", params={"format": "csv"}).status_code == 404

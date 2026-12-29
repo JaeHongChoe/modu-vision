@@ -298,6 +298,26 @@ def _titled(rows):
             dict(row, name=row.get("name") or row.get("photoId") or "", **boxes(row)) for row in rows]
 
 
+def _published_links(project, model_id, value):
+    """The published result linked to this same endpoint when it returned a JPEG.
+    Only adapt the old local link. A malformed row must still fail the usual validation.
+    Never change the frozen answer in the catalogue.
+    """
+    photos = value.get("explanationPhotos") if isinstance(value, dict) else None
+    if not isinstance(photos, list) or not photos or not project.get("id"):
+        return value
+    base = f"/api/v2/projects/{project['id']}/models/{model_id}/explanations/photos/"
+    converted = []
+    for row in photos:
+        if (not isinstance(row, dict) or "explanationUrl" in row or not isinstance(row.get("photoId"), str)
+                or row.get("heatmapUrl") != base + row["photoId"]):
+            return value
+        item = dict(row)
+        item["explanationUrl"] = item.pop("heatmapUrl")
+        converted.append(item)
+    return dict(value, explanationPhotos=converted)
+
+
 def _result(project, entry, value):
     """One evaluation of the model itself, ``(what can be used, whether that is all)``."""
     from .missed_evidence import with_photos
@@ -406,7 +426,10 @@ def check(project, model_id, entry):
     for name in ("frozenResults", "evaluation", "resultSummary"):
         # Nobody ever wrote a frozen result that is null; the others may be.
         if name in entry and (entry[name] is not None or name == "frozenResults"):
-            clean[name], whole = _result(project, entry, entry[name])
+            value = entry[name]
+            if name == "frozenResults" and project["task"] == "classification":
+                value = _published_links(project, model_id, value)
+            clean[name], whole = _result(project, entry, value)
             if not whole and not (name == "resultSummary" and entry.get("deletedAt")):
                 damaged.append(name)
     found = dict(clean)

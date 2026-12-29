@@ -147,6 +147,7 @@ SETTINGS = {
     "projectOwner": "프로젝트 소유자", "members": "프로젝트 구성원의 역할",  # early releases kept the roles here
 }
 RECORDS = {
+    "uprightPixels",  # Derived duplicate index, rebuilt from the photos.
     "labelRevision", "criterionEvents", "reviewCapacityAt", "restoreConfirmations", "evaluationSheets",
     "labelRequests", "labelRenames", "missedAgreements", "modelFiles",
     "version", "photos", "jobs", "photoTombstones", "replacedPhotos", "partitionsPending", "frozenTrainingSplits",

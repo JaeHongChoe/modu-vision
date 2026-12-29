@@ -423,9 +423,10 @@ def signing_certificate(data):
         from cryptography import x509
         certificate = x509.load_pem_x509_certificate((data / "tls/server.crt").read_bytes())
         names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        names = [str(name.value) for name in names if isinstance(name, (x509.DNSName, x509.IPAddress))]
         return (certificate.subject == certificate.issuer
                 and certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
-                and [str(name.value) for name in names][-2:] == ["localhost", "127.0.0.1"])
+                and len(names) >= 3 and names[-2:] == ["localhost", "127.0.0.1"])
     except Exception:
         return False
 

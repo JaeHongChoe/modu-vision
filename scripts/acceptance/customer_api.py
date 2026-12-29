@@ -316,6 +316,8 @@ def csv_fields(before, after):
     # Never log a data cell. Compare the common columns even if their order changed.
     fields = {column + "-" for column in set(old) - set(new)}
     fields.update(column + "+" for column in set(new) - set(old))
+    if new[:len(old)] != old:
+        fields.add("published column order")
     if len(left) != len(right):
         fields.add("row count")
     for column in set(old) & set(new):
@@ -358,6 +360,7 @@ def snapshot(name, save):
         old = int((folder / f"{i}.status").read_text())
         group = re.sub(r"/projects/[^/]+", "/projects/*", url)
         group = re.sub(r"/photos/[^/?]+", "/photos/*", group)
+        group = re.sub(r"/(inspections|models)/[^/?]+/", r"/\1/*/", group)
         if old != status:
             changed_status += 1
             diffs.setdefault(group, set()).add(f"HTTP {old}->{status}")
@@ -368,8 +371,15 @@ def snapshot(name, save):
                     with zipfile.ZipFile(io.BytesIO(blob)) as z:
                         return sorted((f.filename, hashlib.sha256(z.read(f)).digest()) for f in z.infolist())
                 if url.endswith("/package"):
-                    result(str([n for n,h in entries(before) if (n,h) not in entries(content)]))
-                    result(str([n for n,h in entries(content) if (n,h) not in entries(before)]))
+                    old_files, new_files = dict(entries(before)), dict(entries(content))
+                    if old_files.keys() != new_files.keys() or any(
+                            old_files[k] != new_files[k] for k in old_files if k not in ("README.txt", "predict.py")):
+                        fail("model package data changed")
+                    else:
+                        result("model package contents match except instructions and reference program")
+                    continue
+                if "/label-exports/" in url:
+                    result(f"{group} changed members " + str(Counter(Path(n).suffix for n,h in entries(before) if (n,h) not in entries(content))))
                 if entries(before) == entries(content):
                     continue
             differing += 1
@@ -380,17 +390,19 @@ def snapshot(name, save):
             try:
                 left, right = json.loads(before), response.json()
                 fields.update(changes(left, right))
-                if url.endswith(("/models", "/results", "/designation-preview", "/routing-forecast", "/acceleration", "/pretrained", "/decision-webhook")) and status == 200:
-                    for value in (left, right):
-                        if url.endswith("/models"):
-                            for item in value["items"]:
-                                result(str({k:item.get(k) for k in ("metrics","evaluationRequired","unreadResults","recordedClassificationMode","modelUse")}))
-                        elif url.endswith("/pretrained"):
-                            result(str([list(x) for x in value.get("items",[])][:1])+str(len(value.get("items",[]))))
-                        elif url.endswith("/decision-webhook"):
-                            result(str([x.get("type") for x in value.get("attempts",[])]))
-                        else:
-                            result(str({k:value[k] for k in ("evaluationFiles","evaluationRequired","evaluationFacts","candidateTraining","candidateTest","stored","applied","usage","lastFallback") if k in value})[:1500])
+                if url.endswith(("/models", "/results", "/designation-preview", "/routing-forecast")) and status == 200:
+                    for item in right["items"] if url.endswith("/models") else [right]:
+                        result(str({k:item[k] for k in ("metrics","unreadResults","evaluationFiles","evaluationRequired","evaluationFacts","candidateTraining","candidateTest","stored") if k in item})[:1200])
+                if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
+                    for a,b in zip(left["items"], right["items"]):
+                        if a.get("heatmapUrl"):
+                            check = api.http.get(api.origin + b["explanationUrl"], timeout=20).json()
+                            if not check["available"]:
+                                fail(f"stored inspection map: {check['reasonCode']}")
+                            else:
+                                png = api.http.get(api.origin + check["mapUrl"], timeout=20)
+                                assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
+                    result("inspection maps checked")
                 if url.endswith("/photos") and "/inspections/" not in url and status == 200:
                     old_splits = {x["id"]: x.get("split") for x in left["items"]}
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
