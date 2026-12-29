@@ -511,7 +511,9 @@ def ensure_activity(db):
     query = "select 1 from sqlite_master where name='input_activity'"
     if db.execute(query).fetchone():
         return
-    db.execute("begin immediate")
+    own = not db.in_transaction
+    if own:
+        db.execute("begin immediate")
     if not db.execute(query).fetchone():
         db.execute("create table input_activity(last_photo real, resumed real)")
         db.execute("insert into input_activity values(null,null)")
@@ -520,7 +522,8 @@ def ensure_activity(db):
         if not db.execute("select 1 from sqlite_master where name='watch_state'").fetchone():
             db.execute("create table watch_state(paused integer not null)")
             db.execute("insert into watch_state values(0)")
-    db.commit()
+    if own:
+        db.commit()
 
 
 BATCH_MARK = ".batch.ready"

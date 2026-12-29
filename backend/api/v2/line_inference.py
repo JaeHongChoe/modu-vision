@@ -221,7 +221,7 @@ def resume_inference_key(project_id: str, kid: str, request: Request, expectedEr
         _require_line_role(state)
         if inspection.watch_designation(state) != admission:
             raise ApiV2Error(409, "model_not_designated", "확인하는 동안 운영 모델이 바뀌었습니다. 다시 재개하십시오.")
-        if not line_keys.resume(folder, project_id, kid, inspection.actor(request), seen=seen):
+        if not line_keys.resume(folder, project_id, kid, inspection.actor(request), seen=seen, expected=expectedError):
             raise not_found("라인 키")
     return True
 

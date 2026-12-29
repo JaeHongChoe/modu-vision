@@ -403,7 +403,7 @@ function References({ data }: { data: UpgradeComparisons }) {
                                 kind: 'reference',
                                 projectId: row.projectId,
                                 runId: null,
-                                expectedRunId: row.runId,
+                                expectedRunId: row.runId ?? null,
                               })
                             }
                           >

@@ -83,6 +83,7 @@ LEFT = {store: set(names.split()) for store, names in {
         projects quota_refusals selections sessions sso_pending""",
     FOLDERS: """audit data_folder folder_version former_names grants_review migration output_marks training_inputs
         training_recorded""",
+    # key_errors.first_number is the first occurrence of the current uninterrupted error.
     KEYS: "audit key_errors key_input key_model_switches key_stats",
     ASSISTANT: "events runs uploads",
     RESOURCES: "devices leases member_jobs",

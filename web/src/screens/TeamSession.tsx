@@ -754,15 +754,17 @@ export function UsersScreen() {
       void cache.invalidateQueries({ queryKey: setupKeys.summary });
       if (action === 'create') void cache.invalidateQueries({ queryKey: ['access'] });
     }
+    return result.data?.users;
   };
   const afterWrite = async () => {
-    await Promise.all([
+    const [users] = await Promise.all([
       refresh(),
       cache.invalidateQueries({ queryKey: peopleKey }),
       cache.invalidateQueries({ queryKey: setupKeys.summary }),
     ]);
+    return users;
   };
-  async function save(user: User, change: UserChange) {
+  async function save(user: User, change: UserChange, onChanged?: (current: User) => void) {
     if (blocked) return;
     setSaving(true);
     setMessage(null);
@@ -783,7 +785,8 @@ export function UsersScreen() {
       } catch (err) {
         if (err instanceof SessionError && err.code === 'display_name_changed') {
           setFilter('');
-          await afterWrite();
+          const current = (await afterWrite())?.find((row) => row.id === user.id);
+          if (current) onChanged?.(current);
         }
         const problem = changeProblem(action, user.username, err);
         if (problem.review) setMessage(problem);
@@ -810,6 +813,7 @@ export function UsersScreen() {
       else text = user.username + ' · ' + text;
       setMessage({ ok: true, text });
       await afterWrite();
+      return true;
     } finally {
       setSaving(false);
     }
@@ -1055,7 +1059,9 @@ export function UsersScreen() {
                       <fieldset className="row user-actions" disabled={blocked}>
                         <DisplayNameForm
                           user={u}
-                          onSave={(display_name) => void save(u, { kind: 'rename', display_name })}
+                          onSave={(seen, display_name, onChanged) =>
+                            save(seen, { kind: 'rename', display_name }, onChanged)
+                          }
                         />
                         <ResetPassword
                           blocked={blocked}

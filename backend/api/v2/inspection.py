@@ -2125,15 +2125,14 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
             raise ApiV2Error(409, "not_watching", "실시간 검사를 선택하십시오.")
         if identity is None and ledger().get(jid).state not in ("accepted", "running"):
             raise ApiV2Error(409, "job_finished", "종료되는 실시간 검사는 변경할 수 없습니다.")
-        watch.ensure_activity(db)
         db.execute("begin immediate")
+        if action == "resume" and expectedStop is not None and expectedStop != (number := watch.stop_number(db)):
+            paused = bool(db.execute("select paused from watch_state").fetchone()[0])
+            reason = watch_error(db) or ("일시 정지" if paused else None)
+            raise ApiV2Error(409, "stop_changed", "검사 중지 상태가 바뀌었으므로 중지 사유를 다시 확인하십시오.",
+                             details=dict(stopNumber=number, stopReason=reason, paused=paused))
+        watch.ensure_activity(db)
         if action == "resume":
-            number = watch.stop_number(db)
-            if expectedStop is not None and expectedStop != number:
-                reason = watch_error(db)
-                paused = bool(db.execute("select paused from watch_state").fetchone()[0])
-                raise ApiV2Error(409, "stop_changed", "검사 중지 상태가 바뀌었으므로 중지 사유를 다시 확인하십시오.",
-                                 details=dict(stopNumber=number, stopReason=reason, paused=paused))
             watch_schema(db)
             db.execute("delete from watch_error")
             db.execute("update input_activity set resumed=?", (time.time(),))

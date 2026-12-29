@@ -6,6 +6,8 @@ import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
 import type {
   AdminSummary,
+  BackupControls,
+  CopyRetention,
   EarlierCopies,
   SeenSetting,
   PretrainedFile,
@@ -182,7 +184,7 @@ export type BackupAction =
   | { kind: 'drill'; password: string }
   | { kind: 'cancelDrill' };
 
-export function useBackupAction() {
+export function useBackupAction(onChanged?: (seen: SeenSetting) => void) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
@@ -196,7 +198,13 @@ export function useBackupAction() {
       return site.cancelBackupDrill();
     },
     onSuccess: (controls) => qc.setQueryData(setupKeys.controls, controls),
-    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.controls }),
+    onError: async (error) => {
+      await qc.invalidateQueries({ queryKey: setupKeys.controls });
+      if (error instanceof ApiError && error.code === 'backup_keep_changed') {
+        const keep = qc.getQueryData<BackupControls>(setupKeys.controls)?.keep;
+        if (keep) onChanged?.({ value: keep.count ?? null, source: keep.source });
+      }
+    },
     onSettled: () => void qc.invalidateQueries({ queryKey: setupKeys.backups }),
   });
 }
@@ -210,7 +218,7 @@ export function useCopyRetention() {
   });
 }
 
-export function useSetCopyRetention() {
+export function useSetCopyRetention(onChanged?: (seen: SeenSetting) => void) {
   const site = useSiteApi();
   const qc = useQueryClient();
   return useMutation({
@@ -231,7 +239,13 @@ export function useSetCopyRetention() {
       qc.setQueryData(setupKeys.copies, setting);
       void qc.invalidateQueries({ queryKey: setupKeys.copyReports });
     },
-    onError: () => void qc.invalidateQueries({ queryKey: setupKeys.copies }),
+    onError: async (error) => {
+      await qc.invalidateQueries({ queryKey: setupKeys.copies });
+      if (error instanceof ApiError && error.code === 'copy_retention_changed') {
+        const setting = qc.getQueryData<CopyRetention>(setupKeys.copies);
+        if (setting) onChanged?.({ value: setting.days ?? null, source: setting.source });
+      }
+    },
   });
 }
 

@@ -90,8 +90,8 @@ def connect(projects_dir):
         # at: when the request arrived that wrote the row last; found: when its error was found; number: how many errors
         # this key has had. A resume clears what its person saw, by the number and not by either time.
         db.execute("""create table if not exists key_errors(id text primary key, at real, message text,
-                   found real, number integer not null default 0)""")
-        added = dict(found="real", number="integer not null default 0")
+                   found real, number integer not null default 0, first_number integer)""")
+        added = dict(found="real", number="integer not null default 0", first_number="integer")
         if added.keys() - {column[1] for column in db.execute("pragma table_info(key_errors)")}:
             db.execute("begin immediate")
             present = {column[1] for column in db.execute("pragma table_info(key_errors)")}
@@ -219,16 +219,20 @@ def error_number(folder, kid):
     return row[0] if row else 0
 
 
-def resume(folder, project, kid, actor, *, seen):
+def resume(folder, project, kid, actor, *, seen, expected=None):
     """Clear the errors up to number ``seen``. An error found since then stays, and the line is not resumed."""
     with connect(folder) as db:
         db.execute("begin immediate")
         if not db.execute("select 1 from keys where id=? and project=? and revoked=0", (kid, project)).fetchone():
             return False
         now = time.time()
-        error = db.execute("select number,cast(message as blob) from key_errors where id=?", (kid,)).fetchone()
+        error = db.execute("""select number,cast(message as blob),coalesce(first_number,number)
+                              from key_errors where id=?""", (kid,)).fetchone()
         number = error[0] if error else 0
-        if number != seen:
+        if expected is None:
+            if error and error[1] is not None and number > seen:
+                raise ApiV2Error(409, "inference_busy", "재개를 확인하는 동안 새 오류가 발생했습니다. 오류를 확인한 뒤 다시 재개하십시오.")
+        elif not ((error[2] if error and error[1] is not None else number) <= expected <= number):
             raise ApiV2Error(409, "line_error_changed", "라인 오류가 바뀌었으므로 중지 사유를 다시 확인하십시오.",
                              details=dict(stopNumber=number, stopReason=_shown(error[1], DAMAGED_ERROR) if error else None))
         db.execute("update key_errors set at=?,message=null,found=null where id=?", (now, kid))
@@ -339,8 +343,12 @@ def set_error(folder, kid, at, message):
                           where excluded.at>=case when key_errors.message is null then key_errors.at
                                                   else coalesce(key_errors.found,key_errors.at) end""", (kid, at))
         else:
-            db.execute("""insert into key_errors values(?,?,?,?,1) on conflict(id) do update
-                          set at=excluded.at,message=excluded.message,found=excluded.found,number=key_errors.number+1""",
+            # Parts keep arriving while the line is stopped. Only an uninterrupted run of
+            # the same message is one stop, even when the error text recurs after a clear.
+            db.execute("""insert into key_errors(id,at,message,found,number,first_number) values(?,?,?,?,1,1)
+                          on conflict(id) do update set at=excluded.at,message=excluded.message,found=excluded.found,
+                          number=key_errors.number+1, first_number=case when key_errors.message=excluded.message
+                          then coalesce(key_errors.first_number,key_errors.number) else key_errors.number+1 end""",
                        (kid, at, message, time.time()))
 
 
