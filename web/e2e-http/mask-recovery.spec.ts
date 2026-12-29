@@ -77,6 +77,66 @@ for (const reopen of [false, true]) {
   });
 }
 
+test('첫 복구본 조회만 키 입력을 막고 같은 사진을 다시 조회할 때는 다시 실행을 받는다', async ({
+  page,
+}) => {
+  const { id } = await make();
+  const [photo] = await photosOf(id);
+  await page.goto('/p/' + id + '/data');
+  await page.evaluate(() => {
+    window.addEventListener('mv-mask-recovery-change', () => {
+      document.documentElement.dataset.recorded = 'yes';
+    });
+  });
+  await paint(page, 0.32);
+  await expect(page.locator('html')).toHaveAttribute('data-recorded', 'yes');
+  // 실제 편집기에서 이 사진의 복구본 목록만 붙잡는다. 다른 사진 조회와 쓰기는 그대로 둔다.
+  await page.addInitScript((base) => {
+    const keys = IDBObjectStore.prototype.getAllKeys;
+    let reads = 0;
+    IDBObjectStore.prototype.getAllKeys = function (query, count) {
+      if (query instanceof IDBKeyRange && query.lower === base) {
+        const tx = this.transaction;
+        tx.addEventListener('complete', (event) => {
+          event.stopImmediatePropagation();
+          document.documentElement.dataset.reads = String(++reads);
+          window.addEventListener('release-read', () => tx.oncomplete?.call(tx, event), {
+            once: true,
+          });
+        });
+      }
+      return keys.call(this, query, count);
+    };
+  }, id + '/' + photo!.id);
+  const release = () => page.evaluate(() => window.dispatchEvent(new Event('release-read')));
+  const pending = (n: number) =>
+    expect(page.locator('html')).toHaveAttribute('data-reads', String(n));
+  await page.reload();
+  await pending(1);
+  await expect(area(page)).toHaveAttribute('aria-busy', 'false');
+  const redo = () =>
+    page.evaluate(() => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Z',
+        ctrlKey: true,
+        shiftKey: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await redo()).toBe(false);
+  await release();
+  await page.getByRole('button', { name: '획 복원', exact: true }).click();
+  await expect(page.getByText('저장 전 1획')).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await pending(2);
+  expect(await redo()).toBe(true);
+  await expect(page.getByText('저장 전 1획')).toBeVisible();
+  await release();
+  await expect(save(page)).toBeEnabled();
+});
+
 test('복구본 저장소가 응답하지 않아도 서버로 보낸다', async ({ page }) => {
   const { id } = await make();
   await page.goto('/p/' + id + '/data');
