@@ -886,7 +886,8 @@ describe('화면 안의 사용 설명서', () => {
       '`0장`이라고 표시돼도 확인할 사진이 없다는 뜻으로 해석하지 마십시오.',
     );
     expect(quality).not.toContain('모델 비교·보고서가 모두 같은 수를 보입니다');
-    expect(quality).toContain('다른 기준을 충족하지 못하면 계속 보류');
+    expect(quality).toContain('다시 평가해도 새로 학습할 때까지 합격 후보는 모두 재검입니다.');
+    expect(quality).toContain('다시 평가하면 이전 저장 평가는 자동 합격 근거에서 빠집니다.');
     expect(quality).not.toMatch(/images\/(?:compare-photos|result-weak)\.png/);
   });
   it('검출과 분할의 판단 요약은 놓친 사진과 위치를 구분하고 예전 결과의 단위도 설명한다', () => {
