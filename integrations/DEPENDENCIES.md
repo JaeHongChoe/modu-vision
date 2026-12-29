@@ -1,12 +1,14 @@
 # 배포 파일별 외부 구성품
 
-SDK, 게이트웨이, 카메라 수집기를 소스 형태로 배포한다. 추론 가중치나 외부 모델 파일은 포함하지 않는다. 라인 PC에 설치하는 Python 패키지는 모두 `gateway/constraints-linux-py313.txt`에 판과 휠 SHA-256으로 고정되어 있으며, 각 해시는 2026년 12월 14일 PyPI가 공개한 값과 대조했다. 아래 패키지는 어느 것도 사용 통계나 업데이트 확인을 외부로 보내지 않는다(게이트웨이가 여는 연결은 설정한 PLC, 추론 서버, 카메라뿐이다). 클릭 동의가 필요한 제조사 SDK는 쓰지 않는다.
+SDK, 게이트웨이, 카메라 수집기를 소스 형태로 배포한다. 추론 가중치나 외부 모델 파일은 포함하지 않는다. Linux 라인 PC에 설치하는 Python 패키지는 모두 `gateway/constraints-linux-py313.txt`에 판과 휠 SHA-256으로 고정되어 있으며, 각 해시는 2026년 12월 14일 PyPI가 공개한 값과 대조했다. 아래 패키지는 어느 것도 사용 통계나 업데이트 확인을 외부로 보내지 않는다(게이트웨이가 여는 연결은 설정한 PLC, 추론 서버, 카메라뿐이다). 클릭 동의가 필요한 제조사 SDK는 쓰지 않는다.
 
 | 파일 | 직접 의존성 | 확인한 배포 조건과 원문 |
 |---|---|---|
 | python/pyproject.toml | setuptools (빌드) | [MIT](https://github.com/pypa/setuptools/blob/v68.0.0/LICENSE). 라인 PC 설치에는 쓰지 않는다(SDK 폴더를 게이트웨이 폴더에 복사). |
 | python/modu_line/__init__.py | Python 표준 라이브러리 | 제3자 런타임 패키지 없음 |
 | dotnet/Modu.Line/Client.cs, dotnet/Checks/Program.cs | .NET 8 기본 클래스 라이브러리 | NuGet 패키지 추가 없음 |
+| gateway/mqtt_output.py | paho-mqtt 2.1.0 | [EPL-2.0 또는 EDL-1.0](https://github.com/eclipse-paho/paho.mqtt.python/blob/v2.1.0/LICENSE.txt) 중 EDL-1.0(BSD-3-Clause) 적용. 휠의 `LICENSE.txt`는 안내문뿐이며 원문은 [휠에 묶인 제3자 코드](#휠에-묶인-제3자-코드와-고지-원문) 참조 |
+| collector/part_code.py | zxing-cpp 3.0.0 | Apache-2.0. 확장 모듈에 pybind11과 Zint 프로젝트의 libzint·libzueci(모두 BSD-3-Clause)가 들어 있다. [휠에 묶인 제3자 코드](#휠에-묶인-제3자-코드와-고지-원문) 참조 |
 | gateway/protocols.py, gateway/requirements.txt | pymodbus 3.11.4 | [BSD-3-Clause](https://github.com/pymodbus-dev/pymodbus/blob/v3.11.4/LICENSE) |
 | gateway/protocols.py, gateway/requirements.txt | asyncua 1.1.8 | [LGPL-3.0-or-later](https://github.com/FreeOpcUa/opcua-asyncio/blob/v1.1.8/COPYING). 사이트 가상 환경에서 교체 가능한 패키지로 불러온다. 서명·암호화 OPC UA에 cryptography와 pyOpenSSL을 쓴다. |
 | gateway/melsec.py, xgt.py, enip.py, enip_io.py, families.py | Python 표준 라이브러리 | MC 3E, XGT FEnet, EtherNet/IP(명시적·암시적)는 공개 규격으로 직접 구현했다. 제3자 패키지 없음. |
@@ -20,6 +22,14 @@ SDK, 게이트웨이, 카메라 수집기를 소스 형태로 배포한다. 추�
 | cpp/inspect.cpp | libcurl 7.81.0 | [curl 라이선스](https://github.com/curl/curl/blob/curl-7_81_0/COPYING) |
 | cpp/inspect.cpp | nlohmann/json 3.10.5 | [MIT](https://github.com/nlohmann/json/blob/v3.10.5/LICENSE.MIT) |
 | cpp/inspect.cpp | OpenSSL 3 libcrypto | [Apache-2.0](https://github.com/openssl/openssl/blob/openssl-3.0.2/LICENSE.txt) |
+
+## Windows 10/11 x64
+
+- 일반 CPython 3.13에서 `gateway/constraints-windows-py313.txt`를 `--only-binary=:all: --require-hashes -r`로 설치합니다. Linux와 같은 판 19개입니다. 공통 휠 13개와 Windows 전용 휠 6개(cffi, cryptography, genicam, numpy, pillow, zxing-cpp)의 PyPI SHA-256을 고정했습니다. Windows용 cryptography는 CPython 3.11 이상 호환 ABI 휠입니다. [Windows 전용 휠 6개의 원시 파일 및 고지 목록](windows/WHEEL-NOTICES.md)에 DLL·PYD와 라이선스 파일별 경로와 SHA-256을 기록했습니다. 재배포 때는 각 Windows 휠에 동봉된 고지와 라이선스도 보존하십시오.
+- NumPy 휠에는 OpenBLAS와 Microsoft Visual C++ 런타임(`msvcp140`), GenICam 휠에는 VC142용 DLL과 별도 고지 파일이 있습니다. Microsoft 런타임을 묶어 전달하기 전에 배포 주체의 Visual Studio 사용권, 해당 판의 REDIST 목록과 재배포 조건을 [Microsoft의 Visual C++ 재배포 안내](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)와 대조하십시오. 권한이 확인되지 않은 파일은 재배포하지 마십시오.
+- 시험 전용 Python 패키지 21개(pytest와 그 의존성, 루프백 MQTT 브로커 amqtt와 그 의존성)는 [시험용 잠금 파일](tests/constraints-windows-py313.txt)에 판과 휠 해시를 고정했습니다. 브로커 시험은 Windows CI에서도 건너뛰지 않습니다. Windows C++ 검증용 curl, OpenSSL, nlohmann-json의 vcpkg 기준 커밋은 [시험용 매니페스트](tests/vcpkg.json)에 고정했습니다. 이 도구들은 라인 PC 설치 프로그램에 포함하지 않습니다.
+- 서비스 호스트(`gateway/windows_service.py`)는 Python 표준 라이브러리의 ctypes로 [Windows 서비스 관리자](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-startservicectrldispatcherw)에 연결합니다. 설치와 해제는 Windows PowerShell과 sc.exe를 사용합니다. 별도 서비스 도구를 배포하지 않습니다.
+- Windows에서 제외한 PLC 프로토콜은 없습니다. GenICam은 장치에 맞는 Windows x64 GenTL 생산자, RTSP와 ONVIF는 FFmpeg, UVC는 DirectShow 입력을 지원하는 FFmpeg가 필요합니다. Linux용 V4L2 장치 경로와 Linux용 생산자 바이너리는 Windows에서 사용할 수 없습니다. 제조사 구성품의 Windows 서비스 실행 지원과 사용 조건은 도입 전에 확인하십시오.
 
 ## Python 패키지 원본 대조
 
@@ -48,13 +58,27 @@ Ubuntu x86_64, Python 3.13 시험 환경에 설치한 공식 배포본의 METADA
 | [typing-extensions 4.16.0](https://pypi.org/project/typing_extensions/4.16.0/) | licenses/LICENSE | PSF-2.0 | `3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf` |
 | [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/) | licenses/LICENSE | Apache-2.0 | `df58f69ea88683035d720b5375bcef0cf5aeaa98a1d098d572e0992c378deb46` |
 | [tzdata 2026.6](https://pypi.org/project/tzdata/2026.6/) | licenses/licenses/LICENSE_APACHE | Apache-2.0 | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| [paho-mqtt 2.1.0](https://pypi.org/project/paho-mqtt/2.1.0/) | licenses/LICENSE.txt | EPL-2.0 OR EDL-1.0 | `66408b049249c3bdb0ba1ed285f5422ce67e371d40151bebd4d806af454ffe7c` |
+| [zxing-cpp 3.0.0](https://pypi.org/project/zxing-cpp/3.0.0/) | licenses/LICENSE | Apache-2.0 | `c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08` |
+
+## 휠에 묶인 제3자 코드와 고지 원문
+
+PyPI 휠 안의 라이선스 파일만으로는 고지가 모두 들어 있지 않은 경우다. 개발 서버에서 잠금 파일 해시 그대로 받은 휠의 확장 모듈을 문자열 검색하고, 같은 판의 PyPI 소스 배포본(sdist)에서 원문과 빌드 설정을 확인했다(2026-12-19). 휠을 묶어 재배포할 때는 아래 고지와 라이선스 원문을 함께 넣어야 한다. 라인 PC가 PyPI에서 직접 받는 경우에도 같은 원문을 배포 기록에 보관하십시오.
+
+| 포함된 곳 | 구성품 | 라이선스 | 확인한 근거와 원문 |
+|---|---|---|---|
+| zxing-cpp 3.0.0 확장 모듈(Linux `zxingcpp.cpython-313-x86_64-linux-gnu.so`, Windows `zxingcpp.cp313-win_amd64.pyd`) | pybind11 | BSD-3-Clause | 두 모듈에 `pybind11` 문자열이 있다. sdist `pyproject.toml`의 빌드 의존성 `pybind11[global]`(판 미고정). 원문: [pybind11 LICENSE](https://github.com/pybind/pybind11/blob/master/LICENSE) |
+| 같은 확장 모듈 | libzint(Zint 프로젝트, 바코드 생성) | BSD-3-Clause | sdist `core/src/libzint`, `core/CMakeLists.txt`의 `ZXING_USE_BUNDLED_ZINT`(기본 켜짐). 저작권자 Robin Stuart 외. `common.c`에는 Bjoern Hoehrmann의 UTF-8 해독기 고지, `qr.h`에는 Kentaro Fukuchi의 고지가 있다. SVG 출력용 글꼴 부분집합(Arimo, OCR-B)이 들어 있다. 원문은 각 파일 머리말 |
+| 같은 확장 모듈 | libzueci(Zint 프로젝트, 문자 집합 변환) | BSD-3-Clause | sdist `core/src/libzueci`. Linux 모듈에서 `zueci` 문자열을 확인했다. Windows 모듈에는 이름 문자열이 없지만 같은 빌드 설정이므로 고지를 함께 넣는다. `zueci.c`에 Bjoern Hoehrmann의 UTF-8 해독기 고지가 있다 |
+| paho-mqtt 2.1.0 | EDL-1.0과 EPL-2.0 원문 | EDL-1.0(BSD-3-Clause) 적용 | 휠에는 156바이트 안내문(`LICENSE.txt`)만 있다. sdist의 `edl-v10`(SHA-256 `e8cf7d54ea46c19aba793983889b7f7425e1ebfcaaccec764a7db091646e203c`), `epl-v20`(`8c349f80764d0648e645f41ef23772a70c995a0924b5235f735f4a3d09df127c`) |
 
 ## 시험에만 쓰는 도구
 
-아래 도구는 개발 서버의 개발 폴더 또는 버리는 가상 환경에만 설치했고, 저장소와 라인 PC 잠금 파일에는 들어 있지 않다. 시험은 이 도구가 없으면 건너뛴다.
+아래 도구는 개발 서버의 개발 폴더, 버리는 가상 환경 또는 CI에만 설치하며 라인 PC 잠금 파일에는 들어 있지 않다. amqtt는 시험 잠금 파일로 설치한다. 나머지 도구가 없으면 해당 시험은 건너뛴다.
 
 | 도구 | 용도 | 라이선스 |
 |---|---|---|
+| [amqtt 0.11.3](https://pypi.org/project/amqtt/0.11.3/) | 로컬 MQTT 브로커. 의존성까지 [Linux 시험 잠금 파일](tests/constraints-linux-py313.txt)과 [Windows 시험 잠금 파일](tests/constraints-windows-py313.txt)에 휠 해시로 고정 | MIT |
 | Aravis 0.9.3 (소스 빌드, `-Dgentl-producer=true`) | 가짜 GigE Vision 카메라와 GenTL 생산자 | LGPL-2.1-or-later |
 | MediaMTX 1.22.1 | 루프백 RTSP 서버 | MIT |
 | FFmpeg n9.1 LGPL 빌드 (BtbN) | RTSP 시험 영상 발행·수신. 발행 측 H.264 인코더는 OpenH264(BSD-2-Clause) | LGPL-3.0 |

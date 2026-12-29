@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from . import model_manifests, photo_pages, store
+from . import model_manifests, photo_pages, read_form, store
 from .errors import ApiV2Error
 
 BATCH = 16
@@ -135,6 +135,8 @@ def _run(project, key):
 
 
 def start(project):
+    if read_form.active():
+        return None
     key = marker(project)
     with _guard:
         if key.is_file():

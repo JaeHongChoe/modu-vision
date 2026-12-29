@@ -45,6 +45,8 @@ export interface ReadingPrediction {
   readings: Reading[];
   /** 재검의 이유 (region_count_changed, reference_size_changed, ocr_engine_error …) */
   reason: string | null;
+  /** 글자는 규칙에 맞지만 자동 합격이 보류된 사진 */
+  heldModelGood?: boolean;
   processingError?: string;
 }
 
