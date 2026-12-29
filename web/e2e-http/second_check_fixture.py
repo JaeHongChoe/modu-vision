@@ -3,15 +3,15 @@ settings do not offer it there any more (``review_queue.require_accounts``).
 
   python -m web.e2e-http.second_check_fixture PROJECTS PROJECT_ID PERCENT
 """
-from pathlib import Path
 import sys
 
 from backend.api.v2 import store
 
+from .evaluation_charts_fixture import project_of
+
 
 def main(projects, project_id, percent):
-    home = next(path for path in Path(projects).glob("*-" + project_id))
-    with store.transaction(dict(id=project_id, project_dir=str(home))) as state:
+    with store.transaction(project_of(projects, project_id)) as state:
         state["secondCheckPercent"] = int(percent)
 
 

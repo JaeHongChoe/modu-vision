@@ -138,6 +138,8 @@ for (const viewport of sizes)
       await expect(side).toContainText(
         '검사 2라인 입고 · 오전 2차 검사 · DW_20261229_front_000123.png',
       );
+      // 낮은 창에서도 글을 넘기지 않고 보인다.
+      await expect(side.getByRole('link')).toBeInViewport({ ratio: 1 });
       await capture(page, 'reject-elsewhere');
       await expect(page.locator('body')).toHaveJSProperty('scrollWidth', viewport.width);
       await side.getByRole('link').click();

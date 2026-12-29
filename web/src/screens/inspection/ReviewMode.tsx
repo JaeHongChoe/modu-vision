@@ -1297,6 +1297,13 @@ export function ReviewMode({
                 <Suspicion score={rank(row)} />
               )}
             </div>
+            {/* 무엇이 합격을 막고 있는지는 낮은 창에서도 여는 때 보이도록 판정 바로 아래에 둔다. */}
+            <RejectElsewhere projectId={project.id} row={row} />
+            {!check && !sorting && !run.trial && actsHere(row) && (
+              <p className="small" role="note">
+                {heldPass.actsHere}
+              </p>
+            )}
             {marks.controls}
             {imageReady && view?.region && (
               <RegionLegend region={view.region} on={regionOn} onChange={setRegionOn} />
@@ -1312,12 +1319,6 @@ export function ReviewMode({
               />
             )}
             <RecordedVerdict row={row} reason={!rejectOnly} />
-            <RejectElsewhere projectId={project.id} row={row} />
-            {!check && !sorting && !run.trial && actsHere(row) && (
-              <p className="small" role="note">
-                {heldPass.actsHere}
-              </p>
-            )}
             {!check && !confirmed && !rejectOnly && returnedWithoutCause(row) && (
               <p className="small" role="note">
                 {RF.causeUnrecorded}

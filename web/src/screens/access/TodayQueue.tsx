@@ -236,12 +236,17 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
 
 /** 읽을 수 없어 목록에서 뺀 검사: 몇 건인지 한 줄로 말하고, 그 이름이 있는 운영 현황의 안내로 보낸다. */
 export function LeftOutNote({ leftOut }: Pick<QueueRows, 'leftOut'>) {
-  return leftOut.map(({ project, inspections, photos }) => (
-    <p className="held-note" key={project.id} role="status">
-      {M.leftOut(project.name, inspections, photos)}{' '}
-      <Link to={`${operatePath(project.id)}#op-notices`}>{M.leftOutLink}</Link>
-    </p>
-  ));
+  if (!leftOut.length) return null;
+  return (
+    <div className="stack-sm">
+      {leftOut.map(({ project, inspections, photos }) => (
+        <p className="held-note" key={project.id} role="status">
+          {M.leftOut(project.name, inspections, photos)}{' '}
+          <Link to={`${operatePath(project.id)}#op-notices`}>{M.leftOutLink}</Link>
+        </p>
+      ))}
+    </div>
+  );
 }
 
 /**
