@@ -85,7 +85,7 @@ function Offer({ projectId, models, view, fallback }: Props) {
     );
   if (preview.isError)
     return (
-      <div className="row small">
+      <div className={view === 'models' ? 'card pad row small' : 'row small'} data-testid="unseen">
         <span role="status">
           {preview.error instanceof ApiError
             ? preview.error.message
