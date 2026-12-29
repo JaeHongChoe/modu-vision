@@ -67,7 +67,10 @@ print(json.dumps(state))
 
 @pytest.mark.parametrize("task", ["detection", "segmentation", "anomaly"])
 def test_the_published_result_still_counts_two_misses(published, two, task):  # noqa: F811
-    client, base, project = two(task, frozen=False, with_test=True)
+    # The published detector wrote validationScores on val only. It never
+    # wrote the independent testScores that newer detectors can also keep.
+    split = "val" if task == "detection" else "test"
+    client, base, project = two(task, frozen=False, with_test=split == "test")
     # Keep only the engine outputs. The old server writes the manifest, catalogue and frozen result itself.
     seed = store.read_state(project)
     entry = seed["jobs"][HARMED]
@@ -93,8 +96,9 @@ print(json.dumps(training_options.project_models(project["id"], request)["items"
     client.get(base + "/models").raise_for_status()
     listed_files._reader.submit(lambda: None).result(timeout=10)
     item, = client.get(base + "/models").raise_for_status().json()["items"]
-    assert before["test"]["missed"] == 2
-    assert item["metrics"]["test"]["missed"] == 2, item
+    assert before[split]["missed"] == 2, before
+    assert item["metrics"][split]["missed"] == 2, item
+    assert item["metrics"][split]["earlierMissed"] == 2
     assert not item.get("unreadResults")
 
 
