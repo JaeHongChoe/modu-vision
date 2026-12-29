@@ -320,8 +320,8 @@ for (const [width, height] of SIZES)
     await expect(strip).toContainText('이 모델로 검사하지 마십시오');
     await expect(strip).toContainText(why);
     const bar = page.locator('.usebar');
-    await bar.locator('details').first().locator('summary').first().click();
-    await expect(bar.locator('details[open]').first()).toBeVisible();
+    await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+    await expect(page.locator('.model-record').first()).toBeVisible();
     await expect(designate).toHaveCount(0);
     await bar.scrollIntoViewIfNeeded();
     await shot(page, `may-not-inspect-result-${width}`);

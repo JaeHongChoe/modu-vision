@@ -22,8 +22,11 @@ export const operatingStopped = (project: Operating): boolean =>
   Boolean(project.activeModelId && project.modelFilesChangedAt);
 
 /** 운영 모델의 표시. 판정을 멈춘 모델을 운영 중이라고 하지 않는다. */
-export function OperatingPill({ stopped }: { stopped: boolean }) {
-  return stopped ? <Pill tone="bad">{F.pill}</Pill> : <Pill tone="ok">{M.current}</Pill>;
+export function OperatingPill({ stopped, replace }: { stopped: boolean; replace?: boolean }) {
+  if (stopped) return <Pill tone="bad">{F.pill}</Pill>;
+  // 검사에 쓰지 말라는 모델이 운영 중이면 합격 색으로 보이지 않는다.
+  if (replace) return <Pill tone="warn">{M.currentReplace}</Pill>;
+  return <Pill tone="ok">{M.current}</Pill>;
 }
 
 /** 바뀐 때와 결과, 다시 지정하는 단추. 지정할 수 없는 사람에게는 요청할 사람을 알린다. */

@@ -110,13 +110,14 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   await expect(run).toBeFocused();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/operate/model`);
-  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toHaveCount(2);
   const numbers = page.locator('.model-table .model-fact').filter({ hasText: /번호 \w{6}/ });
   await expect(numbers).toHaveCount(2);
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toBeVisible();
   const counts = page
     .locator('.model-table .metric-part')
     .filter({ hasText: '별도 시험 사진 8장' });
-  await expect(counts).toHaveCount(2);
+  await expect(counts).toHaveCount(1);
   for (const fact of await numbers.or(counts).all()) {
     expect(
       await fact.evaluate((el) => {

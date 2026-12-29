@@ -4,45 +4,20 @@ import { expect, test, type Page } from '@playwright/test';
 
 const strip = (page: Page) => page.getByTestId('decision-strip');
 
-test('놓친 불량은 0장이고 위치만 못 찾으면 두 수가 같은 크기이고 빨간색은 위치 수에만 있다', async ({
-  page,
-}) => {
-  const figure = strip(page).locator('[data-figure="miss"]');
-  const missed = figure.locator('.decision-num');
-  const places = figure.locator('[data-figure="locations"] strong');
-  const look = (el: Element) => {
-    const { fontSize, color } = getComputedStyle(el);
-    return { fontSize, color };
-  };
+test('놓친 불량은 큰 글자로, 위치를 찾지 못한 불량은 제 이름으로 따로 적는다', async ({ page }) => {
+  const missed = strip(page).locator('[data-figure="miss"]');
+  const places = strip(page).locator('[data-figure="locations"]');
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-moderate,saved-evaluation');
-  await expect(missed).toHaveText('0 / 19장');
-  await expect(places).toHaveText('3장');
-  await expect(figure).toHaveClass(/is-bad/);
-  const [zero, bad] = [await missed.evaluate(look), await places.evaluate(look)];
-  expect(bad.fontSize).toBe(zero.fontSize);
-  // 수가 먼저, 이름이 그 아래다 (놓친 불량 수와 같은 차례)
-  const name = await figure.getByText('위치를 찾지 못한').evaluate((el) => {
-    const text = document.createRange();
-    text.selectNode(el.firstChild!);
-    return text.getBoundingClientRect().top;
-  });
-  expect(name).toBeGreaterThan((await places.boundingBox())!.y);
-  expect(bad.color).not.toBe(zero.color);
-  expect(zero.color).toBe(
-    await strip(page)
-      .locator('[data-figure="review"]')
-      .evaluate((el) => getComputedStyle(el).color),
-  );
-
-  // 놓친 불량이 있으면 그 수가 나쁜 수이고 위치 수는 한 줄 설명이다
+  await expect(missed).toHaveText('불량 19장 중 놓친 사진이 없습니다.');
+  await expect(places).toHaveText('위치를 찾지 못한 불량 사진 3장');
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor,saved-evaluation');
-  await expect(missed).toHaveText('1 / 19장');
-  await expect(places).toHaveCount(0);
-  expect((await missed.evaluate(look)).color).toBe(bad.color);
+  await expect(missed).toHaveText('불량 19장 중 1장을 놓쳤습니다.');
+  await expect(places).toHaveText('위치를 찾지 못한 불량 사진 16장');
 });
 
 test('판정 기준 막대는 그림의 기준선과 같은 점수 자리에서 움직인다', async ({ page }) => {
   await page.goto('/p/recent-bracket/result?fake=fast');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const card = page.getByTestId('threshold-preview');
   const slider = card.getByRole('slider', { name: '판정 기준' });
   const value = async () => Number.parseFloat(await card.getByTestId('tp-value').innerText()) / 100;

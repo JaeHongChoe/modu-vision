@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { photoToCheck, usePhotoAsk } from './photoAsk';
@@ -51,5 +51,37 @@ export function usePrefetchInspectionPhotoView(projectId: string, runId: string)
         })
         .catch(() => null),
     [api, qc, projectId, runId],
+  );
+}
+
+/** 맡아 열기 전에 다음 사진의 기록과 그림을 받아 둔다. 주소와 기록의 이름은 화면이 쓰는 것과 같다. */
+export function usePrefetchReviewPhoto(projectId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const ask = usePhotoAsk();
+  const ready = useRef<HTMLImageElement | null>(null);
+  return useCallback(
+    async (runId: string, rowId: number) => {
+      void qc.prefetchQuery({
+        queryKey: ['inspectionRows', projectId, runId, 'claimed', rowId],
+        queryFn: () => api.listInspectionRows(projectId, runId, { after: rowId - 1, limit: 1 }),
+      });
+      const view = await qc
+        .fetchQuery({
+          queryKey: viewKey(projectId, runId, rowId),
+          queryFn: () => api.inspectionPhotoView(projectId, runId, rowId),
+          staleTime: Infinity,
+          retry: false,
+        })
+        .catch(() => null);
+      if (!view) return;
+      const image = new Image();
+      image.src = photoToCheck(
+        api.inspectionViewUrl(projectId, runId, rowId, 'base', false, view.photoContent),
+        ask,
+      );
+      ready.current = image;
+    },
+    [api, qc, projectId, ask],
   );
 }

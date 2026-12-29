@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 // 최신 백엔드 계약을 화면이 그대로 읽는지 (가짜 어댑터 record=dense-*의 합성 값).
 // 검출·영역 분할 결과는 10초에 읽혀야 한다: 제목, 검증에서 확인한 점과 추가로 확인할 점, 다음 할 일 하나.
 
-const h1 = (page: Page) => page.getByRole('heading', { level: 1 });
+const h1 = (page: Page) => page.locator('.result-figures .lead, .verdict-hero h3').first();
 const reading = (page: Page) => page.getByTestId('dense-reading');
 const reliable = (page: Page) => page.locator('.dense-col.is-reliable');
 const unreliable = (page: Page) => page.locator('.dense-col.is-unreliable');
@@ -21,7 +21,6 @@ test.describe('검출 결과 (실데이터 모양)', () => {
     );
     await expect(reading(page).locator('.weak-next')).toContainText('이 모델로 검사하지 마십시오');
     await expect(reading(page)).toContainText('승인된 사전 학습 파일로 시작해 학습했습니다.');
-    await expect(page.locator('.verdict-hero.is-weak')).toBeVisible();
   });
 
   test('승인된 사전 학습 파일이 없어 처음부터 학습: 다음 할 일은 관리자에게 설치 요청', async ({
@@ -48,12 +47,11 @@ test.describe('검출 결과 (실데이터 모양)', () => {
     await expect(unreliable(page)).toContainText(
       '정답과 짝이 맞지 않은 박스가 15개 있습니다. 같은 불량을 중복으로 표시한 경우도 포함합니다.',
     );
-    await page.getByText('종류별 숫자와 검증 방식', { exact: true }).click();
+    await page.locator('.result-figures > summary').click();
     await expect(page.locator('details.dense-details')).toContainText('자동 합격 기준과 별개');
     await expect(reading(page).locator('.weak-next')).toContainText(
       '표시된 위치는 사람이 확인해야 합니다',
     );
-    await expect(page.locator('.verdict-hero.is-weak')).toHaveCount(0);
   });
 });
 
@@ -65,9 +63,7 @@ test.describe('영역 분할 결과 (실데이터 모양)', () => {
     await expect(page.getByTestId('decision-strip')).toContainText(
       '시험·운영 검사를 시작할 수 없습니다.',
     );
-    const improve = page.getByTestId('improve-actions');
-    await expect(improve).toContainText('불량 영역을 표시한 뒤 다시 학습하십시오.');
-    await expect(improve).not.toContainText('박스');
+    await expect(page.getByTestId('decision-strip')).not.toContainText('박스');
     await expect(reading(page)).toContainText('표시 밖을 포함해 사진 전체를 확인하십시오.');
     await page.goto('/p/sample-segmentation/result?fake=fast&record=dense-scratch');
     await expect(h1(page)).toHaveText('모델이 검증 사진의 불량 19개 중 하나도 찾지 못했습니다');

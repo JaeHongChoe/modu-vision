@@ -87,7 +87,7 @@ test('고급 학습: 합성 전용·혼합 모드와 규칙, 모델의 기록(�
   });
   await main.getByRole('button', { name: '이 설정으로 학습' }).click();
   await expect(page).toHaveURL(/\/result\/model\//, { timeout: 40_000 });
-  const line = page.locator('.result-model-line');
+  const line = page.locator('.result-title');
   await expect(line).toContainText('운영 모델이 아닙니다');
   await designate(page, line.getByRole('button', { name: '운영 모델로 지정…' }));
   await expect(line).toContainText('운영 중');

@@ -21,7 +21,28 @@ test.use({
 const PASSWORD = process.env.MV_E2E_PASSWORD ?? 'fixture-password-123';
 /** 네 화면이 듣는 모든 키. Enter와 Space는 초점이 있는 단추의 것이고 Tab은 초점을 옮긴다. */
 const KEYS = [
-  ...['p', 'f', 'a', 'd', 'n', 'z', 'o', 'j', 'k', '[', ']', '1', '2', '9', '?', '+', '-', '0'],
+  ...[
+    'p',
+    'f',
+    'a',
+    'd',
+    'n',
+    'b',
+    'u',
+    'z',
+    'o',
+    'j',
+    'k',
+    '[',
+    ']',
+    '1',
+    '2',
+    '9',
+    '?',
+    '+',
+    '-',
+    '0',
+  ],
   ...['ArrowRight', 'ArrowLeft', 'Control+z', 'Escape', 'P', 'F'],
 ];
 

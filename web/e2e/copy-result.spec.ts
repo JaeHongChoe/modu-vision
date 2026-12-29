@@ -12,10 +12,12 @@ test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 �
     '검사를 마쳤지만 확인할 사진이 남아 있습니다',
     { timeout: 15_000 },
   );
-  // 확인할 사진이 남아 있으면 결과 저장은 접혀 있다
-  await page.locator('.run-summary').getByRole('button', { name: '보고서·파일' }).click();
-  const summary = page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' });
-  await expect(summary).toBeFocused();
+  // 보고서와 CSV는 장수 바로 아래에 함께 있고, 복사와 보관은 맨 아래 접힘에 있다
+  const files = page.getByRole('group', { name: '보고서와 CSV' });
+  await expect(files.getByRole('button', { name: /보고서/ }).first()).toBeInViewport();
+  await expect(files.getByRole('link', { name: /CSV/ })).toBeInViewport();
+  const summary = page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' });
+  await summary.click();
   await expect(summary).toBeInViewport({ ratio: 1 });
   await expect(summary).toBeVisible();
   expect(
@@ -41,10 +43,6 @@ test('판정별 복사: 마치면 하위 폴더 이름과 판정별 장수를 �
   // 잠시 뒤 사라지는 알림이 아니라 화면에 남는다
   await page.waitForTimeout(6_000);
   await expect(result).toBeVisible();
-  await page.getByRole('link', { name: '수량과 확인으로 돌아가기' }).click();
-  await expect(page.locator('.run-summary')).toBeFocused();
-  await expect(page.getByRole('button', { name: '확인 시작' })).toBeInViewport();
-  await expect(result).toBeVisible();
 });
 
 test('판정별 복사: 복원한 서버에서 재검 폴더로 보낸 합격의 수를 한 문장으로 말한다', async ({
@@ -55,8 +53,7 @@ test('판정별 복사: 복원한 서버에서 재검 폴더로 보낸 합격의
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page
-    .locator('.run-summary')
-    .getByRole('button', { name: '보고서·파일' })
+    .locator('summary', { hasText: '판정별 폴더로 복사 · 보관' })
     .click({ timeout: 15_000 });
   await page.getByLabel('판정별 복사 폴더').selectOption('검사 보관');
   await page.getByRole('button', { name: '복사', exact: true }).click();
@@ -67,14 +64,14 @@ test('판정별 복사: 복원한 서버에서 재검 폴더로 보낸 합격의
   await expect(result).not.toContainText(/합격 \d+장 ·/);
 });
 
-test('검사 중에 연 ‘보고서·파일’은 검사가 끝나 확인할 사진이 생겨도 닫히지 않는다', async ({
+test('검사 중에 연 복사와 보관은 검사가 끝나 확인할 사진이 생겨도 닫히지 않는다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/operate/inspect');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
-  await page.locator('.run-summary').getByRole('button', { name: '보고서·파일' }).click();
+  await page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' }).click();
   // 아직 검사 중이다: 끝난 뒤에 누르면 이 시험은 아무것도 보이지 못한다
   const heading = page.getByRole('heading', { level: 1 });
   await expect(heading).not.toHaveText(/^검사를 마쳤/);
@@ -84,7 +81,7 @@ test('검사 중에 연 ‘보고서·파일’은 검사가 끝나 확인할 �
     timeout: 60_000,
   });
   await expect(folder).toBeVisible();
-  // 손대지 않은 접힘은 전처럼 확인할 사진에 자리를 내준다
+  // 손대지 않은 접힘은 접힌 채로 있다
   const folds = page.locator('details.run-fold');
   await expect(folds.first()).toHaveJSProperty('open', false);
   await expect(folds.last()).toHaveJSProperty('open', true);

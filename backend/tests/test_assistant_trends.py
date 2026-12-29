@@ -110,7 +110,7 @@ def test_unmeasured_yield_and_unreadable_trends_are_distinct(session, project):
     with decision_records.connection(path) as db:
         decision_records.save(db, line("open", "재검", when=datetime.now(timezone.utc).isoformat()))
     data, _ = read(session, pid, 14)
-    assert data["totals"] == dict(total=1, passed=0, failed=0, pending=1, routed=1, reviewRate=1, yieldRate=None)
+    assert data["totals"] == dict(total=1, passed=0, failed=0, pending=1, routed=1, candidates=1, reviewRate=1, yieldRate=None)
     with decision_records.connection(path) as db:
         decision_records.save(db, line("rejected", "불합격", model_verdict="NG", when=datetime.now(timezone.utc).isoformat()))
         decision_records.save(db, line("unknown", "재검", when="unreadable"))

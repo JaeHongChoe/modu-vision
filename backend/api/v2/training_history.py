@@ -184,6 +184,11 @@ def row(jid: str, job: dict, jobs: dict) -> dict:
     # Retain the completed run, including the automatic choice, without
     # referring to a deleted checkpoint as a model available for new work.
     model_id = job.get("selectedModelId") if search else jid
+    from .training_options import recorded_strength
+    # The strength a person chose, by the rule of the list of models: one training has one value on every page.
+    if run["kind"] in ("quick", "automatic"):
+        parent = job if search else jobs.get(job.get("searchId"))
+        run["speed"] = recorded_strength(job, parent, model_id)
     if run["state"] == "done" and model_id and jobs.get(model_id, {}).get("deletedAt"):
         run.update(modelId=None, deletedModelId=model_id)
     return run

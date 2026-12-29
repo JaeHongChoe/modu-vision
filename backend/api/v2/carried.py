@@ -48,7 +48,7 @@ from PIL import Image
 
 from backend.kept_line_photos import is_kept_soon, kept_picture, which_kept
 from . import record_wait
-from . import approval_revision, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, verdicts
+from . import approval_revision, decision_reasons, decision_records, doubted_values, history_entries, inspection_evidence, line_stops, live_copies, opinions, pass_invariant, pass_releases, photo_history, read_form, record_recovery, review_claims, store, verdicts
 from .errors import ApiV2Error, record_in_use
 from .verdicts import DELETED_REJECT
 
@@ -59,7 +59,7 @@ from .verdicts import DELETED_REJECT
 VERSION = 9
 SOURCE_CHANGED = "source_decision_changed"
 CONFLICT = "conflicting_decisions"
-SOURCE_WAITING = "source_decision_waiting"   # the decision to repeat still waits for its second person
+SOURCE_WAITING = decision_reasons.SOURCE_WAITING
 UNVERIFIED = "unverified_source"   # a line pass of an earlier version whose original cannot be identified
 # A line request that named a part and repeated a person's decision on the same picture (an earlier version kept
 # such answers; ``line_inference.SAME_PHOTO_OTHER_PART``): on the line a verdict is never given to another part.
@@ -665,7 +665,7 @@ def _disputed_there(record):
     reasons = record.get("reasons")
     return (record.get("verdict") == "재검" and not record.get("decisionSourceRun") and not record.get("sorting")
             and isinstance(reasons, list) and reasons[:1] == ["changed_evidence"]
-            and (len(reasons) == 1 or reasons[1] in (verdicts.REGION_DEFECT, verdicts.SETTLEMENT_OPEN)))
+            and (len(reasons) == 1 or reasons[1] in (verdicts.DISPUTED, verdicts.REGION_DEFECT, verdicts.SETTLEMENT_OPEN)))
 
 
 def _write_words(db, run, rows):
@@ -2038,7 +2038,7 @@ def end_carried_passes(project, deleted=()):
     return list(dict.fromkeys(stricter))
 
 
-def follows(project, run, ledger, *, waits=()):
+def follows(project, run, ledger, *, waits=(), opened=None):
     """Does the ledger follow this inspection (``sync``)? None: its change mark is the one the ledger noted. Otherwise
     ``record_recovery.UNAVAILABLE``: the file cannot be read, or ``BEHIND``: one of the two is an older copy. The start's
     comparison is asked for then (``ready``), which reads the inspections again whose marks differ.
@@ -2058,7 +2058,12 @@ def follows(project, run, ledger, *, waits=()):
         if wait:
             time.sleep(wait)
         try:
-            if own:
+            if opened is not None and opened.in_transaction and not own:
+                # A report reads this inspection in one snapshot. A pending commit cannot
+                # change it, but can prevent a second connection from taking the same lock.
+                marks = _own_marks(opened)
+                accepted = marks[:1] if marks else ()
+            elif own:
                 marks = _own_marks(ledger)
                 accepted = marks[:2] if marks and ledger.in_transaction else marks[:1] if marks else ()
             else:
@@ -2069,6 +2074,7 @@ def follows(project, run, ledger, *, waits=()):
                 accepted = marks[:1] if marks else ()
         except sqlite3.OperationalError as exc:
             if record_wait.busy(exc):
+                record_wait.later(path)
                 return record_recovery.UNAVAILABLE
             unstarted.inspection_unreadable(project, run, exc)
             return record_recovery.UNAVAILABLE
@@ -2089,6 +2095,18 @@ def follows(project, run, ledger, *, waits=()):
                 _inspection_only.add(_key(project))
             _built.discard(_key(project))
     return record_recovery.BEHIND
+
+
+def unreadable_row(project, body):
+    """A record that nobody can read was met. The comparison sets it aside and writes it again from its inspection, so it is
+    owed now and not only at the next start. Once for each text: one can stay (``record_recovery.set_aside``)."""
+    met = ("row", hashlib.sha256(str(body).encode(errors="backslashreplace")).hexdigest())
+    with _guard:
+        asked = _key(project) in _built and met not in _behind.setdefault(_key(project), set())
+        if asked:
+            _behind[_key(project)].add(met)
+    if asked:
+        ask_again(store.v2_dir(project), "text")
 
 
 def _own_marks(db):
@@ -2339,7 +2357,7 @@ def _pending(directory, run):
     try:
         # Read-only and without the ledger's schema: this is asked before every read of an inspection.
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=record_wait.seconds(directory, 15))) as db:
-            if not db.execute("select 1 from sqlite_master where name='carry_pending'").fetchone():
+            if not record_wait.first(db, "select 1 from sqlite_master where name='carry_pending'").fetchone():
                 return []
             return [row[0] for row in db.execute("select pid from carry_pending where run=?", (run,))]
     except sqlite3.Error:
@@ -2744,6 +2762,9 @@ def ensure(project, *, stop=None, announce=False):
                 # Before anything reads the ledger: a row that cannot be read is kept apart, and a re-check stands there.
                 if record_recovery.set_aside(store.v2_dir(project), decision_records.FILE, inspection.home(project), project.get("id")):
                     _unindexed.clear()   # the indexes over the ledger can be made now
+                    record_recovery.forget_text(store.v2_dir(project))   # the same damage can come back, from a copy
+                    with _guard:
+                        _behind[key] = {met for met in _behind.get(key, ()) if met[0] != "row"}
                 record_recovery.no_text(store.v2_dir(project))   # what was met until here was looked at
                 drift_watch.number(store.v2_dir(project))   # before a request can need the numbers of the records
                 # No pass is carried: what an earlier version carried becomes a re-check before anything is
@@ -2995,7 +3016,8 @@ def _not_entered(db, state):
             row = db.execute("select body from mes.decisions where id=?", (f"{run}-{pid}",)).fetchone()
             record = record_recovery.readable(row[0]) if row else None
             try:
-                if record is not None and opinions.not_entered(record, state):
+                # (A record of before 2026-12-14 does not say that its inspection only sorts: its file does, once it is open.)
+                if record is not None and opinions.not_entered(dict(record, sorting=True), state):
                     found.add(run)
                     break
             except decision_records.ODD:
@@ -3024,7 +3046,8 @@ def enter_differences(db, run, state, pids):
         history = photo_history.History(db, pid, row, details, photo_recipe(db, spec, pid))
         out = history.derive()
         rejected = not out["needsReview"] and (out["decision"] or checked_result(row, details or {}).get("verdict")) == "NG"
-        for _, said in opinions.to_enter(history.events, run, pid, state, spec.get("trial"), rejected=rejected):
+        for _, said in opinions.to_enter(history.events, run, pid, state, spec.get("trial"), rejected=rejected,
+                                         sorting=spec.get("mode") == "sorting"):
             history.keep_frozen()
             previous = db.execute("select decision from main.photos where id=?", (pid,)).fetchone()[0]
             history.append(history.rows[-1][0] + 1, "decision", previous or said["verdict"], None, said["actor"], said["at"],

@@ -144,7 +144,9 @@ function GenericDataScreen() {
     folderMode:
       project.data?.task === 'anomaly'
         ? 'anomaly'
-        : dataset.data?.kind === 'classification' ? 'labels' : 'flat',
+        : dataset.data?.kind === 'classification'
+          ? 'labels'
+          : 'flat',
     labelName: (id) =>
       dataset.data?.kind === 'classification'
         ? (dataset.data.labels.find((label) => label.id === id)?.name ?? id)
@@ -369,10 +371,11 @@ function GenericDataScreen() {
       ? { ...org.dataset, inputIssues: ds.inputIssues }
       : (org.dataset ?? ds);
   const organizing = org.available && !empty;
-  // 박스·마스크 편집기는 사진 칸이 남은 화면 높이를 채운다. 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로,
-  // 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다. 조건이 있으면 늘 보인다.
-  const folding = organizing && (ds?.kind === 'detection' || ds?.kind === 'segmentation');
-  const finding = !folding || findOpen || org.active || Boolean(org.typed);
+  // 자료 정리 막대를 늘 펴 두면 사진이 화면 아래로 밀리므로, 조건이 없을 때는 머리글의 `사진 찾기` 단추 뒤에 접어 둔다.
+  // 조건이 있으면 늘 보인다.
+  const filtered = org.active || Boolean(org.typed);
+  if (filtered && !findOpen) setFindOpen(true);
+  const finding = findOpen || filtered;
   const labelFilesHint =
     task === 'location' ? ED.skippedLabels : task === 'segmentation' ? ED.skippedMasks : undefined;
   const importError = !uploader.choice && state.phase === 'error' && (
@@ -424,6 +427,18 @@ function GenericDataScreen() {
         onPick={pick}
         onImport={prepare}
         onReadError={() => setPickError(U.unreadableFolder)}
+        evaluation={
+          !ds.inputIssues &&
+          training.operate &&
+          !training.active &&
+          (task === 'anomaly' ||
+            (task === 'goodbad' &&
+              (project.data.normalLabel || project.data.legacyNormalLabels))) && (
+            <div className="photo-evaluation">
+              <PhotoEvaluationNote projectId={projectId} dataset={ds} />
+            </div>
+          )
+        }
       />
     );
   else if (shown.kind === 'segmentation')
@@ -493,6 +508,16 @@ function GenericDataScreen() {
     normal,
   );
   const needsLabels = showBoard && !ds.anomaly && labels.length < 2 && caps.emptyLabels;
+  // 사진이 있으면 화면을 설명하지 않는다. 비어 있거나 이름표가 모자랄 때만 할 일을 말한다.
+  const lead = empty
+    ? task === 'anomaly'
+      ? A.lead
+      : task === 'segmentation'
+        ? S.lead
+        : task === 'location'
+          ? M.leadLocation
+          : M.leadClassify
+    : needsLabels && (labels.length ? M.leadSecondLabel : M.leadFirstLabel);
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
@@ -516,7 +541,7 @@ function GenericDataScreen() {
             <div ref={setFileSlot} className="editor-file-slot" role="status" />
           )}
           <ThumbSizeControl hidden={!showBoard} />
-          {folding && (
+          {organizing && (
             <Button
               className="title-find"
               size="sm"
@@ -539,37 +564,7 @@ function GenericDataScreen() {
         {!openingBoard && !ds.inputIssues && goodOnly && (
           <GoodOnlyLead confirmed={experiment === 'available'} />
         )}
-        {!openingBoard && !ds.inputIssues && !goodOnly && (
-          <p className="lead">
-            {task === 'anomaly'
-              ? A.lead
-              : task === 'segmentation'
-                ? S.lead
-                : task === 'location'
-                  ? M.leadLocation
-                  : empty
-                    ? M.leadClassify
-                    : needsLabels
-                      ? labels.length
-                        ? M.leadSecondLabel
-                        : M.leadFirstLabel
-                      : training.active || !training.operate
-                        ? M.leadClassifyEdit
-                        : M.leadClassifyFilled}
-          </p>
-        )}
-        {!empty &&
-          !openingBoard &&
-          !ds.inputIssues &&
-          training.operate &&
-          !training.active &&
-          (task === 'anomaly' ||
-            (task === 'goodbad' &&
-              (project.data.normalLabel || project.data.legacyNormalLabels))) && (
-            <div className="photo-evaluation">
-              <PhotoEvaluationNote projectId={projectId} dataset={ds} />
-            </div>
-          )}
+        {!openingBoard && !ds.inputIssues && !goodOnly && lead && <p className="lead">{lead}</p>}
       </div>
       {ds.inputIssues && (
         <FormatNotice

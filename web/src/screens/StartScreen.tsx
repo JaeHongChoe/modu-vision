@@ -1,7 +1,7 @@
 import { record } from '../messages.record';
 import { useRemovalSummary } from '../api/lifecycleHooks';
 import { FEW_PHOTOS } from '../domain/resultOutcome';
-import { readingHolds, removalWarning } from '../messages.lifecycle';
+import { projectRemovalWork, readingHolds, removalWarning } from '../messages.lifecycle';
 import { InspectionHistoryWarning } from './inspection/InspectionHistoryWarning';
 import { calibration } from '../messages.calibration';
 import { operatePath } from './operation/paths';
@@ -1030,6 +1030,7 @@ function ResumeBlock({
         body={
           `사진 ${preview.data?.photos}장과 학습 모델 ${preview.data?.models}개가 있습니다. ` +
           (preview.data?.excluded ? `제외한 사진 ${preview.data.excluded}장도 삭제됩니다. ` : '') +
+          projectRemovalWork(preview.data) +
           M.deleteBody +
           removalWarning(preview.data?.holds)
         }

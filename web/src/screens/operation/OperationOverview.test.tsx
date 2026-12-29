@@ -36,6 +36,7 @@ function render({
   trial = 0,
   inspected = 0,
   alert = false,
+  background = false,
   unreadable = [] as string[],
   unreadableLines = [] as string[],
 } = {}) {
@@ -56,6 +57,12 @@ function render({
     ...(limit ? { passCriterion: { minimumDefects: 30, rule: 'held' } } : {}),
     trainingHold,
     failedAlerts: [],
+    backgroundFailures: background
+      ? [
+          { step: '메일 통보 기록', since: DAY.start, cause: '기록 파일에 쓸 수 없습니다.' },
+          { step: '운영 변화 감지', since: DAY.now, cause: '저장 공간이 부족합니다.' },
+        ]
+      : [],
     storageIssues: alert ? ['backup_failed'] : [],
     lineKeys: [],
     watches: [],
@@ -96,6 +103,15 @@ function render({
 }
 
 describe('운영 현황', () => {
+  it('실패한 작업 두 건을 한 알림에 모으고 다시 성공하면 알리지 않는다', () => {
+    const html = render({ background: true });
+    expect(html.split(M.backgroundFailures.title)).toHaveLength(2);
+    expect(html).toContain('메일 통보 기록');
+    expect(html).toContain('운영 변화 감지');
+    expect(html).toContain('기록 파일에 쓸 수 없습니다.');
+    expect(render()).not.toContain(M.backgroundFailures.title);
+  });
+
   it.each([
     ['normal_label_changed', '현재 양품 이름표를 양품으로 배우지 못했습니다'],
     ['no_field_gate', '이 운영 모델에는 학습할 때 정한 합격 기준이 없습니다'],

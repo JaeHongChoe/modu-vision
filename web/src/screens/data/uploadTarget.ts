@@ -14,7 +14,10 @@ const identity = (f: File) => JSON.stringify([f.name, f.size, f.lastModified, re
 export function sameDrop(a: File[], b: File[]) {
   if (a.length !== b.length) return false;
   const old = a.map(identity).sort();
-  return b.map(identity).sort().every((v, i) => v === old[i]);
+  return b
+    .map(identity)
+    .sort()
+    .every((v, i) => v === old[i]);
 }
 
 function plan(drop: Drop) {
@@ -36,7 +39,8 @@ export function sameTarget(a: Drop, b: Drop) {
     a.expectedNormalLabel === b.expectedNormalLabel &&
     (a.unlabeledPaths?.size ?? 0) === (b.unlabeledPaths?.size ?? 0) &&
     [...(a.unlabeledPaths ?? [])].every((path) => b.unlabeledPaths?.has(path)) &&
-    ((!a.loneFolderLabels && !b.loneFolderLabels) || plan(a).loneFolder?.asLabel === plan(b).loneFolder?.asLabel)
+    ((!a.loneFolderLabels && !b.loneFolderLabels) ||
+      plan(a).loneFolder?.asLabel === plan(b).loneFolder?.asLabel)
   );
 }
 
@@ -44,7 +48,11 @@ const folder = (path: string) => (path.includes('/') ? path.split('/')[0] : unde
 
 function target(drop: Drop) {
   if (drop.labelName) return M.toLabel(drop.labelName);
-  const labels = new Set(plan(drop).batches.flat().map((f) => folder(f.path)));
+  const labels = new Set(
+    plan(drop)
+      .batches.flat()
+      .map((f) => folder(f.path)),
+  );
   if (labels.size > 1) return M.byFolder;
   const [name] = labels;
   return name ? M.toLabel(name) : M.withoutLabel;
@@ -64,9 +72,12 @@ export function changeOfDrop(before: Drop, next: Drop, paths: string[], added: n
   if (added > paths.length) saved.set(old, (saved.get(old) ?? 0) + added - paths.length);
   const omit = new Map<string, number>();
   const same = sameDrop(before.files ?? [], next.files ?? []);
-  const reason = before.labelId !== next.labelId || before.labelName !== next.labelName
-    ? M.changedLabel
-    : same ? M.changedSettings : M.changedFiles;
+  const reason =
+    before.labelId !== next.labelId || before.labelName !== next.labelName
+      ? M.changedLabel
+      : same
+        ? M.changedSettings
+        : M.changedFiles;
   if (paths.length && same) {
     for (const f of plan(before).batches.flat()) {
       const n = counts.get(f.path) ?? 0;
@@ -85,14 +96,29 @@ export function changeOfDrop(before: Drop, next: Drop, paths: string[], added: n
   });
   let updated: Drop = { ...next, files };
   // 접수한 사진을 빼고 나면 상위 폴더가 하나만 남을 수 있다. 원래 드롭 전체에서 고른 이름표를 지킨다.
-  if (files && files.length !== next.files?.length && next.folderMode === 'labels' && !next.labelId) {
+  if (
+    files &&
+    files.length !== next.files?.length &&
+    next.folderMode === 'labels' &&
+    !next.labelId
+  ) {
     const keep = new Set(files);
     updated = {
       ...next,
-      files: plan(next).batches.flat().filter((f) => keep.has(f.file)).map(pinPath),
+      files: plan(next)
+        .batches.flat()
+        .filter((f) => keep.has(f.file))
+        .map(pinPath),
       loneFolderLabels: undefined,
       unlabeledPaths: undefined,
     };
   }
-  return { old, reason, destination: target(updated), saved: [...saved], next: updated, photos: plan(updated).photos };
+  return {
+    old,
+    reason,
+    destination: target(updated),
+    saved: [...saved],
+    next: updated,
+    photos: plan(updated).photos,
+  };
 }

@@ -104,7 +104,7 @@ def held_names(case):
 
 def is_held(case, name="part.png"):
     assert held(case) == dict(count=1, reason="restored_pass_held", message=SENTENCE,
-                              items=[dict(decisionId=case.id, name=name, line=False)])
+                              items=[dict(decisionId=case.id, name=name, line=False, run=run_id(case.run), photoId=int(case.id.rsplit("-", 1)[1]))])
 
 
 def since(case, before):
@@ -877,7 +877,7 @@ def test_a_sorting_result_that_waited_and_reads_as_another_class_waits_for_a_per
     assert case.receiver.sent[-1]["noticeRevision"] > (time.time() + 86400) * 1000, "it is told as new"
 
 
-def test_the_list_names_twenty_and_counts_the_others_and_says_who_is_told(two_projects, tmp_path):  # noqa: F811
+def test_the_list_names_twenty_oldest_and_counts_the_others_and_says_who_is_told(two_projects, tmp_path):  # noqa: F811
     source, pid, _, _ = two_projects
     team_restore.backup(source, tmp_path / "backup.tar.gz")
     team_restore.restore(tmp_path / "restored", tmp_path / "backup.tar.gz")
@@ -889,7 +889,7 @@ def test_the_list_names_twenty_and_counts_the_others_and_says_who_is_told(two_pr
             assert restored_passes.hold(db, f"part-{number:02d}")
         assert not restored_passes.hold(db, "made-later")
         shown = restored_passes.listed(db)
-        assert shown["count"] == 23 and [item["name"] for item in shown["items"]] == [f"{n}.png" for n in range(22, 2, -1)]
+        assert shown["count"] == 23 and [item["name"] for item in shown["items"]] == [f"{n}.png" for n in range(20)]
         assert shown["message"] == restored_passes.MESSAGE.format(23)
         db.execute("delete from mes.hook")   # the notices of the project were ended: nobody is told, and the passes wait still
         assert restored_passes.listed(db) == dict(shown, message=restored_passes.WITHOUT_ADDRESS.format(23))
@@ -1001,3 +1001,28 @@ def test_a_line_pass_waiting_after_restore_is_listed_and_can_be_rejected(two_pro
         assert api.put(path, json={"revision": 0, "verdict": "OK"}).status_code == 422
         api.put(path, json={"revision": 0, "verdict": "NG"}).raise_for_status()
         assert not api.get(base + "/review?kind=line").json()["items"]
+
+
+def test_a_held_photo_needs_its_inspection_and_its_photo(case):
+    passed_by_a_person(case)
+    announced(case)
+    backed_up(case)
+    rejected_since(case)
+    restored(case)
+    percent(case.api, case.base, 100)
+    drain(case)
+    percent(case.api, case.base, 0)
+    drain(case)
+    is_held(case)
+    run = run_id(case.run)
+    item = {}
+    targets = {run: {1: item, 2: {}}}
+    restored_passes.link_photos(case.project, {run: {"deletedAt": "gone"}}, targets)
+    assert not item
+    restored_passes.link_photos(case.project, {}, targets)
+    assert item == dict(run=run, photoId=1)
+    assert not targets[run][2]
+    (inspection.home(case.project) / run / "1").unlink()
+    item.clear()
+    restored_passes.link_photos(case.project, {}, targets)
+    assert not item

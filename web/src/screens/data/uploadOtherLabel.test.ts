@@ -43,11 +43,11 @@ vi.mock('../../api', async (load) => ({
 }));
 
 import { ApiError } from '../../api';
-import { useUpload } from './useUpload';
+import { useUpload as hook } from './useUpload';
 
 const render = () => {
   h.at = 0;
-  return useUpload('p');
+  return hook('p');
 };
 const settled = () => new Promise((done) => setTimeout(done));
 const photos = ['a.png', 'b.png'].map(

@@ -388,7 +388,9 @@ export function TrainingHistory({
                 <th scope="col">{S.history.time}</th>
                 <th scope="col">{S.history.kind}</th>
                 <th scope="col">{S.history.result}</th>
-                <th scope="col">{S.history.duration}</th>
+                <th scope="col" className="num">
+                  {S.history.duration}
+                </th>
                 <th scope="col">{S.history.who}</th>
               </tr>
             </thead>
@@ -396,9 +398,12 @@ export function TrainingHistory({
               {runs.map((run) => (
                 <Fragment key={run.id}>
                   <tr>
-                    <td className="num">{formatDateTime(run.createdAt) ?? S.history.unknown}</td>
+                    <td>{formatDateTime(run.createdAt) ?? S.history.unknown}</td>
                     <td>
                       {S.history.kinds[run.kind]}
+                      {run.speed && training.speedWord[run.speed] && (
+                        <> · 학습 강도 {training.speedWord[run.speed]}</>
+                      )}
                       <div className="small muted">
                         {S.history.number(trainingRunNumber(run.id))}
                       </div>

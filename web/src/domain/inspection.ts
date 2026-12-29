@@ -3,6 +3,7 @@
  * - 처리하지 못한 사진은 합격이 아니라 재검(이유 code)으로 기록된다 (fail closed).
  * - 재검은 사람이 한 번 확정할 수 있다 (합격/불합격, 종류 분류에서는 모델 종류 하나).
  */
+import { inputState } from '../messages.inputState';
 import { formatShortId } from './format';
 import { modelNumber } from './modelNames';
 import { carryNotice, stoppedRun, watchHistory } from '../messages.inspect';
@@ -190,8 +191,15 @@ export const waitsToStore = (run: Pick<InspectionRun, 'state' | 'waitsForFile'>)
   run.state === 'running' && Boolean(run.waitsForFile);
 
 /** 검사의 상태를 한 마디로 (오늘, 검사 목록, 운영 현황) */
-export const runStateText = (run: Pick<InspectionRun, 'state' | 'waitsForFile'>): string =>
-  waitsToStore(run) ? M.waitingState : M.state[run.state];
+export const runStateText = (
+  run: Pick<InspectionRun, 'state' | 'waitsForFile' | 'watch'>,
+  silent = false,
+): string => {
+  if (waitsToStore(run)) return M.waitingState;
+  if (run.watch && run.state === 'running')
+    return silent ? inputState.silent : inputState.receiving;
+  return M.state[run.state];
+};
 
 /** 열려 있는 재검 중 현장 검사가 먼저다. 같은 용도 안에서는 최근 접수한 검사부터 연다. */
 export function reviewQueue(runs: readonly InspectionRun[]) {
@@ -320,6 +328,14 @@ export function reviewRunStatus(run: InspectionRun) {
   return text ? { warning: true, text } : null;
 }
 
+/** 마친 검사의 사진이 모두 같은 판정이다 (재검도 처리하지 못한 사진도 없다). 종류 분류에는 쓰지 않는다. */
+export function sameVerdict(run: InspectionRun): 'OK' | 'NG' | null {
+  if (run.mode !== 'inspection' || run.watch || !run.total || run.reviewCount) return null;
+  const headline = runHeadline(run);
+  if (headline !== 'done' && headline !== 'secondCheck') return null;
+  return (['OK', 'NG'] as const).find((v) => run.counts[v] === run.total) ?? null;
+}
+
 /** 사람이 봐야 하는 사진 수: 확정하지 않은 재검과 처리하지 못한 사진 */
 export const attentionCount = (run: InspectionRun): number =>
   run.reviewCount + unprocessedCount(run);
@@ -345,6 +361,21 @@ export function reviewReason({
   if (reason && Object.hasOwn(M.reasons, reason)) return M.reasons[reason];
   if (reason && reasonCode === reason && reasonMessage?.trim()) return reasonMessage;
   return M.reasonUnknown;
+}
+
+/**
+ * 확인 대기 사진에 가장 많은 사유. 두 장 이상 같을 때만 표 위에 한 번 쓰고 행에서는 뺀다.
+ * 표본 확인 사진은 사유를 보이지 않으므로 세지 않는다. 장수는 말하지 않는다 (읽은 행만 안다).
+ */
+export function commonReason(rows: readonly InspectionRow[]): string | null {
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    if (!isPending(row) || row.needsReview || isAuditSample(row) || !row.reason) continue;
+    const text = reviewReason(row);
+    if (text) seen.set(text, (seen.get(text) ?? 0) + 1);
+  }
+  const [top] = [...seen].sort((a, b) => b[1] - a[1]);
+  return top && top[1] > 1 ? top[0] : null;
 }
 
 /** 행이 이 사람의 재검 대기인가: 사람이 아직 확정하지 않았거나, 이 사람의 불합격이 다른 사람의 합격을 보류하고 있다. */
@@ -380,6 +411,8 @@ export const availableReview = (
 export function secondCheckText(
   check: NonNullable<InspectionRow['secondCheck']>,
   basis?: InspectionRow['secondOpinionBasis'],
+  /** 동의한 사람 (담당자와 관리자에게만 온다) */
+  who?: string | null,
 ) {
   const text = {
     pending: M.secondCheckPending,
@@ -387,7 +420,9 @@ export function secondCheckText(
     disagreed: M.secondCheckDifference,
     unmatched: M.secondCheckUnmatched,
   }[check];
-  return basis ? `${text} · ${M.secondOpinionBasis[basis]}` : text;
+  return [text, check === 'agreed' && who, basis && M.secondOpinionBasis[basis]]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /**
@@ -423,10 +458,17 @@ export const undoneToRecheck = (row: InspectionRow): boolean =>
 export const isWaitingPass = (row: InspectionRow): boolean =>
   row.decision === 'REVIEW' && row.recordedVerdict === 'OK' && row.secondCheck === 'pending';
 
+/**
+ * 사람들의 의견이 갈려 재검인 사진. 누가 어디에서 다른 의견을 기록했는지, 두 사람 확인을 켰는지와 관계없다.
+ * 서버는 모든 사람에게 returnedFor로 알리고, 목록의 이전 표시(returnedForDisagreement)는 판정하는 사람에게만 준다.
+ */
+export const opinionsDiffer = (row: InspectionRow): boolean =>
+  row.returnedForDisagreement === true || row.returnedFor === 'opinions_differ';
+
 /** 지금 재검토를 요청한 이유만 사용한다. 처음 재검 사유나 이전 판정의 유무로 추정하지 않는다. */
 export function recheckReason(row: InspectionRow): string | null {
   const reasons = carryNotice.recheckReason;
-  if (row.returnedForDisagreement) return reasons.disagreement;
+  if (opinionsDiffer(row)) return reasons.opinions_differ;
   // 합격이 지금 재검인 이유는 당시 판정 옆에(RecordedVerdict), 두 사람 확인 대기는 판정 상태에 적는다.
   if (row.handoutStop || row.reasonCode === 'second_check_pending') return null;
   if (
@@ -461,8 +503,8 @@ export function previousDecisionLine(
   kind: 'row' | 'body',
   sorting: boolean,
 ): string | null {
-  // 처음 검사한 사진도 두 사람 확인에서 의견이 갈리면 재검으로 돌아온다.
-  if (row.returnedForDisagreement)
+  // 처음 검사한 사진도 의견이 갈리면 재검으로 돌아온다.
+  if (opinionsDiffer(row))
     return kind === 'row' ? M.decisionReturned : carryNotice.bodyDisagreement;
   const N = carryNotice;
   if (undoneToRecheck(row)) return N.rowUndoneRecheck;
@@ -497,23 +539,36 @@ export function previousDecisionLine(
 }
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
-export function decisionStatus(row: InspectionRow, by: string | null, sorting = false): string {
+export function decisionStatus(
+  row: InspectionRow,
+  by: string | null,
+  sorting = false,
+  second: string | null = null,
+): string {
   if (row.handled) return M.handledStatus;
   const who = by && row.viaAssistant ? M.viaAssistant(by) : by;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);
   if (said !== null) {
+    // 두 번째 사람을 기다리는 합격은 아직 확정이 아니다. 첫 사람의 말과 지금 상태를 나누어 적는다 (S6).
+    if (row.decision === 'REVIEW' && row.secondCheck && row.secondCheck !== 'agreed') {
+      const waits =
+        row.secondCheck === 'pending' ? M.secondCheckWaits : secondCheckText(row.secondCheck);
+      const firstWord = M.firstSaid(decisionWord(said), who);
+      return row.partCheck
+        ? `${firstWord} · ${M.decisionPart} · ${waits}`
+        : `${firstWord} · ${waits}`;
+    }
     const first =
       sorting && !row.closureReason ? M.sorted(said, who) : M.decisionDone(decisionWord(said), who);
     // 화면에서 사진을 보고 확정한 판정과 구분한다.
     const basis = row.partCheck ? `${first} · ${M.decisionPart}` : first;
     if (!row.secondCheck) return basis;
-    const opinion = secondCheckText(row.secondCheck, row.secondOpinionBasis);
+    const opinion = secondCheckText(row.secondCheck, row.secondOpinionBasis, second);
     return opinion ? `${basis} · ${opinion}` : basis;
   }
-  if (row.verdict === 'REVIEW')
-    return row.returnedForDisagreement ? M.decisionReturned : M.decisionPending;
+  if (row.verdict === 'REVIEW') return opinionsDiffer(row) ? M.decisionReturned : M.decisionPending;
   if (row.verdict) return M.decisionAutomatic[row.verdict];
   return row.prediction ? M.decisionSorted : M.decisionWaiting;
 }

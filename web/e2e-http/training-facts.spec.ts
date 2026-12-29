@@ -119,6 +119,9 @@ for (const labels of [
     await page.goto(`/p/${id}/train`);
     const start = page.getByRole('button', { name: '학습 시작', exact: true });
     await expect(start).toBeVisible();
+    // 안내는 접혀 있고, 부족한 것은 단추 위의 줄이 먼저 말한다
+    await expect(page.locator('.recap')).toContainText(facts ? '사전 학습 파일' : '40장 이상 권장');
+    await page.getByText('학습 방식과 안내').click();
     const scratch = page.getByTestId('scratch-note');
     const few = page.locator('.warn', { hasText: weak.fewPhotos.title });
     if (facts) {
@@ -127,7 +130,7 @@ for (const labels of [
       await expect(scratch).toContainText(rounds.scratch.result);
       await expect(scratch).toContainText(rounds.scratch.strength(facts.rounds));
       await expect(few).toHaveCount(0);
-      await expect(page.getByText('학습 방식')).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toHaveCount(0);
       await atBothSizes(page, `start-${labels.length}-nothing`, scratch);
     } else {
       // 장수가 같으면 어느 이름표를 들어도 맞다.
@@ -135,7 +138,7 @@ for (const labels of [
       expect(labels.filter((l) => said?.includes(weak.fewPhotos.body(l, 24)))).toHaveLength(1);
       await expect(scratch).toHaveCount(0);
       // 이 서버에는 다른 후보의 파일이 없어 모델은 하나다. 강도 대신 까닭을 말한다 (R283).
-      await expect(page.getByText('학습 방식')).toHaveCount(0);
+      await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toHaveCount(0);
       await expect(page.getByText(sbStart.defaultStrength('보통'))).toBeVisible();
       await atBothSizes(page, `start-${labels.length}-few`, few);
     }

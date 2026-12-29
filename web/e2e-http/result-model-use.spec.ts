@@ -46,29 +46,41 @@ for (const [width, height] of [
         );
         const warning = dialog.locator('.dd-verdict');
         await expect(warning).toContainText(use.sentence);
-        expect((await warning.innerText()).match(/지정하려면 사유를 적으십시오\./g)).toHaveLength(
-          1,
-        );
-        await expect(dialog.getByRole('textbox', { name: '지정 사유 (필수)' })).toBeVisible();
-        await expect(dialog.getByRole('button', { name: '운영 모델로 지정' })).toBeDisabled();
+        await expect(dialog).not.toContainText('지정하려면 사유를 적으십시오');
+        // 사유만으로는 지정되지 않는다: 검사에 쓰지 말라는 모델임을 확인한 표시가 함께 있어야 한다
+        const confirm = dialog.getByRole('button', { name: '운영 모델로 지정', exact: true });
+        await expect(confirm).toBeDisabled();
+        await dialog.getByRole('textbox', { name: '지정 사유 (필수)' }).fill('시험 운영');
+        await expect(confirm).toBeDisabled();
+        await dialog
+          .getByRole('checkbox', { name: '검사에 쓰지 말라는 모델임을 확인했습니다' })
+          .check();
+        await expect(confirm).toBeEnabled();
       }
       await capture('dialog');
       await page.goto(`/p/${id}/result`);
       const strip = page.getByTestId('decision-strip');
       await expect(strip.locator('[data-verdict]')).toHaveAttribute('data-model-use', code);
-      if (code !== 'usable') await expect(strip).toContainText(use.sentence);
+      // 놓친 불량은 화면 어디에서나 서버의 한 수이고, 표의 줄은 그 분모와 맞는다
+      expect(use.missUpper95).not.toBeNull();
+      await expect(strip.getByTestId('miss-bound')).toContainText(`최대 ${use.missUpper95}%`);
+      const defects = await strip.locator('[data-row="defect"] td').allInnerTexts();
+      expect(defects.map((t) => Number.parseInt(t, 10)).reduce((a, b) => a + b)).toBe(use.defects);
+      expect(Number.parseInt(defects[0]!, 10)).toBe(use.missed);
       if (code === 'usable') {
-        await expect(strip).toContainText('28.4%');
-        await expect(page.locator('.score .num')).toContainText('28.4%');
         await page.evaluate(() => window.scrollTo(0, 0));
         await capture('score');
       }
       if (code === 'too_few') {
-        await expect(strip).toContainText('95% 범위');
-        await expect(strip).not.toContainText('약 500장');
+        await expect(strip).toContainText('사진이 적어 판단할 수 없습니다.');
+        await expect(page.locator('[data-figure="review"]')).toContainText('95% 범위');
+        await expect(page.locator('[data-figure="review"]')).not.toContainText('약 500장');
         await expect(page.getByTestId('pass-progress-line')).not.toContainText('약 500장');
       }
-      if (code === 'not_usable') await expect(strip).toContainText('양품을 가리지 못합니다');
+      if (code === 'not_usable')
+        await expect(page.locator('[data-figure="review"]')).toContainText(
+          '양품을 가리지 못합니다',
+        );
       if (code === 'not_usable') {
         await expect(page.getByText(/사진을 모두 잘못 분류했습니다/)).toHaveCount(1);
         await expect(page.getByRole('button', { name: '이름표 바꾸기' })).toHaveCount(0);
@@ -83,7 +95,8 @@ for (const [width, height] of [
       ).toBeOK();
       await page.reload();
       const bar = page.locator('.usebar');
-      await expect(bar).toContainText('현재 운영 모델입니다.');
+      const badge = page.locator('.result-title .pill');
+      await expect(badge).toHaveText(code === 'not_usable' ? '운영 중 · 교체 필요' : '운영 중');
       await expect(strip).not.toContainText('지정하려면 사유');
       const primary = bar.locator('button.primary:visible');
       await expect(primary).toHaveText(

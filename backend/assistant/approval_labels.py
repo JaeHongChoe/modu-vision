@@ -17,6 +17,7 @@ FIELDS = {
     "expectedCount": "확인한 보관 개수",
     "expectedError": "확인한 오류 번호",
     "expectedStop": "확인한 중지 번호",
+    "expectedDecision": "확인한 영역의 기존 답",
     "folderMark": "확인한 등록 폴더", "copyToMark": "확인한 복사 폴더 등록 정보",
     "expectedDirectory": "확인한 복사 폴더",
     "expectedExcluded": "확인한 제외 사진 수",
@@ -41,7 +42,7 @@ FIELDS = {
     "expectedNormalLabel": "기존 양품 이름표",
     "revisions": "선택한 사진별 수정 번호",
     "project_id": "프로젝트 번호", "photo_id": "사진 번호", "photoId": "사진 번호", "model_id": "모델 번호",
-    "modelId": "모델 번호", "job_id": "작업 번호", "jobId": "작업 번호", "snapshot_id": "스냅샷 번호",
+    "modelId": "모델 번호", "job_id": "작업 번호", "jobId": "작업 번호", "snapshot_id": "저장한 시점 번호",
     "decision_id": "결정 번호", "decisionId": "결정 번호", "decisionIds": "결정 번호", "kid": "라인 키 번호",
     "jid": "작업 번호", "pid": "사진 순번", "index": "영역 순번", "id": "번호", "name": "이름",
     "photos": "사진", "revision": "사진 수정 번호", "proposal": "제안", "kind": "제안 종류", "note": "메모", "partChecked": "부품 직접 확인", "action": "처리 방법", "reason": "사유", "reasons": "사유", "item": "대상 항목",
@@ -51,7 +52,7 @@ FIELDS = {
     "userId": "사용자 번호", "losingAccess": "접근 권한을 잃는 사람", "mode": "방식", "url": "받는 주소",
     "allowedGpuIndices": "허용할 GPU 번호", "maxConcurrentJobs": "동시 작업 수", "keepRecentModels": "최근 모델 보관 수",
     "fieldSettings": "현장 설정", "fieldAuditPercent": "표본 확인 비율", "fieldPendingHours": "표본 확인 기한",
-    "goodOnlyStartingMode": "불량 검증 전 처리", "secondCheckPercent": "두 사람 확인 비율",
+    "goodOnlyStartingMode": "불량 검증 전 처리", "secondCheckPercent": "두 사람 확인",
     "secondCheckBlind": "첫 확인자의 이름과 의견 표시 안 함", "partCheckAllowed": "부품 직접 확인 합격", "visibleMs": "사진 표시 시간",
     "reviewRate": "재검률", "passToFailRate": "합격에서 불합격으로 바뀐 비율",
     "inputRelativeChange": "입력 변화율", "publication": "사진 도착 확인 방법", "quietSeconds": "쓰기 완료 대기 시간",
@@ -68,7 +69,7 @@ FIELDS = {
     "selection": "선택 범위", "filter": "검색 조건", "selectionRevision": "선택 번호", "prepareUndo": "되돌리기 준비",
     "undoRevision": "되돌릴 묶음 번호", "q": "검색어", "batch": "가져온 묶음", "labelState": "이름표 상태",
     "reviewer": "검토자", "checker": "확인자", "leftOut": "독립 시험 불량으로 세지 않은 사진의 모델 번호", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
-    "snapshot": "스냅샷", "snapshotScope": "스냅샷 비교 범위", "missing": "없는 정보", "untagged": "태그 없음",
+    "snapshot": "저장한 시점", "snapshotScope": "저장한 시점 비교 범위", "missing": "없는 정보", "untagged": "태그 없음",
     "tags": "태그", "addTags": "더할 태그", "removeTags": "지울 태그", "lot": "LOT", "camera": "카메라",
     "taken": "촬영 시각", "takenFrom": "촬영 시작", "takenTo": "촬영 종료", "addedFrom": "등록 시작", "addedTo": "등록 종료",
     "value": "값", "advanced": "세부 설정", "restoration": "사진 쌍 복원", "speed": "학습 방식",
@@ -116,7 +117,7 @@ CHOICES = {
     "rename": "이름 변경", "fast": "빠르게", "precise": "정밀하게", "standard": "기본", "strong": "강하게",
     "auto": "자동", "whole": "사진 전체", "tile": "타일", "none": "없음", "mixed": "혼합",
     "mobile": "모바일(한국어)", "server": "서버", "empty": "비어 있음", "attach": "연결", "skip": "건너뛰기",
-    "added": "추가됨", "changed": "변경됨", "infoChanged": "정보 변경", "in": "스냅샷에 포함",
+    "added": "추가됨", "changed": "변경됨", "infoChanged": "정보 변경", "in": "저장한 시점에 포함",
     "labeled": "이름표 있음", "unlabeled": "이름표 없음", "unreviewed": "확인 전", "reviewed": "확인 완료",
     "certain": "확실함", "ambiguous": "모호함", "syntheticOnly": "합성 사진만", "folders": "폴더",
     "hold_until_verified": "불량 검증 전까지 보류", "pass_while_unverified": "불량 검증 전 합격 허용",
@@ -159,7 +160,9 @@ def display(field, value, schema):
     if field in {"missRateTarget", "targetReviewShare", "reviewRate", "passToFailRate", "inputRelativeChange",
                  "roiFraction", "pasteFraction", "realFraction"}:
         return format((Decimal(str(value)) * 100).normalize(), "f") + "%"
-    unit = {"secondCheckPercent": "%", "fieldAuditPercent": "%", "fieldPendingHours": "시간",
+    if field == "secondCheckPercent":
+        return "켜짐" if value else "꺼짐"   # a switch: the number is how it is stored
+    unit = {"fieldAuditPercent": "%", "fieldPendingHours": "시간",
             "expectedIntervalSeconds": "초", "quietSeconds": "초", "activeMs": "ms", "visibleMs": "ms"}.get(field, "")
     number = str(int(value)) if type(value) is float and value.is_integer() else str(value)
     return number + unit

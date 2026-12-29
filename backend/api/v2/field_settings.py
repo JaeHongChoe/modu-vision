@@ -16,6 +16,8 @@ class FieldSettings(BaseModel):
 
 class FieldSettingsChange(FieldSettings):
     expected: FieldSettings | None = None
+    # Why the values change, as the page asks it of whoever lowers the share of samples. Kept with the change.
+    reason: str | None = Field(default=None, max_length=500)
 
 
 def snapshot(state) -> FieldSettings:
@@ -32,13 +34,13 @@ def apply(state, request: Request, body: FieldSettingsChange, project=None) -> F
     if body.expected is not None and body.expected != current:
         raise ApiV2Error(409, "field_settings_changed",
                          "다른 담당자가 기준을 변경했습니다. 화면을 새로 고친 뒤 변경할 값을 다시 입력하십시오.")
-    changes = body.model_dump(exclude_unset=True, exclude={"expected"})
+    changes = body.model_dump(exclude_unset=True, exclude={"expected", "reason"})
     if project is not None and changes.get("goodOnlyStartingMode") == "pass_while_unverified":
         from . import exception_policy
         if refused := exception_policy.refusal(project):
             raise ApiV2Error(409, refused[0], refused[1], details={"task": project["task"]})
     access.audit(state, request, "field_settings", previous={k: getattr(current, k) for k in changes},
-                 current=changes)
+                 current=changes, **({"reason": reason} if (reason := (body.reason or "").strip()) else {}))
     if "goodOnlyStartingMode" in changes and changes["goodOnlyStartingMode"] != current.goodOnlyStartingMode:
         from . import store
         from .designation import _actor

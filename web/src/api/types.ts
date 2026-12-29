@@ -1105,7 +1105,7 @@ export interface Api {
   readonly prelabel?: PrelabelApi;
   /** 이름표 교환·보관·보고서·현장 검사·문자 읽기·서버 상태. 서버가 제공할 때만 있다. */
   readonly site?: SiteApi;
-  /** 자료 정리: 이름 검색·태그·촬영 정보·스냅샷 (서버가 제공할 때만) */
+  /** 자료 정리: 이름 검색·태그·촬영 정보·저장한 시점 (서버가 제공할 때만) */
   readonly organize?: OrganizeApi;
   /** 가속 실행과 동등성 확인. 서버가 제공할 때만 있다. */
   readonly acceleration?: AccelerationApi;

@@ -40,6 +40,7 @@ function buttons(
           <ToastProvider>
             <ModelNote
               project={project}
+              part="actions"
               readiness={{
                 lead: '안내',
                 caution,
@@ -47,8 +48,8 @@ function buttons(
                 action: <button>{action}</button>,
                 secondary: null,
               }}
-              foldedActions={null}
             />
+            <ModelNote project={project} part="records" />
           </ToastProvider>
         </QueryClientProvider>
       </ApiProvider>
@@ -92,10 +93,10 @@ describe('결과 화면의 운영 준비 단추', () => {
       });
     },
   );
-  it('분류 모델의 검사 금지이면 개선만 보이고 지정은 접힘 안에 있다', () => {
+  it('분류 모델의 검사 금지이면 개선만 보인다. 지정은 운영의 모델 목록에서 한다', () => {
     expect(buttons({}, { action: '다시 학습', forbidden: true })).toEqual({
       outside: ['다시 학습'],
-      inside: ['운영 모델로 지정…'],
+      inside: [],
     });
   });
   it('지정 권한이 없거나 이미 지정했으면 지정 단추가 없다', () => {
@@ -107,7 +108,7 @@ describe('결과 화면의 운영 준비 단추', () => {
     const items = [model('new', '2026-12-22T00:00:00Z'), model('old', '2026-12-01T00:00:00Z')];
     expect(buttons({ activeModelId: 'old' }, { items })).toEqual({
       outside: ['운영 모델로 지정…'],
-      inside: ['폴더 검사 시작'],
+      inside: [],
     });
   });
 });

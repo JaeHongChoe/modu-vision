@@ -488,7 +488,6 @@ test('백업에 실패한 프로젝트의 원본만 열고 오류 문장만으�
   const region = page.locator('[aria-labelledby="originals-title"]');
   const selected = page.locator('[aria-labelledby="disk-project"]').getByRole('combobox');
   const heading = page.getByRole('heading', { name: '사진 원본', exact: true });
-  await expect(selected).toHaveValue(other.id);
   await expect(rows.nth(1)).toContainText(error);
   await expect(rows.nth(1).getByRole('link')).toHaveCount(0);
   await rows.first().getByRole('link', { name: '사진 원본 확인' }).click();

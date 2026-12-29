@@ -43,3 +43,45 @@ it('보류한 라인 판정에서 그 부품의 검토 화면을 연다', () => 
   expect(shown).toContain('href="/p/p/operate/inspect/line/part-9"');
   expect(shown).toContain('다시 판정');
 });
+
+it('보류한 사진 다섯 건만 먼저 보여 주고 나머지 열다섯 건은 한 번에 펼친다', () => {
+  const shown = renderToStaticMarkup(
+    <RestoredPasses
+      projectId="p"
+      held={{
+        count: 23,
+        reason: 'restored_pass_held',
+        message: '보류한 사진 23건',
+        items: Array.from({ length: 20 }, (_, i) => ({ decisionId: String(i + 1) })),
+      }}
+    />,
+  );
+  const [first = '', rest = ''] = shown.split('<details>');
+  expect(first.match(/<li>/g)).toHaveLength(5);
+  expect(first).toContain('판정 번호 5</li>');
+  expect(rest!.match(/<li>/g)).toHaveLength(15);
+  expect(rest).toContain('보류한 사진 15건 더 보기');
+  expect(rest).toContain('그 밖에 3건');
+});
+
+it('검사와 사진이 모두 확인된 보류 건만 그 검사로 연결한다', () => {
+  const shown = renderToStaticMarkup(
+    <MemoryRouter>
+      <RestoredPasses
+        projectId="p"
+        held={{
+          count: 3,
+          reason: 'restored_pass_held',
+          message: '보류한 사진 3건',
+          items: [
+            { decisionId: 'a-1', run: 'a', photoId: 1 },
+            { decisionId: 'b-2', run: 'b' },
+            { decisionId: 'c-3', photoId: 3 },
+          ],
+        }}
+      />
+    </MemoryRouter>,
+  );
+  expect(shown).toContain('href="/p/p/operate/inspect/a"');
+  expect(shown.match(/다시 판정/g)).toHaveLength(1);
+});

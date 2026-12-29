@@ -1,3 +1,4 @@
+import { PageHeading } from '../../components/PageHeading';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -133,13 +134,16 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
     <NamedModel.Provider value={modelId}>
       <div className={partial ? 'result-page is-partial' : 'result-page'}>
         <div className="result-context">
-          <div className="row result-model-line" role="note">
-            <b>{numberedModelTitle(item ?? { id: modelId })}</b>
+          <div className="row result-title" role="note">
+            <PageHeading>{numberedModelTitle(item ?? { id: modelId })}</PageHeading>
             {item?.speed && training.speedWord[item.speed] && (
               <span>학습 강도 {training.speedWord[item.speed]}</span>
             )}
             {active ? (
-              <OperatingPill stopped={operatingStopped(project)} />
+              <OperatingPill
+                stopped={operatingStopped(project)}
+                replace={item?.modelUse?.code === 'not_usable'}
+              />
             ) : (
               <>운영 모델이 아닙니다.</>
             )}
@@ -176,7 +180,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
           />
         ) : empty ? (
           <section className="screen stack">
-            <h1>{server.noEvaluation}</h1>
+            <h2>{server.noEvaluation}</h2>
             <p>시험이나 검증에 쓸 사진을 추가한 뒤 다시 학습하십시오.</p>
             {operate && (
               <Link className="link" to={`/p/${project.id}/data`}>
@@ -196,7 +200,7 @@ function Stored({ project, modelId }: { project: Project; modelId: string }) {
             )}
             {data.patch ? (
               <section className="screen anomaly-review">
-                <PatchSummary project={scoped} facts={data.patch} />
+                <PatchSummary facts={data.patch} />
                 <PatchTable facts={data.patch} />
               </section>
             ) : data.segmentation ? (

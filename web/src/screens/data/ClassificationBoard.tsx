@@ -64,7 +64,6 @@ import { useNarrow } from '../../useNarrow';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { collectDropped } from '../../components/files';
-import { FolderIcon, LockIcon } from '../../components/icons';
 import { PhotoLightbox, type LightboxAction, type PressedBy } from '../../components/PhotoLightbox';
 import { PhotoThumb } from '../../components/PhotoThumb';
 import { ProgressBar } from '../../components/ProgressBar';
@@ -160,6 +159,8 @@ interface BoardProps {
   /** 자료 정리 조건이 있을 때 조건 없는 전체 데이터 (준비 상태·점검은 전체로 판단한다) */
   base?: ClassificationDataset | undefined;
   uploading: boolean;
+  /** 판정 기준을 평가할 사진이 모자라는지 (자동 점검 칸에 둔다) */
+  evaluation?: ReactNode;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
   onImport: (files: File[], labelId?: string) => void;
   onReadError: () => void;
@@ -248,6 +249,7 @@ export function ClassificationBoard({
   onPick,
   onImport,
   onReadError,
+  evaluation,
 }: BoardProps) {
   /** 학습 준비·점검·양품 이름표 자동 지정은 조건과 관계없이 전체 사진으로 본다 */
   const full = base ?? dataset;
@@ -361,6 +363,7 @@ export function ClassificationBoard({
       (project.task === 'goodbad' ||
         (project.task === 'kinds' &&
           (requestedRole || !!project.normalLabelRequired || !!project.normalLabel))));
+  const answered = !legacy && !!project.normalLabel;
   useEffect(() => {
     if (!requestedRole || !showNormal) return;
     normalControl.current?.scrollIntoView({ block: 'nearest' });
@@ -601,6 +604,10 @@ export function ClassificationBoard({
               photos: missed.map((photoId) => ({ photoId, revision: revisions[photoId]! })),
               label: label.name,
               rest: rest.length,
+              pictures: missed.flatMap((id) => {
+                const p = photoOf(id);
+                return p ? [{ id, file: p.file, url: p.preview ?? p.original?.url ?? p.url }] : [];
+              }),
               moveRest: () => rest.length > 0 && moveTo(rest, target, label, undefined, true),
             });
           } else if (isRevisionConflict(err)) {
@@ -894,7 +901,7 @@ export function ClassificationBoard({
   const readiness = full.inputIssues
     ? { ready: false, reason: W.format.blocked(full.inputIssues.total) }
     : (full.anomaly ?? classificationReadiness(full));
-  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 "이름표당 20장 이상" 권고로 시작하지 않는다.
+  // 샘플은 일부러 작은 연습용 자료(양품 12 · 불량 12)라 사진 수 권고로 시작하지 않는다.
   const warnings = classificationWarnings(full, project.normalLabel).filter(
     (w) =>
       (!fixedRoles || w.action?.kind === 'dedupe' || w.action?.kind === 'selectUnlabeled') &&
@@ -1155,24 +1162,6 @@ export function ClassificationBoard({
           onSent={asking.moveRest}
         />
       )}
-      {!uploading && (
-        <DropZone compact id="dropzone" onFiles={onImport} onReadError={onReadError}>
-          <span className="drop-row">
-            <FolderIcon />
-            <span>
-              <b>{M.addMoreTitle}</b>{' '}
-              <span className="muted small">{fixedRoles ? A.folderHint : M.addMoreHint}</span>
-            </span>
-            <Button size="sm" disabled={busy} onClick={() => onPick()}>
-              {M.pickFolder}
-            </Button>
-          </span>
-          <span className="privacy">
-            <LockIcon /> {data.privacyShort}
-          </span>
-        </DropZone>
-      )}
-
       {retryMove && (
         <div className="upload warn" role="alert" tabIndex={-1} ref={conflictNotice}>
           <p>
@@ -1211,7 +1200,23 @@ export function ClassificationBoard({
           {missing.length ? K.importedMissing(missing) : K.importedHow}
         </p>
       )}
-      <div className="board-summary">
+      {/* 사진을 넣는 곳, 장수, 정렬을 한 줄에 둔다. 폴더는 이 줄 어디에나 놓을 수 있다. */}
+      <DropZone
+        compact
+        className="board-summary"
+        {...(!uploading && { id: 'dropzone' })}
+        disabled={uploading}
+        onFiles={onImport}
+        onReadError={onReadError}
+      >
+        {!uploading && (
+          <span className="drop-row" title={fixedRoles ? A.folderHint : M.addMoreHint}>
+            <b>{M.addMoreTitle}</b>
+            <Button size="sm" disabled={busy} onClick={() => onPick()}>
+              {M.pickFolder}
+            </Button>
+          </span>
+        )}
         <div className="summary" aria-label={M.summaryLabel}>
           <span>
             <b>{organize?.active ? M.summaryFiltered(total) : M.summaryTotal(total)}</b>
@@ -1227,7 +1232,7 @@ export function ClassificationBoard({
         </div>
 
         {control}
-      </div>
+      </DropZone>
       <div className="s2-grid">
         <div className="bins">
           {needsLabels && labelControls}
@@ -1250,7 +1255,8 @@ export function ClassificationBoard({
                 id={`bin-${key}`}
                 aria-label={M.binAria(name, binTotal)}
                 onDragOver={(e) => {
-                  if (!dragIds.current && !(label && e.dataTransfer.types.includes('Files'))) return;
+                  if (!dragIds.current && !(label && e.dataTransfer.types.includes('Files')))
+                    return;
                   e.preventDefault();
                   setOverBin(key);
                 }}
@@ -1464,17 +1470,20 @@ export function ClassificationBoard({
 
         <aside className="side" aria-label={M.checks}>
           {showNormal && (
-            <div className="warn info normalbox stack-sm">
+            // 정한 뒤에는 한 줄만 남긴다. 이 이름표를 다시 바꾸는 곳도 여기이다.
+            <div className={answered ? 'normalbox answered' : 'warn info normalbox stack-sm'}>
               <b>
                 <label htmlFor="normal-label">{M.normalTitle}</label>
               </b>
-              <p>
-                {legacy
-                  ? M.normalLegacyHint
-                  : !full.labels.length
-                    ? M.normalNeedsLabels
-                    : M.normalBody}
-              </p>
+              {!answered && (
+                <p>
+                  {legacy
+                    ? M.normalLegacyHint
+                    : !full.labels.length
+                      ? M.normalNeedsLabels
+                      : M.normalBody}
+                </p>
+              )}
               {!manage && <p className="small muted">{permission.manage}</p>}
               <select
                 ref={normalControl}
@@ -1501,17 +1510,17 @@ export function ClassificationBoard({
                   {M.normalReading}
                 </p>
               )}
-              <p className="small muted">
-                {legacy
-                  ? legacy.length
-                    ? M.normalLegacyNames(legacy)
-                    : M.normalLegacyEmpty
-                  : project.normalLabel
-                    ? M.normalSet(project.normalLabel)
+              {!answered && (
+                <p className="small muted">
+                  {legacy
+                    ? legacy.length
+                      ? M.normalLegacyNames(legacy)
+                      : M.normalLegacyEmpty
                     : project.normalLabelRequired
                       ? M.normalRequired
                       : M.normalUnset}
-              </p>
+                </p>
+              )}
               {askHere && (
                 <Button
                   size="sm"
@@ -1585,6 +1594,7 @@ export function ClassificationBoard({
           {dataset.anomaly?.warnings.map((warning) => (
             <WarningBox key={warning} tone="warn" title={M.criteriaCheck} body={warning} />
           ))}
+          {evaluation}
           {!fixedRoles && <p className="small muted">{M.splitNote}</p>}
           <p className="small muted">{M.selectHelp}</p>
           {!uploading && <AllowanceLine kind="uploads" />}
@@ -1749,7 +1759,9 @@ export function ClassificationBoard({
             <>
               {selected.size === 0 && readinessNote}
               <NextTrainingButton
-                variant={training.operate && !training.settings ? 'primary' : 'default'}
+                variant={
+                  training.operate && !training.settings && !selected.size ? 'primary' : 'default'
+                }
                 title={operate ? undefined : '이 작업에 필요한 권한이 없습니다.'}
                 disabled={!operate || (!readiness.ready && !trySynthesis) || busy || askHere}
                 onClick={() =>

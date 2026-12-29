@@ -28,8 +28,10 @@ Beside the marks stands the lowest revision that a new notice gets (``floor``): 
 one the original server numbered its last notices with."""
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
+import sqlite3
 from typing import Literal
 
 from pydantic import BaseModel
@@ -52,6 +54,8 @@ class RestoredPass(BaseModel):
     decisionId: str
     name: str | None = None
     line: bool = False
+    run: str | None = None
+    photoId: int | None = None
 
 
 class RestoredPasses(BaseModel):
@@ -200,14 +204,43 @@ def let_go(db, identifier):
     db.execute("update mes.restored_records set held=0 where id=?", (identifier,))
 
 
-def listed(db):
-    """For the operation overview, or None."""
+def listed(db, targets=None):
+    """Collect candidate targets here. Look into the inspections only after closing the ledger."""
     message = MESSAGE if db.execute("select 1 from mes.hook").fetchone() else WITHOUT_ADDRESS
     count, = db.execute("select count(*) from mes.restored_records where held=1").fetchone()
-    return dict(count=count, message=message.format(count), items=[
-        dict(decisionId=identifier, name=name if isinstance(name, str) else None, line=source == "api")
-        for identifier, name, source in db.execute(
-            """select r.id,json_extract(case when json_valid(d.body) then d.body end,'$.name'),
-                      json_extract(case when json_valid(d.body) then d.body end,'$.source')
-               from mes.restored_records r left join mes.decisions d using(id)
-               where r.held=1 order by d.at desc,r.id limit ?""", (SHOWN,))]) if count else None
+    if not count:
+        return None
+    items = []
+    for identifier, body in db.execute(
+            """select r.id,d.body from mes.restored_records r left join mes.decisions d using(id)
+               where r.held=1 order by d.at is null,d.at,r.id limit ?""", (SHOWN,)):
+        record = record_recovery.readable(body) or {}
+        name, source = record.get("name"), record.get("source")
+        item = dict(decisionId=identifier, name=name if isinstance(name, str) else None, line=source == "api")
+        items.append(item)
+        run, pid = record.get("runId"), record.get("rowId")
+        if (targets is not None and source in ("run", "watch") and isinstance(run, str)
+                and type(pid) is int and 0 < pid <= 2**53 - 1 and identifier == f"{run}-{pid}"):
+            targets.setdefault(run, {})[pid] = item
+    return dict(count=count, message=message.format(count), items=items)
+
+
+def link_photos(project, archives, targets):
+    """An absent inspection, receipt or original leaves the held decision visible without a link."""
+    from . import inspection, read_form, store
+    from .errors import ApiV2Error
+
+    for run, items in targets.items():
+        try:
+            root = inspection.receipt(project, run, archives=archives, read_only=True)
+            if (root / "run.sqlite").is_symlink():
+                continue
+            inspection.registered_job(project, run)
+            with closing(read_form.open_file(root / "run.sqlite", timeout=0).seal()) as db:
+                marks = ",".join("?" for _ in items)
+                for pid, in db.execute(f"select id from photos where id in ({marks})", tuple(items)):
+                    path = root / str(pid)
+                    if not path.is_symlink() and store.file_there(path):
+                        items[pid].update(run=run, photoId=pid)
+        except (ApiV2Error, OSError, sqlite3.Error, ValueError):
+            continue

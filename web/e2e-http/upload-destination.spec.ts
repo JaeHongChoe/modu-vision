@@ -9,7 +9,9 @@ async function drop(page: Page, label: string) {
         const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
         dt.items.add(new File([bytes], i + '.png', { type: 'image/png', lastModified: 1 }));
       });
-      el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      el.dispatchEvent(
+        new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }),
+      );
     },
     Array.from({ length: 27 }, (_, i) => detectionImage(10 + i, true).buffer.toString('base64')),
   );
@@ -59,7 +61,6 @@ for (const keep of [true, false]) {
     await expect(panel).toHaveCount(0);
     const stored = await read();
     expect(stored).toHaveLength(27);
-    for (const p of stored)
-      expect(p.label).toBe(keep || parseInt(p.name) < 25 ? '양품' : '불량');
+    for (const p of stored) expect(p.label).toBe(keep || parseInt(p.name) < 25 ? '양품' : '불량');
   });
 }

@@ -38,7 +38,7 @@ test('비교에 넣은 모델을 삭제하면 남은 두 모델만으로 바로 
   await expect(page.locator('.model-pickbar')).toContainText('모델 3개 선택');
   await page.keyboard.press('Control+Home');
   await expect(compare).toBeInViewport({ ratio: 1 });
-  await table.getByRole('button', { name: '기록된 설정 보기' }).last().click();
+  await table.getByRole('button', { name: '평가·설정 보기' }).last().click();
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('번호 ' + oldest.replace(/^job_/, '').slice(0, 6));
@@ -69,7 +69,7 @@ test('비교에 넣은 모델을 삭제하면 남은 두 모델만으로 바로 
   await page.goto(`/p/${id}/operate/model?compare=${selected.join(',')}`);
   await expect(table.getByRole('checkbox', { checked: true })).toHaveCount(2);
   await expect(compare).toBeEnabled();
-  await table.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await table.getByRole('button', { name: '평가·설정 보기' }).first().click();
   const note = page.locator('.recorded form').getByLabel('메모', { exact: true });
   await note.fill('비교 중 검토 사항');
   await picks.first().uncheck();
