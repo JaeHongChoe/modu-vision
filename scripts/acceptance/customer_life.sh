@@ -6,7 +6,8 @@ umask 077
 cd "$(dirname "$0")/../.."
 src=$PWD
 export MV_RELEASE MV_DATA="$HOME/.local/share/modu-team" MV_TEAM_UNIT=modu-team.service
-export XDG_RUNTIME_DIR="/run/user/$(id -u)" LIFE MV_ADMIN=admin
+XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export XDG_RUNTIME_DIR LIFE MV_ADMIN=admin
 MV_RELEASE=$(git rev-parse HEAD)
 old=$(cat scripts/acceptance/published_version)
 LIFE=${LIFE:-$(mktemp -d "$HOME/life.XXXXXXXX")}
@@ -34,6 +35,10 @@ cleanup() {
 }
 trap 'cleanup $LINENO || exit 1' EXIT
 api() {
+    if ! cmp -s "$LIFE/tls/server.crt" "$MV_DATA/tls/server.crt"; then
+        fail "hand-made TLS certificate changed, installing new trust as in docs/deploy.md section 2"
+        cp "$MV_DATA/tls/server.crt" "$LIFE/tls/"
+    fi
     PYTHONPATH="$src" .team-backend/bin/python "$src/scripts/acceptance/customer_api.py" "$step" "$@" 2>"$LIFE/api.err" ||
         fail "API driver stopped (line $(grep -oE 'line [0-9]+' "$LIFE/api.err" | tail -1))"
 }
@@ -67,6 +72,8 @@ listener() {
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=IP:$peer" \
         -keyout "$LIFE/key" -out "$LIFE/ca.crt" 2>/dev/null
     printf 'https://%s:9443' "$peer" > "$LIFE/url"
+    # Redirect as the owner of the private folder, before entering the namespace.
+    # shellcheck disable=SC2024
     sudo ip netns exec receipt sudo -u "$USER" python3 "$src/scripts/acceptance/customer_api.py" listen "$LIFE" "$peer" \
         >"$LIFE/listener.log" 2>&1 &
     printf 'MODU_WEBHOOK_ALLOWLIST=%s\nSSL_CERT_FILE=%s/ca.crt\n' "$peer" "$LIFE" >> "$config"
@@ -97,6 +104,9 @@ install_code() {
     MV_YES=1 MV_DEVICE=cpu MV_INSPECTION_DEVICE=cpu MV_ENABLE_OCR=0 deploy/install <"$LIFE/init" >"$LIFE/install" 2>&1 || rc=$?
     rm "$LIFE/init"
     result "install exit=$rc"
+    if ((rc)); then
+        result "failed stage $(grep -Eo 'uv|pip|npm|install-runtime|install-optional|init|error|fatal' "$LIFE/install" | tail -5 | paste -sd ' ')"
+    fi
     return "$rc"
 }
 first_day() {
@@ -247,7 +257,9 @@ interruptions() {
             fi
         fi
         ready "$old" || return 1
-        grep -qx 'RestartSec=6' "$unit" && grep -qx 'MV_TIMEZONE=UTC' "$config" || fail "site settings changed"
+        if ! grep -qx 'RestartSec=6' "$unit" || ! grep -qx 'MV_TIMEZONE=UTC' "$config"; then
+            fail "site settings changed"
+        fi
         api records
     done
 }

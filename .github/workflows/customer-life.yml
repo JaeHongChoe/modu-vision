@@ -25,6 +25,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, part: A}
+          - {os: ubuntu-24.04, part: C}
     env:
       MV_THROWAWAY_MACHINE: '1'
       PART: ${{ matrix.part }}

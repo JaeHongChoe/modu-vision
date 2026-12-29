@@ -206,6 +206,10 @@ def routes():
         for item in photos:
             for suffix in ("thumbnail", "original", "preview", "full.jpg", "label-drafts", "mask", "mask/labelme",
                            "pixels/0/0.png", "region-preview.jpg", "rotated-boxes", "ocr-proposals", "prelabel", "smart-proposal"):
+                if suffix.startswith("mask") and project["task"] != "segmentation":
+                    continue
+                if suffix in ("ocr-proposals", "rotated-boxes"):
+                    continue  # No text-reading or oriented-box projects.
                 yield f"/api/v2{base}/photos/{item['id']}/{suffix}"
         for item in get(base + "/models")["items"]:
             mid = item["id"]
@@ -279,11 +283,11 @@ def snapshot(name, save):
             continue
         before = (folder / str(i)).read_bytes()
         old = int((folder / f"{i}.status").read_text())
+        group = re.sub(r"/projects/[^/]+", "/projects/*", url)
+        group = re.sub(r"/photos/[^/]+/", "/photos/*/", group)
         if old != status:
-            fail(f"{url} HTTP {old}->{status}")
+            diffs.setdefault(group, set()).add(f"HTTP {old}->{status}")
         elif before != content and status == 200:
-            group = re.sub(r"/projects/[^/]+", "/projects/*", url)
-            group = re.sub(r"/photos/[^/]+/", "/photos/*/", group)
             fields = diffs.setdefault(group, set())
             try:
                 fields.update(changes(json.loads(before), response.json()))
