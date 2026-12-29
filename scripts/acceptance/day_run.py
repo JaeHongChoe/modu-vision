@@ -87,6 +87,7 @@ class Plant:
         self.hour_samples = defaultdict(list)
         self.hourly = []
         self.trace_sites = Counter()
+        self.stale = Counter()
         self.lock = threading.Lock()
         self.inputs = [dict(), dict()]
         self.verdicts = {}
@@ -446,10 +447,10 @@ class Plant:
                 if elapsed >= seconds:
                     break
                 if elapsed >= min(backup, restart):
+                    before = clock()
                     for future in [*pending.values(), *line_pending]:
                         future.result()
                     # The product takes an exclusive data lock for backup. Drain and restart for that too.
-                    before = clock()
                     self.stop()
                     if elapsed >= backup:
                         self.backup()
@@ -480,7 +481,7 @@ class Plant:
                     if status["state"] == "running":
                         break
                 except RuntimeError as exc:
-                    if "upgrade_check_running" not in str(exc):
+                    if " 503 " not in str(exc):
                         raise
                 if clock() >= end:
                     raise TimeoutError("검사 재개")
@@ -528,6 +529,7 @@ class Plant:
                     sizes[kind] += stat.st_size
                     if directory.name == 'tmp' and time.time() - stat.st_mtime > 3600:
                         self.errors["stale temp"] += 1
+                        self.stale[path.name] += 1
             groups[directory.name] = sizes
         with self.lock:
             samples, self.samples = self.samples, defaultdict(list)
@@ -680,7 +682,12 @@ class Plant:
         # Allow final atomic publications and copy moves to settle before taking a snapshot.
         deadline = clock() + 300
         time.sleep(8)
-        while any(self.call("drain", run).get("queueLength") for run in self.runs):
+        while True:
+            try:
+                if not any(self.call("drain", run).get("queueLength") for run in self.runs):
+                    break
+            except (httpx.HTTPError, RuntimeError):
+                self.errors["drain unreadable"] += 1
             if clock() >= deadline:
                 self.errors["undrained"] += 1
                 break
@@ -719,6 +726,34 @@ class Plant:
                     raise
                 time.sleep(2)
         raise TimeoutError("복원 점검")
+
+    def report(self, summary):
+        outcome = "보류" if self.errors else "통과"
+        summary.update(outcome=outcome, hourly=self.hourly, staleNames=self.stale)
+        (self.root / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
+        lines = [
+            f"# 장시간 운전 시험 · {outcome}",
+            f"측정 {len(self.minutes)}분 / 계획 {summary['hours'] * 60:g}분 · 메일 {summary['mail']}통",
+            "", "|시간|서버 RSS (MiB)|열린 파일|스레드|데이터 (MiB)|홈 p95 (ms)|라인 p95 (ms)|5xx|",
+            "|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for row, calls in zip((r for r in self.minutes if r['minute'] % 60 == 0), self.hourly):
+            proc = row['processes'][0]
+            values = [row['minute']//60, round(proc['rss']/2**20), proc['fds'], proc['threads'],
+                      round(sum(row['sizes']['data'].values())/2**20),
+                      *(calls.get(key, {}).get('p95', '—') for key in ('home', 'line')),
+                      sum(item['server'] for item in calls.values())]
+            lines.append("|" + "|".join(map(str, values)) + "|")
+        lines.extend(["", "## 입력과 판정 대조", "", "|구분|감시 입력|전체 기록|검사 결과|라인 기록|수정·취소|",
+                      "|---|---:|---:|---:|---:|---:|"])
+        for label, key in (("원본", "counts"), ("복원", "restored")):
+            for i, item in enumerate(summary[key] or [], 1):
+                lines.append(f"|{label} {i}|" + "|".join(map(str, item.values())) + "|")
+        if self.errors:
+            lines.extend(["", "## 보류 사유", ""])
+            lines.extend(f"- {reason} ({n}회)" for reason, n in self.errors.most_common())
+        lines.extend(["", "분별 관측값은 minutes.jsonl, 시간별 요청 통계와 예외 위치는 result.json에 있습니다."])
+        (self.root / "report.md").write_text("\n".join(lines) + "\n")
 
 
 def main():
@@ -775,8 +810,7 @@ def main():
                            counts=getattr(plant, 'before', None), restored=getattr(plant, 'after', None),
                            traceSites=plant.trace_sites, days=sorted(getattr(plant, "days", [])))
             print(now(), summary)
-            summary["hourly"] = plant.hourly
-            (root / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
+            plant.report(summary)
         return int(bool(plant.errors))
 
 

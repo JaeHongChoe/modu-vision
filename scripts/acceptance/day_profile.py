@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -147,12 +148,21 @@ def test_day_profile(tmp_path, monkeypatch):
                 print("background", name, stats, flush=True)
                 stats.clear()
 
+        from backend.api.v2 import line_keys
+        client.post(base + "/inference-keys", json=dict(name="입력")).raise_for_status()
         prev = 1
         for n in [1, 20, 200]:
             for i in range(prev, n):
                 create(i)
             prev = n
             drain()
+            # Control on the same live server: a separate connection per project, as before.
+            read(pages[3])
+            for _ in range(3):
+                with monkeypatch.context() as previous:
+                    previous.setattr(line_keys, "_input_reader", line_keys.connect)
+                    print(n, "per-project", pages[3], read(pages[3]), flush=True)
+                print(n, "per-page", pages[3], read(pages[3]), flush=True)
             for path in pages:
                 read(path)
                 print(n, "alone", path, read(path), flush=True)
@@ -172,10 +182,10 @@ def test_day_profile(tmp_path, monkeypatch):
 
             drain()
         plant = Plant.__new__(Plant)
+        plant.log = logging.getLogger(__name__)
         plant.sessions = [client]
         plant.projects, plant.models = [], []
         plant.samples, plant.errors, plant.lock = defaultdict(list), Counter(), threading.Lock()
-        plant.call("issue", base + "/inference-keys", "POST", json=dict(name="입력"))
         print("with-key", read(pages[3]), flush=True)
         plant.train("classification")
         focus = plant.projects[0]
