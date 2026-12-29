@@ -3,10 +3,8 @@ import { usePageToast } from '../../components/Toast';
 import { upload as M } from '../../messages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, keys, useApi, type ImportProgress, type ImportResult } from '../../api';
+import { ApiError, keys, useApi, type ImportProgress, type ImportResult, type ImportReceipt } from '../../api';
 import { newIdempotencyKey } from '../../domain/idempotency';
-
-import type { ImportReceipt } from '../../api';
 import { changeOfDrop, sameDrop, sameTarget, type Drop } from './uploadTarget';
 export { sameDrop } from './uploadTarget';
 
@@ -75,7 +73,12 @@ export function useUpload(
             const prior = receipts.current.get(id);
             if (typeof value === 'function' && prior) {
               if (typeof prior === 'function')
-                receipts.current.set(id, async () => (await prior()) ?? value());
+                receipts.current.set(id, async () => {
+                  const first = await prior();
+                  if (first?.length) return first;
+                  const later = await value();
+                  return later?.length || first ? later : null;
+                });
             } else receipts.current.set(id, value);
           },
           signal: ctrl.signal,
@@ -146,7 +149,8 @@ export function useUpload(
         const added = previousAdded.current + (result?.added ?? 0);
         const confirmed = Math.max(added, paths.length);
         const count = result?.failed?.filter((f) => !/\.json$/i.test(f.name)).length;
-        const remaining = Math.max(0, (count ?? before.files?.length ?? 0) - (confirmed - added));
+        const total = count ?? last.current?.drop.files?.length ?? 0;
+        const remaining = Math.max(0, total - (confirmed - added));
         return { ...changeOfDrop(before, next, paths, added), remaining, checking, uncertain };
       };
       const initial = describe(pending.length > 0, false);
@@ -159,7 +163,8 @@ export function useUpload(
           return paths;
         }),
       );
-      setChoice((c) => (c === initial ? describe(false, results.includes(null)) : c));
+      const updated = describe(false, results.includes(null));
+      setChoice((c) => (c === initial ? updated : c));
     },
     [state],
   );

@@ -1,7 +1,7 @@
 import type { ImportInput } from '../../api';
 import { anomalyFolderLabel } from '../../domain/importRoles';
 import { labelKey } from '../../domain/dataset';
-import { planUpload, relativePathOf } from '../../domain/uploadPlan';
+import { pinPath, planUpload, relativePathOf } from '../../domain/uploadPlan';
 import { upload as M } from '../../messages';
 
 export type Drop = Pick<
@@ -36,7 +36,7 @@ export function sameTarget(a: Drop, b: Drop) {
     a.expectedNormalLabel === b.expectedNormalLabel &&
     (a.unlabeledPaths?.size ?? 0) === (b.unlabeledPaths?.size ?? 0) &&
     [...(a.unlabeledPaths ?? [])].every((path) => b.unlabeledPaths?.has(path)) &&
-    plan(a).loneFolder?.asLabel === plan(b).loneFolder?.asLabel
+    ((!a.loneFolderLabels && !b.loneFolderLabels) || plan(a).loneFolder?.asLabel === plan(b).loneFolder?.asLabel)
   );
 }
 
@@ -83,6 +83,16 @@ export function changeOfDrop(before: Drop, next: Drop, paths: string[], added: n
     omit.set(key, n - 1);
     return false;
   });
-  const updated = { ...next, files };
-  return { old, reason, destination: target(next), saved: [...saved], next: updated, photos: plan(updated).photos };
+  let updated: Drop = { ...next, files };
+  // 접수한 사진을 빼고 나면 상위 폴더가 하나만 남을 수 있다. 원래 드롭 전체에서 고른 이름표를 지킨다.
+  if (files && files.length !== next.files?.length && next.folderMode === 'labels' && !next.labelId) {
+    const keep = new Set(files);
+    updated = {
+      ...next,
+      files: plan(next).batches.flat().filter((f) => keep.has(f.file)).map(pinPath),
+      loneFolderLabels: undefined,
+      unlabeledPaths: undefined,
+    };
+  }
+  return { old, reason, destination: target(updated), saved: [...saved], next: updated, photos: plan(updated).photos };
 }

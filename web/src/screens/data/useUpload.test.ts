@@ -1,5 +1,5 @@
 import { planUpload } from '../../domain/uploadPlan';
-import { sameTarget } from './uploadTarget';
+import { changeOfDrop, sameTarget } from './uploadTarget';
 import { expect, it } from 'vitest';
 import { sameDrop } from './useUpload';
 
@@ -31,4 +31,21 @@ it('이름표를 비울 경로의 순서는 무관하지만 경로나 양품 기
   expect(sameTarget(first, { ...first, unlabeledPaths: new Set(['a', 'c']) })).toBe(false);
   expect(sameTarget(first, { ...first, photosOnly: true })).toBe(false);
   expect(sameTarget(first, { ...first, expectedNormalLabel: '합격' })).toBe(false);
+});
+
+it('일부를 이미 받았어도 새 드롭의 상위 폴더를 임의로 벗기지 않는다', () => {
+  const files = ['양품/가/a.png', '불량/나/b.png'].map((path) => {
+    const file = new File(['photo'], path.split('/').at(-1)!, { lastModified: 1 });
+    Object.defineProperty(file, 'webkitRelativePath', { value: path });
+    return file;
+  });
+  const next = changeOfDrop(
+    { files, labelId: 'a', labelName: '양품' },
+    { files, folderMode: 'labels' },
+    ['a.png'],
+    1,
+  );
+  expect(next.photos).toBe(1);
+  expect(next.destination).toBe('‘불량’으로');
+  expect(next.next.files?.[0]?.webkitRelativePath).toBe('불량/b.png');
 });

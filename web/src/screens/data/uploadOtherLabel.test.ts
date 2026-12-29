@@ -94,3 +94,42 @@ it.each([
   await settled();
   expect(sentLabels()).toEqual(['ok', 'ng']);
 });
+
+it('실패한 파일을 다시 보낸 뒤 응답이 끊겨도 이미 정한 경로와 전송 번호를 유지한다', async () => {
+  const pinned = { ...photos[1], webkitRelativePath: 'b.png' } as File;
+  h.importPhotos
+    .mockResolvedValueOnce({ added: 1, failed: [{ file: pinned, name: 'b.png' }] })
+    .mockImplementationOnce(interrupted)
+    .mockResolvedValueOnce({ added: 1 });
+  const paths = new Set(['품목/흠/b.png']);
+  render().start(photos, undefined, paths);
+  await settled();
+  render().retryFailed();
+  await settled();
+  render().start(photos, undefined, paths);
+  await settled();
+  const calls = h.importPhotos.mock.calls.map(([, input]) => input);
+  expect(calls).toHaveLength(3);
+  expect(calls[1].idempotencyKey).not.toBe(calls[0].idempotencyKey);
+  expect(calls[2].idempotencyKey).toBe(calls[1].idempotencyKey);
+  expect(calls[2].files).toEqual([pinned]);
+  expect(calls[2].unlabeledPaths).toBeUndefined();
+});
+
+it('이름표가 바뀌면 접수 내역만 확인하고 전체 중 아직 저장하지 않은 사진만 새로 보낸다', async () => {
+  h.importPhotos.mockImplementationOnce((_, input) => {
+    input.onReceipt(0, async () => ['a.png']);
+    return interrupted();
+  });
+  h.importPhotos.mockResolvedValueOnce({ added: 1 });
+  render().start(photos, '양품');
+  await settled();
+  render().start(photos, '불량');
+  await settled();
+  expect(sentLabels()).toEqual(['양품']);
+  expect(render().choice?.remaining).toBe(1);
+  render().replace();
+  await settled();
+  expect(sentLabels()).toEqual(['양품', '불량']);
+  expect(h.importPhotos.mock.calls[1]?.[1].files).toEqual([photos[1]]);
+});

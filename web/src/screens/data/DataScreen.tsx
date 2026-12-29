@@ -142,9 +142,9 @@ function GenericDataScreen() {
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
     folderMode:
-      dataset.data?.kind === 'classification'
-        ? 'labels'
-        : project.data?.task === 'anomaly' ? 'anomaly' : 'flat',
+      project.data?.task === 'anomaly'
+        ? 'anomaly'
+        : dataset.data?.kind === 'classification' ? 'labels' : 'flat',
     labelName: (id) =>
       dataset.data?.kind === 'classification'
         ? (dataset.data.labels.find((label) => label.id === id)?.name ?? id)
