@@ -1,0 +1,24 @@
+.unseen-pair {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--s-3);
+  padding: var(--s-3);
+}
+
+.unseen-pair section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.unseen-pane {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--stage);
+}

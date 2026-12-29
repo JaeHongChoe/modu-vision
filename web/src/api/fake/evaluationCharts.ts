@@ -7,6 +7,7 @@ import type {
 } from '../evaluationCharts';
 import type { TaskKind } from '../types';
 import { countOutcomes } from '../../domain/thresholdPreview';
+import { binaryEvaluation } from './binaryEvaluation';
 import { fake as F } from './messages';
 import { photoDataUrl, rng, type PhotoSpec } from './photoArt';
 
@@ -14,7 +15,7 @@ import { photoDataUrl, rng, type PhotoSpec } from './photoArt';
  * 가짜 평가 그래프. 숫자는 domain/thresholdPreview의 규칙으로 계산해 서버 응답과 같은 모양을 만든다.
  * 양품/불량: 검증 40장(양품 33, 불량 7), 기준 0.60에서 불량 1장(확신도 66%)을 놓친다 (가짜 결과의 "불량 1장 놓침"과 같다).
  * 위치 검출: 검증 30장(불량 12), 기준 0.60에서 박스 확신도 33%인 불량 1장을 놓친다.
- * 종류 분류: 정상 이름표가 없어 기준 미리 보기는 없고 혼동 행렬 칸의 사진만 있다.
+ * 종류 분류: 양품 이름표가 없어 기준 미리 보기는 없고 혼동 행렬 칸의 사진만 있다.
  */
 
 const GRID = Array.from({ length: 101 }, (_, i) => i / 100);
@@ -25,68 +26,6 @@ interface Seed {
   predicted: string | null;
   score: number | null;
   spec: PhotoSpec;
-}
-
-function goodbadSeeds(): Seed[] {
-  const r = rng(4101);
-  const G = F.labels.good;
-  const B = F.labels.bad;
-  const out: Seed[] = [];
-  const conf = (lo: number, hi: number) => Math.round((lo + r() * (hi - lo)) * 100) / 100;
-  for (let i = 0; i < 30; i++)
-    out.push({
-      defective: false,
-      truth: G,
-      predicted: G,
-      score: conf(0.62, 0.99),
-      spec: { kind: 'bolt', seed: 3000 + i },
-    });
-  out.push({
-    defective: false,
-    truth: G,
-    predicted: G,
-    score: 0.55,
-    spec: { kind: 'bolt', seed: 3040 },
-  });
-  out.push({
-    defective: false,
-    truth: G,
-    predicted: B,
-    score: 0.72,
-    spec: { kind: 'bolt', defect: 'shadow', seed: 336 },
-  });
-  out.push({
-    defective: false,
-    truth: G,
-    predicted: B,
-    score: 0.58,
-    spec: { kind: 'bolt', seed: 3041 },
-  });
-  const defects = ['crack', 'scratch', 'crack', 'scratch', 'crack'];
-  defects.forEach((defect, i) =>
-    out.push({
-      defective: true,
-      truth: B,
-      predicted: B,
-      score: conf(0.7, 0.97),
-      spec: { kind: 'bolt', defect, seed: 3100 + i },
-    }),
-  );
-  out.push({
-    defective: true,
-    truth: B,
-    predicted: B,
-    score: 0.52,
-    spec: { kind: 'bolt', defect: 'scratch', seed: 3110 },
-  });
-  out.push({
-    defective: true,
-    truth: B,
-    predicted: G,
-    score: 0.66,
-    spec: { kind: 'bolt', defect: 'fine', seed: 331 },
-  });
-  return out;
 }
 
 function locationSeeds(): Seed[] {
@@ -157,11 +96,12 @@ function confusionOf(
 
 const cache = new Map<string, { photos: PreviewPhoto[]; refs: Record<string, PhotoRef> }>();
 
-function previewPhotos(task: 'goodbad' | 'location') {
-  const hit = cache.get(task);
+function previewPhotos(task: 'goodbad' | 'location', binary?: ReturnType<typeof binaryEvaluation>) {
+  const key = binary ? task + binary.total : task;
+  const hit = cache.get(key);
   if (hit) return hit;
   const refs: Record<string, PhotoRef> = {};
-  const seeds = task === 'goodbad' ? goodbadSeeds() : locationSeeds();
+  const seeds = binary?.rows ?? locationSeeds();
   const photos = seeds.map((seed, i) => {
     const id = `val-${task}-${i}`;
     const url = photoDataUrl(seed.spec);
@@ -178,7 +118,7 @@ function previewPhotos(task: 'goodbad' | 'location') {
     };
   });
   const out = { photos, refs };
-  cache.set(task, out);
+  cache.set(key, out);
   return out;
 }
 
@@ -206,38 +146,23 @@ export function fakeEvaluationCharts(
   threshold: number,
   held: boolean,
   canAdjust = true,
+  open = false,
 ): EvaluationCharts {
   const modelId = 'fake-model';
   if (task === 'goodbad') {
-    const { photos, refs } = previewPhotos('goodbad');
+    const binary = binaryEvaluation(open, threshold, held);
+    const { photos, refs } = previewPhotos('goodbad', binary);
     const all = { ...refs };
-    const source = threshold === 0.6 ? 'server' : 'project';
     const preview = withSweep({
-      task: 'classification',
-      split: 'val',
-      stricter: 'higher',
-      currentThreshold: threshold,
-      selectedThreshold: 0.6,
-      defectThreshold: null,
-      currentDefectThreshold: source === 'server' ? 0.6 : threshold,
-      source,
+      ...binary.preview,
       adjustable: canAdjust,
       fixedReason: canAdjust ? null : 'training_cutoff',
-      automaticPassHeld: held,
-      normalLabels: [F.labels.good],
       photos,
     });
     const confusion = confusionOf(
-      [F.labels.good, F.labels.bad],
-      [
-        [32, 1],
-        [1, 6],
-      ],
-      (i, j, k) => ({
-        kind: 'bolt',
-        seed: 6000 + i * 100 + j * 10 + k,
-        ...(i === 1 ? { defect: j === 0 ? 'fine' : 'crack' } : {}),
-      }),
+      binary.labels,
+      binary.counts,
+      (i, j, k) => binary.cells[i]![j]![k]!.spec,
       all,
     );
     return { modelId, preview, previewUnavailable: null, confusion, photos: all };

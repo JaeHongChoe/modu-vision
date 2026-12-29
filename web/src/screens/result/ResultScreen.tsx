@@ -1,3 +1,5 @@
+import { PageState } from '../../components/StateMessage';
+import { retainedProject } from '../../api/projectFile';
 import { useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { home as H } from '../../messages.home';
@@ -9,22 +11,27 @@ import {
   useModels,
   useProject,
   useResults,
+  useResultsChecking,
 } from '../../api';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
+import { record } from '../../messages.record';
+import { operation } from '../../messages.operation';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
 import { canTrain } from '../../domain/resumeStep';
 import { modelInputBlocked, trainingInProgress } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from './DeletedModel';
 import { HeldResult } from './ModelInputHold';
+import { EvaluationFilesNotice, EvaluationOrientationNotice } from './EvaluationOrientationNotice';
 import { usePageTitle } from '../../usePageTitle';
 import type { Project } from '../../api';
+import { NamedResult } from './NamedResult';
 import { AnomalyReview } from './AnomalyReview';
 import { PackageScreen } from './PackageScreen';
 import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult } from '../operation/paths';
 import { matchesResultModel } from './useResultModel';
+import { ModelNotices } from './ModelNotices';
 import { ResultModelLine, ResultRegion } from './ResultModelLine';
 import { ResultReports } from './ReportButton';
 import { PatchReview } from './PatchReview';
@@ -45,12 +52,22 @@ export function ResultScreen() {
   const project = useProject(projectId);
   const enhancement = project.data?.task === 'enhancement';
   const moved = movedFromResult(projectId, sub);
-  if (moved && project.isPending) return <LoadingBlock text={M.loading} />;
+  if (moved && project.isPending) return <PageState title={app.steps.result} text={M.loading} />;
   if (project.data && moved && !(enhancement && sub === 'package')) return <MovedTo to={moved} />;
+  const selected = /^model\/([^/]+)$/.exec(sub)?.[1];
+  if (selected && project.data?.task === 'enhancement')
+    return <EnhancementResult project={project.data} requestedId={selected} />;
+  if (selected && project.data?.task === 'reading')
+    return <ReadingResult project={project.data} requestedId={selected} />;
+  if (selected && project.isPending) return <PageState title={app.steps.result} text={M.loading} />;
+  if (selected)
+    return (
+      <NamedResult key={projectId + '/' + selected} projectId={projectId} modelId={selected} />
+    );
   const deleted = project.data && lastDeletedModel(project.data);
   if (!sub && project.data && deleted && !project.isError) {
     if (project.isFetching && !project.isFetchedAfterMount)
-      return <LoadingBlock text={M.loading} />;
+      return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
     return <DeletedResult project={project.data} modelId={deleted} />;
   }
   if (project.data?.task === 'reading') return <ReadingResult project={project.data} />;
@@ -70,6 +87,7 @@ function GenericResultScreen() {
   const apply = sub === 'package';
   // 모델 패키지는 결과(학습 평가)를 읽지 않는다. 학습 직후가 아니어도 열 수 있어야 한다.
   const results = useResults(projectId, !apply);
+  const checking = useResultsChecking(projectId);
   const qc = useQueryClient();
   const models = useModels(projectId, !apply && !!results.data?.selection);
   const markStep = useMarkStep(projectId);
@@ -130,10 +148,12 @@ function GenericResultScreen() {
   )
     return <HeldResult project={project.data} />;
 
-  if (project.isError || (!apply && results.isError))
+  if ((project.isError && !retainedProject(project)) || (!apply && results.isError))
     return (
-      <ErrorBlock
-        message={
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        error={
           project.error instanceof ApiError
             ? project.error.message
             : results.error instanceof ApiError
@@ -152,21 +172,30 @@ function GenericResultScreen() {
     (project.isFetching && !project.isFetchedAfterMount) ||
     (results.isFetching && !results.isFetchedAfterMount);
   if (!project.data || (!apply && (!results.data || opening)))
-    return <LoadingBlock text={M.loading} />;
+    return (
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        text={checking ? M.checking : M.loading}
+      />
+    );
 
   if (sub === 'package') return <PackageScreen project={project.data} />;
   const data = results.data;
-  if (!data) return <LoadingBlock text={M.loading} />;
+  if (!data)
+    return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
   // 처음 읽을 때는 이미 확인한 모델 번호로 평가와 예상량을 먼저 표시합니다.
   // 이전 방문에서 보관한 목록은 새 응답을 받은 뒤에만 이름과 비교에 씁니다.
   if (data.selection && models.data && models.isFetching && !models.isFetchedAfterMount)
-    return <LoadingBlock text={M.loading} />;
+    return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
   if (!matchesResultModel(project.data, models.data, data.selection)) {
     if (models.isFetching || results.isFetching || project.isFetching)
-      return <LoadingBlock text={M.loading} />;
+      return <PageState title={app.steps.result} project={project.data?.name} text={M.loading} />;
     return (
-      <ErrorBlock
-        message={M.modelChanged}
+      <PageState
+        title={app.steps.result}
+        project={project.data?.name}
+        error={M.modelChanged}
         onRetry={() => void refreshInspectionPolicy(qc, projectId)}
       />
     );
@@ -179,6 +208,8 @@ function GenericResultScreen() {
         name={data.modelDisplayName}
       />
     );
+  // 학습할 때의 평가를 다 읽지 못하면 아래의 수치와 목록은 읽은 사진만 센 것이다. 성적처럼 보이지 않게 한다.
+  const partial = data.unreadResults?.includes('training') ?? false;
   const view = data.patch ? (
     <PatchReview project={project.data} facts={data.patch} />
   ) : data.segmentation ? (
@@ -186,15 +217,21 @@ function GenericResultScreen() {
       project={project.data}
       facts={data.segmentation}
       evidence={data.passEvidence}
+      partial={partial}
     />
   ) : data.anomaly ? (
-    <AnomalyReview project={project.data} facts={data.anomaly} />
+    <AnomalyReview project={project.data} facts={data.anomaly} partial={partial} />
   ) : (
     <ReviewView key="review" project={project.data} results={data} />
   );
+  const evaluatedModelId =
+    data.selection?.modelId ?? project.data.activeModelId ?? project.data.latestModelId ?? null;
   // 결과 아래 "결과가 만족스럽지 않으면": 고급 학습·화질 개선으로 가는 입구 하나
   return (
-    <div key={data.selection?.modelId} className="result-page">
+    <div
+      key={data.selection?.modelId}
+      className={partial ? 'result-page is-partial' : 'result-page'}
+    >
       {project.data.sample && (
         <p className="quiet-line result-sample">
           {H.sampleGuide.result}
@@ -203,6 +240,7 @@ function GenericResultScreen() {
           </Link>
         </p>
       )}
+      <ModelNotices project={project.data} results={data} />
       <div className="result-context">
         <ResultModelLine project={project.data} />
         <ResultRegion
@@ -214,6 +252,42 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
+      {!!data.unreadResults?.length && (
+        <WarningBox
+          tone="warn"
+          title={operation.dialog.unreadTitle}
+          body={M.unreadResults(data.unreadResults)}
+        />
+      )}
+      {data.evaluationOrientation && (
+        <EvaluationOrientationNotice
+          projectId={projectId}
+          modelId={evaluatedModelId}
+          facts={data.evaluationOrientation}
+        />
+      )}
+      {!data.currentEvaluation && data.evaluationFiles && (
+        <EvaluationFilesNotice
+          projectId={projectId}
+          modelId={evaluatedModelId}
+          facts={data.evaluationFiles}
+          reevaluate={!data.evaluationOrientation}
+        />
+      )}
+      {data.currentEvaluation && (
+        <p role="status" className="training-history-note" data-testid="current-evaluation">
+          <strong>{record.currentEvaluation(data.currentEvaluation)}</strong>
+        </p>
+      )}
+      {(data.currentEvaluation ||
+        data.evaluationRequired?.status === 'inputs' ||
+        data.evaluationRequired?.status === 'files') && (
+        <h2 className="small muted" data-testid="previous-evaluation">
+          {record.previousEvaluation(
+            data.evaluationRequired?.evaluatedAt ?? data.trainingEvaluatedAt,
+          )}
+        </h2>
+      )}
       {view}
       <div className="result-improve">
         <ImproveEntry project={project.data} />
