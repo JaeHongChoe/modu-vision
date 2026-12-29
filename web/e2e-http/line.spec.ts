@@ -1,3 +1,4 @@
+import { operationBound } from '../src/domain/operationTime';
 import {
   existsSync,
   mkdirSync,
@@ -9,8 +10,15 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { partImage } from './images';
-import { api, call, detectionImage, shot, trainFast, until, upload } from './site-helpers';
+import {
+  api,
+  call,
+  detectionImage,
+  shot,
+  trainFast,
+  until,
+  uploadGoodAndBad,
+} from './site-helpers';
 
 /**
  * 진짜 백엔드의 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보.
@@ -51,14 +59,7 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     name: 'e2e 실시간',
     task: 'classification',
   });
-  await upload(
-    id,
-    Array.from({ length: 24 }, (_, i) => ({
-      name: i + '.png',
-      path: (i < 12 ? 'OK' : 'NG') + '/' + i + '.png',
-      buffer: partImage(i + 40, i >= 12),
-    })),
-  );
+  await uploadGoodAndBad(id, 'OK', 'NG');
   const model = await trainFast(id);
   // 실시간 검사는 운영 모델로만 시작한다
   await api(`/projects/${id}/models/${model}/active`, { reason: '실시간 검사 시험' }, 'PUT');
@@ -67,10 +68,13 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
 
   await test.step('모델 결과를 확인하지 못하면 검사 시작을 막고, 같은 설정에서 다시 확인한다', async () => {
     const blocked = '**/models/*/results*';
+    // 한 번만 하는 검사는 폴더에 사진이 있어야 시작할 수 있다. 실시간 검사는 빈 폴더에서 시작한다.
+    arrive(['before.png'], 1);
     await page.route(blocked, (route) => route.abort());
     for (const path of ['', '/watch']) {
       await page.goto(`/p/${id}/operate/inspect${path}`);
       if (!path) await page.getByRole('radio', { name: '서버 폴더' }).check();
+      await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
       const start = page.getByRole('button', {
         name: path ? '실시간 검사 시작' : '검사 시작',
         exact: true,
@@ -84,7 +88,10 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       await retry.click();
       await expect(start).toBeEnabled();
       await expect(retry).toHaveCount(0);
-      if (!path) await page.route(blocked, (route) => route.abort());
+      if (!path) {
+        rmSync(join(inputDir(), 'before.png'));
+        await page.route(blocked, (route) => route.abort());
+      }
     }
   });
   await test.step('실시간 검사 전 입력·복사 폴더를 함께 해제하면 두 곳을 다시 확인한다', async () => {
@@ -103,16 +110,19 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     await source.selectOption('교대');
     await copy.selectOption('교대');
     await page.getByLabel('안정화 대기 시간(초)').fill('7');
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
     const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+    await expect(start).toBeEnabled();
+    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
     await start.click();
-    await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
+    await expect(
+      page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.'),
+    ).toBeVisible();
     await expect(source).toHaveValue('');
     await expect(page.getByText(/선택한 복사 폴더 ‘교대’/)).toBeVisible();
     await expect(page.getByLabel('안정화 대기 시간(초)')).toHaveValue('7');
     await source.selectOption('라인 1 입고');
     await expect(start).toBeDisabled();
-    await copy.selectOption('');
+    await page.getByRole('button', { name: '복사하지 않음으로 변경' }).click();
     await expect(start).toBeEnabled();
   });
 
@@ -131,6 +141,8 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.goto(`/p/${id}/operate/inspect`);
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('라인 1 입고');
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByText(/임시 이름\(예: 사진\.jpg\.tmp\)/)).toBeVisible();
   await page.getByLabel('안정화 대기 시간(초)').fill('0.5');
@@ -157,7 +169,9 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   expect(six.processed).toBe(6);
   expect(six.state).toBe('running');
   await expect(page.getByTestId('inspection-pace')).toContainText('새 사진을 기다리는 중');
-  await expect(page.locator('.review-start')).toContainText('재검 사진을 한 장씩 확인합니다.');
+  await expect(
+    page.locator('.review-start').getByRole('button', { name: '확인 시작' }),
+  ).toBeEnabled();
   await expect(page.locator('.review-start')).not.toContainText('불합격으로만 마감');
   await shot(page, 'line-2-watch-running');
 
@@ -174,11 +188,9 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       expect(six.reviewCount).toBeGreaterThan(0);
       const missing = async () => {
         await expect(todo.getByRole('alert')).toContainText(
-          '남은 재검과 실시간 검사 상태를 확인할 수 없습니다.',
+          '확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다.',
         );
-        await expect(inputs.getByRole('alert')).toContainText(
-          '실시간 검사가 실행 중인지 확인할 수 없습니다.',
-        );
+        await expect(inputs).toContainText('실시간 검사가 실행 중인지 확인할 수 없습니다.');
         await expect(inputs).not.toContainText('실행 중인 실시간 검사가 없습니다.');
         await expect(todo).not.toContainText('확인할 사진이 없습니다.');
         await expect(start).toHaveCount(0);
@@ -199,10 +211,12 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
       await overview.route(runs, (route) => route.abort());
       await missing();
       await overview.unroute(runs);
-      await inputs.getByRole('button', { name: '실시간 검사 다시 불러오기' }).click();
+      const duplicate = inputs.getByRole('button', { name: '실시간 검사 다시 불러오기' });
+      await expect(duplicate).toHaveCount(0);
+      await todo.getByRole('button', { name: '검사 목록 다시 불러오기' }).click();
       await valid();
 
-      await overview.getByText('기준 및 예외 변경').click();
+      await overview.getByText('기준 변경').click();
       const reason = overview.getByRole('textbox', { name: '변경 사유', exact: true });
       await reason.fill('저장 전 기준 재확인');
       await overview.getByLabel('최소 불량 사진 수', { exact: true }).fill('50');
@@ -282,19 +296,13 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await expect(table.locator('tbody tr')).toHaveCount(8);
   await expect(page.getByText('이 쪽 8건')).toBeVisible();
   await shot(page, 'line-4-decisions');
-  // 기간(yyyy-mm-dd, 시작일과 종료일 포함): 모든 결정을 덮는 기간은 8건, 마지막 결정 다음 날부터는 0건
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const day = (ms: number) => {
-    const d = new Date(ms);
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  };
+  // 기간(yyyy-mm-dd, 시작일과 종료일 포함): 모든 결정을 덮는 기간은 8건, 미래 날짜부터는 0건
+  const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: process.env.MV_TIMEZONE });
+  const day = (ms: number) => calendar.format(new Date(ms));
   const firstAt = Date.parse(server.items[0]?.time as string);
   const lastAt = Date.parse(server.items.at(-1)?.time as string);
-  const start = new Date(firstAt);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(lastAt);
-  end.setHours(0, 0, 0, 0);
-  end.setDate(end.getDate() + 1);
+  const start = new Date(operationBound(day(firstAt), false, process.env.MV_TIMEZONE!)!);
+  const end = new Date(operationBound(day(lastAt), true, process.env.MV_TIMEZONE!)!);
   await page.getByLabel('시작일').fill(day(firstAt));
   await page.getByLabel('종료일').fill(day(lastAt));
   await page.getByRole('button', { name: '조회', exact: true }).click();
@@ -308,7 +316,10 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
   const csvText = readFileSync((await (await csv).path())!, 'utf8');
   expect(csvText.charCodeAt(0)).toBe(0xfeff);
-  expect(csvText).toContain('판정 번호,시각,프로젝트,출처');
+  // 앞의 열은 공개판의 이름과 순서 그대로이고, 표시 시간대를 적은 시각은 맨 뒤에 있다 (저장은 UTC)
+  expect(csvText).toMatch(
+    /^\uFEFF판정 번호,시각,프로젝트,출처,[^\r\n]*,시각\([A-Za-z_/+-]+\),모델 생성 시각\([A-Za-z_/+-]+\)\r?\n/,
+  );
   expect(csvText.split('\n').filter((l) => l.includes('cam-')).length).toBe(8);
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();
@@ -318,10 +329,13 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   expect(lines).toHaveLength(8);
   expect(JSON.parse(lines[0] as string)).toMatchObject({ source: 'watch', publication: 'rename' });
 
-  await page.getByLabel('시작일').fill(day(end.getTime()));
+  const clock = await api<{ day: string; timeZone: string }>(`/projects/${id}/operation-day`);
+  await page.getByLabel('시작일').fill('2099-01-01');
   await page.getByLabel('종료일').fill('');
   await page.getByRole('button', { name: '조회', exact: true }).click();
-  await expect(page.getByText('이 기간에 기록된 결정이 없습니다.')).toBeVisible();
+  await expect(
+    page.getByText(`현장 시간대 ${clock.timeZone} 기준으로 오늘은 ${clock.day}입니다.`),
+  ).toBeVisible();
 
   // 통보 주소는 라인 연동에서 API 키 다음에 있다. HTTP는 거절, HTTPS는 암호를 한 번만 보인다
   await page.goto('/admin/line-keys');
@@ -361,12 +375,22 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   await expect(secretBox).toHaveCount(0);
   await expect(page.getByLabel('수신 주소')).toHaveValue(receiver);
   await shot(page, 'line-5-webhook');
-  await page.getByRole('button', { name: '통보 끄기' }).click();
+  // 시험 전송 뒤에 백업 기한 알림이 추가될 수 있다. 끄기 전에 같은 프로젝트의 전송 대기 건수를 다시 읽는다.
+  await page.reload();
+  await expect(page.getByRole('combobox')).toHaveValue(id);
+  await expect(page.getByLabel('수신 주소')).toHaveValue(receiver);
+  await page.getByRole('button', { name: '통보 끄기', exact: true }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
+  // 같은 화면의 메일 알림 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  await expect(
+    page
+      .locator('[aria-labelledby="webhook-title"]')
+      .getByRole('definition')
+      .filter({ hasText: /^꺼짐$/ }),
+  ).toBeVisible();
 
   // API 키: 발급하면 한 번만 보이고, 서버가 인정하며, 회수한다
   await page.goto('/admin/line-keys');

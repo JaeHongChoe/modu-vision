@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import team_restore
+from backend.api.v2 import model_manifests
 from backend.api.v2.server_setup import backup_overview
 from backend.main import create_app
 from backend.tests.test_api_v2 import create, imported, png
@@ -492,6 +493,26 @@ def test_reindex_declines_a_late_change_or_a_changed_project(photos, monkeypatch
         assert not live.exists()
         assert stale.status_code == 412 and stale.json()["code"] == "photo_index_changed"
         assert api.get(base + "/photos").json()["items"] == before
+
+
+def test_the_digest_in_a_backup_takes_the_names_as_they_are_stored(photos):
+    """A restore compares it with the one that an earlier version wrote. Two spellings of one label are the same mark for
+    the evaluation of a model, never for this digest: a changed rule would refuse every backup made before it."""
+    root, _, original = photos
+    box = dict(cls="Scratch", x=1, y=2, w=3, h=4)
+    assert model_manifests.truth(dict(label="NG", maskClasses=["Dent"], boxes=[box]), stored=True) == [
+        b'["label","NG"]', b'["maskClasses",["Dent"]]', b'{"cls":"Scratch","h":4,"w":3,"x":1,"y":2}']
+
+    def inventory():
+        return next(iter(team_restore.inventory(root).values()))["photoInventory"]
+
+    found = []
+    with closing(sqlite3.connect(original.parents[2] / "catalog.sqlite")) as db:
+        for name in ("Dent", "dent", "Dent"):
+            db.execute("update photos set body=json_set(body,'$.maskClasses',json_array(?))", (name,))
+            db.commit()
+            found.append(inventory())
+    assert found[0] == found[2] != found[1]
 
 
 def test_inventory_tracks_effective_split_and_accepted_annotations(photos):

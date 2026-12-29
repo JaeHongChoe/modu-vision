@@ -9,7 +9,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import model_manifests, original_transfer, photo_pages, store
+from . import model_description, model_manifests, original_transfer, photo_pages, store
 from .errors import ApiV2Error
 from starlette.requests import Request
 
@@ -27,7 +27,9 @@ def recorded(project, ref):
     with contextlib.closing(sqlite3.connect(path(project, ref).as_uri() + "?mode=rw", uri=True)) as db:
         state, _ = photo_pages.metadata(db)
         photo_pages.finish_partitions(db, project, state)
-        return dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
+        from .missed_evidence import overlay
+        state = store.copied(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
+        return overlay(project, state, db)
 
 
 def update(project, jid, **fields):
@@ -37,9 +39,6 @@ def update(project, jid, **fields):
 
 
 def status(project, jid, entry):
-    if entry["preparing"] != INSTANCE and entry["last_state"] not in ("failed","stopped"):
-        entry = update(project,jid,last_state="failed",stage="failed",error="준비 중 서버가 다시 시작되었습니다.")
-        path(project,entry["inputReference"]).unlink(missing_ok=True)
     return dict(id=jid, projectId=project["id"], kind="training", modelKind=job_model_kind(entry),
                 **({"modelId":jid} if entry.get("ocrTune") else {}),
                 state=entry["last_state"], stage=entry.get("stage","preparing"), error=entry.get("error"),
@@ -178,11 +177,9 @@ def submit(request, project, speed, advanced):
         routes._refuse_while_busy(request, project, "새로 학습")
         if advanced and advanced.warmStart:
             require_model_kind(project,advanced.warmStart,kind="inspection")
-            contract_path = Path(project["models_dir"]) / advanced.warmStart / "model_meta.json"
-            if contract_path.is_file():
-                contract = json.loads(contract_path.read_text(encoding="utf-8")).get("trainingContract",{})
-                if advanced.inputSize and contract.get("inputSize") and advanced.inputSize != contract["inputSize"]:
-                    raise ApiV2Error(422,"invalid_options","이전 모델의 입력 크기를 유지하십시오.")
+            contract = model_description.contract(project, advanced.warmStart)
+            if advanced.inputSize and advanced.inputSize != contract["inputSize"]:
+                raise ApiV2Error(422,"invalid_options","이전 모델의 입력 크기를 유지하십시오.")
         from .legacy_inputs import require_catalogue
         require_catalogue(db)
         meta, counts = photo_pages.metadata(db)
@@ -192,6 +189,8 @@ def submit(request, project, speed, advanced):
         if advanced and advanced.classWeights is not None:
             from .training_options import require_class_weights
             require_class_weights(project["task"], counts, advanced)
+        from .training_options import require_weights
+        require_weights(project["task"], advanced)
         if project["task"] == "segmentation":
             from . import segmentation
             segmentation.require_training_classes(segmentation.active_classes(counts["photosPerClass"]), advanced)
@@ -204,6 +203,8 @@ def submit(request, project, speed, advanced):
                 raise ApiV2Error(422,"not_enough_photos","이름표마다 사진이 두 장 이상 있어야 합니다.")
         elif counts.get("ready") is False and not meta.get("partitionsPending") and not (advanced and advanced.synthesis):
             raise ApiV2Error(422,counts["code"],counts["reason"])
+        from .task_availability import require_engine
+        require_engine(project)
         scope = dict(request.scope,state=dict(request.scope.get("state",{})))
         scope["headers"] = [(k,v) for k,v in scope["headers"] if k.lower() != b"idempotency-key"]
         worker_request = Request(scope)

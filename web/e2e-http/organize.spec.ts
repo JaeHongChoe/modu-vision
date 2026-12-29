@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { api, detectionImage, seedDetection, upload } from './site-helpers';
 import { blobPhoto } from './label-photos';
 
-// 자료 정리를 진짜 백엔드와 함께: 가져온 묶음 조건, 태그·촬영 정보 지정, CSV 불러오기, 스냅샷 비교,
+// 자료 정리를 진짜 백엔드와 함께: 가져온 묶음 조건, 태그·촬영 정보 지정, CSV 불러오기, 저장한 시점 비교,
 // 그리고 정리해도 학습에 쓰는 사진과 이름표가 바뀌지 않는지.
 
 const bar = (page: Page) => page.getByRole('region', { name: '자료 정리' });
@@ -17,6 +18,59 @@ async function openTool(page: Page, tool: string) {
 }
 
 type Listed = { items: { id: string; name: string; label: string | null }[] };
+
+test('사진 칸은 첫 두 줄을 가리지 않고 더 보기와 검색에서도 파일 이름순을 유지한다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '사진 순서',
+    task: 'classification',
+    variant: 'goodbad',
+  });
+  const names = Array.from({ length: 70 }, (_, i) => `외관-${String(i).padStart(2, '0')}.png`);
+  await upload(id, [
+    ...names
+      .map((name, i) => ({ name, path: `양품/${name}`, buffer: blobPhoto(i).buffer }))
+      .reverse(),
+    ...Array.from({ length: 30 }, (_, i) => ({
+      name: `흠집-${i}.png`,
+      path: `불량/흠집-${i}.png`,
+      buffer: blobPhoto(i + 70).buffer,
+    })),
+  ]);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(`/p/${id}/data`);
+  const photos = thumbs(page).and(page.locator('[title^="외관-"]'));
+  const shown = () => photos.evaluateAll((cells) => cells.map((c) => c.getAttribute('title')));
+  await expect(photos).toHaveCount(60);
+  expect(await shown()).toEqual(names.slice(0, 60));
+  await expect(page.getByRole('combobox', { name: '양품 이름표', exact: true })).toBeEnabled();
+  // 칸 순서와 관계없이 화면 맨 위 칸에서 한 장을 선택한다.
+  const topPhoto = thumbs(page).first();
+  await topPhoto.click();
+  await expect(topPhoto).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.selbar')).toBeVisible();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const rows = await thumbs(page).evaluateAll((cells) => {
+      const top = document.querySelector('.footdock')!.getBoundingClientRect().top;
+      const visible = cells
+        .map((cell) => cell.getBoundingClientRect())
+        .filter((box) => box.top > 0 && box.bottom <= Math.min(innerHeight, top));
+      return new Set(visible.map((box) => box.top)).size;
+    });
+    expect(rows).toBeGreaterThanOrEqual(2);
+  }
+  await topPhoto.click();
+  await page.getByRole('button', { name: '10장 더 보기', exact: true }).click();
+  await expect(photos).toHaveCount(names.length);
+  expect(await shown()).toEqual(names);
+  await openFind(page);
+  await bar(page).getByLabel('사진 이름 검색').fill('외관-6');
+  await expect(photos).toHaveCount(10);
+  expect(await shown()).toEqual(names.slice(60));
+});
 
 test('사진 일괄 작업은 새 목록을 받기까지 진행 상태를 알리고 다른 변경을 막는다', async ({
   page,
@@ -184,11 +238,11 @@ test('태그와 촬영 정보 조회가 끊기면 실패를 알리고 같은 창
   await expect(info.getByLabel('붙일 태그')).toBeEditable();
 });
 
-test('스냅샷을 다시 비교하다 연결이 끊기면 지난 수를 숨기고 같은 자리에서 다시 센다', async ({
+test('저장한 시점을 다시 비교하다 연결이 끊기면 지난 수를 숨기고 같은 자리에서 다시 센다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
-    name: '스냅샷 다시 읽기',
+    name: '저장한 시점 다시 읽기',
     task: 'classification',
   });
   const root = `/projects/${id}`;
@@ -197,9 +251,9 @@ test('스냅샷을 다시 비교하다 연결이 끊기면 지난 수를 숨기�
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(1);
   await page.route('**/snapshots', (route) => route.abort('connectionfailed'));
-  await openTool(page, '스냅샷');
+  await openTool(page, '자료 시점 저장');
   const panel = drawer(page);
-  await expect(panel.getByRole('alert')).toHaveText('스냅샷 목록을 불러오지 못했습니다.');
+  await expect(panel.getByRole('alert')).toHaveText('저장한 시점 목록을 불러오지 못했습니다.');
   await page.unroute('**/snapshots');
   await panel.getByRole('button', { name: '다시 시도' }).click();
   const compare = panel.getByRole('button', { name: '지금과 비교' });
@@ -227,7 +281,7 @@ test('스냅샷을 다시 비교하다 연결이 끊기면 지난 수를 숨기�
   await expect(panel.getByRole('alert')).toHaveText('지금 사진과 비교하지 못했습니다.');
   await expect(count).toHaveCount(0);
   await expect(panel.getByRole('button', { name: '추가된 사진 보기' })).toHaveCount(0);
-  await page.unroute(endpoint);
+  await page.unrouteAll({ behavior: 'wait' });
   await panel.getByRole('button', { name: '다시 시도' }).click();
   await expect(count).toContainText('1장');
   await panel.getByRole('button', { name: '추가된 사진 보기' }).click();
@@ -275,8 +329,15 @@ test('날짜 일부를 지우거나 기간을 거꾸로 넣어도 일괄 변경 
     id,
     [1, 2].map((i) => ({ name: `표면-${i}.png`, buffer: blobPhoto(i).buffer })),
   );
+  // 촬영일 칸은 촬영일이 있는 사진이 있을 때만 나온다
+  const { items } = await api<Listed>(`/projects/${id}/photos`);
+  await api(`/projects/${id}/photo-organize/apply`, {
+    selection: { ids: [items[0]!.id] },
+    taken: { mode: 'set', value: '1999-01-01' },
+  });
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(2);
+  await openFind(page);
   const region = bar(page);
   await region.getByRole('button', { name: '조건 더 보기' }).click();
   const from = region.getByLabel('가져온 날짜 시작');
@@ -410,7 +471,7 @@ for (const task of ['classification', 'anomaly', 'detection', 'segmentation']) {
   });
 }
 
-test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을 거쳐도 학습 자료는 그대로다', async ({
+test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 저장한 시점을 거쳐도 학습 자료는 그대로다', async ({
   page,
 }) => {
   const { id } = await api<{ id: string }>('/projects', {
@@ -438,6 +499,7 @@ test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을
   await expect(thumbs(page)).toHaveCount(5);
 
   // 사진 추가 한 번에 들어온 사진들을 고른다
+  await openFind(page);
   await bar(page).getByRole('button', { name: '조건 더 보기' }).click();
   const batch = pick(page, '가져온 묶음');
   await expect(batch.locator('option')).toHaveCount(3);
@@ -481,11 +543,11 @@ test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을
   await expect(status(page)).toHaveText('조건에 맞는 사진 2장 · 전체 5장');
   await bar(page).getByRole('button', { name: '조건 지우기' }).click();
 
-  // 스냅샷을 남긴다
-  await openTool(page, '스냅샷');
-  await drawer(page).getByLabel('스냅샷 이름').fill('검토 전');
-  await drawer(page).getByRole('button', { name: '스냅샷 만들기' }).click();
-  await expect(page.getByText('스냅샷 ‘검토 전’을 만들었습니다.')).toBeVisible();
+  // 자료 시점을 저장한다
+  await openTool(page, '자료 시점 저장');
+  await drawer(page).getByLabel('시점 이름').fill('검토 전');
+  await drawer(page).getByRole('button', { name: '자료 시점 저장' }).click();
+  await expect(page.getByText('자료 시점 ‘검토 전’을 저장했습니다.')).toBeVisible();
   await page.keyboard.press('Escape');
 
   // CSV로 촬영 정보를 불러온다 (태그·정보만 바뀐다)
@@ -502,10 +564,10 @@ test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을
   await expect(page.getByText('사진 1장에 촬영 정보를 적용했습니다.')).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // 기존 태그 조건에 맞지 않는 사진 한 장도 스냅샷의 전체 비교에 들어 있다.
+  // 기존 태그 조건에 맞지 않는 사진 한 장도 저장한 시점의 전체 비교에 들어 있다.
   await pick(page, '태그').selectOption('2번 라인');
   await expect(status(page)).toHaveText('조건에 맞는 사진 2장 · 전체 5장');
-  await openTool(page, '스냅샷');
+  await openTool(page, '자료 시점 저장');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   await expect(drawer(page).getByRole('button', { name: '이름표 수정 보기' })).toBeDisabled();
   await drawer(page).getByRole('button', { name: '태그·촬영 정보 변경 보기' }).click();
@@ -526,7 +588,7 @@ test('분류 프로젝트: 묶음·이름·태그로 찾고, CSV와 스냅샷을
   await page.getByRole('button', { name: '→ 불량' }).click();
   await expect(page.getByText('이름표 변경 완료 · 불량 · 사진 1장')).toBeVisible();
 
-  await openTool(page, '스냅샷');
+  await openTool(page, '자료 시점 저장');
   await drawer(page).getByRole('button', { name: '지금과 비교' }).click();
   const counts = drawer(page).locator('.snapshot-counts');
   await expect(counts.locator('div', { hasText: '이름표를 수정한 사진' })).toContainText('1장');
@@ -578,4 +640,35 @@ test('위치 프로젝트: 편집기 옆에서 지금 사진의 태그와 촬영
   await expect(note).toContainText('조건에 맞는 사진 1장만 보입니다.');
   await note.getByRole('button', { name: '조건 지우기' }).click();
   await expect(bar(page).getByRole('status')).toHaveCount(0);
+});
+
+test('접수를 확인하는 동안 앞에서 저장한 시점의 완료 알림과 겹치지 않는다', async ({ page }) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '접수 확인',
+    task: 'classification',
+  });
+  await upload(id, [{ name: '한장.png', buffer: blobPhoto(1).buffer }]);
+  await page.goto(`/p/${id}/data`);
+  await expect(thumbs(page)).toHaveCount(1);
+  await openTool(page, '자료 시점 저장');
+  const save = async (name: string) => {
+    await drawer(page).getByLabel('시점 이름').fill(name);
+    await drawer(page).getByRole('button', { name: '자료 시점 저장' }).click();
+  };
+  await save('검토 전');
+  const tray = page.locator('.toasts');
+  await expect(tray).toContainText('자료 시점 ‘검토 전’을 저장했습니다.');
+  await page.route('**/snapshots', (route) =>
+    route.request().method() === 'POST' ? route.abort('connectionreset') : route.continue(),
+  );
+  await save('검토 후');
+  const messages = tray.locator('.toast[data-over-photo]');
+  await expect(messages).toHaveCount(2);
+  await expect(tray).toContainText('시작되었는지 확인하고 있습니다.');
+  const [upper, lower] = await messages.evaluateAll((nodes) =>
+    nodes.map((node) => node.getBoundingClientRect().toJSON()),
+  );
+  expect(upper.bottom).toBeLessThanOrEqual(lower.top);
+  const edge = await drawer(page).evaluate((el) => el.getBoundingClientRect().left);
+  expect(Math.max(upper.right, lower.right)).toBeLessThanOrEqual(edge);
 });

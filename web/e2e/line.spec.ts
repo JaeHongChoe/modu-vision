@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { dialogHelp } from './dialog-help';
 
-// 실시간 검사(폴더 감시), 라인 API 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
+// 실시간 검사(폴더 감시), 라인 키, 결정 기록과 통보. 가짜 어댑터 위에서 돈다.
 
 test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해 일시 정지·재개·중지한다', async ({
   page,
@@ -9,7 +9,9 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('button', { name: '실시간 검사 시작하기' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '실시간 검사' })).toBeVisible();
-  // 세 가지 방식이 모두 문장으로 설명된다
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  // 골라야 하는 것은 폴더뿐이다. 나머지는 고급 설정에 있고, 세 가지 방식이 모두 문장으로 설명된다
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await expect(page.getByText(/크기와 수정 시각이 정해진 시간 동안 바뀌지 않고/)).toBeVisible();
   await page.getByRole('radio', { name: /이름 바꾸기/ }).check();
   await expect(page.getByRole('textbox', { name: '임시 이름 패턴' })).toBeVisible();
@@ -26,6 +28,11 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
   await expect(page.getByRole('button', { name: '실시간 검사 시작', exact: true })).toBeDisabled();
   await page.getByLabel('안정화 대기 시간(초)').fill('2');
   await page.getByLabel('판정한 사진을 복사할 폴더').selectOption('검사 보관');
+  await expect(
+    page.getByText(
+      /확정하면 사본도 그 판정의 폴더로 옮기고, 합격이 취소되면 재검 폴더로 되돌립니다/,
+    ),
+  ).toBeVisible();
   await page.getByRole('button', { name: '실시간 검사 시작', exact: true }).click();
 
   await expect(
@@ -81,7 +88,7 @@ test('실시간 검사: 들어오는 방식을 쉬운 말로 고르고 시작해
 test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출 예를 보이며, 회수한다', async ({
   page,
 }) => {
-  await page.goto('/admin/line-keys?fake=fast');
+  await page.goto('/admin/line-keys?fake=fast,opened');
   await expect(page.getByRole('heading', { level: 1, name: '라인 연동' })).toBeVisible();
   // 호출 예는 키를 발급한 뒤에만, Python 하나로, 응답 기한은 한 값으로 보인다
   await expect(page.getByText(/requests\.post/)).toHaveCount(0);
@@ -120,10 +127,10 @@ test('라인 연동: 발급하면 키를 한 번만 보이고, 그 뒤에 호출
   // 서버의 키 목록: 발급자·마지막 사용(없음)·사용 횟수
   await expect(issued).toContainText('사용한 적 없음');
   await expect(issued).toContainText('0회');
-  await page.getByRole('link', { name: '메일 설정', exact: true }).click();
+  await page.getByRole('link', { name: '통보(메일)', exact: true }).click();
   await expect(page.locator('#alert-mail-title')).toBeFocused();
   await issued.getByRole('button', { name: '회수' }).click();
-  await dialogHelp(page, '회수하지 않음', '4-라인-api-키와-장비-연결');
+  await dialogHelp(page, '회수하지 않음', '4-라인-키와-장비-연결');
   await page.getByRole('alertdialog').getByRole('button', { name: '회수', exact: true }).click();
   await expect(issued).toContainText('회수함');
   await expect(page.getByRole('button', { name: '회수', exact: true })).toHaveCount(1);
@@ -138,21 +145,45 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr')).toHaveCount(50);
   const scroller = table.locator('..');
   expect(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await expect(page.locator('.decision-position')).toContainText('최신 기록부터');
+  await expect(
+    table.locator('tbody tr').first().getByRole('button', {
+      name: 'CAM_00230.jpg · 결정 번호 d00229 · 상세 보기',
+    }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '오래된 순으로 보기' }).click();
+  await expect(page.locator('.decision-position')).toContainText('오래된 기록부터');
+  // 합격으로 답한 뒤 검사 영역이 바뀐 기록: 지금의 판정은 재검이고, 당시 판정과 이유를 한 번씩 적는다 (표와 상세)
+  const stopped = table.locator('tbody tr').filter({ hasText: 'CAM_00003.jpg' });
+  await expect(stopped.getByRole('cell', { name: '재검', exact: true })).toBeVisible();
+  await expect(stopped.getByRole('cell', { name: '합격', exact: true })).toHaveCount(0);
+  const why = '검사 영역이 바뀐 뒤 운영 모델을 다시 평가하지 않아 자동 합격을 보류했습니다.';
+  const once = async (place: Locator) => {
+    for (const said of ['당시 판정: 합격', why])
+      expect((await place.innerText()).split(said)).toHaveLength(2);
+  };
+  await expect(stopped).toContainText(why);
+  await once(stopped);
+  await stopped.getByRole('button', { name: /상세 보기|이력 보기/ }).click();
+  await expect(page.getByRole('dialog')).toContainText(why);
+  await expect(page.getByRole('dialog')).toContainText('현재 결과 · 재검');
+  await once(page.getByRole('dialog'));
+  await page.keyboard.press('Escape');
   const details = table.getByRole('button', {
     name: 'CAM_00002.jpg · 결정 번호 d00001 · 상세 보기',
   });
   await details.click();
   const result = page.getByRole('dialog', { name: '판정 상세' });
   await expect(result).toContainText('결정 번호 · d00001');
-  await expect(result).toContainText('이 검사에 남은 수정 이력이 없습니다.');
+  await expect(result).toContainText('이 검사에 사람이 남긴 판정 이력이 없습니다.');
   await expect(result.getByRole('listitem')).toHaveCount(0);
   await result.getByText('사진 해시 (SHA-256)').click();
   await expect(result.locator('details p')).toHaveText(/^[a-f0-9]{64}$/);
   await page.keyboard.press('Escape');
   await expect(details).toBeFocused();
-  const history = table.getByRole('button', { name: /수정 이력 보기/ }).first();
+  const history = table.getByRole('button', { name: /이력 보기/ }).first();
   await history.click();
-  const dialog = page.getByRole('dialog', { name: '수정 이력' });
+  const dialog = page.getByRole('dialog', { name: '판정 이력' });
   await expect(dialog.getByRole('listitem').first()).toContainText(/(불)?합격 확정/);
   await expect(dialog.getByRole('listitem').first()).toContainText(/\d{2}:\d{2}:\d{2} · /);
   await page.keyboard.press('Escape');
@@ -170,6 +201,12 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(table.locator('tbody tr').first().locator('td').first()).toHaveText(
     /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
   );
+  await expect(page.getByText(/삭제한 검사의 결정 기록도 포함합니다/)).toBeVisible();
+  await page.getByLabel('시작일').fill('2099-01-01');
+  await page.getByRole('button', { name: '조회', exact: true }).click();
+  await expect(
+    page.getByText(/현장 시간대 .* 기준으로 오늘은 \d{4}-\d{2}-\d{2}입니다/),
+  ).toBeVisible();
   // 기간: yyyy-mm-dd만 받는다
   const queryBox = await page.getByRole('searchbox', { name: '검색어' }).boundingBox();
   const whereBox = await page.getByRole('combobox', { name: '찾을 곳' }).boundingBox();
@@ -186,7 +223,6 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await page.getByLabel('종료일').fill('2026-12-01');
   await expect(page.getByText('시작일이 종료일보다 늦습니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '조회', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '검색', exact: true })).toBeDisabled();
   await page.getByLabel('시작일').fill('2026-12-01');
   await page.getByLabel('종료일').fill('2026-12-01');
   await page.getByRole('button', { name: '조회', exact: true }).click();
@@ -194,10 +230,16 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await expect(page.getByText(/이 쪽 \d+건/)).toBeVisible();
   const csv = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-  expect((await csv).suggestedFilename()).toBe('decisions.csv');
+  const saved = (await csv).suggestedFilename();
+  expect(saved).toMatch(/_결정 기록 2026-12-01_\d{4}-\d{2}-\d{2}_\d{4}\.csv$/);
+  // 주소로 바로 연 화면에서도 목록에서 고른 프로젝트의 이름을 적는다
+  const project = page.getByRole('combobox', { name: '프로젝트' }).locator('option:checked');
+  expect(saved.split('_')[0]).toBe(await project.innerText());
   const jsonl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON 줄로 내려받기' }).click();
-  expect((await jsonl).suggestedFilename()).toBe('decisions.jsonl');
+  expect((await jsonl).suggestedFilename()).toMatch(
+    /_결정 기록 2026-12-01_\d{4}-\d{2}-\d{2}_\d{4}\.jsonl$/,
+  );
   // 통보 설정은 결정 기록 표 아래가 아니라 라인 연동에 있다
   await expect(page.getByLabel('수신 주소')).toHaveCount(0);
 });
@@ -231,14 +273,57 @@ test('라인 연동: 통보 주소는 API 키 다음에 있다', async ({ page }
   await page.getByRole('button', { name: '시험 전송' }).click();
   await expect(page.getByText('시험 전송을 접수했습니다.')).toBeVisible();
   await expect(page.getByText('성공 (HTTP 204)')).toBeVisible({ timeout: 10_000 });
-  await page.getByRole('button', { name: '통보 끄기' }).click();
+  await page.getByRole('button', { name: '통보 끄기', exact: true }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
-  await dialogHelp(page, '유지', '결정-통보');
+  await dialogHelp(page, '유지', '통보웹훅');
   await offDialog.getByRole('button', { name: '통보 끄기', exact: true }).click();
-  await expect(page.getByText('꺼짐', { exact: true })).toBeVisible();
+  // 같은 화면의 메일 통보 카드에도 '꺼짐'이 있으므로 통보 카드의 상태만 본다
+  await expect(
+    page
+      .locator('[aria-labelledby="webhook-title"]')
+      .getByRole('definition')
+      .filter({ hasText: /^꺼짐$/ }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: '시험 전송' })).toBeDisabled();
+});
+
+test('복원한 프로젝트는 수신 주소를 다시 등록할 때까지 알리고, 통보를 끝낼 수 있다', async ({
+  page,
+}) => {
+  await page.goto('/p/recent-screw/operate?fake=fast&record=receiver-reentry');
+  const notice = page.locator('.warn').filter({ hasText: '판정 통보 수신 주소 재등록 필요' });
+  await expect(notice).toContainText(
+    '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
+  );
+  await expect(notice).toContainText('보관 중 4건');
+  await expect(notice.getByRole('link', { name: '통보 주소 등록' })).toHaveAttribute(
+    'href',
+    '/admin/line-keys?project=recent-screw#webhook-title',
+  );
+  await page.goto('/admin/line-keys?fake=fast&project=recent-screw&record=receiver-reentry');
+  const card = page.locator('[aria-labelledby="webhook-title"]');
+  await expect(card).toContainText('통보 4건을 보관하고 있으며');
+  await expect(
+    card.getByRole('definition').filter({ hasText: '수신 주소 재등록 필요' }),
+  ).toBeVisible();
+  // 주소를 저장하면 보관한 통보가 그 주소로 간다고 먼저 확인한다
+  await card.getByLabel('수신 주소').fill('https://mes.example/quality');
+  await card.getByRole('button', { name: '저장', exact: true }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('보관한 통보 4건을 접수한 순서대로 보냅니다');
+  await dialog.getByRole('button', { name: '유지', exact: true }).click();
+  // 더 이상 통보하지 않는다고 기록한다
+  await card.getByRole('button', { name: '통보 끝내기' }).click();
+  await expect(dialog).toContainText('더 이상 통보를 보내지 않습니다');
+  await dialog.getByRole('button', { name: '통보 끝내기', exact: true }).click();
+  await expect(card.getByRole('definition').filter({ hasText: /^꺼짐$/ })).toBeVisible();
+  await expect(card).not.toContainText('수신 주소 재등록 필요');
+  // 복원하지 않은 프로젝트는 아무 말도 하지 않는다
+  await page.goto('/p/recent-screw/operate?fake=fast');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText('판정 통보 수신 주소 재등록 필요')).toHaveCount(0);
 });
 
 test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 있는 카드의 절을 연다', async ({
@@ -248,22 +333,23 @@ test('라인 연동: 카드마다 설명서 링크가 있고, F1은 초점이 �
   await page.goto('/admin/line-keys?fake=fast');
   const links = page.getByRole('link', { name: /^설명서의 '.+' 절을 새 탭에서 엽니다/ });
   await expect(links).toHaveCount(3);
-  await expect(page.getByRole('link', { name: /'결정 통보' 절/ })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: /'통보\(웹훅\)' 절/ })).toHaveAttribute(
     'href',
     /\/help\/administrator#/,
   );
-  // 통보 카드의 입력 칸에 초점을 두고 F1: 결정 통보 절이 열린다
+  // 통보 카드의 입력 칸에 초점을 두고 F1: 통보(웹훅) 절이 열린다. 저장된 주소를 읽기 전의 칸은 초점을 받지 않는다.
+  await expect(page.getByLabel('수신 주소')).toBeEnabled();
   await page.getByLabel('수신 주소').focus();
   const opened = context.waitForEvent('page');
   await page.keyboard.press('F1');
   const manual = await opened;
-  await expect(manual.getByRole('heading', { level: 3, name: '결정 통보' })).toBeInViewport();
+  await expect(manual.getByRole('heading', { level: 3, name: '통보(웹훅)' })).toBeInViewport();
   await manual.close();
-  // 메일 카드 안의 칸이면 메일 알림 절
+  // 메일 카드 안의 칸이면 메일 통보 절
   await page.locator('[data-help] input, [data-help] textarea').last().focus();
   const mail = context.waitForEvent('page');
   await page.keyboard.press('F1');
   const mailManual = await mail;
-  await expect(mailManual).toHaveURL(new RegExp(encodeURIComponent('메일-알림')));
+  await expect(mailManual).toHaveURL(new RegExp(encodeURIComponent('통보메일')));
   await mailManual.close();
 });

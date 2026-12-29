@@ -6,16 +6,15 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { PageHeading } from '../../components/PageHeading';
 import { PatchEvidence } from '../../components/PatchEvidence';
 import { patchScore, patchThreshold } from '../../domain/patchScore';
 import { JudgmentNotice } from './JudgmentPhoto';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { WarningBox } from '../../components/Warning';
-import { TASKS } from '../../domain/tasks';
 import { app, patch as M, result as R, verdictWord } from '../../messages';
 import { usePageTitle } from '../../usePageTitle';
-import { ApplyBar } from './ApplyBar';
+import { ApplyBar, ModelRecords } from './ApplyBar';
+import { DecisionStrip } from './DecisionStrip';
 import { PatchPhotos, PatchThumbnail } from './PatchPhotos';
 
 const PAGE = 24;
@@ -44,7 +43,17 @@ export function PatchReview({ project, facts }: { project: Project; facts: Patch
   }, [judgedUrl]);
   return (
     <section className="screen anomaly-review">
-      <PatchSummary project={project} facts={facts} />
+      <DecisionStrip
+        project={project}
+        verdict="held"
+        missed={
+          facts.evaluationFacts
+            ? { missed: facts.evaluationFacts.missed, defects: facts.evaluationFacts.defects }
+            : null
+        }
+        actions={<ApplyBar projectId={project.id} missed={facts.evaluationFacts?.missed} />}
+      />
+      <PatchSummary facts={facts} />
       <div className="s4-grid">
         <div className="stack">
           <PatchTable facts={facts} />
@@ -109,27 +118,12 @@ export function PatchReview({ project, facts }: { project: Project; facts: Patch
           </Card>
         </div>
       </div>
-      <ApplyBar
-        held
-        evaluationFacts={facts.evaluationFacts}
-        projectId={project.id}
-        task={project.task}
-        missed={facts.evaluationFacts?.missed}
-        unit="장"
-      />
+      <ModelRecords project={project} />
     </section>
   );
 }
 
-export function PatchSummary({
-  project,
-  facts,
-  embedded = false,
-}: {
-  project: Pick<Project, 'name' | 'task'>;
-  facts: PatchResults;
-  embedded?: boolean;
-}) {
+export function PatchSummary({ facts }: { facts: PatchResults }) {
   const defects = facts.photos.filter((p) => p.defective);
   const good = facts.photos.filter((p) => !p.defective);
   const count = (list: PatchResultPhoto[], v: PatchResultPhoto['verdict']) =>
@@ -139,18 +133,10 @@ export function PatchSummary({
     facts.photos.length === facts.total &&
     facts.falseRejects === good.length &&
     good.every((p) => p.verdict === 'NG');
-  const task = project.task;
   return (
     <div className="verdict-hero">
       <div>
-        {embedded ? (
-          <h3>{M.title}</h3>
-        ) : (
-          <>
-            <p className="eyebrow">{M.eyebrow(TASKS[task].title, project.name)}</p>
-            <PageHeading>{M.title}</PageHeading>
-          </>
-        )}
+        <h2>{M.title}</h2>
         <WarningBox tone="warn" title={M.purpose} body={M.note} />
         <ul className="facts">
           {defects.length === 0 ? (

@@ -13,6 +13,8 @@ import {
   recordsQuery,
   trendPoints,
   vitalFew,
+  yieldRange,
+  yieldText,
 } from './trends';
 
 const day = (d: string, total: number, passed: number, failed: number, routed = 0): TrendDay => ({
@@ -57,6 +59,29 @@ describe('운영 추이 점', () => {
     expect(w.reviewRate).toBeCloseTo(80 / 400, 10);
     expect(trendPoints([day('2026-12-01', 0, 0, 0)], 'day')[0]!.yieldRate).toBeNull();
     expect(trendPoints([], 'week')).toEqual([]);
+  });
+
+  it('기다리는 합격 후보가 있으면 수율을 범위로, 같게 읽히면 하나로, 5%p보다 넓으면 적지 않습니다', () => {
+    // backend/tests/test_review_counts.py와 같은 값
+    expect(yieldRange(9_700, 299, 1)).toEqual({ yieldRate: 0.97, yieldHigh: 0.9701 });
+    expect(yieldRange(90, 5, 5)).toEqual({ yieldRate: 0.9, yieldHigh: 0.95 });
+    for (const [passed, failed, candidates] of [
+      [90, 4, 6],
+      [0, 0, 3],
+      [0, 2, 2],
+    ] as const)
+      expect(yieldRange(passed, failed, candidates)).toEqual({ yieldRate: null, yieldHigh: null });
+    expect(yieldText(yieldRange(9_700, 299, 1))).toBe('97.0%');
+    expect(yieldText(yieldRange(90, 5, 5))).toBe('90.0%~95.0%');
+    expect(yieldText(yieldRange(90, 4, 6))).toBe('—');
+    const week = trendPoints(
+      [
+        { ...day('2026-12-01', 60, 57, 3), candidates: 0 },
+        { ...day('2026-12-02', 40, 33, 2), candidates: 5 },
+      ],
+      'week',
+    );
+    expect(week[0]).toMatchObject({ yieldRate: 0.9, yieldHigh: 0.95 });
   });
 
   it('주가 해를 넘으면 시작일과 종료일의 연도를 모두 표시합니다', () => {

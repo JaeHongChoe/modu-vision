@@ -97,7 +97,9 @@ test('검사 작업자 안내에 처리 불가·원본 크기·확정 되돌리�
   const manual = page.locator('.help-doc');
   await expect(manual).toContainText('처리하지 못한 사진은 합격으로 확정할 수 없습니다.');
   await expect(manual).not.toContainText('판정하지 못한 사진을 합격으로 확정');
-  await expect(manual).toContainText('원래 자동 판정으로 돌아갑니다.');
+  await expect(manual).toContainText('원래 자동 불합격으로 돌아갑니다.');
+  await expect(manual).toContainText('되돌려도 모델의 자동 합격으로 돌아가지 않습니다.');
+  await expect(manual).toContainText('되돌리기는 자신이 내린 확정만 취소합니다.');
   await expect(manual).toContainText('긴 변이 최대 2,560픽셀');
   await expect(manual).toContainText('처리 불가 사유');
 });
@@ -167,16 +169,17 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help');
   await expect(page.getByRole('heading', { level: 1, name: '사용 설명서' })).toBeVisible();
   const contents = page.getByRole('navigation', { name: '설명서 목차' });
-  // 첫 화면과 목차의 15쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
+  // 첫 화면과 목차의 21쪽 모두 확인한다. 다른 쪽이 새 항목으로 바뀐 경우도 감지한다.
   const links = contents.locator('.help-pages a');
-  await expect(links).toHaveCount(15);
+  await expect(links).toHaveCount(21);
   await expect(links).toHaveText([
     '설명서 처음',
     '처음 10분',
     '품질 담당자 안내',
-    '자료 정리: 사진 찾기, 태그, 촬영 정보, 스냅샷',
+    '자료 정리: 사진 찾기, 태그, 촬영 정보, 자료 시점 저장',
     '검사 작업자 안내',
-    '자동 합격이 열리기까지',
+    '자동 합격과 사람 확인',
+    '변화 감지와 자동 합격 보류',
     '보고서와 서명',
     '관리자 안내',
     '가능한 범위와 한계',
@@ -185,7 +188,12 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
     '이름표 기준 안내',
     '용어집',
     '라인 연결',
+    '라인 시운전 기록',
+    '라인 응답 시간',
     '설치와 평가 참고 자료',
+    '모델이 본 곳',
+    'Windows PC에서 접속하기',
+    '품목 평가표',
   ]);
   await contents.getByRole('link', { name: '관리자 안내', exact: true }).click();
   await page
@@ -229,11 +237,11 @@ test('설명서 화면: 목차와 절 이동, 쪽 사이 링크, 없는 쪽, 두
   await page.goto('/help/reports');
   await page
     .locator('.help-doc')
-    .getByRole('link', { name: '자동 합격이 열리기까지', exact: true })
+    .getByRole('link', { name: '자동 합격과 사람 확인', exact: true })
     .first()
     .click();
   await expect(
-    page.getByRole('heading', { level: 1, name: '자동 합격이 열리기까지' }),
+    page.getByRole('heading', { level: 1, name: '자동 합격과 사람 확인' }),
   ).toBeVisible();
 
   for (const width of [1366, 1920]) {
@@ -296,8 +304,6 @@ test('모델 보고서 인쇄: 첫 쪽에 요약, 그래프 두 개, 서명란�
 }) => {
   await stubPrint(context);
   await page.goto('/p/recent-screw/result?fake=fast');
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const card = page.locator('.report-box').first();
   const popup = await printReport(context, card);
@@ -338,15 +344,22 @@ test('현장 검사 보고서 인쇄: 첫 쪽에 놓친 불량 정정과 확인 
   await stubPrint(context);
   await page.goto('/p/recent-screw/operate/inspect?fake=fast');
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /^검사를 마쳤/ }).waitFor({ timeout: 30_000 });
-  await page.locator('details.run-fold > summary').last().click();
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await card.getByRole('button', { name: '현장 검사 보고서' }).click();
   const popup = await printReport(context, card);
   const cover = popup.locator('section.cover');
-  for (const label of ['놓친 불량 정정', '재검률', '과검출 정정', '확인 없이 자동 합격'])
+  for (const label of [
+    '놓친 불량 정정',
+    '재검률',
+    '모델 판단과 다르게 합격',
+    '확인 없이 자동 합격',
+  ])
     await expect(cover.locator('.kpis')).toContainText(label);
+  await expect(cover).toContainText('사진 번호 3, 4');
+  await expect(cover).toContainText('모델 판단대로였다면 놓쳤을 불량 3장');
   await expect(cover.locator('svg.chart')).toHaveCount(2);
   await expect(
     cover.getByRole('region', { name: '확인 및 승인' }).getByRole('table'),
@@ -424,7 +437,7 @@ test('도움말에서 선택한 제목 바로 위를 조금 보더라도 목차�
   await expect(selected).toHaveCount(1);
   await expect(selected).not.toHaveText('운영 추이');
   // 줄바꿈에 따라 같은 거리에서 보이는 문단이 다르므로 앞의 세 절을 차례로 맨 위에 놓는다.
-  for (const title of ['남은 재검과 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
+  for (const title of ['확인 대기와 오늘 판정 확인', '미처리 내역 대조', '운영 영역']) {
     const earlier = page
       .locator('article.help-doc')
       .getByRole('heading', { name: title, exact: true });
@@ -720,7 +733,7 @@ test('설명서 그림의 읽기·실패·재시도와 확대 창의 대기를 �
   const figure = page.locator('.help-figure').first();
   const open = figure.getByRole('button', { name: /그림 크게 보기/ });
   const pending = figure.getByRole('progressbar', { name: '그림을 읽는 중입니다.' });
-  const chart = /\/report-evidence[-.][^/]*svg(?:\?.*)?$/;
+  const chart = /\/report-cover-inspection[-.][^/]*png(?:\?.*)?$/;
   let release = () => {};
   let blocked = new Promise<void>((resolve) => (release = resolve));
   let fail = true;
@@ -922,10 +935,10 @@ test('담당자의 프로젝트 설정에서 연동 바로가기에 맞는 설�
   context,
 }) => {
   for (const [hash, anchor] of [
-    ['line-key-title', '4-라인-api-키와-장비-연결'],
-    ['issued-keys-title', '4-라인-api-키와-장비-연결'],
-    ['alert-mail-title', '메일-알림'],
-    ['webhook-title', '결정-통보'],
+    ['line-key-title', '4-라인-키와-장비-연결'],
+    ['issued-keys-title', '4-라인-키와-장비-연결'],
+    ['alert-mail-title', '통보메일'],
+    ['webhook-title', '통보웹훅'],
   ]) {
     await page.goto('/p/recent-screw/settings?fake=fast&role=manager#' + hash);
     await expect(page.locator('#' + hash)).toBeFocused();
@@ -945,6 +958,7 @@ test('백업에서 옮겨 간 사진 원본과 모델 자동 정리에서 각 �
 }) => {
   await page.goto('/admin/storage?fake=fast&project=recent-screw#backup-title');
   await expect(page.locator('#backup-title')).toBeFocused();
+  await page.getByRole('link', { name: '용량과 보관', exact: true }).click();
   const originals = page.locator('[aria-labelledby="originals-title"]');
   await originals.getByRole('button', { name: '재색인', exact: true }).click();
   await dialogHelp(page, '취소', '사진-원본과-재색인');

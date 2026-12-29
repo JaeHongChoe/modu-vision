@@ -1,10 +1,17 @@
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
-import { useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
-import { ApiError, useApi, useCapabilities, type ProjectSummary } from '../../api';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  useApi,
+  useCapabilities,
+  type HomeState,
+  type ProjectSummary,
+  type ReviewEntry,
+} from '../../api';
 import type { Action } from '../../api/generated';
-import { expectedClaim, type QueueItem } from '../../api/projectAccess';
+import { useSaveMutation } from '../../api/saveMutation';
+import { expectedClaim, forgetVerdicts, type QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
 import { FormError } from '../../components/FormError';
 import { Segmented } from '../../components/Segmented';
@@ -16,19 +23,37 @@ import { formatShortId, formatTimeOfDay } from '../../domain/format';
 import { claim as C, queue as M } from '../../messages.access';
 import { operation as O } from '../../messages.operation';
 import { home as H } from '../../messages.home';
+import { passHold, type PassHolds } from '../../api/homeHooks';
+import { keys } from '../../api/hooks';
+import { evidence as E } from '../../messages.evidence';
 import { queue as LQ, reasons as REASONS } from '../../messages.labelQuality';
-import { ProjectHeldNote } from '../result/PassEvidence';
+import { imported as IM } from '../../messages.secondlabel';
+import { operatePath } from '../operation/paths';
+import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
-const ORDER: Kind[] = ['second', 'expert', 'inspection', 'line', 'blocked', 'photo', 'proposal'];
+/** 먼저 할 일부터: 두 사람 확인 → 이름표 확인 요청 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+const ORDER: Kind[] = [
+  'second',
+  'correction',
+  'expert',
+  'inspection',
+  'line',
+  'blocked',
+  'photo',
+  'proposal',
+];
 const SHOWN = 5;
 
 interface Group {
   key: string;
   project: ProjectSummary;
   kind: Kind;
+  /** 사진을 보관하지 않은 라인 기록의 묶음 */
+  noPhoto: boolean;
+  /** 사람들의 의견이 갈린 사진의 묶음 */
+  disputed: boolean;
   items: QueueItem[];
   mine: QueueItem[];
 }
@@ -39,12 +64,32 @@ const rowCount = (rows: QueueRows['rows']) => rows.reduce((n, r) => n + itemCoun
 const groupCount = (g: Group) => g.items[0]?.group?.total ?? g.items.length;
 const mineCount = (g: Group) => g.items[0]?.group?.mine ?? g.mine.length;
 
+/** 의견이 갈린 사진은 그 프로젝트의 다른 재검보다 먼저 둔다. */
+const place = (g: Group) =>
+  g.disputed ? ORDER.indexOf('inspection') - 0.5 : ORDER.indexOf(g.kind);
+
 /** 프로젝트와 할 일 종류로 묶는다. 한 줄이 "어느 프로젝트에서 무엇을 몇 건"이다. */
-function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
+export function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
   const map = new Map<string, Group>();
   for (const { project, item } of rows) {
-    const key = project.id + '/' + item.kind + (item.trial ? '/trial' : '');
-    const g = map.get(key) ?? { key, project, kind: item.kind, items: [], mine: [] };
+    const noPhoto = item.kind === 'line' && item.photoAvailable === false;
+    const disputed = item.disputed === true;
+    const key =
+      project.id +
+      '/' +
+      item.kind +
+      (item.trial ? '/trial' : '') +
+      (noPhoto ? '/no-photo' : '') +
+      (disputed ? '/disputed' : '');
+    const g = map.get(key) ?? {
+      key,
+      project,
+      kind: item.kind,
+      noPhoto,
+      disputed,
+      items: [],
+      mine: [],
+    };
     g.items.push(item);
     if (item.claimedBy) g.mine.push(item);
     map.set(key, g);
@@ -55,7 +100,8 @@ function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[
     (a, b) =>
       Number(!!a.items[0]?.trial) - Number(!!b.items[0]?.trial) ||
       Number(!a.mine.length) - Number(!b.mine.length) ||
-      ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) ||
+      place(a) - place(b) ||
+      Number(a.noPhoto) - Number(b.noPhoto) ||
       groupCount(b) - groupCount(a),
   );
 }
@@ -106,15 +152,33 @@ export function firstDecision(item: Pick<QueueItem, 'decision' | 'source' | 'sor
   return Object.hasOwn(C.decisions, value) ? C.decisions[value]! : value;
 }
 
-function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonName>): string {
+/** 서버가 이유를 아는 사진은 검사 목록과 같은 말을 한다. 묶음의 이유가 섞였으면 첫 사진의 이유라고 밝힌다. */
+export function blockedReason(first: QueueItem, count: number): string {
+  if (!first.reasonText) return M.blockedWhy;
+  return count === 1 || first.group?.sameReason ? first.reasonText : M.firstPhoto(first.reasonText);
+}
+
+export function detail(
+  g: Group,
+  first: QueueItem,
+  person: ReturnType<typeof usePersonName>,
+): string {
   const opening = (text: string) => (groupCount(g) > 1 ? M.firstPhoto(text) : text);
   if (g.kind === 'second' && first.firstReviewer) {
     // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
     const decision = first.source === 'photo' ? M.independent : firstDecision(first);
-    return opening(M.firstBy(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
+    const by = first.imported ? IM.by : M.firstBy;
+    return opening(by(person(first.firstReviewer)) + (decision ? ` · ${decision}` : ''));
   }
-  if (g.kind === 'expert' && first.reason) return opening(M.because(first.reason));
-  if (g.kind === 'blocked') return M.blockedWhy;
+  if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
+    return opening(M.because(first.reason));
+  // 여는 사진이 어느 것인지 말한다. 까닭은 줄의 이름이 말한다.
+  if (g.disputed) {
+    const opens = M.opens(first.photoId ?? null, first.photoName ?? null);
+    return first.nobodyElse ? `${opens} · ${first.reasonText}` : opens;
+  }
+  if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
+  if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);
   const r = first.group?.firstRejection ?? rejected[0]?.rejection;
   if (g.kind === 'photo' && r) {
@@ -140,47 +204,175 @@ export interface QueueRows {
   retry: () => void;
   rows: { project: ProjectSummary; item: QueueItem }[];
   failed: boolean;
-  missing: { project: ProjectSummary; noPhoto: boolean }[];
+  missing: { project: ProjectSummary; noPhoto: boolean; checking: boolean }[];
+  /** 지금 읽을 수 없어 목록에서 뺀 검사와 사진 */
+  leftOut: { project: ProjectSummary; inspections: number; photos: number }[];
   pending: boolean;
+}
+
+/** 거절된 맡기·해제와 그 단추가 있던 구역 */
+interface Failure {
+  block: string;
+  message: string;
 }
 
 /** 오늘의 확인 목록. 이어하기가 같은 프로젝트를 다시 그리지 않도록 오늘 화면에서 한 번 읽는다. */
 export function useQueueRows(projects: ProjectSummary[]): QueueRows {
   const api = useApi().projectAccess;
   const targets = api ? projects.filter((p) => p.access?.actions.includes('review')) : [];
-  const queries = useQueries({
-    queries: targets.map((p) => ({
-      queryKey: ['review-queue', p.id, 'today'],
-      queryFn: () => api!.queue(p.id, { summary: true }),
-      staleTime: 0,
-      refetchInterval: 30000,
+  const ids = targets.map((p) => p.id);
+  const query = useQuery({
+    queryKey: ['review-queue', 'today', ids],
+    queryFn: () => api!.today(ids),
+    enabled: ids.length > 0,
+    staleTime: 0,
+    refetchInterval: 30000,
+    networkMode: 'always',
+  });
+  // 다른 화면에서 마친 확인을 다시 누르지 않도록 새 조회가 끝나야 목록을 엽니다.
+  const pending = ids.length > 0 && (!query.isFetchedAfterMount || query.isPending);
+  const data = !pending && query.isSuccess ? query.data : undefined;
+  const rows: QueueRows['rows'] = [];
+  const missing: QueueRows['missing'] = [];
+  if (!pending) {
+    for (const project of targets) {
+      const items = data?.groups[project.id];
+      const error = data?.unavailable[project.id];
+      // 권한 변경·조회 실패로 빠진 프로젝트를 남은 일 0건으로 표시하지 않습니다.
+      if (!Array.isArray(items) || error) {
+        missing.push({
+          project,
+          noPhoto: error === 'review_origin_missing',
+          checking: error === 'upgrade_check_running',
+        });
+      } else {
+        for (const item of items) rows.push({ project, item });
+      }
+    }
+  }
+  return {
+    total: ids.length,
+    loaded: pending ? 0 : ids.length - missing.length,
+    retry: () => void query.refetch(),
+    rows,
+    failed: missing.length > 0,
+    missing,
+    leftOut: targets.flatMap((project) => {
+      const out = data?.leftOut?.[project.id];
+      return out ? [{ project, ...out }] : [];
+    }),
+    pending,
+  };
+}
+
+/** 읽을 수 없어 목록에서 뺀 검사: 몇 건인지 한 줄로 말하고, 그 이름이 있는 운영 현황의 안내로 보낸다. */
+export function LeftOutNote({ leftOut }: Pick<QueueRows, 'leftOut'>) {
+  if (!leftOut.length) return null;
+  return (
+    <div className="stack-sm">
+      {leftOut.map(({ project, inspections, photos }) => (
+        <p className="held-note" key={project.id} role="status">
+          {M.leftOut(project.name, inspections, photos)}{' '}
+          <Link to={`${operatePath(project.id)}#op-notices`}>{M.leftOutLink}</Link>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+const HELD_SHOWN = 3;
+
+/** 재검을 확인하는 프로젝트. 비운영 검사와 이름표의 줄은 자동 합격과 관계가 없다. */
+const passProjects = (rows: readonly { project: ProjectSummary; item?: QueueItem }[]) => [
+  ...new Map(
+    rows
+      .filter(({ item }) => !item || (item.kind === 'inspection' && !item.trial))
+      .map(({ project }) => [project.id, project]),
+  ).values(),
+];
+
+/** 재검 목록 위에 보류로 적은 프로젝트의 번호 */
+export const heldNamed = (
+  rows: readonly { project: ProjectSummary; item?: QueueItem }[],
+  held: PassHolds,
+): ReadonlySet<string> =>
+  new Set(
+    passProjects(rows)
+      .filter((p) => held.get(p.id) === true)
+      .map((p) => p.id),
+  );
+
+/**
+ * 재검 목록에 있는 프로젝트의 자동 합격 상태. 줄마다 되풀이하지 않고 목록 위에 한 번 적으며,
+ * 조건은 이름을 누르면 여는 결과 확인에 있다.
+ */
+export function HeldLine({
+  projects,
+  held,
+  uncounted,
+}: {
+  projects: readonly ProjectSummary[];
+  /** 없으면(이전 서버) 프로젝트의 상세에서 읽는다. null이면 요약을 읽지 못해 모두 모른다. */
+  held?: PassHolds | null;
+  uncounted?: HomeState['uncounted'];
+}) {
+  const api = useApi();
+  const details = useQueries({
+    queries: (held === undefined ? projects : []).map((p) => ({
+      queryKey: keys.project(p.id),
+      queryFn: () => api.getProject(p.id),
     })),
   });
-  return {
-    total: targets.length,
-    loaded: queries.filter((q) => q.isFetchedAfterMount && q.isSuccess).length,
-    retry: () => {
-      for (const q of queries) if (q.isError) void q.refetch();
-    },
-    rows: queries.flatMap((q, i) =>
-      (q.isFetchedAfterMount && q.isSuccess ? q.data.items : []).map((item) => ({
-        project: targets[i]!,
-        item,
-      })),
-    ),
-    failed: queries.some((q) => q.isFetchedAfterMount && q.isError),
-    missing: queries.flatMap((q, i) =>
-      q.isFetchedAfterMount && q.error
-        ? [
-            {
-              project: targets[i]!,
-              noPhoto: q.error instanceof ApiError && q.error.code === 'review_origin_missing',
-            },
-          ]
-        : [],
-    ),
-    pending: queries.some((q) => !q.isFetchedAfterMount || q.isPending),
+  const state = (p: ProjectSummary, index: number) => {
+    if (held === null || uncounted?.some((u) => u.projectId === p.id)) return null;
+    if (held) return passHold(held, p.id);
+    const detail = details[index]?.data;
+    return detail ? isHeld(detail) : false;
   };
+  const list = (rows: readonly ProjectSummary[]) =>
+    rows.map((p) => (
+      <Link
+        key={p.id}
+        className="link"
+        aria-label={H.pass.resultAria(p.name)}
+        to={evidencePath(p.id)}
+      >
+        {p.name}
+      </Link>
+    ));
+  const line = (rows: readonly ProjectSummary[], known: boolean) => {
+    if (!rows.length) return null;
+    const label = known ? (
+      <Pill tone="warn">{E.flag.held}</Pill>
+    ) : (
+      <span className="pass-flag unknown">{H.passUnknown}</span>
+    );
+    return rows.length > HELD_SHOWN ? (
+      <details className="queue-held">
+        <summary>
+          {label} {H.pass.projects(rows.length)}
+        </summary>
+        <p className="held-note">{list(rows)}</p>
+      </details>
+    ) : (
+      <p className="held-note queue-held">
+        {label}
+        {list(rows)}
+      </p>
+    );
+  };
+  return (
+    <>
+      {line(
+        projects.filter((p, index) => state(p, index) === true),
+        true,
+      )}
+      {line(
+        projects.filter((p, index) => state(p, index) === null),
+        false,
+      )}
+    </>
+  );
 }
 
 /**
@@ -189,31 +381,90 @@ export function useQueueRows(projects: ProjectSummary[]): QueueRows {
  */
 export function TodayQueue({
   queue,
+  inspectionTotals,
   held,
+  uncounted,
   primary = true,
 }: {
   queue: QueueRows;
+  /** 단일 사용자의 이번 화면에서 다시 읽은 검사별 합계. 사진과 맡기는 확인 목록에서만 받습니다. */
+  inspectionTotals: ReviewEntry[];
   /** 이 목록이 화면의 권하는 일이다. 담당자의 자동 합격 줄이 위에 있으면 false */
   primary?: boolean;
-  /** 프로젝트 요약의 자동 합격 보류 여부. 요약이 있으면 넘기고(없는 프로젝트는 보류 아님), 없으면 프로젝트 상세로 정한다 */
-  held?: ReadonlyMap<string, boolean>;
+  /** 요약 조회가 실패한 경우(null)에는 마지막으로 본 프로젝트 상세를 현재 상태로 쓰지 않는다. */
+  held?: PassHolds | null;
+  /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
+  uncounted?: HomeState['uncounted'];
 }) {
   const { rows, failed, pending } = queue;
-  const notice = failed || pending ? <QueueNotice queue={queue} /> : null;
-  if (!rows.length) return notice;
-  const review = rows.filter((r) => isInspection(r.item));
+  // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const orphan = (shown: readonly string[]) =>
+    failure && !shown.includes(failure.block) && <FormError>{failure.message}</FormError>;
+  if (!rows.length) {
+    if (!failed && !pending) return orphan([]);
+    if (!inspectionTotals.length)
+      return (
+        <>
+          <QueueNotice queue={queue} />
+          {orphan([])}
+        </>
+      );
+    // 목록을 기다리는 동안에도 이번에 확인한 재검 수는 남깁니다.
+    // 첫 사진을 확인하기 전에는 이전 목록이나 확인 시작 단추를 표시하지 않습니다.
+    const total = inspectionTotals.reduce((sum, entry) => sum + entry.total, 0);
+    const trial = inspectionTotals.reduce((sum, entry) => sum + entry.trialCount, 0);
+    return (
+      <section className="home-block" aria-labelledby="home-review" aria-busy={pending}>
+        <div className="home-head">
+          <h2 id="home-review">{M.titleReview}</h2>
+          <QueueNotice queue={queue} hasTotals />
+          <p className="small muted">
+            {M.totalsOnly} {H.review.count(total)}
+            {trial > 0 && ` · ${O.trial.count(trial)}`}
+          </p>
+        </div>
+        {orphan([])}
+      </section>
+    );
+  }
+  const review = rows.filter((r) => isInspection(r.item) && !r.item.confirmsReject);
+  const rejects = rows.filter((r) => r.item.confirmsReject);
   const labels = rows.filter((r) => !isInspection(r.item));
   return (
     <>
+      {orphan(
+        [
+          review.length > 0 && 'home-review',
+          rejects.length > 0 && 'home-rejects',
+          labels.length > 0 && 'home-labels',
+        ].filter((id) => id !== false),
+      )}
       {review.length > 0 && (
         <QueueBlock
           id="home-review"
           title={M.titleReview}
           queue={queue}
+          failure={failure}
+          onFailure={setFailure}
           rows={review}
           primary={primary}
           inspection
-          {...(held ? { held } : {})}
+          {...(held !== undefined ? { held } : {})}
+          {...(uncounted ? { uncounted } : {})}
+        />
+      )}
+      {rejects.length > 0 && (
+        <QueueBlock
+          id="home-rejects"
+          title={M.titleRejects}
+          queue={queue}
+          failure={failure}
+          onFailure={setFailure}
+          rows={rejects}
+          primary={primary && review.length === 0}
+          inspection
+          note={M.rejectsNote}
         />
       )}
       {labels.length > 0 && (
@@ -221,8 +472,10 @@ export function TodayQueue({
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
+          failure={failure}
+          onFailure={setFailure}
           rows={labels}
-          primary={primary && review.length === 0}
+          primary={primary && review.length === 0 && rejects.length === 0}
           inspection={false}
         />
       )}
@@ -230,19 +483,20 @@ export function TodayQueue({
   );
 }
 
-function QueueNotice({ queue }: { queue: QueueRows }) {
+function QueueNotice({ queue, hasTotals = false }: { queue: QueueRows; hasTotals?: boolean }) {
   if (!queue.failed && !queue.pending) return null;
-  const failedNames = queue.missing.map(({ project, noPhoto }) => (
+  const failedNames = queue.missing.map(({ project, noPhoto, checking }) => (
     <span className="queue-missing" key={project.id}>
       <bdi>{project.name}</bdi> · {formatShortId(project.id)}
       {noPhoto && <span className="form-error"> {M.missingPhoto}</span>}
+      {checking && <span> {M.missingChecking}</span>}
     </span>
   ));
   return (
     <div className="row small" role={queue.failed ? 'alert' : 'status'}>
       {queue.failed ? (
         <span className="form-error">
-          {queue.missing.length === queue.total ? M.allFailed : M.failed}
+          {queue.missing.length === queue.total && !hasTotals ? M.allFailed : M.failed}
         </span>
       ) : (
         <span className="muted">{M.loading}</span>
@@ -266,21 +520,31 @@ function QueueNotice({ queue }: { queue: QueueRows }) {
 
 function QueueBlock({
   queue,
+  failure,
+  onFailure,
   id,
   title,
   rows,
   primary,
   inspection,
+  note = M.scope,
   held,
+  uncounted,
 }: {
   queue: QueueRows;
+  failure: Failure | null;
+  onFailure: (failure: Failure | null) => void;
   id: string;
   title: string;
   rows: { project: ProjectSummary; item: QueueItem }[];
   /** 이 목록의 첫 줄이 오늘 화면의 권하는 일이다 */
   primary: boolean;
   inspection: boolean;
-  held?: ReadonlyMap<string, boolean>;
+  /** 제목 아래의 설명 (검사 사진의 목록에만) */
+  note?: string;
+  held?: PassHolds | null;
+  /** 이번 요약에서 세지 못한 프로젝트. 보류가 아니라고 읽지 않는다 */
+  uncounted?: HomeState['uncounted'];
 }) {
   const person = usePersonName();
   const api = useApi().projectAccess!;
@@ -291,10 +555,25 @@ function QueueBlock({
   const shared = Boolean(useCapabilities().teamSettings);
   const [kind, setKind] = useState<Kind | ''>('');
   const [all, setAll] = useState(false);
-  const mutation = useMutation({
+  const mutation = useSaveMutation({
     mutationFn: ({ id, action }: { id: string; action: Action }) => api.act(id, action),
-    onSettled: () => cache.invalidateQueries({ queryKey: ['review-queue'] }),
+    // 맡기를 마친 사진은 바로 엽니다. 오늘로 돌아오면 새 집계를 읽습니다.
+    onSuccess: (_data, { id, action }) => {
+      if (action.action === 'claim' && action.item.startsWith('second/')) forgetVerdicts(cache, id);
+      return cache.invalidateQueries({
+        queryKey: ['review-queue'],
+        refetchType: action.action === 'claim' ? 'none' : 'active',
+      });
+    },
+    onError: () => cache.invalidateQueries({ queryKey: ['review-queue'] }),
   });
+  const send = (input: { id: string; action: Action }, onSuccess: () => void) => {
+    onFailure(null);
+    mutation.mutate(input, {
+      onSuccess,
+      onError: (error) => onFailure({ block: id, message: error.message }),
+    });
+  };
 
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
@@ -317,7 +596,12 @@ function QueueBlock({
       <div className="home-head">
         <h2 id={id}>{title}</h2>
         <QueueNotice queue={queue} />
-        {inspection && shared && <p className="small muted">{M.scope}</p>}
+        {inspection && shared && <p className="small muted">{note}</p>}
+        <HeldLine
+          projects={passProjects(rows)}
+          {...(held !== undefined ? { held } : {})}
+          {...(uncounted ? { uncounted } : {})}
+        />
       </div>
       {kinds.length > 1 && (
         <div className="seg-fit">
@@ -346,7 +630,8 @@ function QueueBlock({
           <ul className="queue-list">
             {shown.map((g, index) => {
               const trial = g.items[0]?.trial;
-              const name = trial ? `${M.kinds[g.kind]} · ${O.trial.tag}` : M.kinds[g.kind];
+              const label = g.disputed ? M.disputed : g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
+              const name = trial ? `${label} · ${O.trial.tag}` : label;
               const start = (shared && g.mine[0]) || g.items[0]!;
               const extra = detail(g, start, person);
               const part = inspection ? openingRun(g.items, start) : '';
@@ -354,7 +639,7 @@ function QueueBlock({
               return (
                 <li key={g.key} className="queue-row">
                   <span className="kind">
-                    <Pill>{M.kinds[g.kind]}</Pill>
+                    <Pill>{label}</Pill>
                   </span>
                   <span className="meta">
                     <span className="nm">
@@ -373,7 +658,7 @@ function QueueBlock({
                       )}
                     </span>
                     <span className="st">
-                      {unit(groupCount(g))}
+                      {(g.noPhoto ? M.count : unit)(groupCount(g))}
                       {part && ` · ${part}`}
                       {shared && ' · '}
                       {!shared ? null : g.mine.length ? (
@@ -387,13 +672,6 @@ function QueueBlock({
                       )}
                       {extra ? ` · ${extra}` : ''}
                     </span>
-                    {g.kind === 'inspection' && !trial && (
-                      <ProjectHeldNote
-                        projectId={g.project.id}
-                        held={held ? (held.get(g.project.id) ?? false) : undefined}
-                        className="queue-held"
-                      />
-                    )}
                   </span>
                   <span className="acts">
                     {!shared ? (
@@ -404,9 +682,9 @@ function QueueBlock({
                         onClick={() => {
                           if (start.kind !== 'expert') return go(g.project.id, start);
                           // 단일 사용자의 메모도 서버에서 이 요청만 맡아야 완료할 수 있다.
-                          mutation.mutate(
+                          send(
                             { id: g.project.id, action: { item: start.id, action: 'claim' } },
-                            { onSuccess: () => go(g.project.id, start) },
+                            () => go(g.project.id, start),
                           );
                         }}
                       >
@@ -418,7 +696,7 @@ function QueueBlock({
                         disabled={mutation.isPending}
                         aria-label={M.releaseAria(name, g.project.name)}
                         onClick={() =>
-                          mutation.mutate(
+                          send(
                             {
                               id: g.project.id,
                               action: {
@@ -427,7 +705,7 @@ function QueueBlock({
                                 expectedClaim: expectedClaim(g.mine[0]!),
                               },
                             },
-                            { onSuccess: () => toast(M.released) },
+                            () => toast(M.released),
                           )
                         }
                       >
@@ -450,9 +728,9 @@ function QueueBlock({
                         aria-label={M.claimAria(name, g.project.name)}
                         onClick={() => {
                           const item = start;
-                          mutation.mutate(
+                          send(
                             { id: g.project.id, action: { item: item.id, action: 'claim' } },
-                            { onSuccess: () => go(g.project.id, item) },
+                            () => go(g.project.id, item),
                           );
                         }}
                       >
@@ -473,7 +751,7 @@ function QueueBlock({
           )}
         </div>
       )}
-      {mutation.error && <FormError>{mutation.error.message}</FormError>}
+      {failure?.block === id && <FormError>{failure.message}</FormError>}
     </section>
   );
 }
