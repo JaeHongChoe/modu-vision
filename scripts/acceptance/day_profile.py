@@ -222,6 +222,25 @@ def test_day_profile(tmp_path, monkeypatch):
                 time.sleep(.1)
 
         drain()
+        # Reproduce the lane's account and role lookups after the hundredth user.
+        for i in range(62):
+            accounts.create_user(f"account{i}", password)
+        accounts.create_user("zz-last", password)
+        access = base + "/access"
+        for url in ("/api/session/users", access):
+            first = client.get(url).json()
+            second = client.get(url, params={"offset": 100}).json()
+            assert len(first["users"]) == 100
+            assert "zz-last" not in {u["username"] for u in first["users"]}
+            assert "zz-last" in {u["username"] for u in second["users"]}
+            print("pages", url, len(first["users"]), len(second["users"]), flush=True)
+        assert second["losingAccess"]
+        body = dict(mode="assigned", defaultRole="team", losingAccess=first["losingAccess"])
+        incomplete = client.put(access, json=body)
+        print("partial", incomplete.status_code, incomplete.json().get("code"), flush=True)
+        assert incomplete.status_code == 409 and incomplete.json()["code"] == "access_preview_changed"
+        body["losingAccess"] += second["losingAccess"]
+        assert client.put(access, json=body).status_code == 200
         # Same data and application after the service lifespan ends, without the dispatch loops.
     client = TestClient(app, base_url=origin, cookies=client.cookies, headers={"Origin": origin})
     for url in detail + pages:

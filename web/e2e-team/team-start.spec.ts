@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
 import { firstLogin, limitedHome, newUser, projectHeader } from '../src/messages.team';
+import { userPages } from './user-pages';
 
 // 팀을 시작하는 길: 사용자를 추가하면서 프로젝트 역할을 정하고, 처음 로그인한 사람은 방금 입력한
 // 임시 비밀번호를 다시 입력하지 않고 새 비밀번호를 정한다. 검사자의 오늘 화면에는 만들 수 없는
@@ -86,13 +87,13 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   await expect(mine).toHaveValue('');
 
   // 서버에 저장된 역할: 기본 역할이 아니라 지정한 검사자
-  const users = (await send(page, '/api/session/users')).value.users as {
+  const users = (await userPages(page)).users as {
     id: string;
     username: string;
   }[];
   const userId = users.find((u) => u.username === username)!.id;
-  const access = await send(page, `/api/v2/projects/${id}/access`);
-  expect(access.value.users.find((row: { userId: string }) => row.userId === userId)).toMatchObject(
+  const access = await userPages(page, `/api/v2/projects/${id}/access`);
+  expect(access.users.find((row: { userId: string }) => row.userId === userId)).toMatchObject(
     { role: 'inspector', usesDefault: false },
   );
 
@@ -273,14 +274,23 @@ test('오늘을 열어 둔 동안 다른 사람이 추가한 프로젝트와 바
     const changed = 'lantern ' + randomBytes(10).toString('hex');
     await person.getByLabel('새 비밀번호', { exact: true }).fill(changed);
     await person.getByLabel('새 비밀번호 확인').fill(changed);
+    // 제목이 뜰 때에는 첫 다섯 개 다음 쪽을 아직 받는 중일 수 있다.
+    // 첫 목록을 읽기도 전에 시계를 넘기면 진행 중이던 요약을 다음 조회로 오인한다.
+    const projects = person.waitForResponse(async (r) => {
+      const url = new URL(r.url());
+      if (url.pathname !== '/api/v2/projects' || !r.ok() || r.request().method() !== 'GET')
+        return false;
+      return (await r.json()).items.length < Number(url.searchParams.get('limit') ?? 100);
+    });
     await person.getByRole('button', { name: '비밀번호 바꾸기' }).click();
     await expect(person.getByRole('heading', { name: '오늘' })).toBeVisible();
+    await projects;
     const refresh = async () => {
       const response = person.waitForResponse(
         (r) => new URL(r.url()).pathname === '/api/v2/home' && r.ok(),
       );
       await person.clock.fastForward(16000);
-      await response;
+      await (await response).finished();
     };
     await refresh();
     const name = '위치 확인 ' + tag;
@@ -350,7 +360,7 @@ async function accessFixture(page: Page) {
   const id = created.value.id;
   const userId = person.value.id;
   const base = '/api/v2/projects/' + id + '/access';
-  const snapshot = async () => (await send(page, base)).value;
+  const snapshot = () => userPages(page, base);
   const setRole = async (role: string | null) => {
     expect((await send(page, base + '/assignment', 'PUT', { userId, role })).status).toBe(200);
   };
