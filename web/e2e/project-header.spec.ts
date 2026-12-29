@@ -99,3 +99,19 @@ for (const scheme of ['light', 'dark'] as const) {
     }
   });
 }
+
+test('프로젝트가 없어져도 머리글에 이름과 마친 단계가 남는다', async ({ page }) => {
+  await page.goto('/?fake=fast');
+  await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
+  await expect(page).toHaveURL(/\/p\/[^/]+\/data/);
+  const name = page.locator('header .brand .proj');
+  await expect(name).not.toBeEmpty();
+  const before = await name.innerText();
+  // 새로 열면 가짜 서버가 비워져 방금 만든 프로젝트가 없다
+  await page.reload();
+  await expect(page.locator('#main').getByRole('alert')).toBeVisible();
+  await expect(name).toHaveText(before);
+  await expect(
+    page.locator('header.top').getByRole('button', { name: '사진과 이름표', exact: true }),
+  ).toBeEnabled();
+});

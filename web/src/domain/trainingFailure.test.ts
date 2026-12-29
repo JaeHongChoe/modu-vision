@@ -44,3 +44,9 @@ describe('학습 실패 까닭', () => {
     expect(failureReason(null)).toBe('학습이 예상하지 못한 오류로 끝났습니다.');
   });
 });
+
+it('names a missing training module only for the administrator', () => {
+  const failure = { code: 'training_package_missing' as const, detail: '누락된 모듈: anomalib' };
+  expect(failureReason(failure, true)).toContain('anomalib');
+  expect(failureReason(failure)).not.toContain('anomalib');
+});

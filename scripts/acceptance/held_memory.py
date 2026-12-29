@@ -1,0 +1,158 @@
+"""day_run.py with a look into the server every few minutes: who holds its memory, its files and its connections.
+
+    held_memory.py [--every 300] --out DIR --hours .5 --line     (the other arguments are those of day_run.py)
+
+``DIR/holders.jsonl`` has one line for each look: the largest holders by where they were allocated, what Python, malloc and
+the process say of the memory, the open files by kind, the open database connections by who opened them, the threads, and
+the caches and collections of the product with the most entries. Tracing makes the server slower and larger
+(``tracing``): compare two runs of this file, never one with a run without it. The line of this release is opened in the
+traced server only."""
+import ctypes
+import functools
+import gc
+import json
+import os
+from collections import Counter
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import tracemalloc
+
+ROOT = Path(__file__).resolve().parents[2]
+FRAMES = 6
+opened = {}   # id of a connection -> who opened it
+
+
+def place(frame):
+    return f"{frame.filename.replace(str(ROOT) + '/', '')}:{frame.lineno}"
+
+
+def connect(*args, _connect=sqlite3.connect, **kwargs):
+    db = _connect(*args, **kwargs)
+    own = [f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_stack(limit=14)[:-1] if "/backend/" in f.filename]
+    opened[id(db)] = " < ".join(reversed(own[-3:])) or "outside the product"
+    return db
+
+
+def connections():
+    found = Counter()
+    for one in gc.get_objects():
+        if isinstance(one, sqlite3.Connection):
+            try:
+                one.total_changes
+            except sqlite3.ProgrammingError as exc:
+                if "closed" in str(exc):
+                    continue
+            found[opened.get(id(one), "unknown")] += 1
+    return found
+
+
+def files():
+    found = Counter()
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            name = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:
+            continue
+        name = re.sub(r"[0-9a-f]{12,}", "#", Path(name).name if name.startswith("/") else name.partition(":")[0])
+        found[re.sub(r"\d+", "#", name)] += 1
+    return found
+
+
+def malloc():
+    class Info(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_size_t) for n in "arena ordblks smblks hblks hblkhd usmblks fsmblks uordblks fordblks keepcost".split()]
+    call = ctypes.CDLL(None).mallinfo2
+    call.restype = Info
+    info = call()
+    return dict(heap=info.arena, mapped=info.hblkhd, used=info.uordblks, free=info.fordblks)
+
+
+def collections():
+    """The product's caches and collections at module level, by their number of entries."""
+    found = Counter()
+    for name, module in list(sys.modules.items()):
+        if not name.startswith("backend"):
+            continue
+        for key, value in list(vars(module).items()):
+            if isinstance(value, functools._lru_cache_wrapper):
+                found[f"{name}.{key} (cache)"] = value.cache_info().currsize
+            elif isinstance(value, dict | list | set) or hasattr(value, "__len__") and type(value).__module__ == "collections":
+                try:
+                    found[f"{name}.{key}"] = len(value)
+                except TypeError:
+                    pass
+    return found
+
+
+def look(out, start):
+    begun = time.monotonic()
+    gc.collect()
+    status = Path("/proc/self/status").read_text()
+    rollup = Path("/proc/self/smaps_rollup").read_text()
+    shot = tracemalloc.take_snapshot().filter_traces((tracemalloc.Filter(False, tracemalloc.__file__), tracemalloc.Filter(False, __file__)))
+    python, _ = tracemalloc.get_traced_memory()
+    by = [dict(at=place(s.traceback[0]), bytes=s.size, blocks=s.count) for s in shot.statistics("lineno")[:40]]
+    ways = [dict(way=[place(f) for f in reversed(s.traceback)], bytes=s.size, blocks=s.count) for s in shot.statistics("traceback")[:25]]
+    del shot
+    types = Counter(type(one).__name__ for one in gc.get_objects()).most_common(20)
+    row = dict(minute=round((time.monotonic() - start) / 60, 1), rss=int(re.search(r"VmRSS:\s+(\d+)", status)[1]) * 1024,
+               anonymous=int(re.search(r"Anonymous:\s+(\d+)", rollup)[1]) * 1024, python=python,
+               tracing=tracemalloc.get_tracemalloc_memory(), malloc=malloc(), holders=by, ways=ways, types=types,
+               connections=connections().most_common(), files=files().most_common(),
+               threads=Counter(re.sub(r"\d+", "#", t.name) for t in threading.enumerate()).most_common(),
+               collections=collections().most_common(30))
+    row["seconds"] = round(time.monotonic() - begun, 1)
+    with out.open("a", encoding="utf-8") as stream:
+        print(json.dumps(row), file=stream)
+
+
+def serve(out, every, arguments):
+    tracemalloc.start(FRAMES)
+    sqlite3.connect = connect
+    sys.path.insert(0, str(ROOT))
+    from backend import release_gate, team_server
+    release_gate.LINE = True
+
+    def rounds():
+        start = time.monotonic()
+        while True:
+            time.sleep(every)
+            try:
+                look(out, start)
+            except Exception:
+                traceback.print_exc()
+
+    threading.Thread(target=rounds, name="HeldMemory", daemon=True).start()
+    sys.argv = ["team_server", *arguments]
+    team_server.main()
+
+
+def main():
+    if sys.argv[1:2] == ["--server"]:
+        return serve(Path(sys.argv[2]), float(sys.argv[3]), sys.argv[4:])
+    every = "300"
+    if sys.argv[1:2] == ["--every"]:
+        every = sys.argv[2]
+        del sys.argv[1:3]
+    out = Path(sys.argv[sys.argv.index("--out") + 1]).resolve() / "holders.jsonl"
+    sys.path.insert(0, str(Path(__file__).parent))
+    import day_run
+    start = subprocess.Popen
+
+    def popen(command, *args, **kwargs):
+        if list(command[1:4]) == ["-m", "backend.team_server", "serve"]:
+            command = [command[0], __file__, "--server", str(out), every, *command[3:]]
+        return start(command, *args, **kwargs)
+
+    subprocess.Popen = popen
+    return day_run.main()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
