@@ -37,7 +37,7 @@ export const trends = {
       ? `판정이 정해진 ${n(passed + failed)}장 중 합격 ${n(passed)}장`
       : '확정한 사진 없음',
   routed: (routed: number, total: number) => `전체 ${n(total)}장 중 ${n(routed)}장`,
-  back: '운영 현황으로',
+  back: '운영 현황',
   period: '기간',
   periods: { 7: '7일', 30: '30일', 90: '90일', 365: '1년' } as Record<number, string>,
   zone: (zone: string) => `현장 시간대 ${zone} · 매일 0시 기준`,

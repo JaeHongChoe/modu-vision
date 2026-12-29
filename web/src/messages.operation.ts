@@ -321,7 +321,7 @@ export const operation = {
     reevaluated: (count: number, missed?: number | null) =>
       `다시 평가한 시험 사진 ${num(count)}장 · ${missed == null ? '놓친 불량 미측정' : `놓친 불량 ${num(missed)}장`}`,
     basis: (minimum: number, target: string) =>
-      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 목표 미검률 ${target}`,
+      `허용 당시 불량 사진 최소 ${num(minimum)}장 · 놓친 불량 비율 목표 ${target}`,
     cutoff: (reject: boolean, value: string) => `${reject ? '불합격' : '판정'} 기준 ${value}`,
     noCutoff: '판정 기준 미기록',
     regionRevision: (revision: number) => `검사 영역 판 ${num(revision)}`,
@@ -844,7 +844,7 @@ export const overview = {
   },
   /** 서버를 올리거나 기록을 복원할 때 기본값보다 느슨한 목표를 되돌렸다는 알림 */
   missTargetReset: {
-    title: '목표 미검률을 기본값으로 되돌렸습니다',
+    title: '놓친 불량 비율 목표를 기본값으로 되돌렸습니다',
     values: (previous: string, now: string) => `저장되어 있던 값 ${previous} → 지금 값 ${now}.`,
   },
   /** 서버를 올릴 때 30장보다 적게 저장된 최소 불량 장수를 30장으로 올렸다는 알림 */
@@ -1309,11 +1309,11 @@ export const overview = {
     number: (id: number) => `#${id}`,
   },
   deliveryFailures: {
-    title: '운영 알림 전송 실패',
+    title: '웹훅 통보 전송 실패',
     /** 프로젝트 설정을 읽지 못해 보내지도 고치지도 않고 기다리는 합격 통보 */
     heldTitle: '보류한 합격 통보',
     heldNotices: (n: number) => `보류한 합격 통보 ${ko(n)}건`,
-    retried: '운영 알림 전송 실패 후 재전송',
+    retried: '웹훅 통보 전송 실패 후 재전송',
     retrying: '웹훅 재전송 대기',
     blocked: '웹훅 전송 보류',
     configure:

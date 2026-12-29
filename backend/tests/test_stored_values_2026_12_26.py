@@ -302,6 +302,7 @@ def test_search_and_trends_replace_an_earlier_fill(server):
         assert [(row["decisionId"], row["verdict"]) for row in got["items"]] == [(name, word)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_queue_checks_only_indexed_candidates_before_the_fill_ends(server, monkeypatch):
     from backend.api.v2 import waiting_records
     from backend.tests.test_v2_operation_trends import line, seed

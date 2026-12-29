@@ -387,7 +387,7 @@ def training_catalogue(project_id: str, request: Request, speed: Literal["fast",
                                         "미리 학습한 특징은 그대로 두고 이름표를 구분하는 마지막 단계만 학습합니다. "
                                         f"학습 사진이 {FROZEN_MAX_TRAIN_PHOTOS:,}장보다 많고 서버에 분류 경량형의 사전 학습 파일이 있으면 "
                                         "분류 경량형을 기본으로 사용합니다. "
-                                        "양품 이름표가 있으면 불량 종류의 수와 관계없이 학습하면서 합격선을 정합니다. "
+                                        "양품 이름표가 있으면 불량 종류의 수와 관계없이 학습하면서 합격 기준을 정합니다. "
                                         "이어 학습은 지원하지 않습니다. 결과와 재검 사진에 모델이 본 곳을 표시합니다."),
                             engineAvailable=Path(os.getenv("MODU_ANOMALY_PYTHON", "")).is_file(),
                             trainable=installed, ranges=dict(splitRatios=[0, 1]),

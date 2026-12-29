@@ -220,7 +220,7 @@ export interface FakeOptions {
    *   field-evidence 현장 근거: 검증 불량 60개(놓침 0)·목표 4.8%로 보류에서 시작해 현장 확인 불량 1개로 열리고,
    *                  연 뒤 표본 확인(20장마다 1장)에서 놓친 불량이 나오면 다시 닫힌다. 첫 화면 요약(보류 여부·현장 알림)도 준다.
    *   exception-unavailable 어떤 유형에도 자동 합격 예외가 없다고 서버가 알린다 · exception-withdrawn 올린 뒤 이전 예외를 해제하고 보류한 합격 후보 14장
-   *   miss-target-reset 기본값보다 느슨하게 저장된 목표 미검률을 되돌렸다 · minimum-reset 30장보다 적게 저장된 최소 불량 장수를 올렸다 · field-recount 저장된 현장 확인을 다시 세어 자동 합격 2개를 닫았다
+   *   miss-target-reset 기본값보다 느슨하게 저장된 놓친 불량 비율 목표를 되돌렸다 · minimum-reset 30장보다 적게 저장된 최소 불량 장수를 올렸다 · field-recount 저장된 현장 확인을 다시 세어 자동 합격 2개를 닫았다
    *   today 결정 기록을 오늘 0시부터 쌓인 것으로 둔다 (운영 현황의 오늘 검사·마지막 시각)
    *   training-cutoff 양품/불량 결과의 판정 기준이 학습 때 정한 값이라 미리 보기만 되고 저장할 수 없다
    *   team-backups 팀 서버 설치처럼 백업 예약·기록과 사용자 수를 관리 요약과 저장 공간에 준다
@@ -3182,7 +3182,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async setPassTargets(projectId, targets) {
       const r = rec(projectId);
-      // 서버처럼 목표 미검률과 확인할 양품 비율은 담당자(또는 관리자)만 바꾼다.
+      // 서버처럼 놓친 불량 비율 목표와 확인할 양품 비율은 담당자(또는 관리자)만 바꾼다.
       if (!access.actions.includes('manage'))
         throw new ApiError('forbidden', '이 작업에 필요한 권한이 없습니다.');
       if (targets.fieldSettings) saveFieldSettings(projectId, targets.fieldSettings);

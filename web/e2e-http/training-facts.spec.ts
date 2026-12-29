@@ -325,7 +325,7 @@ async function reportCover(page: Page, id: string, path: string) {
   return cover;
 }
 
-test('이름표가 셋이어도 빠른 분류는 합격선을 정하고, 결과 화면은 이름표 수를 보류의 까닭으로 말하지 않는다', async ({
+test('이름표가 셋이어도 빠른 분류는 합격 기준을 정하고, 결과 화면은 이름표 수를 보류의 까닭으로 말하지 않는다', async ({
   page,
 }) => {
   test.setTimeout(1_200_000);

@@ -106,7 +106,9 @@ test('보류 → 현장 확인으로 열림 → 표본에서 놓친 불량으로
   await expect(box.getByRole('progressbar')).toHaveCount(0);
   await expect(box).toContainText('현장에서 확인한 불량');
   await expect(box).toContainText('부품 101개 (모두 막음)');
-  await expect(box).toContainText('현장에서 양품으로 확인한 4개는 불량 부품 수에 들어가지 않습니다');
+  await expect(box).toContainText(
+    '현장에서 양품으로 확인한 4개는 불량 부품 수에 들어가지 않습니다',
+  );
   await expect(box).toContainText('아직 뽑힌 사진이 없습니다');
   // 3-1. 오늘: 열림 알림(field_gate_opened)이 무엇에 근거했는지 말한다
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();

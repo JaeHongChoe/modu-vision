@@ -19,7 +19,7 @@ test('정상: 최근 사진이 평가 사진과 같은 범위이고 할 일이 �
   await expect(c).toContainText('판정하지 못한 사진 1장');
   await expect(c.getByRole('group', { name: '다음 할 일' })).toContainText('할 일이 없습니다.');
   await expect(c.getByRole('button', { name: /보류 해제/ })).toHaveCount(0);
-  await expect(c.getByRole('link', { name: '날짜별 판정 변화' })).toHaveAttribute(
+  await expect(c.getByRole('link', { name: '변화 감지', exact: true })).toHaveAttribute(
     'href',
     '/p/recent-screw/operate/drift',
   );

@@ -7,6 +7,7 @@ import pytest
 from backend.api.v2 import line_keys, operations_status
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_home_opens_keys_once_per_page_and_reads_changes(tmp_path, monkeypatch):
     folder = tmp_path / "projects"
     folder.mkdir()
@@ -42,6 +43,7 @@ def test_absent_delivery_ledger_needs_no_scan(tmp_path, monkeypatch):
     assert not (tmp_path / "v2").exists()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_today_reuses_the_key_reader_across_projects_not_requests(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from backend.main import create_app

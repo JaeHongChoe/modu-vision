@@ -14,7 +14,7 @@ from . import release_answers, store
 FROZEN = "frozen_resnet18"
 ENOUGH = 40
 """Photos per label below which more photos come before every other advice (``fewPhotos`` in web/src/messages.weak.ts)."""
-EARLIER = "이름표가 3개 이상이면 합격선을 정하지 않던 이전 버전에서 학습한 모델입니다."
+EARLIER = "이름표가 3개 이상이면 합격 기준을 정하지 않던 이전 버전에서 학습한 모델입니다."
 CONFIRMED = "모델이 양품으로 본 사진은 모두 사람이 확인합니다."
 
 
@@ -108,11 +108,11 @@ def before_training(state, model):
         return None
     name = _names()[model]
     if obstacle := _obstacle():
-        return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않으며, {obstacle} "
-                "지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
+        return (f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않으며, {obstacle} "
+                "지금은 합격 기준을 정할 수 있는 모델을 학습할 수 없습니다.")
     use = release_answers.said("자동 합격이 열리지 않으므로, 자동 합격을 사용하려면",
                                "합격 후보를 내지 않으므로, 합격 후보를 보려면")
-    return (f"‘{name}’ 모델에는 합격선을 정할 수 없어 {use} "
+    return (f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 {use} "
             f"학습 설정에서 ‘{_names()[FROZEN]}’를 선택해 학습해야 합니다.")
 
 
@@ -132,7 +132,7 @@ def before_default(state, single=False):
         kinds = dict.fromkeys(plan.model for plan in search_choices(dict(task="classification"), state))
         names = " 또는 ".join(f"‘{_names()[kind]}’" for kind in kinds if without_line(kind))
         out["comparisonPassLineNotice"] = (
-            f"자동 비교에서 {names} 모델이 선택되면 그 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않습니다.")
+            f"자동 비교에서 {names} 모델이 선택되면 그 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않습니다.")
     return out
 
 
@@ -146,20 +146,20 @@ def after_training(meta, reason=None):
     if reason == "more_than_two_labels":
         if obstacle := _obstacle():
             return dict(cause="model_kind", retrain=False,
-                        advice=f"{EARLIER} {obstacle} 지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
+                        advice=f"{EARLIER} {obstacle} 지금은 합격 기준을 정할 수 있는 모델을 학습할 수 없습니다.")
         return dict(cause="model_kind", retrain=True, advice=f"{EARLIER} {_fast()}")
     if not without_line(model):
         if short := (meta.get("passGate") or {}).get("shortLabels"):
             names = ", ".join(f"‘{name}’" for name in short)
             return dict(cause="training_photos", retrain=True, advice=(
-                f"{names} 이름표의 서로 다른 사진이 모자라 합격선을 정하지 못했습니다. "
+                f"{names} 이름표의 서로 다른 사진이 모자라 합격 기준을 정하지 못했습니다. "
                 "그 이름표의 서로 다른 부품 사진을 추가한 뒤 다시 학습하십시오."))
         return dict(cause="training_photos", retrain=True, advice=(
-            "학습 사진으로 합격선을 정하지 못했습니다. 학습 사진의 이름표가 맞는지 확인한 뒤 다시 학습하십시오."))
+            "학습 사진으로 합격 기준을 정하지 못했습니다. 학습 사진의 이름표가 맞는지 확인한 뒤 다시 학습하십시오."))
     name = _names()[model]
-    held = f"‘{name}’ 모델에는 합격선을 정할 수 없어 자동 합격이 열리지 않습니다."
+    held = f"‘{name}’ 모델에는 합격 기준을 정할 수 없어 자동 합격이 열리지 않습니다."
     if obstacle := _obstacle():
         return dict(cause="model_kind", retrain=False,
-                    advice=f"{held} {obstacle} 지금은 합격선을 정할 수 있는 모델을 학습할 수 없습니다.")
+                    advice=f"{held} {obstacle} 지금은 합격 기준을 정할 수 있는 모델을 학습할 수 없습니다.")
     return dict(cause="model_kind", retrain=True,
                 advice=f"{held} {_fast()}")

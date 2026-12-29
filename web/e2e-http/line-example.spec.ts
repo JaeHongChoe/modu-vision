@@ -74,7 +74,7 @@ test('라인 호출 예는 새 학습을 운영 모델로 안내하지 않고 �
   await expect(card).toContainText('운영 모델을 먼저 지정');
   await expect(example).not.toContainText(latest);
   await expect(example).toContainText('MODEL = "operating"');
-  await expect(card.getByRole('link', { name: '운영 현황으로' })).toHaveAttribute(
+  await expect(card.getByRole('link', { name: '운영 현황' })).toHaveAttribute(
     'href',
     '/p/' + id + '/operate',
   );

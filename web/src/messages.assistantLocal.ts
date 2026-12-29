@@ -97,7 +97,7 @@ export const assistantLocal = {
       normalLabel: '양품 이름표',
       variant: '검사 구분',
       directionEnabled: '방향 표시',
-      missRateTarget: '목표 미검률',
+      missRateTarget: '놓친 불량 비율 목표',
       targetReviewShare: '확인으로 보낼 양품 비율',
       reviewThreshold: '재검 기준값',
     },

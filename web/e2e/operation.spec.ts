@@ -217,7 +217,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/p/recent-screw/operate?fake=fast&record=failed-alert&role=inspector');
-    const failures = page.getByRole('region', { name: '운영 알림 전송 실패' });
+    const failures = page.getByRole('region', { name: '웹훅 통보 전송 실패' });
     await expect(failures).toContainText('예약 백업 실패 · 전송 번호 42');
     await expect(failures).toContainText(/\d\d:\d\d · 10회 시도/);
     await expect(failures.getByRole('button', { name: '다시 전송 요청' })).toHaveCount(0);
@@ -243,7 +243,7 @@ for (const theme of ['light', 'dark'] as const) {
     await failures.getByRole('button', { name: '다시 전송 요청' }).click();
     await expect(failures.getByRole('status')).toHaveText('다시 전송을 요청했습니다.');
     await expect(failures.getByText(/전송 번호 42/)).toHaveCount(0);
-    await expect(failures.getByRole('heading')).toHaveText('운영 알림 전송 실패 후 재전송');
+    await expect(failures.getByRole('heading')).toHaveText('웹훅 통보 전송 실패 후 재전송');
     await expect(failures).toContainText('예약 백업 실패 · #42');
     await expect(failures).toContainText('새 전송 결과를 아직 확인하지 못했습니다.');
     await expect(failures.getByRole('link', { name: '웹훅 설정 확인' })).toBeVisible();
@@ -263,7 +263,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   const main = page.locator('#main');
   for (const name of [
     /자동 합격 예외를 해제/,
-    /목표 미검률을 기본값/,
+    /놓친 불량 비율 목표를 기본값/,
     /최소 불량 장수를 30장/,
     /현장 확인 결과를 다시 세어/,
   ]) {
@@ -281,7 +281,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
       },
     ),
   ).toBeVisible();
-  await expect(main.getByText('목표 미검률을 기본값으로 되돌렸습니다')).toBeVisible();
+  await expect(main.getByText('놓친 불량 비율 목표를 기본값으로 되돌렸습니다')).toBeVisible();
   await expect(
     main.getByText('저장되어 있던 값 10% → 지금 값 5%.', { exact: false }),
   ).toBeVisible();
@@ -300,7 +300,7 @@ test('자동 합격 예외는 어떤 유형에도 없다고 말하고, 올린 �
   await expect(main.getByText('자동 합격 2개를 닫았습니다', { exact: false })).toBeVisible();
   // 읽었다고 기록하면 세 알림이 빠진다. 다시 센 현장 확인 알림은 따로 남는다.
   await main.getByRole('button', { name: '위 알림을 확인했습니다' }).click();
-  await expect(main.getByText('목표 미검률을 기본값으로 되돌렸습니다')).toHaveCount(0);
+  await expect(main.getByText('놓친 불량 비율 목표를 기본값으로 되돌렸습니다')).toHaveCount(0);
   await expect(main.getByText('최소 불량 장수를 30장으로 올렸습니다')).toHaveCount(0);
   await expect(main.getByText('이전에 허용한 예외를 해제했습니다.', { exact: false })).toHaveCount(
     0,

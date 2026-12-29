@@ -43,7 +43,7 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
   await many.getByRole('button', { name: '다음', exact: true }).click();
   await expect(many.getByText('9–11 / 11장')).toBeVisible();
 
-  await page.getByRole('radio', { name: '최근 30일' }).check({ force: true });
+  await page.getByRole('radio', { name: '30일' }).check({ force: true });
   await expect(page.locator('.trend-bars g[data-total]')).toHaveCount(30);
   await expect(page.locator('#drift-state')).toHaveText('허용 범위를 벗어난 항목이 3개 있습니다');
   await expect(alerts).toHaveCount(3);

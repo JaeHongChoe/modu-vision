@@ -273,7 +273,7 @@ def test_the_report_gives_the_training_as_the_reason(prepared, seeded, evaluatio
     report = report_of(seeded[0], project)
     cover, first = report.cover.rows(), dict(report[0].rows)
     sentence = orientation.training_sentence(LEARNED)
-    assert "2장" in sentence and "다시 학습하기 전까지" in sentence
+    assert "2장" in sentence and "다시 학습하십시오." in sentence and "이 모델의 자동 합격은 보류됩니다." in sentence
     assert first["학습 사진 방향"] == sentence
     assert any(sentence in str(value) for _, value in cover), cover
     assert dict(cover)["보류 사유"] == sentence

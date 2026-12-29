@@ -290,7 +290,7 @@ test('부품 번호가 없는 불량 사진은 프로젝트에 한 장씩 찍는
   await expect(conclusion(page)).toContainText('확대 가능');
 });
 
-test('목표 미검률은 입력한 자릿수 그대로 화면과 보고서에 적는다', async ({ page }) => {
+test('놓친 불량 비율 목표는 입력한 자릿수 그대로 화면과 보고서에 적는다', async ({ page }) => {
   const project = await seed('--few');
   await api(`/projects/${project}`, { missRateTarget: 0.0496 }, 'PATCH');
   await page.goto(`/p/${project}/operate/model/evaluation`);

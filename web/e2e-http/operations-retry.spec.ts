@@ -111,7 +111,7 @@ test('재전송은 같은 경로·번호의 새 시도와 대조하고 최근 �
   });
   await page.clock.install();
   await page.goto('/p/' + id + '/operate');
-  const hook = page.getByRole('region', { name: '운영 알림 전송 실패' });
+  const hook = page.getByRole('region', { name: '웹훅 통보 전송 실패' });
   const mail = page.getByRole('region', { name: '메일 통보 전송 실패' });
   const zone = process.env.MV_TIMEZONE!;
   for (const box of [hook, mail]) {

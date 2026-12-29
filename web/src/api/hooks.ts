@@ -143,7 +143,7 @@ export function useAnomalyChange(projectId: string) {
   });
 }
 
-/** 담당자: 목표 미검률·확인할 양품 비율. 저장 뒤 결과(자동 합격 근거)를 다시 읽는다. */
+/** 담당자: 놓친 불량 비율 목표·확인할 양품 비율. 저장 뒤 결과(자동 합격 근거)를 다시 읽는다. */
 export function usePassTargets(projectId: string, revision: Project['policyRevision']) {
   const api = useApi();
   const qc = useQueryClient();

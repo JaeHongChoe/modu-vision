@@ -16,7 +16,7 @@ export const drift = {
   lead: (since: string | null) =>
     `현재 운영 모델이 판정한 사진만 셉니다${since ? `(${since}부터)` : ''}.`,
   period: '기간',
-  periods: { 7: '최근 7일', 30: '최근 30일' } as Record<number, string>,
+  periods: { 7: '7일', 30: '30일' } as Record<number, string>,
 
   headline: {
     out: (count: number) => `허용 범위를 벗어난 항목이 ${num(count)}개 있습니다`,

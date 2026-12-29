@@ -468,7 +468,7 @@ async function openCriteria(page: Page, manager: Page) {
   const open = async (p: Page) => {
     await p.goto('/p/' + id + '/settings');
     const card = p.getByRole('region', { name: '자동 합격 기준' });
-    const miss = card.getByLabel('목표 미검률 (%)');
+    const miss = card.getByLabel('놓친 불량 비율 목표 (%)');
     const audit = card.getByLabel('표본 확인 비율 (%)');
     const hours = card.getByLabel('표본 확인 기한 (시간)');
     const save = card.getByRole('button', { name: '저장', exact: true });
@@ -564,7 +564,7 @@ test('미검률과 표본을 함께 바꾸다 충돌하면 두 기준 모두 그
     await admin.miss.fill('0.1');
     await admin.hours.fill('12');
     await admin.save.click();
-    await expect(admin.card).toContainText('저장했습니다: 목표 미검률, 표본 확인 기한.');
+    await expect(admin.card).toContainText('저장했습니다: 놓친 불량 비율 목표, 표본 확인 기한.');
     expect((await send(page, path)).value.missRateTarget).toBe(0.001);
     expect((await send(page, path + '/review/field-settings')).value).toMatchObject({
       fieldAuditPercent: 90,
@@ -586,7 +586,7 @@ test('표본 설정을 불러오지 못하면 목표를 보존하고 설정 카�
   await page.route('**/review/field-settings', (r) => r.abort(), { times: 1 });
   await page.goto('/p/' + created.value.id + '/settings');
   const card = page.getByRole('region', { name: '자동 합격 기준' });
-  const miss = card.getByLabel('목표 미검률 (%)');
+  const miss = card.getByLabel('놓친 불량 비율 목표 (%)');
   await miss.fill('0.1');
   const save = card.getByRole('button', { name: '저장', exact: true });
   await expect(card).toContainText('표본 설정을 불러오지 못했습니다.');

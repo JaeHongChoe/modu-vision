@@ -2685,7 +2685,7 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
   const { ctx, page, headers, panel } = await enabledAssistant(browser);
   try {
     const card = page.getByRole('region', { name: '자동 합격 기준' });
-    const input = card.getByLabel('목표 미검률 (%)');
+    const input = card.getByLabel('놓친 불량 비율 목표 (%)');
     const save = card.getByRole('button', { name: '저장', exact: true });
     for (const editing of [true, false]) {
       const created = await page.request.post('/api/v2/projects', {
@@ -2702,11 +2702,11 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       await page.goto('/p/' + id + '/settings#pass-targets');
       await expect(input).toHaveValue('5');
       if (editing) await input.fill('8');
-      await ask(page, '[목표 변경] 목표 미검률을 2%로 변경해 주십시오.');
+      await ask(page, '[목표 변경] 놓친 불량 비율 목표를 2%로 변경해 주십시오.');
       const approval = panel.locator('.tl-card.approval');
-      await expect(approval).toContainText('목표 미검률 · 5% → 2%');
+      await expect(approval).toContainText('놓친 불량 비율 목표 · 5% → 2%');
       await approval.getByRole('button', { name: '승인하고 실행' }).click();
-      await expect(panel.locator('.tl-card.final')).toContainText('목표 미검률을 변경했습니다.');
+      await expect(panel.locator('.tl-card.final')).toContainText('놓친 불량 비율 목표를 변경했습니다.');
       await expect(card).toContainText('지금 목표 2%');
       await expect(save).toBeDisabled();
       if (editing) {

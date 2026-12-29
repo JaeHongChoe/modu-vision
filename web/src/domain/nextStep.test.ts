@@ -97,9 +97,9 @@ describe('보류의 주 행동은 원인을 따른다', () => {
     expect(holdAction('normal_label_changed')).toBe('role');
   });
 
-  it('합격선이 없는 모델에는 불량 사진 추가를 두지 않고, 열 수 있는 학습이 있을 때만 다시 학습을 둔다', () => {
+  it('합격 기준이 없는 모델에는 불량 사진 추가를 두지 않고, 열 수 있는 학습이 있을 때만 다시 학습을 둔다', () => {
     const line = { cause: 'model_kind' as const, advice: '' };
-    // 이전 버전에서 이름표 3개 이상으로 학습한 모델도 다시 학습하면 합격선이 생긴다.
+    // 이전 버전에서 이름표 3개 이상으로 학습한 모델도 다시 학습하면 합격 기준이 생긴다.
     for (const reason of [
       'no_training_pass_cutoff',
       'more_than_two_labels',
@@ -235,7 +235,7 @@ describe('자동 합격 기준 한 폼: 성공 문장은 바뀐 항목만 말한
   it('문장이 항목 이름을 쓴다', () => {
     expect(
       E.settings.saved([E.settings.fieldName.miss, E.settings.fieldName.audit].join(', ')),
-    ).toBe('저장했습니다: 목표 미검률, 표본 확인 비율.');
+    ).toBe('저장했습니다: 놓친 불량 비율 목표, 표본 확인 비율.');
   });
 });
 

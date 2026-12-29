@@ -75,13 +75,13 @@ it('평가 당시의 기준은 다른 화면처럼 확률은 백분율로, 이�
   const measured = { ...run, exclusions: {}, metrics: { total: 99, wrong: 1 } };
   const limits = { passThreshold: 0.8123456789, failThreshold: 0.35 };
   expect(summaryOf({ ...measured, ...limits })).toBe(
-    '정답 98 / 99장 · 평가 당시 합격선 81.23% · 불합격선 35%',
+    '정답 98 / 99장 · 평가 당시 합격으로 보는 기준 81.23% · 불합격으로 보는 기준 35%',
   );
   expect(summaryOf({ ...measured, ...limits }, true)).toBe(
-    '정답 98 / 99장 · 평가 당시 합격선 0.8123456789 · 불합격선 0.35',
+    '정답 98 / 99장 · 평가 당시 합격으로 보는 기준 0.8123456789 · 불합격으로 보는 기준 0.35',
   );
   expect(summaryOf({ ...measured, passThreshold: 0.99999, failThreshold: null })).toBe(
-    '정답 98 / 99장 · 평가 당시 합격선 99.999%',
+    '정답 98 / 99장 · 평가 당시 판정 기준 99.999%',
   );
 });
 

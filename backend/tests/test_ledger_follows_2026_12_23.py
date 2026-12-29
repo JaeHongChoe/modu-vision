@@ -28,12 +28,14 @@ def follows(project, run, **how):
         return carried.follows(project, run_id(run), db, **how)
 
 
-def test_a_file_that_is_being_written_is_no_difference(reviewers):  # noqa: F811
+def test_a_file_that_is_being_written_answers_carefully_and_asks_for_no_comparison(reviewers):  # noqa: F811
     api, _, base, project = reviewers
     run, _ = first_pass(api, base)
     with closing(sqlite3.connect(file_of(project, run))) as writer:
         writer.execute("begin exclusive")
-        assert follows(project, run) is None
+        # It cannot be read now and nobody waits here, so its pass stands for nobody. A page waits after this and asks again
+        # (``record_wait.later``).
+        assert follows(project, run) == record_recovery.UNAVAILABLE and carried.ready(project)
         writer.rollback()
     assert follows(project, run) is None and ledger(api, base)[key(run)]["verdict"] == PASS
 

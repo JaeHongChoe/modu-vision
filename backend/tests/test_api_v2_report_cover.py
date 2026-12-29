@@ -181,7 +181,7 @@ def test_inspection_report_first_page_counts_corrections(server, monkeypatch):  
     assert "확인 대기" in html and "확인 대기" in sheets
     assert "해당 기록이 없습니다." in html
     assert "2026-12-02" in page and "~" in page
-    assert "허용 — 모델이 양품으로 본 사진을" in page and "저장 평가 기준 충족" in page
+    assert "허용 — 모델이 합격으로 본 사진을" in page and "저장 평가 기준 충족" in page
     assert "비교 불량 사진 31장 중 놓친 불량 0장 · 기준: 최소 30장, 놓친 불량 0장" in page
     assert page.count('<svg class="chart"') == 2
     assert 'aria-label="놓친 불량 정정: 1장"' in page or 'aria-label="놓친 불량 정정: 자동 합격 → 불합격 1장"' in page

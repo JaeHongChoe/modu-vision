@@ -62,7 +62,7 @@ test.describe('한 장씩 확인', () => {
     await expect(page.getByText('확인 단축키 보기')).toHaveCount(0);
     await page.keyboard.press('?');
     const keys = page.getByRole('dialog');
-    await expect(keys).toContainText('합격으로 확정 (모델이 양품으로 본 사진은 한 번');
+    await expect(keys).toContainText('합격으로 확정 (모델이 합격으로 본 사진은 한 번');
     await expect(keys).toContainText('불합격으로 확정');
     await expect(keys).toContainText('방금 확정한 것 되돌리기');
     await page.keyboard.press('Escape');
