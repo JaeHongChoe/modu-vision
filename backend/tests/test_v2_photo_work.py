@@ -134,6 +134,48 @@ def test_board_columns_page_on_the_server(server, project):
     assert page(api, project, filter={}, bin="", limit=5)["items"] == []
 
 
+def test_photo_name_order_precedes_pagination_and_matches_filtered_selection(server, project):
+    from backend.api.v2 import photo_pages
+
+    app, api = server
+    root = base(project)
+    # All files in one folder drop can have the same arrival time. Deliberately make the stored
+    # arrival order the reverse of the label's file order so sorting just the current page fails.
+    with photo_pages.connection(scoped(app, project)) as db:
+        ordered = db.execute("SELECT id FROM photos ORDER BY filename,id").fetchall()
+        for i, (pid,) in enumerate(ordered):
+            db.execute("UPDATE photos SET added=? WHERE id=?", (-i, pid))
+    expected = [k for k, in ordered]
+    assert [r["id"] for r in photos(api, project)["items"]] == expected[::-1]
+    chunk = photos(api, project, limit=3, order="name")
+    cursor = chunk["nextCursor"]
+    assert cursor.startswith("name:p_") and ".png" not in cursor
+    items = list(chunk["items"])
+    while chunk["nextCursor"]:
+        chunk = photos(api, project, limit=3, order="name", cursor=chunk["nextCursor"])
+        items.extend(chunk["items"])
+    assert [row["id"] for row in items] == expected
+    assert [row["name"] for row in items] == sorted(names(api, project), key=str.casefold)
+    assert [r["id"] for r in photos(api, project, limit=3, order="name", cursor="6")["items"]] == expected[6:9]
+    for label in ("OK", "NG"):
+        members = [row["id"] for row in items if row["label"] == label]
+        assert [row["id"] for row in photos(api, project, label=label, order="name")["items"]] == members
+        body = dict(filter={"q": "-"}, order="name", bin=label, limit=3)
+        first = page(api, project, withIds=True, **body)
+        rows = list(first["items"])
+        part = first
+        while part["nextCursor"]:
+            part = page(api, project, cursor=part["nextCursor"], **body)
+            rows.extend(part["items"])
+        assert [r["id"] for r in rows] == first["ids"] == members
+        assert first["labels"] == [label] * len(members)
+        assert first["selectionRevision"] == page(api, project, withIds=True, bin=label)["selectionRevision"]
+    for args in ({"cursor": cursor}, {"order": "name", "cursor": "name:p_" + "0" * 32},
+                 {"order": "name", "cursor": "name:invalid"}, {"order": "unsupported"}):
+        assert api.get(root + "/photos", params=args).status_code == 422
+        assert api.post(root + "/photo-search", json=args).status_code == 422
+
+
 def test_exclude_restore_and_purge_keep_the_photo_whole(server, project):
     app, api = server
     from backend.api.v2 import store
@@ -200,8 +242,10 @@ def test_exclusion_refusals_change_nothing(server, project):
     assert api.get(base(project) + "/photo-organize/people").json()["code"] == "team_required"
 
 
-def test_detection_states_and_restore_with_a_removed_class(server):
-    _, api = server
+@pytest.mark.parametrize("logged", [True, False], ids=["logged", "before the log"])
+def test_detection_states_and_restore_with_a_removed_class(server, logged):
+    from backend.api.v2 import store
+    app, api = server
     pid = create(api, "위치", "detection")
     path = base(pid)
     files = []
@@ -227,7 +271,10 @@ def test_detection_states_and_restore_with_a_removed_class(server):
     marked = items["d0.png"]["id"]
     api.post(path + "/photos/exclude", json={"ids": [marked]}).raise_for_status()
     api.delete(path + "/labels/scratch").raise_for_status()
-    back = api.post(path + "/photos/restore", json={"ids": [marked]}).json()
+    if not logged:
+        with store.transaction(scoped(app, pid)) as state:
+            state.pop("labelRenames", None)
+    back = api.post(path + "/photos/restore", json={"ids": [marked]}).raise_for_status().json()
     assert back["labelsAdded"] == ["scratch"]
     again = {p["id"]: p for p in photos(api, pid)["items"]}[marked]
     assert again["reviewed"] is True and again["boxes"][0]["cls"] == "scratch" and again["name"] == "d0.png"
@@ -273,6 +320,22 @@ def test_assignment_undo_is_atomic_and_bound_to_the_last_assignment(team):
                              json={"filter": {"assignee": person}, "withIds": True, "limit": 0})
         return sorted(answer.json()["ids"])
 
+    selection = dict(ids=ids[:2])
+    def seen():
+        return client.post(path + "/photo-organize/summary", headers=admin,
+                           json=dict(selection=selection)).json()["assignmentCounts"].get("member", 0)
+    def guarded(n):
+        return client.post(endpoint, headers=admin, json=dict(selection=selection, person="admin", expectedAssigned=n))
+
+    before = seen()
+    initial = assign(ids[:1], "member")
+    assert guarded(before).status_code == 409
+    assert owned("member") == ids[:1] and not owned("admin")
+    assign(ids[:1], "member")
+    undo(initial, admin)
+    assign(ids[:1], "member")
+    assert guarded(seen()).status_code == 200 and owned("admin") == ids[:2]
+    assign(ids[:2], None)
     assign(ids[:1], "member")
     batch = assign(ids[:3], "admin")
     assert batch["previous"] == [{"person": "member", "ids": ids[:1]}, {"person": None, "ids": ids[1:3]}]

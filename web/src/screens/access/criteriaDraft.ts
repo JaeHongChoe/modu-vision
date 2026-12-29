@@ -55,9 +55,9 @@ export function criteriaValues(initial: Criteria, input: Input) {
   const hours = input.hours ?? String(field?.fieldPendingHours ?? '');
   const chosen = input.mode ?? field?.goodOnlyStartingMode ?? 'hold_until_verified';
   const missValue = Number(miss);
-  const missRange =
-    miss !== '' && Number.isFinite(missValue) && missValue >= 0.1 && missValue <= 50;
-  const missOriginal = missValue === Number(rateInput(target));
+  const missRange = miss !== '' && Number.isFinite(missValue) && missValue >= 0.1 && missValue <= 5;
+  // 서버는 출하 기본값(5%)보다 느슨한 목표를 받지 않는다. 더 엄격하게 낮추는 것만 입력할 수 있다.
+  const missOriginal = missValue === Number(rateInput(target)) && target <= 0.05;
   const missValid = missRange && (missOriginal || Number.isInteger(missValue * 10));
   const shareValue = Number(share);
   const shareRange =
