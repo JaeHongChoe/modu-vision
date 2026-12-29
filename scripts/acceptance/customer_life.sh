@@ -9,7 +9,7 @@ export MV_RELEASE MV_DATA="$HOME/.local/share/modu-team" MV_TEAM_UNIT=modu-team.
 export XDG_RUNTIME_DIR="/run/user/$(id -u)" LIFE MV_ADMIN=admin
 MV_RELEASE=$(git rev-parse HEAD)
 old=$(cat scripts/acceptance/published_version)
-LIFE=$(mktemp -d "$HOME/life.XXXXXXXX")
+LIFE=${LIFE:-$(mktemp -d "$HOME/life.XXXXXXXX")}
 export MODU_INSPECTION_ROOTS="$LIFE/line" VISION_AI_STUDIO_USER_DATA_DIR="$LIFE/state"
 export MODU_FLOW_TEMPLATE_DIR="$LIFE/flows" MODU_SPLIT_MANIFEST_DIR="$LIFE/splits" MODU_THUMBNAIL_CACHE_DIR="$LIFE/thumbs"
 unset VISION_RESOURCE_LEASE_DB
@@ -29,6 +29,7 @@ cleanup() {
         kill "$(cat "$LIFE/listener.pid")" || true
         sudo ip netns delete receipt
     fi
+    if [[ -f $LIFE/volume ]]; then sudo umount "$MV_DATA" || true; fi
     [[ ! -f $LIFE/failed ]]
 }
 trap 'cleanup $LINENO || exit 1' EXIT
@@ -112,7 +113,7 @@ first_day() {
     systemctl --user is-active --quiet modu-team-backup.timer || fail "timer off"
     result "scheduled backup=$(systemctl --user is-enabled modu-team-backup.timer)"
     printf 'MODU_INSPECTION_ROOTS=%s\n' "$MODU_INSPECTION_ROOTS" >> "$config"
-    listener
+    if [[ $PART == A ]]; then listener; fi
     systemctl --user restart modu-team
     ready "$old"
 }
@@ -136,17 +137,221 @@ upgrade() {
     systemctl --user start modu-team-backup.timer
     [[ $(git rev-parse HEAD) == "$MV_RELEASE" ]]
 }
+return_old() {
+    local code=0 digest
+    step=return-list
+    systemctl --user stop modu-team-backup.timer
+    python3 "$src/scripts/acceptance/customer_run.py" "$step" deploy/upgrade --return "$PWD" "$PWD/deploy/teamctl" || code=$?
+    digest=$(sed -nE 's/.*--accept-loss ([0-9a-f]{16}) .*/\1/p' "$LIFE/$step.log" | tail -1)
+    if [[ $code != 3 || -z $digest ]]; then
+        fail "expected loss list and exit 3, got $code"
+        return 0
+    fi
+    ready "$MV_RELEASE"
+    step=return
+    python3 "$src/scripts/acceptance/customer_run.py" "$step" deploy/upgrade --return --accept-loss "$digest" "$PWD" "$PWD/deploy/teamctl" ||
+        fail "return exit=$?"
+    if [[ $(git rev-parse HEAD) == "$old" ]]; then
+        ready "$old"
+        api compare before
+        step=update-again
+        upgrade
+    fi
+}
+restore() {
+    local previous=$MV_DATA code=0
+    step="restore-$1"
+    systemctl --user stop modu-team-backup.timer modu-team
+    MV_DATA="$LIFE/$step-data"
+    deploy/restore "$LIFE/published.tar.gz" "$(cut -d' ' -f1 "$LIFE/published.sha")" >"$LIFE/$step.log" 2>&1 || code=$?
+    result "restore exit=$code matches=$(grep -c '일치 · 사진' "$LIFE/$step.log" || true)"
+    if ((code)); then
+        fail "restore rejected"
+        MV_DATA=$previous
+        return 0
+    fi
+    sed -i "s|$previous|$MV_DATA|g" "$config"
+    # Reuse the separately kept TLS pair. New backups omit the key.
+    mkdir -p "$MV_DATA/tls"
+    cp "$previous"/tls/server.{crt,key} "$MV_DATA/tls/"
+    register
+    ready "$MV_RELEASE"
+    api compare before
+    if [[ $1 == 2 ]]; then api hook; fi
+}
+remove_install() {
+    step=remove
+    backup removal
+    api save retained
+    deploy/uninstall >"$LIFE/remove.log" 2>&1 || fail "uninstall exit=$?"
+    while read -r line; do result "$line"; done < "$LIFE/remove.log"
+    for entry in "$units"/modu-team{.service,-backup.service,-backup.timer} .team-* web/dist web/node_modules; do
+        [[ ! -e $entry ]] || fail "left $entry"
+    done
+    for entry in "$MV_DATA"/{projects,accounts,tls/server.key,backups} "$config" .git; do
+        [[ -e $entry ]] || fail "lost $entry"
+    done
+    if health >/dev/null; then fail "still running"; fi
+    step=reinstall
+    install_code
+    register
+    ready "$MV_RELEASE"
+    api compare retained
+}
+interruptions() {
+    local code digest started unit="$units/modu-team.service"
+    systemctl --user stop modu-team-backup.timer
+    printf '\n# local service choice\n[Service]\nRestartSec=6\n' >> "$unit"
+    printf 'MV_TIMEZONE=UTC\n' >> "$config"
+    systemctl --user daemon-reload
+    git show "$MV_RELEASE:deploy/upgrade" > "$LIFE/upgrade"
+    for step in dirty low-space fill kill-backup kill-install kill-migrated port; do
+        [[ " ${CASES:-dirty low-space fill kill-backup kill-install kill-migrated port} " == *" $step "* ]] || continue
+        started=$(systemctl --user show modu-team -p MainPID --value)
+        case $step in
+            dirty) printf '\n' >> README.md;;
+            low-space) fallocate -l "$(($(df --output=avail -B1 "$MV_DATA" | tail -1) - 100*1024**2))" "$MV_DATA/backups/filler";;
+        esac
+        code=0
+        MV_UPGRADE_START_WAIT=15 python3 "$src/scripts/acceptance/customer_run.py" "$step" bash "$LIFE/upgrade" \
+            "$PWD" "$PWD/deploy/teamctl" "$MV_RELEASE" || code=$?
+        rm -f "$MV_DATA/backups/filler"
+        if [[ $step == dirty ]]; then
+            git diff --quiet README.md && fail "lost local change"
+            git restore README.md
+        fi
+        if [[ $step == dirty || $step == low-space ]]; then
+            [[ $code != 0 && $(systemctl --user show modu-team -p MainPID --value) == "$started" ]] || fail "expected refusal before stop"
+        elif [[ $step == kill-* ]]; then
+            [[ $code == 247 ]] || fail "not killed by SIGKILL ($code)"
+            systemctl --user restart modu-team || true
+            sleep 4
+            result "after interruption revision=$(health || echo offline)"
+            if [[ $step != kill-backup ]]; then
+                if health >/dev/null; then fail "answered before recovery"; fi
+                if ! journalctl --user -u modu-team --since '-10 sec' --no-pager | grep -F 'tools/upgrade --return' >/dev/null; then
+                    fail "missing recovery command in journal"
+                fi
+                systemctl --user stop modu-team
+                digest="$PWD/.team-previous/tools/upgrade"
+                if [[ -x $digest ]]; then
+                    "$digest" --return "$PWD" "$PWD/deploy/teamctl" > "$LIFE/$step.recover" 2>&1 ||
+                        fail "journal command exit=$?"
+                fi
+            fi
+        else
+            [[ $code != 0 ]] || fail "update did not stop"
+            if ! health >/dev/null; then
+                result "offline after $step, restarting after clearing fault"
+                systemctl --user restart modu-team || true
+            fi
+        fi
+        ready "$old" || return 1
+        grep -qx 'RestartSec=6' "$unit" && grep -qx 'MV_TIMEZONE=UTC' "$config" || fail "site settings changed"
+        api records
+    done
+}
+offline_install() {
+    local start=$SECONDS free
+    free=$(df --output=avail -B1 "$HOME" | tail -1)
+    "$LIFE/modu-vision/install" "$LIFE/$step" cpu < "$LIFE/admin-password" > "$LIFE/$step.install" 2>&1 || {
+        fail "bundle install exit=$?"
+        return 1
+    }
+    result "installed in $((SECONDS-start))s disk_delta=$((free-$(df --output=avail -B1 "$HOME" | tail -1))) bytes"
+    cd "$LIFE/$step"
+    register
+    ready null
+    api login
+}
+isolated() {
+    # Both this shell and the registered units are descendants of user@UID.service.
+    local published=$MV_DATA
+    step=offline
+    cd "$LIFE"
+    tar --same-permissions -xzf archive.tar.gz
+    export MV_TIMEZONE=UTC
+    MV_DATA="$LIFE/offline-data"
+    certificate
+    offline_install
+    api small
+    deploy/uninstall > "$LIFE/uninstall" 2>&1
+    mv "$config" "$LIFE/offline-env"
+    step=offline-update
+    fail "offline-delivery.md (현장 운영자) gives a new path, no procedure to change an existing service"
+    MV_DATA=$published
+    cp "$MV_DATA/tls/server.crt" "$LIFE/tls/"
+    offline_install
+    api check-small
+}
+offline() {
+    local start=$SECONDS archive cgroup tool
+    step=bundle
+    cd "$src"
+    if ! deploy/offline/build "$MV_RELEASE" "$LIFE/delivery" --cpu-only > "$LIFE/build" 2>&1; then
+        fail "build stopped at $(tail -1 "$LIFE/build" | sed -E 's@https?://[^ ]+@<source>@g' | cut -c1-110)"
+        return 1
+    fi
+    archive=$(find "$LIFE/delivery" -name '*.tar.gz' -print -quit)
+    tail -1 "$LIFE/build" | sha256sum -c --status
+    result "build=$((SECONDS-start))s bytes=$(stat -c %s "$archive")"
+    mv "$archive" "$LIFE/archive.tar.gz"
+    first_day
+    api small
+    backup offline-old
+    systemctl --user stop modu-team-backup.timer modu-team
+    mv "$config" "$LIFE/original-env"
+    mv "$units"/modu-team* "$LIFE/"
+    systemctl --user daemon-reload
+    uv cache clean > "$LIFE/clean" 2>&1
+    npm cache clean --force >> "$LIFE/clean" 2>&1
+    python3 -m pip cache purge >> "$LIFE/clean" 2>&1
+    cgroup=$(systemctl show "user@$(id -u).service" -p ControlGroup --value)
+    [[ $cgroup == */user@*.service ]]
+    # Leave the Actions agent outside the test. No outgoing IPv4 or IPv6 except loopback
+    # from any command run by this service manager, including the installer and its children.
+    for tool in iptables ip6tables; do
+        sudo "$tool" -I OUTPUT ! -o lo -m cgroup --path "${cgroup#/}" -j REJECT
+    done
+    result "caches cleared, only loopback allowed for the user service manager"
+    systemd-run --user --collect --wait --pipe --working-directory="$src" \
+        --setenv=GITHUB_ACTIONS --setenv=MV_THROWAWAY_MACHINE --setenv=RUNNER_ENVIRONMENT \
+        --setenv=LIFE --setenv=PART "$src/scripts/acceptance/customer_life.sh" isolated
+}
+if [[ ${1:-} == isolated ]]; then isolated; exit; fi
 openssl rand -hex 24 > "$LIFE/admin-password"
+if [[ $PART == B ]]; then offline; exit; fi
+if [[ $PART == C ]]; then
+    truncate -s 4G "$LIFE/volume"
+    mkfs.ext4 -q -m 0 "$LIFE/volume"
+    mkdir -p "$MV_DATA"
+    sudo mount -o loop "$LIFE/volume" "$MV_DATA"
+    sudo chown "$USER" "$MV_DATA"
+    sudo rmdir "$MV_DATA/lost+found"
+fi
 first_day
 step=work
 api work
+if [[ $PART == C ]]; then
+    api freeze
+    interruptions
+    exit
+fi
 step=snapshot
 api save before
 step=backup
 backup published
+sha256sum "$LIFE/published.tar.gz" > "$LIFE/published.sha"
 step=update
 api admin
 upgrade
 api admin
 step=compare
 api compare before
+step=continue
+api again
+backup continued
+return_old
+restore 1
+restore 2
+remove_install

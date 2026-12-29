@@ -10,6 +10,7 @@ import sys
 import time
 import traceback
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -18,6 +19,7 @@ def listen(root, host):
     class Receiver(BaseHTTPRequestHandler):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            payload["delivery"] = self.headers.get("X-Modu-Delivery-Id")
             with (root / "received").open("a") as stream:
                 print(json.dumps(payload), file=stream)
             self.send_response(204)
@@ -102,7 +104,11 @@ def hook(base):
     api.v2("POST", path + "/test", headers=revisions())
     for _ in range(30):
         if any(event.get("type") == "test" for event in notices()[start:]):
-            result("HTTPS notice received")
+            events = notices()[start:]
+            result(f"HTTPS receipts after registration={len(events)} "
+                   f"types={dict(Counter(e.get('type', 'decision') for e in events))}")
+            if step.startswith("restore") and any(e.get("decisionId") for e in events):
+                fail("old decision delivered after registering restored address")
             return
         time.sleep(1)
     fail("no test delivery")
@@ -126,7 +132,13 @@ def work(again=False):
         attempt("inspector", lambda: api.call("POST", "/api/session/users", json=dict(
             username="checker", password=secrets.token_hex(24), projectRoles={project: "inspector"})))
         attempt("key", lambda: api.v2("POST", base + "/inference-keys", json=dict(name="검사 라인"))["key"])
-        attempt("listener", lambda: hook(base))
+        if (any(user["role"] == "inspector" for user in get(base + "/access")["users"])
+                and len(get(base + "/inference-keys")["items"]) == 1):
+            result("inspector role and line key verified")
+        else:
+            fail("inspector role or line key missing")
+        if (root / "url").exists():
+            attempt("listener", lambda: hook(base))
         for task in ("detection", "segmentation", "anomaly"):
             attempt(task, lambda: seed(task))
         line = root / "line"
@@ -147,7 +159,7 @@ def work(again=False):
         row = rows[i]
         url = run + f"/photos/{row['id']}/decision"
         guard = dict(policyRevision=state["policyRevision"], revision=row["decisionRevision"])
-        changed = api.v2("POST", url, json=dict(guard, decision=verdict))
+        changed = api.v2("POST", url, json=dict(guard, decision=verdict, override=True))
         assert changed["decision"] == verdict
         if i == 2:
             guard["revision"] = changed["decisionRevision"]
@@ -183,8 +195,15 @@ def routes():
                 continue
             path = template.replace("/projects/{project_id}", base)
             if "{" not in path:
+                if path.endswith("/decision-summary"):
+                    day = datetime.now(timezone.utc).date()
+                    path += f"?start={day}T00:00:00Z&end={day+timedelta(days=1)}T00:00:00Z"
                 yield "/api/v2" + path
-        for item in get(base + "/photos")["items"]:
+        photos = get(base + "/photos")["items"]
+        if project["task"] in ("segmentation", "detection"):
+            for extension in ("coco", "labelme", "yolo"):
+                yield "/api/v2" + base + "/label-exports/" + extension
+        for item in photos:
             for suffix in ("thumbnail", "original", "preview", "full.jpg", "label-drafts", "mask", "mask/labelme",
                            "pixels/0/0.png", "region-preview.jpg", "rotated-boxes", "ocr-proposals", "prelabel", "smart-proposal"):
                 yield f"/api/v2{base}/photos/{item['id']}/{suffix}"
@@ -193,6 +212,13 @@ def routes():
             for path in templates:
                 if "/models/{model_id}/" in path and path.count("{") == 2:
                     yield "/api/v2" + path.format(project_id=project["id"], model_id=mid)
+            for photo_item in photos:
+                pid = photo_item["id"]
+                for size in ("thumbnail", "preview", "original"):
+                    yield f"/api/v2{base}/models/{mid}/evidence/photos/{pid}/{size}"
+                yield f"/api/v2{base}/models/{mid}/explanations/photos/{pid}"
+            for evaluation in get(base + "/models/" + mid + "/evaluations"):
+                yield f"/api/v2{base}/models/{mid}/evaluations/{evaluation['id']}/missed"
             yield f"/api/v2{base}/jobs/{mid}"
             yield f"/api/v2{base}/trainings/{mid}/curves"
         for run in get(base + "/inspections")["items"]:
@@ -205,7 +231,7 @@ def routes():
         for suffix in ("/decisions?format=csv", "/decisions?format=jsonl"):
             yield "/api/v2" + base + suffix
     if (root / "report").exists():
-        for suffix in ("", "/html"):
+        for suffix in ("", "/html", "/csv", "/xlsx"):
             yield "/api/v2" + (root / "report").read_text() + suffix
 
 
@@ -235,7 +261,9 @@ def snapshot(name, save):
     urls = json.loads(manifest.read_text())
     stats, diffs = Counter(), {}
     for i, url in enumerate(urls):
-        response = api.http.get(api.origin + url, timeout=90)
+        response = attempt(url, lambda: api.http.get(api.origin + url, timeout=90))
+        if response is None:
+            continue
         status = response.status_code
         stats[status] += 1
         if status >= 500:
@@ -245,6 +273,9 @@ def snapshot(name, save):
         dest.write_bytes(content)
         (target / f"{i}.status").write_text(str(status))
         if save:
+            continue
+        if not (folder / str(i)).exists():
+            fail(f"{url} missing baseline")
             continue
         before = (folder / str(i)).read_bytes()
         old = int((folder / f"{i}.status").read_text())
@@ -270,7 +301,14 @@ def snapshot(name, save):
         fail("copy paths or digests changed")
     received = notices()
     (target / "events").write_text(json.dumps(received))
-    result(f"listener={len(received)} types={dict(Counter(e.get('type') for e in received))}")
+    result(f"listener={len(received)} types={dict(Counter(e.get('type', 'decision') for e in received))}")
+    if not save:
+        initial = json.loads((folder / "events").read_text())
+        if received[:len(initial)] != initial:
+            fail("listener history changed")
+        seen = {e["delivery"] for e in initial}
+        if any(e["delivery"] in seen for e in received[len(initial):]):
+            fail("previous delivery repeated")
     run, snapshot_name = json.loads((root / "copy").read_text())
     rows = get(run + "/photos")["items"]
     assert len(copies) == len(rows) == 6
@@ -288,11 +326,47 @@ def snapshot(name, save):
     assert passes
 
 
+def records(save):
+    base = (root / "base").read_text()
+    run, _ = json.loads((root / "copy").read_text())
+    rows = get(run + "/photos")["items"]
+    evidence = dict(projects=sorted((p["name"], p["id"]) for p in get("/projects")["items"]),
+                    model=get(base + "/models")["activeModelId"],
+                    verdicts=[{key: r[key] for key in ("name", "id", "decision", "decisionRevision", "verdict",
+                                                      "reviewedAt", "needsReview")} for r in rows],
+                    reports=hashlib.sha256(get(run + "/results.csv")).hexdigest())
+    path = root / "records"
+    if save:
+        path.write_text(json.dumps(evidence))
+    assert json.loads(path.read_text()) == json.loads(json.dumps(evidence))
+    result(f"projects={len(evidence['projects'])} rows={len(rows)} model, decisions and CSV match")
+
+
+def small():
+    import contextlib
+    with contextlib.redirect_stdout(io.StringIO()):
+        base, model = api.run("goodbad")
+    path = base + "/inspections/" + get(base + "/inspections")["items"][0]["id"]
+    (root / (step + "-small")).write_text(json.dumps([base, model, path, get(path + "/photos")["items"]]))
+    result("training, designation, 8 inspected photos, HTML report")
+
+
+def check_small():
+    base, model, path, rows = json.loads((root / "first-day-small").read_text())
+    assert model == get(base + "/models")["activeModelId"]
+    after = get(path + "/photos")["items"]
+    assert len(rows) == len(after) == 8
+    for old, now in zip(rows, after):
+        for key in ("id", "name", "verdict", "decision", "decisionRevision", "reviewedAt"):
+            assert old[key] == now[key]
+    result("old model and 8 verdicts retained")
+
+
 def admin():
     for path in ("/server/gpus", "/server/upgrade-readiness", "/server/admin-summary"):
         answer = api.http.get(api.origin + "/api/v2" + path, timeout=20)
         values = {k: v for k, v in answer.json().items() if k in
-                  ("revision", "runningRevision", "ready", "state", "canReturn", "version") and not isinstance(v, dict)}
+                  ("revision", "runningRevision", "ready", "state", "canReturn", "version", "localChanges", "rollbackPrevious", "installedRevision", "freeBytes", "minimumFreeBytes") and not isinstance(v, dict)}
         result(f"{path} HTTP {answer.status_code} {values}")
 
 
@@ -305,7 +379,8 @@ if __name__ == "__main__":
     api = attempt("login", lambda: Smoke("https://localhost:8443", root))
     if api:
         attempt(action, lambda: {
-            "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
+            "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
+            "freeze": lambda: records(True), "records": lambda: records(False),
             "hook": lambda: hook((root / "base").read_text()),
         }[action]())
