@@ -43,3 +43,14 @@ test('420px 검사 기록과 사진 목록: 줄이 한 글자 너비로 눌리�
     ),
   ).toBeLessThanOrEqual(0);
 });
+
+test('420px 오늘: 재검 줄의 단추는 글 아래에 있어 글이 좁은 칸으로 밀리지 않는다', async ({
+  page,
+}) => {
+  await openRunList(page, 'inspector');
+  await page.getByRole('button', { name: '오늘', exact: true }).click();
+  const row = page.locator('.queue-row').first();
+  const text = await box(row.locator('.meta'));
+  expect(text.width).toBeGreaterThan(200);
+  expect((await box(row.locator('.acts'))).y).toBeGreaterThanOrEqual(text.y + text.height);
+});

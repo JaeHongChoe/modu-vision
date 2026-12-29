@@ -22,6 +22,7 @@
 | passCriterion.facts·reason, validationPolicy.reason, operatingEvidence | 과거 평가로 판단 → 파일 근거가 없어 자동 합격 보류 사유 안내 | 의도 |
 | approvalRevision·releaseRevision·passCriterionRevision, exceptionEnabled, regionEvaluation·Hold·Revision | 기존 승인과 영역 정보 → 승인 갱신, 예외 해제, 영역은 별도 안내 | 의도 |
 | routing-forecast.stored.missed, defectPhotosToAdd·fastest·holdReason | 종류 분류의 근거 없는 0 → 미측정, 보류에 따라 추가 불량 수와 방법 변경 | 의도 |
+| routing-forecast.evaluation.personShareLow, daily.toPersonLow (불합격이 있으면 rejectSample·toPerson·personShare와 상한도) | 합격선이 없는 보류 모델의 불합격 후보 표본 0% → 표본 확인 비율(기본 5%). 사진 수와 판정은 같음 | 의도 |
 | 결정 기록·검사 결과 CSV | 열 이름과 위치 변경 → 기존 열과 값 유지, 시간대·보류 등 추가 열은 맨 뒤 | 오류 수정 |
 | heatmapUrl·heatmapLabel, explanationPhotos | 직접 그림 링크 → 열람 가능 여부와 그림 링크. 기존 검사에 저장한 위치를 원본과 대조해 표시 | 누락 수정 |
 | 모델 package | 모델 파일 동일, 설명서와 예측 예제 변경 | 의도 |

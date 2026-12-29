@@ -65,6 +65,9 @@ def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
             when = (datetime.fromisoformat(at).astimezone(timezone.utc) - timedelta(days=number % DAYS)).isoformat()
             mine = dict(kept, runId=run, time=when, intake=dict(kept["intake"], input=f"folder:{number % INPUTS}"))
             shutil.copytree(case.root, case.root.parent / run)
+            # The record store follows the copy as it follows the original, or the project is compared before it answers.
+            assert db.execute("insert into mes.carry_runs(run,mark) select ?,mark from mes.carry_runs where run=?",
+                              (run, case.root.name)).rowcount == 1
             jobs = inspection.ledger()
             job = jobs.submit(dict(workspace_id="local", project_id=case.project["id"], actor_id="test", mode="local"),
                               case.project["project_dir"], "inspection", {}, job_id=run)

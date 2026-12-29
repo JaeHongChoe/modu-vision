@@ -1640,6 +1640,93 @@ test('도우미는 내려받을 때 권한과 저장 상태를 다시 확인하�
   }
 });
 
+test('질문을 끝내 달라고 하면 도우미는 카드 없이 오늘의 그 질문을 열고, 화면에서 적은 답을 물은 사람이 읽는다', async ({
+  browser,
+}) => {
+  const { ctx, page, headers, panel } = await enabledAssistant(browser);
+  const other = await newContext(browser, MAIN());
+  try {
+    const created = await page.request.post('/api/v2/projects', {
+      headers,
+      data: { name: '질문과 답', task: 'classification' },
+    });
+    const project = (await created.json()).id;
+    const base = '/api/v2/projects/' + project;
+    await page.request.put(base + '/access', {
+      headers,
+      data: { mode: 'team', defaultRole: 'labeller' },
+    });
+    for (const i of [1, 2]) {
+      const file = {
+        name: `질문-${i}.png`,
+        mimeType: 'image/png',
+        buffer: partImage(700 + i, false),
+      };
+      const sent = await page.request.post(base + '/imports', {
+        headers,
+        multipart: { files: file },
+      });
+      expect(sent.status()).toBe(202);
+    }
+    const photos = async () =>
+      (await (await page.request.get(base + '/photos')).json()).items as { id: string }[];
+    await expect.poll(async () => (await photos()).length).toBe(2);
+    const member = await other.newPage();
+    await member.goto('/');
+    await login(member, 'member');
+    const theirs = {
+      'X-CSRF-Token': (await other.cookies()).find((c) => c.name === '__Host-mv-csrf')!.value,
+      Origin: new URL(member.url()).origin,
+    };
+    for (const [i, photo] of (await photos()).entries()) {
+      const data = { photoId: photo.id, reason: `${i + 1}번째 질문입니다.` };
+      const flagged = await member.request.post(base + '/review/flag', { headers: theirs, data });
+      expect(flagged.ok()).toBe(true);
+    }
+    const open = (await (await page.request.get(base + '/review')).json()).items.filter(
+      (row: { kind: string }) => row.kind === 'expert',
+    ) as { id: string; photoName: string; reason: string }[];
+    // 오늘의 줄이 스스로 여는 첫 질문이 아닌 질문
+    const asked = open[1]!;
+
+    await page.goto(`/p/${project}/data`);
+    await showPanel(page);
+    const args = { project_id: project, body: { item: asked.id, action: 'resolve' } };
+    await ask(page, '[호출] ' + JSON.stringify({ tool: 'review_action', args }));
+    const ending = panel.locator('.tl-card.ending').last();
+    await expect(ending).toContainText(`사진 ‘${asked.photoName}’에 대한 질문의 답은 사람이`, {
+      timeout: 40_000,
+    });
+    await expect(panel.locator('[data-approval]')).toHaveCount(0);
+    await ending.getByRole('link', { name: '오늘에서 질문 열기' }).click();
+    const row = page.locator('.queue-row', { hasText: '질문과 답' }).filter({
+      hasText: '전문가 확인',
+    });
+    await expect(row).toContainText(`${asked.photoName} · 요청 이유: ${asked.reason}`);
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport();
+    await row.getByRole('button', { name: /맡고 확인 시작/ }).click();
+    const task = page.locator('.claim-bar').first();
+    await expect(task).toContainText(asked.reason);
+    await task.getByLabel('답 (필수)').fill('가공 자국입니다.');
+    const send = task.getByRole('button', { name: '답 보내기' });
+    await expect(async () => {
+      await send.click({ timeout: 2000 });
+      await expect(page).toHaveURL(new RegExp('/$'), { timeout: 2000 });
+    }).toPass({ timeout: 30_000 });
+    // 답한 질문은 목록에서 빠지고, 남은 질문이 그 줄에 온다
+    await expect(row).toContainText(open[0]!.reason);
+    await member.goto('/');
+    const answers = member.locator('.asked-answers li').filter({ hasText: '질문과 답' });
+    await expect(answers).toHaveCount(1);
+    await expect(answers).toContainText('가공 자국입니다.');
+    await expect(member.getByText('의견 없이 확인을 마쳤습니다.')).toHaveCount(0);
+  } finally {
+    await other.close();
+    await ctx.close();
+  }
+});
+
 test('도우미는 공동 수정 중 다른 사람이 바꾼 판정과 아직 읽지 않은 사진을 보호하고 목록을 다시 읽는다', async ({
   browser,
 }) => {

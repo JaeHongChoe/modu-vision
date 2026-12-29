@@ -24,32 +24,8 @@ const card = (action: string, reviewItem: unknown, project = 'demo') =>
     (name) => (name === 'member' ? '김검사' : name),
   );
 
-it('질문을 끝내는 카드는 사진과 물은 사람, 시각, 질문 전체와 답이 없다는 사실을 보인다', () => {
-  const { lines, verification, warning } = card('resolve', asked);
-  const text = lines!.join('\n');
-  expect(warning).toBeUndefined();
-  expect(text).toContain('사진 · a.png');
-  expect(text).toMatch(/김검사님이 2026.*에 물었습니다\./);
-  expect(text).toContain('질문: 긁힘입니까?');
-  expect(text).toContain('답은 보내지 않습니다.');
-  expect(text).not.toMatch(/expert\/|p_1|0a1b2c|resolve/);
-  expect(verification!.url).toBe('/api/v2/projects/demo/photos/p_1/preview');
-});
-
-it('질문을 끝내는 카드에 빠진 내용이 있으면 승인할 수 없다', () => {
-  for (const part of [
-    { question: undefined },
-    { question: { ...asked.question, text: ' ' } },
-    { question: { ...asked.question, askedBy: null } },
-    { question: { ...asked.question, askedAt: '언젠가' } },
-    { photoId: undefined },
-    { photoId: '../other' },
-    { holder: null },
-    { holder: { ...mine, mine: false } },
-    { kind: 'inspection' },
-    { kind: 'toString' },
-  ])
-    expect(card('resolve', { ...asked, ...part }).warning).toBeTruthy();
+it('질문을 끝내는 카드는 없다. 이전 서버가 보내도 승인할 수 없다 (AD-15)', () => {
+  expect(card('resolve', asked).warning).toBeTruthy();
   for (const value of [undefined, null, 'x', []]) expect(card('claim', value).warning).toBeTruthy();
 });
 

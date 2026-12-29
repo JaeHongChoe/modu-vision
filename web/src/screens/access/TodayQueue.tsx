@@ -1,7 +1,7 @@
 import { usePersonName } from '../TeamSession';
 import { useState } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   useApi,
   useCapabilities,
@@ -31,6 +31,7 @@ import { imported as IM } from '../../messages.secondlabel';
 import { operatePath } from '../operation/paths';
 import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
+import { askedQuestion, useArrival, useAskedQuestion } from './askedQuestion';
 
 type Kind = QueueItem['kind'];
 /** 먼저 할 일부터: 두 사람 확인 → 이름표 확인 요청 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
@@ -397,6 +398,7 @@ export function TodayQueue({
   uncounted?: HomeState['uncounted'];
 }) {
   const { rows, failed, pending } = queue;
+  const { key, state } = useLocation();
   // 맡기·해제가 거절되면 새 목록에서 그 줄이 사라질 수 있다. 까닭은 줄이 아니라 이 화면이 가지고 있다.
   const [failure, setFailure] = useState<Failure | null>(null);
   const orphan = (shown: readonly string[]) =>
@@ -469,6 +471,8 @@ export function TodayQueue({
       )}
       {labels.length > 0 && (
         <QueueBlock
+          // 도우미가 질문을 가리켜 온 이동마다 거르기를 풀고 그 줄을 다시 보인다.
+          key={askedQuestion(state) ? key : 'labels'}
           id="home-labels"
           title={M.titleLabels}
           queue={queue}
@@ -578,7 +582,11 @@ function QueueBlock({
   const kinds = ORDER.filter((k) => rows.some((r) => r.item.kind === k));
   const active = kind && kinds.includes(kind) ? kind : '';
   const groups = groupRows(active ? rows.filter((r) => r.item.kind === active) : rows);
-  const shown = all ? groups : groups.slice(0, SHOWN);
+  const asked = useAskedQuestion(rows.some((r) => r.item.kind === 'expert'));
+  const isAsked = (g: Group) => g.kind === 'expert' && g.project.id === asked?.project;
+  const askedAt = groups.findIndex(isAsked);
+  const row = useArrival(askedAt >= 0);
+  const shown = all ? groups : groups.filter((_, i) => i < SHOWN || i === askedAt);
   const go = (id: string, item: QueueItem) => {
     const t = target(id, item);
     if (!t) return;
@@ -632,12 +640,27 @@ function QueueBlock({
               const trial = g.items[0]?.trial;
               const label = g.disputed ? M.disputed : g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
               const name = trial ? `${label} · ${O.trial.tag}` : label;
-              const start = (shared && g.mine[0]) || g.items[0]!;
-              const extra = detail(g, start, person);
+              // 도우미가 가리킨 질문이면 묶음의 첫 질문이 아니라 그 질문을 보이고 연다.
+              const question = index === askedAt ? asked!.item : null;
+              const mine = question ? (question.claimedBy ? [question] : []) : g.mine;
+              const held = question ? 1 : mineCount(g);
+              const start = question ?? ((shared && mine[0]) || g.items[0]!);
+              const extra = question
+                ? [
+                    M.opens(null, question.photoName ?? null),
+                    question.reason && M.because(question.reason),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : detail(g, start, person);
               const part = inspection ? openingRun(g.items, start) : '';
               const main = primary && index === 0;
               return (
-                <li key={g.key} className="queue-row">
+                <li
+                  key={g.key}
+                  className="queue-row"
+                  {...(question ? { ref: row, tabIndex: -1, 'aria-current': true } : {})}
+                >
                   <span className="kind">
                     <Pill>{label}</Pill>
                   </span>
@@ -661,11 +684,11 @@ function QueueBlock({
                       {(g.noPhoto ? M.count : unit)(groupCount(g))}
                       {part && ` · ${part}`}
                       {shared && ' · '}
-                      {!shared ? null : g.mine.length ? (
+                      {!shared ? null : mine.length ? (
                         <span title={M.claimRule}>
-                          {g.mine[0]!.claimedAt && formatTimeOfDay(g.mine[0]!.claimedAt)
-                            ? M.mineSince(mineCount(g), formatTimeOfDay(g.mine[0]!.claimedAt)!)
-                            : M.mine(mineCount(g))}
+                          {mine[0]!.claimedAt && formatTimeOfDay(mine[0]!.claimedAt)
+                            ? M.mineSince(held, formatTimeOfDay(mine[0]!.claimedAt)!)
+                            : M.mine(held)}
                         </span>
                       ) : (
                         M.open
@@ -691,7 +714,7 @@ function QueueBlock({
                         {LH.start}
                       </Button>
                     ) : null}
-                    {shared && g.mine.length > 0 && (
+                    {shared && mine.length > 0 && (
                       <LinkButton
                         disabled={mutation.isPending}
                         aria-label={M.releaseAria(name, g.project.name)}
@@ -700,9 +723,9 @@ function QueueBlock({
                             {
                               id: g.project.id,
                               action: {
-                                item: g.mine[0]!.id,
+                                item: mine[0]!.id,
                                 action: 'release',
-                                expectedClaim: expectedClaim(g.mine[0]!),
+                                expectedClaim: expectedClaim(mine[0]!),
                               },
                             },
                             () => toast(M.released),
@@ -712,7 +735,7 @@ function QueueBlock({
                         {M.release}
                       </LinkButton>
                     )}
-                    {!shared ? null : g.mine.length ? (
+                    {!shared ? null : mine.length ? (
                       <Button
                         variant={main ? 'primary' : 'default'}
                         disabled={mutation.isPending}

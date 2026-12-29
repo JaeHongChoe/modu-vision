@@ -250,6 +250,9 @@ details.adv summary .muted {
   gap: var(--s-4);
   padding: var(--s-3) var(--s-2);
 }
+.queue-row[aria-current='true'] {
+  background: var(--accent-soft);
+}
 .queue-row .kind {
   flex: none;
   width: 7.5rem;
@@ -872,6 +875,15 @@ details[open] > summary .drift-closed {
   }
   .people-table .can {
     display: none;
+  }
+}
+/* 전화 너비에서는 단추가 글을 좁은 칸으로 밀지 않게 글 아래의 한 줄에 놓인다. */
+@media (max-width: 600px) {
+  .queue-row .acts {
+    flex: 1 0 100%;
+  }
+  .queue-row .acts .btn {
+    flex: 1;
   }
 }
 /* 재검 줄의 자동 합격 보류 한 줄 */

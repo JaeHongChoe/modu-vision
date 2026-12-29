@@ -1139,6 +1139,10 @@ button.ph-zoom:focus-visible {
 .report-panel > .report-close {
   align-self: flex-end;
 }
+/* 화면의 머리에 놓이면 모델의 이름 아래에 단추 하나만큼의 사이를 둔다. */
+.page-head > .report-box {
+  margin-top: var(--s-4);
+}
 .report-box.is-compact {
   display: contents;
 }

@@ -29,6 +29,7 @@ import {
   pendingShare,
   pointName,
   rateText,
+  noYieldDrawn,
   yieldText,
   rateTick,
   recordsQuery,
@@ -427,7 +428,7 @@ function Daily({
         <div>
           <h3 className="h4">
             {T.yieldChart.title}
-            {t.yieldRate == null && (
+            {noYieldDrawn(t, points) && (
               <small className="small muted"> · {T.yieldChart.unavailable}</small>
             )}
           </h3>

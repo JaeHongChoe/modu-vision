@@ -865,6 +865,38 @@ def test_a_frozen_pass_is_worth_what_its_record_reads_now(state, reviewers, monk
     assert kept_truth(case) == expected[0]
 
 
+@pytest.mark.parametrize("state", FROZEN)
+def test_a_proposed_good_label_is_offered_only_while_its_record_reads_pass(state, reviewers, monkeypatch):
+    make, happen, expected = FROZEN[state]
+    case = make(Case(reviewers, monkeypatch))
+    assert (photo_example(case), proposed_label(case)) == (PASS, PASS)
+    if happen is not None:
+        happen(case)
+    assert proposed_label(case) == (PASS if expected[0] == PASS else REVIEW)
+
+
+@pytest.mark.parametrize("settled", (lambda case: second_person(case.other, case.base, case.run),
+                                     lambda case: percent(case.api, case.base, 0)),
+                         ids=("the second person agrees", "the second check is turned off"))
+def test_a_proposed_good_label_comes_back_with_the_pass(settled, reviewers, monkeypatch):
+    case = Case(reviewers, monkeypatch).by_person()
+    assert photo_example(case) == PASS
+    waiting(case)
+    assert proposed_label(case) == REVIEW
+    settled(case)
+    assert proposed_label(case) == PASS
+
+
+def test_a_proposed_good_label_comes_back_when_a_later_condition_ends(reviewers, monkeypatch, later_condition):
+    case = Case(reviewers, monkeypatch).by_person()
+    assert photo_example(case) == PASS
+    before = pass_stops.CONDITIONS
+    asked = later_condition()
+    assert proposed_label(case) == REVIEW and ("photo", "person") in asked
+    monkeypatch.setattr(pass_stops, "CONDITIONS", before)
+    assert proposed_label(case) == PASS
+
+
 STILL_OPEN = pytest.mark.xfail(strict=True, raises=AssertionError, reason=OPEN)
 
 
@@ -2133,6 +2165,21 @@ def kept_truth(case):
     return next(word for word, counts in words.items() if counts == found)
 
 
+def proposed_label(case):
+    """The good label that was proposed for the photo while its pass stood: every page offers it and the totals count it, or
+    neither does. A proposal is a good or nothing, so a reject given since reads like a wait here."""
+    shown = [photo for photo in case.api.get(case.base + "/photos").raise_for_status().json()["items"]
+             if photo.get("labelSource") == "field"]
+    listed = case.api.get(case.base + "/photos?fieldPending=true").raise_for_status().json()["items"]
+    totals = case.api.get(case.base + "/field").raise_for_status().json()
+    assert len(shown) == 1, shown   # the photo stays in the project whatever its proposal is worth
+    found = shown[0]["pendingLabel"] is not None, len(listed), sum(totals["byDecision"].values())
+    words = {PASS: (True, 1, 1), REVIEW: (False, 0, 0)}
+    assert found in words.values(), found
+    assert [photo["pendingLabel"] for photo in listed] == [shown[0]["pendingLabel"]] * len(listed)
+    return PASS if found == words[PASS] else REVIEW
+
+
 def change_answer(case, row):
     """The answer to a decision, an undo or a region answer is the row of the list."""
     listed, = case.api.get(case.run + "/photos").raise_for_status().json()["items"]
@@ -2204,9 +2251,9 @@ WAYS_OUT = {
     "project_removal._open_work": (removal_count,),
     "line_originals.left_out": (omitted_from_backup,),
     "field_learning._require_pass": (line_example, photo_example, photo_truth),
-    # It hands nothing out: the labels whose pass is none any more are offered to nobody (``test_field_label_in_force_2026_12_29.py``).
-    "field_learning.out_of_force": (line_example, photo_example),
     "field_learning._present_truths": (kept_truth,),
+    # The labels whose pass is none any more are offered to nobody (also ``test_field_label_in_force_2026_12_29.py``).
+    "field_learning.out_of_force": (proposed_label,),
     "line_inference.automatic_pass_stop": (line_answer, line_resend),
     # The one step that both answers to a person take: the record as it now stands.
     "decision_records.stands_now": (line_decision,),
@@ -2241,7 +2288,8 @@ def test_every_way_out_has_a_row():
     assert found == set(WAYS_OUT)
     named = {exit for exits in WAYS_OUT.values() for exit in exits}
     assert named == {*HANDING_OUT, *SHOWN, *ON_THE_LINE, line_list, line_card, change_answer, approval_card,
-                     removal_count, line_example, photo_example, photo_truth, kept_truth, omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
+                     removal_count, line_example, photo_example, photo_truth, kept_truth, proposed_label,
+                     omitted_from_backup} and set(HANDING_OUT) == set(ON_PHOTOS)
 
 
 @pytest.fixture

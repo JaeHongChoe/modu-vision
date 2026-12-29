@@ -11,6 +11,7 @@ folder, prints ``MV_OPENED_DIR=<folder>``, reads one line of JSON, serves on 127
 
     {"env": {...}}                                                    the project server (web/e2e-http)
     {"env": {...}, "team": {"dist", "port", "cert", "key"}}           the team server (web/e2e-team)
+    {"env": {...}, "team": {..., "provider": true}}                   the same with the fake assistant (web/e2e-assistant)
 
 A module that writes test data runs in a process of its own and only for a folder that a running server of this file
 made.
@@ -60,7 +61,7 @@ def serve():
             port = str(int(team["port"]))
             sys.argv = ["serve.py", "--data", str(root / "team"), "--dist", team["dist"], "--port", port,
                         "--origin", "https://localhost:" + port, "--cert", team["cert"], "--key", team["key"],
-                        "--no-provider"]
+                        *([] if team.get("provider") else ["--no-provider"])]
             runpy.run_path(str(REPO / "web/e2e-assistant/serve.py"), run_name="__main__")
         else:
             sys.argv = ["receiver_backend", "--project-dir", str(root / "projects"), "--device", "cpu", "--port", "0"]

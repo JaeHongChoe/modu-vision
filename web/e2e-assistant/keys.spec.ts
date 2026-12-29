@@ -1,20 +1,19 @@
 import { expect, test, type Page } from '@playwright/test';
-import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { join } from 'node:path';
 import { confirmKey } from '../e2e/confirm';
 import { partImage, writeFolder } from '../e2e-http/images';
 
 /**
  * 도우미 패널 안에서 누른 키는 뒤의 화면이 받지 않는다. 받으면 P 한 번이 보지 않은 사진의 합격이 된다.
  * 진짜 서버에서 판정을 기록하는 네 화면(한 장씩 확인, 라인 재검, 두 사람 확인, 이견 정리)을 걷고, 기록이 그대로인지
- * 서버에 묻는다. 나머지 화면은 e2e/assistant-keys.spec.ts, 키를 듣는 곳의 표는 src/assistant/activity.test.ts에 있다.
+ * 서버에 묻는다. 라인 재검이 있어야 하므로 라인 연동과 자동 합격을 연 시험용 서버(e2e-line/serve_opened.py)에서 돈다.
+ * 나머지 화면은 e2e/assistant-keys.spec.ts, 키를 듣는 곳의 표는 src/assistant/activity.test.ts에 있다.
  */
 test.use({
   viewport: { width: 1440, height: 900 },
-  baseURL: process.env.MV_E2E_ASSISTANT_URL,
+  baseURL: process.env.MV_E2E_OPENED_ASSISTANT_URL,
   actionTimeout: 30_000,
 });
 
@@ -106,7 +105,7 @@ test('도우미에서 누른 키는 뒤의 화면에서 판정을 기록하거�
   test.setTimeout(900_000);
   const work = mkdtempSync(join(tmpdir(), 'assistant-keys-'));
   const other = await browser.newContext({
-    baseURL: process.env.MV_E2E_ASSISTANT_URL,
+    baseURL: process.env.MV_E2E_OPENED_ASSISTANT_URL,
     ignoreHTTPSErrors: true,
     viewport: { width: 1440, height: 900 },
   });
@@ -184,21 +183,21 @@ test('도우미에서 누른 키는 뒤의 화면에서 판정을 기록하거�
     for (const photo of [1, 2]) expect((await waiting.decide(page, photo, 'OK')).status).toBe(200);
     expect((await split.decide(page, 1, 'OK')).status).toBe(200);
     expect((await split.decide(two, 1, 'NG', 1)).status).toBe(200);
-    const lines: string[] = JSON.parse(
-      (
-        await promisify(execFile)(
-          (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-          [
-            '-m',
-            'web.e2e-http.line_review_fixture',
-            join(process.env.MV_E2E_TMP!, 'data-main', 'projects'),
-            id,
-            '2',
-          ],
-          { cwd: resolve('..'), encoding: 'utf8' },
-        )
-      ).stdout,
+    const key: string = (
+      await send(page, project + '/inference-keys', 'POST', { name: '키 확인 라인' })
+    ).value.key;
+    const line = await page.request.post(
+      `/api/v2${project}/models/operating/infer?timeoutSeconds=24&partId=1`,
+      {
+        headers: { Authorization: 'Bearer ' + key },
+        multipart: {
+          file: { name: 'line-1.png', mimeType: 'image/png', buffer: partImage(4700, false) },
+        },
+      },
     );
+    expect(line.status()).toBe(200);
+    const received = await line.json();
+    expect(received.verdict).toBe('재검');
 
     /** 모든 판정 기록과 그 이력. 도우미에서 누른 키 뒤에 그대로여야 한다. */
     const ledger = async () =>
@@ -303,7 +302,7 @@ test('도우미에서 누른 키는 뒤의 화면에서 판정을 기록하거�
 
     await test.step('라인 재검', async () => {
       await page.goto('/');
-      await page.goto(`/p/${id}/operate/inspect/line/${lines[0]}`);
+      await page.goto(`/p/${id}/operate/inspect/line/${received.decisionId}`);
       await page.getByRole('button', { name: '맡고 확인 시작', exact: true }).click();
       await expect(
         page.getByRole('button', { name: '불합격으로 확정', exact: true }),

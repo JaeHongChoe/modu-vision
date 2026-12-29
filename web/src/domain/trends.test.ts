@@ -6,6 +6,7 @@ import {
   daysWithoutMiss,
   grainFor,
   holdState,
+  noYieldDrawn,
   paretoRows,
   pointName,
   rateText,
@@ -207,4 +208,11 @@ describe('확인 대기의 몫', () => {
     expect(pendingShare({ total: 350, pending: 292 })).toBeCloseTo(0.834, 3);
     expect(pendingShare({ total: 0, pending: 0 })).toBeNull();
   });
+});
+
+it('선이 하루라도 그려지면 확인 대기 사진을 확정하라는 말을 하지 않는다', () => {
+  const none = { yieldRate: null };
+  expect(noYieldDrawn(none, [none, none])).toBe(true);
+  expect(noYieldDrawn(none, [{ yieldRate: 0.83 }, none])).toBe(false);
+  expect(noYieldDrawn({ yieldRate: 0.9 }, [none])).toBe(false);
 });

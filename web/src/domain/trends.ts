@@ -47,6 +47,12 @@ export function yieldRange(passed: number, failed: number, candidates: number) {
   };
 }
 
+/** 기간의 수율도, 그 안의 어느 날의 수율도 없을 때만 ‘확정하면 표시합니다’라고 말한다. 하루라도 있으면 선이 그려진다. */
+export const noYieldDrawn = (
+  totals: Pick<TrendPoint, 'yieldRate'>,
+  points: readonly Pick<TrendPoint, 'yieldRate'>[],
+) => totals.yieldRate == null && points.every((p) => p.yieldRate == null);
+
 function point(days: TrendDay[]): TrendPoint {
   const sum = days.reduce(
     (a, d) => ({

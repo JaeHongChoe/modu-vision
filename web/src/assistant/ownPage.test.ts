@@ -56,6 +56,39 @@ describe('사람이 화면에서 직접 하는 일 (R148)', () => {
       expect(ownPageLink('demo', { screen })).toMatchObject({ to: `/p/demo/${screen}` });
   });
 
+  it('전문가에게 물은 질문은 오늘의 그 질문으로 잇는다 (AD-15)', () => {
+    const photo = 'expert/p_' + 'a'.repeat(32);
+    for (const question of [photo, `${photo}/${'b'.repeat(32)}`])
+      expect(ownPageLink('demo', { screen: 'today', question })).toEqual({
+        to: '/',
+        label: '오늘에서 질문 열기',
+        state: { question: { project: 'demo', item: question } },
+      });
+    for (const question of [undefined, 'inspection/x-1', photo + '/../x'])
+      expect(ownPageLink('demo', { screen: 'today', question })).toEqual({
+        to: '/',
+        label: '오늘 열기',
+      });
+    const text =
+      '사진 ‘a.png’에 대한 질문의 답은 사람이 화면에서 적어야 하므로, 도우미에서는 질문을 끝내지 않습니다.';
+    const html = render(
+      [
+        {
+          type: 'error',
+          status: 409,
+          reason: 'assistant_own_page',
+          tool: 'review_action',
+          place: { screen: 'today', question: photo },
+          text,
+        },
+      ],
+      'failed',
+    );
+    expect(html).toContain(text);
+    expect(html).toContain('오늘에서 질문 열기');
+    expect(html).not.toContain('승인하고 실행');
+  });
+
   it('알 수 없는 자리는 잇지 않는다', () => {
     for (const place of [
       null,
