@@ -424,12 +424,16 @@ test('완료 표시 대기와 판정 대기를 구분하고 일시 정지 중 �
       const other = await page.context().newPage();
       await other.goto(page.url());
       const second = other.locator('.watch-panel');
-      await page.route('**/watch/resume*', async (route) => {
-        await second.getByRole('button', { name: '다시 시작' }).click();
-        await second.getByRole('button', { name: '일시 정지' }).click();
-        await expect(second.getByRole('button', { name: '다시 시작' })).toBeEnabled();
-        await route.continue();
-      }, { times: 1 });
+      await page.route(
+        '**/watch/resume*',
+        async (route) => {
+          await second.getByRole('button', { name: '다시 시작' }).click();
+          await second.getByRole('button', { name: '일시 정지' }).click();
+          await expect(second.getByRole('button', { name: '다시 시작' })).toBeEnabled();
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await panel.getByRole('button', { name: '다시 시작' }).click();
       await expect(panel.getByRole('alert')).toContainText('검사 중지 상태가 바뀌었으므로');
       expect((await read()).state).toBe('paused');

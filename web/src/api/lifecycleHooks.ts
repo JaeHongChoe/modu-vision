@@ -113,11 +113,13 @@ export function useArchiveActions(
         if (!(error instanceof ApiError && error.code === 'open_reviews_increased')) return;
         const queryKey = keys.inspection(projectId, runId);
         await qc.cancelQueries({ queryKey });
-        const current = await qc.fetchQuery({
-          queryKey,
-          queryFn: () => api.getInspection(projectId, runId),
-          staleTime: 0,
-        }).catch(() => null);
+        const current = await qc
+          .fetchQuery({
+            queryKey,
+            queryFn: () => api.getInspection(projectId, runId),
+            staleTime: 0,
+          })
+          .catch(() => null);
         if (current) onMoreReviews?.(current.reviewCount);
       },
       onSettled: done,

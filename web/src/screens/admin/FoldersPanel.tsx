@@ -236,7 +236,11 @@ export function FoldersPanel() {
   const addReason = refreshReason(add.error);
   const editReason = changed ? M.changed : refreshReason(rename.error);
   const removeReason =
-    refreshReason(remove.error) ?? refreshReason(release.error) ?? refreshReason(confirm.error);
+    refreshReason(remove.error) ??
+    refreshReason(release.error) ??
+    (confirm.error instanceof ApiError && confirm.error.code === 'folder_changed'
+      ? null
+      : refreshReason(confirm.error));
   const busy =
     add.isPending || rename.isPending || remove.isPending || release.isPending || confirm.isPending;
   const needsRefresh = !!(editReason || removeReason || addReason);
@@ -646,6 +650,10 @@ export function FoldersPanel() {
                 setReceipt(null);
                 forgetRemoval();
                 add.mutate(body, {
+                  onError: (error) => {
+                    if (error instanceof ApiError && error.code === 'folder_mark_taken')
+                      void list.refetch();
+                  },
                   onSuccess: (row: RegisteredFolder) => {
                     setQuery('');
                     setReceipt({ folder: row, text: M.added(row.name) });

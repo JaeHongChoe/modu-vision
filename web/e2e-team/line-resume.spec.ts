@@ -229,7 +229,7 @@ test('검사 방식이 다른 운영 모델 때문에 멈춘 라인 입력을 �
       await reader.close();
     }
     await expect(resume).toBeVisible();
-    const resumePath = '**' + base + '/inference-keys/' + key.id + '/resume';
+    const resumePath = '**' + base + '/inference-keys/' + key.id + '/resume?expectedError=*';
     const resumeNote = page
       .getByRole('region', { name: '상태', exact: true })
       .getByRole('alert')

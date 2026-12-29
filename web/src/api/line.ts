@@ -90,7 +90,12 @@ export interface LineApi {
     options: WatchRequest,
     expected?: InspectionChoice,
   ): Promise<InspectionRun>;
-  controlWatch(projectId: string, runId: string, action: WatchAction, expectedStop?: number): Promise<InspectionRun>;
+  controlWatch(
+    projectId: string,
+    runId: string,
+    action: WatchAction,
+    expectedStop?: number,
+  ): Promise<InspectionRun>;
   /** 프로젝트 관리 권한 필요. 키 번호·발급자·발급 시각·마지막 사용·사용 횟수·회수 여부. 키 원문은 없다. */
   listInferenceKeys(projectId: string): Promise<KeySummary[]>;
   /** 프로젝트 관리 권한 필요. 장비 연결에는 팀 HTTPS 서버가 필요하다. */

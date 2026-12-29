@@ -186,13 +186,19 @@ export function createHttpSetup(http: Http): SetupApi {
         password,
       }),
     setUpgradeReference: (projectId, runId, expectedRunId) =>
-      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', { runId, expectedRunId }),
+      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', {
+        runId,
+        expectedRunId,
+      }),
     getBackupControls: () => http.get<BackupControls>('/server/backups/controls'),
     startBackup: (password, acceptInterruption) =>
       json<BackupControls>('/server/backups/start', 'POST', { password, acceptInterruption }),
     setBackupKeep: (password, count, seen) =>
       json<BackupControls>('/server/backups/keep', 'PUT', {
-        password, count, expectedCount: seen?.value, expectedCountSource: seen?.source,
+        password,
+        count,
+        expectedCount: seen?.value,
+        expectedCountSource: seen?.source,
       }),
     startBackupDrill: (password) =>
       json<BackupControls>('/server/backups/drill', 'POST', { password }),
@@ -200,7 +206,11 @@ export function createHttpSetup(http: Http): SetupApi {
     getCopyRetention: () => http.get<CopyRetention>('/server/copy-retention'),
     setCopyRetention: (password, days, earlier, seen) =>
       json<CopyRetention>('/server/copy-retention', 'PUT', {
-        password, days, ...earlier, expectedDays: seen?.value, expectedDaysSource: seen?.source,
+        password,
+        days,
+        ...earlier,
+        expectedDays: seen?.value,
+        expectedDaysSource: seen?.source,
       }),
     getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
     runUpgradeCheck: () => json<UpgradeReadiness>('/server/upgrade-readiness/check', 'POST'),

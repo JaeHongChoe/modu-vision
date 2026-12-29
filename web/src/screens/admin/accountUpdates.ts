@@ -62,7 +62,10 @@ export function changeRequest(user: User, change: UserChange) {
       return {
         path,
         method: 'PATCH',
-        body: { display_name: change.display_name, expected_display_name: user.display_name ?? null },
+        body: {
+          display_name: change.display_name,
+          expected_display_name: user.display_name ?? null,
+        },
       };
     case 'access':
       return { path, method: 'PATCH', body: { disabled: change.disabled } };

@@ -208,7 +208,9 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   const first = reviews.items[0]!;
   const decision = `${record}/photos/${first.id}/decision`;
   const saved = await api<{ decisionRevision: number }>(decision, {
-    decision: 'NG', revision: first.decisionRevision, policyRevision,
+    decision: 'NG',
+    revision: first.decisionRevision,
+    policyRevision,
   });
 
   // 보관 상태를 모르면 보관이나 삭제를 권하지 않습니다.

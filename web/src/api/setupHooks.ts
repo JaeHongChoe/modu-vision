@@ -4,7 +4,13 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
 import { ApiError } from './types';
-import type { AdminSummary, EarlierCopies, SeenSetting, PretrainedFile, UploadProgress } from './setup';
+import type {
+  AdminSummary,
+  EarlierCopies,
+  SeenSetting,
+  PretrainedFile,
+  UploadProgress,
+} from './setup';
 import { approvalReceipt, currentApproval, type FileAction } from './pretrained';
 import { pretrained as M } from '../messages.adminSetup';
 
@@ -184,7 +190,8 @@ export function useBackupAction() {
     retry: false,
     mutationFn: (action: BackupAction) => {
       if (action.kind === 'start') return site.startBackup(action.password, action.accept);
-      if (action.kind === 'keep') return site.setBackupKeep(action.password, action.count, action.seen);
+      if (action.kind === 'keep')
+        return site.setBackupKeep(action.password, action.count, action.seen);
       if (action.kind === 'drill') return site.startBackupDrill(action.password);
       return site.cancelBackupDrill();
     },

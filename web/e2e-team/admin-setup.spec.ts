@@ -1277,3 +1277,35 @@ test('프로젝트 목록을 못 읽은 첫 안내는 역할을 단정하지 않
     await member.close();
   }
 });
+
+test('다른 창에서 표시 이름을 바꾸면 최신 이름과 작성 중인 이름을 함께 보여 준다', async ({
+  page,
+}) => {
+  await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
+  await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
+  const username = 'trial-' + randomBytes(5).toString('hex');
+  const created = await send(page, '/api/session/users', 'POST', {
+    username,
+    password: 'T1!' + randomBytes(15).toString('hex'),
+  });
+  expect(created.status).toBe(200);
+  await page.goto('/admin/users');
+  const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: username });
+  const input = row.locator('input[name=display_name]');
+  await input.fill('검사 담당');
+  const other = await page.context().newPage();
+  await other.goto('/admin/users');
+  expect(
+    (
+      await send(other, '/api/session/users/' + created.value.id, 'PATCH', {
+        display_name: '검사 책임',
+        expected_display_name: username,
+      })
+    ).status,
+  ).toBe(200);
+  await row.getByRole('button', { name: '이름 저장' }).click();
+  await expect(row.getByRole('alert')).toContainText('표시 이름이 바뀌었으므로');
+  await expect(row.getByRole('rowheader')).toContainText('검사 책임');
+  await expect(input).toHaveValue('검사 담당');
+  await other.close();
+});

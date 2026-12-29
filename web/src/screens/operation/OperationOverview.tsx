@@ -621,7 +621,16 @@ function InputWarnings({
   const { site } = useApi();
   const canManage = site && (!project.access || project.access.actions.includes('manage'));
   const resume = useMutation({
-    mutationFn: async ({ id, line, number }: { id: string; line: boolean; number: number; source: string }) => {
+    mutationFn: async ({
+      id,
+      line,
+      number,
+    }: {
+      id: string;
+      line: boolean;
+      number: number;
+      source: string;
+    }) => {
       if (line) await site!.resumeInferenceKey(project.id, id, number);
       else await site!.controlWatch(project.id, id, 'resume', number);
     },

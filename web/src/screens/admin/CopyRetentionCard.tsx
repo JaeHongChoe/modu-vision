@@ -111,7 +111,9 @@ export function CopyRetentionCard({ team }: { team: boolean }) {
                       onSubmit: (password) =>
                         save.mutate(
                           {
-                            password, days: null, earlier: { includeEarlier: false },
+                            password,
+                            days: null,
+                            earlier: { includeEarlier: false },
                             seen: { value: s.days ?? null, source: s.source },
                           },
                           saved,

@@ -206,7 +206,10 @@ export function KeepCard({
               : undefined
           }
           onSubmit={(password) =>
-            action.mutate({ kind: 'keep', password, seen, count }, { onSuccess: () => setText(null) })
+            action.mutate(
+              { kind: 'keep', password, seen, count },
+              { onSuccess: () => setText(null) },
+            )
           }
         >
           <div className="field">

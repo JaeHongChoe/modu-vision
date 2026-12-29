@@ -4668,7 +4668,7 @@ def _proves(project, opened, copies, kept):
             if _unfit(project, copy, fd, place, name) is None:
                 inspection_folders.keep_mark(_owner(project), opened.registration, inspection_folders.write_mark(opened[1]))
                 return True
-        except OSError:   # it cannot be read or written: a person confirms it
+        except (OSError, ApiV2Error):   # it cannot be read or written: a person confirms it
             logging.getLogger(__name__).exception("An output folder of the project %s could not be confirmed", project["id"])
             return False
         finally:
