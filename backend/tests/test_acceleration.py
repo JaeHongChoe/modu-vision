@@ -1045,7 +1045,8 @@ def test_release_compares_the_check_even_for_the_same_runtime(server, model):
     root = root_of(app, mid)
     path = url(project, mid)
     apply_record(root, root / "classifier.onnx", checkId="first")
-    seen = api.get(path).json()["earlierApproval"]
+    before = api.get(path).json()
+    seen = before["earlierApproval"]
     apply_record(root, root / "classifier.onnx", checkId="second")
 
     def release(view):
@@ -1053,5 +1054,5 @@ def test_release_compares_the_check_even_for_the_same_runtime(server, model):
 
     assert release(seen).status_code == 409
     fresh = api.get(path).json()
-    assert fresh["earlierApproval"]["checkId"] == "second" and not fresh["events"]
+    assert fresh["earlierApproval"]["checkId"] == "second" and fresh["events"] == before["events"]
     assert release(fresh["earlierApproval"]).json()["earlierApproval"] is None

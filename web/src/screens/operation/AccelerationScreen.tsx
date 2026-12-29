@@ -405,7 +405,9 @@ function Current({
         body={X.current.releaseBody}
         keepLabel={X.current.keep}
         confirmLabel={X.current.releaseConfirm}
-        onConfirm={() => { if (confirm) release.mutate(confirm); }}
+        onConfirm={() => {
+          if (confirm) release.mutate(confirm);
+        }}
       />
     </Card>
   );

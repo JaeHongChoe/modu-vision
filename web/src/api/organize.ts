@@ -79,7 +79,11 @@ export interface OrganizeApi {
   binPhotos(projectId: string, filter: PhotoFilter, bin: string, count: number): Promise<Photo[]>;
   /** 칸 하나에서 조건에 맞는 사진 번호 모두 (칸 전체 선택) */
   binIds(projectId: string, filter: PhotoFilter, bin: string): Promise<string[]>;
-  summary(projectId: string, selection: PhotoSelection, proposed?: Record<string,string|null>): Promise<PhotoSelectionSummary>;
+  summary(
+    projectId: string,
+    selection: PhotoSelection,
+    proposed?: Record<string, string | null>,
+  ): Promise<PhotoSelectionSummary>;
   applyInfo(projectId: string, change: PhotoInfoChange): Promise<PhotoInfoChanged>;
   /** apply가 거짓이면 미리 보기만 한다. */
   importInfoCsv(

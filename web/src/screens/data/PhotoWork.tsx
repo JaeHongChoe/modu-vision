@@ -123,7 +123,10 @@ export function usePhotoWork(
       setConfirm({ selection, count });
     },
     assign: (selection, count, after) => {
-      if (!busy) setAssigning({ selection, count, after });
+      if (!busy) {
+        assignM.reset();
+        setAssigning({ selection, count, after });
+      }
     },
   };
 
@@ -144,16 +147,31 @@ export function usePhotoWork(
       {assigning && (
         <AssignDialog
           count={assigning.count}
-          assignments={summary.isFetching || summary.isError ? undefined : summary.data?.assignmentCounts}
+          notice={
+            assignM.error instanceof ApiError && assignM.error.code === 'assignment_increased'
+              ? assignM.error.message
+              : undefined
+          }
+          assignments={
+            summary.isFetching || summary.isError ? undefined : summary.data?.assignmentCounts
+          }
           failed={summary.isError || (!!summary.data && summary.data.photos !== assigning.count)}
-          retry={()=>void summary.refetch()}
+          retry={() => void summary.refetch()}
           people={list ?? []}
           busy={busy}
           onClose={() => setAssigning(null)}
           onAssign={(person, name, expectedAssigned) => {
             const { selection, after, count } = assigning;
             assignM.mutate(
-              { selection: {...selection, selectionRevision: summary.data?.selectionRevision ?? selection.selectionRevision}, person, count, expectedAssigned },
+              {
+                selection: {
+                  ...selection,
+                  selectionRevision: summary.data?.selectionRevision ?? selection.selectionRevision,
+                },
+                person,
+                count,
+                expectedAssigned,
+              },
               {
                 onSuccess: (r) => {
                   setAssigning(null);
@@ -170,7 +188,8 @@ export function usePhotoWork(
                 },
                 onError: (err) => {
                   if (isSelectionChanged(err)) setAssigning(null);
-                  if (err instanceof ApiError && err.code==='assignment_increased') void summary.refetch();
+                  if (err instanceof ApiError && err.code === 'assignment_increased')
+                    return void summary.refetch();
                   toast(errorText(err, W.bulk.assignFailed));
                 },
               },
@@ -184,7 +203,10 @@ export function usePhotoWork(
 }
 
 function AssignDialog({
-  assignments, failed, retry,
+  assignments,
+  failed,
+  retry,
+  notice,
   count,
   people,
   busy,
@@ -195,16 +217,20 @@ function AssignDialog({
   people: { value: string; name: string }[];
   busy: boolean;
   onClose: () => void;
-  assignments?: Record<string,number>;
-  failed:boolean;
-  retry:()=>void;
-  onAssign: (person: string | null, name: string, assigned:number) => void;
+  assignments?: Record<string, number>;
+  notice?: string;
+  failed: boolean;
+  retry: () => void;
+  onAssign: (person: string | null, name: string, assigned: number) => void;
 }) {
   const id = useId();
   const [person, setPerson] = useState('');
   const NONE = '\u0000none';
-  const assigned=Object.entries(assignments??{}).reduce((sum,[who,n])=>sum+(who===person?0:n),0);
-  const disabled=busy || failed || !assignments || !person;
+  const assigned = Object.entries(assignments ?? {}).reduce(
+    (sum, [who, n]) => sum + (who === person ? 0 : n),
+    0,
+  );
+  const disabled = busy || failed || !assignments || !person;
   const chosen = people.find((p) => p.value === person);
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -249,8 +275,24 @@ function AssignDialog({
                 </select>
               </label>
             )}
-            {failed ? <p role="alert">선택한 사진과 담당자를 다시 확인하십시오. <Button onClick={retry}>{common.retry}</Button></p> :
-              person && assignments && <p role="status">{person===NONE?'맡은 사람이 있는 사진':'다른 사람이 맡은 사진'} {assigned}장</p>}
+            {notice && (
+              <p className="form-error" role="alert">
+                {notice}
+              </p>
+            )}
+            {failed ? (
+              <p role="alert">
+                선택한 사진과 담당자를 다시 확인하십시오.{' '}
+                <Button onClick={retry}>{common.retry}</Button>
+              </p>
+            ) : (
+              person &&
+              assignments && (
+                <p role="status">
+                  {person === NONE ? '맡은 사람이 있는 사진' : '다른 사람이 맡은 사진'} {assigned}장
+                </p>
+              )
+            )}
             {busy && <p role="status">{W.bulk.progress.assign(count)}</p>}
             <div className="modal-acts">
               <Dialog.Close asChild>

@@ -53,7 +53,11 @@ export function accelerationService(http: Http): AccelerationApi {
       http.json<AccelerationView>(base(p, m), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ runtime: null, expectedRuntime: seen?.runtime, expectedCheckId: seen ? (seen.checkId ?? null) : undefined }),
+        body: JSON.stringify({
+          runtime: null,
+          expectedRuntime: seen?.runtime,
+          expectedCheckId: seen ? (seen.checkId ?? null) : undefined,
+        }),
       }),
   };
 }
