@@ -758,7 +758,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
 
   await (await resultInspection(page)).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
-  await test.step('폴더를 바꾸면 이전 선택과 시작 실패를 지우고, 전송 중에는 입력을 고정한다', async () => {
+  await test.step('폴더를 바꾸면 이전 선택과 접수 확인 안내를 지우고, 전송 중에는 입력을 고정한다', async () => {
     const start = page.getByRole('button', { name: '검사 시작', exact: true });
     const server = page.getByRole('radio', { name: '서버 폴더' });
     const drop = page.locator('#inspection-drop');
@@ -789,7 +789,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
         await wait;
         await route.abort();
       },
-      { times: 1 },
+      { times: 4 },
     );
     const opening = page.waitForRequest(target);
     await start.click();
@@ -804,9 +804,11 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     } finally {
       release();
     }
-    await expect(page.getByText('검사를 시작하지 못했습니다.').first()).toBeVisible();
-    await server.check();
+    const unknown = page.getByText(/검사가 시작되었는지 확인하지 못했습니다/);
+    await expect(unknown).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('검사를 시작하지 못했습니다.')).toHaveCount(0);
+    await server.check();
+    await expect(unknown).toHaveCount(0);
   });
 
   await test.step('선택한 서버 폴더가 없어지면 첫 폴더로 바꾸지 않는다', async () => {
@@ -988,7 +990,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   } else {
     await expect(review1.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     await confirmKey(page, 'p');
-    if ((await page.locator('.decide-armed').count()) > 0) await confirmKey(page, 'p');
+    if ((await page.locator('.decide-armed').count()) > 0) await confirmKey(page, 'Enter');
   }
   await expect(
     page.getByText(/다른 곳에서 먼저 확정되거나 되돌려져 기록하지 않았습니다/).first(),
@@ -1109,7 +1111,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(decisions.every((r) => r.decision !== null && r.reviewer)).toBe(true);
   await shot(page, 'inspect-4-done');
 
-  // 결과 파일(CSV): 기계 판정과 사람의 확정을 따로 담는다
+  // 결과 파일(CSV): 자동 판정과 사람의 확정을 따로 담는다
   await openFolds(page);
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -1173,7 +1175,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
   expect(copied.every((photo) => photo.startsWith(trial + '_'))).toBe(true);
 
   // 검사 기록: 돌아가면 이 검사가 남아 있다
-  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   await expect(page.getByRole('heading', { name: '검사 기록' })).toBeVisible();
   await expect(page.locator('.run-item')).toHaveCount(1);
 
@@ -1211,7 +1213,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     page.getByRole('link', { name: '결과 파일(CSV) 내려받기' }).click(),
   ]);
   expect(partialCsv.suggestedFilename()).toContain(`${trial}_미처리 ${omitted}장_`);
-  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   const stoppedRow = page
     .locator('.run-item')
     .filter({ hasText: `검사 번호 ${runId2.slice(0, 6)}` });

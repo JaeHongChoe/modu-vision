@@ -27,9 +27,9 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import record_wait
+from . import record_wait, seen_values
 from . import (
-    alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, read_form,
+    alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
     record_recovery, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
 )
 from .errors import ApiV2Error
@@ -180,7 +180,8 @@ def _schema(db):
     line_commissioning.schema(db)
     from . import line_answers
     line_answers.schema(db)
-    from . import operation_trends
+    from . import drift_watch, operation_trends
+    drift_watch.ledger_schema(db)
     operation_trends.schema(db)
     db.execute("create table if not exists mes.drift_dirty(day text,model text,primary key(day,model))")
     db.execute("create table if not exists mes.drift_sent(day text,model text,metric text,primary key(day,model,metric))")
@@ -332,7 +333,7 @@ check_before_save: ContextVar[Callable[[sqlite3.Connection, dict], None] | None]
 def save(db, item, *, field_state=None, evidence=True, notice_after=0):
     """``evidence`` False: nothing the evidence counts changed since the record was last saved. ``notice_after``: seconds
     the notice of this change waits before it is sent. Returns the number of that notice in the queue (``queue_notice``)."""
-    from . import operation_trends
+    from . import drift_watch, operation_trends
     check = check_before_save.get()
     if check is not None:
         check(db, item)
@@ -349,13 +350,14 @@ def save(db, item, *, field_state=None, evidence=True, notice_after=0):
     if sampled:
         old = db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()
         previous = (record_recovery.readable(old[0]) if old else None) or {}
-        for key in ("fieldOpenedAt", "fieldReviewPolicy", "driftReviewHeld"):
+        for key in ("fieldOpenedAt", "fieldReviewPolicy", "driftReviewHeld", opinions.KEPT):
             if key in previous:
                 item[key] = previous[key]
         if field_state is not None:
             field_reviews.sync(db, field_state)
             field_reviews.update(db, item, field_state)
-            item["fieldReviewPolicy"] = field_evidence.current_controls(item["fieldAssignment"]["config"], field_state)
+            item["fieldReviewPolicy"] = field_evidence.current_controls(
+                item["fieldAssignment"]["config"], field_state, stream=drift_watch.ANY_INPUT)
             if item["fieldReviewPolicy"].get("driftHeld") and item.get("overrideHistory"):
                 item["driftReviewHeld"] = True
     elif evidence:
@@ -466,6 +468,8 @@ def inspection_reason(item, details):
             return details["inputIssue"]
         if details.get("modelInputIssue"):
             return "legacy_model_inputs"
+        if details.get("returnedFor") in ("drift_hold", "drift_recheck"):
+            return details["returnedFor"]   # the drift watch sent it back; nothing about its evidence changed
         return "changed_evidence"
     if item.get("decision") is not None:
         if details.get("modelInputIssue"):
@@ -474,10 +478,67 @@ def inspection_reason(item, details):
     return item.get("reason") or item.get("processingError")
 
 
+# A committing writer can already hold main exclusively while waiting for our ledger cursor.
+# Its frozen mode is the only fact we can borrow. Never use this for a verdict or a change mark.
+_run_modes = {}
+_mode_lock = threading.Lock()
+
+
+@contextmanager
+def run_connection(db):
+    """Keep the writer's note only until its inspection connection closes (including a failed commit)."""
+    with _mode_lock:
+        _run_modes[db] = None
+    try:
+        with db:
+            yield
+    finally:
+        with _mode_lock:
+            del _run_modes[db]
+
+
+def _file_id(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def reserve_run(db, root):
+    """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
+    db.execute("begin immediate")
+    # Before the first write, even a cache spill cannot yet block readers.
+    try:
+        key = _file_id(root / "run.sqlite")
+    except OSError:
+        return
+    try:
+        sorting = stored_values.run_spec(db).get("mode") == "sorting"
+    except (sqlite3.Error, *ODD):
+        sorting = None   # the ordinary checks decide whether the inspection can be written
+    with _mode_lock:
+        # A live connection can outlast many transactions. Only the latest reservation counts.
+        for writer, note in _run_modes.items():
+            if note and note[0] == key:
+                _run_modes[writer] = None
+        if db in _run_modes:
+            _run_modes[db] = key, sorting
+
+
+def _sorting(path):
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            return stored_values.run_spec(db).get("mode") == "sorting"
+    except sqlite3.OperationalError as exc:
+        if not record_wait.busy(exc):
+            raise
+        key = _file_id(path)
+        with _mode_lock:
+            return any(note == (key, True) for note in _run_modes.values())
+
+
 def begin_run_write(db, root):
     """Reserve both databases before reading either side of a decision update."""
     attach(db, root.parent.parent)
-    db.execute("begin immediate")
+    reserve_run(db, root)
     from . import carried
     carried.began_write(db)
 
@@ -523,9 +584,7 @@ def restore_sorting(record, directory, modes):
         if root.parent.is_symlink() or root.is_symlink() or os.path.islink(path) or not store.run_file(root):
             return
         try:
-            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                spec = stored_values.run_spec(db)
-                modes[run] = spec.get("mode") == "sorting"
+            modes[run] = _sorting(path)
         except (sqlite3.Error, TypeError, ValueError, OSError, AttributeError):
             return  # Preserve the original record if a run can no longer be read.
     if modes[run]:
@@ -534,8 +593,9 @@ def restore_sorting(record, directory, modes):
 
 def run_record(db, root, project_id, spec, pid, data=None, *, field_state=None):
     """Write the stored record of one inspected photo from the inspection, and note that the ledger is in step."""
-    from . import carried, doubted_values
+    from . import carried, doubted_values, drift_watch
     doubted_values.note(db, pid, doubted_values.against_record(db, root.name, pid))   # before the record is written anew
+    drift_watch.note_again(db, root.parent.parent, f"{root.name}-{pid}", spec)
     save(db, derive(db, root, project_id, spec, pid, data), field_state=field_state)
     carried.sync(db, root)
 
@@ -662,6 +722,7 @@ def derive(db, root, project_id, spec, pid, data=None):
                   discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
     if not withdrawn and item.get("rejectSample"):
         record["rejectSample"] = item["rejectSample"]
+        record["modelVerdict"] = "NG"  # initialVerdict still names the review requested by the draw.
     for field in ("rebuiltAt", "verdictTimeUnknown"):
         if field in previous:
             record[field] = previous[field]
@@ -678,6 +739,7 @@ def derive(db, root, project_id, spec, pid, data=None):
     if item.get("handled"):
         record["handled"] = item["handled"]  # what happened to a part nobody could inspect: never a verdict
     from . import pass_stops
+    record["intake"] = pass_stops.arrival(spec, item)
     if judged := pass_stops.basis(spec, item):
         # What was read when the photo arrived and was judged. Every later question about its pass is asked with this.
         record["passBasis"] = judged
@@ -726,7 +788,7 @@ class SourceDecisionChanged(BaseModel):
 
     The answer the line received stays as sent. The record stops being a pass and waits for a person."""
     reason: Literal["source_decision_changed", "conflicting_decisions", "unverified_source", "same_photo_other_part",
-                    "carried_pass_ended", "not_delivered", "record_damaged"]
+                    "carried_pass_ended", "not_delivered", "record_damaged", "drift_recheck"]
     at: str
     # None on a record that passed on the model's own judgement and was contradicted by a person's reject.
     carriedDecision: CarriedDecision | None = None
@@ -899,6 +961,7 @@ def operation_day(project_id: str, request: Request) -> OperationDay:
 
 
 class DecisionSummary(BaseModel):
+    humanPasses: seen_values.PassViews = Field(default_factory=seen_values.PassViews)
     inspected: int
     passed: int
     failed: int
@@ -924,7 +987,7 @@ class DecisionSummary(BaseModel):
 # separate: even identical judgements can have different times and authors.
 _DAILY_FIELDS = ("source", "runId", "verdict", "trial", "sorting", "humanVerdict", "modelVerdict",
                  "initialVerdict", "prediction", "decisionSourceRun", "carriedDecision", "modelId",
-                 "policyVersion", "policy", "passBasis", "modelWouldPass", "wouldPass", "fieldScoreValid",
+                 "policyVersion", "policy", "passBasis", "intake", "modelWouldPass", "wouldPass", "fieldScoreValid",
                  "reasons", "initialReasons")
 
 
@@ -984,9 +1047,11 @@ def decision_summary(project_id: str, request: Request,
     # A local day that includes the end of daylight saving time can be 25 hours long.
     if not timedelta(0) < upper - lower <= timedelta(hours=25):
         raise ApiV2Error(422, "invalid_range", "종료 시각은 시작 시각보다 늦고 25시간 이내여야 합니다.")
-    from . import carried
+    from . import held_now
 
-    settings = carried.with_held(project, store.metadata(project)[0])
+    settings = store.metadata(project)[0]
+    held = held_now.read(project, settings)
+    settings = held.settings(settings)
     rows = _daily_rows(directory, _ledger_bound(lower), _ledger_bound(upper), review_claims.answered_photos(settings))
     checks = settings if review_claims.checking(settings) else None
     from . import verdicts
@@ -1085,7 +1150,10 @@ def decision_summary(project_id: str, request: Request,
                                            standing if isinstance(standing, dict) else latest, human, checks))):
             counts.waiting += 1   # a pass that waits for its second person is no pass yet
             continue
-        if verdict in ("합격", "OK") and isinstance(answered, dict) and held_by_answer(answered, settings):
+        if verdict in ("합격", "OK") and (
+                isinstance(answered, dict) and held_by_answer(answered, settings)
+                or human is None and prior is None and carried is None and not sorting and source in ("run", "watch")
+                and held.photo(identifier, read.get("modelId"), isinstance(read.get("passBasis"), dict), read.get("intake"))):
             counts.waiting += 1
             continue
         if line_sample_held(dict(source=source, verdict=verdict, fieldAssignment=assignment)):
@@ -1099,6 +1167,8 @@ def decision_summary(project_id: str, request: Request,
             continue
         if verdict in ("합격", "OK"):
             counts.passed += 1
+            if human == "OK" and not sorting and not prior and not carried:
+                counts.humanPasses.count(standing if isinstance(standing, dict) else latest)
         elif verdict in ("불합격", "NG"):
             counts.failed += 1
             if counts.unreadable and counts.unreadable[-1] == identifier:
@@ -1196,7 +1266,7 @@ NAMED = 100               # as many of them: an old project can hold thousands f
 def uninterpreted(row):
     """A record whose history cannot be interpreted: it is named once, its pass is held (``unmatched``, which every
     screen shows as a check that could not be matched), and nothing else is stopped."""
-    name = row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}"
+    name = str(row.get("decisionId") or f"{row.get('runId')}-{row.get('rowId')}")
     if name not in _uninterpreted and len(_uninterpreted) < NAMED:
         _uninterpreted.add(name)
         logging.getLogger(__name__).warning("The %s of the decision record %s cannot be interpreted; its pass is held",
@@ -1417,11 +1487,12 @@ def unclear_answer(row, state):
 def held_by_answer(row, state):
     """What a second person answered, and the catalogue alone keeps, holds this person's pass: the reason, or None. Asked with
     the two-person check on or off (``reject_agreed``, ``unclear_answer``). For a sum or a search also what the author of a
-    reject elsewhere has still to answer (``carried.with_held``): an exit that shows the record asks ``pass_stops`` for it."""
+    reject elsewhere has still to answer, or that holds it from outside (``held_now``): an exit that shows the record asks ``pass_stops`` for it."""
     from . import verdicts
 
-    if not callable(state) and _persons_pass(row) and _whole(row)["decisionId"] in (state or {}).get(review_claims.HELD_PASSES, ()):
-        return verdicts.DELETED_REJECT
+    if not callable(state) and _persons_pass(row) and (
+            elsewhere := ((state or {}).get(review_claims.HELD_PASSES) or {}).get(_whole(row)["decisionId"])):
+        return elsewhere
     return verdicts.CONFLICT if reject_agreed(row, state) else unclear_answer(row, state)
 
 
@@ -1840,17 +1911,16 @@ def ended_unmatched(db, state, reader, reasons):
 def _ends_with_the_second(directory, row, state):
     """Does the answer of a second person end what this record waits for? The inspection is asked as well: until a comparison
     the record is whole and knows nothing of an action there that nobody can read. A file that somebody else holds is
-    waited for a second, not the usual thirty: the reader gets the general sentence then."""
+    never waited for under the ledger cursor: the reader gets the general sentence then."""
     if row.get("source") == "api" or current_check(row, state) != "pending":
         return row.get("source") == "api"
-    from . import inspection
-
     run, pid = row.get("runId"), row.get("rowId")
     root = directory / "inspections" / run if isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run) else None
     if root is None or type(pid) is not int or root.is_symlink() or os.path.islink(root / "run.sqlite") or not store.run_file(root):
         return True
     try:
-        with inspection.connection(root, timeout=1) as db:
+        with closing(read_form.open_file(root / "run.sqlite", timeout=0)) as db:
+            db.row_factory = sqlite3.Row
             return (pid, "unmatched") not in list(review_claims.inspection_check_outcomes(db, state, run, [pid]))
     except (*ODD, sqlite3.Error):
         return True
@@ -1881,7 +1951,8 @@ def require_unmasked_document(project, state, reader):
 SAID_FIRST = ("partCheck", "lineSecondCheck", "secondCheck", "secondOpinionBasis", "carriedDecision", "recordedVerdict",
               "regionHistory", "saidPass", "fieldReviewPolicy", "fieldOpenedAt", "driftReviewHeld", "initialVerdict",
               "initialReasons", "initialCarriedDecision", "legacyState", "changedAfterFirstReply")
-OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason")   # what the record keeps for the server's own later questions
+# What the record keeps for the server's own later questions.
+OWN_FACTS = ("passBasis", "pixels", "saidPass", "modelReason", "intake", opinions.KEPT)
 
 
 def _stops(project, rows, modes, moment=None):
@@ -2789,7 +2860,7 @@ def _published(directory, notice):
             held = show_verdict(item, settings).get("verdict") != stored
         except ODD:
             return unreadable()
-        stopped = None
+        stopped, moment = None, False
         if item.get("verdict") in ("합격", "OK") and lost:
             stopped = pass_stops.UNREADABLE
         elif item.get("verdict") in ("합격", "OK"):
@@ -2798,6 +2869,7 @@ def _published(directory, notice):
                 stopped = stops.reason(item)
                 if stopped == pass_stops.UNREADABLE and stops.odd(item):
                     return unreadable()
+                moment = stops.momentary(item, stopped)
     except (ApiV2Error, sqlite3.Error, OSError, ValueError) as exc:
         raise CannotTell(type(exc).__name__) from exc
     finally:
@@ -2805,7 +2877,7 @@ def _published(directory, notice):
     if answer is not None and answer["verdict"] != "합격" and item.get("verdict") == "합격":
         item.update(verdict=answer["verdict"], reasons=stored_values.reason_codes(answer.get("reasons")), humanVerdict=None,
                     reasonDetails=answer.get("reasonDetails") or [])
-    if stopped == pass_stops.UNREADABLE and not lost:
+    if (stopped == pass_stops.UNREADABLE or moment) and not lost:
         raise CannotTell(stopped)
     if stopped and item.get("verdict") == "합격":
         # A stop that came after the answer does not change the record, but its pass is not handed out any more.

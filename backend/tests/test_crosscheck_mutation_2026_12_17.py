@@ -11,6 +11,7 @@ import pytest
 from backend.api.v2 import anomaly, classification_gate, sequential_gate, verdict
 from backend.api.v2 import decision_records as ledger
 from backend.api.v2 import field_evidence as evidence
+from backend.tests.drift_seed import WATCH_OFF
 from backend.tests.evaluation_record import measured_files
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
@@ -123,9 +124,9 @@ def test_field_evidence_of_a_model_that_is_no_longer_designated_never_authorizes
     # after another model was designated, so photos inspected with m could still pass automatically.
     designated = _field_config(dict(activeModelId="m"))
     enough = dict(evidence.empty(), caught=97)
-    assert evidence.permission(evidence.current_controls(designated, dict(activeModelId="m"),
-                                                         enforce_designation=True), enough)["verified"]
-    moved = evidence.current_controls(designated, dict(activeModelId="other"), enforce_designation=True)
+    assert evidence.permission(evidence.current_controls(designated, dict(activeModelId="m", **WATCH_OFF),
+                                                         enforce_designation=True, stream="run"), enough)["verified"]
+    moved = evidence.current_controls(designated, dict(activeModelId="other"), enforce_designation=True, stream="run")
     gate = evidence.permission(moved, enough)
     assert gate["reason"] == "model_not_designated"
     assert gate["reviewAllNormal"] and not gate["verified"] and not gate["autoOkOverride"]
@@ -181,7 +182,7 @@ def test_photos_scored_by_a_model_that_is_not_designated_never_count_as_its_fiel
     # Fault: `excluded |= designationMismatch` was dropped; reviews of photos a non-designated model scored were
     # counted as that model's independent field evidence.
     cfg = _field_config(dict(activeModelId="m"))
-    moved = evidence.current_controls(cfg, dict(activeModelId="other"), enforce_designation=True)
+    moved = evidence.current_controls(cfg, dict(activeModelId="other"), enforce_designation=True, stream="run")
     with ledger.connection(tmp_path) as db:
         assert evidence.assign(db, moved, "c" * 64, "part-3", "run", None, False, True)["excluded"] is True
         assert evidence.assign(db, cfg, "d" * 64, "part-4", "run", None, False, True)["excluded"] is False
@@ -204,17 +205,17 @@ def test_a_stored_manager_exception_is_not_even_read_into_the_controls():
     release = dict(modelId="m", enabled=True, reason="서면 예외 확인", ruleRevision=0)
     for stored in (release, dict(release, enabled=False)):
         state = dict(activeModelId="m", autoPassException=stored, autoOkOverride=stored)
-        controls = evidence.current_controls(_field_config(state), state)
+        controls = evidence.current_controls(_field_config(state), state, stream="run")
         assert "managerException" not in controls and not controls.get("override")
         gate = evidence.permission(controls, evidence.empty())
         assert gate["autoOkOverride"] is None and gate["reviewAllNormal"] and gate["reason"] == "miss_bound_exceeded"
 
 
 def _evidence_row(stream, verdict=None, *, photo, would_pass=False, automatic=False):
-    assignment = dict(bundle="unit-7", group="part-7", stream=stream, config={}, excluded=False,
+    assignment = dict(bundle="unit-7", group="part-7", stream=stream, key='["m"]', config=dict(modelId="m"), excluded=False,
                       wouldPass=would_pass, automaticPass=automatic, approximate=False, photoScore=.9, assignedAt=0)
-    return dict(fieldAssignment=assignment, photoHash=photo, humanVerdict=verdict,
-                overrideHistory=[dict(at="2026-12-17T00:00:00", decision=verdict)] if verdict else [])
+    return dict(fieldAssignment=assignment, photoHash=photo, rowId=1, humanVerdict=verdict, overrideHistory=[dict(
+        pid=1, event="decision", revision=1, previous=None, decision=verdict, actor="first", at="2026-12-17T00:00:00Z")] if verdict else [])
 
 
 def test_a_part_that_also_passed_unsampled_is_not_counted_as_a_caught_defect():
@@ -242,8 +243,8 @@ def test_pass_criterion_never_reads_a_stored_exception_or_override():
         criterion = designation.pass_criterion(state, "m", None)
         assert criterion["rule"] == "held" and criterion["exceptionEnabled"] is False, state
     stored = dict(split="test", defects=30, missed=0)
-    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", stored)["rule"] == "stored_evaluation"
-    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m"), "m", dict(stored, missed=1))["rule"] == "held"
+    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m", **WATCH_OFF), "m", stored)["rule"] == "stored_evaluation"
+    assert designation.pass_criterion(dict(photoLabels=[], activeModelId="m", **WATCH_OFF), "m", dict(stored, missed=1))["rule"] == "held"
 
 
 def _anomaly_rows(split, defects, *, unscored=0):

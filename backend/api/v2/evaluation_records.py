@@ -308,6 +308,8 @@ def _read_one(did, record, state, stops, modes, directory):
         raise ValueError("The record cannot support this evaluation")
     assignment = _assignment(record)
     item = {name: record.get(name) for name in KEPT}
+    if record.get("rejectSample") and item.get("modelVerdict") == "REVIEW":
+        item["modelVerdict"] = "NG"
     item["decisionId"] = did
     item["criterion"] = criterion_of(record.get("policy"))
     item["moment"] = instant(record.get("time"))
@@ -434,12 +436,12 @@ def judged(item):
 def recorded_pass(item):
     """Whether the model alone judged the photo good when it was inspected, whatever held its pass afterwards.
     None when the record cannot tell."""
-    from .operation_trends import would_pass
+    from .field_evidence import model_passed
     if damaged(item):
         return None
     if (item.get("fieldAssignment") or {}).get("wouldPass") is True or item.get("wouldPass") is True:
         return True  # a line record keeps the model's own answer here; its flag is set after the pass was held
-    return would_pass(item)
+    return model_passed(item)
 
 
 def pass_again(task, item, criterion, regions):

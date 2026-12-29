@@ -452,7 +452,10 @@ def test_an_ordinary_label_change_keeps_its_card_and_no_reason(session, two_phot
     assert card["type"] == "approval" and INVENTED not in json.dumps(card, ensure_ascii=False), card
     approve(session, rid, card)
     photo = store.read_state(directory)["photos"][ids[0]]
-    assert photo["label"] == "NG" and "labelCorrections" not in photo
+    assert photo["label"] == "NG"
+    correction, = photo["labelCorrections"]
+    assert correction["viaAssistant"] is True and correction["reason"] == ""
+    assert INVENTED not in json.dumps(correction, ensure_ascii=False)
 
 
 @pytest.mark.parametrize("said", ["첫 번째 사진의 전문가 확인을 요청하십시오.", "전문가에게 물으십시오. " + INVENTED])
@@ -488,6 +491,7 @@ WORDS_OF_A_PERSON = {
     ("describe_model", "note"): "not required: the text itself is what is written, and the card shows it",
     ("create_snapshot", "note"): "not required: the text itself is what is written, and the card shows it",
     ("describe_model", "expectedNote"): "what stands now, compared and not stored",
+    ("delete_model", "expectedNote"): "what stands now, compared and not stored",
     # A tick on the page, no words: the model cannot be designated. The card shows it among the values (``확인한 제한``).
     ("start_training", "confirmations"): "one fixed code",
     ("search_models", "confirmations"): "one fixed code",

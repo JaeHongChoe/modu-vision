@@ -12,10 +12,13 @@ import { formatDateTime } from '../../domain/format';
 import {
   changeSentence,
   chartBars,
+  earningSentences,
   headlineMeasure,
+  inputLabel,
   judgement,
   measureDetail,
   nextAction,
+  rejectedDay,
 } from '../../domain/driftWatch';
 import { driftWatch as M } from '../../messages.drift';
 import { helpPath } from '../help/manual';
@@ -80,18 +83,37 @@ function WatchBody({ project, w }: { project: Project; w: DriftWatch }) {
   const top = headlineMeasure(w);
   const sentence = changeSentence(top, w.reference?.inputSource ?? null);
   const action = nextAction(w);
-  const tone = TONE[w.state as keyof typeof TONE];
+  const rejected = rejectedDay(w);
+  const shown = rejected ? 'incomplete' : w.state;
+  const tone = TONE[shown as keyof typeof TONE];
   return (
     <>
-      <div className="drift-watch-state" data-state={w.state}>
-        <Pill {...(tone ? { tone } : {})}>{M.states[w.state] ?? w.state}</Pill>
-        <p>{headline(w, sentence)}</p>
+      <div className="drift-watch-state" data-state={shown}>
+        <Pill {...(tone ? { tone } : {})}>{M.states[shown] ?? shown}</Pill>
+        <p>{rejected ?? headline(w, sentence)}</p>
       </div>
+      {!rejected && w.dailyRejections && <p className="small form-error">{w.dailyRejections}</p>}
       {w.issues?.map((issue) => (
         <p key={issue} className="small form-error" role="alert">
           {issue === 'unscored' ? M.issues.unscored(w.unscored ?? 0) : M.issues[issue]}
         </p>
       ))}
+      {earningSentences(w).map((line) => (
+        <p key={line} className="small">
+          {line}
+        </p>
+      ))}
+      {w.hold?.cause === 'number' && <p className="small">{M.numberLost}</p>}
+      {(w.hold?.inputs ?? []).length > 0 ? (
+        <p className="small">
+          {M.inputs.cause(w.hold!.inputs!.map((i) => inputLabel(i.key, i.name)).join(', '))}
+        </p>
+      ) : (
+        w.input && <p className="small muted">{M.inputs.shown(inputLabel(w.input, w.inputName))}</p>
+      )}
+      {w.input && !w.issues?.includes('unscored') && (
+        <p className="small muted">{M.inputs.unscored(w.unscored ?? 0)}</p>
+      )}
       {(w.state === 'caution' || w.state === 'held') && (
         <p className="small">
           {w.hold
@@ -122,7 +144,9 @@ function headline(w: DriftWatch, sentence: string | null): string {
     case 'no_reference':
       return w.reference ? M.headline.smallReference : M.headline.noReference;
     case 'collecting':
-      return M.headline.collecting(w.photos, w.required);
+      return earningSentences(w).length
+        ? M.headline.gathering
+        : M.headline.collecting(w.photos, w.required);
     case 'normal':
       return M.headline.normal(w.photos);
     case 'held':
@@ -240,12 +264,126 @@ function NextStep({
           )}
         </div>
       )}
+      {w.hold && <EarlierPasses key={'passes-' + w.hold.holdId} project={project} w={w} />}
       {w.hold && (
         <Release key={w.hold.holdId} project={project} w={w} onReleased={() => setReleased(true)} />
       )}
       {released && !w.hold && (
         <p className="small" role="status" tabIndex={-1} ref={result}>
           {M.release.done}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 보류하기 전에 나간 자동 합격: 언제부터 몇 장인지 알리고, 담당자가 한 번에 재검으로 보낸다. 저절로 보내지 않는다. */
+function EarlierPasses({ project, w }: { project: Project; w: DriftWatch }) {
+  const field = useApi().field!;
+  const qc = useQueryClient();
+  const hold = w.hold!;
+  const [open, setOpen] = useState(false);
+  const [listed, setListed] = useState(false);
+  const count = hold.passes?.photos ?? 0;
+  const list = useQuery({
+    queryKey: ['driftWatch', project.id, 'passes', hold.holdId, count],
+    queryFn: () => field.earlierPasses(project.id),
+    enabled: listed && count > 0,
+  });
+  const send = useMutation({
+    mutationFn: () => field.recheckPasses(project.id, hold.holdId),
+    onSuccess: (data) => {
+      qc.setQueryData(['driftWatch', project.id], data);
+      void qc.invalidateQueries({ queryKey: ['operations-status', project.id] });
+      setOpen(false);
+    },
+  });
+  const P = M.passes;
+  return (
+    <div className="stack" role="group" aria-label={P.title}>
+      <b>{P.title}</b>
+      {!hold.passes && <p className="small">{P.unknown}</p>}
+      {(hold.inputs ?? []).map(
+        (i) =>
+          i.startedAt && (
+            <p key={i.key} className="small">
+              {P.since(
+                inputLabel(i.key, i.name),
+                formatDateTime(i.startedAt) ?? '',
+                i.estimated ?? false,
+              )}
+            </p>
+          ),
+      )}
+      {hold.passes && <p className="small">{count ? P.count(count) : P.none}</p>}
+      {(hold.passes?.unavailable ?? 0) > 0 && (
+        <p className="small">{P.unavailable(hold.passes!.unavailable!)}</p>
+      )}
+      {hold.recheck && (
+        <p className="small" role="status">
+          {P.sent(hold.recheck.photos, hold.recheck.actor, formatDateTime(hold.recheck.at) ?? '')}
+        </p>
+      )}
+      {count > 0 && (
+        <Fold summary={P.list(count)} onToggle={setListed}>
+          {list.isError ? (
+            <ReadFailure
+              error={list.error}
+              message={P.failed}
+              onRetry={() => void list.refetch()}
+            />
+          ) : !list.data ? (
+            <p className="small muted">{P.loading}</p>
+          ) : (
+            <>
+              {list.data.total > list.data.photos.length && (
+                <p className="small muted">{P.listed(list.data.photos.length, list.data.total)}</p>
+              )}
+              <table className="data-table compact">
+                <caption className="small">{P.title}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{P.photo}</th>
+                    <th scope="col">{P.input}</th>
+                    <th scope="col">{P.part}</th>
+                    <th scope="col">{P.at}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.data.photos.map((p) => (
+                    <tr key={p.decisionId}>
+                      <th scope="row">{p.name}</th>
+                      <td>{inputLabel(p.input, p.inputName)}</td>
+                      <td>{p.partId}</td>
+                      <td>{formatDateTime(p.time)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </Fold>
+      )}
+      {count > 0 &&
+        w.canManage &&
+        (open ? (
+          <div className="stack">
+            <p className="small">{P.body(count)}</p>
+            <div className="row">
+              <Button variant="primary" onClick={() => send.mutate()} disabled={send.isPending}>
+                {P.confirm}
+              </Button>
+              <Button onClick={() => setOpen(false)}>{P.cancel}</Button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <Button onClick={() => setOpen(true)}>{P.open}</Button>
+          </div>
+        ))}
+      {send.isError && (
+        <p className="form-error small" role="alert">
+          {send.error.message}
         </p>
       )}
     </div>
@@ -302,6 +440,9 @@ function Release({
     >
       <b>{M.release.title}</b>
       <p className="small">{M.release.body}</p>
+      {(w.hold?.passes?.photos ?? 0) > 0 && (
+        <p className="small form-error">{M.passes.unsent(w.hold!.passes!.photos)}</p>
+      )}
       <label className="field" htmlFor={noteId}>
         <span className="flabel">{M.release.note}</span>
         <textarea
@@ -358,6 +499,7 @@ function Details({ project, w }: { project: Project; w: DriftWatch }) {
           </tbody>
         </table>
       )}
+      <InputTable w={w} />
       <p className="small muted">{D.method}</p>
       {w.reference?.orientationNote && <p className="small">{w.reference.orientationNote}</p>}
       {w.reference && (
@@ -380,8 +522,17 @@ function Details({ project, w }: { project: Project; w: DriftWatch }) {
                 {e.event === 'placed'
                   ? D.events.placed(e.level ?? 2)
                   : e.event === 'released'
-                    ? D.events.released(e.actor ?? '', e.note ?? '')
-                    : D.events.designation_cleared()}
+                    ? D.events.released(e.actor ?? '', e.note ?? '', e.photos ?? 0)
+                    : e.event === 'rechecked'
+                      ? D.events.rechecked(
+                          e.actor ?? '',
+                          e.photos ?? 0,
+                          e.unsent ?? 0,
+                          e.interrupted ?? false,
+                        )
+                      : e.event === 'restarted'
+                        ? D.events.restarted(e.cause ?? null, formatDateTime(e.backupAt) ?? '')
+                        : D.events.designation_cleared()}
               </li>
             ))}
           </ul>
@@ -389,6 +540,40 @@ function Details({ project, w }: { project: Project; w: DriftWatch }) {
       )}
       <HoldSettings key={w.settings.revision} project={project} w={w} />
     </Fold>
+  );
+}
+
+/** 입력마다의 상태와 사진 수. 보류는 운영 모델 전체에 걸린다. */
+function InputTable({ w }: { w: DriftWatch }) {
+  const I = M.inputs;
+  if (!w.inputs?.length) return null;
+  return (
+    <table className="data-table compact">
+      <caption className="small">{I.table}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{I.input}</th>
+          <th scope="col">{I.state}</th>
+          <th scope="col">{I.photos}</th>
+          <th scope="col">{I.pass}</th>
+          <th scope="col">{I.last}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {w.inputs.map((i) => (
+          <tr key={i.key} data-level={i.level ?? 'none'}>
+            <th scope="row">{inputLabel(i.key, i.name)}</th>
+            <td>{I.states[i.state]}</td>
+            <td>
+              {I.count(i.photos)}
+              {i.unscored > 0 && ` · ${I.unscored(i.unscored)}`}
+            </td>
+            <td>{i.cleared ? I.cleared : I.clearing(i.photos, w.window)}</td>
+            <td>{i.windowTo && formatDateTime(i.windowTo)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

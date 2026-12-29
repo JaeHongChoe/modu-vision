@@ -25,8 +25,11 @@ TOOLS = KNOWN | UNKNOWN
 
 
 def _criterion(project, state, model_id):
-    from . import designation
+    """Without the drift watch: it holds the same passes for a reason of its own, which ends without this act, and would
+    hide here that the act ends one of the two."""
+    from . import designation, drift_watch
 
+    state = {**state, drift_watch.HOLD: None, drift_watch.SETTINGS: dict(holdAt="off")}
     return designation.model_criterion(project, state, model_id, designation.stored_pass_facts(project, state, model_id))
 
 

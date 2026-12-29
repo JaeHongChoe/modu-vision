@@ -37,7 +37,7 @@ PROJECT = {
 V2 = {
     # Keep the index in line-originals and both groups. team_restore omits only the photo bytes
     # identified by line_originals.left_out (unreviewed automatic passes).
-    "line-originals", "line-passes", "anomaly-score-maps.sqlite", "shown.sqlite",
+    "line-originals", "line-passes", "drift-watch.sqlite", "anomaly-score-maps.sqlite", "shown.sqlite",
     "acceleration.sqlite", "alert-delivery.lock", "alert-mail.lock", "catalog.sqlite", "defect-book",
     "evaluation-jobs.sqlite", "unseen-comparisons.sqlite", "evaluation-sheets", "photo-pixels.sqlite", "excluded", "family-inputs", "field-holdout", "inspections", "label-drafts.sqlite",
     "label-staging", "line-decisions.sqlite", "line-ledger.json", "manifests", "originals", "originals-ready", "pending-move.json",
@@ -69,6 +69,7 @@ LEFT_OUT = {
     "backups": "the backups themselves and their records", "tmp": "temporary files",
     "admin-password": "the first password, until it is read once", "secrets": "secret files stay with the installation",
     "assistant-subscriptions": "personal sign-ins (assistant/); each member signs in again",
+    ".server.lock": "the lock of a running server (server_lock.py, Windows only)",
     ".team-backup.json": "the list inside an archive", ".team-restore-incomplete": "the mark of an unfinished restore",
     KEPT: "the data of the previous release, kept for a return", SET_ASIDE + "*": "data that a return set aside",
 }

@@ -873,10 +873,10 @@ def test_the_sheet_reads_real_inspections_of_every_model_kind(server, monkeypatc
     assert before["photos"]["unconfirmed"] == before["photos"]["total"] == len(truths), before
     _decide(api, base, rows, truths)
     with ledger.connection(store.v2_dir(project)) as db:
-        from backend.api.v2 import operation_trends
+        from backend.api.v2 import field_evidence
         passed = {int(record["name"].rsplit("/")[-1].split(".")[0]) for record in map(
             json.loads, (body for body, in db.execute("select body from mes.decisions")))
-            if operation_trends.would_pass(record)}
+            if field_evidence.model_passed(record)}
     assert passed == PASSED[prepare]
     defects = {shade for shade, defective in truths.items() if defective}
     expected = defects & PASSED[prepare]

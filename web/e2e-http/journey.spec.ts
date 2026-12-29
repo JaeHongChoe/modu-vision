@@ -398,12 +398,15 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
   await expect(page.getByText(/이 기능을 도입하기 전에 끝난 학습/)).toHaveCount(0);
   const again = page.getByRole('button', { name: '다시 학습', exact: true });
   await page.route(/\/training(?:\/search)?$/, (route) => route.abort('connectionreset'), {
-    times: 1,
+    times: 4,
   });
   await again.click();
+  await expect(page.getByText(/시작되었는지 확인하고 있습니다/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '시작하는 중…', exact: true })).toBeDisabled();
   await expect(
-    page.getByRole('alert').filter({ hasText: '학습을 시작하지 못했습니다' }),
-  ).toBeVisible();
+    page.getByRole('alert').filter({ hasText: '접수 여부를 확인하지 못했습니다' }),
+  ).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('학습을 시작하지 못했습니다', { exact: false })).toHaveCount(0);
   await expect(again).toBeEnabled();
   expect(errors).toEqual([]);
 });

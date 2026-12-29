@@ -103,7 +103,7 @@ async function pass(page: Page) {
   await Promise.race([recorded, armed.waitFor()]);
   if ((await armed.count()) && (await number(page).innerText()) === no) {
     await expect(button).toBeEnabled();
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
   }
   expect((await recorded).status()).toBe(200);
   await expect(line(page)).toContainText(`${no} · 합격`);
@@ -522,7 +522,7 @@ test('되돌리기와 이전 다음에 누른 키는 보고 있는 사진에만 
       await expect.poll(async () => answers.length + (await armed.count())).toBeGreaterThan(0);
       if (!answers.length) {
         await expect(agree).toBeEnabled();
-        await confirmKey(second, 'a');
+        await confirmKey(second, 'Enter');
       }
       await expect.poll(() => answers).toEqual(['agree']);
       await second.keyboard.press('z');

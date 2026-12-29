@@ -214,12 +214,12 @@ export function LargePhotoNote({ estimate }: { estimate: LargePhotoEstimate }) {
  * 사전 학습 파일 없이 처음부터 시작하는 분류 학습: 없는 파일과 결과의 한계, 할 일, 학습 강도를 고르지 않는 까닭.
  * 시작 단추 바로 위에 놓인다.
  */
-export function ScratchNote({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
+export function ScratchNote({ facts }: { facts: TrainingFromNothing }) {
   return (
     <div className="warn" role="status" data-testid="scratch-note">
       <b>{R.scratch.title}</b>
       <p>
-        {scratchCause(facts)} <ScratchResult facts={facts} labels={labels} />
+        {scratchCause(facts)} <ScratchResult facts={facts} />
       </p>
       <p className="small">{R.scratch.strength(facts.rounds)}</p>
     </div>
@@ -231,16 +231,11 @@ export const scratchCause = (facts: Pick<TrainingFromNothing, 'reason' | 'model'
   R.scratch.cause[facts.reason](modelName(facts.model).primary);
 
 /** 그렇게 만든 모델의 한계와 할 일 */
-function ScratchResult({ facts, labels }: { facts: TrainingFromNothing; labels: number }) {
+function ScratchResult({ facts }: { facts: TrainingFromNothing }) {
   const admin = useCanAdminister();
   const S = R.scratch;
-  // 파일 설치가 자동 합격까지 열 수 있는 것은 이름표 2개의 빠른 분류뿐이다.
-  const result =
-    labels > 2
-      ? S.resultAnyway.labels
-      : facts.model === 'frozen_resnet18'
-        ? S.result
-        : S.resultAnyway.model;
+  // 파일 설치가 자동 합격까지 열 수 있는 것은 빠른 분류뿐이다.
+  const result = facts.model === 'frozen_resnet18' ? S.result : S.resultAnyway;
   return (
     <>
       {result} {S.ask[facts.reason][admin ? 'admin' : 'member']}
@@ -249,18 +244,12 @@ function ScratchResult({ facts, labels }: { facts: TrainingFromNothing; labels: 
 }
 
 /** 후보 시험: 까닭은 후보마다 적고(`scratchCause`), 한계와 할 일은 후보 아래에 한 번 적는다. */
-export function ScratchCandidatesNote({
-  facts,
-  labels,
-}: {
-  facts: TrainingFromNothing;
-  labels: number;
-}) {
+export function ScratchCandidatesNote({ facts }: { facts: TrainingFromNothing }) {
   return (
     <div className="warn" role="status" data-testid="scratch-candidates">
       <b>{R.scratch.candidates}</b>
       <p>
-        <ScratchResult facts={facts} labels={labels} />
+        <ScratchResult facts={facts} />
       </p>
     </div>
   );

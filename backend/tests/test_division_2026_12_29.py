@@ -149,7 +149,7 @@ def test_start_from_model_names_the_photo_when_reserving_it_is_impossible(monkey
     assert state["photos"][current]["name"] in str(refused.value)
 
 
-def test_three_labels_have_one_explanation_even_for_the_fast_default(monkeypatch):
+def test_three_labels_are_told_the_same_as_two(monkeypatch):
     monkeypatch.setattr(training_options, "frozen_available", lambda: True)
     labels = ["OK", "NG", "scratch"]
     state = project_state("classification", 20, 20, labels=labels, normal_label="OK", explicit_roles=True)
@@ -157,14 +157,12 @@ def test_three_labels_have_one_explanation_even_for_the_fast_default(monkeypatch
         row["label"] = labels[i % 3]
     assert pass_line.default_model(state) == pass_line.FROZEN
     notices = pass_line.before_default(state)
-    assert not notices.get("comparisonPassLineNotice")
-    assert notices["passLineNotice"] == pass_line.before_training(state, pass_line.FROZEN)
-    assert "이름표가 3개 이상이어서" in notices["passLineNotice"]
+    assert notices["passLineNotice"] is None and "합격선을 정할 수 없어" in notices["comparisonPassLineNotice"]
+    # A record of three labels without the mark of the rule is from an earlier version: a new training gets a line.
     line = held(pass_line.FROZEN, labels)["passLine"]
-    assert line["advice"] == notices["passLineNotice"] and not line["retrain"]
-    for model in (*training_options.MODELS["classification"], *training_options.PATCH_MODELS):
-        assert pass_line.before_training(state, model) == line["advice"]
-        assert pass_line.after_training(dict(recipe=model), 3) == line
+    assert line["retrain"] and "이전 버전에서 학습한 모델" in line["advice"]
+    for model in training_options.MODELS["classification"]:
+        assert "‘빠른 분류’를 선택해" in pass_line.before_training(state, model)
 
 
 @pytest.mark.parametrize("task", TASKS)

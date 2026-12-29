@@ -1,7 +1,7 @@
 /**
  * 한 장씩 확인에서 "모델이 무엇이라고 했는가"와 확정 단추의 안전 규칙.
  * 원칙: 불량을 합격으로 내보내지 않는다. 모델이 불량 쪽으로 보았거나 판단을 낼 수 없었던 사진을
- * 합격으로 확정하는 일은 한 번 더 누르는 의도적인 동작이어야 하고, 불합격 확정은 늘 한 번에 된다.
+ * 합격으로 확정하는 일은 한 번 더 확인하는 의도적인 동작이어야 하고, 불합격 확정은 늘 한 번에 된다.
  * 무작위 표본(표본 확인)은 모델 판단을 보이지 않으므로 단추 동작도 다른 사진과 같게 둔다.
  */
 import type { InspectionRow } from '../api/inspection';
@@ -126,9 +126,8 @@ export const passAsksTwice = (
     row.verdict === 'NG' ||
     (opinion !== null && passNeedsConfirm(opinion)));
 
-/** 합격을 기록하는 단추: 화면마다 이름과 키가 다르다 */
+/** 합격을 기록하는 단추: 화면마다 이름이 다르다 */
 export interface PassButton {
-  key: string;
   label?: string;
 }
 
@@ -138,25 +137,25 @@ export function passConfirmation(
   opinion: Opinion | null,
   changedNormal: boolean | undefined,
   normal: string | null,
-  { key, label }: PassButton = RF.passButton,
+  { label }: PassButton = RF.passButton,
 ) {
   const ownDefects = row.regionDecisions?.filter((r) => r.ownDefect && r.defectStands).length ?? 0;
-  if (ownDefects) return RF.passArmedRecheck(RL.ownDefect(ownDefects), key, label);
+  if (ownDefects) return RF.passArmedRecheck(RL.ownDefect(ownDefects), label);
   if (row.returnedForDisagreement || row.needsReview || row.reason === 'legacy_model_inputs')
-    return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, key, label);
-  if (row.handoutStop) return RF.passArmedRecheck(row.handoutStop.message, key, label);
-  if (isCarried(row) && row.decision === 'NG') return RF.passArmedCarried(key, label);
+    return RF.passArmedRecheck(recheckReason(row) ?? carryNotice.unknownReason, label);
+  if (row.handoutStop) return RF.passArmedRecheck(row.handoutStop.message, label);
+  if (isCarried(row) && row.decision === 'NG') return RF.passArmedCarried(label);
   if (changedNormal)
     return normal
-      ? watchHistory.passAgain(key, label)
-      : RF.passArmedRecheck(watchHistory.previous(normal), key, label);
+      ? watchHistory.passAgain(label)
+      : RF.passArmedRecheck(watchHistory.previous(normal), label);
   if (opinion?.lean === 'unknown')
     return row.reason === 'low_confidence' && row.score != null && row.failThreshold !== undefined
-      ? RF.passArmedRecheck(RF.opinion.bandReview, key, label)
-      : RF.passArmedUnknown(key, label);
-  if (opinion?.lean === 'defect' || row.verdict === 'NG') return RF.passArmed(key, label);
-  if (row.rejectedBefore) return RF.passArmedRecheck(RF.rejectedBefore, key, label);
-  return RF.passArmedRecheck(carryNotice.unknownReason, key, label);
+      ? RF.passArmedRecheck(RF.opinion.bandReview, label)
+      : RF.passArmedUnknown(label);
+  if (opinion?.lean === 'defect' || row.verdict === 'NG') return RF.passArmed(label);
+  if (row.rejectedBefore) return RF.passArmedRecheck(RF.rejectedBefore, label);
+  return RF.passArmedRecheck(carryNotice.unknownReason, label);
 }
 
 /** 사람이 모델 판단과 다르게 확정했는가 (판단을 알 수 없거나 숨긴 표본은 아니라고 본다) */

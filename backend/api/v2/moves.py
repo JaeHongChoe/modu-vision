@@ -139,6 +139,17 @@ def record_exclusion(project, pid, source, target, restoring=False):
                        "restore" if restoring else "exclude"))
 
 
+def record_exclusions(project, entries, restoring=False):
+    """``record_exclusion`` for ``(photo, source, target)`` of a whole request, written once before the first file moves."""
+    active, root = _ACTIVE.get(), store.v2_dir(project)
+    if active is None or active[0] is not project or len(active) == 3:
+        raise RuntimeError("photo files change only inside moves.journaled(project)")
+    if entries:
+        active[1].extend((pid, str(source.relative_to(root)), str(target.relative_to(root)), "restore" if restoring else "exclude")
+                         for pid, source, target in entries)
+        _write(project, active[1])
+
+
 def defer_delete(project, pid, source, retired=None):
     """Plan the removal of a deleted photo's file (or its move to ``retired``) for after the catalogue commit."""
     root = store.v2_dir(project)
@@ -184,7 +195,9 @@ def apply(project, state, selected, label, *, keep_old_labels=True):
     folder = (
         store.photos_dir(project) / store.class_folder(label) if label else store.unlabeled_dir(project)
     )
-    taken = {p.name.casefold() for p in folder.iterdir()} if folder.exists() else set()
+    taken = store.names_in(folder) if folder.exists() else set()
+    if hasattr(state["photos"], "load"):
+        state["photos"].load(selected)
     plan = []
     for pid in selected:
         p = state["photos"][pid]

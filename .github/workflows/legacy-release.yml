@@ -1,6 +1,6 @@
-name: Protected manual release candidate validation
+# Manual checks for the retired desktop application only.
+name: Legacy - Protected manual release candidate validation
 
-# No push, tag, PR, schedule, signing or publication entry point.
 "on":
   workflow_dispatch:
 

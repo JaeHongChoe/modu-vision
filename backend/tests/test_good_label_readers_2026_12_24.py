@@ -43,7 +43,7 @@ CALLERS = {
         api/v2/routes.py:_predict_from
         api/v2/training_options.py:_model_good_classes""",
     "reads the rows of an evaluation stored with a model by class name, not the photos of today": """
-        api/v2/model_manifests.py:_read_cohort
+        api/v2/input_index.py:_made
         api/v2/classification_assessment.py:read
         api/v2/designation.py:_preview_photo_counts
         api/v2/designation.py:classification_training

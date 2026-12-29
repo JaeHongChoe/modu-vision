@@ -630,7 +630,11 @@ def start_reading(app):
                 _late.pop(key, None)  # What is left is read with the next reading of the record (``load``).
 
     thread = threading.Thread(target=run, name="MissedDefects", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError:
+        _late.clear()  # As after a failed read, load must finish the work on demand.
+        raise
     decision_records.background(app, thread)
     return thread
 
@@ -1108,7 +1112,7 @@ def overlay(project, state, db=None):
             photos[photo_id] = row = counted(project, state, record, photo_id, photo)
             labels.extend(box["cls"] for box in row.get("boxes") or [] if box["cls"] not in labels)
             labels.extend(cls for cls in row.get("defectPixels") or {} if cls not in labels)
-    return dict(state, photos=photos, **({"labels": labels} if labels or "labels" in state else {}))
+    return store.copied(state, photos=photos, **({"labels": labels} if labels or "labels" in state else {}))
 
 
 def good_example(photo, says_good, record=None):
@@ -1126,7 +1130,7 @@ def trainable(project, state):
             if project.get("task") == "classification" else ())
     photos = {pid: photo for pid, photo in state["photos"].items()
               if not (flag(photo, "unknown") or photo.get("label") in good and not good_example(photo, True))}
-    return dict(state, photos=photos) if len(photos) < len(state["photos"]) else state
+    return store.copied(state, photos=photos) if len(photos) < len(state["photos"]) else state
 
 
 def still_missed(project, model_id, photo_ids, good=None):

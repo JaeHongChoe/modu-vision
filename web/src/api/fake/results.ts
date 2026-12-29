@@ -7,6 +7,7 @@ import type {
   WrongAction,
   WrongPhoto,
 } from '../types';
+import { confidencePercent } from '../../domain/num';
 import { accuracyText, outcomeHeadline, resultMetrics } from '../../domain/resultOutcome';
 import { binaryEvaluation } from './binaryEvaluation';
 import { fake as F } from './messages';
@@ -87,7 +88,7 @@ export function buildResults(
           spec,
           truth: { label: truth, tone: defective ? 'bad' : 'ok' },
           ai: { label: predicted, tone: defective ? 'ok' : 'bad' },
-          confidence: Math.round(100 * score),
+          confidence: confidencePercent(score),
           reason: G.wrongs[defective ? 0 : 1].reason,
           marks: defective
             ? [{ shape: 'ellipse', x: 39, y: 38, w: 22, h: 24, tone: 'bad', dashed: true }]

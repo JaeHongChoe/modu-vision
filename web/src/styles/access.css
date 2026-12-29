@@ -1,37 +1,10 @@
 /* ===== 프로젝트 설정 · 내가 확인할 것 · 현장에서 배운 것 · 변화 감지 =====
    카드·제목·표·알약·단추는 layout.css·train.css·start.css의 것을 쓰고, 여기에는 이 화면들의 배치만 둔다. */
 
-/* 읽기 좋은 폭: 양식과 표가 있는 화면은 가운데 920 px 안에 둔다 */
-.page-md {
-  max-width: 920px;
-  width: 100%;
-  margin-inline: auto;
-}
 #project-access,
 #second-check,
 #project-members {
   scroll-margin-top: calc(var(--header-h) + var(--s-4));
-}
-.page-head h1 {
-  margin: 0;
-}
-.page-head .lead {
-  margin-top: var(--s-2);
-}
-.crumb {
-  display: inline-block;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-3);
-  margin-bottom: var(--s-1);
-  text-decoration: none;
-}
-.crumb::before {
-  content: '‹ ';
-}
-.crumb:hover {
-  color: var(--accent);
-  text-decoration: underline;
 }
 
 /* 카드 머리: 제목 + 한 줄 설명, 오른쪽에 보조 동작 */
@@ -1017,5 +990,10 @@ details[open] > summary .drift-closed {
   overflow-wrap: anywhere;
 }
 .label-requests td:first-child {
+  white-space: nowrap;
+}
+
+/* 이견이 있는 사진: 날짜와 시각이 글자 중간에서 꺾이지 않게 한다. */
+.data-table td.when {
   white-space: nowrap;
 }

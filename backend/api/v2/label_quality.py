@@ -501,7 +501,7 @@ def second_item(project, state, request, item):
     if not item.startswith("second/photo/"):
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
     with without_photos():  # the caller holds the project's lock
-        row = next((r for r in entries(project, state, request) if r["id"] == item), None)
+        row = next((r for r in entries(project, state, request, held=None) if r["id"] == item), None)
     if not row:
         raise ApiV2Error(404, "not_found", "검토 항목을 찾을 수 없습니다.")
     claim = review_claims.active_claim(state, item)

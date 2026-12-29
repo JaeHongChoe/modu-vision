@@ -9,7 +9,7 @@ import { partImage, writeFolder } from '../e2e-http/images';
 /**
  * 팀 서버의 두 사람 확인(검사 사진): 관리자가 재검 세 장을 확정하고, 검사 담당자가 오늘에서 한 번 맡으면
  * 동의(A)·다른 의견(D)마다 다음 두 사람 확인을 맡아 바로 연다. 첫 확인의 단추·위치는 보이지 않고,
- * 다 보면 오늘로 돌아간다. 다른 의견을 낸 사진은 판정이 갈린 사진으로 남는다. 사진은 시험이 만든 합성 PNG이고,
+ * 다 보면 오늘로 돌아간다. 다른 의견을 낸 사진은 이견이 있는 사진으로 남는다. 사진은 시험이 만든 합성 PNG이고,
  * 학습은 CPU에서도 몇 분 안에 끝나는 작은 합격·불합격 분류다.
  */
 test.skip(!process.env.MV_TEAM_TEST_PASSWORD, 'Requires an isolated team server.');
@@ -568,7 +568,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await second.getByRole('button', { name: '오늘 화면 열기' }).click();
     await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
 
-    // 서버: 두 사람 확인이 모두 끝났고, 다른 의견을 낸 한 장은 판정이 갈린 사진으로 남았다
+    // 서버: 두 사람 확인이 모두 끝났고, 다른 의견을 낸 한 장은 이견이 있는 사진으로 남았다
     const queue = (await send(second, project + '/review')).value.items as { kind: string }[];
     expect(queue.filter((i) => i.kind === 'second')).toHaveLength(0);
     // 표본이 아닌 사진도 첫 판정이 풀린다. 동의한 두 장은 확정으로 남는다.
@@ -618,7 +618,9 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
     await expect(pass).toHaveAttribute('aria-describedby', 'decide-armed-note');
     const again = review.locator('#decide-armed-note');
     await expect(again).toContainText('두 사람 확인에서 의견이 갈린 사진입니다.');
-    await expect(again).toContainText('‘합격으로 확정’(P)을 한 번 더 누르십시오.');
+    await expect(again).toContainText(
+      'Enter 키를 누르거나 ‘합격으로 확정’ 단추를 한 번 더 누르십시오.',
+    );
     await expect(again).not.toContainText('이전 검사');
     await expect(again).not.toContainText('먼지로 보입니다.');
     await expect(heading).toHaveText(middle);
@@ -902,7 +904,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(changed.status).toBe(200);
       await second.goto(`/p/${id}/operate/model/calibration`);
-      await expect(second.locator('.calibration .page-head')).toContainText(
+      await expect(second.locator('#main .page-head')).toContainText(
         '번호 ' + modelId.replace(/^job_/, '').slice(0, 6),
       );
       const hasPassGate = await checkCalibration('inspector');
@@ -1155,7 +1157,7 @@ test('두 사람 확인과 맡은 확인을 읽지 못하면 저장 공간을 �
   await retry.click();
   await expect(on).toBeChecked();
   await retry.click();
-  await expect(card).toContainText('판정이 갈린 사진이 없습니다');
+  await expect(card).toContainText('이견이 있는 사진이 없습니다');
   await claims.getByRole('button', { name: '다시 시도' }).click();
   await expect(claims.locator('summary')).toContainText('0건 맡음');
   await off.check();

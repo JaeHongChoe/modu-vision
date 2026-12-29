@@ -37,6 +37,29 @@ import { VERDICTS, searchFrom, withConditions, type VerdictChoice } from './reco
 
 const PAGE = 50;
 
+/** 이 쪽에 공개된 판정만 센다. 옛 기록에 표시가 없다고 직접 판정으로 단정하지 않는다. */
+export function decisionOrigins(rows: Pick<Decision, 'overrideHistory'>[]) {
+  let assisted = 0,
+    unmarked = 0;
+  for (const row of rows)
+    for (const event of row.overrideHistory) {
+      if (typeof event.decision !== 'string' || !event.decision) continue;
+      if (event.viaAssistant === true) assisted++;
+      else unmarked++;
+    }
+  return { assisted, unmarked };
+}
+
+function Origins({ rows }: { rows: Pick<Decision, 'overrideHistory'>[] }) {
+  const { assisted, unmarked } = decisionOrigins(rows);
+  if (!assisted && !unmarked) return null;
+  return (
+    <p className="small muted">
+      이 쪽의 판정 이력 · 도우미 승인 {assisted}건 · 표시 없음 {unmarked}건
+    </p>
+  );
+}
+
 export function DecisionsPanel() {
   const { projects, query, missing, projectId, setProjectId } = useProjectPick();
   return (
@@ -384,6 +407,7 @@ function RecordListing({
             )}
           </div>
         )}
+        {data && <Origins rows={data.items} />}
         {data && data.items.length === 0 && (
           <p className="muted">
             {startIn.trim() > today
@@ -549,7 +573,7 @@ export function RecordedPhoto({ d }: { d: Decision }) {
 }
 
 function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const { decisions: M } = L;
   const edited = d.overrideHistory.length > 0;
   return (
@@ -633,7 +657,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
 }
 
 function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const [open, setOpen] = useState(false);
   const editors = [
     ...new Set(d.overrideHistory.map((event) => by(event, person(editor(event)))).filter(Boolean)),

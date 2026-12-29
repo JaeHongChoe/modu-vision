@@ -10,7 +10,7 @@ import {
 } from '../../api/lineResponse';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { LoadingBlock } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
@@ -71,30 +71,30 @@ export function LineResponseScreen({ project }: { project: Project }) {
       { replace: true },
     );
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operatePath(project.id)}>
-        {T.back}
-      </Link>
-      <p className="eyebrow">{A.eyebrow(project.name)}</p>
-      <PageHeading>{T.title}</PageHeading>
-      <p className="lead">
-        {T.lead}{' '}
-        <Link className="link" to={helpPath('line-response')} target="_blank">
-          {T.manual}
-        </Link>
-      </p>
-    </div>
+    <PageHead
+      back={{ to: operatePath(project.id), label: T.back }}
+      above={A.eyebrow(project.name)}
+      title={T.title}
+      lead={
+        <>
+          {T.lead}{' '}
+          <Link className="link" to={helpPath('line-response')} target="_blank">
+            {T.manual}
+          </Link>
+        </>
+      }
+    />
   );
   if (!available)
     return (
-      <section className="screen page-lg">
+      <section className="screen">
         {head}
         <p className="muted">{T.unavailable}</p>
       </section>
     );
   const data = q.error ? undefined : q.data;
   return (
-    <section className="screen page-lg">
+    <section className="screen">
       <div className="drift-head">
         {head}
         <div className="seg-fit">

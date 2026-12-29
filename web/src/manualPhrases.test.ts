@@ -80,6 +80,9 @@ const FROM_SERVER: Record<string, string> = {
   '문자열 정확도': 'backend/api/v2/report_cover.py',
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
+  '이 데이터 폴더를 쓰는 서버가 이미 실행 중입니다': 'backend/server_lock.py',
+  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다':
+    'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
   '저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다': 'backend/api/v2/missed_evidence.py',
   '<프로젝트 ID> 일치 · 사진 N · 이름표 M · 모델 K · 판정 P · 모델 해시 H개':

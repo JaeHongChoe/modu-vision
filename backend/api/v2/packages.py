@@ -232,7 +232,7 @@ def metadata(project, model_id):
                     licenceNotes=LICENSE, runtimeVersions=_portable_versions())
         return root / "enhancement.onnx", meta
     # Only the requested job is needed to check whether this is the operating model.
-    active = model_kind.active_model(project, dict(state, jobs={model_id: entry}))
+    active = model_kind.active_model(project, store.copied(state, jobs={model_id: entry}))
     trial = active != model_id or designation.needs_pretrained_file(project, model_id)
     notice = dict(trial=True, trialNotice=TRIAL_NOTICE) if trial else {}
     if (root/"patch.onnx").is_file():

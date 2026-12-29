@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import contextmanager, nullcontext
 import contextvars
+import copy
 import functools
 from datetime import datetime, timezone
 import hashlib
@@ -23,7 +24,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from backend import line_timing
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import mark_image_writes, unverified_photo, which_kept
-from . import calibration, decision_records, designation, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, localization_gate, model_binding, pass_invariant, pass_releases, pass_stops, review_claims, routes, shown, store, stored_values, verdicts
+from . import calibration, decision_records, designation, drift_gate, drift_watch, evaluation_newness, field_evidence, field_reviews, history_entries, inspection, inspection_region, line_answers, line_commissioning, line_flights, line_keys, line_originals, line_photo, line_stops, localization_gate, model_binding, pass_invariant, pass_releases, pass_stops, review_claims, routes, shown, store, stored_values, verdicts
 from . import carried as repeats, seen_values
 from .errors import ApiV2Error, not_found
 from .decision_reasons import DecisionReason, reason_details
@@ -500,8 +501,9 @@ def still_carried(db, state, item, check):
 
 class Intake(NamedTuple):
     """What was read once, when the photo of a record arrived, and stored with the record: every later question is asked
-    with this and never with the present request or the present state. A NEW FACT OF THE ARRIVAL IS A NEW FIELD HERE (what
-    the drift watch read then, for one), without a default."""
+    with this and never with the present request or the present state. A NEW FACT OF THE ARRIVAL IS A NEW FIELD HERE, without
+    a default. What the drift watch read then stands in the record as ``intake`` (``drift_watch.intake``): an inspected photo
+    keeps the same, and one question asks for both (``pass_stops``, ``change_watch``)."""
     received_at: float
     line_key: str   # the input the photo came from
     model: str
@@ -513,14 +515,6 @@ def intake(record):
     if not (line and model and record.get("time")):
         return None
     return Intake(datetime.fromisoformat(record["time"]).timestamp(), line, model)
-
-
-def held_since_time(state, model_id, received_at):
-    """Was automatic pass of this model held at any moment since this TIME? The record and every later question ask here, and
-    only here. Once the drift watch gives every hold a number that only goes up (design defect I), its
-    ``hold_since_arrival`` takes what was stored at intake instead (``Intake``) and replaces this function; until then a
-    hold that was placed and released in between is found by the wall-clock times of the release history."""
-    return drift_watch.overlaps(state, model_id, received_at)
 
 
 def _too_late(deadline):
@@ -557,13 +551,14 @@ def automatic_pass_held(project, state, record, ledger):
     config = (record.get("policy") or {}).get("fieldConfig")
     if config:
         config = dict(localization_gate.with_refusal(project, field_evidence.current_controls(
-                          config, state, enforce_designation=True)),
+                          config, state, stream=drift_watch.stream_of(record), enforce_designation=True)),
                       inputsKnown=field_evidence.excluded_inputs(project, model)[2])
         gate = field_evidence.permission(config, field_evidence.read(ledger, config["key"]))
         if gate["reviewAllNormal"]:
             return gate["reason"] if gate["reason"] in field_evidence.AUTHORITY_REASONS else "pass_candidate_held"
     criterion = designation.model_criterion(project, state, model, designation.stored_pass_facts(project, state, model))
-    if reason := designation.held_reason(criterion):
+    # (What the drift watch holds is the answer of the next entry, ``change_watch``.)
+    if not drift_watch.held_by_watch(criterion) and (reason := designation.held_reason(criterion)):
         return reason
     return inspection_region.CHANGED_REASON if inspection_region.held(project, model, state) else None
 
@@ -699,9 +694,25 @@ def _region_revision(state):
 
 
 @line_timing.settles
-def record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
-                admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
-                wait_limit, deadline, answering):
+def record_line(project, item, key=None, **request):
+    """Record the answer (``_record_line``). When the input closes between the judgement and its commit, nothing of it
+    is stored and it is judged again: the line gets one answer, after the commit. The arrival is read once: a second
+    judgement does not make the photo a new one."""
+    scored = copy.deepcopy(item)
+    if "arrived" not in request:
+        request["arrived"] = drift_watch.arrival(_settings(project))
+    while True:
+        try:
+            return _record_line(project, item, key, **request)
+        except drift_gate.Shut:
+            line_answers.close(item.get("decisionId"))   # its record was not written
+            item.clear()
+            item.update(copy.deepcopy(scored))
+
+
+def _record_line(project, item, key=None, *, group=None, data=None, part_id=None, received_at=None,
+                 admission=None, normal_revision=None, rule_revision=None, commissioning=None, region_revision,
+                 wait_limit, deadline, answering, arrived):
     """``answering``: a line waits for this answer. A pass is then stored as unconfirmed until it was handed over, and the
     caller must say what became of it (``line_answers``). ``commissioning``: the run of an open commissioning window. The answer is derived exactly as below,
     without audit sampling, then every production write of this request is rolled back and the answer is
@@ -713,7 +724,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
     check = item.pop("carriedCheck", None)
     pixels, unproven = item.pop("linePixels", None), item.pop("filesUnproven", False)
     directory = store.v2_dir(project)
-    with store.project_lock(project), decision_records.connection(directory) as db:
+    with (store.project_lock(project), drift_gate.commit(directory) as gate,
+          decision_records.connection(directory) as db):
         db.execute("begin immediate")
         state = _settings(project)
         read_late = wait_limit is not None and time.monotonic() - started > wait_limit
@@ -735,7 +747,16 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             if verdicts.against_pass(word):
                 item.update(verdict="재검", reasons=["changed_evidence"], regionDecisions=[])
                 held_now = True
-        drift_held = held_since_time(state, item["modelId"], received_at)
+        drift_held = drift_watch.hold_since_arrival(state, item["modelId"], arrived)
+        stream = drift_watch.stream_of(item)
+        item["intake"] = drift_watch.intake(item["modelId"], stream, arrived)
+        drift_reason = field_evidence.DRIFT_HOLD if drift_held else drift_watch.unwatched(
+            state, item["modelId"], stream, ledger=db)
+
+        def last_look():
+            if item["verdict"] == "합격" and not drift_reason and gate.shut(lambda held: drift_watch.closed(
+                    state, item["modelId"], stream, arrived, ledger=db, gate=held)):
+                raise drift_gate.Shut
         reentry = designation.reentry_at(state, item["modelId"])
         config = (item.get("policy") or {}).get("fieldConfig")
         crossed = bool(admission and inspection.watch_designation(state) != admission)
@@ -749,7 +770,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
         if (not crossed and not role_changed and not rule_changed and not region_changed and config and data and item.pop("fieldScoreValid", False) and type(item.get("wouldPass")) is bool
                 and item.get("modelVerdict") in inspection.LABEL):
             hashes, groups, known = field_evidence.excluded_inputs(project, item["modelId"])
-            config = field_evidence.current_controls(config, state, enforce_designation=True)
+            config = field_evidence.current_controls(config, state, enforce_designation=True, stream=stream)
             config["inputsKnown"] = known
             config["driftHeld"] = drift_held or config.get("driftHeld", False)
             field_evidence.sync_reviews(db, state)
@@ -832,11 +853,15 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
         # Nothing passes while something is hidden from the model, not even a repeated decision.
         region_hidden = (inspection_region.hidden(state)
                          or ((item.get("policy") or {}).get("inspectionRegion") or {}).get("masked"))
-        if (drift_held or region_hidden) and (item["verdict"] == "합격" or item["reasons"][:1] in (
-                ["pass_candidate_held"], [inspection_region.CHANGED_REASON], [inspection_region.HIDDEN_REASON],
-                [field_evidence.DRIFT_HOLD])):
-            item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden
-                                               else field_evidence.DRIFT_HOLD], decisionSourceRun=None,
+        # (``inspection.hold_for_drift``: a candidate that something else holds keeps that reason while only the input is closed.)
+        first = next(iter(item["reasons"]), None)
+        if (drift_reason or region_hidden) and (
+                item["verdict"] == "합격" or first in (inspection_region.HIDDEN_REASON, *field_evidence.DRIFT_REASONS)
+                or first in ("pass_candidate_held", inspection_region.CHANGED_REASON) and (
+                    region_hidden or drift_held
+                    or drift_watch.held_by_watch((item.get("policy") or {}).get("passCriterion")))):
+            item.update(verdict="재검", reasons=[inspection_region.HIDDEN_REASON if region_hidden else drift_reason],
+                        decisionSourceRun=None,
                         carriedDecision=None, regionDecisions=[])
             if "fieldAssignment" in item:
                 item["fieldAssignment"]["automaticPass"] = False
@@ -887,6 +912,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # Nothing of a commissioning request enters production history: no decision, unit, photo,
             # statistic or notification. Only the answer is kept, as a commissioning record.
             db.rollback()
+            last_look()
             line_commissioning.record(db, item, commissioning)
             return
         if passed and item["verdict"] != "합격" and not item["fieldAssignment"].get("automaticPass"):
@@ -901,6 +927,8 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
                                          check=check if carries else None)
             later = dict(notice_after=line_answers.NOTICE_SECONDS)
             item["reasonDetails"] = reason_details(item["reasons"], item.get("fieldAssignment"), item)
+        if drift_held and not drift_watch.held(state, item["modelId"]):
+            drift_watch.note(db, directory, item["decisionId"], stream=stream, aside=True)
         notice = decision_records.save(db, stored, **later)
         if stored is not item:
             line_answers.noticed(item["decisionId"], notice)
@@ -911,6 +939,7 @@ def record_line(project, item, key=None, *, group=None, data=None, part_id=None,
             # A resend is answered from this copy. Keep what is needed to compare a repeated decision again.
             cached = dict(item, carriedCheck=check) if carries and stored is item else stored
             db.execute("update mes.line_requests set decision=? where key=?", (json.dumps(cached), key))
+        last_look()
     # Outside the decision: it never raises, and the answer does not wait for the photo to reach the disk.
     line_originals.at(project, directory)
     line_originals.keep(project, item, data)
@@ -991,6 +1020,7 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             # An old successful request key must not bypass the upgrade stop.
             _require_line_role(state)
         admission = inspection.watch_designation(state)
+        arrived = drift_watch.arrival(state)  # this request's arrival, for the drift hold
         rule_revision, region_revision = state.get("passRuleRevision", 0), _region_revision(state)
         normal_revision = state.get("normalRevision", 0) if project["task"] == "classification" else None
         former = None
@@ -1194,7 +1224,8 @@ def _infer(project_id, model_id, request, file, timeoutSeconds, idempotency_key,
             record_line(project, item, idempotency_key, group=partId or bundleId, data=data, part_id=partId,
                         received_at=received.timestamp(), admission=admission if follows_designation else None,
                         normal_revision=normal_revision, rule_revision=rule_revision, commissioning=commissioning,
-                        region_revision=region_revision, wait_limit=None, deadline=deadline, answering=True)
+                        region_revision=region_revision, wait_limit=None, deadline=deadline, answering=True,
+                        arrived=arrived)
         except SettingsUnreadable:
             if commissioning is not None:
                 raise

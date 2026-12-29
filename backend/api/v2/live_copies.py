@@ -626,10 +626,14 @@ def _digests(root, pid):
             with original.open("rb") as stream:
                 digests.add(file_digest(stream, "sha256").hexdigest())
         if store.run_file(root) and not os.path.islink(root / "run.sqlite"):
-            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+            with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
                 if "digest" in {row[1] for row in db.execute("pragma table_info(snapshots)")}:
                     digests |= {value for value, in db.execute("select digest from snapshots where pid=?", (pid,)) if value}
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
+        from . import record_wait
+        if record_wait.busy(exc):
+            # The caller can hold both stores for publication. A partial set cannot prove a different photo.
+            raise
         logging.getLogger(__name__).exception("The bytes of a photo could not be read for a comparison")
     return digests
 
@@ -802,12 +806,14 @@ class StagedCopy:
     another file has in the pass folder is put into the review folder, and waits there as any pass does (``NAME_TAKEN``).
 
     ``opened``: the registered folder that ``output_fd`` belongs to; whoever has none says so. ``rests``: whoever answers ``verdict`` puts here what the
-    answer rests on (``inspection.watch_copy_label``). Both are asked right before the rename (``may_appear``)."""
+    answer rests on (``inspection.watch_copy_label``). Both are asked right before the rename (``may_appear``). ``why``: what held
+    the pass at the last answer. Where that is the drift watch the photo goes to a person, with its record
+    (``pass_recall.send_back``): the file is in the review folder and nothing would bring it back."""
 
     def __init__(self, project, db, root, pid, output_fd, *, opened, folder=None):
         self.project, self.db, self.root, self.pid, self.output_fd = project, db, root, pid, output_fd
         self.folder = folder if project is not None else None   # None: no list is kept (a copy that only sorts by class)
-        self.opened, self.rests = opened, None
+        self.opened, self.rests, self.why = opened, None, None
         self.publication = self.written = None
         self.stage = "." + uuid4().hex
         self.flushed = self.published = self.late = False
@@ -835,7 +841,9 @@ class StagedCopy:
         """The file appears in the folder of ``label``. ``verdict`` is the whole question of what may be handed out
         now, as the folder's label. It is asked once more inside a reservation of the run and the ledger, and the copy is
         planned in the same transaction. A decision stored before that gives another folder; one stored after it finds
-        the plan. False: the label has changed; the photo is sorted again next time."""
+        the plan. ``verdict(gate=)``: the last time, with the store of the drift watch held (``drift_gate.commit``). False: the label has changed; the photo is sorted again next time."""
+        from . import drift_gate, field_evidence, pass_recall
+
         passed = label == PASS
         assert self.flushed or not passed
         key = self.folder or identity(self.output_fd)
@@ -850,30 +858,34 @@ class StagedCopy:
             self.db.rollback()
             return False
         if self.folder is not None:
+            if self.why in field_evidence.DRIFT_REASONS:
+                pass_recall.send_back(self.project, self.db, self.root, self.pid, pass_recall.HOLD,
+                                      state=store.metadata(self.project)[0])
             plan(self.db, self.root.name, self.folder, [(self.pid, self.name, photo, self.label)], stage=self.stage,
                  registration=registration, output=output, inside={self.label: inside})
             self.db.execute(f"update main.snapshots set {','.join(f'{column}=?' for column in _RECEIPT)} where pid=?",
                             (self.label, self.name, self.stage, registration, output, inside, self.pid))
         self.db.commit()
-        if self.label == PASS and self.folder is not None:
-            # The plan had to be stored first. Now the question and the rename are one step (rule C5).
-            _begin(self.project, self.db, self.root)
-            if verdict() != label:
-                self.db.rollback()
+        with (drift_gate.commit(store.v2_dir(self.project)) if self.project is not None else nullcontext()) as gate:
+            if self.label == PASS and self.folder is not None:
+                # The plan had to be stored first. Now the question and the rename are one step (rule C5).
+                _begin(self.project, self.db, self.root)
+                if gate.shut(lambda held: verdict(gate=held) != label):
+                    self.db.rollback()
+                    return False
+            try:
+                in_time(key, self._appear, late=self.folder and (lambda: settle(self.project, retry=True, wait=0)))
+            except PassesChanged:
                 return False
-        try:
-            in_time(key, self._appear, late=self.folder and (lambda: settle(self.project, retry=True, wait=0)))
-        except PassesChanged:
-            return False
-        except FileNotFoundError:
-            if self.folder is None:
+            except FileNotFoundError:
+                if self.folder is None:
+                    raise
+                return False  # the record changed first and the staged copy was called off
+            except NoAnswer:
+                self.late = True
                 raise
-            return False  # the record changed first and the staged copy was called off
-        except NoAnswer:
-            self.late = True
-            raise
-        finally:
-            self.db.rollback()   # nothing was written since the plan
+            finally:
+                self.db.rollback()   # nothing was written since the plan
         self.published = True
         return True
 
@@ -1303,18 +1315,28 @@ def _rejected_since(body, stops):
         return False
 
 
-def _standing(project, db, root, state, run, pid, *, snapshot, asker=None):
+def _only_a_moment(body, why, stops):
+    """Nothing ends this pass but that the drift watch cannot answer for a moment (``pass_stops.Stops.momentary``)."""
+    try:
+        return stops.momentary(json.loads(body), why)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return False
+
+
+def _standing(project, db, root, state, run, pid, gate=None, *, snapshot, asker=None):
     """The same for one photo, where its inspection is there to be asked as well: a file goes into the pass folder, or
-    stays in it, only while the inspection and the ledger both say pass."""
+    stays in it, only while the inspection and the ledger both say pass. ``gate``: the open store of the drift watch at the
+    last check (``drift_gate.commit``)."""
     from . import inspection, pass_stops
 
-    now = verdict_now(project, db, state, run, pid, asker=asker, snapshot=snapshot)
+    now = verdict_now(project, db, state, run, pid, asker=asker, snapshot=snapshot,
+                      stops=pass_stops.Stops(project, state, db, gate) if gate is not None and state is not None else None)
     if now.label != PASS or root is None:
         return now
     if db.execute("select 1 from main.photos where id=? and result is not null", (pid,)).fetchone():
         spec = stored_values.run_spec(db)
         label = inspection.watch_copy_label(root, db, pid, -1, recipe=inspection.photo_recipe(db, spec, pid), project=project,
-                                            asker=asker, snapshot=snapshot)
+                                            asker=asker, gate=gate, snapshot=snapshot)
         if label == PASS:
             return now
         return replace(now, label=label if label in FOLDERS else REVIEW, why=pass_stops.UNREADABLE, depends=True)
@@ -1722,6 +1744,8 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
                 continue   # asked again when the check of the photo orientations has ended
             if copy["label"] == now.label == PASS and _key(copy) in open_findings:
                 passes.append(copy)   # found while the settings could not be read: it was a pass all along
+            if state is not None and _key(copy) not in listed and _only_a_moment(row[-1], now.why, stops):
+                continue   # the drift watch says nothing for a moment: what lies in the pass folder stays until it does
             if now.quiet and row[-2] == now.label and not again and not _rejected_since(row[-1], stops):
                 continue   # taken from the pass folder, and looked for since the project holds it
             if row[-3] == RELEASED and row[-2] == now.label and not again:
@@ -1851,7 +1875,7 @@ def _started(root, snapshot=None):
     if root.is_symlink() or not store.run_file(root):
         return None
     try:
-        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as db:
+        with closing(sqlite3.connect((root / "run.sqlite").resolve().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
             spec = stored_values.run_spec(db)
             made = (db.execute("select at from export_copies where snapshot=? limit 1", (snapshot,)).fetchone()
                     if snapshot and db.execute("select 1 from sqlite_master where name='export_copies'").fetchone() else None)
@@ -3957,19 +3981,27 @@ def _enter(project, db, root, row, known_pass, now):
     """The rename into the pass folder, like a first publication: that it is about to be made is on record before it, and
     the verdict is asked once more in the reservation that holds until it is done. Returns what the move answers, or what
     ``_record`` returns."""
+    from . import drift_gate
+
     _put(db, row, row["label"], now, entering=1)
     if root is None:
         db.commit()
         db.execute("begin immediate")
     else:
         _begin(project, db, root)
-    given = SimpleNamespace(rests=None)
-    now = _standing(project, db, root, _settings(project), row["run"], row["pid"], snapshot=row["snapshot"], asker=given)
-    enters = _enters(project)
-    if now.label != PASS or not enters:
-        _put(db, row, row["label"], now)
-        return enters
-    moved = _into_pass_folder(project, row, known_pass, given.rests)
+    given, asked = SimpleNamespace(rests=None), []
+    # What the drift watch says is asked while nothing can be written there, until the file is renamed.
+    with drift_gate.commit(store.v2_dir(project)) as gate:
+        gate.shut(lambda held: asked.append(_standing(
+            project, db, root, _settings(project), row["run"], row["pid"], held, snapshot=row["snapshot"], asker=given)))
+        if not asked:
+            _put(db, row, row["label"], now)
+            return False   # its store does not answer: the file waits for a later round
+        now, enters = asked[0], _enters(project)
+        if now.label != PASS or not enters:
+            _put(db, row, row["label"], now)
+            return enters
+        moved = _into_pass_folder(project, row, known_pass, given.rests)
     if moved[0] == ELSEWHERE:   # somebody moved it since the look
         return _stays_elsewhere(project, db, root, row, moved[2], now)
     if moved[0] == PENDING or moved[0] == FAILED and moved[1] not in (*_NOT_TRIED, NO_PROOF, NAMESAKE):
@@ -5603,10 +5635,12 @@ def retry_waiting(project):
     directory = store.v2_dir(project)
     if not (directory / decision_records.FILE).is_file():
         return 0
-    from . import pass_stops, second_check_raise
+    from . import drift_watch, pass_stops, second_check_raise
 
-    if pass_stops.settings_round(project):
-        _compare_at.pop(key, None)   # every pass file leaves the pass folder in this round, or can return to it
+    # Both are counted in every round. When one begins or ends, the files are compared in this round: they leave the pass
+    # folder, or can return to it.
+    if any([pass_stops.settings_round(project), drift_watch.silence_round(project)]):
+        _compare_at.pop(key, None)
     with decision_records.connection(directory) as db:
         if not (key in _starting or key in _unseen or key in _corrected or key in _unread_runs or second_check_raise.waits(project)
                 or db.execute("""select 1 from mes.live_copy_returns

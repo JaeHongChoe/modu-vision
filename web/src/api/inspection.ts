@@ -115,6 +115,7 @@ export interface InspectionRun {
   folder: string | null;
   /** 이 검사를 시작한 입력 폴더 등록에 딸린 복사 폴더의 지금 이름. 서버가 등록 번호로 찾으며, 알 수 없으면 null */
   ownOutput?: string | null;
+  ownOutputMark?: string | null;
   /** 올린 사진 수. 폴더 검사는 null */
   uploadedCount: number | null;
   /** 확정·되돌리기를 보낼 때 함께 보낸다. 검사 기준이 바뀌면 달라진다. */
@@ -245,7 +246,7 @@ export interface InspectionRow extends AnomalyThresholds {
   passCriterion?: PassCriterion;
   id: number;
   name: string;
-  /** 기계 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
+  /** 자동 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
   verdict: InspectionVerdict | null;
   prediction?: string;
   confidence?: number | null;
@@ -259,7 +260,11 @@ export interface InspectionRow extends AnomalyThresholds {
   reasonMessage?: string | null;
   /** 모델이 양품으로 본 사진을 재검으로 보낸 까닭이 모델에 있을 때: 합격 기준을 정하지 못하는 모델이라 근거가 쌓여도 열리지 않는다 */
   passHoldReason?:
-    'trained_from_nothing' | 'model_without_pass_cutoff' | 'more_than_two_labels' | null;
+    | 'trained_from_nothing'
+    | 'model_without_pass_cutoff'
+    | 'more_than_two_labels'
+    | 'no_training_pass_cutoff'
+    | null;
   /**
    * 서버가 매긴 불량 가능성 (분류: 양품 예측이면 1 − 확신도, 불량 예측이면 확신도, 이상 영역: 점수).
    * null은 점수가 없어 사람이 꼭 봐야 하는 사진(처리 오류 등), 없음(undefined)은 이전 서버다.
@@ -311,6 +316,16 @@ export interface InspectionRow extends AnomalyThresholds {
   rejectIsOwn?: boolean;
   /** 답한 뒤의 변경으로 합격이 재검이 된 까닭. 없으면 없다. */
   handoutStop?: { code: string; message: string } | null;
+  /** 이 사진의 합격을 막는 같은 사진의 다른 기록. 첫 의견을 가린 채 답할 사람에게는 보내지 않는다. */
+  rejectElsewhere?: {
+    run?: string | null;
+    runDisplayName?: string | null;
+    photoId?: number | null;
+    lineDecisionId?: string | null;
+    photoName?: string | null;
+    /** 불합격 하나가 아니라 사람들의 판정이 서로 다르다 */
+    disputed?: boolean;
+  } | null;
   /** 지금은 재검인 합격이 판정 당시에 받은 판정(OK). verdict와 decision은 지금의 판정(REVIEW)이다. */
   recordedVerdict?: string | null;
   /**

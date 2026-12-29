@@ -36,7 +36,15 @@ export interface ConfirmToken {
   photo: string;
   /** 입력을 시작한 순간까지 사진이 보인 시간 (ms) */
   visibleMs: number;
+  /**
+   * 한 번 더 확인하는 합격을 기록할 수 있는 누름인가: Enter 키와 단추의 누름. 합격·동의의 글자 키는 아니다. 박자를
+   * 타고 같은 키를 두 번 누른 것은 다시 본 것이 아니다.
+   */
+  confirms: boolean;
 }
+
+/** 단추를 누르는 키. 글자 키와 달리 한 번 더 확인하는 합격을 기록한다. */
+const PRESSES_BUTTON = /^(Enter|NumpadEnter|Space| )$/;
 
 /** 입력을 받지 않은 이유. 화면은 'early'와 'part'만 안내한다(나머지는 조용히 버린다). */
 export type Refusal = 'hidden' | 'part' | 'early' | 'repeat' | 'held' | 'moved';
@@ -179,13 +187,13 @@ export class ConfirmGate {
     return this.shown?.photo ?? null;
   }
 
-  private admit(photo: string, { reject }: Press): Gate {
+  private admit(photo: string, { reject }: Press, confirms: boolean): Gate {
     if (!this.shown || this.shown.photo !== photo) return { ok: false, reason: 'hidden' };
     const seen = reject ? this.shown : this.full;
     if (!seen) return { ok: false, reason: 'part' };
     const visibleMs = Math.max(0, Math.floor(this.now() - seen.since));
     if (visibleMs < this.dwell) return { ok: false, reason: 'early' };
-    const token = { photo, visibleMs };
+    const token = { photo, visibleMs, confirms };
     this.inputs.set(token, seen);
     return { ok: true, token };
   }
@@ -199,7 +207,7 @@ export class ConfirmGate {
     const busy = this.held.size > 0;
     this.held.add(code);
     if (busy) return { ok: false, reason: 'held' };
-    return this.admit(photo, kind);
+    return this.admit(photo, kind, PRESSES_BUTTON.test(code));
   }
 
   /** 키를 뗐다. */
@@ -215,7 +223,7 @@ export class ConfirmGate {
   /** 마우스·터치로 확정 단추를 누르기 시작했다. 확정 키를 누르고 있으면 받지 않는다. */
   point(photo: string, kind: Press = {}): Gate {
     if (this.held.size > 0) return { ok: false, reason: 'held' };
-    return this.admit(photo, kind);
+    return this.admit(photo, kind, true);
   }
 
   /** 받은 입력을 적용하기 직전: 그사이 사진이 바뀌었거나, 합격인데 사진의 일부가 가려졌으면 버린다. */

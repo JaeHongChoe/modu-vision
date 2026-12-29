@@ -118,7 +118,7 @@ test.describe('한 장씩 확인', () => {
   test('확정한 사진은 꺼진 단추와 누가·언제를 보이고, Ctrl+Z로도 되돌린다', async ({ page }) => {
     await startReview(page);
     await confirmKey(page, 'p');
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(page.locator('.review-last')).toContainText('합격으로 확정해');
     // 확정한 사진으로 돌아가면 단추는 숨지 않고 꺼진다
     // (확정한 재검은 목록 뒤쪽으로 옮겨 가므로 확정 문장이 나올 때까지 넘긴다)
@@ -171,9 +171,9 @@ test.describe('한 장씩 확인', () => {
     const decided = page.locator('table.run-table tbody tr', { hasText: '불합격으로 확정 ·' });
     await expect(decided).toHaveCount(1);
     await expect(decided).toContainText(no);
-    // 판정 칸은 사람의 확정이고, 기계 판정은 상태 칸에 따로 있다
+    // 판정 칸은 사람의 확정이고, 자동 판정은 상태 칸에 따로 있다
     await expect(decided.locator('td').nth(2)).toHaveText('불합격');
-    await expect(decided).toContainText('기계 판정 재검');
+    await expect(decided).toContainText('자동 판정 재검');
     // 확정한 사진을 다시 열면 저장 표시가 분명하다
     await decided.getByRole('button').click();
     await expect(review.locator('.saved-mark')).toHaveText('저장됨');

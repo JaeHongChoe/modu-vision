@@ -760,7 +760,7 @@ def test_a_server_that_has_stopped_leaves_no_loop_opening_project_stores(tmp_pat
     monkeypatch.setattr(sqlite3, "connect", tracked)
     time.sleep(1.5)
     assert opened == []
-    loops = {"InspectionWebhook", "AlertMail", "DecisionFollowUp", "InspectionCopyRetention"}
+    loops = {"InspectionWebhook", "AlertMail", "DecisionFollowUp", "InspectionCopyRetention", "DriftWatch"}
     assert not [thread.name for thread in mine if thread.is_alive() and thread.name in loops]
 
 
@@ -1158,14 +1158,15 @@ def test_one_routine_rebuilds_every_derived_store_and_each_matches_a_recount_fro
     carried._built.clear()  # the service starts: the same routine as after an upgrade and at every start
     carried.ensure(project)
     assert stored_derivatives(project) == recounted_from_history(project) == history
-    totals = trends(api, base)
-    assert (totals["total"], totals["passed"], totals["failed"], totals["pending"]) == history["totals"]
-    shown = ledger(api, base)
+    totals, shown = trends(api, base), ledger(api, base)
     # A pass that may not leave now is listed as a re-check; the word the history gives stands beside it.
     assert {key: shown[key].get("recordedVerdict") or shown[key]["verdict"] for key in history["records"]} == {
         key: record[0] for key, record in history["records"].items()}
     held = {key: shown[key]["reasons"] for key in history["records"] if shown[key].get("recordedVerdict")}
     assert held == {run_id(copies[0]) + "-1": ["conflicting_decisions"]}   # confirmed while the original rejects it
+    total, given, failed, pending = history["totals"]   # the sums count that pass as the list shows it
+    assert (totals["total"], totals["passed"], totals["failed"], totals["pending"]) == (
+        total, given - len(held), failed, pending + len(held))
 
 
 def test_a_start_reads_again_only_the_inspections_whose_mark_the_ledger_does_not_follow(server, monkeypatch):  # noqa: F811

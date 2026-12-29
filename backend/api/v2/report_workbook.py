@@ -54,6 +54,8 @@ def long_number(value):
 
 
 def widths(table):
+    from .report_tables import CRITERION_REASON
+
     if table.columns == ("항목", "내용"):
         return [39, 64]
     # Size from an initial sample only. Outliers and later rows wrap within the same print width.
@@ -61,7 +63,7 @@ def widths(table):
     sizes = []
     for i, title in enumerate(table.columns):
         content = max((text_width(row[i]) for row in sample if row[i] is not None), default=0)
-        cap = 36 if title in ("사진", "이전 검사 ID", "영역 식별자", "자동 합격 예외 사유") else 24
+        cap = 36 if title in ("사진", "이전 검사 ID", "영역 식별자", CRITERION_REASON) else 24
         # Such numbers can begin after the sample, and a number does not wrap: a narrow column shows #### for it.
         room = 18 if any(long_number(row[i]) for row in table.rows) else 10
         sizes.append(max(room, text_width(title) + 4, min(cap, content + 5)))

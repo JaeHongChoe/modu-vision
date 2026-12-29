@@ -67,6 +67,8 @@ test('업무용 프로젝트가 없는 관리자는 첫 모델부터 안내받�
   await login(page);
   const guide = page.getByRole('region', { name: /^처음 오셨습니다 · 관리자 안내/ });
   const lines = guide.getByRole('listitem');
+  await expect(lines).toHaveCount(0);
+  await guide.locator('summary').click();
   await expect(lines).toHaveCount(3);
   await expect(lines.first()).toContainText('첫 모델을 만듭니다');
   await expect(lines.last()).toContainText('팀이 쓰기 전에');
@@ -102,9 +104,10 @@ test('업무용 프로젝트가 없는 관리자는 첫 모델부터 안내받�
   await main.getByRole('button', { name: '프로젝트 만들기' }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+\/data$/);
   await page.goto('/');
+  await guide.locator('summary').click();
   await expect(lines.first()).toContainText('사용자 관리에서 계정을 만들고');
   await expect(lines.last()).toContainText('예약 백업');
-  await expect(guide.getByRole('link', { name: '사용자 관리 열기' })).toHaveClass(/primary/);
+  await expect(guide.getByRole('link', { name: '사용자 관리 열기' })).toBeVisible();
   if (out) await page.screenshot({ path: `${out}/6-admin-project-1366-light.png` });
 });
 

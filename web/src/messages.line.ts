@@ -344,11 +344,11 @@ export const line = {
   },
   watch: {
     title: '실시간 검사',
-    eyebrow: (name: string) => `운영 · ${name}`,
+    eyebrow: (name: string) => `${name} · 운영 · 검사`,
     lead: '서버에 등록된 입력 폴더를 계속 지켜보며 새 사진을 판정합니다. 자동 합격 여부는 사진을 판정할 때마다 다시 확인합니다.',
     transition:
       '감시 중 운영 모델을 바꾸면 이미 접수한 사진은 이전 모델로 처리합니다. 이후에 접수하는 사진부터 새 모델을 적용하고 변경 기록을 남깁니다.',
-    back: '← 검사 목록',
+    back: '검사 목록',
     toResult: '결과 화면으로',
     stepFolder: '지켜볼 폴더',
     folderLabel: '서버에 등록된 입력 폴더',

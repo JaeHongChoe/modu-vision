@@ -89,7 +89,6 @@ test('삭제·두 사람 확인·모델 지정 뒤에도 운영 현황과 운영
   for (let n = 1; n < 6 && (await countsOf(start.id)).hold!.held < 6; n++)
     start = await inspected(4100 + n * 1000);
   const { id, first, run, policyRevision, review } = start;
-  const project = '/projects/' + id;
   const counts = () => countsOf(id);
   expect(review).toHaveLength(6);
   // 사람이 모두 확정한다: 한 장은 불합격, 나머지는 한 사람의 합격
@@ -132,7 +131,7 @@ test('삭제·두 사람 확인·모델 지정 뒤에도 운영 현황과 운영
   await test.step('두 사람 확인을 켠 뒤: 기다리는 합격을 세고, 운영 현황은 원인을 말한다', async () => {
     // 뒤에 다른 사진에서 불량을 확인했다. 앞선 합격이 기다리는 동안 현장 근거로 세지 못한다.
     await fixture('open_gate_fixture', id, first, '--catches', '1');
-    await api(project + '/review/settings', { secondCheckPercent: 100 }, 'PUT');
+    await fixture('second_check_fixture', id, '100');
     const after = await counts();
     expect(after.totals).toMatchObject({ passed: 0, pending: 5 });
     expect([after.deletedPending, after.openDeletedReviews]).toEqual([5, 5]);

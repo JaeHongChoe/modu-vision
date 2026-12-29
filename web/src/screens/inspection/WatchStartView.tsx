@@ -14,9 +14,9 @@ import {
   type ArrivalMode,
   type Project,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
+import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { WarningBox } from '../../components/Warning';
 import { formatRunName } from '../../domain/format';
@@ -133,13 +133,12 @@ export function WatchStartView({ project }: { project: Project }) {
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={back}>{L.watch.back}</LinkButton>
-        <p className="eyebrow field-control">{L.watch.eyebrow(project.name)}</p>
-        <PageHeading>{L.watch.title}</PageHeading>
-        {hasModel && !model.blocked && (
-          <p className="lead">{sorting ? O.sorting.live : L.watch.lead}</p>
-        )}
+      <PageHead
+        back={{ onClick: back, label: L.watch.back }}
+        above={L.watch.eyebrow(project.name)}
+        title={L.watch.title}
+        lead={hasModel && !model.blocked && (sorting ? O.sorting.live : L.watch.lead)}
+      >
         {hasModel && designated && model.name && !model.choice.trial && (
           <div className="small">
             <strong>{I.currentInspectionModel(model.name, false)}</strong>
@@ -156,7 +155,7 @@ export function WatchStartView({ project }: { project: Project }) {
         {hasModel && !gatePending && !operatingStopped(project) && (
           <ModelGateLine gate={gate} criterion={criterion} sorting={sorting} />
         )}
-      </div>
+      </PageHead>
 
       {model.blocked ? (
         <ModelInputHold project={project} />
@@ -376,7 +375,7 @@ export function WatchStartView({ project }: { project: Project }) {
               )}
             </Card>
           </fieldset>
-          {start.isError && (
+          {start.isError && error?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
@@ -404,6 +403,12 @@ export function WatchStartView({ project }: { project: Project }) {
 
           <div className="footbar sticky start-bar">
             <div>
+              {start.checking && <p role="status">{start.checking}</p>}
+              {error?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {error.message}
+                </p>
+              )}
               {watchBlock ? (
                 <p className="small" role="status">
                   {watchBlock}

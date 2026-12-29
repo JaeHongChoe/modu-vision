@@ -2,13 +2,14 @@ import { Link } from 'react-router-dom';
 import { onlineManager } from '@tanstack/react-query';
 import { disconnected, newerVerdict, Unsaved } from './unsaved';
 import { UnsavedNotice } from './UnsavedNotice';
+import { useAnswerSeen } from '../access/unsavedAnswers';
 import { readError } from '../../messages.sfRun';
 import { storageWarning } from '../../api/errors';
 import { CurrentSecondCheck } from './SecondCheckNotice';
 import { ReviewClaim } from './ReviewClaim';
 import { ReviewedRegion } from './InspectionRegionNotice';
 import { RegionLegend, RegionOutline } from './RegionOutline';
-import { usePersonName } from '../TeamSession';
+import { useAccount, usePersonName } from '../TeamSession';
 import { CheckIcon, SortIcon } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
@@ -61,6 +62,7 @@ import { operation as O } from '../../messages.operation';
 import { Pill } from '../../components/Tag';
 import { useDismissibleToast } from '../../components/Toast';
 import { Readings } from '../reading/Readings';
+import { actsHere, RejectElsewhere } from './HeldElsewhere';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import {
@@ -92,7 +94,7 @@ import { LastSettlement, SettlePanel } from './SettlePanel';
 import { common, inspection as M, photoPreparation } from '../../messages';
 import { scorePercentText } from '../../domain/thresholdText';
 import { formatStampSeconds, formatTimeOfDay } from '../../domain/format';
-import { reviewFlow as RF } from '../../messages.review';
+import { heldPass, reviewFlow as RF } from '../../messages.review';
 import { carryNotice, reviewKeys as RK, watchHistory } from '../../messages.inspect';
 import { currentLast, latestRow, settlementSides, useDecisions } from './useDecisions';
 import { rejectsClosing, rejectsLeft, reviewClosing, reviewTally } from './reviewTally';
@@ -692,6 +694,14 @@ export function ReviewMode({
   }, [confirmGate.open, confirmGate.refused]);
   const takes = confirmGate.takes;
   /** 되돌리기 단추를 눌렀다 (Z는 undoOrDispute를 바로 부른다) */
+  // 두 사람 확인에서 저장하지 못한 답의 사진이면, 지금 상태를 본 것으로 오늘의 안내에서 뺀다.
+  const account = useAccount();
+  useAnswerSeen(
+    row
+      ? { who: account?.username ?? '', projectId: project.id, run: run.id, photo: row.id }
+      : null,
+    confirmGate.rejectOpen,
+  );
   const pressUndo = (target: InspectionRow) => {
     if (takes(undoAct(target))) undoOrDispute(target);
   };
@@ -746,12 +756,20 @@ export function ReviewMode({
     [sight.smallest, covered, painted, clearPaint],
   );
   const disarm = useCallback(() => setArmed(null), []);
+  /** 물은 합격에 Enter를 눌렀다 */
+  const confirmArmed = useRef<(e: KeyboardEvent) => void>(() => undefined);
   const {
     press: pressPass,
     record: readSeen,
     notice: passNotice,
     ready: noticeRead,
-  } = useSeenPass(seenFrom, armed !== null && armed === row?.id, disarm, undoing);
+  } = useSeenPass(
+    seenFrom,
+    armed !== null && armed === row?.id,
+    disarm,
+    undoing,
+    (e) => void confirmArmed.current(e),
+  );
   const passReady = pendingPass && noticeRead;
   const countKeys = rowPending && !unavailable ? Math.min(9, choices.length) : 0;
   const digitKeys = countKeys === 0 ? null : countKeys === 1 ? '1' : `1–${countKeys}`;
@@ -804,13 +822,15 @@ export function ReviewMode({
       if (!imageReady || !row || !rowPending || undoing || processFailed) return;
       // 누른 순간의 사진과 지금 적용할 사진이 다르면(그사이 사진이 바뀌었으면) 버린다.
       if (token.photo !== rowKey || !confirmGate.gate.stillShown(token)) return;
-      // 불량 쪽 사진과 다 보지 않은 사진의 합격은 두 번째 누름에서만 기록한다. 다른 확정은 대기 중인 합격을 지운다.
-      const pressed = pressPass(!sorting && choice.decision === 'OK', confirmPass);
+      if (choice.decision === 'OK' && !passReady) return;
+      // 불량 쪽 사진과 다 보지 않은 사진의 합격은 안내를 본 뒤의 Enter나 단추로만 기록한다. 다른 확정은 대기 중인
+      // 합격을 지운다.
+      const pressed = pressPass(!sorting && choice.decision === 'OK', confirmPass, token);
+      if (pressed.ignored) return;
       if (pressed.ask) {
         setArmed(row.id);
         return;
       }
-      if (choice.decision === 'OK' && !passReady) return;
       setArmed(null);
       acted(sorting ? kindAct(choice.decision) : choice.decision);
       record(row, choice, token.visibleMs, pressed.seen);
@@ -838,6 +858,10 @@ export function ReviewMode({
   );
 
   const press = confirmGate.press;
+  confirmArmed.current = (e) => {
+    const token = choices[0] && rowKey !== null ? press(e, rowKey) : null;
+    if (token) decide(choices[0]!, token);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -1286,6 +1310,13 @@ export function ReviewMode({
                 <Suspicion score={rank(row)} />
               )}
             </div>
+            {/* 무엇이 합격을 막고 있는지는 낮은 창에서도 여는 때 보이도록 판정 바로 아래에 둔다. */}
+            <RejectElsewhere projectId={project.id} row={row} />
+            {!check && !sorting && !run.trial && actsHere(row) && (
+              <p className="small" role="note">
+                {heldPass.actsHere}
+              </p>
+            )}
             {marks.controls}
             {imageReady && view?.region && (
               <RegionLegend region={view.region} on={regionOn} onChange={setRegionOn} />

@@ -201,6 +201,9 @@
 .drift-next p {
   margin: 0 0 var(--s-2);
 }
+.drift-next > * + * {
+  margin-top: var(--s-3);
+}
 .drift-release {
   max-width: 560px;
   padding: var(--s-4);

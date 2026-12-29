@@ -39,7 +39,7 @@ def site(tmp_path):
     root = tmp_path / "checkout"
     deploy = root / "deploy"
     deploy.mkdir(parents=True)
-    for name in ("install", "install-lock", "install-service", "self-signed-cert", "check-other-installation", "run",
+    for name in ("install", "install-lock", "data-names", "install-service", "self-signed-cert", "check-other-installation", "run",
                  "modu-team.service", "modu-team-backup.service", "modu-team-backup.timer"):
         shutil.copy2(ROOT / "deploy" / name, deploy / name)
     for name in ("check-installation", "install-runtime", "install-optional", "teamctl"):

@@ -63,6 +63,7 @@ import { NextTrainingButton } from '../../components/NextTrainingButton';
 import { useNarrow } from '../../useNarrow';
 import { ConfirmDialog, Drawer } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
+import { collectDropped } from '../../components/files';
 import { FolderIcon, LockIcon } from '../../components/icons';
 import { PhotoLightbox, type LightboxAction, type PressedBy } from '../../components/PhotoLightbox';
 import { PhotoThumb } from '../../components/PhotoThumb';
@@ -160,7 +161,7 @@ interface BoardProps {
   base?: ClassificationDataset | undefined;
   uploading: boolean;
   /** 폴더 고르기 창을 열어 올린다 (이름표를 주면 그 이름표로) */
-  onImport: (files: File[]) => void;
+  onImport: (files: File[], labelId?: string) => void;
   onReadError: () => void;
   onPick: (labelId?: string) => void;
 }
@@ -1249,7 +1250,7 @@ export function ClassificationBoard({
                 id={`bin-${key}`}
                 aria-label={M.binAria(name, binTotal)}
                 onDragOver={(e) => {
-                  if (!dragIds.current) return;
+                  if (!dragIds.current && !(label && e.dataTransfer.types.includes('Files'))) return;
                   e.preventDefault();
                   setOverBin(key);
                 }}
@@ -1258,6 +1259,16 @@ export function ClassificationBoard({
                 }}
                 onDrop={(e) => {
                   const dragged = dragIds.current;
+                  if (!dragged && label && e.dataTransfer.types.includes('Files')) {
+                    e.preventDefault();
+                    setOverBin(null);
+                    if (!busy)
+                      void collectDropped(e.dataTransfer).then(
+                        (files) => onImport(files, label.id),
+                        onReadError,
+                      );
+                    return;
+                  }
                   if (!dragged) return;
                   e.preventDefault();
                   dragIds.current = null;

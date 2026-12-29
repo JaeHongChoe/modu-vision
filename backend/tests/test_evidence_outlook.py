@@ -720,8 +720,6 @@ def test_the_design_never_advises_to_confirm_folder_defects_for_automatic_pass()
     assert "폴더 검사와 실시간 검사의" not in text
 
 
-@pytest.mark.xfail(strict=True, reason="routing_forecast.forecast shows the validation defects of a model without a pass "
-                                       "line as confirmed field evidence (design-recheck-guidance-2026-12-22.md, G4)")
 def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch):
     applied = {"automaticPassSuspended": True}
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, [], False))
@@ -816,7 +814,7 @@ def test_no_candidate_is_a_yield_of_zero_with_a_range():
 @pytest.mark.parametrize("stored,percent,passed", ((0, 5, 38), (1, 100, 0), (20, 100, 0), (100, 100, 0), ("?", 100, 0)))
 def test_no_part_is_a_first_pass_while_every_pass_needs_a_second_person(stored, percent, passed):
     """C3: the check is off or covers every pass. An earlier version's share is read as every pass."""
-    controls = field_evidence.current_controls(config(), dict(fieldAuditPercent=5, secondCheckPercent=stored))
+    controls = field_evidence.current_controls(config(), dict(fieldAuditPercent=5, secondCheckPercent=stored), stream="run")
     assert controls["percent"] == percent
     result = outlook.first_pass_yield(gate_with(fieldConfig=controls), opened(test_photos((40, 55, 5)), percent), WAITS)
     assert result.passed == passed and (result.ofAll.high == 0) == (result.ofGood.high == 0) == (passed == 0)

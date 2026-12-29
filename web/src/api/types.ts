@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
 import type { EvaluationSheetsApi } from './evaluationSheets';
@@ -362,7 +363,7 @@ export interface DetectionDataset {
    * 나머지는 배경에서 받는다. fresh는 이번에 받은 앞쪽 사진 수이고 그 뒤는 직전에 받아 둔 사진이다(다시 읽는 동안
    * 목록이 줄었다 늘지 않게). total은 서버가 센 전체 사진 수.
    */
-  more?: { cursor: string; total: number; fresh: number };
+  more?: PhotoProgress;
 }
 
 /** 영역 분할: 사진마다 결함 영역을 칠한 마스크가 있다. 마스크 좌표는 원본 픽셀이다. */
@@ -380,7 +381,19 @@ export interface SegmentationDataset {
    * 나머지는 배경에서 받는다. fresh는 이번에 받은 앞쪽 사진 수이고 그 뒤는 직전에 받아 둔 사진이다(다시 읽는 동안
    * 목록이 줄었다 늘지 않게). total은 서버가 센 전체 사진 수.
    */
-  more?: { cursor: string; total: number; fresh: number };
+  more?: PhotoProgress;
+}
+
+export interface PhotoProgress {
+  cursor: string;
+  total: number;
+  fresh: number;
+  /** 번호로 먼저 받은 사진의 전체 목록 번호 (1부터). */
+  ahead?: Record<string, number>;
+  /** 사진 수가 바뀌어 다시 찾을 사진의 마지막 번호. 수신 장수에는 넣지 않는다. */
+  previous?: Record<string, number>;
+  /** 삭제된 기준 사진을 빼고 뒤쪽 목록까지 이미 합쳤다. */
+  restarted?: boolean;
 }
 
 export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDataset) & {
@@ -389,6 +402,9 @@ export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDa
 
 /** 검출·분할 사진 한 쪽과 그다음 쪽의 커서 (마지막 쪽이면 null) */
 export interface DatasetPage {
+  /** 이어 받던 기준 사진이 삭제되어 서버 첫 쪽부터 다시 읽었다. */
+  restarted?: boolean;
+  total?: number;
   dataset: DetectionDataset | SegmentationDataset;
   next: string | null;
 }
@@ -400,7 +416,11 @@ export interface DeleteProjectResult {
   models: number;
 }
 
+/** 확인된 묶음의 저장 경로. 응답을 놓친 묶음은 전송 없이 접수 내역만 다시 읽는다. */
+export type ImportReceipt = string[] | (() => Promise<string[] | null>);
+
 export interface ImportInput {
+  onReceipt?: (batch: number, receipt: ImportReceipt) => void;
   expectedNormalLabel?: string;
   /** 이름표는 별도 미리보기에서 처리한다. 사진 올리기가 JSON을 자동으로 확인하지 않는다. */
   photosOnly?: boolean;
@@ -789,6 +809,7 @@ export interface Results {
   /** 검출: 믿을 수 있는 것·믿기 어려운 것·다음 할 일 하나 (domain/denseReading.ts) */
   dense?: DenseReading;
   detection?: {
+    totalPhotos?: number;
     split?: 'val' | 'test';
     currentLabels?: boolean;
     sortingSummary?: string;
@@ -1007,6 +1028,7 @@ export interface EvaluationApi {
     modelId: string,
     onWait?: (stage: EvaluationStage) => void,
     expectedRegionRevision?: number,
+    key?: string,
   ): Promise<Reevaluation>;
 }
 
@@ -1095,7 +1117,7 @@ export interface Api {
     first: (projects: ProjectSummary[]) => void;
   }): Promise<ProjectSummary[]>;
   getSampleInfo(): Promise<SampleInfo>;
-  createProject(input: CreateProjectInput): Promise<Project>;
+  createProject(input: CreateProjectInput, key?: string): Promise<Project>;
   createSampleProject(): Promise<Project>;
   getProject(id: string): Promise<Project>;
   /** 서버가 이 프로젝트를 찾는가. 파일을 잠시 읽지 못하는 프로젝트도 false일 수 있어, 한 번의 false로 지워졌다고 보지 않는다. */
@@ -1129,7 +1151,7 @@ export interface Api {
   /**
    * 검출·분할 사진의 다음 쪽 (getDataset이 more를 준 경우에만). 돌려준 dataset에는 그 쪽의 사진만 있다.
    */
-  getDatasetMore?(projectId: string, cursor: string): Promise<DatasetPage>;
+  getDatasetMore?(projectId: string, cursor: string, limit?: number): Promise<DatasetPage>;
   /** 실패하면 ApiError('import-failed', …, details) */
   importPhotos(projectId: string, input: ImportInput): Promise<ImportResult>;
   /**
@@ -1172,7 +1194,7 @@ export interface Api {
   getTrainingPlan(projectId: string, speed: Speed): Promise<TrainingPlan>;
   /** 사람이 시작한 학습의 기록 (최근 것부터). 서버가 주지 않으면 없다 */
   getTrainingHistory?(projectId: string, limit?: number, before?: string): Promise<TrainingRun[]>;
-  startTraining(projectId: string, options: TrainingOptions): Promise<TrainingJob>;
+  startTraining(projectId: string, options: TrainingOptions, key?: string): Promise<TrainingJob>;
   getTrainingJob(jobId: string): Promise<TrainingJob>;
   watchTrainingJob(
     jobId: string,
@@ -1338,6 +1360,7 @@ export interface Api {
     projectId: string,
     source: InspectionSource,
     expected?: InspectionChoice,
+    act?: Press,
   ): Promise<InspectionRun>;
   listInspections(
     projectId: string,
@@ -1384,7 +1407,7 @@ export interface Api {
     reason: string,
     guard: DecisionGuard,
   ): Promise<InspectionRow>;
-  /** 기록한 확정을 되돌린다 (기계 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
+  /** 기록한 확정을 되돌린다 (자동 판정은 재검으로 돌아간다). 되돌리기도 감사 기록이다. */
   undoInspection(
     projectId: string,
     runId: string,

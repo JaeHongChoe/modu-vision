@@ -62,8 +62,8 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     expect(await thumbs.count()).toBeGreaterThan(3);
     // 시작 화면의 검사 기록에도 출처와 시각이 있다
     await page
-      .getByRole('link', { name: '← 검사 목록' })
-      .or(page.getByRole('button', { name: '← 검사 목록' }))
+      .getByRole('link', { name: '검사 목록', exact: true })
+      .or(page.getByRole('button', { name: '검사 목록', exact: true }))
       .click();
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
   });
@@ -100,7 +100,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     );
     await expect(review.locator('.review-opinion')).toContainText('불량');
     // 확정한 사용자가 목록에 남고, 확정한 사진을 열면 되돌릴 수 있다
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(
       page.getByRole('status').filter({ hasText: /합격으로 확정해 서버에 기록했습니다/ }),
     ).toBeVisible();

@@ -197,9 +197,11 @@ test('영역 분할: 박스를 영역으로 바꾼 초안이 결함 모양을 �
   await expect(status).toContainText('Esc로 끝냅니다.');
   await expect(bar(page).getByText('이 사진에는 초안이 없습니다.')).toBeVisible();
   await expect(bar(page).getByRole('button', { name: /박스를 영역으로/ })).toBeEnabled();
-  await page.route('**/label-drafts/convert', (route) => route.abort(), { times: 1 });
+  await page.route('**/label-drafts/convert', (route) => route.abort(), { times: 4 });
   await draw();
-  await expect(status).toContainText('영역 초안을 만들었는지 확인할 수 없습니다.');
+  await expect(status).toContainText('영역 초안을 만들었는지 확인할 수 없습니다.', {
+    timeout: 30000,
+  });
   await expect(status).not.toContainText('영역으로 바꿀 박스를 그리십시오.');
   await expect(status).toContainText('Esc로 끝냅니다.');
   await page.keyboard.press('Escape');

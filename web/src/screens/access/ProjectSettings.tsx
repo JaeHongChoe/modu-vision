@@ -1,3 +1,4 @@
+import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
@@ -41,6 +42,7 @@ import {
   CLAIM_MINUTES,
   expectedClaim,
   forgetVerdicts,
+  type Disagreement,
   type Member,
   type ProjectAccessApi,
   type QueueItem,
@@ -57,8 +59,8 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
-import { LoadingBlock, ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { PageHead } from '../../components/PageHeading';
+import { LoadingBlock, PageState, ErrorBlock, RetryNotice } from '../../components/StateMessage';
 import { lineReview as LR } from '../../messages.review';
 import { formatDateTime, formatTimeOfDay, formatShortId } from '../../domain/format';
 import {
@@ -100,7 +102,14 @@ export function ProjectSettings() {
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
   const backTo = from && from.startsWith(`/p/${id}/`) ? from : null;
-  const ready = manage && (location.hash === '#pass-targets' || !!members.data);
+  // 로그인 없이 쓰는 설치의 두 사람 확인은 설정을 읽은 뒤에 연다. 먼저 옮기면 늦게 나온 내용이 단추를 화면 밖으로 민다.
+  const alone = useQuery({
+    queryKey: ['access', id, 'second-check'],
+    queryFn: () => api!.checkSettings!(id),
+    enabled: !team && manage && !!api?.checkSettings && location.hash === '#second-check',
+  });
+  const ready =
+    manage && (location.hash === '#pass-targets' || (team ? !!members.data : !alone.isPending));
   useEffect(() => {
     if (
       !ready ||
@@ -114,6 +123,18 @@ export function ProjectSettings() {
     if (fold) fold.open = true;
     card?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: 'start' });
+    const page = card?.closest('.screen');
+    if (location.hash !== '#second-check' || !card || !page) return;
+    // 위의 칸이 늦게 나와 이 자리를 밀어내면 다시 맞춘다. 사람이 움직이기 시작하면 멈춘다.
+    const watch = new ResizeObserver(() => card.scrollIntoView({ block: 'start' }));
+    const stop = () => watch.disconnect();
+    const acts = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+    watch.observe(page);
+    for (const act of acts) window.addEventListener(act, stop, { once: true, passive: true });
+    return () => {
+      stop();
+      for (const act of acts) window.removeEventListener(act, stop);
+    };
   }, [ready, location.hash, location.key]);
 
   // 자신의 역할을 낮추면 이 화면이 닫힌다. 무엇이 저장됐는지는 닫힌 화면에서도 알린다.
@@ -121,27 +142,29 @@ export function ProjectSettings() {
   const ownResult = own.id === id && own.message && <OwnRoleResult message={own.message} />;
 
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={backTo ?? '/'}>
-        {backTo ? M.backToResult : M.back}
-      </Link>
-      <p className="eyebrow">{project.data?.name}</p>
-      <PageHeading>{M.title}</PageHeading>
-      {manage && <p className="lead">{team ? M.teamLead : M.singleLead}</p>}
-    </div>
+    <PageHead
+      back={{ to: backTo ?? '/', label: backTo ? M.backToResult : M.back }}
+      above={project.data?.name}
+      title={M.title}
+      lead={manage && (team ? M.teamLead : M.singleLead)}
+    />
   );
-  if (project.isPending) return <LoadingBlock />;
+  if (project.isPending) return <PageState title={M.title} />;
   if (project.error && !retainedProject(project))
     return (
       <>
         {ownResult}
-        <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />
+        <PageState
+          title={M.title}
+          error={project.error.message}
+          onRetry={() => void project.refetch()}
+        />
       </>
     );
-  if (!project.data) return <LoadingBlock />;
+  if (!project.data) return <PageState title={M.title} />;
   if (!manage)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         {ownResult}
         <Card pad className="notice" role="alert">
@@ -159,7 +182,7 @@ export function ProjectSettings() {
       </section>
     );
   return (
-    <section className="screen page-md">
+    <section className="screen">
       {head}
       {/* 종류 분류의 설정 바로가기는 저장한 기준부터 보여 준다. */}
       {project.data &&
@@ -256,6 +279,10 @@ export function ProjectSettings() {
             />
           </>
         ))}
+      {/* 로그인 없이 쓰는 설치: 켤 수 없는 까닭을 말하고, 이미 켜져 있으면 여기서 끈다. */}
+      {!team && api?.checkSettings && (
+        <SecondCheck key={id} id={id} projectName={project.data.name} api={api} />
+      )}
     </section>
   );
 }
@@ -547,7 +574,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
               type="number"
               inputMode="decimal"
               min="0.1"
-              max="50"
+              max="5"
               step={Number.isInteger(missValue * 10) ? '0.1' : 'any'}
               required
               value={miss}
@@ -1415,13 +1442,16 @@ function SecondCheck({
   const disputes = useQuery({
     queryKey: ['access', id, 'disagreements'],
     queryFn: () => api.disagreements(id),
-    enabled: open,
+    enabled: open && !current.data?.secondCheckUnavailable,
   });
   const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
   const stale = draft && applied !== undefined && draft.before !== applied;
   const done = saved && saved.value === applied ? saved.message : '';
   // 이 판의 두 사람 확인은 꺼짐(0) 또는 모든 합격(100)이다. 저장된 그 사이 값은 서버가 켜짐으로 읽는다.
   const on = draft ? draft.on : applied === undefined ? undefined : applied !== 0;
+  // 로그인 없이 쓰는 설치에서는 켤 수 없다. 이미 켜져 있으면 끌 수 있어야 하므로 고르는 자리를 남긴다.
+  const unavailable = current.data?.secondCheckUnavailable ?? null;
+  const locked = unavailable !== null && applied === 0;
   const save = useMutation({
     mutationFn: async ({ before, value }: { before: number; value: number }) => {
       // 표본 확인 비율과 달리 이 경로는 저장 조건을 받지 않는다. 적용 직전에 서버 값을 다시 확인한다.
@@ -1523,14 +1553,18 @@ function SecondCheck({
       <div className="body stack">
         <p className="eyebrow">{projectName}</p>
         <p className="small muted">{M.second.lead}</p>
-        <p className="small" data-testid="second-samples">
-          {M.second.samples}
-        </p>
-        <LabelChecksWaiting
-          id={id}
-          on={applied === undefined ? undefined : applied !== 0}
-          open={open}
-        />
+        {unavailable === null && (
+          <>
+            <p className="small" data-testid="second-samples">
+              {M.second.samples}
+            </p>
+            <LabelChecksWaiting
+              id={id}
+              on={applied === undefined ? undefined : applied !== 0}
+              open={open}
+            />
+          </>
+        )}
         {!api.checkSettings ? (
           <FormError>{M.second.current}</FormError>
         ) : current.error ? (
@@ -1559,32 +1593,35 @@ function SecondCheck({
             {M.second.percent}
           </span>
           <div className="form-control">
-            <div className="form-actions">
-              <div role="radiogroup" aria-labelledby={field} aria-describedby={field + '-hint'}>
-                {([false, true] as const).map((choice) => (
-                  <label className="check" key={String(choice)}>
-                    <input
-                      type="radio"
-                      name={field + '-choice'}
-                      checked={on === choice}
-                      disabled={disabled}
-                      onChange={() => {
-                        if (disabled || applied === undefined) return;
-                        setDraft({ before: applied, on: choice });
-                        setSaved(undefined);
-                        save.reset();
-                      }}
-                    />
-                    {choice ? M.second.on : M.second.off}
-                  </label>
-                ))}
+            {unavailable && <p className="small warn">{unavailable}</p>}
+            {!locked && (
+              <div className="form-actions">
+                <div role="radiogroup" aria-labelledby={field} aria-describedby={field + '-hint'}>
+                  {([false, true] as const).map((choice) => (
+                    <label className="check" key={String(choice)}>
+                      <input
+                        type="radio"
+                        name={field + '-choice'}
+                        checked={on === choice}
+                        disabled={disabled}
+                        onChange={() => {
+                          if (disabled || applied === undefined) return;
+                          setDraft({ before: applied, on: choice });
+                          setSaved(undefined);
+                          save.reset();
+                        }}
+                      />
+                      {choice ? M.second.on : M.second.off}
+                    </label>
+                  ))}
+                </div>
+                <Button type="submit" disabled={!canSave}>
+                  {M.second.apply}
+                </Button>
               </div>
-              <Button type="submit" disabled={!canSave}>
-                {M.second.apply}
-              </Button>
-            </div>
+            )}
             <p className="hint" id={field + '-hint'}>
-              {M.second.hint} {applied !== undefined && M.second.nowHint(applied)}
+              {!locked && M.second.hint} {applied !== undefined && M.second.nowHint(applied)}
             </p>
             {valid && draft && !disabled && on !== (applied !== 0) && (
               <p className="small warn" role="status">
@@ -1611,94 +1648,150 @@ function SecondCheck({
             )}
           </div>
         </form>
-        {(
-          [
-            ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
-            ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
-          ] as const
-        ).map(([name, value, label, hint]) => {
-          const saving = saveSwitch.variables?.name === name;
-          const done = switchDone?.name === name ? switchDone.message : '';
-          return (
-            <div className="field" key={name}>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={value ?? true}
-                  disabled={value === undefined || saveSwitch.isPending || save.isPending}
-                  aria-describedby={field + '-' + name}
-                  onChange={(e) => {
-                    if (value === undefined) return;
-                    setSwitchDone(undefined);
-                    saveSwitch.mutate({ name, before: value, on: e.target.checked });
-                  }}
-                />
-                {label}
-              </label>
-              <p className="hint" id={field + '-' + name}>
-                {hint}
+        {unavailable === null && (
+          <>
+            {(
+              [
+                ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
+                ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
+              ] as const
+            ).map(([name, value, label, hint]) => {
+              const saving = saveSwitch.variables?.name === name;
+              const done = switchDone?.name === name ? switchDone.message : '';
+              return (
+                <div className="field" key={name}>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={value ?? true}
+                      disabled={value === undefined || saveSwitch.isPending || save.isPending}
+                      aria-describedby={field + '-' + name}
+                      onChange={(e) => {
+                        if (value === undefined) return;
+                        setSwitchDone(undefined);
+                        saveSwitch.mutate({ name, before: value, on: e.target.checked });
+                      }}
+                    />
+                    {label}
+                  </label>
+                  <p className="hint" id={field + '-' + name}>
+                    {hint}
+                  </p>
+                  {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
+                    <SaveLine
+                      pending={saving && saveSwitch.isPending}
+                      error={saving ? saveSwitch.error : null}
+                      done={done}
+                    />
+                  )}
+                </div>
+              );
+            })}
+            {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
+            <h3 className="h4">{M.second.disagreements}</h3>
+            {disputes.error ? (
+              <RetryNotice
+                message={disputes.error.message}
+                onRetry={() => void disputes.refetch()}
+              />
+            ) : !disputes.data ? (
+              <p className="muted small" role="status">
+                {common.loading}
               </p>
-              {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
-                <SaveLine
-                  pending={saving && saveSwitch.isPending}
-                  error={saving ? saveSwitch.error : null}
-                  done={done}
-                />
-              )}
-            </div>
-          );
-        })}
-        {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
-        <h3 className="h4">{M.second.disagreements}</h3>
-        {disputes.error ? (
-          <RetryNotice message={disputes.error.message} onRetry={() => void disputes.refetch()} />
-        ) : !disputes.data ? (
-          <p className="muted small" role="status">
-            {common.loading}
-          </p>
-        ) : disputes.data.items.length ? (
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">{M.second.when}</th>
-                  <th scope="col">{M.second.first}</th>
-                  <th scope="col">{M.second.second}</th>
-                  <th scope="col">{M.second.comment}</th>
-                  <th scope="col">{M.second.basis}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {disputes.data.items.map((d, i) => (
-                  <tr key={i}>
-                    <td>{formatDateTime(d.at) ?? ''}</td>
-                    <td>{person(d.firstReviewer)}</td>
-                    <td>{person(d.who)}</td>
-                    <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
-                    <td>
-                      {d.source === 'photo' ? (
-                        <span className="muted">{M.second.basisLabel}</span>
-                      ) : (
-                        I.secondOpinionBasis[
-                          d.firstOpinionHidden === undefined
-                            ? 'unknown'
-                            : d.firstOpinionHidden
-                              ? 'hidden'
-                              : 'readable'
-                        ]
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="muted small">{M.second.empty}</p>
+            ) : disputes.data.items.length ? (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{M.second.when}</th>
+                      <th scope="col">{M.second.photo}</th>
+                      <th scope="col">{M.second.photoState}</th>
+                      <th scope="col">{M.second.first}</th>
+                      <th scope="col">{M.second.second}</th>
+                      <th scope="col">{M.second.comment}</th>
+                      <th scope="col">{M.second.basis}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {disputes.data.items.map((d, i) => (
+                      <tr key={i}>
+                        <td className="when">{formatDateTime(d.at) ?? ''}</td>
+                        <td>
+                          <DisagreementPhoto id={id} item={d} />
+                        </td>
+                        <td>
+                          {d.source === 'photo' ? (
+                            <span className="muted">{M.second.label}</span>
+                          ) : d.settled ? (
+                            <>
+                              <b>{M.second.settled}</b>
+                              <p className="small">
+                                {M.second.settledWho(
+                                  d.settled.rejectedBy.map((name) => person(name)),
+                                  d.settled.by && person(d.settled.by),
+                                )}
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <b>{M.second.toSettle}</b>
+                              <p className="small">{M.second.toSettleWho}</p>
+                            </>
+                          )}
+                        </td>
+                        <td>{person(d.firstReviewer)}</td>
+                        <td>{person(d.who)}</td>
+                        <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
+                        <td>
+                          {d.source === 'photo' ? (
+                            <span className="muted">{M.second.basisLabel}</span>
+                          ) : (
+                            I.secondOpinionBasis[
+                              d.firstOpinionHidden === undefined
+                                ? 'unknown'
+                                : d.firstOpinionHidden
+                                  ? 'hidden'
+                                  : 'readable'
+                            ]
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="muted small">{M.second.empty}</p>
+            )}
+          </>
         )}
       </div>
     </details>
   );
+}
+
+/** 이견이 있는 사진의 이름. 검사 사진과 라인 기록은 정리할 수 있는 화면을 연다. */
+function DisagreementPhoto({ id, item }: { id: string; item: Disagreement }) {
+  const name = item.photoName ?? M.second.noName;
+  const photo = item.photoId === undefined ? undefined : String(item.photoId);
+  const base = `/p/${encodeURIComponent(id)}/operate/inspect/`;
+  if (item.source === 'inspection' && item.run && photo)
+    return (
+      <Link
+        className="link"
+        to={base + encodeURIComponent(item.run)}
+        state={{ review: true, photoId: photo }}
+      >
+        {name}
+      </Link>
+    );
+  if (item.source === 'line' && item.item)
+    return (
+      <Link className="link" to={`${base}line/${encodeURIComponent(item.item)}`}>
+        {name}
+      </Link>
+    );
+  return <>{name}</>;
 }
 
 const PACE_DAYS = [7, 30, 90] as const;
@@ -1716,6 +1809,7 @@ function ReviewPace({
   const [days, setDays] = useState<(typeof PACE_DAYS)[number]>(7);
   const pace = useQuery({
     queryKey: ['access', id, 'review-pace', days],
+    ...periodicRead,
     queryFn: () => {
       const end = new Date();
       const start = new Date(end.getTime() - days * 86_400_000);
@@ -1723,6 +1817,7 @@ function ReviewPace({
       return read(id, start.toISOString(), new Date(end.getTime() + 60_000).toISOString());
     },
   });
+  useRefreshAtMidnight(pace.refetch);
   return (
     <section className="stack" aria-labelledby={field + '-title'}>
       <h3 className="h4" id={field + '-title'}>

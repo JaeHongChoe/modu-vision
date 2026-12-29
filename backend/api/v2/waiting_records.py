@@ -7,6 +7,8 @@ body alone and by the same conditions the lists ask, and decides nothing by itse
 - ``LINE``: a line record that waits for a person. The row holds all that the order and the number of the list need.
 - ``PHOTO``: an inspected photo that can wait whatever the settings say: a re-check, or a pass nobody can read.
 - ``CHECKED``: one that can wait only while the two-person check is on: a person's decision, a settled pass.
+- ``PASSED``: a pass the model gave. It waits only while something outside its inspection holds it (``held_now``), which the
+  row answers without its body: what the change watch is asked with (``basis``, ``arrival``) and its picture (``digest``).
 - ``UNREAD``: a body that is no JSON. It is read each time, and says there what it says without this table.
 - ``differs``: people can disagree on it.
 
@@ -18,11 +20,13 @@ the whole ledger, as they do for a ledger no version with this table has opened 
 A change of a condition here, of ``stored_values.record``, ``history_entries``, ``verdicts.line`` or the opinions on a line
 record needs another ``operation_trends.LOOKUP_REVISION``."""
 from functools import lru_cache
+import hashlib
 import json
 
 from . import history_entries, review_claims, stored_values
 
-LINE, PHOTO, CHECKED, UNREAD = 1, 2, 3, 9
+LINE, PHOTO, CHECKED, PASSED, UNREAD = 1, 2, 3, 4, 9
+PICTURE = 16   # so much of the identity of a picture finds the photos that have it; whoever finds one compares the rest
 COLUMNS = "id,kind,at,basis,person,digest,revision,said,said_at,photo,differs"
 
 LINE_SECOND = "json_extract(body,'$.lineSecondCheck.state')='pending'"
@@ -80,6 +84,13 @@ SETTLED = """json_extract(body,'$.humanVerdict')='OK' AND (
     json_type(body,'$.overrideHistory[#-1]') IS NOT 'object'
     OR EXISTS (SELECT 1 FROM json_each(body,'$.overrideHistory')
                WHERE CASE WHEN type='object' THEN json_extract(value,'$.event') END='settlement'))"""
+# Of a stored pass of an inspected photo: the model gave it, in production.
+MODELS_OWN = """json_extract(body,'$.humanVerdict') IS NULL AND json_extract(body,'$.decisionSourceRun') IS NULL
+    AND json_extract(body,'$.carriedDecision') IS NULL AND NOT coalesce(json_extract(body,'$.trial'),0)
+    AND NOT coalesce(json_extract(body,'$.sorting'),0)"""
+# What ``arrival`` reads of a body, as bytes (``register``).
+ARRIVAL = """cast(json_array(json_extract(body,'$.modelId'),coalesce(json_type(body,'$.passBasis'),'null')='object',
+    json_extract(body,'$.intake')) as blob)"""
 # Two entries, or one and an answer to a region or a repeated reject: fewer than two people cannot differ.
 CAN_DIFFER = """(json_array_length(body,'$.overrideHistory')>1
     OR json_array_length(body,'$.overrideHistory')=1
@@ -100,7 +111,32 @@ def register(db):
     bytes: a text that is no UTF-8 can be JSON to SQLite, and Python would refuse it together with the whole answer."""
     db.create_function("stored_bad", 1, lambda body: stored_values.bad_record(body), deterministic=True)
     db.create_function("sample_odd", 1, _sample_odd, deterministic=True)
+    db.create_function("arrival_basis", 1, _arrival_basis, deterministic=True)
     db.create_function("line_differs", 2, _line_differs, deterministic=True)
+
+
+def arrival(model, known, intake):
+    """What of a record of a model's pass decides whether the change watch holds it, as text: ``[model, intake]``. The reader of
+    one record and the index of all of them ask with this. The intake is null where the record does not say how its photo came
+    in, or not what it was judged by (``known``): both are no pass (``pass_stops``, "basis" and "change_watch")."""
+    seen = intake.get("driftSeen") if isinstance(intake, dict) else None
+    kept = dict(modelId=intake.get("modelId"), input=intake["input"],
+                driftSeen={key: seen[key] for key in ("held", "holds") if key in seen}
+                ) if known and isinstance(seen, dict) and intake.get("input") else None
+    return json.dumps([model, kept], sort_keys=True)
+
+
+def arrived(raw):
+    """``ARRIVAL`` of a row as the arguments of ``arrival``."""
+    try:
+        return json.loads(raw)
+    except (RecursionError, ValueError):
+        return None, 0, None
+
+
+@lru_cache(4096)
+def _arrival_basis(raw):
+    return hashlib.blake2b(arrival(*arrived(raw)).encode(), digest_size=12).hexdigest()
 
 
 def _sample_odd(raw):
@@ -113,7 +149,7 @@ def _sample_odd(raw):
 
 
 def _line_differs(identifier, body):
-    """Does a manager have to settle this line record? Its body alone says so (``opinions._events``)."""
+    """Does a manager have to settle this line record, or does a reject still stand after they did? Its body alone says so (``opinions._events``)."""
     from . import decision_records, opinions
 
     record = decision_records.record_recovery.readable(body)
@@ -122,7 +158,8 @@ def _line_differs(identifier, body):
     if record.get("sorting"):
         return 0
     try:
-        return int(bool(opinions.reading(dict(record, decisionId=identifier), {}).to_settle))
+        said = opinions.reading(dict(record, decisionId=identifier), {})
+        return int(bool(said.to_settle or said.settled_against))
     except decision_records.ODD:
         return 1   # the list names it
 
@@ -133,6 +170,8 @@ def schema(db):
         revision integer, said text, said_at text, photo integer, differs integer not null) without rowid""")
     db.execute(f"create index if not exists mes.trend_waiting_line on trend_waiting(at,id) where kind={LINE}")
     db.execute("create index if not exists mes.trend_waiting_kind on trend_waiting(kind)")
+    db.execute(f"create index if not exists mes.trend_waiting_picture on trend_waiting(digest) where kind={PASSED}")
+    db.execute(f"create index if not exists mes.trend_waiting_model on trend_waiting(basis) where kind={PASSED}")
     db.execute("create index if not exists mes.trend_waiting_differs on trend_waiting(id) where differs=1")
     # Another number for a record, or none: what stood under the old one is about nothing any more.
     db.execute("""create trigger if not exists mes.trend_waiting_delete after delete on decisions
@@ -155,13 +194,14 @@ def _marks():
     return f"""insert or replace into mes.trend_waiting({COLUMNS})
         select id,kind,at,basis,
                case kind when {LINE} then person when {CHECKED} then json_extract(entry,'$.actor') end,
-               case kind when {LINE} then json_extract(body,'$.photoHash') end,
+               case kind when {LINE} then json_extract(body,'$.photoHash')
+                         when {PASSED} then substr(json_extract(body,'$.pixels'),1,{PICTURE}) end,
                case when kind={CHECKED} and not settled and json_type(entry,'$.revision')='integer'
                          and json_extract(entry,'$.decision') is json_extract(body,'$.humanVerdict')
                     then json_extract(entry,'$.revision') end,
                json_extract(entry,'$.decision'),json_extract(entry,'$.at'),json_extract(entry,'$.pid'),differs
         from (select id,at,body,kind,differs,
-                     case when kind={LINE} then {basis} end as basis,
+                     case kind when {LINE} then {basis} when {PASSED} then arrival_basis({ARRIVAL}) end as basis,
                      case when kind={LINE} then {FIRST_PERSON} end as person,
                      case when kind={CHECKED} then {CHECKED_ENTRY} end as entry,
                      case when kind={CHECKED} then {verdict}='합격' and {SETTLED} end as settled
@@ -171,7 +211,7 @@ def _marks():
                                 when {source}!='api' then case
                                     when {verdict}='재검' or {pending} or {verdict}='합격' and {ILLEGIBLE} then {PHOTO}
                                     when json_extract({CHECKED_ENTRY},'$.event')='decision' or {verdict}='합격' and {SETTLED}
-                                    then {CHECKED} end end as kind,
+                                    then {CHECKED} when {verdict}='합격' and {MODELS_OWN} then {PASSED} end end as kind,
                            coalesce(case when json_valid(body) then case when {CAN_DIFFER} then
                                 case when {source}='api' then line_differs(id,cast(body as blob)) else 1 end end end,0) as differs
                     from mes.decisions where :where: limit -1)
@@ -215,7 +255,7 @@ def lines(db):
 
 def photo_candidates(db, state, own):
     """Put the inspected photos that can wait into ``temp.candidates``. False: only the whole ledger says which.
-    ``own``: the passes that wait for the person asking (``carried.held_passes``)."""
+    ``own``: the passes people gave that are held now (``held_now``)."""
     if not ready(db):
         return False
     db.execute("create temp table candidates(id text primary key) without rowid")

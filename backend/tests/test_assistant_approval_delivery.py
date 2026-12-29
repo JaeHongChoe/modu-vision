@@ -277,3 +277,21 @@ def test_attachment_dispatch_requires_exact_reviewed_multipart_bytes(session, mo
     else:
         assert result["state"] == "failed" and result["events"][-1]["status"] == 412
         assert not outputs and not saved
+
+
+@pytest.mark.parametrize("read_first", [False, True])
+def test_ended_login_never_records_an_approval(session, read_first):  # noqa: F811
+    app, client = session
+    path, rid, view = ordinary(session)
+    card = view["events"][-1]
+    with second_window(client) as peer:
+        assert wait(peer, rid, "approval")["events"][-1] == card
+        client.post("/api/session/logout").raise_for_status()
+        if read_first:
+            page = peer.get(f"{BASE}/runs/{rid}/events").json()
+            assert page["state"] == "failed"
+            assert page["events"][-1]["status"] == 401
+        assert submit(peer, rid, card).status_code in (404, 409)
+        assert wait(peer, rid, "failed")["events"][-1]["status"] == 401
+        assert not any(event["type"] == "decision" for event in stored(app, rid))
+        assert peer.get(path).json()["name"] == "변경 전"

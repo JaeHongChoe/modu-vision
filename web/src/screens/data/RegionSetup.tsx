@@ -24,8 +24,8 @@ import { Card } from '../../components/Card';
 import { formatShortId } from '../../domain/format';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { PageHead } from '../../components/PageHeading';
+import { ErrorBlock, LoadingBlock, PageState } from '../../components/StateMessage';
 import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { ZoomStage } from '../../components/ZoomStage';
@@ -89,12 +89,11 @@ export function RegionSetup() {
   const state = useInspectionRegion(projectId);
 
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={`/p/${projectId}/settings`}>
-        {M.back}
-      </Link>
-      <p className="eyebrow">{project.data?.name}</p>
-      <PageHeading>{M.title}</PageHeading>
+    <PageHead
+      back={{ to: `/p/${projectId}/settings`, label: M.back }}
+      above={project.data?.name}
+      title={M.title}
+    >
       {state.data?.supported ? (
         <Legend
           classification={project.data?.task === 'goodbad' || project.data?.task === 'kinds'}
@@ -102,12 +101,12 @@ export function RegionSetup() {
       ) : (
         <p className="lead">{M.lead}</p>
       )}
-    </div>
+    </PageHead>
   );
-  if (state.isPending || project.isPending) return <LoadingBlock />;
+  if (state.isPending || project.isPending) return <PageState title={M.title} />;
   if (!state.data)
     return (
-      <section className="screen page-lg">
+      <section className="screen">
         {head}
         <ErrorBlock
           message={state.error?.message ?? M.loadFailed}
@@ -117,7 +116,7 @@ export function RegionSetup() {
     );
   if (!state.data.supported)
     return (
-      <section className="screen page-lg">
+      <section className="screen">
         {head}
         <Card pad className="notice" role="status">
           <p>{M.unsupported}</p>
@@ -125,7 +124,7 @@ export function RegionSetup() {
       </section>
     );
   return (
-    <section className="screen page-lg rg">
+    <section className="screen rg">
       {head}
       <Editor
         projectId={projectId}

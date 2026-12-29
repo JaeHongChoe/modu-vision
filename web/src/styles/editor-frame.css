@@ -582,10 +582,6 @@ main:has(> .reading-data .reading-editor) {
   padding-bottom: var(--s-1);
 }
 @media (min-width: 1061px) {
-  main:has(> .reading-data .reading-editor),
-  :root:has(main > .reading-data .reading-editor) .top-in {
-    max-width: 2400px;
-  }
   .reading-editor {
     grid-template-columns: minmax(0, 1fr) 360px;
     height: var(--fit-h, auto);

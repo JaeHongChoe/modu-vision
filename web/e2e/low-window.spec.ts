@@ -253,7 +253,7 @@ for (const screen of SCREENS) {
     await size(page, screen);
     // 두 번째 검사에 앞선 검사에서 이어받은 영역이 있다
     await startRun(page, '');
-    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    await page.getByRole('button', { name: '검사 목록', exact: true }).click();
     await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
@@ -607,7 +607,7 @@ test('합격의 자리: 표시된 영역과 이견 정리의 단추가 겹치지
   // 두 번째 검사의 표시된 영역
   await page.setViewportSize({ width: 1920, height: 1080 });
   await startRun(page, '');
-  await page.getByRole('button', { name: '← 검사 목록' }).click();
+  await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
   await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();

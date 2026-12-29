@@ -352,8 +352,10 @@ class ProjectStorageScopeMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     from backend.engine.global_store_paths import startup_admission
+    from backend.server_lock import only_server
     with startup_admission():
-        async with _admitted_lifespan(app):yield
+        # A second server on the same projects folder must not get as far as recovering its work.
+        async with only_server(app.state.project_dir), _admitted_lifespan(app):yield
 
 
 INSPECTION_SHUTDOWN_SECONDS = 5
@@ -380,10 +382,13 @@ async def _admitted_lifespan(app: FastAPI):
         prelabel.recover(app)
         from backend.api.v2 import inspection
         if hasattr(app.state, "project_dir"):
-            from backend.api.v2 import designation, inspection_retention, line_originals, upgrade_comparisons
+            from backend.api.v2 import designation, drift_watch, inspection_retention, line_originals, upgrade_comparisons
             # Before any search or watch resumes: projects from before the explicit 운영 모델 contract are migrated.
             designation.migrate_all(app)
             search_jobs.recover(app)
+            # The drift watch looks at every project first. Until its look every input is closed (drift_gate), and the
+            # inspections that resume below would send their photos to people. Other projects' looks go on beside this.
+            drift_watch.dispatch(app).wait(drift_watch.START_WAIT)
             inspection.recover_watches(app)
             inspection_retention.start(app)
             line_originals.start(app)
@@ -401,6 +406,9 @@ async def _admitted_lifespan(app: FastAPI):
             # The first start after an update reads the stored evaluations of a project once more.
             from backend.api.v2 import missed_evidence
             missed_evidence.start_reading(app)
+            # What the first save of a label would have to compare from the beginning.
+            from backend.api.v2 import input_answers
+            input_answers.prepare_all(app)
             from backend.api.v2 import operation_trends
             index_fill = operation_trends.start_filling(app)
         from backend.api.routes_dataset_imports import recover_imports_at_startup

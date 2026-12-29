@@ -243,6 +243,8 @@ export type AnswerRead = {
 export type ApplyRequest = {
   runtime: "tensorrt" | "openvino" | null;
   checkId?: string | null;
+  expectedRuntime?: string | null;
+  expectedCheckId?: string | null;
 };
 
 export type ApprovalRequest = {
@@ -769,6 +771,7 @@ export type CheckExample = {
 };
 
 export type CheckReport = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   runtime: "tensorrt" | "openvino";
@@ -1096,6 +1099,7 @@ export type DailyLoad = {
 };
 
 export type DataSnapshot = {
+  idempotentReplay?: boolean | null;
   id: string;
   name: string;
   note: string | null;
@@ -1246,6 +1250,7 @@ export type DecisionSearchPage = {
 };
 
 export type DecisionSummary = {
+  humanPasses?: PassViews;
   inspected: number;
   passed: number;
   failed: number;
@@ -1265,6 +1270,7 @@ export type DecisionSummary = {
 };
 
 export type DefectBookView = {
+  idempotentReplay?: boolean | null;
   version: number;
   updatedBy?: string | null;
   updatedAt?: string | null;
@@ -1349,6 +1355,7 @@ export type Designation = {
 };
 
 export type DesignationEntry = {
+  viaAssistant?: boolean | null;
   candidateField?: FieldAssessment | null;
   training?: ClassificationTraining | null;
   classificationMode?: "sorting" | "inspection" | null;
@@ -1507,6 +1514,7 @@ export type DraftEngines = {
 };
 
 export type DraftJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   kind: "similar" | "examples";
   state: "running" | "done" | "stopped" | "failed";
@@ -1526,6 +1534,7 @@ export type DraftList = {
 };
 
 export type DraftPhoto = {
+  idempotentReplay?: boolean | null;
   photoId: string;
   file: string;
   width: number;
@@ -1542,6 +1551,7 @@ export type DraftRegion = {
 };
 
 export type DraftRun = {
+  idempotentReplay?: boolean | null;
   job: DraftJob | null;
   photos: Array<DraftPhoto>;
 };
@@ -1563,6 +1573,7 @@ export type DriftDay = {
   sortingCount?: number;
   sortedByPerson?: number;
   reviewRate: number | null;
+  reviewJudged?: boolean;
   reviewed: number;
   overrideRate: number | null;
   passToFailRate: number | null;
@@ -1583,6 +1594,7 @@ export type DriftEvidence = {
 };
 
 export type DriftReport = {
+  generatedAt: string;
   timeZone: string;
   activeModelId: string | null;
   thresholds: Thresholds;
@@ -1593,7 +1605,12 @@ export type DriftWatch = {
   state: "normal" | "caution" | "held" | "collecting" | "no_reference" | "no_model" | "incomplete";
   issues?: Array<"calculation" | "notice" | "missing" | "unscored">;
   unscored?: number;
+  dailyRejections?: string | null;
   modelId: string | null;
+  input?: string | null;
+  inputName?: string | null;
+  inputs?: Array<WatchInput>;
+  passHold?: "drift_no_reference" | "drift_calculation_failed" | "drift_collecting" | "stop_unconfirmed" | null;
   level: number | null;
   photos: number;
   required: number;
@@ -1791,6 +1808,7 @@ export type EvaluationRequired = {
 };
 
 export type EvaluationSheet = {
+  idempotentReplay?: boolean | null;
   countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
@@ -2085,6 +2103,7 @@ export type FieldCandidate = {
 };
 
 export type FieldComparison = {
+  idempotentReplay?: boolean | null;
   activeModelId: string;
   candidateId: string;
   items: Array<FieldPrediction>;
@@ -2488,7 +2507,7 @@ export type HeldNotices = {
 };
 
 export type HeldOutReplay = {
-  reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "used_for_selection";
+  reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
 };
@@ -2535,6 +2554,7 @@ export type HomeProject = {
   automaticRejectHeld?: boolean | null;
   passAuthority?: "verified" | "manager_release" | "unverified_pass" | null;
   passReason?: string | null;
+  trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   passCriterion?: PassCriterion | null;
   latestFieldNotice?: FieldNotice | { [key: string]: unknown } | null;
   latestInputNotice?: InputStoppedNotice | null;
@@ -2671,6 +2691,7 @@ export type InputStoppedNotice = {
 };
 
 export type InspectionCopy = {
+  idempotentReplay?: boolean | null;
   folder: string;
   snapshot: string;
   copied?: {
@@ -2686,6 +2707,7 @@ export type InspectionDevice = {
   message: string;
   fix?: string | null;
   gpuName?: string | null;
+  since?: string | null;
   checkedAt?: string | null;
 };
 
@@ -2729,6 +2751,7 @@ export type InspectionInputPhotos = {
 };
 
 export type InspectionReceipt = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   displayName?: string | null;
@@ -3207,6 +3230,11 @@ export type LedgerLoss = {
   missingSince?: string | null;
 };
 
+export type LeftOut = {
+  inspections: number;
+  photos: number;
+};
+
 export type LegacyHistoryHeld = {
   photos: number;
   lines: number;
@@ -3562,6 +3590,7 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  idempotentReplay?: boolean | null;
   passThreshold?: number | null;
   failThreshold?: number | null;
   id: string;
@@ -3724,6 +3753,7 @@ export type ModelTiming = {
 };
 
 export type ModelTimingStatus = {
+  idempotentReplay?: boolean | null;
   recentInspections?: Array<InspectionTime>;
   modelId: string;
   timing: ModelTiming | null;
@@ -3746,6 +3776,7 @@ export type ModelUse = {
   rangeOnly: boolean;
   bound: string | null;
   wrongClasses: Array<string>;
+  noPassLine?: boolean;
 };
 
 export type NamedPhoto = {
@@ -3839,12 +3870,14 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
   ledgerLoss?: LedgerLoss | null;
   activeModelId: string | null;
   watches: Array<InputSource>;
   lineKeys: Array<InputSource>;
+  afterUpgrade?: string | null;
   storageIssues?: Array<"backup_failed" | "backup_overdue" | "low_disk_space" | "designation_removed" | "model_files_changed" | "copies_confirm" | "copies_not_written" | "backups_unreadable">;
   copyQuestions?: Array<OpenQuestion>;
   backupScheduleRequired?: boolean;
@@ -3882,6 +3915,7 @@ export type OperationsStatus = {
   stopped?: StoppedProject | null;
   omittedInspectionCount?: number;
   waitingInspections?: Array<WaitingInspections>;
+  secondCheckWithoutAccounts?: boolean;
 };
 
 export type OptimizeFlowRequest = {
@@ -4103,6 +4137,15 @@ export type PassProgress = {
   openedUnavailable?: "already_open" | "cannot_open" | "evaluation_missed" | "no_scores" | "missing_good" | "missing_defect" | null;
 };
 
+export type PassRecheck = {
+  holdId: string;
+};
+
+export type PassViews = {
+  withoutEnlargement?: number;
+  unknownScale?: number;
+};
+
 export type PassesChanged = {
   change: string;
   kind: "upgrade" | "setting";
@@ -4135,6 +4178,7 @@ export type PersonCount = {
 };
 
 export type PhotoAssign = {
+  expectedAssigned?: number | null;
   selection?: PhotoSelection | null;
   person?: string | null;
   undoRevision?: string | null;
@@ -4231,6 +4275,10 @@ export type PhotoIds = {
 };
 
 export type PhotoInfoChange = {
+  expectedInfo?: {
+    [key: string]: string;
+  } | null;
+  expectedOverwritten?: number | null;
   selection: PhotoSelection;
   addTags?: Array<string>;
   removeTags?: Array<string>;
@@ -4250,6 +4298,7 @@ export type PhotoInfoCsvProblem = {
 };
 
 export type PhotoInfoCsvResult = {
+  overwritten?: number;
   applied: boolean;
   rows: number;
   matched: number;
@@ -4348,9 +4397,20 @@ export type PhotoSelection = {
 
 export type PhotoSelectionBody = {
   selection: PhotoSelection;
+  proposed?: {
+    [key: string]: string | null;
+  };
 };
 
 export type PhotoSelectionSummary = {
+  assignmentCounts?: {
+    [key: string]: number;
+  };
+  selectionRevision?: string | null;
+  infoRevisions?: {
+    [key: string]: string;
+  };
+  overwritten?: number;
   photos: number;
   tags: Array<FacetCount>;
   lots: Array<FacetCount>;
@@ -4855,6 +4915,7 @@ export type ReportExportRequest = {
 };
 
 export type ReportStatus = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "accepted" | "running" | "completed" | "failed" | "interrupted";
   kind: "model" | "inspection" | "evaluation";
@@ -5161,6 +5222,9 @@ export type ReviewQueueView = {
   unavailable?: {
     [key: string]: "review_origin_missing" | "upgrade_check_running" | "unavailable";
   };
+  leftOut?: {
+    [key: string]: LeftOut;
+  };
 };
 
 export type ReviewRow = {
@@ -5174,6 +5238,7 @@ export type ReviewSettingsView = {
   secondCheckPercent: number;
   secondCheckBlind?: boolean | null;
   partCheckAllowed?: boolean | null;
+  secondCheckUnavailable?: string | null;
   missRateTarget?: number | null;
   validationPolicy?: { [key: string]: unknown } | null;
 };
@@ -5358,6 +5423,7 @@ export type ServerDiskReport = {
   totalBytes: number;
   freeBytes: number;
   minimumFreeBytes: number;
+  afterUpgrade?: string | null;
   backup: BackupStatus;
   unavailableProjects?: number;
 };
@@ -5628,6 +5694,7 @@ export type SmartDecisionResult = {
 };
 
 export type SmartEmbeddingJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "running" | "done" | "stopped" | "failed";
   completed: number;
@@ -5635,6 +5702,7 @@ export type SmartEmbeddingJob = {
 };
 
 export type SmartProposal = {
+  idempotentReplay?: boolean | null;
   id: string;
   revision: number;
   digest: string;
@@ -5667,7 +5735,7 @@ export type SnapshotChoice = {
 };
 
 export type SourceDecisionChanged = {
-  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged";
+  reason: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | "drift_recheck";
   at: string;
   carriedDecision?: CarriedDecision | null;
 };
@@ -6131,11 +6199,13 @@ export type UnseenPreview = {
 };
 
 export type UnseenReceipt = {
+  idempotentReplay?: boolean | null;
   revision: string;
 };
 
 export type UnseenRequest = {
   models: Array<string>;
+  runId?: string | null;
   revision: string;
 };
 
@@ -6248,6 +6318,7 @@ export type UpgradeOverride = {
 };
 
 export type UpgradeReadiness = {
+  idempotentReplay?: boolean | null;
   checkout: boolean;
   folder: string;
   dataFolder: string;
@@ -6407,6 +6478,14 @@ export type Watch = {
   expectedIntervalSeconds?: number | null;
 };
 
+export type WatchCause = {
+  key: string;
+  name?: string | null;
+  measures?: Array<"score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate">;
+  startedAt?: string | null;
+  estimated?: boolean;
+};
+
 export type WatchChart = {
   key: "score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate";
   edges: Array<number>;
@@ -6415,19 +6494,42 @@ export type WatchChart = {
 };
 
 export type WatchEvent = {
-  event: "placed" | "released" | "designation_cleared";
+  event: "placed" | "released" | "designation_cleared" | "rechecked" | "restarted";
   at: string;
   actor?: string | null;
   note?: string | null;
   level?: number | null;
+  photos?: number | null;
+  unsent?: number | null;
+  interrupted?: boolean | null;
+  cause?: "restored" | "ledger" | "store" | "number" | null;
+  backupAt?: string | null;
 };
 
 export type WatchHold = {
   holdId: string;
   placedAt: string;
+  cause?: "number" | null;
   level: number;
   measures: Array<"score" | "brightness" | "contrast" | "sharpness" | "pixels" | "reviewRate" | "rejectRate">;
   photos?: number | null;
+  inputs?: Array<WatchCause>;
+  passes?: WatchPasses | null;
+  recheck?: WatchRecheck | null;
+};
+
+export type WatchInput = {
+  key: string;
+  name?: string | null;
+  state: "normal" | "caution" | "severe" | "collecting" | "incomplete" | "no_reference";
+  level: number | null;
+  photos: number;
+  unscored: number;
+  issues?: Array<"missing" | "unscored">;
+  windowFrom: string | null;
+  windowTo: string | null;
+  changedAt: string | null;
+  cleared?: boolean;
 };
 
 export type WatchMeasure = {
@@ -6447,6 +6549,32 @@ export type WatchMeasure = {
   above?: number | null;
   expected?: number | null;
   count?: number | null;
+};
+
+export type WatchPass = {
+  decisionId: string;
+  name: string | null;
+  time: string;
+  input: string;
+  inputName?: string | null;
+  partId?: string | null;
+  imageUrl?: string | null;
+};
+
+export type WatchPassList = {
+  photos: Array<WatchPass>;
+  total: number;
+};
+
+export type WatchPasses = {
+  photos: number;
+  unavailable?: number;
+};
+
+export type WatchRecheck = {
+  at: string;
+  actor: string;
+  photos: number;
 };
 
 export type WatchReference = {
@@ -6514,7 +6642,7 @@ export type WithdrawnLinePass = {
   decisionId: string;
   name?: string | null;
   partId?: string | null;
-  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | null;
+  reason?: "source_decision_changed" | "conflicting_decisions" | "unverified_source" | "same_photo_other_part" | "carried_pass_ended" | "not_delivered" | "record_damaged" | "drift_recheck" | null;
   at?: string | null;
   reviewable?: boolean;
 };
@@ -6739,6 +6867,7 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectClassText;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/drift/thresholds": Thresholds;
+  "POST /api/v2/projects/{project_id}/drift/watch/recheck": PassRecheck;
   "POST /api/v2/projects/{project_id}/drift/watch/release": HoldRelease;
   "PUT /api/v2/projects/{project_id}/drift/watch/settings": WatchSettings;
   "POST /api/v2/projects/{project_id}/enhancement/preview": EnhancementPreview;
@@ -7146,6 +7275,8 @@ export interface ApiResponseBody {
   "GET /api/v2/projects/{project_id}/drift": DriftReport;
   "PUT /api/v2/projects/{project_id}/drift/thresholds": Thresholds;
   "GET /api/v2/projects/{project_id}/drift/watch": DriftWatch;
+  "GET /api/v2/projects/{project_id}/drift/watch/passes": WatchPassList;
+  "POST /api/v2/projects/{project_id}/drift/watch/recheck": DriftWatch;
   "POST /api/v2/projects/{project_id}/drift/watch/reference": DriftWatch;
   "POST /api/v2/projects/{project_id}/drift/watch/release": DriftWatch;
   "PUT /api/v2/projects/{project_id}/drift/watch/settings": WatchSettings;

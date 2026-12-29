@@ -531,12 +531,12 @@ describe('결과 문장', () => {
     expect(r.confusion).toBeUndefined();
     expect(r.metricsNote).toBeTruthy();
   });
-  it('틀린 사진의 이유는 서버 문장 그대로, 표시·이름표 의심은 없다', () => {
+  it('틀린 사진의 이유와 목록은 같은 확신도, 표시·이름표 의심은 없다', () => {
     const w = resultsFromServer(evaluation(), none).wrong[0];
-    expect(w?.reason).toBe('정답 불량, 모델 판정 양품 (확신도 55%). 검증 사진입니다.');
+    expect(w?.reason).toBe('정답 불량, 모델 판정 양품 (확신도 55.3%). 검증 사진입니다.');
     expect(w?.marks).toEqual([]);
     expect(w?.suspectLabel).toBeUndefined();
-    expect(w?.confidence).toBe(55);
+    expect(w?.confidence).toBe(55.3);
     expect(w?.truth).toEqual({ label: '불량' });
     expect(w?.actions).toEqual([{ action: 'relabel', label: "이름표를 '양품'으로 변경" }]);
   });

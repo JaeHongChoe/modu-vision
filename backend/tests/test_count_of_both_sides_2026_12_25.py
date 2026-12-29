@@ -55,22 +55,23 @@ def of_form(cfg, form):
     return item
 
 
-# What a person's reject of each is: ``observedPassMiss``, ``missed`` and ``heldMiss``, whether the stop names this record
+# What a person's reject of each is: ``observedPassMiss``, ``missed`` (every such reject, wherever it was found) and
+# ``unmeasured`` (a pass outside the sample, which later catches cannot outweigh), whether the stop names this record
 # (``stop_notice``), and whether it is told although automatic pass was closed before (``_announce``).
 FORMS = {
-    "a candidate held again": (0, 1, 1, 0, 0),
+    "a candidate held again": (0, 1, 0, 0, 0),
     "before the gate opened": (0, 1, 0, 0, 0),
-    "passed": (1, 0, 0, 1, 0),
-    "a record of the first version": (1, 0, 0, 0, 0),
+    "passed": (1, 1, 1, 1, 0),
+    "a record of the first version": (1, 1, 1, 0, 0),
     "drawn for the sample": (1, 1, 0, 1, 1),
     "change watch, in the settings": (1, 1, 1, 1, 1),
     "change watch, in the policy of the review": (1, 1, 1, 1, 0),
     "change watch, in the record": (1, 1, 1, 1, 1),
-    "unproven files": (0, 1, 1, 0, 0),
-    "unproven files, and the pass was taken back": (1, 1, 0, 1, 0),
+    "unproven files": (0, 1, 0, 0, 0),
+    "unproven files, and the pass was taken back": (1, 1, 1, 1, 0),
     "unproven photo of a line": (1, 1, 1, 1, 1),
-    "pass not given to the line": (1, 0, 0, 1, 0),
-    "the answer repeats a person's reject": (1, 0, 0, 1, 0),
+    "pass not given to the line": (1, 1, 1, 1, 0),
+    "the answer repeats a person's reject": (1, 1, 1, 1, 0),
 }
 
 
@@ -95,7 +96,7 @@ def test_what_a_persons_reject_of_a_good_answer_is(tmp_path, form):
         notice = field_evidence.stop_notice(db, "m", .05, reason)
         assert notice is None or notice["decisionId"] == item["decisionId"]
         announced = db.execute("select count(*) from mes.field_notices where json_extract(body,'$.type')='field_pass_miss'").fetchone()[0]
-        assert (int(said["passMiss"]), totals["missed"], int(said["heldMiss"]), int(notice is not None), announced) == FORMS[form]
+        assert (int(said["passMiss"]), totals["missed"], int(said["unmeasured"]), int(notice is not None), announced) == FORMS[form]
 
 
 @pytest.mark.parametrize("stream", ["held", "audit", "unsampled"])
@@ -155,7 +156,7 @@ def test_a_first_reject_that_a_resend_brings_back_bars_the_part_at_once(tmp_path
 
 def test_the_gate_reads_the_defects_and_the_misses_of_the_same_count(tmp_path):
     """``independentDefects`` and ``independentMisses`` are what every page and report reads. A pass that was observed and not
-    measured is in neither; it closes the gate by its own reason."""
+    measured is a miss in both, and closes the gate by its own reason besides."""
     cfg = config(n=0)
     with decision_records.connection(tmp_path) as db:
         def gate():
@@ -167,7 +168,7 @@ def test_the_gate_reads_the_defects_and_the_misses_of_the_same_count(tmp_path):
         decision_records.save(db, decided(candidate(cfg, 2), "NG", "2026-12-24T01:00:00+00:00"))
         assert gate() == (2, 1, "miss_bound_exceeded")
         decision_records.save(db, acted(of_line(candidate(cfg, 3), withheld=True), "a", "NG"))
-        assert gate() == (2, 1, "unmeasured_pass_miss")
+        assert gate() == (3, 2, "unmeasured_pass_miss")
 
 
 @pytest.mark.parametrize("word", [None, "NG", "OK"])
@@ -184,7 +185,7 @@ def test_the_kept_photo_of_a_line_is_no_part_of_the_count(sender, known_inputs, 
                 json=dict(revision=0, verdict=word)).raise_for_status()
     record = recorded(project, answer)
     first = counted(project, record)
-    assert first == gives(caught=97, observedPassMiss=int(word == "NG"), confirmedGood=int(word == "OK"))   # (``own_pass``)
+    assert first == gives(caught=97, missed=int(word == "NG"), observedPassMiss=int(word == "NG"), confirmedGood=int(word == "OK"))   # (``own_pass``)
     kept = file_of(project, sha(data))
     assert kept.read_bytes() == data
     for change in (lambda *_: None, damage, lose):

@@ -72,8 +72,8 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
             at = moment.isoformat()
             digest = f"{9100 + i:064x}"
             run = f"{9100 + i:032x}"
-            assignment = field_evidence.assign(db, field_evidence.current_controls(config, state), digest, run,
-                                               "run", None, False, False, photo_score=.4)
+            controls = field_evidence.current_controls(config, state, stream=drift_watch.ANY_INPUT)
+            assignment = field_evidence.assign(db, controls, digest, run, "run", None, False, False, photo_score=.4)
             if days:
                 assignment.update(assignedAt=moment.timestamp(), receivedAt=moment.timestamp())
             item = dict(source="run", modelVersion=None, policy=None, policyVersion=None, regions=[],
@@ -86,7 +86,7 @@ def open_gate(project_dir, project_id, model, catches=CATCHES, days=0., passing=
             item.update(humanVerdict="NG", verdict="불합격")
             ledger.save(db, item)
     with ledger.connection(store.v2_dir(project)) as db:
-        gate = field_evidence.permission(field_evidence.current_controls(config, state),
+        gate = field_evidence.permission(field_evidence.current_controls(config, state, stream=drift_watch.ANY_INPUT),
                                          field_evidence.read(db, config["key"]))
     opened = catches >= CATCHES
     assert gate["verified"] is opened and gate["reviewAllNormal"] is not opened, gate

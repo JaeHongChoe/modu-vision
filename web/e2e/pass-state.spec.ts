@@ -9,11 +9,10 @@ const SIZES = [
 ] as const;
 const UNKNOWN = '자동 합격 상태 미확인';
 const STATES = [
-  { scene: 'pass-unknown', flag: UNKNOWN, row: UNKNOWN, project: UNKNOWN },
+  { scene: 'pass-unknown', flag: UNKNOWN, project: UNKNOWN },
   {
     scene: 'pass-failed',
     flag: '자동 합격 보류',
-    row: '자동 합격 보류 중',
     project: '모델을 평가하지 못했습니다.',
   },
 ] as const;
@@ -60,22 +59,26 @@ for (const size of SIZES) {
           if (role === 'inspector' || role === 'viewer') await page.goto(`/${query}`);
           else {
             await withReview(page, query);
-            const review = page
-              .getByRole('region', { name: '재검 확인' })
-              .locator('.queue-row', { hasText: '2라인 나사 검사' });
-            await expect(review.locator('.queue-held')).toContainText(state.row);
+            const held = page.getByRole('region', { name: '재검 확인' }).locator('.queue-held');
+            await expect(held).toHaveCount(1);
+            await expect(held).toContainText(state.flag);
+            await expect(held.getByRole('link', { name: /근거 보기/ })).toHaveText(
+              '2라인 나사 검사',
+            );
           }
           const line = page.locator('.pass-line', { hasText: '2라인 나사 검사' });
-          if (role === 'manager') {
+          if (role === 'manager' && state.scene === 'pass-failed') {
+            // 재검 목록 위에 이미 적은 보류를 아래에서 되풀이하지 않는다
+            await expect(line).toHaveCount(0);
+            await expect(page.locator('.queue-row .primary')).toHaveCount(1);
+          } else if (role === 'manager') {
             await expect(line).toContainText(state.flag);
             await expect(line).not.toHaveClass(/is-open/);
-            if (state.scene === 'pass-failed') {
-              await expect(line).toBeHidden();
-              await page.locator('summary', { hasText: '자동 합격 보류 · 프로젝트' }).click();
-            }
             await expect(line).toBeVisible();
             await expect(line.getByRole('link', { name: /근거 보기/ })).toBeVisible();
             await expect(page.locator('.queue-row .primary')).toHaveCount(1);
+          } else if (role === 'team' && state.scene === 'pass-failed') {
+            await expect(line).toHaveCount(0);
           } else {
             await expect(line).toHaveCount(0);
             await expect(

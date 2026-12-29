@@ -40,11 +40,12 @@ import { Card } from '../../components/Card';
 import { thresholdFormatter } from '../../domain/anomaly';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { DownloadRefusal } from '../../components/FileDownload';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { RejectElsewhere } from './HeldElsewhere';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
@@ -308,16 +309,14 @@ function Run({
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={onBack}>{M.backToRuns}</LinkButton>
-        <p className="eyebrow field-control">
-          {M.eyebrow(project.name)} · {formatRunName(run.createdAt, run.id)} ·{' '}
-          {RS.runIdTitle(formatShortId(run.id))}
-        </p>
+      <PageHead
+        back={{ onClick: onBack, label: M.backToRuns }}
+        above={`${M.eyebrow(project.name)} · ${formatRunName(run.createdAt, run.id)} · ${RS.runIdTitle(formatShortId(run.id))}`}
+        title={M.runTitle[waiting ? 'waiting' : headline]}
+      >
         <p className="small muted">{runSource(run)}</p>
         <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
         <WatchHistory projectId={project.id} run={run} />
-        <PageHeading>{M.runTitle[waiting ? 'waiting' : headline]}</PageHeading>
         {waits ? (
           <div className="field-hint">
             <WaitingNotice waits={waits} />
@@ -352,7 +351,7 @@ function Run({
             {run.mode === 'sorting' ? O.trial.output : O.trial.note}
           </p>
         )}
-      </div>
+      </PageHead>
 
       {!run.watch && (active || run.processed < run.total || finishedHere) && (
         <Card pad className={watchedHere ? 'stack run-progress-kept' : 'stack'}>
@@ -578,6 +577,7 @@ function Run({
           )}
           <RunRejectNotice run={run} />
           <Results
+            projectId={project.id}
             run={run}
             machine={machine}
             onMachine={(checked) => {
@@ -712,7 +712,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
           { key: 'NG', label: M.verdict.NG, value: run.counts.NG ?? 0, cls: 'b', shape: 'bad' },
           {
             key: 'REVIEW',
-            label: M.reviewPending(run.reviewCount),
+            label: M.reviewPending,
             value: run.reviewCount,
             cls: 'c',
             shape: 'recheck',
@@ -738,7 +738,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
             : []),
           {
             key: 'REVIEW',
-            label: M.reviewPending(run.reviewCount),
+            label: M.reviewPending,
             value: run.reviewCount,
             cls: 'c',
             shape: 'recheck',
@@ -749,7 +749,7 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
   if (unprocessed > 0)
     tiles.push({
       key: 'unprocessed',
-      label: M.unprocessed(unprocessed),
+      label: M.unprocessedTile,
       value: unprocessed,
       cls: 'c',
       shape: 'recheck',
@@ -758,11 +758,13 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
     <div className="run-counts" role="group" aria-label={M.summaryAria}>
       {tiles.map((t) => (
         <div key={t.key} className={t.cls}>
-          <b>{t.value.toLocaleString('ko-KR')}</b>
           <span>
             {t.shape && <VerdictShape tone={t.shape} />}
             {t.label}
-          </span>
+          </span>{' '}
+          <div className="run-amount">
+            <b>{t.value.toLocaleString('ko-KR')}</b>장
+          </div>
         </div>
       ))}
     </div>
@@ -841,6 +843,7 @@ function Policy({
 /* ---------- 결과 목록 ---------- */
 
 function Results({
+  projectId,
   run,
   machine,
   onMachine,
@@ -861,6 +864,7 @@ function Results({
   rank,
   onOpen,
 }: {
+  projectId: string;
   anomaly: boolean;
   ranked: boolean;
   rank: (row: InspectionRow) => number | null;
@@ -1053,6 +1057,7 @@ function Results({
                 {pageRows.map((r) => (
                   <Row
                     key={r.id}
+                    projectId={projectId}
                     row={r}
                     periodLabel={period(r).label}
                     claim={run.reviewClaims?.[r.id]}
@@ -1098,6 +1103,7 @@ function Results({
 }
 
 function Row({
+  projectId,
   claim,
   sorting,
   trial,
@@ -1107,6 +1113,7 @@ function Row({
   score,
   onOpen,
 }: {
+  projectId: string;
   row: InspectionRow;
   periodLabel: string | null;
   claim?: 'mine' | 'other';
@@ -1187,6 +1194,7 @@ function Row({
           <RowReason row={row} />
         </span>
         <RecordedVerdict row={row} />
+        <RejectElsewhere projectId={projectId} row={row} />
         {decided === 'NG' && row.closureReason && (
           <details className="note-line">
             <summary>{RF.closure.reason}</summary>

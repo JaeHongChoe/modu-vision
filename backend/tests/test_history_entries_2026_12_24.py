@@ -100,6 +100,13 @@ SUPPORTS = {   # with the check on (``ANOTHER``: always)
     # Whatever the check says: only the author of the reject takes it back.
     "another record": {*ANOTHER, ("rests", "act", ABSENT), ("rests", "act.unverified", "true")},   # a first row can be a repeat (its author never said it)
 }
+# The pass stands with the check off, and its good is no evidence for the model: the reject of the first person still counts as
+# a miss (``opinions.defect_opinion_stands``), since its author did not take it back in their own name, and it is not two
+# people with a name who said good in so many words after it.
+STILL_A_MISS = {
+    "settled": SUPPORTS["settled"] - {("supports", "at", "null")},   # who said it is known, only not when
+    "undone by another": ANOTHER,
+}
 
 
 def put(entry, name, value):
@@ -384,9 +391,10 @@ def every_value(plant, story, index, setting):
             now = seen(plant, runs[0])
             # The second person of the changed record agreed with somebody else, so that one waits too.
             own = stands if change is runs[0] else reads and (place, name, said) not in ANOTHER
+            counts = own and (place, name, said) not in STILL_A_MISS.get(story, ())
             expected = passes if stands else held
             if (now[3:] != expected or history_entries.legible(row) != reads or change is runs[0] and now[0] != reads
-                    or confirmed(plant, change) != own):
+                    or confirmed(plant, change) != counts):
                 different.append((history[index]["event"], name, said, "stands" if stands else "waits", now, confirmed(plant, change)))
     assert not different, "\n".join(map(str, (len(different), *different[:60])))
 
@@ -402,7 +410,8 @@ FIRST = ("key", "config", "bundle", "group", "scope", "visual", "seed", "draw", 
          "percent")   # what the first version wrote (2026-12-03) and every one since
 SINCE = ("linkedBundles", "assignedAt", "receivedAt", "auditDeadline", "approximate", "automaticPass", "filesUnproven", "newBundle", "passAuthority",
          "passWithheld", "photoScore", "reason", "reentryEvidence", "rejected", "sampled", "withdrawn")   # written by later versions
-SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly")   # what the count reads of the settings
+SETTINGS = ("config.dense", "config.driftHeld", "config.goodOnly",   # what the count reads of the settings
+            "config.watchHeld")   # why the drift watch did not vouch for the input: written with the settings, by hand here
 # The rest of the settings, which no case here changes: ``complete`` asks only whether the settings are there.
 UNTESTED = {f"config.{name}": why for why, names in {
     "names the rule, as ``key`` beside it does, which is tested": ("key", "version", "cutoff", "ruleRevision"),
@@ -426,8 +435,8 @@ SAMPLE = {
     "auditDeadline": {ABSENT: LATER, "null": "a photo that is no audit sample", **NUMBERS},
     "photoScore": {ABSENT: LATER, "null": "a photo without a score, or one whose input was taken back", **NUMBERS},
     **{name: EITHER for name in ("approximate", "automaticPass", "filesUnproven", "newBundle", "passWithheld", "rejected", "sampled", "withdrawn",
-                                 *SETTINGS)},
-    **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority")},
+                                 *SETTINGS[:3])},
+    **{name: {ABSENT: LATER, "null": "nothing to say", **dict.fromkeys(TEXTS, "a word that is shown")} for name in ("reason", "passAuthority", SETTINGS[3])},
     "reentryEvidence": {ABSENT: LATER, "null": "no model came back", "{}": "it is shown, and asked for only at the draw"},
     **{name: dict.fromkeys(VALUES, DRAWN) for name in ("scope", "visual", "seed", "draw", "suspended", "percent")},
 }

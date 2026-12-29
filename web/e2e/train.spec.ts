@@ -175,7 +175,7 @@ test('설정해서 학습: 읽을 수 있는 이름, 한 번만 말하는 이용
   await expect(cards.first()).not.toContainText('efficientnet_b0');
   await expect(cards.first()).toContainText('기본');
   await expect(cards.first()).toContainText('사진 전체의 종류 분류');
-  await expect(cards.first()).toContainText('1.91ms/장');
+  await expect(cards.first()).toContainText('1.9 ms/장');
   // 이용 허락 이름과 출처는 화면에 펼치지 않고 지원 문의용 말풍선에만 둔다
   await expect(cards.first()).toHaveAttribute('title', /코드 이용 허락: Apache-2.0/);
   // 이용 허락 경고는 구역에 한 번, 모델마다는 상태 표시만

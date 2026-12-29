@@ -25,7 +25,13 @@ REVIEW = "재검토가 필요한 사진을 확인한 뒤에 판정별로 복사�
 INCOMPLETE = "처리한 사진 수와 복사한 사진 수가 다릅니다. 검사 원본과 판정별 복사 폴더를 대조하십시오."
 
 
+ARCHIVE_FIRST = "검사 기록을 먼저 보관하십시오."
+DELETED = "이미 삭제한 검사입니다. 작업을 실행하지 않았습니다."
+
+
 ERRORS = {
+    DELETED: "assistant_inspection_deleted",
+    ARCHIVE_FIRST: "assistant_archive_first",
     FOLDER: "assistant_folder_unavailable",
     AMBIGUOUS_FOLDER: "assistant_folder_ambiguous",
     UNAVAILABLE: "assistant_operation_unavailable",
@@ -145,7 +151,7 @@ def _run(project, user, name, target, state):
 
     jid = target["jid"]
     archive = state.get("archivedInspections", {}).get(jid)
-    _require(not (archive and archive.get("deletedAt")))
+    _require(not (archive and archive.get("deletedAt")), DELETED)
     root = inspection.receipt(project, jid)
     status = inspection.status(root, check_state=state)
     watch = status.get("watch")
@@ -165,8 +171,8 @@ def _run(project, user, name, target, state):
         _require(status["state"] in ("completed", "aborted"))
     else:
         _require(status["state"] in ("completed", "aborted", "failed", "needs_review") and not running)
-        _require(bool(archive) == (name == "delete_inspection"))
         if name == "delete_inspection":
+            _require(archive, ARCHIVE_FIRST)
             from backend.api.v2 import lifecycle, pass_releases
             from backend.api.v2.errors import ApiV2Error
 
@@ -180,11 +186,15 @@ def _run(project, user, name, target, state):
                 raise
             if found and found["total"]:
                 raise own_page.releases(name, target, found)
+        else:
+            _require(not archive)
     _require(_readable(status["displayName"]) and _readable(status["modelId"]))
     _require(_readable(status["folder"]) or (not watch and status["folder"] is None))
     # The stored display name uses server time. Also send the original timestamp to match the inspection screen.
     info = {key: status[key] for key in ("displayName", "createdAt", "folder", "modelId", "policyRevision", "state")}
     info.update(watch=bool(watch), archived=bool(archive), trial=bool(status.get("trial")))
+    if watch and status["state"] == "failed":
+        info.update(stopReason=status.get("stopReason"))
     if name == "watch_control" and target["action"] == "resume":
         info.update(stopNumber=status["stopNumber"], stopReason=status.get("stopReason"))
     if watch and watch.get("copyTo"):

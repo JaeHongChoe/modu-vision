@@ -1,3 +1,4 @@
+import { useOnePress } from './useOnePress';
 import { isUnknownOutcome } from './unknownOutcome';
 import { decodeMask, maskSource } from '../components/maskImage';
 import { sameMask, type MaskDrawing } from '../domain/mask';
@@ -313,13 +314,16 @@ export function useSampleInfo() {
 export function useCreateProject() {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateProjectInput) => api.createProject(input),
+  const press = useOnePress('프로젝트 만들기가');
+  const mutation = useMutation({
+    mutationFn: (input: CreateProjectInput) =>
+      press.send(input, ({ key }) => api.createProject(input, key)),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(p.id), p);
       void qc.invalidateQueries({ queryKey: keys.projects });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 export function useRenameProject() {
@@ -812,13 +816,16 @@ export function useTrainingHistory(projectId: string, enabled = true) {
 export function useStartTraining(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (options: TrainingOptions) => api.startTraining(projectId, options),
+  const press = useOnePress('학습이');
+  const mutation = useMutation({
+    mutationFn: (options: TrainingOptions) =>
+      press.send([projectId, options], ({ key }) => api.startTraining(projectId, options, key)),
     onSuccess: (job) => {
       qc.setQueryData(keys.job(job.id), job);
       refreshProject(qc, projectId);
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 function refreshProject(qc: QueryClient, projectId: string) {
@@ -915,7 +922,7 @@ export function useResultsChecking(projectId: string) {
 export function useResolveWrongPhoto(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (v: {
       wrongId: string;
       action: WrongAction;
@@ -1164,14 +1171,19 @@ export function inspectionStartError(qc: QueryClient, projectId: string, error: 
 export function useStartInspection(projectId: string, expected: InspectionChoice) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutationWithError({
-    mutationFn: (source: InspectionSource) => api.startInspection(projectId, source, expected),
+  const press = useOnePress('검사가');
+  const mutation = useMutationWithError({
+    mutationFn: (source: InspectionSource) =>
+      press.send([projectId, expected, source], (act) =>
+        api.startInspection(projectId, source, expected, act),
+      ),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
       qc.setQueryData(keys.inspection(projectId, run.id), run);
       void qc.invalidateQueries({ queryKey: keys.inspections(projectId) });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 /** 검사 하나의 진행. 진행 중이면 1초마다 서버에 묻는다. */
@@ -1688,17 +1700,19 @@ export function useSearch(projectId: string, searchId: string | null | undefined
   return query;
 }
 
-export function useStartSearch(projectId: string) {
+export function useStartSearch(projectId: string, subject = '후보 시험이') {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (v: { input: SearchInput; key: string }) =>
-      api.startSearch(projectId, v.input, v.key),
+  const press = useOnePress(subject);
+  const mutation = useMutation({
+    mutationFn: (v: { input: SearchInput }) =>
+      press.send([projectId, v.input], ({ key }) => api.startSearch(projectId, v.input, key)),
     onSuccess: (job) => {
       qc.setQueryData(keys.search(projectId, job.id), job);
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
     },
   });
+  return { ...mutation, checking: press.checking };
 }
 
 export function useCancelSearch(projectId: string) {
@@ -1764,9 +1778,12 @@ export function useReevaluate(
   const api = useApi();
   const qc = useQueryClient();
   const [stage, setStage] = useState<EvaluationStage | null>(null);
+  const press = useOnePress('평가가');
   const mutation = useMutation({
     mutationFn: () =>
-      api.evaluations!.run(projectId, modelId as string, setStage, expectedRegionRevision),
+      press.send([projectId, modelId, expectedRegionRevision], ({ key }) =>
+        api.evaluations!.run(projectId, modelId as string, setStage, expectedRegionRevision, key),
+      ),
     onSuccess: (item) => {
       qc.setQueryData<Reevaluation[]>(['reevaluations', projectId, modelId ?? 'none'], (old) => [
         item,
@@ -1788,5 +1805,5 @@ export function useReevaluate(
     },
     onSettled: () => setStage(null),
   });
-  return { ...mutation, stage };
+  return { ...mutation, stage, checking: press.checking };
 }

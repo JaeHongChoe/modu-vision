@@ -80,6 +80,11 @@ TABLES = (
 )
 # The other tables of the stores compared here, those of earlier releases too: records, counts, queues and logs. Nothing in
 # them grants anything. A table that is neither here nor in TABLES is told as not compared.
+# Of the change watch in the ledger:
+# - ``ledger_identity``: which ledger this is. A ledger that was put back is another one, and the watch looks anew.
+# - ``drift_order``: the order in which the records came in. It is filled again from the records where it is missing.
+# - ``drift_note``: from which input a record came and whether it is left out, read from the record itself.
+# - ``drift_recalls``: earlier passes on their way back to a person. A return of them ends a pass and never gives one.
 LEFT = {store: set(names.split()) for store, names in {
     ACCOUNTS: """account_meta audit failures login_failures member_revisions member_uploads oidc_pending permission_audit
         projects quota_refusals selections sessions sso_pending""",
@@ -91,15 +96,15 @@ LEFT = {store: set(names.split()) for store, names in {
     RESOURCES: "devices leases member_jobs",
     JOBS: "artifacts attempts cancel_intents events jobs member_jobs meta migrations quotas",
     CATALOG: """excluded_photos jobs label_order label_requests label_undo meta missed_defects missed_scans missed_truths
-        model_files original_transfer parts photo_assign photo_assignment_undo photo_info photo_tags photos prelabel_batches
+        model_files original_transfer parts photo_answers photo_assign photo_assignment_undo photo_changes photo_info photo_tags photos prelabel_batches
         prelabel_calibrations prelabel_events repaired_preview_models session_reuse snapshot_photos snapshots suffixes
         transfer_rate""",
     LEDGER: """alert_first_failure alert_round_start carry_index carry_lines carry_pending carry_returned carry_runs
         commissioning_decisions commissioning_window copy_files copy_findings damaged_decisions decision_revisions decisions deleted_read deleted_words
-        delivery_attempts drift_dirty drift_queued drift_sent export_copy_returns export_copy_started failed_alerts
+        delivery_attempts drift_dirty drift_note drift_order drift_queued drift_recalls drift_sent export_copy_returns export_copy_started failed_alerts
         field_behind field_bundle_size field_checks field_image_writes field_images field_notices field_policy field_recounts
         field_repairs field_review_state field_summary field_tallies field_tally_cohorts field_tally_delta field_tally_names
-        field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped legacy_held line_copies
+        field_tally_rows field_tally_units field_units hook_actor hook_revision input_stopped ledger_identity legacy_held line_copies
         line_findings line_requests line_single_checked line_single_passes line_words live_copy_returns
         live_copy_returns_by_photo mail_accepted mail_active mail_attempts mail_coverage mail_failed mail_first_failure
         mail_manual_round mail_outbox mail_round_start manual_alert_round notice_change_items notice_changes notice_look
@@ -113,6 +118,8 @@ LABELS = {ACCOUNTS: "계정", FOLDERS: "검사 폴더", KEYS: "라인 키", ASSI
 # The databases with nothing of this list in them, by the folder they lie in ({}: a project, *: one folder of any name).
 # team_contents.py has the names of everything the product writes at the levels it lists. A database at any other place below
 # the data folder, or under any other name, is told as not compared.
+# ``drift-watch.sqlite`` holds the last look of the change watch and what each input has confirmed. It is no setting: where it is
+# missing, from another version or of another ledger, every input waits for a full window of photos again.
 STORES = {
     "": "inspection-copies.sqlite line-decisions.sqlite line-timing.sqlite",
     "accounts": "", "assistant": "", "state": "", "state/jobs": "",
@@ -120,7 +127,7 @@ STORES = {
     "projects/{}": """comparison_jobs.sqlite3 configuration_changes.sqlite3 inspection_history.sqlite3 model_deployments.sqlite3
         upload-receipts.sqlite .v2-training-times.sqlite""",
     "projects/{}/v2": """anomaly-score-maps.sqlite shown.sqlite acceleration.sqlite evaluation-jobs.sqlite
-        unseen-comparisons.sqlite photo-pixels.sqlite label-drafts.sqlite reading-drafts.sqlite smallest-defect.sqlite
+        unseen-comparisons.sqlite drift-watch.sqlite photo-pixels.sqlite label-drafts.sqlite reading-drafts.sqlite smallest-defect.sqlite
         upload-receipts.sqlite""",
     "projects/{}/v2/inspections/*": "run.sqlite",
     "projects/{}/v2/line-originals": "index.sqlite",
@@ -170,7 +177,10 @@ RECORDS = {
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
-    "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "creationReceipt", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "driftHoldNumber",    # how many holds there ever were: it only goes up; the hold itself is above
+    "driftWatchStart",    # from which record on the watch compares
+    "driftNotices",       # notices of the watch that are not queued yet
     "evaluationInputs",  # current photo contents and confirmed labels against each training manifest
     "evidenceUnits",  # which test photos of each training manifest are independent evidence
     "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted

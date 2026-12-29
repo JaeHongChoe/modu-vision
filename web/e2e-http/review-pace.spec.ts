@@ -74,7 +74,7 @@ test('사람 속도(1초에 한 장)로 100장을 확정하면 확정 보호에 
     if (i % 2 === 1 && (await review.locator('.decide-armed').isVisible())) {
       twoPress += 1;
       await page.waitForTimeout(250);
-      await confirmKey(page, 'p');
+      await confirmKey(page, 'Enter');
     }
     await expect(number).not.toHaveText(before, { timeout: 5_000 });
     if (await review.getByText('사진이 화면에 나온 직후의 누름은 받지 않았습니다').isVisible())

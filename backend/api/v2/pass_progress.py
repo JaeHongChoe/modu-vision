@@ -186,7 +186,8 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     if not active and designation.would_reenter(state, model_id):
         rows.append(count("reentry_defects", needed(0, 0, target), 0, "part", reason=field_evidence.REENTRY_REASON))
     if active:
-        rows.append(fact("drift", field_evidence.DRIFT_HOLD if drift_watch.held(state, model_id) else None))
+        rows.append(fact("drift", field_evidence.DRIFT_HOLD if drift_watch.held(state, model_id) else
+                         drift_watch.unwatched(state, model_id, drift_watch.ANY_INPUT)))
     if held and all(row["state"] == "met" for row in rows):
         rows.append(fact("other", applied.get("fieldReason") or gate.get("reason") or "unknown"))
     return rows, target, missed

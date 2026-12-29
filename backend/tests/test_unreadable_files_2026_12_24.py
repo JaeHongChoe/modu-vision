@@ -7,14 +7,14 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.api.v2 import (carried, decision_records, field_evidence, inspection, lifecycle, live_copies, operations_status,
+from backend.api.v2 import (carried, decision_records, field_evidence, held_now, inspection, lifecycle, live_copies, operations_status,
                             photo_pages, store, unstarted)
 from backend.tests.test_acceptance_route_matrix import served
 from backend.tests.test_carried_decisions import photo, run_id
@@ -340,25 +340,35 @@ def ledger_of(part):
     return store.v2_dir(part.project) / decision_records.FILE
 
 
+@contextmanager
+def nobody_writes(file):
+    """The service runs and writes its ledger all the time. Bytes that change in the middle of a commit of it leave a file
+    that is damaged for good, on a slow disk every few times, whatever the test puts back."""
+    with closing(sqlite3.connect(file, timeout=60, isolation_level=None)) as db:
+        db.execute("begin exclusive")
+        yield
+        db.execute("rollback")   # this connection wrote nothing
+
+
 def damaged_ledger(part):
     """Its pages are other bytes. The heading stays, so that it opens.
     It is given back in the same file, which is never empty meanwhile. A running server that opens an empty one finds a valid
     ledger without tables, lays them out, and may start the project without the list of its copied files. And a live
     inspection keeps the file open: after a rename it would still read the damaged one, and stop at its next photo."""
     file = ledger_of(part)
-    with closing(sqlite3.connect(file)) as db:
-        db.execute("pragma wal_checkpoint(truncate)")
-    kept = file.read_bytes()
-    with file.open("r+b") as out:   # in place, as damage comes
-        out.seek(4096)
-        out.write(b"\xff" * (len(kept) - 4096))
+    with nobody_writes(file):
+        kept = file.read_bytes()
+        with file.open("r+b") as out:   # in place, as damage comes
+            out.seek(4096)
+            out.write(b"\xff" * (len(kept) - 4096))
 
     def back():
-        for more in file.parent.glob(file.name + "-*"):
-            more.unlink()
-        with file.open("r+b") as out:
-            out.write(kept)
-            out.truncate()
+        with nobody_writes(file):
+            for more in file.parent.glob(file.name + "-*"):
+                more.unlink()
+            with file.open("r+b") as out:
+                out.write(kept)
+                out.truncate()
     return back
 
 
@@ -829,7 +839,7 @@ def test_inspection_pages_count_unreadable_rows_without_opening_skipped_runs(mon
     monkeypatch.setattr(inspection, "actor", lambda _: None)
     monkeypatch.setattr(inspection, "_status_for_reader", lambda row, *_: row)
     monkeypatch.setattr(inspection.display_names, "display_zone", lambda _: None)
-    monkeypatch.setattr(carried, "held_passes", lambda *_: {})
+    monkeypatch.setattr(held_now, "read", lambda *_: held_now.Held())
     monkeypatch.setattr(store, "run_file", lambda _: True)
     monkeypatch.setattr(unstarted, "summary_read", lambda *_: None)
     monkeypatch.setattr(unstarted, "inspection_unreadable", lambda *_: True)

@@ -76,6 +76,9 @@ def reference():
         anomalyPolicyVersion=3, targetReviewShare=.10, advanced=dict(seed=seed)))
     recipe = json.loads((dest / "patchcore-input.json").read_text(encoding="utf-8"))
 
+    if os.environ.get("GPU_REQUIRE_WIDE"):
+        assert recipe["backbone"] == "wide_resnet50_2.racm_in1k"
+
     def score(p):
         value = float(patchcore_runtime.evaluate(dest, root / p)[0].max())
         assert np.isfinite(value)
@@ -109,7 +112,7 @@ def reference():
     assert actual["defects"] == 100
     (dest / "scores.json").write_text(json.dumps(test), encoding="utf-8")
     return dict(**actual, auc=float(roc_auc_score(*zip(*test))), backbone=recipe["backbone"],
-                mode=recipe["inputMode"], hold=policy["reason"], modelOnly=model_only, intersection=independent)
+                mode=recipe["inputMode"], size=recipe["tileSize"], budget=recipe.get("featureBudget"), hold=policy["reason"], modelOnly=model_only, intersection=independent)
 
 
 if __name__ == "__main__":

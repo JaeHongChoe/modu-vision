@@ -28,7 +28,7 @@ def recorded(project, ref):
         state, _ = photo_pages.metadata(db)
         photo_pages.finish_partitions(db, project, state)
         from .missed_evidence import overlay
-        state = dict(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
+        state = store.copied(state, photos=photo_pages.records(db,"photos"), jobs=photo_pages.records(db,"jobs"))
         return overlay(project, state, db)
 
 

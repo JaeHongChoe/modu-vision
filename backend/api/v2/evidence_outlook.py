@@ -75,6 +75,7 @@ CLOSED_BECAUSE = {
     "drift_no_reference": "변화 감지의 비교 기준이 없어 최근 사진이 달라졌는지 알 수 없습니다.",
     "drift_calculation_failed": "변화 감지가 최근 사진을 확인하지 못했습니다.",
     "drift_collecting": "변화 감지가 최근 사진 200장이 평가 사진과 같은 범위에 있는지 확인하고 있습니다.",
+    "stop_unconfirmed": "변화 감지가 찾은 변화를 자동 합격 보류로 저장하고 있습니다.",
     "inspection_region_hidden": "가린 곳이 있어 자동 합격이 없습니다.",
     "inspection_region_changed": "검사 영역을 바꾼 뒤 현재 영역으로 다시 평가하지 않았습니다.",
     "inspection_region_normal_changed": "검사 영역을 평가한 뒤 양품 이름표가 바뀌어 다시 평가해야 합니다.",
@@ -86,7 +87,7 @@ CLOSED_BECAUSE = {
     "no_training_pass_cutoff": "이 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
     "trained_from_nothing": "사전 학습 파일 없이 만든 모델이라 합격선이 없으며, 어떤 사진도 합격 후보가 되지 않습니다.",
     "model_without_pass_cutoff": "합격선을 정하지 않는 종류의 모델이라 어떤 사진도 합격 후보가 되지 않습니다.",
-    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격선을 정하지 않으므로 어떤 사진도 합격 후보가 되지 않습니다.",
+    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격선이 없어 어떤 사진도 합격 후보가 되지 않습니다.",
     "label_added_after_training": "학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.",
     "normal_label_changed": "학습할 때와 양품 이름표가 달라 이 모델의 합격선을 쓸 수 없습니다.",
     "independent_defect_missed": "시험 사진의 불량을 합격 후보로 보았습니다.",
@@ -419,14 +420,21 @@ def settled(rows):
     def rejected(row):
         return (row["fieldAssignment"]["stream"] == field_evidence.REJECTED_STREAM and not finished(row)
                 and row.get("decisionSourceRun") is None and row.get("carriedDecision") is None)
-    passed = caught(_as_catch(dict(row, overrideHistory=AFTER_ALL["overrideHistory"]) if rejected(row) else row)
+    passed = caught(_as_catch(dict(row, overrideHistory=[_confirmation(row.get("rowId"))]) if rejected(row) else row)
                     if finished(row) or rejected(row) else row for row in rows)
     passed = max(parts, passed)
     return Settled(defects=defects, parts=parts, passed=passed, unconfirmed=passed - parts, days=_days(all_caught),
                    opened=any(row["fieldAssignment"].get("suspended") is False for row in rows))
 
 
-AFTER_ALL = dict(photoHash=None, humanVerdict="NG", overrideHistory=[dict(at="", decision="NG", visibleMs=1000)],
+def _confirmation(photo=None):
+    """The entry of a person who rejects, as the versions write it: any other one says nothing favorable
+    (``field_evidence.word``). Nobody said it, so it names no person and no time."""
+    return dict(event="decision", revision=1, pid=photo if type(photo) is int else 0, actor=None, at=None, previous=None,
+                decision="NG", visibleMs=1000)
+
+
+AFTER_ALL = dict(photoHash=None, humanVerdict="NG", modelVerdict="NG", overrideHistory=[_confirmation()],
                  fieldAssignment=dict(bundle="after every photo", group=None, linkedBundles=[], stream="held", config={},
                                       excluded=False, approximate=False, automaticPass=False, wouldPass=False,
                                       suspended=True), source="watch")

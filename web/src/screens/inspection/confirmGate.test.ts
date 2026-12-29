@@ -58,6 +58,22 @@ describe('ConfirmGate', () => {
     if (later.ok) expect(later.token.visibleMs).toBeGreaterThanOrEqual(400);
   });
 
+  it('only Enter and the button confirm a pass that was asked again, not the letter key', () => {
+    const c = clock();
+    const gate = new ConfirmGate(MIN_DWELL_MS, c.now);
+    gate.show('a');
+    c.tick(500);
+    const confirms = (code: string) => {
+      const r = gate.press(code, false, 'a');
+      gate.release(code);
+      return r.ok && r.token.confirms;
+    };
+    expect(['KeyP', 'KeyA', 'Digit1'].map(confirms)).toEqual([false, false, false]);
+    expect(['Enter', 'NumpadEnter', 'Space'].map(confirms)).toEqual([true, true, true]);
+    const pointed = gate.point('a');
+    expect(pointed.ok && pointed.token.confirms).toBe(true);
+  });
+
   it('ignores auto-repeat and needs the key released before the next confirmation', () => {
     const c = clock();
     const gate = new ConfirmGate(MIN_DWELL_MS, c.now);

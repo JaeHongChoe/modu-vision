@@ -92,6 +92,7 @@ import {
 } from './segmentationMapping';
 import { anomalyDataset, localReadiness } from './anomalyMapping';
 import { friendlyMessage, readinessReason, serverNotice } from '../errors';
+import { isUnknownOutcome } from '../unknownOutcome';
 import { newIdempotencyKey } from '../../domain/idempotency';
 import { duplicateSelection, labelKey } from '../../domain/dataset';
 import { anomalyFolderLabel, anomalyFolderRoles } from '../../domain/importRoles';
@@ -683,20 +684,24 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       };
     },
 
-    async createProject({ task, name, teamDefaultRole }) {
-      const p = await http.post<ServerProject>('/projects', {
-        name,
-        teamDefaultRole,
-        ...(task === 'location'
-          ? { task: 'detection' }
-          : task === 'reading'
-            ? { task: 'text_reading' }
-            : task === 'enhancement'
-              ? { task: 'image_enhancement' }
-              : task === 'anomaly' || task === 'segmentation'
-                ? { task }
-                : { task: 'classification', variant: task }),
-      });
+    async createProject({ task, name, teamDefaultRole }, key) {
+      const p = await http.post<ServerProject>(
+        '/projects',
+        {
+          name,
+          teamDefaultRole,
+          ...(task === 'location'
+            ? { task: 'detection' }
+            : task === 'reading'
+              ? { task: 'text_reading' }
+              : task === 'enhancement'
+                ? { task: 'image_enhancement' }
+                : task === 'anomaly' || task === 'segmentation'
+                  ? { task }
+                  : { task: 'classification', variant: task }),
+        },
+        key ? { 'Idempotency-Key': key } : undefined,
+      );
       return toProject(p);
     },
 
@@ -737,6 +742,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           new URLSearchParams({
             expectedName: seen.name,
             expectedPhotos: String(seen.photos),
+            expectedExcluded: String(seen.excluded),
             expectedModels: String(seen.models),
             expectedHolds: JSON.stringify(seen.holds),
           })
@@ -801,9 +807,25 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { dataset, total: counts.total };
     },
 
-    async getDatasetMore(projectId, cursor) {
-      const page = await fetchPhotoPage(projectId, cursor);
-      return { dataset: pagedDataset(page.items, page.counts), next: page.nextCursor };
+    async getDatasetMore(projectId, cursor, limit) {
+      let restarted = false;
+      const page = await fetchPhotoPage(projectId, cursor, limit).catch((error: unknown) => {
+        if (!(
+          error instanceof ApiError &&
+          error.code === 'invalid_request' &&
+          cursor.startsWith('name:')
+        ))
+          throw error;
+        // 편집기와 검색은 파일 이름순이다. 이어 받기 기준 사진이 삭제되면 첫 쪽부터 다시 센다.
+        restarted = true;
+        return fetchPhotoPage(projectId, null);
+      });
+      return {
+        ...(restarted ? { restarted } : {}),
+        dataset: pagedDataset(page.items, page.counts),
+        next: page.nextCursor,
+        total: page.counts.total,
+      };
     },
 
     async importPhotos(projectId, input: ImportInput) {
@@ -893,6 +915,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
         const headers = { 'Idempotency-Key': `${key}.${b}`.slice(0, 128) };
         let job: ServerJob | null = null;
         let uncertainBatch = false;
+        const unanswered = new Set<string>();
         for (let attempt = 0; ; attempt++) {
           try {
             // 먼저 작업 번호를 받아 두어야 보내는 도중에도 서버에 중지를 요청할 수 있다.
@@ -930,10 +953,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
             const err =
               e instanceof ApiError ? e : new ApiError('unreachable', common.serverUnreachable);
             if (err.code === 'label_role_changed') throw err;
-            const connectionLost =
-              err.code === 'unreachable' ||
-              err.code === 'upload_interrupted' ||
-              /^http-5\d\d$/.test(err.code);
+            const connectionLost = isUnknownOutcome(err);
             if (connectionLost && current) {
               const receipt = await http
                 .get<ServerJob>(`/projects/${projectId}/jobs/${current}`)
@@ -943,7 +963,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
                 job = receipt;
                 break;
               }
-              if (receipt?.stage !== 'waiting') uncertainBatch = true;
+              if (receipt?.stage !== 'waiting') {
+                uncertainBatch = true;
+                unanswered.add(current);
+              }
             }
             if ((connectionLost || err.code === 'import_running') && attempt < RETRIES) {
               await sleep(Math.min(pollMs, 500) * (attempt + 1));
@@ -971,6 +994,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           added += job.import?.added ?? 0;
           recordedDefects += job.import?.recordedDefects ?? 0;
           receivedPaths.push(...(job.receivedPaths ?? []));
+          if (job.receivedPaths) input.onReceipt?.(b, job.receivedPaths);
           serverSkipped.push(...originalNames(batch, job.import?.skipped ?? []));
           failedInRow = 0;
         } else if (lastError instanceof SkippedUpload || lastError?.code === 'no_images') {
@@ -986,6 +1010,20 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
           lastError = null;
         } else {
           if (job?.code === 'upload_interrupted') interrupted = true;
+          if (unanswered.size) {
+            input.onReceipt?.(b, async () => {
+              // 같은 묶음의 예약 번호가 여러 개여도 저장은 같은 키로 한 번뿐이다.
+              let unknown = false;
+              for (const id of unanswered) {
+                const receipt = await http
+                  .get<ServerJob>(`/projects/${projectId}/jobs/${id}`)
+                  .catch(() => null);
+                if (receipt?.state === 'done') return receipt.receivedPaths ?? null;
+                if (receipt?.state !== 'failed' && receipt?.state !== 'stopped') unknown = true;
+              }
+              return unknown ? null : [];
+            });
+          }
           const reason = job?.error ?? lastError?.message ?? M.errors.importNone;
           failed.push(
             ...batch.map((f) => ({
@@ -1329,16 +1367,20 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       ).items;
     },
 
-    async startTraining(projectId, options) {
+    async startTraining(projectId, options, key) {
       const speed = SERVER_SPEED[options.speed];
       if (!speed) throw new ApiError('unsupported-speed', M.errors.unsupportedSpeed(options.speed));
-      const raw = await http.post<ServerJob>(`/projects/${projectId}/training`, {
-        speed,
-        ...(options.advanced && Object.keys(options.advanced).length > 0
-          ? { advanced: options.advanced }
-          : {}),
-        ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
-      });
+      const raw = await http.post<ServerJob>(
+        `/projects/${projectId}/training`,
+        {
+          speed,
+          ...(options.advanced && Object.keys(options.advanced).length > 0
+            ? { advanced: options.advanced }
+            : {}),
+          ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
+        },
+        key ? { 'Idempotency-Key': key } : undefined,
+      );
       return mapJob(raw);
     },
 
@@ -1748,7 +1790,7 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async resolveWrongPhoto(projectId, wrongIdValue, action, correction) {
       if (action !== 'relabel') throw notReady(M.soonNames.thisAction);
       // Saving the newest revision fetched on click would overwrite an edit made after the page was displayed.
-      if (!correction)
+      if (!correction || !Number.isSafeInteger(correction.revision))
         throw new ApiError('revision_required', friendlyMessage('revision_required', ''));
       await http.patch(`/projects/${projectId}/photos/${encodeURIComponent(wrongIdValue)}`, {
         ...correction,
@@ -1900,9 +1942,26 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return folders;
     },
 
-    async startInspection(projectId, source: InspectionSource, expected): Promise<InspectionRun> {
-      const { modelId } = await latestModel(projectId, expected);
-      const headers = expected?.revision ? { 'If-Match': expected.revision } : undefined;
+    async startInspection(
+      projectId,
+      source: InspectionSource,
+      expected,
+      act,
+    ): Promise<InspectionRun> {
+      if (act?.retry && source.kind === 'upload') {
+        const { items } = await http.get<{ items: { id: string }[] }>(
+          `/projects/${projectId}/inspections?idempotencyKey=${encodeURIComponent(act.key)}`,
+        );
+        if (items[0])
+          return http.get<InspectionRun>(`/projects/${projectId}/inspections/${items[0].id}`);
+      }
+      const modelId =
+        act?.retry && expected?.modelId
+          ? expected.modelId
+          : (await latestModel(projectId, expected)).modelId;
+      const headers: Record<string, string> = {};
+      if (expected?.revision) headers['If-Match'] = expected.revision;
+      if (act) headers['Idempotency-Key'] = act.key;
       const base = `/projects/${projectId}/models/${modelId}/inspections`;
       let started: { id: string };
       if (source.kind === 'folder') {
@@ -2050,7 +2109,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     copyInspection(projectId, runId, folder, folderMark): Promise<InspectionCopy> {
-      return http.post<InspectionCopy>(
+      return http.create<InspectionCopy>(
+        '검사 사진 복사가',
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/copy`,
         { folder, folderMark },
       );

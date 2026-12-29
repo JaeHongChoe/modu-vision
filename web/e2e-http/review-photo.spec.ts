@@ -71,7 +71,7 @@ test.describe('고해상도 화면', () => {
       if (loading) {
         await expect(page.locator('.decide-armed')).toContainText('원본을 받는 중입니다');
         await page.waitForFunction(() => document.querySelector('.review[data-confirm-photo]'));
-        await page.keyboard.press('p');
+        await page.keyboard.press('Enter');
       }
       const seen = await recorded(run, i, 'OK');
       console.log('tile delay', delay, loading, seen.originalNotSeen, seen.betweenPressesMs);
@@ -159,7 +159,7 @@ for (const [width, height] of [
       if (kind === 'anomaly') await capture(page, 'notice');
       await expect(pass).toBeEnabled();
       expect(await pass.boundingBox()).toEqual(place);
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       const saved = await recorded(run, 0, 'OK');
       expect(saved.reasons).toEqual(['cover', 'part', 'judgement']);
       expect(saved.betweenPressesMs).toBeGreaterThanOrEqual(400);
@@ -195,7 +195,7 @@ for (const [width, height] of [
       await expect(notice).toContainText('색 표시를 껐습니다');
       await expect(notice).toContainText('사진의 일부만');
       await expect(pass).toBeEnabled();
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       expect((await recorded(run, 2, 'OK')).originalNotSeen).toBe('loading');
       await expect(name).toHaveText('sample-3.png');
       await expect(review.getByRole('checkbox', { name: '기준 이상 영역 없음' })).toBeDisabled();

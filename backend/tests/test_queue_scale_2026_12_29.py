@@ -2,6 +2,7 @@
 
 Counted are the steps SQLite takes, the statements and the photos read, never the seconds."""
 import json
+import os
 import random
 import sqlite3
 import threading
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.api.v2 import decision_records as ledger, inspection, line_flights, line_inference, operation_trends as trends
+from backend.api.v2 import decision_records as ledger, held_now, inspection, line_flights, line_inference, operation_trends as trends
 from backend.api.v2 import review_queue, store, waiting_records
 from backend.tests.line_photos import damage, file_of
 from backend.tests.test_api_v2 import png, server  # noqa: F401  (fixture)
@@ -48,7 +49,8 @@ def waits(n, **more):
 def photo(n, verdict, history=(), **more):
     item = dict(decisionId=f"{RUN}-{n}", runId=RUN, rowId=n, source="run", time=NOW, project="p", modelId="active",
                 name=f"{n}.png", verdict=verdict, modelVerdict="OK", humanVerdict=None, reasons=[], regions=[],
-                overrideHistory=list(history))
+                overrideHistory=list(history), passBasis=dict(receivedAt=1.),
+                intake=dict(modelId="active", input="run", driftSeen=dict(held=None, holds=0)))
     if history and "humanVerdict" not in more:
         item["humanVerdict"] = history[-1].get("decision")
     return dict(item, **more)
@@ -307,7 +309,9 @@ def ready(plant):
 def test_every_kind_that_waits_is_named(plant, monkeypatch):
     items = kinds()
     files(plant, *range(20))
-    monkeypatch.setattr(review_queue.carried, "held_passes", lambda *_: {RUN: {10: {"first"}}})
+    held = review_queue.held_now.Held()
+    held.persons = {f"{RUN}-10": review_queue.held_now.Hold(review_queue.verdicts.DELETED_REJECT, frozenset({"first"}))}
+    monkeypatch.setattr(review_queue.held_now, "read", lambda *_, **__: held)
     write(plant, items.values())
     assert ready(plant)
     found = compare(plant, monkeypatch, states())
@@ -483,6 +487,30 @@ def test_a_record_that_is_json_to_sqlite_and_no_utf_8_is_named_by_both_lists(pla
     stands = json.loads(stored(plant, "broken"))["humanVerdict"] == "NG"
     assert stands == (verdict == "재검") and set(lists[0]()) == names - ({"line/broken"} if stands else set())
     assert [call() for call in lists] == [whole(monkeypatch, call) for call in lists]
+
+
+def test_a_group_counts_and_opens_only_photos_whose_file_is_there(plant, monkeypatch):
+    """One row stands for all the passes of an inspection that are held together."""
+    files(plant, *range(1, 13))
+    root = inspection.home(plant.project) / RUN
+    write(plant, [photo(n, "합격") for n in range(1, 13)])
+    assert ready(plant)
+    with ledger.connection(plant.directory) as db:
+        db.execute("insert into mes.unlinked_words values(?,?,?,?,?,?)", ("f" * 32 + "-1", "f" * 32, 1, "other.png", "picture", NOW))
+    group = lambda: [(row["id"], row.get("stands", 1)) for row in listed(plant, held="grouped")]  # noqa: E731
+    assert group() == [(f"inspection/{RUN}-1", 12)]
+    for gone, left in (((1, 5), (f"inspection/{RUN}-10", 10)), ((12,), (f"inspection/{RUN}-10", 9)),
+                       (range(2, 12), None)):
+        for n in gone:
+            (root / str(n)).unlink(missing_ok=True)
+        assert group() == ([left] if left else []) and len(listed(plant)) == (left[1] if left else 0), gone
+    files(plant, *range(1, 13))
+    os.utime(root, (1, 1))   # nothing changed it for a while: it is listed once
+    asked, real = [], os.listdir
+    monkeypatch.setattr(held_now.os, "listdir", lambda path: asked.append(path) or real(path))
+    assert [group(), group()] == [[(f"inspection/{RUN}-1", 12)]] * 2 and asked == [root]
+    (root / "3").unlink()
+    assert group() == [(f"inspection/{RUN}-1", 11)] and len(asked) == 2
 
 
 def test_the_filling_lets_go_of_the_ledger_after_a_time_and_not_after_a_number_of_records(plant, monkeypatch):

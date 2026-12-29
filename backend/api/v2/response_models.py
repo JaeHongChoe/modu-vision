@@ -1,6 +1,7 @@
 """Public JSON shapes for the project, photo and model routes."""
 from typing import Literal
 
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict
 
 from backend.engine.oriented_geometry import RotatedBox
@@ -90,6 +91,7 @@ class InputChanges(BaseModel):
 
 
 class ProjectResponse(Extensible):
+    idempotentReplay: bool | None = None
     inspectionRefusal: InspectionRefusal | None = None
     unlinkedInspections: int | None = None
     blockedModelIds: list[str] | None = None
@@ -564,6 +566,7 @@ class FieldEvidence(BaseModel):
     deletedSecondChecks: int = 0
     # Absent when there is none, and for an account that is not told which photos wait for their second person.
     secondChecksPending: int | None = None
+    missUnknown: int = 0
     pendingDeadline: float | None = None
     waitingForReview: WaitingForFieldReview | None = None
     caught: int
@@ -618,8 +621,14 @@ class OperatingEvidence(BaseModel):
     remedy: Literal["fast_classifier"] | None = None
     """What would open the pass of a model that never derives a cutoff; null where no other training would."""
     missRateTarget: float
+    # Of field evidence the two numbers of the bound below: ``caughtParts`` + every missed record, and every missed
+    # record. Of a stored evaluation both are independent parts. The four counts after them name their unit.
     independentDefects: int | None = None
     independentMisses: int | None = None
+    caughtParts: int | None = None
+    missedRecords: int | None = None
+    missedRecordsOfOtherRules: int | None = None
+    missUnknownRecords: int | None = None
     caught: int | None = None
     missRateUpper95: float | None = None
     additionalZeroMissDefectsNeeded: int | None = None
@@ -971,7 +980,7 @@ class ComparedModel(ModelMetric):
     exact: int | None = None
 
 
-class ComparisonResponse(BaseModel):
+class ComparisonResponse(Receipt):
     photos: list[ComparedPhoto] | None = None
     """The compared photos in order, for the per-photo view; each model's calls are in models[].photos."""
     comparability: str | None = None
@@ -1050,7 +1059,7 @@ class RecordedMisses(BaseModel):
     unreadModels: int | None = None
 
 
-class ManifestEvaluation(BaseModel):
+class ManifestEvaluation(Receipt):
     passThreshold: float | None = None
     failThreshold: float | None = None
     id: str

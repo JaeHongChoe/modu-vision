@@ -65,10 +65,10 @@ for (const size of [
       await enlarge(page);
       await confirmKey(page, 'p');
       await expect(armed(page)).toHaveText(
-        `${PART} 그래도 양품이 확실할 때만 ‘합격으로 확정’(P)을 한 번 더 누르십시오.`,
+        `${PART} 그래도 양품이 확실할 때만 Enter 키를 누르거나 ‘합격으로 확정’ 단추를 한 번 더 누르십시오.`,
       );
       await expect(number(page)).toHaveText(first);
-      await confirmKey(page, 'p');
+      await confirmKey(page, 'Enter');
       await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
 
       await toModelGood(page);
@@ -158,7 +158,7 @@ for (const size of [
         await expect.poll(() => photo.getAttribute('style')).not.toBe(before);
         await page.waitForTimeout(600);
         await expect(armed(page)).toBeVisible();
-        await confirmKey(page, 'p');
+        await confirmKey(page, 'Enter');
         await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
       });
 
@@ -187,7 +187,7 @@ for (const size of [
       await expect.poll(() => photo.getAttribute('style')).not.toBe(before);
       await page.waitForTimeout(600);
       await expect(armed(page)).toBeVisible();
-      await confirmKey(page, 'p');
+      await confirmKey(page, 'Enter');
       await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
     });
 
@@ -250,7 +250,7 @@ for (const size of [
         // 글자를 쓰는 칸에서 나온다. 끌지 않고 누르기만 한 것은 움직인 것이 아니다.
         await page.mouse.click(wide.x + 120, wide.y + 120);
       }
-      await page.keyboard.press('p');
+      await page.keyboard.press('Enter');
       await page.waitForTimeout(600);
       const recorded = (await number(page).innerText()) !== no;
       await panel.click();
@@ -335,7 +335,7 @@ test('모델과 다른 합격을 일부만 보고 누르면 두 사유를 한 �
   await expect(armed(page)).toContainText(PART);
   await expect(armed(page)).toContainText('모델 판단과 다르게 합격으로 확정합니다.');
   expect((await armed(page).innerText()).match(/한 번 더 누르십시오/g)).toHaveLength(1);
-  await confirmKey(page, 'p');
+  await confirmKey(page, 'Enter');
   await expect(page.locator('.review-last')).toContainText(`${no} · 합격으로 확정`);
 });
 
@@ -364,7 +364,7 @@ test('두 사람 확인의 합격도 일부만 보았으면 그 사유를 말하
   await expect(armed(page)).toHaveCount(1);
   await expect(armed(page)).toContainText(PART);
   await page.waitForTimeout(500);
-  await page.keyboard.press('p');
+  await page.keyboard.press('Enter');
   await expect(page.locator('.review-last')).toContainText('합격으로 기록했습니다');
   await expect(page.getByLabel('한 장씩 확인')).toContainText('두 사람 확인을 모두 마쳤습니다.');
 });
@@ -404,6 +404,6 @@ test('모델이 본 곳을 요청한 즉시 합격을 누르면 색을 끄고 �
   await expect(pass).toBeDisabled();
   await expect(pass).toBeEnabled();
   expect(await pass.boundingBox()).toEqual(place);
-  await page.keyboard.press('p');
+  await page.keyboard.press('Enter');
   await expect(page.locator('.review-last')).toContainText(`${first} · 합격으로 확정`);
 });

@@ -205,24 +205,28 @@ def test_the_pass_copy_of_an_examined_model_leaves_while_another_model_is_examin
 
 # ---------------------------------------------------------------- a copy that left the pass folder after the restore
 
+def looked(live):
+    a_round_of_the_loop(live.project)
+    settled(live)
+
+
+def lies(live, *folders):
+    """Wait until the copies lie there. What a request left in the queue is carried out by the loop of the server."""
+    def there():
+        looked(live)
+        return places(live, "first.png") == list(folders)
+
+    until(there)
+
+
 def passed_before_the_restore(live, *, by_a_person):
     live.arrives("first.png", 1, 1)
     until(lambda: places(live, "first.png") == [PASS])   # the watch has made its copy
     if by_a_person:
         decided(live, "first.png", "NG")
         decided(live, "first.png", "OK")
-
-    def passed():   # the loop of the server, which goes on with what another hand held
-        settled(live)
-        return places(live, "first.png") == [PASS]
-
-    until(passed)
+    lies(live, PASS)
     live.ends()
-
-
-def looked(live):
-    a_round_of_the_loop(live.project)
-    settled(live)
 
 
 def back(live, *, count=1):
@@ -262,14 +266,12 @@ def test_a_copy_that_left_the_pass_folder_on_this_server_comes_back_for_a_person
     looked(live)
     assert places(live, "first.png") == [PASS] * 2, "what lay there may stay"
     ends(live)
-    looked(live)
-    until(lambda: places(live, "first.png") == [REVIEW] * 2)
+    lies(live, REVIEW, REVIEW)
     stands_again(live)
     back(live, count=2)
     decided(live, "first.png", "NG")
     decided(live, "first.png", "OK")
-    looked(live)
-    until(lambda: places(live, "first.png") == [PASS] * 2)
+    lies(live, PASS, PASS)
 
 
 def test_a_stop_between_the_move_and_its_record_does_not_bring_the_copy_back(sorting, monkeypatch):  # noqa: F811
@@ -298,8 +300,7 @@ def test_a_server_that_an_earlier_version_restored_keeps_out_what_it_moved_out(s
             db.execute(f"drop trigger if exists mes.restored_copy_{name}")
     assert listed
     percent(live.api, live.base, 100)
-    settled(live)
-    until(lambda: places(live, "first.png") == [REVIEW])
+    lies(live, REVIEW)
     with decision_records.connection(live.receiver.directory) as db:   # as that version left it
         for name in ("moved", "listed"):
             db.execute(f"drop trigger if exists mes.restored_copy_{name}")

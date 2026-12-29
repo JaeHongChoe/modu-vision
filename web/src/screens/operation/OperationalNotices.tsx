@@ -248,6 +248,16 @@ export function OperationalNotices({
         />
       ),
     },
+    current?.secondCheckWithoutAccounts &&
+      warning(
+        'secondCheckAccounts',
+        M.checkWithoutAccounts.title,
+        1,
+        M.checkWithoutAccounts.body,
+        <Link className="link" to={`/p/${project.id}/settings#second-check`}>
+          {M.checkWithoutAccounts.link}
+        </Link>,
+      ),
     current?.pendingInheritedReturns &&
       warning(
         'pending',

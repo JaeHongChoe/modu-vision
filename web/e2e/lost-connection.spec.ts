@@ -94,7 +94,7 @@ for (const viewport of sizes)
         if (key === 'p') {
           await expect(page.locator('.decide-armed')).toBeVisible();
           await expect(page.locator('.decide-btn.pass')).toBeEnabled();
-          await page.keyboard.press(key);
+          await page.keyboard.press('Enter');
         }
         await expect(failed(page)).toContainText(`저장되지 않은 판정이 1장 있습니다: ${first}`);
         await expect(page.locator('.run-read-notice')).toContainText('판정을 저장할 수 없습니다');

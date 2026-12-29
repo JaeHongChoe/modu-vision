@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { api, call } from './site-helpers';
+import { api, call, fixture } from './site-helpers';
 
 // 진짜 백엔드의 라인 재검 화면: 모델 판단을 보이지 않는 사진을 합격으로 확정하려면 같은 판정 번호에서 두 번 눌러야 하고,
 // 첫 누름은 서버에 아무것도 기록하지 않는다. 불합격은 한 번에 기록된다. 라인 사진은 line_review_fixture가 기록한다.
@@ -110,7 +110,7 @@ test('두 사람 확인 대상인 라인 사진은 한 사람이 합격으로 �
     task: 'classification',
   });
   const [first] = await seedLine(id, 1);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 100 }, 'PUT');
+  await fixture('second_check_fixture', id, '100');
   const pending = async () =>
     (await api<Queue>(`/projects/${id}/review?kind=line`)).items.map((item) => item.id);
   const decision = async () =>
@@ -239,10 +239,10 @@ test('사진이 보관되지 않은 라인 기록의 합격은 부품을 직접 
   // 두 사람 확인을 사용하는 동안에만, 앞선 판정이 있는지와 관계없이 양식 위에 같은 안내가 나온다.
   const second = '사진이 없는 기록은 두 번째 확인에서 합격으로 확정할 수 없습니다.';
   await expect(review).not.toContainText(second);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 100 }, 'PUT');
+  await fixture('second_check_fixture', id, '100');
   await page.reload();
   await expect(review).toContainText(second);
-  await api(`/projects/${id}/review/settings`, { secondCheckPercent: 0 }, 'PUT');
+  await fixture('second_check_fixture', id, '0');
   await page.reload();
   await expect(pass).toBeEnabled();
   await expect(review).not.toContainText(second);

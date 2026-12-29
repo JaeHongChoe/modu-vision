@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.assistant.catalogue import policy
 from backend.engine import model_files
 from backend.team_upgrade_precheck import implicit_goodbad, readable_review
-from . import evidence_units, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
+from . import evidence_units, field_reviews, inspection_region, evaluation_orientation, later_results, missed_evidence, model_binding, model_description, model_version, read_form, store, stored_results, stored_values
 from .errors import ApiV2Error, NotKnownYet
 from .evaluation_jobs import EvaluationPending
 from .model_kind import active_model, designated, project_model_kind
@@ -118,7 +118,7 @@ class FieldAssessment(BaseModel):
 class HeldOutReplay(BaseModel):
     """A recorded held-out result whose rows could not be recomputed. The stored figures stand."""
     reason: Literal["missing_photo", "missing_confidence", "duplicate_photo", "incomplete_record",
-                    "confusion_mismatch", "fixed_results_mismatch", "used_for_selection"]
+                    "confusion_mismatch", "fixed_results_mismatch", "manifest_mismatch", "used_for_selection"]
     rows: int
     unmatched: int
 
@@ -158,6 +158,7 @@ class RegionStamp(BaseModel):
 
 
 class DesignationEntry(BaseModel):
+    viaAssistant: bool | None = None
     candidateField: FieldAssessment | None = None
     training: ClassificationTraining | None = None
     classificationMode: Literal["sorting", "inspection"] | None = None
@@ -431,7 +432,7 @@ def migrate(project) -> bool:
         meta, counts = photo_pages.metadata(db)
         changed = HISTORY not in meta
         if changed:
-            state = dict(meta, jobs=photo_pages.records(db, "jobs"))
+            state = store.copied(meta, jobs=photo_pages.records(db, "jobs"))
             effective = designated(project, state) or routes._latest_model(state, kind=project_model_kind(project))
             meta[HISTORY] = []
             if effective:
@@ -932,7 +933,7 @@ def _listed_metrics(request, project, state, model_id):
     try:
         meta = stored_results.described(project, model_id, file.name) if not file.is_symlink() else {}
         return training_options.listed_metrics(
-            request, project, folder, entry, dict(state, photos={}, labels=store.all_labels(state)), meta=meta,
+            request, project, folder, entry, store.copied(state, photos={}, labels=store.all_labels(state)), meta=meta,
             searched=_searched(state, model_id))[0]
     except (ApiV2Error, OSError, ValueError, KeyError, TypeError):
         return None
@@ -974,6 +975,8 @@ def held_out_sentence(problem):
     """One plain sentence for a held-out result that could not be recomputed."""
     if not problem:
         return "시험 사진 결과를 다시 계산하지 못해 저장된 결과로 판단했습니다."
+    if problem.get("reason") == "manifest_mismatch":
+        return "저장된 시험 사진 번호가 학습 기록과 일치하는지 확인할 수 없습니다. 다시 평가하십시오."
     return (f"시험 사진 {problem['rows']:,}장 중 {problem['unmatched']:,}장의 기록을 대조하지 못해 "
             "시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.")
 
@@ -1274,8 +1277,12 @@ def designate(request, project, model_id, body: Designation | None):
     # The evaluation behind the preview may take a while; it runs outside the project lock. The write below reads
     # everything again under the lock and refuses when anything it was judged by changed meanwhile. A model without its
     # stored evaluation gets it first (``model_binding``), so that making it later is no such change.
-    model_binding.finish_evaluation(project, model_id)
-    with read_form.with_recorded({}):
+    from .model_manifests import refusing
+    with refusing():
+        model_binding.finish_evaluation(project, model_id, designating=True)
+    field_reviews.counted(project)   # the reading below says whether what was found in the field holds this model
+    measured = {}   # what the reading below had to measure. It is kept with the designation, under the lock
+    with read_form.with_recorded(measured):
         (checked, current, preview), records = _reviewed(request, project, model_id)
     evidence_changed = ApiV2Error(412, "designation_evidence_changed",
                                   "확인한 뒤 지정할 모델의 평가 결과나 모델 파일이 바뀌어 지정하지 않았습니다. "
@@ -1328,7 +1335,8 @@ def designate(request, project, model_id, body: Designation | None):
     model_description.require(project, model_id)
     files = model_binding.identity(project, model_id)  # a designation without one is refused and stores nothing
     if (preview["candidate"] or preview.get("candidateEvaluationFiles")) and not preview.get("candidateReevaluation"):
-        now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
+        with read_form.with_recorded(measured):
+            now = model_binding.evaluation_notice(project, model_id, store.job_entry(project, model_id), files["files"])
         if model_binding.in_doubt(now) and not model_binding.in_doubt(preview.get("candidateEvaluationFiles")):
             raise ApiV2Error(409, "designation_changed",
                              "확인하는 동안 모델 파일이 바뀌었습니다. 창을 닫고 지정할 모델의 평가 결과를 다시 확인하십시오.",
@@ -1359,7 +1367,7 @@ def designate(request, project, model_id, body: Designation | None):
                                        reason=reason, validation=preview["candidate"], warning=preview["warning"],
                                        training=preview.get("candidateTraining"),
                                        candidate_field=preview.get("candidateField"), files=files)
-        drift_watch.designated(fresh, model_id, reference)
+        drift_watch.designated(fresh, model_id, reference, drift_watch.position(store.v2_dir(project)))
     if recorded:
         evaluation_orientation.schedule(project)   # as after an evaluation that a page made
     drift_reference.resume_if_waiting(request, project, reference)
@@ -1376,7 +1384,9 @@ def record_designation(project, state, request, model_id, *, origin, files, **fa
     state.pop("autoPassException", None)
     state.pop("legacyUnverifiedPass", None)
     state.pop("designationRemoval", None)
+    from .shown import by_assistant
     entry = _entry(project, model_id=model_id, actor=_actor(request), origin=origin, previous=current, **facts)
+    entry.update(by_assistant(request))
     if project["task"] == "classification":
         # Freeze the mode in effect here. A later role change must not reinterpret the designation.
         from .inspection import classification_mode
@@ -1403,10 +1413,12 @@ def designations(project_id: str, request: Request):
     zone = display_zone(request)
     project = routes._project(request)
     state, _ = store.metadata(project)
-    state = dict(state, jobs=_jobs(project))
+    state = store.copied(state, jobs=_jobs(project))
     items = []
     for record in reversed(history(state)):
         item = dict(record)
+        if item.get("viaAssistant") is not True:
+            item.pop("viaAssistant", None)
         if item.get("validation") and not item["validation"].get("defects"):
             item["validation"] = None
         for id_key, name_key in (("modelId", "modelDisplayName"), ("previousModelId", "previousModelDisplayName")):
@@ -1692,8 +1704,12 @@ def stored_pass_facts(project, state, model_id, but_region=False):
 def projected_criterion(project, state, model_id):
     if project["task"] not in ("classification", "detection", "segmentation", "anomaly"):
         return None
+    from . import drift_watch
     projected = state if state.get("activeModelId") == model_id else dict(
         state, activeModelId=model_id, autoPassException=None, autoOkOverride=None, legacyUnverifiedPass=None)
+    # What a designation decides is the stored evaluation. It ends an earlier drift hold, and the watch starts to look
+    # at the new model's photos only then: the dialog says so in a sentence of its own.
+    projected = {**projected, drift_watch.HOLD: None, drift_watch.SETTINGS: dict(holdAt="off")}
     return operating_criterion(project, projected, model_id)
 
 
@@ -1806,8 +1822,9 @@ def pass_criterion(state, model_id, facts, *, reevaluated=False):
     manager exception, release or starting mode does (exception_policy): a release stored by an earlier version
     is not read here, so it cannot pass a photo in any model type.
 
-    A drift hold of the model (drift_watch.py) holds it as well; it only ever turns an allowance into ``held``.
-    field_evidence.current_controls asks without the hold and carries it as its own reason (``drift_hold``).
+    A drift hold of the model (drift_watch.py) holds it as well, and so does a watch that has not seen a full window in
+    range since the designation or the last release; they only ever turn an allowance into ``held``.
+    field_evidence.current_controls asks without them and carries each as its own reason.
     """
     minimum = minimum_defects(state)
     certified = certification(facts, minimum, reevaluated=reevaluated)
@@ -1824,6 +1841,8 @@ def pass_criterion(state, model_id, facts, *, reevaluated=False):
         from . import drift_watch
         if drift_watch.held(state, model_id):
             result.update(rule="held", reason=drift_watch.CRITERION_REASON)
+        elif reason := drift_watch.unwatched_text(state, model_id):
+            result.update(rule="held", reason=reason)
     return result
 
 

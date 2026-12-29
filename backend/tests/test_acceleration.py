@@ -1037,3 +1037,22 @@ def test_tensorrt_keeps_cuda_fallback_at_reference_precision(tmp_path, monkeypat
     _, (provider, options), _ = runtime._providers("tensorrt", tmp_path)
     assert provider == "CUDAExecutionProvider"
     assert options["device_id"] == 1 and options["use_tf32"] == 0
+
+
+def test_release_compares_the_check_even_for_the_same_runtime(server, model):
+    app, api = server
+    project, mid = model
+    root = root_of(app, mid)
+    path = url(project, mid)
+    apply_record(root, root / "classifier.onnx", checkId="first")
+    before = api.get(path).json()
+    seen = before["earlierApproval"]
+    apply_record(root, root / "classifier.onnx", checkId="second")
+
+    def release(view):
+        return api.put(path, json=dict(runtime=None, expectedRuntime=view["runtime"], expectedCheckId=view["checkId"]))
+
+    assert release(seen).status_code == 409
+    fresh = api.get(path).json()
+    assert fresh["earlierApproval"]["checkId"] == "second" and fresh["events"] == before["events"]
+    assert release(fresh["earlierApproval"]).json()["earlierApproval"] is None

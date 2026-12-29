@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
-import { ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { ErrorBlock, PageState, RetryNotice } from '../../components/StateMessage';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageToast } from '../../components/Toast';
@@ -141,6 +141,14 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
+    folderMode:
+      dataset.data?.kind === 'classification'
+        ? 'labels'
+        : project.data?.task === 'anomaly' ? 'anomaly' : 'flat',
+    labelName: (id) =>
+      dataset.data?.kind === 'classification'
+        ? (dataset.data.labels.find((label) => label.id === id)?.name ?? id)
+        : U.good,
     expectedNormalLabel:
       dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
@@ -232,7 +240,13 @@ function GenericDataScreen() {
       (project.isError && !retainedProject(project) && !isUnknownOutcome(project.error)) ||
       (dataset.isError && !isUnknownOutcome(dataset.error)))
   )
-    return <ErrorBlock message={common.projectLoadFailed} onRetry={retry} />;
+    return (
+      <PageState
+        title={M.title}
+        error={project.error?.message ?? dataset.error?.message ?? common.projectLoadFailed}
+        onRetry={retry}
+      />
+    );
   if (
     !project.data ||
     !dataset.data ||
@@ -247,11 +261,11 @@ function GenericDataScreen() {
     return dataset.isFetching ? (
       <DataSkeleton />
     ) : (
-      <ErrorBlock message={M.linkedMissing} onRetry={() => void dataset.refetch()}>
+      <PageState title={M.title} error={M.linkedMissing} onRetry={() => void dataset.refetch()}>
         <Link className="btn" to={`/p/${projectId}/data`}>
           {M.allPhotos}
         </Link>
-      </ErrorBlock>
+      </PageState>
     );
   const { task } = project.data;
   const ds = dataset.data;
@@ -259,12 +273,10 @@ function GenericDataScreen() {
 
   const openImport = () => {
     setPickError(null);
-    if (state.phase === 'error') dismiss();
     setTool('import');
   };
   const prepare = (files?: File[], labelId?: string) => {
     if (work?.busy) return;
-    if (files && uploader.resumeDrop(files)) return;
     if (files?.length === 0) {
       setPickError(U.emptyFolder);
       return;
@@ -311,7 +323,6 @@ function GenericDataScreen() {
     ) {
       const detected = anomalyFolderRoles(files);
       if (detected.good + detected.defect + detected.other > 0) {
-        if (state.phase === 'error') dismiss();
         setPending({ files, roles: detected, name: selectedFolder(files) });
         return;
       }
@@ -362,7 +373,7 @@ function GenericDataScreen() {
   const finding = !folding || findOpen || org.active || Boolean(org.typed);
   const labelFilesHint =
     task === 'location' ? ED.skippedLabels : task === 'segmentation' ? ED.skippedMasks : undefined;
-  const importError = state.phase === 'error' && (
+  const importError = !uploader.choice && state.phase === 'error' && (
     <ImportError
       error={state.error}
       onPick={() => pick(undefined, true)}

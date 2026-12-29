@@ -56,7 +56,7 @@ export function conditionNote(row: PassCondition): string | null {
   if (!row.reason) return null;
   return (
     M.reason[row.reason] ??
-    (row.key === 'drift' ? E.summary.held.drift_hold : E.reason[row.reason]) ??
+    (row.key === 'drift' ? E.summary.held[row.reason] : E.reason[row.reason]) ??
     M.reason.unknown!
   );
 }

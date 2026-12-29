@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.v2 import (
-    carried, decision_records, designation, field_evidence, inspection, lifecycle, line_inference, model_binding,
+    carried, decision_records, designation, drift_watch, field_evidence, inspection, lifecycle, line_inference, model_binding,
     pass_releases, pass_stops, record_recovery, restored_passes, review_claims, store, verdicts,
 )
 from backend.assistant import decision_preview, own_page
@@ -184,7 +184,7 @@ def test_a_line_reject_that_kept_the_model_back_has_no_card(session, monkeypatch
 
 
 ENDS = dict(ledger_agrees={record_recovery.BEHIND}, inspection_there={record_recovery.UNAVAILABLE},
-            model_files={model_binding.UNCONFIRMED}, being_written={line_inference.STOP_UNCONFIRMED})
+            model_files={model_binding.UNCONFIRMED}, being_written={line_inference.STOP_UNCONFIRMED}, change_watch=set(drift_watch.UNWATCHED))
 
 
 def test_every_condition_says_whether_its_stop_ends_by_itself():
@@ -494,6 +494,19 @@ def test_a_question_writes_nothing_and_leaves_the_page_as_it_is(session, monkeyp
             tables = [name for name, in db.execute("select name from mes.sqlite_master where type='table' order by name")]
             return {name: db.execute(f'select * from mes."{name}"').fetchall() for name in tables}
 
+    # The delivery loop records which settings it compared even without a webhook. Wait for that
+    # commit after the last decision, then compare every table, including the notice tables.
+    from backend.api.v2 import notice_follow
+    from backend.tests.test_crosscheck_paths import until
+
+    def compared():
+        directory = store.v2_dir(it.project)
+        with decision_records.connection(directory) as db:
+            row = db.execute("select mark from mes.notice_place where id=1").fetchone()
+            return row and row[0] == notice_follow.settings_mark(directory, db)
+
+    assert carried.idle(30)
+    until(compared)
     before = content()
     found = lifecycle.deletion_releases(it.project, jid, state)
     assert found == dict(photos=1, inspections=1, here=0, lines=0, total=1)

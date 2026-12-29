@@ -25,7 +25,31 @@ export function UploadPanel({
   allowance?: boolean;
 }) {
   const quota = allowance ? <AllowanceLine kind="uploads" /> : null;
-  const { state } = uploader;
+  const { state, choice } = uploader;
+  if (choice) {
+    const { old, destination, saved, remaining, checking, uncertain, photos: n } = choice;
+    return (
+      <div className="upload warn" role="alert">
+        <p><b>{choice.reason}</b></p>
+        {saved.map(([dest, count]) => <p key={dest}>{M.savedUnder(dest, count)}</p>)}
+        {checking ? <p>{M.checkEarlier}</p> : (
+          <>
+            {uncertain && <p>{M.stillUnknown}</p>}
+            {remaining > 0 && <p>{M.remaining(old, remaining)}</p>}
+            {!n && <p>{M.allStored}</p>}
+            <div className="acts">
+              {remaining > 0 && (
+                <Button size="sm" onClick={uploader.resume}>{M.previousDrop(old)}</Button>
+              )}
+              <Button size="sm" variant="primary" onClick={uploader.replace}>
+                {n ? M.newDrop(destination, n) : M.dismiss}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
   if (state.phase === 'running') {
     const { done, total, bytesDone, bytesTotal, current, failed, phase } = state.progress;
     const fraction =

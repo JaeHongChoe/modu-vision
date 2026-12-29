@@ -107,6 +107,7 @@ export function AlertMail({ projectId, projectName }: { projectId: string; proje
       </div>
       <p className="small muted">{line.keys.context(projectName)}</p>
       <p className="small">{M.lead}</p>
+      <p className="small muted">{M.kinds}</p>
       {state.isPending && <p role="status">{M.statusLoading}</p>}
       {state.isError && (
         <ReadFailure

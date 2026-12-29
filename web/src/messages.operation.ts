@@ -174,8 +174,10 @@ export const operation = {
     wrongGood: '확신도가 낮아 재검으로 보낸 오분류도 지정 사유를 적어야 합니다.',
     wrongGoodCount: classReview.count,
     /** 서버의 지정 거절 문장(designation.held_out_sentence)과 같은 문장 */
-    heldOutNotRecomputed: (rows: number, unmatched: number) =>
-      `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
+    heldOutNotRecomputed: (rows: number, unmatched: number, reason?: string) =>
+      reason === 'manifest_mismatch'
+        ? '저장된 시험 사진 번호가 학습 기록과 일치하는지 확인할 수 없습니다. 다시 평가하십시오.'
+        : `시험 사진 ${num(rows)}장 중 ${num(unmatched)}장의 기록을 대조하지 못해 시험 결과를 다시 계산하지 못했고 저장된 결과로 판단했습니다.`,
     unreadTitle: '저장된 평가 결과를 읽을 수 없습니다',
     /** 서버의 문장(designation.UNREAD_RESULTS)과 같은 문장 */
     unreadBody: '저장된 평가 결과에 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
@@ -353,11 +355,11 @@ export const operation = {
 /** 운영 영역: 지정한 운영 모델로 날마다 검사하고 사람이 확인하는 곳. 네 묶음은 현황 · 검사 · 모델 · 기록. */
 export const area = {
   title: '운영',
-  eyebrow: (name: string) => `운영 · ${name}`,
+  eyebrow: (name: string) => `${name} · 운영`,
   tabsLabel: '운영 묶음',
   tabs: { overview: '현황', inspect: '검사', model: '모델', records: '기록' },
-  back: '← 운영 현황',
-  backModel: '← 운영 모델',
+  back: '운영 현황',
+  backModel: '운영 모델',
 } as const;
 
 const ko = (n: number) => n.toLocaleString('ko-KR');
@@ -935,6 +937,11 @@ export const overview = {
     openLine: '다시 판정',
     more: (count: number) => `그 밖에 ${num(count)}건이 더 있습니다.`,
   },
+  checkWithoutAccounts: {
+    title: '두 사람 확인을 마칠 수 없는 설정입니다',
+    body: '두 사람 확인이 켜져 있지만 로그인 없이 쓰는 설치에서는 사람을 구분할 수 없습니다. 사람이 합격으로 확정한 사진은 모두 재검으로 남습니다. 팀 서버로 설치해 사람마다 계정을 만들거나, 한 사람의 합격으로 확정하려면 프로젝트 설정에서 두 사람 확인을 끄십시오.',
+    link: '두 사람 확인 설정 열기',
+  },
   singleLine: {
     title: '한 사람의 판정으로 합격이 된 라인 사진이 있습니다',
     body: (count: number, when: string | null) =>
@@ -996,7 +1003,7 @@ export const overview = {
   withdrawnLine: {
     title: '라인에 합격으로 답한 부품을 확인하십시오',
     body: (count: number) =>
-      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없거나, 장비가 합격을 전달하지 못했다고 알렸습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 집계에서는 합격이 아닌 재검으로 셉니다. 판정이 확정될 때까지 이 목록에 남습니다. 두 사람 확인을 사용하면 두 번째 확인까지 마쳐야 확정됩니다.`,
+      `라인에 합격으로 답한 사진 ${num(count)}장의 근거가 된 사람의 판정이 바뀌었거나, 같은 사진에 사람이 내린 판정이 서로 달라졌거나, 이전 버전에서 이어받은 원래 판정을 확인할 수 없거나, 장비가 합격을 전달하지 못했다고 알렸거나, 변화 감지가 자동 합격을 보류하기 전의 합격을 담당자가 다시 확인하도록 보냈습니다. 라인이 이미 받은 답은 바꿀 수 없으므로 해당 부품이 다음 공정으로 넘어갔을 수 있습니다. 부품을 확인한 뒤 사진을 다시 판정하십시오. 집계에서는 합격이 아닌 재검으로 셉니다. 판정이 확정될 때까지 이 목록에 남습니다. 두 사람 확인을 사용하면 두 번째 확인까지 마쳐야 확정됩니다.`,
     listLabel: '다시 판정할 라인 사진',
     item: (name: string | null, part: string | null, when: string | null) =>
       `${name ?? '이름 없는 사진'}${part ? ` · 부품 번호 ${part}` : ''}${when ? ` · ${when}` : ''}`,
@@ -1005,6 +1012,7 @@ export const overview = {
       conflicting_decisions: '판정이 서로 다름',
       unverified_source: '원래 판정 확인 불가',
       not_delivered: '장비에 전달하지 못함',
+      drift_recheck: '변화 감지로 다시 확인',
       same_photo_other_part: '다른 부품 번호의 같은 사진',
       carried_pass_ended: '이어받은 합격 종료',
       record_damaged: '결정 기록 손상',
@@ -1366,6 +1374,9 @@ export const overview = {
   },
   today: {
     title: '오늘 검사',
+    humanPasses: '사람이 준 합격',
+    withoutEnlargement: '확대 없이 합격',
+    unknownScale: '필요한 배율을 알 수 없음',
     zone: (zone: string, legacy: boolean) =>
       legacy ? `이전 서버 · 브라우저 시간대 ${zone}` : `현장 시간대 ${zone}`,
     since: (day: string, zone: string, legacy: boolean) =>
