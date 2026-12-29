@@ -57,6 +57,7 @@ interface Props {
   isAdmin: boolean;
   unavailable: boolean;
   checkingRemoval?: boolean;
+  checkingDecision?: string;
   onAnswer: (requestId: string, text: string) => Promise<ActionProblem | null>;
   onDecide: (
     requestId: string,
@@ -735,6 +736,7 @@ function Approval({
     drawing,
     selection,
   } = approvalPreview(item, props.project, person);
+  const checkingDecision = pending && props.checkingDecision === item.requestId;
   const checking = pending && item.tool === 'delete_project' && props.checkingRemoval;
   const summary = warning
     ? []
@@ -759,13 +761,14 @@ function Approval({
   const [tooEarly, setTooEarly] = useState(false);
   if (!picture && guard.early && !tooEarly) setTooEarly(true);
   const canApprove =
+    !checkingDecision &&
     !props.unavailable &&
     !warning &&
     (!drawing || loaded) &&
     (!verification || checked) &&
     (!picture || guard.open);
   const decide = async (approve: boolean, visibleMs?: number) => {
-    if (!pending || busy || checking || (approve && !canApprove)) return;
+    if (!pending || busy || checking || checkingDecision || (approve && !canApprove)) return;
     acted(approvalAct(item, approve));
     setBusy(true);
     setFailed(await props.onDecide(item.requestId, approve, visibleMs));
@@ -880,7 +883,7 @@ function Approval({
           <div className="tl-acts" ref={picture ? undefined : guard.viewport}>
             <Button
               size="sm"
-              disabled={busy || checking}
+              disabled={busy || checking || checkingDecision}
               onClick={() => guard.takes(approvalAct(item, false)) && void decide(false)}
             >
               {M.approval.reject}
@@ -910,7 +913,9 @@ function Approval({
               {L.approvalTooEarly}
             </p>
           )}
-          {failed && (
+          {checkingDecision ? (
+            <p className="tl-note" role="status">{M.approval.checking}</p>
+          ) : failed && (
             <p className="tl-note" role="alert">
               <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
             </p>
@@ -919,7 +924,7 @@ function Approval({
       ) : (
         <>
           <p className="tl-answer">
-            {item.decision === null
+            {item.notExecuted ? M.approval[item.notExecuted] : item.decision === null
               ? M.approval.closed
               : item.decision === 'approved'
                 ? M.approval.approved

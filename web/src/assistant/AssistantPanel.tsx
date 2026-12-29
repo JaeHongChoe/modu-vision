@@ -13,6 +13,9 @@ import { helpPath } from '../screens/help/manual';
 import { announcements, type Signatures } from './announce';
 import { Composer, type ComposerActions } from './Composer';
 import { useKeepFocus } from './keepFocus';
+import { PlaceNote } from '../screens/inspection/PlaceNote';
+import { useConfirmGate } from '../screens/inspection/useConfirmGate';
+import { guardHistoryClick } from './history';
 import { PastRuns } from './PastRuns';
 import { ProviderNotice } from './ProviderNotice';
 import { RunTimeline } from './RunTimeline';
@@ -111,6 +114,7 @@ export function AssistantPanel({
   // 편집기(박스·마스크·읽을 영역)가 열려 있는 화면에서는 좁은 폭에서 아래쪽 반 높이 시트로 연다.
   const editorOpen =
     where === 'data' && (task === 'location' || task === 'segmentation' || task === 'reading');
+  const historyGuard = useConfirmGate(null);
   const [pastOpen, setPastOpen] = useState(false);
   const composer = useRef<ComposerActions>(null);
   const active = view ? isActive(view.state) : false;
@@ -381,6 +385,7 @@ export function AssistantPanel({
               <RunTimeline
                 key={view.id}
                 checkingRemoval={run.checkingRemoval}
+                checkingDecision={run.checkingDecision}
                 unavailable={
                   run.checkingRemoval || !!run.lost || providerBlocked || changedConnection
                 }
@@ -454,6 +459,7 @@ export function AssistantPanel({
           <details
             className="ap-past"
             open={pastOpen}
+            onClickCapture={(event) => guardHistoryClick(event, historyGuard.takes)}
             onToggle={(e) => setPastOpen(e.currentTarget.open)}
           >
             <summary>{M.past.title}</summary>
@@ -469,6 +475,7 @@ export function AssistantPanel({
               }}
             />
           </details>
+          <PlaceNote by={historyGuard.refused} approval />
         </div>
 
         <footer className="ap-foot">

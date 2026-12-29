@@ -3470,3 +3470,17 @@ it('사전 박스 확인은 사진 위에 표시한 박스가 빠지거나 사�
   expect(card(1)).toMatch(/<button[^>]* disabled[^>]*>승인하고 실행/);
   expect(card(2)).toContain('저장할 박스를 모두 표시할 수 없습니다.');
 });
+
+it('이전 로그인에서 실행하지 못한 카드에는 승인 문구와 승인 단추가 없다', () => {
+  const card: ServerEvent = { type: 'approval', tool: 'patch_project', requestId: 'a', text: '변경' };
+  const accepted: ServerEvent = { type: 'decision', requestId: 'a', approved: true, text: '' };
+  const ended: ServerEvent = { type: 'error', status: 401, text: '' };
+  for (const events of [[card, ended], [card, accepted, ended]]) {
+    const html = render(events, 'failed');
+    expect(html).toContain('로그인이 끝나 작업을 실행하지 않았습니다.');
+    expect(html).not.toContain('승인했습니다.');
+    expect(html).not.toContain('승인하고 실행');
+  }
+  expect(render([card, accepted], 'running')).toContain('승인했습니다.');
+  expect(render([card, { type: 'decision', text: '알 수 없음' }], 'failed')).not.toContain('승인했습니다.');
+});

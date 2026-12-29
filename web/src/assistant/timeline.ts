@@ -95,6 +95,7 @@ export interface ApprovalItem {
   recoverable: boolean | null;
   loss?: string;
   decision: 'approved' | 'rejected' | null;
+  notExecuted?: 'expired' | 'refused';
 }
 export interface FinalItem {
   kind: 'final';
@@ -615,7 +616,8 @@ export function foldEvents(
         if (index >= 0)
           replace(index, {
             ...(t.items[index] as ApprovalItem),
-            decision: (ev.approved ?? !ev.text.includes('거절')) ? 'approved' : 'rejected',
+            decision: ev.approved === true || (ev.approved == null && ev.text === '작업을 승인했습니다.')
+              ? 'approved' : ev.approved === false || ev.text.includes('거절') ? 'rejected' : null,
           });
         break;
       }
@@ -632,6 +634,11 @@ export function foldEvents(
         break;
       case 'error': {
         const status = ev.status ?? null;
+        const previous = t.items.at(-1);
+        // 예전 서버는 끝난 로그인에도 승인을 기록한 다음 실행을 거부했다.
+        if (previous?.kind === 'approval' && previous.decision !== 'rejected' &&
+          (status === 401 || status === 403 || status === 412 || status === 422))
+          replace(t.items.length - 1, { ...previous, notExecuted: status === 401 ? 'expired' : 'refused' });
         t.items.push({
           kind: 'error',
           id,

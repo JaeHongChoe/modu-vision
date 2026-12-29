@@ -74,6 +74,7 @@ export interface RunControls {
   openingHistory: boolean;
   unavailable: boolean;
   checkingRemoval: boolean;
+  checkingDecision?: string;
   removal: { project: string; complete: boolean | null } | null;
 }
 
@@ -101,6 +102,8 @@ export function useAssistantRun(project: string | undefined, connection?: string
   const [unavailable, setUnavailable] = useState(false);
   const [checkingRemoval, setCheckingRemoval] = useState<string | null>(null);
   const [removal, setRemoval] = useState<RunControls['removal']>(null);
+  const [checkingDecision, setCheckingDecision] = useState<{ id: string; requestId: string } | null>(null);
+  const awaitingRead = useRef<typeof checkingDecision>(null);
   const removalAttempt = useRef<{ id: string; project: string; requestId: string } | null>(null);
   const returningHome = useRef(false);
   const [changedRun, setChangedRun] = useState<string | null>(null);
@@ -217,8 +220,14 @@ export function useAssistantRun(project: string | undefined, connection?: string
       while (!cancelled) {
         let page: EventsPage;
         try {
+          // 보내기 전에 시작된 조회는 결정을 다시 보낼 근거가 되지 않는다.
+          const checking = awaitingRead.current;
           page = await api.events(attachedId, after);
           if (cancelled) return;
+          if (checking?.id === attachedId && checking === awaitingRead.current && page.events.length < PAGE) {
+            awaitingRead.current = null;
+            setCheckingDecision(null);
+          }
           setLost(false);
           setUnavailable(false);
         } catch (e) {
@@ -414,6 +423,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
       if (!current || checkingRemoval) return M.approval.sendFailed;
       const { id, project: target } = current;
       const item = openApproval(current.timeline);
+      if (item?.requestId !== requestId || awaitingRead.current?.id === id) return M.approval.sendFailed;
       const removing =
         approve && item?.tool === 'delete_project' && item.requestId === requestId && target;
       if (removing) {
@@ -435,8 +445,15 @@ export function useAssistantRun(project: string | undefined, connection?: string
           removalAttempt.current = null;
           return L.notApproved;
         }
-        return actionProblem(error, removing ? L.removal.unknown : M.approval.sendFailed);
+        const refused = error instanceof ApiError && /^http-4\d\d$/.test(error.code);
+        return actionProblem(error, refused ? [M.approval.refused, error.message].join(' ') :
+          removing ? L.removal.unknown : M.approval.waiting);
+
       } finally {
+        if (viewRef.current?.id === id && openApproval(viewRef.current.timeline)?.requestId === requestId) {
+          awaitingRead.current = { id, requestId };
+          setCheckingDecision(awaitingRead.current);
+        }
         if (removing) setCheckingRemoval(null);
       }
     },
@@ -517,6 +534,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
       openingHistory: Boolean(attached && !attached.live && !view),
       unavailable,
       checkingRemoval: !!checkingRemoval,
+      checkingDecision: checkingDecision?.id === view?.id ? checkingDecision?.requestId : undefined,
       removal,
     }),
     [
@@ -537,6 +555,7 @@ export function useAssistantRun(project: string | undefined, connection?: string
       attached,
       unavailable,
       checkingRemoval,
+      checkingDecision,
       removal,
     ],
   );

@@ -2751,3 +2751,93 @@ test('양품 이름표 누락 시 도우미가 변경을 승인받지 않고 현
     await ctx.close();
   }
 });
+
+async function settingsCard(browser: Browser) {
+  const setup = await enabledAssistant(browser);
+  const { page, headers, panel } = setup;
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const created = await page.request.post('/api/v2/projects', {
+    headers,
+    data: { name: '승인 대기', task: 'classification', targetReviewShare: 0.12 },
+  });
+  expect(created.status()).toBe(201);
+  const project = (await created.json()).id;
+  await page.goto('/p/' + project + '/operate');
+  await showPanel(page);
+  const prompt = '[설정 확인] 이름과 확인으로 보낼 양품 비율을 변경하십시오.';
+  await ask(page, prompt);
+  const card = panel.locator('[data-approval]');
+  await expect(card).toBeVisible();
+  return { ...setup, project, prompt, card };
+}
+
+test('승인 직후 같은 자리에서 지난 요청이 열리지 않고 키보드는 바로 작동한다', async ({ browser }) => {
+  const { page, panel, card, ctx, prompt } = await settingsCard(browser);
+  try {
+    await card.getByRole('button', { name: '거절', exact: true }).click();
+    await ask(page, prompt);
+    await expect(card).toBeVisible();
+    const summary = panel.locator('.ap-past > summary');
+    await summary.press('Enter');
+    const earlier = panel.locator('.past-row:not([aria-current])').first();
+    await expect(earlier).toBeVisible();
+    const accept = card.getByRole('button', { name: '승인하고 실행' });
+    await accept.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await expect(accept).toBeEnabled();
+    const box = (await accept.boundingBox())!;
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    await page.mouse.click(x, y);
+    await expect(panel.locator('.tl-card.final')).toBeVisible();
+    // 창 높이와 글꼴에 따라 달라지는 이동량만 맞춘다. 포인터는 승인 자리 그대로 둔다.
+    for (const control of [earlier, summary]) {
+      await control.evaluate((el, y) => {
+        const body = el.closest<HTMLElement>('.ap-body')!;
+        el.closest('details')!.style.paddingBottom = '100vh';
+        const box = el.getBoundingClientRect();
+        body.scrollTop += box.y + box.height / 2 - y;
+      }, y);
+      await expect.poll(() => control.evaluate((el, p) => el.contains(document.elementFromPoint(p.x,p.y)), {x,y})).toBe(true);
+      await page.mouse.click(x, y);
+      await expect(panel.locator('.ap-past[open]')).toBeVisible();
+      await expect(panel.locator('.tl-card.final')).toBeVisible();
+      await expect(panel.locator('.place-note')).toBeVisible();
+    }
+    await earlier.press('Enter');
+    await expect(panel.locator('.ap-past[open]')).toHaveCount(0);
+    await expect(panel).toContainText('거절했습니다. 이 작업은 실행하지 않았습니다.');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('승인 응답을 잃으면 서버를 다시 확인하고 지난 로그인의 카드로는 실행하지 않는다', async ({ browser }) => {
+  const { page, panel, ctx, headers, project, card } = await settingsCard(browser);
+  try {
+    let blocked = false;
+    const reads = '**/assistant/runs/*/events*';
+    await page.route(reads, (route) => blocked ? route.abort() : route.continue());
+    await page.route('**/assistant/runs/*/approval', (route) => {
+      blocked = true;
+      return route.abort();
+    }, { times: 1 });
+    await pressApprove(card);
+    await expect(card).toContainText('결정이 접수되었는지 아직 알 수 없습니다.');
+    await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeDisabled();
+    await expect(card.getByRole('button', { name: '거절' })).toBeDisabled();
+    blocked = false;
+    await expect(card).toContainText('서버에서 아직 결정을 기다리고 있습니다.', { timeout: 15000 });
+    await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeEnabled();
+    expect((await page.request.post('/api/session/logout', { headers })).ok()).toBeTruthy();
+    await expect(page.getByRole('heading', { name: '로그인' })).toBeVisible({ timeout: 20000 });
+    await login(page, 'admin');
+    await showPanel(page);
+    await expect(panel).toContainText('로그인이 끝나 작업을 실행하지 않았습니다.');
+    await expect(panel).not.toContainText('승인했습니다.');
+    await expect(panel.getByRole('button', { name: '승인하고 실행' })).toHaveCount(0);
+    const data = await (await page.request.get('/api/v2/projects/' + project)).json();
+    expect(data.name).toBe('승인 대기');
+  } finally {
+    await ctx.close();
+  }
+});

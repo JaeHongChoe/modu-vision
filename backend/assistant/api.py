@@ -542,11 +542,21 @@ def install(app, core, data, origin):
                 ):
                     reject(409)
 
+        token = request.state.account_session_token
         headers = {
-            "Cookie": "__Host-mv-session=" + request.state.account_session_token,
+            "Cookie": "__Host-mv-session=" + token,
             "Origin": origin,
             "X-CSRF-Token": request.headers["x-csrf-token"],
         }
+
+        def session_alive():
+            # Check the executor's login without extending its idle time.
+            from backend.engine.shared_accounts import SessionUnavailable
+
+            try:
+                return app.state.accounts.cookie_session(token)["id"] == user["id"]
+            except SessionUnavailable:
+                return False
 
         def can_create():
             from backend.api.v2.access import may_create_project
@@ -719,6 +729,7 @@ def install(app, core, data, origin):
             check_operation=check_operation,
             check_label_source=check_label_source,
             check_creation=can_create,
+            session_alive=session_alive,
             session_hash=session_hash(request),
             actor=user["id"],
             admin=user["administrator"],
@@ -788,6 +799,10 @@ def install(app, core, data, origin):
     @router.get("/runs/{rid}/events", responses={200: {"model": output.AssistantEvents}}, openapi_extra=policy("direct"))
     async def events(request: Request, response: Response, rid: str, after: int = 0):
         rt.recover_endings()
+        current = rt.tasks.get(rid)
+        if (current and current["state"] == "approval" and current["actor"] == actor(request)["id"]
+                and current["session_hash"] != session_hash(request) and not current["session_alive"]()):
+            await on_run(request, rid, expire_approval)
         with rt.db() as db:
             row = db.execute(
                 "SELECT project,state,message FROM runs WHERE id=? AND actor=?",
@@ -908,8 +923,16 @@ def install(app, core, data, origin):
     async def approve(request: Request, rid: str, body: Decision):
         return await on_run(request, rid, record_decision, body, session_hash(request))
 
+    async def expire_approval(run):
+        if run["state"] == "approval" and not run["wait"].done():
+            run["wait"].set_exception(HTTPException(401))
+            await asyncio.wait({run["task"]})
+
     async def record_decision(run, body, session):
         pending(run, "approval", body.requestId)
+        if not run["session_alive"]():
+            await expire_approval(run)
+            reject(409)
         event = run["pending_event"]
 
         def verify(db):

@@ -454,6 +454,7 @@ def test_assistant_missed_defect_goes_to_a_second_person(session, two_photos, me
 
 
 def test_bound_exclusion_thumbnails_keep_the_project_access_check(session, two_photos):
+    from contextlib import closing
     from fastapi.testclient import TestClient
     from backend.tests.test_team_server import ORIGIN, login
 
@@ -472,7 +473,7 @@ def test_bound_exclusion_thumbnails_keep_the_project_access_check(session, two_p
     assert all(p["label"] == "이름표 없음" for p in photos)
     url = base + "/photos/" + photos[0]["id"] + "/thumbnail"
     assert client.get(url).is_success
-    with TestClient(app, base_url=ORIGIN) as peer:
+    with closing(TestClient(app, base_url=ORIGIN)) as peer:
         peer.headers.update(login(peer, "member"))
         assert peer.get(url).status_code in (403, 404)
         assert peer.get(f"{BASE}/runs/{rid}/events").status_code == 404
