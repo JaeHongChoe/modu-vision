@@ -2128,9 +2128,9 @@ def watch_control(project_id: str, jid: str, action: Literal["pause", "resume"],
         db.execute("begin immediate")
         if action == "resume" and expectedStop is not None and expectedStop != (number := watch.stop_number(db)):
             paused = bool(db.execute("select paused from watch_state").fetchone()[0])
-            reason = watch_error(db) or ("일시 정지" if paused else None)
+            stop_message = watch_error(db) or ("일시 정지" if paused else None)
             raise ApiV2Error(409, "stop_changed", "검사 중지 상태가 바뀌었으므로 중지 사유를 다시 확인하십시오.",
-                             details=dict(stopNumber=number, stopReason=reason, paused=paused))
+                             details=dict(stopNumber=number, stopReason=stop_message, paused=paused))
         watch.ensure_activity(db)
         if action == "resume":
             watch_schema(db)

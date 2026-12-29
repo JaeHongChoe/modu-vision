@@ -515,7 +515,7 @@ def test_operational_alerts_reach_receiver_once_after_retry(server, tmp_path, mo
              expectedIntervalSeconds=60, canResume=True),
     ])
     monkeypatch.setattr(operations_status.line_keys, "input_sources", lambda *_: [
-        ("line", False, 1, None, None, "시험 라인", None),
+        ("line", False, 1, None, None, "시험 라인", None, 0),
     ])
     before = api.get(api_path + "/operations-status").json()
     assert len(before["storageIssues"]) == 3 and before["lineKeys"][0]["inputStopped"]

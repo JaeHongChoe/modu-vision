@@ -17,6 +17,7 @@ FIELDS = {
     "expectedCount": "확인한 보관 개수",
     "expectedError": "확인한 오류 번호",
     "expectedStop": "확인한 중지 번호",
+    "folderMark": "확인한 등록 폴더", "copyToMark": "확인한 복사 폴더 등록 정보",
     "expectedDirectory": "확인한 복사 폴더",
     "project_id": "프로젝트 번호", "photo_id": "사진 번호", "photoId": "사진 번호", "model_id": "모델 번호",
     "modelId": "모델 번호", "job_id": "작업 번호", "jobId": "작업 번호", "snapshot_id": "스냅샷 번호",
