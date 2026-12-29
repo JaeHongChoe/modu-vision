@@ -32,6 +32,7 @@ cleanup() {
     fi
     if [[ -f $LIFE/volume ]]; then sudo umount "$MV_DATA" || true; fi
     result "cleanup service=$(systemctl --user is-active modu-team.service || true)"
+    if [[ ${nested:-} == yes ]]; then return "$status"; fi
     [[ ! -f $LIFE/failed ]]
 }
 trap 'cleanup $LINENO || exit 1' EXIT
@@ -276,7 +277,7 @@ interruptions() {
 offline_install() {
     local start=$SECONDS free
     free=$(df --output=avail -B1 "$HOME" | tail -1)
-    "$LIFE/modu-vision/install" "$LIFE/$step" cpu < "$LIFE/admin-password" > "$LIFE/$step.install" 2>&1 || {
+    "$bundle/install" "$LIFE/$step" cpu < "$LIFE/admin-password" > "$LIFE/$step.install" 2>&1 || {
         fail "bundle install exit=$?"
         return 1
     }
@@ -291,7 +292,7 @@ isolated() {
     local published=$MV_DATA
     step=offline
     cd "$LIFE"
-    tar --same-permissions -xzf archive.tar.gz
+    local bundle=$1
     export MV_TIMEZONE=UTC
     MV_DATA="$LIFE/offline-data"
     certificate
@@ -307,41 +308,59 @@ isolated() {
     api check-small
 }
 offline() {
-    local start=$SECONDS archive cgroup tool free
-    free=$(df --output=avail -B1 "$HOME" | tail -1)
-    step=bundle
-    cd "$src"
-    if ! deploy/offline/build "$MV_RELEASE" "$LIFE/delivery" --cpu-only > "$LIFE/build" 2>&1; then
-        fail "build stopped at $(tail -1 "$LIFE/build" | sed -E 's@https?://[^ ]+@<source>@g' | cut -c1-110)"
-        return 1
-    fi
-    archive=$(find "$LIFE/delivery" -name '*.tar.gz' -print -quit)
-    tail -1 "$LIFE/build" | sha256sum -c --status
-    result "build=$((SECONDS-start))s start_free=$free bytes=$(stat -c %s "$archive")"
-    mv "$archive" "$LIFE/archive.tar.gz"
+    local start archive free rc=0
     first_day
     api small
     backup offline-old
-    systemctl --user stop modu-team-backup.timer modu-team
+    systemctl --user disable --now modu-team-backup.timer modu-team > "$LIFE/disable" 2>&1
     mv "$config" "$LIFE/original-env"
     mv "$units"/modu-team* "$LIFE/"
     systemctl --user daemon-reload
     uv cache clean > "$LIFE/clean" 2>&1
     npm cache clean --force >> "$LIFE/clean" 2>&1
     python3 -m pip cache purge >> "$LIFE/clean" 2>&1
+    step=bundle
+    cd "$src"
+    start=$SECONDS
+    free=$(df --output=avail -B1 "$HOME" | tail -1)
+    export LIFE_BUILD_START LIFE_BUILD_FREE="$free"
+    LIFE_BUILD_START=$(date +%s)
+    MV_OFFLINE_REHEARSAL=1 deploy/offline/build "$MV_RELEASE" "$LIFE/delivery" --cpu-only > "$LIFE/build" 2>&1 || rc=$?
+    result "build exit=$rc elapsed=$((SECONDS-start))s start_free=$free"
+    if ((rc)); then
+        if grep -q 'Delivery blocked by licence review' "$LIFE/build"; then
+            fail "Delivery blocked by licence review. No customer archive was published."
+            result "review count=$(jq '.policy_flags | length' "$LIFE"/delivery/SBOM-*.json)"
+            grep -E '^(RESULT|FAILED) ' "$LIFE/build" || fail "no pre-publication checks"
+        else
+            fail "builder stopped before licence review"
+        fi
+        return 0
+    fi
+    archive=$(find "$LIFE/delivery" -name '*.tar.gz' -print -quit)
+    tail -1 "$LIFE/build" | sha256sum -c --status
+    result "archive bytes=$(stat -c %s "$archive")"
+    tar --same-permissions -C "$LIFE" -xzf "$archive"
+    qualify "$LIFE/modu-vision"
+}
+qualify() {
+    local cgroup tool bundle=$1
+    step=qualification
+    result "unpacked=$(du -sb "$bundle" | cut -f1) bytes prepared=$(($(date +%s)-LIFE_BUILD_START))s disk_delta=$((LIFE_BUILD_FREE-$(df --output=avail -B1 "$HOME" | tail -1))) bytes"
     cgroup=$(systemctl show "user@$(id -u).service" -p ControlGroup --value)
     [[ $cgroup == */user@*.service ]]
     # Leave the Actions agent outside the test. No outgoing IPv4 or IPv6 except loopback
     # from any command run by this service manager, including the installer and its children.
-    for tool in iptables ip6tables; do
+    for tool in iptables-legacy ip6tables-legacy; do
         sudo "$tool" -I OUTPUT ! -o lo -m cgroup --path "${cgroup#/}" -j REJECT
     done
     result "caches cleared, only loopback allowed for the user service manager"
     systemd-run --user --collect --wait --pipe --working-directory="$src" \
-        --setenv=GITHUB_ACTIONS --setenv=MV_THROWAWAY_MACHINE --setenv=RUNNER_ENVIRONMENT \
-        --setenv=LIFE --setenv=PART "$src/scripts/acceptance/customer_life.sh" isolated
+        --setenv=GITHUB_ACTIONS=true --setenv=MV_THROWAWAY_MACHINE=1 --setenv=RUNNER_ENVIRONMENT=github-hosted \
+        --setenv="LIFE=$LIFE" --setenv=PART=B "$src/scripts/acceptance/customer_life.sh" isolated "$bundle"
 }
-if [[ ${1:-} == isolated ]]; then isolated; exit; fi
+if [[ ${1:-} == isolated ]]; then nested=yes; isolated "$2"; exit; fi
+if [[ ${1:-} == qualify ]]; then nested=yes; qualify "$2"; exit; fi
 openssl rand -hex 24 > "$LIFE/admin-password"
 if [[ $PART == B ]]; then offline; exit; fi
 if [[ $PART == C ]]; then

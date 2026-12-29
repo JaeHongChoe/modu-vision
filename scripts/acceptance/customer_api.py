@@ -300,9 +300,11 @@ def snapshot(name, save):
     if save:
         manifest.write_text(json.dumps(sorted(set(routes()))))
     urls = json.loads(manifest.read_text())
+    projects = {"/api/v2/projects/" + p["id"]: p["name"].split()[-2] for p in get("/projects")["items"]}
     stats, diffs = Counter(), {}
     differing, changed_status = 0, 0
     for i, url in enumerate(urls):
+        method = projects.get(url.rsplit("/", 1)[0], "")
         response = attempt(url, lambda: api.http.get(api.origin + url, timeout=90))
         if response is None:
             continue
@@ -344,14 +346,14 @@ def snapshot(name, save):
                     moved = Counter((old_splits[x["id"]], x.get("split")) for x in right["items"]
                                     if x["id"] in old_splits and old_splits[x["id"]] != x.get("split"))
                     if moved:
-                        fail(f"{url} split changes {dict(moved)}")
+                        fail(f"{url} {method} split changes {dict(moved)}")
                 if url.endswith("/models") and status == 200:
                     for before_model, after_model in zip(left["items"], right["items"]):
                         for side in ("val", "test"):
                             def missed(item):
                                 return ((item.get("metrics") or {}).get(side) or {}).get("missed", "absent")
                             if missed(before_model) != missed(after_model):
-                                fail(f"{url} {side} missed {missed(before_model)} -> {missed(after_model)}")
+                                fail(f"{url} {method} {side} missed {missed(before_model)} -> {missed(after_model)}")
             except (ValueError, UnicodeError):
                 fields.add("bytes")
     result(f"GET {len(urls)} {dict(stats)} differing bodies={differing} status changes={changed_status}")
