@@ -446,15 +446,14 @@ class Detector:
             evaluatedAt=datetime.now(timezone.utc).isoformat(),
         )
 
-def box_matches(truth, predictions, classes, cutoff, *, visible=None):
+def box_matches(truth, predictions, classes, cutoff):
     """Evaluation order and ties matter. Return prediction index -> annotation index."""
     remaining = list(enumerate(truth))
     matches = {}
     for j, b in enumerate(predictions):
         if b["confidence"] < cutoff:
             continue
-        candidates = [(i, t) for i, t in remaining if classes[t[4]] == b["cls"]
-                      and (visible is None or visible(i, j))]
+        candidates = [(i, t) for i, t in remaining if classes[t[4]] == b["cls"]]
         if candidates:
             overlap = iou(
                 np.array([b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]]),

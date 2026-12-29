@@ -16,7 +16,8 @@ const skipped: Record<string, string> = {
   class_only: '종류만 지정',
   unconfirmed_marks: '위치 확인 미완료',
   incomplete_marks: '위치 기록 누락',
-  outside_region: '검사 영역 밖의 불량',
+  masked_label: '가린 영역과 겹치는 불량 표시',
+  box_limit: '모델 표시 수 한도 초과',
   learned: '학습·검증에 사용',
   duplicate: '중복',
   ambiguous: '양품·불량 구분 불가 또는 이름표 충돌',
@@ -30,6 +31,7 @@ interface Props {
   projectId: string;
   models: string[];
   view: 'training' | 'dialog' | 'models';
+  operating?: boolean;
   fallback?: ReactNode;
 }
 
@@ -42,7 +44,7 @@ export function UnseenComparison(props: Props) {
   );
 }
 
-function Offer({ projectId, models, view, fallback }: Props) {
+function Offer({ projectId, models, view, operating, fallback }: Props) {
   const api = useApi().unseen!;
   const cache = useQueryClient();
   const navigate = useNavigate();
@@ -135,7 +137,7 @@ function Offer({ projectId, models, view, fallback }: Props) {
                 c.missedPlaces == null
                   ? ''
                   : ` · 놓친 위치 ${c.missedPlaces}곳 · 다른 곳만 표시 ${c.wrongPlacePhotos}장`;
-              return `${i === 0 ? '비교 모델 ' + modelNumber(id) : '후보 ' + modelNumber(id)} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}${places}`;
+              return `${i === 0 ? (operating ? '운영 ' : '비교 모델 ') + modelNumber(id) : '후보 ' + modelNumber(id)} ${c.missed}/${defects} · ${c.rejected}/${good} · ${c.review}${places}`;
             })
             .join(' → ')}
           {few ? ' · 사진 부족으로 판단 보류' : ''}

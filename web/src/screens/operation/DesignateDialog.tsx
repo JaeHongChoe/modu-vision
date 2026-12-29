@@ -647,6 +647,7 @@ function Body({
               project?.task === 'anomaly') && (
               <UnseenComparison
                 view="dialog"
+                operating={!!other}
                 projectId={projectId}
                 models={[peer, preview.modelId]}
               />

@@ -172,6 +172,7 @@ def test_only_one_job_and_stop_during_prediction(case, monkeypatch):
     assert c.finish(first)["code"] == "unseen_stopped"
     assert len(c.calls) == 1 and c.read()["result"] is None
     assert run(c)
+    assert len(c.calls) == 8  # the completed photo survived the stop
 
 
 def test_unconfirmed_unknown_and_empty(case):

@@ -15,7 +15,7 @@ from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from backend.engine import model_files
 from . import (access, duplicate_labels, evaluation_jobs, inspection, inspection_region, label_names, label_requests,
-               missed_evidence, model_binding, model_description, model_manifests, model_use, routes, splits, store,
+               missed_evidence, model_binding, model_description, model_manifests, model_use, photo_pages, routes, splits, store,
                training_options, unseen_spatial as spatial, verdict)
 from .errors import ApiV2Error
 from .model_manifests import digest_bytes, encoded
@@ -320,13 +320,48 @@ def saved(project, models):
         return json.loads(row[0]) if row else None
 
 
+def open_difference(project, models, photo_id, revision, previous):
+    """Check the report and one original's record, without selecting the cohort again."""
+    if (project["task"] not in spatial.TASKS or not previous or not revision or previous.get("revision") != revision
+            or not any(row["photoId"] == photo_id for row in previous["result"]["differences"])):
+        raise changed()
+    basis = previous["basis"]
+    with photo_pages.connection(project) as db:
+        db.execute("BEGIN")
+        state, _ = photo_pages.metadata(db)
+        row = db.execute("SELECT body FROM photos WHERE id=?", (photo_id,)).fetchone()
+    if (not row or any(state.get(k) != v for k, v in basis["settings"].items())
+            or any(record["photoId"] == photo_id for record in label_requests.open_requests(state).values())):
+        raise changed()
+    photo = json.loads(row[0])
+    recorded = basis["photos"][photo_id]
+    if (spatial.exclusion(project["task"], photo) or photo["sha256"] != recorded["sha256"]
+            or spatial.annotation(project["task"], photo) != recorded["annotation"]
+            or stamp(store.photo_path(project, photo)) != previous["stamps"][photo_id]):
+        raise changed()
+    drawings = {}
+    with closing(sqlite3.connect(path_of(project))) as db:
+        for mid in models:
+            if model_binding.fingerprint(project, mid) != basis["models"][mid]["files"]:
+                raise changed()
+            row = db.execute("SELECT drawing FROM localized WHERE basis=? AND photo=?",
+                             (basis_key(basis, mid), spatial_key(recorded))).fetchone()
+            if not row or not row[0]:
+                raise changed()
+            drawings[mid] = dict(json.loads(row[0]), mask=photo.get("maskPng"))
+    return UnseenPreview(drawings=drawings, revision=revision, good=previous["good"], defects=previous["defects"],
+                         processingFailed=[], minimum=model_use.MIN_COMPARED, excluded={}, stale=False, result=None)
+
+
 @router.get("", openapi_extra=policy("read"))
 def preview_unseen(project_id: str, request: Request, first: str, second: str,
                    photoId: str | None = None, revision: str | None = None) -> UnseenPreview:
     project = routes._project(request)
     models = [first, second]
-    current = plan(request, project, models)
     previous = saved(project, models)
+    if photoId is not None:
+        return open_difference(project, models, photoId, revision, previous)
+    current = plan(request, project, models)
     old_marks = (previous or {}).get("stamps", {})
     stale = previous is not None and (previous["basis"] != current.basis or old_marks != current.stamps)
     excluded = dict(previous["excluded"]) if previous and not stale else {}
@@ -341,23 +376,10 @@ def preview_unseen(project_id: str, request: Request, first: str, second: str,
         if reason == "processing_failed" and len(failed) < 3:
             failed.append(photos[pid]["name"])
     defects = sum(photo["defect"] for pid, photo in photos.items() if pid not in excluded)
-    drawings = None
-    if photoId is not None:
-        if (stale or revision != current.revision or not previous or project["task"] not in spatial.TASKS
-                or not any(row["photoId"] == photoId for row in previous["result"]["differences"])):
-            raise changed()
-        drawings = {}
-        with closing(sqlite3.connect(path_of(project))) as db:
-            for mid in models:
-                row = db.execute("SELECT drawing FROM localized WHERE basis=? AND photo=?",
-                                 (answer_key(current, mid), spatial_key(photos[photoId]))).fetchone()
-                if not row:
-                    raise changed()
-                drawings[mid] = json.loads(row[0])
-    return UnseenPreview(drawings=drawings, revision=current.revision, good=len(photos)-len(excluded)-defects, defects=defects,
+    return UnseenPreview(revision=current.revision, good=len(photos)-len(excluded)-defects, defects=defects,
                          processingFailed=failed,
                          minimum=model_use.MIN_COMPARED, excluded=current.skipped, stale=stale,
-                         result=previous["result"] if previous and not stale and photoId is None else None)
+                         result=previous["result"] if previous and not stale else None)
 
 
 def predict(request, project, current, mid, pid, runtime, data):
@@ -384,25 +406,25 @@ def check_stop(stop):
         raise ApiV2Error(409, "unseen_stopped", "사진 비교를 중지했습니다.")
 
 
-def answer_key(current, mid):
-    return digest_bytes(encoded([current.basis["models"][mid], current.basis["settings"], current.basis["pixels"]]))
+def basis_key(basis, mid):
+    return digest_bytes(encoded([basis["models"][mid], basis["settings"], basis["pixels"]]))
 
 
 def spatial_key(photo):
     return photo["sha256"] + ":" + photo["annotation"]
 
 
-def score(request, project, current, mid, db, stop, excluded, *, prove):
+def score(request, project, current, mid, db, stop, excluded, *, prove, redraw=None):
     binding = current.basis["models"][mid]
-    key = answer_key(current, mid)
+    key = basis_key(current.basis, mid)
     localized = project["task"] in spatial.TASKS
     query = ("SELECT photo,answer FROM localized WHERE basis=?" if localized else
              "SELECT photo,answer FROM answers WHERE basis=?")
-    kept = dict(db.execute(query, (key,)))
+    kept = dict(db.execute(query, (key,))) if redraw is None else {}
     runtime, calls = None, {}
     for pid, photo in current.basis["photos"].items():
         check_stop(stop)
-        if pid in excluded:
+        if pid in excluded or (redraw is not None and pid not in redraw):
             continue
         data = None
         sha = spatial_key(photo) if localized else photo["sha256"]
@@ -430,13 +452,13 @@ def score(request, project, current, mid, db, stop, excluded, *, prove):
                     mapping = spatial.vocabulary(project["task"], current.state, runtime.meta)
             if localized:
                 try:
-                    summary, drawing = spatial.measure(project["task"], current.state, runtime,
+                    summary, drawing = spatial.measure(project, current.state, runtime,
                                                        current.state["photos"][pid], data, mapping)
                     answer = encoded(summary)
                     db.execute("INSERT OR REPLACE INTO localized VALUES(?,?,?,?)", (key, sha, answer, encoded(drawing)))
                     del drawing
-                except spatial.OutsideRegion:
-                    excluded[pid] = "outside_region"
+                except spatial.NotCounted as exc:
+                    excluded[pid] = str(exc)
                     continue
                 except (OSError, ValueError, KeyError, RuntimeError):
                     excluded[pid] = "processing_failed"
@@ -447,8 +469,9 @@ def score(request, project, current, mid, db, stop, excluded, *, prove):
                     excluded[pid] = "processing_failed"
                     continue
                 db.execute("INSERT OR REPLACE INTO answers VALUES(?,?,?)", (key, sha, answer))
+            # Do not keep a rollback journal or an exclusive lock while the next photo is measured.
+            db.commit()
         calls[pid] = json.loads(answer) if localized else dict(answer=answer)
-    db.commit()
     return calls
 
 
@@ -484,6 +507,41 @@ def summarize(photos, answers, localized=False):
     return dict(counts=counts, differences=[row for _, row in differences], places=places if localized else None)
 
 
+def restore_drawings(request, project, current, db, stop, answers, result):
+    """A third model can make a previously equal answer into a difference."""
+    photos = current.basis["photos"]
+    for mid, calls in answers.items():
+        key = basis_key(current.basis, mid)
+        available = {r[0] for r in db.execute(
+            "SELECT photo FROM localized WHERE basis=? AND drawing IS NOT NULL", (key,))}
+        missing = {r["photoId"] for r in result["differences"] if spatial_key(photos[r["photoId"]]) not in available}
+        if missing:
+            fresh = score(request, project, current, mid, db, stop, {}, prove=True, redraw=missing)
+            if any(fresh.get(pid) != calls[pid] for pid in missing):
+                raise changed()
+
+
+def trim_answers(db):
+    """Keep the union of photo keys referenced by the current reports, sharing models across pairs."""
+    db.execute("CREATE TEMP TABLE keep(basis,photo,draw,PRIMARY KEY(basis,photo)) WITHOUT ROWID")
+    for body, in db.execute("SELECT body FROM reports"):
+        report = json.loads(body)
+        basis = report["basis"]
+        localized = basis["task"] in spatial.TASKS
+        differences = {d["photoId"] for d in report["result"]["differences"]}
+        for mid in basis["models"]:
+            key = basis_key(basis, mid)
+            db.executemany("INSERT INTO keep VALUES(?,?,?) ON CONFLICT(basis,photo) DO UPDATE SET draw=max(draw,excluded.draw)",
+                           ((key, spatial_key(photo) if localized else photo["sha256"], pid in differences)
+                            for pid, photo in basis["photos"].items() if pid not in report["excluded"]))
+    for table in ("answers", "localized"):
+        db.execute(f"""DELETE FROM {table} WHERE NOT EXISTS
+                       (SELECT 1 FROM keep WHERE keep.basis={table}.basis AND keep.photo={table}.photo)""")
+    db.execute("""UPDATE localized SET drawing=NULL WHERE drawing IS NOT NULL AND EXISTS
+                  (SELECT 1 FROM keep WHERE keep.basis=localized.basis AND keep.photo=localized.photo AND NOT keep.draw)""")
+    db.execute("DROP TABLE keep")
+
+
 _guard = Lock()
 _running = {}
 
@@ -494,12 +552,19 @@ def evaluate(request, project, body, stop):
     if current.revision != body.revision or not photos:
         raise changed()
     with closing(sqlite3.connect(path_of(project))) as db:
+        if not db.execute("PRAGMA auto_vacuum").fetchone()[0]:
+            db.execute("PRAGMA auto_vacuum=FULL")
+            if not db.execute("PRAGMA auto_vacuum").fetchone()[0]:
+                db.execute("VACUUM")  # one-time upgrade of the older, verdict-only database
         db.execute("CREATE TABLE IF NOT EXISTS answers(basis,photo,answer,PRIMARY KEY(basis,photo))")
         db.execute("CREATE TABLE IF NOT EXISTS localized(basis,photo,answer,drawing,PRIMARY KEY(basis,photo))")
         db.execute("CREATE TABLE IF NOT EXISTS reports(pair PRIMARY KEY,body)")
         excluded = {pid: "unavailable" for pid, mark in current.stamps.items() if mark is None}
         answers = {mid: score(request, project, current, mid, db, stop, excluded, prove=i == 0)
                    for i, mid in enumerate(body.models)}
+        if project["task"] in spatial.TASKS:
+            measured = {pid: p for pid, p in photos.items() if pid not in excluded}
+            restore_drawings(request, project, current, db, stop, answers, summarize(measured, answers, True))
         final = plan(request, project, body.models, stop)
         if final.revision != current.revision:
             raise changed()
@@ -509,12 +574,15 @@ def evaluate(request, project, body, stop):
                 excluded[pid] = "unavailable"
         excluded = {pid: reason for pid, reason in excluded.items() if pid in final.stamps}
         remaining = {pid: p for pid, p in final.basis["photos"].items() if pid not in excluded}
-        report = dict(basis=final.basis, stamps=final.stamps, excluded=excluded,
+        defects = sum(p["defect"] for p in remaining.values())
+        report = dict(basis=final.basis, stamps=final.stamps, excluded=excluded, revision=final.revision,
+                      defects=defects, good=len(remaining)-defects,
                       result=summarize(remaining, answers, project["task"] in spatial.TASKS))
         with _guard, db:
             check_stop(stop)
             db.execute("INSERT OR REPLACE INTO reports VALUES(?,?)",
                        (pair(body.models), encoded(report)))
+            trim_answers(db)
     # A receipt can outlive the comparison. Only the preview may return numbers, after checking the basis.
     return dict(revision=current.revision)
 

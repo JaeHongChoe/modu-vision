@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from backend.engine import getitune_detection, oriented_metrics, segmentation_runtime
 from backend.engine.oriented_geometry import RotatedBox, minimum_box
-from . import inspection_region, label_names, localization_gate, region_geometry as geometry, store, verdict
+from . import inspection_region, label_names, localization_gate, region_geometry as geometry, store, training_options, verdict
 from .model_manifests import digest_bytes, encoded
 
 TASKS = ("detection", "segmentation")
@@ -53,7 +53,7 @@ def exclusion(task, photo):
     kind = "boxes" if task == "detection" else "defectPixels"
     if not photo.get(kind) and (photo.get("importedImageLabels") or photo.get("label") not in (None, "", "good")):
         return "class_only"
-    if photo.get("reviewed") is not True or photo.get("pendingLabel"):
+    if photo.get("reviewed") is not True or photo.get("pendingLabel") or photo.get("smartProposal"):
         return "unconfirmed_marks"
     if (not isinstance(photo.get(kind), list if task == "detection" else dict)
             or task == "segmentation" and (not photo.get("maskPng") or not isinstance(photo.get("maskClasses"), list))):
@@ -84,39 +84,33 @@ def _turned(box):
     return dict(box, rotated=rect.model_dump())
 
 
+def answer(result, region):
+    """Undo only an automatic-pass hold. A review requested by the region remains a review."""
+    result = inspection_region.finish(result, region)
+    if result.get("reason") == geometry.OUTSIDE_REASON:
+        return "REVIEW"
+    return training_options.model_verdict(result)
+
+
 def boxes(image, photo, predictions, cutoff, region):
     if any(not np.isfinite(b["confidence"]) for b in predictions):
         raise ValueError("invalid confidence")
     truth = photo["boxes"]
-    outcome = geometry.apply(dict(boxes=predictions, width=image.width, height=image.height,
+    decision = answer(dict(boxes=predictions, width=image.width, height=image.height,
                                   threshold=cutoff, verdict=verdict.detection_verdict(predictions, cutoff)), region)
     marks = [b for b in predictions if b["confidence"] >= cutoff]
-    visible = None
-    if not geometry.is_whole(region):
-        grid = geometry.raster(region, *image.size)
-        truth = [b for b in truth if geometry._inside(grid, b, 1, 1)]
-        if photo["boxes"] and not truth:
-            raise OutsideRegion()
-        # Two partly visible boxes can still overlap only in an excluded strip.
-        def visible(i, j):
-            a, b = truth[i], marks[j]
-            x, y = max(a["x"], b["x"]), max(a["y"], b["y"])
-            w = min(a["x"] + a["w"], b["x"] + b["w"]) - x
-            h = min(a["y"] + a["h"], b["y"] + b["h"]) - y
-            return w > 0 and h > 0 and geometry._inside(grid, dict(x=x, y=y, w=w, h=h), 1, 1)
-
     if any(b.get("rotated") for b in (*truth, *marks)):
-        matches = oriented_metrics.strict_matches([_turned(b) for b in truth], [_turned(b) for b in marks], visible)
+        matches = oriented_metrics.strict_matches([_turned(b) for b in truth], [_turned(b) for b in marks])
     else:
         classes = list(dict.fromkeys(b["cls"] for b in truth))
         ids = {name: i for i, name in enumerate(classes)}
         rows = [[b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"], ids[b["cls"]]] for b in truth]
-        matches = getitune_detection.box_matches(rows, marks, classes, cutoff, visible=visible)
-    return _drawing(image, truth, marks, matches, outcome["verdict"])
+        matches = getitune_detection.box_matches(rows, marks, classes, cutoff)
+    return _drawing(image, truth, marks, matches, decision)
 
 
-class OutsideRegion(Exception):
-    """An entirely excluded defect cannot turn into a good example."""
+class NotCounted(Exception):
+    """Neither column may use a conflicting label or an incomplete measurement."""
 
 
 def _png(image):
@@ -139,27 +133,15 @@ def areas(image, photo, pred, confidence, classes, cutoff, region):
     pixels = np.bincount(truth.ravel(), minlength=len(classes))
     if {name: int(pixels[i]) for i, name in enumerate(classes[1:], 1) if pixels[i]} != photo["defectPixels"]:
         raise ValueError("mask count")
-    outside = False
-    if not geometry.is_whole(region):
-        hidden = geometry.raster(region, *image.size) != geometry.INSPECT
-        truth[hidden] = 0
-        if photo["defectPixels"] and not truth.any():
-            raise OutsideRegion()
-        hidden_scores = confidence[(pred > 0) & hidden]
-        if hidden_scores.size:
-            outside = verdict.detection_verdict([dict(confidence=float(hidden_scores.max()))], cutoff) != "OK"
-        pred = pred.copy()
-        pred[hidden] = 0
     # Match all components first. Filtering before matching can assign the same target to another region.
     links = {}
     row = segmentation_runtime.compare(truth, pred, classes, confidence, correspondence=links)
-    raw, _ = segmentation_runtime.decision(row["score"], cutoff, dict(allowAutomaticPass=False))
+    raw, held = segmentation_runtime.decision(row["score"], cutoff, dict(allowAutomaticPass=False))
     saved = dict(threshold=cutoff, photos=[dict(row, split="test", verdictAtThreshold=raw)])
     counted = localization_gate.counted_at(saved, cutoff)["photos"][0]
-    decision = counted["verdictAtThreshold"]
-    if outside and decision != "NG":
-        decision = "REVIEW"
     regions = links["regions"]
+    decision = answer(dict(width=image.width, height=image.height, regions=regions, threshold=cutoff,
+                           verdictAtThreshold=counted["verdictAtThreshold"], verdict=held), region)
     keep = [i for i, r in enumerate(regions) if r["confidence"] >= cutoff]
     matches = {j: links["matches"][i] for j, i in enumerate(keep) if i in links["matches"]}
     if len(matches) != sum(c["found"] for c in counted["perClass"].values()):
@@ -170,11 +152,14 @@ def areas(image, photo, pred, confidence, classes, cutoff, region):
     visible[np.asarray(keep, dtype=int) + 1] = True
     overlay = np.where(visible[links["componentIds"]], pred, 0)
     return _drawing(image, links["targets"], [regions[i] for i in keep], matches, decision,
-                    mask=_png(Image.fromarray(truth)), predicted=_png(segmentation_runtime.overlay(overlay, classes)))
+                    predicted=_png(segmentation_runtime.overlay(overlay, classes)))
 
 
-def measure(task, state, runtime, photo, data, mapping):
+def measure(project, state, runtime, photo, data, mapping):
+    task = project["task"]
     region = state.get(inspection_region.KEY)
+    if geometry.has_mask(region) and inspection_region._photo_conflict(project, photo, region, task):
+        raise NotCounted("masked_label")
     with Image.open(BytesIO(data)) as opened:
         image = ImageOps.exif_transpose(opened).convert("RGB")
     if image.size != (photo["width"], photo["height"]):
@@ -183,10 +168,9 @@ def measure(task, state, runtime, photo, data, mapping):
         image = geometry.mask_image(image, region)
     if task == "detection":
         cutoff = verdict.detection_threshold(runtime.meta, state.get("review_threshold"))
-        predictions = runtime.predict(image)
-        if localization_gate.limited_photos(dict(confidenceThreshold=cutoff,
-                validationScores=[[False, None, runtime.overflow_score]])):
-            raise ValueError("box limit")
+        predictions = runtime.predict(image, minimum_score=min(cutoff, max(.3, cutoff - .2)))
+        if runtime.overflow_score is not None:
+            raise NotCounted("box_limit")
         return boxes(image, photo, [dict(b, cls=mapping[b["cls"]]) for b in predictions], cutoff, region)
     pred, confidence = runtime.run(image)
     # A rename or different palette order must not change the identity of a missed component.

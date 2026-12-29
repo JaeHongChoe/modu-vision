@@ -69,7 +69,7 @@ def take_strict(candidates, strict):
     return None
 
 
-def strict_matches(labels, boxes, visible=None):
+def strict_matches(labels, boxes):
     """One photo at a fixed cutoff instead of a false-positive budget."""
     targets = [RotatedBox(**a["rotated"]) for a in labels]
     strict, matches = set(), {}
@@ -77,7 +77,7 @@ def strict_matches(labels, boxes, visible=None):
         box = boxes[j]
         pred = RotatedBox(**box["rotated"])
         candidates = [(rotated_iou(pred, target), i, None) for i, target in enumerate(targets)
-                      if labels[i]["cls"] == box["cls"] and (visible is None or visible(i, j))]
+                      if labels[i]["cls"] == box["cls"]]
         index = take_strict(sorted(candidates, reverse=True), strict)
         if index is not None:
             matches[j] = index
