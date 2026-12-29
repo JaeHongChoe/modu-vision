@@ -721,11 +721,18 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async deleteProject(id, seen) {
       requireProject(id);
-      const query = seen ? '?' + new URLSearchParams({
-        expectedName: seen.name, expectedPhotos: String(seen.photos), expectedModels: String(seen.models),
-        expectedHolds: JSON.stringify(seen.holds),
-      }) : '';
-      const r = await projectCall(() => http.delete<ServerProjectDeleted>(`/projects/${id}${query}`));
+      const query = seen
+        ? '?' +
+          new URLSearchParams({
+            expectedName: seen.name,
+            expectedPhotos: String(seen.photos),
+            expectedModels: String(seen.models),
+            expectedHolds: JSON.stringify(seen.holds),
+          })
+        : '';
+      const r = await projectCall(() =>
+        http.delete<ServerProjectDeleted>(`/projects/${id}${query}`),
+      );
       marked.delete(id);
       return { name: r.name, photos: r.removed.photos, models: r.removed.models };
     },
@@ -741,7 +748,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
 
     async setDirectionEnabled(id, enabled) {
       requireProject(id);
-      const p = await projectCall(() => patchSettings(id, { directionEnabled: enabled, expectedDirectionEnabled: !enabled }));
+      const p = await projectCall(() =>
+        patchSettings(id, { directionEnabled: enabled, expectedDirectionEnabled: !enabled }),
+      );
       return toProject(p);
     },
 
@@ -879,8 +888,13 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
               cancelCurrent();
               break;
             }
+            // 한 번의 드롭은 첫 묶음에서만 양품 지정을 확인한다. 뒤의 묶음은 이미 시작한 가져오기의 일부다.
+            const role =
+              b === 0 && input.expectedNormalLabel !== undefined
+                ? '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)
+                : '';
             const sent = await http.postFormWithProgress<ServerJob>(
-              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}${input.expectedNormalLabel === undefined ? '' : '&expectedNormalLabel=' + encodeURIComponent(input.expectedNormalLabel)}`,
+              `/projects/${projectId}/imports?jobId=${encodeURIComponent(current)}${role}`,
               form,
               (loaded, all) => {
                 const sentBytes = (loaded / all) * batchBytes;
@@ -1045,7 +1059,9 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async removePhotos(projectId, photoIds, revisions) {
       if (photoIds.length === 1)
         await projectCall(() =>
-          http.delete(`/projects/${projectId}/photos/${encodeURIComponent(photoIds[0]!)}${revisions ? `?revision=${revisions[photoIds[0]!]}` : ''}`),
+          http.delete(
+            `/projects/${projectId}/photos/${encodeURIComponent(photoIds[0]!)}${revisions ? `?revision=${revisions[photoIds[0]!]}` : ''}`,
+          ),
         );
       else if (photoIds.length > 1)
         await http.post(`/projects/${projectId}/photos/delete`, { ids: photoIds, revisions });

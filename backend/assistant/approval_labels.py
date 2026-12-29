@@ -48,6 +48,7 @@ FIELDS = {
     "replaceExisting": "이미 있는 이름표 바꾸기", "replaceConfirmed": "확인된 이름표도 바꾸기",
     "leaveOutFaulty": "읽을 수 없는 이름표 파일 빼기",
     "selection": "선택 범위", "filter": "검색 조건", "selectionRevision": "선택 번호", "prepareUndo": "되돌리기 준비",
+    "leftOut": "독립 근거에서 빠진 사진의 학습 번호",
     "undoRevision": "되돌릴 묶음 번호", "q": "검색어", "batch": "가져온 묶음", "labelState": "이름표 상태",
     "reviewer": "검토자", "checker": "확인자", "assignee": "담당자", "person": "담당자", "unassigned": "담당자 없음",
     "snapshot": "스냅샷", "snapshotScope": "스냅샷 비교 범위", "missing": "없는 정보", "untagged": "태그 없음",

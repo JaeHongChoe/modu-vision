@@ -344,8 +344,9 @@ def _exclude(request, project, selection):
                 if source.is_file():
                     moves.record_exclusion(project, pid, source, target)
                     os.replace(source, target)
-                revisions[pid] = photo.get("revision", 0) + 1
-                saved = dict(photo, revision=revisions[pid], renames=len(state.get("labelRenames") or ()))
+                # A pending request still refers to this photo. Restoration advances its revision.
+                revisions[pid] = photo.get("revision", 0)
+                saved = dict(photo, renames=len(state.get("labelRenames") or ()))
                 rows.append((pid, now, who, json.dumps(saved)))
                 if source.parent not in (store.unlabeled_dir(project), store.photos_dir(project)):
                     folders.add(source.parent)

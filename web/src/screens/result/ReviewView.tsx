@@ -342,7 +342,14 @@ export function ReviewView({ project, results: R }: ReviewProps) {
                   : null
               }
               onAction={(w, action) =>
-                resolve.mutate({ wrongId: w.id, action, correction: w.correction && { ...w.correction, expectedNormal: project.normalLabel === w.correction.label } })
+                resolve.mutate({
+                  wrongId: w.id,
+                  action,
+                  correction: w.correction && {
+                    ...w.correction,
+                    expectedNormal: project.normalLabel === w.correction.label,
+                  },
+                })
               }
             />
             <details className="adv detail-metrics">

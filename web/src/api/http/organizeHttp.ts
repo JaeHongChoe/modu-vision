@@ -161,7 +161,8 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     exclude: (projectId, selection) => http.post(`${base(projectId)}/photos/exclude`, selection),
 
-    restore: (projectId, ids, revisions) => http.post(`${base(projectId)}/photos/restore`, { ids, revisions }),
+    restore: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/restore`, { ids, revisions }),
 
     listExcluded: (projectId, cursor) =>
       http.get(

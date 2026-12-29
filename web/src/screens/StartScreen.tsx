@@ -659,7 +659,9 @@ function ResumeBlock({
   const toast = useToast();
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState('');
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string; before?: string } | null>(
+    null,
+  );
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   const preview = useRemovalSummary();
   const reviewRemoval = (target: ProjectSummary) => {
@@ -676,9 +678,7 @@ function ResumeBlock({
   if (
     deleting &&
     !everything.some(
-      (p) =>
-        p.id === deleting.id &&
-        (!p.access || p.access.actions.includes('manage')),
+      (p) => p.id === deleting.id && (!p.access || p.access.actions.includes('manage')),
     )
   )
     setDeleting(null);
@@ -770,14 +770,18 @@ function ResumeBlock({
                     const name = renaming.name.trim();
                     if (!name) return;
                     rename.mutate(
-                      { id: r.id, name, expectedName: r.name },
+                      { id: r.id, name, expectedName: renaming.before ?? r.name },
                       {
                         onSuccess: () => {
                           setRenaming(null);
                           toast(M.renamed(name));
                         },
-                        onError: (err) =>
-                          toast(err instanceof ApiError ? err.message : M.renameFailed),
+                        onError: (err) => {
+                          setRenaming((draft) =>
+                            draft?.id === r.id ? { id: draft.id, name: draft.name } : draft,
+                          );
+                          toast(err instanceof ApiError ? err.message : M.renameFailed);
+                        },
                       },
                     );
                   }}
@@ -790,7 +794,13 @@ function ResumeBlock({
                     required
                     autoFocus
                     value={renaming.name}
-                    onChange={(e) => setRenaming({ id: r.id, name: e.target.value })}
+                    onChange={(e) =>
+                      setRenaming({
+                        id: r.id,
+                        name: e.target.value,
+                        before: renaming.before ?? r.name,
+                      })
+                    }
                   />
                   <Button size="sm" type="submit" disabled={rename.isPending}>
                     {M.save}
@@ -888,7 +898,10 @@ function ResumeBlock({
                           {
                             id: 'rename',
                             label: M.rename,
-                            onSelect: () => setRenaming({ id: r.id, name: r.name }),
+                            onSelect: () => {
+                              rename.reset();
+                              setRenaming({ id: r.id, name: r.name, before: r.name });
+                            },
                           },
                           ...(caps.teamSettings && r.access?.actions.includes('manage')
                             ? [
@@ -937,20 +950,28 @@ function ResumeBlock({
           if (!open) setDeleting(null);
         }}
         title={M.deleteTitle(preview.data?.name ?? '')}
-        body={`사진 ${preview.data?.photos}장과 학습 모델 ${preview.data?.models}개가 있습니다. ` + M.deleteBody + removalWarning(preview.data?.holds)}
+        body={
+          `사진 ${preview.data?.photos}장과 학습 모델 ${preview.data?.models}개가 있습니다. ` +
+          M.deleteBody +
+          removalWarning(preview.data?.holds)
+        }
         keepLabel={common.cancel}
         confirmLabel={M.deleteConfirm}
         onConfirm={() => {
           const target = deleting;
           if (!target || !preview.data) return;
-          remove.mutate({ id: target.id, seen: preview.data }, {
-            onSuccess: (r) => toast(M.deleted(r.name, r.photos, r.models)),
-            onError: (err) => {
-              toast(err instanceof ApiError ? err.message : M.deleteFailed);
-              const row = everything.find((p) => p.id === target.id);
-              if (row && err instanceof ApiError && err.code === 'project_removal_changed') reviewRemoval(row);
+          remove.mutate(
+            { id: target.id, seen: preview.data },
+            {
+              onSuccess: (r) => toast(M.deleted(r.name, r.photos, r.models)),
+              onError: (err) => {
+                toast(err instanceof ApiError ? err.message : M.deleteFailed);
+                const row = everything.find((p) => p.id === target.id);
+                if (row && err instanceof ApiError && err.code === 'project_removal_changed')
+                  reviewRemoval(row);
+              },
             },
-          });
+          );
         }}
       />
     </section>

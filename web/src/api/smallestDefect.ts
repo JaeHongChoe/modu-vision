@@ -10,7 +10,11 @@ export interface SmallestDefectApi {
   inputs?: (projectId: string) => Promise<ModelInputSizes>;
   read: (projectId: string) => Promise<SmallestDefect>;
   /** 담당자가 정한 크기. null이면 정한 크기를 지운다. */
-  state: (projectId: string, pixels: number | null, expectedPixels?: number | null) => Promise<SmallestDefect>;
+  state: (
+    projectId: string,
+    pixels: number | null,
+    expectedPixels?: number | null,
+  ) => Promise<SmallestDefect>;
 }
 
 export function smallestDefectHttp(http: Http): SmallestDefectApi {

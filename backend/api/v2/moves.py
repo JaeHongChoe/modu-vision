@@ -84,10 +84,32 @@ def journaled(project):
         journal(project).unlink(missing_ok=True)
 
 
+@contextmanager
+def deletion_plan(project):
+    """Only defer_delete is allowed here. It touches no files until after catalogue commit."""
+    active = _ACTIVE.get()
+    if active is None or active[0] is not project or active[1]:
+        raise RuntimeError("start the deletion plan in a fresh journal")
+    entries = active[1]
+    token = _ACTIVE.set((project, entries, set()))
+    try:
+        yield
+        if entries:
+            _write(project, entries)
+    finally:
+        _ACTIVE.reset(token)
+
+
 def _journal(project, entry):
     active = _ACTIVE.get()
     if active is None or active[0] is not project:
         raise RuntimeError("photo files change only inside moves.journaled(project)")
+    if len(active) == 3:
+        if entry[3:] != ("delete",):
+            raise RuntimeError("only deferred deletions can share a plan")
+        active[2].add(entry[1])
+        active[1].append(entry)
+        return
     active[1].append(entry)
     _write(project, active[1])
 
@@ -128,6 +150,8 @@ def deleting(project, path):
     if active is None or active[0] is not project:
         return False
     relative = str(path.relative_to(store.v2_dir(project)))
+    if len(active) == 3:
+        return relative in active[2]
     return any(entry[3:] == ("delete",) and entry[1] == relative for entry in active[1])
 
 
@@ -147,9 +171,10 @@ def _remove_empty(project, folder):
     if (
         folder not in (store.photos_dir(project), store.unlabeled_dir(project))
         and folder.exists()
-        and not any(folder.iterdir())
     ):
-        folder.rmdir()
+        with os.scandir(folder) as entries:
+            if next(entries, None) is None:
+                folder.rmdir()
 
 
 def apply(project, state, selected, label, *, keep_old_labels=True):
@@ -185,10 +210,13 @@ def apply(project, state, selected, label, *, keep_old_labels=True):
     os.replace(tmp, path)
     try:
         folder.mkdir(exist_ok=True)
+        sources = set()
         for _, before, after in plan:
             src = root / before
             os.replace(src, root / after)
-            _remove_empty(project, src.parent)
+            sources.add(src.parent)
+        for source in sources:
+            _remove_empty(project, source)
         from .routes import _assign
 
         _assign(project, state)

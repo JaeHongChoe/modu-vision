@@ -50,7 +50,8 @@ export function useSetEnhancementRecipe(projectId: string, expectedRecipe?: Reso
   const changing = useIsMutating({ mutationKey: queryKey }) > 0;
   const mutation = useMutationWithError({
     mutationKey: queryKey,
-    mutationFn: (recipe: EnhancementRecipe | null) => site.setEnhancementRecipe(projectId, recipe, expectedRecipe),
+    mutationFn: (recipe: EnhancementRecipe | null) =>
+      site.setEnhancementRecipe(projectId, recipe, expectedRecipe),
     onSuccess: async (r) => {
       await qc.cancelQueries({ queryKey });
       qc.setQueryData(queryKey, r);

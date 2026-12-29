@@ -1719,6 +1719,7 @@ export type EnhancementRecipe = {
 };
 
 export type EnhancementSetting = {
+  expectedRecipe?: ResolvedEnhancementRecipe | null;
   recipe: EnhancementRecipe | null;
 };
 
@@ -1878,6 +1879,15 @@ export type ExchangeRequest = {
   actor?: string;
 };
 
+export type ExcludeSelection = {
+  ids?: Array<string> | null;
+  filter?: PhotoFilter | null;
+  selectionRevision?: string | null;
+  revisions?: {
+    [key: string]: number;
+  } | null;
+};
+
 export type ExcludedPage = {
   total: number;
   items: Array<ExcludedPhoto>;
@@ -1885,6 +1895,7 @@ export type ExcludedPage = {
 };
 
 export type ExcludedPhoto = {
+  revision: number;
   id: string;
   name: string;
   label: string | null;
@@ -2961,6 +2972,7 @@ export type LabelImport = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken?: string | null;
   jobId?: string | null;
   folder?: string | null;
@@ -2976,6 +2988,11 @@ export type LabelMoveUndone = {
 export type LabelProposal = {
   kind: "label" | "no_defect" | "revise";
   label?: string | null;
+};
+
+export type LabelQualityChange = {
+  agreementThreshold: number;
+  expectedAgreementThreshold?: number | null;
 };
 
 export type LabelQualityRequest = {
@@ -4182,6 +4199,9 @@ export type PhotoFilter = {
 };
 
 export type PhotoIds = {
+  revisions?: {
+    [key: string]: number;
+  } | null;
   ids: Array<string>;
 };
 
@@ -4332,6 +4352,9 @@ export type PhotoView = {
 };
 
 export type PhotosExcluded = {
+  revisions: {
+    [key: string]: number;
+  };
   excluded: Array<string>;
 };
 
@@ -5634,6 +5657,7 @@ export type StagedLabelApply = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken: string;
   jobId?: string | null;
   folder?: string | null;
@@ -5673,6 +5697,7 @@ export type StartRequest = {
 };
 
 export type StatedDefect = {
+  expectedPixels?: number | null;
   pixels: number | null;
 };
 
@@ -6593,6 +6618,9 @@ export interface ApiRequestBody {
     reviewThreshold?: number | null;
   };
   "PATCH /api/v2/projects/{project_id}": {
+    expectedName?: string | null;
+    expectedDirectionEnabled?: boolean | null;
+    expectedVariant?: string | null;
     name?: string | null;
     directionEnabled?: boolean;
     variant?: string | null;
@@ -6616,6 +6644,8 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/access/owner": OwnershipTransfer;
   "PUT /api/v2/projects/{project_id}/alert-mail": MailRecipients;
   "PUT /api/v2/projects/{project_id}/decision-webhook": Destination;
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": DefectClassText;
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectClassText;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": NewDefectReference;
   "PUT /api/v2/projects/{project_id}/drift/thresholds": Thresholds;
@@ -6643,7 +6673,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/label-drafts/similar": SimilarRequest;
   "POST /api/v2/projects/{project_id}/label-imports/apply": StagedLabelApply;
   "POST /api/v2/projects/{project_id}/label-imports/folder": LabelImport;
-  "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualitySettings;
+  "PUT /api/v2/projects/{project_id}/label-quality/settings": LabelQualityChange;
   "POST /api/v2/projects/{project_id}/label-requests": LabelRequestInput;
   "POST /api/v2/projects/{project_id}/label-requests/{request_id}/withdraw": WithdrawInput;
   "PATCH /api/v2/projects/{project_id}/labels": {
@@ -6696,15 +6726,19 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/photo-search": PhotoSearchBody;
   "POST /api/v2/projects/{project_id}/photos/delete": {
     ids: Array<string>;
+    revisions?: {
+      [key: string]: number;
+    } | null;
     duplicateChecks?: {
       [key: string]: string;
     } | null;
     resolveDuplicate?: boolean;
   };
-  "POST /api/v2/projects/{project_id}/photos/exclude": PhotoSelection;
+  "POST /api/v2/projects/{project_id}/photos/exclude": ExcludeSelection;
   "POST /api/v2/projects/{project_id}/photos/excluded/delete": PhotoIds;
   "POST /api/v2/projects/{project_id}/photos/move": {
     ids: Array<string>;
+    expectedNormal?: boolean | null;
     reason?: string | null;
     revisions?: {
       [key: string]: number;
@@ -6714,6 +6748,7 @@ export interface ApiRequestBody {
   "POST /api/v2/projects/{project_id}/photos/move/undo": UndoLabelMove;
   "POST /api/v2/projects/{project_id}/photos/restore": PhotoIds;
   "PATCH /api/v2/projects/{project_id}/photos/{photo_id}": {
+    expectedNormal?: boolean | null;
     reason?: string | null;
     existingLabelOnly?: boolean;
     revision?: number | null;
@@ -7009,6 +7044,9 @@ export interface ApiResponseBody {
   "PUT /api/v2/projects/{project_id}/decision-webhook": WebhookConfigured;
   "POST /api/v2/projects/{project_id}/decision-webhook/test": DeliveryQueued;
   "GET /api/v2/projects/{project_id}/defect-book": DefectBookView;
+  "DELETE /api/v2/projects/{project_id}/defect-book/classes": DefectBookView;
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": DefectBookView;
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": DefectBookView;
   "DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectBookView;
   "PUT /api/v2/projects/{project_id}/defect-book/classes/{cls}": DefectBookView;
   "POST /api/v2/projects/{project_id}/defect-book/classes/{cls}/references": DefectBookView;

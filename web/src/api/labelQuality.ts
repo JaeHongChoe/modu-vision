@@ -76,7 +76,11 @@ export interface LabelQualityApi {
   /** 두 사람 확인을 켤 때 다른 사람의 확인을 기다릴 이름표 수 */
   checksWaiting?(projectId: string): Promise<LabelChecksWaiting>;
   stats(projectId: string, days: number): Promise<LabelQualityView>;
-  setThreshold(projectId: string, agreementThreshold: number, expectedAgreementThreshold?: number): Promise<unknown>;
+  setThreshold(
+    projectId: string,
+    agreementThreshold: number,
+    expectedAgreementThreshold?: number,
+  ): Promise<unknown>;
   book(projectId: string): Promise<DefectBookView>;
   referencePage(
     projectId: string,
@@ -154,6 +158,11 @@ export function labelQualityHttp(http: Http): LabelQualityApi {
     removeReference: (id, refId) =>
       http.delete(base(id) + '/defect-book/references/' + encodeURIComponent(refId)),
     removeClass: (id, cls, expectedVersion) =>
-      http.delete(base(id) + '/defect-book/classes?cls=' + encodeURIComponent(cls) + (expectedVersion === undefined ? '' : '&expectedVersion=' + expectedVersion)),
+      http.delete(
+        base(id) +
+          '/defect-book/classes?cls=' +
+          encodeURIComponent(cls) +
+          (expectedVersion === undefined ? '' : '&expectedVersion=' + expectedVersion),
+      ),
   };
 }

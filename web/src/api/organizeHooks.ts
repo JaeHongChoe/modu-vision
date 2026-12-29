@@ -193,7 +193,10 @@ export function usePendingPhotoWork(projectId: string) {
     filters: { mutationKey: ['photo-work', projectId], status: 'pending' },
     select: ({ options, state }) => {
       const task = options.mutationKey![2] as PhotoTask;
-      const { input } = state.variables as SaveRequest<{ ids: string[] } | { count: number }, unknown>;
+      const { input } = state.variables as SaveRequest<
+        { ids: string[] } | { count: number },
+        unknown
+      >;
       return { task, count: 'ids' in input ? input.ids.length : input.count };
     },
   });
@@ -312,6 +315,7 @@ function useRefreshPhotos(projectId: string) {
       qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
       qc.invalidateQueries({ queryKey: keys.project(projectId) }),
       qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) }),
+      qc.invalidateQueries({ queryKey: keys.photoMatches(projectId) }),
     ]);
 }
 
@@ -322,7 +326,7 @@ export function useExcludePhotos(projectId: string) {
   return useSaveMutation({
     onError: (err) => {
       onError(err);
-      void refresh();
+      return refresh();
     },
     mutationKey: photoWorkKey(projectId, 'exclude'),
     mutationFn: (v: { selection: PhotoSelection; count: number }) =>

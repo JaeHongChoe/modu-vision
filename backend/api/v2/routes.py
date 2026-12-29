@@ -729,6 +729,9 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
             with projects._project_context_mutation(project) as fresh:
                 if reviewed is not None and current_name != fresh["name"]:
                     raise ApiV2Error(412, "revision_changed", approval_revision.message([approval_revision.NAME[1]]))
+                if "expectedName" in fields and body.expectedName != fresh["name"] and name != fresh["name"]:
+                    raise ApiV2Error(409, "project_setting_changed", "프로젝트 정보가 바뀌었으니 현재 값을 다시 확인하십시오.",
+                                     details={"name": fresh["name"]})
                 fresh["name"] = name
                 fresh["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 validated = projects.ProjectConfigResponse.model_validate(fresh).model_dump()
@@ -1806,8 +1809,9 @@ def _delete_photos(request: Request, project: dict, ids: List[str], *, single=Fa
         if checks is not None or resolve:
             from . import photo_duplicates
             photo_duplicates.verify(request, project, state, ids, checks, resolve)
-        for photo_id in ids:
-            store.delete_photo(project, state, photo_id)
+        with moves.deletion_plan(project):
+            for photo_id in ids:
+                store.delete_photo(project, state, photo_id)
         _commit_photos(project, state)
         model_manifests.collect(project, state)
         return {"inputChanges": _input_changes(project, state), "deleted": ids, "counts": _counts(state, project), "labels": store.all_labels(state), **_roles(project, state)}

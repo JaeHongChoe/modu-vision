@@ -26,7 +26,7 @@ import type { LabelUndoApi } from './labelUndo';
 import type { AccelerationApi } from './acceleration';
 import type { EffectiveAccess, OperationsStatus, ShownNotice, ValidationFacts } from './generated';
 import type { PassEvidence } from './passEvidence';
-import type { RoutingForecast } from './generated';
+import type { RoutingForecast, RemovalSummary } from './generated';
 import type { DesignationHistory, DesignationInput, DesignationPreview } from './designation';
 import type { PassCopyAcknowledgement, PassCopyIssues, ReviewedCriterionChange } from './generated';
 import type { MemberAllowances, FieldSettings, FieldSettingsChange } from './generated';
@@ -1097,7 +1097,7 @@ export interface Api {
   markStep(id: string, step: Step): Promise<Project>;
   renameProject(id: string, name: string, expectedName?: string): Promise<Project>;
   /** 사진과 모델을 서버에서 영구히 지운다. 학습·가져오기 중이면 ApiError. */
-  deleteProject(id: string, seen?: import('./generated').RemovalSummary): Promise<DeleteProjectResult>;
+  deleteProject(id: string, seen?: RemovalSummary): Promise<DeleteProjectResult>;
   /**
    * 양품 이름표를 정한다. null이면 지운다. 있는 이름표여야 한다.
    * revision은 사람이 본 이름표와 사진 수의 설정 번호(ClassificationDataset.settingsRevision)다.
@@ -1143,7 +1143,11 @@ export interface Api {
     revisions?: Record<string, number>,
     expectedNormal?: boolean,
   ): Promise<Dataset>;
-  removePhotos(projectId: string, photoIds: string[], revisions?: Record<string, number>): Promise<Dataset>;
+  removePhotos(
+    projectId: string,
+    photoIds: string[],
+    revisions?: Record<string, number>,
+  ): Promise<Dataset>;
   listDuplicates(projectId: string): Promise<DuplicateReview[]>;
   removeDuplicates(projectId: string, choice: DuplicateChoice): Promise<RemoveDuplicatesResult>;
   /** 같은 이름이 있으면 ApiError('duplicate-label') */

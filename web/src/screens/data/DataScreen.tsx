@@ -139,7 +139,8 @@ function GenericDataScreen() {
   const hasSite = Boolean(useApi().site);
   const uploader = useUpload(projectId, {
     photosOnly: hasSite,
-    expectedNormalLabel: dataset.data?.kind === 'classification' ? project.data?.normalLabel ?? '' : undefined,
+    expectedNormalLabel:
+      dataset.data?.kind === 'classification' ? (project.data?.normalLabel ?? '') : undefined,
     loneFolderLabels: () =>
       project.data?.task === 'goodbad' && dataset.data?.kind === 'classification'
         ? dataset.data.labels.map((l) => l.name)

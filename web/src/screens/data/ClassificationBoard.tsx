@@ -1798,16 +1798,16 @@ export function ClassificationBoard({
       <ConfirmDialog
         open={!!confirmRemove}
         onOpenChange={(open) => !open && setConfirmRemove(null)}
-        title={M.removeTitle(selected.size)}
+        title={M.removeTitle(Object.keys(confirmRemove ?? {}).length)}
         body={`${M.removeBody} ${work?.canExclude ? W.bulk.removeHint : ''}`.trim()}
         keepLabel={common.cancel}
         confirmLabel={M.removeConfirm}
         onConfirm={() => {
-          const n = selected.size;
           if (!confirmRemove) return;
+          const n = Object.keys(confirmRemove).length;
           remove.mutate(confirmRemove, {
             onSuccess: () => {
-              setSelected((s) => pruneSelection(s, (id) => !selected.has(id)));
+              setSelected((s) => pruneSelection(s, (id) => !Object.hasOwn(confirmRemove, id)));
               toast(M.removed(n));
             },
             onError: (err) => toast(err instanceof ApiError ? err.message : M.removeFailed),

@@ -1,3 +1,4 @@
+import type { RemovalSummary } from './generated';
 import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -319,7 +320,8 @@ export function useRenameProject() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; name: string; expectedName: string }) => api.renameProject(v.id, v.name, v.expectedName),
+    mutationFn: (v: { id: string; name: string; expectedName: string }) =>
+      api.renameProject(v.id, v.name, v.expectedName),
     onError: () => qc.invalidateQueries({ queryKey: keys.projects }),
     onSuccess: (p) => {
       qc.setQueryData(keys.project(p.id), p);
@@ -332,7 +334,7 @@ export function useDeleteProject() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, seen }: { id: string; seen: import('./generated').RemovalSummary }) => api.deleteProject(id, seen),
+    mutationFn: ({ id, seen }: { id: string; seen: RemovalSummary }) => api.deleteProject(id, seen),
     onError: () => qc.invalidateQueries({ queryKey: keys.projects }),
     onSuccess: (_r, { id }) => {
       qc.removeQueries({ queryKey: keys.project(id) });
@@ -478,10 +480,13 @@ function useDatasetMutation<V>(projectId: string, fn: (v: V) => Promise<Dataset>
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onError: async () => {
-      await Promise.all([keys.dataset(projectId), keys.photoMatches(projectId)].map(
-        (queryKey) => qc.invalidateQueries({ queryKey }),
-      ));
+    onError: async (err) => {
+      if (!(err instanceof ApiError && err.code === 'photo_selection_changed')) return;
+      await Promise.all(
+        [keys.dataset(projectId), keys.photoMatches(projectId)].map((queryKey) =>
+          qc.invalidateQueries({ queryKey }),
+        ),
+      );
     },
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
@@ -535,7 +540,8 @@ export function useMovePhotos(projectId: string) {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.dataset(projectId) }),
         // 다른 사람이 양품 이름을 바꾼 사이에 보낸 이동은 칸과 양품 지정이 함께 바뀐다.
-        ...(error instanceof ApiError && ['label_name_used', 'label_role_changed'].includes(error.code)
+        ...(error instanceof ApiError &&
+        ['label_name_used', 'label_role_changed'].includes(error.code)
           ? [qc.invalidateQueries({ queryKey: keys.project(projectId) })]
           : []),
         ...(isRevisionConflict(error)
@@ -879,7 +885,10 @@ export function useResolveWrongPhoto(projectId: string) {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
     },
     onError: async (error) => {
-      if (!isRevisionConflict(error) && !(error instanceof ApiError && ['not_found', 'label_role_changed'].includes(error.code)))
+      if (
+        !isRevisionConflict(error) &&
+        !(error instanceof ApiError && ['not_found', 'label_role_changed'].includes(error.code))
+      )
         return;
       await Promise.all(
         [

@@ -22,8 +22,9 @@ export function SmallestDefectCard({
   const id = useId();
   const card = useRef<HTMLDivElement>(null);
   const { data, error } = useSmallestDefect(projectId);
-  const save = useStateSmallestDefect(projectId, data?.stated ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; before?: number | null } | null>(null);
+  const before = draft?.before === undefined ? (data?.stated ?? null) : draft.before;
+  const save = useStateSmallestDefect(projectId, before);
   const [invalid, setInvalid] = useState(false);
   const { hash } = useLocation();
   const asked = hash === `#${SMALLEST_DEFECT}` && data !== undefined;
@@ -45,7 +46,7 @@ export function SmallestDefectCard({
   }, [asked]);
   if (error) return <FormError>{error.message}</FormError>;
   if (!data) return null;
-  const text = draft ?? String(data.stated ?? '');
+  const text = draft?.text ?? String(data.stated ?? '');
   return (
     <div ref={card} id={SMALLEST_DEFECT}>
       <Card pad className="stack smallest-defect">
@@ -59,7 +60,11 @@ export function SmallestDefectCard({
             const wrong =
               pixels !== null && !(Number.isInteger(pixels) && pixels >= 1 && pixels <= 10_000);
             setInvalid(wrong);
-            if (!wrong) save.mutate(pixels, { onSuccess: () => setDraft(null) });
+            if (!wrong)
+              save.mutate(pixels, {
+                onSuccess: () => setDraft(null),
+                onError: () => setDraft({ text }),
+              });
           }}
         >
           <div className="field">
@@ -76,7 +81,7 @@ export function SmallestDefectCard({
                 aria-invalid={invalid}
                 aria-describedby={`${id}-hint`}
                 onChange={(e) => {
-                  setDraft(e.target.value);
+                  setDraft({ text: e.target.value, before });
                   setInvalid(false);
                   save.reset();
                 }}
@@ -93,7 +98,14 @@ export function SmallestDefectCard({
               )}
             </div>
             {invalid && <FormError>{M.invalid}</FormError>}
-            {save.error && <FormError>{save.error.message}</FormError>}
+            {save.error && (
+              <FormError>
+                {save.error.message}{' '}
+                {data.stated == null
+                  ? '현재 정한 크기가 없습니다.'
+                  : `현재 크기는 ${data.stated}픽셀입니다.`}
+              </FormError>
+            )}
             <span className="hint" id={`${id}-hint`}>
               {M.help} {M.browserZoom}
             </span>

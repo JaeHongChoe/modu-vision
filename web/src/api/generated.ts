@@ -1590,6 +1590,7 @@ export type EnhancementRecipe = {
 };
 
 export type EnhancementSetting = {
+  expectedRecipe?: ResolvedEnhancementRecipe | null;
   recipe: EnhancementRecipe | null;
 };
 
@@ -1756,6 +1757,15 @@ export type ExceptionWithdrawal = {
   releasesWithdrawn?: number;
 };
 
+export type ExcludeSelection = {
+  ids?: Array<string> | null;
+  filter?: PhotoFilter | null;
+  selectionRevision?: string | null;
+  revisions?: {
+    [key: string]: number;
+  } | null;
+};
+
 export type ExcludedPage = {
   total: number;
   items: Array<ExcludedPhoto>;
@@ -1763,6 +1773,7 @@ export type ExcludedPage = {
 };
 
 export type ExcludedPhoto = {
+  revision: number;
   id: string;
   name: string;
   label: string | null;
@@ -2279,6 +2290,9 @@ export type InputIssues = {
   samples: Array<InputIssueSample>;
   excludableCount: number;
   excludableIds: Array<string>;
+  revisions?: {
+    [key: string]: number;
+  } | null;
 };
 
 export type InputSource = {
@@ -2821,6 +2835,7 @@ export type LabelImport = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken?: string | null;
   jobId?: string | null;
   folder?: string | null;
@@ -2907,6 +2922,11 @@ export type LabelPreview = {
 export type LabelProposal = {
   kind: "label" | "no_defect" | "revise";
   label?: string | null;
+};
+
+export type LabelQualityChange = {
+  agreementThreshold: number;
+  expectedAgreementThreshold?: number | null;
 };
 
 export type LabelQualitySettings = {
@@ -4321,6 +4341,9 @@ export type PhotoFilter = {
 };
 
 export type PhotoIds = {
+  revisions?: {
+    [key: string]: number;
+  } | null;
   ids: Array<string>;
 };
 
@@ -4523,6 +4546,9 @@ export type PhotosDeleted = {
 };
 
 export type PhotosExcluded = {
+  revisions: {
+    [key: string]: number;
+  };
   excluded: Array<string>;
 };
 
@@ -5170,6 +5196,13 @@ export type RejectStop = {
   suspendedAt: string | null;
   samples: number | null;
   overturned: number | null;
+};
+
+export type RemovalSummary = {
+  name: string;
+  photos: number;
+  models: number;
+  holds: RejectHolds | null;
 };
 
 export type ReplacedPhoto = {
@@ -5973,6 +6006,7 @@ export type StagedLabelApply = {
   mapping?: {
     [key: string]: string | null;
   };
+  expectedNormalLabel?: string | null;
   previewToken: string;
   jobId?: string | null;
   folder?: string | null;
@@ -5997,6 +6031,7 @@ export type StartCheck = {
 };
 
 export type StatedDefect = {
+  expectedPixels?: number | null;
   pixels: number | null;
 };
 
@@ -7085,6 +7120,12 @@ export interface Operations {
     path: {
       project_id: string;
     };
+    query: {
+      expectedName?: string | null;
+      expectedPhotos?: number | null;
+      expectedModels?: number | null;
+      expectedHolds?: string | null;
+    };
     responses: {
       "200": ProjectDeleted;
       "422": HTTPValidationError;
@@ -7107,6 +7148,9 @@ export interface Operations {
       project_id: string;
     };
     body: {
+      expectedName?: string | null;
+      expectedDirectionEnabled?: boolean | null;
+      expectedVariant?: string | null;
       name?: string | null;
       directionEnabled?: boolean;
       variant?: string | null;
@@ -7324,10 +7368,52 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "DELETE /api/v2/projects/{project_id}/defect-book/classes": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      cls: string;
+      expectedVersion?: number | null;
+    };
+    responses: {
+      "200": DefectBookView;
+      "422": HTTPValidationError;
+    };
+  };
+  "PUT /api/v2/projects/{project_id}/defect-book/classes": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      cls: string;
+    };
+    body: DefectClassText;
+    responses: {
+      "200": DefectBookView;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/defect-book/classes/references": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      cls: string;
+    };
+    body: NewDefectReference;
+    responses: {
+      "200": DefectBookView;
+      "422": HTTPValidationError;
+    };
+  };
   "DELETE /api/v2/projects/{project_id}/defect-book/classes/{cls}": {
     path: {
       project_id: string;
       cls: string;
+    };
+    query: {
+      expectedVersion?: number | null;
     };
     responses: {
       "200": DefectBookView;
@@ -7634,6 +7720,7 @@ export interface Operations {
     };
     query: {
       jobId?: string | null;
+      expectedNormalLabel?: string | null;
     };
     body: {
       files: Array<Blob>;
@@ -8270,7 +8357,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
-    body: LabelQualitySettings;
+    body: LabelQualityChange;
     responses: {
       "200": LabelQualitySettings;
       "422": HTTPValidationError;
@@ -8574,6 +8661,8 @@ export interface Operations {
     };
     query: {
       cleanupOf?: string | null;
+      expectedName?: string | null;
+      expectedNote?: string | null;
     };
     responses: {
       "200": DeletedModel;
@@ -9351,6 +9440,9 @@ export interface Operations {
     };
     body: {
       ids: Array<string>;
+      revisions?: {
+        [key: string]: number;
+      } | null;
       duplicateChecks?: {
         [key: string]: string;
       } | null;
@@ -9365,7 +9457,7 @@ export interface Operations {
     path: {
       project_id: string;
     };
-    body: PhotoSelection;
+    body: ExcludeSelection;
     responses: {
       "200": PhotosExcluded;
       "422": HTTPValidationError;
@@ -9413,6 +9505,7 @@ export interface Operations {
     };
     body: {
       ids: Array<string>;
+      expectedNormal?: boolean | null;
       reason?: string | null;
       revisions?: {
         [key: string]: number;
@@ -9476,6 +9569,9 @@ export interface Operations {
       project_id: string;
       photo_id: string;
     };
+    query: {
+      revision?: number | null;
+    };
     responses: {
       "200": PhotosDeleted;
       "422": HTTPValidationError;
@@ -9487,6 +9583,7 @@ export interface Operations {
       photo_id: string;
     };
     body: {
+      expectedNormal?: boolean | null;
       reason?: string | null;
       existingLabelOnly?: boolean;
       revision?: number | null;
@@ -9778,9 +9875,10 @@ export interface Operations {
     };
     query: {
       run?: string | null;
+      includeProject?: boolean;
     };
     responses: {
-      "200": RejectHolds | null;
+      "200": RejectHolds | RemovalSummary | null;
       "422": HTTPValidationError;
     };
   };

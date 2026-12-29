@@ -46,8 +46,9 @@ export function useDeleteModel(projectId: string, cleanupOf?: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (item: string | { id: string; name: string | null; note: string | null }) =>
-      typeof item === 'string' ? site.deleteModel(projectId, item, cleanupOf) :
-        site.deleteModel(projectId, item.id, undefined, item),
+      typeof item === 'string'
+        ? site.deleteModel(projectId, item, cleanupOf)
+        : site.deleteModel(projectId, item.id, undefined, item),
     onSettled: () => {
       void refreshInspectionPolicy(qc, projectId);
       void qc.invalidateQueries({ queryKey: keys.projects });
@@ -266,11 +267,20 @@ export function useDownloadReport(projectId: string, current: () => Promise<bool
 export function useRemovalSummary() {
   const site = useApi().site;
   return useMutation({
-    mutationFn: async (p: { id: string; name: string; photoCount?: number; latestModelId?: string | null }) =>
-      site?.removalSummary ? site.removalSummary(p.id) : {
-        name: p.name, photos: p.photoCount ?? 0, models: p.latestModelId ? 1 : 0,
-        holds: site ? await site.removalHolds(p.id) : null,
-      },
+    mutationFn: async (p: {
+      id: string;
+      name: string;
+      photoCount?: number;
+      latestModelId?: string | null;
+    }) =>
+      site?.removalSummary
+        ? site.removalSummary(p.id)
+        : {
+            name: p.name,
+            photos: p.photoCount ?? 0,
+            models: p.latestModelId ? 1 : 0,
+            holds: site ? await site.removalHolds(p.id) : null,
+          },
     retry: false,
   });
 }

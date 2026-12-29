@@ -24,9 +24,14 @@ export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
     removalHolds: (p, run) =>
       http.get<RejectHolds | null>(`${base(p)}/removal-holds${run ? `?run=${enc(run)}` : ''}`),
     deleteModel: (p, m, at, seen) => {
-      const query = seen && !at ? '?' + new URLSearchParams({
-        expectedName: seen.name ?? '', expectedNote: seen.note ?? '',
-      }) : cleanup(at);
+      const query =
+        seen && !at
+          ? '?' +
+            new URLSearchParams({
+              expectedName: seen.name ?? '',
+              expectedNote: seen.note ?? '',
+            })
+          : cleanup(at);
       return http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${query}`);
     },
     getInspectionArchive: (p, r) =>

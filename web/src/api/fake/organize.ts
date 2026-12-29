@@ -704,7 +704,12 @@ export function createFakeOrganize(
       forgetAssignments(s, ids);
       options.setDataset?.(projectId, taken.dataset);
       for (const r of taken.records) s.excluded.set(r.photo.id, r);
-      return { excluded: [...ids], revisions: Object.fromEntries(taken.records.map((r) => [r.photo.id, r.photo.revision ?? 0])) };
+      return {
+        excluded: [...ids],
+        revisions: Object.fromEntries(
+          taken.records.map((r) => [r.photo.id, r.photo.revision ?? 0]),
+        ),
+      };
     },
 
     async restore(projectId, ids) {

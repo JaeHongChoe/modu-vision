@@ -111,9 +111,17 @@ export function ModelDelete({
 }) {
   const admin = useProjectManager(projectId);
   const toast = useToast();
-  const [confirm, setConfirm] = useState<{ title: string; name: string | null; note: string | null } | null>(null);
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    name: string | null;
+    note: string | null;
+  } | null>(null);
   const refusal =
-    typeof remove.variables === 'object' && remove.variables.id === modelId && remove.error instanceof ApiError ? remove.error : null;
+    typeof remove.variables === 'object' &&
+    remove.variables.id === modelId &&
+    remove.error instanceof ApiError
+      ? remove.error
+      : null;
   return (
     <div className="stack model-delete">
       <h3>{M.deleteModel}</h3>
@@ -142,10 +150,19 @@ export function ModelDelete({
         open={!!confirm}
         onOpenChange={(open) => !open && setConfirm(null)}
         title={M.deleteModelTitle}
-        body={M.deleteModelBody(confirm?.title ?? name) + (confirm?.note ? ` 메모는 ‘${confirm.note}’입니다.` : '')}
+        body={
+          M.deleteModelBody(confirm?.title ?? name) +
+          (confirm?.note ? ` 메모는 ‘${confirm.note}’입니다.` : '')
+        }
         keepLabel={M.deleteModelKeep}
         confirmLabel={M.deleteModelConfirm}
-        onConfirm={() => confirm && remove.mutate({ id: modelId, name: confirm.name, note: confirm.note }, { onSuccess: () => toast(M.deleteModelDone) })}
+        onConfirm={() =>
+          confirm &&
+          remove.mutate(
+            { id: modelId, name: confirm.name, note: confirm.note },
+            { onSuccess: () => toast(M.deleteModelDone) },
+          )
+        }
       />
     </div>
   );
