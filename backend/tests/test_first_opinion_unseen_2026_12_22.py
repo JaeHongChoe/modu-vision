@@ -213,7 +213,7 @@ def test_taking_back_a_pass_of_somebody_else_that_waits_is_refused_and_leaves_no
 # The fields that carry who gave an opinion, when, and how long the photo was on their screen (keys, and CSV columns).
 WHO, WHEN, HOW_LONG = {"reviewer", "firstReviewer", "actor", "검토자"}, {"reviewedAt", "at", "검토 시각(UTC)"}, {"visibleMs"}
 # The columns of the decisions CSV with a time of the inspection or the model: to the minute it is that of the opinion too.
-OTHER_TIMES = {"시각(UTC)", "모델", "모델 생성 시각(UTC)"}
+OTHER_TIMES = {"시각", "시각(UTC)", "모델", "모델 생성 시각", "모델 생성 시각(UTC)"}   # of the inspection and of the model
 
 
 def table(answer):

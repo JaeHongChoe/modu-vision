@@ -135,3 +135,23 @@ def test_the_assistant_says_why_a_model_never_passes(inspected, monkeypatch, cau
     assert seen["reasonCode"] == cause and told["reasons"] == [cause], (seen, told)
     for item in (seen, told):
         assert item["reasonMessage"] == NEVER_OPENS[cause] and "pass_candidate_held" not in json.dumps(item)
+
+
+@pytest.mark.parametrize("tool", ["send_candidate", "freeze_holdout"])
+def test_a_field_card_needs_the_revision_of_each_decision(session, monkeypatch, tool):  # noqa: F811
+    """The team server refuses the request without it, so nobody is asked to approve one."""
+    app, api = session
+    pid, base, _ = goodbad(app.state.core, api, "현장 판정")
+    stand_in(monkeypatch, held_pass)
+    run = upload(api, base, ["field.png"])
+    decide(api, run, terminal(api, run), 1, "NG", 0).raise_for_status()
+    identifier = run_id(run) + "-1"
+    body = dict(decisionId=identifier) if tool == "send_candidate" else dict(decisionIds=[identifier])
+    refused = api.post(base + ("/field/candidates" if tool == "send_candidate" else "/field/holdout"), json=body)
+    assert (refused.status_code, refused.json()["code"]) == (409, "revision_required"), refused.text
+    ask = "요청한 현장 사진을 처리하십시오."
+    _, event = propose(session, pid, ask, (tool, dict(project_id=pid, body=body)))
+    assert event["type"] == "error" and "판정 기록을 다시 조회" in event["text"], event
+    body.update(dict(decisionRevision=1) if tool == "send_candidate" else dict(decisionRevisions={identifier: 1}))
+    _, event = propose(session, pid, ask, (tool, dict(project_id=pid, body=body)))
+    assert event["type"] == "approval", event

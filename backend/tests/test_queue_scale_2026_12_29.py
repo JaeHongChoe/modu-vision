@@ -575,9 +575,9 @@ def test_the_page_behind_the_line_records_goes_on_with_the_photos(plant):
 @pytest.mark.parametrize("check", [100, 0], ids=["check on", "check off"])
 def test_the_passes_without_a_doubt_are_not_read_to_find_the_one_with(plant, monkeypatch, check):
     """S100 on the operation status: every 30 seconds, of a ledger with every pass people ever gave."""
-    write(plant, [*(photo(n, "합격", [said(n, "OK")]) for n in range(1000)),
+    write(plant, [*(photo(n, "합격", [said(n, "OK")]) for n in range(1, 1000)),
                   photo(1000, "합격", [said(1000, "OK"), 5], humanVerdict="OK")])
-    state = dict(secondCheckPercent=check, photos={}, reviewResults=dict(agreement(n) for n in range(1000)) if check else {})
+    state = dict(secondCheckPercent=check, photos={}, reviewResults=dict(agreement(n) for n in range(1, 1000)) if check else {})
     read, readable = [], ledger.record_recovery.readable
     monkeypatch.setattr(ledger.record_recovery, "readable", lambda body: read.append(body) or readable(body))
     found = ledger.unmatched_passes(plant.project, state)

@@ -294,6 +294,7 @@ KEY_UNKNOWN = "회수 결과를 확인하지 못했습니다. 다시 요청하�
 PROJECT_UNCONFIRMED = "승인한 프로젝트의 상태와 이름을 확인하지 못해 변경하지 않았습니다. 프로젝트를 다시 확인한 뒤 요청하십시오."
 WEBHOOK_CHANGED = "통보 설정이나 전송 대기 내역이 바뀌었습니다. 수신 주소와 대기 건수를 확인한 뒤 다시 요청하십시오."
 WEBHOOK_DISABLED = "이 프로젝트의 결정 통보는 이미 꺼져 있습니다. 설정을 변경하지 않았습니다."
+DECISION_UNREAD = "어느 판정을 사용할지 확인할 수 없습니다. 판정 기록을 다시 조회한 뒤 요청하십시오."
 WEBHOOK_INVALID = "통보 주소를 저장하지 않았습니다. 인증 정보가 없는 HTTPS 수신 주소와 허용 목록을 확인하십시오."
 WEBHOOK_MISSING = "먼저 라인 연동에서 통보 주소와 서명 암호를 설정하십시오."
 GPU_CHANGED = "학습 GPU 설정이 바뀌어 저장하지 않았습니다. 관리 → GPU에서 현재 설정을 확인하십시오."
@@ -367,6 +368,14 @@ def approval_target(name, args):
             if name == "configure":
                 reject(422, WEBHOOK_INVALID)
             reject(422)
+    if name in {"send_candidate", "freeze_holdout"}:
+        # The team server takes neither without the revision of each decision, so no card asks for one that would be refused.
+        given = body if name == "send_candidate" else body.get("decisionRevisions")
+        asked = ["decisionRevision"] if name == "send_candidate" else body.get("decisionIds")
+        if not isinstance(asked, list) or not all(isinstance(one, str) for one in asked):
+            reject(422)
+        if not isinstance(given, dict) or any(given.get(one) is None for one in asked):
+            reject(409, DECISION_UNREAD)
     if name == "configure" and body["url"] is not None:
         from urllib.parse import urlsplit
         parts = urlsplit(body["url"])

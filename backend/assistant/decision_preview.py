@@ -380,8 +380,9 @@ def _agreement_back(db, state, target, view, actor, sorting):
     return True
 
 
-def _refuse_pass(db, target, name):
-    """The same words for every photo and reader, so they tell nobody whether this one waits for a second person."""
+def _refuse_pass(db, target, name, root):
+    """The same words for every photo and reader, so they tell nobody whether this one waits for a second person. Only where
+    the review screen takes no pass either (``require_readable``) its own reason is said instead of sending somebody there."""
     from backend.api.v2 import inspection
 
     if name != "review_inspection" or target["decision"] != "OK":
@@ -389,6 +390,7 @@ def _refuse_pass(db, target, name):
     row = inspection.photo(db, target["pid"])
     recipe = inspection.photo_recipe(db, stored_values.run_spec(db), target["pid"])
     if recipe.get("mode") != "sorting" and not inspection.failed(row):
+        inspection.require_readable(db, root, target["pid"])
         raise own_page.photo_pass(target["jid"], target["pid"], _text(row["name"]))
 
 
@@ -588,7 +590,7 @@ def decision_preview(core, user, name, target):
                 with inspection.connection(root) as db:
                     decision_records.attach(db, directory)
                     db.execute("begin")
-                    _refuse_pass(db, target, name)
+                    _refuse_pass(db, target, name, root)
                     if name == "review_inspection":
                         _require_version(target)
                     plain = access.plain_reader(state, user)

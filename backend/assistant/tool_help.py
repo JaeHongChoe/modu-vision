@@ -229,9 +229,9 @@ AREAS = {
         "search_decisions": "Find decision records by part number, photo name, defect type or verdict, newest first. "
                             "verdict is the current one; recordedVerdict is history.",
         "drift_thresholds": "Read drift_report first. After approval, send thresholds.revision and only the changed alert limits. Only lower limits are saved here: a person raises them on the drift page, and calling this with a higher one ends the run with a link.",
-        "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval.",
+        "send_candidate": "Send the photo for one field decision ID into the project's candidate queue after approval. Give the decisionRevision read with that decision.",
         "field_summary": "Read the counts of field candidates and whether retraining is suggested.",
-        "freeze_holdout": "Freeze the specified field decision IDs as a holdout after approval.",
+        "freeze_holdout": "Freeze the specified field decision IDs as a holdout after approval. Give decisionRevisions: the revision read with each decision, by its ID.",
         "compare_field": "Compare a candidate model to the active model on the frozen field holdout after approval.",
     },
     "administration": {

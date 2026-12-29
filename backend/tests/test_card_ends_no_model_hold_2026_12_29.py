@@ -44,6 +44,9 @@ def test_line_pass_held_by_file_name(session, sender, tool):  # noqa: F811
     status = terminal(api, run)
     decide(api, run, status, 2, "NG", 0, override=True).raise_for_status()
     args = dict(project_id=project["id"], jid=run_id(run))
+    # The fixtures sent the same photo before: every one of these records waits for this name alone.
+    waiting = sum(row["source"] == "api" and row["verdict"] == "재검" and row["handoutStop"]["code"] == verdicts.CONFLICT
+                  for row in api.get(base + "/decisions?limit=1000").raise_for_status().json()["items"])
     if tool == "delete_inspection":
         api.post(run + "/archive", json={}).raise_for_status()
     else:
@@ -54,7 +57,7 @@ def test_line_pass_held_by_file_name(session, sender, tool):  # noqa: F811
     if tool == "undo_inspection" and event["type"] == "approval":
         approve(session, rid, event)   # the undone photo waits for a person, which may hold the name as well
     else:
-        assert event.get("reason") == own_page.REASON and "라인 기록 1건이 합격이 됩니다" in event["text"], event
+        assert event.get("reason") == own_page.REASON and f"라인 기록 {waiting}건이 합격이 됩니다" in event["text"], event
     assert listed(api, base, answer)["verdict"] == "재검"
 
 
@@ -105,13 +108,17 @@ def held(site, monkeypatch, line_passes):  # noqa: F811
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
 def test_the_last_photo_of_a_new_defect_label(held, tool):
     row = held.place.scratches()[0]
+    never_sent_again = infer(held.api, held.base, held.key, held.place.picture(), request="once").raise_for_status().json()
+    shown = lambda: listed(held.api, held.base, never_sent_again)["verdict"]  # noqa: E731
+    assert shown() == "합격"
     held.new_label(row)
-    assert held.now() == ("재검", "재검")
+    assert held.now() == ("재검", "재검") and shown() == "재검"
     sentence = no_card(held.session, held.pid, ASK, *held.step(tool, row), screen="data", photos=[row["id"]])
     assert "운영 모델의 합격 보류가 끝나" in sentence and "직접 처리하십시오" in sentence
-    assert held.now() == ("재검", "재검")
-    held.label(row, SCRATCH)   # the page goes on as before; the key of a request keeps the answer it was given
-    assert held.now() == ("합격", "재검")
+    assert held.now() == ("재검", "재검") and shown() == "재검"
+    held.label(row, SCRATCH)   # the page goes on as before, and the record is a pass again
+    assert shown() == "합격"
+    assert held.now() == ("재검", "재검")   # whose key was refused meanwhile stays refused (R483)
 
 
 @pytest.mark.parametrize("tool", ["patch_photo", "bulk_move"])
@@ -235,7 +242,7 @@ def test_the_copy_is_what_the_route_makes(held):
 
 def test_the_copy_of_marks_is_what_the_route_makes(prelabel_project):  # noqa: F811
     api, pid, base, project, model, target, empty, *_ = prelabel_project
-    job = submit(api, base, modelId=model, budget=3)
+    job = submit(api, base, modelId=model)
     assert job_ends(api, pid, job)["state"] == "done"
     found = next(view for row in api.get(base + "/photos").json()["items"]
                  if (view := api.get(f"{base}/photos/{row['id']}/prelabel").json())["batch"] and view["batch"]["proposals"])

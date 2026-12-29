@@ -647,7 +647,7 @@ def test_a_reset_to_a_value_that_nobody_knows_has_no_card(session):  # noqa: F81
 def test_the_second_persons_word_is_refused_in_the_function_that_prepares_a_card(session, two_photos):  # noqa: F811
     """A later merge brings another refusal to the same place of ``sensitive_target``. Both have to stay: a side that is
     taken alone loses this one."""
-    tree = ast.parse(textwrap.dedent(inspect.getsource(Runtime.sensitive_target)))
+    tree = ast.parse(textwrap.dedent(inspect.getsource(Runtime._sensitive_target)))
     assert [node for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr == "require_own_screen"]
     project, _ = two_photos
     for body in (dict(action="agree"), dict(action="disagree"), dict(action="decide", verdict="OK"),

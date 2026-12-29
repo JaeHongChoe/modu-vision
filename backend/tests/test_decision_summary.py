@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from backend.api.v2 import store
+from backend.api.v2 import carried, store
 from backend.tests.test_api_v2 import server  # noqa: F401
 from backend.tests.test_v2_operation_trends import line, seed
 
@@ -107,9 +107,17 @@ def test_a_row_of_the_day_that_is_no_record_is_named_too(server, body):
     pid, _, directory, ledger = seed(app, api)
     with ledger.connection(directory) as db:
         ledger.save(db, line("valid", "불합격", when=FIRST))
+
+    def counted():
+        counts = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY).raise_for_status().json()
+        return tuple(counts[key] for key in ("inspected", "failed", "waiting", "uncounted", "uncountedRecords"))
+
+    assert counted() == (1, 1, 0, 0, [])
+    with ledger.connection(directory) as db:   # damaged after the comparison of the start
         db.execute("insert into mes.decisions values(?,?,cast(? as text))", ("no-record", FIRST, body))
-    counts = api.get(f"/api/v2/projects/{pid}/decision-summary", params=DAY).raise_for_status().json()
-    assert (counts["inspected"], counts["failed"], counts["uncounted"], counts["uncountedRecords"]) == (1, 1, 1, ["no-record"])
+    assert counted() == (1, 1, 0, 1, ["no-record"])
+    carried.ask_again(directory, "text")   # the next comparison puts a re-check in its place (R467)
+    assert counted() == (2, 1, 1, 0, [])
 
 
 def test_the_files_say_which_decisions_are_of_a_deleted_inspection(server):

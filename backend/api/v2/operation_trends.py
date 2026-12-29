@@ -1049,4 +1049,4 @@ def search_decisions(project_id: str, request: Request,
         return [(item, body) for (body,) in rows if (item := readable(body))]
 
     return decision_records.decision_answer(request, project, read, limit, format,
-                                            opened=looked_through if read_form.active() else None)
+                                            **(dict(opened=looked_through) if read_form.active() else {}))
