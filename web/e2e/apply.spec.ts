@@ -344,7 +344,7 @@ test.describe('폴더 검사', () => {
     await expect(review.getByRole('button', { name: '합격으로 확정', exact: true })).toBeEnabled();
     // 확정은 누른 즉시 서버에 기록된다 (모델이 불량으로 본 사진의 합격은 두 번). 되돌리기도 기록으로 남는다.
     await confirmKey(page, 'p');
-    await confirmKey(page, 'p');
+    await confirmKey(page, 'Enter');
     await expect(page.getByText('합격으로 확정해 서버에 기록했습니다.')).toBeVisible();
     await page.keyboard.press('z');
     await expect(

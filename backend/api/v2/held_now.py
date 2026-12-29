@@ -23,8 +23,7 @@ from typing import NamedTuple
 
 from . import carried, decision_records, drift_watch, field_evidence, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
 
-MODEL = f"w.kind={waiting_records.PASSED} and not exists(select 1 from mes.trend_lookup l where l.id=w.id and l.dirty=1)"
-RUN = "substr(w.id,1,length(rtrim(w.id,'0123456789'))-1)"
+MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.trend_lookup where dirty=1)"
 
 
 class Hold(NamedTuple):
@@ -111,18 +110,19 @@ class Held:
             if words[pixels]:
                 self.rejected[identifier] = Hold(words[pixels][0])
 
-    def model(self, where="1", args=()):
+    def model(self, where="1", args=(), *, few=False):
         """``(query, arguments)`` for the model's passes that are held together: ``id`` and ``reason``. ``where``: about ``w``, the
-        rows of ``trend_waiting``."""
+        rows of ``trend_waiting``. ``few``: it names few of them, so they are found by their identifiers."""
         if not self.ready or not (self.unlinked or self.drift):
             return "select null as id,null as reason where 0", ()
         if self.unlinked:
             return (f"select w.id,'{record_recovery.UNLINKED}' as reason from mes.trend_waiting w where {MODEL} and w.id is not ? and {where}",
                     (self.exempt, *args))
-        return (f"""select w.id,'{field_evidence.DRIFT_HOLD}' as reason from mes.trend_waiting w where {MODEL}
-                    and exists(select 1 from json_each(?) h where json_extract(h.value,'$[0]')=w.basis
-                        and (json_extract(h.value,'$[1]') is null or cast(w.at as real)<=json_extract(h.value,'$[1]'))) and {where}""",
-                (json.dumps(self.drift), *args))
+        column = "+w.basis" if few else "w.basis"
+        whose = " or ".join(f"{column}=?" if until is None else f"{column}=? and cast(w.at as real)<=?" for _, until in self.drift)
+        said = [value for pair in self.drift for value in pair if value is not None]
+        return (f"select w.id,'{field_evidence.DRIFT_HOLD}' as reason from mes.trend_waiting w where {MODEL} and ({whose}) and {where}",
+                (*said, *args))
 
     def table(self, db):
         """All the passes of the model that are held, in ``temp.held_models`` of this connection, for a query over many records."""
@@ -156,7 +156,7 @@ class Held:
         """``{photo: Hold}`` of one inspection."""
         found = dict(self._runs.get(run, {}))
         if self.together:
-            query, args = self.model("w.id>=? and w.id<?", record_recovery.keys(run))
+            query, args = self.model("w.id>=? and w.id<?", record_recovery.keys(run), few=True)
             with opened(self.project, ledger) as db:
                 found.update((int(identifier.rpartition("-")[2]), Hold(reason)) for identifier, reason in db.execute(query, args))
         return found
@@ -252,7 +252,7 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
         return
     asked = held.rejected.keys() if only is None else only
     with opened(project) as db:
-        query, args = held.model("w.id in (select value from json_each(?))", (json.dumps(list(asked)),))
+        query, args = held.model("w.id in (select value from json_each(?))", (json.dumps(list(asked)),), few=True)
         among = dict(db.execute(query, args).fetchall())   # of these, the ones that are held together with all the others
     if only is not None:
         for identifier in only:
@@ -261,10 +261,19 @@ def waiting_models(project, held, *, grouped=False, only=None, without=()):
         return
     alone = sorted(identifier for identifier in held.rejected if identifier not in among and identifier not in without)
     if grouped:
+        runs = {}
         with opened(project) as db:
-            query, args = held.model("w.id not in (select value from json_each(?))", (json.dumps(list(without)),))
-            rows = db.execute(f"select min(id),min(reason),count(*) from ({query}) w group by {RUN}", args).fetchall()
-        runs = {row[0].rpartition("-")[0]: list(row) for row in rows}
+            # From one inspection to the next: sorting all the rows by their inspection would take most of the time.
+            after = ""
+            while held.together and (found := db.execute(
+                    f"select id from mes.trend_waiting where kind={waiting_records.PASSED} and id>? order by id limit 1", (after,)).fetchone()):
+                run = found[0].rpartition("-")[0]
+                first, after = record_recovery.keys(run)
+                query, args = held.model("w.id>=? and w.id<? and w.id not in (select value from json_each(?))",
+                                         (first, after, json.dumps(list(without))), few=True)
+                least, reason, number = db.execute(f"select min(id),min(reason),count(*) from ({query})", args).fetchone()
+                if number:
+                    runs[run] = [least, reason, number]
         for identifier in alone:
             runs.setdefault(identifier.rpartition("-")[0], [identifier, held.rejected[identifier].reason, 0])[2] += 1
         yield from (tuple(row) for _, row in sorted(runs.items()))
