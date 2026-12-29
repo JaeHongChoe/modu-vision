@@ -58,6 +58,11 @@ rm -rf -- "$scratch/installed-cpu" "$scratch/installed-cuda"
 "$python" "$inventory" "$bundle" --write "$commit"
 if (( status )); then
     echo "Delivery blocked by licence review. No customer archive was published." >&2
+    # Exercise this temporary tree on the disposable host before build removes it.
+    # The licence decision and nonzero exit below remain in force.
+    if [[ ${MV_OFFLINE_REHEARSAL:-} == 1 && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]; then
+        "$GITHUB_WORKSPACE/scripts/acceptance/customer_life.sh" qualify "$bundle" || exit "$status"
+    fi
 fi
 if (( prove )); then
     deploy/offline/prove-container "$bundle" "$scratch" "$cpu_only" || exit 3

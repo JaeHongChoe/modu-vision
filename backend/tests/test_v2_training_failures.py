@@ -75,7 +75,7 @@ def test_internal_worker_errors_map_to_a_small_set_of_causes(error, cause, code,
 @pytest.mark.parametrize("payload, fragment", [
     (None, "학습이 실패했습니다."),
     ({}, "학습이 실패했습니다."),
-    ({"message": None, "details": "getitune 학습 실패 (종료 코드 -9)."}, "메모리가 부족했을 가능성"),
+    ({"message": None, "details": "getitune 학습 실패 (종료 코드 -9)."}, "원인을 알 수 없습니다."),
     ({"message": "", "details": "준비 중 오류"}, "준비 중 오류"),
 ])
 def test_training_view_handles_sparse_failure_records(monkeypatch, payload, fragment):
@@ -109,7 +109,16 @@ def test_a_killed_training_after_a_finished_model_is_the_last_run_on_every_scree
                 "error": KILLED, "failureCause": "killed", "cancel": {"requested": False}}
     monkeypatch.setattr(routes, "_training_view", engine_view)
 
-    # The project list (home) refreshes a run that still looks active and shows the failure.
+    # A read cannot settle an abandoned receipt. Startup recovers it even if nobody opens the job.
+    api.get(f"/api/v2/projects/{project}/jobs/job_killed").raise_for_status()
+    from backend.tests.test_operating_model import _project
+    current = _project(app, project)
+    assert store.job_entry(current, "job_killed")["last_state"] == "running"
+    routes.recover_trainings(app, current)
+    assert store.job_entry(current, "job_killed")["last_state"] == "failed"
+    monkeypatch.setattr(routes, "_training_view", lambda *_: pytest.fail("settled twice"))
+    routes.recover_trainings(app, current)
+    monkeypatch.setattr(routes, "_training_view", engine_view)
     listed = next(p for p in api.get("/api/v2/projects").json()["items"] if p["id"] == project)
     assert listed["latestModelId"] == "job_first"
     last = listed["lastTraining"]
