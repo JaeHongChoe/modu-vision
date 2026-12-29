@@ -987,14 +987,14 @@ def _queue_rejections(db, project_id, now):
 def queue_alerts(project, *, now=None):
     now = time.time() if now is None else now
     directory = store.v2_dir(project)
-    unavailable = set()
-    current = status(project, now=now, unavailable=unavailable)
-    # An unreadable watch says nothing about the end of its pending copies either.
-    unavailable.update({("copies_not_written", run) for kind, run in unavailable if kind == "watch"})
     # A configured destination already has a delivery ledger. The status screen
     # can still show operational problems before a receiver has been configured.
     if not (directory / decision_records.FILE).is_file():
         return
+    unavailable = set()
+    current = status(project, now=now, unavailable=unavailable)
+    # An unreadable watch says nothing about the end of its pending copies either.
+    unavailable.update({("copies_not_written", run) for kind, run in unavailable if kind == "watch"})
     active = {(kind, row["id"]): (row.get("standing") or row["lastPhotoAt"], notice(project, kind, row, now))
               for kind, row in stopped_inputs(current)}
     active.update({key: (None, dict(type=kind, project=project["id"], time=timestamp(now), message=message))

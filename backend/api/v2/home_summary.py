@@ -16,7 +16,7 @@ from backend.api.routes_project import _load_project_unfenced
 from backend.assistant.catalogue import policy
 from . import access, evaluation_jobs, inspection, listed_files, model_binding, model_description, photo_pages, review_counts, routes, store
 from .errors import ApiV2Error, NotKnownYet
-from . import operations_status, unstarted
+from . import line_keys, operations_status, unstarted
 
 router = APIRouter()
 
@@ -341,6 +341,7 @@ def summarize(project, actor=None):
 
 
 @router.get("/home", openapi_extra=policy("read"))
+@line_keys.input_page()
 def home_summary(request: Request, limit: Limit = 100, offset: Offset = 0) -> HomeSummary:
     actor = getattr(request.state, "team_actor", None)
     items, uncounted, seen = [], [], []

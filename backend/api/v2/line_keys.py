@@ -1,6 +1,7 @@
 """Installation-owned credentials for the single-photo endpoint."""
 from collections import OrderedDict
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import ContextVar
 import hashlib
 import re
 import json
@@ -352,12 +353,41 @@ def _shown(raw, instead):
         return instead
 
 
+_page = ContextVar("line_input_page", default=None)
+
+
+@contextmanager
+def input_page():
+    """Home reads many projects of the same installation on one thread. Reuse only the connection.
+    Each SELECT still reads committed data at the time of the individual project's check. Never
+    share this handle with authorization, writes, another thread or the next request."""
+    with ExitStack() as stack:
+        token = _page.set((threading.get_ident(), stack, {}))
+        try:
+            yield
+        finally:
+            _page.reset(token)
+
+
+@contextmanager
+def _input_reader(folder):
+    page = _page.get()
+    if page is None or page[0] != threading.get_ident():
+        with connect(folder) as db:
+            yield db
+        return
+    _, stack, readers = page
+    if folder not in readers:
+        readers[folder] = stack.enter_context(connect(folder))
+    yield readers[folder]
+
+
 def input_sources(folder, project):
     """Every line of the project. One whose name or error cannot be read is listed and says so: its alerts, and those of
     the others, leave as before."""
     if not (folder.parent / "line-keys.sqlite").is_file():
         return []
-    with connect(folder) as db:
+    with _input_reader(folder) as db:
         rows = db.execute("""select k.id,k.revoked,c.monitor_since,i.last_photo,cast(i.model as blob),
                                     cast(c.name as blob),cast(e.message as blob)
                              from keys k join key_stats s on k.id=s.id
