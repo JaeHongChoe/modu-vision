@@ -91,3 +91,17 @@ def test_wrong_or_changed_proposal_never_gets_a_valid_card(view, change):
         preview(view)
     with pytest.raises(HTTPException, match=prelabel_preview.CHANGED):
         preview(view, approved=True)
+
+
+def test_confirm_marks_the_exact_rotated_boxes_and_refuses_partial_drawings(view):
+    view["batch"]["proposals"][1]["status"] = "accepted"
+    box = dict(id="selected", cls="찍힘", x=18, y=6, w=4, h=8,
+               rotated=dict(cx=20, cy=10, width=8, height=4, angle=-90))
+    view["photo"]["boxes"] = [box]
+    body = prelabel_preview.PrelabelReview(action="confirm", operationId="op", revision=3, photoVersion="a"*64)
+    card = prelabel_preview._summary(body, view["photo"], view["batch"])
+    assert card["drawing"]["marks"] == [dict(cls="찍힘", points=[[18, 6], [22, 6], [22, 14], [18, 14]])]
+    with pytest.raises(HTTPException, match="100개"):
+        prelabel_preview.drawing(view["photo"], [box]*101)
+    with pytest.raises(HTTPException, match="좌표"):
+        prelabel_preview.drawing(view["photo"], [dict(box, x=61)])

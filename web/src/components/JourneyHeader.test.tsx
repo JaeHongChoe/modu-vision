@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { JourneyHeader, type JourneyStep } from './JourneyHeader';
 
 /** 막대의 칸을 [이름, 상태]로 읽는다. */
-function bar(current: JourneyStep, reached: JourneyStep[], noTrain: boolean) {
+function bar(current: JourneyStep, reached: JourneyStep[], noTrain: boolean, photoCount?: number) {
   const html = renderToStaticMarkup(
     <JourneyHeader
       current={current}
@@ -11,6 +11,7 @@ function bar(current: JourneyStep, reached: JourneyStep[], noTrain: boolean) {
       trainingRunning={false}
       hasProject
       noTrain={noTrain}
+      photoCount={photoCount}
       onNavigate={() => undefined}
     />,
   );
@@ -49,4 +50,9 @@ it('학습하는 사람의 막대는 다섯 칸 그대로다', () => {
     ['결과 확인', 'done'],
     ['운영', 'cur area'],
   ]);
+});
+
+it('운영으로 바로 들어온 빈 프로젝트는 사진 칸이 완료가 아니다', () => {
+  expect(bar('operate', ['start', 'data'], false, 0)[1]).toEqual(['사진과 이름표', '']);
+  expect(bar('operate', ['start', 'data'], false, 1)[1]).toEqual(['사진과 이름표', 'done']);
 });

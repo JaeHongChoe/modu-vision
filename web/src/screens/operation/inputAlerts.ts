@@ -96,7 +96,16 @@ export function inputAlerts(
           }))
         : issue === 'copies_not_written'
           ? []
-          : [{ key: issue as string, text: A.storage[issue] }]
+          : [
+              {
+                key: issue as string,
+                text:
+                  A.storage[issue] +
+                  (issue === 'low_disk_space' && status.afterUpgrade
+                    ? ' ' + status.afterUpgrade
+                    : ''),
+              },
+            ]
       ).map((row) => ({ ...row, source: undefined, soloMonitor: false, resume: undefined })),
     ),
   ];

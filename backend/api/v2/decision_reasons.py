@@ -123,13 +123,19 @@ LINE_SAMPLE_UNREADABLE = ("라인에 합격으로 답했지만 판정 기록의 
 GOOD_WITHOUT_SAMPLE = "부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 합격으로 내보내지 않습니다."
 
 
-# A photo the model called good, by a model that never derives a pass cutoff (verdict.NO_CUTOFF_FAMILY). The code of the
+# A photo the model called good, by a model without a pass cutoff (verdict.NO_CUTOFF_FAMILY and the next one). The code of the
 # record stays: every rule about held passes reads it. Only the sentence must not promise a pass that never comes, nor
 # blame the confidence: such a model has no cutoff, so its threshold is 100% and only a rounded 1.0 reaches it.
 NEVER_OPENS = {
     "trained_from_nothing": "사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.",
     "model_without_pass_cutoff": "합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.",
-    "more_than_two_labels": "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.",
+    "more_than_two_labels": "이전 버전에서 이름표 3개 이상으로 학습한 모델에는 합격 기준이 없으므로 재검으로 보냈습니다.",
+    "no_training_pass_cutoff": "학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.",
+}
+
+# The sentence a decision record of an earlier version holds for the same reason. Records keep what was said.
+NEVER_OPENS_BEFORE = {
+    "이름표가 3개 이상인 모델에는 합격 기준을 정하지 않으므로 재검으로 보냈습니다.": "more_than_two_labels",
 }
 
 

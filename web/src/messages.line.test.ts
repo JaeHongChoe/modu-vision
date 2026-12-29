@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { friendlyMessage } from './api/errors';
 import { line, webhookRefusal } from './messages.line';
-import { mail } from './messages.notify';
+import { mail, lineMail } from './messages.notify';
 
 it('시험 전송 번호는 수신 기록과 목록의 일련번호를 그대로 쓴다', () => {
   for (const channel of [line.webhook, mail]) {
@@ -90,4 +90,14 @@ describe('통보 주소 거절 code', () => {
     expect(t(199, null)).not.toContain('성공');
     expect(t(300, null)).not.toContain('성공');
   });
+});
+
+it('메일 종류는 운영 알림 전부를 안내하고 라인 합격 변경은 라인 안내에만 둔다', () => {
+  for (const [type, name] of Object.entries(mail.types)) {
+    if (type === 'test') continue;
+    if (type === 'line_pass_withdrawn') {
+      expect(lineMail).toContain(name);
+      expect(mail.kinds).not.toContain(name);
+    } else expect(mail.kinds).toContain(name);
+  }
 });

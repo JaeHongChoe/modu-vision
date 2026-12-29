@@ -402,14 +402,21 @@ def _examine(project, entry, root, looks):
         if result.get(READ):
             continue
         rows, part = result.get("predictionRows"), result.get("split")
-        if isinstance(rows, list) and rows and result.get("total", len(rows)) == len(rows):
+        known = cohort(part)
+        if isinstance(rows, list) and rows:
             ids = [row.get("photoId") if isinstance(row, dict) else None for row in rows]
-            wanted.update(pid for pid in ids if pid)
-            unread += sum(not pid for pid in ids)
-        else:   # without its rows the evaluation names a part
-            wanted |= cohort(part)
-            beyond[part or name] = max(beyond.get(part or name, 0),
-                                       _count(result) - len(cohort(part)), 0 if cohort(part) else 1)
+            valid = {pid for pid in ids if isinstance(pid, str) and pid}
+            if known:
+                valid &= known
+                beyond[part] = max(beyond.get(part, 0), len(rows) - len(valid))
+            if result.get("total", len(rows)) == len(rows):
+                wanted.update(valid)
+                if not known:
+                    unread += sum(not isinstance(pid, str) or not pid for pid in ids)
+                continue
+        # Without complete rows the evaluation names a part.
+        wanted |= known
+        beyond[part or name] = max(beyond.get(part or name, 0), _count(result) - len(known), 0 if known else 1)
     if scores_pending:
         scores = stored_results.file(project, root.name, "validation_scores.json") or []
         wanted |= cohort("val")
@@ -574,7 +581,14 @@ def schedule(project, *, app=None):
             queued["_orientation_app"] = app
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_background, name="PhotoOrientation", daemon=True)
-            _worker.start()
+            try:
+                _worker.start()
+            except RuntimeError:
+                _worker = None
+                while _waiting:
+                    pending = _waiting.popleft()
+                    _ask_later(pending, pending.pop("_orientation_app", None), True)
+                logging.getLogger(__name__).exception("Photo orientation check could not start")
         _work.notify_all()
 
 

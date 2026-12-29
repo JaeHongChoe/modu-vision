@@ -81,7 +81,7 @@ it('운영 모델이 합격 기준을 정하지 못했으면 모델 목록에도
       </ApiProvider>
     </QueryClientProvider>,
   );
-  expect(html).toContain('이 버전에서는 합격 후보를 모두 사람이 확인합니다');
+  expect(html).toContain('자동 합격을 사용하려면 ‘빠른 분류’로 다시 학습하십시오');
 });
 
 it('다시 평가한 모델에도 시험 사진을 모델 비교에 썼다고 알린다', () => {

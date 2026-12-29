@@ -798,3 +798,12 @@ def test_the_background_fill_gives_a_photo_its_pixel_hash_and_a_second_run_finds
         photo["sha256"] = "0" * 64
     assert duplicate_labels.fill_pixel_hashes(project) == 0
     assert not next(iter(store.read_state(project)["photos"].values())).get("pixelSha256")
+
+
+def test_miss_target_schema_uses_the_enforced_limit_for_new_and_existing_projects():
+    from backend.api.v2.routes import ConfirmedProjectPatch, CreateProjectBody, ProjectPatchBody
+
+    for model in (CreateProjectBody, ProjectPatchBody, ConfirmedProjectPatch):
+        target = model.model_json_schema()["properties"]["missRateTarget"]
+        number = next(field for field in target["anyOf"] if field["type"] == "number")
+        assert number["maximum"] == store.DEFAULT_MISS_RATE_TARGET == .05

@@ -310,6 +310,7 @@ def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path_fact
     view = wait(c, rid, "done")
     assert_calls(view, scripted, steps)
     model_id = c.get(base + "/models").json()["items"][0]["id"]
+    assert c.get(base + "/designations").json()["items"][0]["viaAssistant"] is True
     assert c.get(f"{base}/models/{model_id}/results").json()["regions"][0]["rule"]["pattern"] == rule["pattern"]
     assert "사진을 열 수 없어" in view["events"][-1]["text"]
     assert "형식 규칙을 위반해 불합격" in view["events"][-1]["text"]

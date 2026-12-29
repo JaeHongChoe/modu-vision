@@ -468,3 +468,31 @@ test('허용한 경로 밖에 있는 검사 사본의 안내에서 서버 폴더
   await card.getByRole('link', { name: '관리 → 서버 폴더' }).click();
   await expect(page).toHaveURL(/\/admin\/folders$/);
 });
+
+test('열어 둔 저장 공간은 매분 파일을 훑지 않고 현장 자정에 두 표를 다시 읽는다', async ({
+  page,
+}) => {
+  const { id } = await api<{ id: string }>('/projects', {
+    name: '자정의 저장 공간',
+    task: 'classification',
+  });
+  await page.clock.install({ time: new Date('2026-03-09T03:58:30Z') });
+  const calls = { project: 0, server: 0 };
+  let now = '2026-03-09T03:58:30Z';
+  await page.route('**/server/clock', (route) =>
+    route.fulfill({ json: { timeZone: 'America/New_York', now } }),
+  );
+  await page.route('**/disk-usage', (route) => {
+    calls[route.request().url().includes('/server/') ? 'server' : 'project']++;
+    return route.continue();
+  });
+  await page.goto('/admin/storage?project=' + id);
+  await expect(page.locator('[aria-labelledby="disk-project"] table').first()).toBeVisible();
+  await expect(page.locator('[aria-labelledby="disk-server"] table').first()).toBeVisible();
+  await page.clock.fastForward(65_000);
+  await expect(page.locator('#disk-project')).toBeVisible();
+  expect(calls).toEqual({ project: 1, server: 1 });
+  now = '2026-03-09T04:00:05Z';
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => ({ ...calls })).toEqual({ project: 2, server: 2 });
+});

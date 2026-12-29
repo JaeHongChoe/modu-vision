@@ -428,6 +428,7 @@ export function describeApproval(
       lines.push(...(webhookChange(target) ?? [L.webhook.missing]));
       break;
     case 'send_candidate':
+      lines.push('사진을 학습 후보로 보냅니다. 이름표는 사진과 이름표에서 확인한 뒤 확정합니다.');
       if (target.decisionId) lines.push(`현장 사진 판정 ID · ${target.decisionId}`);
       break;
     case 'review_action': {
@@ -441,7 +442,8 @@ export function describeApproval(
       return keyChange(a) ?? [L.lineKey.missing];
     case 'activate_model':
     case 'delete_model':
-      if (target.model_id) lines.push(`모델 번호 · ${modelNumber(target.model_id)}`);
+      if (target.model_id && !target.modelLines?.length)
+        lines.push(`모델 번호 · ${modelNumber(target.model_id)}`);
       break;
     case 'delete_inspection':
       if (target.jid) lines.push(`검사 ID · ${target.jid}`);
@@ -450,6 +452,6 @@ export function describeApproval(
       if (target.revision !== undefined) lines.push(`초안 버전 · ${target.revision}`);
       break;
   }
-  if (a.recoverable === false) lines.push(M.approval.irreversible);
+  if (a.recoverable === false && !a.loss) lines.push(M.approval.irreversible);
   return lines;
 }

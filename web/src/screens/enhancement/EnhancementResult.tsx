@@ -61,7 +61,7 @@ export function EnhancementResult({
           eyebrow={`${M.resultsTitle} · ${project.name}`}
           headline={hero.headline}
           facts={hero.facts}
-          advice={<p>{M.limits}</p>}
+          advice={<p>복원 수치는 자동 합격 근거로 쓰지 않습니다. {M.limits}</p>}
         />
       ) : (
         <div>

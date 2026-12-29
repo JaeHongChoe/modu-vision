@@ -59,10 +59,16 @@ def test_whole_class(size, errors, wrong):
 
 
 def test_pretraining_and_partial_counts():
-    policy = dict(counts=counts(), reason="trained_from_nothing")
+    policy = dict(counts=counts(), reason="trained_from_nothing", noPassLine=True)
+    # A classifier without a file may be the operating model: its own figures say what it is worth.
     use = from_evaluation(dict(task="classification"), dict(split="val", validationPolicy=policy), {}, [], False)
-    assert use["code"] == "not_usable"
-    assert "승인된 사전 학습 파일" in use["action"]
+    assert use == answer(counts(), no_line=True) and "사람이 확인합니다" in use["sentence"]
+    unused = dict(used=False, reason="file_missing")   # the other record of the same fact says the same
+    assert use == from_evaluation(dict(task="classification"), dict(split="val", validationPolicy=policy, pretrainedWeights=unused),
+                                  {}, [], False)
+    for result in (dict(validationPolicy=policy), dict(pretrainedWeights=unused)):
+        use = from_evaluation(dict(task="detection"), result, {}, [], False)
+        assert use["code"] == "not_usable" and "승인된 사전 학습 파일" in use["action"]
     assert answer(dict(missed=2))["code"] == "misses"
     assert answer(dict(missed=0))["bound"] is None
 

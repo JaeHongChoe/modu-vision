@@ -27,7 +27,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as TransportTimeout
 
 from backend.assistant.catalogue import policy
 from backend import webhook_transport
-from . import record_wait
+from . import record_wait, seen_values
 from . import (
     alert_retries, field_evidence, field_reviews, history_entries, leaving, ledger_mark, notice_body, opinions, read_form,
     record_recovery, review_claims, review_pace as pace, routes, store, stored_values, verdicts,
@@ -94,7 +94,7 @@ def attach(db, directory):
         with ledger_mark.lock(directory):
             if not os.path.lexists(path):
                 created = ledger_mark.create(path, _schema)
-    db.execute("attach database ? as mes", (str(path),))
+    record_wait.first(db, "attach database ? as mes", (str(path),))
     seen = _shape(db, path)
     known = _sure.get(str(path)) or _pending_mark.get(str(path))
     if (created and seen[3]) or known == seen:
@@ -127,7 +127,7 @@ def attach(db, directory):
 
 
 def _shape(db, path):
-    count = db.execute("pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
+    count = record_wait.first(db, "pragma mes.schema_version").fetchone()[0]   # the first reading makes a missing file
     file = path.stat()
     known = _sure.get(str(path)) or _pending_mark.get(str(path))
     if known and known[:3] == (file.st_dev, file.st_ino, count):
@@ -254,7 +254,7 @@ def attach_preview(db, directory, *, private=False, as_is=False):
             _schema(db)
             db.commit()
         return
-    db.execute("attach database ? as mes", (read_form.uri(path),))
+    record_wait.first(db, "attach database ? as mes", (read_form.uri(path),))
     if as_is or not private and complete(db):
         return
     db.execute("detach database mes")
@@ -502,15 +502,25 @@ def _file_id(path):
     return info.st_dev, info.st_ino
 
 
-def _note_mode(db, root):
-    # After reservation and before the first write, even a cache spill cannot yet block readers.
+def reserve_run(db, root):
+    """Start a write, including an upgrade or a comparison which cannot yet update the change mark."""
+    db.execute("begin immediate")
+    # Before the first write, even a cache spill cannot yet block readers.
     try:
-        note = _file_id(root / "run.sqlite"), stored_values.run_spec(db).get("mode") == "sorting"
-    except (sqlite3.Error, OSError, *ODD):
-        note = None   # the ordinary checks decide whether the inspection can be written
+        key = _file_id(root / "run.sqlite")
+    except OSError:
+        return
+    try:
+        sorting = stored_values.run_spec(db).get("mode") == "sorting"
+    except (sqlite3.Error, *ODD):
+        sorting = None   # the ordinary checks decide whether the inspection can be written
     with _mode_lock:
+        # A live connection can outlast many transactions. Only the latest reservation counts.
+        for writer, note in _run_modes.items():
+            if note and note[0] == key:
+                _run_modes[writer] = None
         if db in _run_modes:
-            _run_modes[db] = note
+            _run_modes[db] = key, sorting
 
 
 def _sorting(path):
@@ -522,14 +532,17 @@ def _sorting(path):
             raise
         key = _file_id(path)
         with _mode_lock:
-            return any(note == (key, True) for note in _run_modes.values())
+            for note in _run_modes.values():
+                if note and note[0] == key and note[1] is not None:
+                    return note[1]
+        record_wait.later(path)
+        return False
 
 
 def begin_run_write(db, root):
     """Reserve both databases before reading either side of a decision update."""
     attach(db, root.parent.parent)
-    db.execute("begin immediate")
-    _note_mode(db, root)
+    reserve_run(db, root)
     from . import carried
     carried.began_write(db)
 
@@ -713,6 +726,7 @@ def derive(db, root, project_id, spec, pid, data=None):
                   discovery="scan" if options else None, **({"trial": True} if spec.get("trial") else {}))
     if not withdrawn and item.get("rejectSample"):
         record["rejectSample"] = item["rejectSample"]
+        record["modelVerdict"] = "NG"  # initialVerdict still names the review requested by the draw.
     for field in ("rebuiltAt", "verdictTimeUnknown"):
         if field in previous:
             record[field] = previous[field]
@@ -951,6 +965,7 @@ def operation_day(project_id: str, request: Request) -> OperationDay:
 
 
 class DecisionSummary(BaseModel):
+    humanPasses: seen_values.PassViews = Field(default_factory=seen_values.PassViews)
     inspected: int
     passed: int
     failed: int
@@ -1156,6 +1171,8 @@ def decision_summary(project_id: str, request: Request,
             continue
         if verdict in ("합격", "OK"):
             counts.passed += 1
+            if human == "OK" and not sorting and not prior and not carried:
+                counts.humanPasses.count(standing if isinstance(standing, dict) else latest)
         elif verdict in ("불합격", "NG"):
             counts.failed += 1
             if counts.unreadable and counts.unreadable[-1] == identifier:

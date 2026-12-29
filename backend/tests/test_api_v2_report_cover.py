@@ -30,7 +30,7 @@ def first_sheet(xlsx):
         return workbook, bundle.read("xl/worksheets/sheet1.xml").decode()
 
 
-def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
+def test_deleted_model_report_starts_with_unsigned_summary_page(server):  # noqa: F811
     api, project, prefix = context(server)
     model_id = uuid.uuid4().hex
     with store.transaction(project) as state:
@@ -42,8 +42,7 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     html, workbook, sheets = files(api, response, expected_missed=1)
     page = cover_part(html)
     assert html.index('<section class="cover"') < html.index("<h2>보고서 정보</h2>")
-    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "확인 및 승인",
-                 "작성", "검토", "승인", "서명", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
+    for text in ("모델 결과 보고서", "요약", "대상", "기간", "운영 모델", "자동 합격 근거", "문서 번호", "RPT-", "평가 재검률", "놓친 불량"):
         assert text in page, text
     assert page.count('<svg class="chart"') == 2
     assert "정답 종류별 분류 결과" in page and "사진 수 (장)" in page
@@ -62,7 +61,8 @@ def test_model_report_starts_with_signed_summary_page(server):  # noqa: F811
     assert f"번호 {model_id[:6]}" in page
     first, summary = first_sheet(api.get(f"{prefix}/report-jobs/{response.json()['id']}/xlsx").content)
     assert re.search(r'<sheet name="요약" sheetId="1"', first)
-    assert "자동 합격 상태" in summary and "작성 (성명·서명·일자)" in summary
+    assert "자동 합격 상태" in summary and "성명·서명·일자" not in summary
+    assert "확인 및 승인" not in page and 'class="sign-table"' not in page
     assert f"번호 {model_id[:6]}" in summary
     assert "삭제한 모델" in summary and "4장" in summary
     assert "모델 번호와 삭제 시각을 대조" in page and "자동 합격 기준과 예외 허용" not in page
@@ -89,6 +89,7 @@ def test_retained_model_does_not_recount_removed_photos(server, record, count): 
     html, workbook, sheets = files(api, api.post(prefix + f"/models/{model_id}/reports"))
     page = cover_part(html)
     assert f'k-label">평가 사진</p><p class="k-value">{count}' in page
+    assert 'class="sign-table"' not in page and "성명·서명·일자" not in sheets
     assert "검증 미측정" in page and "시험 12장" in page
     assert "불량 종류별 집계" not in workbook and "사진별 결과" not in workbook
     assert "삭제한 모델" in sheets and "사진별 판정" in sheets

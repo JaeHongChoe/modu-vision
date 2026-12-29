@@ -268,12 +268,61 @@ def _label_change(core, user, name, args):
     return {"label": old, "writeChange": {"lines": lines}}
 
 
+def _caption(task, photo):
+    label = photo.get("label")
+    if task == "anomaly":
+        label = ROLES.get(label)
+    elif task in ("detection", "segmentation"):
+        # A mask palette may still list a class after its last pixel was erased.
+        kinds = (photo.get("defectPixels", {}) if task == "segmentation"
+                 else [box["cls"] for box in photo.get("boxes", [])])
+        label = ", ".join(dict.fromkeys(kinds)) or ("불량 없음" if photo.get("reviewed") else None)
+    return label or "이름표 없음"
+
+
+def _field_photos(core, user, name, args):
+    """Use the ledger's own reader policy. Resolve the bytes only on a browser request."""
+    from backend.api.v2 import access, decision_records, record_recovery, store
+    from backend.api.v2.errors import ApiV2Error
+
+    project, request = _project(core, user, args["project_id"])
+    body = args["body"]
+    sending = name == "send_candidate"
+    ids = [body["decisionId"]] if sending else body["decisionIds"]
+    try:
+        with store.project_lock(project):
+            state = store.metadata(project)[0]
+            access.require_action(access.role(state, user), access.ROUTES[name])
+            request.state.blind_reader = access.blind_reader(project, state, user)
+            with decision_records.connection(store.v2_dir(project)) as db:
+                records = {did: record_recovery.readable(raw) for did, raw in db.execute(
+                    "select id,body from mes.decisions where id in (select value from json_each(?))", (json.dumps(ids),))}
+            if len(records) != len(ids) or any(not row or row.get("decisionId") != did for did, row in records.items()):
+                raise HTTPException(422, UNAVAILABLE)
+            shown = decision_records.decision_response(request, project, [records[did] for did in ids], len(ids), "json")
+    except ApiV2Error as exc:
+        raise HTTPException(exc.status, exc.message) from None
+    photos = []
+    for row in shown["items"]:
+        if row.get("inspectionDeleted"):
+            from .operation_preview import DELETED
+            raise HTTPException(422, DELETED)
+        latest = (row.get("overrideHistory") or [{}])[-1]
+        label = row.get("verdict")
+        if row.get("sorting") and latest.get("decision") and not latest.get("closureReason"):
+            label = latest["decision"]
+        photos.append(dict(id=row["decisionId"], name=row.get("name") or row["decisionId"], label=label or "판정 없음"))
+    return {"cardPhotos": photos}
+
+
 def preview(core, user, name, args, upload=None):
     """``{"writeChange": {"lines": [...]}}``: exactly what the call will write."""
     from backend.api.v2 import photo_tags, photo_work
 
     body = args.get("body")
     project_id = args.get("project_id")
+    if name in {"send_candidate", "freeze_holdout"}:
+        return _field_photos(core, user, name, args)
     if name == "compare_models":
         from backend.api.v2.training_options import Comparison
         from .comparison_preview import preview_comparison
@@ -398,7 +447,14 @@ def preview(core, user, name, args, upload=None):
                  "바뀐 뒤 · " + _recipe(setting.recipe.model_dump(exclude_none=True) if setting.recipe else None,
                                         trained_models(state)),
                  "이미 학습한 모델은 바뀌지 않습니다."]
+        return dict(writeChange={"lines": lines}, _sourceModel=(state.get("enhancementRecipe") or {}).get("modelId"))
     elif name == "create_inspection_report":
+        from backend.api.v2 import inspection, store
+        from .operation_preview import DELETED
+
+        project, _ = _project(core, user, project_id)
+        if args.get("jid") in inspection.deleted_run_ids(store.metadata(project)[0]):
+            raise HTTPException(422, DELETED)
         lines = [f"검사 {args.get('jid')}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
     elif name == "create_model_report":
         from backend.api.v2.display_names import model_number, trained_models
@@ -440,7 +496,15 @@ def preview(core, user, name, args, upload=None):
     if name in photo_approval.TOOLS:
         # Explicit IDs already appear under execution values. Expand filters and
         # per-photo current values here, including the complete undo assignment.
-        if name in {"apply_photo_info", "assign_photos"} or (name == "exclude_photos" and selection.filter):
+        if name in {"exclude_photos", "restore_photos", "apply_photo_info", "assign_photos"} and not (
+                name == "assign_photos" and assign.undoRevision is not None):
+            rows = [bodies[pid] for pid in review.ids] if name == "restore_photos" else bodies
+            photos = [dict(id=pid, name=photo.get("file") or photo.get("name") or pid, label=_caption(task, photo))
+                      for pid, photo in zip(review.ids, rows)]
+            if name in {"apply_photo_info", "assign_photos"}:
+                lines.extend(review.lines())
+            return {"cardPhotos": photos, "writeChange": {"lines": lines}, "_review": review}
+        if name == "assign_photos":
             lines.extend(review.lines())
         return {"writeChange": {"lines": lines}, "_review": review}
     return {"writeChange": {"lines": lines}}

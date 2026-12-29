@@ -1,3 +1,4 @@
+import { useOperationDay } from './operationDay';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from './types';
 import { useApi } from './context';
@@ -70,7 +71,8 @@ export function createHttpEvaluationSheets(http: Http): EvaluationSheetsApi {
         `${base(p)}/evaluation-sheet-preview${period ? `?${new URLSearchParams({ ...period })}` : ''}`,
       ),
     sheetJob: (p, id) => http.jobs(`${base(p)}/jobs/${encodeURIComponent(id)}`),
-    createSheet: (p, input) => send(`${base(p)}/evaluation-sheets`, 'POST', input),
+    createSheet: (p, input) =>
+      http.create('평가표 만들기가', `${base(p)}/evaluation-sheets`, input),
     setReviewCapacity: (p, input) => send(`${base(p)}/evaluation-sheet-capacity`, 'PUT', input),
     setUnnumberedParts: (p, input) => send(`${base(p)}/unnumbered-parts`, 'PUT', input),
     confirmRestore: (p, input) => send(`${base(p)}/restored-state`, 'PUT', input),
@@ -92,18 +94,45 @@ export function useEvaluationSheets(projectId: string) {
   });
 }
 
+const jobKey = (projectId: string, id: string | undefined) => ['sheetJob', projectId, id] as const;
+
+/** 같은 프로젝트의 더 새로운 요청에 순서를 내준 작업이다. 실패가 아니며, 보고 있는 화면이 다시 요청한다. */
+export const gaveWay = (error: unknown) =>
+  error instanceof ApiError && error.code === 'evaluation_sheet_replaced';
+
+/** 다시 요청할 때까지의 시간. 다른 상태에서는 스스로 다시 요청하지 않는다. */
+export const askAgain = (
+  state: { status: string; data?: SheetFigures | EvaluationPending },
+  jobError: (id: string) => unknown,
+) =>
+  state.status === 'success' &&
+  state.data &&
+  'stage' in state.data &&
+  gaveWay(jobError(state.data.id))
+    ? 3000
+    : false;
+
 export function useSheetPreview(projectId: string, period: SheetPeriod | null, enabled: boolean) {
   const api = useApi().evaluationSheets;
+  const qc = useQueryClient();
+  const calendar = useOperationDay(projectId, Boolean(api && enabled && !period));
   const question = useQuery({
-    queryKey: [...previewKey(projectId), period?.firstDay ?? null, period?.lastDay ?? null],
+    queryKey: [
+      ...previewKey(projectId),
+      period?.firstDay ?? null,
+      period?.lastDay ?? null,
+      period ? null : calendar.data?.day,
+    ],
     queryFn: () => api!.previewSheet(projectId, period),
-    enabled: Boolean(api && enabled),
+    enabled: Boolean(api && enabled && (period || !calendar.isLoading)),
+    refetchInterval: ({ state }) =>
+      askAgain(state, (id) => qc.getQueryState(jobKey(projectId, id))?.error),
     refetchOnWindowFocus: false,
     retry: false,
   });
   const pending = question.data && 'stage' in question.data ? question.data : null;
   const job = useQuery({
-    queryKey: ['sheetJob', projectId, pending?.id],
+    queryKey: jobKey(projectId, pending?.id),
     queryFn: async () => {
       const answer = await api!.sheetJob(projectId, pending!.id);
       if (answer.state === 'failed' || answer.state === 'stopped') {
@@ -117,7 +146,8 @@ export function useSheetPreview(projectId: string, period: SheetPeriod | null, e
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const error = question.error ?? (pending && !question.isFetching ? job.error : null);
+  const error =
+    question.error ?? (pending && !question.isFetching && !gaveWay(job.error) ? job.error : null);
   const data =
     question.isFetching || error
       ? undefined

@@ -135,6 +135,7 @@ export function detectionResults(
     wrong: [],
     metrics: [],
     detection: {
+      totalPhotos: e.totalPhotos,
       split: e.split,
       ...(e.legacyModel && !e.manifestDigest && !e.stale ? { currentLabels: true } : {}),
       sortingSummary: incomplete ? '' : W.sorting(e.recallFirstSorting),

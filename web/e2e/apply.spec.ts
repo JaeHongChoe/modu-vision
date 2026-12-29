@@ -293,7 +293,9 @@ test.describe('폴더 검사', () => {
     );
     // 합격 수만으로 끝난 것으로 읽히지 않는다: 재검 대기와 확인 필요가 먼저 보인다
     const counts = page.getByRole('group', { name: '판정별 사진 수' });
-    await expect(counts).toContainText('확인 대기 8장');
+    const waiting = counts.locator('.c').filter({ hasText: '확인 대기' });
+    await expect(waiting.locator('span')).toHaveText('확인 대기');
+    await expect(waiting).toHaveText('확인 대기 8장');
     // 불합격과 재검이 먼저: 기본 필터는 확인 필요
     const first = page.locator('table.run-table tbody tr').first();
     await expect(first).toContainText('재검');

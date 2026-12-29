@@ -215,7 +215,8 @@ describe('검사 목록의 판정 출처', () => {
     const held = row(1, { verdict: 'REVIEW', reason: 'pass_candidate_held' });
     expect(reviewReason(held)).toContain('갖추어질 때까지');
     for (const [passHoldReason, says] of [
-      ['more_than_two_labels', '이름표가 3개 이상'],
+      ['more_than_two_labels', '이전 버전에서 이름표 3개 이상으로 학습한'],
+      ['no_training_pass_cutoff', '학습 사진으로 합격 기준을 정하지 못한'],
       ['trained_from_nothing', '사전 학습 파일 없이'],
       ['model_without_pass_cutoff', '합격 기준을 정하지 않는'],
     ] as const) {

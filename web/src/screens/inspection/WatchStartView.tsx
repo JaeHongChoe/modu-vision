@@ -376,7 +376,7 @@ export function WatchStartView({ project }: { project: Project }) {
               )}
             </Card>
           </fieldset>
-          {start.isError && (
+          {start.isError && error?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
@@ -404,6 +404,12 @@ export function WatchStartView({ project }: { project: Project }) {
 
           <div className="footbar sticky start-bar">
             <div>
+              {start.checking && <p role="status">{start.checking}</p>}
+              {error?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {error.message}
+                </p>
+              )}
               {watchBlock ? (
                 <p className="small" role="status">
                   {watchBlock}

@@ -1,4 +1,4 @@
-"""Release evidence for a fixed, training-only binary pass cutoff."""
+"""Release evidence for a fixed, training-only pass cutoff between the good label and every kind of defect."""
 import math
 from collections import defaultdict
 
@@ -60,19 +60,21 @@ def missing_cutoff_reason(meta):
     """Why this model has no pass cutoff. With ``cutoff_remedy`` the one answer for the result page, the designation
     dialog, the report, the reason of an inspected photo and every advice.
 
-    Too few photos are the reason only for a model that derives its cutoff from the training photos."""
-    if len(meta.get("classes") or []) > 2:
-        return "more_than_two_labels"  # a cutoff lies between one good label and one defect label, whatever the model
+    Too few photos are the reason only for a model that derives its cutoff from the training photos. Until 2026-12-29 the
+    fast classifier derived one between two labels only: a record of three or more without the mark of the rule
+    (``cutoffMethod``) or the labels that were too few for it (``shortLabels``) is from before."""
     if meta.get("engine") != "getitune":
-        return "no_training_pass_cutoff"
+        gate = meta.get("passGate") or {}
+        earlier = len(meta.get("classes") or []) > 2 and not gate.keys() & {"cutoffMethod", "shortLabels"}
+        return "more_than_two_labels" if earlier else "no_training_pass_cutoff"
     earlier = (meta.get("trainingOptions") or {}).get("warmStart")
     return "model_without_pass_cutoff" if meta.get("pretrained") or earlier else "trained_from_nothing"
 
 
 def cutoff_remedy(reason, state):
-    """What would open the pass of a model that never derives a cutoff: only the fast classifier derives one, and only
-    between two labels. None where no other training of this project would open it, and for every other reason."""
-    if reason in NO_CUTOFF_FAMILY and len(store.all_labels({"photos": {}, **state})) == 2:
+    """What would open the pass of a model that never derives a cutoff: only the fast classifier derives one, between
+    the good label and every kind of defect. None for every other reason, and for a project of a single label."""
+    if reason in NO_CUTOFF_FAMILY and len(store.all_labels({"photos": {}, **state})) >= 2:
         return "fast_classifier"
     return None
 
@@ -155,17 +157,19 @@ def policy(rows, normal, meta, groups, state, model_id):
     selected = validation_counts(rows, normal, training, .60, withheld)
     training_evidence = {key: gate[key] for key in ("cutoffMethod", "trainingDefectGroups", "allowedTrainingMisses",
                                                    "trainingMissBudget", "trainingMissTarget") if key in gate}
-    labels = len(store.all_labels({"photos": {}, **state}))
     return dict(split="val", source="training_crossfit", reason=reason, remedy=cutoff_remedy(reason, state),
                 normalLabelChanged=not same_role, reviewAllNormal=withheld,
                 **({"trainingCutoff":training_evidence} if training_evidence else {}),
-                **({"passLine": pass_line.after_training(meta, labels)}
-                   if reason == "no_training_pass_cutoff" or (
-                       reason in NO_CUTOFF_FAMILY and pass_line.without_line(meta.get("recipe"), labels)) else {}),
+                **({} if valid else {"noPassLine": True, "ordinaryThreshold": store.review_threshold(state)}),
+                **({"passLine": pass_line.after_training(meta, reason)}
+                   if reason in ("no_training_pass_cutoff", "more_than_two_labels") or (
+                       reason in NO_CUTOFF_FAMILY and pass_line.without_line(meta.get("recipe"))) else {}),
                 selectedThreshold=training, effectiveThreshold=effective, thresholdSource=threshold_source,
                 selectedDefectThreshold=.60, effectiveDefectThreshold=reject, counts=counts, selectedCounts=selected,
                 targetReviewShare=meta.get("targetReviewShare", .1), missRateTarget=target,
-                independentDefects=n, independentMisses=misses, missRateUpper95=bound,
+                independentDefects=n,
+                # Nothing passes the 1 that stands in for a missing line: no miss could be measured there, which is not 0.
+                independentMisses=misses if valid else None, missRateUpper95=bound if valid else None,
                 additionalZeroMissDefectsNeeded=needed(misses,n,target) if valid and reason != "label_added_after_training" else None,
                 validationRanking=capture, validationReviewRanking=ranked_capture(review_rows), autoOkOverride=record if override else None,
                 limitation="학습과 독립인 불량 묶음의 미검률에 대한 단측 95% 상한입니다. 추가 필요량은 이후 미검이 0건일 때의 값입니다. 같은 부품의 사진은 한 묶음으로 셉니다.")

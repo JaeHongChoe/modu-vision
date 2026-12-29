@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
@@ -161,7 +162,7 @@ def recent_inspections(project, model_id):
     return recent
 
 
-class ModelTimingStatus(BaseModel):
+class ModelTimingStatus(Receipt):
     recentInspections: list[InspectionTime] = []
     modelId: str
     timing: ModelTiming | None
@@ -178,13 +179,15 @@ def _root(project: dict, model_id: str) -> Path | None:
     return folder
 
 
-def read(project: dict, model_id: str) -> dict | None:
+def read(project: dict, model_id: str, *, for_number=None) -> dict | None:
     root = _root(project, model_id)
     path = root / FILE if root else None
     if path is None or not path.is_file() or path.is_symlink():
         return None
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
+        if for_number and record.get("requestDigest") != for_number:
+            return None
         return ModelTiming.model_validate(record).model_dump()
     except (OSError, ValueError):
         LOG.warning("Unreadable timing record of %s", model_id)
@@ -393,7 +396,8 @@ def measure(request: Request, project: dict, model_id: str, *, actor: str | None
             sizes.append(size)
         record = summarize(model_id, durations, sizes, source="measurement", warmup=WARMUP,
                            input_size=_input_size(project, model_id), actor=actor, load=load)
-        _write(root, record)
+        number = getattr(getattr(request, "state", None), "measurement_key", None)
+        _write(root, dict(record, requestDigest=number) if number else record)
         return record
     finally:
         _running.discard(key)
@@ -519,5 +523,12 @@ def measure_model_timing(project_id: str, model_id: str, request: Request):
     from . import routes
     project = routes._project(request)
     actor = (getattr(request.state, "team_actor", None) or {}).get("username")
-    measure(request, project, model_id, actor=actor)
-    return status(project, model_id)
+    from . import one_press
+    key = one_press.number(request, "measurement")
+    with one_press.admission(key):
+        if key:
+            if read(project, model_id, for_number=key):
+                return dict(status(project, model_id), idempotentReplay=True)
+            request.state.measurement_key = key
+        measure(request, project, model_id, actor=actor)
+        return status(project, model_id)

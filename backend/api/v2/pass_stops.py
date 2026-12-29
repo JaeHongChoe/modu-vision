@@ -48,7 +48,7 @@ from typing import Callable
 from backend.engine import model_files
 
 from . import (
-    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, photo_history, record_recovery, store, stored_values, verdicts,
+    designation, drift_watch, field_evidence, inspection_region, localization_gate, model_binding, photo_history, record_recovery, record_wait, store, stored_values, verdicts,
 )
 from .decision_reasons import MESSAGES, reason_message
 from .original_input import INPUT_GUIDANCE
@@ -212,6 +212,7 @@ class Stops:
         self.project = with_models(project)
         self.state, self.ledger, self.gate, self.lasting = state, ledger, gate, lasting
         self._known, self._reads, self._ahead = {}, {}, {}
+        self._opened = None
         self.watched = {}   # each arrival that the drift watch let pass here (``watch_closed``)
         self.standing, self._kept_evidence = {}, kept
         self.pictures, self.names = set(), set()   # of the passes that a word elsewhere could end (``_rejected``)
@@ -367,7 +368,9 @@ class Stops:
     def _asked(self, question, *facts):
         try:
             return question(*facts)
-        except Exception:   # a record or a store of any other shape is no answer either
+        except Exception as exc:   # a record or a store of any other shape is no answer either
+            if record_wait.busy(exc):
+                return UNREADABLE
             logging.exception("Whether a stored pass can be handed out now could not be read")
             return UNREADABLE   # "cannot tell" is never "nothing in the way"
 
@@ -414,16 +417,18 @@ class Stops:
             self._kept_evidence[model, what] = source, found
         return found
 
-    def ask_inspection(self, run):
+    def ask_inspection(self, run, opened=None):
         """Ask now what a pass of this inspection asks of its file, which opens the file (``carried.follows``): for a
         caller that will hold a read transaction on it while the passes are asked about. The answer waits for the first
         pass that asks: without one, nothing rests on it (``asked_again``)."""
         known, self._known = self._known, {}
         reads, self._reads = self._reads, {}
         try:
+            self._opened = opened
             self._asked(lambda: _inspection(self, run))
             self._ahead.update(self._known)
         finally:
+            self._opened = None
             self._known, self._reads = known, reads
 
     def asked_again(self, state, ledger):
@@ -487,8 +492,10 @@ class Stops:
                 db.row_factory = sqlite3.Row
                 db.execute("begin")
                 recipes = inspection.photo_recipes(db, stored_values.run_spec(db))
-            except BaseException:
+            except BaseException as exc:
                 db.close()
+                if record_wait.busy(exc):
+                    record_wait.later(path)
                 raise
             while len(opened) >= OPEN_ORIGINALS:
                 opened.pop(next(iter(opened)))[0].close()
@@ -580,7 +587,8 @@ def _inspection(stops, run):
             if exc := unstarted.does_not_open(root):
                 unstarted.inspection_unreadable(stops.project, run, exc)
             return record_recovery.UNAVAILABLE
-        found = carried.follows(stops.project, run, stops.ledger, waits=() if "behind" in stops._known else (.02, .1))
+        found = carried.follows(stops.project, run, stops.ledger, opened=stops._opened,
+                                waits=() if "behind" in stops._known else (.02, .1))
         if found == record_recovery.BEHIND:
             stops.once("behind", lambda: True)   # a ledger that was put back differs from many: waited for once
         return found

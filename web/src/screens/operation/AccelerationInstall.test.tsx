@@ -49,6 +49,18 @@ const cpuView: AccelerationView = {
 };
 
 describe('가속 실행 프로그램 설치 안내', () => {
+  it('실행 중 CPU로 바뀐 시각과 운영 화면의 안내를 보입니다', () => {
+    const message = 'GPU 대신 CPU에서 판정하여 검사가 느려질 수 있습니다.';
+    const view = {
+      ...base,
+      inspection: { device: 'cpu', since: '2026-12-29T13:14:00+09:00', message },
+    };
+    const html = renderToStaticMarkup(<AccelerationInstall view={view} canManage />);
+    expect(html).toContain('검사 판정 장치 · CPU');
+    expect(html).toContain('부터 ' + message);
+    expect(html).not.toContain('서버 시작 시 확인');
+  });
+
   it('CPU로 판정하는 까닭과 조치, 빠진 프로그램의 사용 조건과 설치 명령을 보여 줍니다', () => {
     const html = renderToStaticMarkup(<AccelerationInstall view={cpuView} canManage />);
     expect(html).toContain('검사 판정 장치 · CPU');
