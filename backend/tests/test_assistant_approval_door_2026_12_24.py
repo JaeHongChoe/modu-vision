@@ -491,6 +491,7 @@ WORDS_OF_A_PERSON = {
     ("describe_model", "note"): "not required: the text itself is what is written, and the card shows it",
     ("create_snapshot", "note"): "not required: the text itself is what is written, and the card shows it",
     ("describe_model", "expectedNote"): "what stands now, compared and not stored",
+    ("delete_model", "expectedNote"): "the existing note compared before deletion, not a new reason",
     # A tick on the page, no words: the model cannot be designated. The card shows it among the values (``확인한 제한``).
     ("start_training", "confirmations"): "one fixed code",
     ("search_models", "confirmations"): "one fixed code",
