@@ -264,7 +264,7 @@ test('영역 분할: LabelMe를 올려 마스크를 고치고, 다른 곳에서 
   await setup.getByRole('link', { name: '학습·검증·시험 비율 정하기' }).click();
   await expect(page.locator('#adv-split-0')).toBeFocused();
   await expect(page.locator('#adv-split-0')).toBeInViewport();
-  await page.getByRole('button', { name: /학습으로 돌아가기/ }).click();
+  await page.locator('.page-over').getByRole('link', { name: '학습', exact: true }).click();
   // 이동이 끝나기 전의 고급 화면에 있는 확인 상자를 누르지 않도록 기다린다
   await expect(page).toHaveURL(/\/train$/);
   await confirmScratchStart(page);

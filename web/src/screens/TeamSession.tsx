@@ -694,7 +694,7 @@ export function AccountHeader() {
         {/* 이 계정의 모든 세션을 끝낸다 (잃어버린 기기, 공용 PC). 다시 로그인하면 되므로 확인 상자는 두지 않는다. */}
         <button
           type="button"
-          className="btn ghost"
+          className="btn"
           aria-disabled={!!pending}
           aria-busy={pending === 'everywhere'}
           title={M.logoutEverywhereNote}
@@ -928,6 +928,7 @@ export function UsersScreen() {
           )}
           {directory.isError && !message?.review && (
             <ReadFailure
+              block={!storageWarning(directory.error)}
               standalone
               error={directory.error}
               message={U.failed}

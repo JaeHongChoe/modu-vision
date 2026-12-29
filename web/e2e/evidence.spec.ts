@@ -164,7 +164,7 @@ test('근거가 모자란 보류는 어떤 담당자 허용으로도 풀 수 없
   await expect(card).toContainText(
     '불량을 놓칠 위험이 목표 이내라고 확인되지 않은 모델은 담당자가 먼저 허용할 수 없습니다',
   );
-  await page.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '결과 확인' }).click();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
 });
 

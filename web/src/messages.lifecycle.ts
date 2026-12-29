@@ -214,6 +214,9 @@ export const lifecycle = {
     healthy: '최소 여유보다 공간이 적으면 서버가 새 학습·검사·가져오기를 받지 않습니다.',
     loading: '저장 공간을 읽는 중입니다.',
     failed: '저장 공간을 읽지 못했습니다.',
+    /** 여러 조회가 함께 실패했을 때 구역마다 적는 한 줄 */
+    serverFailed: '서버 전체의 사용량을 읽지 못했습니다.',
+    projectFailed: '이 프로젝트의 사용량을 읽지 못했습니다.',
     projectPick: '프로젝트',
     noProjects: '프로젝트가 없습니다. 오늘 화면의 새 검사에서 프로젝트를 먼저 만드십시오.',
   },
@@ -242,6 +245,7 @@ export const lifecycle = {
   // 보고서
   report: {
     button: '보고서 만들기',
+    close: '닫기',
     model: '모델 결과 보고서',
     inspection: '현장 검사 보고서',
     trial: '비운영 검사 보고서 · 현장 판정 아님',

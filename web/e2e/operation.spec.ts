@@ -157,6 +157,10 @@ test('검사자는 운영에서 할 일과 검사 기록, 지정 이력, 이 프
     '운영 모델이 언제, 왜 바뀌었는지 지정 이력에서 확인합니다.',
   );
   await expect(page.getByRole('button', { name: /운영 모델로 지정|되돌리기/ })).toHaveCount(0);
+  // 다른 화면으로 가는 연결은 한 칸에 모여 있다
+  await expect(
+    page.getByRole('region', { name: '그 밖의 작업' }).getByRole('link', { name: '모델 패키지' }),
+  ).toBeVisible();
   await tabs(page).getByRole('link', { name: '결정 기록' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
   await expect(page.locator('table.decision-table tbody tr').first()).toBeVisible();

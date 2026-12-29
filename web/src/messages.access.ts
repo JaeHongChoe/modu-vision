@@ -77,7 +77,7 @@ export const settings = {
   singleLead: '이 프로젝트의 검사 기준, 이름표 품질과 검사 영역을 관리합니다.',
   teamLead: '이 프로젝트의 검사 기준, 접근 권한, 확인 규칙과 현장 연동을 관리합니다.',
   back: '오늘',
-  backToResult: '결과 확인으로 돌아가기',
+  backToResult: '결과 확인',
   backToResultAfterSave: '결과 확인으로 이동',
   saving: '저장 중…',
 

@@ -266,7 +266,7 @@ export const enhancement = {
   impactTitle: '검사 영향 확인',
   impactLead:
     '학습한 검사 모델이 검증·시험 사진을 보정 없이 판정할 때와 보정해서 판정할 때를 비교합니다. 모델과 검사 기준은 그대로 두고 전처리만 바꿉니다.',
-  impactBack: '결과로 돌아가기',
+  impactBack: '결과 확인',
   impactOpen: '검사 영향 확인',
   impactModel: '비교할 검사 모델',
   impactModeUnknown: '이 모델로 양품과 불량을 판정할 수 있는지 확인하지 못했습니다.',

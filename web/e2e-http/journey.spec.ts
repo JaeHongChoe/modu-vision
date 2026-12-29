@@ -1678,7 +1678,7 @@ test('이상 영역 찾기: 양품 학습, 시험, 기준 미리 보기와 기�
   expect(refused.status).toBe(409);
   expect(refused.body.code).toBe('exception_unavailable');
   expect(await api(path)).toMatchObject({ validationPolicy: { autoOkOverride: null } });
-  await page.getByRole('link', { name: '결과 확인으로 돌아가기' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '결과 확인' }).click();
   await shot(page, 'anomaly-no-exception');
   // 같은 사진은 운영 모델로 지정한 뒤에도 합격 후보이므로 재검이다
   await page.locator('summary', { hasText: '사진별 판정과 판정 기준' }).click();

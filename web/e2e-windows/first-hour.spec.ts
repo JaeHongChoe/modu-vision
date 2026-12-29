@@ -185,6 +185,8 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       console.time('학습 결과 표시');
       await page.getByRole('button', { name: '학습 시작', exact: true }).click();
       await expect(page).toHaveURL(/\/result$/, { timeout: 1_200_000 });
+      // 맞힌 장수는 접힌 `평가 상세 수치`에 있다
+      await page.locator('.result-figures > summary').click();
       await expect(page.locator('.score')).toBeVisible();
       console.timeEnd('학습 결과 표시');
       await resultInspection(page);

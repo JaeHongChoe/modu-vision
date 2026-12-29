@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
 import type { CopyReport } from '../../api/setup';
@@ -6,6 +6,7 @@ import { useConfirmCopyRemoval, useCopyReports } from '../../api/setupHooks';
 import { Card } from '../../components/Card';
 import { LoadingBlock } from '../../components/StateMessage';
 import { ReadFailure } from '../StorageReadNotice';
+import { SharedReadCode } from '../sharedReadCode';
 import { formatEventTime } from '../../domain/format';
 import { copyReports as M } from '../../messages.adminSetup';
 import { CareForm } from './CareForm';
@@ -192,6 +193,7 @@ function OutputReport({ report, team }: { report: CopyReport; team: boolean }) {
 /** 저장 공간 화면의 검사 사본: 출력 폴더마다 지운 사본, 남긴 사본과 이유, 직접 지워야 하는 사본. */
 export function CopyReportCard({ team }: { team: boolean }) {
   const reports = useCopyReports();
+  const shared = useContext(SharedReadCode);
   const items = reports.isSuccess ? reports.data.items : null;
   useSettingsAnchor('copy-reports-title', !reports.isPending, 'start');
   return (
@@ -206,7 +208,11 @@ export function CopyReportCard({ team }: { team: boolean }) {
           block
           standalone
           error={reports.error}
-          message={reports.error instanceof ApiError ? reports.error.message : M.failed}
+          message={
+            reports.error instanceof ApiError && !shared?.(reports.error)
+              ? reports.error.message
+              : M.failed
+          }
           onRetry={() => void reports.refetch()}
         />
       )}

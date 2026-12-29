@@ -1,11 +1,19 @@
 import { expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+import type { Project } from '../../api';
 import { fieldCounts, passEvidenceFromOperating } from '../../api/passEvidence';
 import { opened } from '../../api/release.fixture';
 import { holdAction } from '../../domain/nextStep';
 import { evidence as M } from '../../messages.evidence';
-import { evidenceSummary, ReentryDetails, refusalReason, totalNeed } from './PassEvidence';
+import {
+  EvidenceDetails,
+  evidenceSummary,
+  ReentryDetails,
+  refusalReason,
+  totalNeed,
+} from './PassEvidence';
 
 it('앞선 검사에서 두 사람 확인이 남은 경우 첫 판정을 고치는 경로와 구분합니다', () => {
   const field = {
@@ -140,4 +148,28 @@ it('다른 중지 사유가 있거나 놓친 불량이 있으면 새 불량 수�
     expect(held).toContain('같은 조건의 전체 기간과 따로');
     expect(held).not.toContain('96개');
   }
+});
+
+it.each([true, false])('근거의 수는 부품이고 평가 표는 사진이라는 것을 한 번 말한다', (noLine) => {
+  const evidence = passEvidenceFromOperating({
+    status: 'held',
+    reason: 'miss_bound_exceeded',
+    missRateTarget: 0.05,
+    fieldEvidence: { caught: 8, missed: 0 },
+  })!;
+  const html = renderToStaticMarkup(
+    createElement(
+      MemoryRouter,
+      null,
+      createElement(EvidenceDetails, {
+        project: { id: 'p' } as Project,
+        evidence,
+        state: 'held',
+        manager: false,
+        noLine,
+      }),
+    ),
+  );
+  expect(html).toContain('부품 8개');
+  expect(html.split('평가 표는 사진으로 셉니다')).toHaveLength(2);
 });

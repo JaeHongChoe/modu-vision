@@ -217,7 +217,9 @@ test('목표와 표본을 함께 바꾸면 한 요청이 실패해도 어느 한
   );
   await submit.click();
   await expect(card).toContainText('저장 공간');
-  await expect(card).toContainText('놓친 불량 비율 목표, 표본 확인 비율 저장 여부를 확인하지 못했습니다.');
+  await expect(card).toContainText(
+    '놓친 불량 비율 목표, 표본 확인 비율 저장 여부를 확인하지 못했습니다.',
+  );
   await expect(card).not.toContainText('놓친 불량 비율 목표를 저장했습니다.');
   expect(await api(base)).toMatchObject({ missRateTarget: 0.01234 });
   expect(await api(field)).toMatchObject({ fieldAuditPercent: 5 });

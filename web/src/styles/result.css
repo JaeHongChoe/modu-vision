@@ -1118,7 +1118,21 @@ button.ph-zoom:focus-visible {
 .result-title .result-model-line {
   flex-basis: 100%;
 }
-/* 보고서 단추는 제목 줄의 오른쪽 끝에, 만든 문서는 그 아래 한 줄 전체에 놓인다. */
+/* 보고서 단추는 제목 줄의 오른쪽 끝에 있다. 결과 화면에서 만든 문서는 그 아래의 창에 놓여 판단을 밀지 않는다. */
+.result-title {
+  position: relative;
+}
+.report-panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  z-index: 10;
+  width: min(480px, 100%);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.report-panel > .report-close {
+  align-self: flex-end;
+}
 .report-box.is-compact {
   display: contents;
 }
@@ -1201,8 +1215,13 @@ button.ph-zoom:focus-visible {
 .use-table td.is-bad {
   color: var(--fail);
 }
+.use-num {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: baseline;
+  gap: var(--s-2);
+}
 .use-tag {
-  margin-inline-start: var(--s-2);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
@@ -1468,6 +1487,8 @@ details.adv > .threshold-preview {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-bottom: 0;
+  /* 초점을 받거나 불러온 칸이 아래에 남는 단추 줄 뒤에 가리지 않게 그 높이만큼 비운다 */
+  scroll-padding-bottom: 80px;
 }
 .dd-evidence {
   display: flex;

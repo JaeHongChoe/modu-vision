@@ -80,7 +80,8 @@ test.describe('모델이 본 곳', () => {
     await expect(toggle).not.toBeChecked();
     await expect(layer).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    await expect(page.locator('[data-figure="miss"]')).toHaveText('불량 1장을 놓쳤습니다.');
+    await expect(page.getByTestId('stored-summary')).toHaveText(
       '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
     );
   });

@@ -185,7 +185,10 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await history.click();
   const dialog = page.getByRole('dialog', { name: '판정 이력' });
   await expect(dialog.getByRole('listitem').first()).toContainText(/(불)?합격 확정/);
-  await expect(dialog.getByRole('listitem').first()).toContainText(/\d{2}:\d{2}:\d{2} · /);
+  // 누가, 언제(초까지) 바꾸었는지를 한 줄로 적는다
+  await expect(dialog.getByRole('listitem').first()).toContainText(
+    /민수 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/,
+  );
   await page.keyboard.press('Escape');
   await expect(history).toBeFocused();
   await page.getByRole('button', { name: '다음', exact: true }).click();

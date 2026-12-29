@@ -153,8 +153,11 @@ export const region = {
           : '원본 사진과 모델 저장 상태를 확인한 뒤 다시 평가하십시오.',
     hiddenTitle: '자동 합격 없음 · 가린 곳이 있습니다',
     heldTitle: '자동 합격 보류 중 · 운영 모델을 다시 평가하십시오',
+    /** 판 0은 영역을 정하기 전의 안쪽 번호라 적지 않는다 */
     evaluated: (model: string, revision: number) =>
-      `운영 모델 ${josa(model, '은/는')} 지금 검사 영역(판 ${n(revision)})으로 평가되었습니다.`,
+      revision
+        ? `운영 모델 ${josa(model, '은/는')} 지금 검사 영역(판 ${n(revision)})으로 평가되었습니다.`
+        : `운영 모델 ${josa(model, '은/는')} 지금 검사 영역으로 평가되었습니다.`,
     held: (model: string) =>
       `검사 영역이 바뀐 뒤 운영 모델 ${josa(model, '을/를')} 다시 평가하지 않았습니다. 다시 평가할 때까지 합격으로 볼 사진도 재검으로 보냅니다.`,
     heldNoTest:
@@ -163,7 +166,10 @@ export const region = {
       '운영 모델이 없습니다. 운영 모델을 지정하면 그 모델이 어느 검사 영역으로 평가되었는지 여기에 보입니다.',
     reevaluate: '운영 모델 다시 평가',
     reevaluating: '다시 평가하는 중…',
-    reevaluated: (revision: number) => `검사 영역 판 ${n(revision)}의 평가 결과를 저장했습니다.`,
+    reevaluated: (revision: number) =>
+      revision
+        ? `검사 영역 판 ${n(revision)}의 평가 결과를 저장했습니다.`
+        : '현재 검사 영역의 평가 결과를 저장했습니다.',
     editing: '편집 중인 영역은 아직 평가되지 않았습니다',
     saveFirst: '다시 평가하려면 아래에서 검사 영역을 저장하거나 변경을 취소하십시오.',
   },

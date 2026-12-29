@@ -3597,7 +3597,7 @@ export const training = {
     '고급에서 학습 기록을 비교하고 모델과 설정을 직접 정하거나 화질 개선을 시험할 수 있습니다.',
   improveOpen: '고급',
   tabEnhancement: '화질 개선',
-  backToTrain: '학습으로 돌아가기',
+  backToTrain: '학습',
   tabsLabel: '고급 학습 구역',
   tabSettings: '설정해서 학습',
   tabModels: '모델 목록과 비교',

@@ -41,7 +41,9 @@ test('결과 화면은 놓친 불량이 없으면 첫 폴더 검사를, 있으�
   await page.goto(`/p/${ids.missed}/result`);
   // 비교한 불량 한 장을 놓쳤으므로 재학습을 먼저 권한다.
   await expect(page.getByTestId('decision-strip')).toContainText('불량 1장 중 1장을 놓쳤습니다.');
-  await expect.poll(() => visibleActions(page)).toEqual(['고급 학습으로 다시 학습']);
+  await expect
+    .poll(() => visibleActions(page))
+    .toEqual(['고급 학습으로 다시 학습', '모델 목록에서 고르기']);
   await usebar(page).scrollIntoViewIfNeeded();
   await capture(page, '1-result-missed');
   await page.setViewportSize({ width: 390, height: 844 });

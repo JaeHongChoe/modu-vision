@@ -2669,6 +2669,12 @@ describe('화면 안의 사용 설명서', () => {
 
   it('설명서 안의 쪽 링크와 절 링크, 그림이 모두 열린다', () => {
     const broken: string[] = [];
+    // 표의 링크가 많아져 큰 쪽을 링크마다 다시 읽지 않는다
+    const kept = new Map<string, Set<string>>();
+    const ids = (slug: string) => {
+      if (!kept.has(slug)) kept.set(slug, new Set(headingIds(parseMarkdown(read(slug)))));
+      return kept.get(slug)!;
+    };
     for (const slug of ['', ...pages.map((p) => p.slug)]) {
       for (const node of inlines(parseMarkdown(read(slug)))) {
         if (node.kind === 'image' && !pictureUrl(node.src)) broken.push(`${slug}: ${node.src}`);

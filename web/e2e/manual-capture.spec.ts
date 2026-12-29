@@ -218,7 +218,7 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
     await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
     await page.getByRole('button', { name: '검사 시작', exact: true }).click();
     await page
-      .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
+      .getByRole('heading', { level: 1, name: /^(검사를 마쳤|자동 검사 후 다시 판정할)/ })
       .waitFor({ timeout: 30_000 });
     if (i === 0) await page.getByRole('button', { name: '검사 목록', exact: true }).click();
   }
@@ -273,7 +273,7 @@ test('판정 기준과 점수 분포', async ({ page }) => {
   const card = page.getByTestId('threshold-preview');
   await page.locator('[data-testid="threshold-fold"] > summary').click();
   await card.getByRole('button', { name: /검증 경계/ }).click();
-  await expect(card.getByTestId('tp-value')).toHaveText('0.67 (67%)');
+  await expect(card.getByTestId('tp-value')).toHaveText('67%');
   // 포인터 설명이 그림에 남지 않게 치우고, 붙어 있는 머리글이 카드를 덮지 않게 숨긴 뒤 쪽 전체에서 카드만 자른다
   await page.mouse.move(0, 0);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -321,8 +321,6 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
   await expect(page.getByTestId('decision-strip')).toContainText('놓쳤습니다');
   await shot(page, 'result-weak');
-  await page.goto('/p/recent-screw/result?fake=fast');
-  await expect(page.getByTestId('routing-forecast')).toBeVisible();
   await page.goto('/p/recent-screw/operate?fake=fast&record=pilot-readiness');
   await h1(page, '운영 현황');
   await expect(page.getByRole('heading', { name: '자동 합격 기준' })).toBeVisible();

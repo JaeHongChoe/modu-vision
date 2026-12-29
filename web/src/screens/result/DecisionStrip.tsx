@@ -319,18 +319,21 @@ function UseTable({
   const called = use?.noPassLine;
   const cell = (count: number | undefined, tag?: string, bad = false, href?: string) => (
     <td className={`num${count && bad ? ' is-bad' : ''}`}>
-      {count === undefined ? '–' : count.toLocaleString('ko-KR')}
-      {!!count && tag && (
-        <small className="use-tag">
-          {href ? (
-            <a className="link" href={href} aria-label={D.openMissed}>
-              {tag}
-            </a>
-          ) : (
-            tag
-          )}
-        </small>
-      )}
+      {/* 읽는 순서는 수가 먼저, 보이는 자리는 낱말이 왼쪽이다: 수의 끝이 한 줄에 맞는다 */}
+      <span className="use-num">
+        {count === undefined ? '–' : count.toLocaleString('ko-KR')}
+        {!!count && tag && (
+          <small className="use-tag">
+            {href ? (
+              <a className="link" href={href} aria-label={D.openMissed}>
+                {tag}
+              </a>
+            ) : (
+              tag
+            )}
+          </small>
+        )}
+      </span>
     </td>
   );
   return (

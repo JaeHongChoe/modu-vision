@@ -299,7 +299,7 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
         `/api/v2/projects/${projectId(page)}/models/${model.latestModelId}/results`,
       );
       expect(results.status()).toBe(200);
-      const { evaluationFacts: facts } = await results.json();
+      const { evaluationFacts: facts, correct, total } = await results.json();
       expect(facts).toMatchObject({ split: 'val', defects: 2, total: 4 });
       expect(facts.missed).toBeGreaterThanOrEqual(0);
       expect(facts.missed).toBeLessThanOrEqual(facts.defects);
@@ -316,7 +316,10 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           .getByText(/검증 사진 \d+장 중 \d+장을 맞혔습니다/),
       ).toBeVisible();
       await expect(page).toHaveURL(/\/p\/[^/]+\/result$/);
+      // 맞힌 장수는 접힌 `평가 상세 수치`에 있다
+      await page.locator('.result-figures > summary').click();
       await expect(page.locator('.score').first()).toBeVisible();
+      await expect(page.locator('.score').first()).toContainText(`${correct} / ${total}`);
       await shot(page, 'done');
     });
 
@@ -2706,7 +2709,9 @@ test('도우미가 미검률을 강화하면 열린 설정은 따라가고 작�
       const approval = panel.locator('.tl-card.approval');
       await expect(approval).toContainText('놓친 불량 비율 목표 · 5% → 2%');
       await approval.getByRole('button', { name: '승인하고 실행' }).click();
-      await expect(panel.locator('.tl-card.final')).toContainText('놓친 불량 비율 목표를 변경했습니다.');
+      await expect(panel.locator('.tl-card.final')).toContainText(
+        '놓친 불량 비율 목표를 변경했습니다.',
+      );
       await expect(card).toContainText('지금 목표 2%');
       await expect(save).toBeDisabled();
       if (editing) {

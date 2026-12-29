@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -99,7 +101,7 @@ const row = (html: string, name: string) =>
     ...html
       .split(`data-row="${name}"`)[1]!
       .split('</tr>')[0]!
-      .matchAll(/<td class="num[^"]*">(\d+)/g),
+      .matchAll(/<td class="num[^"]*"><span class="use-num">(\d+)/g),
   ].map((m) => Number(m[1]));
 
 describe('결과 화면의 첫 카드', () => {
@@ -113,6 +115,15 @@ describe('결과 화면의 첫 카드', () => {
     expect(html).toContain('놓칠 수 있는 비율 최대 74.9%');
     // 현장 근거의 상한은 다른 수다. 같은 화면에 함께 두지 않는다.
     expect(html).not.toContain('31.3');
+  });
+
+  it('낱말이 붙은 칸과 붙지 않은 칸의 수가 같은 자리에 있다', () => {
+    const cells = show({}).match(/<td class="num[^"]*">.*?<\/td>/gs)!;
+    expect(cells).toHaveLength(6);
+    // 수가 든 자리는 모든 칸에서 같고, 낱말은 그 안에서 수의 왼쪽에 놓인다 (result.css의 .use-num)
+    for (const cell of cells) expect(cell).toMatch(/><span class="use-num">\d+/);
+    const css = readFileSync(resolve(import.meta.dirname, '../../styles/result.css'), 'utf8');
+    expect(css.match(/\.use-num \{[^}]*\}/)?.[0]).toContain('row-reverse');
   });
 
   it('칸을 다 알지 못하면 표를 만들지 않고, 이전 답의 문장은 그대로 쓴다', () => {

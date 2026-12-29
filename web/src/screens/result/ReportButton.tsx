@@ -48,6 +48,8 @@ interface ReportProps {
   beside?: ReactNode;
   /** 제목 줄: 보고서의 범위는 단추의 설명으로만 둔다 */
   compact?: boolean;
+  /** 만든 문서를 단추 아래의 창에 연다: 아래의 판단과 표가 움직이지 않는다 */
+  floating?: boolean;
 }
 
 export function ReportButton(props: ReportProps) {
@@ -70,6 +72,7 @@ function ReportJob({
   sorting: runSorting = false,
   beside,
   compact = false,
+  floating = false,
 }: ReportProps) {
   const site = useApi().site;
   const { project, revision, refresh } = useReportSource(projectId, target);
@@ -97,6 +100,8 @@ function ReportJob({
       (project.activeModelId ?? project.latestModelId) === target.modelId
     : runSorting;
   const [saved, setSaved] = useState<string | null>(null);
+  // 이미 만든 문서가 있는 채로 화면을 다시 그리면(운영 모델 지정 직후) 창도 그대로 열려 있다
+  const [shown, setShown] = useState(true);
   const [printing, setPrinting] = useState<'opening' | 'opened' | 'blocked' | null>(null);
   if (!site) return beside ?? null;
   const job = report.data;
@@ -195,6 +200,25 @@ function ReportJob({
           : sorting
             ? M.sortingScope
             : M.inspectionScope;
+  // 창을 닫은 뒤의 첫 번째 누름은 만든 문서를 다시 연다. 새로 만드는 것은 열린 창에서 한 번 더 누를 때다.
+  const closed = floating && !shown && job?.state === 'completed' && !active;
+  const has = active || !!job || !!error || printing === 'blocked';
+  const place = (content: ReactNode) =>
+    !floating ? (
+      content
+    ) : has && shown ? (
+      <div
+        className="card pad stack report-panel"
+        role="group"
+        aria-label={kind}
+        onKeyDown={(e) => e.key === 'Escape' && setShown(false)}
+      >
+        {content}
+        <Button size="sm" className="report-close" onClick={() => setShown(false)}>
+          {M.close}
+        </Button>
+      </div>
+    ) : null;
   return (
     <div className={compact ? 'report-box is-compact' : 'report-box stack'} aria-label={kind}>
       <div className="row">
@@ -202,7 +226,13 @@ function ReportJob({
           size="sm"
           title={compact ? scope : undefined}
           disabled={active || download.isPending}
+          aria-expanded={floating && job ? shown : undefined}
           onClick={() => {
+            if (closed) {
+              setShown(true);
+              return;
+            }
+            setShown(true);
             setSaved(null);
             setPrinting(null);
             download.reset();
@@ -211,10 +241,12 @@ function ReportJob({
           }}
         >
           {kind}
-          {job?.state === 'completed' ? ` · ${M.again}` : ''}
+          {job?.state === 'completed' && !closed ? ` · ${M.again}` : ''}
         </Button>
         {beside}
       </div>
+      {place(
+        <>
       {active && (
         <p className="small" role="status">
           {M.creating}
@@ -265,6 +297,8 @@ function ReportJob({
         </p>
       )}
       {(!compact || job) && <p className="small muted">{scope}</p>}
+        </>,
+      )}
     </div>
   );
 }

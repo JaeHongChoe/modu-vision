@@ -136,7 +136,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
     { shiftHours: 4, reviewsPerShift: 1, expected: list.capacity },
     'PUT',
   );
-  await page.getByRole('link', { name: '품목 평가표 목록' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '품목 평가표' }).click();
   await expect(conclusion(page)).toContainText('한도 1장을 넘었습니다.');
   // 화면을 연 뒤 다른 담당자가 바꾼 한도를 덮어쓰지 않고, 거절한 이유와 새 값을 함께 보인다.
   await api(
@@ -198,7 +198,7 @@ test('놓친 불량 한 건과 확인 전 사진은 한도와 근거를 채워�
   await expect(conclusion(page)).toContainText('확대 보류');
   await shot(page, 'stored-hold');
   await signedReport(page, 'report-hold');
-  await page.getByRole('link', { name: '품목 평가표 목록' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '품목 평가표' }).click();
   await expect(page.getByRole('row', { name: /EVS-/ })).toContainText('1개 / 94개');
 });
 
@@ -232,7 +232,7 @@ test('부품 번호가 없는 불량 사진은 프로젝트에 한 장씩 찍는
   await expect(kept).toContainText('확인 없음');
 
   // 한 번 확인하면 다음 평가표마다 다시 묻지 않는다.
-  await page.getByRole('link', { name: '품목 평가표 목록' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '품목 평가표' }).click();
   await setting.getByRole('checkbox', { name: /모두 부품 하나에 한 장씩/ }).check();
   await save.click();
   await expect(setting.getByRole('status')).toContainText('확인을 저장했습니다.');
@@ -259,7 +259,7 @@ test('부품 번호가 없는 불량 사진은 프로젝트에 한 장씩 찍는
   expect(report).toContain('프로젝트 담당자의 확인에 따라 한 장을 한 부품으로 셌습니다');
 
   // 화면을 연 뒤 다른 담당자가 철회하면 그 결론으로 평가표를 만들지 못하고, 새 결론을 보인다.
-  await page.getByRole('link', { name: '품목 평가표 목록' }).click();
+  await page.locator('.page-over').getByRole('link', { name: '품목 평가표' }).click();
   // 만든 평가표의 화면에도 같은 결론이 있다. 목록 화면이 결론을 다시 읽은 뒤(단추가 켜진 뒤)에 철회해야, 늦은
   // 기계에서도 화면이 철회 전의 결론을 들고 있다.
   await expect(page).toHaveURL(/operate\/model\/evaluation$/);

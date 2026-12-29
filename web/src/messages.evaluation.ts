@@ -252,7 +252,7 @@ export const evaluation = {
     no_criterion: '운영 모델의 판정 기준을 확인할 수 없습니다. 모델과 양품 이름표를 확인하십시오.',
   },
   modelLink: '운영 모델 보기',
-  back: '품목 평가표 목록',
+  back: '품목 평가표',
   conclusion: { hold: '확대 보류', expandable: '확대 가능' },
   nowTitle: '지금 기록으로 본 결론',
   storedTitle: '결론',
