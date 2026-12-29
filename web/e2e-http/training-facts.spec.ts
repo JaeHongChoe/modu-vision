@@ -10,7 +10,7 @@ import { rounds } from '../src/messages.rounds';
 import { sbStart } from '../src/messages.sbStart';
 import { trainingState } from '../src/messages.trainingState';
 import { weak } from '../src/messages.weak';
-import { png } from './images';
+import { partImage, png } from './images';
 import { api, call, seedDetection, untilWhileMoving, upload } from './site-helpers';
 
 /**
@@ -376,31 +376,44 @@ test('처음부터 학습한 모델도 확인 비율이 100%면 불합격 사진
   page,
 }) => {
   test.setTimeout(1_200_000);
-  const id = await project('불합격 확인 표본', ['초록', '빨강']);
+  const id = await project('불합격 확인 표본', ['초록', '빨강'], 48);
   const model = await train(id, { advanced: FROM_NOTHING });
   const base = `/projects/${id}/models/${model}`;
   await api(base + '/active', { reason: '불합격 확인 표본 시험' }, 'PUT');
-  // 짧은 학습은 한 색만 답할 수도 있다. 저장하지 않는 단일 판정으로 색을 먼저 확인한 뒤
-  // 반대 색을 양품으로 정해 실제 불합격이 있는 조건에서 표본을 확인한다.
-  const photo = new Blob([new Uint8Array(png(64, () => [200, 60, 50]))]);
+  // 처음부터 학습하면 색에 따라 확신도가 불합격 기준(60%)에 못 미칠 수 있다.
+  // 단일 판정으로 기준을 넘는 사진을 찾고 반대 색을 양품으로 정한 뒤 실제 불합격을 확인한다.
   const probe = new FormData();
-  probe.append('file', photo, '색상.png');
-  const first = await call<{ prediction: string }>(base + '/predict', {
-    method: 'POST',
-    body: probe,
-  });
-  expect(first.status).toBe(200);
-  const defect = first.body.prediction;
+  const candidates = [
+    png(64, () => [200, 60, 50]),
+    png(64, () => [110, 130, 60]),
+    png(64, () => [255, 0, 0]),
+    png(64, () => [0, 255, 0]),
+    png(64, (x, y) => (x % 8 === y % 8 ? [0, 0, 0] : [255, 255, 255])),
+    partImage(31, true),
+  ];
+  let defect: string | undefined;
+  for (const candidate of candidates) {
+    probe.set('file', new Blob([new Uint8Array(candidate)]), '색상.png');
+    const first = await call<{ prediction: string; confidence: number }>(base + '/predict', {
+      method: 'POST',
+      body: probe,
+    });
+    expect(first.status).toBe(200);
+    if (first.body.confidence >= 0.6) {
+      defect = first.body.prediction;
+      break;
+    }
+  }
   expect(['초록', '빨강']).toContain(defect);
   const normalLabel = defect === '빨강' ? '초록' : '빨강';
-  await api(`/projects/${id}`, { normalLabel, reviewThreshold: 0.5 }, 'PATCH');
+  await api(`/projects/${id}`, { normalLabel }, 'PATCH');
   const settings = `/projects/${id}/review/field-settings`;
   const before = await api<FieldSettings>(settings);
   await api(settings, { ...before, expected: before, fieldAuditPercent: 100 }, 'PUT');
   const direct = await call(base + '/predict', { method: 'POST', body: probe });
   expect(direct.body).toMatchObject({ verdict: 'NG', prediction: defect });
   const form = new FormData();
-  form.append('files', photo, '색상.png');
+  form.append('files', probe.get('file') as File, '색상.png');
   const run = await call<{ id: string }>(base + '/inspections/upload', {
     method: 'POST',
     body: form,

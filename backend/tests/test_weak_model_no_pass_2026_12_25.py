@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from httpx import HTTPStatusError
 from PIL import Image
 
 from backend.api.v2 import (decision_records, designation, field_evidence, inspection, line_answers, listed_files,
@@ -267,10 +268,12 @@ def test_a_model_too_weak_for_the_raised_threshold_passes_nothing_by_itself(prod
     assert gate["independentDefects"] == 150 and gate["independentMisses"] == 0
     assert gate["reviewAllNormal"] and gate["reason"] == "insufficient_localization" and not gate["verified"]
 
-    assert doors.upload() == {("REVIEW", "pass_candidate_held")}
-    assert doors.folder() == {("REVIEW", "pass_candidate_held")}
-    answers, copies = doors.arrives(doors.watch())
-    assert answers == {("REVIEW", "pass_candidate_held")} and copies == {"재검"}
+    for start in (doors.upload, doors.folder, doors.watch):
+        with pytest.raises(HTTPStatusError) as refused:
+            start()
+        response = refused.value.response
+        assert response.status_code == 409 and response.json()["code"] == "model_may_not_inspect"
+        assert response.json()["details"] == {"reason": "few_photos"}
     assert doors.line()[0] == "재검"
     verdict, reason = doors.single()
     assert verdict == "REVIEW" and reason in ("unverified_empty_detection", "pass_candidate_held")
