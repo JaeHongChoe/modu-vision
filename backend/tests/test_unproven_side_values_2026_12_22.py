@@ -11,6 +11,7 @@ import io
 import json
 
 import pytest
+from PIL import Image
 
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, store
 from backend.tests import line_photos
@@ -178,6 +179,15 @@ def drawn(project, answer, model):
                           where id=?""", (answer["decisionId"],))
 
 
+def unlike():
+    """A picture that no count takes for the part of ``png()`` (``field_evidence.fingerprint``)."""
+    picture = io.BytesIO()
+    Image.linear_gradient("L").rotate(270).resize((64, 64)).convert("RGB").save(picture, format="PNG")
+    must((int(field_evidence.fingerprint(picture.getvalue()), 16) ^ int(field_evidence.fingerprint(png()), 16)).bit_count() > 4,
+         "the two pictures look alike")
+    return picture.getvalue()
+
+
 def numbers(api, base, project, record):
     """Every count of passes or of good parts that a person's word on a line record can reach."""
     trends = api.get(base + "/operation-trends").raise_for_status().json()
@@ -236,9 +246,11 @@ def test_such_a_record_adds_to_no_count_of_passes_or_good_parts(sender, reviewer
     check(recorded(project, answer)["verdict"] == ("재검" if model == "OK" else "불합격"), recorded(project, answer)["verdict"])
     check(after == before, {key: (before[key], after[key]) for key in before if before[key] != after[key]})
     # The control: the same word on a proven record is counted, so the comparison above can see something.
-    # (Another photo where somebody rejected this one: their reject would hold the same picture as a re-check, and it stands
-    # after a settlement as good by somebody else, so its parts give no good one.)
-    other = dict(data=png(dot=5), file="plain-part.png") if model == "NG" or order == "a manager's settlement" else {}
+    # (Another photo for a reject: a person's reject of the same picture would hold this answer as a re-check. After a
+    # settlement it has to look different as well: photos of a line that look alike count as one part, and a reject stands
+    # after somebody else settled it as good, so that part gives no good one.)
+    other = (dict(data=unlike(), file="plain-part.png") if order == "a manager's settlement" else
+             dict(data=png(dot=5), file="plain-part.png") if model == "NG" else {})
     plain = infer("plain", **other).raise_for_status().json()
     if model == "OK":
         undelivered("plain", plain["decisionId"]).raise_for_status()  # a model's pass that waits for a person
