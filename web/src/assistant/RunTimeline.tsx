@@ -914,21 +914,27 @@ function Approval({
             </p>
           )}
           {checkingDecision ? (
-            <p className="tl-note" role="status">{M.approval.checking}</p>
-          ) : failed && (
-            <p className="tl-note" role="alert">
-              <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+            <p className="tl-note" role="status">
+              {M.approval.checking}
             </p>
+          ) : (
+            failed && (
+              <p className="tl-note" role="alert">
+                <ActionMessage problem={failed} admin={props.isAdmin} project={props.project} />
+              </p>
+            )
           )}
         </>
       ) : (
         <>
           <p className="tl-answer">
-            {item.notExecuted ? M.approval[item.notExecuted] : item.decision === null
-              ? M.approval.closed
-              : item.decision === 'approved'
-                ? M.approval.approved
-                : M.approval.rejected}
+            {item.notExecuted
+              ? M.approval[item.notExecuted]
+              : item.decision === null
+                ? M.approval.closed
+                : item.decision === 'approved'
+                  ? M.approval.approved
+                  : M.approval.rejected}
           </p>
           <details>
             <summary>{M.approval.requestHistory}</summary>

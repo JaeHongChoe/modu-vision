@@ -2771,7 +2771,9 @@ async function settingsCard(browser: Browser) {
   return { ...setup, project, prompt, card };
 }
 
-test('승인 직후 같은 자리에서 지난 요청이 열리지 않고 키보드는 바로 작동한다', async ({ browser }) => {
+test('승인 직후 같은 자리에서 지난 요청이 열리지 않고 키보드는 바로 작동한다', async ({
+  browser,
+}) => {
   const { page, panel, card, ctx, prompt } = await settingsCard(browser);
   try {
     await card.getByRole('button', { name: '거절', exact: true }).click();
@@ -2797,7 +2799,11 @@ test('승인 직후 같은 자리에서 지난 요청이 열리지 않고 키보
         const box = el.getBoundingClientRect();
         body.scrollTop += box.y + box.height / 2 - y;
       }, y);
-      await expect.poll(() => control.evaluate((el, p) => el.contains(document.elementFromPoint(p.x,p.y)), {x,y})).toBe(true);
+      await expect
+        .poll(() =>
+          control.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), { x, y }),
+        )
+        .toBe(true);
       await page.mouse.click(x, y);
       await expect(panel.locator('.ap-past[open]')).toBeVisible();
       await expect(panel.locator('.tl-card.final')).toBeVisible();
@@ -2811,16 +2817,22 @@ test('승인 직후 같은 자리에서 지난 요청이 열리지 않고 키보
   }
 });
 
-test('승인 응답을 잃으면 서버를 다시 확인하고 지난 로그인의 카드로는 실행하지 않는다', async ({ browser }) => {
+test('승인 응답을 잃으면 서버를 다시 확인하고 지난 로그인의 카드로는 실행하지 않는다', async ({
+  browser,
+}) => {
   const { page, panel, ctx, headers, project, card } = await settingsCard(browser);
   try {
     let blocked = false;
     const reads = '**/assistant/runs/*/events*';
-    await page.route(reads, (route) => blocked ? route.abort() : route.continue());
-    await page.route('**/assistant/runs/*/approval', (route) => {
-      blocked = true;
-      return route.abort();
-    }, { times: 1 });
+    await page.route(reads, (route) => (blocked ? route.abort() : route.continue()));
+    await page.route(
+      '**/assistant/runs/*/approval',
+      (route) => {
+        blocked = true;
+        return route.abort();
+      },
+      { times: 1 },
+    );
     await pressApprove(card);
     await expect(card).toContainText('결정이 접수되었는지 아직 알 수 없습니다.');
     await expect(card.getByRole('button', { name: '승인하고 실행' })).toBeDisabled();

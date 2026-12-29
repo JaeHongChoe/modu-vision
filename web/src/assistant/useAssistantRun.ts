@@ -102,7 +102,10 @@ export function useAssistantRun(project: string | undefined, connection?: string
   const [unavailable, setUnavailable] = useState(false);
   const [checkingRemoval, setCheckingRemoval] = useState<string | null>(null);
   const [removal, setRemoval] = useState<RunControls['removal']>(null);
-  const [checkingDecision, setCheckingDecision] = useState<{ id: string; requestId: string } | null>(null);
+  const [checkingDecision, setCheckingDecision] = useState<{
+    id: string;
+    requestId: string;
+  } | null>(null);
   const awaitingRead = useRef<typeof checkingDecision>(null);
   const removalAttempt = useRef<{ id: string; project: string; requestId: string } | null>(null);
   const returningHome = useRef(false);
@@ -224,7 +227,11 @@ export function useAssistantRun(project: string | undefined, connection?: string
           const checking = awaitingRead.current;
           page = await api.events(attachedId, after);
           if (cancelled) return;
-          if (checking?.id === attachedId && checking === awaitingRead.current && page.events.length < PAGE) {
+          if (
+            checking?.id === attachedId &&
+            checking === awaitingRead.current &&
+            page.events.length < PAGE
+          ) {
             awaitingRead.current = null;
             setCheckingDecision(null);
           }
@@ -423,7 +430,8 @@ export function useAssistantRun(project: string | undefined, connection?: string
       if (!current || checkingRemoval) return M.approval.sendFailed;
       const { id, project: target } = current;
       const item = openApproval(current.timeline);
-      if (item?.requestId !== requestId || awaitingRead.current?.id === id) return M.approval.sendFailed;
+      if (item?.requestId !== requestId || awaitingRead.current?.id === id)
+        return M.approval.sendFailed;
       const removing =
         approve && item?.tool === 'delete_project' && item.requestId === requestId && target;
       if (removing) {
@@ -446,11 +454,19 @@ export function useAssistantRun(project: string | undefined, connection?: string
           return L.notApproved;
         }
         const refused = error instanceof ApiError && /^http-4\d\d$/.test(error.code);
-        return actionProblem(error, refused ? [M.approval.refused, error.message].join(' ') :
-          removing ? L.removal.unknown : M.approval.waiting);
-
+        return actionProblem(
+          error,
+          refused
+            ? [M.approval.refused, error.message].join(' ')
+            : removing
+              ? L.removal.unknown
+              : M.approval.waiting,
+        );
       } finally {
-        if (viewRef.current?.id === id && openApproval(viewRef.current.timeline)?.requestId === requestId) {
+        if (
+          viewRef.current?.id === id &&
+          openApproval(viewRef.current.timeline)?.requestId === requestId
+        ) {
           awaitingRead.current = { id, requestId };
           setCheckingDecision(awaitingRead.current);
         }
