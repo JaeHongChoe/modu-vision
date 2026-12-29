@@ -32,7 +32,7 @@ INSIDE = {
     "projects/p/v2/line-originals": "index.sqlite .*.part",
     "projects/p/v2/line-passes": ".*.part",
     "projects/p/v2/label-staging/key": "paths.json review-*",
-    "projects/p/v2/manifests/d": "manifest.json .class-names.json",
+    "projects/p/v2/manifests/d": "manifest.json .class-names.json comparison-*.bin",
     "projects/p/v2/.uploads/u": "targets.json targets.tmp",
     "projects/p/v2/family-inputs/f": "region-* annotations_*.json annotations_train.json images",
     "projects/p/v2/reports/r": "report.* report.csv report.html report.xlsx",

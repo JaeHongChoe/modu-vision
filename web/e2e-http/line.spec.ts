@@ -169,7 +169,9 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
   expect(six.processed).toBe(6);
   expect(six.state).toBe('running');
   await expect(page.getByTestId('inspection-pace')).toContainText('새 사진을 기다리는 중');
-  await expect(page.locator('.review-start').getByRole('button', { name: '확인 시작' })).toBeEnabled();
+  await expect(
+    page.locator('.review-start').getByRole('button', { name: '확인 시작' }),
+  ).toBeEnabled();
   await expect(page.locator('.review-start')).not.toContainText('불합격으로만 마감');
   await shot(page, 'line-2-watch-running');
 

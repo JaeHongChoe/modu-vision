@@ -11,8 +11,8 @@ glossary entry              definition / denominator                     where
 확인 대기                    still 재검, or a pass that waits for its      ``inspected()["waiting"]``
                             second person
 현재 판정 (합격, 불합격)      the verdict that stands now                  ``inspected()["passed"]``, ``["rejected"]``
-확정분 수율                  합격 / (합격 + 불합격), none while a pass     ``inspected()["yieldRate"]``
-                            candidate waits (운영 추이)
+확정분 수율                  합격 / (합격 + 불합격); while pass candidates    ``inspected()["yieldRate"]``,
+                            wait the range they leave open (운영 추이)     ``["yieldHigh"]``
 미처리                       no verdict, in no other number               ``inspected()["unprocessed"]``
 평가 사진의 재검              evaluation photos at the current criteria    ``routed_counts()["review"]`` / ``["photos"]``
 사람이 확인할 양              re-checks plus the random sample             ``routed_counts()["toPerson"]``, ``["personShare"]``
@@ -31,12 +31,21 @@ from __future__ import annotations
 REVIEW, PASS, REJECT = ("REVIEW", "재검"), ("OK", "합격"), ("NG", "불합격")
 """Inspection files keep the codes and the decision ledger the Korean words; both are the same three verdicts."""
 
+YIELD_WIDTH = .05
+"""The widest range of a yield that is still told. A period that contains today always has a few waiting photos."""
+
 
 def rates(total, passed, failed, pending, routed, candidates=0):
-    """``routed`` / ``total`` is 재검률. The yield leaves out what nobody confirmed. None, never 0, without a base, and
-    while pass candidates (``candidates``) wait: only the rejects are decided then."""
-    decided = passed + failed
-    return dict(yieldRate=passed / decided if decided and not candidates else None, reviewRate=routed / total if total else None)
+    """``routed`` / ``total`` is 재검률. None, never 0, without a base.
+
+    The yield is a range while pass candidates (``candidates``) wait, because the rejects are decided at once and the
+    passes are not: ``yieldRate`` if all of them turn out defective, ``yieldHigh`` if all are good. Both are the same
+    number when none waits, and both are None when nothing is decided or the range is wider than ``YIELD_WIDTH``. Other
+    photos that wait are left out."""
+    base = passed + failed + candidates
+    told = passed + failed > 0 and candidates <= base * YIELD_WIDTH
+    return dict(yieldRate=passed / base if told else None, yieldHigh=(passed + candidates) / base if told else None,
+                reviewRate=routed / total if total else None)
 
 
 def inspected(records):

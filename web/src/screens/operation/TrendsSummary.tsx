@@ -5,7 +5,7 @@ import { useApi } from '../../api/context';
 import type { useOverviewTrends } from '../../api/trendsHooks';
 import { Card } from '../../components/Card';
 import { ReadFailure } from '../StorageReadNotice';
-import { countText, holdState, pendingShare, rateText } from '../../domain/trends';
+import { countText, holdState, pendingShare, rateText, yieldText } from '../../domain/trends';
 import type { TrendCounts } from '../../api/generated';
 import { deletedInspection } from '../../messages.deleted';
 import { designatedModel } from '../../messages.designated';
@@ -23,7 +23,7 @@ export function TrendsLink({ project }: { project: Project }) {
   ) : null;
 }
 
-/** 수율의 근거 장수. 합격 후보가 기다려 수율이 없으면 기다리는 장수를 적는다. */
+/** 수율의 근거 장수. 기다리는 합격 후보가 많아 수율이 없으면 기다리는 장수를 적는다. */
 export const yieldBasis = (t: TrendCounts) =>
   t.yieldRate === null && t.pending > 0 ? T.waiting(t.pending) : T.confirmed(t.passed, t.failed);
 
@@ -73,7 +73,7 @@ export function TrendsSummary({
               </p>
               <div className="stat-row op-stats op-trend-stats">
                 <div>
-                  <b>{rateText(data.totals.yieldRate)}</b>
+                  <b>{yieldText(data.totals)}</b>
                   <span>{O.yield}</span>
                   <small className="muted">{yieldBasis(data.totals)}</small>
                   {data.totals.yieldRate !== null && data.totals.pending > 0 && (

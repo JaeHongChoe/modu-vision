@@ -119,16 +119,14 @@ export const drift = {
     reviewed
       ? `사람이 확인한 ${n(reviewed)}장 중 모델의 합격·불합격 판정을 뒤집은 사진은 ${n(count)}장입니다.`
       : '이 기간에는 합격·불합격 변경을 집계할 수 있는 기록이 없습니다.',
-  directions: (pf: number, fp: number) =>
-    `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장)`,
+  directions: (pf: number, fp: number) => `(합격 → 불합격 ${n(pf)}장 · 불합격 → 합격 ${n(fp)}장)`,
   overturnedNote: '재검으로 온 사진을 확정한 것은 뒤집은 것으로 세지 않습니다.',
   inputs: '사진 특성',
   inputsNote: '밝기 · 선명도 · 크기',
 
   alerts: {
     title: '알림',
-    empty: (days: number) =>
-      `최근 ${num(days)}일 동안 허용 범위를 벗어난 날이 없습니다.`,
+    empty: (days: number) => `최근 ${num(days)}일 동안 허용 범위를 벗어난 날이 없습니다.`,
     line: (metric: string, value: string, limit: string) =>
       `${metric} ${value} · 허용 ${limit} 이하`,
     photos: (count: number) => `근거 사진 ${n(count)}장`,

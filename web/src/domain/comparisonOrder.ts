@@ -1,4 +1,5 @@
 import type { CandidateValidation, ComparedPhoto } from '../api/training';
+import { training as M } from '../messages';
 
 /**
  * 모델 비교표의 줄 순서와 표시. 학습이 회차를 고르는 규칙(backend/engine/training_rounds.py)과 같다.
@@ -92,4 +93,48 @@ export function fewestMarks<T extends Row>(
       marks.set(top.modelId, { first: 'tied', tieBreak: 'review' });
   }
   return marks;
+}
+
+/**
+ * 순위를 매길 수 있는 비교의 결론 한 문장: 놓친 불량(종류 분류는 오분류)이 어느 쪽이 적은지, 그리고 사람이 볼 재검이
+ * 어느 쪽이 적은지. 서버가 센 장수만 옮기고 새로 계산하지 않는다. 양품을 모두 불량으로 본 모델은 낫다고 하지 않는다.
+ */
+export function comparisonConclusion(
+  rows: readonly Row[],
+  everyGood: ReadonlyMap<string, number>,
+  name: (id: string) => string,
+  defects: number | null,
+): string {
+  const usable = rows.filter((m) => !everyGood.has(m.modelId));
+  if (!usable.length) return M.conclusionNoneUsable;
+  const sorting = rows.every((m) => m.missed === null);
+  const least = (pick: (m: Row) => number) => {
+    const n = Math.min(...usable.map(pick));
+    const at = usable.filter((m) => pick(m) === n);
+    return { n, model: at.length === 1 && usable.length > 1 ? name(at[0]!.modelId) : null };
+  };
+  const miss = least(first);
+  const parts =
+    usable.length === 1
+      ? [M.conclusionOnly(name(usable[0]!.modelId))]
+      : [
+          miss.model
+            ? M.conclusionLeast(miss.model, miss.n, defects, sorting)
+            : usable.every((m) => first(m) === miss.n)
+              ? M.conclusionSame(miss.n, defects, sorting)
+              : M.conclusionShared(miss.n, defects, sorting),
+        ];
+  if (!sorting && usable.length > 1) {
+    const work = least((m) => m.review);
+    if (work.model)
+      parts.push(
+        M.conclusionWork(
+          work.model,
+          work.n,
+          usable.map((m) => m.review),
+        ),
+      );
+    else if (usable.every((m) => m.review === work.n)) parts.push(M.conclusionSameWork(work.n));
+  }
+  return parts.join(' ');
 }

@@ -32,7 +32,7 @@ import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult } from '../operation/paths';
 import { matchesResultModel } from './useResultModel';
 import { ModelNotices } from './ModelNotices';
-import { ResultModelLine, ResultRegion } from './ResultModelLine';
+import { ResultRegion, ResultTitle } from './ResultModelLine';
 import { ResultReports } from './ReportButton';
 import { PatchReview } from './PatchReview';
 import { ReviewView } from './ReviewView';
@@ -240,9 +240,8 @@ function GenericResultScreen() {
           </Link>
         </p>
       )}
-      <ModelNotices project={project.data} results={data} />
       <div className="result-context">
-        <ResultModelLine project={project.data} />
+        <ResultTitle project={project.data} />
         <ResultRegion
           compact
           awaitingAreaNote={(data.passEvidence ?? project.data.passEvidence)?.reason?.startsWith(
@@ -252,6 +251,7 @@ function GenericResultScreen() {
           modelId={project.data.activeModelId ?? project.data.latestModelId}
         />
       </div>
+      <ModelNotices project={project.data} results={data} />
       {!!data.unreadResults?.length && (
         <WarningBox
           tone="warn"

@@ -28,7 +28,10 @@ export function useReviewRegion(projectId: string, runId: string) {
       index: number;
       decision: RegionChoice;
       evidenceHash: string;
-    }) => site.reviewRegion(projectId, runId, v.rowId, v.index, v.decision, v.evidenceHash),
+      /** 화면이 보여 준 이 영역의 답. 서버의 답이 그사이 바뀌었으면 기록하지 않고 거절한다. */
+      shown: RegionChoice | null;
+    }) =>
+      site.reviewRegion(projectId, runId, v.rowId, v.index, v.decision, v.evidenceHash, v.shown),
     // 근거가 바뀌어 거절되어도(409) 최신 상태를 다시 읽는다.
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.inspection(projectId, runId) });

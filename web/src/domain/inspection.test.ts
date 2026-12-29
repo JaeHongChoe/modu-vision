@@ -261,7 +261,7 @@ describe('검사 목록의 판정 출처', () => {
       returnedForDisagreement: true,
       decisionRevision: 2,
     });
-    expect(decisionStatus(returned, null)).toBe('두 사람 확인에서 의견이 갈려 재검 대기');
+    expect(decisionStatus(returned, null)).toBe('의견이 갈려 재검 대기');
     expect(decisionStatus({ ...returned, decision: 'NG' }, null)).toBe('불합격으로 확정');
     expect(decisionStatus({ ...returned, needsReview: true }, null)).toBe('재검토 필요');
   });
@@ -563,9 +563,9 @@ describe('필터와 기준', () => {
   });
   it('두 사람 확인을 기다리는 합격은 합격 배지가 아니라 재검이며 낭독 문구도 같다', () => {
     const pass = row(1, { verdict: 'OK', decision: 'OK', reviewer: 'A' });
-    for (const [secondCheck, why] of [
-      ['pending', '두 사람 확인 대기'],
-      ['unmatched', '기록 대조 필요'],
+    for (const [secondCheck, why, now] of [
+      ['pending', '두 사람 확인 대기', '두 번째 확인 대기'],
+      ['unmatched', '기록 대조 필요', '기록 대조 필요'],
     ] as const) {
       // 서버는 지금의 판정을 verdict와 decision에, 당시 판정을 recordedVerdict에 준다.
       const waiting = {
@@ -584,9 +584,10 @@ describe('필터와 기준', () => {
       });
       expect(rowVerdictSpoken(waiting, false)).toContain('재검 · ');
       expect(rowVerdictSpoken(waiting, false)).toContain(why);
-      // 첫 사람의 판정은 보조 문구로 남는다.
-      expect(decisionStatus(waiting, null)).toContain('합격으로 확정');
-      expect(decisionStatus(waiting, null)).toContain(why);
+      // 첫 사람의 판정은 보조 문구로 남고, 확정이라고 적지 않는다.
+      expect(decisionStatus(waiting, null)).toContain('첫 판정: 합격');
+      expect(decisionStatus(waiting, null)).not.toContain('확정');
+      expect(decisionStatus(waiting, null)).toContain(now);
       expect(isPending(waiting)).toBe(false); // 첫 사람의 재검 목록에는 다시 넣지 않는다
       expect(recheckReason(waiting)).toBeNull();
     }
@@ -1174,11 +1175,9 @@ it('양품으로 정리했지만 불량 의견이 남은 사진은 이전 검사
 
 it('첫 검사의 다른 의견은 이전 검사나 과거 판정이 없어도 재검 사유를 말한다', () => {
   const disputed = row(1, { needsReview: true, returnedForDisagreement: true });
-  expect(previousDecisionLine(disputed, 'row', false)).toBe(
-    '두 사람 확인에서 의견이 갈려 재검 대기',
-  );
+  expect(previousDecisionLine(disputed, 'row', false)).toBe('의견이 갈려 재검 대기');
   expect(previousDecisionLine(disputed, 'body', false)).toContain(
-    '첫 판정에 다른 의견이 나와 확정이 취소되었습니다.',
+    '이 사진에 사람들의 의견이 갈렸습니다.',
   );
 });
 

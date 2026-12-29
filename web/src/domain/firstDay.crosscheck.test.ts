@@ -95,8 +95,7 @@ it('이름이 OK여도 자동 지정 권한이 없는 팀원에게 담당자 확
 });
 
 it('미리 보기와 다른 제목의 수치가 저장된 기준임을 밝힌다', () => {
-  const p = preview();
-  const counts = countOutcomes(p, p.currentThreshold, false);
-  const title = evalCharts.foldTitle('60%', counts.missed, counts.defects);
+  const title = evalCharts.foldTitle('60%', true);
   expect(title).toMatch(/저장|적용 중/);
+  expect(title).toContain('확인할 점');
 });

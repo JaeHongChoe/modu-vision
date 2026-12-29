@@ -7,6 +7,8 @@ records ``cutoff=None``), and no number of further photos changes that. The sent
 model and the training that works, never more defect photos."""
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from . import store
 
 FROZEN = "frozen_resnet18"
@@ -38,20 +40,30 @@ def fewest(labels):
     return (min(known)[1], min(known)[0]) if known and min(known)[0] < ENOUGH else None
 
 
+class Help(NamedTuple):
+    """One advice: its sentence, where a person does it (``ModelUse.step``) and the label with too few photos."""
+    action: str
+    step: str
+    label: str | None = None
+
+
 def helps(labels, facts):
-    """The one step that changes something for a classification model that is not good enough, or None.
+    """The one step that changes something for a classification model that is not good enough (``Help``), or None.
 
     ``labels``: photos by label today. ``facts``: ``validationPolicy`` of the model. The fast classifier learns the same
     thing from the same photos again, so a further training alone is never the advice for it."""
     from .verdict import NO_CUTOFF_FAMILY
     if few := fewest(labels):
-        return f"‘{few[0]}’ 사진이 {few[1]:,}장입니다. 이름표마다 {ENOUGH}장 이상이 되도록 사진을 추가한 뒤 다시 학습하십시오."
+        return Help(f"‘{few[0]}’ 사진이 {few[1]:,}장입니다. 이름표마다 {ENOUGH}장 이상이 되도록 사진을 추가한 뒤 다시 학습하십시오.",
+                    "photos", few[0])
     if facts.get("source") != "training_crossfit":
         return None
     if facts.get("noPassLine") and (facts.get("reason") in NO_CUTOFF_FAMILY
                                     or (facts.get("passLine") or {}).get("cause") == "model_kind"):
-        return f"관리자에게 ‘{_names()[FROZEN]}’ 설치를 요청한 뒤 다시 학습하십시오." if _obstacle() else _fast()
-    return "이름표가 맞는지 확인하고 놓치기 쉬운 불량과 비슷하게 보이는 양품 사진을 추가한 뒤 다시 학습하십시오."
+        if _obstacle():
+            return Help(f"관리자에게 ‘{_names()[FROZEN]}’ 설치를 요청한 뒤 다시 학습하십시오.", "install")
+        return Help(_fast(), "settings")
+    return Help("이름표가 맞는지 확인하고 놓치기 쉬운 불량과 비슷하게 보이는 양품 사진을 추가한 뒤 다시 학습하십시오.", "photos")
 
 
 def default_refusal(state):

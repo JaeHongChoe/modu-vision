@@ -50,8 +50,10 @@ def schema(db):
     db.execute("create index if not exists mes.trend_facts_at on trend_facts(at, id)")
     db.execute("create index if not exists mes.trend_facts_part on trend_facts(part, at) where part is not null")
     db.execute("create index if not exists mes.trend_facts_name on trend_facts(name, at)")
+    # Under its own name: the one dropped here is of an earlier version. Making it again under that name would write to
+    # the ledger at every start.
     db.execute("drop index if exists mes.trend_facts_miss")
-    db.execute("create index if not exists mes.trend_facts_miss on trend_facts(model) where miss=1")
+    db.execute("create index if not exists mes.trend_facts_model_miss on trend_facts(model) where miss=1")
     db.execute("create index if not exists mes.trend_facts_held_miss on trend_facts(model, at) where held=1 and miss=1")
     db.execute(f"""create table if not exists mes.trend_totals(q text not null, model text not null,
         {", ".join(f"{column} integer not null default 0" for column in TOTALS)},
@@ -688,10 +690,11 @@ class TrendCounts(BaseModel):
     failed: int
     pending: int
     routed: int
-    # The part of ``pending`` that the model or a first person saw as good. While one waits there is no yield: the rejects
-    # are decided at once, and a yield of the decided photos alone would read as if nothing were good.
+    # The part of ``pending`` that the model or a first person saw as good. While some wait the yield is the range from
+    # ``yieldRate`` to ``yieldHigh``; both are None when it says too little (``review_counts.rates``).
     candidates: int = 0
     yieldRate: float | None
+    yieldHigh: float | None = None
     reviewRate: float | None
 
 

@@ -21,6 +21,8 @@ interface Case {
   keys: string[];
   /** 화면을 누른 뒤에는 다시 듣는다: 이 키는 화면을 바꾼다 */
   works: string;
+  /** 화면의 제목을 눌러 도우미에서 나온다. 제목이 보이지 않는 화면은 누를 자리를 따로 적는다. */
+  leave?: string;
 }
 
 const drag = async (page: Page, stage: string, from: [number, number], to: [number, number]) => {
@@ -40,7 +42,30 @@ const bracket = async (page: Page) => {
   await page.locator('.stage button.box:not(.proposal)').first().click();
 };
 
+const inspectFolder = async (page: Page, heading: string | RegExp) => {
+  await page.getByRole('radio', { name: '서버 폴더' }).check({ force: true });
+  await page.getByLabel('서버에 등록된 입력 폴더').selectOption('2라인 입고');
+  await page.getByRole('button', { name: '검사 시작', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible({
+    timeout: 30_000,
+  });
+};
+
 const CASES: Case[] = [
+  {
+    name: '한 장씩 확인의 찾은 영역',
+    open: async (page) => {
+      await page.goto('/p/recent-screw/operate/inspect?fake=fast&assistant=idle');
+      await inspectFolder(page, /^검사를 마쳤/);
+      await page.getByRole('button', { name: '← 검사 목록' }).click();
+      await inspectFolder(page, '자동 검사 후 다시 판정할 사진이 있습니다');
+      await page.getByRole('button', { name: /^9번 / }).click();
+      await expect(page.getByText('영역 2 · 아직 정하지 않음', { exact: true })).toBeVisible();
+    },
+    keys: ['n', 'b', 'u', 'p', 'f', '[', ']'],
+    works: 'n',
+    leave: '.review h2',
+  },
   {
     name: '사진과 이름표: 고른 사진',
     open: async (page) => {
@@ -158,9 +183,8 @@ const CASES: Case[] = [
         .getByRole('button', { name: /사진과 이름표/ })
         .first()
         .click();
-      await main
-        .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-        .click();
+      await page.locator('.prelabel-panel > summary').click();
+      await main.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
       const start = main.getByRole('button', { name: /^사전 박스 만들기 \(.*권장\)/ });
       await expect(start).toBeVisible({ timeout: 20_000 });
       await start.click();
@@ -190,7 +214,7 @@ const CASES: Case[] = [
   },
 ];
 
-for (const { name, open, keys, works } of CASES)
+for (const { name, open, keys, works, leave } of CASES)
   test(`${name}: 도우미에서 누른 키는 화면을 바꾸지 않는다`, async ({ page }) => {
     test.setTimeout(120_000);
     await open(page);
@@ -239,7 +263,8 @@ for (const { name, open, keys, works } of CASES)
     expect(await screen()).toBe(still);
 
     // 화면을 누르면 화면의 키가 다시 듣는다.
-    await page.locator('#main').getByRole('heading', { level: 1 }).click();
+    const main = page.locator('#main');
+    await (leave ? main.locator(leave) : main.getByRole('heading', { level: 1 })).click();
     expect(await inPanel()).toBe(false);
     await page.keyboard.press(works);
     await expect.poll(screen).not.toBe(still);

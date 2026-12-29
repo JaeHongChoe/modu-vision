@@ -388,6 +388,12 @@ export type Attach = {
   handles: Array<string>;
 };
 
+export type BackgroundFailure = {
+  step: string;
+  since: string;
+  cause: string;
+};
+
 export type BackupControls = {
   start: BackupStart;
   keep: KeepSetting;
@@ -1119,6 +1125,7 @@ export type DecisionRecord = {
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
+  firstAnswer?: FirstAnswer | null;
   partCheck?: PartCheck | null;
   sorting?: boolean | null;
   regionDecisions?: Array<{ [key: string]: unknown }> | null;
@@ -1725,6 +1732,7 @@ export type EvaluationSheet = {
   conclusion: "hold" | "expandable";
   inputs?: SheetInputs | null;
   waitingPhotos?: number | null;
+  waitingRejected?: number | null;
   restores?: Array<Restore>;
   id: string;
   number: string;
@@ -2062,6 +2070,7 @@ export type FieldSettingsChange = {
   fieldAuditPercent: number;
   goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
   expected?: FieldSettings | null;
+  reason?: string | null;
 };
 
 export type FieldSummary = {
@@ -2084,6 +2093,11 @@ export type FieldSummary = {
   unverifiedCount?: number;
   suggestRetraining: boolean;
   reasons: Array<string>;
+};
+
+export type FirstAnswer = {
+  verdict: string;
+  reasonDetails?: Array<DecisionReason>;
 };
 
 export type Flag = {
@@ -2212,6 +2226,19 @@ export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
+};
+
+export type HeldProject = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+export type HeldWork = {
+  count: number;
+  freeAt?: string | null;
+  projects?: Array<HeldProject>;
+  unread?: number;
 };
 
 export type HoldComparison = {
@@ -2463,7 +2490,7 @@ export type InspectionPhoto = {
   defectScore?: number | null;
   decisionRevision: number;
   returnedForDisagreement?: boolean;
-  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | "record_unmatched" | null;
+  returnedFor?: "source_decision_changed" | "conflicting_decisions" | "source_decision_waiting" | "carried_pass_ended" | "decision_undone" | "legacy_history" | "record_behind" | "settlement_open" | "region_defect" | "deleted_inspection_reject" | "record_unmatched" | "opinions_differ" | null;
   secondCheck?: "pending" | "agreed" | "disagreed" | "unmatched" | null;
   secondOpinionBasis?: "hidden" | "readable" | "unknown" | null;
   secondOpinionOwn?: boolean;
@@ -2473,6 +2500,10 @@ export type InspectionPhoto = {
   handoutStop?: DecisionReason | null;
   recordedVerdict?: string | null;
   undoRecords?: "undo" | "disagreement" | null;
+  passRecords?: "disagreement" | null;
+  differenceOwn?: boolean;
+  secondReviewer?: string | null;
+  copyFolder?: string | null;
   rejectOnly?: boolean;
   rejectedBefore?: boolean;
   ownEarlierVerdict?: "OK" | "NG" | null;
@@ -3152,6 +3183,7 @@ export type LastTraining = {
   failure?: TrainingFailure | null;
   candidates?: number | null;
   failedCandidates?: number | null;
+  speed?: string | null;
   requestedSettings?: Advanced | null;
 };
 
@@ -3830,6 +3862,11 @@ export type ModelUse = {
   bound: string | null;
   wrongClasses: Array<string>;
   noPassLine?: boolean;
+  cells?: UseCells | null;
+  missUpper95?: number | null;
+  short?: Array<"defect" | "good">;
+  shortLabel?: string | null;
+  step?: "photos" | "settings" | "advanced" | "install" | "misses" | "inspect" | "records" | "evaluate" | null;
 };
 
 export type ModelsResponse = {
@@ -3990,6 +4027,7 @@ export type OperationTrends = {
 };
 
 export type OperationsStatus = {
+  backgroundFailures?: Array<BackgroundFailure>;
   trainingHold?: "normal_label_changed" | "no_field_gate" | null;
   inspectionFallback?: InspectionFallback | null;
   dailyRejections?: string | null;
@@ -5198,6 +5236,7 @@ export type RegionChange = {
 export type RegionDecision = {
   decision: "confirm" | "dismiss";
   evidenceHash: string;
+  expectedDecision?: "confirm" | "dismiss" | null;
 };
 
 export type RegionDraftResponse = {
@@ -5503,6 +5542,8 @@ export type RestoredPass = {
   decisionId: string;
   name?: string | null;
   line?: boolean;
+  run?: string | null;
+  photoId?: number | null;
 };
 
 export type RestoredPasses = {
@@ -5637,6 +5678,8 @@ export type ReviewItem = {
   decision?: string | null;
   blind?: boolean;
   confirmsReject?: boolean;
+  disputed?: boolean;
+  nobodyElse?: boolean;
   sorting?: boolean;
   reason?: string | null;
   defectScore?: number | null;
@@ -5928,6 +5971,7 @@ export type SheetFigures = {
   conclusion: "hold" | "expandable";
   inputs?: SheetInputs | null;
   waitingPhotos?: number | null;
+  waitingRejected?: number | null;
   restores?: Array<Restore>;
 };
 
@@ -6454,6 +6498,7 @@ export type TrainingRun = {
   failure?: TrainingFailure | null;
   candidates?: number | null;
   failedCandidates?: number | null;
+  speed?: string | null;
 };
 
 export type TranscriptImportResponse = {
@@ -6490,6 +6535,7 @@ export type TrendCounts = {
   routed: number;
   candidates?: number;
   yieldRate: number | null;
+  yieldHigh?: number | null;
   reviewRate: number | null;
 };
 
@@ -6501,6 +6547,7 @@ export type TrendDay = {
   routed: number;
   candidates?: number;
   yieldRate: number | null;
+  yieldHigh?: number | null;
   reviewRate: number | null;
   day: string;
 };
@@ -6852,6 +6899,15 @@ export type UploadAllowance = {
 export type UploadStart = {
   fileName: string;
   sizeBytes: number;
+};
+
+export type UseCells = {
+  defectPassed: number;
+  defectReview: number;
+  defectRejected: number;
+  goodPassed: number;
+  goodReview: number;
+  goodRejected: number;
 };
 
 export type UsersOverview = {
@@ -7426,6 +7482,7 @@ export interface Operations {
           fieldAuditPercent: number;
           goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
         } | null;
+        reason?: string | null;
       } | null;
     };
     responses: {
@@ -10243,6 +10300,8 @@ export interface Operations {
       kind?: "line" | "photo" | "proposal" | "inspection" | "blocked" | "expert" | "second" | "correction" | null;
       focus?: string | null;
       source?: "photo" | "inspection" | null;
+      rejects?: boolean | null;
+      without?: Array<string>;
       includeOtherProjects?: boolean;
     };
     responses: {
@@ -10953,6 +11012,15 @@ export interface Operations {
     body: GPUSettings;
     responses: {
       "200": GPUSettingsView;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/server/held-work": {
+    query: {
+      person: string;
+    };
+    responses: {
+      "200": HeldWork;
       "422": HTTPValidationError;
     };
   };

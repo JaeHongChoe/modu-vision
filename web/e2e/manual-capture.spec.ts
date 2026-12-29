@@ -31,8 +31,12 @@ async function shot(page: Page, name: string, target?: Locator) {
   const file = join(OUT, `${name}.png`);
   if (target) await target.screenshot({ path: file });
   else {
-    // 머리글을 포함한 쪽 전체 (너무 길면 1100px까지)
-    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    // 머리글을 포함한 쪽 전체 (너무 길면 1100px까지). 아래에 붙은 막대가 있으면 막대가 가운데에 끼지 않게 한 화면만 찍는다.
+    const height = await page.evaluate(() =>
+      document.querySelector('.footdock, .footbar, [data-bottom-bar]')
+        ? window.innerHeight
+        : document.documentElement.scrollHeight,
+    );
     await page.screenshot({
       path: file,
       fullPage: true,
@@ -177,9 +181,8 @@ test('사전 박스', async ({ page }) => {
   await expect(page).toHaveURL(/\/result$/, { timeout: 30_000 });
   await page.getByRole('button', { name: /사진과 이름표/ }).click();
   await h1(page, '사진과 이름표');
-  await page
-    .getByRole('button', { name: '검증 사진으로 사전 박스 기준 계산', exact: true })
-    .click();
+  await page.locator('.prelabel-panel > summary').click();
+  await page.getByRole('button', { name: '초안 정확도 맞추기', exact: true }).click();
   await expect(
     page.getByRole('button', {
       name: /^사전 박스 만들기 \(잘못된 박스 사진당 평균 3개 이하 · 권장\)/,
@@ -268,6 +271,7 @@ test('학습, 학습 중 편집, 결과, 다시 평가', async ({ page }) => {
 test('판정 기준과 점수 분포', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   const card = page.getByTestId('threshold-preview');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   await card.getByRole('button', { name: /검증 경계/ }).click();
   await expect(card.getByTestId('tp-value')).toHaveText('0.67 (67%)');
   // 포인터 설명이 그림에 남지 않게 치우고, 붙어 있는 머리글이 카드를 덮지 않게 숨긴 뒤 쪽 전체에서 카드만 자른다
@@ -303,7 +307,7 @@ test('학습 곡선과 한 장 처리 시간', async ({ page }) => {
   // 모델 목록의 한 장 처리 칸과 기록 칸 (잰 장치·사진 크기·잰 사진 수)
   await page.goto('/p/recent-screw/operate/model?fake=fast');
   const models = page.getByRole('table', { name: '완료한 모델' });
-  await models.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await models.getByRole('button', { name: '평가·설정 보기' }).first().click();
   await expect(page.getByTestId('model-timing')).toContainText('중앙값');
   await shot(page, 'model-timing', page.getByTestId('model-timing'));
 });
@@ -315,7 +319,7 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await expect(page.getByText('사전 학습 없이 처음부터 학습합니다')).toBeVisible();
   await shot(page, 'train');
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('곳만 찾았습니다');
+  await expect(page.getByTestId('decision-strip')).toContainText('놓쳤습니다');
   await shot(page, 'result-weak');
   await page.goto('/p/recent-screw/result?fake=fast');
   await expect(page.getByTestId('routing-forecast')).toBeVisible();
@@ -355,7 +359,7 @@ test('샘플로 시작한 학습 화면과 결과', async ({ page }) => {
   await page.locator('.sample-line').getByRole('button', { name: '샘플로 시작' }).click();
   await h1(page, '사진과 이름표');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
-  await expect(page.locator('.guide-card')).toBeVisible();
+  await expect(page.locator('.guide-card')).toHaveCount(1);
   await shot(page, 'sample-train');
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await expect(page.locator('.result-sample')).toBeVisible({ timeout: 20_000 });
@@ -430,7 +434,7 @@ test('관리 화면', async ({ page }) => {
     }
     await shot(page, name);
   }
-  await page.goto('/admin/storage?fake=fast&record=team-backups');
+  await page.goto('/admin/storage?fake=fast&record=team-backups#backup-title');
   await h1(page, /저장 공간/);
   await shot(page, 'backups', page.getByRole('region', { name: '백업' }));
   await page.goto('/admin/storage?fake=fast');

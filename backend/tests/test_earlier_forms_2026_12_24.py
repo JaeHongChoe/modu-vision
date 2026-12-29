@@ -275,9 +275,60 @@ def test_the_form_of_a_trial_inspection_is_taken_only_as_it_was_written(trial, f
     record, state, item = one_difference(form)
     record.update({} if trial is None else dict(trial=trial))
     assert opinions.not_entered(record, state) == found
-    assert bool(review_claims.earlier_differences(state)) == (found or not trial)   # the answer alone does not say what it is about
+    # The answer alone does not say what it is about: one in the form of a sorting inspection is looked at there too (R190).
+    assert bool(review_claims.earlier_differences(state)) == (found or not trial or form.get("sorting") is True)
     state["reviewResults"][item]["action"] = "agree"
     assert not opinions.not_entered(record, state)
+
+
+# ------------------------------------------------------- R190: a different opinion about a class, where an inspection only sorts
+
+@pytest.mark.parametrize("trial, sorting, form, found", [
+    (False, True, dict(sorting=True), True), (True, True, dict(sorting=True, trial=True), True), (False, True, {}, True),
+    (False, False, dict(sorting=True), False), (False, None, dict(sorting=True), False),
+    (False, True, dict(sorting=True, trial=True), False), (True, False, dict(sorting=True, trial=True), False),
+    *((False, True, dict(sorting=value), False) for value in (False, None, 1, 1.0, "true", "", [], {})),
+    (True, True, dict(sorting=True, trial=1), False), (False, True, dict(sorting=True, reasons=ABSENT), False),
+    (False, True, dict(sorting=True, verdict=None), False), (False, True, dict(sorting=True, claimedBy="third"), False),
+], ids=str)
+def test_the_form_of_a_sorting_inspection_is_taken_only_as_it_was_written(trial, sorting, form, found):
+    record, state, item = one_difference(dict(form, decision="갑"))
+    record.update(dict(trial=trial) | ({} if sorting is None else dict(sorting=sorting)))
+    record["overrideHistory"][0]["decision"] = "갑"
+    assert opinions.not_entered(record, state) == found
+    assert not found or review_claims.earlier_differences(state) == {"run": {1}}
+    check = state["reviewResults"][item]
+    check["action"] = "agree"   # in this form it proves nothing
+    assert not opinions.not_entered(record, state)
+    assert not form or not review_claims.consents(check, "first")
+
+
+@pytest.mark.parametrize("setting", [100, 0], ids=["check on", "check off"])
+@pytest.mark.parametrize("action", ["disagree", "agree"])
+def test_a_different_opinion_about_a_class_is_a_dispute_after_the_update(plant, action, setting):  # noqa: F811
+    from backend.tests.test_crosscheck_verdict import save_good_label, stand_in
+
+    save_good_label(plant.manager, plant.base, None).raise_for_status()
+    stand_in(plant.monkeypatch, lambda name: dict(prediction="OK", confidence=.99, verdict=None))
+    percent(plant.manager, plant.base, setting)
+    run = upload(plant.manager, plant.base, ["part.png"])
+    assert terminal(plant.manager, run)["mode"] == "sorting"
+    says(plant.first, run, "OK", override=True).raise_for_status()
+    record = stored(plant.project, key(run))
+    first, item, at, who = record["overrideHistory"][0], answer_of(plant, run), review_claims.utc_now().isoformat(), "member"
+    assert first["actor"] != who
+    with store.transaction(plant.project) as state:   # what the published version kept beside the inspection
+        state.setdefault("reviewResults", {})[item] = dict.fromkeys(review_claims.EARLIER_ANSWERS[1]) | dict(
+            id=item, item=item, kind="second", source="inspection", run=run_id(run), photoId="1", decision="OK", sorting=True,
+            firstReviewer=first["actor"], who=who, claimedBy=who, at=at, claimedAt=at, action=action)
+    _restart(plant.project, upgrade=True, service=True)
+    kinds = [("decision", "decide", first["actor"])] + ([("decision", "disagree", who)] if action == "disagree" else [])
+    assert entries(plant, run) == kinds
+    assert photo(plant.manager, run)["decision"] == (None if action == "disagree" else "OK")
+    assert asked(plant, run) == (action == "disagree")
+    assert (outcome(plant, run)[0] == REVIEW) == (action == "disagree")
+    _restart(plant.project, upgrade=True)
+    assert entries(plant, run) == kinds   # said once
 
 
 # ------------------------------------------------- R124: when a photo arrived, which only its sample assignment kept

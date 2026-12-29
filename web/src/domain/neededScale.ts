@@ -7,6 +7,8 @@
  */
 export const RECOGNISED_PX = 12;
 export const VISIBLE_PX = 6;
+/** 이보다 조금 줄어든 것은 말하지 않는다: 1%까지 경고하면 정말 작게 보일 때의 말을 읽지 않는다. */
+export const REDUCED = 0.95;
 /** 나눗셈의 끝자리 때문에 딱 맞는 배율을 모자란 것으로 보지 않는다 */
 const EPSILON = 1e-6;
 
@@ -23,23 +25,18 @@ export const neededScale = (pixels: number | null): number | null =>
 
 /**
  * 맞춤으로 연 사진에 대해 할 말. unseen: 가장 작은 불량이 보이지 않는다. hard: 알아보기 어렵다.
- * reduced: 가장 작은 불량의 크기를 모르고 사진이 줄어 보인다. null: 할 말이 없다.
+ * reduced: 가장 작은 불량의 크기를 모르고 사진이 95%보다 작게 줄어 보인다. null: 할 말이 없다.
  */
 export type Sight = 'unseen' | 'hard' | 'reduced';
 
 /** fitted: 맞춤 배율. 원본 크기를 모르면 null이고, 그때는 사진 보기가 원본을 보지 못했다고 말한다. */
 export function sightAt(pixels: number | null, fitted: number | null): Sight | null {
   if (fitted === null) return null;
-  if (pixels === null) return fitted < 1 - EPSILON ? 'reduced' : null;
+  if (pixels === null) return fitted < REDUCED - EPSILON ? 'reduced' : null;
   const shown = counted(pixels) * fitted;
   if (shown < VISIBLE_PX - EPSILON) return 'unseen';
   return shown < RECOGNISED_PX - EPSILON ? 'hard' : null;
 }
-
-const RANK: Record<Sight, number> = { reduced: 1, hard: 2, unseen: 3 };
-/** 앞서 한 말보다 나쁜 말인가: 같은 검토에서는 더 나쁠 때만 다시 말한다 */
-export const worse = (now: Sight | null, before: Sight | null) =>
-  now !== null && (before === null || RANK[now] > RANK[before]);
 
 /** 배율을 %로. 실제보다 크게 말하지 않게 내린다. 10% 아래는 소수 한 자리까지 말한다. */
 export function percentText(scale: number): string {

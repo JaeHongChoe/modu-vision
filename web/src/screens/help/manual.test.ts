@@ -205,7 +205,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain(`**${trends.fixScale}**`);
     expect(guide).toContain('판정 번호별로 마지막 판정만 셉니다.');
     expect(guide).toContain('한 판정을 두 번 수정해도 1장입니다.');
-    expect(guide).toContain('합격 후보가 한 장이라도 확인을 기다리면 수율을 ‘—’로 표시');
+    expect(guide).toContain('범위가 5%p보다 넓으면 ‘—’로 두고 `확인 대기 N장`');
     expect(guide).toContain(`\`${trends.method}\``);
     expect(guide).toContain('일부를 확정했고 확인 대기가 검사의 20% 이상이면');
     expect(guide).toContain('같은 사진을 두 번 검사해 판정 번호가 두 개 생기면 2장입니다.');
@@ -895,8 +895,10 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality')
       .split('## 5. 결과를 읽고 개선')[1]!
       .split('### 검출 오판정 사진')[0]!;
-    expect(guide).toContain(result2.decision.miss);
-    expect(guide).toContain(result2.decision.missedValue(0, 5, '장'));
+    expect(guide).toContain(result2.decision.use);
+    expect(guide).toContain(result2.decision.table.caption);
+    for (const word of ['passed', 'review', 'rejected', 'called', 'missedTag'] as const)
+      expect(guide).toContain('`' + result2.decision.table[word] + '`');
     expect(guide).toContain(missCounts.locationsPhotos(0));
     expect(guide).toContain(weak.headline.low(10, 1, weak.unit.detection));
     expect(guide).toContain(weak.headline.zero(10, weak.unit.segmentation));
@@ -905,14 +907,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).not.toContain('검출·분할은 곳');
   });
 
-  it('사용 권고와 운영 준비가 다르면 지정 전에 멈추며 실제 모델 개선 단추를 안내한다', () => {
+  it('사용할 수 없는 모델은 지정 전에 멈추며 실제 모델 개선 단추를 안내한다', () => {
     const guide = read('quality')
       .split('## 5. 결과를 읽고 개선')[1]!
       .split('1. 놓친 불량을 먼저')[0]!;
-    expect(guide).toContain(result2.decision.verdict.held);
+    expect(guide).toContain(operation.currentReplace);
+    expect(guide).toContain(result2.decision.replacing);
     expect(guide).toContain(result2.decision.verdict.improve);
     expect(guide).toContain(result2.decision.improveAdd);
-    expect(guide).toMatch(/운영 준비.{1,64}승인된 사전 학습 파일.{1,70}지정하지 마십시오/);
+    expect(guide).toMatch(/승인된 사전 학습 파일.{1,70}지정하지 마십시오/);
     expect(guide).not.toContain('맨 아래 사용 막대의 첫 단추');
   });
 
@@ -2447,7 +2450,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(resolveLink('../deploy.md#missing')).toEqual({ kind: 'repository' });
   });
 
-  it('사진 검색과 스냅샷을 열 수 있는 역할 및 검색과 학습 범위의 차이를 설명한다', () => {
+  it('사진 검색과 저장한 시점을 열 수 있는 역할 및 검색과 학습 범위의 차이를 설명한다', () => {
     const organize = read('data-organize');
     expect(organize).not.toMatch(
       /보기 전용 포함|보기 전용이 아닌 역할|학습에는 조건과 관계없이 모든 사진이 쓰입니다/,

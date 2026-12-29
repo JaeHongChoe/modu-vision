@@ -37,11 +37,6 @@ export function ResultReports({ children }: { children: ReactNode }) {
   return <ReportMemory.Provider value={memory}>{children}</ReportMemory.Provider>;
 }
 
-export function useRequestedReport(modelId: string | null) {
-  const memory = useContext(ReportMemory);
-  return Boolean(modelId && memory?.reports.has(modelId));
-}
-
 /** 모델 결과 또는 현장 검사의 보고서(HTML·XLSX)를 서버에서 만든다. 큰 검사는 작업으로 돌고 화면을 떠나도 계속된다. */
 interface ReportProps {
   projectId: string;
@@ -49,6 +44,10 @@ interface ReportProps {
   taskSummary?: boolean;
   trial?: boolean;
   sorting?: boolean;
+  /** 보고서 단추와 한 줄에 놓을 다른 내려받기 */
+  beside?: ReactNode;
+  /** 제목 줄: 보고서의 범위는 단추의 설명으로만 둔다 */
+  compact?: boolean;
 }
 
 export function ReportButton(props: ReportProps) {
@@ -69,6 +68,8 @@ function ReportJob({
   trial = false,
   taskSummary = false,
   sorting: runSorting = false,
+  beside,
+  compact = false,
 }: ReportProps) {
   const site = useApi().site;
   const { project, revision, refresh } = useReportSource(projectId, target);
@@ -97,7 +98,7 @@ function ReportJob({
     : runSorting;
   const [saved, setSaved] = useState<string | null>(null);
   const [printing, setPrinting] = useState<'opening' | 'opened' | 'blocked' | null>(null);
-  if (!site) return null;
+  if (!site) return beside ?? null;
   const job = report.data;
   const documentNumber = job ? reportNumber(job.id) : null;
   const active = start.isPending || (job ? isActiveReport(job.state) : false);
@@ -181,11 +182,25 @@ function ReportJob({
     </>
   );
 
+  const scope = evaluation
+    ? M.evaluationScope
+    : taskSummary
+      ? M.summaryScope
+      : model
+        ? sorting
+          ? M.sortingModelScope
+          : M.modelScope
+        : trial
+          ? M.trialScope
+          : sorting
+            ? M.sortingScope
+            : M.inspectionScope;
   return (
-    <div className="report-box stack" aria-label={kind}>
+    <div className={compact ? 'report-box is-compact' : 'report-box stack'} aria-label={kind}>
       <div className="row">
         <Button
           size="sm"
+          title={compact ? scope : undefined}
           disabled={active || download.isPending}
           onClick={() => {
             setSaved(null);
@@ -198,6 +213,7 @@ function ReportJob({
           {kind}
           {job?.state === 'completed' ? ` · ${M.again}` : ''}
         </Button>
+        {beside}
       </div>
       {active && (
         <p className="small" role="status">
@@ -248,21 +264,7 @@ function ReportJob({
           {error instanceof ApiError ? error.message : M.failed}
         </p>
       )}
-      <p className="small muted">
-        {evaluation
-          ? M.evaluationScope
-          : taskSummary
-            ? M.summaryScope
-            : model
-              ? sorting
-                ? M.sortingModelScope
-                : M.modelScope
-              : trial
-                ? M.trialScope
-                : sorting
-                  ? M.sortingScope
-                  : M.inspectionScope}
-      </p>
+      {(!compact || job) && <p className="small muted">{scope}</p>}
     </div>
   );
 }

@@ -56,8 +56,8 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
     await expect(advice).toContainText(
       '서버 실행 설정에서 사전 학습을 켠 뒤 승인된 파일로 다시 학습하십시오.',
     );
-    await expect(page.getByTestId('decision-strip').locator('[data-verdict="improve"]')).toHaveText(
-      /^(이 모델로 검사하지 마십시오|비운영 검사만 가능합니다)$/,
+    await expect(page.getByTestId('decision-strip')).toContainText(
+      /이 모델로 검사하지 마십시오\.|비운영 검사만 가능합니다\./,
     );
   }
   const retrain =
@@ -97,18 +97,17 @@ test('놓친 불량과 위치를 찾지 못한 불량 사진: 모든 화면이 �
 
   // 결과 화면: 첫 수는 놓친 불량, 둘째 수는 다른 이름
   await page.goto(`/p/${id}/result`);
-  const bar = page.locator('.usebar');
-  await expect(bar).toContainText(`놓친 불량 ${facts.missed}장`, { timeout: 60_000 });
-  await expect(bar.getByTestId('missed-locations')).toHaveText(
-    `위치를 찾지 못한 불량 사진 ${facts.missedLocations}장`,
-  );
-  // 맨 위 판단 요약도 같은 두 수다: 큰 숫자는 놓친 불량(장), 위치 수는 제 이름으로 한 줄 따로
-  const figure = page.getByTestId('decision-strip').locator('[data-figure="miss"]');
-  await expect(figure.locator('.decision-num')).toHaveText(`${facts.missed} / ${facts.defects}장`);
-  await expect(figure.locator('[data-figure="locations"]')).toHaveText(
-    `위치를 찾지 못한 불량 사진 ${facts.missedLocations}장`,
-  );
-  if (facts.missed === 0) await expect(figure).toContainText('평가에서 놓친 불량 없음');
+  const strip = page.getByTestId('decision-strip');
+  if (facts.missed)
+    await expect(strip.locator('[data-figure="miss"]')).toHaveText(
+      `불량 ${facts.defects}장 중 ${facts.missed}장을 놓쳤습니다.`,
+      { timeout: 60_000 },
+    );
+  if (facts.missedLocations)
+    await expect(strip.locator('[data-figure="locations"]')).toHaveText(
+      `위치를 찾지 못한 불량 사진 ${facts.missedLocations}장`,
+      { timeout: 60_000 },
+    );
 
   // 모델 목록: 미검 칸과 위치 칸이 따로
   await page.goto(`/p/${id}/operate/model`);

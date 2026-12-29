@@ -25,9 +25,7 @@ export function RunStatus({ run, silent = false }: { run: InspectionRun; silent?
       {run.watch && <Pill>{line.live.tag}</Pill>}{' '}
       {run.deletedAt ? (
         <Pill>{inspection.atDeletion(inspection.state[run.state])}</Pill>
-      ) : (run.state === 'running' || run.state === 'accepted') &&
-        !silent &&
-        !waitsToStore(run) ? (
+      ) : (run.state === 'running' || run.state === 'accepted') && !silent && !waitsToStore(run) ? (
         // 되고 있는 일은 경고가 아니다: 재검의 주황 대신 진행의 파란색을 쓴다.
         <span className="pill going">{runStateText(run)}</span>
       ) : (

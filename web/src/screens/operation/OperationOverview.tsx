@@ -835,7 +835,7 @@ function Todo({
     line.total === 0 &&
     !secondPending &&
     !secondError &&
-    second.total === 0 &&
+    second.lists.length === 0 &&
     !otherChecks &&
     !field?.deletedReview;
   const pending = field?.auditPendingKnown === false ? null : field?.auditPending;
@@ -996,26 +996,36 @@ function Todo({
             </Button>
           )}
         </div>
-      ) : second.first ? (
-        <div className="op-todo-row">
-          <div>
-            <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">
-              {M.todo.secondScope}
-              {total > 0 && <> {M.todo.secondIncluded}</>}
-            </p>
-            {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
+      ) : second.lists.length ? (
+        second.lists.map((list, index) => (
+          <div className="op-todo-row" key={String(list.rejects)}>
+            <div>
+              <p className="op-big">
+                {(list.rejects ? M.todo.rejects : M.todo.second)(list.total)}
+              </p>
+              <p className="small muted">
+                {M.todo.secondScope}
+                {list.rejects ? (
+                  <> {M.todo.rejectsApart}</>
+                ) : (
+                  total > 0 && <> {M.todo.secondIncluded}</>
+                )}
+              </p>
+              {list.trialCount > 0 && <Pill tone="warn">{O.trial.count(list.trialCount)}</Pill>}
+            </div>
+            <Button
+              variant={total > waiting || line.total || index > 0 ? 'default' : 'primary'}
+              size="big"
+              aria-label={(list.rejects ? M.todo.rejectsStartAria : M.todo.secondStartAria)(
+                list.total,
+              )}
+              disabled={second.open.isPending}
+              onClick={() => second.open.mutate(list.first)}
+            >
+              {M.todo.secondStart}
+            </Button>
           </div>
-          <Button
-            variant={total > waiting || line.total ? 'default' : 'primary'}
-            size="big"
-            aria-label={M.todo.secondStartAria(second.total)}
-            disabled={second.open.isPending}
-            onClick={() => second.first && second.open.mutate(second.first)}
-          >
-            {M.todo.secondStart}
-          </Button>
-        </div>
+        ))
       ) : (
         !secondPending &&
         !field?.deletedReview &&
@@ -1368,13 +1378,17 @@ function Status({
                           <p className="muted small">{M.state.reentryCounts(e.reentry)}</p>
                         )}
                       </>
+                    ) : // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
+                    state === 'held' ? (
+                      retrain
                     ) : (
-                      // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
-                      state === 'held' ? retrain : (limit ?? evidenceSummary(e, person))
+                      (limit ?? evidenceSummary(e, person))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
-                        <strong className="hold-line miss">{M.state.fieldMisses(missed, inputs.data?.disputedMissCount ?? 0)}</strong>
+                        <strong className="hold-line miss">
+                          {M.state.fieldMisses(missed, inputs.data?.disputedMissCount ?? 0)}
+                        </strong>
                       </p>
                     )}
                     {unconfirmedMiss && (
@@ -1485,7 +1499,8 @@ function Inputs({
             const interrupted = isInterruptedWatch(r);
             const markers = markerWait(r);
             const silent =
-              r.state === 'running' && !!sources?.find((source) => source.id === r.id)?.inputStopped;
+              r.state === 'running' &&
+              !!sources?.find((source) => source.id === r.id)?.inputStopped;
             const label = `${M.inputs.watch} · ${r.watch?.folder ?? formatRunName(r.createdAt, r.id)}`;
             return (
               <li key={r.id}>

@@ -36,12 +36,20 @@ export function useSecondQueue(project: Project) {
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', id] }),
   });
   const items = enabled && query.isFetchedAfterMount && query.isSuccess ? query.data.items : [];
-  return {
-    enabled,
-    query,
-    open,
-    first: nextCheck(items, ''),
-    total: checkCount(items),
-    trialCount: checkCount(items.filter((item) => item.trial)),
-  };
+  // 오늘과 같이 나눈다: 기다리는 합격의 확인과 불합격의 확인은 서로 다른 목록이며, 연 화면의 남은 수도 그 목록의 수다.
+  const lists = [false, true].flatMap((rejects) => {
+    const own = items.filter((item) => (item.confirmsReject === true) === rejects);
+    const first = nextCheck(own, '');
+    return first
+      ? [
+          {
+            rejects,
+            first,
+            total: checkCount(own),
+            trialCount: checkCount(own.filter((item) => item.trial)),
+          },
+        ]
+      : [];
+  });
+  return { enabled, query, open, lists };
 }

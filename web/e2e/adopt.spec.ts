@@ -96,7 +96,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     // 모델이 불량으로 본 사진의 합격은 한 번 더 눌러야 기록된다 (불합격은 한 번)
     await confirmKey(page, 'p');
     await expect(review.locator('.decide-armed')).toContainText(
-      '모델 판단과 다르게 합격으로 확정합니다',
+      '모델 판단과 다르므로 양품이 확실할 때만',
     );
     await expect(review.locator('.review-opinion')).toContainText('불량');
     // 확정한 사용자가 목록에 남고, 확정한 사진을 열면 되돌릴 수 있다
@@ -224,7 +224,7 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     await expect(page.getByText(/다른 의견으로 기록했습니다/).first()).toBeVisible();
     // 다른 사람의 불합격은 효력이 남아 있고, 담당자가 남길 판정과 사유를 적어야 정리된다.
     const settle = review.getByRole('form', { name: '이견 정리' });
-    await expect(settle).toContainText('불합격 판정에 다른 의견이 기록되어 있습니다.');
+    await expect(settle).toContainText('먼저 기록한 의견은 불합격');
     const submit = settle.getByRole('button', { name: '이견 정리 기록' });
     await expect(submit).toBeDisabled();
     // 양품으로 정리해도 불량 의견이 남아 있으면 합격이 아니다. 저장된 상태를 말하고, 같은 정리를 다시 묻지 않는다.
@@ -277,17 +277,23 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     await page.getByRole('link', { name: '모델 목록과 비교' }).click();
     const table = page.getByRole('table', { name: '완료한 모델' });
     await expect(table.getByText('후보', { exact: true })).toHaveCount(2);
-    await expect(
-      table.getByText(/검증 7장: 놓친 불량 \d+장 · 과검출 \d+장 · 재검 \d+장/).first(),
-    ).toBeVisible();
-    await expect(table.getByText(/시험 40장: 놓친 불량 1장/).first()).toBeVisible();
+    await expect(table.getByText(/^(검증|시험) 사진 \d+장으로 평가$/).first()).toBeVisible();
+    // 놓친 불량, 과검출, 재검은 분모와 함께 숫자 칸에 있다
+    await expect(table.locator('tr.in-use, tbody tr').first().locator('td.num')).toHaveText([
+      /^\d+ \/ \d+장$/,
+      /^\d+ \/ \d+장$/,
+      /^\d+ \/ \d+장$/,
+    ]);
     // 가장 최근 학습은 후보가 아니라 직접 학습한 모델이다
     await expect(table.getByText('최근 학습')).toHaveCount(1);
     await expect(table.locator('tr', { hasText: '최근 학습' })).not.toContainText('후보');
     // 후보 숨기기
     const hide = page.getByRole('checkbox', { name: '다른 후보 숨기기', exact: true });
     await expect(hide).toHaveAccessibleDescription(/운영 모델과 자동 학습에서 선택한 모델/);
-    const made = table.locator('td.model-created').first();
+    const made = table
+      .locator('.model-stamp, .model-fact')
+      .filter({ hasText: /^\d{4}-/ })
+      .first();
     await expect(made).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d$/);
     expect(
       await made.evaluate((el) => {
@@ -315,7 +321,7 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     // 삭제 단추 아래에 '삭제를 제공하지 않는다'는 모순된 문장이 없다
     await expect(page.getByText(/모델 삭제는 제공하지 않습니다/)).toHaveCount(0);
     // 기록된 설정(목록에 들어 있다)과 이름·메모
-    await page.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+    await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
     await expect(page.getByText('기록된 학습 설정')).toBeVisible();
     await page.getByLabel('이름', { exact: true }).fill('라인 2 시험 모델');
     await page.getByLabel('메모').fill('조명을 바꾼 뒤 학습');
@@ -448,7 +454,7 @@ test.describe('실험용 패치 모델', () => {
     await expect(page.getByLabel('최대 회차')).toHaveAttribute('placeholder', '36');
     await page.getByRole('button', { name: '이 설정으로 학습' }).click();
     await expect(page).toHaveURL(/\/result\/model\//, { timeout: 30_000 });
-    const line = page.locator('.result-model-line');
+    const line = page.locator('.result-title');
     await expect(line).toContainText('운영 모델이 아닙니다');
     await expect(page.getByRole('table', { name: '실험용 모델이 판정한 사진' })).toBeVisible();
     await expect(page.locator('#patchdrop')).toHaveCount(0);
@@ -465,7 +471,7 @@ test.describe('실험용 패치 모델', () => {
     page,
   }) => {
     await trainPatch(page);
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('실험용 모델의 결과입니다');
+    await expect(page.locator('.verdict-hero')).toContainText('실험용 모델의 결과입니다');
     await expect(
       page.getByText(/자동 출하나 무인 합격 판정의 근거를 얻지 못했습니다/).first(),
     ).toBeVisible();

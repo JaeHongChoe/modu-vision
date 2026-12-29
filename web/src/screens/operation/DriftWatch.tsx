@@ -28,7 +28,13 @@ import { helpPath } from '../help/manual';
 import { ReadFailure } from '../StorageReadNotice';
 import { operatePath } from './paths';
 
-const TONE = { normal: 'ok', caution: 'warn', held: 'bad', incomplete: 'warn', out: 'warn' } as const;
+const TONE = {
+  normal: 'ok',
+  caution: 'warn',
+  held: 'bad',
+  incomplete: 'warn',
+  out: 'warn',
+} as const;
 
 /**
  * 운영 현황의 변화 감지: 상태 하나(정상 · 주의 · 자동 합격 보류), 무엇이 언제부터 몇 장에서 바뀌었는지,
@@ -250,20 +256,23 @@ function NextStep({
   }, [released, w.hold]);
   // 조치할 수 없는 사람에게는 따를 수 없는 지시를 하지 않는다.
   const actions = project.access?.actions;
-  const tell =
-    !!actions && !actions.includes('operate') && action !== 'wait' && action !== 'none';
+  const tell = !!actions && !actions.includes('operate') && action !== 'wait' && action !== 'none';
   const text = tell ? M.next.tell : M.next[action];
   const link = tell
     ? null
     : action === 'evidence'
       ? { to: operatePath(project.id, 'drift'), label: M.next.evidenceLink, external: false }
       : action === 'camera'
-      ? { to: helpPath('capture-guide'), label: M.next.cameraLink, external: true }
-      : action === 'collect'
-        ? { to: operatePath(project.id, 'model/field'), label: M.next.collectLink, external: false }
-        : action === 'retrain'
-          ? { to: `/p/${project.id}/train`, label: M.next.retrainLink, external: false }
-          : null;
+        ? { to: helpPath('capture-guide'), label: M.next.cameraLink, external: true }
+        : action === 'collect'
+          ? {
+              to: operatePath(project.id, 'model/field'),
+              label: M.next.collectLink,
+              external: false,
+            }
+          : action === 'retrain'
+            ? { to: `/p/${project.id}/train`, label: M.next.retrainLink, external: false }
+            : null;
   return (
     <div className="drift-next" aria-label={M.next.label} role="group">
       <p>

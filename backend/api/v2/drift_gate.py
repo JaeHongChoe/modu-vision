@@ -25,6 +25,8 @@ import time
 import uuid
 from contextlib import closing, contextmanager
 
+from . import record_wait
+
 logger = logging.getLogger(__name__)
 
 FILE = "drift-watch.sqlite"
@@ -92,7 +94,7 @@ def read(directory, db=None):
                                      isolation_level=None)) as own:
             own.execute("begin")   # one moment for all tables
             return read(directory, own)
-    if not db.execute("select 1 from sqlite_master where name='lost'").fetchone():
+    if not record_wait.first(db, "select 1 from sqlite_master where name='lost'").fetchone():
         return None
     look, lost = (next((dict(zip(COLUMNS[table], row)) for row in _rows(db, table)), None) for table in ("look", "lost"))
     if look and not (type(look["number"]) is int and type(look["at"]) in (int, float) and type(look["seq"]) is int):

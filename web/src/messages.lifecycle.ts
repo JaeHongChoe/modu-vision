@@ -166,6 +166,9 @@ export const lifecycle = {
   // 디스크
   disk: {
     title: '저장 공간',
+    parts: '저장 공간의 구분',
+    capacityPart: '용량과 보관',
+    backupPart: '백업',
     backupLabel: '백업',
     backup: (finished: string | null, schedule: 'active' | 'inactive' | 'unknown') =>
       `${finished ? `마지막 완료 ${finished}` : '기록 없음'} · ${
@@ -175,7 +178,6 @@ export const lifecycle = {
           unknown: '예약 상태 확인 불가',
         }[schedule]
       }`,
-    lead: '표는 제품에서 관리하는 파일의 크기입니다. 같은 파일은 한 번만 셉니다. 막대는 다른 프로그램의 파일도 포함한 저장 장치 전체의 사용률입니다.',
     volume: (pct: string) => `저장 볼륨 사용률 ${pct}`,
     volumeUnknown: '저장 볼륨의 사용률을 확인할 수 없습니다. 서버의 디스크 상태를 확인하십시오.',
     allProjects: '전체 프로젝트와 공용 캐시',

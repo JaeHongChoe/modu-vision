@@ -12,18 +12,24 @@
   max-width: 100%;
   font-size: var(--fs-ui);
 }
-.has-board .drop.compact {
-  padding: var(--s-2) var(--s-4);
-}
 .has-board .title-row .eyebrow {
   margin-bottom: 0;
 }
-.board-summary {
+.drop.compact.board-summary {
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-1) var(--s-3);
+}
+.board-summary > .summary {
+  flex: 1;
+}
+.normalbox.answered {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-2) var(--s-4);
-  justify-content: space-between;
+  gap: var(--s-2);
+}
+.normalbox.answered > .select {
+  flex: 1;
 }
 .board-summary label {
   display: inline-flex;
@@ -432,7 +438,6 @@
 }
 .selbar .loading-bar {
   width: 160px;
-  background: color-mix(in srgb, var(--bg) 25%, transparent);
 }
 
 .thumb.more {
@@ -529,13 +534,14 @@
   font-weight: 600;
 }
 .selbar {
+  border: 1px solid var(--line-strong);
   position: fixed;
   left: 50%;
   bottom: 20px;
   transform: translateX(-50%);
   z-index: 25;
-  background: var(--text);
-  color: var(--bg);
+  background: var(--surface);
+  color: var(--text);
   border-radius: var(--r);
   padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4);
   display: flex;
@@ -547,19 +553,11 @@
 }
 .selbar .selbar-hint {
   font-size: var(--fs-sm);
-  color: color-mix(in srgb, var(--bg) 75%, transparent);
-}
-.selbar .btn {
-  background: transparent;
-  color: var(--bg);
-  border-color: color-mix(in srgb, var(--bg) 35%, transparent);
-}
-.selbar .btn:hover {
-  background: color-mix(in srgb, var(--bg) 12%, transparent);
+  color: var(--text-2);
 }
 .selbar .btn.to {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--accent-soft);
+  color: var(--accent);
   border-color: var(--accent);
 }
 .footbar > .btn:last-child {
@@ -746,6 +744,9 @@
   display: flex;
   gap: var(--s-2);
   flex-wrap: wrap;
+}
+.chips + .det-classes {
+  margin-top: var(--s-2);
 }
 .det-classes input {
   width: 100%;

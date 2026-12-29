@@ -35,8 +35,6 @@ test.beforeEach(async ({ context }) => {
 
 test('보고서 첫 쪽: 모델 결과', async ({ page, context }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const cover = await openCover(context, page.locator('.report-box').first());
   await cover.screenshot({ path: join(OUT, 'report-cover.png') });

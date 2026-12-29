@@ -59,7 +59,7 @@ for (const size of [
 
     test('확대한 채 일부만 본 합격은 한 번 더 묻고, 맞춤에서는 묻지 않는다', async ({ page }) => {
       await openReview(page);
-      await expect(page.locator('.sight-note, .sight-mark')).toHaveCount(0);
+      await expect(page.locator('.sight-note')).toHaveCount(0);
       await toModelGood(page);
       const first = await number(page).innerText();
       await enlarge(page);
@@ -295,17 +295,25 @@ test('사진의 한쪽이 가려졌다 드러난 바로 뒤의 합격은 받지 
   await expect(page.locator('.review-last')).toContainText(`${no} · 합격으로 확정`);
 });
 
-test('911×412: 여는 안내는 옆 칸에서 다 보이고, 닫아도 사진과 확정 단추가 움직이지 않는다', async ({
+test('크기 안내는 도구 막대 안에 있고 창을 바꾸면 다시 셈한다: 사진과 확정 단추는 움직이지 않는다', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 911, height: 412 });
-  // 가짜 어댑터는 13번째 사진을 처리하지 못하고, 그 사진이 맨 앞에 온다. 합격할 수 없는 그 사진에서는 마감 양식이 옆 칸을
-  // 써서 안내의 첫 줄만 보이므로 여기서는 판정할 수 있는 사진만 둔다.
+  // 합격할 수 없는 사진에서는 마감 양식이 옆 칸을 쓰므로 판정할 수 있는 사진만 둔다.
   await openReview(page, 12);
-  await expect(page.locator('.review .decide-btn.pass')).toBeVisible();
-  const note = page.locator('.review-side .sight-note');
+  const note = page.locator('.zs-toolbar .sight-note');
+  const said = async () =>
+    Number(/(\d+)/.exec(await note.locator('[role="status"]').innerText())?.[1]);
   await expect(note).toBeInViewport({ ratio: 0.98 });
-  await expect(page.locator('.sight-note')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '안내 닫기' })).toHaveCount(0);
+  const small = await said();
+  expect(small).toBeLessThan(95);
+  // 사진이 95% 이상으로 보이는 창에서는 말하지 않고, 되돌아오면 같은 수를 말한다
+  await page.setViewportSize({ width: 1920, height: 1200 });
+  await expect(note).toHaveCount(0);
+  await page.setViewportSize({ width: 911, height: 412 });
+  await expect(note).toHaveCount(1);
+  expect(await said()).toBe(small);
   const places = () =>
     Promise.all(
       ['.review-image', '.decide-btn.pass', '.decide-btn.fail'].map((part) =>
@@ -313,8 +321,8 @@ test('911×412: 여는 안내는 옆 칸에서 다 보이고, 닫아도 사진�
       ),
     );
   const before = await places();
-  await note.getByRole('button', { name: '안내 닫기' }).click();
-  await expect(note).toHaveCount(0);
+  await confirmKey(page, 'f');
+  await expect(page.locator('.review-last')).toContainText('불합격으로 확정');
   expect(await places()).toEqual(before);
 });
 
@@ -333,7 +341,7 @@ test('모델과 다른 합격을 일부만 보고 누르면 두 사유를 한 �
   await confirmKey(page, 'p');
   await expect(armed(page)).toHaveCount(1);
   await expect(armed(page)).toContainText(PART);
-  await expect(armed(page)).toContainText('모델 판단과 다르게 합격으로 확정합니다.');
+  await expect(armed(page)).toContainText('모델 판단과 다르므로 양품이 확실할 때만');
   expect((await armed(page).innerText()).match(/한 번 더 누르십시오/g)).toHaveLength(1);
   await confirmKey(page, 'Enter');
   await expect(page.locator('.review-last')).toContainText(`${no} · 합격으로 확정`);

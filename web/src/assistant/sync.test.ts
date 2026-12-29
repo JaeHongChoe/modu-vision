@@ -203,7 +203,7 @@ describe('invalidationsFor: 도우미가 바꾼 것을 화면이 다시 읽는�
   );
 
   it.each(['create_snapshot', 'delete_snapshot'])(
-    '%s 뒤 스냅샷 목록과 비교 결과를 다시 읽는다',
+    '%s 뒤 저장한 시점 목록과 비교 결과를 다시 읽는다',
     (tool) => {
       expect(keys([ok(tool, {})])).toContain(JSON.stringify(['organize', P]));
     },

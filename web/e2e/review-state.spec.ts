@@ -290,7 +290,12 @@ test('이전 판정 유지와 재검토 필요: 이유와 출처를 말하고, �
     page.getByText('영역 2 · 불량으로 확인함 · 이 검사에서 직접 정함', { exact: true }),
   ).toBeVisible();
   await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 불량 확인을 기록했습니다.');
-  await page.getByRole('button', { name: '영역 2 해제' }).click();
+  // 키로도 답한다 (S167 a): N은 다음 영역을 표시하고, 표시한 영역에만 U와 B가 듣는다.
+  await page.keyboard.press('n');
+  await expect(focus).toHaveAttribute('x', '114');
+  await page.keyboard.press('n');
+  await expect(focus).toHaveAttribute('x', '127');
+  await page.keyboard.press('u');
   await expect(page.getByText('영역 2 · 해제함')).toBeVisible();
   await expect(page.locator('.toast')).toContainText('No. 9 · 영역 2 해제를 기록했습니다.');
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();

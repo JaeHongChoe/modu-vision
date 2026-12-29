@@ -171,7 +171,7 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   await page.getByRole('button', { name: /다음: 학습/ }).click();
   await page.getByRole('button', { name: '학습 시작', exact: true }).click();
   await page.waitForURL(/\/result$/, { timeout: 20_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('시험 불량');
+  await expect(page.locator('.verdict-hero')).toContainText('시험 불량');
   await expect(
     page.getByRole('status').filter({ hasText: '모델 학습이 완료되었습니다.' }),
   ).toHaveCount(1);
@@ -255,12 +255,11 @@ test('결과: 놓친 불량이 먼저이고 자동 합격 보류를 알리며, �
   // 현장 적용: 이 장면의 모델은 검증 영역을 찾지 못해 제목이 검사하지 말라고 한다.
   // 그래서 폴더 검사는 두지 않고 다음 할 일 한 문장만 둔다. 모델 패키지는 운영 → 모델에 있다
   // (서버가 분할 좌표 모듈을 담은 패키지를 만든다).
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('하나도 찾지 못했습니다');
+  await expect(page.locator('.verdict-hero')).toContainText('하나도 찾지 못했습니다');
   const use = page.locator('.usebar');
-  await expect(use.getByRole('status').first()).toContainText('이 모델로 검사하지 마십시오');
+  await expect(use).toContainText('이 모델로 검사하지 마십시오');
   await expect(page.getByRole('button', { name: '폴더 검사 시작' })).toHaveCount(0);
-  await use.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await expect(page.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
   await expect(page.getByText(/패키지 내보내기는 아직 제공하지 않습니다/)).toHaveCount(0);
   await page

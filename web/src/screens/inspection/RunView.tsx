@@ -52,11 +52,12 @@ import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { SecondCheckNotice } from './SecondCheckNotice';
+import { CheckRejects } from './ReviewNext';
+import { reviewNext as RN } from '../../messages.reviewnext';
 import { evidencePath, isHeld } from '../result/PassEvidence';
 import { ReportButton } from '../result/ReportButton';
 import { Fold } from '../../components/Fold';
 import { limited as L2 } from '../../messages.access';
-
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
@@ -70,6 +71,7 @@ import {
   unsupportedPhoto,
   reviewListLabel,
   runSource,
+  sameVerdict,
   suspicionLevel,
   markerWait,
   waitsToStore,
@@ -233,8 +235,10 @@ function Run({
     run.watch && (headline === 'aborted' || headline === 'abortedAttention')
       ? unadmittedCount(run)
       : 0;
-  const lead =
-    queued > 0
+  const same = sameVerdict(run);
+  const lead = same
+    ? RN.allSameLead(run.total)
+    : queued > 0
       ? SR.queued(queued, open, run.reviewCount)
       : headline === 'attention'
         ? run.secondChecks
@@ -295,49 +299,53 @@ function Run({
   return (
     <section className="screen inspection">
       <div className="run-top">
-      <PageHead
-        back={{ onClick: onBack, label: M.backToRuns }}
-        above={`${M.eyebrow(project.name)} · ${formatRunName(run.createdAt, run.id)} · ${RS.runIdTitle(formatShortId(run.id))}`}
-        title={M.runTitle[waiting ? 'waiting' : headline]}
-      >
-        <p className="small muted">{runSource(run)}</p>
-        <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
-        <WatchHistory projectId={project.id} run={run} />
-        {waits ? (
-          <div className="field-hint">
-            <WaitingNotice waits={waits} />
-          </div>
-        ) : failedIntake ? (
-          <div className="stack">
-            <p className="warn field-hint" role="alert">
-              {M.folderFailed} {run.stopReason || M.folderCheck}
-            </p>
-            <div>
-              <Button variant="primary" onClick={onBack}>
-                {M.nextInspection}
-              </Button>
+        <PageHead
+          back={{ onClick: onBack, label: M.backToRuns }}
+          above={`${M.eyebrow(project.name)} · ${formatRunName(run.createdAt, run.id)} · ${RS.runIdTitle(formatShortId(run.id))}`}
+          title={same ? RN.allSame[same] : M.runTitle[waiting ? 'waiting' : headline]}
+        >
+          <p className="small muted">{runSource(run)}</p>
+          <AppliedRegion
+            task={project.task}
+            region={run.appliedRegion}
+            watch={Boolean(run.watch)}
+          />
+          <WatchHistory projectId={project.id} run={run} />
+          {waits ? (
+            <div className="field-hint">
+              <WaitingNotice waits={waits} />
             </div>
-          </div>
-        ) : interrupted ? (
-          <p className="lead run-lead-kept warn-text" role="alert">
-            {run.stopReason} {manage ? L.live.interruptedAction : L.live.interruptedAsk}
-          </p>
-        ) : headline === 'failed' ? (
-          <p className="warn field-hint" role="alert">
-            {run.mode === 'sorting' ? SR.failedSorting : lead}
-          </p>
-        ) : (
-          <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
-            {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
-          </p>
-        )}
-        {run.trial && (
-          <p className="small">
-            <Pill tone="warn">{O.trial.tag}</Pill>{' '}
-            {run.mode === 'sorting' ? O.trial.output : O.trial.note}
-          </p>
-        )}
-      </PageHead>
+          ) : failedIntake ? (
+            <div className="stack">
+              <p className="warn field-hint" role="alert">
+                {M.folderFailed} {run.stopReason || M.folderCheck}
+              </p>
+              <div>
+                <Button variant="primary" onClick={onBack}>
+                  {M.nextInspection}
+                </Button>
+              </div>
+            </div>
+          ) : interrupted ? (
+            <p className="lead run-lead-kept warn-text" role="alert">
+              {run.stopReason} {manage ? L.live.interruptedAction : L.live.interruptedAsk}
+            </p>
+          ) : headline === 'failed' ? (
+            <p className="warn field-hint" role="alert">
+              {run.mode === 'sorting' ? SR.failedSorting : lead}
+            </p>
+          ) : (
+            <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
+              {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
+            </p>
+          )}
+          {run.trial && (
+            <p className="small">
+              <Pill tone="warn">{O.trial.tag}</Pill>{' '}
+              {run.mode === 'sorting' ? O.trial.output : O.trial.note}
+            </p>
+          )}
+        </PageHead>
         {!failedIntake && !receiving && pendingStart && (
           <StartAction
             watching={watching}
@@ -428,6 +436,7 @@ function Run({
           {headline !== 'heldPass' && heldPassCount(run) > 0 && (
             <p className="small">{M.heldPass(heldPassCount(run))}</p>
           )}
+          {same === 'NG' && <CheckRejects projectId={project.id} run={run} />}
           <UnsavedNotice open={setReview} />
           {pendingStart && list.pendingError && !list.includesPending && (
             <ErrorBlock
@@ -540,9 +549,12 @@ function Run({
             !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
               <HeldPart project={project} run={run} />
             )}
-          {run.mode !== 'sorting' && switches > 0 && run.reviewCount > 0 && !!run.heldGoodReviewCount && (
-            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
-          )}
+          {run.mode !== 'sorting' &&
+            switches > 0 &&
+            run.reviewCount > 0 &&
+            !!run.heldGoodReviewCount && (
+              <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
+            )}
           <RunRejectNotice run={run} />
           <Results
             projectId={project.id}
@@ -1140,7 +1152,7 @@ function Row({
           ) : pendingRow ? (
             <b>{decisionStatus(row, null, sorting)}</b>
           ) : (
-            decisionStatus(row, person(row.reviewer), sorting)
+            decisionStatus(row, person(row.reviewer), sorting, person(row.secondReviewer) || null)
           )}
           {decided !== null && machineWord && machineWord !== word ? (
             <span className="muted">
@@ -1251,19 +1263,21 @@ function RunFiles({ project, run }: { project: Project; run: InspectionRun }) {
         target={{ kind: 'inspection', runId: run.id }}
         trial={!!run.trial}
         sorting={run.mode === 'sorting'}
+        beside={
+          <a
+            className="btn sm"
+            href={urls.csv}
+            download={csvName}
+            aria-busy={csv.isPending}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!csv.isPending) csv.mutate();
+            }}
+          >
+            {csv.isPending ? M.csvReceiving : M.csv}
+          </a>
+        }
       />
-      <a
-        className="btn"
-        href={urls.csv}
-        download={csvName}
-        aria-busy={csv.isPending}
-        onClick={(event) => {
-          event.preventDefault();
-          if (!csv.isPending) csv.mutate();
-        }}
-      >
-        {csv.isPending ? M.csvReceiving : M.csv}
-      </a>
       {(active || empty) && (
         <span className="small muted">{active ? M.csvActive : M.csvEmpty}</span>
       )}

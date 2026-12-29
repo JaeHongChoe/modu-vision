@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countedScale } from './stageView';
-import { neededScale, percentText, sightAt, worse } from './neededScale';
+import { neededScale, percentText, sightAt } from './neededScale';
 
 /** 1366×768 화면의 사진 칸에 맞춘 5,000×4,000 사진의 배율 (브라우저 픽셀) */
 const FITTED = 0.12;
@@ -40,8 +40,11 @@ describe('가장 작은 불량에 필요한 배율', () => {
     expect(sightAt(100, FITTED)).toBeNull();
     expect(sightAt(3, 4)).toBeNull();
   });
-  it('크기를 모르면 줄어 보일 때만 말한다', () => {
+  it('크기를 모르면 95%보다 작게 줄어 보일 때만 말한다', () => {
     expect(sightAt(null, FITTED)).toBe('reduced');
+    expect(sightAt(null, 0.94)).toBe('reduced');
+    expect(sightAt(null, 0.95)).toBeNull();
+    expect(sightAt(null, 0.99)).toBeNull();
     expect(sightAt(null, 1)).toBeNull();
     expect(sightAt(null, 2)).toBeNull();
   });
@@ -58,13 +61,6 @@ describe('가장 작은 불량에 필요한 배율', () => {
   });
   it('브라우저를 50%로 보면 두 배로 확대해야 같은 배율이다', () => {
     expect(countedScale(8, 0.5)).toBe(neededScale(3));
-  });
-  it('같은 검토에서는 더 나쁠 때만 다시 말한다', () => {
-    expect(worse('hard', null)).toBe(true);
-    expect(worse('unseen', 'hard')).toBe(true);
-    expect(worse('hard', 'hard')).toBe(false);
-    expect(worse('hard', 'unseen')).toBe(false);
-    expect(worse(null, null)).toBe(false);
   });
   it('배율은 실제보다 크게 말하지 않는다', () => {
     expect(percentText(0.1299)).toBe('12%');

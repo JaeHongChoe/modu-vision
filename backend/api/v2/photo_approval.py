@@ -77,7 +77,7 @@ def snapshot(db):
     for row in db.execute(f"""SELECT {photo_tags.SNAPSHOT_COLUMNS}
                               FROM photos p LEFT JOIN photo_info i ON i.id=p.id ORDER BY p.id"""):
         digest.update(json.dumps(row).encode())
-    return Review((), {"스냅샷에 포함할 사진과 촬영 정보": (digest.hexdigest(),)})
+    return Review((), {"저장한 시점에 포함할 사진과 촬영 정보": (digest.hexdigest(),)})
 
 
 def undo(rows):

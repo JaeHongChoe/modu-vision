@@ -183,7 +183,7 @@ export function usePhotoSummary(
   });
 }
 
-/** 태그·촬영 정보·스냅샷을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
+/** 태그·촬영 정보·저장한 시점을 바꾸면 정리 질의를 모두 다시 읽는다 (사진·이름표 질의는 바뀌지 않는다). */
 function useRefresh(projectId: string) {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: organizeKeys.all(projectId) });

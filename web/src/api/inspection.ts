@@ -287,15 +287,24 @@ export interface InspectionRow extends AnomalyThresholds {
   decisionRevision: number;
   /** 두 사람의 판정이 갈려 바로 전 확정이 풀린 재검에만 해당합니다. */
   returnedForDisagreement?: boolean;
+  /** 읽는 사람의 합격이 판정이 아니라 다른 의견으로 기록되는 재검 사진 (다른 사람의 불합격이 남아 있다) */
+  passRecords?: 'disagreement' | null;
+  /** 이 사진의 의견이 갈린 것이 읽는 사람 본인의 의견 때문이다. 다른 사람에게는 알리지 않는다. */
+  differenceOwn?: boolean;
+  /** 두 사람이 확인한 합격에 동의한 사람 (담당자와 관리자에게만) */
+  secondReviewer?: string | null;
+  /** 이 합격의 사본이 합격 폴더가 아니라 이 폴더에 있다. 서버가 되돌리지 않으며 다시 합격으로 확정하면 옮긴다. */
+  copyFolder?: string | null;
   /**
    * 판정을 거두어 재검으로 되돌린 이유. 이어받은 판정의 원래 판정이 바뀌었거나 취소되었을 때, 같은 사진에
-   * 사람이 내린 판정이 서로 다를 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
+   * 사람이 내린 판정이 서로 다를 때, 이 사진에 사람들의 의견이 갈렸을 때, 앞선 검사의 판정이 아직 두 사람 확인을 기다릴 때(그 판정은 알리지 않는다),
    * 사람이 내린 판정을 되돌려 자동 판정으로 돌아가지 않을 때, 이전 버전의 판정 기록으로 되돌린 판정을 알 수
    * 없을 때, 검사 파일이 결정 기록보다 오래되었거나 두 기록이 서로 다를 때, 담당자가 양품으로 정리했지만 불량 의견이 남아 있을 때, 같은 사진을 불합격으로 판정한 검사가 삭제되었을 때, 판정 기록을 확인할 수 없을 때 온다. 그 밖의 재검토에는 없다.
    */
   returnedFor?:
     | 'source_decision_changed'
     | 'conflicting_decisions'
+    | 'opinions_differ'
     | 'source_decision_waiting'
     | 'carried_pass_ended'
     | 'decision_undone'
@@ -346,7 +355,7 @@ export interface InspectionRow extends AnomalyThresholds {
    */
   undoneToRecheck?: boolean | null;
   /**
-   * 사진이 기다리는 이견: 효력이 남아 있는 판정(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
+   * 사진이 기다리는 이견: 먼저 기록한 의견(disputedDecision)과 다른 사람의 의견(disputedOpinion, 다른
    * 사람의 확정을 되돌리려 해 기록된 이견이면 없다). 담당자가 이견 정리로 남길 판정과 사유를 기록한다.
    */
   disputedDecision?: string | null;

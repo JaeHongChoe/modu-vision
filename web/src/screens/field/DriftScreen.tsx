@@ -88,9 +88,7 @@ export function DriftScreen({ id }: { id: string }) {
       title={M.title}
     >
       <p className="lead">
-        {M.lead(
-          q.data?.since ? dayText(q.data.since, { month: 'long', day: 'numeric' }) : null,
-        )}{' '}
+        {M.lead(q.data?.since ? dayText(q.data.since, { month: 'long', day: 'numeric' }) : null)}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
           {TR.overview.open}
         </Link>
@@ -252,9 +250,7 @@ function Overview({
           <h2 id="drift-state" className="h3">
             {s.state === 'out' ? M.headline.out(s.outCount) : M.headline[s.state]}
           </h2>
-          {M.headlineNote[s.state] && (
-            <p className="small muted">{M.headlineNote[s.state]}</p>
-          )}
+          {M.headlineNote[s.state] && <p className="small muted">{M.headlineNote[s.state]}</p>}
         </div>
       </div>
       <MetricTable

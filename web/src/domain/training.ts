@@ -667,6 +667,36 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
   return errors + (parts.length > 0 ? `${head}: ${parts.join(' · ')}` : head);
 }
 
+/**
+ * 모델 목록 한 줄의 숫자. 서버가 준 한 묶음의 평가만 쓰고 섞거나 더하지 않는다. 시험과 검증이 다 있으면 놓친 불량이
+ * 많은 쪽을 보인다. 분모는 서버의 판단(modelUse)이 같은 평가를 말할 때만 불량·양품 장수이고, 아니면 전체 장수다.
+ */
+export function listedFigures(item: ModelListItem) {
+  if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return null;
+  const { val, test } = item.metrics;
+  const again = item.currentEvaluation;
+  const split = again || (test?.missed ?? -1) >= (val?.missed ?? -1) ? 'test' : 'val';
+  const m = again?.metrics ?? (split === 'test' ? (test ?? val) : val);
+  if (!m || m.total == null) return null;
+  const use = item.modelUse;
+  const same =
+    !!use &&
+    use.missed === (m.missed ?? null) &&
+    use.good != null &&
+    use.defects != null &&
+    use.good + use.defects === m.total;
+  return {
+    split: again ? ('again' as const) : m === test ? ('test' as const) : ('val' as const),
+    total: m.total,
+    missed: m.missed ?? null,
+    missedOf: same ? use.defects : m.total,
+    falseRejects: m.falseRejects ?? null,
+    falseOf: same ? use.good : m.total,
+    review: m.review ?? (same ? use.review : null),
+  };
+}
+
 /** 카탈로그의 기본값을 칸에 보일 문장으로. 서버가 정하는 값(null)이나 없는 값은 null이다. */
 export function defaultText(key: string, value: DefaultValue | undefined): string | null {
   if (value === undefined || value === null) return null;

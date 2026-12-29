@@ -92,10 +92,7 @@ test('검사 삭제 확인은 남은 재검 장수를 말한다', async ({ page 
   const left = await page.locator('.run-counts > div').last().locator('b').innerText();
   await page.locator('details.run-fold > summary').last().click();
   await page.getByRole('button', { name: '보관', exact: true }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: '보관', exact: true })
-    .click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '보관', exact: true }).click();
   await page.getByRole('button', { name: '검사 삭제' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(`남은 재검 ${left}장이 있습니다.`);
@@ -1573,7 +1570,7 @@ for (const role of ['manager', 'inspector'] as const)
       await expect(done).toHaveCount(0);
       await reject.click();
     }
-    await expect(done).toContainText('불합격 사진을 모두 확인했습니다');
+    await expect(done).toContainText('5장 확인을 마쳤습니다(합격 0 · 불합격 5)');
     await expect(page.locator('.review-remaining')).toHaveText('남은 사진 없음');
     await expect(link).toHaveCount(0);
     await expect(done).not.toHaveClass(/waiting/);

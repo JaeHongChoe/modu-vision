@@ -41,7 +41,7 @@ it('양품 확인 비율은 정수로 바꿀 수 있고 기존 정밀도는 다�
   }
 });
 
-it('목표가 같아도 다른 판정 기준과 표본 기한, 두 사람 확인 비율이 달라진 경우를 감지한다', () => {
+it('목표가 같아도 다른 판정 기준과 표본 기한, 두 사람 확인 설정이 달라진 경우를 감지한다', () => {
   expect(changedSinceEdit(saved, { ...saved })).toBe(false);
   expect(changedSinceEdit(saved, { ...saved, revision: 'v2' })).toBe(true);
   expect(changedSinceEdit(saved, { ...saved, second: 20 })).toBe(true);

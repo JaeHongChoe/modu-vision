@@ -149,7 +149,7 @@ test('분할의 실험용 패치 모델은 사전 학습 파일을 썼더라도 
   await readiness.getByRole('button', { name: '학습으로 이동' }).click();
   await expect(page).toHaveURL(`/p/${id}/train`);
   await page.goto(`/p/${id}/operate/model`);
-  await main.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+  await main.getByRole('button', { name: '평가·설정 보기' }).first().click();
   const record = main.locator('.recorded').first();
   await expect(record).toContainText('승인 기록을 확인할 수 없습니다.');
   await expect(record).not.toContainText('승인된 사전 학습 파일로 시작해');

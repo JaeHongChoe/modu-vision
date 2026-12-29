@@ -82,8 +82,10 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   // 검사 목록: 번호를 눌러도 ‘열기’와 같은 검사가 열린다
   await page.goto(`/p/${id}/operate/inspect`);
   const listed = page.locator('.inspector-runs tbody tr');
-  await listed.getByRole('rowheader')
-    .getByRole('link', { name: `검사 번호 ${run.id.slice(0, 6)}` }).click();
+  await listed
+    .getByRole('rowheader')
+    .getByRole('link', { name: `검사 번호 ${run.id.slice(0, 6)}` })
+    .click();
   await expect(page).toHaveURL(new RegExp(`/operate/inspect/${run.id}$`));
   // 사진만 여는 창의 제목은 파일 이름이다
   await page.goto(`/p/${id}/operate/inspect/${run.id}`);
@@ -105,7 +107,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   const table = page.getByRole('table', { name: '완료한 모델' });
   await expect(table).toBeVisible();
   const rows = table.locator('tbody tr');
-  await rows.nth(1).getByRole('button', { name: '기록된 설정 보기' }).click();
+  await rows.nth(1).getByRole('button', { name: '평가·설정 보기' }).click();
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toContainText(
     '번호 ' + older.replace(/^job_/, '').slice(0, 6),
@@ -178,10 +180,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   await shot(page, 'lifecycle-2-report');
   await expect(card.getByRole('button', { name: '검사 삭제' })).toHaveCount(0);
   await card.getByRole('button', { name: '보관', exact: true }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: '보관', exact: true })
-    .click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '보관', exact: true }).click();
   await expect(card.getByText(/에 보관했습니다/)).toBeVisible();
   expect(
     (await api<{ archivedAt: string | null }>(`/projects/${id}/inspections/${run.id}/archive`))
@@ -193,7 +192,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   await page
     .locator('.model-table tbody tr')
     .nth(1)
-    .getByRole('button', { name: '기록된 설정 보기' })
+    .getByRole('button', { name: '평가·설정 보기' })
     .click();
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click();
   await expect(page.getByRole('alertdialog')).toContainText(
@@ -298,9 +297,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
   }>(`/projects/${id}/inspections?archive=deleted`);
   const waited = deleted.items.find((r) => r.id === run.id)!.reviewCount;
   expect(waited).toBeGreaterThan(0);
-  await expect(runs.filter({ hasText: run.id.slice(0, 6) })).toHaveCount(
-    0,
-  );
+  await expect(runs.filter({ hasText: run.id.slice(0, 6) })).toHaveCount(0);
   await page
     .getByRole('radiogroup', { name: '검사 기록 보기' })
     .getByText('삭제 기록', { exact: true })
@@ -343,14 +340,12 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
 
   // 모델 보고서
   await page.goto(`/p/${id}/result`);
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   await expect(page.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
 
   // 남은 모델까지 삭제한 뒤에는 평가 기록만 남고 검사를 시작하거나 지정할 수 없다.
   await page.goto(`/p/${id}/operate/model`);
-  await rows.first().getByRole('button', { name: '기록된 설정 보기' }).click();
+  await rows.first().getByRole('button', { name: '평가·설정 보기' }).click();
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click();
   const lastNumber = newer.replace(/^job_/, '').slice(0, 6);
   await expect(page.getByRole('alertdialog')).toContainText('번호 ' + lastNumber);

@@ -139,6 +139,32 @@ export function useFieldNotice(projectId: string): FieldNotice | null {
   return item ? fieldNotice(item.latestFieldNotice) : null;
 }
 
+/**
+ * 마지막으로 검사한 프로젝트. 프로젝트를 고르지 않고 연 화면이 이 프로젝트로 시작한다.
+ * 요약을 읽는 동안은 undefined, 검사가 없거나 읽지 못하면 null이다.
+ */
+export function useLastInspected(wanted: boolean): string | null | undefined {
+  const site = useApi().site;
+  const summary = useQuery({
+    queryKey: ['home'],
+    queryFn: ({ signal }) => site!.getHome!(signal),
+    enabled: wanted && Boolean(site?.getHome),
+  });
+  if (!site?.getHome || summary.isError) return null;
+  return summary.data && lastInspected(summary.data.items);
+}
+
+export function lastInspected(
+  items: { projectId: string; latestRun: { createdAt: string | null } | null }[],
+) {
+  let last: { id: string; at: number } | null = null;
+  for (const { projectId, latestRun } of items) {
+    const at = Date.parse(latestRun?.createdAt ?? '');
+    if (at > (last?.at ?? -Infinity)) last = { id: projectId, at };
+  }
+  return last?.id ?? null;
+}
+
 export function summaryProjectCount(current: {
   items: { projectId: string }[];
   uncounted?: { projectId: string }[];

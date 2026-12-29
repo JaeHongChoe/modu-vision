@@ -442,6 +442,7 @@ class InspectionFallback(BaseModel):
 
 
 class OperationsStatus(BaseModel):
+    backgroundFailures: list[unstarted.BackgroundFailure] = Field(default_factory=list)
     trainingHold: Literal["normal_label_changed", "no_field_gate"] | None = None
     inspectionFallback: InspectionFallback | None = None
     dailyRejections: str | None = None
@@ -713,6 +714,7 @@ def _copies_of_stopped(project):
 def operations_status(project_id: str, request: Request) -> OperationsStatus:
     if stopped := getattr(request.state, "project_stopped", None):
         return OperationsStatus(activeModelId=None, watches=[], lineKeys=[], stopped=stopped,
+                                backgroundFailures=unstarted.background_failures(request.state.scoped_project) if stopped.projectId else [],
                                 passCopyIssues=_copies_of_stopped(request.state.scoped_project) if stopped.projectId else None)
     project = routes._project(request)
     state = catalog_state(project)
@@ -754,6 +756,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                                       message=reset["reason"], passedEarlier=reset.get("passedEarlier", 0))
     result["omittedInspectionCount"] = unstarted.omitted_count(project)
     result["waitingInspections"] = unstarted.waiting(project)
+    result["backgroundFailures"] = unstarted.background_failures(project)
     from . import access
     if access.has_accounts(request):
         from .lifecycle import backup_timer_enabled
@@ -815,7 +818,8 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
                 result["heldNotices"] = dict(count=held, reason=decision_records.NOTICE_UNREADABLE,
                                              message=decision_records.NOTICES_HELD)
             result["unreadNotices"] = unread_notices.listed(db)
-            result["restoredPasses"] = restored_passes.listed(db)
+            targets = {}
+            result["restoredPasses"] = restored_passes.listed(db, targets)
             if alert_retries.webhook_enabled(db):
                 result["retryingAlerts"] = alert_retries.pending(db, mail=False)
             elif decision_records.held_after_restore(db):
@@ -823,6 +827,7 @@ def operations_status(project_id: str, request: Request) -> OperationsStatus:
             else:
                 result["heldAlerts"] = alert_retries.held(db)
                 result["webhookBlocked"] = bool(result["failedAlerts"] or result["heldAlerts"])
+        restored_passes.link_photos(project, state.get("archivedInspections", {}), targets)
     if unread or unstarted.unreadable_inspections(project):
         result["stopped"] = unstarted.notice(project, unstarted.INSPECTIONS, getattr(request.state, "team_actor", None), unread)
     return result

@@ -22,6 +22,7 @@ for (const width of [1366, 1920]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
       await page.goto('/p/recent-screw/result?fake=fast');
+      await page.locator('[data-testid="threshold-fold"] > summary').click();
       await expect(card(page)).toBeVisible();
       await expect(
         card(page).getByRole('heading', { name: '판정 기준과 점수 분포' }),
@@ -103,6 +104,7 @@ for (const width of [1366, 1920]) {
 
 test('100%에 저장한 기준 표시가 그림 오른쪽 밖으로 나가지 않는다', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const range = card(page).getByRole('slider', { name: '판정 기준' });
   await range.press('End');
   await expect(card(page).getByTestId('tp-value')).toHaveText('100%');
@@ -132,6 +134,7 @@ test('그림은 키보드로 칸을 옮겨 사진을 열고, 표와 혼동 행�
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   const chart = card(page).getByRole('group', { name: /점수 분포/ });
   await chart.focus();
   await expect(card(page).locator('.sh-tip')).toBeVisible();
@@ -179,6 +182,7 @@ test('학습 때 판정 기준을 정하지 못한 모델은 미리 보기만 �
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=training-cutoff');
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
   await expect(card(page)).toBeVisible();
   await expect(card(page).getByTestId('tp-block')).toContainText(
     '학습할 때 판정 기준을 정하지 못해 합격 후보를 모두 재검으로 보냅니다',
@@ -195,6 +199,7 @@ test('위치 검출: 박스 없음 칸이 있고 판정 기준을 내리는 쪽�
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width: 1366, height: 1000 });
     await page.goto('/p/recent-bracket/result?fake=fast');
+    await page.locator('[data-testid="threshold-fold"] > summary').click();
     await expect(card(page)).toBeVisible();
     await expect(card(page)).toContainText('검출 모델은 박스의 확신도가 판정 기준 이상이면 불합격');
     await expect(card(page)).toContainText(

@@ -40,7 +40,7 @@ test('결과를 여는 중 지정이 바뀌면 다른 모델의 수치와 단일
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const designate = (model: string) =>
     api(`${base}/models/${model}/active`, { reason: folder }, 'PUT');
-  const title = page.locator('.result-model-line');
+  const title = page.locator('.result-title');
   const short = (model: string) => model.replace(/^job_/, '').slice(0, 6);
   const select = async () => {
     const picker = page.waitForEvent('filechooser');
@@ -77,8 +77,6 @@ test('결과를 여는 중 지정이 바뀌면 다른 모델의 수치와 단일
     await expect(title).toContainText('번호 ' + short(second));
     await expect.poll(() => charts.length).toBeGreaterThan(0);
     expect(new Set(charts)).toEqual(new Set([`/api/v2${base}/models/${second}/evaluation-charts`]));
-    await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-    await page.locator('details.other-actions > summary').click();
     const card = page.locator('.report-box').first();
     await card.getByRole('button', { name: '모델 결과 보고서' }).click();
     await expect(card.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });

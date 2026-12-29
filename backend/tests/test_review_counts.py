@@ -53,10 +53,20 @@ def test_trends_use_the_same_rates():
     assert (shown["yieldRate"], shown["reviewRate"]) == (out["yieldRate"], out["reviewRate"])
 
 
-def test_there_is_no_yield_while_a_pass_candidate_waits():
-    shown = operation_trends.counts({"total": 5, "fail": 2, "pending": 3, "routed": 3, "held_open": 2})
-    assert (shown["candidates"], shown["yieldRate"], shown["reviewRate"]) == (2, None, 3 / 5)
-    assert operation_trends.counts({"total": 5, "fail": 2, "pending": 3, "routed": 3})["yieldRate"] == 0
+def test_the_yield_is_the_range_that_waiting_pass_candidates_leave_open():
+    def shown(passed, failed, candidates, others=0):
+        out = operation_trends.counts({"total": passed + failed + candidates + others, "pass": passed, "fail": failed,
+                                       "pending": candidates + others, "routed": candidates + others, "held_open": candidates})
+        assert out["candidates"] == candidates
+        return out["yieldRate"], out["yieldHigh"]
+
+    # One waiting photo among 10,000 does not take the yield of a month away.
+    assert shown(9_700, 299, 1) == (.97, .9701)
+    assert shown(90, 5, 5) == (.9, .95)          # five points: the widest range that is told
+    assert shown(90, 4, 6) == (None, None)
+    assert shown(0, 0, 3) == shown(0, 2, 2, 1) == (None, None)
+    # A waiting photo that nobody saw as good is not in the range.
+    assert shown(0, 2, 0, 3) == (0, 0) and shown(6, 11, 0, 1) == (6 / 17, 6 / 17)
 
 
 def test_the_forecast_and_the_opened_estimate_count_with_one_function():

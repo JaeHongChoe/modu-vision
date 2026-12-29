@@ -8,7 +8,7 @@ import { confirmKey } from './confirm';
 
 const armed = (page: Page) => page.locator('.review .decide-armed');
 const number = (page: Page) => page.locator('.review h2 .mono');
-const last = (page: Page) => page.locator('.review-last:not(.review-key-help)');
+const last = (page: Page) => page.locator('.review-last:not(.no-last)');
 
 async function openReview(page: Page, more = '') {
   await page.goto(`/p/recent-screw/operate/inspect?fake=fast${more}`);

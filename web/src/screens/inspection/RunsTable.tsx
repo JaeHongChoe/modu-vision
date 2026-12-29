@@ -84,12 +84,14 @@ export function RunsTable({
                   ) : r.archivedAt ? (
                     <Pill>{M.archivedTag}</Pill>
                   ) : null}
-                  <div className="small muted num">
+                  <div className="small muted">
                     {r.watch
                       ? watchHistory.processed(r.processed)
                       : M.runProgress(r.processed, r.total)}
                     {unprocessed > 0 && ` · ${M.unprocessed(unprocessed)}`}
-                    {r.deletedAt && r.reviewCount > 0 && ` · ${M.unconfirmedReviews(r.reviewCount)}`}
+                    {r.deletedAt &&
+                      r.reviewCount > 0 &&
+                      ` · ${M.unconfirmedReviews(r.reviewCount)}`}
                     {r.deletedAt
                       ? ` · ${M.deletedAt(formatDateTime(r.deletedAt) ?? '')}`
                       : r.archivedAt

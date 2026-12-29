@@ -66,7 +66,7 @@ test('운영 추이에서 기간을 바꾸다 조회가 끊겨도 검색어가 �
   await page.goto(path);
   await page.getByText('부품 번호·사진 이름 검색', { exact: true }).click();
   const input = page.getByRole('searchbox', { name: '검색어' });
-  const submit = page.getByRole('search').getByRole('button', { name: '검색', exact: true });
+  const submit = page.getByRole('search').getByRole('button', { name: '조회', exact: true });
   const phrase = '안쪽_홈%2';
   await input.fill(phrase);
 
@@ -385,7 +385,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     '검색 중에는 위 기간과 검색 조건에 맞는 기록을 최신순으로 최대 200건씩 내려받습니다. 검색을 해제하면 조회한 기간의 결정 기록 전체를 표와 같은 순서로 최대 1,000건씩 내려받습니다.',
   );
   await finder.getByRole('searchbox', { name: '검색어' }).fill('    ');
-  await expect(finder.getByRole('button', { name: '검색', exact: true })).toBeDisabled();
+  await expect(finder.getByRole('button', { name: '조회', exact: true })).toBeDisabled();
   await finder.getByRole('searchbox', { name: '검색어' }).fill(' 추이10 ');
   await finder.getByRole('searchbox').press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
@@ -430,7 +430,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   const search = page.getByRole('search');
   await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
   await search.getByLabel('찾을 곳').selectOption('name');
-  await search.getByRole('button', { name: '검색', exact: true }).click();
+  await search.getByRole('button', { name: '조회', exact: true }).click();
   const rows = page.locator('table.decision-table tbody tr');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('추이10.png');
@@ -880,9 +880,7 @@ test('확인 대기와 근거 누락을 놓친 불량 0건으로 보고하지 �
       await expect(card).toContainText('이전 재검 2장');
       await expect(card).not.toContainText(/동안 놓쳤을 불량이 없었습니다|놓쳤을 불량 0장/);
     }
-    const note = page
-      .locator('.trends-pair')
-      .getByText('확인 대기 사진을 확정하면 표시합니다.');
+    const note = page.locator('.trends-pair').getByText('확인 대기 사진을 확정하면 표시합니다.');
     const chart = page.getByRole('group', { name: /^확정분 수율\./ });
     await expect(chart).toBeVisible();
     const caution = page.getByTestId('yield-caution');

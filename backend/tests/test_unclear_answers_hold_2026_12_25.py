@@ -23,7 +23,6 @@ from backend.tests.test_earlier_records_2026_12_24 import FILES, PASS, REVIEW, c
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_record_recovery_2026_12_23 import damage_live, key as key_of, stored
 from backend.tests.test_crosscheck_join_recheck_4_2026_12_24 import write
-from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
 from backend.tests.test_settled_agreement_2026_12_23 import everything_answers, plant, says  # noqa: F401  (fixture)
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import percent, second_person
 
@@ -358,11 +357,13 @@ def in_the_work_list(plant, run):
 
 def test_a_row_that_only_sqlite_can_read_stops_no_list(plant):  # noqa: F811
     """A trailing comma, in the row of a photo with a second person's answer: the work list read the whole record as JSON and
-    failed for the project. The next start writes the row again from the inspection, where both people's words are whole."""
+    failed for the project. The photo is a re-check for whoever asks first; that starts the comparison, which writes the row
+    again from the inspection, where both people's words are whole."""
     run, good = two_answered(plant)
+    percent(plant.manager, plant.base, OFF)
     damage_live(plant.project, key_of(run))
-    answers_and_holds(plant, run, good)
-    _restart(plant.project, service=True)
+    first = plant.manager.get(run + "/photos").raise_for_status().json()["items"][0]
+    assert (first["decision"], first["handoutStop"]["code"]) == ("REVIEW", "record_behind")
     assert everything_answers(plant) == OFF
     assert [stories.seen(plant, one)[3:5] for one in (run, good)] == [(PASS, "OK")] * 2
 

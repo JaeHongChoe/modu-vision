@@ -141,7 +141,8 @@ export function DetectionEditor({
     say: toast,
   });
 
-  const requested = (useLocation().state as { photoId?: string } | null)?.photoId;
+  const opened = useLocation().state as { photoId?: string; assignment?: unknown } | null;
+  const requested = opened?.photoId;
   const [photoId, setPhotoId] = useState(
     () => requested ?? firstEditorPhoto(photos, (id) => Boolean(annotations[id]?.reviewed)),
   );
@@ -415,6 +416,7 @@ export function DetectionEditor({
   const draftHost = {
     projectId,
     task: 'detection' as const,
+    turned: usualShape(annotations) === 'rotated',
     photo,
     size: pixelSize,
     classes,
@@ -1282,7 +1284,9 @@ export function DetectionEditor({
               {L.prev} <kbd aria-hidden="true">[</kbd>
             </Button>
             <span className="muted self-center nav-pos">
-              {lightbox.position(positionOf(dataset, cur), total)}
+              {opened?.assignment
+                ? lightbox.inData(lightbox.position(positionOf(dataset, cur), total))
+                : lightbox.position(positionOf(dataset, cur), total)}
             </span>
             <Button
               disabled={!travel.canStep(1, listIndex < list.length - 1)}
@@ -1312,9 +1316,12 @@ export function DetectionEditor({
                 likely={edits.likelyKind}
                 onPick={(from, to) => edits.replaceKind(photo.id, from, to)}
               />
-              {!assisting && !missingReview && !review.batch && <DraftShortcut state={drafts} />}
+              {!assisting && !missingReview && !review.batch && (
+                <DraftShortcut state={drafts} host={draftHost} />
+              )}
               <div className="det-side-classes">
                 <span className="flabel">{M.classPick}</span>
+                {chips}
                 {server && (
                   <DetectionClasses
                     projectId={projectId}
@@ -1334,7 +1341,6 @@ export function DetectionEditor({
                     onBusy={setManagingClasses}
                   />
                 )}
-                {chips}
               </div>
               {assisting ? (
                 <>
@@ -1380,7 +1386,7 @@ export function DetectionEditor({
                           <p className="small" role="status">
                             {E.draftsOnly}
                           </p>
-                          <DraftBar state={drafts} host={draftHost} />
+                          <DraftBar state={drafts} host={draftHost} decisions />
                         </>
                       )}
                     </>

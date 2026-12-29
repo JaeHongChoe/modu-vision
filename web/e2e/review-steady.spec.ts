@@ -53,15 +53,30 @@ test.describe('한 장씩 확인', () => {
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await startReview(page);
-    const keys = page.getByLabel('한 장씩 확인').getByText(/Z 방금 확정 되돌리기.*Esc 닫기/);
     await expect(
       page.locator('.review-opinion').getByText('100%여도 틀릴 수 있습니다.'),
     ).toBeInViewport({ ratio: 1 });
-    await expect(keys).toBeHidden();
-    const toggle = page.getByText('확인 단축키 보기');
-    await toggle.click();
-    await expect(keys).toBeVisible();
-    await toggle.click();
+    // 키는 단축키 창에만 있다: 옆 칸에 같은 말의 접기를 두지 않는다
+    await expect(page.getByText('확인 단축키 보기')).toHaveCount(0);
+    await page.keyboard.press('?');
+    const keys = page.getByRole('dialog');
+    await expect(keys).toContainText('합격으로 확정 (모델이 양품으로 본 사진은 한 번');
+    await expect(keys).toContainText('불합격으로 확정');
+    await expect(keys).toContainText('방금 확정한 것 되돌리기');
+    await page.keyboard.press('Escape');
+    // 사진이 창 높이의 60% 이상을 쓴다
+    const photo = (await page.locator('.review .zs-viewport').boundingBox())!;
+    expect(photo.height).toBeGreaterThanOrEqual(0.6 * 768);
+    // 순서와 보류는 한 줄이다
+    const notes = page.locator('.review-notes > *');
+    const tops = await notes.evaluateAll((all) =>
+      all.map((n) => {
+        const box = n.getBoundingClientRect();
+        return Math.round(box.top + box.height / 2);
+      }),
+    );
+    expect(tops.length).toBeGreaterThan(1);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(2);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
       .toBeLessThanOrEqual(1);
@@ -155,7 +170,10 @@ test.describe('한 장씩 확인', () => {
     const review = page.getByLabel('한 장씩 확인');
     const heading = review.getByRole('heading');
     const no = (await heading.innerText()).match(/No\. \d+/)?.[0] ?? '';
-    // 모델 판단과 재검으로 온 이유가 확정 단추 위에 있다
+    // 재검으로 온 이유는 파일 이름 바로 아래에, 모델 판단은 확정 단추 위에 있다
+    await expect(review.locator('.review-top > .name + .review-why')).toContainText(
+      '재검으로 온 이유',
+    );
     await expect(review.locator('.review-opinion')).toContainText('모델 판단');
     const left = await review.locator('.review-remaining').innerText();
     // 키를 누르고 있어 반복 입력이 와도 한 장만 확정한다
@@ -265,32 +283,26 @@ test.describe('검사 실행 화면', () => {
 });
 
 test.describe('결과 화면', () => {
-  test('자동 합격 보류면 권하는 일은 자동 합격 블록의 검사 결과 확인 하나이고, 나머지 작업은 한 접힘에 있다', async ({
+  test('놓친 불량이 있으면 채운 단추는 모델 개선 하나이고, 보고서는 제목 옆에, 나머지는 한 접힘에 있다', async ({
     page,
   }) => {
     await sampleResult(page);
     const bar = page.locator('.usebar');
-    await expect(bar.getByRole('status').first()).toContainText(/운영 모델|지정 전에 확인/);
-    await expect(bar.getByRole('status').first()).toContainText(/놓친 불량|운영 모델/);
-    await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-    // 화면 전체에 주 단추는 하나다
+    await expect(bar).toContainText('놓쳤습니다.');
+    // 지정 전이고 놓친 불량이 있으면 모델 개선이 지정보다 먼저 보인다. 화면 전체에 주 단추는 하나다
+    const row = bar.locator('.use-actions .row').getByRole('button');
+    await expect(row).toHaveText(['사진 추가 후 다시 학습', '운영 모델로 지정…', '폴더 검사 시작']);
+    await expect(row.first()).toHaveClass(/primary/);
     await expect(page.locator('#main .btn.primary')).toHaveCount(1);
     await expect(
-      page.getByRole('region', { name: '자동 합격' }).getByRole('link', { name: '검사 결과 확인' }),
-    ).toHaveClass(/primary/);
-    await expect(bar.getByRole('button', { name: '폴더 검사 시작' })).not.toHaveClass(/primary/);
-    // 지정 전이고 놓친 불량이 있으면 모델 개선이 지정보다 먼저 보인다. 주 단추는 여전히 위 블록 하나다
-    const row = bar.locator('.model-note > .row').getByRole('button');
-    await expect(row).toHaveText(['사진 추가 후 다시 학습', '운영 모델로 지정…']);
-    await expect(row.first()).not.toHaveClass(/primary/);
-    // 보고서·검사 영향 확인은 접힘 안. 모델 패키지는 운영 → 모델에 있다
-    const fold = bar.locator('details.other-actions');
-    await expect(fold).not.toHaveAttribute('open', '');
-    await expect(bar.getByRole('button', { name: '검사 영향 확인' })).toBeHidden();
-    await fold.locator('summary').click();
-    await expect(bar.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
-    await expect(bar.getByRole('button', { name: '검사 영향 확인' })).toBeVisible();
-    await expect(bar.getByRole('button', { name: /보고서/ }).first()).toBeVisible();
+      page.locator('.result-title').getByRole('button', { name: /보고서/ }),
+    ).toBeVisible();
+    // 검사 영향 확인은 접힘 안. 모델 패키지는 운영 → 모델에 있다
+    const impact = page.getByRole('button', { name: '검사 영향 확인' });
+    await expect(impact).toBeHidden();
+    await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+    await expect(impact).toBeVisible();
+    await expect(page.getByRole('button', { name: '모델 패키지' })).toHaveCount(0);
   });
 
   test('자동 합격이 열려 있고 놓친 불량이 없으면 주 단추는 폴더 검사 하나다', async ({ page }) => {

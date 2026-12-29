@@ -101,14 +101,14 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
           ).toBe(404);
       await page.goto('/');
       await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
-      await expect(page.getByRole('button', { name: /이름표 변경 확인/ })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /이름표 확인 요청/ })).toHaveCount(0);
       for (const photo of asked) expect(await label(photo)).toBe('불량');
     });
 
     const bar = second.locator('.claim-bar');
     const open = async () => {
       await second.goto('/');
-      const row = second.locator('.queue-row', { hasText: '이름표 변경 확인' });
+      const row = second.locator('.queue-row', { hasText: '이름표 확인 요청' });
       await expect(row).toContainText(name);
       await expect(row).toContainText('요청 이유');
       await row.scrollIntoViewIfNeeded();
@@ -144,7 +144,7 @@ test('이름표 확인 요청: 다른 사람이 확정해야 이름표가 바뀌
       await bar.getByLabel('의견').fill('가장자리에 긁힘이 있음');
       await keep.click();
       await expect(second.getByRole('heading', { name: '오늘' })).toBeVisible();
-      await expect(second.getByRole('button', { name: /이름표 변경 확인/ })).toHaveCount(0);
+      await expect(second.getByRole('button', { name: /이름표 확인 요청/ })).toHaveCount(0);
     });
     const list = (await send(page, project + '/label-requests?state=decided')).value;
     expect(list.totals).toMatchObject({ open: 0, confirmed: 1, kept: 1 });

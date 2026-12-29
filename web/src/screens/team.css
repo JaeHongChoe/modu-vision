@@ -328,6 +328,10 @@ main:has(.team-account) {
   min-width: 0;
   margin: 0;
 }
+/* 줄을 펼쳐도 다른 열이 움직이지 않는다 */
+.team-user-list .team-user-manage {
+  width: 50%;
+}
 .team-user-list .user-actions {
   margin: 0;
   padding: 0;

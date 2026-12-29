@@ -164,7 +164,7 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   };
   await expect(stopped).toContainText(why);
   await once(stopped);
-  await stopped.getByRole('button', { name: /상세 보기|수정 이력 보기/ }).click();
+  await stopped.getByRole('button', { name: /상세 보기|이력 보기/ }).click();
   await expect(page.getByRole('dialog')).toContainText(why);
   await expect(page.getByRole('dialog')).toContainText('현재 결과 · 재검');
   await once(page.getByRole('dialog'));
@@ -175,15 +175,15 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await details.click();
   const result = page.getByRole('dialog', { name: '판정 상세' });
   await expect(result).toContainText('결정 번호 · d00001');
-  await expect(result).toContainText('이 검사에 남은 수정 이력이 없습니다.');
+  await expect(result).toContainText('이 검사에 사람이 남긴 판정 이력이 없습니다.');
   await expect(result.getByRole('listitem')).toHaveCount(0);
   await result.getByText('사진 해시 (SHA-256)').click();
   await expect(result.locator('details p')).toHaveText(/^[a-f0-9]{64}$/);
   await page.keyboard.press('Escape');
   await expect(details).toBeFocused();
-  const history = table.getByRole('button', { name: /수정 이력 보기/ }).first();
+  const history = table.getByRole('button', { name: /이력 보기/ }).first();
   await history.click();
-  const dialog = page.getByRole('dialog', { name: '수정 이력' });
+  const dialog = page.getByRole('dialog', { name: '판정 이력' });
   await expect(dialog.getByRole('listitem').first()).toContainText(/(불)?합격 확정/);
   await expect(dialog.getByRole('listitem').first()).toContainText(/\d{2}:\d{2}:\d{2} · /);
   await page.keyboard.press('Escape');
@@ -223,7 +223,6 @@ test('결정 기록: yyyy-mm-dd 기간, 이유는 한국어, 쪽 이동과 내�
   await page.getByLabel('종료일').fill('2026-12-01');
   await expect(page.getByText('시작일이 종료일보다 늦습니다.')).toBeVisible();
   await expect(page.getByRole('button', { name: '조회', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '검색', exact: true })).toBeDisabled();
   await page.getByLabel('시작일').fill('2026-12-01');
   await page.getByLabel('종료일').fill('2026-12-01');
   await page.getByRole('button', { name: '조회', exact: true }).click();

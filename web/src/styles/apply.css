@@ -106,10 +106,8 @@
   white-space: nowrap;
 }
 .run-files {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-3);
+  display: grid;
+  gap: var(--s-2);
 }
 .pill.going {
   background: var(--accent-soft);
@@ -351,8 +349,21 @@
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.review-top {
+  display: grid;
+  gap: var(--s-1);
+}
 .review-side .name {
   margin: 0;
+}
+/* 재검으로 온 이유는 길어도 자르지 않는다 */
+.review-why {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.review-why > .muted {
+  font-weight: 400;
 }
 /* 확정 단추와 방금 확정 줄은 높이가 고정이라 확정해도 제자리에 있다 */
 .review-side .name {
@@ -395,7 +406,7 @@
   justify-content: space-between;
   min-height: 0;
 }
-.review-last.review-key-help {
+.review-last.no-last {
   padding: 0;
   background: transparent;
 }
@@ -675,9 +686,22 @@ span[role='alert']:not([class]) {
   margin: var(--s-1) 0 0;
 }
 
-.model-table .model-created {
-  min-width: 9em;
-  font-variant-numeric: tabular-nums;
+/* 모델 목록: 이름 아래의 번호·묶음·평가 사진은 가운뎃점으로 나눈 한 줄이다 */
+.model-facts {
+  font-weight: 400;
+}
+.model-facts > .model-fact:not(:last-child)::after {
+  content: ' ·\00a0';
+}
+.model-table td.num {
+  white-space: nowrap;
+}
+.model-table td.num .miss b {
+  color: var(--fail);
+}
+.model-actions {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
 }
 .model-table thead th {
   white-space: nowrap;
@@ -841,6 +865,19 @@ span[role='alert']:not([class]) {
 .review-notes p {
   margin: 0;
 }
+/* 순서와 보류는 한 줄이다: 순서의 글이 먼저 줄어들고 전체 문장은 풀이말에 있다 */
+@media (min-width: 1061px) {
+  .review-notes > :is(.order-note, .muted) {
+    flex: 1 1 0;
+    min-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .review-notes > .held-note {
+    flex-wrap: nowrap;
+  }
+}
 /* 불량 가능성: 글자로 말하고 굵기로만 보탠다 (색만으로 구분하지 않는다) */
 .suspicion {
   white-space: nowrap;
@@ -907,22 +944,34 @@ span[role='alert']:not([class]) {
   background: var(--fail-bg);
   font-weight: 600;
 }
+/* 한 번 더 누르기를 기다리는 단추는 잠깐 받지 않는 동안에도 흐려지지 않는다: 꺼진 단추로 읽힌다 */
+.decide-btn.armed:disabled {
+  opacity: 1;
+}
 .decide-btn.pass.armed {
   outline: 3px solid var(--fail);
   outline-offset: 2px;
 }
 .review-done {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-3);
-  padding: var(--s-3) var(--s-4);
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
   border: 1px solid var(--pass);
   border-radius: var(--r);
   background: var(--pass-bg);
 }
-/* 재검이 남은 마침 안내: 끝났다는 색을 쓰지 않는다 */
+/* 단추는 오른쪽 반에만 둔다: 왼쪽 반은 합격 단추가 있던 자리다 */
+.review-end {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--s-2);
+}
+.review-end > .stack-sm > .btn {
+  width: 100%;
+  justify-content: center;
+  white-space: normal;
+}
 .review-done.waiting {
   border-color: var(--review);
   background: var(--review-bg);

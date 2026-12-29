@@ -29,6 +29,7 @@ import {
   pendingShare,
   pointName,
   rateText,
+  yieldText,
   rateTick,
   recordsQuery,
   trendPoints,
@@ -191,15 +192,15 @@ function Body({
               <Kpi
                 label={T.kpi.total}
                 value={countText(t.total)}
-                sub={T.confirmed(t.passed, t.failed)}
               />
               <Kpi
                 label={T.kpi.yield}
-                value={rateText(t.yieldRate)}
-                sub={
-                  t.yieldRate === null
-                    ? yieldBasis(t)
-                    : T.pendingShare(rateText(pendingShare(t)))
+                value={yieldText(t)}
+                sub={yieldBasis(t)}
+                more={
+                  t.yieldRate !== null && t.pending > 0
+                    ? T.pendingShare(rateText(pendingShare(t)))
+                    : undefined
                 }
               />
               <Kpi
@@ -322,18 +323,22 @@ function Kpi({
   value,
   note,
   sub,
+  more,
 }: {
   label: string;
   value: string;
   note?: string;
-  /** 값 아래의 작은 보조 줄 (확정분 수율 옆의 확인 대기 몫 등) */
+  /** 값 아래의 작은 보조 줄: 무엇 중 몇 장인지 */
   sub?: string;
+  /** 그 아래 한 줄 더: 수율에서 빠진 확인 대기의 몫 */
+  more?: string;
 }) {
   return (
     <div role="listitem" title={note}>
       <b>{value}</b>
       <span>{label}</span>
       {sub && <small className="muted">{sub}</small>}
+      {more && <small className="muted">{more}</small>}
     </div>
   );
 }
@@ -436,8 +441,8 @@ function Daily({
             title={T.yieldChart.title}
             summary={T.yieldChart.summary(
               periodText,
-              t.yieldRate == null ? null : rateText(t.yieldRate),
-              lowest ? `${pointName(lowest, labelStyle)} ${rateText(lowest.yieldRate)}` : null,
+              t.yieldRate == null ? null : yieldText(t),
+              lowest ? `${pointName(lowest, labelStyle)} ${yieldText(lowest)}` : null,
             )}
             labels={labels}
             ticks={ticks}
@@ -450,7 +455,13 @@ function Daily({
             detail={(i) => {
               const p = points[i]!;
               return p.total
-                ? `${T.series.passed} ${p.passed} · ${T.series.failed} ${p.failed}`
+                ? [
+                    p.yieldHigh !== p.yieldRate && yieldText(p),
+                    `${T.series.passed} ${p.passed}`,
+                    `${T.series.failed} ${p.failed}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
                 : null;
             }}
             onSelect={onOpen}
@@ -531,7 +542,7 @@ function Daily({
                   <td className="num">{p.failed.toLocaleString('ko-KR')}</td>
                   <td className="num">{p.pending.toLocaleString('ko-KR')}</td>
                   <td className="num">{p.routed.toLocaleString('ko-KR')}</td>
-                  <td className="num">{rateText(p.yieldRate)}</td>
+                  <td className="num">{yieldText(p)}</td>
                   <td className="num">{rateText(p.reviewRate)}</td>
                   <td>
                     {p.total > 0 && (

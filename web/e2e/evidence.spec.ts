@@ -18,13 +18,20 @@ test('검사자의 근거 보기는 보류 근거를 펼치고 설정·학습 �
   await expect(box.locator('a[href*="/settings"], a[href$="/train"]')).toHaveCount(0);
 });
 
-test('보류: 상태 낱말·한 문장·진행 한 줄·주 단추 하나, 숫자와 순위는 근거 보기 안에만 있다', async ({
+test('보류: 접힌 카드는 표시 하나이고, 까닭과 숫자와 순위는 근거 보기 안에만 있다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast');
   const box = evidence(page);
   await expect(box).toBeVisible();
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
+  // 접힌 카드는 표시 하나와 근거 보기뿐이다. 채운 단추는 맨 위 카드에만 있다
+  await expect(box.getByRole('progressbar')).toHaveCount(0);
+  await expect(box.locator('.btn')).toHaveCount(0);
+  expect((await box.boundingBox())?.height ?? 999).toBeLessThan(90);
+  await expect(page.locator('#main .btn.primary')).toHaveCount(1);
+  await expect(page.locator('.usebar')).toContainText('불량 7장 중 1장을 놓쳤습니다.');
+  await box.getByRole('button', { name: /근거 보기/ }).click();
   await expect(box).toContainText(
     '합격 후보도 사람이 확인하십시오. 현장에서 확인한 결과만으로는 놓친 불량이 목표 범위 안에 있다고 판단할 수 없습니다.',
   );
@@ -36,24 +43,11 @@ test('보류: 상태 낱말·한 문장·진행 한 줄·주 단추 하나, 숫�
     '자동 합격에 필요한 불량 부품 127개 중 7개 확인',
   );
   // 근거 부족 보류는 다시 학습이 아니라 현장에서 확인한 검사 결과로 풀린다
-  await expect(box.getByRole('link', { name: '검사 결과 확인' })).toHaveClass(/primary/);
   await expect(box.getByRole('link', { name: '검사 결과 확인', exact: true })).toHaveAttribute(
     'href',
     /\/operate\/inspect$/,
   );
   await expect(box.getByRole('link', { name: '불량 사진 추가' })).toHaveCount(0);
-  // 상한·95%·순위는 첫 화면에 없다
-  await expect(box).not.toContainText('60.6%');
-  await expect(box).not.toContainText('95%');
-  await expect(box.getByRole('table')).toHaveCount(0);
-  // 짧은 상태 표시 (지난번 710 px)
-  const height = (await box.boundingBox())?.height ?? 999;
-  expect(height).toBeLessThan(240);
-  // 현장 적용은 다른 주 단추를 권하지 않는다: 폴더 검사는 보조 단추
-  await expect(page.locator('.usebar .btn.primary')).toHaveCount(0);
-  await expect(page.locator('.usebar')).toContainText('평가 사진에서 놓친 불량');
-
-  await box.getByRole('button', { name: /근거 보기/ }).click();
   // 숫자끼리 맞는다: 결과의 불량 7장 중 6장 검출 ↔ 근거의 7개 중 6개 막음·1개 놓침
   await expect(page.locator('.facts')).toContainText('불량 7장 중 6장 검출');
   await expect(box).toContainText('부품 7개 (6개 막음 · 1개 놓침)');
@@ -295,13 +289,15 @@ test('이상 영역: 보류 근거와, 양품만으로 정한 모델의 불량 �
   await page.goto('/p/sample-anomaly/result?fake=fast&record=anomaly-good-only&role=manager');
   const box = evidence(page);
   await expect(box.getByText('보류', { exact: true })).toBeVisible();
-  await expect(box.getByRole('link', { name: '검사 결과 확인' })).toHaveClass(/primary/);
-  await expect(page.locator('.usebar .btn.primary')).toHaveCount(0);
-  await expect(page.locator('.usebar')).toContainText('불량 검증 없음');
+  await expect(page.locator('#main .btn.primary')).toHaveCount(1);
+  await box.getByRole('button', { name: /근거 보기/ }).click();
+  await expect(box.getByRole('link', { name: '검사 결과 확인' })).toBeVisible();
+  await expect(page.locator('.usebar')).toContainText(
+    '평가 사진에 불량이 없어 놓치는지 확인하지 못했습니다.',
+  );
   await expect(box).toContainText('현장 확인만으로는 저장 평가 기준을 충족할 수 없습니다.');
   await expect(box).not.toContainText('하나도 놓치지 않으면 자동 합격이 열립니다');
   // 이상 영역에는 담당자 예외가 없다: 설정에 불량 검증 없이 합격하는 시작 방식이 없고 그 이유가 적혀 있다
-  await box.getByRole('button', { name: /근거 보기/ }).click();
   await box.getByRole('link', { name: /자동 합격 기준/ }).click();
   const card = page.getByRole('region', { name: '자동 합격 기준' });
   await expect(card.getByRole('radio', { name: /불량 검증 없음/ })).toHaveCount(0);

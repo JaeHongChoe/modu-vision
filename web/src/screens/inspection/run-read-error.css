@@ -79,8 +79,3 @@
 .unsaved-decisions .btn {
   flex: none;
 }
-@media (max-height: 800px) {
-  .review-side:has(> .unsaved-decisions:not(:empty)) > .review-key-help {
-    display: none;
-  }
-}

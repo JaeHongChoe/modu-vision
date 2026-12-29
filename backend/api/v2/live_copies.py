@@ -110,7 +110,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from . import copy_records, decision_records, record_recovery, store, stored_values
+from . import copy_records, decision_reasons, decision_records, record_recovery, store, stored_values
 from .errors import ApiV2Error
 
 ALERT = "pass_copy_missing"
@@ -1284,6 +1284,7 @@ def verdict_now(project, db, state, run, pid, *, stops=None, body=None, asker=No
         body = row[0] if row else None
     try:
         record = stored_values.record(json.loads(body))
+        decision_reasons.neutral_record(record)   # everybody may read the lists of the copies (R308)
         said, pixels = record.get("verdict"), record.get("pixels")
     except (TypeError, ValueError, AttributeError):
         return Now(REVIEW, pass_stops.UNREADABLE, depends=True, quiet=True)
@@ -5535,6 +5536,20 @@ def issues(project, *, paths=False, offset=0):
                             **(dict(finding=finding, other=other) if finding else {}))
                        for run, pid, photo, folder, state, at, name, path, detail, publication, snapshot, label, target,
                        finding, other, out in rows])
+
+
+def away(project, run, photos):
+    """Of these photos of an inspection: the folder in which the file of a pass lies that is not in the pass folder, as long
+    as the project's notice names it (``ELSEWHERE``, ``issues``). A look only: a ledger is neither made nor upgraded."""
+    directory = store.v2_dir(project)
+    if not photos or not (directory / decision_records.FILE).is_file():
+        return {}
+    with decision_records.preview_connection(directory) as db:
+        if not db.execute("select 1 from mes.sqlite_master where name='copy_findings'").fetchone():
+            return {}
+        return dict(db.execute(f"""select f.pid,f.went from mes.copy_findings f where f.run=? and f.kind='{ELSEWHERE}'
+                                   and {_OPEN_FINDINGS} and f.pid in (select value from json_each(?)) order by f.id""",
+                               (run, json.dumps(list(photos)))))
 
 
 def upgraded(project):

@@ -440,6 +440,12 @@ def team_users(request, **options):
     return accounts.users(**options)
 
 
+def others_may(request, state, actor, action):
+    """Is there an enabled account besides ``actor`` that has ``action`` in this project? Without accounts there is nobody else."""
+    return has_accounts(request) and any(user["username"] != actor and action in allowed_actions(role(state, user))
+                                         for user in team_users(request, enabled_only=True))
+
+
 def snapshot(request, state, mode, limit=None, offset=0):
     accounts = team_users(request, enabled_only=True, limit=limit, offset=offset)
     hypothetical = dict(state, accessMode=mode)

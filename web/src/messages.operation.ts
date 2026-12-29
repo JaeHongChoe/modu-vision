@@ -9,7 +9,12 @@ import type { FieldAssessment, LaterResults } from './api/generated';
 import { particle } from './domain/josa';
 import { formatDateTime, formatShortId } from './domain/format';
 import { num } from './domain/num';
-import { designatedModel, type OperatingModel } from './messages.designated';
+import {
+  designatedModel,
+  modelFiles,
+  modelFilesNotice,
+  type OperatingModel,
+} from './messages.designated';
 import { inputState } from './messages.inputState';
 import { classReview } from './messages.routing';
 
@@ -92,11 +97,10 @@ export const operation = {
   filesChanged: {
     pill: '자동 판정 중지',
     title: '운영 모델 파일 변경',
-    effect:
-      '운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다.',
-    act: '파일이 바뀐 이유를 확인하고 운영 모델을 다시 지정하십시오.',
-    ask: '운영 권한이 있는 프로젝트 소유자 또는 관리자에게 이 내용을 알리고 운영 모델을 다시 지정하도록 요청하십시오.',
-    short: '운영 모델의 파일이 바뀌어 모든 사진을 재검으로 보냅니다.',
+    effect: modelFiles.missingOrChanged,
+    act: `${modelFiles.restore} ${modelFiles.effect}`,
+    ask: `운영 권한이 있는 프로젝트 소유자 또는 관리자에게 이 내용을 알리고 확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하도록 요청하십시오. ${modelFiles.effect}`,
+    short: `${modelFiles.missingOrChanged} ${modelFiles.restore}`,
     link: '운영 현황에서 확인',
   },
   checkRestriction: '지정 제한 확인…',
@@ -104,6 +108,7 @@ export const operation = {
   goToList: '모델 목록에서 고르기',
   rollback: '이전 모델로 되돌리기…',
   current: '운영 중',
+  currentReplace: '운영 중 · 교체 필요',
   /** 이 화면의 모델이 운영 모델이 아닐 때의 짧은 표시 */
   notOperating: '운영 모델 아님',
   /** 운영 모델보다 나중에 학습한 모델이 있을 때 (결과 화면은 운영 모델의 숫자를 보인다) */
@@ -124,6 +129,8 @@ export const operation = {
     changes: '바뀌는 것',
     from: '지금 운영 모델',
     to: '새 운영 모델',
+    rollbackTo: '되돌릴 모델',
+    confirmNotUsable: '검사에 쓰지 말라는 모델임을 확인했습니다',
     noneYet: '없음',
     effects: [
       '새로 시작하는 실시간 검사와 사진·폴더 검사가 새 운영 모델을 씁니다. 다시 학습해도 운영 모델은 바뀌지 않습니다.',
@@ -253,9 +260,11 @@ export const operation = {
     fieldComparison:
       '지정하려면 ‘현장에서 배운 것’에서 고정한 평가 사진을 확인하고 현재 운영 모델과 비교하십시오.',
     already: '이미 운영 모델입니다.',
-    filesChangedTitle: '지정한 뒤에 모델 파일이 바뀌었습니다',
+    filesChangedTitle: '운영 모델 파일이 없거나 바뀌었습니다',
     /** earlier: 표시한 평가가 바뀌기 전 파일의 결과다 (서버의 evaluationBeforeChange) */
     filesChanged: (earlier: boolean) =>
+      modelFiles.restore +
+      ' ' +
       (earlier ? '표시한 평가는 바뀌기 전 파일의 결과입니다. ' : '') +
       '다시 지정하면 지금 파일로 검사하고, 새 부품의 판정을 확인할 때까지 자동 합격을 보류합니다.',
     notUprightTitle: '다시 평가가 필요한 모델입니다',
@@ -282,6 +291,7 @@ export const operation = {
     colPrevious: '이전 모델',
     colValidation: '지정 때 평가',
     colReason: '사유',
+    colMore: '자세히',
     origin: {
       designation: '지정',
       rollback: '되돌리기',
@@ -343,13 +353,9 @@ export const operation = {
   compareNeedsTwo: '비교하려면 학습을 한 번 더 진행하십시오.',
   compareNeedsSameSplit: '같은 기호의 다른 모델이 없습니다.',
   resultOf: {
-    operating: (name: string) => `${name}의 결과입니다.`,
-    autoSelected: (name: string) =>
-      `운영 모델을 지정하지 않아 자동 학습에서 선택한 ${name}의 결과를 표시합니다.`,
-    latest: (name: string) =>
-      `운영 모델을 지정하지 않아 가장 최근에 학습한 ${name}의 결과를 표시합니다.`,
-    newer: (name: string) =>
-      `${name}의 결과입니다. 그 뒤에 학습한 모델의 결과는 포함하지 않습니다.`,
+    autoSelected: '운영 모델이 없어 자동 학습에서 선택한 모델을 표시합니다.',
+    latest: '운영 모델이 없어 가장 최근에 학습한 모델을 표시합니다.',
+    newer: '이 모델 뒤에 학습한 모델이 있습니다.',
   },
 } as const;
 
@@ -358,7 +364,7 @@ export const area = {
   title: '운영',
   eyebrow: (name: string) => `${name} · 운영`,
   tabsLabel: '운영 묶음',
-  tabs: { overview: '현황', inspect: '검사', model: '모델', records: '기록' },
+  tabs: { overview: '현황', inspect: '검사', model: '모델', records: '결정 기록' },
   back: '운영 현황',
   backModel: '운영 모델',
 } as const;
@@ -507,7 +513,11 @@ export const overview = {
     second: (n: number) => `두 사람 확인 ${ko(n)}장`,
     secondScope: '직접 판정한 사진과 다른 사람이 맡은 사진은 제외합니다.',
     /** 두 번째 확인을 기다리는 합격은 현재 판정이 재검이다. 그래서 위의 재검 수에도 들어 있다. */
-    secondIncluded: '이 가운데 재검으로 표시된 사진은 위의 재검 수에도 들어 있습니다.',
+    secondIncluded: '위의 재검 수에도 들어 있습니다.',
+    /** 불합격의 두 번째 확인은 재검이 아니다. 오늘에서처럼 따로 세고 따로 연다. */
+    rejects: (n: number) => `불합격 두 번째 확인 ${ko(n)}장`,
+    rejectsApart: '지금 판정은 불합격이며 재검 수에는 들지 않습니다.',
+    rejectsStartAria: (n: number) => `불합격 두 번째 확인 ${ko(n)}장 시작`,
     secondStart: '두 사람 확인 시작',
     secondStartAria: (n: number) => `두 사람 확인 ${ko(n)}장 시작`,
     secondError: '두 사람 확인 목록을 불러오지 못했습니다.',
@@ -851,9 +861,15 @@ export const overview = {
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
   },
   /** 복원 전의 사진과 복원 뒤 첫 검사 때 폴더에 있던 사진 가운데 사람이 다시 판정할 때까지 합격이나 분류 결과의 통보나 판정별 사본을 보류한 것 */
+  backgroundFailures: {
+    title: '서버에서 처리하지 못한 작업이 있습니다',
+    retry: '서버가 자동으로 다시 시도합니다. 계속되면 관리자에게 알리십시오.',
+    since: (date: string) => `${date}부터`,
+  },
   restoredPasses: {
     title: '복원 뒤 합격을 보류했습니다',
     listLabel: '합격을 보류한 사진',
+    expand: (n: number) => `보류한 사진 ${num(n)}건 더 보기`,
     item: (name: string | null, id: string) =>
       name ? `${name} · 판정 번호 ${id}` : `판정 번호 ${id}`,
     more: (n: number) => `그 밖에 ${num(n)}건이 더 있습니다.`,
@@ -1330,8 +1346,7 @@ export const overview = {
       backup_failed: '예약 백업이 실패했습니다. 백업 로그를 확인하십시오.',
       designation_removed:
         '승인된 사전 학습 파일 사용을 확인할 수 없어 운영 모델 지정이 해제되었습니다.',
-      model_files_changed:
-        '운영 모델의 파일이 지정한 뒤에 바뀌어 자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다. 파일이 바뀐 이유를 확인하고, 운영 → 현황에서 운영 모델을 다시 지정하십시오.',
+      model_files_changed: modelFilesNotice,
       backup_overdue: '예정된 시간 안에 백업이 완료되지 않았습니다.',
       low_disk_space: '데이터 디스크의 여유 공간이 부족합니다.',
       backups_unreadable: '가장 최근 백업을 끝까지 읽을 수 없습니다.',
@@ -1432,18 +1447,19 @@ export const overview = {
 
 export const records = {
   title: '결정 기록',
-  lead: '이 프로젝트에서 내린 판정의 기록입니다. 실시간 검사, 폴더 검사, 라인 판정이 모두 남으며 기간으로 조회하고 내려받을 수 있습니다.',
   unavailable: '이 서버는 결정 기록을 제공하지 않습니다.',
-  adminNote: '여러 프로젝트의 기록은 관리 → 결정 기록에서 봅니다.',
 } as const;
 
 export const operatingModel = {
   title: '운영 모델',
-  lead: '운영 모델과 후보 모델의 검증 결과를 견주고, 운영 모델을 지정하거나 되돌립니다. 지정과 되돌리기는 지정 이력에 남습니다.',
+  lead: '모델을 비교하고 운영 모델을 지정하거나 되돌립니다.',
   compareLead: '모델별 검증 결과를 비교하고 운영 모델의 지정 이력을 확인합니다.',
   historyLead: '운영 모델이 언제, 왜 바뀌었는지 지정 이력에서 확인합니다.',
   readOnly: '운영 모델은 운영 권한이 있는 프로젝트 소유자 또는 관리자가 지정합니다.',
   others: '그 밖의 작업',
+  advanced: '고급 설정',
+  accelerationLine: '가속 실행의 속도와 결과 차이를 측정합니다. 판정에는 쓰지 않습니다.',
+  calibrationLine: '사람이 확인한 첫 현장 사진으로 불합격 기준을 다시 맞춥니다.',
   field: '현장에서 배운 것',
   package: '모델 패키지',
 } as const;

@@ -186,13 +186,11 @@ test('학습 곡선은 끝난 뒤에도 남고, 처리 시간은 잰 장치·사
   await page.goto(`/p/${projectId}/operate/model`);
   const table = page.getByRole('table', { name: '완료한 모델' });
   const row = table.locator('tbody tr').first();
-  await expect(row.getByTestId('timing-cell')).toContainText(' ms');
-  await expect(row.getByTestId('timing-cell')).toContainText(photo);
-  await expect(row.getByTestId('timing-cell')).toContainText(
-    timing.device.kind === 'gpu' ? 'GPU' : 'CPU',
-  );
-  await row.getByRole('button', { name: '기록된 설정 보기' }).click();
+  await row.getByRole('button', { name: '평가·설정 보기' }).click();
   const facts = main.getByTestId('model-timing');
+  await expect(facts).toContainText(' ms');
+  await expect(facts).toContainText(photo.replace('사진 ', ''));
+  await expect(facts).toContainText(timing.device.kind === 'gpu' ? 'GPU' : 'CPU');
   await expect(facts).toContainText(
     `${ko(timing.photos)}장 (준비 판정 ${ko(timing.warmup)}장 제외)`,
   );

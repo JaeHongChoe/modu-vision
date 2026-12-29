@@ -196,7 +196,8 @@ export const runStateText = (
   silent = false,
 ): string => {
   if (waitsToStore(run)) return M.waitingState;
-  if (run.watch && run.state === 'running') return silent ? inputState.silent : inputState.receiving;
+  if (run.watch && run.state === 'running')
+    return silent ? inputState.silent : inputState.receiving;
   return M.state[run.state];
 };
 
@@ -327,6 +328,14 @@ export function reviewRunStatus(run: InspectionRun) {
   return text ? { warning: true, text } : null;
 }
 
+/** 마친 검사의 사진이 모두 같은 판정이다 (재검도 처리하지 못한 사진도 없다). 종류 분류에는 쓰지 않는다. */
+export function sameVerdict(run: InspectionRun): 'OK' | 'NG' | null {
+  if (run.mode !== 'inspection' || run.watch || !run.total || run.reviewCount) return null;
+  const headline = runHeadline(run);
+  if (headline !== 'done' && headline !== 'secondCheck') return null;
+  return (['OK', 'NG'] as const).find((v) => run.counts[v] === run.total) ?? null;
+}
+
 /** 사람이 봐야 하는 사진 수: 확정하지 않은 재검과 처리하지 못한 사진 */
 export const attentionCount = (run: InspectionRun): number =>
   run.reviewCount + unprocessedCount(run);
@@ -402,6 +411,8 @@ export const availableReview = (
 export function secondCheckText(
   check: NonNullable<InspectionRow['secondCheck']>,
   basis?: InspectionRow['secondOpinionBasis'],
+  /** 동의한 사람 (담당자와 관리자에게만 온다) */
+  who?: string | null,
 ) {
   const text = {
     pending: M.secondCheckPending,
@@ -409,7 +420,9 @@ export function secondCheckText(
     disagreed: M.secondCheckDifference,
     unmatched: M.secondCheckUnmatched,
   }[check];
-  return basis ? `${text} · ${M.secondOpinionBasis[basis]}` : text;
+  return [text, check === 'agreed' && who, basis && M.secondOpinionBasis[basis]]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /**
@@ -445,10 +458,17 @@ export const undoneToRecheck = (row: InspectionRow): boolean =>
 export const isWaitingPass = (row: InspectionRow): boolean =>
   row.decision === 'REVIEW' && row.recordedVerdict === 'OK' && row.secondCheck === 'pending';
 
+/**
+ * 사람들의 의견이 갈려 재검인 사진. 누가 어디에서 다른 의견을 기록했는지, 두 사람 확인을 켰는지와 관계없다.
+ * 서버는 모든 사람에게 returnedFor로 알리고, 목록의 이전 표시(returnedForDisagreement)는 판정하는 사람에게만 준다.
+ */
+export const opinionsDiffer = (row: InspectionRow): boolean =>
+  row.returnedForDisagreement === true || row.returnedFor === 'opinions_differ';
+
 /** 지금 재검토를 요청한 이유만 사용한다. 처음 재검 사유나 이전 판정의 유무로 추정하지 않는다. */
 export function recheckReason(row: InspectionRow): string | null {
   const reasons = carryNotice.recheckReason;
-  if (row.returnedForDisagreement) return reasons.disagreement;
+  if (opinionsDiffer(row)) return reasons.opinions_differ;
   // 합격이 지금 재검인 이유는 당시 판정 옆에(RecordedVerdict), 두 사람 확인 대기는 판정 상태에 적는다.
   if (row.handoutStop || row.reasonCode === 'second_check_pending') return null;
   if (
@@ -483,8 +503,8 @@ export function previousDecisionLine(
   kind: 'row' | 'body',
   sorting: boolean,
 ): string | null {
-  // 처음 검사한 사진도 두 사람 확인에서 의견이 갈리면 재검으로 돌아온다.
-  if (row.returnedForDisagreement)
+  // 처음 검사한 사진도 의견이 갈리면 재검으로 돌아온다.
+  if (opinionsDiffer(row))
     return kind === 'row' ? M.decisionReturned : carryNotice.bodyDisagreement;
   const N = carryNotice;
   if (undoneToRecheck(row)) return N.rowUndoneRecheck;
@@ -519,23 +539,36 @@ export function previousDecisionLine(
 }
 
 /** 사람이 확정한 판정과 기계가 처리한 판정을 구분한다. 재검토가 필요하면 이전 확정을 내세우지 않는다. */
-export function decisionStatus(row: InspectionRow, by: string | null, sorting = false): string {
+export function decisionStatus(
+  row: InspectionRow,
+  by: string | null,
+  sorting = false,
+  second: string | null = null,
+): string {
   if (row.handled) return M.handledStatus;
   const who = by && row.viaAssistant ? M.viaAssistant(by) : by;
   if (row.needsReview) return M.decisionRecheck;
   if (row.decision === 'NG' && row.closureReason) return M.decisionClosed(who);
   const said = saidDecision(row);
   if (said !== null) {
+    // 두 번째 사람을 기다리는 합격은 아직 확정이 아니다. 첫 사람의 말과 지금 상태를 나누어 적는다 (S6).
+    if (row.decision === 'REVIEW' && row.secondCheck && row.secondCheck !== 'agreed') {
+      const waits =
+        row.secondCheck === 'pending' ? M.secondCheckWaits : secondCheckText(row.secondCheck);
+      const firstWord = M.firstSaid(decisionWord(said), who);
+      return row.partCheck
+        ? `${firstWord} · ${M.decisionPart} · ${waits}`
+        : `${firstWord} · ${waits}`;
+    }
     const first =
       sorting && !row.closureReason ? M.sorted(said, who) : M.decisionDone(decisionWord(said), who);
     // 화면에서 사진을 보고 확정한 판정과 구분한다.
     const basis = row.partCheck ? `${first} · ${M.decisionPart}` : first;
     if (!row.secondCheck) return basis;
-    const opinion = secondCheckText(row.secondCheck, row.secondOpinionBasis);
+    const opinion = secondCheckText(row.secondCheck, row.secondOpinionBasis, second);
     return opinion ? `${basis} · ${opinion}` : basis;
   }
-  if (row.verdict === 'REVIEW')
-    return row.returnedForDisagreement ? M.decisionReturned : M.decisionPending;
+  if (row.verdict === 'REVIEW') return opinionsDiffer(row) ? M.decisionReturned : M.decisionPending;
   if (row.verdict) return M.decisionAutomatic[row.verdict];
   return row.prediction ? M.decisionSorted : M.decisionWaiting;
 }
