@@ -43,7 +43,7 @@ test('감시 지연 기준은 담당자만 바꾼다: 다른 사람은 값과 �
         await route.fulfill({ response, json: { ...body, watches: [watch] } });
       });
       await each.goto(`/p/${id}/operate`);
-      await each.getByText(M.summary(0)).click();
+      await each.getByText(M.summary(0, 0)).click();
       await expect(each.getByRole('region', { name: M.figures })).toContainText(M.limitValue(900));
     }
     const mine = second.getByRole('region', { name: M.figures });

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ApiError, useApi, type InspectionRun, type Project } from '../../api';
@@ -12,7 +12,6 @@ import {
   elapsed,
   limitSeconds,
   waitedSeconds,
-  waitingPhotos,
 } from '../../domain/watchProgress';
 import { line as L } from '../../messages.line';
 import { limitText, watchProgress as M } from '../../messages.watchProgress';
@@ -87,7 +86,7 @@ export function RunWatchProgress({
   const active = ACTIVE.includes(run.state);
   if (!active && !progress.lost) return null;
   return (
-    <div className="stack-sm">
+    <div className="stack" style={{ marginBlock: 'var(--s-3)' }}>
       <BehindNotice progress={progress} />
       <Lost progress={progress}>
         {names.length > 0 && (
@@ -110,7 +109,7 @@ export function RunWatchProgress({
         )}
       </Lost>
       {active && (
-        <Fold summary={M.summary(waitingPhotos(progress))} open={progress.behind || undefined}>
+        <Fold summary={M.summary(progress.unsecured, progress.unjudged)} open={progress.behind || undefined}>
           <Figures progress={progress} />
           <p className="small muted">
             {M.limitLabel} · {limitText(progress.behindLimitSeconds)}
@@ -192,8 +191,8 @@ export function WatchLimit({ project, seconds }: { project: Project; seconds: nu
       </p>
       {manage ? (
         <form className="inline-form" onSubmit={submit}>
-          <label>
-            {M.limitInput}{' '}
+          <label className="row">
+            {M.limitInput}
             <input
               className="input"
               inputMode="decimal"
@@ -247,15 +246,14 @@ export function WatchDelay({ project }: { project: Project }) {
     w.watchProgress && w.state !== 'stopped' ? [{ ...w, progress: w.watchProgress }] : [],
   );
   if (!watches.length) return null;
-  const late = watches.some((w) => w.progress.behind);
-  const waiting = watches.reduce((n, w) => n + waitingPhotos(w.progress), 0);
+  const sum = (of: 'unsecured' | 'unjudged') => watches.reduce((n, w) => n + w.progress[of], 0);
   const limit = status.data?.watchBehindLimitSeconds ?? watches[0]!.progress.behindLimitSeconds;
   const to = (id: string) => operatePath(project.id, `inspect/${id}`);
   const name = (w: (typeof watches)[number]) => w.displayName ?? undefined;
   return (
-    <section className="stack-sm" aria-label={M.figures}>
+    <section className="stack" aria-label={M.figures}>
       {watches.map((w) => (
-        <div key={w.id} className="stack-sm">
+        <Fragment key={w.id}>
           <BehindNotice progress={w.progress} name={name(w)}>
             <Link className="btn sm" to={to(w.id)}>
               {M.open}
@@ -266,9 +264,9 @@ export function WatchDelay({ project }: { project: Project }) {
               {M.lostLink}
             </Link>
           </Lost>
-        </div>
+        </Fragment>
       ))}
-      <Fold summary={M.summary(waiting)} open={late || undefined}>
+      <Fold summary={M.summary(sum('unsecured'), sum('unjudged'))}>
         <div className="stack">
           {watches.map((w) => (
             <div key={w.id} className="stack-sm">

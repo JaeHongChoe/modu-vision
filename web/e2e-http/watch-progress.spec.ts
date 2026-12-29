@@ -98,7 +98,7 @@ test('기준을 저장하면 서버에 남고, 그사이 바뀐 기준은 지금
   const save = card.getByRole('button', { name: M.limitSave });
   await page.goto(`/p/${id}/operate`);
   await expect(notice(page)).toHaveCount(0);
-  await card.getByText(M.summary(0)).click();
+  await card.getByText(M.summary(0, 0)).click();
   await expect(card).toContainText(M.limitValue(300));
 
   // 받을 수 없는 값은 보내지 않고 범위를 말한다
@@ -131,7 +131,7 @@ test('기준을 저장하면 서버에 남고, 그사이 바뀐 기준은 지금
   await expect(card).toContainText(M.limitValue(60));
   expect((await status()).watchBehindLimitSeconds).toBe(60);
   await page.reload();
-  await card.getByText(M.summary(0)).click();
+  await card.getByText(M.summary(0, 0)).click();
   await expect(card).toContainText(M.limitValue(60));
 
   for (let i = 0; i < 3; i++) writeFileSync(join(input, i + '.png'), partImage(90 + i, false));
@@ -146,8 +146,15 @@ test('기준을 저장하면 서버에 남고, 그사이 바뀐 기준은 지금
     await expect(notice(page)).toContainText('판정을 받지 못했습니다.');
     await expect(notice(page)).toContainText(M.hold);
     await expect(notice(page)).not.toContainText('합격');
-    const facts = page.locator(`dl[aria-label="${M.figures}"]`);
     const now = await progressOf();
+    const line = page.getByText(M.summary(now.unsecured, now.unjudged));
+    await expect(line).toBeVisible();
+    // 운영 현황에서는 '지금 할 일'이 밀려나지 않게 접어 두고, 검사 화면에서는 뒤처지면 펴 둔다
+    if (!where) {
+      await expect(page.getByRole('region', { name: '지금 할 일' })).toBeInViewport();
+      await line.click();
+    }
+    const facts = page.locator(`dl[aria-label="${M.figures}"]`);
     await expect(figure(facts, M.unsecured)).toHaveText(M.photos(now.unsecured));
     await expect(figure(facts, M.unjudged)).toHaveText(M.photos(now.unjudged));
     await expect(figure(facts, M.lostLabel)).toHaveText(M.photos(now.lost));
@@ -248,7 +255,7 @@ test('답의 갈래: 속도, 잃은 사진과 그 이름, 모르는 값을 아�
   await page.goto(both[0]!);
   await expect(notice(page)).toHaveCount(0);
   await expect(lost(page)).toContainText(M.lost(2));
-  await page.getByText(M.summary(0)).click();
+  await page.getByText(M.summary(0, 0)).click();
   const facts = page.locator(`dl[aria-label="${M.figures}"]`);
   await expect(figure(facts, M.seen)).toHaveText(M.seenUnknown);
   await expect(figure(facts, M.paceLabel)).toHaveText(M.paceValue(null, null));
@@ -265,7 +272,7 @@ test('답의 갈래: 속도, 잃은 사진과 그 이름, 모르는 값을 아�
 test('오늘: 뒤처진 감시가 있는 프로젝트를 알리고 그 검사를 연다', async ({ page }) => {
   // 여러 감시가 뒤처진 답은 시험의 시간 안에 만들 수 없어 요약의 그 값만 바꿔 보인다. 한 건은 위에서 진짜 답으로 본다.
   const inputId = run.split('/').at(-1)!;
-  await page.route('**/api/v2/home', async (route) => {
+  await page.route('**/api/v2/home*', async (route) => {
     const response = await route.fetch();
     const body = await response.json();
     body.items = body.items.map((item: { projectId: string }) => ({

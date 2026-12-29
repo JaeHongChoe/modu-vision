@@ -342,6 +342,7 @@ TO_DATE = {
     PROJECT + "/line-response": ".end .start .incomplete[].start",
     # The time and the number of the question itself, new for every one.
     PROJECT + "/evaluation-sheet-preview": ".selection.end .countedAt .inputs.previewId",
+    PROJECT + "/drift": ".generatedAt",   # the "until" time of the page
     SERVER + "/copy-reports": ".items[].checkedAt .items[].unrecordedAt",
     SERVER + "/copy-retention": ".countedAt",
     SERVER + "/upgrade-readiness": ".freeBytes",
@@ -449,6 +450,95 @@ def sampled_rejects(left, right):
     return dict(right, evaluation=dict(b, **{key: a[key] for key in moved}), daily=dict(y, **{key: x[key] for key in loads}))
 
 
+NOT_SHOWN = "automatic_pass_not_offered"
+
+
+def closed_release(group, left, right, policy_of):
+    """The answer without what this release says differently of the published data. Three rules, each with its own proof in
+    the two answers; whatever does not follow the rule exactly stays a difference (customer-life-2026-12-30.md).
+
+    1. A model without a pass line: a defect that it called good is missed, however the photo was routed
+       (verdict.called_good_counts), and no miss of independent defects was measured (classification_gate.policy).
+    2. No automatic pass: what is still missing for one is not said (routing_forecast.told), nor what one would open
+       (evaluation_charts.charts). ``policy_of``: the policy that the result page of the same model gives.
+    3. No line of a plant: a key waits for no photo (operations_status.line_sources). The keys are compared at /inference-keys.
+    """
+    if not (isinstance(left, dict) and isinstance(right, dict)):
+        return right
+    if isinstance(left.get("items"), list) and isinstance(right.get("items"), list):
+        pairs = [closed_release(group, a, b, policy_of) for a, b in zip(left["items"], right["items"])]
+        return dict(right, items=pairs + right["items"][len(pairs):])
+    if isinstance(left.get("validationPolicy"), dict) and isinstance(right.get("validationPolicy"), dict):
+        return without_line(left, right)
+    if group == MODEL + "/routing-forecast":
+        return without_outlook(left, right, policy_of)
+    if group == MODEL + "/evaluation-charts":
+        return without_opened(left, right, policy_of)
+    if group == PROJECT + "/operations-status" and left["lineKeys"] and right["lineKeys"] == []:
+        if (get("/capabilities").get("line") or {}).get("offered") is False:
+            return dict(right, lineKeys=left["lineKeys"])
+    return right
+
+
+def no_line(old, new):
+    """The published version put 1 in the place of the line that the training did not find: nothing passed it."""
+    return new.get("noPassLine") is True and old.get("selectedThreshold") == new.get("selectedThreshold") == 1
+
+
+def without_line(left, right):
+    old, new = left["validationPolicy"], right["validationPolicy"]
+    if not no_line(old, new):
+        return right
+    a, b = old["counts"], new["counts"]
+    # The figures of the published version are still there, under their own name. A defect that they sent to a person
+    # is now either missed or uncertain, and no photo is lost between the two.
+    if (new.get("heldCounts") == a and a["missed"] == 0 and b["missed"] + b["reviewDefect"] == a["reviewDefect"]
+            and all(a[key] == b[key] for key in ("total", "good", "defects", "rejected"))
+            and b["reviewGood"] <= a["reviewGood"] and b["review"] == b["reviewGood"] + b["reviewDefect"]):
+        new = dict(new, counts=a)
+    if old["independentMisses"] == 0 and new["independentMisses"] is None and new["missRateUpper95"] is None:
+        new = dict(new, independentMisses=0)
+    right = dict(right, validationPolicy=new)
+    x, y = left.get("operatingEvidence") or {}, right.get("operatingEvidence") or {}
+    unknown = ("independentMisses", "validationMisses", "caught")
+    if (y and x.get("independentMisses") == x.get("validationMisses") == 0 and x["caught"] == x["independentDefects"]
+            and y["independentDefects"] == x["independentDefects"] and all(y[key] is None for key in unknown)):
+        right["operatingEvidence"] = dict(y, **{key: x[key] for key in unknown})
+    return right
+
+
+def without_outlook(left, right, policy_of):
+    if right.get("notShown") != NOT_SHOWN:
+        return right
+    a, b = left.get("stored") or {}, right.get("stored") or {}
+    if a and b and b["minimum"] is None and b["needed"] is None and a["needed"] == max(0, a["minimum"] - a["defects"]):
+        right = dict(right, stored=dict(b, minimum=a["minimum"], needed=a["needed"]))
+    field = left.get("field")
+    if field and right.get("field") is None and field["missed"] == 0 and field["needed"] is None:
+        policy = policy_of()
+        if policy.get("noPassLine") is True and policy["independentDefects"] == field["confirmed"]:
+            right = dict(right, field=field)
+    return right
+
+
+def without_opened(left, right, policy_of):
+    a, b = left.get("preview") or {}, right.get("preview") or {}
+    if not a or b.get("notShown") != NOT_SHOWN or len(a["sweep"]) != len(b["sweep"]):
+        return right
+    policy = policy_of()
+    missed = {}
+    if no_line(a, dict(policy, selectedThreshold=b["selectedThreshold"])) and b["fixedReason"] == "training_cutoff" and (
+            a["currentThreshold"] == 1 and b["currentThreshold"] == policy["ordinaryThreshold"]):
+        # Shown at the ordinary decision, with the misses of every other page.
+        missed = {b["currentThreshold"]: policy["counts"]["missed"]}
+        b = dict(b, currentThreshold=a["currentThreshold"])
+    points = list(zip(a["sweep"], b["sweep"]))
+    if all(new["opened"] is None and new["passCandidateDefects"] == missed.get(new["threshold"], old["opened"]["missed"])
+           for old, new in points):   # the defects that a pass would let through are still told at every threshold
+        b = dict(b, sweep=[dict(new, opened=old["opened"]) for old, new in points])
+    return dict(right, preview=b)
+
+
 def same_labels(before, after):
     """Only extra provenance fields in the two manifests. Never ignore an annotation or a removed photo."""
     with zipfile.ZipFile(io.BytesIO(before)) as a, zipfile.ZipFile(io.BytesIO(after)) as b:
@@ -473,7 +563,7 @@ def snapshot(name, save):
         manifest.write_text(json.dumps(sorted(set(routes()))), encoding="utf-8")
     urls = json.loads(manifest.read_text(encoding="utf-8"))
     projects = {"/api/v2/projects/" + p["id"]: p["name"].split()[-2] for p in get("/projects")["items"]}
-    stats, diffs = Counter(), {}
+    stats, diffs, closed = Counter(), {}, {}
     differing, changed_status = 0, 0
     for i, url in enumerate(urls):
         method = projects.get(url.rsplit("/", 1)[0], "")
@@ -549,6 +639,17 @@ def snapshot(name, save):
                     if kept != right:
                         result("held model without a pass line: a share of its rejects goes to a person since the update")
                         right = kept
+                if status == 200 and step in ("compare", "restore-1", "restore-2"):
+                    told, right = right, closed_release(group, left, right, lambda: get(
+                        url.removeprefix("/api/v2").rsplit("/", 1)[0] + "/results").get("validationPolicy") or {})
+                    released = set(changes(left, told)) - set(changes(left, right))
+                    if released:
+                        closed.setdefault(group, set()).update(released)
+                    if released and step != "compare":
+                        # The same data and the same version: a restore must say what the update said.
+                        updated = json.loads((root / "compare" / str(i)).read_text(encoding="utf-8"))
+                        if other := released.intersection(changes(updated, told)):
+                            fail(f"{group} differs from the answer after the update {','.join(sorted(other))}")
                 fields.update(changes(left, right))
                 if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
                     maps = 0
@@ -584,6 +685,8 @@ def snapshot(name, save):
             except (ValueError, UnicodeError):
                 fields.add("bytes")
     result(f"GET {len(urls)} {dict(stats)} differing bodies={differing} status changes={changed_status}")
+    for group, fields in closed.items():
+        result(f"{group} as this release says it {','.join(sorted(fields))}")
     for group, fields in diffs.items():
         # Additive schema changes have no old value. Keep these distinct from changed or missing records.
         additions = sorted(f for f in fields if f.endswith("+"))

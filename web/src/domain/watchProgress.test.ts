@@ -35,7 +35,7 @@ describe('감시가 뒤처졌다는 문장', () => {
   it('두 곳에서 기다리는 사진을 합한 수, 언제부터인지, 아직 검사하지 않았다는 것을 말한다', () => {
     const said = behindSentences(progress(), now)!;
     expect(waitingPhotos(progress())).toBe(42);
-    expect(said[0]).toBe('사진 42장은 아직 검사하지 않았습니다. 판정이 없습니다.');
+    expect(said[0]).toBe('사진 42장은 아직 검사하지 않아 판정이 없습니다.');
     expect(said[1]).toContain('25분째 판정을 받지 못했습니다.');
     expect(said.at(-1)).toBe(M.hold);
   });
@@ -93,7 +93,7 @@ describe('감시가 뒤처졌다는 문장', () => {
     const all = [
       ...behindSentences(progress(), now)!,
       ...behindSentences(progress({ receivedPerMinute: 1 }), now)!,
-      M.summary(3),
+      M.summary(1, 2),
       M.behindTitle,
     ].join(' ');
     expect(all).not.toMatch(/합격|정상|양품|이상 없/);

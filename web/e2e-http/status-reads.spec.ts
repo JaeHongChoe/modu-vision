@@ -1,4 +1,5 @@
 import { expect, test, type Route } from '@playwright/test';
+import type { SearchJob } from '../src/api/training';
 import { colourImage, partImage, writeInspectionPhotos } from './images';
 import {
   api,
@@ -290,7 +291,8 @@ test('후보의 장치 대기는 전체와 후보 모두 남은 시간에서 제
 test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 다시 시도한 뒤 화면에 보인 조건으로 학습한다', async ({
   page,
 }) => {
-  test.setTimeout(1_200_000);
+  // 두 후보를 처음부터 학습한다. 4코어 CPU에서 전체 625초가 걸렸고, 1.9배 느린 기계에서는 900초를 넘었다.
+  test.setTimeout(4 * 900_000 + 300_000);
   const id = await classification('후보 직접 지정 확인', 320, colourImage);
   const route = `**/projects/${id}/training`;
   let release!: () => void;
@@ -359,12 +361,19 @@ test('후보 시험은 모델 목록을 기다리고, 예상 시간 조회를 �
   expect(response.request().postDataJSON()).toEqual({ maxRuns: 2, candidates: visible });
   expect(response.status()).toBe(202);
   const search = await response.json();
-  await expect
-    .poll(async () => (await api<{ state: string }>(`/projects/${id}/jobs/${search.id}`)).state, {
-      timeout: 900_000,
-      intervals: [1500],
-    })
-    .toBe('done');
+  // 멈춘 학습은 900초에 실패하고, 서버가 새 회차를 알리는 동안에만 더 기다린다
+  const ended = await untilWhileMoving(
+    '후보 시험',
+    () => api<SearchJob>(`/projects/${id}/jobs/${search.id}`),
+    (j) => ['done', 'failed', 'stopped'].includes(j.state),
+    (j) =>
+      [
+        j.state,
+        ...j.candidates.map((c) => [c.state, c.progress?.stage, c.progress?.epoch, c.progress?.step].join(' ')),
+      ].join('|'),
+    900_000,
+  );
+  expect(ended.state).toBe('done');
   await expect(main.locator('.search-progress')).toContainText('후보 2개 중 2개 학습 완료', {
     timeout: 10_000,
   });

@@ -210,20 +210,39 @@ export async function untilWhileMoving<T>(
   }
 }
 
+/** 프로젝트에서 지금 도는 학습의 상태·단계·회차·스텝. 자동 학습이면 후보마다의 것이다. */
+async function trainingMoves(projectId: string) {
+  interface Moves {
+    state: string;
+    stage?: string | null;
+    epoch?: number | null;
+    step?: number | null;
+  }
+  const project = await api<{ latestSearchId: string | null; latestJob: { id: string } | null }>(
+    `/projects/${projectId}`,
+  );
+  const said = (m: Moves) => [m.state, m.stage, m.epoch, m.step].join(' ');
+  const moves = [];
+  for (const id of [project.latestSearchId, project.latestJob?.id])
+    if (id) {
+      const job = await api<Moves & { candidates?: { state: string; progress?: Moves }[] }>(
+        `/projects/${projectId}/jobs/${id}`,
+      );
+      moves.push(said(job), ...(job.candidates ?? []).map((c) => said(c.progress ?? c)));
+    }
+  return moves.join(' | ');
+}
+
 /**
- * 화면에서 시작한 실제 CPU 학습이 끝나 결과 화면이 열릴 때까지 기다린다. 진행 막대가 2분 안에 움직이는 동안에는
- * 기한의 4배까지 더 기다리고, 멈춘 학습은 기한에 실패한다.
+ * 화면에서 시작한 실제 CPU 학습이 끝나 결과 화면이 열릴 때까지 기다린다. 서버가 2분 안에 새 단계·회차·스텝을 알리는 동안에는
+ * 기한의 4배까지 더 기다리고, 멈춘 학습은 기한에 실패한다. 화면의 막대로는 알 수 없다: 처음부터 학습하는 모델은 첫 단계의
+ * 길이를 몰라 회차만 말하고 막대에 값을 두지 않는다 (4코어 CPU에서 53초부터 692초까지였고, 학습은 952초에 끝났다).
  */
 export async function resultWhileMoving(page: Page, ms: number) {
+  const projectId = /\/p\/([^/]+)/.exec(page.url())?.[1] as string;
   await untilWhileMoving(
     '학습 뒤 결과 화면',
-    async () => ({
-      url: page.url(),
-      progress: await page
-        .locator('#main [role="progressbar"]')
-        .evaluateAll((bars) => bars.map((b) => b.getAttribute('aria-valuenow')).join(','))
-        .catch(() => ''),
-    }),
+    async () => ({ url: page.url(), progress: await trainingMoves(projectId) }),
     (v) => /\/result$/.test(new URL(v.url).pathname),
     (v) => v.progress,
     ms,

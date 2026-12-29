@@ -7,7 +7,7 @@ import { durationText } from './messages.record';
  */
 export const watchProgress = {
   behindTitle: '실시간 검사가 지연되고 있습니다',
-  waiting: (n: number) => `사진 ${num(n)}장은 아직 검사하지 않았습니다. 판정이 없습니다.`,
+  waiting: (n: number) => `사진 ${num(n)}장은 아직 검사하지 않아 판정이 없습니다.`,
   oldest: (at: string, seconds: number | null) =>
     `가장 오래 기다린 사진은 ${at}에 처음 확인했으며 ${
       seconds === null ? '아직' : `${durationText(seconds)}째`
@@ -23,8 +23,11 @@ export const watchProgress = {
     `사진 ${num(n)}장은 서버가 사본을 확보하기 전에 바뀌거나 없어져 검사하지 못했습니다. 합격으로 세지 않습니다. 해당 부품을 다시 촬영해 검사하십시오.`,
   lostNames: (n: number) => `최근 검사하지 못한 사진 ${num(n)}장의 이름과 시각`,
   lostLink: '검사하지 못한 사진 이름 보기',
-  summary: (n: number) =>
-    n ? `감시 진행 · 검사를 기다리는 사진 ${num(n)}장` : '감시 진행 · 기다리는 사진 없음',
+  /** 접힌 줄: 사본이 없는 사진과 판정이 없는 사진을 나누어 센다 */
+  summary: (unsecured: number, unjudged: number) =>
+    unsecured + unjudged
+      ? `감시 진행 · 사본 확보 전 ${num(unsecured)}장 · 판정 전 ${num(unjudged)}장`
+      : '감시 진행 · 기다리는 사진 없음',
   figures: '감시 진행',
   /** 폴더 이름을 모르는 감시. 검사 화면의 제목과 같은 이름이며 번호를 이름처럼 적지 않는다. */
   unnamed: '실시간 검사',
