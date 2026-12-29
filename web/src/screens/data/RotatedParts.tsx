@@ -16,7 +16,16 @@ export function HeadArrow({ rotated }: { rotated: Rotated }) {
 }
 
 /**
+ * 화면에서 어느 한 변이라도 이보다 짧은 박스는 작은 박스다: 손잡이와 이름을 박스 바깥에 두어 불량을 가리지 않는다.
+ * 모서리마다 누르는 영역이 안쪽으로 12 px씩 들어오므로, 40 px보다 짧으면 옮기려고 잡을 자리가 16 px도 남지 않는다.
+ */
+export const SMALL_BOX_PX = 40;
+/** 작은 박스의 손잡이가 누르는 영역까지 차지하는 바깥 폭 */
+const OUTSIDE_GRIP = 24;
+
+/**
  * 네 모서리의 크기 손잡이. 모두 같은 모양(보이는 10 px, 누를 수 있는 24 px)이다.
+ * 작은 박스에서는 박스 바깥에 놓인다 (`BoxCaption`의 data-small, editor.css).
  * 오른쪽 아래는 이전 시험·코드가 찾는 resize-handle 이름도 함께 가진다.
  */
 export function CornerHandles() {
@@ -55,10 +64,16 @@ export function BoxCaption({
   const cy = ((box.y + box.h / 2) * stage.height) / 100;
   const halfHeight = (box.h * stage.height) / 200;
   const rotation = selected && box.rotated;
+  const turned = box.rotated && size ? box.rotated : null;
+  const small =
+    Math.min(
+      turned ? (turned.width * stage.width) / size!.width : (box.w * stage.width) / 100,
+      turned ? (turned.height * stage.height) / size!.height : (box.h * stage.height) / 100,
+    ) < SMALL_BOX_PX;
   const handle = rotation && size ? rotationHandleSide(rotation, size, stage) : null;
   // 외접 사각형 위에서 원형 손잡이와 모서리를 피한다. 자리가 모자라면 아래에 둔다.
   const height = 18;
-  const gap = selected || proposal ? 10 : 2;
+  const gap = selected || proposal ? (small ? OUTSIDE_GRIP + 2 : 10) : 2;
   const above = cy - halfHeight - (handle === 'top' ? 32 : gap) - height;
   const below = cy + halfHeight + (handle === 'bottom' ? 32 : gap);
   const belowFits = below + height <= stage.height - 2;
@@ -76,6 +91,7 @@ export function BoxCaption({
       <span
         className="box-caption"
         aria-hidden="true"
+        data-small={small || undefined}
         style={{
           maxWidth: Math.max(0, stage.width - 4),
           transform: `rotate(${-(box.rotated?.angle ?? 0)}deg) translate(${x}, ${y - cy}px)`,
