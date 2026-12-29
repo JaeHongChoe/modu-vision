@@ -1757,7 +1757,7 @@ def decision_response(request, project, rows, limit, format, moment=None):
         if field_evidence.audited(row) and not assignment.get("withdrawn") and audit_pending(row):
             hide_pending_prediction(row)
         _sample_shown(row, assignment)
-        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") == "합격" else None)
+        _held_now(row, stops.get(row["decisionId"]) if row.get("verdict") in stored_values.PASS else None)
         model_id = row.get("modelId")  # a record of an earlier version may have none, and empty fields are dropped above
         if row.get("modelDisplayName"):
             row["modelDisplayName"] = saved_model_name(row["modelDisplayName"], row.get("modelVersion"), zone)

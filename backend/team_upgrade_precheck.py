@@ -434,7 +434,7 @@ def _tables(db):
     db.text_factory = _undecoded
     if db.execute("pragma schema_version").fetchone()[0] == 0:   # also the first look into the file: it must be a database
         return {}
-    return {name: {row[1] for row in db.execute(f"pragma table_info({name})")}
+    return {name: {row[1]: row[5] for row in db.execute(f"pragma table_info({name})")}   # its place in the primary key
             for name, in db.execute("select name from sqlite_master where type='table'")}
 
 
@@ -446,6 +446,16 @@ def asked_before(db):
     made = dict(db.execute("select name,sql from sqlite_master where type='trigger' and tbl_name='decisions'"))
     return (all(made.get(name) == "CREATE TRIGGER " + text for name, text in QUESTION_TRIGGERS.items())
             and db.execute(f"select 1 from {QUESTION_TABLE} where version=?", (QUESTION,)).fetchone() is not None)
+
+
+def _line_numbers(table, column, ordered):
+    """The numbers of line records in a table that has as many rows as there are photos. In their order the photos of an
+    inspection follow the bare number (``-`` comes before ``.``), so one look for each inspection finds every bare one."""
+    if not ordered:
+        return f"select {column} from {table} where {LINE_ID.format(column)}"
+    return f"""with recursive first(id) as (select min({column}) from {table} union all
+        select (select min({column}) from {table} where {column}>max(first.id,substr(first.id,1,32)||'.')) from first where id is not null)
+        select id from first where {LINE_ID.format('id')}"""
 
 
 def _line_records(db, found=None):
@@ -489,7 +499,7 @@ def _line_records(db, found=None):
         found.update(name for name, in rows(f"select id from trend_line_reviews where {known}"))
     for table, column in MIXED_TABLES:
         if table in tables:
-            found.update(name for name, in rows(f"select {column} from {table} where {LINE_ID.format(column)}"))
+            found.update(name for name, in rows(_line_numbers(table, column, tables[table].get(column) == 1)))
     for table in NOTICE_TABLES:
         if table in tables:   # one that cannot be read is no evidence of its own: the records were asked above
             found.update(name or None for name, in rows(f"""select json_extract(body,'$.decisionId') from (

@@ -311,9 +311,23 @@ def test_no_data_folder_is_nothing(tmp_path):
 
 
 def test_every_table_of_the_rule_is_tried():
-    tried = {getattr(put, "table", None) for put in COUNTED.values()}
+    tried = {put.table for put in COUNTED.values() if hasattr(put, "table")}
     asked = {table for table, _ in (*precheck.LINE_TABLES, *precheck.MIXED_TABLES)} | {*precheck.NOTICE_TABLES}
     assert asked | {"decisions", "legacy_held", "trend_line_reviews", "line-originals uses", "line-originals named"} == tried
+
+
+@pytest.mark.parametrize("table,column", precheck.MIXED_TABLES)
+def test_a_line_number_among_those_of_photos_is_found_wherever_it_stands(data, table, column):
+    lines = ["0" * 32, "4" * 32, "5" * 32, "f" * 32]
+    for number in ("0" * 32, "3" * 32, "5" * 32):   # inspections whose number a line's record has too, comes before or follows
+        for photo in (1, 2, 10):
+            row(table, **{column: f"{number}-{photo}"})(data)
+    for odd in ("", "4", "4" * 31, "4" * 32 + "!", "4" * 33, "G" * 32, "x"):
+        row(table, **{column: odd})(data)
+    assert found(data) == []
+    for count, number in enumerate(lines, 1):
+        row(table, **{column: number})(data)
+        assert found(data) == [count]
 
 
 def test_one_decision_in_many_tables_is_one_record(data):
