@@ -128,11 +128,14 @@ export const assistantLocal = {
   formatSkipped: (count: number, reason = '지원하지 않는 형식입니다') =>
     `제외한 파일 중 ${num(count)}개는 ${reason}.`,
   removal: {
+    project: (name: string) => `프로젝트 ‘${name}’`,
+    created: (stamp: string) => `프로젝트를 만든 시각 · ${stamp}`,
+    noCreated: '프로젝트를 만든 시각이 기록되지 않았습니다.',
     missing: '삭제 범위를 확인할 수 없습니다. 거절한 뒤 프로젝트와 기록을 확인하십시오.',
     photos: (photos: number, excluded: number) =>
       `사진 ${num(photos)}장 · 제외한 사진 ${num(excluded)}장. 원본 파일과 이름표도 함께 삭제합니다.`,
     models: (models: number, snapshots: number) =>
-      `모델 ${num(models)}개와 평가 결과 · 스냅샷 ${num(snapshots)}개`,
+      `모델 ${num(models)}개와 평가 결과 · 저장한 시점 ${num(snapshots)}개`,
     originals: (n: number) => `사진 목록에는 없지만 모델 학습 기록에 보관한 원본 ${num(n)}장`,
     records: (inspections: number, decisions: number) =>
       `검사 ${num(inspections)}건(시험·보관 포함) · 결정 기록 ${num(decisions)}건`,
@@ -152,7 +155,6 @@ export const assistantLocal = {
     pending: '프로젝트 삭제 결과를 확인하고 있습니다.',
     checking: '삭제 결과 확인 중',
     stop: '도우미를 멈춰도 이미 시작한 삭제는 되돌릴 수 없습니다.',
-    project: (id: string) => `프로젝트 번호 ${id}`,
     overview: '운영 현황 보기',
     projects: '프로젝트 목록 보기',
     endings: {
@@ -183,12 +185,10 @@ export const assistantLocal = {
     inspection: { name: '검사 결과', receive: () => '검사 결과 CSV 내려받기' },
     labels: { name: '이름표', receive: () => '이름표 ZIP 내려받기' },
     labelMe: { name: '영역 표시 LabelMe', receive: () => '영역 표시 LabelMe JSON 내려받기' },
-    snapshot: { name: '스냅샷 사진 목록', receive: () => '스냅샷 사진 목록 CSV 내려받기' },
-    run: (id: string) => '검사 번호 ' + id,
-    modelNumber: (id: string) => '모델 번호 ' + id,
-    reportNumber: (id: string) => '보고서 번호 ' + id,
-    photo: (id: string) => '사진 번호 ' + id,
-    snapshotNumber: (id: string) => '스냅샷 번호 ' + id,
+    snapshot: {
+      name: '저장한 시점 사진 목록',
+      receive: () => '저장한 시점 사진 목록 CSV 내려받기',
+    },
     unavailable:
       '이 프로젝트에서 내려받을 파일을 확인하지 못했습니다. 대상을 확인하고 다시 요청하십시오.',
     prepare: '단추를 누르면 현재 권한으로 파일을 받습니다. 도우미는 내용을 보지 않습니다.',
@@ -253,7 +253,7 @@ export const assistantLocal = {
     checkInput: '검사 대상이 빠지지 않았는지 입력 폴더나 첨부 목록과 대조하십시오.',
     received: '조회됨',
     noReceipt:
-      '검사 번호를 확인할 수 없습니다. 다시 요청하기 전에 검사 목록에서 접수 여부를 확인하십시오.',
+      '접수한 검사를 확인할 수 없습니다. 다시 요청하기 전에 검사 목록에서 접수 여부를 확인하십시오.',
     watchUnchecked:
       '실시간 검사 상태를 아직 확인하지 않았습니다. ‘검사 보기’에서 입력 폴더와 감시 상태를 확인하십시오.',
     batchUnchecked:
@@ -318,7 +318,7 @@ export const assistantLocal = {
   decision: {
     missing:
       '사진과 판정 내용을 대조할 수 없습니다. 거절한 뒤 검사 기록을 확인하고 다시 요청하십시오.',
-    loading: '판정할 사진을 불러오는 중입니다.',
+    loading: '사진을 불러오는 중입니다.',
     unavailable: '사진을 불러오지 못했습니다. 사진을 확인하기 전에는 승인할 수 없습니다.',
     retry: '사진 다시 불러오기',
     preview: '판정할 사진',
@@ -421,6 +421,41 @@ export const assistantLocal = {
         body: '도우미에서는 바꾸지 않습니다. 사진과 이름표 화면에서 사진을 크게 보고 사유를 적어 이름표 확인을 요청하십시오. 다른 사람이 확정해야 바뀝니다.',
       },
     },
+  },
+  /** 확인할 일의 항목을 맡거나 풀거나 넘겨받는 카드와 전문가에게 물은 질문을 끝내는 카드 */
+  reviewItem: {
+    missing:
+      '어느 항목인지, 누가 맡았는지 확인할 수 없습니다. 거절한 뒤 ‘오늘’에서 항목을 확인하십시오.',
+    photo: (name: string) => `사진 · ${name}`,
+    noName: '이름을 확인할 수 없는 사진',
+    list: (name: string) => `목록 · ${name}`,
+    inspection: (name: string) => `검사 · ${name}`,
+    noInspection: '이름을 확인할 수 없는 검사',
+    part: (id: string) => `부품 · ${id}`,
+    me: '본인',
+    person: (name: string) => `${name}님`,
+    holder: (who: string, at: string) => `지금 맡은 사람 · ${who} · ${at}부터`,
+    nobody: '지금 맡은 사람 · 없음',
+    unlisted: '지금은 확인할 일 목록에 없는 항목입니다. 맡기만 해제합니다.',
+    claim:
+      '승인하면 본인이 이 항목을 맡습니다. 다른 사람의 목록에서 빠지고, 30분이 지나면 자동으로 풀립니다.',
+    already: '이미 본인이 맡은 항목입니다. 승인해도 맡은 때는 바뀌지 않습니다.',
+    release: '승인하면 맡기를 해제합니다. 다른 사람이 이 항목을 맡을 수 있습니다.',
+    releaseOther: (who: string) =>
+      `승인하면 ${who}의 맡기를 해제합니다. 다른 사람이 이 항목을 맡을 수 있습니다. 해제한 기록은 접근 이력에 남습니다.`,
+    takeover: (who: string) =>
+      `승인하면 맡은 사람이 ${who}에서 본인으로 바뀝니다. 넘겨받은 기록은 접근 이력에 남습니다.`,
+    /** 확인 완료: 도우미는 답을 대신 쓰지 않으므로 답이 없다는 사실을 함께 말한다. */
+    resolve: [
+      '승인하면 질문을 확인 완료로 끝내고 전문가 확인 목록에서 뺍니다. 사진의 이름표와 판정은 바뀌지 않습니다.',
+      '답은 보내지 않습니다. 물은 사람에게는 ‘의견 없이 확인을 마쳤습니다.’라고 표시됩니다.',
+      '답을 적으려면 거절한 뒤 ‘오늘’에서 직접 답하십시오.',
+    ],
+    preview: '질문을 받은 사진',
+    verify: '사진과 질문을 확인했습니다.',
+    ending: '확인할 일의 항목을 처리하지 않았습니다',
+    endingBody: '확인할 일 목록에서 항목과 맡은 사람을 다시 확인하십시오.',
+    today: '오늘 열기',
   },
   approvalTooEarly:
     '승인 요청이 화면에 나온 직후의 누름은 받지 않았습니다. 내용을 확인한 뒤 다시 누르십시오.',
@@ -534,12 +569,21 @@ export const assistantLocal = {
     training: '바뀐 분류는 다음 학습의 정답으로 쓰입니다.',
     missing: '바꿀 사진과 분류를 확인할 수 없습니다. 거절한 뒤 사진 목록을 다시 읽고 요청하십시오.',
   },
+  /** 이름이 없으면 번호를 대신 보이지 않고 없다고 말한다. 서버의 문구(card_names.unknown)와 같다. */
+  unnamed: {
+    model: '이름을 확인할 수 없는 모델',
+    run: '이름을 확인할 수 없는 검사',
+    photo: '이름을 확인할 수 없는 사진',
+    snapshot: '이름을 확인할 수 없는 저장한 시점',
+    project: '이름을 확인할 수 없는 프로젝트',
+    thing: '이름을 확인할 수 없는 항목',
+  },
   prelabelMissing:
     '사전 박스의 위치와 검수 내용을 확인할 수 없습니다. 거절한 뒤 최신 사진에서 다시 요청하십시오.',
   transcript: {
     missing:
       '확정할 전사를 모두 확인할 수 없습니다. 거절한 뒤 결과 확인에서 최신 전사를 확인하십시오.',
-    title: (revision: number) => `확정할 전사 · 수정 번호 ${num(revision)}`,
+    title: '확정할 전사',
     region: (index: number) => `영역 ${num(index)}`,
     previous: '기존 전사',
     replaces: '승인하면 기존에 확정한 전사를 아래 내용으로 바꿉니다.',
@@ -553,10 +597,14 @@ export const assistantLocal = {
     file: (index: number) => `파일 ${num(index)}`,
     bundle: (value: string) => `묶음 번호 · ${value}`,
     missing: '무엇을 바꾸는지 확인할 수 없습니다. 거절한 뒤 대상을 다시 읽고 요청하십시오.',
-    values: (total: number, changed: number) =>
-      `실행할 값 ${num(total)}개` + (changed ? ` · 기본값과 다른 항목 ${num(changed)}개` : ''),
+    values: '실행할 값',
+    changed: (before: string, after: string) => `${before} → ${after}`,
+    fromDefault: (base: string, after: string) => `기본값 ${base} → ${after}`,
     same: '기본값',
-    different: (base: string) => `기본값과 다름 · 기본값 ${base}`,
+    kept: '저장된 값과 같음',
+    rest: '나머지 설정 보기',
+    restNote: '기본값이나 저장된 값과 같은 설정, 위에 이미 표시한 내용입니다.',
+    technical: '관리자용 기술 정보',
     range: (start: number, end: number, total: number) =>
       `전체 ${num(total)}개 중 ${num(start)}~${num(end)}`,
     previous: '이전 항목',
@@ -598,7 +646,7 @@ export const assistantLocal = {
       unknown: '승인한 작업의 상태만 조회합니다. 중지 요청은 다시 보내지 않습니다.',
     },
     unverified:
-      '같은 번호의 작업을 확인할 수 없습니다. 관리자에게 프로젝트와 작업 번호를 알려 주십시오.',
+      '승인한 작업을 찾을 수 없습니다. 관리자에게 프로젝트 이름과 아래 작업의 접수 시각을 알려 주십시오.',
     denied: '이 작업을 조회할 권한이 없습니다. 프로젝트 담당자에게 요청하십시오.',
     readFailed: '작업 상태를 읽지 못했습니다. 연결을 확인한 뒤 다시 조회하십시오.',
     kind: {
@@ -608,12 +656,11 @@ export const assistantLocal = {
       prelabel: '사전 박스 만들기',
     },
     created: (stamp: string) => '접수 시각 ' + stamp,
-    number: (id: string) => '작업 번호 ' + id,
     effect: {
       train: '승인하면 중지를 요청합니다. ‘학습’에서 중지 전에 처리한 내용을 확인하십시오.',
       data: '승인하면 중지를 요청합니다. ‘사진과 이름표’에서 중지 전에 처리한 내용을 확인하십시오.',
     },
-    missing: '중지할 작업의 번호와 상태를 확인할 수 없습니다. 거절한 뒤 작업 기록을 확인하십시오.',
+    missing: '중지할 작업과 상태를 확인할 수 없습니다. 거절한 뒤 작업 기록을 확인하십시오.',
     pending: '도우미만 멈추면 이 중지 요청은 승인되지 않습니다. 작업 화면에서 상태를 확인하십시오.',
     cancelled: '작업 중지 요청을 승인한 기록이 없습니다. 해당 화면에서 작업 상태를 확인하십시오.',
     endings: {
@@ -633,19 +680,17 @@ export const assistantLocal = {
   },
   featureJob: {
     start:
-      '특징 계산 요청을 접수했습니다. 완료 여부는 도우미에게 작업 번호를 알려 상태를 다시 확인하십시오.',
-    cancel:
-      '중지 요청을 접수했습니다. 종료 여부는 도우미에게 작업 번호를 알려 상태를 다시 확인하십시오.',
-    running: '조회 시점에 계산 중이었습니다. 도우미에게 작업 번호를 알려 상태를 다시 확인하십시오.',
+      '특징 계산 요청을 접수했습니다. 완료 여부는 이 대화에서 도우미에게 다시 물어 확인하십시오.',
+    cancel: '중지 요청을 접수했습니다. 종료 여부는 이 대화에서 도우미에게 다시 물어 확인하십시오.',
+    running: '조회 시점에 계산 중이었습니다. 이 대화에서 도우미에게 다시 물어 확인하십시오.',
     failed:
       '특징 계산에 실패했습니다. 관리자에게 스마트 라벨 엔진 설치 상태와 원본 사진 확인을 요청하십시오.',
     stopped: '특징 계산을 중지했습니다. 이미 계산한 특징은 지우지 않습니다.',
     done: '모든 사진의 특징 계산을 마쳤습니다.',
     unknown:
-      '특징 계산 상태를 확인할 수 없습니다. 같은 요청을 보내기 전에 작업 번호와 최신 상태를 확인하십시오.',
+      '특징 계산 상태를 확인할 수 없습니다. 같은 요청을 보내기 전에 도우미에게 최신 상태를 물어 확인하십시오.',
     progress: (completed: number, total: number) =>
       `확인 당시 사진 ${num(total)}장 중 ${num(completed)}장 처리`,
-    id: (id: string) => `작업 번호 ${id}`,
   },
   jobStatus: {
     startingSearch: '후보 학습 시작',
@@ -702,7 +747,7 @@ export const assistantLocal = {
     unverified: '첨부한 파일의 용도를 확인할 수 없습니다.',
     photoAttached: '사진을 첨부했습니다.',
     invalid:
-      '용도나 요청 번호를 확인하지 못해 파일을 보낼 수 없습니다. ‘도우미 멈추기’를 누르고 다시 요청하십시오.',
+      '파일의 용도를 확인하지 못해 파일을 보낼 수 없습니다. ‘도우미 멈추기’를 누르고 다시 요청하십시오.',
     crop: '도우미가 축 정렬에 사용할 사진 한 장을 요청했습니다.',
     batch:
       '도우미가 묶음 검사를 할 사진을 요청했습니다. 사진 수와 파일 목록을 확인하십시오. 검사 시작은 따로 승인합니다.',
@@ -820,9 +865,6 @@ export const assistantLocal = {
   testLeadLocal:
     '저장된 주소와 모델로 짧은 요청 두 번(일반 응답, 도구 호출)을 보내고 서버가 제공하는 모델 목록을 읽습니다.',
   testOk: (model: string, answer: string) => `연결되었습니다. 모델(${model})의 응답: "${answer}"`,
-  tokensMissing: '토큰 수 미확인',
-  tokensEstimated: (n: number) => `추정 토큰 수 ${num(n)}개`,
-  tokensLegacy: (n: number) => `이전 기록 · 토큰 ${num(n)}개 (추정 여부 미확인)`,
   testTokens: (n: number | null, estimated: boolean) =>
     n === null ? '시험 토큰 수 미확인' : `시험 토큰 수 ${num(n)}개${estimated ? ' (추정)' : ''}`,
   usageNote: (missing = 0, estimated = 0, legacy = 0) =>

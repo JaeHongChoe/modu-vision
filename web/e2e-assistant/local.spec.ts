@@ -128,11 +128,11 @@ test('관리자가 사내 설치 모델을 연결하면 도우미는 그 주소�
     );
     // 모델이 생각한 흔적(<think>)은 화면에 남지 않는다
     await expect(panel.locator('.tl-card.final')).not.toContainText('목록을 셉니다');
-    await expect(panel.locator('.tl-card.final')).toContainText('사용한 토큰 80개');
+    await expect(panel.locator('.tl-card.final')).not.toContainText('토큰');
     await capture(page, 'panel-local');
     await ask(page, '[토큰 추정] 프로젝트 목록을 확인하십시오.');
     await expect(panel.locator('.tl-card.final')).toContainText('프로젝트 목록을 확인했습니다.');
-    await expect(panel.locator('.tl-card.final')).toContainText('추정');
+    await expect(panel.locator('.tl-card.final')).not.toContainText('추정');
     await page.goto('/admin/assistant');
     const usage = page.getByRole('region', { name: '사용량' });
     const summary = usage.getByRole('status').filter({ hasText: '조회 시각' });

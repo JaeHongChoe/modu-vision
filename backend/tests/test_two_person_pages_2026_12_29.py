@@ -1,18 +1,22 @@
 """What the pages about two people tell (docs/rebuild/two-person-pages-2026-12-29.md): asked of the real routes."""
+import json
 import time
+from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.api.v2 import carried, decision_records, inspection, review_queue, store
 from backend.tests.test_api_v2 import create, server  # noqa: F401  (fixture)
-from backend.tests.test_crosscheck_verdict import decide, project_of
+from backend.tests.photo_shown import look
+from backend.tests.test_crosscheck_verdict import decide, goodbad, held_pass, project_of, stand_in, terminal, upload
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_one_verdict_at_every_exit import (  # noqa: F401  (fixture)
     SAMPLES, Case, _change, inspection_unread, passed_again, percent, rejected_elsewhere, shift,
 )
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
-from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
+from backend.tests.test_team_server import ORIGIN, PASSWORD, login, team  # noqa: F401  (fixture)
 
 alone = pytest.mark.nobody_signs_in
 
@@ -227,3 +231,181 @@ def test_who_holds_the_project_does_not_wait_for_a_comparison_that_needs_it(revi
         began = time.monotonic()
         assert not carried.compare(case.project) and time.monotonic() - began < carried.LINE_WAIT_SECONDS
     assert _first(case.api, case.run)["verdict"] == "OK"
+
+
+# ---------------------------------------------------------------- a record that nobody can read
+
+@pytest.mark.parametrize("damage", (lambda body: body.replace(b"part.png", b"p\xffrt.png"), lambda body: body[:-1] + b",}"),
+                         ids=("no UTF-8", "a trailing comma"))
+@pytest.mark.parametrize("make", (Case.automatic, Case.by_person))
+def test_a_photo_whose_record_cannot_be_read_asks_nobody_and_the_server_restores_it(make, damage, reviewers, monkeypatch):  # noqa: F811
+    """Its page offers no verdict and no list holds it, so it says that nothing is to be done; the next request compares."""
+    case, passed = make(Case(reviewers, monkeypatch)), lambda row: "OK" in (row["decision"], row["verdict"]) and not row.get("handoutStop")
+    for again in range(2):   # also when the same damage comes back
+        assert passed(_first(case.api, case.run)), again
+        with decision_records.connection(store.v2_dir(case.project)) as db:
+            whole, = db.execute("select cast(body as blob) from mes.decisions where id=?", (case.id,)).fetchone()
+            db.execute("update mes.decisions set body=cast(? as text) where id=?", (damage(whole), case.id))
+        row = _first(case.api, case.run)
+        assert row["handoutStop"]["code"] == row["reasonCode"] == "record_behind" and not row.get("settledPassAsks")
+        assert "지금 할 일은 없습니다" in row["handoutStop"]["message"] and "다시 판정해야" not in row["reasonMessage"]
+        assert passed(_first(case.api, case.run)), again
+        with decision_records.connection(store.v2_dir(case.project)) as db:
+            now, = db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()
+        assert json.loads(now)["verdict"] == json.loads(whole)["verdict"] == "합격"
+
+
+# ---------------------------------------------------------------- a photo that waits stands in the list of somebody who can end it
+
+@pytest.fixture
+def four(team, monkeypatch):  # noqa: F811
+    """A manager and two inspectors, each with an account, on a project whose model holds every good photo for a person."""
+    app, api = team
+    api.headers.update(login(api, "admin"))
+    pid, base, project = goodbad(app.state.core, api, "held photos")
+    stand_in(monkeypatch, held_pass)
+    people, ids = {}, {}
+    for name, role in (("mgr", "manager"), ("first", "inspector"), ("second", "inspector")):
+        app.state.accounts.create_user(name, PASSWORD)
+        ids[name] = next(user["id"] for user in app.state.accounts.users() if user["username"] == name)
+        people[name] = TestClient(app, base_url=ORIGIN)
+        people[name].headers.update(login(people[name], name))
+    plant = SimpleNamespace(app=app, admin=api, base=base, project=project, pid=pid, ids=ids, **people)
+    plant.role = lambda name, role: api.put(base + "/access/assignment", json=dict(userId=ids[name], role=role)).raise_for_status()
+    for name, role in (("mgr", "manager"), ("first", "inspector"), ("second", "inspector")):
+        plant.role(name, role)
+    yield plant
+    for person in people.values():
+        person.close()
+
+
+def _says(api, run, decision, *, settle=None):
+    look(api, run, 1)
+    row, body = _first(api, run), dict(policyRevision=api.get(run).json()["policyRevision"], visibleMs=600)
+    way = "settlement" if settle else "decision"
+    return api.post(f"{run}/photos/1/{way}", json=dict(body, decision=decision, revision=row["decisionRevision"],
+                                                       **(dict(reason=settle) if settle else dict(override=True))))
+
+
+def _agrees(api, base, run, revision):
+    look(api, run, 1)
+    for action in ("claim", "agree"):
+        api.post(base + "/review/actions", json=dict(item=f"second/inspection/{run_id(run)}-1/{revision}", action=action,
+                                                     note="확인")).raise_for_status()
+
+
+def _in_list(api, base, run):
+    return [item for item in api.get(base + "/review?limit=100").raise_for_status().json()["items"] if item.get("run") == run_id(run)]
+
+
+def _passed(row):
+    return row["decision"] == "OK" and not row.get("handoutStop")
+
+
+def _agreed_reject_then_passed(plant):
+    """``first`` passes and ``mgr`` agrees; ``first`` rejects and ``second`` agrees; ``first`` passes again. Then the check goes off."""
+    share = lambda value: plant.admin.put(  # noqa: E731
+        plant.base + "/review/settings", json=dict(secondCheckPercent=value, secondCheckBlind=False)).raise_for_status()
+    share(100)
+    run = upload(plant.admin, plant.base, ["part.png"])
+    terminal(plant.admin, run)
+    _says(plant.first, run, "OK").raise_for_status()
+    _agrees(plant.mgr, plant.base, run, 1)
+    _says(plant.first, run, "NG").raise_for_status()
+    _agrees(plant.second, plant.base, run, 2)
+    _says(plant.first, run, "OK").raise_for_status()
+    share(0)
+    return run
+
+
+def test_a_good_said_before_the_agreed_reject_takes_nobody_off_the_list(four):
+    """Only a good that came after an agreed reject counts toward ending it. The manager's came before, and it was taken for
+    one that counts, so with the second person's role gone nobody was asked about a photo that waited."""
+    run = _agreed_reject_then_passed(four)
+    four.role("second", "viewer")
+    row = _first(four.mgr, run)
+    assert (row["verdict"], row["reasonCode"], row["settledPassAsks"]) == ("REVIEW", "conflicting_decisions", True)
+    item, = _in_list(four.mgr, four.base, run)
+    assert item["reason"] == "conflicting_decisions" and "지정하거나" not in item["reasonText"]
+    assert not _in_list(four.first, four.base, run) and not _in_list(four.second, four.base, run)
+    _says(four.mgr, run, "OK").raise_for_status()   # and what the list asks for ends it
+    assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
+
+
+def test_when_nobody_is_left_to_say_good_the_manager_is_told_what_ends_it(four):
+    """Everybody who may decide has a good that counts already: the list of the one who passed it last, a manager now, names the
+    photo, says that nobody else can confirm it, and what to do."""
+    run = _agreed_reject_then_passed(four)
+    for name, role in (("second", "viewer"), ("mgr", "viewer"), ("first", "manager")):
+        four.role(name, role)
+    assert _in_list(four.admin, four.base, run) and not _in_list(four.first, four.base, run)   # the administrator can still
+    accounts = four.app.state.accounts
+    real = accounts.users
+    accounts.users = lambda **how: [user for user in real(**how) if user["username"] != "admin"]
+    try:
+        item, = _in_list(four.first, four.base, run)
+        row = _first(four.first, run)
+    finally:
+        accounts.users = real
+    assert item["reason"] == row["reasonCode"] == "conflicting_decisions"
+    for text in (item["reasonText"], row["handoutStop"]["message"]):
+        assert "다른 사람이 없습니다" in text and "한 명 더 지정하거나" in text
+    four.role("second", "inspector")
+    assert _in_list(four.second, four.base, run) and not _in_list(four.first, four.base, run)
+
+
+def _rejected_and_gone(plant, leaves):
+    """``first`` rejects a photo, its inspection is deleted, ``first`` leaves, and ``second`` passes the same picture later."""
+    old = upload(plant.admin, plant.base, ["part.png"])
+    name = terminal(plant.admin, old)["displayName"]
+    _says(plant.first, old, "NG").raise_for_status()
+    plant.admin.post(old + "/archive").raise_for_status()
+    plant.admin.delete(old).raise_for_status()
+    leaves(plant)
+    run = upload(plant.admin, plant.base, ["part.png"])
+    terminal(plant.admin, run)
+    _says(plant.second, run, "OK").raise_for_status()
+    return run, name
+
+
+def _switched_off(plant):
+    users = plant.app.state.accounts
+    administrator = next(user["id"] for user in users.users() if user["username"] == "admin")
+    users.set_disabled(plant.ids["first"], True, administrator)
+
+
+@pytest.mark.parametrize("leaves", (lambda plant: plant.role("first", "viewer"), _switched_off), ids=("a viewer", "switched off"))
+def test_a_manager_is_told_of_a_reject_whose_inspection_is_gone_when_its_author_cannot_act(four, leaves):
+    """Only its author ends such a reject. When they may not decide any more, no list held the photo."""
+    run, name = _rejected_and_gone(four, leaves)
+    row = _first(four.mgr, run)
+    assert (row["verdict"], row["reasonCode"]) == ("REVIEW", "deleted_inspection_reject") and not row.get("rejectIsOwn")
+    for person in (four.mgr, four.admin):
+        item, = _in_list(person, four.base, run)
+        assert item["reason"] == "deleted_inspection_reject"
+        for text in (item["reasonText"], row["handoutStop"]["message"]):
+            assert name in text and "first 계정" in text and time.strftime("%Y-") in text
+            assert "역할을 다시 주어" in text and "불합격으로 판정" in text
+    # Nobody else is told who it was.
+    assert not _in_list(four.second, four.base, run) and "first" not in _first(four.second, run)["handoutStop"]["message"]
+    assert _says(four.mgr, run, "NG").is_success and not _in_list(four.mgr, four.base, run)
+
+
+def test_its_author_alone_is_asked_while_they_can_act(four):
+    run, _ = _rejected_and_gone(four, lambda plant: None)
+    assert _in_list(four.first, four.base, run) and not _in_list(four.mgr, four.base, run)
+    assert "first" not in _first(four.mgr, run)["handoutStop"]["message"]
+    four.role("first", "viewer")
+    assert _in_list(four.mgr, four.base, run)
+    four.role("first", "inspector")   # what the sentence says ends it
+    _says(four.first, run, "OK").raise_for_status()
+    assert _passed(_first(four.mgr, run)) and not _in_list(four.mgr, four.base, run)
+
+
+@pytest.mark.xfail(strict=True, reason="not built: a manager's settlement of a reject whose inspection is gone and whose author cannot act")
+def test_a_manager_settles_such_a_reject_with_a_reason(four):
+    """What is to be built is in ``docs/rebuild/two-person-pages-2026-12-29.md``."""
+    run, _ = _rejected_and_gone(four, lambda plant: plant.role("first", "viewer"))
+    answer = _says(four.mgr, run, "OK", settle="부품을 다시 확인했습니다.")
+    assert answer.status_code == 200, answer.text
+    assert _passed(_first(four.mgr, run))

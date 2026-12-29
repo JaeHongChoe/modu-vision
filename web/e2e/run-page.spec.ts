@@ -92,6 +92,7 @@ test('검사 삭제 확인은 남은 재검 장수를 말한다', async ({ page 
   const left = await page.locator('.run-counts > div').last().locator('b').innerText();
   await page.locator('details.run-fold > summary').last().click();
   await page.getByRole('button', { name: '보관', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '보관', exact: true }).click();
   await page.getByRole('button', { name: '검사 삭제' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(`남은 재검 ${left}장이 있습니다.`);
@@ -1039,7 +1040,7 @@ for (const viewport of [
     );
     await expect(page.getByRole('button', { name: '검사 중지' })).toHaveCount(0);
     // 끝난 뒤에 연 검사에는 진행 카드를 두지 않는다.
-    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    await page.getByRole('button', { name: '검사 목록', exact: true }).click();
     // 주소가 먼저 바뀐다. 목록이 그려져 검사 화면이 닫힌 뒤에 돌아온다.
     await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeVisible();
     await page.goBack();
@@ -1168,7 +1169,7 @@ for (const role of ['admin', 'manager', 'inspector'] as const)
         const region = page.getByRole('note').filter({ hasText: '검사 영역' });
         await expect(region).toBeVisible();
         await expect(page.getByText('두 사람 확인 대기 사진')).toBeVisible();
-        await expect(page.locator('.held-note')).toHaveCount(role === 'inspector' ? 1 : 2);
+        await expect(page.locator('.held-note')).toHaveCount(1);
         await expect(start).toBeEnabled();
         await expect(start).toBeInViewport({ ratio: 1 });
         const running = await start.boundingBox();
@@ -1277,7 +1278,7 @@ for (const role of ['admin', 'manager'] as const)
             await expect(page.getByText('두 사람 확인 대기 사진')).toBeVisible();
             await expect(page.locator('.replaced-photos')).toBeVisible();
             await expect(page.locator('.skipped-frames')).toBeVisible();
-            await expect(page.locator('.held-note')).toHaveCount(2);
+            await expect(page.locator('.held-note')).toHaveCount(1);
           }
           await expect(start).toBeInViewport({ ratio: 1 });
           const watching = (await start.boundingBox())!;
@@ -1569,7 +1570,7 @@ for (const role of ['manager', 'inspector'] as const)
       await expect(done).toHaveCount(0);
       await reject.click();
     }
-    await expect(done).toContainText('불합격 사진을 모두 확인했습니다');
+    await expect(done).toContainText('5장 확인을 마쳤습니다(합격 0 · 불합격 5)');
     await expect(page.locator('.review-remaining')).toHaveText('남은 사진 없음');
     await expect(link).toHaveCount(0);
     await expect(done).not.toHaveClass(/waiting/);

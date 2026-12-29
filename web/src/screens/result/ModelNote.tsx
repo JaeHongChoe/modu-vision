@@ -18,7 +18,7 @@ import {
 } from '../operation/FilesChangedNotice';
 import { DesignationHistory } from '../operation/DesignationHistory';
 import { useResultModel } from './useResultModel';
-import { ReportButton, useRequestedReport } from './ReportButton';
+import { ReportButton } from './ReportButton';
 import { operatePath } from '../operation/paths';
 import { SynthesisRecordView } from './SynthesisRecord';
 import { ModelRecord } from './ModelRecord';
@@ -34,6 +34,11 @@ import { applyBar as AB } from '../../messages.review';
 
 const H = M.history;
 
+/** 새 모델의 한 줄: 판정 기준을 적용한 놓친 불량이 있으면 과검출까지 합한 오분류 수는 덧붙이지 않는다. */
+const onlyMissed = <T extends { missed?: number | null; wrong?: number | null }>(
+  metric: T | null,
+) => (metric?.missed == null ? metric : { ...metric, wrong: null });
+
 /**
  * 운영 모델을 알린다. 운영 모델은 사람이 지정한 모델 하나뿐이며 저절로 정해지지 않는다.
  * 지정하지 않았으면 이 화면이 보이는 모델(가장 최근 학습)과 `운영 모델로 지정…`(확인 창)을,
@@ -46,6 +51,7 @@ export function ModelNote({
   inspectionNotice,
   inspectionState,
   pretrainedBlocked = false,
+  part = 'all',
   readiness,
 }: {
   project: Project;
@@ -55,25 +61,31 @@ export function ModelNote({
   inspectionNotice?: ReactNode;
   inspectionState?: 'pending' | 'blocked' | 'ready';
   pretrainedBlocked?: boolean;
+  /** 결과 화면은 다음 할 일(첫 카드)과 기록(맨 아래)을 나누어 둔다 */
+  part?: 'all' | 'actions' | 'records';
   readiness?: {
+    /** 카드가 말하지 않은 막힌 까닭. 없으면 빈 글자 */
     lead: string;
-    operatingStep?: string;
     caution: boolean;
+    /** 단추가 검사가 아니라 모델 개선이다: 새 모델의 지정 옆에 함께 둔다 */
+    improves?: boolean;
     /** 이 모델로 검사하지 말아야 한다: 주 행동은 모델 개선이고, 이 모델의 지정 단추는 두지 않는다 */
     forbidden?: boolean;
+    /** 검사 부적합: 이 모델의 지정은 운영 → 모델에서 확인란과 함께 한다. 새 모델의 지정은 막지 않는다 */
+    unfit?: boolean;
     action: ReactNode;
     secondary: ReactNode;
   };
-  /** 있으면 보고서와 함께 `다른 작업` 접힘 안에 둔다 */
+  /** 결과 화면: 보고서는 제목 옆에 있고 여기에는 다른 작업만 둔다 */
   foldedActions?: ReactNode;
 }) {
   const navigate = useNavigate();
   const { models, items, activeId, usedId } = useResultModel(project);
-  const requestedReport = useRequestedReport(usedId);
   const catalogue = useTrainingCatalogue(project.id).data?.models;
   const [designating, setDesignating] = useState<string | null>(null);
   const admin = useCanAdminister();
   const sorting = project.classificationMode === 'sorting';
+  const records = part === 'records';
   const used = items.find((i) => i.id === usedId);
   const canOperate = project.access?.canDesignate ?? !project.access;
   // 운영 모델보다 나중에 학습한 모델: 다시 학습해도 운영 모델은 바뀌지 않으므로 따로 알린다
@@ -129,7 +141,8 @@ export function ModelNote({
   const refusal = activeId ? newerRefusal : usedRefusal;
   const spatial = project.task === 'location' || project.task === 'segmentation';
   const refused = !!refusal || (!activeId && spatial && forbidden);
-  const canStart = canOffer && canOperate && !blocked && !refused;
+  const unfit = !activeId && !!readiness?.unfit;
+  const canStart = canOffer && canOperate && !blocked && !refused && !unfit;
   // 아직 운영 모델이 없으면 첫 검사(놓친 불량이 있으면 모델 개선)를 지정 단추보다 먼저 보인다.
   // 폴더 검사는 지정 없이 할 수 있고 그 합격 후보는 재검으로 남는다.
   // 운영 모델이 있고 새 모델을 권할 때는 접어 둔다: 그때 폴더 검사는 새 모델이 아니라 운영 모델로 돈다.
@@ -137,27 +150,19 @@ export function ModelNote({
   // 승인된 사전 학습 파일 없이 학습해 운영 모델로 지정할 수 없는 모델: 평가 숫자가 좋아도 이 줄은 폴더 검사를 권하지 않는다.
   // "운영 검사에 사용할 수 없습니다" 바로 아래에 검사 시작 단추가 놓이지 않게, 관리자에게 갈 곳(파일 등록)만 둔다.
   const unusable = canOffer && blocked;
-  // 사전 학습 파일 없이 만든 모델의 안전 문장은 검사 금지 안내보다 앞선다
+  // 카드의 결론을 되풀이하지 않는다. 지정이 막힌 까닭과 새 모델의 안내만 적는다.
   const verdict =
-    forbidden && readiness && !blocked
-      ? readiness.lead
-      : !canOffer
-        ? AB.already(readiness?.caution ? readiness.lead : null)
-        : blocked
-          ? activeId
-            ? newerAdvice
-            : usedAdvice
-          : !canOperate
-            ? M.designationLimited
-            : refusal
-              ? refusal
-              : newer
-                ? AB.newerDesignation
-                : readiness?.caution
-                  ? sorting
-                    ? readiness.lead
-                    : AB.checkBeforeDesignation(readiness.lead)
-                  : AB.canDesignate;
+    canOffer && blocked
+      ? activeId
+        ? newerAdvice
+        : usedAdvice
+      : canOffer && !canOperate
+        ? M.designationLimited
+        : canOffer && refusal
+          ? refusal
+          : newer
+            ? AB.newerDesignation
+            : readiness?.lead;
   const wasSorting = newer && recordedSorting(newer);
   const unknownMisses =
     newer &&
@@ -185,7 +190,7 @@ export function ModelNote({
   const details = (
     <>
       {activeId ? (
-        <div className={readiness || inspection ? 'small stack' : 'model-note small stack'}>
+        <div className={records || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection ? (
             <p role="status">
               <b>{M.label}</b> {identity} <OperatingPill stopped={stopped} /> {!newer && list}
@@ -199,7 +204,7 @@ export function ModelNote({
               <p>
                 {M.newer} {modelTitle(newer, catalogue)}
                 <span className="muted"> · {T.modelNumber(modelNumber(newer.id))}</span>{' '}
-                {!readiness && canOperate && !newerBlocked && !newerRefusal && (
+                {!records && canOperate && !newerBlocked && !newerRefusal && (
                   <Button size="sm" onClick={() => setDesignating(newer.id)}>
                     {M.designate}
                   </Button>
@@ -212,7 +217,7 @@ export function ModelNote({
           )}
         </div>
       ) : (
-        <div className={readiness || inspection ? 'small stack' : 'model-note small stack'}>
+        <div className={records || inspection ? 'small stack' : 'model-note small stack'}>
           {!inspection && (
             <p role="status">
               <b>{M.label}</b> <Pill tone="warn">{M.none}</Pill>
@@ -225,7 +230,7 @@ export function ModelNote({
               </>
             )}
             {usedId === project.latestAutoModelId ? M.autoSelected : M.latest}{' '}
-            {!readiness && canOperate && !usedBlocked && !usedRefusal && (
+            {!records && canOperate && !usedBlocked && !usedRefusal && (
               <Button size="sm" onClick={() => setDesignating(usedId)}>
                 {M.designate}
               </Button>
@@ -257,24 +262,19 @@ export function ModelNote({
           modelId={usedId}
         />
       )}
-      {foldedActions !== undefined ? (
-        <details className="adv other-actions" open={requestedReport || undefined}>
-          <summary>{AB.otherActions}</summary>
-          <div className="body stack">
-            <ReportButton projectId={project.id} target={{ kind: 'model', modelId: usedId }} />
-            <div className="row">{foldedActions}</div>
-          </div>
-        </details>
+      {records ? (
+        foldedActions && <div className="row">{foldedActions}</div>
       ) : (
         <ReportButton projectId={project.id} target={{ kind: 'model', modelId: usedId }} />
       )}
     </>
   );
+  if (records) return <Fold summary={AB.details}>{details}</Fold>;
   return (
     <>
-      {!record && <FilesChangedNotice project={project} />}
+      {!record && part === 'all' && <FilesChangedNotice project={project} />}
       {readiness ? (
-        <div className="model-note stack">
+        <div className="model-note stack use-actions">
           {newer && canOperate && (
             <div className="designation-candidate" data-testid="designation-candidate">
               <b>
@@ -290,7 +290,7 @@ export function ModelNote({
                       sorting ||
                       metric?.missed != null ||
                       metric?.missedLocations
-                      ? metricLine(split, metric)
+                      ? metricLine(split, onlyMissed(metric))
                       : null;
                   })
                   .filter(Boolean)
@@ -303,12 +303,11 @@ export function ModelNote({
               </div>
             </div>
           )}
-          <p
-            className={readiness.caution || (canOffer && !canStart) ? 'use-verdict bad' : undefined}
-            role="status"
-          >
-            {(!newer && readiness.operatingStep) || verdict}
-          </p>
+          {verdict && (
+            <p className="small use-verdict" role="status">
+              {verdict}
+            </p>
+          )}
           {unusable && !forbidden ? (
             targetCause === 'approval_missing' && canOperate ? (
               <div className="row">
@@ -333,10 +332,10 @@ export function ModelNote({
             )
           ) : (
             <div className="row">
-              {actionFirst && readiness.action}
-              {canStart && !forbidden ? (
+              {(!(newer && canStart) || readiness.improves) && readiness.action}
+              {canStart && !forbidden && (
                 <Button
-                  size={actionFirst ? 'big' : undefined}
+                  size="big"
                   variant={
                     actionFirst || readiness.caution || newerMissed || unknownMisses
                       ? 'default'
@@ -346,24 +345,10 @@ export function ModelNote({
                 >
                   {M.designate}
                 </Button>
-              ) : (
-                readiness.action
               )}
-              {!newer && readiness.operatingStep && readiness.secondary}
+              {!newer && readiness.secondary}
             </div>
           )}
-          <Fold summary={AB.details} open={requestedReport || undefined}>
-            {details}
-            <div className="row">
-              {canStart && !forbidden && !actionFirst && readiness.action}
-              {canStart && forbidden && (
-                <Button size="sm" onClick={() => setDesignating(target?.id ?? usedId)}>
-                  {M.designate}
-                </Button>
-              )}
-              {!unusable && (newer || !readiness.operatingStep) && readiness.secondary}
-            </div>
-          </Fold>
         </div>
       ) : inspection ? (
         <div className="model-note small stack">

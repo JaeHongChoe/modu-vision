@@ -151,10 +151,10 @@ test.describe('라벨 초안', () => {
     await centre(page);
     // 자동 초안(확인한 사진으로 만든 초안)이 끝나기를 기다렸다가 모두 제외한다
     await expect(drafts(page).getByText(/시험한 결과 초안/)).toBeVisible({ timeout: 10_000 });
-    const rejectAll = drafts(page).getByRole('button', { name: '모두 제외' });
+    const rejectAll = page.getByRole('button', { name: '모두 제외' });
     if (await rejectAll.isVisible()) await rejectAll.click();
     await expect(drafts(page).getByText('이 사진에는 초안이 없습니다.')).toBeVisible();
-    await expect(drafts(page).getByRole('button', { name: /모두 채택/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /모두 채택/ })).toHaveCount(0);
     await page.keyboard.press('1');
     await page.keyboard.press('g');
     await expect(drafts(page).getByRole('button', { name: /박스를 영역으로/ })).toHaveAttribute(
@@ -204,9 +204,10 @@ test.describe('라벨 초안', () => {
     await expect(bar.getByText(/미확인 사진을 열면 초안을 자동으로 만듭니다/)).toBeVisible();
     const jump = page.getByRole('button', { name: /초안 \d+개 검토/ });
     await expect(jump).toBeVisible();
+    // 초안을 정하는 단추는 옆 칸 맨 위에 있다
+    await expect(page.getByRole('button', { name: '모두 제외' })).toBeInViewport();
     await jump.click();
     await expect(bar).toBeFocused();
-    await expect(bar.getByRole('button', { name: '모두 제외' })).toBeInViewport();
     // 자동 만들기를 끄면 이 브라우저에 프로젝트별로 기억한다
     await bar.getByRole('checkbox', { name: '다음 사진을 열면 자동으로 만들기' }).uncheck();
     await expect(bar.getByText(/자동 초안 만들기를 껐습니다/)).toBeVisible();

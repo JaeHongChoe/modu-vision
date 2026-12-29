@@ -43,7 +43,7 @@ for (const split of ['test', 'val'] as const) {
       await page.setViewportSize({ width, height: 1000 });
       await page.emulateMedia({ colorScheme: theme });
       await page.goto(`/p/${id}/result`);
-      // 접힌 카드는 하루 양 한 줄(알 때만)이고, 남은 근거와 방법은 근거 보기 안에 있다
+      // 하루 양과 남은 근거, 방법은 근거 보기 안에 있다
       const card = page.getByRole('region', { name: '자동 합격' });
       await expect(card).toBeVisible();
       await card.getByRole('button', { name: /근거 보기/ }).click();
@@ -96,7 +96,6 @@ test('과거 결정 기록을 정리하는 동안 예시를 보이지 않고 다
   await expect(card).not.toContainText(/1,000장|검사량 예시/);
   await page.unroute(url);
   await card.getByRole('button', { name: '다시 시도' }).click();
-  await expect(card).toContainText('검사량 예시');
   await expect(card).not.toContainText('정리하는 중입니다');
   await card.getByRole('button', { name: /근거 보기/ }).click();
   await expect(card).toContainText(

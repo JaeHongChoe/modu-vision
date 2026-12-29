@@ -24,10 +24,13 @@ export function ModelReading({
   projectId,
   modelId,
   task,
+  warningOnly = false,
 }: {
   projectId: string;
   modelId: string;
-  task?: Project['task'];
+  task?: Project['task'] | undefined;
+  /** 목록의 한 줄: 볼 수 없는 불량이 있을 때만 알린다. */
+  warningOnly?: boolean;
 }) {
   const read = useApi().smallestDefect?.inputs;
   const query = useQuery({
@@ -39,10 +42,11 @@ export function ModelReading({
   const record = query.data?.items[modelId];
   if (!record || !task || query.isError) return null;
   const pixels = record.smallerThanPixel;
+  if (warningOnly && pixels == null) return null;
   return (
     <span className="small">
       {' '}
-      {inputSentence(task, record)}
+      {!warningOnly && inputSentence(task, record)}
       {pixels != null && (
         <strong className="warn-text">
           {' '}

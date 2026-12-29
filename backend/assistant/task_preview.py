@@ -12,7 +12,7 @@ SMART = {"start_embeddings", "create_smart_proposal", "propagate_smart_prompt"}
 NEEDED = READING | SMART | {"set_recipe", "audit_enhancement", "paired_training"}
 SMART_TASK = "불량 위치 검출 또는 불량 영역 분할 프로젝트를 여십시오."
 SMART_ENGINE = "스마트 라벨 엔진을 사용할 수 없습니다. 관리자에게 설치 상태를 확인해 달라고 요청하십시오."
-INACTIVE = "진행 중인 특징 계산을 찾을 수 없습니다. 현재 프로젝트와 작업 번호, 처리 상태를 확인하십시오."
+INACTIVE = "진행 중인 특징 계산을 찾을 수 없습니다. 특징 계산이 이미 끝났는지 확인하십시오."
 UNKNOWN = "특징 계산 결과를 확인할 수 없습니다. 다시 요청하기 전에 작업 상태를 조회하십시오."
 READING_TASK = "문자 읽기 프로젝트를 여십시오."
 READING_ENGINE = "선택한 문자 읽기 모델이 설치되지 않았습니다."
@@ -70,12 +70,10 @@ async def draft_change(run, base, name, args):
     return {"writeChange": {"lines": lines}}
 
 
-def reader_change(run, project, body, models=()):
-    from backend.api.v2.display_names import model_number
-
+def reader_change(run, project, body):
     lines = [f"영역 {len(body['regions'])}개로 리더를 만듭니다."]
-    if active := project.get("activeModelId"):
-        lines.append(f"운영 리더 {model_number(active, models)}의 지정은 유지됩니다.")
+    if project.get("activeModelId"):
+        lines.append("지금 운영 리더의 지정은 유지됩니다.")
     elif run["access"].get("canDesignate"):
         lines.append("운영 리더가 없어 새 리더를 운영 리더로 지정합니다.")
     else:

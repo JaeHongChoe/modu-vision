@@ -8,18 +8,19 @@ import {
   useMatch,
   useNavigate,
 } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { retainedProject } from './api/projectFile';
 import { RetryNotice } from './components/StateMessage';
 import { ToastProvider } from './components/Toast';
-import { useCanAdminister, useProject } from './api';
+import { keys, useCanAdminister, useProject, type ProjectSummary } from './api';
+import { hasTrainedModel } from './domain/tasks';
 import { useNarrow } from './useNarrow';
 import { admin as adminMessages } from './messages.admin';
 import { BrandMark, ThemeIcon } from './components/icons';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { JourneyHeader, type JourneyStep } from './components/JourneyHeader';
 import { TrainingLinkContext, type TrainingLink } from './components/NextTrainingButton';
-import { PageHeading } from './components/PageHeading';
+import { PageHead } from './components/PageHeading';
 import { DataScreen } from './screens/data/DataScreen';
 import { ResultScreen } from './screens/result/ResultScreen';
 import { OperationScreen } from './screens/operation/OperationScreen';
@@ -151,7 +152,14 @@ function Shell() {
     (!project.access || project.access.actions.includes('manage'));
   const onSettings = !!settingsPath && projectSettings;
   const label = M.themeLabel[mode];
-  const shownName = project?.id === projectId ? (project?.name ?? '') : '';
+  // 프로젝트를 읽지 못했어도 앞서 읽은 목록에 있던 이름은 남겨 어느 프로젝트에 있는지 알게 한다.
+  const client = useQueryClient();
+  const shownName = !projectId
+    ? ''
+    : ((project?.id === projectId ? project.name : undefined) ??
+      client.getQueryData<ProjectSummary[]>(keys.projects)?.find((item) => item.id === projectId)
+        ?.name ??
+      '');
 
   return (
     <>
@@ -210,6 +218,7 @@ function Shell() {
               trainingRunning={running}
               dataReady={current !== 'train' || dataReady}
               photoCount={project?.photoCount}
+              trained={!!project && hasTrainedModel(project)}
               hasProject={projectId !== undefined}
               noOperate={noOperate}
               noTrain={noTrain}
@@ -338,11 +347,7 @@ function NotFound() {
   usePageTitle(M.notFoundTitle);
   return (
     <section className="screen notfound">
-      <div>
-        <p className="eyebrow">{M.notFoundCode}</p>
-        <PageHeading>{M.notFoundTitle}</PageHeading>
-        <p className="lead">{M.notFoundLead}</p>
-      </div>
+      <PageHead title={M.notFoundTitle} lead={M.notFoundLead} />
       <div>
         <Link className="btn primary" to="/">
           {common.home}

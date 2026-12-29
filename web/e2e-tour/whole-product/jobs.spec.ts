@@ -147,12 +147,12 @@ test('why-passed', async ({ browser }) => {
     await h.see('project');
     await h.press(button(page, '운영'));
     await h.see('operate');
-    await h.press(page.getByRole('link', { name: '기록', exact: true }));
+    await h.press(page.getByRole('link', { name: '결정 기록', exact: true }));
     await h.see('records');
     await h.type(page.getByLabel('검색어', { exact: true }), file, '검색어');
-    await h.press(button(page, '검색'));
+    await h.press(button(page, '조회'));
     await h.see('found');
-    await h.press(page.getByText(/1회 수정|상세 보기/).first(), '1회 수정');
+    await h.press(page.getByText(/^확인 · |^수정 \d+회|상세 보기/).first(), '확인');
     await h.see('detail');
     await h.press(page.getByText('검사 사진 보기').first(), '검사 사진 보기');
     await page.waitForTimeout(2000);

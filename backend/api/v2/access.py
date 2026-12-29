@@ -440,6 +440,12 @@ def team_users(request, **options):
     return accounts.users(**options)
 
 
+def others_may(request, state, actor, action):
+    """Is there an enabled account besides ``actor`` that has ``action`` in this project? Without accounts there is nobody else."""
+    return has_accounts(request) and any(user["username"] != actor and action in allowed_actions(role(state, user))
+                                         for user in team_users(request, enabled_only=True))
+
+
 def snapshot(request, state, mode, limit=None, offset=0):
     accounts = team_users(request, enabled_only=True, limit=limit, offset=offset)
     hypothetical = dict(state, accessMode=mode)
@@ -696,7 +702,7 @@ ROUTES = {
     "pretrained_files": "read", "start_pretrained_upload": "admin", "pretrained_upload_status": "admin",
     "append_pretrained_upload": "admin", "complete_pretrained_upload": "admin",
     "cancel_pretrained_upload": "admin", "approve_pretrained_file": "admin",
-    "server_backups": "admin", "admin_summary": "admin",
+    "server_backups": "admin", "admin_summary": "admin", "held_work": "admin",
     "server_certificate": "admin",
     "upgrade_comparisons": "admin", "approve_upgrade_comparison": "admin", "set_upgrade_reference": "admin",
     "copy_reports": "admin",

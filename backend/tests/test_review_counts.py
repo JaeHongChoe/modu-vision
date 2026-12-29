@@ -19,7 +19,7 @@ WORDS = {"OK": "합격", "NG": "불합격", "REVIEW": "재검", None: None}
 def test_confirming_a_photo_lowers_waiting_and_never_the_number_sent():
     out = review_counts.inspected(PHOTOS)
     assert out == dict(photos=7, judged=6, unprocessed=1, sent=3, waiting=1, passed=2, rejected=3,
-                       yieldRate=2 / 5, reviewRate=3 / 6)
+                       yieldRate=2 / 5, yieldHigh=2 / 5, reviewRate=3 / 6)
     settled = review_counts.inspected([(a, "NG" if b == "REVIEW" else b, c) for a, b, c in PHOTOS])
     assert (settled["sent"], settled["reviewRate"], settled["waiting"]) == (3, 3 / 6, 0)
 
@@ -51,6 +51,22 @@ def test_trends_use_the_same_rates():
     shown = operation_trends.counts({"total": out["judged"], "pass": out["passed"], "fail": out["rejected"],
                                      "pending": out["waiting"], "routed": out["sent"]})
     assert (shown["yieldRate"], shown["reviewRate"]) == (out["yieldRate"], out["reviewRate"])
+
+
+def test_the_yield_is_the_range_that_waiting_pass_candidates_leave_open():
+    def shown(passed, failed, candidates, others=0):
+        out = operation_trends.counts({"total": passed + failed + candidates + others, "pass": passed, "fail": failed,
+                                       "pending": candidates + others, "routed": candidates + others, "held_open": candidates})
+        assert out["candidates"] == candidates
+        return out["yieldRate"], out["yieldHigh"]
+
+    # One waiting photo among 10,000 does not take the yield of a month away.
+    assert shown(9_700, 299, 1) == (.97, .9701)
+    assert shown(90, 5, 5) == (.9, .95)          # five points: the widest range that is told
+    assert shown(90, 4, 6) == (None, None)
+    assert shown(0, 0, 3) == shown(0, 2, 2, 1) == (None, None)
+    # A waiting photo that nobody saw as good is not in the range.
+    assert shown(0, 2, 0, 3) == (0, 0) and shown(6, 11, 0, 1) == (6 / 17, 6 / 17)
 
 
 def test_the_forecast_and_the_opened_estimate_count_with_one_function():

@@ -127,9 +127,11 @@ def test_a_told_pass_whose_record_is_damaged_is_corrected_and_the_others_are_com
     with decision_records.connection(case.receiver.directory) as db:
         db.execute("update mes.outbox set due=0")
     drain(case)
-    assert [heard(case, pid)[n:] for pid, n in zip((1, 2, 3), before)] == [[], [REVIEW], [REJECT]]
+    # A record that cannot be read at all is written again from its inspection as soon as somebody meets it, and is told as it is.
+    now = REVIEW if damage is lose_field else PASS
+    assert [heard(case, pid)[n:] for pid, n in zip((1, 2, 3), before)] == [[], [now], [REJECT]]
     drain(case)
-    assert len([r for r in caplog.records if "cannot be read; its receiver" in r.getMessage()]) == 1
+    assert len([r for r in caplog.records if "cannot be read; its receiver" in r.getMessage()]) == (damage is lose_field)
 
 
 def test_a_told_pass_whose_record_is_no_text_is_told_what_the_comparison_makes_of_it(reviewers, monkeypatch):  # noqa: F811

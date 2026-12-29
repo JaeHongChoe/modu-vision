@@ -1,6 +1,6 @@
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { retainedProject } from '../../api/projectFile';
-import { UseNotice } from '../result/ModelUse';
+import { Fold } from '../../components/Fold';
 import { DeletedRun } from '../inspection/RunLifecycle';
 import { PhotoGallery } from './PhotoGallery';
 import { TrainingTimeNote } from './TrainingTimeNote';
@@ -17,7 +17,7 @@ import { SecondLabel } from './SecondLabel';
 import { SecondInspectionCheck, isInspectionCheck } from './SecondInspectionCheck';
 import { secondCheck as SC } from '../../messages.inspect';
 import type { QueueItem } from '../../api/projectAccess';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import {
   ApiError,
@@ -40,8 +40,8 @@ import {
 import { Button } from '../../components/Button';
 import { RejectElsewhere } from '../inspection/HeldElsewhere';
 import { RecordedVerdict } from '../../components/RecordedVerdict';
-import { PageHeading } from '../../components/PageHeading';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { PageHead, PageHeading } from '../../components/PageHeading';
+import { ErrorBlock, LoadingBlock, PageState } from '../../components/StateMessage';
 import { TrainingStatusUnknown } from '../../components/TrainingNotices';
 import { storageWarning } from '../../api/errors';
 import { LineReview } from '../inspection/LineReview';
@@ -56,8 +56,13 @@ import { keepsPage, missingRun } from '../inspection/keepRead';
 import { Segmented } from '../../components/Segmented';
 import { RowReason, RowThumb } from '../inspection/RowParts';
 import { RunStatus } from '../inspection/RunStatus';
+import { RunsTable } from '../inspection/RunsTable';
 import { SecondCheckNotice } from '../inspection/SecondCheckNotice';
 import { ReviewMode, ReviewImage } from '../inspection/ReviewMode';
+import { CheckRejects, CopyAway } from '../inspection/ReviewNext';
+import { reviewNext as RN } from '../../messages.reviewnext';
+import { stageNav } from '../../messages.workscreen';
+import { shortcutKey } from '../../domain/reviewKeys';
 import { useFitHeight } from '../data/useFitHeight';
 import { DisplacedRejectNotice, WaitingNotice } from '../operation/RecordNotices';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
@@ -69,6 +74,7 @@ import { modelOpinion } from '../../domain/reviewOpinion';
 import { watchHistory } from '../../messages.inspect';
 import { reviewFlow, runStart as RS } from '../../messages.review';
 import {
+  commonReason,
   decisionStatus,
   heldPassCount,
   isPending,
@@ -78,13 +84,15 @@ import {
   runReviewLead,
   rowVerdict,
   saidDecision,
+  sameVerdict,
   watchPeriods,
 } from '../../domain/inspection';
+import { OperationState } from '../operation/OperationState';
 import { MovedTo } from '../../components/MovedTo';
 import { movedFromResult, operatePath } from '../operation/paths';
 import { matchesResultModel, useResultModel } from '../result/useResultModel';
 import { ModelNotices } from '../result/ModelNotices';
-import { ResultModelLine, ResultRegion } from '../result/ResultModelLine';
+import { ResultRegion, ResultTitle } from '../result/ResultModelLine';
 import { modelInputBlocked } from '../../domain/tasks';
 import { DeletedResult, lastDeletedModel } from '../result/DeletedModel';
 import { HeldResult } from '../result/ModelInputHold';
@@ -93,6 +101,7 @@ import { PatchSummary, PatchTable } from '../result/PatchReview';
 import { countedAt } from '../../domain/segmentation';
 import { SegmentationSummary } from '../result/SegmentationReview';
 import { PassEvidencePanel } from '../result/PassEvidence';
+import { DecisionStrip } from '../result/DecisionStrip';
 import { EvaluationOrientationNotice } from '../result/EvaluationOrientationNotice';
 import type { InspectionRun } from '../../api';
 import type { InspectionRow } from '../../api/inspection';
@@ -100,7 +109,7 @@ import { Card } from '../../components/Card';
 import { InspectionHistoryWarning } from '../inspection/InspectionHistoryWarning';
 import { Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
-import { common, inspection, result } from '../../messages';
+import { app, common, inspection, result } from '../../messages';
 import { operation } from '../../messages.operation';
 import { record } from '../../messages.record';
 import { limited as L, roles, type RoleKey } from '../../messages.access';
@@ -172,8 +181,10 @@ function WorkingPage({
     const warning = training && storageWarning(p.error);
     if (!warning)
       return (
-        <ErrorBlock
-          message={p.error.message}
+        <RouteState
+          projectId={id}
+          path={path}
+          error={p.error.message}
           onRetry={missingRun(p.error) ? undefined : () => void p.refetch()}
         />
       );
@@ -182,7 +193,7 @@ function WorkingPage({
     if (!p.data || p.data.task === 'reading' || p.data.task === 'enhancement')
       return <TrainingStatusUnknown message={warning} onRetry={() => void p.refetch()} />;
   }
-  if (!p.data) return <LoadingBlock />;
+  if (!p.data) return <RouteState projectId={id} path={path} />;
   const actions = p.data.access?.actions;
   // 새 탭에서도 배정 목록과 같은 사진 번호로 연다. 배정·권한 판정은 그대로 적용한다.
   if (path[0] === 'data' && !assignment?.assignment) {
@@ -249,11 +260,38 @@ function WorkingPage({
   );
 }
 
+/** 프로젝트를 아직 읽지 못한 화면. 어느 화면인지는 주소로 안다. */
+function RouteState({
+  projectId,
+  path,
+  error,
+  onRetry,
+}: {
+  projectId: string;
+  path: string[];
+  error?: string;
+  onRetry?: () => void;
+}) {
+  const [part, ...rest] = path;
+  if (part === 'operate')
+    return (
+      <OperationState
+        projectId={projectId}
+        sub={rest.filter(Boolean).join('/')}
+        error={error}
+        onRetry={onRetry}
+      />
+    );
+  const title =
+    part === 'data' ? app.steps.data : part === 'train' ? app.steps.train : app.steps.result;
+  return <PageState title={title} error={error} onRetry={onRetry} />;
+}
+
 const roleName = (project: Project) => roles[(project.access?.role ?? 'none') as RoleKey].name;
 
 function TrainRefused({ project }: { project: Project }) {
   return (
-    <section className="screen page-md">
+    <section className="screen">
       <div className="page-head">
         <p className="eyebrow">{L.roleNote(roleName(project))}</p>
         <PageHeading>{L.train.title}</PageHeading>
@@ -328,21 +366,19 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
   if (data.patch)
     return (
       <>
-        <PatchSummary project={project} facts={data.patch} embedded />
+        <PatchSummary facts={data.patch} />
         <PatchTable key={data.patch.modelId} facts={data.patch} embedded />
       </>
     );
   if (data.segmentation)
     return (
       <SegmentationSummary
-        project={project}
         facts={countedAt(data.segmentation, project.reviewThreshold ?? data.segmentation.threshold)}
-        embedded
         showLegacyBound={!data.passEvidence}
         holdReason={data.passEvidence?.reason}
       />
     );
-  if (data.anomaly) return <ReadOnlyAnomaly project={project} facts={data.anomaly} />;
+  if (data.anomaly) return <ReadOnlyAnomaly facts={data.anomaly} />;
   return (
     <>
       <TrainingTimeNote project={project} />
@@ -384,14 +420,20 @@ function ResultView({ project }: { project: Project }) {
   if (deleted && !usedId) return <DeletedResult project={project} modelId={deleted} />;
   if (usedId && !error && !matchesResultModel(project, models.data, q.data?.selection)) {
     if (models.isFetching || q.isFetching)
-      return <LoadingBlock text={checking ? result.checking : common.loading} />;
-    return (
-      <section className="screen">
-        <ErrorBlock
-          message={result.modelChanged}
-          onRetry={() => void refreshInspectionPolicy(qc, project.id)}
+      return (
+        <PageState
+          title={L.result.title}
+          project={project.name}
+          text={checking ? result.checking : common.loading}
         />
-      </section>
+      );
+    return (
+      <PageState
+        title={L.result.title}
+        project={project.name}
+        error={result.modelChanged}
+        onRetry={() => void refreshInspectionPolicy(qc, project.id)}
+      />
     );
   }
   if (
@@ -408,70 +450,89 @@ function ResultView({ project }: { project: Project }) {
         facts={q.data?.inputFormatBlocked ? q.data.evaluationFacts : null}
       />
     );
+  const sorting = project.classificationMode === 'sorting';
+  const facts = q.data?.evaluationFacts;
+  const ready = !error && !opening && !models.isLoading && usedId && q.data ? q.data : null;
   return (
-    <section className="screen">
-      <div className="page-head">
-        <p className="eyebrow">{L.roleNote(roleName(project))}</p>
-        <PageHeading>{L.result.title}</PageHeading>
-      </div>
-      <Card pad className="stack" aria-labelledby="limited-model">
-        <h2 id="limited-model" className="h3">
-          {L.result.model}
-        </h2>
-
-        {error ? (
-          <ErrorBlock
-            message={error.message}
-            onRetry={() => {
-              void models.refetch();
-              if (usedId) void q.refetch();
-            }}
-          />
-        ) : opening || models.isLoading || (usedId && !q.data) ? (
-          <p className="muted small" role="status">
-            {checking ? result.checking : common.loading}
-          </p>
-        ) : usedId && q.data ? (
-          <>
-            <ModelNotices project={project} results={q.data} />
-            {!project.modelFilesChangedAt && !forecast.isFetching && !forecast.isError && (
-              <UseNotice use={forecast.data?.modelUse} />
-            )}
-            <ResultModelLine project={project} />
-            {q.data.evaluationOrientation && (
-              <EvaluationOrientationNotice
-                projectId={project.id}
-                modelId={usedId}
-                facts={q.data.evaluationOrientation}
-                readOnly
-              />
-            )}
-            {again && q.data.evaluationOrientation?.status !== again.status && (
-              <p className="warn" role="status">
-                <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
-              </p>
-            )}
-            {!again && showEvidence && evidence && (
-              <PassEvidencePanel project={project} evidence={evidence} />
-            )}
-            {showRegion && <ResultRegion projectId={project.id} modelId={usedId} />}
-            {showRegion && (
-              <ReportButton projectId={project.id} target={{ kind: 'model', modelId: usedId }} />
-            )}
-            {showRegion &&
-              !again &&
-              (forecast.isFetching ||
-                forecast.isError ||
-                forecast.data?.regionMismatch ||
-                forecast.data?.regionHold) && (
-                <strong>{region.status.originalScope(forecast.data)}</strong>
-              )}
-            {!again && <StoredEvaluation project={project} data={q.data} />}
-          </>
-        ) : (
-          <p className="muted">{L.result.noModel}</p>
-        )}
-      </Card>
+    <section className="screen result-page">
+      {ready ? (
+        <>
+          <div className="result-context">
+            <ResultTitle project={project} report={showRegion} />
+            {showRegion && <ResultRegion compact projectId={project.id} modelId={usedId} />}
+          </div>
+          <ModelNotices project={project} results={ready} />
+          {ready.evaluationOrientation && (
+            <EvaluationOrientationNotice
+              projectId={project.id}
+              modelId={usedId!}
+              facts={ready.evaluationOrientation}
+              readOnly
+            />
+          )}
+          {again && ready.evaluationOrientation?.status !== again.status && (
+            <p className="warn" role="status">
+              <strong>{record.reevaluateFirst(again)}.</strong> {record.reevaluateWhy(again)}
+            </p>
+          )}
+          {!again && showRegion && (
+            <DecisionStrip
+              project={project}
+              verdict="held"
+              holdReason={evidence?.reason}
+              headline={
+                sorting
+                  ? `${ready.headline.before}${ready.headline.highlight}${ready.headline.after}`
+                  : undefined
+              }
+              missed={
+                facts
+                  ? {
+                      missed: facts.missed,
+                      defects: facts.defects,
+                      locations: facts.missedLocations,
+                    }
+                  : null
+              }
+            />
+          )}
+          {!again && showEvidence && evidence && (
+            <PassEvidencePanel project={project} evidence={evidence} />
+          )}
+          {!again && (
+            <Fold summary={L.result.figures} className="result-figures">
+              <div className="stack">
+                {(forecast.isFetching ||
+                  forecast.isError ||
+                  forecast.data?.regionMismatch ||
+                  forecast.data?.regionHold) && (
+                  <strong>{region.status.originalScope(forecast.data)}</strong>
+                )}
+                <StoredEvaluation project={project} data={ready} />
+              </div>
+            </Fold>
+          )}
+        </>
+      ) : (
+        <>
+          <PageHeading>{L.result.title}</PageHeading>
+          {error ? (
+            <ErrorBlock
+              message={error.message}
+              onRetry={() => {
+                void models.refetch();
+                if (usedId) void q.refetch();
+              }}
+            />
+          ) : opening || models.isLoading || usedId ? (
+            <p className="muted small" role="status">
+              {checking ? result.checking : common.loading}
+            </p>
+          ) : (
+            <p className="muted">{L.result.noModel}</p>
+          )}
+        </>
+      )}
       <div className="adv-entry">
         <div>
           <h2>{L.result.operate}</h2>
@@ -504,67 +565,7 @@ export function LimitedRuns({ project }: { project: Project }) {
             {common.loading}
           </p>
         ) : runs.data.length || unreadable.length ? (
-          <div className="table-scroll">
-            <table className="data-table inspector-runs">
-              <thead>
-                <tr>
-                  <th scope="col">{L.result.run}</th>
-                  <th scope="col">{L.result.source}</th>
-                  <th scope="col">{L.rows.status}</th>
-                  <th scope="col" className="num">
-                    {L.result.review}
-                  </th>
-                  <th scope="col">
-                    <span className="sr">{L.result.open}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {unreadable.map((id) => (
-                  <tr key={id}>
-                    <td className="warn" colSpan={5}>
-                      {inspection.unreadableRun(formatShortId(id))}
-                    </td>
-                  </tr>
-                ))}
-                {runs.data.map((r) => (
-                  <tr key={r.id}>
-                    <th scope="row">
-                      <Link className="link" to={'/p/' + project.id + '/operate/inspect/' + r.id}>
-                        {formatRunName(r.createdAt, r.id)}{' '}
-                        <span className="small">· {RS.runIdTitle(formatShortId(r.id))}</span>
-                      </Link>
-                    </th>
-                    <td>
-                      {r.folder
-                        ? L.result.folder(r.folder)
-                        : r.uploadedCount != null
-                          ? L.result.uploaded(r.uploadedCount)
-                          : '—'}
-                    </td>
-                    <td>
-                      <RunStatus run={r} />{' '}
-                      <span className="small muted num">
-                        {inspection.runProgress(r.processed, r.total)}
-                      </span>
-                    </td>
-                    <td className="num">
-                      {r.reviewCount ? L.result.reviewLeft(r.reviewCount) : L.result.none}
-                    </td>
-                    <td>
-                      <Link
-                        className="btn sm"
-                        to={'/p/' + project.id + '/operate/inspect/' + r.id}
-                        aria-label={`${formatRunName(r.createdAt, r.id)} ${L.result.open} · ${RS.runIdTitle(formatShortId(r.id))}`}
-                      >
-                        {L.result.open}
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <RunsTable projectId={project.id} runs={runs.data} unreadable={unreadable} />
         ) : (
           <>
             <p>{project.unlinkedInspections ? inspection.runsUnlinked : L.result.noRuns}</p>
@@ -646,7 +647,7 @@ function ClaimedInspection({
     <>
       <LinkedReadNotice error={error} onRetry={retry} readOnly={!!readOnly} />
       {readOnly ? (
-        <ReadOnlyInspectionPhoto project={project} run={run.data} row={row} />
+        <LinkedReadOnly project={project} run={run.data} row={row} />
       ) : (
         <ClaimedReview project={project} run={run.data} claimed={row} readError={q.error} />
       )}
@@ -654,15 +655,63 @@ function ClaimedInspection({
   );
 }
 
+/** 주소로 연 사진: 앞뒤 사진은 같은 검사의 사진 번호 순이다. */
+function LinkedReadOnly({
+  project,
+  run,
+  row,
+}: {
+  project: Project;
+  run: InspectionRun;
+  row: InspectionRow;
+}) {
+  const api = useApi();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const near = useQuery({
+    queryKey: ['inspectionRows', project.id, run.id, 'beside', row.id],
+    queryFn: () =>
+      api.listInspectionRows(project.id, run.id, {
+        after: Math.max(0, row.id - 1 - BESIDE),
+        limit: 2 * BESIDE + 1,
+      }),
+  }).data?.items;
+  return (
+    <ReadOnlyInspectionPhoto
+      project={project}
+      run={run}
+      row={row}
+      previous={near?.filter((r) => r.id < row.id).at(-1)?.id}
+      next={near?.find((r) => r.id > row.id)?.id}
+      onOpen={(photo) =>
+        navigate(location.pathname + location.search, {
+          replace: true,
+          state: { review: true, photoId: String(photo) },
+        })
+      }
+    />
+  );
+}
+
+/** 앞뒤 사진을 찾을 때 읽는 장수: 판정하지 못한 번호를 건너뛴다. */
+const BESIDE = 10;
+
 function ReadOnlyInspectionPhoto({
   project,
   run,
   row,
+  previous,
+  next,
+  onOpen,
   onClose,
 }: {
   project: Project;
   run: InspectionRun;
   row: InspectionRow;
+  /** 앞뒤 사진의 번호. 없으면 끝이거나 아직 모른다. */
+  previous: number | undefined;
+  next: number | undefined;
+  onOpen: (photo: number) => void;
   onClose?: () => void;
 }) {
   const person = usePersonName();
@@ -676,6 +725,20 @@ function ReadOnlyInspectionPhoto({
   const [state, setState] = useState<'loading' | 'error' | 'ready'>('loading');
   const fit = useRef<HTMLDivElement>(null);
   useFitHeight(fit, { reserve: 16, min: 300 });
+  const step = (photo: number | undefined) => photo !== undefined && onOpen(photo);
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  keys.current = (e) => {
+    const key = shortcutKey(e);
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (document.querySelector('[role="alertdialog"], [role="dialog"]')) return;
+    if (key === '[' || key === 'k') step(previous);
+    else if (key === ']' || key === 'j') step(next);
+  };
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
   const v = rowVerdict(row, run.mode === 'sorting');
   const period = watchPeriods(run, run.policy?.normalLabel ?? project.normalLabel)(row);
   const opinion =
@@ -691,19 +754,29 @@ function ReadOnlyInspectionPhoto({
             <strong className="mono">{inspection.rowNo(row.id)}</strong>
             {period.label && <span className="small">{period.label}</span>}
           </div>
-          {onClose ? (
-            <Button size="sm" onClick={onClose}>
-              {L.rows.toResult}
-            </Button>
-          ) : (
-            <Link
-              className="btn sm"
-              replace
-              to={operatePath(project.id, `inspect/${encodeURIComponent(run.id)}`)}
-            >
-              {L.rows.toResult}
-            </Link>
-          )}
+          <div className="row">
+            <div className="review-nav" role="group" aria-label={stageNav.group}>
+              <Button size="sm" disabled={previous === undefined} onClick={() => step(previous)}>
+                {inspection.reviewPrev} <kbd aria-hidden="true">[</kbd>
+              </Button>
+              <Button size="sm" disabled={next === undefined} onClick={() => step(next)}>
+                {inspection.reviewNext} <kbd aria-hidden="true">]</kbd>
+              </Button>
+            </div>
+            {onClose ? (
+              <Button size="sm" onClick={onClose}>
+                {L.rows.toResult}
+              </Button>
+            ) : (
+              <Link
+                className="btn sm"
+                replace
+                to={operatePath(project.id, `inspect/${encodeURIComponent(run.id)}`)}
+              >
+                {L.rows.toResult}
+              </Link>
+            )}
+          </div>
         </div>
         <div className="row">
           <p className="small muted">
@@ -755,10 +828,18 @@ function ReadOnlyInspectionPhoto({
               <VerdictBadge tone={v.tone}>{v.text}</VerdictBadge>
             </div>
             {!row.needsReview && (
-              <p>{decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}</p>
+              <p>
+                {decisionStatus(
+                  row,
+                  person(row.reviewer),
+                  run.mode === 'sorting',
+                  person(row.secondReviewer) || null,
+                )}
+              </p>
             )}
             <RecordedVerdict row={row} />
             <RejectElsewhere projectId={project.id} row={row} />
+            <CopyAway row={row} />
             <CarryMarker row={row} sorting={run.mode === 'sorting'} />
             {(row.reason === 'legacy_model_inputs' ||
               (row.reason && isPending(row) && !isAuditSample(row))) && (
@@ -903,12 +984,20 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
   useReviewEntry(list.rows, entryReady(read, startWait, list) ? first : undefined, setActive);
   const openRow = useReviewReturn(active, setActive);
   const inspect = project.access?.actions.includes('inspect');
+  const same = sameVerdict(run);
   // 재검과 불합격 목록은 따로 답한다. 판정이 바뀐 사진이 잠시 어느 쪽에도 없으면
   // 다시 읽는 동안에만 마지막으로 찾은 행을 보인다. 다 읽어도 없으면(읽은 쪽 뒤에 있으면) 예전 판정을 보이지 않고 닫는다.
   const found = active === null ? undefined : list.rows.find((r) => r.id === active);
   const [lastFound, setLastFound] = useState<InspectionRow>();
   if (found && found !== lastFound) setLastFound(found);
   const opened = found ?? (list.refreshing && lastFound?.id === active ? lastFound : undefined);
+  const placed = opened ? list.rows.findIndex((r) => r.id === opened.id) : -1;
+  const { hasMore, loadMore } = list;
+  // 읽은 쪽의 끝에 닿기 전에 다음 쪽을 읽는다.
+  const nearEnd = !inspect && placed >= 0 && placed >= list.rows.length - 2;
+  useEffect(() => {
+    if (nearEnd && hasMore) loadMore();
+  }, [nearEnd, hasMore, loadMore]);
   if (!inspect && opened)
     return (
       <ReadOnlyInspectionPhoto
@@ -916,6 +1005,9 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         project={project}
         run={run}
         row={opened}
+        previous={placed > 0 ? list.rows[placed - 1]!.id : undefined}
+        next={placed >= 0 ? list.rows[placed + 1]?.id : undefined}
+        onOpen={setActive}
         onClose={() => setActive(null)}
       />
     );
@@ -939,42 +1031,52 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
       </section>
     );
   }
+  const usual = commonReason(list.rows);
   return (
     <section className="screen">
-      <div className="page-head">
-        <Link className="crumb" to={'/p/' + project.id + '/operate/inspect'}>
-          {L.rows.back}
-        </Link>
-        <p className="eyebrow">
-          {L.roleNote(roleName(project))} · {RS.runIdTitle(formatShortId(run.id))}
-        </p>
-        <PageHeading>{formatRunName(run.createdAt, run.id)}</PageHeading>
-        <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
-        <WatchHistory projectId={project.id} run={run} />
-        {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
-        {!!run.othersRejectCount && (
-          <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
+      <div className="run-top">
+        <PageHead
+          back={{ to: '/p/' + project.id + '/operate/inspect', label: L.rows.back }}
+          above={`${L.roleNote(roleName(project))} · ${RS.runIdTitle(formatShortId(run.id))}`}
+          title={formatRunName(run.createdAt, run.id)}
+        >
+          {same && <p className="lead">{RN.allSame[same]}.</p>}
+          <AppliedRegion
+            task={project.task}
+            region={run.appliedRegion}
+            watch={Boolean(run.watch)}
+          />
+          <WatchHistory projectId={project.id} run={run} />
+          {!!run.needsReviewCount && <p className="small">{runReviewLead(run, list.rows)}</p>}
+          {!!run.othersRejectCount && (
+            <p className="small">{inspection.heldReject(run.othersRejectCount)}</p>
+          )}
+          {heldPassCount(run) > 0 && (
+            <p className="small">{inspection.heldPass(heldPassCount(run))}</p>
+          )}
+          {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
+        </PageHead>
+        {inspect && first && !list.error && !list.loading && (
+          <div className="review-start">
+            <Button
+              variant="primary"
+              size="big"
+              disabled={startWait}
+              onClick={() => setActive(first.id)}
+            >
+              {inspection.reviewStart}
+            </Button>
+            {startWait && <p className="small muted">{inspection.reviewLoading}</p>}
+          </div>
         )}
-        {heldPassCount(run) > 0 && (
-          <p className="small">{inspection.heldPass(heldPassCount(run))}</p>
-        )}
-        {isOpenRun(run) && run.waitsForFile && <WaitingNotice waits={run.waitsForFile} />}
       </div>
       <div className="row">
-        {/* 상태와 장수의 글이 달라져도 단추가 움직이지 않도록 맨 앞에 둔다. */}
-        {inspect && first && !list.error && !list.loading && (
-          <Button variant="primary" disabled={startWait} onClick={() => setActive(first.id)}>
-            {inspection.reviewStart}
-          </Button>
-        )}
-        {inspect && first && !list.error && !list.loading && startWait && (
-          <p className="small muted">{inspection.reviewLoading}</p>
-        )}
         <RunStatus run={run} />
         <span className="small muted num">{inspection.runProgress(run.processed, run.total)}</span>
-        <strong>{inspection.needsAttention(run.reviewCount)}</strong>
+        {run.reviewCount > 0 && <strong>{inspection.needsAttention(run.reviewCount)}</strong>}
         {inspect && list.allClaimed && <p className="small muted">{inspection.allClaimed}</p>}
       </div>
+      {inspect && same === 'NG' && <CheckRejects projectId={project.id} run={run} />}
       {inspect && <UnsavedNotice open={setActive} />}
       {run.trial && <p className="small">{operation.trial.note}</p>}
       {!!run.displacedRejects?.length && (
@@ -1022,14 +1124,20 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                     value: 'OK',
                     label: inspection.filterCount(inspection.verdict.OK, run.counts.OK ?? 0),
                   },
-                  { value: 'all', label: inspection.filterAll },
+                  {
+                    value: 'all',
+                    label: inspection.filterCount(inspection.filterAll, run.processed),
+                  },
                 ]
               : [
                   {
                     value: 'REVIEW',
                     label: inspection.filterCount(inspection.verdict.REVIEW, run.reviewCount),
                   },
-                  { value: 'all', label: inspection.filterAll },
+                  {
+                    value: 'all',
+                    label: inspection.filterCount(inspection.filterAll, run.processed),
+                  },
                 ]
           }
         />
@@ -1043,6 +1151,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
         </Card>
       ) : (
         <Card pad className="stack">
+          {usual && <p className="small">{RS.commonReason(usual)}</p>}
           <div className="table-scroll">
             <table className="data-table inspector-results">
               <thead>
@@ -1051,7 +1160,7 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                   <th scope="col">{L.rows.photo}</th>
                   <th scope="col">{resultList.file}</th>
                   <th scope="col">{L.rows.verdict}</th>
-                  <th scope="col">{L.rows.who}</th>
+                  <th scope="col">{RS.reasonColumn}</th>
                   {inspect && (
                     <th scope="col">
                       <span className="sr">{L.rows.open}</span>
@@ -1089,8 +1198,13 @@ function Rows({ project, run, read }: { project: Project; run: InspectionRun; re
                       </td>
                       <td>
                         {!row.needsReview &&
-                          decisionStatus(row, person(row.reviewer), run.mode === 'sorting')}
-                        <RowReason row={row} />
+                          decisionStatus(
+                            row,
+                            person(row.reviewer),
+                            run.mode === 'sorting',
+                            person(row.secondReviewer) || null,
+                          )}
+                        <RowReason row={row} usual={usual} />
                         <RecordedVerdict row={row} />
                         <RejectElsewhere projectId={project.id} row={row} />
                         <CarryMarker row={row} sorting={run.mode === 'sorting'} />

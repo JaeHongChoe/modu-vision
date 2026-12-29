@@ -205,7 +205,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).toContain(`**${trends.fixScale}**`);
     expect(guide).toContain('판정 번호별로 마지막 판정만 셉니다.');
     expect(guide).toContain('한 판정을 두 번 수정해도 1장입니다.');
-    expect(guide).toContain(`\`${trends.allPending}\``);
+    expect(guide).toContain('범위가 5%p보다 넓으면 ‘—’로 두고 `확인 대기 N장`');
+    expect(guide).toContain(`\`${trends.method}\``);
     expect(guide).toContain('일부를 확정했고 확인 대기가 검사의 20% 이상이면');
     expect(guide).toContain('같은 사진을 두 번 검사해 판정 번호가 두 개 생기면 2장입니다.');
     expect(guide).toContain(`| 18장 | ${rateText(6 / 17)} | ${rateText(11 / 18)} | 11장 | 1장 |`);
@@ -894,8 +895,10 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality')
       .split('## 5. 결과를 읽고 개선')[1]!
       .split('### 검출 오판정 사진')[0]!;
-    expect(guide).toContain(result2.decision.miss);
-    expect(guide).toContain(result2.decision.missedValue(0, 5, '장'));
+    expect(guide).toContain(result2.decision.use);
+    expect(guide).toContain(result2.decision.table.caption);
+    for (const word of ['passed', 'review', 'rejected', 'called', 'missedTag'] as const)
+      expect(guide).toContain('`' + result2.decision.table[word] + '`');
     expect(guide).toContain(missCounts.locationsPhotos(0));
     expect(guide).toContain(weak.headline.low(10, 1, weak.unit.detection));
     expect(guide).toContain(weak.headline.zero(10, weak.unit.segmentation));
@@ -904,14 +907,15 @@ describe('화면 안의 사용 설명서', () => {
     expect(guide).not.toContain('검출·분할은 곳');
   });
 
-  it('사용 권고와 운영 준비가 다르면 지정 전에 멈추며 실제 모델 개선 단추를 안내한다', () => {
+  it('사용할 수 없는 모델은 지정 전에 멈추며 실제 모델 개선 단추를 안내한다', () => {
     const guide = read('quality')
       .split('## 5. 결과를 읽고 개선')[1]!
       .split('1. 놓친 불량을 먼저')[0]!;
-    expect(guide).toContain(result2.decision.verdict.held);
+    expect(guide).toContain(operation.currentReplace);
+    expect(guide).toContain(result2.decision.replacing);
     expect(guide).toContain(result2.decision.verdict.improve);
     expect(guide).toContain(result2.decision.improveAdd);
-    expect(guide).toMatch(/운영 준비.{1,64}승인된 사전 학습 파일.{1,70}지정하지 마십시오/);
+    expect(guide).toMatch(/승인된 사전 학습 파일.{1,70}지정하지 마십시오/);
     expect(guide).not.toContain('맨 아래 사용 막대의 첫 단추');
   });
 
@@ -1367,7 +1371,7 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality').split('**도우미로 프로젝트를 삭제할 때**')[1]!.split('**')[0]!;
     for (const term of [
       '서버 관리자나 프로젝트 담당자',
-      '`프로젝트 번호`',
+      '`프로젝트를 만든 시각`',
       '시험·보관',
       '전송 대기와 실패',
       '프로젝트를 삭제하면 결정 기록과 전송 목록도 사라집니다.',
@@ -1617,7 +1621,7 @@ describe('화면 안의 사용 설명서', () => {
     const section = guide.split('묶음 검사 승인 카드에서는')[1]!.split('이름표를 가져올 때는')[0]!;
     for (const phrase of [
       '`검사 진행 확인`',
-      '`검사 번호`',
+      '검사 이름',
       '`사진 처리 완료`',
       '`확인 대기`',
       '`재검토 필요`',
@@ -1757,8 +1761,10 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('administrator').split('### 사용량 확인하기')[1]!.split('###')[0]!;
     for (const phrase of ['미확인', '0개', '추정', '이전 기록', '토큰 합계', '실제 요금'])
       expect(guide).toContain(phrase);
-    for (const phrase of ['토큰 수 미확인', '추정', '이전 기록'])
-      expect(read('quality').split('### 도우미\n')[1]!.split('###')[0]!).toContain(phrase);
+    // 답변 아래에는 사용량이 없다. 관리자가 보는 곳만 알려 준다.
+    const answers = read('quality').split('### 도우미\n')[1]!.split('###')[0]!;
+    expect(answers).toContain('답변에는 사용량을 표시하지 않습니다.');
+    expect(answers).not.toContain('토큰 수');
   });
   it('도우미가 자료나 설정을 바꿀 때는 작업마다 따로 승인을 받는다', () => {
     const guide = read('quality').split('### 도우미\n')[1]!.split('###')[0]!;
@@ -1827,17 +1833,12 @@ describe('화면 안의 사용 설명서', () => {
       .split('### 도우미\n')[1]!
       .split('**도우미로 검사와 사진 복사를 요청할 때**')[0]!
       .split('\n7. ')[1]!;
-    for (const label of [
-      '이 작업을 중지하시겠습니까?',
-      '작업 번호',
-      '승인하고 실행',
-      '거절',
-      '중지하는 중',
-    ])
+    for (const label of ['이 작업을 중지하시겠습니까?', '승인하고 실행', '거절', '중지하는 중'])
       expect(guide).toContain('`' + label + '`');
     expect(guide).toContain('작업 상태가 바뀌면');
     expect(guide).toContain('`작업 상태 다시 확인`');
     expect(guide).toContain('중지 요청을 다시 보내지 않습니다.');
+    expect(guide).toContain('접수 시각');
     expect(guide).toContain('조회 시각');
     expect(guide).toContain('`중지됨`');
   });
@@ -1889,12 +1890,12 @@ describe('화면 안의 사용 설명서', () => {
     const guide = read('quality').split('### 도우미')[1]!.split('###')[0]!;
     const storage = read('administrator').split('## 7. 저장 공간과 보관')[1]!.split('###')[0]!;
     for (const text of [
-      '현재 운영 모델 번호',
+      '현재 운영 모델의 이름',
       '`이름 바꾸기`',
       '`완료 표시`',
       '예상 사진 간격',
       '검사 화면과 같은 시간대',
-      '검사 번호와 폴더',
+      '시작 시각과 폴더',
       '처리한 사진 수와 복사한 사진 수',
       '`수량 확인`',
       '`검사 보기`',
@@ -2266,7 +2267,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(row).not.toContain('불합격으로 마감');
     expect(path).toMatch(/재검에 올라온 사진.*처리 불가 사유.*불합격으로 마감/);
     for (const s of [stopped, row]) {
-      expect(s).toContain('확인 대기 0장');
+      expect(s).toMatch(/확인 대기(는 없을 수|가 없어도)/);
       expect(s).toContain('출하를 보류');
       expect(s).toContain('`처리하지 못한 사진`');
       expect(s).toContain('`판정하지 않은 파일`');
@@ -2279,7 +2280,8 @@ describe('화면 안의 사용 설명서', () => {
     expect(pilot).not.toContain('확인 대기가 많으면 확정분 수율이 낮게');
     expect(pilot).not.toContain('검사는 학습 대기열과 관계없이 돕니다');
     expect(pilot).toContain('서비스를 재시작하는 동안');
-    expect(pilot).toContain('확정된 사진만');
+    expect(pilot).toContain('합격 후보가 확인을 기다리면 수율은 범위로 나오고');
+    expect(pilot).toContain('범위가 5%p보다 넓으면');
     expect(guide).not.toContain('사람에게 가는 것은 합격 후보와 확신이 낮은 사진뿐');
     const table = guide.split('### 보류 중의 판정 경로')[1]!.split('## 3.')[0]!;
     expect(table).toContain('자동 불합격 중지');
@@ -2385,7 +2387,7 @@ describe('화면 안의 사용 설명서', () => {
     const report = read('reports');
     expect(read('quality')).toContain(assistant.endings.webhookChanged.link);
     expect(read('quality')).toContain('기존 서명 암호를 유지합니다');
-    expect(report).toContain('보고서 · 결과 파일 저장 · 보관');
+    expect(report).toContain('장수 아래의 `현장 검사 보고서`');
     expect(report).toContain('제목 아래');
     expect(report).not.toContain('`검사 보관`의');
     expect(read('quality')).not.toContain('`GPU`의 `검출·분할 사전 학습 파일`');
@@ -2446,7 +2448,7 @@ describe('화면 안의 사용 설명서', () => {
     expect(resolveLink('../deploy.md#missing')).toEqual({ kind: 'repository' });
   });
 
-  it('사진 검색과 스냅샷을 열 수 있는 역할 및 검색과 학습 범위의 차이를 설명한다', () => {
+  it('사진 검색과 저장한 시점을 열 수 있는 역할 및 검색과 학습 범위의 차이를 설명한다', () => {
     const organize = read('data-organize');
     expect(organize).not.toMatch(
       /보기 전용 포함|보기 전용이 아닌 역할|학습에는 조건과 관계없이 모든 사진이 쓰입니다/,

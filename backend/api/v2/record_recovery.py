@@ -95,6 +95,11 @@ def no_text(directory):
     return True
 
 
+def forget_text(directory):
+    """The comparison replaced rows: what is met from now on is asked about again."""
+    _no_text.pop(str(directory), None)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -510,7 +515,7 @@ def _explains(record, history, *, indexed):
     events = opinions.with_regions(opinions._photo_events(record), answers)
     out = verdicts.photo(history.base, events, {})
     reasons = record.get("reasons") if isinstance(record.get("reasons"), list) else []
-    if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 and reasons[1] != out["returnedFor"]:
+    if reasons[:1] == ["changed_evidence"] and len(reasons) > 1 and reasons[1] != verdicts.waits_for(out):
         return False
     if out["returnedFor"] in (BEHIND, UNMATCHED) and out["returnedFor"] not in reasons:
         return False
@@ -938,7 +943,7 @@ def word_in(record, run, pid, pixels):
     kind = act.get("kind")
     # (Any other first reason is the model's own: the photo is back at its re-check and waits for nobody's word.)
     unnamed = waits is None and (not reasons or reasons[0] in ("changed_evidence", "legacy_model_inputs", *INPUT_GUIDANCE))
-    if (waits in (verdicts.UNDONE, verdicts.SETTLEMENT_OPEN, BEHIND, UNMATCHED) or kind == verdicts.DISAGREE
+    if (waits in (verdicts.UNDONE, verdicts.DISPUTED, verdicts.SETTLEMENT_OPEN, BEHIND, UNMATCHED) or kind == verdicts.DISAGREE
             or kind == verdicts.RETURN and act.get("reason") == BEHIND
             or unnamed and kind in (verdicts.UNDO, verdicts.LEGACY)):
         return [(run, pid, pixels, name, HELD_WORD, 0, trial, 0, None)], [(run, pid)]

@@ -383,7 +383,7 @@ def test_there_is_no_card_for_a_designation(session, monkeypatch, missed):  # no
     before = store.read_state(project)
     sentence = no_card(session, pid, "새 모델을 운영 모델로 지정하십시오.", (
         "activate_model", dict(model_id=mid, project_id=pid, body=dict(reason=INVENTED))), screen="operate/model")
-    assert "모델 번호 abcd12" in sentence and "직접 지정하십시오" in sentence and mid not in sentence
+    assert "(학습 시작 " in sentence and "abcd12" not in sentence and "직접 지정하십시오" in sentence and mid not in sentence
     after = store.read_state(project)
     assert after["activeModelId"] == before["activeModelId"]
     assert after.get("designationHistory") == before.get("designationHistory")
@@ -395,7 +395,7 @@ RELEASE = dict(enabled=True, reason="miss_bound_exceeded", threshold=.5)
 def test_a_release_of_the_exception_has_no_card_and_a_withdrawal_has_one(session):  # noqa: F811
     pid, project, mid = finished_model(session)
     for written in ({}, dict(writtenReason=INVENTED)):
-        assert "모델 번호 abcd12" in no_card(session, pid, "자동 합격 예외를 허용하십시오.", (
+        assert "(학습 시작 " in no_card(session, pid, "자동 합격 예외를 허용하십시오.", (
             "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(RELEASE, **written))), screen="result")
     _, card = propose(session, pid, "자동 합격 예외를 해제하십시오.", (
         "anomaly_auto_ok", dict(model_id=mid, project_id=pid, body=dict(RELEASE, enabled=False))))

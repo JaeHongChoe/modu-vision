@@ -211,7 +211,7 @@ for (const task of ['detection', 'segmentation'] as const)
       const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
       await test.step('다른 사람이 오늘에서 맡으면 그 사진의 편집기가 열리고, 고치기 전에는 확정할 수 없다', async () => {
         await second.goto('/');
-        const row = second.locator('.queue-row', { hasText: '이름표 변경 확인' });
+        const row = second.locator('.queue-row', { hasText: '이름표 확인 요청' });
         await expect(row).toContainText(name);
         await expect(row).toContainText('표시가 긁힘에서 벗어나 보임');
         await shot(second, `team-${task}-3-today`);

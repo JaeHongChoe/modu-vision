@@ -742,7 +742,9 @@ def compare(request, project, models, split=None, policy_snapshot=None):
         if project["task"] == "detection":
             state["review_threshold"] = override
             cache_key += "-detector-cutoff-v4"
-        cache_key += "-scored-v2"
+        # v3: a classifier without a pass line misses the defects that it called good. Until 2026-12-29 none of its answers
+        # was a pass, so that its kept scores name no missed defect at all beside models whose misses are counted.
+        cache_key += "-scored-v3" if project["task"] == "classification" else "-scored-v2"
         if project["task"] == "classification":
             # The cohort has the labels of training. A comparison is valid only
             # for those roles and the current designation of the good class.

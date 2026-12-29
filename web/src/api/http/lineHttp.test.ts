@@ -224,11 +224,11 @@ describe('생산 라인 어댑터', () => {
 
   it('영역 확인·해제는 위치와 근거 해시를 보낸다', async () => {
     const { line, calls } = setup(() => ({ id: 3 }));
-    await line.reviewRegion('p1', 'run1', 3, 1, 'dismiss', 'a'.repeat(64));
+    await line.reviewRegion('p1', 'run1', 3, 1, 'dismiss', 'a'.repeat(64), null);
     expect(calls[0]).toMatchObject({
       method: 'PUT',
       url: '/projects/p1/inspections/run1/photos/3/regions/1/decision',
-      body: { decision: 'dismiss', evidenceHash: 'a'.repeat(64) },
+      body: { decision: 'dismiss', evidenceHash: 'a'.repeat(64), expectedDecision: null },
     });
   });
 

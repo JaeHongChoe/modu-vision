@@ -13,7 +13,8 @@ import {
 } from '../../api/calibration';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { operatingModel as OM } from '../../messages.operation';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
@@ -41,17 +42,20 @@ export function CalibrationPanel({ project }: { project: Project }) {
   const query = useCalibration(project.id, modelId);
   const modelName = designations.data?.items.find((e) => e.modelId === modelId)?.modelDisplayName;
   return (
-    <section className="screen calibration" aria-labelledby="calibration-title">
-      <div className="page-head">
-        <p className="eyebrow">{M.eyebrow(project.name)}</p>
-        <PageHeading id="calibration-title">{M.title}</PageHeading>
-        {supported && <p className="lead">{M.lead}</p>}
+    <section className="screen" aria-labelledby="calibration-title">
+      <PageHead
+        id="calibration-title"
+        back={{ to: operatePath(project.id, 'model'), label: OM.title }}
+        above={project.name}
+        title={M.title}
+        lead={supported && M.lead}
+      >
         {modelId && (
           <p className="small muted">
             {M.modelLine(numberedModelTitle({ id: modelId, displayName: modelName }))}
           </p>
         )}
-      </div>
+      </PageHead>
       {!supported ? (
         <div className="stack">
           <p role="status">{M.unavailable.unsupported_task}</p>
@@ -182,7 +186,7 @@ function Body({
   const conflict = c.passReason === 'conflicting_confirmations';
   const needMore = !conflict && (!c.ready || missingRejects > 0);
   return (
-    <div className="stack calibration-body">
+    <div className="stack">
       <RejectSafetyNotice projectId={project.id} modelId={modelId} withAction={false} />
       <Card pad className="stack">
         <h2 className="h3">{M.progressTitle}</h2>

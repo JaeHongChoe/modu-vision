@@ -28,7 +28,7 @@ import numpy as np
 from . import evidence_units, model_manifests, read_form, store
 from .errors import ApiV2Error
 
-FORM = 1
+FORM = 1   # Raised when the file says something else than before (``test_label_save_form_2026_12_29.py`` watches this).
 NAME = f"comparison-{FORM}.bin"
 MAGIC = b"MVINPUT1"
 COMPARED, TEST, CARRIED, DEFECT = 1, 2, 4, 8
@@ -188,12 +188,13 @@ class _File:
 
     def read(self, at, size):
         parts = []
+        os.lseek(self._file, at, os.SEEK_SET)   # not ``pread``: Windows has none. One loaded record has one reader.
         while size > 0:
-            part = os.pread(self._file, min(size, 1 << 30), at)
+            part = os.read(self._file, min(size, 1 << 30))
             if not part:
                 raise Unusable
             parts.append(part)
-            at, size = at + len(part), size - len(part)
+            size -= len(part)
         return b"".join(parts)
 
     def size(self):

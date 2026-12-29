@@ -835,3 +835,11 @@ def test_log_entries_after_a_miss_do_not_shift_when_a_legacy_alias_is_saved():
     state["labelRenames"].extend([["Y", None], [None, "Z"]])
     assert label_undo._present(state, None, 2) is None
     assert missed_evidence.present_name(state, "Y", ["Z"], renames=2) == "Y"
+
+
+def test_update_notes_explain_the_first_scan_after_a_good_label_is_known():
+    from pathlib import Path
+
+    notes = Path(__file__).parents[2] / "docs/rebuild/update-notes-draft-2026-12-23.md"
+    assert any(all(word in line for word in ("양품 이름표", "분류 모델", "이전 평가", "한 번", "놓친 불량", "보류"))
+               for line in notes.read_text(encoding="utf-8").splitlines())

@@ -130,6 +130,9 @@ for (const [width, height] of [
     const open = async (damage: string) => {
       const id = (await fixture('evaluation_fixture', 'unread-detector', damage)).trim();
       await page.goto(`/p/${id}/result`);
+      await expect(preview).toBeAttached();
+      const fold = page.locator('[data-testid="threshold-fold"] > summary');
+      if (await fold.count()) await fold.click();
       await expect(preview).toBeVisible();
       await expect(mistakes).toBeVisible();
       await expect(
@@ -156,7 +159,7 @@ for (const [width, height] of [
     await expect(mistakes).toContainText('오류가 없다는 뜻이 아닙니다.');
     await expect(mistakes.getByRole('heading')).not.toContainText('0장');
     const none = page.getByText('평가에서 놓친 불량 없음');
-    const title = page.getByRole('heading', { level: 1 });
+    const title = page.locator('.result-figures .lead');
     await expect(title).toHaveText(/^읽을 수 있는 사진 기준 · 검증 불량 사진 30장 중 30장/);
     await expect(none).toHaveCount(0);
     await expect(preview).not.toContainText('경계');
@@ -206,7 +209,7 @@ for (const [width, height] of [
       '현재 기준으로 다시 평가한 결과가 있으나 읽을 수 없는 부분이 있어 놓친 불량이 몇 장인지 알 수 없습니다.',
     );
     await expect(row).toHaveCount(0);
-    await page.getByRole('button', { name: '기록된 설정 보기' }).first().click();
+    await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
     await expect(row).toBeVisible();
     await row.evaluate((line) => line.scrollIntoView({ block: 'center' }));
     await look('unread-later-row');
@@ -563,15 +566,10 @@ for (const method of ['binary', 'classes', 'detection', 'segmentation', 'anomaly
         if (captures) await saved.screenshot({ path: shot('history') });
 
         await page.goto(`/p/${id}/result`);
-        // 검출·분할은 같은 줄에 위치를 찾지 못한 불량 수가 " · " 뒤에 다른 이름으로 붙는다
-        const figure = facts ? `놓친 불량 ${facts.missed.toLocaleString()}장` : '놓친 불량 미측정';
-        await expect(page.locator('.usebar p.small').first()).toHaveText(
-          new RegExp(`^${figure}( · |$)`),
-        );
-        if (errors != null) {
-          const warning = `불량을 양품으로 오분류 ${errors}장`;
-          await expect(page.locator('.usebar').getByText(warning, { exact: true })).toBeVisible();
-        }
+        if (facts?.missed)
+          await expect(page.getByTestId('decision-strip')).toContainText(
+            `${facts.missed.toLocaleString()}장을 놓쳤습니다.`,
+          );
         if (captures) {
           await page.locator('.usebar').screenshot({ path: shot('result') });
           const evidence = page.locator('#pass-evidence');

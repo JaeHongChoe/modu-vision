@@ -10,30 +10,24 @@ import { Pill } from '../../components/Tag';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
 import { operation as M } from '../../messages.operation';
 import { record } from '../../messages.record';
-import { training as T } from '../../messages';
+import { app, training as T } from '../../messages';
+import { PageHeading } from '../../components/PageHeading';
+import { ReportButton } from './ReportButton';
 
 /**
- * 결과 화면 맨 위의 한 줄: 아래 숫자가 어느 모델의 것인가. 운영 모델이 아닌 모델(지정 전의 가장 최근 학습)을
- * 보일 때는 그렇다고 말한다. 서버의 결과는 운영 모델, 없으면 가장 최근 학습 모델의 것이다.
+ * 결과 화면의 제목 줄: 어느 모델의 결과인가, 그 모델이 운영 중인가, 보고서. 서버의 결과는 운영 모델,
+ * 없으면 가장 최근 학습 모델의 것이다. 그 아래 한 줄에 모델이 사진을 보는 크기와 다른 모델로 가는 길을 둔다.
  */
-export function ResultModelLine({ project }: { project: Project }) {
+export function ResultTitle({ project, report = true }: { project: Project; report?: boolean }) {
   const { models, items, activeId, usedId: shownId, canCompare } = useResultModel(project);
   const catalogue = useTrainingCatalogue(project.id).data?.models;
+  const forecast = useRoutingForecast(project.id, shownId);
   const shown = items.find((i) => i.id === shownId);
-  if (!shownId || !shown) {
-    if (!models.isLoading && !shownId) return null;
-    return (
-      <p className="small muted result-model-line" role="status">
-        {shownId && <>{T.modelNumber(modelNumber(shownId))} · </>}
-        {models.isLoading ? M.modelLoading : M.modelMissing}
-        {/* 이름을 읽은 뒤에 나오는 입력 크기 한 줄의 자리 */}
-        {models.isLoading && <span className="result-reading" />}
-      </p>
-    );
-  }
+  if (!shownId && !models.isLoading) return <PageHeading>{app.steps.result}</PageHeading>;
   const operate = project.access?.actions.includes('operate') ?? true;
-  const name = numberedModelTitle(shown, catalogue);
+  const use = forecast.isError ? undefined : (forecast.data?.modelUse ?? shown?.modelUse);
   const newer =
+    !!shown &&
     activeId !== null &&
     items.some(
       (i) =>
@@ -42,55 +36,68 @@ export function ResultModelLine({ project }: { project: Project }) {
         i.createdAt > shown.createdAt,
     );
   return (
-    <p className="small result-model-line" role="note">
+    <div className="result-title">
+      <PageHeading>
+        {shown
+          ? numberedModelTitle(shown, catalogue)
+          : shownId
+            ? T.modelNumber(modelNumber(shownId))
+            : app.steps.result}
+      </PageHeading>
       {!activeId ? (
         <Pill tone="warn">{M.notOperating}</Pill>
-      ) : operatingStopped(project) ? (
-        <OperatingPill stopped />
       ) : (
-        <Pill tone="ok">{M.label}</Pill>
-      )}{' '}
-      {activeId
-        ? newer
-          ? M.resultOf.newer(name)
-          : M.resultOf.operating(name)
-        : shownId === project.latestAutoModelId
-          ? M.resultOf.autoSelected(name)
-          : M.resultOf.latest(name)}{' '}
-      {/* 이전 학습과 비교하려는 사람의 입구: 운영 → 모델의 모델 목록과 비교. 완료 모델이 하나면 할 일을 말한다. */}
-      {operate &&
-        (canCompare ? (
-          <Link
-            className="link"
-            to={operatePath(project.id, 'model')}
-            state={{ compareLatest: newer }}
-          >
-            {M.compareEntry}
-          </Link>
-        ) : (
-          <span className="muted">
-            {items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}
+        <OperatingPill stopped={operatingStopped(project)} replace={use?.code === 'not_usable'} />
+      )}
+      {report && shownId && (
+        <ReportButton compact projectId={project.id} target={{ kind: 'model', modelId: shownId }} />
+      )}
+      <p className="small muted result-model-line" role="note">
+        {!shown
+          ? models.isLoading
+            ? M.modelLoading
+            : M.modelMissing
+          : activeId
+            ? newer
+              ? M.resultOf.newer
+              : null
+            : shownId === project.latestAutoModelId
+              ? M.resultOf.autoSelected
+              : M.resultOf.latest}{' '}
+        {shown && shownId && (
+          <ModelReading projectId={project.id} modelId={shownId} task={project.task} />
+        )}{' '}
+        {shown?.speed && T.speedWord[shown.speed] && (
+          <span>학습 강도 {T.speedWord[shown.speed]}. </span>
+        )}
+        {/* 이전 학습과 비교하려는 사람의 입구: 운영 → 모델의 모델 목록과 비교. 완료 모델이 하나면 할 일을 말한다. */}
+        {shown &&
+          operate &&
+          (canCompare ? (
+            <Link
+              className="link"
+              to={operatePath(project.id, 'model')}
+              state={{ compareLatest: newer }}
+            >
+              {M.compareEntry}
+            </Link>
+          ) : (
+            <span>{items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}</span>
+          ))}
+        {shown?.learningCheckFailed && (
+          <span className="warn-text">
+            <br />
+            {record.learningCheckFailed}
           </span>
-        ))}
-      {shown.speed && T.speedWord[shown.speed] && (
-        <span> · 학습 강도 {T.speedWord[shown.speed]}</span>
-      )}
-      <span className="result-reading">
-        <ModelReading projectId={project.id} modelId={shownId} task={project.task} />
-      </span>
-      {shown.learningCheckFailed && (
-        <span className="warn-text">
-          <br />
-          {record.learningCheckFailed}
-        </span>
-      )}
-      {!!shown.testPhotoUses?.length && (
-        <span className="warn-text">
-          <br />
-          {T.holdout.uses(shown.testPhotoUses)}. {T.holdout.afterUse}
-        </span>
-      )}
-    </p>
+        )}
+        {!!shown?.testPhotoUses?.length && (
+          <span className="warn-text">
+            <br />
+            {T.holdout.uses(shown.testPhotoUses)}. {T.holdout.afterUse}
+          </span>
+        )}
+      </p>
+    </div>
   );
 }
 

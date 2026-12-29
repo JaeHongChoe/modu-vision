@@ -39,7 +39,7 @@ METHODS = {"restoration": "사진 쌍 복원", "denoise": "잡음 제거", "debl
            "flat_field": "평탄장 보정", "illumination": "조명 보정", "sharpen": "선명화", "bicubic": "바이큐빅 확대",
            "lanczos": "Lanczos 확대", "realesrnet": "RealESRNet 4배 확대"}
 RECIPE_FIELDS = (("scale", "배율"), ("strength", "강도"), ("sigma", "흐림 폭"), ("regularization", "정규화"),
-                 ("clipLimit", "대비 한도"), ("gamma", "감마"), ("referenceGrid", "기준 격자"), ("modelId", "모델 번호"))
+                 ("clipLimit", "대비 한도"), ("gamma", "감마"), ("referenceGrid", "기준 격자"), ("modelId", "복원 모델"))
 INFO_FIELDS = (("lot", "LOT"), ("camera", "카메라"), ("taken", "촬영 시각"))
 
 
@@ -184,7 +184,7 @@ def check_good_label(core, user, project_id, label):
 
     project, state = _state(core, user, project_id)
     try:
-        label_requests.refuse_good_class(project, state, label)
+        label_requests.refuse_good_class(project, state, label, keep=False)
     except ApiV2Error as exc:
         raise HTTPException(exc.status, GOOD_LABEL_ON_PAGE) from None
 
@@ -375,7 +375,7 @@ def preview(core, user, name, args, upload=None):
         assign = _parse(photo_work.PhotoAssign, body)
         if assign.undoRevision is not None:
             review = _undo(core, user, project_id, assign.undoRevision)
-            lines = ["이전에 맡긴 묶음을 맡기기 전 상태로 되돌립니다.", f"되돌릴 묶음 번호 · {assign.undoRevision[:8]}"]
+            lines = [f"이전에 맡긴 사진 {_count(len(review.ids))}을 맡기기 전 상태로 되돌립니다."]
         else:
             if assign.selection is None:
                 raise HTTPException(422, UNAVAILABLE)
@@ -412,24 +412,23 @@ def preview(core, user, name, args, upload=None):
         title = " ".join(snapshot.name.split())
         if not title:
             raise HTTPException(422, UNAVAILABLE)
-        lines = [f"지금의 사진과 이름표로 스냅샷 {josa(_quote(title), '을/를')} 만듭니다."]
+        lines = [f"지금의 사진과 이름표로 자료 시점 {josa(_quote(title), '을/를')} 저장합니다."]
         if snapshot.note and snapshot.note.strip():
             lines.append("메모 · " + " ".join(snapshot.note.split()))
         lines.append("사진과 이름표는 바뀌지 않습니다.")
     elif name == "delete_snapshot":
         title, count = _snapshot_for_removal(core, user, project_id, args.get("snapshot_id"))
-        lines = [f"스냅샷 {josa(_quote(title), '을/를')} 지웁니다. 기록한 사진은 {_count(count)}입니다.",
-                 "스냅샷 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 스냅샷은 되돌릴 수 없습니다."]
+        lines = [f"저장한 시점 {josa(_quote(title), '을/를')} 지웁니다. 기록한 사진은 {_count(count)}입니다.",
+                 "저장한 시점 기록만 지워지며 사진과 이름표는 그대로입니다. 지운 시점은 되돌릴 수 없습니다."]
     elif name == "describe_model":
         from backend.api.v2.training_options import ModelDescription
-        from backend.api.v2.display_names import model_number, trained_models
 
         description = _parse(ModelDescription, body)
         _, state = _state(core, user, project_id)
         entry = state.get("jobs", {}).get(args.get("model_id"))
         if not isinstance(entry, dict):
             raise HTTPException(404, UNAVAILABLE)
-        lines = [f"모델 {model_number(args['model_id'], trained_models(state))}의 설명을 바꿉니다."]
+        lines = ["이 모델의 이름이나 메모를 바꿉니다."]   # which one: ``card_models``
         for field, key, title in (("name", "displayName", "이름"), ("note", "note", "메모")):
             if field in description.model_fields_set:
                 after = (getattr(description, field) or "").strip() or None
@@ -437,15 +436,17 @@ def preview(core, user, name, args, upload=None):
         if len(lines) == 1:
             raise HTTPException(422, UNAVAILABLE)
     elif name == "set_recipe":
-        from backend.api.v2.display_names import trained_models
         from backend.api.v2.enhancement import EnhancementSetting
 
         setting = _parse(EnhancementSetting, body)
         _, state = _state(core, user, project_id)
+
+        def told(model):
+            return _name(core, user, name, dict(project_id=project_id, model_id=model), "model_id", model)
+
         lines = ["다음 학습과 검사의 전처리를 바꿉니다.",
-                 "지금 · " + _recipe(state.get("enhancementRecipe"), trained_models(state)),
-                 "바뀐 뒤 · " + _recipe(setting.recipe.model_dump(exclude_none=True) if setting.recipe else None,
-                                        trained_models(state)),
+                 "지금 · " + _recipe(state.get("enhancementRecipe"), told),
+                 "바뀐 뒤 · " + _recipe(setting.recipe.model_dump(exclude_none=True) if setting.recipe else None, told),
                  "이미 학습한 모델은 바뀌지 않습니다."]
         return dict(writeChange={"lines": lines}, _sourceModel=(state.get("enhancementRecipe") or {}).get("modelId"))
     elif name == "create_inspection_report":
@@ -455,27 +456,26 @@ def preview(core, user, name, args, upload=None):
         project, _ = _project(core, user, project_id)
         if args.get("jid") in inspection.deleted_run_ids(store.metadata(project)[0]):
             raise HTTPException(422, DELETED)
-        lines = [f"검사 {args.get('jid')}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
+        lines = [f"검사 {_name(core, user, name, args, 'jid', args.get('jid'))}의 보고서 파일을 만듭니다.", "검사 결과와 판정은 바뀌지 않습니다."]
     elif name == "create_model_report":
-        from backend.api.v2.display_names import model_number, trained_models
-
-        _, state = _state(core, user, project_id)
-        lines = [f"모델 {model_number(args.get('model_id'), trained_models(state))}의 보고서 파일을 만듭니다.", "모델과 평가 결과는 바뀌지 않습니다."]
+        _state(core, user, project_id)
+        lines = ["이 모델의 보고서 파일을 만듭니다.", "모델과 평가 결과는 바뀌지 않습니다."]
     elif name == "create_smart_proposal":
-        lines = [f"사진 {args.get('photo_id')}에 검토 전 자동 제안을 만듭니다.",
+        lines = [f"사진 {_name(core, user, name, args, 'photo_id', args.get('photo_id'))}에 검토 전 자동 제안을 만듭니다.",
                  "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
     elif name == "propagate_smart_prompt":
         from backend.api.v2.smartlabel_transfer import SmartTransfer
 
         transfer = _parse(SmartTransfer, body)
-        lines = [f"예시 사진 {_count(len(transfer.seeds))}을 바탕으로 사진 {transfer.target}에 검토 전 자동 제안을 만듭니다.",
+        lines = [f"예시 사진 {_count(len(transfer.seeds))}을 바탕으로 "
+                 f"사진 {_name(core, user, name, args, 'target', transfer.target)}에 검토 전 자동 제안을 만듭니다.",
                  "제안은 사람이 검토해 받아들이기 전까지 이름표와 영역을 바꾸지 않습니다."]
     elif name == "generate_synthetic_preview":
         if not isinstance(body, dict) or not isinstance(body.get("photoId"), str):
             raise HTTPException(422, UNAVAILABLE)
         options = body.get("options") if isinstance(body.get("options"), dict) else {}
         kinds = options.get("kinds") if isinstance(options.get("kinds"), list) else []
-        lines = [f"사진 {josa(body['photoId'], '으로/로')} 합성 불량 미리 보기를 만들어 저장합니다."]
+        lines = [f"사진 {josa(_name(core, user, name, args, 'photoId', body['photoId']), '으로/로')} 합성 불량 미리 보기를 만들어 저장합니다."]
         if kinds:
             lines.append("합성할 불량 종류 · " + ", ".join(KINDS.get(kind, str(kind)) for kind in kinds))
         lines.append("미리 보기는 학습 사진에 더해지지 않습니다.")
@@ -502,19 +502,30 @@ def preview(core, user, name, args, upload=None):
             photos = [dict(id=pid, name=photo.get("file") or photo.get("name") or pid, label=_caption(task, photo))
                       for pid, photo in zip(review.ids, rows)]
             if name in {"apply_photo_info", "assign_photos"}:
-                lines.extend(review.lines())
+                lines.extend(review.lines({photo["id"]: photo["name"] for photo in photos if photo["name"] != photo["id"]}))
             return {"cardPhotos": photos, "writeChange": {"lines": lines}, "_review": review}
         if name == "assign_photos":
-            lines.extend(review.lines())
+            from .card_names import PHOTO, names
+
+            told = names(core, user, name, dict(project_id=project_id, ids=list(review.ids)), {})
+            lines.extend(review.lines({ident: text for (what, ident), text in told.items() if what == PHOTO}))
         return {"writeChange": {"lines": lines}, "_review": review}
     return {"writeChange": {"lines": lines}}
 
 
-def _recipe(recipe, models=()):
+def _name(core, user, tool, args, field, ident):
+    """What the pages call the thing that ``args`` names by a number, or that it has no name any more."""
+    from .card_names import kind, names, unknown
+
+    what = kind(tool, field)
+    name = names(core, user, tool, args, {}).get((what, ident))
+    return _quote(name) if name else unknown(what)
+
+
+def _recipe(recipe, told=str):
+    """``told``: the name of the model with this number."""
     if not isinstance(recipe, dict):
         return "전처리 없음"
-    from backend.api.v2.display_names import model_number
-
     method = METHODS.get(recipe.get("method"), str(recipe.get("method") or ""))
     parts = [_quote(recipe["name"]) + " · " + method if recipe.get("name") else method]
     for key, title in RECIPE_FIELDS:
@@ -522,7 +533,7 @@ def _recipe(recipe, models=()):
         if value is None:
             continue
         if key == "modelId":
-            value = model_number(value, models)
+            value = told(value)
         elif key == "referenceGrid":
             value = ", ".join(f"{v:g}" for v in value)
         parts.append(f"{title} {value}")

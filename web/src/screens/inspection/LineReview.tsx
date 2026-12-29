@@ -192,9 +192,7 @@ export function LineReview({ project, decisionId }: { project: Project; decision
   const stage = useRef<StageHandle>(null);
   const sight = useReviewSight({
     projectId: id,
-    photo: noPhoto ? null : decisionId,
     stage,
-    continues: `line/${id}`,
   });
   const seenFrom = useMemo(
     () => (noPhoto ? null : { stage, smallest: sight.smallest, overlay: false }),
@@ -325,7 +323,6 @@ export function LineReview({ project, decisionId }: { project: Project; decision
     <section className="screen inspection">
       <div className="review">
         {header}
-        {ready && !noPhoto && sight.note}
         {pendingList && valid && (
           <LinePending
             id={id}
@@ -434,7 +431,6 @@ export function LineReview({ project, decisionId }: { project: Project; decision
                 {item.at && zone && <p className="muted">{inputZone(clock)}</p>}
                 {item.partId && <p className="line-part">{M.part(item.partId)}</p>}
               </div>
-              {!noPhoto && sight.sideNote}
               {rejectOnly ? (
                 <p className="small" role="alert">
                   {item.reasonText}

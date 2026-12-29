@@ -468,7 +468,7 @@ def test_sampling_and_unknown_state_are_bound_for_each_start(task):
 
 
 def test_a_shared_display_name_still_identifies_the_model(session, monkeypatch):
-    from backend.api.v2 import designation
+    from backend.api.v2 import designation, display_names
 
     _, client = session
     pid, project = detector(session)
@@ -477,10 +477,11 @@ def test_a_shared_display_name_still_identifies_the_model(session, monkeypatch):
         store.add_job(state, "job_abc12345", "training", last_state="done", displayName="표면 검사")
     monkeypatch.setattr(routes, "_model", lambda *args: {})
     monkeypatch.setattr(designation, "validation_facts", lambda *args: dict(defects=20, missed=0))
-    # R148: no card; the sentence that names the model tells the two apart by the number.
+    # R148: no card; the sentence that names the model tells the two apart by the start of the training.
     _, end = propose(session, pid, "activate_model", model_id="job_abc12345", body=dict(reason="평가 확인"))
     assert (end["type"], end["reason"]) == ("error", "assistant_own_page"), end
-    require("표면 검사" in end["text"] and "모델 번호 abc123" in end["text"], end["text"])
+    started = display_names.local_timestamp(store.read_state(project)["jobs"]["job_abc12345"]["created_at"], seconds=True)
+    require("표면 검사" in end["text"] and f"학습 시작 {started}" in end["text"], end["text"])
 
 
 def test_legacy_trial_does_not_become_operating_inspection(session, inspection_project, pair):

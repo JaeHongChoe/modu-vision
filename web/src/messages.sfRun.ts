@@ -11,9 +11,9 @@ export const watchPeriod = {
 /** 검사 삭제 확인 */
 export const deleteRun = {
   /** `usual`은 언제나 하는 안내. 남은 재검이 있으면 그 장수를 먼저 말한다. */
-  body: (openReviews: number, usual: string) =>
+  body: (openReviews: number, usual: string, second = 0) =>
     openReviews > 0
-      ? `이 검사에는 남은 재검 ${num(openReviews)}장이 있습니다. 검사를 삭제하면 이 사진의 판정을 확정할 수 없습니다. ${usual}`
+      ? `이 검사에는 남은 재검 ${num(openReviews)}장이 있습니다${second ? ` (두 번째 사람의 확인을 기다리는 ${num(second)}장 포함)` : ''}. 검사를 삭제하면 이 사진의 판정을 확정할 수 없습니다. ${usual}`
       : usual,
 } as const;
 

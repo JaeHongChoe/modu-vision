@@ -267,8 +267,8 @@ export const evaluation = {
     noBound: '계산 불가',
     waiting: '사람 확인 전 사진',
     /** 서로 다른 사진과 검사 기록은 다른 수다. 한 사진을 두 번 검사하면 기록은 두 건이다. */
-    waitingDetail: ({ photos, selection, load }: SheetFigures) =>
-      `서로 다른 사진 ${ko(photos.total)}장 중 · 검사 기록 ${ko(selection.records)}건 중 확인 대기 ${ko(load.waiting)}건`,
+    waitingDetail: ({ photos, selection, load, waitingRejected }: SheetFigures) =>
+      `${waitingRejected ? `자동 불합격 ${ko(waitingRejected)}장 포함 · ` : ''}서로 다른 사진 ${ko(photos.total)}장 중 · 검사 기록 ${ko(selection.records)}건 중 확인 대기 ${ko(load.waiting)}건`,
     time: '총 재검 시간',
     timeDetail: (reviewed: number, measured: number) =>
       `사람이 확인한 재검 기록 ${ko(reviewed)}건 중 ${ko(measured)}건의 측정값`,

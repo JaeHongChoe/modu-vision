@@ -63,7 +63,7 @@ export type QueueItem = {
   photoUnreadable?: boolean | null;
   /** 이 기록을 보낸 라인 키와 그때의 장비 이름. 저장하기 전의 기록에는 없다. */
   lineSender?: { id: string; name?: string | null } | null;
-  /** 라인 기록이 기다리는 이견: 효력이 남아 있는 판정과 다른 의견 (담당자가 이견 정리로 정리한다) */
+  /** 라인 기록이 기다리는 이견: 먼저 기록한 의견과 다른 의견 (담당자가 이견 정리로 정리한다) */
   disagreement?: {
     decision: 'OK' | 'NG';
     opinion?: 'OK' | 'NG' | null;
@@ -99,6 +99,10 @@ export type QueueItem = {
   blind?: boolean;
   /** 이미 모두에게 불합격인 사진을 두 번째 사람이 확인하는 일. 재검이 아니므로 오늘에 따로 모은다. */
   confirmsReject?: boolean;
+  /** 사람들의 의견이 갈린 사진. 오늘에 따로 한 줄로 둔다. */
+  disputed?: boolean;
+  /** 그 의견을 낸 본인에게만: 이 프로젝트에 판정할 수 있는 다른 사람이 없다. 할 일은 reasonText에 있다. */
+  nobodyElse?: boolean;
   /** 종류 분류의 확정 이름은 OK·NG도 판정 코드로 해석하지 않는다. */
   sorting?: boolean;
   /** 두 번째 확인에서 반려되어 다시 확인할 사진 (반려 사유와 반려 전 이름표) */
@@ -146,6 +150,10 @@ export type Disagreement = {
   run?: string;
   photoId?: string | number;
   photoName?: string | null;
+  runDisplayName?: string | null;
+  /** 두 사람의 판정 (담당자·관리자에게만 준다). 말하지 않은 의견은 null */
+  firstOpinion?: string | null;
+  laterOpinion?: string | null;
   /** 양품으로 정리했지만 이 사람들의 불합격이 남아 있다 */
   settled?: { by: string | null; at: string | null; rejectedBy: string[] };
   /** 의견을 저장할 때까지 첫 확인자의 이름과 의견을 이 계정에 표시하지 않았는가 (저장하지 않은 이전 의견은 없음) */
@@ -197,7 +205,7 @@ export interface ProjectAccessApi {
   transferOwnership?(id: string, userId: string, revision: Snapshot['revision']): Promise<unknown>;
   connections(id: string): Promise<[KeyList, WebhookState]>;
   secondCheck(id: string, settings: CheckSettings): Promise<unknown>;
-  /** 지금 적용된 두 사람 확인 비율 (담당자·관리자) */
+  /** 지금 적용된 두 사람 확인 설정 (담당자·관리자) */
   checkSettings?(id: string): Promise<ReviewSettingsView>;
   /** 비율을 percent로 바꾸면 이미 내린 판정 중 몇 건에 미치는지 (담당자·관리자) */
   raisePreview?(id: string, percent: number): Promise<RaisePreview>;
@@ -216,6 +224,10 @@ export interface ProjectAccessApi {
       page?: { limit: number; offset: number };
       kind?: QueueItem['kind'];
       source?: QueueItem['source'];
+      /** 두 사람 확인 가운데 불합격의 확인만(true) 또는 그것을 빼고(false). 오늘과 그 뒤의 화면이 같은 수를 센다. */
+      rejects?: boolean;
+      /** 방금 답해 저장 중인 항목: 목록과 남은 수에서 뺀다 */
+      without?: readonly string[];
     },
   ): Promise<{ items: QueueItem[] }>;
   act(id: string, action: Action): Promise<unknown>;
@@ -383,6 +395,8 @@ export function projectAccessHttp(http: Http): ProjectAccessApi {
       if (options?.summary) q.set('summary', 'true');
       if (options?.kind) q.set('kind', options.kind);
       if (options?.source) q.set('source', options.source);
+      if (options?.rejects !== undefined) q.set('rejects', String(options.rejects));
+      for (const item of options?.without ?? []) q.append('without', item);
       if (options?.focus) q.set('focus', options.focus);
       if (options?.page) {
         q.set('limit', String(options.page.limit));

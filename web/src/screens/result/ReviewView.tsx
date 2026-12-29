@@ -17,8 +17,10 @@ import {
   type Photo,
 } from '../../api';
 import { Link } from 'react-router-dom';
-import { operation } from '../../messages.operation';
-import { ApplyBar } from './ApplyBar';
+import { ApplyBar, ModelRecords } from './ApplyBar';
+import { Fold } from '../../components/Fold';
+import { result2 as R2 } from '../../messages.result2';
+import { ReviewFigure } from './RoutingForecast';
 import { isLegacyModel, TrainingHistoryNote, useTrainingHistory } from './ModelRecord';
 import { useResultModel, useNamedModel } from './useResultModel';
 import { record } from '../../messages.record';
@@ -42,14 +44,13 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { PageHeading } from '../../components/PageHeading';
 import { PhotoView } from '../../components/PhotoView';
 import { ScoreBlock } from '../../components/ScoreBlock';
 import { Pill, Tag } from '../../components/Tag';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { labelTone } from '../../domain/dataset';
 import { mapStartsOn } from '../../domain/explanation';
-import { inspectionTask, TASKS } from '../../domain/tasks';
+import { inspectionTask } from '../../domain/tasks';
 import { groupWrong, wrongKind } from '../../domain/wrong';
 import { classReview } from '../../messages.routing';
 import { folderPassHeld } from '../../domain/passEvidence';
@@ -61,13 +62,7 @@ import { applyBar as AB } from '../../messages.review';
 import type { JudgeResult, Mark } from '../../api/types';
 import { JudgmentNotice, JudgmentPhoto } from './JudgmentPhoto';
 import { common, lightbox as LB, result as M, app, detection as D } from '../../messages';
-import {
-  DecisionStrip,
-  partBound,
-  denseMissedFigure,
-  missedFigure,
-  type MissedFigure,
-} from './DecisionStrip';
+import { DecisionStrip, type Missed } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { inspectionBlock, pretrainedForbids, serverTrialOnly } from '../../domain/nextStep';
 import { DetectionMistakeGrid } from './DetectionMistakeGrid';
@@ -79,7 +74,6 @@ interface ReviewProps {
 
 export function ReviewView({ project, results: R }: ReviewProps) {
   const task = inspectionTask(project);
-  const info = TASKS[task];
   const forecast = useRoutingForecast(project.id, project.activeModelId ?? project.latestModelId);
   const { items, usedId, choice, pinned } = useResultModel(project);
   const model = R.detection ? undefined : items.find((m) => m.id === usedId && !isLegacyModel(m));
@@ -120,6 +114,11 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     )
       ? charts.data
       : null;
+  // 그림과 표에서 연 사진에도 아래 목록과 같은 불량 위치를 표시한다.
+  const marks = new Map(
+    [...R.wrong, ...(R.detection?.mistakes ?? [])].map((row) => [row.photo.id, row.marks]),
+  );
+  const marksOf = (id: string) => marks.get(id) ?? [];
   const judgedUrl = judge.data?.photo.url;
   useEffect(() => {
     if (R.detection && judge.data)
@@ -165,116 +164,53 @@ export function ReviewView({ project, results: R }: ReviewProps) {
     held,
     noDefects: R.evaluationFacts?.defects === 0,
   });
-  const missedFigure = decisionMissed(R, missedNow, partBound(evidence));
   const classErrors = R.evaluationFacts?.misclassifiedDefects;
   const canShowErrors =
     !!classErrors && R.wrong.some((photo) => wrongKind(photo, project.normalLabel) === 'missed');
   const labelReview = forecast.labelReview ?? model?.modelUse;
   const waiting = forecast.labelReview === undefined && !labelReview && forecast.isFetching;
   const wrongClasses = labelReview?.wrongClasses ?? [];
+  const passed = (forecast.data?.modelUse ?? model?.modelUse)?.code === 'usable';
+  const headline = `${R.headline.before}${R.headline.highlight}${R.headline.after}`;
   const facts = (
     <>
       <ul className="facts">
         {R.facts.map((f) => (
-          <li key={f.text} className={f.tone}>
+          // 쓸 수 없거나 판단할 수 없는 모델의 옛 수치를 합격 색으로 보이지 않는다
+          <li key={f.text} className={f.tone === 'ok' && !passed ? undefined : f.tone}>
             {f.text}
           </li>
         ))}
       </ul>
-      <div className="advice">
-        {wrongClasses.length > 0 ? (
-          <p className="warn-text">
-            모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
-            모델을 다시 학습하십시오.
-          </p>
-        ) : (
-          R.advice
-        )}
-      </div>
+      <div className="advice">{R.advice}</div>
     </>
   );
 
   return (
     <section className="screen">
-      <div className={['verdict-hero', R.weak && 'is-weak'].filter(Boolean).join(' ')}>
-        <div>
-          <p className="eyebrow">
-            {sorting ? operation.sorting.title : info.title} · {project.name} ·{' '}
-            {model && showHistory && !regionChanged ? (
-              <a className="link" href="#result-history-note">
-                {original} · {record.historyLink}
-              </a>
-            ) : (
-              (original ?? M.justDone)
-            )}
-          </p>
-          <PageHeading>
-            {R.detection && R.unreadResults?.includes('training') && M.readableOnly}
-            {R.headline.before}
-            {R.headline.highlight}
-            {R.headline.after}
-          </PageHeading>
-          {basis && <p className="small muted">{basis}</p>}
-          {model?.trainingOptions?.temperatureAtBound === true && (
-            <p role="note">{M.temperatureAtBound}</p>
-          )}
-          {R.dense ? <DenseReadingView reading={R.dense} unit={W.unit.detection} /> : facts}
-        </div>
-        {!R.detection && (
-          <ScoreBlock
-            results={R}
-            modelUse={forecast.data ? forecast.data.modelUse : model?.modelUse}
-            scope={record.originalAreaAndLabels}
-            onCell={
-              cellSource
-                ? (i, j) => {
-                    const cell = cellSource.confusion!.cells[i]![j]!;
-                    const labels = cellSource.confusion!.labels;
-                    setCellPhotos({
-                      title: EC.confusionCaption(labels[i] ?? '', labels[j] ?? ''),
-                      photos: chartPhotos(cellSource, cell.photoIds),
-                    });
-                  }
-                : undefined
-            }
-            openable={(i, j) =>
-              Boolean(
-                cellSource?.confusion?.cells[i]?.[j]?.photoIds.some((id) => cellSource.photos[id]),
-              )
-            }
+      <DecisionStrip
+        project={project}
+        verdict={verdict}
+        holdReason={evidence?.reason}
+        headline={sorting ? headline : undefined}
+        missed={decisionMissed(R, missedNow)}
+        basis={basis}
+        errorsLink={canShowErrors ? '#wrong-good' : undefined}
+        boxLimit={R.dense?.next === 'boxLimit'}
+        trialOnly={serverTrialOnly(R.dense)}
+        pretraining={R.dense?.pretrained}
+        pretrained={
+          pretrainedForbids(R.dense ?? null) && inspectionBlock(R.dense ?? null) !== 'recall'
+        }
+        actions={
+          <ApplyBar
+            sorting={sorting}
+            projectId={project.id}
+            missed={missedNow}
+            reading={R.dense ?? null}
           />
-        )}
-      </div>
-
-      {/* 검증 점수만으로 선별한 사진 수는 판정 기준을 적용한 결과와 분리합니다. */}
-      {(R.dense || R.detection?.sortingSummary) && (
-        <details className="adv dense-details">
-          <summary>{W.detailSummary}</summary>
-          <div className="body">
-            {R.dense && R.dense.next !== 'boxLimit' && (
-              <p className="small muted">{W.readingGuide}</p>
-            )}
-            {R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
-            {R.dense && facts}
-          </div>
-        </details>
-      )}
-
-      {!sorting && (
-        <DecisionStrip
-          project={project}
-          verdict={verdict}
-          holdReason={evidence?.reason}
-          missed={missedFigure}
-          errorsLink={canShowErrors ? '#wrong-good' : undefined}
-          boxLimit={R.dense?.next === 'boxLimit'}
-          trialOnly={serverTrialOnly(R.dense)}
-          pretraining={R.dense?.pretrained}
-          pretrained={
-            pretrainedForbids(R.dense ?? null) && inspectionBlock(R.dense ?? null) !== 'recall'
-          }
-        />
-      )}
+        }
+      />
 
       {!pinned && !sorting && evidence && (
         <PassEvidencePanel
@@ -292,24 +228,12 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       {model && showHistory && !regionChanged && (
         <TrainingHistoryNote model={model} history={history} anomaly={project.task === 'anomaly'} />
       )}
-      {!pinned && (
-        <ThresholdPreviewCard
-          project={project}
-          trainingRecord={
-            !!R.currentEvaluation ||
-            R.evaluationRequired?.status === 'inputs' ||
-            R.evaluationRequired?.status === 'files'
-          }
-          testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
-          decided={{
-            missed: missedNow,
-            misclassifiedDefects: classErrors,
-            missedLocations: R.evaluationFacts?.missedLocations,
-          }}
-          partial={R.unreadResults?.includes('training')}
-        />
+      {wrongClasses.length > 0 && (
+        <p className="warn-text">
+          모델이 ‘{wrongClasses.join('’, ‘')}’ 사진을 모두 잘못 분류했습니다. 이름표를 바꾸지 말고
+          모델을 다시 학습하십시오.
+        </p>
       )}
-      <PhotoSet opened={cellPhotos} onClose={() => setCellPhotos(null)} />
 
       {R.detection && (
         // 검출의 오판정 사진은 본문 폭 전체의 격자로 둔다 (좁은 왼쪽 열에 쌓으면 화면이 끝없이 길어진다)
@@ -360,24 +284,6 @@ export function ReviewView({ project, results: R }: ReviewProps) {
                 })
               }
             />
-            <details className="adv detail-metrics">
-              <summary>{M.detailSummary}</summary>
-              <div className="body">
-                <div className="metrics">
-                  {R.metrics.map((m) => (
-                    <div key={m.term}>
-                      <b>{m.value}</b>
-                      <span>
-                        {m.description}
-                        <br />
-                        <span className="muted">({m.term})</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {!R.confusion && R.metricsNote && <p className="small muted">{R.metricsNote}</p>}
-              </div>
-            </details>
           </div>
         )}
 
@@ -485,16 +391,95 @@ export function ReviewView({ project, results: R }: ReviewProps) {
         )}
       </div>
 
-      <ApplyBar
-        sorting={sorting}
-        evaluationFacts={R.evaluationFacts}
-        projectId={project.id}
-        task={task}
-        missed={missedNow}
-        held={!sorting && held}
-        unit={R.evaluationFacts ? '장' : project.task === 'location' ? W.unit.detection : '개'}
-        reading={R.dense ?? null}
-      />
+      {!pinned && (
+        <ThresholdPreviewCard
+          project={project}
+          marksOf={marksOf}
+          trainingRecord={
+            !!R.currentEvaluation ||
+            R.evaluationRequired?.status === 'inputs' ||
+            R.evaluationRequired?.status === 'files'
+          }
+          testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
+          decided={{
+            missed: missedNow,
+            misclassifiedDefects: classErrors,
+            missedLocations: R.evaluationFacts?.missedLocations,
+          }}
+          partial={R.unreadResults?.includes('training')}
+        />
+      )}
+      <Fold
+        className="result-figures"
+        summary={R.dense || R.detection ? W.detailSummary : R2.decision.folds.before}
+      >
+        <div className="stack">
+          <p className="lead">
+            {R.detection && R.unreadResults?.includes('training') && M.readableOnly}
+            {original && <>{original} · </>}
+            {headline}
+          </p>
+          {model?.trainingOptions?.temperatureAtBound === true && (
+            <p role="note">{M.temperatureAtBound}</p>
+          )}
+          {R.dense && <DenseReadingView reading={R.dense} unit={W.unit.detection} />}
+          {R.dense && R.dense.next !== 'boxLimit' && (
+            <p className="small muted">{W.readingGuide}</p>
+          )}
+          {/* 검증 점수만으로 선별한 사진 수는 판정 기준을 적용한 결과와 분리합니다. */}
+          {R.detection?.sortingSummary && <p>{R.detection.sortingSummary}</p>}
+          {facts}
+          {!R.detection && (
+            <ScoreBlock
+              results={R}
+              scope={record.originalAreaAndLabels}
+              onCell={
+                cellSource
+                  ? (i, j) => {
+                      const cell = cellSource.confusion!.cells[i]![j]!;
+                      const labels = cellSource.confusion!.labels;
+                      setCellPhotos({
+                        title: EC.confusionCaption(labels[i] ?? '', labels[j] ?? ''),
+                        photos: chartPhotos(cellSource, cell.photoIds),
+                      });
+                    }
+                  : undefined
+              }
+              openable={(i, j) =>
+                Boolean(
+                  cellSource?.confusion?.cells[i]?.[j]?.photoIds.some(
+                    (id) => cellSource.photos[id],
+                  ),
+                )
+              }
+            />
+          )}
+          {!R.detection && (
+            <div className="detail-metrics">
+              <div className="metrics">
+                {R.metrics.map((m) => (
+                  <div key={m.term}>
+                    <b>{m.value}</b>
+                    <span>
+                      {m.description}
+                      <br />
+                      <span className="muted">({m.term})</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {!R.confusion && R.metricsNote && <p className="small muted">{R.metricsNote}</p>}
+            </div>
+          )}
+          {!sorting && (
+            <div className="review-figure" data-figure="review" data-trial={!project.activeModelId}>
+              <ReviewFigure query={forecast} trial={!project.activeModelId} />
+            </div>
+          )}
+        </div>
+      </Fold>
+      <PhotoSet opened={cellPhotos} marksOf={marksOf} onClose={() => setCellPhotos(null)} />
+      <ModelRecords project={project} />
     </section>
   );
 }
@@ -828,7 +813,6 @@ function WrongCard({
           </Tag>
           {w.confidence > 0 && <span>{M.confidenceTail(w.confidence)}</span>}
         </div>
-        <p className="why">{w.reason}</p>
         {w.currentLabelNote && <p className="small">{w.currentLabelNote}</p>}
         {request && <RequestNote projectId={projectId} request={request} />}
         {issue && (
@@ -877,29 +861,15 @@ function WrongCard({
 }
 
 /**
- * "무엇을 놓치는가" 칸. 놓친 불량은 어느 유형이든 합격으로 볼 불량 사진(장) 하나다.
- * 검출은 위치를 찾지 못한 불량 사진을 제 이름으로 한 줄 더 적는다. 서버의 평가 사실이 없는 옛 결과만 위치 수(곳)를 쓴다.
+ * 카드의 놓친 불량. 어느 유형이든 합격으로 볼 불량 사진(장) 하나이고, 위치를 찾지 못한 불량 사진은 따로 적는다.
+ * 서버의 평가 사실이 없는 옛 결과만 위치 수(곳)를 쓴다.
  */
-function decisionMissed(
-  R: Results,
-  missed: number | undefined,
-  note: string | null,
-): MissedFigure | null {
+function decisionMissed(R: Results, missed: number | undefined): Missed | null {
   if (R.dense?.next === 'boxLimit' || R.unreadResults?.includes('training')) return null;
-  const object = R.dense?.object;
-  if (R.dense && R.evaluationFacts) return denseMissedFigure(R.evaluationFacts, note);
-  if (object && object.total > 0)
-    return missedFigure(object.total - object.hit, object.total, W.unit.detection, note);
-  const figure = missedFigure(missed, R.evaluationFacts?.defects, '장', note);
-  const split = R.evaluationFacts?.split;
-  if (!figure) return null;
   const facts = R.evaluationFacts;
-  const errors = facts?.misclassifiedDefects;
-  const line = errors && missed === 0 ? classReview.reviewed : figure.line;
-  return {
-    ...figure,
-    line: split && ['val', 'test'].includes(split) ? M.missedBasis(split, line) : line,
-    classification:
-      facts && facts.defects > 0 && errors != null ? { errors, defects: facts.defects } : undefined,
-  };
+  const object = R.dense?.object;
+  if (!facts && object && object.total > 0)
+    return { missed: object.total - object.hit, defects: object.total, unit: W.unit.detection };
+  if (missed === undefined && !facts) return null;
+  return { missed, defects: facts?.defects, locations: facts?.missedLocations };
 }

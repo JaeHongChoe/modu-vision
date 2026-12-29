@@ -48,8 +48,9 @@ def assert_editor_values(card, root, photo):
     for index, (name, number) in enumerate(zip(("왼쪽", "위", "오른쪽", "아래"), RULE["box"])):
         item = rows[f"{root}.regions[0].box[{index}]"]
         assert name in item["label"] and "픽셀" in item["label"] and item["value"] == str(number)
-    assert rows[root + ".referencePhotoId"]["value"] == photo
-    assert "참조 사진 번호" in rows[root + ".referencePhotoId"]["label"]
+    shown = rows[root + ".referencePhotoId"]
+    assert shown["id"] == photo and shown["value"].endswith(".png") and photo not in shown["value"]
+    assert shown["label"].endswith("참조 사진")
     for key in ("detector", "recognizer"):
         row = rows[f"{root}.{key}"]
         assert row["value"] == row["defaultValue"] == "모바일(한국어)"
@@ -113,7 +114,9 @@ def test_reader_card_explains_which_reader_will_be_in_use(session, reading, monk
         if number == 1:
             assert "새 리더를 운영 리더로 지정" in lines
         else:
-            assert "지정은 유지" in lines and first.removeprefix("job_ocr_")[:6] in lines
+            # One reader is in use at a time, so the sentence needs no number to say which.
+            assert "지금 운영 리더의 지정은 유지됩니다." in lines and first.removeprefix("job_ocr_")[:6] not in lines
+            assert any("현재 운영 모델" in line for line in card["target"]["modelLines"])
         respond(client, rid, "approval", card, approve=True)
         assert wait(client, rid, "done", "failed")["state"] == "done"
         models = client.get(f"{API}/{project}/models").json()

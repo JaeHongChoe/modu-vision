@@ -274,7 +274,7 @@ def test_the_figures_of_a_stopped_model_are_called_earlier_ones_only_when_they_a
         assert bool(evaluations) != with_evaluation
         refused = there.api.put(f"{there.base}/models/{there.model}/active", json={})
         assert (refused.status_code, refused.json()["code"]) == (422, "reason_required")
-        assert "지정한 뒤에 모델 파일이 바뀌었습니다." in refused.json()["message"]
+        assert "운영 모델 파일이 없거나 바뀌었습니다." in refused.json()["message"]
         assert "표시한 평가" not in refused.json()["message"]
 
 

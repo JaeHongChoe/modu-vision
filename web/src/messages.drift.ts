@@ -12,7 +12,6 @@ const pct = (v: number) => `${Math.round(v * 100).toLocaleString('ko-KR')}%`;
 
 export const driftWatch = {
   title: '변화 감지',
-  lead: '최근 사진을 기준과 비교합니다. 변화가 감지되면 알리고, 설정한 단계에 이르면 자동 합격을 보류합니다.',
   daily: '날짜별 판정 변화',
   manual: '설명서',
   loading: '변화 감지 상태를 불러오는 중입니다.',
@@ -21,6 +20,8 @@ export const driftWatch = {
   states: {
     normal: '정상',
     incomplete: '확인 필요',
+    /** 변화 감지 화면의 허용 범위를 벗어난 항목이 있음 */
+    out: '범위 벗어남',
     caution: '주의',
     held: '자동 합격 보류',
     collecting: '판단 전',
@@ -39,6 +40,10 @@ export const driftWatch = {
     unknown:
       '보류 원인이 된 항목의 범위 복귀 여부를 판단할 수 없습니다. 보류를 유지하고 측정 상태를 확인하십시오.',
     incomplete: '정상 여부를 판단할 수 없습니다. 다음 검사 주기에 다시 확인합니다.',
+    /** 일부 항목만 견줄 수 있을 때: 견준 항목의 결론은 그대로 말한다 */
+    partial: '비교한 항목은 평가 사진과 같은 범위에 있습니다.',
+    /** 앞의 말은 변화 감지 화면의 제목과 같다 */
+    out: (sentence: string, names: string[]) => `${sentence} (${names.join(', ')}).`,
     normal: (n: number) => `최근 사진 ${num(n)}장이 평가 사진과 같은 범위에 있습니다.`,
     /** 입력마다의 문장이 장수와 두 조건을 함께 말할 때 */
     gathering: '변화를 판단할 사진을 모으고 있습니다.',
@@ -138,6 +143,10 @@ export const driftWatch = {
       '저장된 평가 사진으로 비교 기준을 만드십시오. 운영 모델을 지정하거나 보류를 해제한 뒤 받은 사진부터 비교하며, 200장을 확인하면 자동 합격을 허용할 수 있습니다.',
     wait: '검사를 계속하십시오. 사진이 모이면 자동으로 판단합니다.',
     none: '할 일이 없습니다.',
+    evidence: '벗어난 날의 근거 사진을 확인하십시오.',
+    evidenceLink: '근거 사진',
+    /** 조치할 권한이 없는 사람 */
+    tell: '담당자에게 알리십시오.',
     cameraLink: '촬영 안내',
     collectLink: '현장에서 배운 것',
     retrainLink: '학습',

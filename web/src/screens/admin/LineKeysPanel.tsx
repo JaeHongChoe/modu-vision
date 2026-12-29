@@ -25,7 +25,7 @@ import { lengthWarning } from '../../messages.input';
 import { line as L } from '../../messages.line';
 import { lineExample } from '../../messages.sfAdmin';
 import { Fold } from '../../components/Fold';
-import { ProjectPicker } from './ProjectPicker';
+import { ProjectPicker, useFirstProject } from './ProjectPicker';
 import { LoadingBlock } from '../../components/StateMessage';
 import { useSettingsAnchor } from './useSettingsAnchor';
 import { ActionMessage, ReadFailure } from '../StorageReadNotice';
@@ -41,7 +41,7 @@ export function LineKeysPanel() {
   const [params, setParams] = useSearchParams();
   const [first, setFirst] = useState('');
   const projects = query.data ?? [];
-  const listed = projects[0]?.id;
+  const listed = useFirstProject(projects, !first && !params.get('project'));
   // A refresh can reorder projects. Never redirect a form to the new first row.
   useEffect(() => {
     if (!first && listed) setFirst(listed);
@@ -145,7 +145,7 @@ export function ProjectLineKeys({
   projectId: string;
   projectName: string;
 }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const team = useAccount() !== null;
   const { search } = useLocation();
   useSettingsAnchor('line-key-title', true);

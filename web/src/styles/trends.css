@@ -1,11 +1,6 @@
 /* ===== 운영 추이 (screens/operation/TrendsScreen.tsx) · 축이 있는 그림 (TrendAxisChart, ParetoChart) =====
    색은 토큰만 쓴다. 비율 선과 Pareto 막대는 판정이 아니므로 판정색을 쓰지 않고, 판정 막대만 판정색과 무늬를 쓴다. */
 
-.page-lg {
-  max-width: 1180px;
-  width: 100%;
-  margin-inline: auto;
-}
 .trends-kpis {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }

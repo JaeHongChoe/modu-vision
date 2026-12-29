@@ -15,7 +15,7 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock } from '../../components/StateMessage';
 import { formatDateTime, formatShortId } from '../../domain/format';
 import { inspection } from '../../messages';
@@ -23,7 +23,6 @@ import { runStart } from '../../messages.review';
 import { usePageTitle } from '../../usePageTitle';
 import { lifecycle as M } from '../../messages.lifecycle';
 import { deleteRun } from '../../messages.sfRun';
-import { ReportButton } from '../result/ReportButton';
 
 /** 검사 파일을 다시 열지 않고 삭제 시각과 정리 상태만 표시합니다. */
 export function DeletedRun({ project, archive }: { project: Project; archive: InspectionArchive }) {
@@ -33,15 +32,11 @@ export function DeletedRun({ project, archive }: { project: Project; archive: In
   usePageTitle(M.deletedTitle, project.name);
   return (
     <section className="screen">
-      <Link className="link" to={`/p/${project.id}/operate/inspect`}>
-        {inspection.backToRuns}
-      </Link>
-      <div>
-        <p className="eyebrow">
-          {project.name} · {runStart.runIdTitle(formatShortId(archive.id))}
-        </p>
-        <PageHeading>{M.deletedTitle}</PageHeading>
-      </div>
+      <PageHead
+        back={{ to: `/p/${project.id}/operate/inspect`, label: inspection.backToRuns }}
+        above={`${project.name} · ${runStart.runIdTitle(formatShortId(archive.id))}`}
+        title={M.deletedTitle}
+      />
       <Card pad className="stack run-lifecycle" aria-labelledby="run-lifecycle-title">
         <h2 id="run-lifecycle-title" className="h3">
           {inspection.archiveFilter.deleted}
@@ -86,11 +81,12 @@ export function DeletedRun({ project, archive }: { project: Project; archive: In
   );
 }
 
-/** 검사 한 건의 보고서·보관·삭제. */
+/** 검사 한 건의 보관·삭제. 보관은 먼저 묻고, 삭제 단추는 보관 단추가 있던 자리가 아니라 줄의 끝에 둔다. */
 export function RunLifecycle({ projectId, run }: { projectId: string; run: InspectionRun }) {
   const archive = useInspectionArchive(projectId, run.id);
   const admin = useProjectManager(projectId);
   const [confirm, setConfirm] = useState(false);
+  const [askArchive, setAskArchive] = useState(false);
   const preview = useRemovalHolds();
   const [reviewCount, setReviewCount] = useState(run.reviewCount);
   const { archive: archiveRun, remove } = useArchiveActions(
@@ -113,12 +109,6 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
       <h2 id="run-lifecycle-title" className="h3">
         {M.archiveHeading}
       </h2>
-      <ReportButton
-        projectId={projectId}
-        target={{ kind: 'inspection', runId: run.id }}
-        trial={!!run.trial}
-        sorting={run.mode === 'sorting'}
-      />
       <p className="small muted">{M.archiveLead}</p>
       {archive.isError ? (
         <ErrorBlock message={M.archiveFailed} onRetry={() => void archive.refetch()} />
@@ -126,12 +116,12 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
         <p role="status">{M.archived(archived)}</p>
       ) : null}
       {admin && info && !archive.isError && !info.deletedAt && (
-        <div className="row">
+        <div className="row run-archive">
           {!info?.archivedAt && (
             <Button
               size="sm"
               disabled={active || archiveRun.isPending}
-              onClick={() => archiveRun.mutate()}
+              onClick={() => setAskArchive(true)}
             >
               {M.archive}
             </Button>
@@ -140,6 +130,7 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
             <Button
               size="sm"
               variant="danger"
+              className="run-delete"
               disabled={remove.isPending || preview.isPending}
               onClick={() => {
                 setReviewCount(run.reviewCount);
@@ -170,6 +161,15 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
         </div>
       )}
       <ConfirmDialog
+        open={askArchive}
+        onOpenChange={setAskArchive}
+        title={M.archiveTitle}
+        body={M.archiveBody(run.reviewCount)}
+        keepLabel={M.archiveKeep}
+        confirmLabel={M.archive}
+        onConfirm={() => archiveRun.mutate()}
+      />
+      <ConfirmDialog
         open={confirm && !preview.isPending}
         onOpenChange={setConfirm}
         title={M.deleteRunTitle}
@@ -177,7 +177,11 @@ export function RunLifecycle({ projectId, run }: { projectId: string; run: Inspe
           (error instanceof ApiError && error.code === 'open_reviews_increased'
             ? error.message + ' '
             : '') +
-          deleteRun.body(reviewCount, M.deleteRunBody) +
+          deleteRun.body(
+            reviewCount,
+            M.deleteRunBody,
+            Math.min(reviewCount, run.unconfirmedPassCount ?? 0),
+          ) +
           removalWarning(preview.data)
         }
         keepLabel={M.deleteRunKeep}

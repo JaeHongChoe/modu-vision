@@ -8,7 +8,8 @@ import type { Project } from '../../api';
 import { useApi } from '../../api/context';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
-import { PageHeading } from '../../components/PageHeading';
+import { Fold } from '../../components/Fold';
+import { PageHead } from '../../components/PageHeading';
 import { ParetoChart, type ParetoBar } from '../../components/ParetoChart';
 import { Segmented } from '../../components/Segmented';
 import { LoadingBlock } from '../../components/StateMessage';
@@ -28,6 +29,7 @@ import {
   pendingShare,
   pointName,
   rateText,
+  yieldText,
   rateTick,
   recordsQuery,
   trendPoints,
@@ -42,6 +44,7 @@ import { designatedModel } from '../../messages.designated';
 import { trends as T, search as S } from '../../messages.trends';
 import { usePageTitle } from '../../usePageTitle';
 import { operatePath } from './paths';
+import { yieldBasis } from './TrendsSummary';
 import { useOperatingModel } from './useOperatingModel';
 
 const VOLUME: AxisSeries[] = [
@@ -77,14 +80,11 @@ export function TrendsScreen({ project }: { project: Project }) {
   const available = Boolean(useApi().trends);
   const q = useOperationTrends(project.id, period);
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operatePath(project.id)}>
-        {T.back}
-      </Link>
-      <p className="eyebrow">{A.eyebrow(project.name)}</p>
-      <PageHeading>{T.title}</PageHeading>
-      <p className="lead">{T.lead}</p>
-    </div>
+    <PageHead
+      back={{ to: operatePath(project.id), label: T.back }}
+      above={A.eyebrow(project.name)}
+      title={T.title}
+    />
   );
   const picker = (
     <div className="seg-fit">
@@ -98,7 +98,7 @@ export function TrendsScreen({ project }: { project: Project }) {
   );
   if (!available)
     return (
-      <section className="screen page-lg">
+      <section className="screen">
         {head}
         <p className="muted">{T.unavailable}</p>
       </section>
@@ -106,7 +106,7 @@ export function TrendsScreen({ project }: { project: Project }) {
   const data = q.data;
   const ready = !q.error && data && !data.preparing ? data : undefined;
   return (
-    <section className="screen page-lg">
+    <section className="screen">
       <div className="drift-head">
         {head}
         {picker}
@@ -114,7 +114,7 @@ export function TrendsScreen({ project }: { project: Project }) {
       <div className="stack">
         {ready && (
           <p className="small muted">
-            {ready.start} ~ {ready.end} · {T.zone(ready.timeZone)} · {T.grain[grainFor(period)]}
+            {ready.start} ~ {ready.end} · {T.zone(ready.timeZone)}
           </p>
         )}
         <RecordSearch key={project.id} projectId={project.id} data={ready} />
@@ -189,21 +189,20 @@ function Body({
         ) : (
           <>
             <div className="stat-row trends-kpis" role="list">
-              <Kpi
-                label={T.kpi.total}
-                value={countText(t.total)}
-                sub={T.confirmed(t.passed, t.failed)}
-              />
+              <Kpi label={T.kpi.total} value={countText(t.total)} />
               <Kpi
                 label={T.kpi.yield}
-                value={rateText(t.yieldRate)}
-                note={T.kpiNote.yield}
-                sub={T.pendingShare(rateText(pendingShare(t)))}
+                value={yieldText(t)}
+                sub={yieldBasis(t)}
+                more={
+                  t.yieldRate !== null && t.pending > 0
+                    ? T.pendingShare(rateText(pendingShare(t)))
+                    : undefined
+                }
               />
               <Kpi
                 label={T.kpi.review}
                 value={rateText(t.reviewRate)}
-                note={T.kpiNote.review}
                 sub={T.routed(t.routed, t.total)}
               />
               <Kpi label={T.kpi.failed} value={countText(t.failed)} />
@@ -321,18 +320,22 @@ function Kpi({
   value,
   note,
   sub,
+  more,
 }: {
   label: string;
   value: string;
   note?: string;
-  /** 값 아래의 작은 보조 줄 (확정분 수율 옆의 확인 대기 몫 등) */
+  /** 값 아래의 작은 보조 줄: 무엇 중 몇 장인지 */
   sub?: string;
+  /** 그 아래 한 줄 더: 수율에서 빠진 확인 대기의 몫 */
+  more?: string;
 }) {
   return (
     <div role="listitem" title={note}>
       <b>{value}</b>
       <span>{label}</span>
       {sub && <small className="muted">{sub}</small>}
+      {more && <small className="muted">{more}</small>}
     </div>
   );
 }
@@ -435,8 +438,8 @@ function Daily({
             title={T.yieldChart.title}
             summary={T.yieldChart.summary(
               periodText,
-              t.yieldRate == null ? null : rateText(t.yieldRate),
-              lowest ? `${pointName(lowest, labelStyle)} ${rateText(lowest.yieldRate)}` : null,
+              t.yieldRate == null ? null : yieldText(t),
+              lowest ? `${pointName(lowest, labelStyle)} ${yieldText(lowest)}` : null,
             )}
             labels={labels}
             ticks={ticks}
@@ -449,7 +452,13 @@ function Daily({
             detail={(i) => {
               const p = points[i]!;
               return p.total
-                ? `${T.series.passed} ${p.passed} · ${T.series.failed} ${p.failed}`
+                ? [
+                    p.yieldHigh !== p.yieldRate && yieldText(p),
+                    `${T.series.passed} ${p.passed}`,
+                    `${T.series.failed} ${p.failed}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
                 : null;
             }}
             onSelect={onOpen}
@@ -480,9 +489,13 @@ function Daily({
           />
         </div>
       </div>
-      <p className="small muted">
-        {T.kpiNote.yield} {T.kpiNote.review} {T.table.recordsScope}
-      </p>
+      <Fold summary={T.method}>
+        {[...T.methodLines, T.grain[grain], T.table.recordsScope].map((line) => (
+          <p key={line} className="small">
+            {line}
+          </p>
+        ))}
+      </Fold>
       <details className="adv">
         <summary>{T.table.show}</summary>
         <div className="body table-scroll">
@@ -526,7 +539,7 @@ function Daily({
                   <td className="num">{p.failed.toLocaleString('ko-KR')}</td>
                   <td className="num">{p.pending.toLocaleString('ko-KR')}</td>
                   <td className="num">{p.routed.toLocaleString('ko-KR')}</td>
-                  <td className="num">{rateText(p.yieldRate)}</td>
+                  <td className="num">{yieldText(p)}</td>
                   <td className="num">{rateText(p.reviewRate)}</td>
                   <td>
                     {p.total > 0 && (
@@ -711,6 +724,16 @@ function Hold({
         open={open}
       />
     ) : null;
+  // 견줄 확정이 생기기 전에는 0뿐인 표를 보이지 않는다. 놓쳤을 불량이나 알릴 일이 있으면 언제나 보인다.
+  if (
+    !partial &&
+    (state === 'none' || state === 'open') &&
+    !hold?.lastMissDay &&
+    !hold?.deletedOpen &&
+    !earlier?.confirmedFail &&
+    (!hold || !activeModelId || hold.modelId === activeModelId)
+  )
+    return null;
   return (
     <Card pad className="stack" aria-labelledby="trends-hold">
       <div className="card-head">

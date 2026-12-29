@@ -42,7 +42,6 @@ test('모델 자동 정리나 사진 원본을 열면 백업 기록과 사용량
       resume();
     }
     await expect(page.locator('[aria-labelledby="disk-server"] table')).toBeVisible();
-    await expect(page.locator('[aria-labelledby="backup-title"] .card')).toBeVisible();
     await page.unrouteAll({ behavior: 'wait' });
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport({ ratio: 1 });

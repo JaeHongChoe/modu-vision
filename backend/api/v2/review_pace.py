@@ -9,6 +9,13 @@ import json
 
 from . import record_recovery
 
+FAST_MS = 1000
+"""An answer sooner than this after the photo came on screen is counted apart. It holds nothing back."""
+# The records whose last answer was that fast, and those to be read again (``events`` is null): an index holds only these,
+# so the page of an open inspection does not read all its decided photos at every look.
+FAST = f"""(events is null or (json_type(events,'$[1][#-1][2]')='integer'
+        and json_extract(events,'$[1][#-1][2]')<{FAST_MS}))"""
+
 
 def _entry(item):
     history = item.get("overrideHistory")
@@ -36,6 +43,12 @@ def _read(body):
 
 
 def schema(db):
+    _tables(db)
+    if not db.execute("select 1 from mes.sqlite_master where name='pace_fast'").fetchone():
+        db.execute(f"create index mes.pace_fast on review_pace(id) where {FAST}")
+
+
+def _tables(db):
     if db.execute("""select count(*) from mes.sqlite_master where name in
             ('review_pace','pace_insert','pace_update','pace_delete')""").fetchone()[0] == 4:
         return
@@ -75,6 +88,32 @@ def entries(db):
     for raw, in rows:
         if raw:
             yield json.loads(raw)
+
+
+def quick(db, state, *, run=None, ids=()):
+    """The decision numbers of one inspection, or of ``ids``, whose last answer, or a second person's on it, came within one
+    second of the photo being on screen. Without a measurement (an API client, an earlier version) nothing is said."""
+    def fast(visible):
+        return type(visible) is int and visible < FAST_MS
+
+    db.create_function("pace_entry", 1, _read)
+    found, ids = set(), set(ids)
+    for identifier, raw in db.execute("""select id,coalesce(events, (select pace_entry(cast(body as blob))
+            from mes.decisions d where d.id is p.id)) from mes.review_pace p where """
+            + ("id in (select value from json_each(?))" if run is None else "id>? and id<?") + " and " + FAST,
+            (json.dumps(list(ids)),) if run is None else (run + "-", run + ".")):   # "." follows "-"
+        events = json.loads(raw)[1] if raw else []
+        if events and fast(events[-1][2]):
+            found.add(identifier)
+    prefix = "second/inspection/" + (f"{run}-" if run else "")
+    for key, answer in (state.get("reviewResults") or {}).items():
+        identifier = key.split("/")[2] if key.startswith(prefix) else None
+        # ``second/inspection/<decision number>/<revision>``: an agreement leaves no row in the history of the photo.
+        if (identifier and isinstance(answer, dict)
+                and answer.get("action") in ("agree", "disagree") and fast(answer.get("visibleMs"))
+                and (identifier in ids if run is None else identifier.rpartition("-")[0] == run)):
+            found.add(identifier)
+    return found
 
 
 def _populate(db):

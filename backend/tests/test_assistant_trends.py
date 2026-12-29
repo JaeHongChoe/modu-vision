@@ -74,7 +74,8 @@ def test_the_whole_period_uses_server_midnight_and_no_private_values(session, pr
         assert data["days"] == expected["days"] and len(data["days"]) == length
         day = next(row for row in data["days"] if row["pending"])
         assert day["day"] == instant.astimezone(ZoneInfo(zone)).date().isoformat()
-        assert day["yieldRate"] == .5 and day["reviewRate"] == 1 / 3
+        # One of three photos is a waiting pass candidate: a range of 33 points says nothing.
+        assert day["yieldRate"] is None and day["yieldHigh"] is None and day["reviewRate"] == 1 / 3
         assert "확인" not in json.dumps(data, ensure_ascii=False)
         assert any(row["type"] and row["type"].startswith("label_") for row in data["pareto"])
 
@@ -110,7 +111,7 @@ def test_unmeasured_yield_and_unreadable_trends_are_distinct(session, project):
     with decision_records.connection(path) as db:
         decision_records.save(db, line("open", "재검", when=datetime.now(timezone.utc).isoformat()))
     data, _ = read(session, pid, 14)
-    assert data["totals"] == dict(total=1, passed=0, failed=0, pending=1, routed=1, reviewRate=1, yieldRate=None)
+    assert data["totals"] == dict(total=1, passed=0, failed=0, pending=1, routed=1, candidates=1, reviewRate=1, yieldRate=None, yieldHigh=None)
     with decision_records.connection(path) as db:
         decision_records.save(db, line("rejected", "불합격", model_verdict="NG", when=datetime.now(timezone.utc).isoformat()))
         decision_records.save(db, line("unknown", "재검", when="unreadable"))
@@ -142,7 +143,7 @@ def test_hold_omits_individual_evidence_and_mismatched_totals_are_refused():
     from backend.assistant.trend_summary import summary
 
     date = "2026-02-01"
-    counts = dict(total=2, passed=0, failed=1, pending=1, routed=2, yieldRate=0, reviewRate=1)
+    counts = dict(total=2, passed=0, failed=1, pending=1, routed=2, yieldRate=0, yieldHigh=0, reviewRate=1)
     comparison = dict(held=2, confirmedFail=1, confirmedPass=0, open=1, deletedOpen=1, basisUnknown=0)
     private = "제외할 자료"
     hold = dict(**comparison, modelId=private, firstHeldDay=date, lastMissDay=date,
@@ -157,7 +158,7 @@ def test_hold_omits_individual_evidence_and_mismatched_totals_are_refused():
     partial = summary(dict(report, uncertainRecords=1), lambda _: "label")
     assert partial == dict(start=date, end=date, periodDays=1, partial=True, uncertainRecords=1,
                            knownFailed=1, knownMisses=1, knownDeletedPending=1)
-    for patch in (dict(days=[]), dict(totals=dict(counts, yieldRate=1)), dict(deletedPending=2),
+    for patch in (dict(days=[]), dict(totals=dict(counts, yieldRate=1)), dict(totals=dict(counts, yieldHigh=1)), dict(deletedPending=2),
                   dict(totals=dict(counts, routed=1, reviewRate=.5))):
         with pytest.raises(HTTPException) as exc:
             summary({**report, **patch}, lambda _: "label")

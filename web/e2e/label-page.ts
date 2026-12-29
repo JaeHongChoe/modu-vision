@@ -1,5 +1,11 @@
 import type { Locator, Page } from '@playwright/test';
 
+/** 접어 둔 자료 정리 막대를 연다. 조건이 걸려 이미 열려 있으면 그대로 둔다. */
+export async function openFind(page: Page) {
+  const button = page.getByRole('button', { name: '사진 찾기', exact: true });
+  if ((await button.getAttribute('aria-expanded')) === 'false') await button.click();
+}
+
 /** 검토용 폴더를 지정했을 때만 두 창 크기의 결과를 남긴다. */
 export async function captureLabelPage(page: Page, name: string, target?: Locator) {
   const dir = process.env.MV_LABEL_PAGE_DIR;

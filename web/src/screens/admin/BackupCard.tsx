@@ -14,7 +14,7 @@ import { schedule as S } from '../../messages.serverCare';
 import { BackupActions } from './BackupActions';
 import { Command } from './CareForm';
 import { useBackupControls, useBackups } from '../../api/setupHooks';
-import { siteZoneNote } from '../../messages.sitetime';
+import { Fold } from '../../components/Fold';
 
 /** 이전 형식의 기록에 경로가 섞여 있어도 관리자에게 파일 이름만 표시한다. */
 function ArchiveName({ archive }: { archive: string }) {
@@ -60,7 +60,7 @@ export function BackupCard() {
   const facts = receipt && restoreFacts(receipt);
   const history = b?.history ?? [];
   const commands = useBackupControls(false).data?.scheduleCommands ?? [];
-  useSettingsAnchor('backup-title', !backups.isPending, 'start');
+  useSettingsAnchor('backup-title', !backups.isPending, 'nearest');
   return (
     <section aria-labelledby="backup-title" className="stack" {...cardHelpProps('backup')}>
       <div className="row between">
@@ -86,9 +86,6 @@ export function BackupCard() {
       )}
       {b?.teamInstall && (
         <Card pad className="stack backup-facts">
-          <p className="small muted">
-            {M.lead} {siteZoneNote.sentence()}
-          </p>
           <table className="data-table">
             <tbody>
               <tr>
@@ -180,8 +177,6 @@ export function BackupCard() {
               <p role="status" className="prelabel-note warn">
                 {S[b.schedule]}
               </p>
-              {commands.length > 0 && <Command text={commands.join('\n')} label={M.schedule} />}
-              {b.schedule === 'missing' && <p className="small muted">{S.missingNote}</p>}
             </>
           )}
           {!!b.intervalSeconds &&
@@ -404,6 +399,19 @@ export function BackupCard() {
         </Card>
       )}
       {b?.teamInstall && <BackupActions />}
+      {b?.teamInstall && (
+        <Fold summary={S.installer}>
+          <div className="stack-sm">
+            {b.schedule !== 'active' && commands.length > 0 && (
+              <>
+                <p className="small">{b.schedule === 'missing' ? S.missingNote : S.scheduleNote}</p>
+                <Command text={commands.join('\n')} label={M.schedule} />
+              </>
+            )}
+            <p className="small">{S.alertSetting}</p>
+          </div>
+        </Fold>
+      )}
     </section>
   );
 }

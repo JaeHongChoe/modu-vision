@@ -41,8 +41,8 @@ export const siteErrors: Record<string, SiteError> = {
   proposals_pending: '확인 대기 중인 제안을 채택하거나 제외한 뒤 사진 확인을 완료하십시오.',
   proposal_decided: '이미 검수한 사전 박스입니다. 최신 상태를 다시 불러왔습니다.',
   operation_conflict: '같은 요청 번호로 다른 검수 동작을 보냈습니다. 사진을 다시 여십시오.',
-  calibration_required: '이 모델의 검증 사진으로 사전 박스 기준을 먼저 계산하십시오.',
-  insufficient_validation: '검증 사진이 부족해 사전 박스 기준을 계산할 수 없습니다.',
+  calibration_required: '이 모델의 초안 정확도를 먼저 맞추십시오.',
+  insufficient_validation: '검증 사진이 부족해 초안 정확도를 맞출 수 없습니다.',
   no_prelabel_photos:
     '사전 박스를 만들 사진이 없습니다. 확인하지 않았고 박스가 없는 사진이 필요합니다.',
   unsupported_detector: '사전 박스는 YOLOX 위치 검출 모델에서만 만들 수 있습니다.',
@@ -77,10 +77,10 @@ export const prelabel = {
   title: '사전 박스',
   lead: '학습을 마친 모델이 아직 확인하지 않은 사진에 박스를 미리 그려 둡니다. 제안은 사람이 채택하기 전까지 이름표로 세지 않습니다.',
   noModel: '학습을 마친 모델이 없습니다. 모델을 만든 뒤 사전 박스를 사용할 수 있습니다.',
-  loading: '사전 박스 기준을 확인하는 중입니다.',
-  loadFailed: '사전 박스 기준을 불러오지 못했습니다.',
+  loading: '초안 정확도를 확인하는 중입니다.',
+  loadFailed: '초안 정확도를 불러오지 못했습니다.',
   notCalibrated:
-    '이 모델은 아직 사전 박스 기준을 계산하지 않았습니다. 검증 사진에서 불량 위치를 얼마나 찾는지, 잘못된 박스가 얼마나 생기는지 확인합니다. 사진이 많으면 몇 분 걸립니다.',
+    '검증 사진에서 모델이 불량 위치를 얼마나 찾고 잘못된 박스를 얼마나 만드는지 셉니다. 마치면 사전 박스를 만들 수 있습니다. 사진이 많으면 몇 분 걸립니다.',
   insufficient: (
     photos: number,
     minPhotos: number,
@@ -89,11 +89,11 @@ export const prelabel = {
     needed?: number,
   ) =>
     `검증 사진이 부족해 사전 박스를 만들 수 없습니다. 검증 사진 ${num(photos)}장(최소 ${num(minPhotos)}장), 불량이 있는 검증 사진 ${num(defects)}장(최소 ${num(minDefects)}장)입니다. ${needed ? `지금 분할 비율에서는 확인을 마친 사진이 모두 약 ${num(needed)}장 있어야 검증 사진이 ${num(minPhotos)}장이 됩니다. ` : ''}사진과 박스를 더 확인한 뒤 다시 학습하십시오.`,
-  calibrate: '검증 사진으로 사전 박스 기준 계산',
+  calibrate: '초안 정확도 맞추기',
   calibrating: (done: number, total: number) =>
     total
-      ? `검증 사진 ${num(done)} / ${num(total)}장으로 사전 박스 기준을 계산하는 중입니다.`
-      : '사전 박스 기준 계산을 준비하는 중입니다.',
+      ? `검증 사진 ${num(done)} / ${num(total)}장으로 초안 정확도를 맞추는 중입니다.`
+      : '초안 정확도 맞추기를 준비하는 중입니다.',
   budgetTitle: '검증 사진 한 장당 허용할 잘못된 박스 수의 평균',
   budgetHelp:
     '어느 불량의 위치도 짚지 못한 제안만 잘못된 박스로 셉니다. 같은 불량을 여러 번 짚은 제안은 여기에 포함되지 않습니다. 중복, 종류와 모양은 직접 확인하십시오. 허용 개수를 줄이면 불량을 더 놓칠 수 있습니다.',
@@ -113,7 +113,7 @@ export const prelabel = {
   cancel: '중지',
   cancelling: '중지하는 중입니다. 지금 처리 중인 사진까지 마치면 멈춥니다.',
   cancelled: (calibrating: boolean, done: number, total: number) => {
-    const action = calibrating ? '사전 박스 기준 계산을' : '사전 박스 만들기를';
+    const action = calibrating ? '초안 정확도 맞추기를' : '사전 박스 만들기를';
     const count = total > 0 ? ` 사진 ${num(total)}장 중 ${num(done)}장을 처리했습니다.` : '';
     const kept = !calibrating && done > 0 ? ' 이미 만든 제안은 남아 있습니다.' : '';
     return `${action} 중지했습니다.${count}${kept}`;
@@ -121,7 +121,7 @@ export const prelabel = {
   failed: '사전 박스를 만들지 못했습니다.',
   done: (n: number) =>
     `사진 ${num(n)}장에 사전 박스를 만들었습니다. 사진을 열어 제안을 확인하십시오. 제안은 채택하기 전까지 이름표로 세지 않습니다.`,
-  doneCalibration: '사전 박스 기준을 계산했습니다. 허용할 잘못된 박스 수를 고르십시오.',
+  doneCalibration: '초안 정확도를 맞췄습니다. 허용할 잘못된 박스 수를 고르십시오.',
   retry: '다시 시도',
 
   // 편집기

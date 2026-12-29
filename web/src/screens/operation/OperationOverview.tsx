@@ -59,8 +59,9 @@ import {
 } from '../../api';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
+import { Fold } from '../../components/Fold';
 import { operationStamp } from '../../domain/operationTime';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
@@ -265,17 +266,15 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const daily = status.data?.dailyRejections;
   const head = (
     <>
-      <div className="page-head">
-        <p className="eyebrow">{A.eyebrow(project.name)}</p>
-        <PageHeading>{M.title}</PageHeading>
+      <PageHead above={A.eyebrow(project.name)} title={M.title}>
         {daily ? (
           <p className="lead warn" role="alert">
             {daily}
           </p>
         ) : (
-          <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
+          project.task === 'enhancement' && <p className="lead">{M.restoration.lead}</p>
         )}
-      </div>
+      </PageHead>
       {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (
@@ -418,7 +417,12 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
       {activeId && (
         <>
           {!changed && !storageWarning(status.error) && (
-            <Inputs project={project} activeId={activeId} partial={(uncertain ?? 0) > 0} />
+            <Inputs
+              project={project}
+              activeId={activeId}
+              partial={(uncertain ?? 0) > 0}
+              sources={status.data?.watches}
+            />
           )}
           <Today project={project} uncertain={uncertain} />
           <TrendsSummary project={project} query={trends} />
@@ -831,7 +835,7 @@ function Todo({
     line.total === 0 &&
     !secondPending &&
     !secondError &&
-    second.total === 0 &&
+    second.lists.length === 0 &&
     !otherChecks &&
     !field?.deletedReview;
   const pending = field?.auditPendingKnown === false ? null : field?.auditPending;
@@ -992,26 +996,36 @@ function Todo({
             </Button>
           )}
         </div>
-      ) : second.first ? (
-        <div className="op-todo-row">
-          <div>
-            <p className="op-big">{M.todo.second(second.total)}</p>
-            <p className="small muted">
-              {M.todo.secondScope}
-              {total > 0 && <> {M.todo.secondIncluded}</>}
-            </p>
-            {second.trialCount > 0 && <Pill tone="warn">{O.trial.count(second.trialCount)}</Pill>}
+      ) : second.lists.length ? (
+        second.lists.map((list, index) => (
+          <div className="op-todo-row" key={String(list.rejects)}>
+            <div>
+              <p className="op-big">
+                {(list.rejects ? M.todo.rejects : M.todo.second)(list.total)}
+              </p>
+              <p className="small muted">
+                {M.todo.secondScope}
+                {list.rejects ? (
+                  <> {M.todo.rejectsApart}</>
+                ) : (
+                  total > 0 && <> {M.todo.secondIncluded}</>
+                )}
+              </p>
+              {list.trialCount > 0 && <Pill tone="warn">{O.trial.count(list.trialCount)}</Pill>}
+            </div>
+            <Button
+              variant={total > waiting || line.total || index > 0 ? 'default' : 'primary'}
+              size="big"
+              aria-label={(list.rejects ? M.todo.rejectsStartAria : M.todo.secondStartAria)(
+                list.total,
+              )}
+              disabled={second.open.isPending}
+              onClick={() => second.open.mutate(list.first)}
+            >
+              {M.todo.secondStart}
+            </Button>
           </div>
-          <Button
-            variant={total > waiting || line.total ? 'default' : 'primary'}
-            size="big"
-            aria-label={M.todo.secondStartAria(second.total)}
-            disabled={second.open.isPending}
-            onClick={() => second.first && second.open.mutate(second.first)}
-          >
-            {M.todo.secondStart}
-          </Button>
-        </div>
+        ))
       ) : (
         !secondPending &&
         !field?.deletedReview &&
@@ -1175,11 +1189,13 @@ function Status({
     return title === number ? title : `${title} (${number})`;
   };
   const fallback = useFieldLimit(project, activeId);
-  const limit =
+  // 다시 학습해야 풀리는 보류. 조건을 채워 풀리는 보류와 달리 지금 할 일이 있으므로 한 문장으로 남긴다.
+  const retrain =
     (inputs.isSuccess &&
       inputs.data.activeModelId === activeId &&
       fieldLimit(inputs.data.trainingHold)) ||
-    fallback;
+    null;
+  const limit = retrain ?? fallback;
   const e = project.passEvidence;
   const own = e && (e.modelId === null || e.modelId === activeId);
   const areaHold = inputs.isSuccess ? inputs.data.passCriterion?.regionHold : null;
@@ -1362,12 +1378,17 @@ function Status({
                           <p className="muted small">{M.state.reentryCounts(e.reentry)}</p>
                         )}
                       </>
+                    ) : // 보류의 이유와 조건은 결과 확인에 한 번만 있다. 여기에는 표시와 연결, 다시 학습하라는 안내만 둔다.
+                    state === 'held' ? (
+                      retrain
                     ) : (
                       (limit ?? evidenceSummary(e, person))
                     )}{' '}
                     {missed !== null && missed > 0 && (
                       <p role="status">
-                        <strong className="hold-line miss">{M.state.fieldMisses(missed)}</strong>
+                        <strong className="hold-line miss">
+                          {M.state.fieldMisses(missed, inputs.data?.disputedMissCount ?? 0)}
+                        </strong>
                       </p>
                     )}
                     {unconfirmedMiss && (
@@ -1422,10 +1443,12 @@ function Inputs({
   project,
   activeId,
   partial,
+  sources,
 }: {
   project: Project;
   activeId: string;
   partial: boolean;
+  sources: OperationsStatus['watches'] | undefined;
 }) {
   const runs = useInspections(project.id);
   const today = useToday(project.id);
@@ -1475,6 +1498,9 @@ function Inputs({
             const waiting = unprocessedCount(r);
             const interrupted = isInterruptedWatch(r);
             const markers = markerWait(r);
+            const silent =
+              r.state === 'running' &&
+              !!sources?.find((source) => source.id === r.id)?.inputStopped;
             const label = `${M.inputs.watch} · ${r.watch?.folder ?? formatRunName(r.createdAt, r.id)}`;
             return (
               <li key={r.id}>
@@ -1484,12 +1510,14 @@ function Inputs({
                     tone={
                       interrupted
                         ? 'bad'
-                        : r.state === 'running' && !waitsToStore(r)
+                        : r.state === 'running' && !waitsToStore(r) && !silent
                           ? 'ok'
                           : 'warn'
                     }
                   >
-                    {waitsToStore(r) ? runStateText(r) : (M.inputs.watchState[r.state] ?? r.state)}
+                    {waitsToStore(r)
+                      ? runStateText(r)
+                      : (M.inputs.watchState[silent ? 'silent' : r.state] ?? r.state)}
                   </Pill>
                   {r.modelId !== activeId && <Pill tone="warn">{M.inputs.otherModel}</Pill>}
                 </span>
@@ -1722,9 +1750,15 @@ function TodayFigures({
           )}
         </div>
       )}
-      <p className="small muted">
-        {c.trial > 0 && T.apart + ' '}
-        {M.today.note}{' '}
+      {(c.quick ?? 0) > 0 && <p className="small">{M.today.quick(c.quick!)}</p>}
+      <Fold summary={M.today.method}>
+        {[...(c.trial > 0 ? [T.apart] : []), ...M.today.methodLines].map((line) => (
+          <p key={line} className="small">
+            {line}
+          </p>
+        ))}
+      </Fold>
+      <p className="small">
         <Link
           className="link"
           to={

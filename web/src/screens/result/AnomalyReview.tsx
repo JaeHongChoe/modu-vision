@@ -18,7 +18,6 @@ import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { DropZone } from '../../components/DropZone';
 import { pickFiles } from '../../components/files';
-import { PageHeading } from '../../components/PageHeading';
 import { PhotoLabelRequest, PhotoRequestState, useLabelRequests } from '../access/LabelRequest';
 import type { LabelRequestView } from '../../api/labelRequests';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
@@ -46,7 +45,6 @@ import {
   type ThresholdRange,
 } from '../../domain/anomaly';
 import { heldReason } from '../../domain/heldReason';
-import { TASKS } from '../../domain/tasks';
 import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
 import { anomaly as M, app, common, result as R } from '../../messages';
@@ -56,8 +54,9 @@ import { MistakeNote } from '../../components/MistakeNote';
 import { Fold } from '../../components/Fold';
 import { usePageTitle } from '../../usePageTitle';
 
-import { ApplyBar } from './ApplyBar';
-import { DecisionStrip, partBound, missedFigure } from './DecisionStrip';
+import { ApplyBar, ModelRecords } from './ApplyBar';
+import { applyBar as AB } from '../../messages.review';
+import { DecisionStrip } from './DecisionStrip';
 import { decisionVerdict } from '../../domain/resultDecision';
 import { PassEvidencePanel } from './PassEvidence';
 import { sfResult } from '../../messages.sfResult';
@@ -109,13 +108,6 @@ export function AnomalyReview({
   );
   return (
     <section className="screen anomaly-review">
-      <AnomalySummary
-        basis={basis}
-        project={project}
-        facts={facts}
-        threshold={fmt(facts.threshold)}
-        partial={partial}
-      />
       <DecisionStrip
         project={project}
         verdict={decisionVerdict({
@@ -125,17 +117,15 @@ export function AnomalyReview({
           noDefects: anomalyDefects === 0,
         })}
         holdReason={evidence?.reason}
-        missed={missedFigure(
-          anomalyMissed,
-          anomalyDefects,
-          '장',
-          partBound({
-            defects: facts.independentParts.defects,
-            misses: facts.independentParts.missedDefects,
-            upper95: facts.independentParts.missRateUpper95,
-          }) ?? partBound(evidence),
-        )}
+        basis={basis}
+        missed={
+          anomalyMissed === undefined && anomalyDefects == null
+            ? null
+            : { missed: anomalyMissed, defects: anomalyDefects }
+        }
+        actions={<ApplyBar projectId={project.id} missed={anomalyMissed} />}
       />
+      {unverified(facts, evidence) && <p className="small warn-text">{AB.unverifiedLead}</p>}
       {pinned ? null : evidence ? (
         <PassEvidencePanel
           project={project}
@@ -149,6 +139,7 @@ export function AnomalyReview({
       )}
       <StoredEvidenceNotice project={project} />
       <Fold summary={M.detailFold}>
+        <AnomalySummary facts={facts} threshold={fmt(facts.threshold)} partial={partial} />
         {!evidence && (
           <p className="small muted">{M.matrixCaption(fmt(facts.threshold), facts.threshold)}</p>
         )}
@@ -167,21 +158,7 @@ export function AnomalyReview({
           )}
         </div>
       </Fold>
-      <ApplyBar
-        evaluationFacts={facts.evaluationFacts}
-        projectId={project.id}
-        task="anomaly"
-        missed={
-          facts.evaluationFacts === undefined
-            ? facts.independent.defects > 0
-              ? facts.independent.missedDefects
-              : undefined
-            : facts.evaluationFacts?.missed
-        }
-        unit={facts.evaluationFacts ? '장' : undefined}
-        held={held}
-        unverified={unverified(facts, evidence)}
-      />
+      <ModelRecords project={project} />
     </section>
   );
 }
@@ -216,26 +193,18 @@ function useAnomalyScore(facts: AnomalyResults) {
   return { digits, fmt: (n: number) => formatScore(n, digits) };
 }
 
-export function ReadOnlyAnomaly({ project, facts }: { project: Project; facts: AnomalyResults }) {
+export function ReadOnlyAnomaly({ facts }: { facts: AnomalyResults }) {
   const { fmt } = useAnomalyScore(facts);
-  return (
-    <AnomalySummary project={project} facts={facts} embedded threshold={fmt(facts.threshold)} />
-  );
+  return <AnomalySummary facts={facts} threshold={fmt(facts.threshold)} />;
 }
 
 function AnomalySummary({
-  basis,
-  project,
   facts,
   threshold,
-  embedded = false,
   partial = false,
 }: {
-  basis?: string | null;
-  project: Project;
   facts: AnomalyResults;
   threshold: string;
-  embedded?: boolean;
   partial?: boolean;
 }) {
   const t = scoredAnomalyCounts(facts.independent, facts.photos);
@@ -261,18 +230,7 @@ function AnomalySummary({
   return (
     <div className="verdict-hero">
       <div>
-        {embedded ? (
-          <h3>{headline}</h3>
-        ) : (
-          <>
-            {' '}
-            <p className="eyebrow">
-              {TASKS.anomaly.title} · {project.name} · {M.eyebrowDone}
-            </p>
-            <PageHeading>{headline}</PageHeading>
-            {basis && <p className="small muted">{basis}</p>}
-          </>
-        )}
+        <h3>{headline}</h3>
         {facts.failThreshold !== undefined && <p className="small muted">{M.assessmentLead}</p>}
         <ul className="facts">
           {t.defects > 0 ? (

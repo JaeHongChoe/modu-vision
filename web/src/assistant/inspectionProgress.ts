@@ -1,4 +1,3 @@
-import { formatShortId } from '../domain/format';
 import { assistant as M, inspection } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
 import type { StepText } from './describe';
@@ -134,6 +133,7 @@ export function inspectionText(
   r: Result,
   labelName: (label: string) => string,
   cancelling: boolean,
+  names: Record<string, string> = {},
 ): StepText {
   const { state, progress, pending, second, blocked, rows, queue, inconsistent, empty, closed } =
     inspectionSnapshot(r);
@@ -167,8 +167,7 @@ export function inspectionText(
     warningLines.push(lines.length);
     lines.push(line);
   };
-  if (validId(r.id))
-    lines.push((closed ? '' : S.atCheck + ' · ') + L.download.run(formatShortId(r.id)));
+  if (validId(r.id)) lines.push((closed ? '' : S.atCheck + ' · ') + (names[r.id] ?? L.unnamed.run));
   if (r.trial === true) lines.push(S.trial);
   if (empty) return { title, lines, warningLines: [0], attention: L.operation.checkCount };
   if (queue === null) warn(S.unknownQueue);

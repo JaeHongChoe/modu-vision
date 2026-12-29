@@ -23,7 +23,7 @@ describe('announcements: 스크린리더에는 달라진 것만 알린다', () =
     const heard = say(item).join(' ');
     expect(heard).toContain('이 작업을 중지하시겠습니까?');
     expect(heard).toContain('사진 가져오기 · 대기 중');
-    expect(heard).toContain('작업 번호 task_1');
+    expect(heard).not.toContain('task_1');
     expect(heard).toContain('중지');
     expect(say(item, 'elsewhere')).toEqual([]);
     expect(say({ ...item, target: { ...target, job_id: 'task_2' } })).toEqual([]);

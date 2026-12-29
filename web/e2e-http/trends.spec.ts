@@ -66,7 +66,7 @@ test('운영 추이에서 기간을 바꾸다 조회가 끊겨도 검색어가 �
   await page.goto(path);
   await page.getByText('부품 번호·사진 이름 검색', { exact: true }).click();
   const input = page.getByRole('searchbox', { name: '검색어' });
-  const submit = page.getByRole('search').getByRole('button', { name: '검색', exact: true });
+  const submit = page.getByRole('search').getByRole('button', { name: '조회', exact: true });
   const phrase = '안쪽_홈%2';
   await input.fill(phrase);
 
@@ -210,17 +210,20 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(kpis).toHaveCount(5);
   await expect(kpis.nth(0).locator('b')).toHaveText(count(trends.totals.total));
   await expect(kpis.nth(1).locator('b')).toHaveText(rate(trends.totals.yieldRate));
-  // 확정분 수율 옆에 확인 대기의 몫을 서버 집계로 보인다
   await expect(kpis.nth(1).locator('span')).toHaveText('확정분 수율');
-  await expect(kpis.nth(1).locator('small')).toHaveText(
-    `확인 대기 ${rate(trends.totals.pending / trends.totals.total)}`,
-  );
   await expect(kpis.nth(2).locator('b')).toHaveText(rate(trends.totals.reviewRate));
   await expect(kpis.nth(3).locator('b')).toHaveText(count(trends.totals.failed));
   await expect(kpis.nth(4).locator('b')).toHaveText(count(trends.totals.pending));
-  await expect(kpis.first()).toContainText(
-    `판정이 정해진 ${count(trends.totals.passed + trends.totals.failed)} 중 합격 ${count(trends.totals.passed)}`,
+  // 합격 후보가 확인을 기다리면 수율 대신 확인 대기 장수를, 아니면 수율의 근거와 확인 대기의 몫을 보인다
+  await expect(kpis.nth(1)).toContainText(
+    trends.totals.yieldRate === null
+      ? `확인 대기 ${count(trends.totals.pending)}`
+      : `판정이 정해진 ${count(trends.totals.passed + trends.totals.failed)} 중 합격 ${count(trends.totals.passed)}`,
   );
+  if (trends.totals.yieldRate !== null)
+    await expect(kpis.nth(1)).toContainText(
+      `확인 대기 ${rate(trends.totals.pending / trends.totals.total)}`,
+    );
   await expect(kpis.nth(2)).toContainText(`전체 11장 중 ${count(review.length)}`);
   const scale = page.getByRole('checkbox', {
     name: '수율과 재검률의 세로축을 0~100%로 고정',
@@ -303,9 +306,9 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     .getByRole('table', { name: '현재 운영 모델 기록만 보기' })
     .locator('tbody tr');
   await expect(rowsShown).toHaveCount(Math.min(10, hold.confirmedFail || hold.held));
-  await expect(page.getByText(/운영 검사만 집계합니다./)).toContainText(
-    '판정 번호가 다르면 같은 사진도 따로 셉니다.',
-  );
+  await page.locator('summary').filter({ hasText: '세는 방법' }).click();
+  await expect(page.getByText(/^운영 검사만 셉니다\./)).toBeVisible();
+  await expect(page.getByText(/같은 사진도 다시 검사하면 따로 셉니다\./)).toBeVisible();
   const tableHeld = holdCard.getByRole('table', { name: '현재 운영 모델 기록만 보기' });
   await expect(tableHeld.getByRole('columnheader', { name: '시각 (' + zone + ')' })).toBeVisible();
   await expect(tableHeld.getByRole('columnheader', { name: '판정 번호' })).toBeVisible();
@@ -382,7 +385,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
     '검색 중에는 위 기간과 검색 조건에 맞는 기록을 최신순으로 최대 200건씩 내려받습니다. 검색을 해제하면 조회한 기간의 결정 기록 전체를 표와 같은 순서로 최대 1,000건씩 내려받습니다.',
   );
   await finder.getByRole('searchbox', { name: '검색어' }).fill('    ');
-  await expect(finder.getByRole('button', { name: '검색', exact: true })).toBeDisabled();
+  await expect(finder.getByRole('button', { name: '조회', exact: true })).toBeDisabled();
   await finder.getByRole('searchbox', { name: '검색어' }).fill(' 추이10 ');
   await finder.getByRole('searchbox').press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('결정 기록');
@@ -427,7 +430,7 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   const search = page.getByRole('search');
   await search.getByRole('searchbox', { name: '검색어' }).fill('추이10');
   await search.getByLabel('찾을 곳').selectOption('name');
-  await search.getByRole('button', { name: '검색', exact: true }).click();
+  await search.getByRole('button', { name: '조회', exact: true }).click();
   const rows = page.locator('table.decision-table tbody tr');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('추이10.png');
@@ -470,14 +473,12 @@ test('운영 추이: 화면의 숫자가 서버의 결정 기록 집계와 같�
   await expect(retry).toHaveCount(0);
   await expect(fortnight).toContainText('전체 11장 중 ' + count(review.length));
   await expect(fortnight).toContainText(
-    '판정 번호별로 마지막 판정만 셉니다. 같은 사진도 다시 검사하면 따로 셉니다.',
-  );
-  await expect(fortnight).toContainText('확인 대기 ' + rate(trends.totals.pending / 11));
-  await expect(fortnight).toContainText(
-    '판정이 정해진 ' +
-      count(11 - trends.totals.pending) +
-      ' 중 합격 ' +
-      count(trends.totals.passed),
+    trends.totals.yieldRate === null
+      ? '확인 대기 ' + count(trends.totals.pending)
+      : '판정이 정해진 ' +
+          count(11 - trends.totals.pending) +
+          ' 중 합격 ' +
+          count(trends.totals.passed),
   );
   await expect(fortnight).toContainText('대기 ' + count(trends.totals.pending));
   await expect(fortnight.getByRole('alert')).toHaveCount(0);
@@ -873,18 +874,19 @@ test('확인 대기와 근거 누락을 놓친 불량 0건으로 보고하지 �
   for (const example of ['open', 'unknown', 'partial', 'photo']) {
     scenario = example;
     await page.goto(route);
-    await expect(card).toContainText('이전 재검 2장');
-    await expect(card).not.toContainText(/동안 놓쳤을 불량이 없었습니다|놓쳤을 불량 0장/);
-    const note = page
-      .locator('.trends-pair')
-      .getByText('확정한 사진이 없어 수율을 계산할 수 없습니다.');
+    // 견줄 확정이 없으면 0뿐인 대조 칸을 보이지 않는다.
+    if (example === 'open' || example === 'unknown') await expect(card).toHaveCount(0);
+    else {
+      await expect(card).toContainText('이전 재검 2장');
+      await expect(card).not.toContainText(/동안 놓쳤을 불량이 없었습니다|놓쳤을 불량 0장/);
+    }
+    const note = page.locator('.trends-pair').getByText('확인 대기 사진을 확정하면 표시합니다.');
     const chart = page.getByRole('group', { name: /^확정분 수율\./ });
     await expect(chart).toBeVisible();
     const caution = page.getByTestId('yield-caution');
     if (example === 'open' || example === 'unknown') {
-      await expect(caution).toHaveText(
-        '모든 사진이 확인 대기입니다. 판정이 확정되기 전에는 수율을 계산할 수 없습니다.',
-      );
+      await expect(caution).toHaveCount(0);
+      await expect(page.locator('.trends-kpis > div').nth(1)).toContainText('확인 대기 8장');
       await expect(note).toBeVisible();
       await expect(page.locator('.trends-kpis b').nth(1)).toHaveText('—');
     } else {
@@ -895,16 +897,10 @@ test('확인 대기와 근거 누락을 놓친 불량 0건으로 보고하지 �
         example === 'photo' ? '0.0%' : '100.0%',
       );
     }
-    if (example === 'open') {
-      await expect(card).toContainText('아직 사람이 확정한 사진이 없습니다');
-      await expect(card).toContainText(/첫 판단일은 \d{4}년.+요일입니다\./);
-      await expect(card).not.toContainText('0일이 지났습니다.');
-    }
     if (example === 'photo') {
       await expect(card).toContainText(/마지막으로 놓쳤을 불량이 나온 날: \d{4}년.+요일/);
       await expect(card).not.toContainText('0일 전');
     }
-    if (example === 'unknown') await expect(card).toContainText('대조할 수 있는 기록이 없습니다');
     if (example === 'partial')
       await expect(card.locator('.hold-headline')).toHaveText('사람이 확정한 1장 중 불합격 0장');
   }

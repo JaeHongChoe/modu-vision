@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
-from . import access, legacy_inputs, moves, photo_pages, routes, store
+from . import access, field_learning, legacy_inputs, moves, photo_pages, routes, store
 from .label_requests import identity, refuse_label, refuse_open
 from .response_models import PhotosMoved
 
@@ -120,8 +120,10 @@ def undo_label_move(project_id: str, request: Request, body: UndoLabelMove) -> d
         if restore:
             _restore(project, state, restore)
         duplicates = routes._duplicates(state, list(restore))
-        return dict(inputChanges=routes._input_changes(project, state), counts=routes._counts(state, project),
-                    items=[routes._photo_view(project, state, pid, duplicates) for pid in restore],
+        items = [routes._photo_view(project, state, pid, duplicates) for pid in restore]
+        if state.get("fieldCandidates"):
+            field_learning.leave_out_pending(project, state, items, state["photos"])
+        return dict(inputChanges=routes._input_changes(project, state), counts=routes._counts(state, project), items=items,
                     changedSince=[pid for pid in body.revisions if pid not in restore])
 
 

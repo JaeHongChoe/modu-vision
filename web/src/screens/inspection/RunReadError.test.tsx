@@ -15,11 +15,11 @@ const page = (error: unknown) =>
   );
 
 describe('검사를 읽지 못한 화면', () => {
-  it('없는 검사는 목록으로 가는 단추를 두고 다시 시도를 두지 않는다', () => {
+  it('없는 검사는 목록으로 가는 길을 두고 다시 시도를 두지 않는다', () => {
     const html = page(missing);
     expect(html).toContain('검사 번호 123456');
     expect(html).toContain('이 검사를 찾을 수 없습니다. 검사 목록에서 다시 여십시오.');
-    expect(html).toContain('<a class="btn" href="/p/p1/operate/inspect"');
+    expect(html).toContain('<a class="crumb" href="/p/p1/operate/inspect"');
     expect(html).not.toContain('다시 시도</button>');
   });
 

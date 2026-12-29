@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { BeforeDesignation } from './BeforeDesignation';
 import { ApiError, useApi, type Project } from '../../api';
 import type { AccelerationView, CheckReport } from '../../api/acceleration';
@@ -13,7 +12,7 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { Fold } from '../../components/Fold';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ProgressBar } from '../../components/ProgressBar';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
@@ -99,15 +98,14 @@ export function AccelerationScreen({ project }: { project: Project }) {
 
   return (
     <section className="screen">
-      <div className="page-head">
-        <Link className="link" to={operatePath(project.id, 'model')}>
-          {X.back}
-        </Link>
-        <p className="eyebrow field-control">{A.eyebrow(project.name)}</p>
-        <PageHeading>{X.title}</PageHeading>
-        {modelId && <p className="lead">{sorting ? X.sorting.lead : X.lead}</p>}
+      <PageHead
+        back={{ to: operatePath(project.id, 'model'), label: X.back }}
+        above={A.eyebrow(project.name)}
+        title={X.title}
+        lead={modelId && (sorting ? X.sorting.lead : X.lead)}
+      >
         {!canCheck && <p className="small muted">{X.readOnly}</p>}
-      </div>
+      </PageHead>
       {body}
     </section>
   );

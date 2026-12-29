@@ -1,5 +1,6 @@
-import { formatRunName, formatShortId, formatStamp } from '../domain/format';
+import { formatEventTime, formatStamp } from '../domain/format';
 import { modelNumber } from '../domain/modelNames';
+import { unnamedModel } from './cardNames';
 import { num } from '../domain/num';
 import { assistant as M } from '../messages';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -41,9 +42,8 @@ function watchStart(target: Target) {
     defaultIntervalSeconds,
   } = target;
   const interval = expectedIntervalSeconds ?? defaultIntervalSeconds;
-  const number = model(target.model_id);
   if (
-    !number ||
+    !model(target.model_id) ||
     !readable(folder) ||
     !hash(target.inputRevision) ||
     !publication ||
@@ -68,7 +68,7 @@ function watchStart(target: Target) {
   if (!dest) return null;
   return [
     '입력 폴더 · ' + folder,
-    '현재 운영 모델 번호 · ' + number,
+    ...unnamedModel(target),
     dest,
     '사진이 들어오는 방식 · ' + line.watch.arrival[publication].label,
     '안정화 대기 시간 ' + quietSeconds + '초 · 최대 ' + num(maxAttempts) + '회 시도',
@@ -163,8 +163,8 @@ export function operationChanges(item: ApprovalItem): string[] | null {
       : '입력 기록 미확인';
   const lines = [
     source,
-    run.createdAt ? formatRunName(run.createdAt, jid) : '시작 시각 미확인',
-    '검사 번호 ' + formatShortId(jid) + ' · 모델 번호 ' + model(run.modelId),
+    run.createdAt ? '시작 시각 · ' + formatEventTime(run.createdAt) : '시작 시각 미확인',
+    ...unnamedModel(target),
     (run.archived ? '보관함 · ' : '') +
       (run.trial ? '비운영 검사 · ' : '') +
       M.results.inspection.state[run.state]!,

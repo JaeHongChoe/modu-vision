@@ -49,6 +49,14 @@ describe('변화 감지 기간 요약', () => {
     expect(limitPercent(0.20019)).toBe('20.019%');
   });
 
+  it('이전 모델이 판정한 사진은 따로 세고, 세는 중이면 0으로 보이지 않습니다', () => {
+    const before = day({ day: '2026-12-01', otherModels: 36 });
+    const now = day({ day: '2026-12-02', volume: 10, otherModels: 4 });
+    const s = summarizeWindow([before, now], t);
+    expect([s.volume, s.otherModels]).toEqual([10, 40]);
+    expect(summarizeWindow([before, { ...now, otherModels: null }], t).otherModels).toBeNull();
+  });
+
   it('자동 합격을 보류한 날의 재검률은 보이되 허용 범위와 비교하지 않습니다', () => {
     const closed = day({
       day: '2026-12-01',

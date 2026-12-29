@@ -360,7 +360,6 @@ export const record = {
         ? '의도한 변경인지 사진 폴더와 백업을 확인하십시오.'
         : '사진 폴더와 백업을 확인하십시오.',
     inspect: '사진 원본 확인',
-    projectNumber: (id: string) => `프로젝트 번호 ${id}`,
     receiptMissing: '사진 수가 기록되지 않았습니다. 사진 원본에서 다시 확인하십시오.',
     reindexed: (n: number) => `사진 ${n.toLocaleString('ko-KR')}장으로 색인을 다시 만들었습니다.`,
     reindexTitle: '사진 폴더로 색인을 다시 만드시겠습니까?',

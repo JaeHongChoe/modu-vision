@@ -5,6 +5,7 @@ import { ApiError, useApi } from '../../api';
 import type { EvaluationStage } from '../../api/types';
 import type { UnseenPreview, UnseenRequest, UnseenResult } from '../../api/generated';
 import { Button } from '../../components/Button';
+import { Fold } from '../../components/Fold';
 import { PhotoLightbox } from '../../components/PhotoLightbox';
 import { modelNumber } from '../../domain/modelNames';
 import { record } from '../../messages.record';
@@ -354,28 +355,29 @@ function Results({
             </p>
           ),
       )}
-      <h4>
-        {result.places == null ? '판정' : '찾은 위치나 판정'}이 다른 사진 {differences.length}장
-      </h4>
-      {differences.slice(0, limit).map((row, i) => (
-        <div className="row small" key={row.photoId}>
-          <button type="button" className="link" onClick={() => setIndex(i)}>
-            {row.name} 크게 보기
-          </button>
-          {row.defect && Object.values(row.answers).includes('OK') && (
-            <strong className="warn-text">놓친 불량</strong>
-          )}
-          {row.missedPlaces && new Set(Object.values(row.answers)).size === 1 && (
-            <strong className="warn-text">찾은 위치 다름</strong>
-          )}
-          {caption(i)}
-        </div>
-      ))}
-      {limit < differences.length && (
-        <Button size="sm" onClick={() => setLimit(limit + 40)}>
-          사진 더 보기
-        </Button>
-      )}
+      <Fold
+        summary={`${result.places == null ? '판정이' : '찾은 위치나 판정이'} 다른 사진 ${differences.length}장`}
+      >
+        {differences.slice(0, limit).map((row, i) => (
+          <div className="row small" key={row.photoId}>
+            <button type="button" className="link" onClick={() => setIndex(i)}>
+              {row.name} 크게 보기
+            </button>
+            {row.defect && Object.values(row.answers).includes('OK') && (
+              <strong className="warn-text">놓친 불량</strong>
+            )}
+            {row.missedPlaces && new Set(Object.values(row.answers)).size === 1 && (
+              <strong className="warn-text">찾은 위치 다름</strong>
+            )}
+            {caption(i)}
+          </div>
+        ))}
+        {limit < differences.length && (
+          <Button size="sm" onClick={() => setLimit(limit + 40)}>
+            사진 더 보기
+          </Button>
+        )}
+      </Fold>
       {index !== null && result.places != null && (
         <UnseenPhoto
           projectId={projectId}

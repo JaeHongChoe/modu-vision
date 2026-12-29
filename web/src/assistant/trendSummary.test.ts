@@ -63,7 +63,7 @@ it('모두 미확정, 확정 중 합격 0장, 기간 내 검사 없음의 의미
     reviewRate: 1,
   };
   const open = show({ ...base, totals });
-  expect(open.spoken).toContain('수율을 계산할 수 없습니다.');
+  expect(open.spoken).toContain('확인 대기 사진을 확정하면 표시합니다.');
   expect(open.spoken).not.toContain('확정분 수율 0.0%');
   const zero = show({ ...base, totals: { ...totals, pending: 0, failed: 1, yieldRate: 0 } });
   expect(zero.spoken).toContain('확정분 수율 0.0%');
@@ -73,6 +73,17 @@ it('모두 미확정, 확정 중 합격 0장, 기간 내 검사 없음의 의미
   });
   expect(empty.spoken).toContain('이 기간에 운영 검사 기록이 없습니다.');
   expect(empty.spoken).not.toContain('%');
+});
+
+it('기다리는 합격 후보가 적으면 화면과 같은 범위로 말하고, 범위가 맞지 않으면 말하지 않습니다', () => {
+  const totals = { total: 100, passed: 90, failed: 5, pending: 5, candidates: 5, routed: 50 };
+  const rates = { yieldRate: 0.9, yieldHigh: 0.95, reviewRate: 0.5 };
+  expect(show({ ...base, totals: { ...totals, ...rates } }).spoken).toContain(
+    '확정분 수율 90.0%~95.0% · 판정이 정해진 95장 중 합격 90장',
+  );
+  expect(show({ ...base, totals: { ...totals, ...rates, yieldHigh: 0.99 } }).spoken).not.toContain(
+    '%',
+  );
 });
 
 it('과거 하루 목록, 준비 중, 읽기 오류 또는 서로 맞지 않는 값으로 수율을 단정하지 않습니다', () => {

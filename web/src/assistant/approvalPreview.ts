@@ -1,5 +1,5 @@
 import { cardPhotos, type CardPhoto } from './cardPhotos';
-import { modelNumber } from '../domain/modelNames';
+import { cardName, numberOf } from './cardNames';
 import { knownReindex } from '../domain/reindex';
 import { record } from '../messages.record';
 import { assistantLocal as L } from '../messages.assistantLocal';
@@ -11,13 +11,26 @@ import { operationChanges } from './operationApproval';
 import { labelChanges, missingPreview } from './labelPreview';
 import { classChangeLines } from './classChange';
 import { removalPreview } from './removal';
+import { reviewItemChange } from './reviewItemApproval';
 import { projectChanges } from './projectChanges';
 import { keyChange, webhookChange } from './deliveryApproval';
 import { settingsChange, waitingChecks } from './settingsApproval';
 import { gpuChange, incompleteSettings } from './settingsSummary';
 import type { ApprovalItem } from './timeline';
 
-export type WriteValue = { path: string; label: string; value: string; defaultValue?: string };
+export type WriteValue = {
+  path: string;
+  label: string;
+  /** 대상이면 이름, 설정이면 저장할 값 */
+  value: string;
+  defaultValue?: string;
+  /** 지금 저장된 값 (설정을 바꾸는 작업) */
+  storedValue?: string;
+  /** 이름으로 말한 대상의 번호. 관리자의 기술 정보에만 보인다. */
+  id?: string;
+  /** 같은 기록을 다시 찾는 데만 쓰는 값. 사람이 정하는 것이 아니다. */
+  technical?: true;
+};
 
 const readable = (value: unknown): value is string =>
   typeof value === 'string' &&
@@ -41,7 +54,8 @@ function checkedValues(tool: string, raw: unknown): WriteValue[] | null {
       paths.has(row.path) ||
       !readable(row.label) ||
       !readable(row.value) ||
-      (row.defaultValue !== undefined && !readable(row.defaultValue))
+      [row.defaultValue, row.storedValue, row.id].some((v) => v !== undefined && !readable(v)) ||
+      (row.technical !== undefined && row.technical !== true)
     )
       return null;
     paths.add(row.path);
@@ -112,7 +126,7 @@ type Preview = {
 };
 
 /**
- * 카드가 따로 없던 쓰기(사진 제외·되돌리기, 정보·태그, 맡기기, 이름표·프로젝트 만들기, 스냅샷 만들기·지우기, 모델 설명, 전처리,
+ * 카드가 따로 없던 쓰기(사진 제외·되돌리기, 정보·태그, 맡기기, 이름표·프로젝트 만들기, 자료 시점 저장·지우기, 모델 설명, 전처리,
  * 보고서, 자동 제안, 합성 미리 보기, 문자 영역 초안, 가져오기). 서버가 무엇을 쓰는지 센 줄을 그대로 보인다 (보안 검토 RV-8).
  */
 export const WRITE_TOOLS = [
@@ -193,7 +207,7 @@ export function approvalPreview(
           [...text].length <= 256 &&
           !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text),
       );
-    const field = (path: string) => values.find((row) => row.path === path)?.value;
+    const field = (path: string) => numberOf(values.find((row) => row.path === path));
     if (
       !draft ||
       !item.requestId ||
@@ -229,7 +243,7 @@ export function approvalPreview(
       !id ||
       !/^[\w-]+$/.test(id) ||
       !validDrawing(drawing) ||
-      !values.some((row) => row.path === 'photo_id' && row.value === id) ||
+      !values.some((row) => row.path === 'photo_id' && numberOf(row) === id) ||
       (item.tool === 'put_annotation' &&
         drawing.count !== (item.target.classChange as { boxCount: number }).boxCount)
     )
@@ -281,9 +295,10 @@ export function approvalPreview(
     put_annotation: 'photo_id',
   };
   if (!preview.photos && Object.hasOwn(photoPath, item.tool)) {
-    const photo = values.find((row) => row.path === photoPath[item.tool])?.value;
+    const row = values.find((row) => row.path === photoPath[item.tool]);
+    const photo = numberOf(row);
     if (!photo || !/^[\w-]+$/.test(photo)) return { warning: L.writeChange.missing };
-    return { ...preview, values, photos: [{ id: photo, name: '' }] };
+    return { ...preview, values, photos: [{ id: photo, name: row?.id ? row.value : '' }] };
   }
   return { ...preview, values };
 }
@@ -307,7 +322,7 @@ function specificPreview(
       const action = target.action;
       const id = target.photo_id;
       if (!id || !/^[\w-]+$/.test(id)) return { warning: L.prelabelMissing };
-      const photos = [{ id, name: '' }];
+      const photos = [{ id, name: cardName(item, id) ?? '' }];
       const { lines } = writeChange(target, 2);
       const outline = (target.writeChange as { outline?: unknown } | undefined)?.outline;
       if (target.job_id && lines && action) {
@@ -327,7 +342,7 @@ function specificPreview(
       // 두 번째 사람의 의견은 사진을 보는 검토 화면에서만 받는다. 서버도 이 카드를 만들지 않는다.
       return ['agree', 'disagree', 'decide'].includes(String(target.action))
         ? { warning: L.decision.secondCheck }
-        : {};
+        : (reviewItemChange(item, person) ?? { warning: L.reviewItem.missing });
     case 'compare_models':
       return target.comparisonSplit === 'test' || target.comparisonSplit === 'val'
         ? writeChange(target, 3)
@@ -337,16 +352,13 @@ function specificPreview(
     case 'cancel_embeddings':
     case 'delete_region_draft':
       return writeChange(target, 2);
-    // 지금 모델과 새 모델, 평가 결과가 모두 있어야 한다. 이름이 같은 모델이 있으므로 새 모델의 번호를 함께 보인다.
+    // 지금 모델과 새 모델, 평가 결과가 모두 있어야 한다.
     case 'activate_model': {
       const preview = writeChange(target, 3);
-      const number = target.model_id && modelNumber(target.model_id);
       const [before, after] = (preview.lines ?? []).map((line) => line.split(' · ')[1]);
-      // 이름과 번호가 모두 같으면 어느 모델인지 알 수 없다.
+      // 두 모델을 같은 말로 부르면 어느 모델인지 알 수 없다.
       if (preview.lines && before === after) return { warning: L.writeChange.missing };
-      if (!preview.lines || !number || preview.lines.some((line) => line.includes(number)))
-        return preview;
-      return { lines: [`지정할 모델 번호 · ${number}`, ...preview.lines] };
+      return preview;
     }
     case 'put_region_draft':
       return writeChange(target, 3);
@@ -362,7 +374,7 @@ function specificPreview(
       return lines ? { lines } : { warning: L.lineKey.missing };
     }
     case 'delete_project': {
-      const lines = removalPreview(item, project);
+      const lines = removalPreview(item);
       return lines ? { lines } : { warning: L.removal.missing };
     }
     case 'reindex_photos': {
@@ -377,7 +389,6 @@ function specificPreview(
         return { warning: O.incompletePlan };
       return {
         lines: [
-          O.projectNumber(project),
           O.total(reindex),
           O.changes(reindex),
           O.effects(reindex),
@@ -479,7 +490,7 @@ function specificPreview(
         !ids.every((id) => typeof id === 'string' && /^[\w-]+$/.test(id))
       )
         return {};
-      return { photos: [...new Set(ids)].map((id) => ({ id, name: '' })) };
+      return { photos: [...new Set(ids)].map((id) => ({ id, name: cardName(item, id) ?? '' })) };
     }
   }
 }

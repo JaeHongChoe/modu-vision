@@ -179,6 +179,24 @@ def test_the_comparison_key_names_the_good_role(two, monkeypatch):
     assert set(store.job_entry(here, WHOLE)["comparisonScores"]) > keys
 
 
+def test_a_comparison_kept_by_an_earlier_version_is_counted_anew(two, monkeypatch):
+    """It named no missed defect of a classifier without a pass line. The list of models names them since the update."""
+    _, _, here = two("classification")
+    asked = []
+    monkeypatch.setattr(training_options, "_score", lambda *a, **_kw: asked.append(a[2]) or {"models": [dict(modelId=WHOLE, missed=3)]})
+    training_options.compare(None, here, [WHOLE])
+    with store.edit_job(here, WHOLE) as entry:
+        (key, scores), = entry["comparisonScores"].items()
+        earlier = key.replace("-scored-v3", "-scored-v2")
+        entry["comparisonScores"] = {earlier: dict(scores, models=[dict(modelId=WHOLE, missed=0)])}
+    assert earlier != key
+    training_options.compare(None, here, [WHOLE])
+    assert asked == [[WHOLE], [WHOLE]]
+    assert store.job_entry(here, WHOLE)["comparisonScores"][key]["models"][0]["missed"] == 3
+    training_options.compare(None, here, [WHOLE])
+    assert len(asked) == 2   # what this version counted is used again
+
+
 @pytest.mark.parametrize("refused", ["the second is not ready", "it knows no photos", "it saw other photos", "it cannot be scored"])
 def test_a_refused_comparison_stores_nothing(two, monkeypatch, refused):
     """R183. The scores of the first model were stored before the second one was asked."""

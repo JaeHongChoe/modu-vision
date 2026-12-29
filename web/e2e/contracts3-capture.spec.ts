@@ -75,7 +75,7 @@ for (const width of [1280, 820])
         await page
           .getByRole('heading', { level: 1, name: /^검사를 마쳤/ })
           .waitFor({ timeout: 30_000 });
-        if (i === 0) await page.getByRole('button', { name: '← 검사 목록' }).click();
+        if (i === 0) await page.getByRole('button', { name: '검사 목록', exact: true }).click();
       }
       await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
       await expect(page.locator('.carry-tag.is-quiet').first()).toBeVisible();

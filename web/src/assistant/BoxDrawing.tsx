@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { newPhotoAsk, photoToCheck } from '../api/photoAsk';
 import { Button } from '../components/Button';
+import { assistantLocal as L } from '../messages.assistantLocal';
 import type { Drawing } from './approvalPreview';
 
 export function BoxDrawing({
@@ -31,7 +32,7 @@ export function BoxDrawing({
     );
   return (
     <div className="ap-targets">
-      <bdi className="tl-decision-name">{name || id}</bdi>
+      <bdi className="tl-decision-name">{name || L.unnamed.photo}</bdi>
       <b>
         저장할 박스 {marks.length}개 · 삭제할 박스 {removed}개
       </b>
@@ -41,7 +42,7 @@ export function BoxDrawing({
             '/api/v2/projects/' + encodeURIComponent(project) + '/photos/' + id + '/preview',
             ask,
           )}
-          alt={'저장할 박스 · ' + id}
+          alt={'저장할 박스 · ' + (name || L.unnamed.photo)}
           onError={fail}
           onLoad={({ currentTarget: img }) => {
             const ratio = Math.min(1, 2048 / Math.max(width, height));

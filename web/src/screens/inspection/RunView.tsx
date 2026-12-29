@@ -13,7 +13,7 @@ import { CopyFolderHold } from './CopyFolderHold';
 import { useReviewEntry, useReviewReturn } from './useReviewEntry';
 import { entryReady, useStartWait } from './useStartWait';
 import { keepOrder } from './pageOrder';
-import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppliedRegion } from './InspectionRegionNotice';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -40,7 +40,7 @@ import { Card } from '../../components/Card';
 import { thresholdFormatter } from '../../domain/anomaly';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { DownloadRefusal } from '../../components/FileDownload';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ProgressBar } from '../../components/ProgressBar';
 import { Pill } from '../../components/Tag';
 import { Segmented } from '../../components/Segmented';
@@ -52,7 +52,12 @@ import { SortIcon, VerdictShape, type ShapeTone } from '../../components/icons';
 import { evidence as E } from '../../messages.evidence';
 import { RunRejectNotice } from '../operation/RejectSafetyNotice';
 import { SecondCheckNotice } from './SecondCheckNotice';
-import { HeldNote, isHeld } from '../result/PassEvidence';
+import { CheckRejects } from './ReviewNext';
+import { reviewNext as RN } from '../../messages.reviewnext';
+import { evidencePath, isHeld } from '../result/PassEvidence';
+import { ReportButton } from '../result/ReportButton';
+import { Fold } from '../../components/Fold';
+import { limited as L2 } from '../../messages.access';
 import { WarningBox } from '../../components/Warning';
 import {
   isPending,
@@ -66,6 +71,7 @@ import {
   unsupportedPhoto,
   reviewListLabel,
   runSource,
+  sameVerdict,
   suspicionLevel,
   markerWait,
   waitsToStore,
@@ -75,6 +81,7 @@ import {
 } from '../../domain/inspection';
 import {
   carriedDecisionOf,
+  commonReason,
   defaultRowFilter,
   rowVerdict,
   rowVerdictSpoken,
@@ -103,7 +110,7 @@ import { reviewFlow as RF, runStart as RS } from '../../messages.review';
 import { WatchHistory } from './WatchHistory';
 import { RunReadError, RunReadNotice } from './RunReadError';
 import { keepsPage } from './keepRead';
-import { progressCard } from '../../messages.sfRun';
+import { progressCard, resultList } from '../../messages.sfRun';
 import './run-progress.css';
 import { modelTitle } from '../../domain/modelNames';
 import { operation as O } from '../../messages.operation';
@@ -143,22 +150,6 @@ export function RunView({ project, runId }: { project: Project; runId: string })
   );
 }
 
-/** 손대지 않은 접힘은 `open`을 따른다. 사람이 펴거나 접었거나 안의 칸을 쓰고 있으면, 검사가 끝나도 그대로 둔다. */
-function useFold(open: boolean) {
-  const [chosen, choose] = useState<boolean | null>(null);
-  const shown = chosen ?? open;
-  return {
-    show: () => choose(true),
-    details: {
-      open: shown,
-      onToggle: ({ currentTarget: fold }: SyntheticEvent<HTMLDetailsElement>) => {
-        if (fold.open !== shown) choose(fold.open);
-      },
-    },
-    body: { onFocus: () => choose(true) },
-  };
-}
-
 function Run({
   project,
   run,
@@ -186,8 +177,6 @@ function Run({
   const replaced = run.replacedPhotos;
   // 확인 중에 남은 장수가 바뀌어도 확정한 사진과 되돌리기를 유지한다.
   const preferred = defaultRowFilter(run);
-  const summary = useRef<HTMLDivElement>(null);
-  const files = useRef<HTMLDetailsElement>(null);
   const previousDefault = useRef(preferred);
   const filter = selectedFilter ?? (review === null ? preferred : previousDefault.current);
   useEffect(() => {
@@ -222,8 +211,6 @@ function Run({
   const policy = policyThreshold(lastRows, project.task);
   const open = openReviewCount(run);
   const pendingStart = open > 0;
-  const policyFold = useFold(!pendingStart && !emptyFolder);
-  const filesFold = useFold(!pendingStart && !emptyFolder);
   const first = list.firstPending;
   const startWait = useStartWait(run, list);
   // 첫 재검 전과 마지막 확정 뒤에도 감시 중지 단추의 자리를 지킨다.
@@ -248,8 +235,10 @@ function Run({
     run.watch && (headline === 'aborted' || headline === 'abortedAttention')
       ? unadmittedCount(run)
       : 0;
-  const lead =
-    queued > 0
+  const same = sameVerdict(run);
+  const lead = same
+    ? RN.allSameLead(run.total)
+    : queued > 0
       ? SR.queued(queued, open, run.reviewCount)
       : headline === 'attention'
         ? run.secondChecks
@@ -309,49 +298,75 @@ function Run({
 
   return (
     <section className="screen inspection">
-      <div>
-        <LinkButton onClick={onBack}>{M.backToRuns}</LinkButton>
-        <p className="eyebrow field-control">
-          {M.eyebrow(project.name)} · {formatRunName(run.createdAt, run.id)} ·{' '}
-          {RS.runIdTitle(formatShortId(run.id))}
-        </p>
-        <p className="small muted">{runSource(run)}</p>
-        <AppliedRegion task={project.task} region={run.appliedRegion} watch={Boolean(run.watch)} />
-        <WatchHistory projectId={project.id} run={run} />
-        <PageHeading>{M.runTitle[waiting ? 'waiting' : headline]}</PageHeading>
-        {waits ? (
-          <div className="field-hint">
-            <WaitingNotice waits={waits} />
-          </div>
-        ) : failedIntake ? (
-          <div className="stack">
-            <p className="warn field-hint" role="alert">
-              {M.folderFailed} {run.stopReason || M.folderCheck}
-            </p>
-            <div>
-              <Button variant="primary" onClick={onBack}>
-                {M.nextInspection}
-              </Button>
+      <div className="run-top">
+        <PageHead
+          back={{ onClick: onBack, label: M.backToRuns }}
+          above={`${M.eyebrow(project.name)} · ${formatRunName(run.createdAt, run.id)} · ${RS.runIdTitle(formatShortId(run.id))}`}
+          title={same ? RN.allSame[same] : M.runTitle[waiting ? 'waiting' : headline]}
+        >
+          <p className="small muted">{runSource(run)}</p>
+          <AppliedRegion
+            task={project.task}
+            region={run.appliedRegion}
+            watch={Boolean(run.watch)}
+          />
+          <WatchHistory projectId={project.id} run={run} />
+          {waits ? (
+            <div className="field-hint">
+              <WaitingNotice waits={waits} />
             </div>
-          </div>
-        ) : interrupted ? (
-          <p className="lead run-lead-kept warn-text" role="alert">
-            {run.stopReason} {manage ? L.live.interruptedAction : L.live.interruptedAsk}
-          </p>
-        ) : headline === 'failed' ? (
-          <p className="warn field-hint" role="alert">
-            {run.mode === 'sorting' ? SR.failedSorting : lead}
-          </p>
-        ) : (
-          <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
-            {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
-          </p>
-        )}
-        {run.trial && (
-          <p className="small">
-            <Pill tone="warn">{O.trial.tag}</Pill>{' '}
-            {run.mode === 'sorting' ? O.trial.output : O.trial.note}
-          </p>
+          ) : failedIntake ? (
+            <div className="stack">
+              <p className="warn field-hint" role="alert">
+                {M.folderFailed} {run.stopReason || M.folderCheck}
+              </p>
+              <div>
+                <Button variant="primary" onClick={onBack}>
+                  {M.nextInspection}
+                </Button>
+              </div>
+            </div>
+          ) : interrupted ? (
+            <p className="lead run-lead-kept warn-text" role="alert">
+              {run.stopReason} {manage ? L.live.interruptedAction : L.live.interruptedAsk}
+            </p>
+          ) : headline === 'failed' ? (
+            <p className="warn field-hint" role="alert">
+              {run.mode === 'sorting' ? SR.failedSorting : lead}
+            </p>
+          ) : (
+            <p className={watchedHere || run.watch ? 'lead run-lead-kept' : 'lead'} role="status">
+              {run.mode === 'sorting' && headline === 'watching' ? O.sorting.watching : lead}
+            </p>
+          )}
+          {run.trial && (
+            <p className="small">
+              <Pill tone="warn">{O.trial.tag}</Pill>{' '}
+              {run.mode === 'sorting' ? O.trial.output : O.trial.note}
+            </p>
+          )}
+        </PageHead>
+        {!failedIntake && !receiving && pendingStart && (
+          <StartAction
+            watching={watching}
+            allClaimed={list.allClaimed}
+            hasProcessingFailure={list.hasProcessingFailure}
+            disabled={!first || startWait || !!list.pendingError}
+            loading={startWait || (!first && !list.pendingError && list.pendingLoading)}
+            onStart={() => {
+              if (!first) return;
+              if (carriedView === 'only') {
+                setPage(0);
+                setCarriedView('with');
+              }
+              if (!list.includesPending) {
+                setMachine(false);
+                setFilter(null);
+                setPage(0);
+              }
+              setReview(first.id);
+            }}
+          />
         )}
       </div>
 
@@ -410,56 +425,19 @@ function Run({
 
       {!failedIntake && !receiving && (
         <>
-          <div className="run-summary" ref={summary} tabIndex={-1} id="run-summary">
-            <Summary run={run} unprocessed={unprocessed} />
-            <Button
-              size="sm"
-              onClick={() => {
-                const fold = files.current;
-                if (!fold) return;
-                filesFold.show();
-                fold.open = true;
-                fold.querySelector('summary')?.focus({ preventScroll: true });
-                fold.scrollIntoView({ block: 'start' });
-              }}
-            >
-              {RS.files}
-            </Button>
-          </div>
+          <Summary run={run} unprocessed={unprocessed} />
+          {!!run.quickDecisionCount && (
+            <p className="small">{overview.today.quick(run.quickDecisionCount)}</p>
+          )}
+          <RunFiles project={project} run={run} />
           {headline !== 'heldReject' && !!run.othersRejectCount && (
             <p className="small">{M.heldReject(run.othersRejectCount)}</p>
           )}
           {headline !== 'heldPass' && heldPassCount(run) > 0 && (
             <p className="small">{M.heldPass(heldPassCount(run))}</p>
           )}
-          {/* 다음 할 일이 안내보다 먼저다: 안내가 늘어도 ‘확인 시작’은 첫 화면의 같은 자리에 있다. */}
-          {(pendingStart || watching) && (
-            <StartBlock
-              watching={watching}
-              onRevisit={setReview}
-              sorting={run.mode === 'sorting'}
-              count={open}
-              total={run.reviewCount}
-              allClaimed={list.allClaimed}
-              hasProcessingFailure={list.hasProcessingFailure}
-              disabled={!first || startWait || !!list.pendingError}
-              loading={startWait || (!first && !list.pendingError && list.pendingLoading)}
-              onStart={() => {
-                if (!first) return;
-                if (carriedView === 'only') {
-                  setPage(0);
-                  setCarriedView('with');
-                }
-                if (!list.includesPending) {
-                  setMachine(false);
-                  setFilter(null);
-                  setPage(0);
-                }
-                setReview(first.id);
-              }}
-            />
-          )}
-          {!pendingStart && <UnsavedNotice open={setReview} />}
+          {same === 'NG' && <CheckRejects projectId={project.id} run={run} />}
+          <UnsavedNotice open={setReview} />
           {pendingStart && list.pendingError && !list.includesPending && (
             <ErrorBlock
               message={storageWarning(list.pendingError) ?? M.listFailed}
@@ -567,16 +545,16 @@ function Run({
           {/* 검사 당시의 보류 여부와 그 수는 서버의 검사 요약을 따른다. 이전 서버는 지금 프로젝트의 근거로 정한다. */}
           {run.mode !== 'sorting' &&
             switches === 0 &&
+            run.reviewCount > 0 &&
             !(run.modelInputReviewCount && !run.heldGoodReviewCount) && (
-              <HeldNote
-                project={project}
-                held={run.automaticPassHeld ?? isHeld(project)}
-                count={run.heldGoodReviewCount ?? null}
-              />
+              <HeldPart project={project} run={run} />
             )}
-          {run.mode !== 'sorting' && switches > 0 && !!run.heldGoodReviewCount && (
-            <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
-          )}
+          {run.mode !== 'sorting' &&
+            switches > 0 &&
+            run.reviewCount > 0 &&
+            !!run.heldGoodReviewCount && (
+              <p className="held-note">{watchHistory.held(run.heldGoodReviewCount)}</p>
+            )}
           <RunRejectNotice run={run} />
           <Results
             projectId={project.id}
@@ -613,94 +591,81 @@ function Run({
           />
         </>
       )}
-      {/* 판정 기준, 그다음 보관·보고서·결과 저장. 확인할 사진이 남아 있으면 둘 다 접어 둔다. */}
-      <details className="adv run-fold" {...policyFold.details}>
-        <summary>{RS.policySummary}</summary>
-        <div className="body" {...policyFold.body}>
-          <Policy
-            run={run}
-            task={project.task}
-            threshold={policy}
-            failThreshold={lastRows.find((row) => row.failThreshold !== undefined)?.failThreshold}
-            project={project}
-          />
-        </div>
-      </details>
-      <details ref={files} className="adv run-fold" {...filesFold.details}>
-        <summary>{RS.archiveSummary}</summary>
-        <div className="body stack" {...filesFold.body}>
+      <Fold summary={RS.policySummary} className="run-fold">
+        <Policy
+          run={run}
+          task={project.task}
+          threshold={policy}
+          failThreshold={lastRows.find((row) => row.failThreshold !== undefined)?.failThreshold}
+          project={project}
+        />
+      </Fold>
+      <Fold summary={RS.archiveSummary} className="run-fold">
+        <div className="stack">
+          <CopyCard project={project} run={run} />
           <RunLifecycle projectId={project.id} run={run} />
-          <Outputs project={project} run={run} />
-          {!failedIntake && !receiving && (
-            <a
-              href="#run-summary"
-              onClick={(event) => {
-                event.preventDefault();
-                summary.current?.focus({ preventScroll: true });
-                summary.current?.scrollIntoView({ block: 'center' });
-              }}
-            >
-              {pendingStart || watching ? RS.backToReview : RS.backToCounts}
-            </a>
-          )}
         </div>
-      </details>
+      </Fold>
     </section>
   );
 }
 
-/** 확인할 사진이 있으면 맨 위에 둔다: 몇 장이 남았는지와 시작 단추. 보관·보고서·판정 기준은 그 아래 접힘에 있다. */
-function StartBlock({
+/** 이 화면의 채운 단추 하나. 제목 옆에 두어 아래의 안내가 늘어도 자리가 바뀌지 않는다. 장수는 제목 아래 문장이 말한다. */
+function StartAction({
   watching,
-  onRevisit,
   allClaimed,
   hasProcessingFailure,
   loading,
-  sorting,
-  count,
-  total,
   disabled,
   onStart,
 }: {
   watching: boolean;
-  onRevisit: (id: number) => void;
   allClaimed: boolean;
   hasProcessingFailure: boolean;
   loading: boolean;
-  sorting: boolean;
-  count: number;
-  total: number;
   disabled: boolean;
   onStart: () => void;
 }) {
-  if (count === 0)
-    return (
-      <Card pad className="review-start">
-        <div role="status">
-          <h2 className="h3">{RS.emptyWatch}</h2>
-          <p className="small muted">{RS.awaitReview}</p>
-        </div>
-      </Card>
-    );
+  const note = loading
+    ? M.reviewLoading
+    : allClaimed
+      ? M.allClaimed
+      : hasProcessingFailure
+        ? watching
+          ? RS.watchFailure
+          : RS.closureNote
+        : null;
   return (
-    <Card pad className="review-start">
-      <div>
-        <h2 className="h3">{RS.startTitle(count, total)}</h2>
-        <p className="small muted">
-          {loading
-            ? M.reviewLoading
-            : allClaimed
-              ? M.allClaimed
-              : watching && hasProcessingFailure
-                ? RS.watchFailure
-                : RS.startNote(sorting, hasProcessingFailure)}
-        </p>
-      </div>
-      <UnsavedNotice open={onRevisit} />
-      <Button variant="primary" disabled={disabled} onClick={onStart}>
+    <div className="review-start">
+      <Button variant="primary" size="big" disabled={disabled} onClick={onStart}>
         {M.reviewStart}
       </Button>
-    </Card>
+      {note && <p className="small muted">{note}</p>}
+    </div>
+  );
+}
+
+/**
+ * 자동 합격 보류 때문에 재검이 된 사진의 몫. 이유와 조건은 결과 확인에 한 번만 있다.
+ * 아직 아무도 판정하지 않은 검사에서만 지금의 재검 수와 견준다: 서버의 장수는 이후의 확정과 무관하다.
+ */
+function HeldPart({ project, run }: { project: Project; run: InspectionRun }) {
+  if (!(run.automaticPassHeld ?? isHeld(project))) return null;
+  const sent = run.heldGoodReviewCount ?? 0;
+  return (
+    <p className="held-note">
+      <Pill tone="warn">{E.flag.held}</Pill>
+      {sent > 0 && (
+        <span>
+          {!run.decisionVersion && sent <= run.reviewCount
+            ? RS.heldPart(run.reviewCount, sent)
+            : RS.heldSent(sent)}
+        </span>
+      )}
+      <Link className="link" to={evidencePath(project.id)}>
+        {E.held.link}
+      </Link>
+    </p>
   );
 }
 
@@ -756,9 +721,11 @@ function Summary({ run, unprocessed }: { run: InspectionRun; unprocessed: number
       cls: 'c',
       shape: 'recheck',
     });
+  // 끝난 검사에 기다리는 사진이 없으면 ‘확인 대기 0장’이라고 쓰지 않는다.
+  const shown = tiles.filter((t) => t.key !== 'REVIEW' || t.value > 0 || isOpenRun(run));
   return (
     <div className="run-counts" role="group" aria-label={M.summaryAria}>
-      {tiles.map((t) => (
+      {shown.map((t) => (
         <div key={t.key} className={t.cls}>
           <span>
             {t.shape && <VerdictShape tone={t.shape} />}
@@ -888,6 +855,8 @@ function Results({
   hideStart: boolean;
   onOpen: (id: number) => void;
 }) {
+  // 목록에 있는 사진: 처리한 사진 전부다 (서버의 processed)
+  const listed = run.processed;
   const labelCount = (word: string, n: number) => (machine ? word : M.filterCount(word, n));
   const options: { value: RowFilter; label: string }[] =
     run.mode === 'inspection'
@@ -899,11 +868,11 @@ function Results({
           { value: 'NG', label: labelCount(M.verdict.NG, run.counts.NG ?? 0) },
           { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
           { value: 'OK', label: labelCount(M.verdict.OK, run.counts.OK ?? 0) },
-          { value: 'all', label: M.filterAll },
+          { value: 'all', label: labelCount(M.filterAll, listed) },
         ]
       : [
           { value: 'REVIEW', label: labelCount(M.verdict.REVIEW, run.reviewCount) },
-          { value: 'all', label: M.filterAll },
+          { value: 'all', label: labelCount(M.filterAll, listed) },
         ];
   const current = options.some((o) => o.value === filter) ? filter : (options[0]?.value ?? 'all');
   const first = shownRows.find((r) => isPending(r) || r.verdict === 'NG');
@@ -926,6 +895,7 @@ function Results({
     placed.current = next.map((r) => r.id);
     return next;
   }, [page, placed, shownRows]);
+  const usual = commonReason(shownRows);
   const pageRows = ordered.slice(at * size, (at + 1) * size);
   const { hasMore, loadingMore, loadMore } = list;
   useEffect(() => {
@@ -1029,16 +999,17 @@ function Results({
           list.rows.length > 0 &&
           shownRows.length === 0 &&
           (list.hasMore ? <LoadingBlock /> : <p className="muted">{C.carriedEmpty}</p>)}
+        {usual && <p className="small">{RS.commonReason(usual)}</p>}
         {shownRows.length > 0 && (
           <div className="table-scroll">
             <table className="data-table run-table">
               <caption className="sr">{M.listTitle}</caption>
               <thead>
                 <tr>
-                  <th scope="col">No.</th>
+                  <th scope="col">{L2.rows.number}</th>
                   <th scope="col">{M.thumbHeader}</th>
-                  <th scope="col">파일</th>
-                  <th scope="col">판정</th>
+                  <th scope="col">{resultList.file}</th>
+                  <th scope="col">{L2.rows.verdict}</th>
                   {ranked && (
                     <th
                       scope="col"
@@ -1052,7 +1023,10 @@ function Results({
                       </span>
                     </th>
                   )}
-                  <th scope="col">상태</th>
+                  <th scope="col">{RS.reasonColumn}</th>
+                  <th scope="col">
+                    <span className="sr">{L2.rows.open}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -1065,6 +1039,7 @@ function Results({
                     claim={run.reviewClaims?.[r.id]}
                     trial={!!run.trial}
                     sorting={run.mode === 'sorting'}
+                    usual={usual}
                     anomaly={anomaly}
                     score={ranked ? rank(r) : undefined}
                     onOpen={() => onOpen(r.id)}
@@ -1112,6 +1087,7 @@ function Row({
   row,
   periodLabel,
   anomaly,
+  usual,
   score,
   onOpen,
 }: {
@@ -1122,6 +1098,8 @@ function Row({
   trial: boolean;
   sorting: boolean;
   anomaly: boolean;
+  /** 표 위에 한 번 쓴 사유 */
+  usual: string | null;
   /** 순서를 매긴 목록이면 이 사진의 불량 가능성 (계산할 수 없으면 null), 아니면 undefined */
   score?: number | null;
   onOpen: () => void;
@@ -1131,26 +1109,16 @@ function Row({
   const decided = row.decision !== null && !row.needsReview ? row.decision : null;
   const { tone, text: word, machineWord } = rowVerdict(row, sorting);
   return (
-    <tr data-inspection-row={row.id} className={pendingRow ? 'pending' : undefined}>
-      <th scope="row" className="mono">
-        {M.rowNo(row.id)}
-      </th>
+    <tr data-inspection-row={row.id}>
+      <td className="mono">{M.rowNo(row.id)}</td>
       <td className="run-thumb-cell">
         <RowThumb row={row} />
       </td>
-      <td>
-        <button
-          type="button"
-          className="link row-open"
-          aria-label={M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))}
-          title={row.name}
-          onClick={onOpen}
-        >
-          {row.name}
-        </button>
+      <th scope="row">
+        {row.name}
         {periodLabel && <div className="small muted inspection-period">{periodLabel}</div>}
         {trial && <div className="small muted trial-mark">{O.trial.tag}</div>}
-      </td>
+      </th>
       <td>
         <VerdictBadge tone={tone}>{word}</VerdictBadge>
       </td>
@@ -1184,7 +1152,7 @@ function Row({
           ) : pendingRow ? (
             <b>{decisionStatus(row, null, sorting)}</b>
           ) : (
-            decisionStatus(row, person(row.reviewer), sorting)
+            decisionStatus(row, person(row.reviewer), sorting, person(row.secondReviewer) || null)
           )}
           {decided !== null && machineWord && machineWord !== word ? (
             <span className="muted">
@@ -1193,7 +1161,7 @@ function Row({
               {row.reason === 'legacy_model_inputs' ? M.withdrawnVerdict : RF.machine(machineWord)}
             </span>
           ) : null}
-          <RowReason row={row} />
+          <RowReason row={row} usual={usual} />
         </span>
         <RecordedVerdict row={row} />
         <RejectElsewhere projectId={projectId} row={row} />
@@ -1236,6 +1204,16 @@ function Row({
         {row.readings && <span className="mono">{readingLine(row.readings)}</span>}
         {!row.needsReview && <CarryMarker row={row} sorting={sorting} />}
       </td>
+      <td>
+        <Button
+          size="sm"
+          className="row-open"
+          aria-label={`${M.rowAria(row.id, row.name, rowVerdictSpoken(row, sorting))} · ${L2.rows.open}`}
+          onClick={onOpen}
+        >
+          {L2.rows.open}
+        </Button>
+      </td>
     </tr>
   );
 }
@@ -1261,7 +1239,8 @@ function SuspicionCell({ score }: { score: number | null }) {
 
 /* ---------- 결과 저장 ---------- */
 
-function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
+/** 보고서와 CSV를 한 줄에. 불러올 결과가 없거나 일부뿐이면 그 까닭을 함께 말한다. */
+function RunFiles({ project, run }: { project: Project; run: InspectionRun }) {
   const urls = useInspectionUrls(
     project.id,
     run.id,
@@ -1278,24 +1257,15 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
     [project.name, run.createdAt],
   );
   return (
-    <div className="outputs">
-      <Card pad className="stack">
-        <h2>{M.outputTitle}</h2>
-        {run.trial && (
-          <p className="small">
-            <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.output}
-          </p>
-        )}
-        {unprocessedCount(run) > 0 && (
-          <WarningBox
-            tone="warn"
-            title={M.partialOutputTitle}
-            body={M.partialOutput(run.total, run.processed)}
-          />
-        )}
-        <div className="row">
+    <div className="run-files" role="group" aria-label={RS.files}>
+      <ReportButton
+        projectId={project.id}
+        target={{ kind: 'inspection', runId: run.id }}
+        trial={!!run.trial}
+        sorting={run.mode === 'sorting'}
+        beside={
           <a
-            className="btn"
+            className="btn sm"
             href={urls.csv}
             download={csvName}
             aria-busy={csv.isPending}
@@ -1306,16 +1276,31 @@ function Outputs({ project, run }: { project: Project; run: InspectionRun }) {
           >
             {csv.isPending ? M.csvReceiving : M.csv}
           </a>
-          <span className="small muted">
-            {active ? M.csvActive : empty ? M.csvEmpty : M.csvNote}
-          </span>
-        </div>
-        <DownloadRefusal error={csv.error} fallback={M.csvFailed} />
-        <hr className="rule" />
-        <h3>{M.copyTitle}</h3>
-        {empty ? <p role="status">{M.copyEmpty}</p> : <CopyResult project={project} run={run} />}
-      </Card>
+        }
+      />
+      {(active || empty) && (
+        <span className="small muted">{active ? M.csvActive : M.csvEmpty}</span>
+      )}
+      <DownloadRefusal error={csv.error} fallback={M.csvFailed} />
+      {unprocessedCount(run) > 0 && (
+        <p className="small warn-text">{M.partialOutput(run.total, run.processed)}</p>
+      )}
     </div>
+  );
+}
+
+function CopyCard({ project, run }: { project: Project; run: InspectionRun }) {
+  const empty = !isOpenRun(run) && run.processed === 0;
+  return (
+    <Card pad className="stack outputs">
+      <h2 className="h3">{M.copyTitle}</h2>
+      {run.trial && (
+        <p className="small">
+          <Pill tone="warn">{O.trial.tag}</Pill> {O.trial.output}
+        </p>
+      )}
+      {empty ? <p role="status">{M.copyEmpty}</p> : <CopyResult project={project} run={run} />}
+    </Card>
   );
 }
 

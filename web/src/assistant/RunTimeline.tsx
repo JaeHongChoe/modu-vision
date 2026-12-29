@@ -29,6 +29,7 @@ import { removalNeedsAttention } from './removal';
 import { copyNeedsAttention } from './operationApproval';
 import { ownPageLink } from './ownPage';
 import { approvalPreview, type WriteValue } from './approvalPreview';
+import { cardValues, type CardValues } from './cardValues';
 import { DecisionCheck } from './DecisionCheck';
 import { BoxDrawing } from './BoxDrawing';
 import { ApprovalTargets, ExcludedTargets, SelectionPhotos } from './ApprovalTargets';
@@ -204,15 +205,6 @@ function Item({
           <h3>{M.final.heading}</h3>
           <Reply reply={reply} />
           {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={props.isAdmin} />}
-          <p className="muted small">
-            {item.usage === null
-              ? L.tokensMissing
-              : item.usageSource === 'estimated'
-                ? L.tokensEstimated(item.usage)
-                : item.usageSource === 'legacy'
-                  ? L.tokensLegacy(item.usage)
-                  : M.final.tokens(item.usage)}
-          </p>
         </div>
       );
     }
@@ -605,14 +597,50 @@ function Question({
   );
 }
 
-function WriteValues({
+/** 값 하나를 화면의 말로: 저장된 값이나 기본값과 다르면 이전 → 이후 */
+function ValueRows({ rows }: { rows: readonly WriteValue[] }) {
+  return (
+    <dl>
+      {rows.map(({ path, label, value, defaultValue, storedValue }) => (
+        <div key={path}>
+          <dt>{label}</dt>
+          <dd>
+            {storedValue !== undefined && storedValue !== value ? (
+              <bdi>{L.writeChange.changed(storedValue, value)}</bdi>
+            ) : storedValue === undefined &&
+              defaultValue !== undefined &&
+              defaultValue !== value ? (
+              <bdi>{L.writeChange.fromDefault(defaultValue, value)}</bdi>
+            ) : (
+              <>
+                <bdi>{value}</bdi>
+                {(storedValue ?? defaultValue) !== undefined && (
+                  <span className="small muted">
+                    {storedValue === undefined ? L.writeChange.same : L.writeChange.kept}
+                  </span>
+                )}
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 접어 두는 목록. 결정을 바꾸는 값은 여기에 넣지 않는다 (cardValues). */
+function FoldedValues({
   rows,
-  expanded,
-  files = false,
+  title,
+  note,
+  kind,
+  expanded = false,
 }: {
-  rows: WriteValue[];
-  expanded: boolean;
-  files?: boolean;
+  rows: readonly WriteValue[];
+  title: string;
+  note?: string;
+  kind: 'files' | 'rest' | 'technical';
+  expanded?: boolean;
 }) {
   const [start, setStart] = useState(0);
   const details = useRef<HTMLDetailsElement>(null);
@@ -624,38 +652,19 @@ function WriteValues({
     summary?.focus({ preventScroll: true });
     summary?.scrollIntoView({ block: 'start' });
   };
-  const changed = rows.filter(
-    (row) => row.defaultValue !== undefined && row.defaultValue !== row.value,
-  );
+  if (!rows.length) return null;
   return (
     <details
       ref={details}
       className="tl-label-options tl-write-values"
       open={expanded}
-      data-approval-values={files ? undefined : true}
-      data-approval-files={files || undefined}
+      data-approval-rest={kind === 'rest' || undefined}
+      data-approval-files={kind === 'files' || undefined}
+      data-approval-technical={kind === 'technical' || undefined}
     >
-      <summary>
-        {files
-          ? L.writeChange.files(rows.length)
-          : L.writeChange.values(rows.length, changed.length)}
-      </summary>
-      <dl>
-        {rows.slice(start, end).map(({ path, label, value, defaultValue }) => (
-          <div key={path}>
-            <dt>{label}</dt>
-            <dd>
-              <bdi>{value}</bdi>
-              {defaultValue !== undefined &&
-                (defaultValue === value ? (
-                  <span className="small muted">{L.writeChange.same}</span>
-                ) : (
-                  <strong className="small">{L.writeChange.different(defaultValue)}</strong>
-                ))}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <summary>{title}</summary>
+      {note && <p className="small muted">{note}</p>}
+      <ValueRows rows={rows.slice(start, end)} />
       {rows.length > size && (
         <div className="tl-acts">
           <Button size="sm" disabled={!start} onClick={() => page(start - size)}>
@@ -668,6 +677,27 @@ function WriteValues({
         </div>
       )}
     </details>
+  );
+}
+
+function WriteValues({ values, admin }: { values: CardValues; admin: boolean }) {
+  const { open, rest, technical } = values;
+  return (
+    <>
+      {open.length > 0 && (
+        <div className="tl-write-values" data-approval-values>
+          <b>{L.writeChange.values}</b>
+          <ValueRows rows={open} />
+        </div>
+      )}
+      <FoldedValues
+        kind="rest"
+        rows={rest}
+        title={L.writeChange.rest}
+        note={L.writeChange.restNote}
+      />
+      {admin && <FoldedValues kind="technical" rows={technical} title={L.writeChange.technical} />}
+    </>
   );
 }
 
@@ -821,9 +851,28 @@ function Approval({
             </ul>
           )}
           {pending && attachments && (
-            <WriteValues rows={attachments} expanded={attachments.length <= 4} files />
+            <FoldedValues
+              kind="files"
+              rows={attachments}
+              title={L.writeChange.files(attachments.length)}
+              expanded
+            />
           )}
-          {values && <WriteValues rows={values} expanded={!summary.length && !transcript} />}
+          {values && (
+            <WriteValues
+              admin={props.isAdmin}
+              values={cardValues(item.tool, values, {
+                lines: [
+                  ...summary,
+                  ...(verification ? [verification.photo] : []),
+                  projectName ?? '',
+                ],
+                ids: new Set([...(selection ?? []), ...(photos ?? [])].map((p) => p.id)),
+                drawn: !!drawing && pending,
+                texts: !!transcript && pending,
+              })}
+            />
+          )}
         </>
       )}
       {lists?.map((list) => (
@@ -995,6 +1044,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     ...L.lineKey.endings,
     ...L.jobApproval.endings,
     ...L.ownPage.endings,
+    reviewItem: { title: L.reviewItem.ending, body: L.reviewItem.endingBody },
   };
   let key: keyof typeof endings | null = null;
   if (state === 'cancelled') key = 'cancelled';
@@ -1019,6 +1069,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
     else if (last?.code === 'assistant_copy_incomplete') key = 'operationIncomplete';
     else if (last?.code === 'assistant_own_page') key = 'ownPage';
     else if (last?.code === 'assistant_missed_defect') key = 'missedDefect';
+    else if (last?.code === 'assistant_review_item') key = 'reviewItem';
     else if (last?.code === 'assistant_decision_changed') key = 'decisionChanged';
     else if (last?.code === 'assistant_drawing_unavailable') key = 'drawingUnavailable';
     else if (last?.code === 'assistant_archive_first') key = 'operationArchiveFirst';
@@ -1099,7 +1150,7 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
   // 사진·모델의 이름은 서버가 보낸 문장에 있다. 화면의 문장은 그 문장이 없을 때만 쓴다.
   const onPage = key === 'ownPage' || key === 'missedDefect';
   const own = onPage ? ownPageLink(project, last?.place) : null;
-  const told = onPage && last?.text ? last.text : undefined;
+  const told = (onPage || key === 'reviewItem') && last?.text ? last.text : undefined;
   const stop =
     key === 'jobChanged' || key === 'jobUnknown' ? reviewedStop(timeline, project) : null;
   const screen = stop
@@ -1180,7 +1231,9 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
         role={last?.status === 412 ? 'alert' : undefined}
       >
         <h3>{ending.title}</h3>
-        {(last?.status === 412 || key === 'goodLabelUnread' || key === 'inspectionRefused') &&
+        {((last?.status === 412 && !told) ||
+          key === 'goodLabelUnread' ||
+          key === 'inspectionRefused') &&
           last?.text && <p>{last.text}</p>}
         <p>{stop ? L.jobApproval.verify[key === 'jobChanged' ? 'changed' : 'unknown'] : body}</p>
         {stop && <JobStatusCheck key={stop.job.id} job={stop.job} admin={isAdmin} />}
@@ -1196,6 +1249,11 @@ function Ending({ timeline, state, isAdmin, project, settingsHref, retryAction }
             key === 'recipeTask') && (
             <Link className="link" to="/">
               {L.removal.projects}
+            </Link>
+          )}
+          {key === 'reviewItem' && (
+            <Link className="link" to="/">
+              {L.reviewItem.today}
             </Link>
           )}
           {(key === 'removalChanged' || key === 'removalUnavailable' || key === 'removalExpired') &&

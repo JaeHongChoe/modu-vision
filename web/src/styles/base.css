@@ -101,6 +101,29 @@ a {
 svg {
   display: block;
 }
+/* 접기의 표시는 어디서나 꺾쇠 하나다 (Fold.tsx의 것과 같은 모양). 메뉴처럼 접기가 아닌 것은 제 표지를 쓴다 */
+summary {
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 var(--s-2) 0 2px;
+  border-right: 2px solid currentcolor;
+  border-bottom: 2px solid currentcolor;
+  vertical-align: 0.12em;
+  transform: rotate(-45deg);
+}
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
 .err-title {
   font-size: var(--fs-lg);
 }

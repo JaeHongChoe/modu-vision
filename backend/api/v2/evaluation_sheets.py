@@ -297,6 +297,9 @@ class SheetFigures(BaseModel):
     inputs: SheetInputs | None = None
     waitingPhotos: int | None = None
     """Every photo of the selection that waits for a person, the excluded ones included."""
+    waitingRejected: int | None = None
+    """Those of ``waitingPhotos`` that the product rejected and that nobody has confirmed: no re-check asks for them,
+    so ``load.waiting`` does not hold them. None on a sheet made before this was counted."""
     restores: list[restored_state.Restore] = []
     """Restores the selection reaches back over. What was judged between backup and restore is not in the records."""
 
@@ -692,6 +695,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
     field_stop = snapshot.shared[sheet_changes.STOP] if snapshot else field_evidence.model_stop(project, model, state)
     stop = field_stop or drift_watch.held(state, model)
     waiting = sum(row["waiting"] for row in rows)
+    waiting_rejected = sum([row.pop("rejected") for row in rows])
     restore = restored_state.last(project, state)
     holds = []
 
@@ -753,6 +757,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
                     unanswered=counts["unanswered"], risks=counts["risk"]),
         evidence=evidence, load=load, reviewTime=review_time(reviews, state), holds=holds,
         conclusion="hold" if holds else "expandable", waitingPhotos=waiting,
+        waitingRejected=waiting_rejected,
         inputs=inputs_of(project, state, model, criterion, fixed, fixed_by),
         restores=restored_state.gaps(state, restore, start))
     appendix = work.ordered(chain(others.values(), (beside("unopened", item) for item in gaps), unread))
@@ -893,6 +898,9 @@ def classify(chosen, before, hashes, groups, copies=None, same=None, known=None,
                          files=sorted({i["photoHash"] for i in items if i.get("photoHash")}),
                          waiting=category == "unconfirmed" or any(
                              s in OPEN and i["now"] in REVIEW for i, s in zip(items, states)),
+                         rejected=category == "unconfirmed" and any(
+                             i["now"] in review_counts.REJECT for i in items)
+                                  and not any(i["now"] in REVIEW for i in items),
                          model="pass" if candidate else "none" if not any(map(judged, items)) else
                                "reject" if rejected else "review",
                          person=truths[-1] if truths and category != "unconfirmed" else None,

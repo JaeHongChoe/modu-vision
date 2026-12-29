@@ -58,6 +58,8 @@ class TrainingRun(BaseModel):
     failure: TrainingFailure | None = None
     candidates: int | None = None
     failedCandidates: int | None = None
+    speed: str | None = None
+    """Chosen strength (fast, normal, precise), equal to the one in the list of models. None: not chosen or not recorded."""
 
 
 class LastTraining(TrainingRun):
