@@ -6,6 +6,8 @@
 const ko = (n: number) => n.toLocaleString('ko-KR');
 
 export const progress = {
+  secondStart: '첫 학습에서 양품과 불량을 구분하지 못해 시작값을 바꿔 한 번 더 학습하고 있습니다.',
+  completedRounds: (n: number) => `${ko(n)}회차 완료`,
   elapsed: '경과 시간',
   totalElapsed: '전체 경과 시간',
   remaining: '남은 시간',

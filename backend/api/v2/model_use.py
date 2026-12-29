@@ -30,8 +30,9 @@ def count(value):
     return value if type(value) is int and value >= 0 else None
 
 
-def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False):
-    """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class."""
+def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False, units=None):
+    """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class.
+    ``units``: the independent parts behind the defects, when that is another number (``evidence_units``)."""
     from .calibration import upper95
 
     good, defects, missed, review, rejected, deferred, total = (
@@ -50,8 +51,12 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
                 wrong.append(label)
     bound = None
     if defects and missed == 0:
-        pct = math.ceil(upper95(0, defects) * 1000) / 10
-        bound = f"불량 {defects:,}장 중 합격으로 본 사진은 없습니다. 놓치는 비율은 최대 {pct:g}%일 수 있습니다(95% 신뢰)."
+        bound = f"불량 {defects:,}장 중 합격으로 본 사진은 없습니다."
+        counted = defects if units is None else min(units, defects)
+        if counted:
+            pct = math.ceil(upper95(0, counted) * 1000) / 10
+            basis = "" if counted == defects else f"독립 불량 {counted:,}건으로 계산하면 "
+            bound += f" {basis}놓치는 비율은 최대 {pct:g}%일 수 있습니다(95% 신뢰)."
 
     def show(code, name, sentence, action):
         return ModelUse(code=code, name=name, sentence=sentence, action=action, good=good, goodPassed=passed,
@@ -161,7 +166,8 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         if selection:
             selection = measured_counts(selection)
     use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
-                 pretrained=pretrained, blocked=blocked)
+                 pretrained=pretrained, blocked=blocked,
+                 units=facts.get("units") if count(counts.get("defects")) == facts.get("defects") else None)
     # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
     if selection and selection.get("missed") and use["code"] != "not_usable":
         other = answer(selection, sample=sample)
@@ -180,13 +186,32 @@ def other_files(project, model_id, entry=None):
                 action="다시 평가하십시오." if redo else "다시 학습하십시오.")
 
 
+def retested(latest):
+    """Use the same decision and denominators as the original model card."""
+    scores = latest["metrics"]
+    flagged, rejected = count(scores.get("flaggedGood")), count(scores.get("falseRejects"))
+    if scores.get("goods") is None and scores.get("defects") is None:
+        return None  # a sorting task
+    review_good = flagged - rejected if None not in (flagged, rejected) and flagged >= rejected else None
+    return answer(dict(total=scores.get("total"), good=scores.get("goods"), defects=scores.get("defects"),
+                       missed=scores.get("missed"), rejected=rejected, reviewGood=review_good,
+                       review=scores.get("review")))
+
+
 def display(project, state, model_id, result, policy, rows, known):
-    from . import model_binding
+    from . import model_binding, store
     from .sample_project import sample_owner
 
+    # A complete test of the new files has already answered the request to evaluate again.
+    # The training figures cannot tell whether the model should be used now.
+    if latest := result.get("currentEvaluation"):
+        return retested(latest)
     if use := other_files(project, model_id):
         return use
-    from . import evaluation_orientation
+    from . import evaluation_orientation, model_manifests
+    if result.get("evaluationRequired") or ("evaluationInputs" in state and
+            model_manifests.inputs_changed(state, store.job_entry(project, model_id))):
+        return None
     if model_binding.stopped(project, model_id, state) or not evaluation_orientation.stands(project, model_id):
         return None
     return from_evaluation(project, result, policy, rows, known,
@@ -201,6 +226,9 @@ def listed(project, state, folder, entry, assessment, recorded, mode, evaluation
     if entry.damaged or entry.get("inputFormatBlocked") or entry.get("validationOnly") or mode == "sorting":
         return None
     model = folder.name
+    from . import model_manifests
+    if model_manifests.inputs_changed(state, entry):
+        return None
     if use := other_files(project, model, entry):
         return use
     try:

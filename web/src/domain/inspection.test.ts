@@ -440,6 +440,21 @@ describe('검토 순서와 번호', () => {
     // 이 화면에서 이미 확정을 누른 번호는 목록이 다시 읽히기 전에도 건너뛴다
     expect(nextPending(sorted, 0, new Set([5]))).toBe(-1);
   });
+  it('불합격 사진을 확인하는 중이면 다음 불합격 사진으로 가고 합격·확정한 사진은 열지 않는다', () => {
+    const list = [
+      row(1, { verdict: 'REVIEW', decision: 'OK' }),
+      row(2, { verdict: 'NG' }),
+      row(3, { verdict: 'NG', decision: 'NG' }),
+      row(4, { verdict: 'NG', reason: 'processing_failed' }),
+      row(5, { verdict: 'NG' }),
+      row(6),
+    ];
+    expect(nextPending(list, 1)).toBe(-1);
+    expect(nextPending(list, 1, new Set([2]), true)).toBe(4);
+    expect(nextPending(list, 1, new Set([2, 5]), true)).toBe(-1);
+    // 뒤에 남은 것이 없으면 앞의 재검으로 돌아간다
+    expect(nextPending([row(7, { verdict: 'REVIEW' }), ...list], 5, new Set([2, 5]), true)).toBe(0);
+  });
   it('서로 다른 쿼리의 행은 번호로 합치고 뒤의 것이 앞의 것을 덮는다', () => {
     const merged = mergeRows([row(1)], [row(1, { decision: 'NG' }), row(2)]);
     expect(merged.map((r) => [r.id, r.decision])).toEqual([

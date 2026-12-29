@@ -126,7 +126,10 @@ def test_a_project_that_an_earlier_version_left_like_that(named, monkeypatch, af
         place.delete("흠")
 
     assert place.counted_good(GOOD, "Fine", CRACK) == {GOOD}
-    assert place.rule() == ("held", 2)
+    if after == "is deleted":
+        place.assert_changed("평가한 뒤 사진 10장의 이름표가 바뀌었습니다.")
+    else:
+        assert place.rule() == ("held", 2)
     assert place.doors() == REJECTED
     policy = inspection.freeze_policy(place.project, MODEL)["policyState"]  # It has no log of the names.
     assert verdict.project_normal_classes([GOOD, "Fine", CRACK], dict(policy, photos={})) == {GOOD}

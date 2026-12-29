@@ -33,6 +33,8 @@ export const routingReasons: Record<string, string> = {
   automatic_pass_override_revoked: '자동 합격 예외를 해제해 합격 후보도 사람이 확인합니다.',
   pass_rule_changed:
     '검사 중 판정 기준이나 자동 합격 목표가 바뀌었습니다. 사진을 확인하고 판정을 확정하십시오.',
+  evidence_check_running:
+    '서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
   stored_evaluation_required:
     '저장 평가가 자동 합격 기준을 충족하지 않아 합격 후보도 사람이 확인합니다.',
   drift_hold: '변화 감지로 자동 합격을 보류했습니다. 합격 후보는 사람이 확인합니다.',
@@ -131,8 +133,12 @@ export const routing = {
   classBlocked: '재검으로 보낸 오분류도 저장 평가 기준을 충족하지 못합니다.',
   storedLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${ko(n)}장`,
   validationExcluded: '필요한 장수에는 독립 시험 사진만 세며 검증 사진은 포함하지 않습니다.',
-  storedLine: (defects: number, minimum: number, missed: number) =>
-    `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`,
+  /** units: 같은 부품을 한 번씩 세고 독립이 아닌 사진을 뺀 수. 사진 수와 같으면 서버가 주지 않는다. */
+  storedLine: (defects: number, minimum: number, missed: number, units?: number | null) =>
+    units == null
+      ? `평가 근거: 비교한 불량 사진 ${ko(defects)}장 / 필요 ${ko(minimum)}장 · 놓친 불량 ${ko(missed)}장`
+      : `평가 근거: 독립 불량 ${ko(units)}건(비교한 불량 사진 ${ko(defects)}장) / 필요 ${ko(minimum)}건 · 놓친 불량 ${ko(missed)}장`,
+  leftOutPhotos: (n: number) => `세지 않은 시험 사진 ${ko(n)}장 보기`,
   storedNeed: (needed: number) =>
     `불량 비교 사진 ${ko(needed)}장이 더 필요하고, 놓친 불량은 0장이어야 합니다.`,
   storedMissedLocations: '위치를 찾지 못한 불량이 있어 이 모델로는 평가 근거를 채울 수 없습니다.',

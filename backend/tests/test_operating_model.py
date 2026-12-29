@@ -10,7 +10,7 @@ from backend.tests.model_fixture import write_model
 from backend.api.v2 import designation, missed_evidence, photo_pages, store
 from backend.tests.stored_answers import classified, found_or_lost, lost_box
 from backend.tests.test_api_v2 import save_good_label, create, imported, png, server, train, wait  # noqa: F401  (fixtures)
-from backend.tests.test_stored_misses_2026_12_24 import change_good
+from backend.tests.test_stored_misses_2026_12_24 import assert_changed_good, change_good
 from backend.tests.evaluation_record import with_measured_files
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
@@ -981,7 +981,7 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     assert small["rule"] == "held"
     assert small["facts"] == dict(split="val", total=24, defects=14, missed=0, missedLocations=0,
                                   misclassifiedDefects=None, overcalls=None, selectionMissed=None, heldOutDefects=None,
-                                  criterion=None)
+                                  criterion=None, units=None, leftOut=None, leftOutNames=None)
     assert criterion(val[:29] + good)["rule"] == "held"
     assert criterion(val[:15] + [photo(i, "test") for i in range(15)])["rule"] == "held"
     # Thirty validation defects chose the model and certify nothing; thirty test defects do.
@@ -990,7 +990,8 @@ def test_stored_segmentation_uses_the_frozen_photo_verdicts_and_matches(server):
     test = [photo(i, "test") for i in range(32)]
     enough = criterion(val[:5] + test[:30])
     assert enough["facts"]["split"] == "test" and enough["facts"]["defects"] == 30 and enough["rule"] == "stored_evaluation"
-    for failure, missed, lost in [({"passed": True}, 1, 0), ({"found": False}, 0, 1)]:
+    # A photo that passes has no area at the criterion either, so its place counts as not found as well.
+    for failure, missed, lost in [({"passed": True}, 1, 1), ({"found": False}, 0, 1)]:
         for split, other in [("val", test), ("test", val)]:
             held = criterion([photo(0, split, **failure)] + other)
             assert held["rule"] == "held"
@@ -1470,54 +1471,102 @@ def seed_approved_dense_fixture(project, model, cache, monkeypatch=None):
 
 
 @pytest.mark.parametrize(("historic", "current"), [(2, 0), (0, 1)])
-def test_designation_checks_training_and_current_normal_roles(server, historic, current):
+def test_designation_checks_training_and_current_normal_roles(server, monkeypatch, historic, current):
+    from collections import OrderedDict
+    from backend.api import routes_evaluation
+    from backend.api.v2 import listed_files
+    from backend.engine import model_files
+
+    # Supply the engine answers before the server freezes the rows and records the misses.
+    # A full test split lets the same photos be evaluated again under the new good label.
+    evaluate = routes_evaluation.run_or_load_evaluation
+
+    def measured(**kwargs):
+        result = evaluate(**kwargs)
+        wrong = {"NG": historic, "OK": current}
+        labels = ["NG", "OK"]
+        cells = [[0, 0], [0, 0]]
+        for row in result["test_predictions"]:
+            truth = row["ground_truth"]
+            i = labels.index(truth)
+            j = 1 - i if wrong[truth] else i
+            wrong[truth] -= int(i != j)
+            cells[i][j] += 1
+            row.update(predicted_class=labels[j], confidence=.99, is_correct=i == j)
+        assert not any(wrong.values())
+        result["confusion_matrix"] = dict(classes=labels, matrix=cells)
+        return result
+
+    monkeypatch.setattr(routes_evaluation, "run_or_load_evaluation", measured)
     app, api = server
     pid = create(api, "지정 전 양품 이름표 변경")
-    imported(api, pid)
+    imported(api, pid, per_label=20)
     base = f"/api/v2/projects/{pid}"
     save_good_label(api, base, "OK").raise_for_status()
     model = train(api, pid)["modelId"]
     path = base + f"/models/{model}"
-    api.get(path + "/results").raise_for_status()
-    with store.transaction(_project(app, pid)) as state:
-        entry = state["jobs"][model]
-        for key in ("frozenResults", "evaluation"):
-            if entry.get(key):
-                confusion = entry[key]["confusion"]
-                good, bad = confusion["labels"].index("OK"), confusion["labels"].index("NG")
-                cells = [[0, 0], [0, 0]]
-                cells[good][good], cells[good][bad] = 3 - current, current
-                cells[bad][bad], cells[bad][good] = 3 - historic, historic
-                entry[key].update(classified(confusion["labels"], cells, entry[key]["split"]))
+    first = api.get(path + "/results").raise_for_status().json()
+    assert first["split"] == "test"
+    total = first["total"]
 
     # What the training itself recorded as missed stays in the numbers of today until two people settle it (R145).
     project = _project(app, pid)
-    current += len(missed_evidence.load(project, store.read_state(project)).unsettled())
+    original = api.get(path + "/designation-preview").json()["candidateTraining"]
+    split = original["evaluation"]["split"]
+    assert original["normal"] == ["OK"]
+    assert total == sum(p["split"] == "test" for p in store.read_state(project)["photos"].values())
+    listed = api.get(base + "/models").json()["items"][0]["metrics"][split]
+    assert original["evaluation"]["missed"] == listed["missed"] == historic
+    unsettled = missed_evidence.load(project, store.read_state(project)).unsettled()
     change_good(api, base, "NG")
-    assert api.get(path + "/results").json()["evaluationFacts"]["missed"] == current
+    page = api.get(path + "/results").json()
+    assert page["evaluationFacts"]["missed"] == current + len(unsettled)
     preview = api.get(path + "/designation-preview").json()
-    assert preview["candidate"]["missed"] == current
-    assert preview["warning"] == "missed_defects" and preview["reasonRequired"]
+    item = api.get(base + "/models").json()["items"][0]
+    assert item["recordedClassificationMode"] == "inspection"
+    assert_changed_good(item, preview, page, total)
     refused = api.put(path + "/active", json={"reason": "  "})
     assert refused.status_code == 422 and refused.json()["code"] == "reason_required"
     assert api.get(base).json()["activeModelId"] is None
-    recorded = preview["candidateTraining"]
-    assert recorded["normal"] == ["OK"] and recorded["designationNormal"] == ["NG"]
+    state = store.read_state(project)
+    recorded = designation.classification_training(project, state, model, state["jobs"][model])
+    assert recorded == dict(original, designationNormal=["NG"])
+
+    fresh = api.post(path + "/evaluations", json={}).raise_for_status().json()
+    assert not fresh["partial"] and fresh["evaluated"] == total > 0
+    assert fresh["metrics"]["missed"] == current
+    preview = api.get(path + "/designation-preview").json()
+    assert preview["candidate"] is not None and preview["candidate"] == preview["candidateTest"]
+    assert preview["candidate"]["missed"] == current and preview["candidate"]["total"] == total
+    assert preview["candidateTraining"] is None and "candidateReevaluation" not in preview
+    assert preview["passCriterion"]["rule"] == "held"
+    assert preview["warning"] == "missed_defects" and preview["reasonRequired"]
+    refused = api.put(path + "/active", json={"reason": "  "})
+    assert refused.status_code == 422 and refused.json()["code"] == "reason_required"
+    # A cold list gives no figures while the background reader checks the model.
+    monkeypatch.setattr(model_files, "kept_digest", lambda _: None)
+    monkeypatch.setattr(listed_files, "_readings", OrderedDict())
+    pending = api.get(base + "/models").json()["items"][0]
+    assert pending["evaluationRequired"]["checking"] is True
+    assert pending["metrics"][split] == dict(total=total, correct=None, failed=None)
+    listed_files._reader.submit(lambda: None).result(timeout=10)
     item = api.get(base + "/models").json()["items"][0]
-    assert item["recordedClassificationMode"] == "inspection"
-    listed = item["metrics"]
-    assert recorded["evaluation"]["missed"] == listed[preview["candidate"]["split"]]["missed"] == historic
+    assert item["currentEvaluation"]["id"] == fresh["id"] and item["metrics"]["test"]["missed"] == current
     saved = _designate(api, pid, model, reason="두 기준의 불량 사진 확인")
     assert saved.status_code == 200
-    assert saved.json()["entry"]["training"] == recorded
+    entry = saved.json()["entry"]
+    assert "training" not in entry and entry["validation"] == preview["candidate"]
     change_good(api, base, "OK")
     log = api.get(base + "/designations").json()["items"][0]
-    assert log["training"] == recorded and log["validation"]["missed"] == current
+    assert "training" not in log and log["validation"] == entry["validation"] and log["validation"]["missed"] == current
     assert log["warning"] == "missed_defects" and log["reason"] == "두 기준의 불량 사진 확인"
     save_good_label(api, base, None).raise_for_status()
     item = api.get(base + "/models").json()["items"][0]
     assert item["recordedClassificationMode"] == "inspection"
-    assert item["metrics"][preview["candidate"]["split"]]["missed"] == historic
+    assert item["metrics"][split] == dict(total=total, correct=None, failed=None)
+    assert item["evaluationRequired"]["change"] == "good" and item["evaluationRequired"]["photos"] == 0
+    assert designation.classification_training(project, store.read_state(project), model,
+                                               store.job_entry(project, model))["evaluation"]["missed"] == historic
 
 
 def test_search_validation_miss_needs_reason_even_with_clean_test_result(server, monkeypatch):

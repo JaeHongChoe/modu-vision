@@ -71,6 +71,20 @@ it('채점하지 못한 사진은 분류 정답 또는 놓침 0장으로 표시�
   );
 });
 
+it('평가 당시의 기준은 다른 화면처럼 확률은 백분율로, 이상 점수는 점수로 적는다', () => {
+  const measured = { ...run, exclusions: {}, metrics: { total: 99, wrong: 1 } };
+  const limits = { passThreshold: 0.8123456789, failThreshold: 0.35 };
+  expect(summaryOf({ ...measured, ...limits })).toBe(
+    '정답 98 / 99장 · 평가 당시 합격선 81.23% · 불합격선 35%',
+  );
+  expect(summaryOf({ ...measured, ...limits }, true)).toBe(
+    '정답 98 / 99장 · 평가 당시 합격선 0.8123456789 · 불합격선 0.35',
+  );
+  expect(summaryOf({ ...measured, passThreshold: 0.99999, failThreshold: null })).toBe(
+    '정답 98 / 99장 · 평가 당시 합격선 99.999%',
+  );
+});
+
 it('자동 학습에서 고른 뒤 시험한 후보만 재평가할 수 있다', () => {
   const candidate = {
     manifestDigest: 'saved',

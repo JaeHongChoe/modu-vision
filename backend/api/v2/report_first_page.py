@@ -358,8 +358,10 @@ def since_training(project, model_id, entry, result, split, zone):
     """What changed since the figures of this model were made. The prediction rows are frozen: their baseline is
     compared with the live catalogue. ``word``: the row ‘데이터 변경’ of the tables. ``change``: the counts the lead's
     result page shows, None when nothing changed or nobody can say. ``evaluated``: how many of the photos the figures
-    are of changed (None: not known). ``again``: the latest evaluation with the labels of its day, as ``(name, text)``."""
-    out = dict(word="미측정", change=None, evaluated=None, again=None, changed=bool(result.get("stale")))
+    are of changed (None: not known). ``again``: the latest evaluation with the labels of its day, as ``(name, text)``.
+    ``current``: the figures of the report are of a complete new evaluation, none is of the training."""
+    out = dict(word="미측정", change=None, evaluated=None, again=None, changed=bool(result.get("stale")),
+               current=bool(result.get("currentEvaluation")))
     if not entry.get("manifestDigest") or entry.get("deletedAt"):
         return dict(out, word="있음") if out["changed"] else out
     from . import model_manifests, photo_pages
@@ -471,7 +473,7 @@ def of_training_time(cover, since):
     if not since:
         return cover
     from . import evaluation_orientation
-    if not any(kpi.value not in ("미측정", "기록 없음", "—", evaluation_orientation.WAITING, evaluation_orientation.AGAIN) and not kpi.label.endswith("평가 사진")
+    if since.get("current") or not any(kpi.value not in ("미측정", "기록 없음", "—", evaluation_orientation.WAITING, evaluation_orientation.AGAIN) and not kpi.label.endswith("평가 사진")
                and not kpi.label.startswith("재평가") for kpi in cover.kpis) and not any(
             bar.segments for chart in cover.charts if not chart.percent_axis for bar in chart.bars):
         # There are photo facts but no training-time figures to qualify.

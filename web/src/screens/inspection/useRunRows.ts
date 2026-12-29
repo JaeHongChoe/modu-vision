@@ -1,5 +1,4 @@
 import { useReconcileDecisions } from './unsaved';
-import { inspection } from '../../messages';
 import { inspectionTask } from '../../domain/tasks';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,24 +25,6 @@ import {
   watchPeriods,
   type RowFilter,
 } from '../../domain/inspection';
-
-/** 연결한 사진이 아직 읽은 목록 밖에 있으면 그 한 장은 목록 순서에 넣지 않습니다. */
-export function reviewPosition(
-  at: number,
-  loaded: number,
-  hasMore: boolean,
-  total: number | null | undefined,
-  prepended: boolean,
-) {
-  const offset = prepended ? 1 : 0;
-  if (at < offset) return null;
-  const size = loaded - offset;
-  const index = at + 1 - offset;
-  if (total != null) return inspection.reviewPosition(index, Math.max(total, size));
-  return hasMore
-    ? inspection.reviewPositionMore(index, size)
-    : inspection.reviewPosition(index, size);
-}
 
 /** 첫 화면·검사 기록·맡은 재검에서 열어도 같은 순서다. 쪽을 나누기 전에 서버도 같은 순위로 정렬한다. */
 export function useReviewRows(

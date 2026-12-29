@@ -37,7 +37,10 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   const test = useTestWebhook(projectId);
   const [draft, setDraft] = useState<string | null>(null);
   const reentry = state.data?.reentryRequired ?? false;
-  const url = draft ?? state.data?.url ?? '';
+  const [saved, setSaved] = useState<{ url: string | null }>();
+  const saving = save.isPending && !save.isError;
+  const reply = saving ? saved : undefined;
+  const url = reply ? (reply.url ?? '') : (draft ?? state.data?.url ?? '');
   const unsaved = url.trim() !== (state.data?.url ?? '');
   const [secret, setSecret] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{
@@ -47,8 +50,13 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
     queueRevision?: string;
   } | null>(null);
   const revision = state.data?.revision;
-  const { stale, accept } = useReviewedRevision(revision, 'stale_webhook', save.error, test.error);
-  const changed = stale && !save.isPending;
+  const { stale, accept } = useReviewedRevision(
+    saving ? undefined : revision,
+    'stale_webhook',
+    save.error,
+    test.error,
+  );
+  const changed = stale && !saving;
   const blocked = state.isError || !state.data || changed || save.isPending || test.isPending;
   const keepDraft = canKeepDraft(state.error);
   const refused = save.isError && !changed ? save.variables?.url : null;
@@ -84,10 +92,12 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
   const send = (target: string | null, queueRevision?: string) => {
     if (blocked) return;
     test.reset();
+    setSaved(undefined);
     save.mutate(
       { url: target, revision, queueRevision },
       {
         onSuccess: (r) => {
+          setSaved({ url: target });
           accept(undefined);
           setDraft(null);
           setSecret(r.secret ?? null);
@@ -115,9 +125,9 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
           </div>
         </div>
       )}
-      {state.isSuccess && !state.data.enabled && !changed && (
+      {state.isSuccess && !changed && (reply ? !reply.url : !state.data.enabled) && (
         <>
-          {save.data?.enabled === false && draft === null && (
+          {(reply ? !reply.url : save.data?.enabled === false) && draft === null && (
             <p role="status" className="form-ok">
               {L.webhook.savedOff}
             </p>
@@ -189,7 +199,7 @@ function WebhookCard({ projectId, projectName }: WebhookProps) {
           </div>
           <div className="row">
             <Button type="submit" size="sm" variant="primary" disabled={!url.trim() || blocked}>
-              {save.isPending ? L.webhook.saving : L.webhook.save}
+              {saving && !saved ? L.webhook.saving : L.webhook.save}
             </Button>
             <Button
               size="sm"

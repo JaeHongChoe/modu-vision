@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.api.v2.errors import ApiV2Error
+from . import splits
 
 
 from backend.engine.oriented_geometry import RotatedBox
@@ -186,25 +187,24 @@ def split_signature(assigned):
     return hashlib.sha256(json.dumps(assigned, sort_keys=True).encode()).hexdigest()
 
 
-def assign_splits(photos, assigned=None, *, masks=False, kept=None, groups=None):
+def assign_splits(photos, assigned=None, *, masks=False, kept=None, groups=None, ratios=None, seed=splits.SEED):
     """Write the split of the reviewed ``photos`` [(id, photo), ...]: the given one, or the default of ``splits``.
 
     ``kept`` is the record of earlier trainings, ``groups`` the picture and part groups of the whole project."""
     if assigned is None:
-        from . import splits
-
         checked = {pid: dict(photo, reviewed=True) for pid, photo in photos}
-        assigned = splits.assign("segmentation" if masks else "detection", checked, kept or {}, groups=groups)
+        task = "segmentation" if masks else "detection"
+        assigned = splits.assign(task, checked, kept or {}, groups=groups, ratios=ratios, seed=seed)
     for pid, photo in photos:
         photo["split"] = assigned[pid]
 
 
 def assign_state(state, photos, assigned=None, *, masks=False):
     """``assign_splits`` with the record and the groups of the project the photos belong to."""
-    from . import splits
-
     if assigned is None:
-        assign_splits(photos, masks=masks, kept=splits.record(state), groups=splits.part_groups(state["photos"]))
+        custom = splits.chosen("segmentation" if masks else "detection", state)
+        assign_splits(photos, masks=masks, kept=splits.record(state),
+                      groups=splits.part_groups(state["photos"], state), **(custom or {}))
     else:
         assign_splits(photos, assigned)
 

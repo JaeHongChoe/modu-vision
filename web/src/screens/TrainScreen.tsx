@@ -1,3 +1,4 @@
+import { UnseenComparison } from './train/UnseenComparison';
 import { retainedProject } from '../api/projectFile';
 import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
@@ -480,6 +481,13 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   const { activeModelId, latestModelId } = project.data;
   const compareLatest =
     action.compare && (project.data.access?.actions.includes('operate') ?? true);
+  const compareEntry = (
+    <Button
+      onClick={() => navigate(operatePath(projectId, 'model'), { state: { compareLatest: true } })}
+    >
+      {operation.compareEntry}
+    </Button>
+  );
   const retrainFirst = action.primary === 'retrain';
   const viewResult = action.newResult
     ? '새 모델 결과 보기'
@@ -731,14 +739,22 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
           </p>
         </div>
         <Card pad>
-          {!stopping && automaticRunning && searchJob && (
+          {!stopping && job?.secondStart && job.status === 'running' ? (
             <p className="automatic-progress" role="status">
-              {S.automaticProgress(
-                automaticAt?.candidate ?? searchJob.runs,
-                searchJob.candidates.length,
-                queued,
-              )}
+              {P.secondStart}
             </p>
+          ) : (
+            !stopping &&
+            automaticRunning &&
+            searchJob && (
+              <p className="automatic-progress" role="status">
+                {S.automaticProgress(
+                  automaticAt?.candidate ?? searchJob.runs,
+                  searchJob.candidates.length,
+                  queued,
+                )}
+              </p>
+            )
           )}
           {job && (
             <StepList
@@ -1045,15 +1061,17 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
         {alreadyBuilt && !lastEnded ? (
           <>
             {retrainFirst ? startButton : resultButton}
-            {compareLatest && (
-              <Button
-                onClick={() =>
-                  navigate(operatePath(projectId, 'model'), { state: { compareLatest: true } })
-                }
-              >
-                {operation.compareEntry}
-              </Button>
-            )}
+            {compareLatest &&
+              (action.unseen ? (
+                <UnseenComparison
+                  view="training"
+                  projectId={projectId}
+                  models={action.unseen}
+                  fallback={compareEntry}
+                />
+              ) : (
+                compareEntry
+              ))}
             {retrainFirst ? resultButton : startButton}
           </>
         ) : (

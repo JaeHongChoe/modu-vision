@@ -629,6 +629,10 @@ export const canOverride = (row: InspectionRow): boolean =>
   !isProcessingFailed(row) &&
   (row.verdict === 'OK' || row.verdict === 'NG' || (row.verdict === null && !!row.prediction));
 
+/** 모델이 불합격으로 판정했고 아직 사람이 확정하지 않은 사진 */
+export const isUnconfirmedReject = (row: InspectionRow): boolean =>
+  row.verdict === 'NG' && !row.handled && !asksDecision(row) && canOverride(row);
+
 export const canDecide = (row: InspectionRow): boolean =>
   asksDecision(row) || isCarried(row) || canOverride(row);
 
@@ -776,16 +780,19 @@ export const step = (index: number, delta: number, length: number): number =>
 /**
  * 다음 재검 대기 행의 위치 (현재 다음부터, 없으면 처음부터). 없으면 -1.
  * claimed: 이 화면에서 이미 확정을 눌러 서버에 기록하는 중인 번호 (목록이 다시 읽히기 전에도 건너뛴다).
+ * rejects: 불합격 사진을 확인하는 중이면 확정하지 않은 불합격 사진도 연다. 합격으로 처리한 사진은 열지 않는다.
  */
 export function nextPending(
   rows: readonly InspectionRow[],
   from: number,
   claimed: ReadonlySet<number> = new Set(),
+  rejects = false,
 ): number {
   for (let i = 1; i <= rows.length; i++) {
     const j = (from + i) % rows.length;
     const r = rows[j];
-    if (j !== from && r && asksDecision(r) && !claimed.has(r.id)) return j;
+    if (!r || j === from || claimed.has(r.id)) continue;
+    if (asksDecision(r) || (rejects && isUnconfirmedReject(r))) return j;
   }
   return -1;
 }

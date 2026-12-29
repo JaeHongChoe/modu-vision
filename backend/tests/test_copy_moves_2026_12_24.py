@@ -12,7 +12,7 @@ import time
 import pytest
 
 from backend.api.v2 import copy_records, decision_records, inspection, inspection_folders, inspection_retention, live_copies as live, store
-from backend.tests.output_copies import NAME, publish, site  # noqa: F401  (fixture)
+from backend.tests.output_copies import NAME, drain, publish, site  # noqa: F401  (fixture)
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (floor: fixture)
     PASS, REJECT, REVIEW, a_round_of_the_loop, a_stopped_copy, floor, ledger_goes, until,
@@ -30,10 +30,6 @@ MINE = b"a file of a person"
 def move(site, target, name=NAME, **more):  # noqa: F811
     row = dict(folder="보관함", name=name, exact=True, target=target, **more)
     return live._move(site.project, row, False), row
-
-
-def drained():
-    live._recorder.submit(lambda: None).result(30)
 
 
 def there(site):  # noqa: F811
@@ -71,14 +67,14 @@ def test_a_copy_leaves_the_pass_folder_under_a_free_name(site, volume, target): 
     taken.parent.mkdir()
     taken.write_bytes(MINE)
     moved, row = move(site, target)
-    drained()
+    drain()
     assert moved == (live.NOTED, live.TAKEN, target) and not source.exists()
     free = site.out / target / row["renamed"]
     assert taken.read_bytes() == MINE and free.read_bytes() == b"original" and free.name.startswith("a" * 32 + "-1-image (보존 ")
     # Its record followed, so it goes on from there, and its period removes it and not the other one.
     assert site.recorded() == [f"{target}/{free.name}"]
     assert move(site, PASS, free.name)[0] == (live.MOVED, None, PASS)
-    drained()
+    drain()
     assert site.sweep().removed == 1 and there(site) == [f"{target}/{NAME}"]
 
 
@@ -221,7 +217,7 @@ def test_a_file_that_is_saved_during_the_move_is_left_alone(site, monkeypatch, v
     path = publish(site, source)
     kept = saved_at(monkeypatch, moment, path)
     moved, row = move(site, target)
-    drained()
+    drain()
     assert moved == (live.FAILED, live.REPLACED, source) and "renamed" not in row and "out" not in row
     assert path.read_bytes() == MINE and kept.read_bytes() == b"original"
     assert there(site) == sorted([f"{source}/{NAME}", f"{source}/kept"]) and site.recorded() == [f"{source}/{NAME}"]
@@ -235,7 +231,7 @@ def test_a_file_that_is_saved_in_the_last_moment_counts_as_nothing(site, monkeyp
     path = publish(site, PASS)
     kept = saved_at(monkeypatch, "in the last moment", path)
     moved, row = move(site, REJECT)
-    drained()
+    drain()
     if live._renameat2 is None:
         assert moved == (live.FAILED, live.REPLACED, PASS) and path.read_bytes() == MINE
         assert there(site) == sorted([f"{PASS}/{NAME}", f"{PASS}/kept"])
@@ -256,7 +252,7 @@ def test_the_old_name_stays_when_it_belongs_to_another_file_by_then(site, monkey
     monkeypatch.setattr(live, "_renameat2", None)
     monkeypatch.setattr(os, "link", linked)
     assert move(site, REJECT)[0] == (live.FAILED, live.REPLACED, PASS)
-    drained()
+    drain()
     assert path.read_bytes() == MINE and (site.out / REJECT / NAME).read_bytes() == b"original"
     assert site.recorded() == [f"{REJECT}/{NAME}"], "the copy itself has arrived"
     assert move(site, REJECT)[0] == (live.MOVED, "already_there", REJECT) and path.read_bytes() == MINE
@@ -338,7 +334,7 @@ def test_a_copy_enters_after_it_lost_its_public_name_and_was_compared(site, volu
     assert found == (live.FOUND, None, REVIEW) and not copy.exists() and len(aside(site)) == 1
     copy.write_bytes(MINE)   # somebody saves by the public name: another file, and it stays
     assert move(site, PASS, held=row["held"])[0] == (live.MOVED, None, PASS)
-    drained()
+    drain()
     assert (site.out / PASS / NAME).read_bytes() == b"original" and copy.read_bytes() == MINE and not aside(site)
     assert site.recorded() == [f"{PASS}/{NAME}"]
 
@@ -350,7 +346,7 @@ def test_a_copy_that_does_not_go_in_gets_its_name_back(site, volume, taken):  # 
     if taken:
         copy.write_bytes(MINE)
     live._release(site.project, row)
-    drained()
+    drain()
     beside = [name for name in there(site) if name != f"{REVIEW}/{NAME}"]
     assert len(beside) == int(taken) and all(name.startswith(f"{REVIEW}/{'a' * 32}-1-image (보존 ") for name in beside)
     assert copy.read_bytes() == (MINE if taken else b"original")
@@ -378,7 +374,7 @@ def test_a_stop_on_the_way_in_leaves_a_file_that_the_next_step_can_place(site, m
         site.sweep(since=math.inf)
         assert there(site) == [f"{REVIEW}/{NAME}"]
     assert move(site, PASS)[0] == (live.MOVED, None, PASS)
-    drained()
+    drain()
     assert there(site) == [f"{PASS}/{NAME}"] == site.recorded()
 
 
@@ -434,7 +430,7 @@ def test_in_another_folder_the_same_photo_leaves_the_pass_folder_and_the_duty_st
         (site.out / target).mkdir()
         (site.out / target / NAME).write_bytes(MINE)
     moved, row = move(site, target)
-    drained()
+    drain()
     assert moved == (live.FAILED, live.OTHER_FOLDER, None) and row["out"] and "renamed" not in row
     assert not list((site.out / PASS).iterdir()) and len(there(site)) == 1 + taken
     assert not taken or (site.out / target / NAME).read_bytes() == MINE
@@ -451,7 +447,7 @@ def test_in_another_folder_a_file_that_is_saved_during_the_move_is_not_taken_for
     exchanged(site, [f"{PASS}/{NAME}"])
     kept = saved_at(monkeypatch, moment, site.out / PASS / NAME)
     moved, row = move(site, REJECT)
-    drained()
+    drain()
     if moment == "in the last moment" and live._renameat2 is not None:
         assert moved == (live.FAILED, live.ANOTHER, None) and row["other"] == f"{REJECT}/{NAME}"
         assert (site.out / REJECT / NAME).read_bytes() == MINE
@@ -561,7 +557,7 @@ def acknowledge(floor, item):  # noqa: F811
 
 def settled(floor):  # noqa: F811
     live.settle(floor.project, wait=None, join=True)
-    drained()
+    drain()
 
 
 @pytest.mark.parametrize("kind", ["watch", "sorted"])
@@ -750,7 +746,7 @@ def test_a_changed_copy_waits_with_its_reason_until_a_person_decides(floor):  # 
 
 def round_of_the_loop(floor):  # noqa: F811
     a_round_of_the_loop(floor.project)
-    drained()
+    drain()
 
 
 def audited(floor):  # noqa: F811
@@ -945,7 +941,7 @@ def test_what_leaves_by_its_receipt_is_recorded_at_its_new_place(floor, monkeypa
     assert copy.is_file() and key not in live._retry_at
     monkeypatch.delenv("MODU_UPGRADE_COMPARISON")
     live.out_by_receipts(floor.project)
-    drained()
+    drain()
     live._retry_at[key] = time.monotonic() + 3600
     now, = (path for path in other.parent.iterdir() if not taken or path.name != copy.name)
     assert not copy.exists() and live.left_by_receipts(floor.project) is None
@@ -961,7 +957,7 @@ def test_what_leaves_by_its_receipt_is_recorded_at_its_new_place(floor, monkeypa
     _restart(floor.project, service=True)
     live.starting(floor.project)
     a_round_of_the_loop(floor.project)
-    drained()
+    drain()
     assert (copy.parent / now.name).is_file() and not now.exists() and items(floor) is None
 
 
@@ -983,7 +979,7 @@ def test_a_file_of_the_name_does_not_end_the_duty_of_a_receipt(floor, kind, lies
     def leaves():
         live._retry_at.pop(key, None)
         live.out_by_receipts(floor.project)
-        drained()
+        drain()
         live._retry_at[key] = time.monotonic() + 3600
         left = live.left_by_receipts(floor.project)
         table, label = ("snapshots", "copiedLabel") if kind == "watch" else ("export_copies", "label")
@@ -1075,7 +1071,7 @@ def test_a_stop_while_the_pass_folder_does_not_answer(floor, monkeypatch, kind, 
     _restart(floor.project, service=True)
     live.starting(floor.project)
     a_round_of_the_loop(floor.project)
-    drained()
+    drain()
     assert not list(floor.out.glob(".modu-expired-*")) and floor.files(part.run) == [(1, ends)]
     if meanwhile == "somebody writes into the file":
         item, = items(floor)

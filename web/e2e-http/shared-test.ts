@@ -40,6 +40,25 @@ function keepOneRoute(target: BrowserContext | Page) {
   };
 }
 
+/**
+ * 창 묶음을 닫기 전에 그 안의 길목을 모두 거두고, 일하던 처리의 오류를 버린다.
+ *
+ * 화면은 시험이 끝나는 순간에도 목록을 다시 묻는다. 그 요청을 받은 처리가 `route.fetch()`의 답을 기다리는 사이에 창이 닫히면
+ * 오류가 나고, Playwright는 그 오류를 그때 돌던 시험이나 바로 다음 시험의 실패로 적는다. 닫힌 창의 답은 아무도 보지 않는다.
+ * 시험이 도는 동안 처리에서 난 오류는 그대로 실패다.
+ */
+function endRoutesBeforeClosing(context: BrowserContext) {
+  const close = context.close.bind(context);
+  context.close = async (options) => {
+    await Promise.all(
+      [context, ...context.pages()].map((target) =>
+        target.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined),
+      ),
+    );
+    await close(options);
+  };
+}
+
 export const test = base.extend<object, object>({
   browser: [
     async ({ browser }, use) => {
@@ -49,6 +68,7 @@ export const test = base.extend<object, object>({
         const context = await open(options);
         keepOneRoute(context);
         context.on('page', keepOneRoute);
+        endRoutesBeforeClosing(context);
         return context;
       };
       await use(browser);

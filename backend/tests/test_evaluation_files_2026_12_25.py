@@ -207,6 +207,12 @@ def test_an_evaluation_of_the_earlier_engine_rests_on_the_record_of_its_training
     monkeypatch.setattr(routes_evaluation, "run_or_load_evaluation", evaluated)
     if change == "before":
         other_bytes()
+    if change == "during":
+        from backend.api.v2.errors import ApiV2Error
+        with pytest.raises(ApiV2Error, match="평가 중"):
+            routes._evaluate(SimpleNamespace(app=server[0]), project, NAME)
+        assert "evaluation" not in store.job_entry(project, NAME)
+        return
     routes._evaluate(SimpleNamespace(app=server[0]), project, NAME)
     assert answer(project) == ((None, None, None) if change else (True, "training", noted["at"]))
     other_bytes()
@@ -215,8 +221,8 @@ def test_an_evaluation_of_the_earlier_engine_rests_on_the_record_of_its_training
 
 # ---------------------------------------------------------------- what an evaluation writes beside itself
 
-def measure(root, change=None, evidence="patch-results.json"):
-    with model_files.measuring(root, evidence) as written:
+def measure(root, change=None, evidence="patch-results.json", adds=False):
+    with model_files.measuring(root, evidence, adds=adds) as written:
         if change:
             change()
         (root / evidence).write_text("[]")
@@ -279,7 +285,8 @@ def test_a_change_during_the_evaluation_names_no_file(tmp_path):
     weights.write_bytes(b"one")
     assert measure(tmp_path, lambda: weights.write_bytes(b"two!")) == {}
     # The rows that were measured then stay in the result, so a later addition names no file either.
-    assert measure(tmp_path) == {}
+    assert measure(tmp_path, adds=True) == {}
+    assert set(measure(tmp_path)) == {"patch.onnx"}, "a whole new result has none of them"
 
 
 def test_an_addition_to_an_evaluation_of_other_files_names_no_file(tmp_path):
@@ -287,7 +294,7 @@ def test_an_addition_to_an_evaluation_of_other_files_names_no_file(tmp_path):
     weights.write_bytes(b"one")
     assert set(measure(tmp_path)) == {"patch.onnx"}
     weights.write_bytes(b"two!")
-    assert measure(tmp_path) == {}
+    assert measure(tmp_path, adds=True) == {}
 
 
 def test_an_evaluation_that_was_stopped_leaves_the_record_as_it_was(tmp_path):
@@ -542,7 +549,12 @@ def test_a_complete_evaluation_of_the_present_files_takes_the_warning_away_and_g
     assert preview["candidateEvaluationFiles"]["reevaluatedAt"]
     assert preview["passCriterion"].get("facts") is None
     assert facts(project) is None
-    assert api.get(path + "/results").json()["evaluationFiles"]["reevaluatedAt"]
+    result = api.get(path + "/results").raise_for_status().json()
+    assert result["evaluationFiles"]["reevaluatedAt"] and result["currentEvaluation"]
+    assert not result.get("evaluationRequired")
+    forecast = api.get(path + "/routing-forecast").raise_for_status().json()
+    assert forecast["held"] and not forecast.get("evaluationOrientation")
+    assert (forecast.get("modelUse") or {}).get("action") != "다시 평가하십시오."
 
 
 def test_a_partial_evaluation_leaves_the_warning(finished, monkeypatch):
@@ -589,7 +601,9 @@ def test_a_model_from_before_this_version_says_when_its_files_were_noted(prepare
     assert preview["warning"] is None and not preview["reasonRequired"]
     for shown in (preview["candidateEvaluationFiles"], api.get(path + "/results").json()["evaluationFiles"]):
         assert shown["status"] == "noted" and shown["notedAt"] == noted["at"]
-    assert facts(project).files.origin == "upgrade"   # whoever opens a pass on these facts can read it (R207)
+    assert facts(project).files.origin == "upgrade"
+    current = dict(store.read_state(project), activeModelId=MODEL)
+    assert designation.model_criterion(project, current, MODEL, facts(project))["rule"] == "held"
     replace_weights(root)
     assert preview_of(api, path)["warning"] == "evaluation_other_files" and facts(project) is None
 

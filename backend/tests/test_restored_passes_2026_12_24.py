@@ -443,6 +443,12 @@ class Live(Case):
     def id(self):
         return f"{run_id(self.run)}-{self.number}"
 
+    @property
+    def first(self):
+        """The number of the first photo that arrives after the restore."""
+        with decision_records.connection(self.receiver.directory) as db:
+            return restored_passes.first_photo(db, run_id(self.run))
+
     def arrives(self, name, dot, number, judged=True):
         (self.inbox / name).write_bytes(png(dot=dot))
         self.number = self.record_id = None
@@ -545,15 +551,15 @@ def test_a_photo_that_arrives_after_the_restore_gets_a_number_the_original_serve
     second = live.id
     (live.inbox / "second.png").unlink()   # the parts of the time in between are kept out (docs/deploy.md)
     before = resumed(live)
-    live.arrives("other.png", 3, 10_000_002)
+    live.arrives("other.png", 3, live.first)
     assert since(live, before) == [PASS] and held(live) is None
-    live.arrives("next.png", 4, 10_000_003)
+    live.arrives("next.png", 4, live.first + 1)
     assert since(live, before) == [PASS]
     assert second not in [notice.get("decisionId") for notice in live.receiver.sent[before:]]
     live.number = 2
     assert all(held_by_receiver(live, **kind) == REJECT for kind in KINDS)
     page = live.api.get(live.run + "/photos").raise_for_status().json()["items"]
-    assert [row["id"] for row in page] == [1, 10_000_002, 10_000_003]
+    assert [row["id"] for row in page] == [1, live.first, live.first + 1]
     assert live.api.get(live.run).json()["processed"] == 3
 
 
@@ -575,7 +581,7 @@ def test_what_lies_in_the_folder_at_the_first_look_waits_for_a_person_and_what_a
     until(lambda: {row["name"] for row in live.photos() if row["result"]} == {"first.png", "second.png", "between.png"})
     drain(live)
     ids = {row["name"]: row["id"] for row in live.photos()}
-    assert min(ids["second.png"], ids["between.png"]) > 10_000_000
+    assert min(ids["second.png"], ids["between.png"]) >= live.first > 10**12
     assert held_names(live) == ["between.png", "second.png"]
     assert not [n for n in live.receiver.sent[before:] if n.get("verdict") == PASS]
     live.arrives("other.png", 4, max(ids.values()) + 1)
@@ -708,7 +714,7 @@ def running_after_the_restore(live):
     live.ends()
     mounted = Mounted(live.monkeypatch)
     before = resumed(live)
-    live.arrives("other.png", 2, 10_000_002)
+    live.arrives("other.png", 2, live.first)
     assert since(live, before) == [PASS]
     return mounted, before
 
@@ -724,9 +730,9 @@ def test_a_volume_exchanged_under_a_running_watch_is_a_new_folder(live, caplog):
     live.api.post(live.run + "/watch/resume").raise_for_status()
     until(lambda: any(row["name"] == "lay.png" and row["result"] for row in live.photos()))
     drain(live)
-    live.number = 10_000_003
+    live.number = live.first + 1
     assert since(live, before) == [] and held_names(live) == ["lay.png"]
-    live.arrives("new.png", 4, 10_000_004)
+    live.arrives("new.png", 4, live.first + 2)
     assert since(live, before) == [PASS] and held_names(live) == ["lay.png"]
     mounted.goes_on()
     assert (mounted.walks, mounted.loads) == (2, 1), "one more walk, by the same worker"
@@ -739,12 +745,12 @@ def test_a_volume_that_cannot_be_read_under_a_running_watch_is_asked_again_in_th
     mounted, before = running_after_the_restore(live)
     looked, unreadable = restored_passes.lying, True
     live.monkeypatch.setattr(restored_passes, "lying", lambda *args: None if unreadable else looked(*args))
-    live.arrives("unknown.png", 3, 10_000_003)
+    live.arrives("unknown.png", 3, live.first + 1)
     assert since(live, before) == [] and held_names(live) == ["unknown.png"], "nobody knows whether it lay there"
     mounted.goes_on()
     unreadable = False
     mounted.goes_on()
-    live.arrives("new.png", 4, 10_000_004)
+    live.arrives("new.png", 4, live.first + 2)
     assert since(live, before) == [PASS] and held_names(live) == ["unknown.png"]
 
 
@@ -782,7 +788,8 @@ def test_an_inspection_whose_file_is_damaged_halfway_keeps_what_was_read(tmp_pat
         restored_passes.mark(db, [path])
         marked = [int(row[0].removeprefix("half-")) for row in db.execute("select id from restored_records")]
         assert 0 < len(marked) < 500 and sorted(marked) == list(range(1, len(marked) + 1))
-        assert db.execute("select id,first from restored_runs").fetchall() == [("half", len(marked) + 1 + 10_000_000)]
+        (name, first), = db.execute("select id,first from restored_runs")
+        assert name == "half" and first > max(time.time() * 1000, len(marked)) and first < 2**53
 
 
 def test_a_second_restore_goes_on_above_the_numbers_of_the_first(live, tmp_path):
@@ -790,12 +797,13 @@ def test_a_second_restore_goes_on_above_the_numbers_of_the_first(live, tmp_path)
     backed_up(live)
     live.ends()
     resumed(live)
+    first = live.first
     live.ends()
     team_restore.backup(live.folder / "restored", tmp_path / "again.tar.gz")
     team_restore.restore(tmp_path / "again", tmp_path / "again.tar.gz")
     directory = tmp_path / "again" / live.receiver.directory.relative_to(live.folder / "restored")
     with decision_records.connection(directory) as db:
-        assert restored_passes.first_photo(db, run_id(live.run)) == 20_000_002
+        assert restored_passes.first_photo(db, run_id(live.run)) > first + 10_000_000
         assert restored_passes.first_photo(db, "an inspection made after the restore") == 1
 
 
@@ -869,7 +877,7 @@ def test_a_sorting_result_that_waited_and_reads_as_another_class_waits_for_a_per
     assert case.receiver.sent[-1]["noticeRevision"] > (time.time() + 86400) * 1000, "it is told as new"
 
 
-def test_the_list_names_twenty_and_counts_the_others_and_ends_with_the_notices(two_projects, tmp_path):  # noqa: F811
+def test_the_list_names_twenty_and_counts_the_others_and_says_who_is_told(two_projects, tmp_path):  # noqa: F811
     source, pid, _, _ = two_projects
     team_restore.backup(source, tmp_path / "backup.tar.gz")
     team_restore.restore(tmp_path / "restored", tmp_path / "backup.tar.gz")
@@ -882,8 +890,9 @@ def test_the_list_names_twenty_and_counts_the_others_and_ends_with_the_notices(t
         assert not restored_passes.hold(db, "made-later")
         shown = restored_passes.listed(db)
         assert shown["count"] == 23 and [item["name"] for item in shown["items"]] == [f"{n}.png" for n in range(22, 2, -1)]
-        db.execute("delete from mes.hook")   # the notices of the project were ended
-        assert restored_passes.listed(db) is None
+        assert shown["message"] == restored_passes.MESSAGE.format(23)
+        db.execute("delete from mes.hook")   # the notices of the project were ended: nobody is told, and the passes wait still
+        assert restored_passes.listed(db) == dict(shown, message=restored_passes.WITHOUT_ADDRESS.format(23))
 
 
 # ------------------------------------------------------------------------------------------------ rule B

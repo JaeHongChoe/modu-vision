@@ -1,3 +1,4 @@
+import { useMutationWithError } from './saveMutation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
@@ -293,7 +294,7 @@ export function usePretrainedActions(item: PretrainedFile) {
   const [rejectedUpload, setRejectedUpload] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
-  const change = useMutation({
+  const change = useMutationWithError({
     gcTime: 0,
     retry: false,
     mutationFn: async (request: FileAction) => {
@@ -340,7 +341,7 @@ export function usePretrainedActions(item: PretrainedFile) {
   const pending = item.pendingUpload;
   const result = change.data;
   const sending = change.isPending && action?.kind === 'send';
-  const paused =
+  const aborted =
     action?.kind === 'send' && change.error instanceof ApiError && change.error.code === 'aborted';
   const received =
     result?.kind === 'send' &&
@@ -363,8 +364,9 @@ export function usePretrainedActions(item: PretrainedFile) {
     received,
     approved,
     rejected: pending?.uploadId === rejectedUpload,
-    paused,
-    problem: disagreement || (change.isError && !paused),
+    // 멈춘 전송에 남은 부분이 있는지는 파일 목록을 받은 뒤에만 알 수 있다.
+    paused: aborted && !change.isPending,
+    problem: disagreement || (change.isError && !aborted),
     pause: () => abort.current?.abort(),
   };
 }

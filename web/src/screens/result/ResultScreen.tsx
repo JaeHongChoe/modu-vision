@@ -14,6 +14,7 @@ import {
 } from '../../api';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { app, result as M } from '../../messages';
+import { record } from '../../messages.record';
 import { operation } from '../../messages.operation';
 import { PageHeading } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
@@ -254,13 +255,27 @@ function GenericResultScreen() {
           facts={data.evaluationOrientation}
         />
       )}
-      {data.evaluationFiles && (
+      {!data.currentEvaluation && data.evaluationFiles && (
         <EvaluationFilesNotice
           projectId={projectId}
           modelId={evaluatedModelId}
           facts={data.evaluationFiles}
           reevaluate={!data.evaluationOrientation}
         />
+      )}
+      {data.currentEvaluation && (
+        <p role="status" className="training-history-note" data-testid="current-evaluation">
+          <strong>{record.currentEvaluation(data.currentEvaluation)}</strong>
+        </p>
+      )}
+      {(data.currentEvaluation ||
+        data.evaluationRequired?.status === 'inputs' ||
+        data.evaluationRequired?.status === 'files') && (
+        <h2 className="small muted" data-testid="previous-evaluation">
+          {record.previousEvaluation(
+            data.evaluationRequired?.evaluatedAt ?? data.trainingEvaluatedAt,
+          )}
+        </h2>
       )}
       {view}
       <div className="result-improve">

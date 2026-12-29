@@ -1,6 +1,7 @@
 /** 고급 학습 · 모델 목록 · 후보 시험 · 비교 화면 계약. 서버 계약은 docs/rebuild/training-options.md. */
 import type { SynthesisSettings } from '../domain/synthesis';
 import type {
+  CurrentEvaluation,
   HeldOutOutlook,
   EvaluationRequired,
   InspectionRefusal,
@@ -172,6 +173,7 @@ export interface ModelListItem {
   testPhotoUses?: ('comparison' | 'enhancement')[] | null;
   metrics: { val: MetricSummary | null; test: MetricSummary | null };
   /** 저장된 평가가 검사와 같은 방향으로 읽었다는 근거가 없다. 이때 metrics에는 장수만 있다. */
+  currentEvaluation?: CurrentEvaluation | null;
   evaluationRequired?: EvaluationRequired | null;
   /** 학습할 때 고정한 사진·이름표·분할 기록. 없거나 legacyModel이면 기록 없는 이전 모델이다. */
   manifestDigest?: string | null;
@@ -278,6 +280,7 @@ export interface SearchCandidate {
   failure?: TrainingFailure | null;
   /** 학습 중인 후보의 진행 (기존 학습 작업의 단계·회차) */
   progress?: {
+    engineStage?: string | null;
     state: string;
     stage: string;
     waitReason?: string | null;

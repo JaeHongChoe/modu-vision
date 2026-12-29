@@ -1,4 +1,5 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useSaveMutation } from './saveMutation';
+import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { isRevisionConflict } from './errors';
 import { keys } from './hooks';
@@ -39,9 +40,9 @@ export function labelUndoHttp(http: Http): LabelUndoApi {
 export function useUndoLabels(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (revisions: Record<string, number>) => api.labelUndo!.undo(projectId, revisions),
-    // 답을 받지 못했어도 서버에서는 끝났을 수 있으므로 언제나 지금 상태를 다시 읽은 뒤 알린다.
+    // 답을 받지 못했어도 서버에서는 끝났을 수 있으므로 알린 뒤에도 새 목록이 올 때까지 잠근다.
     onSettled: async (_, error) => {
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
       void qc.invalidateQueries({ queryKey: ['plan', projectId] });

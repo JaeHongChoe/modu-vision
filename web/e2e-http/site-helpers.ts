@@ -99,17 +99,29 @@ export async function call<T = unknown>(
   return { status: res.status, body: body as T, headers: res.headers };
 }
 
+const isHeld = (r: { status: number; body: unknown }) =>
+  r.status === 503 && (r.body as { code?: string } | null)?.code === 'record_file_in_use';
+
 export async function api<T = unknown>(path: string, json?: unknown, method?: string): Promise<T> {
   // 양품 이름표는 화면이 본 설정 번호와 함께만 저장된다. 시험 자료를 만들 때는 바로 앞에서 읽은 번호를 쓴다.
   const seen =
     method === 'PATCH' && json !== null && typeof json === 'object' && 'normalLabel' in json
       ? (await call(path)).headers.get('etag')
       : null;
-  const r = await call<T>(path, {
-    ...(json === undefined ? {} : { json }),
-    ...(seen ? { headers: { 'If-Match': seen } } : {}),
-    ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
-  });
+  const send = () =>
+    call<T>(path, {
+      ...(json === undefined ? {} : { json }),
+      ...(seen ? { headers: { 'If-Match': seen } } : {}),
+      ...(method ? { method } : json === undefined ? {} : { method: 'POST' }),
+    });
+  let r = await send();
+  // 디스크가 잠시 멈추면 서버는 기록 파일을 5초까지 기다린 뒤 다시 물으라고 답한다(503, Retry-After: 5).
+  // 읽기만 하는 요청은 그 말대로 다시 묻는다. 이 답 자체를 보는 시험은 call을 쓴다.
+  const reads = json === undefined && (method ?? 'GET') === 'GET';
+  for (let left = 6; reads && left > 0 && isHeld(r); left--) {
+    await sleep(1000);
+    r = await send();
+  }
   if (r.status >= 400)
     throw new Error(
       `${method ?? (json === undefined ? 'GET' : 'POST')} ${path} → ${r.status} ${JSON.stringify(r.body)}`,

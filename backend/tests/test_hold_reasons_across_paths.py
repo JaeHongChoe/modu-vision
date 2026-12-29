@@ -15,6 +15,7 @@ from fastapi import Request, UploadFile
 
 from backend.api.v2 import (decision_records, designation, inspection, inspection_region, line_inference,
                             localization_gate, operation_trends, store)
+from backend.tests.evaluation_record import project_with_model
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401  (fixtures)
 from backend.tests.test_operating_model import _project, mark_designated, stand_in_weights
 from backend.tests.whole_records import drawn
@@ -140,16 +141,15 @@ def test_trends_count_a_held_pass_candidate_whichever_reason_the_record_carries(
     (dict(independentDefects=0, independentMisses=0, additionalZeroMissDefectsNeeded=59, missRateTarget=.05), True,
      ["add_defects_and_retrain", "confirm_defects"]),
 ])
-def test_forecast_reports_field_evidence_only_for_a_gate_that_counts_it(monkeypatch, gate, reported, steps):
+def test_forecast_reports_field_evidence_only_for_a_gate_that_counts_it(monkeypatch, tmp_path, gate, reported, steps):
     from backend.api.v2 import report_tables, routing_forecast
     rows = [dict(verdict="REVIEW", defective=False)] * 3 + [dict(verdict="NG", defective=True)]
-    monkeypatch.setattr(routing_forecast.store, "read_state", lambda project: {})
     monkeypatch.setattr(report_tables, "model_rows",
                         lambda *_: (dict(split="test"), None, None, dict(automaticPassSuspended=True), rows, True))
     monkeypatch.setattr(routing_forecast, "daily_volume", lambda project: None)
     monkeypatch.setattr(routing_forecast.designation, "stored_pass_facts", lambda *_: dict(split="test", defects=1, missed=0))
     monkeypatch.setattr(routing_forecast, "field_gate", lambda *_: gate)
-    out = routing_forecast.forecast(None, dict(task="detection"), "m")
+    out = routing_forecast.forecast(None, project_with_model(tmp_path, "m"), "m")
     assert ("field" in out) is reported and out["fastest"] == steps
     assert out["evaluation"]["review"] == 3 and out["evaluation"]["rejected"] == 1
 

@@ -39,6 +39,7 @@ export function useTrainingAction(project?: Project) {
   const change = (different ? inputs.data : project?.inputChanges)?.find(
     (c) => !c.running && c.modelId === latest,
   );
+  const byId = (modelId: string) => models.data?.items.find((m) => m.id === modelId);
   const time = (modelId?: string | null) =>
     models.data?.items.find((m) => m.id === modelId)?.createdAt;
   const a = time(active);
@@ -53,6 +54,15 @@ export function useTrainingAction(project?: Project) {
       models.data?.items.find((m) => m.id === latest)?.splitCounts ?? null,
     ),
     newResult: newer && !designated,
+    unseen:
+      different &&
+      active &&
+      latest &&
+      byId(active) &&
+      byId(latest) &&
+      (!byId(active)?.splitDigest || byId(active)?.splitDigest !== byId(latest)?.splitDigest)
+        ? [active, latest]
+        : null,
     compare: different || (models.data?.items.length ?? 0) > 1,
   };
 }

@@ -378,7 +378,7 @@ def test_the_folder_of_a_copy_is_one_decision_that_takes_further_conditions(monk
 
     class Stops:
         """The question as a copy asks it, with the conditions of the list that need no project."""
-        def photo(self, recipe, item, details, run, *, waiting):
+        def photo(self, recipe, item, details, run, *, waiting, unread):
             by = "repeated" if details.get("sourceRun") else "person" if item["decision"] else "own"
             given = pass_stops.Pass("photo", by, waiting=waiting)
             return "a stop" if by != "person" else next((found for condition in pass_stops.CONDITIONS if (

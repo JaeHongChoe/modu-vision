@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
 from backend.kept_line_photos import which_kept
-from . import decision_records, field_evidence, leaving, review_claims, review_counts, routes, store, stored_values, verdicts
+from . import decision_records, field_evidence, leaving, line_flights, record_wait, review_claims, review_counts, routes, store, stored_values, verdicts, waiting_records
 from .decision_records import DecisionRecord
 from .operation_time import midnight_utc, server_zone, zone_name
 from .errors import ApiV2Error
@@ -73,13 +73,23 @@ def schema(db):
     db.execute("savepoint lookup_schema")
     try:
         db.execute("create table if not exists mes.trend_lookup_fill(id integer primary key, last integer, done integer)")
-        if not db.execute("select 1 from mes.sqlite_master where name='trend_lookup'").fetchone():
+        if db.execute("""select count(*) from mes.sqlite_master
+                         where name in ('trend_lookup','sheet_choices','trend_waiting')""").fetchone()[0] != 3:
             db.execute("delete from mes.trend_lookup_fill")
         db.execute("""create table if not exists mes.trend_lookup(
             id text primary key, digest text, check_q text, dirty integer not null) without rowid""")
+        waiting_records.schema(db)
         db.execute("create index if not exists mes.trend_digest on trend_lookup(digest) where digest is not null")
         db.execute("create index if not exists mes.trend_checks on trend_lookup(check_q) where check_q is not null")
         db.execute("create index if not exists mes.trend_dirty on trend_lookup(id) where dirty=1")
+        # The same background fill and dirty bit cover the narrow evaluation selection, too.
+        db.execute("""create table if not exists mes.sheet_choices(
+            id text primary key, model text, moment text, arrived text, criterion text, revision integer)""")
+        db.execute("create index if not exists mes.sheet_newest on sheet_choices(model,moment,id)")
+        db.execute("""create trigger if not exists mes.sheet_delete after delete on decisions
+            begin delete from sheet_choices where id=old.id; end""")
+        db.execute("""create trigger if not exists mes.sheet_move after update of id on decisions
+            begin delete from sheet_choices where id=old.id; end""")
         # A repair or a write outside record() must still be seen immediately by both readers.
         for event in ("insert", "update"):
             db.execute(f"""create trigger if not exists mes.trend_lookup_{event} after {event} on decisions
@@ -106,7 +116,7 @@ def lookup_ready(db):
                 and db.execute("select 1 from mes.trend_lookup_fill where id=? and done=1", (LOOKUP_REVISION,)).fetchone())
 
 
-def _lookup(db, identifier, item, row):
+def _lookup(db, identifier, item, row, *, mark=True):
     # A person's pass on a line depends only on the record (PASS_CONDITIONS). On an inspection
     # it can depend on the current catalogue. Keep those candidates for the original live check.
     line = isinstance(item, dict) and item.get("source") == "api"
@@ -121,8 +131,12 @@ def _lookup(db, identifier, item, row):
             pass  # Keep a damaged pass for the live reader too.
     if identifier is None:
         return
+    if mark:
+        waiting_records.mark(db, "id=?", (identifier,))
     if not isinstance(digest, str) or not digest.isascii() and any(0xd800 <= ord(ch) <= 0xdfff for ch in digest):
         digest = None
+    from .evaluation_records import index_choice
+    index_choice(db, identifier, item)
     if digest or check:
         db.execute("insert or replace into mes.trend_lookup values(?,?,?,0)", (identifier, digest, check))
     else:
@@ -133,27 +147,47 @@ def _dirty_lookup(db):
     return db.execute("select 1 from mes.trend_lookup where dirty=1 limit 1").fetchone() is not None
 
 
+def _steps():
+    """The rows of each step of one hold of the ledger. What a row costs depends on the record and on the machine, so the
+    time ends the hold, and the number of rows only where they are quick."""
+    began = time.monotonic()
+    until, left = began + FILL_HOLD, FILL_CHUNK
+    while left > 0:
+        yield min(FILL_STEP, left)
+        left -= FILL_STEP
+        now = time.monotonic()
+        if now + (now - began) > until:   # another one would end too late
+            return
+        began = now
+
+
 def _fill_lookup(db):
     """One background chunk. After the revision fill, catch writes that skipped record()."""
     ready = lookup_ready(db)
     if ready and not _dirty_lookup(db):
         return True
     db.execute("begin immediate")
-    if ready:
-        rows = db.execute("""select l.id,d.body,f.trial,f.final,f.human,f.q from mes.trend_lookup l
-            left join mes.decisions d on d.id=l.id left join mes.trend_facts f on f.id=l.id
-            where l.dirty=1 order by l.id limit ?""", (FILL_CHUNK,)).fetchall()
-    else:
-        last, = db.execute("select last from mes.trend_lookup_fill where id=?", (LOOKUP_REVISION,)).fetchone()
-        rows = db.execute("""select d.id,d.body,f.trial,f.final,f.human,f.q,d.rowid from mes.decisions d
-            left join mes.trend_facts f on f.id=d.id where d.rowid>? order by d.rowid limit ?""",
-                          (last, FILL_CHUNK)).fetchall()
-        ready = len(rows) < FILL_CHUNK
-        db.execute("update mes.trend_lookup_fill set last=?,done=? where id=?",
-                   (rows[-1][-1] if rows else last, ready, LOOKUP_REVISION))
-    for identifier, body, trial, final, human, q, *_ in rows:
-        _lookup(db, identifier, decision_records.record_recovery.readable(body),
-                dict(trial=trial, final=final, human=human, q=q))
+    chunk = not ready
+    for size in _steps():
+        if chunk:
+            last, = db.execute("select last from mes.trend_lookup_fill where id=?", (LOOKUP_REVISION,)).fetchone()
+            rows = db.execute("""select d.id,d.body,f.trial,f.final,f.human,f.q,d.rowid from mes.decisions d
+                left join mes.trend_facts f on f.id=d.id where d.rowid>? order by d.rowid limit ?""",
+                              (last, size)).fetchall()
+            ready = len(rows) < size
+            if rows:
+                waiting_records.mark(db, "rowid>? and rowid<=?", (last, rows[-1][-1]))
+            db.execute("update mes.trend_lookup_fill set last=?,done=? where id=?",
+                       (rows[-1][-1] if rows else last, ready, LOOKUP_REVISION))
+        else:
+            rows = db.execute("""select l.id,d.body,f.trial,f.final,f.human,f.q from mes.trend_lookup l
+                left join mes.decisions d on d.id=l.id left join mes.trend_facts f on f.id=l.id
+                where l.dirty=1 order by l.id limit ?""", (size,)).fetchall()
+        for identifier, body, trial, final, human, q, *_ in rows:
+            _lookup(db, identifier, decision_records.record_recovery.readable(body),
+                    dict(trial=trial, final=final, human=human, q=q), mark=not chunk)
+        if len(rows) < size:
+            break
     done = ready and not _dirty_lookup(db)
     db.commit()
     return done
@@ -390,10 +424,10 @@ def _reconcile(db, identifier, item, *, keep_first=False):
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         row = None
     source = item["source"] if row else None
-    if keep_first or lookup_ready(db):
-        _lookup(db, identifier, item, row)
     _index_line_review(db, identifier, row, source)
     _index_run_review(db, identifier, row, source)
+    if keep_first or lookup_ready(db):
+        _lookup(db, identifier, item, row)
     if old:
         previous = _row(old)
         if row == previous:
@@ -419,14 +453,28 @@ def record(db, item):
 # Reconcile the older indexes. Revision 5 truncated long labels, revision 6 did not distinguish historical sorting runs
 # from yield decisions, and revision 7 let an undo change the first verdict and took values of another form as they stood.
 FILL_REVISION = 8
-# Raise when pass_held on a line changes (PASS_CONDITIONS, verdicts.line or stored_values.record).
-LOOKUP_REVISION = 1
+# One number for everything the lookup fill writes. Raise it when one of these would write another row for the same record:
+# - ``trend_lookup``: pass_held on a line (PASS_CONDITIONS, verdicts.line or stored_values.record; 4: a word of nobody behind
+#   an undo of the earlier form) and the photo's digest;
+# - ``sheet_choices`` (since 2): the fields used by evaluation_records.index_choice;
+# - ``trend_waiting`` (since 3): a condition of ``waiting_records``.
+# Revision 2 came with the partial index ``reviewed_photo_page`` too. SQLite keeps that one itself: it needs no fill.
+LOOKUP_REVISION = 4
+# A line decision waits while a chunk holds the ledger, and the line gets its answer within a second.
 FILL_CHUNK = 2000
+FILL_STEP = 100
+FILL_HOLD = 0.25
 FILL_SECONDS = 4.0
 # Pause after each chunk, longer than SQLite's longest busy-retry sleep (100 ms), so a line
 # decision waiting for the write lock always gets it before the next chunk starts.
 FILL_PAUSE = 0.12
+# A line request takes the project and the ledger several times. The next chunk waits until it is answered, so that it meets
+# one chunk and not several, and at most this long: lines that never rest, or a photo that takes long, do not end the filling.
+FILL_GIVES_WAY = 1.0
 RESCAN_SECONDS = 5
+
+
+BUSY = "busy"   # a request has the project. A line sends one a second, so the next try is soon and not at the next listing.
 
 
 def _fill_step(folder, stop, finished):
@@ -445,7 +493,7 @@ def _fill_step(folder, stop, finished):
         return
     lock = store.project_lock(dict(project_dir=folder))
     if not lock.acquire(timeout=.02):
-        return
+        return BUSY
     try:
         # A delete or an archive publication may have taken place since the directory listing.
         if (stop.is_set() or folder.is_symlink() or directory.is_symlink() or file.is_symlink()
@@ -473,6 +521,12 @@ def _fill_step(folder, stop, finished):
         lock.release()
 
 
+def _give_way(stop):
+    until = time.monotonic() + FILL_GIVES_WAY
+    while line_flights.any_request() and time.monotonic() < until and not stop.wait(.02):
+        pass
+
+
 def start_filling(app):
     """Visit each unfinished ledger once per round. Keep discovering projects even after the last round."""
     stop = app.state.inspection_shutdown
@@ -480,6 +534,7 @@ def start_filling(app):
 
     def run():
         finished, retry = {}, {}
+        waited = set()   # named in the log once: a line writes its ledger all day
         pending = []
         rescan = 0
         while not stop.is_set():
@@ -501,15 +556,25 @@ def start_filling(app):
                 after, delay = retry.get(folder, (0, 0))
                 if time.monotonic() < after:
                     continue
+                if folder not in finished:
+                    _give_way(stop)
                 try:
                     done = _fill_step(folder, stop, finished)
-                except Exception:
-                    if not delay:
+                except Exception as exc:
+                    if not delay and folder not in waited:
                         logging.getLogger(__name__).exception("Could not index decisions for %s", folder.name)
+                    if record_wait.busy(exc):   # somebody writes the ledger: no fault of it
+                        waited.add(folder)
+                        pending.append(folder)
+                        stop.wait(FILL_PAUSE)
+                        continue
                     delay = min(300, delay * 2 or RESCAN_SECONDS)
                     retry[folder] = time.monotonic() + delay, delay
                 else:
-                    if done is not None:
+                    if done == BUSY:
+                        pending.append(folder)
+                        stop.wait(FILL_PAUSE)
+                    elif done is not None:
                         retry.pop(folder, None)
                         if not done:
                             pending.append(folder)
@@ -539,18 +604,22 @@ def prepare(db, budget=None, *, directory=None):
         if state[1]:
             db.execute("commit")
             return None
-        rows = db.execute("select rowid, id, body from mes.decisions where rowid>? order by rowid limit ?",
-                          (state[0], FILL_CHUNK)).fetchall()
-        for rowid, identifier, body in rows:
-            try:
-                item = json.loads(body)
-                if directory is not None and isinstance(item, dict):
-                    decision_records.restore_sorting(item, directory, modes)
-            except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
-                item = None
-            _reconcile(db, identifier, item)
-        last = rows[-1][0] if rows else state[0]
-        finished = len(rows) < FILL_CHUNK
+        last = state[0]
+        for size in _steps():
+            rows = db.execute("select rowid, id, body from mes.decisions where rowid>? order by rowid limit ?",
+                              (last, size)).fetchall()
+            for rowid, identifier, body in rows:
+                try:
+                    item = json.loads(body)
+                    if directory is not None and isinstance(item, dict):
+                        decision_records.restore_sorting(item, directory, modes)
+                except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                    item = None
+                _reconcile(db, identifier, item)
+            last = rows[-1][0] if rows else last
+            finished = len(rows) < size
+            if finished:
+                break
         db.execute("insert or replace into mes.trend_ready values(?, ?, ?)", (FILL_REVISION, last, int(finished)))
         db.execute("commit")
         if finished:
@@ -766,6 +835,7 @@ def operation_trends(project_id: str, request: Request,
     end = datetime.now(timezone.utc).astimezone(zone).date()
     start = end - timedelta(days=days - 1)
     lower, upper = utc_bound(start, zone), utc_bound(end + timedelta(days=1), zone)
+    from . import carried
     from .drift import model_state
     state = model_state(project)
     model = routes.active_model(project, state)
@@ -790,7 +860,7 @@ def operation_trends(project_id: str, request: Request,
             for column, value in zip(TOTALS, values):
                 bucket[column] += value
                 totals[column] += value
-        checks = store.metadata(project)[0]
+        checks = carried.with_held(project, store.metadata(project)[0], ledger=db)
         held_waiting = 0
         for fact in _waiting_passes(db, checks, "f.q>=? and f.q<?", (lower, upper)):
             held_waiting += int(held_as(fact) == "held_ok" and fact["model"] == model)
@@ -823,6 +893,29 @@ class DecisionSearchPage(BaseModel):
 
 def _prefix_range(text):
     return text, text + "\U0010ffff"
+
+
+# Bound the speculative walk even for a prefix with only old hits. Checking a held
+# verdict can open the decision body, so use a shorter walk for those searches.
+PART_WINDOW = 2048
+HELD_WINDOW = 512
+
+
+def _part_page(db, filters, args, bounds, times, size, window):
+    """None means use the original prefix search. Never join two partial pages."""
+    if not db.execute("""select 1 from mes.trend_facts indexed by trend_facts_part
+                         where part>=? and part<? limit 1 offset ?""", (*args[:2], size)).fetchone():
+        return None
+    # Find the edge using only the covering time index, including any incoming cursor.
+    where = " where " + " and ".join(bounds) if bounds else ""
+    edge = db.execute("select f.at,f.id from mes.trend_facts f indexed by trend_facts_at" + where
+                      + " order by f.at desc,f.id desc limit 1 offset ?", (*times, window - 1)).fetchone()
+    floor = " and (f.at,f.id)>=(?,?)" if edge else ""
+    rows = db.execute(
+        "select d.body from mes.trend_facts f indexed by trend_facts_at cross join mes.decisions d on d.id=f.id where "
+        + " and ".join(filters) + floor + " order by f.at desc,f.id desc limit ?",
+        (*args, *(edge or ()), size)).fetchall()
+    return rows if not edge or len(rows) == size else None
 
 
 @router.get("/decision-search", openapi_extra=policy("read"), response_model=DecisionSearchPage,
@@ -890,17 +983,19 @@ def search_decisions(project_id: str, request: Request,
     if change is not None:
         filters.append("f.id in (select id from mes.notice_change_items where change=?)")
         args.append(change)
+    time_filter, time_arg = len(filters), len(args)
     for operator, bound in ((">=", lower), ("<", upper)):
         if bound is not None:
             filters.append("f.at " + operator + " ?")
             args.append(bound.isoformat().replace("+00:00", ""))
 
     def read(db):
+        from . import carried
         if prepare(db, directory=store.v2_dir(project)):
             # A search over part of the records could report a part as absent.
             raise ApiV2Error(503, "records_preparing", "이전 결정 기록을 정리하는 중입니다. 잠시 후 다시 검색하십시오.")
         db.execute("begin")
-        state = store.metadata(project)[0] if verdict or defectType is not None else None
+        state = carried.with_held(project, store.metadata(project)[0], ledger=db) if verdict or defectType is not None else None
         readable = decision_records.record_recovery.readable   # what is no record is no pass, and is on no page
         db.create_function("pass_held", 1, lambda body: int(
             (item := readable(body)) is None or decision_records.pass_held(item, state) is not None))
@@ -912,8 +1007,14 @@ def search_decisions(project_id: str, request: Request,
                 raise ApiV2Error(422, "invalid_cursor", "결정 ID를 확인하십시오.")
             filters.append("(f.at,f.id) < (?,?)")
             args.extend(cursor)
-        return [(item, body) for (body,) in db.execute(
-            "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
-            + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1)) if (item := readable(body))]
+        rows = None
+        if field == "part" and text and text.isascii():
+            rows = _part_page(db, filters, args, filters[time_filter:], args[time_arg:], limit + 1,
+                              HELD_WINDOW if verdict in ("재검", "합격") else PART_WINDOW)
+        if rows is None:
+            rows = db.execute(
+                "select d.body from mes.trend_facts f join mes.decisions d on d.id=f.id where "
+                + " and ".join(filters) + " order by f.at desc, f.id desc limit ?", (*args, limit + 1))
+        return [(item, body) for (body,) in rows if (item := readable(body))]
 
     return decision_records.decision_answer(request, project, read, limit, format)

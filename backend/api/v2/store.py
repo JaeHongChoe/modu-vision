@@ -167,8 +167,16 @@ def photo_folder(photo):
 
 def photo_labels(counts):
     """Labels with at least one photo, from the same catalogue snapshot as the settings."""
-    labels = counts.get("labels") or {}
-    return sorted(name for name, count in labels.items() if count) if isinstance(labels, dict) else []
+    labels = next((counts[key] for key in ("reviewedBoxesPerClass", "photosPerClass", "labels")
+                   if key in counts), None)
+    if labels is None and "calibrationGood" in counts and "defects" in counts:
+        # Anomaly projects have two fixed roles and no class vocabulary to extend.
+        # The first read can finish assigning validation parts. Neither
+        # partition counts nor a change of split creates a new defect class.
+        return []
+    if not isinstance(labels, dict) or any(type(n) is not int or n < 0 for n in labels.values()):
+        return None
+    return sorted(name for name, count in labels.items() if count)
 
 
 def without_photos(settings: dict, counts: dict) -> dict:
@@ -500,15 +508,17 @@ def draw_order(photos: dict, ids=None) -> List[str]:
 def assign_splits(state: dict) -> bool:
     """Give every labeled photo without a split one, deterministically; see ``splits`` for the rules.
 
-    The server chooses the ratios: below 30 labeled photos, 75% train and 25% validation (no separate test set, so
-    results are measured on the validation split that also selected the checkpoint); from 30 photos, 70/15/15.
-    A photo keeps the split it has. One that an earlier training recorded elsewhere is left as it is found, so that
+    A default draw keeps the split a photo has. Custom shares redraw photos that no training used yet.
+    One that an earlier training recorded elsewhere is left as it is found, so that
     the training start can say so. Returns whether anything changed."""
     from . import splits
 
     kept = splits.record(state)
     changed = False
-    for pid, split in splits.assign("classification", state["photos"], kept, sticky=True, seed=SPLIT_SEED).items():
+    custom = splits.chosen("classification", state)
+    assigned = splits.assign("classification", state["photos"], kept, state=state, sticky=not custom,
+                             **(custom or dict(seed=SPLIT_SEED)))
+    for pid, split in assigned.items():
         photo = state["photos"][pid]
         if photo.get("split") in splits.SPLITS and photo.get("sha256") in kept:
             continue

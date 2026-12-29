@@ -9,6 +9,7 @@ import pytest
 
 from backend.api.v2 import designation, label_requests, model_manifests, moves, routes, store, training_options
 from backend.engine.getitune_detection import Detector
+from backend.tests.model_fixture import write_model
 from backend.tests.test_api_v2 import imported, server, wait  # noqa: F401
 from backend.tests.test_api_v2_label_exchange import upload
 from backend.tests.test_api_v2_prelabel import prelabel_project, submit  # noqa: F401
@@ -50,7 +51,20 @@ def evaluate(monkeypatch):
     monkeypatch.setattr(training_options, "_score", lambda *args, **kw: dict(models=[None]))
 
     def run(project):
-        report = routes._reevaluate(SimpleNamespace(headers={}, state=SimpleNamespace()), project, "model")
+        from backend.api.v2.errors import ApiV2Error
+        from backend.engine import model_files
+
+        request = SimpleNamespace(headers={}, state=SimpleNamespace())
+        root = Path(project["models_dir"]) / "model"
+        if project["task"] in ("detection", "segmentation") and model_files.digests(root) == {}:
+            # The stand-in has its input record only. A refused attempt must not enter its history.
+            before = store.job_entry(project, "model")
+            with pytest.raises(ApiV2Error) as refused:
+                routes._reevaluate(request, project, "model")
+            assert (refused.value.status, refused.value.code) == (409, "evaluation_files_changed")
+            assert store.job_entry(project, "model") == before
+            write_model(root, project["task"])
+        report = routes._reevaluate(request, project, "model")
         return report, model_manifests.read(project, report["manifestDigest"])["state"]
     return run
 
@@ -182,7 +196,10 @@ def test_second_cutoff_does_not_erase_the_first_miss(team):
     with store.transaction(project) as state:
         state["jobs"]["model"]["frozenResults"] = dict(mistakes=[])
     root = Path(project["models_dir"]) / "model"
-    root.mkdir(parents=True, exist_ok=True)
+    write_model(root, "detection", classes=["NG"])
+    photo = state["photos"][pid]
+    row = [str(store.photo_path(project, photo)), [[10, 10, 50, 30, 0]], "val", pid, photo["name"]]
+    (root / "getitune-input.json").write_text(json.dumps(dict(rows=[row])), encoding="utf-8")
     detector = object.__new__(Detector)
     detector.root, detector.project, detector.meta = root, project, dict(confidence=.5)
     detector.evaluate = lambda cutoff: dict(

@@ -767,6 +767,16 @@ describe('학습 뒤 사진이 바뀐 결과', () => {
 });
 
 describe('긴 학습의 진행', () => {
+  it('두 번째 시작이 남은 동안 완료를 표시하지 않고 같은 작업으로 이어 간다', () => {
+    const first = trainingJobFromServer(
+      job({ stage: 'training', engineStage: 'scratch_first', epoch: 5, epochs: 5 }),
+    );
+    const next = trainingJobFromServer(
+      job({ stage: 'training', engineStage: 'scratch_second', epoch: 5, epochs: 10 }),
+    );
+    expect(first.stageFraction).toBe(0.5);
+    expect(next).toMatchObject({ stageFraction: 0.5, secondStart: true, round: 6 });
+  });
   it('회차 안의 step/steps가 오면 막대가 회차 사이에서도 움직인다', () => {
     const at = (over: Partial<ServerJob>) =>
       trainingJobFromServer(job({ stage: 'training', epochs: 5, ...over })).stageFraction;

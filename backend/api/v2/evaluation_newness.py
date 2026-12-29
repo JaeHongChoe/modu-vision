@@ -37,7 +37,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from backend.kept_line_photos import kept_photo, which_kept
-from . import decision_records, inspection, inspection_writes, model_manifests, store
+from . import decision_records, duplicate_labels, inspection, inspection_writes, model_manifests, store
 from .errors import ApiV2Error
 from .photo_identity import Helper, identities
 
@@ -330,8 +330,8 @@ def known_pixels(project, state, model, hashes, pixels):
     # A photo imported before pixel hashes were kept got its hash later, in the project and not in the manifest.
     known = {}
     for photo in [*frozen, *(state.get("photos") or {}).values()]:
-        if photo.get("sha256") in hashes and photo.get("pixelSha256"):
-            known[photo["sha256"]] = photo["pixelSha256"]
+        if photo.get("sha256") in hashes and (picture := duplicate_labels.picture(state, photo)):
+            known[photo["sha256"]] = picture
     for digest in set(state.get("fieldHoldout") or {}) & hashes - known.keys():
         if (pixels.get(digest) or (None,))[0]:
             known[digest] = pixels[digest][0]

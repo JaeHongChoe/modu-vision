@@ -57,6 +57,8 @@ export const evidence = {
         '기준을 정한 사진에서 모델이 놓친 불량이 있어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
       no_independent_defect_check:
         '따로 확인한 불량 사진이 없어, 모델이 양품으로 본 사진도 사람이 확인합니다.',
+      evidence_check_running:
+        '서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.',
       stored_evaluation_required:
         '지정 모델의 저장 평가가 자동 합격 기준을 충족하지 않아 재검으로 보냅니다.',
       redesignation_confirmation_required:
@@ -71,7 +73,7 @@ export const evidence = {
       label_added_after_training:
         '학습에 없던 불량 이름표가 붙은 사진이 있어 자동 합격을 보류합니다.',
       more_than_two_labels:
-        '이름표가 3개 이상인 모델에는 합격 기준을 정하지 않아 사진을 늘려도 자동 합격이 열리지 않습니다. 모델이 양품으로 본 사진은 모두 사람이 확인합니다.',
+        '이름표가 3개 이상이어서 합격선을 정할 수 없습니다. 자동 합격이 열리지 않으며 양품으로 판정한 사진도 사람이 확인합니다.',
       no_training_pass_cutoff:
         '학습할 때 합격 기준을 정하지 못해 모델이 양품으로 본 사진도 사람이 확인합니다.',
       confirmed_pass_miss:
@@ -117,7 +119,7 @@ export const evidence = {
   storedFirst: (s: NonNullable<RoutingForecast['stored']>) => {
     const split = s.split === 'val' ? '검증' : s.split === 'test' ? '시험' : '평가';
     const count = s.defects
-      ? `${split} 불량 사진 ${ko(s.defects)}장 / 필요 ${ko(s.minimum)}장 · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
+      ? `${split} 불량 사진 ${ko(s.defects)}장${s.units == null ? ` / 필요 ${ko(s.minimum)}장` : `(독립 불량 ${ko(s.units)}건) / 필요 ${ko(s.minimum)}건`} · 놓친 불량 ${s.missed == null ? '미측정' : `${ko(s.missed)}장`}`
       : `저장 평가에 쓸 불량 사진이 없습니다. 불량 사진 ${ko(s.minimum)}장 이상이 필요합니다`;
     const errors =
       s.defects && s.misclassifiedDefects != null
@@ -170,6 +172,7 @@ export const evidence = {
       '사진과 이름표에서 양품 이름표를 확인하십시오. 변경한 양품 이름표를 사용하려면 다시 학습하십시오.',
     /** 까닭과 할 일은 서버의 passLine.advice가 말한다 (backend/api/v2/pass_line.py) */
     no_training_pass_cutoff: '모델에 합격 기준이 없어 자동 합격을 보류합니다.',
+    evidence_check_running: '대조가 끝나면 자동 합격 조건을 다시 확인합니다.',
     confirmed_pass_miss:
       '검사 영역이나 합격선을 바꿔도 중지는 유지됩니다. 이전 검사 조건에서 불량을 더 확인해 놓침 상한이 목표에 들거나 잘못된 판정을 바로잡으면 중지 여부를 다시 확인합니다.',
     unmeasured_pass_miss:

@@ -7,9 +7,10 @@ from . import splits, store
 from .splits import part_groups
 
 
-def partitions(photos, kept=None):
+def partitions(photos, kept=None, *, state=None):
     """Defects are only measured (half validation, half test); good photos are learned, calibrated on and tested."""
-    return splits.assign("anomaly", photos, kept or {})
+    custom = splits.chosen("anomaly", state) if state else None
+    return splits.assign("anomaly", photos, kept or {}, state=state, **(custom or {}))
 
 
 def valid_score(value):
@@ -56,8 +57,8 @@ def calibrate(rows):
     }
 
 
-def readiness(photos, kept=None):
-    assignments = partitions(photos, kept)
+def readiness(photos, kept=None, *, state=None):
+    assignments = partitions(photos, kept, state=state)
     train = sum(s == "train" for s in assignments.values())
     held_good = sum(
         s == "val" and photos[p]["label"] == "good" for p, s in assignments.items()
@@ -318,8 +319,8 @@ def snapshot(project, state, assigned=None):
     photos = state["photos"]
     rows = []
     sources = []
-    part_ids = {pid: min(ids) for ids in part_groups(photos) for pid in ids}
-    for pid, split in sorted((assigned or partitions(photos, splits.record(state))).items()):
+    part_ids = {pid: min(ids) for ids in part_groups(photos, state) for pid in ids}
+    for pid, split in sorted((assigned or partitions(photos, splits.record(state), state=state)).items()):
         photo = photos[pid]
         photo["split"] = split
         source = preserve(project, photo)

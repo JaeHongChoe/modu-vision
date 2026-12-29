@@ -161,5 +161,6 @@ describe('가린 곳이 있으면 자동 합격이 없다', () => {
     expect(regionHold.inspection_region_hidden).toContain('자동 합격이 없습니다');
     expect(regionReasons.inspection_region_hidden).toContain('재검');
     expect(copyResult.regionHeld(3)).toContain('3장');
+    expect(copyResult.restoredHeld(1234)).toContain('1,234장은 사람이 다시 판정할 때까지');
   });
 });

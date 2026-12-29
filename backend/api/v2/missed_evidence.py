@@ -34,7 +34,7 @@ from contextvars import ContextVar
 from functools import lru_cache, wraps
 from pathlib import Path
 
-from . import label_names, result_agreement, store, stored_results
+from . import duplicate_labels, label_names, result_agreement, store, stored_results
 from .errors import ApiV2Error, storage_full
 from .result_agreement import photo_of
 from .stored_results import DETECTION_FILES, SUPPORTED
@@ -717,13 +717,19 @@ class Record:
         return (self.last["truth"] or {}).get("label")
 
 
+# In lookup order. The test-cohort projection must carry every picture key used here.
+PICTURE_KEYS = (("sha256", ""), ("pixelSha256", "pixels:"))
+
+
 class Evidence:
-    def __init__(self):
+    def __init__(self, state=None):
+        self.state = state
         self.records, self.names = {}, {}
         self.unread = set()  # Models with a stored result that cannot be interpreted: their misses may be more.
 
     def add(self, row):
-        keys = [key for key in (row["sha256"], row["pixels"] and "pixels:" + row["pixels"], "photo:" + row["photo"]) if key]
+        pixels = duplicate_labels.picture(self.state, dict(sha256=row["sha256"], pixelSha256=row["pixels"]))
+        keys = [key for key in (row["sha256"], pixels and "pixels:" + pixels, "photo:" + row["photo"]) if key]
         root = next((self.names[key] for key in keys if key in self.names), keys[0])
         self.names.update(dict.fromkeys(keys, root))
         self.records.setdefault(root, Record()).add(row)
@@ -731,8 +737,9 @@ class Evidence:
     def of(self, photo_id, photo=None):
         """The open record of this picture, found by its content and by its photo number."""
         photo = photo or {}
-        for key in (photo.get("sha256"), photo.get("pixelSha256") and "pixels:" + photo["pixelSha256"],
-                    photo_id and "photo:" + photo_id):
+        picture = dict(photo, pixelSha256=duplicate_labels.picture(self.state, photo))
+        keys = [prefix + picture[name] for name, prefix in PICTURE_KEYS if picture.get(name)]
+        for key in (*keys, photo_id and "photo:" + photo_id):
             record = self.records.get(self.names.get(key)) if key else None
             if record and record.active:
                 return record
@@ -769,7 +776,7 @@ def load(project, state, db=None, *, stored=False):
     """The record, after adding results that no commit has read yet (a detector's own file, an upgraded project).
     ``stored``: only what is in it already."""
     from . import photo_pages
-    evidence = Evidence()
+    evidence = Evidence(state)
     if project.get("task") not in SUPPORTED:
         return evidence
     if db is None:

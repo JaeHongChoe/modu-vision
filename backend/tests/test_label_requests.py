@@ -1,5 +1,6 @@
 """A missed defect becomes good only when a different person confirms the request. Everything before that is refused."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from backend.assistant.photo_edits import class_change_preview
 from backend.assistant.write_preview import preview as write_preview
 from backend.tests.test_api_v2 import create, imported, move_photos, photos, png, server, wait  # noqa: F401
 from backend.tests.test_crosscheck_verdict import goodbad, project_of
+from backend.tests.model_fixture import write_model
 from backend.tests.test_label_quality import photo_bytes
 from backend.tests.test_team_server import PASSWORD, login, team  # noqa: F401
 
@@ -393,6 +395,7 @@ def test_marks_to_correct_are_finished_by_the_second_person(team):
 def test_marks_saved_for_a_request_count_only_after_the_second_person_confirms(team, monkeypatch, task):
     app, client = team
     _, base, project, photo_id = marked(app, client, task)
+    write_model(Path(project["models_dir"]) / "model", task)
     with store.transaction(project) as state:
         state["photos"][photo_id]["split"] = "test"
         state["jobs"]["model"]["manifestDigest"] = model_manifests.freeze(project, state, {})

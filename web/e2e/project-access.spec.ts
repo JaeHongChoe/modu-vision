@@ -251,9 +251,7 @@ test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재�
   const heading = page.locator('.review h2 .mono');
   await expect(heading).toBeVisible();
   const first = await heading.innerText();
-  await expect(page.getByRole('group', { name: '사진 넘기기' })).toContainText(
-    '재검·불합격 목록 위치',
-  );
+  await expect(page.getByRole('group', { name: '사진 넘기기' })).toContainText('재검·불합격');
   const claim = page.locator('.review .claim-bar');
   await expect(claim).toContainText('내가 맡은 확인');
   await expect(claim.getByRole('button', { name: '맡기 해제' })).toBeEnabled();
@@ -263,7 +261,7 @@ test('재검 맡기: 맡은 사진을 확정하면 같은 검사의 다음 재�
   await page.keyboard.press('[');
   await expect(heading).toHaveText(first);
   await expect(claim).toBeVisible();
-  await expect(page.locator('.review-remaining')).not.toHaveText('확인 대기 없음');
+  await expect(page.locator('.review-remaining')).toHaveText(/^남은 사진 \d+장$/);
   await expect(page.getByRole('button', { name: '불합격으로 확정', exact: true })).toBeEnabled();
   await confirmKey(page, 'f');
   await expect(page.getByText(/불합격으로 확정해 서버에 기록했습니다/).first()).toBeVisible();

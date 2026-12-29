@@ -408,7 +408,8 @@ export function trainingJobFromServer(
     // 학습 중에는 현재 회차, 검증·저장 이후에는 실제 마친 회차다. 조기 종료 시 목표 횟수를 쓰지 않는다.
     round: stage >= 3 ? epoch : epochs ? Math.min(epochs, epoch + 1) : epoch + 1,
     // 0이면 서버가 아직 총 횟수를 알려 주지 않은 것 (화면은 "총 N번"을 말하지 않는다)
-    totalRounds: epochs,
+    totalRounds: j.engineStage === 'scratch_first' ? 0 : epochs,
+    ...(j.engineStage === 'scratch_second' ? { secondStart: true } : {}),
     trainCount: split.train,
     validationCount: split.validation,
     ...(j.splitCounts

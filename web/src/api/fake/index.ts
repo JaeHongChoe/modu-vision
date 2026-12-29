@@ -889,9 +889,13 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         : { status: 'affected' as const, photos, unread: 0 };
     const measured = [...reevaluations.values()].flat().some((e) => !e.partial);
     const required: EvaluationRequired | null =
-      checking || scene.has('turned-photos') || scene.has('turned-training')
+      checking ||
+      scene.has('turned-photos') ||
+      scene.has('turned-training') ||
+      scene.has('changed-inputs')
         ? {
             ...fact(3),
+            ...(scene.has('changed-inputs') ? { status: 'inputs' as const } : {}),
             canReevaluate: true,
             evaluatedAt: '2026-12-01T00:00:00+00:00',
             reevaluatedAt: measured ? '2026-12-23T00:00:00+00:00' : null,
@@ -1608,7 +1612,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         openExample,
       );
       const { required } = orientationOf();
-      if (required) {
+      if (required && required.status !== 'inputs') {
         charts.preview = null;
         charts.previewUnavailable = 'evaluation_not_upright';
         charts.evaluationOrientation = required;
@@ -2317,6 +2321,10 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
 
     async getResults(projectId, onWait, requested) {
       if (opts.slow) await sleep(600);
+      if (opts.record?.includes('evaluation-files-changed')) {
+        const code = 'evaluation_files_changed';
+        throw new ApiError(code, friendlyMessage(code, ''));
+      }
       if (opts.record?.includes('results-checking')) {
         onWait?.('evaluating');
         await sleep(3000);
@@ -2394,7 +2402,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
         results.evaluationOrientation = {
           ...(required && !required.reevaluatedAt
             ? {
-                status: required.status,
+                status: required.status === 'files' ? 'unknown' : required.status,
                 photos: required.photos,
                 unread: required.unread,
                 checking: required.checking,
@@ -2513,14 +2521,7 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       if (!withoutPassLine(r)) return catalogue;
       return {
         ...catalogue,
-        models: catalogue.models.map((m) =>
-          m.model.startsWith('efficientnet_')
-            ? {
-                ...m,
-                passLineNotice: NO_PASS_LINE.replace('분류 경량형', m.displayName ?? m.model),
-              }
-            : m,
-        ),
+        models: catalogue.models.map((m) => ({ ...m, passLineNotice: NO_PASS_LINE })),
       };
     },
     async listModels(projectId) {
@@ -2743,6 +2744,24 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
                 message:
                   '판정 통보 수신 주소가 복원되지 않았습니다. 주소와 서명 암호를 다시 등록해 주십시오.',
                 heldCount: reentry.held,
+              },
+            }
+          : {}),
+        ...(scene.has('restored-passes')
+          ? {
+              restoredPasses: {
+                count: 21,
+                reason: 'restored_pass_held' as const,
+                message:
+                  '복원 전의 사진이나 복원 뒤 첫 검사 때 입력 폴더에 있던 사진 21건이 합격이나 분류 결과로 읽히지만 확인을 기다립니다. 이 프로젝트에는 통보 주소가 없어 판정을 통보하지 않으며, 이 사진을 판정별로 복사하면 재검 폴더에 넣습니다. 백업 뒤에 원래 서버에서 이 부품을 불합격이나 다른 종류로 판정했을 수 있습니다. 사진을 사람이 다시 판정하면 합격의 사본은 그 판정을 따릅니다. 분류 결과는 판정한 뒤 다시 복사하십시오.',
+                items: [
+                  {
+                    decisionId: '7c1e40aa9b2d4f0e8a6b5c3d2e1f0a9b-1829999000123',
+                    name: 'part-000731.png',
+                    line: false,
+                  },
+                  { decisionId: 'line-0f3a', name: 'part-000698.png', line: true },
+                ],
               },
             }
           : {}),
@@ -3298,7 +3317,17 @@ export function createFakeApi(options: Partial<FakeOptions> = {}): Api {
       return inspections.unjudged(projectId, runId, after);
     },
     async copyInspection(projectId, runId, folder) {
-      return inspections.copy(projectId, runId, folder, rec(projectId).project.name);
+      const made = inspections.copy(projectId, runId, folder, rec(projectId).project.name);
+      if (!scene.has('restored-passes')) return made;
+      // 복원한 서버: 사람이 다시 판정하지 않은 합격은 재검 폴더로 간다
+      // (이 검사는 합격이 없을 수 있어, 그때는 재검의 일부를 보류한 합격으로 센다)
+      const { 합격: passes = 0, ...others } = made.copied ?? {};
+      const review = (others['재검'] ?? 0) + passes;
+      return {
+        ...made,
+        copied: { ...others, 재검: review },
+        restoredHeld: passes || Math.min(review, 12),
+      };
     },
 
     async buildModelPackage(projectId, signal, restorationId) {

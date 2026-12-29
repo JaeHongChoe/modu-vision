@@ -964,6 +964,16 @@ export type CsvImport = {
   csv: string;
 };
 
+export type CurrentEvaluation = {
+  id: string;
+  evaluatedAt: string;
+  evaluated: number;
+  originalTotal: number;
+  metrics: {
+    [key: string]: number | null;
+  };
+};
+
 export type CurvePoint = {
   epoch: number;
   trainLoss?: number | null;
@@ -1625,7 +1635,8 @@ export type EvaluationFilesNotice = {
 };
 
 export type EvaluationOrientation = {
-  status: "affected" | "unknown" | "unaffected";
+  status: "affected" | "unknown" | "unaffected" | "inputs";
+  change?: "good" | "labels" | "gone" | "photos" | "region" | "criterion" | "unreadable" | null;
   photos: number;
   unread: number;
   canReevaluate: boolean;
@@ -1643,7 +1654,8 @@ export type EvaluationPending = {
 };
 
 export type EvaluationRequired = {
-  status: "affected" | "unknown";
+  status: "affected" | "unknown" | "inputs" | "files";
+  change?: "good" | "labels" | "gone" | "photos" | "region" | "criterion" | "unreadable" | null;
   photos: number;
   unread: number;
   canReevaluate: boolean;
@@ -2176,6 +2188,7 @@ export type HoldoutSize = {
 };
 
 export type HomeProject = {
+  currentEvaluation?: CurrentEvaluation | null;
   access: EffectiveAccess;
   projectId: string;
   name: string;
@@ -2300,6 +2313,7 @@ export type InspectionCopy = {
     [key: string]: number;
   };
   regionHeld?: number;
+  restoredHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -3277,6 +3291,10 @@ export type LineOriginalStatus = {
   check?: LineOriginalCheck | null;
 };
 
+export type LinePassBasis = {
+  statement: boolean;
+};
+
 export type LinePassStatus = {
   limitBytes: number;
   usedBytes: number;
@@ -3369,6 +3387,8 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+  partChecked?: boolean;
+  visibleMs?: number | null;
 };
 
 export type LineUndecidedRemoved = {
@@ -3420,6 +3440,8 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  passThreshold?: number | null;
+  failThreshold?: number | null;
   id: string;
   modelId: string;
   manifestDigest: string;
@@ -3570,6 +3592,7 @@ export type ModelResponse = {
   inputFormatBlocked?: boolean;
   currentClassificationMode?: "sorting" | "inspection" | null;
   testPhotoUses?: Array<"comparison" | "enhancement"> | null;
+  currentEvaluation?: CurrentEvaluation | null;
   evaluationRequired?: EvaluationRequired | null;
   recordedClassificationMode?: "sorting" | "inspection" | null;
   pretrainedWeights?: PretrainedWeights | null;
@@ -3610,6 +3633,7 @@ export type ModelResponse = {
 export type ModelResultsResponse = {
   evaluationOrientation?: EvaluationOrientation | null;
   evaluationFiles?: EvaluationFilesNotice | null;
+  currentEvaluation?: CurrentEvaluation | null;
   evaluationRequired?: EvaluationRequired | null;
   pretrainedRequired?: boolean;
   inspectionRefusal?: InspectionRefusal | null;
@@ -4289,6 +4313,7 @@ export type PhotoFilter = {
   checker?: string | null;
   assignee?: string | null;
   unassigned?: boolean;
+  leftOut?: string | null;
 };
 
 export type PhotoIds = {
@@ -4360,6 +4385,11 @@ export type PhotoRef = {
   name: string;
   thumbnailUrl: string;
   previewUrl: string;
+};
+
+export type PhotoRegion = {
+  include: Array<RegionShape>;
+  exclude: Array<RegionShape>;
 };
 
 export type PhotoReindex = {
@@ -4473,6 +4503,7 @@ export type PhotoView = {
   maxLevel: number;
   baseLongSide: number;
   photoContent: string;
+  region?: PhotoRegion | null;
 };
 
 export type PhotosDeleted = {
@@ -5524,7 +5555,7 @@ export type RoutingForecast = {
   modelUse?: ModelUse | null;
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "rotated_pass_not_offered" | "label_added_after_training" | null;
+  holdReason?: "evidence_check_running" | "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "rotated_pass_not_offered" | "label_added_after_training" | null;
   remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
@@ -5996,6 +6027,8 @@ export type StoredEvidence = {
   missed?: number | null;
   misclassifiedDefects?: number | null;
   missedLocations?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
   minimum: number;
   needed: number;
   met: boolean;
@@ -6360,6 +6393,51 @@ export type UnreadableRequest = {
   photoName?: string | null;
 };
 
+export type UnseenCounts = {
+  missed: number;
+  rejected: number;
+  review: number;
+  bound: string | null;
+};
+
+export type UnseenDifference = {
+  photoId: string;
+  name: string;
+  defect: boolean;
+  answers: {
+    [key: string]: "OK" | "NG" | "REVIEW";
+  };
+};
+
+export type UnseenPreview = {
+  revision: string;
+  good: number;
+  defects: number;
+  minimum: number;
+  excluded: {
+    [key: string]: number;
+  };
+  processingFailed: Array<string>;
+  stale: boolean;
+  result: UnseenResult | null;
+};
+
+export type UnseenReceipt = {
+  revision: string;
+};
+
+export type UnseenRequest = {
+  models: Array<string>;
+  revision: string;
+};
+
+export type UnseenResult = {
+  counts: {
+    [key: string]: UnseenCounts;
+  };
+  differences: Array<UnseenDifference>;
+};
+
 export type UpgradeApproval = {
   by: string;
   at: string;
@@ -6565,6 +6643,9 @@ export type ValidationFacts = {
   misclassifiedDefects?: number | null;
   selectionMissed?: number | null;
   heldOutDefects?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
+  leftOutNames?: Array<string> | null;
   criterion?: CriterionInUse | null;
 };
 
@@ -8344,6 +8425,16 @@ export interface Operations {
       "422": HTTPValidationError;
     };
   };
+  "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis": {
+    path: {
+      project_id: string;
+      decision_id: string;
+    };
+    responses: {
+      "200": LinePassBasis;
+      "422": HTTPValidationError;
+    };
+  };
   "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo": {
     path: {
       project_id: string;
@@ -8430,6 +8521,40 @@ export interface Operations {
     responses: {
       "200": ComparisonResponse;
       "202": EvaluationPending;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/projects/{project_id}/models/unseen": {
+    path: {
+      project_id: string;
+    };
+    query: {
+      first: string;
+      second: string;
+    };
+    responses: {
+      "200": UnseenPreview;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/models/unseen": {
+    path: {
+      project_id: string;
+    };
+    body: UnseenRequest;
+    responses: {
+      "200": UnseenReceipt;
+      "202": EvaluationPending;
+      "422": HTTPValidationError;
+    };
+  };
+  "POST /api/v2/projects/{project_id}/models/unseen/stop": {
+    path: {
+      project_id: string;
+    };
+    body: UnseenRequest;
+    responses: {
+      "200": UnseenReceipt;
       "422": HTTPValidationError;
     };
   };

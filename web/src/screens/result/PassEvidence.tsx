@@ -207,7 +207,9 @@ export function PassEvidencePanel({
         </button>
       </div>
 
-      {state === 'held' && e.passLine && <p className="small">{e.passLine.advice}</p>}
+      {state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
+        <p className="small">{e.passLine.advice}</p>
+      )}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
       {canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>

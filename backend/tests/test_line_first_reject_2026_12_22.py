@@ -9,6 +9,7 @@ import json
 import pytest
 
 from backend.api.v2 import carried, decision_records, field_evidence, store
+from backend.tests.photo_shown import settled_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import decide, stand_in, terminal, upload
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import (  # noqa: F401
@@ -62,7 +63,7 @@ def test_a_first_answer_of_reject_is_repeated_whatever_people_do_later(request, 
     url = f"{base}/line-decisions/{first['decisionId']}"
     for revision, act in enumerate(acts):
         if act == "settled OK":
-            done = api.put(url + "/settlement", json=dict(revision=revision, verdict="OK", reason="부품을 다시 확인했습니다."))
+            done = settled_line(api, url, revision)
         else:
             who = other if act and act.startswith("other") else api
             verdict = act and act.split()[-1]

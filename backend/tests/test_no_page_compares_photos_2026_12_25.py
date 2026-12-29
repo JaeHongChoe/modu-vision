@@ -201,11 +201,12 @@ def test_a_model_whose_evaluation_failed_is_held_until_there_is_one(trainings, m
             replaced(file, png(shade=9))
             for _ in range(2):   # the first of these looks starts the job
                 assert said(look()) == (None, True, "unknown", None) and len(later.calls) == 1
-            for _ in range(2):   # it fails, and the next look starts it again
-                later.run()
-                assert not evaluation_jobs._shared
-                assert said(look()) == held and said(look()) == held
-                assert len(later.calls) == 1 and evaluation_jobs._shared
+            later.run()
+            assert not evaluation_jobs._shared
+            assert said(look()) == held and said(look()) == held
+            assert not later.calls and not evaluation_jobs._shared
+        look()
+        assert len(later.calls) == 1
         later.run()   # the photo is the one of the training again
         monkeypatch.setattr(evaluation_jobs, "_workers", workers)
         look()

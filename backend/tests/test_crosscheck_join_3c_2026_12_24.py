@@ -198,7 +198,7 @@ def test_a_comparison_that_stops_before_the_last_count(plant, request, monkeypat
     line_api = request.getfixturevalue("line")
     reached, leave = Event(), Event()
 
-    def hold(db):
+    def hold(db, *, verify=True):
         reached.set()
         if not leave.wait(45):
             raise AssertionError("the caller did not return")
@@ -226,7 +226,7 @@ def test_a_comparison_that_stops_before_the_last_count(plant, request, monkeypat
         assert not carried.ready(plant.project)
         assert all(r.status_code == 503 for r in during)
         # Hold the next comparison at its entrance. Nobody may see the preceding totals yet.
-        paused.setattr(carried, "compare", lambda project: False)
+        paused.setattr(carried, "compare", lambda project, *, line=False: False)
         assert all(r.status_code == 503 for r in run_requests())
     _restart(plant.project, service=True)
     assert carried.ready(plant.project)

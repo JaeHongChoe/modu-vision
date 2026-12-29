@@ -218,6 +218,9 @@ it('처리한 사진 수와 실제 복사한 수가 다르거나 불분명하면
   expect(copy({ processed: 3, copiedCount: 3 }).lines).toEqual([
     '처리한 사진 3장 중 3장을 판정별 폴더로 복사했습니다.',
   ]);
+  expect(copy({ processed: 3, copiedCount: 3, restoredHeld: 2 }).lines[1]).toContain(
+    '사진 2장은 합격이나 분류 결과 대신 재검 폴더',
+  );
   const partial = copy({ processed: 7, copiedCount: 5 });
   expect(partial.lines[1]).toContain('2장의 사본이 없습니다');
   expect(partial.warningLines).toEqual([1]);

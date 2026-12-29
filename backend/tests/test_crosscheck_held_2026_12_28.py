@@ -208,8 +208,17 @@ def test_f7_waiting_watch_lifts_hold_early_and_never_judges_photo(reviewers, tmp
     run = f"{base}/inspections/{wid}"
     run_file = inspection.home(project) / wid / "run.sqlite"
     cat_file = store.v2_dir(project) / "catalog.sqlite"
+
+    def said():
+        """A page waits 0.2 s for a held record file here, and the worker of a slow machine holds one longer: the page
+        is asked again, also when what it could not read in time are the repeats queued for this inspection."""
+        answer = api.get(run)
+        if answer.status_code == 503 and answer.json()["code"] in ("record_file_in_use", "decision_change_pending"):
+            return {}
+        return answer.raise_for_status().json()
+
     try:
-        until(lambda: api.get(run).raise_for_status().json().get("state") == "running", 30)
+        until(lambda: said().get("state") == "running", 30)
         with held(cat_file):
             with held(run_file):
                 (inbox / "waited.png").write_bytes(png(dot=7))
@@ -217,8 +226,8 @@ def test_f7_waiting_watch_lifts_hold_early_and_never_judges_photo(reviewers, tmp
             # Several retries with the catalogue still held must not stop the watch.
             time.sleep(0.8)
             (inbox / "second.png").write_bytes(png(dot=8))
-        until(lambda: api.get(run).raise_for_status().json().get("processed") == 2, 30)
-        status = api.get(run).raise_for_status().json()
+        status = {}
+        until(lambda: status.update(said()) or status.get("processed") == 2, 30)
     finally:
         api.post(run + "/cancel")
         until(lambda: not inspection._workers, 30)
@@ -330,8 +339,11 @@ def test_f4_unlearned_defect_label_does_not_hold_line_resend_or_pass_copies(site
         for item in state["photos"].values():
             if item["label"] == "찍힘":
                 item["label"] = SCRATCH
-    assert mark() == before and current() is None
-    assert infer(api, base, key, pic, request="k-before").raise_for_status().json()["verdict"] == PASS
+    # The settings are those of before, but the key that was refused stays refused. A new photo is judged by the state of today.
+    assert mark() == before and current() == reason
+    again = infer(api, base, key, pic, request="k-before").raise_for_status().json()
+    assert (again["verdict"], again["reasons"]) == ("재검", [reason])
+    assert infer(api, base, key, place.picture(), request="k-new").raise_for_status().json()["verdict"] == PASS
     live_copies.settle(place.project, retry=True, start=True, join=True)
     assert any(path.parent.name == PASS for path in out_dir.rglob("*") if path.is_file())
 

@@ -200,6 +200,10 @@ def train_for_report(place, kind):
                          score=.99 if defect else .01, defective=defect, candidates=[],
                          verdict="NG" if defect else "REVIEW", verdictAtThreshold="NG" if defect else "OK"))
     (root / "patch-results.json").write_text(json.dumps(rows), encoding="utf-8")
+    from backend.tests.evaluation_record import measured_files
+    with store.edit_job(place.project, MODEL) as entry:
+        entry.pop("evaluation")
+        entry.update(measured_files(root))
 
 
 def forecast(place):

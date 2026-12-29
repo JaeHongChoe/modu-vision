@@ -1042,6 +1042,16 @@ export type CsvImport = {
   csv: string;
 };
 
+export type CurrentEvaluation = {
+  id: string;
+  evaluatedAt: string;
+  evaluated: number;
+  originalTotal: number;
+  metrics: {
+    [key: string]: number | null;
+  };
+};
+
 export type CurvePoint = {
   epoch: number;
   trainLoss?: number | null;
@@ -1759,7 +1769,8 @@ export type EvaluationRequest = {
 };
 
 export type EvaluationRequired = {
-  status: "affected" | "unknown";
+  status: "affected" | "unknown" | "inputs" | "files";
+  change?: "good" | "labels" | "gone" | "photos" | "region" | "criterion" | "unreadable" | null;
   photos: number;
   unread: number;
   canReevaluate: boolean;
@@ -2483,6 +2494,7 @@ export type HoldoutSize = {
 };
 
 export type HomeProject = {
+  currentEvaluation?: CurrentEvaluation | null;
   access: EffectiveAccess;
   projectId: string;
   name: string;
@@ -2641,6 +2653,7 @@ export type InspectionCopy = {
     [key: string]: number;
   };
   regionHeld?: number;
+  restoredHeld?: number;
 };
 
 export type InspectionDevice = {
@@ -3352,6 +3365,10 @@ export type LineOriginalStatus = {
   check?: LineOriginalCheck | null;
 };
 
+export type LinePassBasis = {
+  statement: boolean;
+};
+
 export type LinePassStatus = {
   limitBytes: number;
   usedBytes: number;
@@ -3444,6 +3461,8 @@ export type LineSettlement = {
   revision: number;
   verdict: "OK" | "NG";
   reason: string;
+  partChecked?: boolean;
+  visibleMs?: number | null;
 };
 
 export type LineUndecidedRemoved = {
@@ -3501,6 +3520,8 @@ export type MailServer = {
 };
 
 export type ManifestEvaluation = {
+  passThreshold?: number | null;
+  failThreshold?: number | null;
   id: string;
   modelId: string;
   manifestDigest: string;
@@ -4156,6 +4177,7 @@ export type PhotoFilter = {
   checker?: string | null;
   assignee?: string | null;
   unassigned?: boolean;
+  leftOut?: string | null;
 };
 
 export type PhotoIds = {
@@ -4205,6 +4227,11 @@ export type PhotoLabelCheck = {
   unconfirmed: boolean;
   proposals: Array<LabelProposal>;
   request?: LabelRequestView | null;
+};
+
+export type PhotoRegion = {
+  include: Array<RegionShape>;
+  exclude: Array<RegionShape>;
 };
 
 export type PhotoResponse = {
@@ -4298,6 +4325,7 @@ export type PhotoView = {
   maxLevel: number;
   baseLongSide: number;
   photoContent: string;
+  region?: PhotoRegion | null;
 };
 
 export type PhotosExcluded = {
@@ -5138,7 +5166,7 @@ export type RoutingForecast = {
   modelUse?: ModelUse | null;
   modelId: string;
   held: boolean;
-  holdReason?: "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "rotated_pass_not_offered" | "label_added_after_training" | null;
+  holdReason?: "evidence_check_running" | "confirmed_pass_miss" | "unmeasured_pass_miss" | "overdue_audit" | "unverifiable_inputs" | "normal_label_required" | "normal_label_changed" | "redesignation_confirmation_required" | "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "rotated_pass_not_offered" | "label_added_after_training" | null;
   remedy?: "fast_classifier" | null;
   auditPercent: number;
   basis?: "random_within_training";
@@ -5678,6 +5706,8 @@ export type StoredEvidence = {
   missed?: number | null;
   misclassifiedDefects?: number | null;
   missedLocations?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
   minimum: number;
   needed: number;
   met: boolean;
@@ -5955,6 +5985,51 @@ export type UnreadableRequest = {
   photoName?: string | null;
 };
 
+export type UnseenCounts = {
+  missed: number;
+  rejected: number;
+  review: number;
+  bound: string | null;
+};
+
+export type UnseenDifference = {
+  photoId: string;
+  name: string;
+  defect: boolean;
+  answers: {
+    [key: string]: "OK" | "NG" | "REVIEW";
+  };
+};
+
+export type UnseenPreview = {
+  revision: string;
+  good: number;
+  defects: number;
+  minimum: number;
+  excluded: {
+    [key: string]: number;
+  };
+  processingFailed: Array<string>;
+  stale: boolean;
+  result: UnseenResult | null;
+};
+
+export type UnseenReceipt = {
+  revision: string;
+};
+
+export type UnseenRequest = {
+  models: Array<string>;
+  revision: string;
+};
+
+export type UnseenResult = {
+  counts: {
+    [key: string]: UnseenCounts;
+  };
+  differences: Array<UnseenDifference>;
+};
+
 export type UpdateRow = {
   image_path: string;
   state: "pending" | "running" | "OK" | "NG" | "REVIEW" | "error" | "skipped";
@@ -6165,6 +6240,9 @@ export type ValidationFacts = {
   misclassifiedDefects?: number | null;
   selectionMissed?: number | null;
   heldOutDefects?: number | null;
+  units?: number | null;
+  leftOut?: number | null;
+  leftOutNames?: Array<string> | null;
   criterion?: CriterionInUse | null;
 };
 
@@ -6578,6 +6656,8 @@ export interface ApiRequestBody {
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineSettlement;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettingsChange;
   "POST /api/v2/projects/{project_id}/models/compare": Comparison;
+  "POST /api/v2/projects/{project_id}/models/unseen": UnseenRequest;
+  "POST /api/v2/projects/{project_id}/models/unseen/stop": UnseenRequest;
   "PATCH /api/v2/projects/{project_id}/models/{model_id}": ModelDescription;
   "PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration": ApplyRequest;
   "POST /api/v2/projects/{project_id}/models/{model_id}/acceleration/checks": CheckRequest;
@@ -6986,11 +7066,15 @@ export interface ApiResponseBody {
   "POST /api/v2/projects/{project_id}/line-answers/not-delivered": NotDeliveredResult;
   "POST /api/v2/projects/{project_id}/line-commissioning": Window;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation": LineConfirmed;
+  "GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis": LinePassBasis;
   "PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement": LineDecision;
   "GET /api/v2/projects/{project_id}/line-originals": LineOriginalStatus;
   "PUT /api/v2/projects/{project_id}/line-originals/settings": LineOriginalSettings;
   "GET /api/v2/projects/{project_id}/line-originals/{decision_id}": LineOriginal;
   "GET /api/v2/projects/{project_id}/line-response": LineResponse;
+  "GET /api/v2/projects/{project_id}/models/unseen": UnseenPreview;
+  "POST /api/v2/projects/{project_id}/models/unseen": UnseenReceipt;
+  "POST /api/v2/projects/{project_id}/models/unseen/stop": UnseenReceipt;
   "DELETE /api/v2/projects/{project_id}/models/{model_id}": DeletedModel;
   "GET /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;
   "PUT /api/v2/projects/{project_id}/models/{model_id}/acceleration": AccelerationView;

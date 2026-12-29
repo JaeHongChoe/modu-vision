@@ -43,8 +43,13 @@ function heldReason(item: HomeProject) {
   if (!facts) return overview.passCriterion.unmeasured;
   if (facts.missed) return overview.passCriterion.measured(facts.defects, facts.missed);
   if (facts.missedLocations) return home.heldLocations(facts.missedLocations);
-  if (facts.defects < rule.minimumDefects && Number.isSafeInteger(rule.minimumDefects))
-    return home.heldMinimum(facts.defects, rule.minimumDefects);
+  if (
+    (facts.units ?? facts.defects) < rule.minimumDefects &&
+    Number.isSafeInteger(rule.minimumDefects)
+  )
+    return facts.units == null
+      ? home.heldMinimum(facts.defects, rule.minimumDefects)
+      : home.heldUnits(facts.units, rule.minimumDefects);
   return null;
 }
 
@@ -61,7 +66,15 @@ export const passHold = (held: PassHolds, projectId: string): boolean | null =>
 export interface HomeState {
   entries: ReviewEntry[];
   /** 프로젝트별 다음 할 일. 서버 요약이 있을 때만 있다 */
-  next: Map<string, { action: NextAction; latestRunId: string | null; trial?: boolean }>;
+  next: Map<
+    string,
+    {
+      action: NextAction;
+      latestRunId: string | null;
+      trial?: boolean;
+      currentEvaluation?: HomeProject['currentEvaluation'];
+    }
+  >;
   held: PassHolds;
   rejectStops: Pick<HomeProject, 'projectId' | 'name'>[];
   losses: HomeProject[];
@@ -229,6 +242,7 @@ export function useHome(projects: ProjectSummary[] | undefined): HomeState {
       const nextRun = item.nextAction === 'review_inspection' ? review : item.latestRun;
       next.set(item.projectId, {
         action: item.nextAction,
+        ...(item.currentEvaluation && { currentEvaluation: item.currentEvaluation }),
         latestRunId: nextRun?.id ?? item.reviewRunId ?? null,
         trial: Boolean(nextRun?.trial),
       });

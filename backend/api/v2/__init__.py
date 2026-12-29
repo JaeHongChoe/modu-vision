@@ -150,3 +150,6 @@ from .inspection_region import router as inspection_region_router; router.includ
 from .line_response import router as line_response_router; router.include_router(line_response_router)
 from .line_originals import router as line_originals_router; router.include_router(line_originals_router)
 from .evaluation_sheets import router as evaluation_sheets_router; router.include_router(evaluation_sheets_router)
+
+from .unseen_comparison import router as unseen_router
+router.include_router(unseen_router)

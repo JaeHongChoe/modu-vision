@@ -340,6 +340,9 @@ def no_samples(project):
 def test_no_photo_is_passed_without_a_person_on_an_affected_evaluation(prepared, verified, monkeypatch, affected):
     api, project, base = prepared
     model_from_before(project, turned=TURNED_TEST if affected else ())
+    # Isolate orientation from the independent hold on unmeasured upgrade files.
+    from backend.tests.evaluation_record import with_measured_files
+    with_measured_files(project, MODEL)
     no_samples(project)
     started(project)
     stand_in(monkeypatch, model_pass)
@@ -360,6 +363,9 @@ def test_no_line_photo_is_passed_without_a_person_on_an_affected_evaluation(team
     pid = create(api, "이전 평가 라인")
     base, project = "/api/v2/projects/" + pid, project_of(app.state.core, pid)
     model_from_before(project, turned=TURNED_TEST if affected else ())
+    # Isolate orientation from the independent hold on unmeasured upgrade files.
+    from backend.tests.evaluation_record import with_measured_files
+    with_measured_files(project, MODEL)
     no_samples(project)
     started(project)
     stand_in(monkeypatch, model_pass)
@@ -394,6 +400,8 @@ def test_a_pass_given_before_the_photos_were_examined_is_held_wherever_it_leaves
     """Every exit asks ``pass_stops`` about a stored pass: the model's own, of an inspection and of the line."""
     _, project, _ = prepared
     model_from_before(project, turned=TURNED_TEST if affected else ())
+    from backend.tests.evaluation_record import with_measured_files
+    with_measured_files(project, MODEL)
     started(project)
     stops = pass_stops.Stops(project, store.read_state(project), None)
     given = {name: pass_stops.Pass(source, pass_stops.OWN, MODEL, record=dict(modelId=MODEL))

@@ -142,11 +142,15 @@ def test_the_counts_are_taken_again_at_the_criterion_in_use(tmp_path, monkeypatc
     assert at(.5) == measured
 
 
-def test_a_segmentation_defect_that_goes_to_a_person_is_no_miss(tmp_path, monkeypatch):
+def test_a_segmentation_defect_that_goes_to_a_person_is_no_miss_but_its_area_is_no_finding(tmp_path, monkeypatch):
+    """At 95% an area the model is 90% sure of is in the review band: no missed photo, and no place that was found (R458)."""
     result = mask_rows(40, 40)
     criterion = stored(tmp_path, monkeypatch, "segmentation", result, state=dict(STATE, review_threshold=.95))
-    assert criterion["facts"]["missed"] == 0 and criterion["rule"] == "stored_evaluation"  # 0.9 is inside the review band
+    assert criterion["facts"]["missed"] == 0 and criterion["facts"]["missedLocations"] == 40 and criterion["rule"] == "held"
     assert criterion["certification"]["basis"] == COUNTED_AGAIN
+    met = stored(tmp_path, monkeypatch, "segmentation", result, state=dict(STATE, review_threshold=.9))
+    assert met["facts"]["missedLocations"] == 0 and met["rule"] == "stored_evaluation"
+    assert met["certification"]["basis"] == COUNTED_AGAIN
 
 
 def test_a_reevaluation_stays_closed_at_every_criterion(tmp_path, monkeypatch):
@@ -213,6 +217,8 @@ def detector(tmp_path, with_test, missed=1, score=.9):
     made = object.__new__(Detector)
     made.project = dict(id="p", task="detection", project_dir=tmp_path, models_dir=root.parent)
     made.root, made.meta = root, {"classes": ["pit"], "confidence": .5}
+    (root / "detector.onnx").write_bytes(b"fixture")
+    (root / "model_meta.json").write_text(json.dumps(made.meta), encoding="utf-8")
 
     def predict(image):
         shade, index, _ = image.convert("RGB").getpixel((0, 0))

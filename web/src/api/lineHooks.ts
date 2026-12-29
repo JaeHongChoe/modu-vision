@@ -1,3 +1,4 @@
+import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ledgerFileName } from '../domain/ledgerFile';
 import { useApi } from './context';
@@ -38,7 +39,7 @@ export function useReviewRegion(projectId: string, runId: string) {
 export function useStartWatch(projectId: string, expected: InspectionChoice) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (options: WatchRequest) => site.startWatch(projectId, options, expected),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
@@ -87,7 +88,7 @@ export function useCreateInferenceKey(projectId: string) {
 export function useConfigureInferenceKey(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({
       id,
       settings,
@@ -157,7 +158,7 @@ export const decisionFileName = (filename: string, part: number): string =>
 export function useSetWebhook(projectId: string) {
   const site = useSiteApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({
       url,
       revision,

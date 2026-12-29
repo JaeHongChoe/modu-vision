@@ -20,7 +20,7 @@ from .field_reviews import sync as sync_reviews
 from .inspection_writes import prediction_write
 from .history_entries import BLANK, UNSUPPORTED_GOOD, blank, says
 from .sequential_gate import needed, upper95
-from .verdict import NO_VALID_CUTOFF
+from .verdict import UNSCORED
 
 DEFAULT_GOOD_ONLY_MODE = "hold_until_verified"
 DEFAULT_AUDIT_PERCENT = 5
@@ -39,7 +39,9 @@ REJECTED_STREAM = "rejected"
 # Reasons that describe the pass authority itself; any other hold reason is replaced by the photo's own reason.
 MISS_STOPS = ("confirmed_pass_miss", "unmeasured_pass_miss")
 MODEL_STOPS = (*MISS_STOPS, "overdue_audit")
-AUTHORITY_REASONS = (*MODEL_STOPS, DRIFT_HOLD, "unverifiable_inputs", REENTRY_REASON, "model_not_designated")
+CHECK_RUNNING = "evidence_check_running"
+AUTHORITY_REASONS = (*MODEL_STOPS, "label_added_after_training", CHECK_RUNNING, DRIFT_HOLD, "unverifiable_inputs", REENTRY_REASON,
+                     "model_not_designated")
 
 # Match the partial indexes exactly, including when upgrading an existing ledger.
 _OPENED = """(json_extract(body,'$.fieldAssignment.stream') not in ('held','rejected')
@@ -148,7 +150,7 @@ def _restore_direct_counts(db):
 
 
 # Raise the name with every change of what is counted: the stored figures are then rebuilt once more.
-RECOUNT_REASON = "stored_evidence_recounted_line_rejects"
+RECOUNT_REASON = "stored_evidence_recounted_added_label"
 
 
 def _recount_stored_evidence(db):
@@ -196,7 +198,7 @@ def configuration(model, facts, state):
     if facts.get("prospectiveOnly") or ("missRateUpper95" not in facts and not facts.get("onlyGoodCalibration")):
         return None
     cutoff = facts.get("effectiveThreshold", facts.get("threshold"))
-    if cutoff is None or facts.get("reason") in NO_VALID_CUTOFF:
+    if cutoff is None or facts.get("reason") in UNSCORED:
         return None
     dense = bool(facts.get("dense"))
     unit = [model, cutoff, facts.get("normalLabel"), "spatial-v2" if dense else "prospective-v2"]
@@ -589,15 +591,18 @@ _READ = f"""json_object(
 
 def _assignments(db, where, args):
     for raw, _, _ in db.execute(f"select {_READ} where {where} order by at,id", args):
-        row = json.loads(raw)
-        saved = stored_values.record(row.pop("stored"))
-        row["storedUnreadable"] = bool(stored_values.marks(saved) or
-                                       saved.get("source") and (not stored_values.named(saved) or row["at"] is None))
-        if not complete(found := row["fieldAssignment"]):
-            row.update(fieldAssignment=feared(found), assignmentUnread=True)
-            if row["fieldAssignment"]["bundle"] is None:
-                row["fieldAssignment"]["bundle"] = f"unread:{row['decisionId']}"
-        yield row
+        yield _assignment(json.loads(raw))
+
+
+def _assignment(row):
+    saved = stored_values.record(row.pop("stored"))
+    row["storedUnreadable"] = bool(stored_values.marks(saved) or
+                                   saved.get("source") and (not stored_values.named(saved) or row["at"] is None))
+    if not complete(found := row["fieldAssignment"]):
+        row.update(fieldAssignment=feared(found), assignmentUnread=True)
+        if row["fieldAssignment"]["bundle"] is None:
+            row["fieldAssignment"]["bundle"] = f"unread:{row['decisionId']}"
+    return row
 
 
 def photo_score(result, spec):
@@ -692,6 +697,15 @@ def _matching_bundles(db, key, digest, group, scope, visual, approximate):
     return matches, full - matches.keys()
 
 
+def _present(db, gate):
+    """Only for new answers and the current display. Old passes and gate transitions use permission itself."""
+    from . import evidence_check
+    if not gate["reviewAllNormal"] and evidence_check.running(db):
+        return dict(gate, reviewAllNormal=True, reason=CHECK_RUNNING, verified=False, autoOkOverride=None,
+                    closedAgainReason=None, additionalZeroMissDefectsNeeded=None)
+    return gate
+
+
 def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, photo_score=None, approximate=None,
            received_at=None, rejected=False, audit=True, unproven=False):
     """Assign one scored photo to a review stream. ``rejected`` means the model rejected the photo by the same rule
@@ -730,6 +744,8 @@ def assign(db, config, digest, group, scope, visual, excluded, would_pass, *, ph
         stream = "held"
     if config.get("version") == 2:
         register(db, key, gate["verified"])
+    if would_pass:
+        gate = _present(db, gate)
     assigned_at = time.time()
     received_at = assigned_at if received_at is None else received_at
     # Inputs already in flight at the designation boundary can finish with a
@@ -765,8 +781,10 @@ def undrawn(project, config, state, would_pass, drift_held=False):
     config["driftHeld"] = drift_held or config["driftHeld"]
     with decision_records.connection(store.v2_dir(project)) as db:
         gate = permission(config, read(db, config["key"]))
+        if would_pass:
+            gate = _present(db, gate)
     return dict(stream="unsampled", suspended=gate["reviewAllNormal"], reason=gate["reason"], wouldPass=would_pass,
-                passAuthority=authority(gate))
+                passAuthority=authority(gate), config=config)
 
 
 def reject_sampled(key, digest, percent):
@@ -801,8 +819,11 @@ def route(model_verdict, assignment, *, held_good=False):
         elif stream == "held" and not suspended and assignment.get("newBundle") is False:
             # The project is open, but re-inspecting a held unit cannot change its draw.
             reason = "inherited_review"
+        elif assignment["wouldPass"]:
+            region = reason == "stored_evaluation_required" and (assignment.get("config") or {}).get("storedPassRegion")
+            reason = inspection_region.CHANGED_REASON if region else "pass_candidate_held"
         else:
-            reason = "pass_candidate_held" if assignment["wouldPass"] else None
+            reason = None
     update = dict(verdict="REVIEW", heldModelGood=bool(assignment["wouldPass"] and suspended))
     if reason or model_verdict != "REVIEW":
         update["reason"] = reason or "low_confidence"
@@ -1003,6 +1024,14 @@ def _model_passed(assignment):
     return assignment.get("automaticPass", True) or bool(assignment.get("passWithheld"))   # (the very first version did not say it)
 
 
+def hold_new_label(assignment, reason):
+    """The label arrived between the draw and the final check. Retain
+    the score and its rule, but never count this draw as favorable."""
+    if assignment and reason == "label_added_after_training":
+        assignment.update(suspended=True, passAuthority="held", reason=reason,
+                          config=dict(assignment["config"], baseReason=reason))
+
+
 def withheld(assignment, given):
     """The answer that went out, on the assignment: ``given``: it was the model's own pass. A pass the model gave
     (``assign``) and a later hold took back is noted, so that a defect a person finds in the part is a miss of that pass."""
@@ -1038,7 +1067,9 @@ def word(row):
                  or truth == "NG" and verdicts.capture_unproven(row))
     # The files of the model changed around this photo, and nothing proves that the ones it is named after judged it: no
     # evidence for them, and a miss all the same.
-    held = drift or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row))
+    added = "label_added_after_training"
+    held = (drift or a["config"].get("baseReason") == added or a.get("reason") == added
+            or bool(a.get("filesUnproven") or row.get("storedUnreadable") or stored_values.marks(row)))
     audit = a["stream"] == "audit"
     return dict(
         # A held-period reject no person confirmed neither counts nor waits. It still shows which photos are of one part.
@@ -1056,8 +1087,8 @@ def word(row):
             a.get("photoScore") is None or type(a.get("wouldPass")) is not bool)),
         approximate=bool(a.get("approximate", not a["group"])),
         passMiss=miss and (drift or a["stream"] != "held" and (audit or _model_passed(a))),
-        deadline=(a.get("auditDeadline") or a.get("assignedAt", 0) + 86400) if audit else None,
-        assigned=a.get("assignedAt", 0) if audit else None,
+        deadline=field_tally.instant(a.get("auditDeadline") or a.get("assignedAt", 0) + 86400) if audit else None,
+        assigned=field_tally.instant(a.get("assignedAt", 0)) if audit else None,
         changed=(row.get("secondCheckedAt") or changed_at(history) or None) if history else None)
 
 
@@ -1157,7 +1188,7 @@ def received_since(rows, since):
     # adding a view of an old part never supplies a new independent bundle.
     canonical = unified_bundles(rows)
     old = {canonical[row["fieldAssignment"]["bundle"]] for row in rows
-           if row["fieldAssignment"].get("receivedAt", row["fieldAssignment"].get("assignedAt", 0)) < since}
+           if field_tally._received(row) < since}
     return [row for row in rows if canonical[row["fieldAssignment"]["bundle"]] not in old]
 
 
@@ -1213,6 +1244,10 @@ def _totals(rows, since):
 
 def _count_again(db, key, since):
     """The same, and its parts are kept from here on (``field_tally``), unless they say something else."""
+    from . import evidence_check
+    if evidence_check.large(db):
+        rows = ((row, word(row)) for row in _records(db, key))
+        return field_tally.build(db, key, since, rows, stream=True)
     rows = list(_records(db, key))
     totals = _totals(rows, since)
     if field_tally.build(db, key, since, [(row, word(row)) for row in rows]) != totals:
@@ -1238,7 +1273,11 @@ def _count_one(db, key, since, identifier, reads=True):
 
     if not db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone():
         return _recount(db, key, since)
-    (row, said), = read_again([identifier])
+    current = read_again([identifier])
+    if not current:   # a removed record may still have a kept row
+        row, said = dict(decisionId=identifier), dict(seen=False)
+    else:
+        (row, said), = current
     if not reads:
         said = dict(said, seen=False)
     return field_tally.change(db, key, since, row, said, read_again) or _count_again(db, key, since)
@@ -1264,6 +1303,23 @@ def _behind(db, key, identifier="", missed=False):
                   set missed=max(missed,excluded.missed)""", (key, identifier, int(missed)))
 
 
+def recovered(db):
+    """set_aside writes directly, before save() or any of the indexes are available.
+
+    Capture the old membership before an inspection can replace the placeholder.
+    Look at unresolved entries even after an interrupted start.
+    """
+    for identifier, raw in db.execute("""select d.id,d.body from mes.damaged_decisions x
+            join mes.decisions d on d.id=x.id where x.restored is null and json_valid(d.body)"""):
+        item = json.loads(raw)
+        keys = {key for key, in db.execute("""select key from mes.field_tallies t where exists
+                (select 1 from mes.field_tally_rows r where r.rule=t.rule and r.id=?)""", (identifier,))}
+        if isinstance(item, dict):
+            keys.update(rules_of(db, item.get("fieldAssignment"), item.get("modelId")))
+        for key in keys:
+            _behind(db, key, identifier)
+
+
 def _since(db, key, fallback=None):
     config = db.execute("select config from mes.field_policy where key=?", (key,)).fetchone()
     return (json.loads(config[0]) if config else fallback or {}).get("reentryAt")
@@ -1277,8 +1333,8 @@ def recount_withdrawals(db, affected):
     can remove a favorable confirmation or make a previous miss unmeasurable.
     """
     if _together.get():
-        for key in affected:
-            _behind(db, key)
+        for key, fallback in affected.items():
+            _behind(db, key, ((fallback or {}).get("onlyRecord") or ("",))[0])
         return
     for key, fallback in affected.items():
         one = (fallback or {}).get("onlyRecord")
@@ -1320,25 +1376,55 @@ def recount_record(db, item):
     recount_withdrawals(db, only_record(db, item, rules_of(db, item.get("fieldAssignment"), item.get("modelId"))))
 
 
-def finish(db):
-    """The end of a start: every rule is counted from its records, once, and what is stored is compared with it. It is the
-    only full count of a rule that nothing is wrong with. What damaged a record while nothing ran wrote no count, and a
-    record that lost its assignment is one of a rule that does not know of it."""
-    keys = {key for key, in db.execute(f"""select distinct json_extract(body,'$.fieldAssignment.key') from mes.decisions
-        where json_extract(body,'$.fieldAssignment.key') is not null""") if _names_a_model(key)}
-    keys |= {key for key, in db.execute("select key from mes.field_summary") if _names_a_model(key)}
-    behind = {}
+def finish(db, *, verify=True):
+    """Finish the start's own writes before answering. Return the rules that still need a background check."""
+    from . import evidence_check
+    behind, rebuild = {}, set()
     for key, identifier, missed in db.execute("select key,id,missed from mes.field_behind"):
         if identifier:
             behind.setdefault(key, []).append((identifier, missed))
-    changed, before = set(), {key: read(db, key) for key in keys}
+        else:
+            rebuild.add(key)
+    keys = set(behind) | rebuild
+    if verify:
+        keys.update(evidence_check.keys(db))
+        db.execute("delete from mes.field_tally_delta")
+    # A change to one rule can stop another rule for the same model, also on
+    # an inspection-only retry that does not need a new proof.
+    prior = keys | {key for key, in db.execute("select key from mes.field_policy") if _names_a_model(key)}
+    before = {key: read(db, key) for key in prior}
+    current = db.execute("select 1 from mes.field_repairs where name='unit_receipts'").fetchone()
+    changed, check = set(), {}
     for key in sorted(keys):
         since = _since(db, key)
-        stored = db.execute("select body from mes.field_summary where key=?", (key,)).fetchone()
-        totals = _count_again(db, key, since)
-        if stored is None or json.loads(stored[0]) != totals:
-            _keep(db, key, totals)
-            changed.add(json.loads(key)[0])
+        kept = db.execute("select rule,sums from mes.field_tallies where key=?", (key,)).fetchone()
+        if not current or key in rebuild or not kept or not evidence_check.current(kept[1]):
+            totals = _count_again(db, key, since)
+        else:
+            if verify:
+                check[key] = kept[0]
+            if key not in behind:
+                continue
+            for identifier, _ in behind[key]:
+                totals = _count_one(db, key, since, identifier, evidence_check.belongs(db, key, identifier))
+        _save_count(db, key, totals, changed)
+    _tell(db, before, changed, behind)
+    db.execute("delete from mes.field_behind")
+    db.execute("insert or ignore into mes.field_repairs values('unit_receipts')")
+    if check and not evidence_check.large(db):
+        evidence_check.verify_here(db, check)
+        return {}
+    return check
+
+
+def _save_count(db, key, totals, changed):
+    stored = db.execute("select body from mes.field_summary where key=?", (key,)).fetchone()
+    if stored is None or json.loads(stored[0]) != totals:
+        _keep(db, key, totals)
+        changed.add(json.loads(key)[0])
+
+
+def _tell(db, before, changed, behind):
     _policies(db, changed)
     sampled = {}   # the last reject of each model that was drawn for a person, for the question of its automatic reject
     for key, written in behind.items():
@@ -1366,8 +1452,6 @@ def finish(db):
     from .calibration import refresh_safety
     for item in sampled.values():
         refresh_safety(db, item)
-    db.execute("delete from mes.field_behind")
-    db.execute("insert or ignore into mes.field_repairs values('unit_receipts')")
 
 
 recount_unsupported = finish   # (its name while it asked only the rules that hold a good without support)
@@ -1383,7 +1467,7 @@ def refresh(db, item, previous, *, reviewed_at=None):
     if _together.get():
         _behind(db, key, item["decisionId"], new_miss)
         for other in others:
-            _behind(db, other)
+            _behind(db, other, item["decisionId"])
         return
     from .calibration import refresh_safety
     refresh_safety(db, item)
@@ -1472,7 +1556,7 @@ def apply(project, model_id, state, facts):
                 db.execute("""update mes.field_summary set body=json_set(body,'$.waitingForReview',json(?))
                               where key=? and json_type(body,'$.waitingForReview') is null""",
                            (json.dumps(waiting), config["key"]))
-        gate = permission(config, field)
+        gate = _present(db, permission(config, field))
         if _deleted_review(db, model_id, config["key"], field, state):
             field["deletedReview"] = True
             if waiting := _deleted_second_checks(db, model_id, state):
@@ -1485,7 +1569,7 @@ def apply(project, model_id, state, facts):
         notice = db.execute("select body from mes.field_notices where key=? order by id desc limit 1",
                             (config["key"],)).fetchone()
     gate.update(registeredUnits=len(units), verifiedOpenedUnits=sum(units.values()))
-    if gate["reviewAllNormal"] and notice and gate["reason"] not in (*MODEL_STOPS, "unverifiable_inputs"):
+    if gate["reviewAllNormal"] and notice and gate["reason"] not in (*MODEL_STOPS, CHECK_RUNNING, "unverifiable_inputs"):
         kind = json.loads(notice[0])["type"]
         if kind != "field_gate_opened":
             gate["closedAgainReason"] = kind

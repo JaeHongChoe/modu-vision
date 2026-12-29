@@ -49,6 +49,20 @@ def look_line(api, base, decision_id):
     waited(api, base.rsplit("/", 1)[1], shown.line(decision_id))
 
 
+def settled_line(api, url, revision, verdict="OK", reason="부품을 다시 확인했습니다."):
+    """A manager settles a line record as the page sends it: as good, they have opened its photo, or state that they checked
+    the part itself where no photo can be shown. ``url``: the record, or its confirmation."""
+    url = url.removesuffix("/confirmation")
+    said = dict(revision=revision, verdict=verdict, reason=reason)
+    if verdict == "OK":
+        base, _, decision = url.rpartition("/line-decisions/")
+        look_line(api, base, decision)
+    answer = api.put(url + "/settlement", json=said)
+    if answer.status_code == 422 and answer.json()["code"] == "part_check_required":
+        answer = api.put(url + "/settlement", json=dict(said, partChecked=True))
+    return answer
+
+
 def keep_line_photo(project, decision_id, data):
     """The line record as the server stores one whose photo it keeps for a person."""
     import json

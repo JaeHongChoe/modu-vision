@@ -282,11 +282,16 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       {!sorting && <StoredEvidenceNotice project={project} />}
       {/* 변경 내역을 늦게 받아도 바로 위의 판정과 근거 보기 단추가 밀리지 않도록 합니다. */}
       {model && showHistory && !regionChanged && (
-        <TrainingHistoryNote model={model} history={history} />
+        <TrainingHistoryNote model={model} history={history} anomaly={project.task === 'anomaly'} />
       )}
       {!pinned && (
         <ThresholdPreviewCard
           project={project}
+          trainingRecord={
+            !!R.currentEvaluation ||
+            R.evaluationRequired?.status === 'inputs' ||
+            R.evaluationRequired?.status === 'files'
+          }
           testFacts={R.evaluationFacts?.split === 'test' ? R.evaluationFacts : undefined}
           decided={{
             missed: missedNow,

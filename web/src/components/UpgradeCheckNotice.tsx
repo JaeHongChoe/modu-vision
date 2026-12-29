@@ -48,10 +48,14 @@ function UpgradeCheck() {
   return (
     <div className="session-bars">
       <div className="session-bar" role="status">
-        <p>
-          <b>{M.title}</b>{' '}
-          {known ? (done < total ? M.progress(done, total) : M.finishing) : M.counting} {M.body}
-        </p>
+        {total === 0 ? (
+          <p>{M.starting}</p>
+        ) : (
+          <p>
+            <b>{M.title}</b>{' '}
+            {known ? (done < total ? M.progress(done, total) : M.finishing) : M.counting} {M.body}
+          </p>
+        )}
         {known && (
           <ProgressBar
             value={done / total}

@@ -299,6 +299,10 @@ export const assistantLocal = {
     copied: (processed: number, copied: number) =>
       '처리한 사진 ' + num(processed) + '장 중 ' + num(copied) + '장을 판정별 폴더로 복사했습니다.',
     empty: '처리한 사진이 없어 사본을 만들지 않았습니다.',
+    restoredHeld: (n: number) =>
+      '이 가운데 복원 뒤 사람이 다시 판정하지 않은 사진 ' +
+      num(n) +
+      '장은 합격이나 분류 결과 대신 재검 폴더에 넣었습니다.',
   },
   decision: {
     missing:

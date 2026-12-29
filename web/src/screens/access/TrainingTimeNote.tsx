@@ -22,7 +22,8 @@ export function TrainingTimeNote({ project }: { project: Project }) {
       {latest && (
         <span>
           {M.lastReview} · {formatStampSeconds(new Date(latest.evaluatedAt * 1000).toISOString())} ·{' '}
-          {M.testUse(latest.evaluated, latest.originalTotal)} · {summaryOf(latest)}
+          {M.testUse(latest.evaluated, latest.originalTotal)} ·{' '}
+          {summaryOf(latest, project.task === 'anomaly')}
           {latest.partial ? ` · ${M.partial}` : ''}
         </span>
       )}

@@ -47,5 +47,7 @@ def publish(site, folder=live.REVIEW, name=NAME):
 
 
 def drain():
-    """Wait until the new places of moved copies are on record."""
-    live._recorder.submit(lambda: None).result(timeout=10)
+    """Wait until the new places of moved copies are on record. Two threads write them: one after a move that was looked
+    at (``live_copies._recorder``), one in the order of the renames (``copy_records._writer``)."""
+    live._recorder.submit(lambda: None).result(timeout=30)
+    copy_records._writer.submit(lambda: None).result(timeout=30)

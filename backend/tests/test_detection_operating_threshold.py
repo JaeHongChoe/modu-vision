@@ -21,6 +21,8 @@ def test_saved_localization_uses_serving_boundary_and_refreshes_override(tmp_pat
     detector.project = {"project_dir": tmp_path, "models_dir": root.parent, "task": "detection"}
     detector.root = root
     detector.meta = {"classes": ["defect"], "confidence": .25}
+    (root / "detector.onnx").write_bytes(b"fixture")
+    (root / "model_meta.json").write_text(json.dumps(detector.meta))
     truth = [[0, 0, 3, 3, 0]]
     recipe = {"rows": [[str(photo), truth, "val", "example", "example"]]}
     (root / "getitune-input.json").write_text(json.dumps(recipe), encoding="utf-8")

@@ -41,6 +41,7 @@ HELD_REASONS = {
     "overdue_audit": "확인 기한을 넘긴 무작위 표본이 남아 있습니다.",
     "model_evidence_unavailable": "이 모델의 저장된 평가를 읽을 수 없습니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없습니다.",
+    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
     "stored_evaluation_required": "저장 평가의 자동 합격 기준을 충족하지 못했습니다.",
     "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
     "model_not_designated": "운영 모델이 아닙니다.",
@@ -541,14 +542,16 @@ def stored_line(criterion, *, counted=True):
     why = " ".join(text for text in (notice, answer.get("basis")) if text)
     if not facts:
         return why or "자동 합격 기준에 쓸 평가 기록이 없습니다."
-    need = f" · 기준: 최소 {minimum}장, 놓친 불량 0장" if minimum is not None else ""
+    # Where the photos show fewer parts, the parts have to reach the minimum (``evidence_units``).
+    least = f"최소 {minimum}장" if facts.get("units") is None else f"독립 불량 최소 {minimum}건"
+    need = f" · 기준: {least}, 놓친 불량 0장" if minimum is not None else ""
     if stored_values.marks(facts):
         return "저장 평가 수치 기록 없음 · " + stored_values.MESSAGE
     line = f"비교 불량 사진 {facts['defects']:,}장 중 놓친 불량 {facts['missed']:,}장"
     if facts.get("misclassifiedDefects") is not None:
         line = f"불량을 양품으로 오분류 {facts['misclassifiedDefects']:,}장 · " + line
         if minimum is not None:
-            need = f" · 기준: 최소 {minimum}장, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
+            need = f" · 기준: {least}, 불량을 양품으로 오분류 0장, 놓친 불량 0장"
     if facts.get("missedLocations") is not None:
         line += f" · 위치를 찾지 못한 불량 사진 {facts['missedLocations']:,}장"
     return line + need + (f" · {why}" if why else "")
@@ -580,7 +583,11 @@ def stored_bar(criterion):
         return Bar("저장 평가 불량", [], text="검증 사진으로 측정 · 근거 제외")
     if ((criterion or {}).get("certification") or {}).get("reason") == "other_criterion":
         return Bar("저장 평가 불량", [], text="기록 없음")
-    defects, missed = facts["defects"], facts["missed"]
+    defects, missed, units = facts["defects"], facts["missed"], facts.get("units")
+    if units is not None:
+        # Parts reach the minimum, and a missed photo is not divided among them: the sentence names it.
+        return Bar("저장 평가 불량", [("막은 불량", 0 if missed else units, "pass")], mark=100.0, scale=minimum,
+                   text=f"독립 불량 {units:,} / {minimum:,}건" + (f" · 놓친 사진 {missed:,}장" if missed else ""))
     return Bar("저장 평가 불량", [("놓친 불량", missed, "miss"), ("막은 불량", max(0, defects - missed), "pass")],
                text=f"{defects:,} / {minimum:,}장" + (f" · 놓침 {missed:,}" if missed else ""),
                mark=100.0, scale=minimum)
@@ -954,7 +961,7 @@ def model_cover(*, project, model_id, entry, result, rows, policy, policy_known,
     elif facts:
         missed_value = f"{facts['missed']:,}장"
         missed_note = (f"{SPLIT_NAMES.get(facts.get('split'), '평가')} 불량 사진 {facts['defects']:,}장 중 · "
-                       + ("저장 평가 기준 · 보류 전" if "savedThreshold" in policy or "savedNormalLabel" in policy
+                       + ("저장 평가 기준 · 보류 전" if "savedNormalLabel" in policy
                           else "자동 합격 보류 전 판정"))
         missed_tone = "fail" if facts["missed"] else "pass"
     else:

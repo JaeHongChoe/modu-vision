@@ -1,7 +1,7 @@
 """The count of one rule's evidence, kept by its parts, so that one decision changes it by what it changes (R117).
 
 ``field_evidence.summarize`` says what the count is: a pure function of all the records of a rule. It stays the one
-definition, and every start compares with it. What is kept here gives the same numbers after one record changed without
+definition. A start verifies the individual inputs and each step of the count. What is kept here gives the same numbers after one record changed without
 reading the others again:
 
 - ``field_tally_rows``: what the count reads of one record.
@@ -31,7 +31,7 @@ def schema(db):
     kept = {name for _, name, *_ in db.execute("pragma mes.table_info(field_tally_rows)")}
     # A partial restore can leave the sums but lose the members or the names.
     tables = {row[0] for row in db.execute("select name from mes.sqlite_master where type='table'")}
-    incomplete = "field_tallies" in tables and not set(TABLES) <= tables
+    incomplete = bool(set(TABLES) & tables) and not set(TABLES) <= tables
     if not incomplete and kept >= set(FACTS[:-1]) and "received" not in kept:
         db.execute("alter table mes.field_tally_rows add column received")
     elif incomplete or kept and not kept >= set(FACTS):   # of a version that read less of a record: every rule is counted anew (``change``)
@@ -54,6 +54,7 @@ def schema(db):
     db.execute("""create table if not exists mes.field_tally_names(rule integer not null, space integer not null,
         name blob not null, unit integer not null, primary key(rule, space, name)) without rowid""")
     db.execute("create index if not exists mes.field_tally_named on field_tally_names(space, unit)")
+    db.execute("create table if not exists mes.field_tally_delta(rule integer, unit integer, sums text, sign integer)")
     db.execute("create table if not exists mes.field_tally_cohorts(unit integer primary key, rule integer not null, old integer not null)")
 
 
@@ -79,6 +80,7 @@ def _place(row):
 
 def drop(db, key):
     if found := db.execute("select rule from mes.field_tallies where key=?", (key,)).fetchone():
+        _delta(db, found[0], 0, "{}", 0)   # the rule number can be reused by the replacement
         for table in TABLES:
             db.execute(f"delete from mes.{table} where rule=?", found)
 
@@ -130,11 +132,21 @@ def confirmed_parts(db, key, since, received=0):
     return count, first
 
 
-def build(db, key, since, rows):
+def build(db, key, since, rows, *, stream=False):
     """Keep the parts of ``rows``, all the records of the rule in their order."""
     drop(db, key)
     rule = db.execute("insert into mes.field_tallies(key,since,sums) values(?,?,'{}')", (key, since)).lastrowid
-    _load(db, rule, rows)
+    if stream:
+        # On an upgrade, link the records on disk. No list of all assignments or all units.
+        for row, word in rows:
+            if word["seen"]:
+                names = _names(row)
+                unit, gone = _unit_of(db, rule, 1, names)
+                for other in gone:
+                    db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
+                _put(db, rule, row, word, unit, names)
+    else:
+        _load(db, rule, rows)
     sums = dict.fromkeys(ADDED, 0) | {"receipts": True}
     for unit in _measured(db, "rule=?", (rule,)):
         _add(sums, _store(db, rule, unit), 1)
@@ -142,9 +154,16 @@ def build(db, key, since, rows):
     return _totals(db, rule, sums, since)
 
 
+def instant(value):
+    """Use the same SQLite-representable time for the definition and its stored parts."""
+    if type(value) is int and not -(2**63) <= value < 2**63:
+        return float(max(-1e300, min(1e300, value)))
+    return value
+
+
 def _received(row):
     a = row["fieldAssignment"]
-    return a.get("receivedAt", a.get("assignedAt", 0))
+    return instant(a.get("receivedAt", a.get("assignedAt", 0)))
 
 
 def _next(db, space):
@@ -189,11 +208,18 @@ def _measured(db, where, args):
             max(stream=1), max(stream=1 and good), max(stream=1 and defect), max(stream=1 and missed), max(stream=1 and pending),
             max(stream>0), max(pending), max(stream>0 and defect), max(missed), max(good), max(defect),
             min(deadline), max(assigned), max(barred), max(heldMiss)
-        from mes.field_tally_rows where {where} and counted=1 group by unit""", args).fetchall()
+        from mes.field_tally_rows where {where} and counted=1 group by unit""", args)
 
 
 def _store(db, rule, measured):
     """Write one unit. Returns what it adds to the sums (the rules of ``field_evidence.summarize``)."""
+    values, sums = _values(db, rule, measured)
+    db.execute("insert or replace into mes.field_tally_units values(?,?,?,?,?,?,?,?,?,?,?,?,?)", values)
+    _delta(db, rule, measured[0], values[-1], 1)
+    return sums
+
+
+def _values(db, rule, measured):
     (unit, place, excluded, approximate, drift_miss, pass_miss, second, changed, unsampled, u_good, u_defect, u_missed,
      audit, a_good, a_defect, a_missed, a_pending, sampled, waits, s_defect, any_missed, any_good, any_defect,
      deadline, assigned, barred, held_miss) = measured
@@ -213,10 +239,8 @@ def _store(db, rule, measured):
                     auditPending=a_pending, auditCaught=eligible, auditGood=int(a_good and not a_defect and not barred))
     # Include even an unconfirmed reject or a withdrawn assignment: it still links these photos.
     first_seen, = db.execute("select min(received) from mes.field_tally_rows where unit=?", (unit,)).fetchone()
-    db.execute("insert or replace into mes.field_tally_units values(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
-        unit, rule, place, waits, caught, eligible, whole, sums["missed"], deadline if a_pending else None,
-        assigned if a_pending else None, changed, first_seen, json.dumps(sums)))
-    return sums
+    return (unit, rule, place, waits, caught, eligible, whole, sums["missed"], deadline if a_pending else None,
+        assigned if a_pending else None, changed, first_seen, json.dumps(sums)), sums
 
 
 def _add(sums, unit, sign):
@@ -259,10 +283,20 @@ def _totals(db, rule, sums, since):
 
 def _waiting(db, unit):
     """The first photo of a unit that waits for a person."""
-    second, run, row, identifier = db.execute("""select r.second,json_extract(d.body,'$.runId'),json_extract(d.body,'$.rowId'),d.id
+    found = db.execute("""select r.second,json_extract(d.body,'$.runId'),json_extract(d.body,'$.rowId'),d.id
         from mes.field_tally_rows r join mes.decisions d on d.id=r.id
         where r.unit=? and r.counted=1 and r.pending=1 order by r.place limit 1""", (unit,)).fetchone()
+    if not found:  # another unit may still await repair at startup
+        return None
+    second, run, row, identifier = found
     return dict(runId=run, rowId=row, decisionId=identifier, **({"secondCheck": True} if second else {}))
+
+
+def _put(db, rule, row, word, unit, names):
+    identifier = row["decisionId"]
+    facts = _facts(row, word)
+    db.execute(f"insert or replace into mes.field_tally_rows values({','.join('?' * (5 + len(FACTS)))})", (
+        rule, identifier, _place(row), unit, b"".join(names), *(facts[name] for name in FACTS)))
 
 
 def change(db, key, since, row, word, fetch):
@@ -272,7 +306,7 @@ def change(db, key, since, row, word, fetch):
     if found is None or not (sums := json.loads(found[2])).get("receipts"):
         return None
     rule, identifier = found[0], row["decisionId"]
-    names, units = _names(row), set()
+    names, units = _names(row) if word["seen"] else (), set()
     kept = db.execute("select unit,names from mes.field_tally_rows where rule=? and id=?", (rule, identifier)).fetchone()
     if kept and (not word["seen"] or kept[1] != b"".join(names)):
         # It holds its unit together no longer: the others of that unit are put together again.
@@ -291,9 +325,7 @@ def change(db, key, since, row, word, fetch):
                 _forget(db, sums, other)
                 db.execute("update mes.field_tally_rows set unit=? where unit=?", (unit, other))
             units -= gone
-        facts = _facts(row, word)
-        db.execute(f"insert or replace into mes.field_tally_rows values({','.join('?' * (5 + len(FACTS)))})", (
-            rule, identifier, _place(row), unit, b"".join(names), *(facts[name] for name in FACTS)))
+        _put(db, rule, row, word, unit, names)
         units.add(unit)
     for unit in units:
         _forget(db, sums, unit)
@@ -303,8 +335,19 @@ def change(db, key, since, row, word, fetch):
     return _totals(db, rule, sums, since)
 
 
+# While a reader sums the units in slices, changes to units it already read have to travel with
+# the writer's commit (or roll back with it). No work is recorded outside that short phase.
+summing = {}
+
+
+def _delta(db, rule, unit, raw, sign):
+    if summing and any(path in summing for _, name, path in db.execute("pragma database_list") if name == "mes"):
+        db.execute("insert into mes.field_tally_delta values(?,?,?,?)", (rule, unit, raw, sign))
+
+
 def _forget(db, sums, unit):
-    if said := db.execute("select sums from mes.field_tally_units where unit=?", (unit,)).fetchone():
+    if said := db.execute("select sums,rule from mes.field_tally_units where unit=?", (unit,)).fetchone():
+        _delta(db, said[1], unit, said[0], -1)
         _add(sums, json.loads(said[0]), -1)
         db.execute("delete from mes.field_tally_units where unit=?", (unit,))
 
@@ -312,8 +355,9 @@ def _forget(db, sums, unit):
 def _unit_of(db, rule, space, names):
     """The unit that has these names from now on, and those that became part of it: the one with the most names stays."""
     marks = ",".join("?" * len(names))
+    # ``+unit``: grouped by the bare column SQLite walks the names of ALL units (``field_tally_named``) for every record.
     found = [unit for unit, in db.execute(f"""select unit from mes.field_tally_names where rule=? and space=? and name in ({marks})
-                                              group by unit""", (rule, space, *names))]
+                                              group by +unit""", (rule, space, *names))]
     if len(found) > 1:
         found.sort(key=lambda unit: -db.execute("select count(*) from mes.field_tally_names where space=? and unit=?",
                                                 (space, unit)).fetchone()[0])

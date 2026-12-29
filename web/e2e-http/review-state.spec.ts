@@ -482,11 +482,7 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
     Number(/(\d+)장/.exec(await page.locator('.review-remaining').innerText())?.[1] ?? 0);
   const start = await remaining();
 
-  const position = review
-    .getByRole('group', { name: '사진 넘기기' })
-    .locator('.muted[aria-live="polite"]');
-  const firstPosition = await position.innerText();
-  expect(firstPosition).toMatch(/^\d+ \/ 220$/);
+  await expect(review.getByRole('group', { name: '사진 넘기기' })).not.toContainText(/\d+ \/ \d+/);
   const base = `/api/v2/projects/${id}/inspections/${run}`;
   const seen = { decisions: 0, summaries: 0, pages: 0, changes: 0 };
   page.on('request', (r) => {
@@ -564,8 +560,8 @@ test('재검 100장이 넘는 검사에서 키보드로 빠르게 확정해도 �
       release();
     }
     await (await late).finished();
-    // 두 건 모두 반영되면 지나온 처리 불가 사진 뒤에서 첫 재검 자리가 유지된다.
-    await expect(position).toHaveText(firstPosition);
+    // 두 건 모두 반영되면 남은 사진도 두 장 줄어 있다.
+    await expect.poll(remaining).toBe(start - presses - 2);
     await expect(recorded).toContainText(`${second} · 불합격으로 확정`);
     const removed = page.waitForRequest(
       (r) => r.method() === 'DELETE' && new URL(r.url()).pathname.endsWith('/decision'),

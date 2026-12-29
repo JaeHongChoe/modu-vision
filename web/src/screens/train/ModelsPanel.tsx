@@ -1,3 +1,4 @@
+import { UnseenComparison } from './UnseenComparison';
 import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
@@ -87,7 +88,7 @@ export function ModelsPanel({
     pendingNumbers: string[];
     used: boolean;
   } | null>(null);
-  const field = useApi().field;
+  const { field, unseen: unseenApi } = useApi();
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
   // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
@@ -253,6 +254,26 @@ export function ModelsPanel({
       !project.access || project.access.canDesignate ? () => requestDesignation(m) : undefined,
   });
 
+  if (
+    unseenApi &&
+    picked.length < 2 &&
+    (project.task === 'goodbad' || project.task === 'anomaly')
+  ) {
+    // 학습 입력 기록이 없는 모델은 무엇을 학습했는지 알 수 없어 서버가 이 비교도 하지 않는다.
+    const known = items.filter((m) => usableModel(m) && !isLegacyModel(m));
+    const first = known.find((m) => m.id === picked[0]);
+    if (known.length >= 2 && (first || !picked.length))
+      hint = !first
+        ? '비교 묶음이 달라도 두 모델을 선택하면 학습하지 않은 사진을 확인할 수 있습니다.'
+        : first.splitDigest?.trim()
+          ? '다른 묶음에서 하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.'
+          : '하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.';
+  }
+  const unseen =
+    picked.length === 2 &&
+    (!canCompare ||
+      (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
+    !!unseenApi;
   const comparison = (
     <>
       {multiple && (
@@ -286,7 +307,7 @@ export function ModelsPanel({
               </Button>
             </>
           )}
-          {hint && <span className="small muted">{hint}</span>}
+          {hint && !unseen && <span className="small muted">{hint}</span>}
           {fixedPhotos && (
             <span className="small muted" data-testid="compare-fixed-photos">
               <Link to={operatePath(project.id, 'model/field') + '#compare'}>
@@ -297,6 +318,7 @@ export function ModelsPanel({
           )}
         </div>
       )}
+      {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
         <p ref={focusFeedback} tabIndex={-1} role="status" className="small muted compare-feedback">
           {compare.stage === 'waiting'
@@ -306,7 +328,7 @@ export function ModelsPanel({
               : stageText(null, M.compareSlow)}
         </p>
       )}
-      {compare.isError && (
+      {compare.isError && !unseen && (
         <p ref={focusFeedback} tabIndex={-1} role="alert" className="form-error compare-feedback">
           {compare.error instanceof ApiError ? compare.error.message : M.compareFailed}
         </p>
@@ -606,6 +628,16 @@ function Metrics({ item }: { item: ModelListItem }) {
   if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
     return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
   if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
+  const uses = !!item.testPhotoUses?.length && (
+    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
+  );
+  if (item.currentEvaluation)
+    return (
+      <>
+        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
+        {uses}
+      </>
+    );
   const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
@@ -623,9 +655,7 @@ function Metrics({ item }: { item: ModelListItem }) {
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {!!item.testPhotoUses?.length && (
-        <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-      )}
+      {uses}
       {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
@@ -935,7 +965,12 @@ function Recorded({
           ? M.splitCounts(item.splitCounts.train, item.splitCounts.val, item.splitCounts.test)
           : M.splitCountsUnknown}
       </p>
-      <ModelRecord projectId={projectId} model={item} compact />
+      <ModelRecord
+        projectId={projectId}
+        model={item}
+        compact
+        anomaly={project?.task === 'anomaly'}
+      />
       {usableModel(item) && (
         <ModelTimingDetails project={project ?? { id: projectId }} modelId={item.id} />
       )}

@@ -114,7 +114,7 @@ def training_basis(project, model_id, applied, gate):
     reason = config["baseReason"] if config else gate.get("reason")
     if reason not in (None, "miss_bound_exceeded", "independent_defect_missed", "normal_label_changed",
                       *field_evidence.MODEL_STOPS, field_evidence.REENTRY_REASON, field_evidence.DRIFT_HOLD,
-                      "stored_evaluation_required", "model_not_designated"):
+                      field_evidence.CHECK_RUNNING, "stored_evaluation_required", "model_not_designated"):
         return reason
     if config and config.get("inputsKnown") is False:
         return "unverifiable_inputs"
@@ -149,7 +149,9 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
     if certified.get("reason") in ("validation_only", "other_criterion", "no_evaluation"):
         facts = None
     compared = (facts or {}).get("defects") or 0
-    rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo"))
+    units = (facts or {}).get("units")
+    rows.append(count("stored_defects", designation.minimum_defects(state), facts["defects"] if facts else None, "photo")
+                if units is None else count("stored_defects", designation.minimum_defects(state), units, "part"))
     # No defect photo was compared: zero misses would be a claim nobody measured.
     rows.append(count("stored_missed", 0, facts.get("missed") if compared else None, "photo", limit=True))
     for key, name in (("stored_misclassified", "misclassifiedDefects"), ("stored_locations", "missedLocations")):
@@ -173,7 +175,7 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
             row.update(state="waiting", reason="earlier_review")
         rows.append(row)
         reason = gate.get("reason")
-        rows.append(fact("field_stop", reason if reason in field_evidence.MODEL_STOPS else None,
+        rows.append(fact("field_stop", reason if reason in (*field_evidence.MODEL_STOPS, field_evidence.CHECK_RUNNING) else None,
                          blocked=reason == "unmeasured_pass_miss"))
         fresh = gate.get("reentryEvidence")
         if fresh:

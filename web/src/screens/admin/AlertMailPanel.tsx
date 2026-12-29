@@ -42,7 +42,8 @@ export function AlertMail({ projectId, projectName }: { projectId: string; proje
     failed: number;
     queueRevision?: string;
   } | null>(null);
-  const changed = stale && !save.isPending;
+  const saving = save.isPending && !save.isError;
+  const changed = stale && !saving;
   const blocked = state.isError || changed || save.isPending || test.isPending;
   const keepDraft = canKeepDraft(state.error);
   const usable = Boolean(current?.server.configured);
@@ -198,7 +199,7 @@ export function AlertMail({ projectId, projectName }: { projectId: string; proje
                 split(text ?? '').length > 20
               }
             >
-              {save.isPending ? M.saving : M.save}
+              {saving ? M.saving : M.save}
             </Button>
             <Button size="sm" disabled={blocked || !current.enabled} onClick={() => review([])}>
               {M.off}

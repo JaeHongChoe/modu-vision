@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.api.v2 import designation, evaluation_jobs, home_summary, listed_use, store
+from backend.api.v2 import designation, evaluation_jobs, home_summary, listed_use, model_binding, model_manifests, store
 from backend.tests.test_api_v2 import create, imported, server, train  # noqa: F401
 
 
@@ -14,6 +14,7 @@ from backend.tests.test_api_v2 import create, imported, server, train  # noqa: F
     ("unknown", "start_inspection"), ("recent", "review_model"), ("choice", "review_model"),
     ("compared", "start_inspection"), ("designated", "start_inspection"),
     ("field", "start_inspection"), ("older", "start_inspection"), ("trial", "review_model"),
+    ("other_photos", "review_model"), ("evaluated_again", "start_inspection"),
 ])
 def test_next_model(case, expected, monkeypatch, tmp_path):
     project = dict(task="classification", models_dir=tmp_path)
@@ -28,6 +29,9 @@ def test_next_model(case, expected, monkeypatch, tmp_path):
     monkeypatch.setattr(home_summary.model_description, "unreadable", lambda *a: False)
     monkeypatch.setattr(home_summary, "should_retrain", lambda *a, **kw: case == "retrain")
     monkeypatch.setattr(store, "job_entry", lambda *a: store.JobRow())
+    # Whether the stored evaluation speaks for the photos and labels of today has tests of its own.
+    monkeypatch.setattr(model_manifests, "inputs_changed", lambda *a: case in ("other_photos", "evaluated_again"))
+    monkeypatch.setattr(model_binding, "current_evaluation", lambda *a: dict(id="e") if case == "evaluated_again" else None)
     version, now = 1, 100
     monkeypatch.setattr(listed_use, "monotonic", lambda: now)
     monkeypatch.setattr(listed_use, "_version", lambda *a: ("snapshot", version))
@@ -39,7 +43,7 @@ def test_next_model(case, expected, monkeypatch, tmp_path):
         now += 61
     if case == "changed":
         version += 1
-    newest = "a" if case in ("unknown", "unusable", "retrain", "aged", "changed") else "b"
+    newest = "a" if case in ("unknown", "unusable", "retrain", "aged", "changed", "other_photos", "evaluated_again") else "b"
     if case == "trial":
         assert home_summary.model_action(project, state, "b", None, newest, "a") == expected
     else:
@@ -71,7 +75,8 @@ def test_home_keeps_a_result_link_but_only_resumes_unfinished_inspections(server
     project = _project(app, pid)
     (home_summary.inspection.home(project) / "run").mkdir(parents=True)
     monkeypatch.setattr(store, "run_file", lambda root: True)
-    monkeypatch.setattr(home_summary.routes, "_latest_model", lambda *a, **kw: "a")
+    with store.transaction(project) as state:
+        store.add_job(state, "a", "training", last_state="done")
     monkeypatch.setattr(home_summary, "model_action", lambda *a: "start_inspection")
     for status in ("accepted", "running", "paused", "stopping", "failed", "needs_review", "completed", "aborted"):
         monkeypatch.setattr(home_summary.inspection, "status", lambda *a, **kw: dict(

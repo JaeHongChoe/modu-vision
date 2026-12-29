@@ -47,6 +47,14 @@ def pixel_digest(image):
     return hashlib.blake2b(f"{rgb.size[0]}x{rgb.size[1]}".encode() + rgb.tobytes(), digest_size=20).hexdigest()
 
 
+def picture(state, photo, digest=None):
+    """The pixels the model sees. Earlier rows keep their original hash for the input record."""
+    upright = state and state.get(UPRIGHT)
+    if upright and (hashes := upright.get("hashes")):
+        return hashes.get(digest or photo.get("sha256")) or photo.get("pixelSha256")
+    return photo.get("pixelSha256")
+
+
 def same_pictures(state):
     """[[photo id, ...]] in the order photos were added: photos with equal file bytes or equal pixels (either one is
     enough, so a photo without a pixel hash is still matched by its bytes). Only groups of two or more are listed."""
@@ -59,12 +67,9 @@ def same_pictures(state):
             pid = parent[pid]
         return pid
 
-    seen, upright = {}, (state.get(UPRIGHT) or {}).get("hashes") or {}
+    seen = {}
     for pid, photo in ordered:
-        for kind in ("sha256", "pixelSha256"):
-            digest = photo.get(kind)
-            if kind == "pixelSha256":
-                digest = upright.get(photo.get("sha256")) or digest
+        for kind, digest in (("file", photo.get("sha256")), ("pixels", picture(state, photo))):
             if digest:
                 other = seen.setdefault((kind, digest), pid)
                 if other != pid:
@@ -157,10 +162,20 @@ def fill_pixel_hashes(project, stop=None):
                     if photo and photo.get("sha256") == digest and not photo.get("pixelSha256"):
                         photo["pixelSha256"] = pixel
                         filled += 1
+                if project["task"] == "anomaly":
+                    current["partitionsPending"] = True
         if stop is not None and stop.is_set():
             break
     if not checked:
         filled += _add_upright_hashes(project, stored, stop)
+    elif not filled and project["task"] == "anomaly" and state[UPRIGHT].get("hashes"):
+        # Projects checked by an earlier release still have the old part index.
+        from . import photo_pages, splits
+        with photo_pages.connection(project) as db:
+            parts = dict(db.execute("SELECT id,gid FROM parts"))
+        if any(len({parts.get(pid) for pid in ids}) > 1 for ids in splits.part_groups(state["photos"], state)):
+            with store.transaction(project) as current:
+                current["partitionsPending"] = True
     return filled
 
 
@@ -192,6 +207,8 @@ def _add_upright_hashes(project, stored, stop):
         with store.transaction(project) as current:
             kept = current.setdefault(UPRIGHT, dict(hashes={}, checked=False))
             kept["hashes"].update(found)
+            if found and project["task"] == "anomaly":
+                current["partitionsPending"] = True
             kept["checked"] = complete
     return len(found)
 

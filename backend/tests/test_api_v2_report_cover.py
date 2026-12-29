@@ -1,4 +1,5 @@
 """The report's signed first page: summary, two charts, automatic-pass basis, signature block, A4 print layout."""
+import hashlib
 import io
 import json
 from datetime import datetime, timezone
@@ -726,39 +727,57 @@ def test_original_geometry_with_corrected_labels_leads_with_the_reassessment(nam
 def test_current_photo_edits_and_original_scores_remain_distinct_in_model_exports(named, monkeypatch, tmp_path):
     import csv
     from datetime import datetime, timezone
-    from backend.api.v2 import model_manifests, photo_pages, report_files, report_tables as tables
+    from backend.api.v2 import model_manifests, report_files, report_tables as tables
+    from backend.tests.evaluation_record import project_with_model, with_compared_inputs
 
+    project = dict(project_with_model(tmp_path / "project", "m1", "classification"), name=PROJECT["name"])
+    photo = dict(file="a.png", name="a.png", label="양품", split="test", width=64, height=64, added_at=1000., revision=1,
+                 sha256=hashlib.sha256(png()).hexdigest())
+    store.photo_path(project, photo).parent.mkdir(parents=True, exist_ok=True)
+    store.photo_path(project, photo).write_bytes(png())
+    with store.transaction(project) as state:
+        state["photos"]["p"] = photo
+        state["jobs"]["m1"]["manifestDigest"] = digest = model_manifests.freeze(project, state, {})
+    with_compared_inputs(project, "m1")
     rows = [dict(name="a.png", truth="양품", defective=False, verdict="REVIEW", verdictAtThreshold="OK")]
     result = dict(split="test", total=1, stale=False, evaluationFacts=dict(split="test", total=1, defects=1, missed=0))
-    entry = dict(manifestDigest="training")
+    entry = dict(manifestDigest=digest)
     policy = dict(regionEvaluation=dict(evaluated=1, originalTotal=1, missed=1),
                   regionHold="inspection_region_missed", automaticPassSuspended=True)
-    project = dict(PROJECT, project_dir=str(tmp_path))
     monkeypatch.setattr(tables, "model_rows", lambda *a: (result, {}, entry, policy, rows, True))
     monkeypatch.setattr(tables, "report_person", lambda _: lambda actor: actor)
     monkeypatch.setattr(tables, "display_zone", lambda _: timezone.utc)
     monkeypatch.setattr(tables, "model_reference", display_names.model_reference)
-    monkeypatch.setattr(tables.store, "metadata", lambda _: ({}, None))
-    monkeypatch.setattr(model_manifests, "read", lambda *_: {"state": {"photos": {"p": {"label": "양품"}}}})
-    from contextlib import nullcontext
-    monkeypatch.setattr(photo_pages, "connection", lambda _: nullcontext(None))
 
-    for label, changes in (("양품", "없음"), ("불량", "있음")):
-        monkeypatch.setattr(photo_pages, "records", lambda *a: {"p": {"label": label}})
+    def exported():
         report = tables.make_model(None, project, "m1", datetime.now(timezone.utc))
-        info = dict(report[0].rows)
-        assert info["데이터 변경"] == changes
-        assert info["판정 집계 범위"] == "학습 당시 이름표"
-        assert info["재평가 · 놓친 불량"] == 1
-        assert "위치 수" not in " ".join(report[-1].columns)
-        assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
-        assert report[-1].columns[1] == "학습 당시 정답"
         csv_path = tmp_path / "evaluation.csv"
         report_files.write_evaluation_csv(csv_path, report)
         with csv_path.open(encoding="utf-8-sig") as stream:
             record, = csv.DictReader(stream)
-        assert record["판정 집계 범위"] == "학습 당시 이름표"
-        assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+        return report, dict(report[0].rows), record
+
+    report, info, record = exported()
+    assert info["데이터 변경"] == "없음"
+    assert info["판정 집계 범위"] == "학습 당시 이름표"
+    assert info["재평가 · 놓친 불량"] == 1
+    assert "위치 수" not in " ".join(report[-1].columns)
+    assert len(report[-1].columns) == len(report[-1].rows[0]) == 5
+    assert report[-1].columns[1] == "학습 당시 정답"
+    assert record["판정 집계 범위"] == "학습 당시 이름표"
+    assert record["놓친 불량"] == "0" and record["재평가 · 놓친 불량"] == "1"
+    assert "다시 평가 필요" not in record
+
+    with store.transaction(project) as state:
+        state["photos"]["p"].update(label="불량", revision=2)
+    report, info, record = exported()
+    reason = "평가한 뒤 사진 1장의 이름표가 바뀌었습니다."
+    assert info["데이터 변경"] == "있음" and info["다시 평가 필요"].startswith(reason)
+    assert info["놓친 불량"] == info["과검출"] == info["재검"] == "다시 평가 필요"
+    assert record["놓친 불량"] == "다시 평가 필요" and record["다시 평가 필요"] == info["다시 평가 필요"]
+    assert report[-1].name == "이전 평가 기록 · 현재 검사 성능 아님"   # The original scores, with their date.
+    then = dict(report[-1].rows)
+    assert (then["평가 사진"], then["불량 사진"], then["놓친 불량"], then["사용 제한"]) == (1, 1, 0, reason)
 
 
 def test_held_passes_opposing_passes_and_trial_signature():

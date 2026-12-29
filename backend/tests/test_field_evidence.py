@@ -100,6 +100,7 @@ def test_a_deleted_legacy_run_preserves_blocked_counts_but_never_suggests_reopen
 
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     project = {"task": "detection", "project_dir": str(tmp_path)}
+    monkeypatch.setattr(store, "job_entry", lambda _, model: dict(id=model, kind="training"))
     facts = dict(independentDefects=12, independentMisses=0, missRateUpper95=None, threshold=.8,
                  reason="miss_bound_exceeded")
     state = {"archivedInspections": {"run": {"at": "old"}}}
@@ -615,11 +616,11 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
     folder = tmp_path / "m"
     folder.mkdir()
     metadata = folder / "model_meta.json"
-    metadata.write_text(json.dumps(dict(recipe="yolox_tiny", pretrained=True, initialWeightsSha256=YOLOX_TINY_SHA256)), encoding="utf-8")
+    metadata.write_text(json.dumps(dict(classes=["defect"], recipe="yolox_tiny", pretrained=True, initialWeightsSha256=YOLOX_TINY_SHA256)), encoding="utf-8")
     # The gate takes the evaluation now, not the counts alone: it asks of it whether the model may inspect (R289).
     good = dict(perClass={"defect": {"found": 90, "missed": 10}})
     monkeypatch.setattr(evidence, "excluded_inputs", lambda *args: (set(), set(), True))
-    initial = localization_gate.policy(project, "m", {}, good)
+    initial = localization_gate.policy(project, "m", {"photoLabels": []}, good)
     assert initial["reviewAllNormal"] and initial["independentDefects"] == 0
     cfg = initial["fieldConfig"]
     assert cfg["dense"]
@@ -628,21 +629,21 @@ def test_dense_pass_uses_prospective_confirmations_and_localization(tmp_path, fi
             confirm(db, inspect(db, evidence.configuration("m", dict(
                 threshold=.6, missRateUpper95=None, independentDefects=0,
                 independentMisses=0, reason="miss_bound_exceeded"), {}), f"{i:03}", group=f"group-{i}"), "NG")
-    assert localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": []}, good)["reviewAllNormal"]
     with ledger.connection(field_dir) as db:
         seed_catches(db, cfg, 97)
-    assert not localization_gate.policy(project, "m", {}, good)["reviewAllNormal"]
-    assert localization_gate.policy(project, "m", {"review_threshold": .8}, good)["reviewAllNormal"]
-    bad = localization_gate.policy(project, "m", {}, dict(perClass={"defect": {"found": 1, "missed": 9}}))
+    assert not localization_gate.policy(project, "m", {"photoLabels": []}, good)["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": [], "review_threshold": .8}, good)["reviewAllNormal"]
+    bad = localization_gate.policy(project, "m", {"photoLabels": []}, dict(perClass={"defect": {"found": 1, "missed": 9}}))
     assert bad["reviewAllNormal"] and bad["reason"] == "insufficient_localization"
-    metadata.write_text(json.dumps(dict(recipe="yolox_tiny", pretrained=False)), encoding="utf-8")
-    scratch = localization_gate.policy(project, "m", {}, good)
+    metadata.write_text(json.dumps(dict(classes=["defect"], recipe="yolox_tiny", pretrained=False)), encoding="utf-8")
+    scratch = localization_gate.policy(project, "m", {"photoLabels": []}, good)
     assert scratch["reviewAllNormal"] and scratch["reason"] == "scratch_initialization"
     record = dict(enabled=True, reason="scratch_initialization", threshold=.6, modelId="m",
                   independentDefects=59, independentMisses=0, missRateTarget=.05)
     # A manager release cannot invent a miss bound the model never recorded.
-    assert localization_gate.policy(project, "m", {"autoOkOverride":record}, good)["reviewAllNormal"]
-    assert localization_gate.policy(project, "m", {"autoOkOverride":record}, {})["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": [], "autoOkOverride":record}, good)["reviewAllNormal"]
+    assert localization_gate.policy(project, "m", {"photoLabels": [], "autoOkOverride":record}, {})["reviewAllNormal"]
 
 
 def test_a_rotated_detector_is_held_for_its_kind_and_a_scratch_model_for_its_missing_file(tmp_path, monkeypatch):
@@ -657,18 +658,18 @@ def test_a_rotated_detector_is_held_for_its_kind_and_a_scratch_model_for_its_mis
     rotated = rfdetr_fit.record(dict(classes=["part"], advanced={}), 300)
     assert rotated["pretrained"] and rotated["initialWeightsSha256"]
     for name, meta, reason in (("rotated", rotated, "rotated_pass_not_offered"),
-                               ("scratch", dict(recipe="yolox_tiny", pretrained=False), "scratch_initialization"),
-                               ("turned", dict(recipe="oriented_yolox_tiny", pretrained=False), "scratch_initialization")):
+                               ("scratch", dict(classes=["defect"], recipe="yolox_tiny", pretrained=False), "scratch_initialization"),
+                               ("turned", dict(classes=["defect"], recipe="oriented_yolox_tiny", pretrained=False), "scratch_initialization")):
         (tmp_path / name).mkdir()
         (tmp_path / name / "model_meta.json").write_text(json.dumps(meta), encoding="utf-8")
-        facts = localization_gate.policy(project, name, {}, good)
+        facts = localization_gate.policy(project, name, {"photoLabels": []}, good)
         assert facts["reviewAllNormal"] and facts["reason"] == reason
         # Evidence that opens another detector does not open this one, and neither does an exception.
         with ledger.connection(tmp_path) as db:
             seed_catches(db, facts["fieldConfig"], 97)
         released = dict(autoOkOverride=dict(enabled=True, reason=reason, threshold=.6, modelId=name))
         for state in ({}, released):
-            again = localization_gate.policy(project, name, state, good)
+            again = localization_gate.policy(project, name, dict(state, photoLabels=[]), good)
             assert again["reviewAllNormal"] and again["reason"] == reason
         moved = designation.describe_field_policy(again, dict(rule="held", regionHold="inspection_region_changed"))
         assert moved["reason"] == reason

@@ -84,6 +84,10 @@ class StoredEvidence(BaseModel):
     misclassifiedDefects: int | None = None
     missedLocations: int | None = None
     """Detection and segmentation: defective photos whose marked location was not found (separate from missed)."""
+    units: int | None = None
+    """The independent defects, each part once, where that is another number than ``defects`` (``evidence_units``)."""
+    leftOut: int | None = None
+    """Defective test photos that belong to a photo the model learned from or was selected with."""
     minimum: int
     needed: int
     met: bool
@@ -104,7 +108,7 @@ class RoutingForecast(BaseModel):
     modelUse: ModelUse | None = None
     modelId: str
     held: bool
-    holdReason: Literal["confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
+    holdReason: Literal["evidence_check_running", "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "unverifiable_inputs",
                         "normal_label_required", "normal_label_changed", "redesignation_confirmation_required", "trained_from_nothing",
                         "model_without_pass_cutoff", "more_than_two_labels", "rotated_pass_not_offered", "label_added_after_training"] | None = None
     """A stop or prerequisite that a successful stored comparison cannot clear."""
@@ -231,7 +235,7 @@ def forecast(request, project, model_id, seen=None):
     from .report_tables import model_rows
     state = store.read_state(project)  # the label helpers read the photo table
     percent = max(state.get("fieldAuditPercent", field_evidence.DEFAULT_AUDIT_PERCENT), review_claims.percent(state))
-    result, model_state, _, applied, rows, known = model_rows(request, project, model_id)
+    result, model_state, entry, applied, rows, known = model_rows(request, project, model_id)
     held = applied.get("automaticPassSuspended") is not False
     split = result.get("split") or (rows[0].get("split") if rows else None)
     out = dict(modelId=model_id, held=held, auditPercent=percent, fastest=[])
@@ -243,7 +247,7 @@ def forecast(request, project, model_id, seen=None):
     reasons = (applied.get("fieldReason"), gate.get("reason"))
     # A previous model starts a fresh confirmation period when designated again.
     # The stored scores can describe its workload, but cannot authorize an immediate pass.
-    hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, "normal_label_changed",
+    hold_reason = next((reason for reason in (*field_evidence.MODEL_STOPS, field_evidence.CHECK_RUNNING, "normal_label_changed",
                                              "rotated_pass_not_offered", "label_added_after_training", "unverifiable_inputs", *sorted(NO_CUTOFF_FAMILY),
                                              field_evidence.REENTRY_REASON)
                         if reason in reasons), None)
@@ -261,13 +265,33 @@ def forecast(request, project, model_id, seen=None):
             return out
         rows = [dict(row, verdict="REVIEW") if row["verdict"] == "OK" else row for row in rows]
         gate = dict(gate, reviewAllNormal=True)
-    if project["task"] == "detection":
+    latest = result.get("currentEvaluation")
+    again = result.get("evaluationRequired")
+    if latest:
+        # Only the measured workload at this criterion. The model still needs training for automatic pass.
+        item = next((item for item in entry.get("evaluations", ()) if item["id"] == latest["id"]), {})
+        rows = (item.get("metrics") or {}).get("photos") or []
+        known = bool(rows and len(rows) == latest["evaluated"]
+                     and all(row.get("verdict") in ("OK", "NG", "REVIEW") for row in rows))
+        split, held = "test", True
+        out["held"] = True
+        if seen is not None:
+            seen["split"] = split
+    elif project["task"] == "detection":
         from .localization_gate import incomplete
         if incomplete(result) or any(row.get("truncated") for row in rows):
             return dict(out, held=True)
-    if again := evaluation_orientation.required(project, model_id):
-        out.update(held=True, evaluationOrientation=again)
-        known = False
+    if not latest:
+        again = again or evaluation_orientation.required(project, model_id, state=state)
+        # Corrections alone cannot change a routing decision. Do not reuse the old truth breakdown.
+        if (again and again.get("change") == "labels"
+                and (result.get("evaluationFiles") or {}).get("status") in (None, "noted")
+                and not evaluation_orientation.direction_required(project, model_id, entry)):
+            rows = [dict(row, defective=None) for row in rows]
+            held = out["held"] = True
+        elif again:
+            out.update(held=True, evaluationOrientation=again)
+            known = False
     if learned := evaluation_orientation.training(project, model_id):
         out.update(held=True, trainingOrientation=learned)
         held = True
@@ -275,7 +299,8 @@ def forecast(request, project, model_id, seen=None):
     if mismatch or applied.get("regionHold"):
         out.update(regionMismatch=mismatch, regionEvaluation=applied.get("regionEvaluation"),
                    regionHold=applied.get("regionHold"))
-        known = False
+        if not latest:
+            known = False
     reject_held = bool(known and rows and calibration.project_reject_hold(project, state, model_id))
     if seen is not None:
         seen.update(rows=rows, known=known, rejectHeld=reject_held)
@@ -299,7 +324,7 @@ def forecast(request, project, model_id, seen=None):
     minimum = designation.minimum_defects(state)
     certified = designation.certification(facts, minimum, reevaluated=not facts and designation.reevaluated(project, model_id))
     defects = facts["defects"] if facts else 0
-    independent = defects if facts and facts.get("split") == "test" else 0
+    independent = (facts.get("units", defects) if facts and facts.get("split") == "test" else 0)
     missed = facts["missed"] if defects else None
     located = (facts.get("missedLocations") if facts else None) or 0
     class_errors = (facts or {}).get("misclassifiedDefects")
@@ -307,6 +332,7 @@ def forecast(request, project, model_id, seen=None):
         out["stored"] = dict(split=facts.get("split") if facts else None, defects=defects, missed=missed,
                              **({"misclassifiedDefects": class_errors} if class_errors is not None else {}),
                              **({"missedLocations": facts["missedLocations"]} if facts and facts.get("missedLocations") is not None else {}),
+                             **{key: facts[key] for key in ("units", "leftOut") if facts and facts.get(key) is not None},
                              minimum=minimum, needed=max(0, minimum - independent),
                              met=certified["met"], certification=certified)
     # Only a gate that counts defect bundles a person confirmed has field evidence to report. A detection or

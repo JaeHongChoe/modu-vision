@@ -7,7 +7,7 @@ from backend.tests.test_crosscheck_paths import watching  # noqa: F401
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line  # noqa: F401
 from backend.api.v2 import inspection, store
 from backend.tests.test_carried_decisions import ledger, photo, run_id
-from backend.tests.photo_shown import keep_line_photo, look, look_line
+from backend.tests.photo_shown import keep_line_photo, look, look_line, settled_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import finding, first_pass, percent
@@ -652,8 +652,7 @@ def test_undo_completed_line_settlement(reviewers, line):
     url, resend = line
     api.put(url, json=dict(revision=0, verdict="NG")).raise_for_status()
     other.put(url, json=dict(revision=1, verdict=None)).raise_for_status()
-    settlement = url.rsplit("/", 1)[0] + "/settlement"
-    api.put(settlement, json=dict(revision=2, verdict="OK", reason="부품 확인")).raise_for_status()
+    settled_line(api, url, 2).raise_for_status()
     assert resend().raise_for_status().json()["verdict"] == "합격"
     api.put(url, json=dict(revision=3, verdict=None)).raise_for_status()
     _restart(project)

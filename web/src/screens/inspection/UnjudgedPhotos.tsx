@@ -30,13 +30,14 @@ export function UnjudgedPhotos({ projectId, runId }: { projectId: string; runId:
             <p className="small" role="status">
               {M.unjudgedShown(items.length, total)}
             </p>
-            <ol className="small unjudged-names">
+            {/* 번호는 글자로 쓴다: 목록의 번호 표시(li value)는 32비트까지라 복원한 서버의 13자리 번호가 깨진다 */}
+            <ul className="small unjudged-names">
               {items.map((photo) => (
-                <li key={photo.id} value={photo.id}>
-                  {photo.name}
+                <li key={photo.id}>
+                  <span className="muted">{photo.id}.</span> {photo.name}
                 </li>
               ))}
-            </ol>
+            </ul>
             {photos.hasNextPage && (
               <div>
                 <Button

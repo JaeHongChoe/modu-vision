@@ -154,11 +154,15 @@ def evaluated(project, task, scores):
         for path, boxes, split, pid, name in listed:
             source = Path(path)
             row = dict(id=pid, revision=1, name=name, file=name, sha256=store.sha256_file(source), width=32, height=32,
-                       reviewed=True, split=split, boxes=boxes)
+                       reviewed=True, split=split, label=None, added_at=1000. + len(originals),
+                       boxes=[dict(id="1", cls="scratch", x=2, y=2, w=10, h=10)] if boxes else [])
             model_manifests.preserve(project, row, source=source)
             originals[pid] = row
     digest = model_manifests.freeze(project, dict(photos=originals, labels=classes), {})
     with store.transaction(project) as state:
+        # A positive control needs the same confirmed labels as its evaluation.
+        if originals:
+            state.update(labels=classes, photos=originals)
         store.add_job(state, MODEL, "training", last_state="done", signature="s", manifestDigest=digest,
                       splitCounts=dict(val=len(listed) - len(test), test=len(test)))
         state.update(fieldAuditPercent=0, secondCheckPercent=0, activeModelId=MODEL, designationHistory=[dict(

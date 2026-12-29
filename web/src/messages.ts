@@ -217,6 +217,8 @@ export const errors = {
     engine_error: '모델이 이 사진을 판정하지 못했습니다. 다른 사진으로 다시 시도하십시오.',
     record_file_in_use:
       '다른 프로그램이 이 프로젝트의 기록 파일을 사용하고 있어 지금 읽거나 저장할 수 없습니다. 잠시 후 다시 시도하십시오. 계속되면 관리자가 서버에서 이 파일을 사용하는 프로그램을 확인하십시오.',
+    evaluation_files_changed:
+      '평가 중 모델 파일이 바뀌어 결과를 저장하지 않았습니다. 파일을 확인한 뒤 다시 평가하십시오.',
     evaluation_not_made:
       '평가를 완료하지 못했습니다. 이전 평가가 있으면 그대로 유지됩니다. 다시 평가하십시오. 계속되면 관리자가 서버 로그를 확인하십시오.',
     model_description_conflict:
@@ -3070,15 +3072,11 @@ export const inspection = {
   reviewTitle: '한 장씩 확인',
   reviewClose: '목록으로',
   reviewToday: '오늘로 돌아가기',
-  reviewListPosition: '목록 위치',
   reviewListMachine: (filter: string) => `자동 판정 중 ${filter}`,
   reviewListCarried: { without: '이어받은 판정 제외', only: '이어받은 판정만' },
   reviewDirect: '바로 연 사진',
   reviewDirectHelp: '목록 순서와 관계없이 먼저 연 사진입니다.',
-  reviewListHelp: '확정한 재검 사진은 대기 사진 뒤로 이동합니다. 남은 장수는 확인 대기를 보십시오.',
-  reviewPosition: (i: number, n: number) => `${num(i)} / ${num(n)}`,
-  /** 다음 쪽을 아직 읽지 않았을 때: 읽은 장수 뒤에 '+' */
-  reviewPositionMore: (i: number, n: number) => `${num(i)} / ${n}+`,
+  reviewListHelp: '확정한 재검 사진은 대기 사진 뒤로 이동합니다.',
   sortedKind: (name: string) => `분류 · ${name}`,
   closedFailure: '불합격 마감',
   sortingOrder: '재검 사진부터 번호 순으로 확인합니다. 사진의 종류를 선택하여 확정하십시오.',
@@ -3803,7 +3801,7 @@ export const training = {
   metricReview: (n: number) => `재검 ${num(n)}장`,
   metricFailed: (n: number) => `판정 실패 ${num(n)}장`,
   metricNote:
-    '같은 사진·이름표·분할로 학습한 모델에는 같은 비교 묶음 기호(A, B…)가 붙습니다. 숫자는 모델마다 학습할 때 고정한 사진과 이름표로 낸 값이며 그 뒤 이름표를 고쳐도 바뀌지 않습니다. 검증 숫자는 모델을 고르는 데 쓰였습니다.',
+    '같은 사진·이름표·분할로 학습한 모델에는 같은 비교 묶음 기호(A, B…)가 붙습니다. ‘재평가’는 표시된 시각의 사진과 이름표로 낸 시험 결과입니다. 나머지 수치는 학습 당시 사진과 이름표를 기준으로 합니다. 검증 수치는 모델을 고르는 데 쓰였습니다.',
   renameOpen: '이름·메모 바꾸기',
   renameTitle: '이름과 메모',
   renameName: '이름',

@@ -270,26 +270,50 @@ test('분류가 틀린 불량을 모두 재검하더라도 오분류를 먼저 �
   await expect(wrong.getByRole('button', { name: /사진 열기/ })).toHaveCount(2);
 });
 
-test('비교 묶음 기록이 없으면 서로 다른 묶음이라고 단정하지 않고 비교를 막는다', async ({
+test('비교 묶음 기록이 없으면 다른 묶음이라고 단정하지 않고, 학습 기록이 있는 모델만 학습하지 않은 사진의 비교를 권한다', async ({
   page,
 }) => {
   const id = JSON.parse(
     await fixture('evaluation_charts_fixture', '--test', '--paired', '--legacy'),
   ).classification;
-  await page.goto(`/p/${id}/operate/model`);
+  const url = `/p/${id}/operate/model`;
+  await page.goto(url);
   const picks = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await expect(picks).toHaveCount(2);
   await expect(page.getByText('묶음 기록 없음', { exact: true })).toHaveCount(2);
   const compare = page.getByRole('button', { name: '선택한 모델 비교' });
   await picks.first().check();
   await expect(compare).toBeDisabled();
-  const reason = page.getByText(/선택한 모델에 비교 묶음 기록이 없/);
-  await expect(reason).toBeVisible();
+  await expect(
+    page.getByText('하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.', {
+      exact: true,
+    }),
+  ).toBeVisible();
   await picks.last().check();
   await expect(compare).toBeDisabled();
-  await expect(reason).toBeVisible();
-  await expect(page.getByText(/비교 묶음이 다른 모델/)).toHaveCount(0);
+  await expect(
+    page.getByTestId('unseen').getByRole('button', { name: /학습하지 않은 사진 .*으로 비교/ }),
+  ).toBeVisible();
+  await expect(page.getByText(/다른 묶음|비교 묶음이 다른 모델/)).toHaveCount(0);
+
+  // 무엇을 학습했는지 기록이 없는 모델은 서버가 비교하지 않으므로 목록도 권하지 않는다.
+  await page.route(
+    (address) => address.pathname === `/api/v2/projects/${id}/models`,
+    async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      for (const item of data.items)
+        Object.assign(item, { legacyModel: true, manifestDigest: null });
+      await route.fulfill({ response, json: data });
+    },
+  );
+  await page.goto(url);
+  await picks.first().check();
+  await expect(compare).toBeDisabled();
+  await expect(page.getByText(/선택한 모델에 비교 묶음 기록이 없/)).toBeVisible();
   await expect(page.getByText(/같은 사진과 이름표로 다시 학습/)).toBeVisible();
+  await expect(page.getByText(/학습하지 않은 사진/)).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('두 모델의 판정이 모두 같아도 오분류한 불량을 열고 전체 사진으로 돌아간다', async ({
@@ -461,4 +485,46 @@ test('분류의 저장 판정 기준을 적용한 놓친 불량이 목록·지�
     `불량을 양품으로 오분류 2장 · 검증에서 놓친 불량 ${val}장`,
   );
   await popup.close();
+});
+
+test('이름표를 고친 뒤에도 재평가 전후에 판정 기준을 저장한다', async ({ page }) => {
+  const id = (await seed(false, true)).classification;
+  await page.goto(`/p/${id}/result`);
+  await page
+    .locator('.wrong-group.falseAlarm')
+    .getByRole('button', { name: '이름표 바꾸기' })
+    .first()
+    .click();
+  const notice = page.getByTestId('evaluation-orientation');
+  await expect(notice).toBeVisible();
+  const panel = card(page);
+  const save = async () => {
+    const slider = panel.getByRole('slider', { name: '판정 기준' });
+    await expect(slider).toBeEnabled();
+    await expect(panel).toContainText('학습 당시 사진과 이름표로 계산한 수치입니다.');
+    await slider.press('ArrowRight');
+    await panel.getByRole('button', { name: '판정 기준 저장…' }).click();
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().endsWith('/projects/' + id),
+    );
+    await page.getByRole('alertdialog').getByRole('button', { name: '저장', exact: true }).click();
+    expect((await saved).ok()).toBe(true);
+    await expect(slider).toBeEnabled();
+  };
+  await save();
+  await notice.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await expect(page.getByTestId('current-evaluation')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  if (process.env.MV_CAPTURE_DIR) {
+    for (const width of [1366, 1920]) {
+      await page.setViewportSize({ width, height: width === 1366 ? 768 : 1080 });
+      await panel.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 78));
+      await page.screenshot({ path: `${process.env.MV_CAPTURE_DIR}/threshold-${width}.png` });
+    }
+  }
+  await save();
+  await expect(notice).toContainText('다시 평가한 뒤 판정 기준이 바뀌었습니다.');
+  await expect(page.getByTestId('current-evaluation')).toHaveCount(0);
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  await expect(page.locator('.record-history > summary').first()).toContainText('평가 당시 합격선');
 });

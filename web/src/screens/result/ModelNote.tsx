@@ -242,7 +242,9 @@ export function ModelNote({
           )}
         </div>
       )}
-      {record && used && <ModelRecord projectId={project.id} model={used} />}
+      {record && used && (
+        <ModelRecord projectId={project.id} model={used} anomaly={project.task === 'anomaly'} />
+      )}
       {record && (
         <Fold summary={H.show}>
           <DesignationHistory projectId={project.id} canDesignate={canOperate} headingLevel={3} />

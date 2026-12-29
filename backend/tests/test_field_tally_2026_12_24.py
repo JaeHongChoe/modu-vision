@@ -402,6 +402,7 @@ NOT_JUDGED = frozenset((
 # A judged photo can carry it, or the state of its record says it. The count is that of the assignment and of the person's
 # word: whatever stopped the pass, or sent the record back, gives nothing and takes nothing away.
 COUNTED = frozenset((
+    "evidence_check_running",
     "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "drift_hold", "unverifiable_inputs",
     "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "inherited_review", "reject_suspended",
     "reject_sample", "audit_sample", "trial_run", "normal_label_required", "normal_label_changed", "label_added_after_training",
@@ -416,7 +417,7 @@ COUNTED = frozenset((
     "deleted_inspection_reject", "carried_pass_ended", "settlement_open", "region_defect", "source_decision_waiting",
     "decision_undone", "first_answer_unknown", "legacy_history", "record_behind", "record_unmatched", "record_damaged",
     "inspection_unavailable", "unlinked_reject", "unverified_source", "operator_decision", "timeout", "sorted_by_model",
-    "no_verdict", "second_check_pending", "OK", "NG", "REVIEW"))
+    "no_verdict", "second_check_pending", "restored_pass_held", "OK", "NG", "REVIEW"))
 
 
 def test_every_reason_code_has_its_place_in_the_count():

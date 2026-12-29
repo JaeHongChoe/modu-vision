@@ -42,6 +42,11 @@ def awaited(root):
     return root in (_listing.get() or ())
 
 
+def unchanged_since_note(root):
+    """Distinguish an older, untouched file from one whose digest could not be read."""
+    return (_listing.get() or {}).get((root, "before-note")) is True
+
+
 def _marks(root):
     unscanned = set()
     listed = model_files.paths(root, unscanned=unscanned)
@@ -102,6 +107,7 @@ def digests(root, at=None, noted=None):
                 answers[key] = saved[1]
                 return saved[1]
         if _earlier(marks, at, root, noted):
+            answers[root, "before-note"] = True
             return None  # No indication of other files. No need to read their contents.
         answers[root] = True
         with _guard:

@@ -96,9 +96,11 @@ export function ThresholdPreviewCard({
   project,
   testFacts,
   partial = false,
+  trainingRecord = false,
   decided,
 }: {
   project: Project;
+  trainingRecord?: boolean;
   testFacts?: ValidationFacts;
   /** 판단 요약이 보이는 놓친 불량과 오분류 수. 여기에 불량이 남으면 카드를 접지 않는다. */
   decided: DecidedMisses;
@@ -164,6 +166,7 @@ export function ThresholdPreviewCard({
       key={data.modelId}
       project={project}
       charts={data}
+      trainingRecord={trainingRecord}
       preview={data.preview}
       testFacts={testFacts}
       incomplete={partial}
@@ -226,6 +229,7 @@ function PreviewFold({
 
 function PreviewBody({
   project,
+  trainingRecord,
   charts,
   preview: p,
   testFacts,
@@ -233,6 +237,7 @@ function PreviewBody({
 }: {
   project: Project;
   charts: EvaluationCharts;
+  trainingRecord: boolean;
   preview: ThresholdPreview;
   testFacts?: ValidationFacts;
   incomplete: boolean;
@@ -444,6 +449,7 @@ function PreviewBody({
     <Card pad className="threshold-preview" data-testid="threshold-preview">
       <div className="tp-head">
         <h2>{p.previousRegion ? M.previousPhotos : M.title}</h2>
+        {trainingRecord && <p className="small">{record.trainingFigures}</p>}
         <p className="small muted">
           {M.lead(opened_.total, opened_.good, opened_.defects)} {M.direction[p.stricter]}
         </p>

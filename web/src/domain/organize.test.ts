@@ -111,6 +111,7 @@ describe('이름표 상태·가져온 날짜·사람 조건', () => {
       reviewer: 'user-1',
       checker: 'user-2',
       assignee: 'user-3',
+      leftOut: 'job_1',
     };
     const params = writeParams(new URLSearchParams(), f);
     expect(filterFromParams(params)).toEqual(f);

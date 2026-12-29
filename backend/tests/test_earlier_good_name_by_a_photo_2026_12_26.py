@@ -287,12 +287,13 @@ def test_a_rename_keeps_the_earlier_names_of_the_good_label(site, listed):
 @contextmanager
 def earlier_version(monkeypatch):
     """Neither the question at a photo, nor the repair of a project that is opened, nor the look at how many good classes a model has
-    and which one it learned."""
+    and which one it learned, nor the comparison of its evaluation with the labels of today."""
     with monkeypatch.context() as earlier:
         from backend.api.v2 import label_names
         earlier.setattr(label_names, "good_aliases", lambda state: state.get("normal_aliases", []))
         earlier.setattr(label_names, "of_others", lambda *args: set())
         earlier.setattr(designation, "_end_taken_names", lambda project, meta, db: False, raising=False)
+        earlier.setattr(model_manifests, "input_change", lambda state, entry: None)
         for module in (verdict, inspection):
             earlier.setattr(module, "one_good_class", lambda state, normal: True, raising=False)
             earlier.setattr(module, "own_good_class", lambda state, normal, metadata: True, raising=False)
@@ -385,6 +386,9 @@ def test_a_model_from_before_the_rename_passes_nothing_by_the_name_after_a_start
         row, = place.api.get(run + "/photos").raise_for_status().json()["items"]
         assert (row["verdict"], row["reasonCode"]) == ("REVIEW", "normal_label_changed")
     assert said(place, monkeypatch, OLD) == {OLD: dict.fromkeys(DOORS, "REVIEW")}
+    found = designation.operating_criterion(place.project, place.state(), MODEL)
+    assert (found["rule"], found["facts"], found["certification"]["reason"]) == ("held", None, "other_criterion")
+    assert found["certification"]["notice"] == "평가한 뒤 사진 4장의 이름표가 바뀌었습니다. 자동 합격을 위해 다시 학습하십시오."
 
 
 def test_a_project_of_an_earlier_version_is_repaired_when_it_is_opened(site, monkeypatch):

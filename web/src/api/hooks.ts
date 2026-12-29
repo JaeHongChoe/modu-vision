@@ -1,3 +1,4 @@
+import { useMutationWithError, useSaveMutation } from './saveMutation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   replaceEqualDeep,
@@ -91,14 +92,14 @@ export const keys = {
 export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: ({ photoId, groupKey }: { photoId: string; groupKey: string | null }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
       return api.setAnomalyGroup(projectId, photoId, groupKey);
     },
     onSuccess: (dataset) => {
       qc.setQueryData(keys.dataset(projectId), dataset);
-      return qc.invalidateQueries({ queryKey: ['plan', projectId] });
+      void qc.invalidateQueries({ queryKey: ['plan', projectId] });
     },
   });
 }
@@ -110,7 +111,7 @@ type AnomalyChange =
 export function useAnomalyChange(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (change: AnomalyChange) => {
       if ('override' in change && api.setAnomalyOverride)
         return api.setAnomalyOverride(projectId, change.modelId, change.override);
@@ -148,7 +149,7 @@ export function usePassTargets(projectId: string, revision: Project['policyRevis
     },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
-      return qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.results(projectId) });
     },
   });
 }
@@ -191,7 +192,7 @@ export function useSaveFieldSettings(projectId: string) {
       return api.setFieldSettings(projectId, settings);
     },
     onSuccess: (saved) => qc.setQueryData(['fieldSettings', projectId], saved),
-    onError: () => qc.invalidateQueries({ queryKey: ['fieldSettings', projectId] }),
+    onError: () => void qc.invalidateQueries({ queryKey: ['fieldSettings', projectId] }),
     onSettled: () => {
       // 양품만 시작 방식은 지금 허용 여부를 바꾼다.
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
@@ -238,6 +239,8 @@ export function useReviewThreshold(
     onSettled: async () => {
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       await qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
+      void qc.invalidateQueries({ queryKey: ['home'] });
       void qc.invalidateQueries({ queryKey: evaluationChartsKey(projectId) });
     },
   });
@@ -542,7 +545,7 @@ export function useDuplicates(projectId: string) {
 export function useRemoveDuplicates(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (choice: DuplicateChoice) => api.removeDuplicates(projectId, choice),
     onSuccess: (r) => {
       qc.setQueryData(keys.dataset(projectId), r.dataset);
@@ -1039,7 +1042,7 @@ export function inspectionStartError(qc: QueryClient, projectId: string, error: 
 export function useStartInspection(projectId: string, expected: InspectionChoice) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: (source: InspectionSource) => api.startInspection(projectId, source, expected),
     onError: (error) => inspectionStartError(qc, projectId, error),
     onSuccess: (run) => {
@@ -1352,7 +1355,7 @@ export function useExportMask(projectId: string) {
 export function useBuildModelPackage(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useMutationWithError({
     mutationFn: ({
       signal,
       restorationId,
@@ -1461,7 +1464,7 @@ export function useAutomaticEstimate(projectId: string, runs: number, enabled: b
 export function useDescribeModel(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
+  return useSaveMutation({
     mutationFn: (v: { modelId: string; patch: ModelDescriptionPatch }) =>
       api.describeModel(projectId, v.modelId, v.patch),
     onSettled: async () => {
@@ -1647,6 +1650,7 @@ export function useReevaluate(
         ...(old ?? []).filter((x) => x.id !== item.id),
       ]);
       void qc.invalidateQueries({ queryKey: keys.results(projectId) });
+      void qc.invalidateQueries({ queryKey: keys.models(projectId) });
       void qc.invalidateQueries({ queryKey: keys.project(projectId) });
       void qc.invalidateQueries({ queryKey: ['inspectionRegion', projectId] });
       void qc.invalidateQueries({ queryKey: ['operations-status', projectId] });
