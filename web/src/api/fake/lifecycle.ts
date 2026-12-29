@@ -24,6 +24,8 @@ interface Deps {
   archives: Map<string, { at: string; deletedAt: string | null }>;
   /** 기존 사진 원본 옮기기 장면: running(기본) · partial(두 장 실패) · done */
   transferScene?: string;
+  endingHolds?: boolean;
+  holdsUnavailable?: boolean;
 }
 
 /** 첫 접근 뒤 서버가 기존 사진 원본을 보관 저장소로 옮기는 진행 (가짜: 초당 40장) */
@@ -52,6 +54,7 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
       models: Math.round(2.6 * GB * scale),
       runs: Math.round(1.1 * GB * scale),
       caches: Math.round(0.4 * GB * scale),
+      linePhotos: Math.round(3.1 * GB * scale),
     },
     totalBytes: 500 * GB,
     freeBytes: (deps.diskFull ? 8 : 312) * GB,
@@ -60,6 +63,14 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
   const runOf = (projectId: string, id: string) => deps.runs(projectId).find((r) => r.id === id);
 
   return {
+    async removalHolds(_project, run) {
+      if (deps.holdsUnavailable) {
+        await sleep(1000);
+        return null;
+      }
+      if (deps.endingHolds) return { unidentified: 2, fileNames: 1, pictures: run ? 0 : 3 };
+      return { unidentified: 0, fileNames: 0, pictures: 0 };
+    },
     async deleteModel(projectId, modelId, cleanupOf) {
       if (cleanupOf !== undefined) throw fail('deletion_changed');
       await sleep(120 / deps.speedUp);
@@ -164,7 +175,12 @@ export function createFakeLifecycle(deps: Deps): LifecycleApi & ReportsApi {
         id: `report_${++seq}`,
         state: 'accepted' as ReportJob['state'],
         kind: target.kind,
-        targetId: target.kind === 'model' ? target.modelId : target.runId,
+        targetId:
+          target.kind === 'model'
+            ? target.modelId
+            : target.kind === 'evaluation'
+              ? target.sheetId
+              : target.runId,
         createdAt: now(),
         downloadUrls: null,
         error: null,

@@ -24,6 +24,7 @@ import { api, call } from './site-helpers';
 type Item = {
   recipe: string;
   task: 'detection' | 'segmentation';
+  model: string;
   fileName: string;
   sha256: string;
   state: string;
@@ -37,7 +38,7 @@ const files = () => api<Files>('/server/pretrained');
 const purpose = (task: Item['task']) =>
   task === 'detection' ? '불량 위치 검출용' : '불량 영역 분할용';
 const card = (page: Page, item: Item) =>
-  page.locator('.pretrained-card', { hasText: `${purpose(item.task)} ·` });
+  page.locator('.pretrained-card', { hasText: `${purpose(item.task)} · ${item.model}` });
 
 // 시험 파일을 둘 임시 폴더. 모듈을 읽을 때가 아니라 시험 전에 만들어, 끝에 지운다.
 let scratch = '';
@@ -91,6 +92,45 @@ test('관리 화면은 요약으로 열리고 서버가 준 값과 같다', asyn
   expect(errors).toEqual([]);
 });
 
+test('명령이 승인하는 파일이 모두 카드로 보이고, 없어도 되는 파일은 그렇게 적는다', async ({
+  page,
+}) => {
+  const { items } = await files();
+  const optional = items.find((i) => i.recipe === 'yolox_s')!;
+  await page.goto('/admin/pretrained');
+  await expect(page.locator('.pretrained-card')).toHaveCount(items.length);
+  for (const item of items) await expect(card(page, item)).toHaveCount(1);
+  const picks = page.locator('.pretrained-card input[type=file]');
+  const names = await picks.evaluateAll((all) => all.map((e) => e.getAttribute('aria-label')));
+  expect(new Set(names).size).toBe(names.length);
+  if (optional.state === 'missing')
+    await expect(card(page, optional)).toContainText('필수 파일이 아닙니다.');
+  // 관리 요약은 꼭 있어야 하는 두 파일만 센다
+  const { pretrained } = await api<{ pretrained: { total: number } }>('/server/admin-summary');
+  expect(pretrained.total).toBe(2);
+  // 서버에 복사했으나 승인하지 않은 상태: 승인하면 이후 자동 검출 학습의 모델이 바뀐다고 미리 말한다.
+  // 이 서버에는 실제 파일이 없으므로 진짜 응답에서 이 파일의 상태만 바꾼다. 필수 파일에는 그 문장이 없다.
+  await page.route('**/server/pretrained', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const waiting = (i: { state: string }) => ({
+      ...i,
+      state: 'unapproved',
+      sizeBytes: 1024,
+      licenceNote: null,
+      approvedAt: null,
+      approvedBy: null,
+      approvedVia: null,
+    });
+    await route.fulfill({ response, json: { ...data, items: data.items.map(waiting) } });
+  });
+  await page.reload();
+  const effect = '이후의 모든 자동 검출 학습';
+  await expect(card(page, optional)).toContainText('승인 대기');
+  await expect(card(page, optional)).toContainText(effect);
+  await expect(page.locator('.pretrained-card').filter({ hasText: effect })).toHaveCount(1);
+});
+
 async function verifyApprovalLimit(page: Page, block: Locator, button: string) {
   const field = block.getByLabel('라이선스와 승인 근거');
   const submit = block.getByRole('button', { name: button, exact: true });
@@ -126,15 +166,25 @@ test('다른 파일은 나누어 받고, 멈췄다 이어 올려도 전체 해�
 }) => {
   const before = await files();
   const item = before.items.find((i) => i.state === 'missing') ?? before.items[0]!;
-  // 8 MiB 조각 다섯 개 남짓: 멈출 틈이 있다
+  // 8 MiB 조각 다섯 개 남짓
   const path = join(scratch, item.fileName);
   writeFileSync(path, randomBytes(36 * 1024 * 1024 + 123));
+  // 첫 조각만 보내고 나머지는 멈춤을 누를 때까지 붙잡는다. 이 길은 시험이 끝날 때까지 거두지 않는다:
+  // 페이지의 마지막 길을 거두는 순간에 나간 요청은 사라질 수 있다.
+  let stopped = () => {};
+  const stop = new Promise<void>((resolve) => (stopped = resolve));
+  await page.route(/\/server\/pretrained\/uploads\/[^/?]+\?offset=\d+$/, async (route) => {
+    if (!route.request().url().endsWith('?offset=0')) await stop;
+    await route.continue();
+  });
   await page.goto('/admin/pretrained');
   const upload = card(page, item).locator('.upload-block');
   await upload.getByLabel(`${purpose(item.task)} 사전 학습 파일 선택`).setInputFiles(path);
-  await expect(upload.getByText(/받음 \(\d+%\)/)).toBeVisible();
+  // "0바이트 받음 (0%)"은 아직 받은 조각이 없다는 뜻이다
+  await expect(upload.getByText(/받음 \([1-9]\d*%\)/)).toBeVisible();
   await upload.getByRole('button', { name: '멈춤' }).click();
   await expect(upload.getByText(/멈췄습니다/)).toBeVisible();
+  stopped();
   // 서버에 받은 만큼 남아 있고, 다시 열어도 이어 올릴 수 있다고 말한다
   const pending = (await files()).items.find((i) => i.recipe === item.recipe)?.pendingUpload;
   expect(pending?.receivedBytes).toBeGreaterThan(0);
@@ -167,11 +217,11 @@ test('파일 수신 후 버리기가 끊기면 오류와 파일 이름을 보이
   await page.goto('/admin/pretrained');
   const upload = card(page, item).locator('.upload-block');
   await upload.getByLabel(`${purpose(item.task)} 사전 학습 파일 선택`).setInputFiles({
-    name: 'different-file.pth',
+    name: item.fileName,
     mimeType: 'application/octet-stream',
-    buffer: randomBytes(1000),
+    buffer: randomBytes(1024),
   });
-  await expect(upload.getByText('고른 파일 · different-file.pth')).toBeVisible();
+  await expect(upload.getByText(`고른 파일 · ${item.fileName}`)).toBeVisible();
   const discard = upload.getByRole('button', { name: '받은 파일 버리기' });
   await expect(discard).toBeVisible();
   await page.route('**/pretrained/uploads/*', (route) => route.abort('connectionreset'), {
@@ -183,9 +233,9 @@ test('파일 수신 후 버리기가 끊기면 오류와 파일 이름을 보이
   );
   await expect(upload.getByRole('alert')).toContainText('현재 상태');
   await expect(discard).toBeEnabled();
-  await expect(upload.getByText('고른 파일 · different-file.pth')).toBeVisible();
+  await expect(upload.getByText(`고른 파일 · ${item.fileName}`)).toBeVisible();
   await page.reload();
-  await expect(upload.getByTestId('pretrained-received')).toContainText('different-file.pth');
+  await expect(upload.getByTestId('pretrained-received')).toContainText(item.fileName);
   await discard.click();
   await expect(discard).toHaveCount(0);
   await expect(upload.getByRole('alert')).toHaveCount(0);
@@ -210,7 +260,25 @@ test('작은 파일도 받은 양과 실제 설치 크기를 0으로 표시하�
     await upload
       .locator('input[type=file]')
       .setInputFiles({ name: item!.fileName, mimeType: 'application/octet-stream', buffer: tiny });
-    await expect(upload).toContainText('20바이트 / 20바이트 받음 (100%)');
+    await expect(upload.getByRole('alert')).toContainText('1 KiB');
+    expect((await files()).items.find((i) => i.recipe === item!.recipe)?.pendingUpload).toBeNull();
+    // 이전에 이미 올라간 작은 파일도 받은 양과 버리기 동작을 유지한다.
+    const { uploadId } = await api<{ uploadId: string }>(
+      `/server/pretrained/${item!.recipe}/uploads`,
+      {
+        fileName: item!.fileName,
+        sizeBytes: tiny.length,
+      },
+    );
+    expect(
+      (
+        await call(`/server/pretrained/uploads/${uploadId}?offset=0`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: tiny,
+        })
+      ).status,
+    ).toBe(200);
     await page.reload();
     await expect(upload).toContainText('20바이트');
     await upload.getByRole('button', { name: '받은 파일 버리기', exact: true }).click();
@@ -247,12 +315,12 @@ test('게시자의 원본 파일을 올리면 전체 해시를 확인해 설치�
   const { installDir, items } = await files();
   const item = items.find((i) => i.fileName === basename(source!));
   test.skip(!item || item.state === 'approved', '원본 파일의 레시피가 없거나 이미 승인되어 있다');
-  const path = join(scratch, `copy-${item!.fileName}`);
+  const path = join(scratch, item!.fileName);
   copyFileSync(source!, path);
   installed.push(item!.fileName, `${item!.sha256}.approval.json`);
   await page.goto('/admin/pretrained');
   const upload = card(page, item!).locator('.upload-block');
-  await upload.getByLabel(`${purpose(item!.task)} 사전 학습 파일 선택`).setInputFiles(path);
+  await upload.locator('input[type=file]').setInputFiles(path);
   await expect(upload.getByText('파일을 모두 받았습니다.', { exact: false })).toBeVisible({
     timeout: 120_000,
   });
@@ -285,7 +353,7 @@ async function registration(page: Page) {
   const file = {
     name: item.fileName,
     mimeType: 'application/octet-stream',
-    buffer: randomBytes(20),
+    buffer: randomBytes(1024),
   };
   const close = async () => {
     await problem.getByRole('button', { name: '안내 닫기' }).click();
@@ -402,7 +470,7 @@ test('수신과 삭제의 응답이 불확실하면 받은 파일을 대조하�
     }
     await close();
     expect(deletes).toBe(before + 1);
-    await page.unroute(remove);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   expect(errors).toEqual([]);
 });
@@ -521,7 +589,7 @@ test('승인 응답이 비었거나 실제 상태와 다르면 설치 성공으�
     expect(await pending()).toEqual(original);
     await close();
     expect(requests).toBe(before + 1);
-    await page.unroute(path);
+    await page.unrouteAll({ behavior: 'wait' });
   }
   // 실제 서버도 임의의 파일은 해시를 대조한 뒤 거부한다.
   await finish.click();
@@ -655,6 +723,8 @@ test('받은 파일을 지울 수 없으면 같은 전송을 찾아 정리하고
   await expect(discard).toHaveCount(0);
   await expect(problem).toHaveCount(0);
   expect(await pending()).toBeNull();
+  // 버리는 동안에도 단추 이름은 바뀐다. 목록을 다시 읽고 파일 선택이 실제로 열린 뒤 올린다.
+  await expect(picker).toBeEnabled();
   await picker.setInputFiles(file);
   await expect(finish).toBeEnabled();
   expect((await pending())!.uploadId).not.toBe(original!.uploadId);

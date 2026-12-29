@@ -4,6 +4,7 @@ import zipfile
 
 import pytest
 
+from backend.tests.folder_admin import admin_client
 from backend.tests.test_api_v2 import create, png, server
 
 
@@ -66,7 +67,8 @@ def test_preview_collisions_only_compare_saved_project_labels(server):
     _, api = server
     project = create(api, "이름표 충돌")
     entries = [("scratch/a.png", png()), ("scratch/b.png", png(dot=3))]
-    options = dict(format="folders", reviewed=True, mapping={"scratch": "흠집"})
+    # As copies: a photo that is there already keeps its label, and then no name would be compared.
+    options = dict(format="folders", reviewed=True, mapping={"scratch": "흠집"}, duplicatePolicy="add")
     preview = upload(api, project, entries, **options).json()["preview"]
     assert preview["classCollisions"] == {}
     assert upload(api, project, entries, **options, previewToken=preview["previewToken"]).status_code == 200
@@ -161,6 +163,7 @@ def test_label_upload_and_folder_limits(server, tmp_path, monkeypatch):
     config = tmp_path / "folders.json"
     config.write_text(json.dumps({"input": {"inbox": str(folder)}}), encoding="utf-8")
     monkeypatch.setenv("MODU_INSPECTION_FOLDERS", str(config))
+    monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(folder))
     monkeypatch.setattr(routes, "MAX_FILE_BYTES", 12)
     options = dict(format="folders", reviewed=False)
     assert upload(api, pid, [("scratch/a.png", png())], **options).json()["code"] == "invalid_labels"
@@ -189,7 +192,7 @@ def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_
     (source / "link").symlink_to(photo.parent, target_is_directory=True)
     (source / ".hidden.png").write_bytes(png(dot=4))
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
-    added = api.post(registry, json={"name": "원본", "input": str(source)})
+    added = admin_client(api.app).post(registry, json={"name": "원본", "input": str(source)})
     assert added.status_code == 201
     item = registry + "/" + added.json()["id"]
     assert "원본" in api.get(base + "/inspection-folders").json()["input"]
@@ -204,7 +207,7 @@ def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_
     assert api.get(base + "/photos").json()["items"] == []
     photo.write_bytes(png())
     assert api.post(url, json=apply).json()["job"]["import"]["added"] == 1
-    assert api.patch(item, json={"name": "다른 이름"}).is_success
+    assert admin_client(api.app).patch(item, json={"name": "다른 이름"}).is_success
     assert api.post(url, json=options).status_code == 404
     renamed = dict(options, folder="다른 이름")
     assert api.post(url, json=renamed).json()["preview"]["photos"] == 1
@@ -212,7 +215,7 @@ def test_folder_preview_and_apply_follow_the_administrator_registry(server, tmp_
     source.rename(moved)
     source.symlink_to(moved, target_is_directory=True)
     assert api.post(url, json=renamed).json()["code"] == "folder_symlink"
-    assert api.delete(item).status_code == 204
+    assert admin_client(api.app).delete(item).status_code == 204
     assert api.post(url, json=renamed).status_code == 404
 
 
@@ -370,3 +373,100 @@ def test_preview_counts_only_reviewable_photos_and_binds_empty_record_choice(ser
     reviewed = {p["name"] for p in photos if p["reviewed"]}
     assert reviewed == ({"1.png", "4.png"} if review_empty else {"1.png"})
     assert len(photos) == 6
+
+
+@pytest.mark.parametrize("format,root", [("voc", "annotation"), ("voc", "annotations"), ("yolo", "annotations")])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_a_label_xml_with_a_document_type_is_refused(server, format, root, encoding):
+    _, api = server
+    project = create(api, "문서 형식", "detection")
+    raw = f'<?xml version="1.0" encoding="{encoding}"?><!DOCTYPE {root} [<!ENTITY a "x">]><{root}><version>&a;</version></{root}>'
+    files = [("part.png", png(dot=1)), ("part.xml", raw.encode(encoding))]
+    if format == "yolo":
+        files.append(("classes.txt", b"scratch\n"))
+    reply = upload(api, project, files, format=format, reviewed=False)
+    if (format, encoding) == ("yolo", "utf-16"):
+        # Not read as XML at all in this format: listed as a file without a photo's label.
+        assert reply.status_code == 200 and "part.xml" in reply.json()["preview"]["unmatchedFiles"], reply.text
+    else:
+        assert reply.status_code == 422 and reply.json()["code"] == "invalid_labels", reply.text
+
+
+@pytest.mark.parametrize("names", [
+    "a: &a {0: x}\nb: {<<: [*a, *a]}\nnames: [scratch]", "a: &a [scratch]\nnames: *a", "a: {0: x}\nnames: {<<: {0: scratch}}",
+], ids=["merged", "named twice", "merged without a name"])
+def test_a_class_list_that_refers_to_itself_is_not_read(server, names):
+    """Merged keys copy what they name once more: some hundred bytes can stand for gigabytes."""
+    _, api = server
+    project = create(api, "종류 목록", "detection")
+    entries = [("images/a.png", png()), ("labels/a.txt", b"0 0.5 0.5 0.5 0.5\n")]
+    refused = upload(api, project, [*entries, ("data.yaml", names.encode())], format="yolo", reviewed=False)
+    assert refused.status_code == 422 and "참조" in refused.json()["message"], refused.text
+    assert refused.json()["details"]["relativePath"] == "data.yaml"
+    plain = upload(api, project, [*entries, ("data.yaml", b"names: &all {0: scratch}")], format="yolo", reviewed=False)
+    assert plain.json()["preview"]["labelsPerClass"] == {"scratch": 1}
+
+
+@pytest.mark.parametrize("name", ["data.yaml", "classes.txt"])
+def test_a_class_list_is_short(server, name):
+    _, api = server
+    project = create(api, "긴 종류 목록", "detection")
+    listed = "\n".join(f"kind-{n}" for n in range(30_000))
+    entries = [("images/a.png", png()), ("labels/a.txt", b"0 0.5 0.5 0.5 0.5\n"),
+               (name, listed.encode() if name == "classes.txt" else ("names:\n" + listed.replace("kind", "- kind")).encode())]
+    refused = upload(api, project, entries, format="yolo", reviewed=False)
+    assert refused.status_code == 422 and "256 KiB" in refused.json()["message"], refused.text
+
+
+def test_a_mask_is_found_and_drawn_from_its_runs():
+    import numpy as np
+    from itertools import groupby
+    from backend.api.v2.label_exchange import decode_rle, rle_box
+    from backend.engine.oriented_geometry import mask_box
+
+    rng = np.random.default_rng(7)
+    seen = set()
+    for number in range(400):
+        w, h = (int(n) for n in rng.integers(1, 9, 2))
+        mask = (rng.random((h, w)) < rng.choice([0, .05, .3, .9, 1])).astype(np.uint8)
+        counts = [len(list(run)) for _, run in groupby(mask.ravel(order="F"))]
+        value = dict(size=[h, w], counts=[0, *counts] if mask[0, 0] else counts)
+        yy, xx = mask.nonzero()
+        if not len(xx):
+            assert rle_box(value, (w, h)) is None
+            continue
+        box = [xx.min(), yy.min(), xx.max() - xx.min() + 1, yy.max() - yy.min() + 1]
+        assert rle_box(value, (w, h)) == box
+        left, marked = decode_rle(value, (w, h))
+        assert (left, *marked.shape) == (box[0], h, box[2])
+        whole = np.zeros_like(mask)
+        whole[:, left:left + marked.shape[1]] = marked
+        assert (whole == mask).all()
+        assert mask_box(marked, left) == mask_box(mask)
+        seen.add((bool(mask[0, 0]), bool(mask[-1, -1]), box[2] < w))
+    assert len(seen) == 7   # it begins with a marked pixel, ends with one, leaves columns out: all that can be together
+
+
+@pytest.mark.parametrize("task", ["detection", "segmentation"])
+def test_the_masks_of_a_photo_are_drawn_one_after_the_other(server, task):
+    """A mask is some characters of the file and a byte for every pixel of the photo as soon as it is drawn."""
+    import tracemalloc
+    from PIL import Image
+
+    _, api = server
+    project = create(api, "마스크 여러 개", task)
+    side, stream = 1000, io.BytesIO()
+    Image.new("RGB", (side, side), "white").save(stream, "PNG")
+    marks = [dict(image_id=1, category_id=1, segmentation=dict(size=[side, side], counts=[n, side * side - n]))
+             for n in range(100)]
+    document = dict(images=[dict(id=1, file_name="a.png", width=side, height=side)], annotations=marks,
+                    categories=[dict(id=1, name="scratch")])
+    tracemalloc.start()
+    try:
+        reply = upload(api, project, [("a.png", stream.getvalue()), ("a.json", json.dumps(document).encode())],
+                       format="coco", reviewed=False)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert reply.json()["preview"]["labelsPerClass"] == {"scratch": 100}, reply.text
+    assert peak < 30 * side * side, f"{peak:,} bytes for 100 masks of {side * side:,} pixels"
