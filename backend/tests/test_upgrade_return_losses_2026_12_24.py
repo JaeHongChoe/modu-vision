@@ -401,3 +401,21 @@ def test_return_names_records_and_shows_first_five_sheets(site):  # noqa: F811
     assert "uprightPixels" not in text and "비교하지 못함" not in text
     for label in ("추가한 사진", "이름표를 바꾼 사진", "학습한 모델", "보고서", "현장 비교", "미사용 사진 비교", "이름표 확인 요청"):
         assert label + " 1건" in text
+
+
+def test_questions_on_one_photo_and_a_remeasurement_are_distinct_work(site):  # noqa: F811
+    from backend.tests.test_upgrade_changes_2026_12_23 import settings
+
+    data, _ = site
+    job(data / upgrade_return.KEPT / "data", "trained", kind="training", last_state="done")
+    job(data, "trained", kind="training", last_state="done", evaluatedFiles={"origin": "upgrade"})
+    assert not upgrade_return.losses(data)
+    job(data, "trained", kind="training", last_state="done", evaluations=[{"id": "new"}])
+    settings(data, expertFlags={"photo": {"requests": {"q1": {}, "q2": {}}}}, labelRequests={"ask": {}})
+    sql(data / CATALOG, "create table if not exists label_requests(id,photo,at,state,body)",
+        "insert into label_requests values('ask','p1','today','open','{}')",
+        "create table if not exists prelabel_batches(job,photo,body)",
+        "insert into prelabel_batches values('batch','p1','{}')")
+    text = "\n".join(upgrade_return.loss_text(upgrade_return.losses(data)))
+    assert "전문가 확인 요청 2건" in text and "이름표 확인 요청 1건" in text
+    assert "다시 평가한 기록 1건" in text and "모델 제안과 확인 1건" in text

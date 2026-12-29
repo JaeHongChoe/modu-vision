@@ -359,6 +359,9 @@ offline() {
             result "review count=$(jq '.policy_flags | length' "$LIFE"/delivery/SBOM-*.json)"
             grep -E '^(RESULT|FAILED) ' "$LIFE/build" || fail "no pre-publication checks"
         else
+            # No installation data or full build output on the public runner.
+            grep -E '^(RESULT|FAILED) ' "$LIFE/build" || true
+            result "last build stages $(grep -Eo 'error TS[0-9]+|npm error|ERROR:|uv venv|vite v[0-9]+|Traceback|sha256sum|pip download' "$LIFE/build" | tail -4 | paste -sd ' ' || true)"
             fail "builder stopped before licence review"
         fi
         return 0

@@ -556,6 +556,17 @@ def _job_losses(project, earlier, add):
             except upgrade_changes.READING:
                 add.unread("작업", "기록을 읽을 수 없음", identifier)
                 continue
+            if "evaluatedFiles" in differing and "evaluatedFiles" not in before and isinstance(
+                    after.get("evaluatedFiles"), dict) and after["evaluatedFiles"].get("origin") == "upgrade":
+                differing.remove("evaluatedFiles")  # The first startup inventories the files. Nobody changed the model.
+            if "evaluations" in differing:
+                try:
+                    known = {entry["id"] for entry in before.get("evaluations") or []}
+                    for entry in after.get("evaluations") or []:
+                        if entry["id"] not in known:
+                            add("reevaluation", entry["id"], time=entry.get("evaluatedAt"))
+                except upgrade_changes.READING:
+                    add.unread("다시 평가한 기록", "기록을 읽을 수 없음", identifier)
             if differing and not (state in ENDED and was not in ENDED | DONE and differing <= JOB_END):
                 # The start of the new release writes here too. Only a new result stops a return that asks nobody.
                 result = state in DONE and was not in DONE
@@ -778,6 +789,7 @@ def _stop_losses(ledger, ledger_before, add):
 # caches, counters, delivery queues or audit rows. Compare work by identity:
 # the same number of records can hide a replacement or an edited request.
 WORK = {
+    "reevaluation": "다시 평가한 기록", "prelabel_batches": "모델 제안과 확인", "prelabel_calibrations": "모델 제안 기준",
     "evaluationSheets": "평가표", "fieldComparisons": "현장 비교", "fieldCandidates": "학습 후보",
     "fieldHoldout": "현장 평가용 사진", "expertFlags": "전문가 확인 요청", "labelAgreements": "이름표 합의",
     "labelRejections": "이름표 반려", "archivedInspections": "보관한 검사",
@@ -789,6 +801,8 @@ WORK = {
 WORK_TABLES = {
     **{name: ("catalog.sqlite", name, "id") for name in (
         "snapshots", "photo_assign", "photo_tags", "photo_info", "excluded_photos", "label_requests")},
+    "prelabel_batches": ("catalog.sqlite", "prelabel_batches", "photo"),
+    "prelabel_calibrations": ("catalog.sqlite", "prelabel_calibrations", "model"),
     "comparison": ("unseen-comparisons.sqlite", "reports", "pair"),
     "draft": ("label-drafts.sqlite", "drafts", "id"),
     "region": ("reading-drafts.sqlite", "drafts", "user_id"),
@@ -815,7 +829,16 @@ def _work_losses(project, earlier, states, kind, add):
         if kind == "report":
             return {p.name: True for p in (folder / "v2/reports").glob("[!.]*") if p.is_dir()}
         if kind in WORK_TABLES:
-            return _work_table(folder, kind)
+            table = _work_table(folder, kind)
+            if kind == "label_requests" and state:
+                # One open request can be in both the index and the table of original labels.
+                for identifier, summary in (state.get("labelRequests") or {}).items():
+                    table.setdefault(identifier, []).append(summary)
+            return table
+        if kind == "expertFlags":
+            # Each question has its own answer, even when they concern the same photo.
+            return {qid: question for pid, saved in (state.get(kind) or {}).items()
+                    for qid, question in saved.get("requests", {pid: saved}).items()}
         records = state.get(kind, {})
         if isinstance(records, list):
             return {r["id"] if isinstance(r, dict) else r: r for r in records}
@@ -824,7 +847,7 @@ def _work_losses(project, earlier, states, kind, add):
         return records
 
     now, old = read(project, states[0]), read(earlier, states[1])
-    for key in sorted(now.keys() | old.keys()):
+    for key in dict.fromkeys([*now, *old]):
         if now.get(key) == old.get(key):
             continue
         row = now.get(key, old.get(key))
@@ -1422,7 +1445,7 @@ def _project_losses(project, earlier, ledger_before, outputs, add, broken=None, 
     add.part("사진", _photo_losses, project, earlier, add)
     add.part("작업", _job_losses, project, earlier, add)
     for kind, label in WORK.items():
-        if None not in states or kind in WORK_TABLES or kind == "report":
+        if kind != "reevaluation" and (None not in states or kind in WORK_TABLES or kind == "report"):
             add.part(label, _work_losses, project, earlier, states, kind, add)
     add.part("`합격` 폴더의 사본", _copy_losses, ledger, ledger_before, earlier, states[1], outputs, add, broken)
 
