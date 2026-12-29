@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi, useCapabilities, type Photo } from '../../api';
@@ -165,11 +165,25 @@ function ClassCard({
   const toast = useToast();
   const person = usePersonName();
   const ids = useId();
-  const [editing, setEditing] = useState(false);
-  /** 편집을 시작할 때의 판. 그사이 다른 사람이 고쳤으면 서버가 저장을 거절한다. */
-  const [base, setBase] = useState(book.version);
-  const [definition, setDefinition] = useState(entry.definition);
-  const [criteria, setCriteria] = useState(entry.criteria);
+  // 화면을 떠나도 이 세션에 초안을 남긴다. 처음 연 판은 다시 읽은 책의 판으로 덮지 않는다.
+  type Draft = { base: number; definition: string; criteria: string };
+  const draftKey = ['defect-book-draft', projectId, entry.cls] as const;
+  const { data: draft } = useQuery<Draft | null>({
+    queryKey: draftKey,
+    queryFn: () => null,
+    enabled: false,
+    gcTime: Infinity,
+  });
+  const write = (next: Draft | null) => cache.setQueryData(draftKey, next);
+  const editing = editable && !orphan && !!draft;
+  const { definition, criteria, base } = draft ?? { ...entry, base: book.version };
+  const [compared, setCompared] = useState<number>();
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (wasEditing.current && !editing) editButton.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
   const [adding, setAdding] = useState<ReferenceKind | null>(null);
   const [removing, setRemoving] = useState<DefectReferenceView | null>(null);
   const [removingClass, setRemovingClass] = useState(false);
@@ -178,10 +192,11 @@ function ClassCard({
   const done = (next: DefectBookView) => cache.setQueryData(bookKey(projectId), next);
   const save = useMutation({
     mutationFn: () =>
-      api.editClass(projectId, entry.cls, { definition, criteria, expectedVersion: base }),
+      api.editClass(projectId, entry.cls, { definition, criteria, expectedVersion: compared ?? base }),
     onSuccess: (next) => {
       done(next);
-      setEditing(false);
+      if (cache.getQueryData(draftKey) === draft) write(null);
+      setCompared(undefined);
       toast(M.saved(className(book.task, entry.cls)));
     },
     onError: async (e) => {
@@ -189,7 +204,7 @@ function ClassCard({
       // 지금 저장된 내용을 보여 주고, 확인한 뒤 다시 누르면 그 판 위에 저장한다
       const next = await api.book(projectId);
       done(next);
-      setBase(next.version);
+      setCompared(next.version);
     },
   });
   const remove = useMutation({
@@ -218,13 +233,12 @@ function ClassCard({
         </span>
         {editable && !editing && !orphan && (
           <Button
+            ref={editButton}
             size="sm"
             onClick={() => {
-              setDefinition(entry.definition);
-              setCriteria(entry.criteria);
-              setBase(book.version);
+              setCompared(undefined);
               save.reset();
-              setEditing(true);
+              write({ definition: entry.definition, criteria: entry.criteria, base: book.version });
             }}
           >
             {M.edit}
@@ -254,7 +268,8 @@ function ClassCard({
             maxLength={2000}
             value={definition}
             aria-describedby={ids + '-dh'}
-            onChange={(e) => setDefinition(e.target.value)}
+            disabled={save.isPending}
+            onChange={(e) => write({ base, definition: e.target.value, criteria })}
           />
           <span className="hint" id={ids + '-dh'}>
             {label ? M.labelDefinitionHint : M.definitionHint}
@@ -269,15 +284,16 @@ function ClassCard({
             maxLength={2000}
             value={criteria}
             aria-describedby={ids + '-ch'}
-            onChange={(e) => setCriteria(e.target.value)}
+            disabled={save.isPending}
+            onChange={(e) => write({ base, definition, criteria: e.target.value })}
           />
           <span className="hint" id={ids + '-ch'}>
             {label ? M.labelCriteriaHint : M.criteriaHint}
           </span>
-          {(book.version !== base ||
+          {(book.version !== (compared ?? base) ||
             (save.error as { code?: string } | null)?.code === 'defect_book_changed') && (
             <div className="db-current" role="status">
-              <p className="small">{book.version !== base ? M.changedWhileEditing : M.savedNow}</p>
+              <p className="small">{book.version !== (compared ?? base) ? M.changedWhileEditing : M.savedNow}</p>
               <dl className="db-text">
                 <dt>{M.definition}</dt>
                 <dd>{entry.definition || M.noDefinition}</dd>
@@ -297,7 +313,7 @@ function ClassCard({
             <Button type="submit" variant="primary" disabled={save.isPending}>
               {M.save}
             </Button>
-            <Button onClick={() => setEditing(false)}>{M.cancel}</Button>
+            <Button disabled={save.isPending} onClick={() => write(null)}>{M.cancel}</Button>
           </div>
         </form>
       ) : (
