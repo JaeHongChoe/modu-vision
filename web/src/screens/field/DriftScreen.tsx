@@ -90,7 +90,7 @@ export function DriftScreen({ id }: { id: string }) {
       {q.data && !denied && <p className="small muted">{TR.zone(q.data.timeZone || 'UTC')}</p>}
       {q.data && stale && !denied && (
         <p className="form-error" role="alert">
-          {M.through(q.data.countedAt, q.data.timeZone, last)}
+          {M.through(q.data.generatedAt, q.data.timeZone, last)}
           {q.error && M.settings.stale}
         </p>
       )}

@@ -122,6 +122,8 @@ function Stats({ projectId, view }: { projectId: string; view: 'agreement' | 'pe
   const q = useQuery({
     queryKey: ['label-quality', projectId, days],
     queryFn: () => api.stats(projectId, days),
+    // 최근 작업량은 현장 자정이 아니라 지금부터 거꾸로 센 24시간 단위다.
+    refetchInterval: view === 'people' ? 60_000 : false,
   });
   if (q.error) return <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />;
   if (!q.data) return <LoadingBlock />;

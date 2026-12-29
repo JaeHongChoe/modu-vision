@@ -82,7 +82,7 @@ class DriftDay(BaseModel):
 
 
 class DriftReport(BaseModel):
-    countedAt: str
+    generatedAt: str
     timeZone: str
     activeModelId: str | None
     thresholds: Thresholds
@@ -235,7 +235,7 @@ def drift_report(project_id: str, request: Request, days: int = Query(7, ge=1, l
             day = today-timedelta(days=offset)
             rows = _dated(day_rows(db, day, model, directory, modes, zone, state))
             buckets.append(dict(day=day.isoformat(), **summarize(rows, baseline, limits)))
-    return dict(timeZone=zone_name(zone), countedAt=now.isoformat(), activeModelId=model,
+    return dict(timeZone=zone_name(zone), generatedAt=now.isoformat(), activeModelId=model,
                 thresholds=limits.model_dump(), days=buckets)
 
 

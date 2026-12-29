@@ -113,9 +113,12 @@ def listed_jobs():
     """One reader for the list, without an open cursor or a snapshot between inspections."""
     with ExitStack() as stack:
         book = db = None
+        owner = threading.get_ident()
 
         def read(jid):
             nonlocal book, db
+            if owner != threading.get_ident():
+                return ledger().record(jid)
             if db is None:
                 book = ledger()
                 db = stack.enter_context(book._connect())
@@ -125,6 +128,7 @@ def listed_jobs():
         try:
             yield
         finally:
+            owner = None  # a copied context must not use a closed connection
             _listed_job.reset(token)
 
 

@@ -1584,7 +1584,7 @@ export type DriftEvidence = {
 };
 
 export type DriftReport = {
-  countedAt: string;
+  generatedAt: string;
   timeZone: string;
   activeModelId: string | null;
   thresholds: Thresholds;

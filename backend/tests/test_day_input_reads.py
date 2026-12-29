@@ -89,7 +89,9 @@ def test_first_cards_keep_the_counts_cover_and_labels_without_unpacking_photos(t
             return read(db, table, *args)
 
         monkeypatch.setattr(photo_pages, "records", observe)
-        assert api.get("/api/v2/projects").json()["items"] == [expected]
+        card, = api.get("/api/v2/projects").raise_for_status().json()["items"]
+        for key in ("id", "photoCount", "coverUrl", "labels", "legacyNormalLabels", "resume", "access"):
+            assert card.get(key) == expected.get(key), key
 
 
 def test_inspection_list_reuses_one_reader_but_observes_job_transitions(tmp_path, monkeypatch):

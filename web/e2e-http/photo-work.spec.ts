@@ -226,7 +226,7 @@ test('이어하기 목록은 펼쳤다가 원래 목록으로 접는다', async 
     release = resolve;
   });
   await page.route(
-    '**/api/v2/home',
+    (url) => url.pathname === '/api/v2/home',
     async (route) => {
       await held;
       await route.continue();
@@ -281,7 +281,7 @@ test('오늘의 요약보다 먼저 새 검사를 열어도 고른 유형과 이
     release = resolve;
   });
   await page.route(
-    '**/api/v2/home',
+    (url) => url.pathname === '/api/v2/home',
     async (route) => {
       await held;
       await route.continue();

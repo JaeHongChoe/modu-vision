@@ -27,7 +27,13 @@ import { inspectionNeedsPretrained } from '../../messages.weak';
 import { PretrainedAdminLink, usePretrainedNeedsText } from '../../components/PretrainedPath';
 import { permission } from '../../messages.access';
 import { common } from '../../messages';
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryFilters,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import { useOperationDay } from '../../api/operationDay';
 import { inputAlerts, inputZone, lineKeyNames, type InputClock } from './inputAlerts';
 import { lineChangeUnconfirmed } from '../../api/line';
@@ -106,10 +112,9 @@ export function OperationOverview({ project }: { project: Project }) {
   const client = useQueryClient();
   const cache = client.getQueryCache();
   const subscribe = useCallback((notify: () => void) => cache.subscribe(notify), [cache]);
-  const filter = {
-    type: 'active' as const,
-    predicate: (q: import('@tanstack/react-query').Query) =>
-      q.queryKey[1] === project.id && connectionLost(q.state.error),
+  const filter: QueryFilters = {
+    type: 'active',
+    predicate: (q) => q.queryKey[1] === project.id && connectionLost(q.state.error),
   };
   const group = useSyncExternalStore(
     subscribe,
