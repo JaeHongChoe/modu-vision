@@ -10,13 +10,14 @@ from zipfile import ZipFile
 import pytest
 
 from backend.assistant.tool_help import ROUTE_NAMES, TOOL_AREA
+from backend.tests.learnable_photos import SMALL_RECIPE, imported_learnable, learnable_drop
 from backend.tests.test_api_v2 import (
-    folder_drop,
-    imported,
+    save_good_label,
     installed_optional_task_engines,
     png,
     wait as wait_job,
 )
+from backend.tests.test_getitune_journey import unlearned_is_kept  # noqa: F401  (fixture)
 from backend.tests.test_team_assistant import BASE, session, wait
 
 pytest_plugins = ["backend.tests.test_team_server"]
@@ -90,6 +91,17 @@ def approve(client, rid, tool, **target):
     respond(client, rid, "approval", event, approve=True)
 
 
+def started_job(client, rid, tool):
+    """The job an approved tool call started, once the assistant has its answer."""
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        for event in client.get(f"{BASE}/runs/{rid}/events").json()["events"]:
+            if event["type"] == "result" and event.get("operationId", "").startswith(tool + "_"):
+                return event["result"]["id"]
+        time.sleep(0.05)
+    pytest.fail(f"{tool} started no job")
+
+
 def checked(session, project, path, **body):
     response = session[1].post(f"{API}/{project}{path}", json=body)
     response.raise_for_status()
@@ -107,10 +119,11 @@ def assert_calls(view, scripted, steps):
     assert [name for name in calls if name in routes] == routes
 
 
-def test_build_from_folder_report_misses_and_download_package(product_session, monkeypatch, tmp_path):
+def test_build_from_folder_report_misses_and_download_package(product_session, monkeypatch, tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("share")
     session = product_session
     _, c = session
-    files, data = folder_drop(per_label=16)
+    files, data = learnable_drop()
     upload = c.post(BASE + "/uploads?purpose=import_photos", files=files, data=data)
     upload.raise_for_status()
     handle = upload.json()["handle"]
@@ -138,7 +151,7 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
         ("create_project", {"body": {"name": "양불 검사 여정"}}),
         ("import_photos", lambda ctx: scope(ctx, handle=handle)),
         ("patch_project", lambda ctx: scope(ctx, body={"normalLabel": "OK"})),
-        ("start_training", lambda ctx: scope(ctx, body={"speed": "fast", "advanced": {"epochs": 1, "inputSize": 128, "pretrained": False}})),
+        ("start_training", lambda ctx: scope(ctx, body={"speed": "fast", "advanced": SMALL_RECIPE})),
         ("model_results", model_scope),
         ("download_model_package", model_scope),
         ("inspection_folders", scope),
@@ -150,8 +163,11 @@ def test_build_from_folder_report_misses_and_download_package(product_session, m
         ("final", final),
     ]
     rid, scripted = start_journey(session, "업로드 폴더로 양불 모델을 학습하고 미검 수와 패키지를 알려 주십시오. camera 폴더 감시도 시작하십시오.", steps, handles=[handle])
+    # Every write waits for a card, creating the project and importing the photos included (security review RV-8).
+    approve(c, rid, "create_project", name="양불 검사 여정")
     pending = wait(c, rid, "approval")["events"][-1]
     project = pending["target"]["project_id"]
+    approve(c, rid, "import_photos", project_id=project)
     approve(c, rid, "patch_project", project_id=project, normalLabel="OK")
     approve(c, rid, "start_training", project_id=project, speed="fast")
     approve(c, rid, "activate_model", project_id=project)
@@ -185,11 +201,10 @@ def test_search_three_and_keep_fewest_misses(product_session):
     session = product_session
     _, c = session
     project = c.post(API, json={"name": "후보 셋"}).json()["id"]
-    imported(c, project, per_label=12)
-    c.patch(f"{API}/{project}", json={"normalLabel": "OK"}).raise_for_status()
+    imported_learnable(c, project)
+    save_good_label(c, f"{API}/{project}", "OK").raise_for_status()
     options = [
-        dict(inputSize=128, epochs=1, batchSize=4, pretrained=False,
-             seed=7, splitRatios=[.6, .2, .2], augmentation=augmentation)
+        dict(SMALL_RECIPE, splitRatios=[.6, .2, .2], augmentation=augmentation)
         for augmentation in ("none", "standard", "strong")
     ]
 
@@ -208,6 +223,11 @@ def test_search_three_and_keep_fewest_misses(product_session):
     ]
     rid, scripted = start_journey(session, "후보 3개를 같은 검증 사진에서 비교하고 미검이 가장 적은 모델을 선택하십시오.", steps, project=project)
     approve(c, rid, "search_models", project_id=project, maxRuns=3, candidates=options)
+    # Nearly all the time goes into three real CPU trainings, one after another: 30 s each on a quiet machine, up to
+    # six minutes on one with five runnable tasks per core. So wait for the search itself, with the bound the other
+    # real CPU trainings have (test_getitune_journey.trained), and then for the assistant's next card.
+    search = started_job(c, rid, "search_models")
+    assert wait_job(c, project, search, timeout=600, while_moving=True)["state"] == "done"
     activate = wait(c, rid, "approval")["events"][-1]
     winner = activate["target"]["model_id"]
     approve(c, rid, "activate_model", project_id=project, model_id=winner)
@@ -215,13 +235,13 @@ def test_search_three_and_keep_fewest_misses(product_session):
     assert c.get(f"{API}/{project}").json()["activeModelId"] == winner
 
 
-def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path, installed_optional_task_engines):
+def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path_factory, installed_optional_task_engines):
+    tmp_path = tmp_path_factory.mktemp("share")
     from backend.engine import ocr_runtime
 
     _, c = session
     project = c.post(API, json={"name": "문자 판독", "task": "text_reading"}).json()["id"]
     base = f"{API}/{project}"
-    monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
     monkeypatch.setattr(ocr_runtime, "load", lambda *args: (None, None, None))
     monkeypatch.setattr(ocr_runtime, "recognize", lambda crop, *_: (
         "LOT-I5" if crop[1, 1, 2] >= 200 else "LOT-15", [.999] * 6,
@@ -287,7 +307,7 @@ def test_ocr_format_folder_review_and_reason(session, monkeypatch, tmp_path, ins
     assert "형식 규칙을 위반해 불합격" in view["events"][-1]["text"]
 
 
-def test_draft_boxes_wait_for_human_then_train(product_session, monkeypatch):
+def test_draft_boxes_wait_for_human_then_train(product_session, unlearned_is_kept, monkeypatch):  # noqa: F811
     from backend.api.v2 import detection, prelabel, routes, store
 
     session = product_session
@@ -353,7 +373,7 @@ def test_draft_boxes_wait_for_human_then_train(product_session, monkeypatch):
         ("get_prelabel_photo", photo_scope),
         ("review_prelabel", lambda ctx: review_action(ctx, "accept")),
         ("review_prelabel", lambda ctx: review_action(ctx, "confirm")),
-        ("start_training", dict(scope, body={"advanced": {"epochs": 1}})),
+        ("start_training", dict(scope, body={"advanced": {"epochs": 1}, "confirmations": ["pretrained_required"]})),
         ("final", final),
     ]
     rid, scripted = start_journey(session, "사전 박스를 만들고 사람이 채택한 뒤 검출 모델을 학습하십시오.", steps, project=project)
@@ -363,11 +383,20 @@ def test_draft_boxes_wait_for_human_then_train(product_session, monkeypatch):
     assert not any(e.get("operationId", "").startswith("start_training_") for e in pending["events"])
     review_url = base + f"/photos/{target['id']}/prelabel"
     assert c.get(review_url).json()["photo"]["boxes"] == []
+    card = pending["events"][-1]
+    change = card["target"]["writeChange"]
+    assert change["lines"][0] == "제안 1 · pit · 점수 95% · 채택"
+    assert "사진은 확인 전" in change["lines"][-1]
+    assert change["outline"]["points"] == [[1, 1], [51, 1], [51, 51], [1, 51]]
+    assert {v["path"]: v["value"] for v in card["writeValues"]["rows"]}["body.action"] == "채택"
     approve(c, rid, "review_prelabel", photo_id=target["id"], action="accept")
+    confirmation = wait(c, rid, "approval")["events"][-1]["target"]["writeChange"]
+    assert "사진 확인 완료" in confirmation["lines"][0]
+    assert "박스 1개" in confirmation["lines"][1]
     approve(c, rid, "review_prelabel", photo_id=target["id"], action="confirm")
     wait(c, rid, "approval")
     assert c.get(review_url).json()["photo"]["reviewed"]
-    approve(c, rid, "start_training", project_id=project, advanced={"epochs": 1})
+    approve(c, rid, "start_training", project_id=project, advanced={"epochs": 1}, confirmations=["pretrained_required"])
     assert_calls(wait(c, rid, "done"), scripted, steps)
     assert c.get(base).json()["latestModelId"] != starter
 

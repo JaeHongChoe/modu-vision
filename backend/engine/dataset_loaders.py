@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 from backend.engine.source_image import IMAGE_OPEN_ERRORS, RETIRED_IMAGE_MESSAGE, is_retired_image, open_source_image
 import torch
 from torch.utils.data import DataLoader, Dataset
@@ -338,7 +338,7 @@ def sanitize_file_stem(path_or_name: Union[str, Path]) -> str:
     return stem
 
 
-def _read_image_rgb(path: Union[str, Path], bg_color: str = "white") -> np.ndarray:
+def _read_image_rgb(path: Union[str, Path], bg_color: str = "white", *, upright: bool = False) -> np.ndarray:
     """
     Reads image safely even when paths contain Unicode, spaces, or Korean characters.
     Industrial Preprocessing Safeguards:
@@ -346,10 +346,12 @@ def _read_image_rgb(path: Union[str, Path], bg_color: str = "white") -> np.ndarr
       2. Converts RGBA/LA images with clean background compositing (white by default, or black).
       3. Handles single-channel images by replicating into 3-channel RGB.
       4. Always returns uint8 RGB ndarray of shape (H, W, 3).
+    ``upright`` applies the EXIF orientation, as inspection does. Readers with their own coordinates (boxes, masks)
+    keep the stored pixels their labels were drawn on.
     """
     p_str = str(path)
     try:
-        return _read_image_rgb_unchecked(p_str, bg_color)
+        return _read_image_rgb_unchecked(p_str, bg_color, upright)
     except UndecodableImageError:
         raise
     except IMAGE_OPEN_ERRORS as exc:
@@ -361,8 +363,10 @@ class UndecodableImageError(ValueError):
     """An image file the loaders cannot decode; the message carries its path."""
 
 
-def _read_image_rgb_unchecked(p_str: str, bg_color: str = "white") -> np.ndarray:
+def _read_image_rgb_unchecked(p_str: str, bg_color: str = "white", upright: bool = False) -> np.ndarray:
     with open_source_image(p_str) as im:
+        if upright:
+            im = ImageOps.exif_transpose(im)
         # Check for 16-bit / 32-bit single-channel modes (e.g. industrial TIFF/AOI)
         if im.mode in ("I;16", "I;16L", "I;16B", "I", "F"):
             arr = np.array(im)
@@ -570,7 +574,7 @@ class ClassificationDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, int]:
         img_path, label_idx = self.samples[idx]
-        rgb = _read_image_rgb(img_path)
+        rgb = _read_image_rgb(img_path, upright=True)
         h, w = rgb.shape[:2]
 
         if self.input_recipe:

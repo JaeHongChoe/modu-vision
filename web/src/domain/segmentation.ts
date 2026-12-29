@@ -166,12 +166,16 @@ export interface SegmentationGroup {
   items: SegmentationPhoto[];
 }
 
+/** 지금 쓰는 판정 기준에서 찾지 못한 정답 영역 수 (countedAt이 다시 센 수). 학습 때의 목록보다 많을 수 있다. */
+export const missedAreas = (p: SegmentationPhoto): number =>
+  Object.values(p.perClass).reduce((n, c) => n + c.missed, 0);
+
 /** 놓친 불량(기준으로는 합격인 불량) → 재검 → 과검출 → 영역을 놓친 사진 → 맞게 판정한 사진 */
 export function groupKind(p: SegmentationPhoto): SegmentationGroupKind {
   if (p.defective && p.verdictAtThreshold === 'OK') return 'missed';
   if (p.verdict === 'REVIEW') return 'review';
   if (p.verdict === 'NG' && !p.defective) return 'falseAlarm';
-  if (p.defective && p.missedRegions.length > 0) return 'missedRegions';
+  if (p.defective && missedAreas(p) > 0) return 'missedRegions';
   return 'correct';
 }
 
@@ -213,6 +217,55 @@ export function reassess(photos: readonly SegmentationPhoto[], threshold: number
     verdict: p.verdictAtThreshold === 'OK' && !allow ? ('REVIEW' as const) : p.verdictAtThreshold,
   }));
   return { photos: decided, allowAutomaticPass: allow, counts: independentCounts(decided) };
+}
+
+/**
+ * 저장된 평가를 지금 쓰는 판정 기준에서 센다. 사진 판정과 찾은 영역을 서버(localization_gate.counted_at)와 같은
+ * 규칙으로 다시 세므로 화면의 수가 서버가 준 수(evaluationFacts, validationRecall)와 같다.
+ * 확신도가 기준 아래인 영역은 찾은 것으로 세지 않는다. 확신도 기록이 없으면 사진의 점수로 본다.
+ */
+export function countedAt(facts: SegmentationResults, threshold: number): SegmentationResults {
+  const same = threshold === facts.threshold;
+  const held = !facts.passEvidence.allowAutomaticPass;
+  const photos = facts.photos.map((p) => {
+    const perClass = Object.fromEntries(
+      Object.entries(p.perClass).map(([cls, c]) => {
+        const sure = (p.foundRegions ?? [])
+          .filter((r) => r.cls === cls)
+          .map((r) => r.confidence ?? null);
+        const found =
+          sure.length === c.found && !sure.includes(null)
+            ? sure.filter((s) => s !== null && s >= threshold).length
+            : p.score < threshold
+              ? 0
+              : c.found;
+        return [cls, { ...c, found, missed: c.missed + c.found - found }];
+      }),
+    );
+    // 점수와 맞지 않는 판정은 기록된 말을 그대로 둔다. 기록된 놓침을 지우지 않는다.
+    if (same || rawVerdict(p.score, facts.threshold) !== p.verdictAtThreshold)
+      return { ...p, perClass };
+    const raw = rawVerdict(p.score, threshold);
+    const verdict = raw === 'OK' && held ? ('REVIEW' as const) : raw;
+    return { ...p, perClass, verdictAtThreshold: raw, verdict };
+  });
+  const split = photos.some((p) => p.split === 'test') ? 'test' : 'val';
+  const shown = photos.filter((p) => p.split === split);
+  const total = (cls: string, key: 'found' | 'missed') =>
+    shown.reduce((n, p) => n + (p.perClass[cls]?.[key] ?? 0), 0);
+  return {
+    ...facts,
+    threshold,
+    photos,
+    perClass: shown.length
+      ? Object.fromEntries(
+          Object.entries(facts.perClass).map(([cls, c]) => [
+            cls,
+            { ...c, found: total(cls, 'found'), missed: total(cls, 'missed') },
+          ]),
+        )
+      : facts.perClass,
+  };
 }
 
 /** 확률(0~1)을 정수 퍼센트로 */
