@@ -145,11 +145,13 @@ def test_the_evidence_and_the_policy_of_a_model_leave_without_it():
     assert holding(release_answers.public(dict(validationPolicy=GATE))) == []
 
 
-def test_the_progress_the_forecast_and_the_calibration_have_no_road_to_an_open_pass():
+@pytest.mark.parametrize("reason", ["too_few", "validation_only", "other_criterion", None])
+def test_the_progress_the_forecast_and_the_calibration_have_no_road_to_an_open_pass(reason):
     routed = dict(photos=9, reviewed=MARK)
     forecast = routing_forecast.told(dict(
         remedy="photos", defectPhotosToAdd=MARK, fastest=["photos"],
-        stored=dict(minimum=MARK, needed=MARK, notice=CRITERION["certification"]["notice"]), field=dict(needed=MARK, defects=3)))
+        stored=dict(minimum=MARK, needed=MARK, certification=dict(reason=reason, notice=CRITERION["certification"]["notice"])),
+        field=dict(needed=MARK, defects=3)))
     assert holding(forecast) == [] and forecast["fastest"] == [] and forecast["field"]["defects"] == 3
     adjusted = calibration.told(dict(before=dict(opened=routed, held=dict(photos=9)), after=dict(opened=routed, held=dict(photos=9))))
     assert holding(adjusted) == [] and adjusted["before"]["held"] == dict(photos=9)
@@ -214,11 +216,9 @@ OTHER = {
 }
 
 
-def test_every_number_with_such_a_name_is_emptied_or_is_about_something_else():
-    from backend.main import app
-
+def test_every_number_with_such_a_name_is_emptied_or_is_about_something_else(stored):
     found = set()
-    for name, schema in app.openapi()["components"]["schemas"].items():
+    for name, schema in stored.api.app.state.core.openapi()["components"]["schemas"].items():
         for field, about in schema.get("properties", {}).items():
             kinds = {part.get("type") or ("$ref" if "$ref" in part else None) for part in (about, *about.get("anyOf", ()))}
             if ROAD.search(field) and kinds & {"integer", "number", "array", "$ref"}:

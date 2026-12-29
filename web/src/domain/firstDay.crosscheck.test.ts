@@ -52,9 +52,7 @@ it('자동 합격 보류로 실제 재검 수가 달라지면 그 안내를 접�
   p.automaticPassHeld = true;
   const opened = countOutcomes(p, 0.6, false);
   const held = countOutcomes(p, 0.6, true);
-  p.sweep = [
-    { threshold: 0.6, opened, held, test: opened, passCandidateDefects: opened.missed },
-  ];
+  p.sweep = [{ threshold: 0.6, opened, held, test: opened, passCandidateDefects: opened.missed }];
   expect(canFoldPreview(p, decided)).toBe(false);
 });
 

@@ -373,7 +373,10 @@ describe('운영 모델 재지정 뒤 새 근거', () => {
       ...policy,
       reentryEvidence: { ...reentryEvidence, additionalZeroMissDefectsNeeded: null },
     });
-    expect(closed?.reentry).toMatchObject({ ...reentryEvidence, additionalZeroMissDefectsNeeded: null });
+    expect(closed?.reentry).toMatchObject({
+      ...reentryEvidence,
+      additionalZeroMissDefectsNeeded: null,
+    });
     expect(passEvidenceFromPolicy(classification)?.reentry).toBeUndefined();
   });
 });

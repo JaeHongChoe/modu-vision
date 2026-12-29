@@ -22,7 +22,6 @@ FIELD = "notShown"
 NEEDED = "additionalZeroMissDefectsNeeded"
 CARRIERS = ("policy", "validationPolicy", "fieldAssignment", "passCriterion", "reentryEvidence")
 """The fields of a photo, a record or an inspection that hold a policy, a criterion or a sample assignment."""
-_SHORT = ("too_few", "validation_only")   # reasons of ``designation.certification`` whose sentence names the number needed
 _REQUIRED = re.compile(r"(?:이며)? 최소 [\d,]+(?:장|건)이 필요합니다\.| \(최소 [\d,]+장\)")   # the second: of earlier releases
 _UNTIL = re.compile(r"\s*[^.]*(?:사진으로 채웁니다|모인 뒤 (?:다시|새로) 학습[^.]*)\.")
 
@@ -72,6 +71,6 @@ def _emptied(value):
             out[key] = new
     if NEEDED in value:
         out.update({NEEDED: None, FIELD: release_gate.AUTOMATIC_PASS_CODE})
-    if value.get("reason") in _SHORT and (notice := without_minimum(value.get("notice"))) != value.get("notice"):
+    if (notice := without_minimum(value.get("notice"))) != value.get("notice"):   # whatever its reason is
         out["notice"] = notice
     return {**value, **out} if out else value

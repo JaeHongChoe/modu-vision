@@ -180,7 +180,9 @@ test('위치 검출: 서버의 점수 분포를 보여 주고, 낮은 쪽이 엄
     await expect(card(page).locator('[data-lane="all"]')).toHaveCount(1);
     await expect(card(page).locator('g[data-bin="none"]')).toHaveCount(1);
     await expect(card(page).getByTestId('tp-value')).toHaveText(value(p.currentThreshold));
-    await expect(card(page).locator('[data-tile="missed"]')).toContainText(`${at.opened!.missed}장`);
+    await expect(card(page).locator('[data-tile="missed"]')).toContainText(
+      `${at.opened!.missed}장`,
+    );
     if (process.env.MV_CAPTURE_DIR)
       await card(page).screenshot({
         path: join(process.env.MV_CAPTURE_DIR, `http-detection-${theme}-1366.png`),

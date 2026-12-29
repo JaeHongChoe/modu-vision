@@ -318,9 +318,7 @@ describe('저장 규칙: 합격을 쉽게 만드는 저장은 하지 않는다',
   it('놓친 불량이 늘어나는 값은 막는다 (방향이 맞아도)', () => {
     const broken = {
       ...p,
-      sweep: p.sweep.map((s) =>
-        s.threshold === 0.9 ? { ...s, passCandidateDefects: 99 } : s,
-      ),
+      sweep: p.sweep.map((s) => (s.threshold === 0.9 ? { ...s, passCandidateDefects: 99 } : s)),
     };
     expect(saveBlock(broken, 0.9, true)).toBe('more_missed');
     expect(canReset({ ...broken, selectedThreshold: 0.9 }, true)).toBe(false);
