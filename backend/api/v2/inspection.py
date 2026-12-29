@@ -1813,6 +1813,7 @@ def stage_run(request, project, model_id, sources, folder=None, options=None, bu
     key = getattr(getattr(request, "state", None), "inspection_key", None)
     if key:
         spec["requestDigest"], spec["inputDigest"] = key
+        spec["receiptModelName"] = display_names.inspection_model_name(spec, display_names.display_zone(request), entry)
     jid = uuid.uuid4().hex
     root = home(project) / jid
     stage = root.with_name(".receiving-" + jid)
@@ -1903,7 +1904,7 @@ def _received(request, project, number, fingerprint=None):
     if fingerprint is not None:
         one_press.check(spec.get("inputDigest"), fingerprint)
     return dict(id=row["id"], modelId=spec["modelId"], mode=spec["mode"], trial=bool(spec.get("trial")),
-                displayName=spec.get("displayName"), modelDisplayName=spec.get("modelDisplayName"),
+                displayName=spec.get("displayName"), modelDisplayName=spec.get("receiptModelName", spec.get("modelDisplayName")),
                 idempotentReplay=True)
 
 
@@ -4445,6 +4446,21 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
 @router.post("/inspections/{jid}/copy", response_model=InspectionCopy, openapi_extra=policy("destructive", Folder))
 def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
     root = context(request, jid)
+    key = one_press.number(request, "copy")
+    with one_press.admission(key):
+        if key:
+            fingerprint = one_press.digest(body.model_dump(mode="json"))
+            with connection(root) as db:
+                saved = db.execute("SELECT json_extract(spec, ?) FROM run", ("$.copies." + key,)).fetchone()[0]
+            if saved:
+                record = json.loads(saved)
+                one_press.check(record["inputDigest"], fingerprint)
+                return dict(record["result"], idempotentReplay=True)
+            return _copy_once(request, jid, body, root, (key, fingerprint))
+        return _copy_once(request, jid, body, root, None)
+
+
+def _copy_once(request, jid, body, root, receipt_key):
     if ledger().get(jid).state not in ("completed", "aborted", "interrupted"):
         raise ApiV2Error(409, "run_active", "검사가 끝난 뒤 복사하십시오.")
     facts = status(root)
@@ -4460,7 +4476,8 @@ def copy_inspection(project_id: str, jid: str, request: Request, body: Folder):
         return sorted_copy(root, body.folder, output[1], project_name=project["name"],
                            unprocessed=facts["total"] - facts["processed"], zone=zone, project=project,
                            registration=getattr(output, "registration", None), opened=output,
-                           records=copy_records.Output(request, body.folder, output[0], output[1], output.registration))
+                           records=copy_records.Output(request, body.folder, output[0], output[1], output.registration),
+                           **({"receipt_key": receipt_key} if receipt_key else {}))
 
 
 class OpenFolder(int):
@@ -4607,7 +4624,7 @@ def _publication_stopped(project, db, root, parent_fd, snapshot):
     live_copies.abandon(project, root.name, snapshot, parent_fd)
 
 
-def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, records=None, zone=None, project=None, registration=None):
+def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, records=None, zone=None, project=None, registration=None, receipt_key=None):
     """``project``: ask what the project says of each pass (``copy_verdict``), and again at publication (its
     settings are not in this inspection, so the inspection's own version does not tell of their change).
     ``registration``: the one ``parent_fd`` was opened for. ``opened``: that registered folder, whose mark is read once more
@@ -4688,6 +4705,12 @@ def sorted_copy(root, folder, parent_fd, *, project_name, unprocessed, opened, r
                         # The inspection says by itself where its files were put, also when the ledger is lost.
                         live_copies.exported(db, snapshot, folder, [(pid, name, label) for pid, name, _, label in files],
                                              **place)
+                    if receipt_key:
+                        answer = dict(folder=folder, snapshot=snapshot, copied=copied,
+                                      regionHeld=region_held, restoredHeld=restored_held)
+                        saved = json.dumps(dict(inputDigest=receipt_key[1], result=answer))
+                        db.execute("UPDATE run SET spec=json_set(spec, ?, json(?))",
+                                   ("$.copies." + receipt_key[0], saved))
                     live_copies.show(parent_fd, folder, stage, snapshot,
                                      listed and (lambda: live_copies.settle(project, retry=True, wait=0)), opened, rests,
                                      publication.rename([(f"{snapshot}/{label}/{name}", item)

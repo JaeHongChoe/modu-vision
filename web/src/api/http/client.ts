@@ -174,7 +174,9 @@ export class Http {
   readonly admission = creationRequests();
 
   create<T>(subject: string, path: string, body?: unknown): Promise<T> {
-    return this.admission(subject, path, body, (key) => this.post<T>(path, body, { 'Idempotency-Key': key }));
+    return this.admission(subject, path, body, (key) =>
+      this.post<T>(path, body, { 'Idempotency-Key': key }),
+    );
   }
 
   private readonly base: string;
@@ -290,7 +292,11 @@ export class Http {
   }
 
   /** POST하고 응답 상태와 본문을 함께 받는다 (202로 작업을 넘겨받는 요청). */
-  async postWithStatus<T>(path: string, body?: unknown, key?: string): Promise<{ status: number; data: T }> {
+  async postWithStatus<T>(
+    path: string,
+    body?: unknown,
+    key?: string,
+  ): Promise<{ status: number; data: T }> {
     const res = await this.send(path, {
       method: 'POST',
       headers: {

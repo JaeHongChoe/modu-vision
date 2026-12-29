@@ -1,6 +1,7 @@
 """Public JSON shapes for the project, photo and model routes."""
 from typing import Literal
 
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict
 
 from backend.engine.oriented_geometry import RotatedBox
@@ -972,7 +973,7 @@ class ComparedModel(ModelMetric):
     exact: int | None = None
 
 
-class ComparisonResponse(BaseModel):
+class ComparisonResponse(Receipt):
     photos: list[ComparedPhoto] | None = None
     """The compared photos in order, for the per-photo view; each model's calls are in models[].photos."""
     comparability: str | None = None
@@ -1051,8 +1052,7 @@ class RecordedMisses(BaseModel):
     unreadModels: int | None = None
 
 
-class ManifestEvaluation(BaseModel):
-    idempotentReplay: bool | None = None
+class ManifestEvaluation(Receipt):
     passThreshold: float | None = None
     failThreshold: float | None = None
     id: str

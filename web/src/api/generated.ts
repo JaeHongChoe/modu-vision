@@ -718,6 +718,7 @@ export type CheckExample = {
 };
 
 export type CheckReport = {
+  idempotentReplay?: boolean | null;
   id: string;
   modelId: string;
   runtime: "tensorrt" | "openvino";
@@ -838,6 +839,7 @@ export type Comparison = {
 };
 
 export type ComparisonResponse = {
+  idempotentReplay?: boolean | null;
   photos?: Array<ComparedPhoto> | null;
   comparability?: string | null;
   manifestDigests?: Array<string> | null;
@@ -1018,6 +1020,7 @@ export type DailyLoad = {
 };
 
 export type DataSnapshot = {
+  idempotentReplay?: boolean | null;
   id: string;
   name: string;
   note: string | null;
@@ -1155,6 +1158,7 @@ export type DecisionSummary = {
 };
 
 export type DefectBookView = {
+  idempotentReplay?: boolean | null;
   version: number;
   updatedBy?: string | null;
   updatedAt?: string | null;
@@ -1373,6 +1377,7 @@ export type DraftEngines = {
 };
 
 export type DraftJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   kind: "similar" | "examples";
   state: "running" | "done" | "stopped" | "failed";
@@ -1392,6 +1397,7 @@ export type DraftList = {
 };
 
 export type DraftPhoto = {
+  idempotentReplay?: boolean | null;
   photoId: string;
   file: string;
   width: number;
@@ -1408,6 +1414,7 @@ export type DraftRegion = {
 };
 
 export type DraftRun = {
+  idempotentReplay?: boolean | null;
   job: DraftJob | null;
   photos: Array<DraftPhoto>;
 };
@@ -1656,10 +1663,10 @@ export type EvaluationOrientation = {
 };
 
 export type EvaluationPending = {
+  idempotentReplay?: boolean | null;
   id: string;
   projectId: string;
   kind: "comparison" | "reevaluation" | "results" | "sheet";
-  idempotentReplay?: boolean | null;
   state: "running";
   stage: "waiting" | "evaluating";
   modelId?: string | null;
@@ -1688,6 +1695,7 @@ export type EvaluationSample = {
 };
 
 export type EvaluationSheet = {
+  idempotentReplay?: boolean | null;
   countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
@@ -1938,6 +1946,7 @@ export type FieldCandidate = {
 };
 
 export type FieldComparison = {
+  idempotentReplay?: boolean | null;
   activeModelId: string;
   candidateId: string;
   items: Array<FieldPrediction>;
@@ -2338,6 +2347,7 @@ export type InputStoppedNotice = {
 };
 
 export type InspectionCopy = {
+  idempotentReplay?: boolean | null;
   folder: string;
   snapshot: string;
   copied?: {
@@ -3772,6 +3782,7 @@ export type ModelTiming = {
 };
 
 export type ModelTimingStatus = {
+  idempotentReplay?: boolean | null;
   recentInspections?: Array<InspectionTime>;
   modelId: string;
   timing: ModelTiming | null;
@@ -3828,6 +3839,7 @@ export type NotDeliveredResult = {
 };
 
 export type OCRModelResults = {
+  idempotentReplay?: boolean | null;
   modelId: string;
   policyVersion: number;
   detector: "mobile" | "server";
@@ -5010,6 +5022,7 @@ export type ReaderRegion = {
 };
 
 export type ReaderResponse = {
+  idempotentReplay?: boolean | null;
   modelId: string;
   policyVersion: number;
   detector: "mobile" | "server";
@@ -5265,6 +5278,7 @@ export type Reply = {
 };
 
 export type ReportStatus = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "accepted" | "running" | "completed" | "failed" | "interrupted";
   kind: "model" | "inspection" | "evaluation";
@@ -5991,6 +6005,7 @@ export type SmartDecisionResult = {
 };
 
 export type SmartEmbeddingJob = {
+  idempotentReplay?: boolean | null;
   id: string;
   state: "running" | "done" | "stopped" | "failed";
   completed: number;
@@ -5998,6 +6013,7 @@ export type SmartEmbeddingJob = {
 };
 
 export type SmartProposal = {
+  idempotentReplay?: boolean | null;
   id: string;
   revision: number;
   digest: string;
@@ -6563,6 +6579,7 @@ export type UnseenPreview = {
 };
 
 export type UnseenReceipt = {
+  idempotentReplay?: boolean | null;
   revision: string;
 };
 
@@ -6673,6 +6690,7 @@ export type UpgradeOverride = {
 };
 
 export type UpgradeReadiness = {
+  idempotentReplay?: boolean | null;
   checkout: boolean;
   folder: string;
   dataFolder: string;

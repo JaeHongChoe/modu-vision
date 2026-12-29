@@ -4120,3 +4120,11 @@ export const training = {
   timeNote:
     '같은 조건의 비교 기록이 있으면 다시 재지 않습니다. 저장한 판정을 그대로 쓰면 이 비교의 처리 시간 기록이 없을 수 있습니다. 모델 목록은 별도 측정값을 우선하고, 없으면 처음 비교할 때 잰 값을 표시합니다.',
 } as const;
+
+export const onePress = {
+  unknownTitle: '접수 여부를 확인하지 못했습니다.',
+  creating: '프로젝트를 만드는 동안 입력 내용을 변경할 수 없습니다.',
+  checking: (subject: string) => `${subject} 시작되었는지 확인하고 있습니다.`,
+  unknown: (subject: string) =>
+    `서버의 응답을 받지 못해 ${subject} 시작되었는지 확인하지 못했습니다. 연결된 뒤 다시 누르십시오. 이미 접수한 작업은 다시 만들지 않습니다.`,
+};

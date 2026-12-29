@@ -1621,12 +1621,12 @@ export function useSearch(projectId: string, searchId: string | null | undefined
   return query;
 }
 
-export function useStartSearch(projectId: string) {
+export function useStartSearch(projectId: string, subject = '후보 시험이') {
   const api = useApi();
   const qc = useQueryClient();
-  const press = useOnePress('후보 시험이');
+  const press = useOnePress(subject);
   const mutation = useMutation({
-    mutationFn: (v: { input: SearchInput; key: string }) =>
+    mutationFn: (v: { input: SearchInput }) =>
       press.send([projectId, v.input], ({ key }) => api.startSearch(projectId, v.input, key)),
     onSuccess: (job) => {
       qc.setQueryData(keys.search(projectId, job.id), job);

@@ -11,6 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
@@ -32,7 +33,7 @@ class KeptChanging(RuntimeError):
     """What decides the passes of the report changed during every writing. Nothing is stored."""
 
 
-class ReportStatus(BaseModel):
+class ReportStatus(Receipt):
     id: str
     state: Literal["accepted","running","completed","failed","interrupted"]
     kind: Literal["model","inspection","evaluation"]
@@ -166,7 +167,7 @@ def submit(request, project, kind, target):
             row = ledger().reserved(context, project["project_dir"], "v2_report", number)
             if row:
                 one_press.check(json.loads(row["spec_json"])["targetId"], target)
-                return view(project, record(project, row["id"]))
+                return view(project, record(project, row["id"])).model_copy(update={"idempotentReplay": True})
         lifecycle.check_space(project["project_dir"])
         if kind == "inspection":
             inspection.receipt(project,target)

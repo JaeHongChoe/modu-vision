@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from backend.assistant.catalogue import policy
@@ -116,7 +117,7 @@ class Timing(BaseModel):
     prepareMs: float | None = None
 
 
-class CheckReport(BaseModel):
+class CheckReport(Receipt):
     id: str
     modelId: str
     runtime: Runtime
@@ -899,12 +900,19 @@ def start_acceleration_check(project_id: str, model_id: str, request: Request, b
         raise ApiV2Error(422, reason, "이 모델은 가속 실행을 지원하지 않습니다. ONNX 추론 그래프가 있는 검사 모델만 확인할 수 있습니다.")
     from . import one_press
     fields = one_press.stamp(request, "acceleration", [model_id, body.model_dump(mode="json")])
+    with one_press.admission(fields.get("requestDigest")):
+        return _begin_check(request, project, model_id, body, fields)
+
+
+def _begin_check(request, project, model_id, body, fields):
+    from . import one_press
     with _lock:
         if fields:
             with _db(project) as db:
                 previous = one_press.existing(db, "checks", fields)
             if previous:
-                return _view_report(project, model_id, _check(project, model_id, previous[0]), None)
+                return dict(_view_report(project, model_id, _check(project, model_id, previous[0]), None),
+                            idempotentReplay=True)
         if _running:
             raise ApiV2Error(409, "acceleration_check_busy", "다른 동등성 확인이 진행 중입니다. 끝난 뒤 다시 시도하십시오.")
         check_id = "acc_" + uuid.uuid4().hex[:16]

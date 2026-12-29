@@ -26,6 +26,7 @@ from typing import Literal
 import uuid
 
 from fastapi.responses import JSONResponse
+from .one_press import Receipt
 from pydantic import BaseModel
 
 from . import record_wait
@@ -34,11 +35,10 @@ from .approval_revision import previewing
 from .errors import ApiV2Error, NotKnownYet, not_found
 
 
-class EvaluationPending(BaseModel):
+class EvaluationPending(Receipt):
     id: str
     projectId: str
     kind: Literal["comparison","reevaluation","results","sheet"]
-    idempotentReplay: bool | None = None
     state: Literal["running"]
     stage: Literal["waiting", "evaluating"]
     modelId: str | None = None
@@ -55,6 +55,12 @@ def _write(project, payload):
         db.execute("CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, body TEXT)")
         db.execute("INSERT OR REPLACE INTO receipts VALUES(?,?)",
                    (payload["id"], json.dumps(dict(payload, instance=_instance))))
+        # REPLACE assigns a fresh rowid on completion. Keep the latest 200 and all live work.
+        db.execute("""DELETE FROM receipts WHERE rowid NOT IN
+                      (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 200)
+                      AND CASE WHEN json_valid(CAST(body AS blob)) THEN
+                          json_extract(body, '$.state') != 'running' OR json_extract(body, '$.instance') != ?
+                      ELSE 1 END""", (_instance,))
         db.commit()
 
 

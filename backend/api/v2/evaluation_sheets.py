@@ -55,6 +55,7 @@ from statistics import median
 from typing import Literal, NamedTuple
 
 from fastapi import APIRouter, Query, Request
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
@@ -304,7 +305,7 @@ Outdated = Literal["rules", "restore"] | None
 """Why a stored sheet is not a conclusion about today: it was counted by earlier rules, or made before a restore."""
 
 
-class EvaluationSheet(SheetFigures):
+class EvaluationSheet(SheetFigures, Receipt):
     id: str
     number: str
     createdAt: str
@@ -1224,7 +1225,7 @@ def create_evaluation_sheet(project_id: str, request: Request, body: SheetReques
             for entry in state.get(INDEX) or ():
                 if entry.get("requestDigest") == fields["requestDigest"]:
                     one_press.check(entry["inputDigest"], fields["inputDigest"])
-                    return load(project, state, entry["id"])[0]
+                    return load(project, state, entry["id"])[0].model_copy(update={"idempotentReplay": True})
         return _new_sheet(project, request, body, state, fields)
 
 

@@ -1,3 +1,4 @@
+import type { Press } from './useOnePress';
 import type { DuplicateChoice, DuplicateReview } from '../domain/dataset';
 import type { CalibrationApi } from './calibration';
 import type { EvaluationSheetsApi } from './evaluationSheets';
@@ -1336,7 +1337,7 @@ export interface Api {
     projectId: string,
     source: InspectionSource,
     expected?: InspectionChoice,
-    act?: import('./useOnePress').Press,
+    act?: Press,
   ): Promise<InspectionRun>;
   listInspections(
     projectId: string,

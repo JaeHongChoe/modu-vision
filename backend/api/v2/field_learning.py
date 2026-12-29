@@ -13,6 +13,7 @@ import time
 
 from fastapi import APIRouter, Query, Request, Response
 from PIL import Image, ImageOps
+from .one_press import Receipt
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
@@ -118,7 +119,7 @@ class FieldPrediction(BaseModel):
     trial: bool | None = None
 
 
-class FieldComparison(BaseModel):
+class FieldComparison(Receipt):
     activeModelId: str
     candidateId: str
     items: list[FieldPrediction]

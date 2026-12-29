@@ -2,7 +2,7 @@ import { UnseenComparison } from './train/UnseenComparison';
 import { retainedProject } from '../api/projectFile';
 import { useTrainingAction } from './train/trainingAction';
 import { sbStart } from '../messages.sbStart';
-import { accounts, server } from '../messages';
+import { onePress, accounts, server } from '../messages';
 import { MaskRecoveryNotice } from './data/MaskRecoveryNotice';
 import { usePersonName } from './TeamSession';
 import { weak as W } from '../messages.weak';
@@ -73,7 +73,6 @@ import { operatePath } from './operation/paths';
 import { operation, overview } from '../messages.operation';
 import { NormalLabelLink } from './operation/PassSettings';
 import { SearchProgress } from './train/SearchPanel';
-import { newIdempotencyKey } from '../domain/idempotency';
 import { ImproveEntry } from './train/ImproveEntry';
 import { record as R } from '../messages.record';
 import { home as H } from '../messages.home';
@@ -146,8 +145,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
   usePageTitle(app.steps.train, project.data?.name);
   const markStep = useMarkStep(projectId);
   const start = useStartTraining(projectId);
-  const searchStart = useStartSearch(projectId);
-  const requestKey = useRef(newIdempotencyKey());
+  const searchStart = useStartSearch(projectId, '학습이');
   const [ownSearch, setOwnSearch] = useState<string>();
   const pending = start.isPending || searchStart.isPending;
   const startError = start.error ?? searchStart.error;
@@ -195,7 +193,6 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     void qc.invalidateQueries({ queryKey: keys.plan(projectId, defaultSpeed) });
     setSpeed(defaultSpeed);
     setConfirmed(false);
-    requestKey.current = newIdempotencyKey();
   }, [scratch, onlyDefault, speed, defaultSpeed, qc, projectId]);
   const maxRuns = scratch || onlyDefault ? 2 : speed === '빠르게' ? 1 : speed === '보통' ? 2 : 4;
   const automatic = useAutomaticEstimate(
@@ -331,10 +328,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     searchStart.reset();
     if (maxRuns > 1) {
       searchStart.mutate(
-        { input: { automatic: true, maxRuns, ...confirmations }, key: requestKey.current },
+        { input: { automatic: true, maxRuns, ...confirmations } },
         {
           onSuccess: (j) => {
-            requestKey.current = newIdempotencyKey();
             setOwnSearch(j.id);
             setStartedJobId(undefined);
             setSawRunning(false);
@@ -500,14 +496,22 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
       : `/p/${projectId}/result`;
   const modelNote = hasModel ? S.earlierModel(Boolean(project.data.activeModelId)) : S.noModel;
   const checking = start.checking ?? searchStart.checking;
-  const startNotice = checking ? <p role="status">{checking}</p> : startError && (
-    <div role="alert">
-      <WarningBox
-        tone="warn"
-        title={startError instanceof ApiError && startError.code === 'outcome_unknown' ? '접수 여부를 확인하지 못했습니다.' : M.startFailedTitle}
-        body={startError instanceof ApiError ? startError.message : M.startFailed}
-      />
-    </div>
+  const startNotice = checking ? (
+    <p role="status">{checking}</p>
+  ) : (
+    startError && (
+      <div role="alert">
+        <WarningBox
+          tone="warn"
+          title={
+            startError instanceof ApiError && startError.code === 'outcome_unknown'
+              ? onePress.unknownTitle
+              : M.startFailedTitle
+          }
+          body={startError instanceof ApiError ? startError.message : M.startFailed}
+        />
+      </div>
+    )
   );
   const last = project.data.lastTraining;
   const firstSplit = !hasModel && !last && (task === 'location' || task === 'segmentation');
@@ -1122,10 +1126,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                   label={M.precision}
                   value={speed}
                   options={caps.speeds}
-                  onChange={(value) => {
-                    requestKey.current = newIdempotencyKey();
-                    setSpeed(value);
-                  }}
+                  onChange={setSpeed}
                 />
               </div>
               <p className="hint field-hint">{M.precisionHint}</p>

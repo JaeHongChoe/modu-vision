@@ -431,21 +431,26 @@ async def create_project(request: Request):
 
 def _publish_project(request, body, number):
     from backend.api.routes_project import _load_project_unfenced
-    from .access import role
-    with one_press.admission(number):
+    from .access import effective_access, role
+    from itertools import chain
+    prefix = number[:8] if number else None
+    with one_press.admission(prefix):
         if number:
             root = Path(request.app.state.project_dir).resolve()
-            path = next(root.glob(f"project-{number}-*"), None)
-            if path is not None:
-                if path.is_symlink():
-                    raise not_found("프로젝트")
+            # Only a collision needs a second suffix. Neither lookup depends on the displayed name.
+            for path in chain(root.glob(f"*-{prefix}"), root.glob(f"*-{prefix}-????????")):
+                if path.is_symlink() or not store.is_v2_project(path):
+                    continue
                 project = _load_project_unfenced(path)
                 state, _ = store.metadata(project)
+                receipt = state.get("creationReceipt") or {}
+                if receipt.get("requestDigest") != number:
+                    continue
                 actor = getattr(request.state, "team_actor", None)
                 if not role(state, actor):
                     raise not_found("프로젝트")
-                one_press.check(state.get("creationDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
-                return dict(_project_view(project, store.read_state(project), actor), idempotentReplay=True)
+                one_press.check(receipt.get("inputDigest"), one_press.digest(body.model_dump(exclude_unset=True)))
+                return dict(receipt["result"], access=effective_access(state, actor), idempotentReplay=True)
         return _publish_new(request, body, number)
 
 
@@ -464,7 +469,7 @@ def _publish_new(request, body, number):
     with TemporaryDirectory(prefix=".creating-", dir=root) as staging:
         project = _create_project(request, name, body.task, staging_root=Path(staging),
                                   team_default_role=body.teamDefaultRole, number=number)
-        _initialize_project(request, project, body, normal)
+        result = _initialize_project(request, project, body, normal)
         path = Path(project["project_dir"])
         published = root / path.name
         for key in ("dataset_dir", "models_dir", "reports_dir", "annotations_dir"):
@@ -473,13 +478,11 @@ def _publish_new(request, body, number):
         _write_json(path / "project.json", project)
         request.app.state.context_registry.register_project(project)
         path.rename(published)
-    return _project_view(project, store.read_state(project), getattr(request.state, "team_actor", None))
+    return result or _project_view(project, store.read_state(project), getattr(request.state, "team_actor", None))
 
 
 def _initialize_project(request, project, body, normal):
     with store.transaction(project) as state:
-        if one_press.number(request, "project"):
-            state["creationDigest"] = one_press.digest(body.model_dump(exclude_unset=True))
         state["directionEnabled"] = body.directionEnabled
         state["created_by"] = getattr(request.state, "team_actor", {}).get("username", "process-token")
         state["variant"] = body.variant
@@ -501,6 +504,13 @@ def _initialize_project(request, project, body, normal):
             state["missRateTarget"] = body.missRateTarget
         if body.targetReviewShare is not None:
             state["targetReviewShare"] = body.targetReviewShare
+        if number := one_press.number(request, "project"):
+            # A later retry must not read a catalogue that may have grown to millions of photos.
+            result = _project_view(project, state, getattr(request.state, "team_actor", None))
+            state["creationReceipt"] = dict(requestDigest=number,
+                                            inputDigest=one_press.digest(body.model_dump(exclude_unset=True)),
+                                            result={k: v for k, v in result.items() if k != "access"})
+            return result
 
 
 def _create_project(request: Request, name: str, task: str, *, staging_root: Path | None = None,
@@ -512,7 +522,13 @@ def _create_project(request: Request, name: str, task: str, *, staging_root: Pat
     project_id = uuid.uuid4().hex[:8]
     slug = re.sub(r"[^\w-]+", "_", name.lower(), flags=re.UNICODE).strip("_")[:40]
     if number:
-        slug = f"project-{number}"
+        published = Path(request.app.state.project_dir).resolve()
+        if any(published.glob(f"*-{number[:8]}")):
+            slug = f"{slug or 'project'}-{number[:8]}"
+            while any(published.glob(f"*-{project_id}")):
+                project_id = uuid.uuid4().hex[:8]
+        else:
+            project_id = number[:8]
     path = root / (f"{slug}-{project_id}" if slug else f"project-{project_id}")
     path.mkdir(parents=False, exist_ok=False)
     for folder in ("dataset", "models", "reports", "annotations"):
@@ -4590,15 +4606,20 @@ def reevaluate(project_id: str, model_id: str, request: Request,
             fingerprint = one_press.digest([model_id, expectedRegionRevision])
             request.state.evaluation_key = [number, fingerprint]
             pending = evaluation_jobs.previous(project, number, fingerprint)
-            if pending is not None:
+            if isinstance(pending, dict):
                 return pending
+            # A restart between publishing the evaluation and updating the polling receipt
+            # can leave an old running job beside a complete, committed result.
             entry = stored_results.row(project, model_id)
             for report in entry.get("evaluations") or ():
                 if report.get("requestDigest") == number:
                     one_press.check(report["inputDigest"], fingerprint)
-                    return dict(report, idempotentReplay=True)
+                    return dict({k: v for k, v in report.items() if k not in ("requestDigest", "inputDigest")},
+                                idempotentReplay=True)
+            if pending is not None:
+                return pending
         return evaluation_jobs.run(project, "reevaluation", _reevaluate, request, project, model_id,
-                                   expectedRegionRevision, receipt=getattr(request.state, "evaluation_key", None))
+                                   expectedRegionRevision, **({"receipt": request.state.evaluation_key} if number else {}))
 
 
 def _check_evaluation_region(state, expected):

@@ -1,5 +1,5 @@
 import { storageWarning } from '../../api/errors';
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ApiError,
   isActiveSearch,
@@ -29,7 +29,6 @@ import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import { WarningBox } from '../../components/Warning';
 import { PassLineNote } from './StartChecks';
-import { newIdempotencyKey } from '../../domain/idempotency';
 import { trainingTask } from '../../domain/tasks';
 import {
   candidateTitle,
@@ -53,7 +52,7 @@ import { trainingState } from '../../messages.trainingState';
 import { FailureDetail, TrainingBlocked } from '../../components/TrainingNotices';
 import { ScratchCandidatesNote, scratchCause } from './StartChecks';
 import { progress as P } from '../../messages.progress';
-import { server, train as TR, training as M } from '../../messages';
+import { onePress, server, train as TR, training as M } from '../../messages';
 import { useRefusedStart } from './useRefusedStart';
 
 /** 몇 가지 후보 시험: 예산을 먼저 보이고, 서버가 후보를 차례로 학습하는 동안 후보별 진행을 보이며, 다시 열어도 이어서 본다. */
@@ -91,6 +90,7 @@ export function SearchPanel({
 
   return (
     <section aria-labelledby="adv-search" className="stack">
+      {start.checking && <p role="status">{start.checking}</p>}
       <h2 id="adv-search">{M.sectionSearch}</h2>
       <p className="small muted">{M.searchLead(task === 'kinds')}</p>
       {!active && blockedReason && (
@@ -127,9 +127,9 @@ export function SearchPanel({
             error={start.error instanceof ApiError ? start.error : null}
             refused={refused.note}
             starting={start.isPending}
-            onStart={(input, key) =>
+            onStart={(input) =>
               start.mutate(
-                { input: { ...input, ...(sent ? { confirmations: sent } : {}) }, key },
+                { input: { ...input, ...(sent ? { confirmations: sent } : {}) } },
                 { onSuccess: (j) => setStarted(j.id) },
               )
             }
@@ -204,10 +204,10 @@ function SearchForm({
   error: ApiError | null;
   refused: ReactNode;
   starting: boolean;
-  onStart: (
-    input: { maxRuns: number; candidates?: { model: string; inputSize?: number }[] },
-    key: string,
-  ) => void;
+  onStart: (input: {
+    maxRuns: number;
+    candidates?: { model: string; inputSize?: number }[];
+  }) => void;
 }) {
   const [maxRuns, setMaxRuns] = useState(2);
   const [restored] = useState(() => previousChoices(previous));
@@ -215,7 +215,6 @@ function SearchForm({
   const [rows, setRows] = useState<SearchChoice[]>(
     () => restored ?? firstSearchChoices(catalogue, preferred),
   );
-  const key = useRef<{ plan: string; id: string } | null>(null);
   const runs = manual ? rows.length : maxRuns;
   const refused = manual ? null : refusal;
   const models = rows.map((row) => catalogue.find((m) => m.model === row.model));
@@ -429,11 +428,7 @@ function SearchForm({
             catalogue.length === 0
           }
           aria-busy={starting}
-          onClick={() => {
-            const plan = JSON.stringify(input);
-            if (key.current?.plan !== plan) key.current = { plan, id: newIdempotencyKey() };
-            onStart(input, key.current.id);
-          }}
+          onClick={() => onStart(input)}
         >
           {starting ? M.searchStarting : M.searchStart}
         </Button>
@@ -442,7 +437,11 @@ function SearchForm({
       {confirmationNote}
       {error && !confirmationNote && (
         <div role="alert">
-          <WarningBox tone="warn" title={M.searchFailed} body={error.message} />
+          <WarningBox
+            tone="warn"
+            title={error.code === 'outcome_unknown' ? onePress.unknownTitle : M.searchFailed}
+            body={error.message}
+          />
         </div>
       )}
     </Card>

@@ -5,7 +5,22 @@ import json
 from threading import Lock
 from weakref import WeakValueDictionary
 
+from pydantic import BaseModel, model_serializer
+
 from .errors import ApiV2Error
+
+
+class Receipt(BaseModel):
+    """Wire marker on a replay only. Older clients still receive the original object on first admission."""
+    idempotentReplay: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _receipt(self, serialize):
+        data = serialize(self)
+        if self.idempotentReplay is None:
+            data.pop("idempotentReplay", None)
+        return data
+
 
 _locks = WeakValueDictionary()
 _guard = Lock()
@@ -24,7 +39,7 @@ def number(request, kind, key=None):
     if not IDEMPOTENCY_KEY.fullmatch(key):
         raise ApiV2Error(422, "invalid_request", "Idempotency-Key는 영문자, 숫자, . _ : - 로 1~128자여야 합니다.")
     actor = getattr(request.state, "team_actor", None)
-    return digest([kind, actor.get("id", actor["username"]) if actor else None, key])
+    return digest([kind, (actor.get("id") or actor["username"]) if actor else None, key])
 
 
 def admission(number):
@@ -49,7 +64,9 @@ def existing(db, table, fields):
     """Find a receipt in its owner's existing JSON rows. Table names are internal constants."""
     if not fields:
         return None
-    row = db.execute(f"SELECT id,body FROM {table} WHERE json_extract(body,'$.requestDigest')=?",
+    row = db.execute(f"""SELECT id,body FROM {table}
+                         WHERE CASE WHEN json_valid(CAST(body AS blob))
+                                    THEN json_extract(body, '$.requestDigest') END = ?""",
                      (fields["requestDigest"],)).fetchone()
     if row:
         record = json.loads(row[1])

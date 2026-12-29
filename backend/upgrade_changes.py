@@ -170,7 +170,7 @@ RECORDS = {
     "archivedInspections", "inspectionReviewRevision", "designationHistory", "passCriterionHistory", "autoOkHistory",
     "calibrationHistory", "inspectionRegionHistory", "driftHoldHistory", "accessHistory", "mapNotes", "artifactAudit",
     "artifactAuditOffset", "import_keys", "fieldCandidates", "fieldComparisons", "fieldFrozenAt", "fieldHoldout",
-    "creationDigest", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
+    "creationReceipt", "created_by", "account_user", "project_context", "driftReference", "driftWatch", "driftBaseline",
     "evaluationInputs",  # current photo contents and confirmed labels against each training manifest
     "evidenceUnits",  # which test photos of each training manifest are independent evidence
     "evaluationFilesNotedAt",  # when the files behind the stored evaluations of earlier models were noted

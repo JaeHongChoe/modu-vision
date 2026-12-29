@@ -141,7 +141,9 @@ export function createHttpEnhancement(http: Http): EnhancementApi {
     },
 
     async startRestoration(p, settings) {
-      return jobOf(await http.create<JobResponse>('복원 학습이', `${base(p)}/enhancement/training`, settings));
+      return jobOf(
+        await http.create<JobResponse>('복원 학습이', `${base(p)}/enhancement/training`, settings),
+      );
     },
     async getRestorationJob(p, jobId) {
       return jobOf(await http.get<JobResponse>(`${base(p)}/jobs/${enc(jobId)}`));

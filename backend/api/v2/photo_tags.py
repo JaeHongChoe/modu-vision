@@ -22,6 +22,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import Response
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -882,7 +883,7 @@ class DataSnapshotDiff(BaseModel):
     unchanged: int
 
 
-class DataSnapshot(BaseModel):
+class DataSnapshot(Receipt):
     id: str
     name: str
     note: Optional[str]
@@ -975,7 +976,7 @@ def create_snapshot(project_id: str, request: Request, body: DataSnapshotBody):
         if key and db.execute("SELECT 1 FROM snapshots WHERE id=?", (sid,)).fetchone():
             row = require_snapshot(db, sid)
             one_press.check((row[1], row[2]), (name, note))
-            return snapshot_view(row, request, compare(db, sid))
+            return dict(snapshot_view(row, request, compare(db, sid)), idempotentReplay=True)
         if db.execute("SELECT count(*) FROM snapshots").fetchone()[0] >= MAX_SNAPSHOTS:
             raise ApiV2Error(409, "too_many_snapshots",
                              f"스냅샷은 프로젝트마다 {MAX_SNAPSHOTS}개까지 둘 수 있습니다. 쓰지 않는 스냅샷을 지우십시오.")

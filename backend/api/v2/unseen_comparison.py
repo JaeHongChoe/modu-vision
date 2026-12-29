@@ -9,6 +9,7 @@ from threading import Event, Lock
 from typing import Literal
 
 from fastapi import APIRouter, Request
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.assistant.catalogue import policy
@@ -71,7 +72,7 @@ class UnseenPreview(BaseModel):
     drawings: dict[str, spatial.UnseenDrawing] | None = None
 
 
-class UnseenReceipt(BaseModel):
+class UnseenReceipt(Receipt):
     revision: str
 
 

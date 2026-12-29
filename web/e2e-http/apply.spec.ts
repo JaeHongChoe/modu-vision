@@ -752,7 +752,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
 
   await (await resultInspection(page)).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('폴더 검사');
-  await test.step('폴더를 바꾸면 이전 선택과 시작 실패를 지우고, 전송 중에는 입력을 고정한다', async () => {
+  await test.step('폴더를 바꾸면 이전 선택과 접수 확인 안내를 지우고, 전송 중에는 입력을 고정한다', async () => {
     const start = page.getByRole('button', { name: '검사 시작', exact: true });
     const server = page.getByRole('radio', { name: '서버 폴더' });
     const drop = page.locator('#inspection-drop');
@@ -783,7 +783,7 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
         await wait;
         await route.abort();
       },
-      { times: 1 },
+      { times: 4 },
     );
     const opening = page.waitForRequest(target);
     await start.click();
@@ -798,9 +798,11 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     } finally {
       release();
     }
-    await expect(page.getByText('검사를 시작하지 못했습니다.').first()).toBeVisible();
-    await server.check();
+    const unknown = page.getByText(/검사가 시작되었는지 확인하지 못했습니다/);
+    await expect(unknown).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('검사를 시작하지 못했습니다.')).toHaveCount(0);
+    await server.check();
+    await expect(unknown).toHaveCount(0);
   });
 
   await test.step('선택한 서버 폴더가 없어지면 첫 폴더로 바꾸지 않는다', async () => {

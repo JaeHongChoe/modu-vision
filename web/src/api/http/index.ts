@@ -676,19 +676,23 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     },
 
     async createProject({ task, name, teamDefaultRole }, key) {
-      const p = await http.post<ServerProject>('/projects', {
-        name,
-        teamDefaultRole,
-        ...(task === 'location'
-          ? { task: 'detection' }
-          : task === 'reading'
-            ? { task: 'text_reading' }
-            : task === 'enhancement'
-              ? { task: 'image_enhancement' }
-              : task === 'anomaly' || task === 'segmentation'
-                ? { task }
-                : { task: 'classification', variant: task }),
-      }, key ? { 'Idempotency-Key': key } : undefined);
+      const p = await http.post<ServerProject>(
+        '/projects',
+        {
+          name,
+          teamDefaultRole,
+          ...(task === 'location'
+            ? { task: 'detection' }
+            : task === 'reading'
+              ? { task: 'text_reading' }
+              : task === 'enhancement'
+                ? { task: 'image_enhancement' }
+                : task === 'anomaly' || task === 'segmentation'
+                  ? { task }
+                  : { task: 'classification', variant: task }),
+        },
+        key ? { 'Idempotency-Key': key } : undefined,
+      );
       return toProject(p);
     },
 
@@ -1314,13 +1318,17 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     async startTraining(projectId, options, key) {
       const speed = SERVER_SPEED[options.speed];
       if (!speed) throw new ApiError('unsupported-speed', M.errors.unsupportedSpeed(options.speed));
-      const raw = await http.post<ServerJob>(`/projects/${projectId}/training`, {
-        speed,
-        ...(options.advanced && Object.keys(options.advanced).length > 0
-          ? { advanced: options.advanced }
-          : {}),
-        ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
-      }, key ? { 'Idempotency-Key': key } : undefined);
+      const raw = await http.post<ServerJob>(
+        `/projects/${projectId}/training`,
+        {
+          speed,
+          ...(options.advanced && Object.keys(options.advanced).length > 0
+            ? { advanced: options.advanced }
+            : {}),
+          ...(options.confirmations?.length ? { confirmations: options.confirmations } : {}),
+        },
+        key ? { 'Idempotency-Key': key } : undefined,
+      );
       return mapJob(raw);
     },
 
@@ -1882,15 +1890,23 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return folders;
     },
 
-    async startInspection(projectId, source: InspectionSource, expected, act): Promise<InspectionRun> {
+    async startInspection(
+      projectId,
+      source: InspectionSource,
+      expected,
+      act,
+    ): Promise<InspectionRun> {
       if (act?.retry && source.kind === 'upload') {
         const { items } = await http.get<{ items: { id: string }[] }>(
           `/projects/${projectId}/inspections?idempotencyKey=${encodeURIComponent(act.key)}`,
         );
-        if (items[0]) return http.get<InspectionRun>(`/projects/${projectId}/inspections/${items[0].id}`);
+        if (items[0])
+          return http.get<InspectionRun>(`/projects/${projectId}/inspections/${items[0].id}`);
       }
-      const modelId = act?.retry && expected?.modelId
-        ? expected.modelId : (await latestModel(projectId, expected)).modelId;
+      const modelId =
+        act?.retry && expected?.modelId
+          ? expected.modelId
+          : (await latestModel(projectId, expected)).modelId;
       const headers: Record<string, string> = {};
       if (expected?.revision) headers['If-Match'] = expected.revision;
       if (act) headers['Idempotency-Key'] = act.key;
@@ -2041,7 +2057,8 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       );
     },
     copyInspection(projectId, runId, folder, folderMark): Promise<InspectionCopy> {
-      return http.post<InspectionCopy>(
+      return http.create<InspectionCopy>(
+        '검사 사진 복사가',
         `/projects/${projectId}/inspections/${encodeURIComponent(runId)}/copy`,
         { folder, folderMark },
       );

@@ -56,7 +56,7 @@ import { failureReason } from '../domain/trainingFailure';
 import { canTrain, nextStep, opensTrial, orderTrainingAlerts } from '../domain/resumeStep';
 import { startJoin } from '../messages.sfStart';
 import { seesNoProject } from '../domain/startJoin';
-import { common, inspection, start as M } from '../messages';
+import { onePress, common, inspection, start as M } from '../messages';
 import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
@@ -1018,7 +1018,7 @@ function ResumeBlock({
 
 /* ---------- 새 검사 ---------- */
 // 선택이 바뀌어 양식이 새로 붙을 때만 움직인다. 키보드 초점은 검사 유형에 둔다.
-function revealProjectForm(node: HTMLDivElement | null) {
+function revealProjectForm(node: HTMLElement | null) {
   node?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -1133,18 +1133,21 @@ function CreateBlock({
             </select>
           </label>
         )}
-        <Button type="submit" variant="primary" aria-disabled={create.isPending} aria-busy={create.isPending}>
+        <Button
+          type="submit"
+          variant="primary"
+          aria-disabled={create.isPending}
+          aria-busy={create.isPending}
+        >
           {create.isPending ? M.creating : M.create}
         </Button>
       </div>
       <span className="hint" id="pname-hint">
-        {M.nameHint(defaultProjectName(task, new Date()))}
-        <span role="status">
-          {create.isPending && (create.checking ?? '프로젝트를 만드는 동안 입력 내용을 변경할 수 없습니다.')}
-        </span>
+        {!create.isPending && M.nameHint(defaultProjectName(task, new Date()))}
+        <span role="status">{create.isPending && (create.checking ?? onePress.creating)}</span>
       </span>
       {create.isError && (
-        <p role="alert" className="form-error">
+        <p role="alert" className="form-error" ref={revealProjectForm}>
           {create.error instanceof ApiError ? create.error.message : M.createFailed}
         </p>
       )}

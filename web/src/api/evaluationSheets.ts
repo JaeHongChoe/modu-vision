@@ -70,7 +70,8 @@ export function createHttpEvaluationSheets(http: Http): EvaluationSheetsApi {
         `${base(p)}/evaluation-sheet-preview${period ? `?${new URLSearchParams({ ...period })}` : ''}`,
       ),
     sheetJob: (p, id) => http.jobs(`${base(p)}/jobs/${encodeURIComponent(id)}`),
-    createSheet: (p, input) => http.create('평가표 만들기가', `${base(p)}/evaluation-sheets`, input),
+    createSheet: (p, input) =>
+      http.create('평가표 만들기가', `${base(p)}/evaluation-sheets`, input),
     setReviewCapacity: (p, input) => send(`${base(p)}/evaluation-sheet-capacity`, 'PUT', input),
     setUnnumberedParts: (p, input) => send(`${base(p)}/unnumbered-parts`, 'PUT', input),
     confirmRestore: (p, input) => send(`${base(p)}/restored-state`, 'PUT', input),

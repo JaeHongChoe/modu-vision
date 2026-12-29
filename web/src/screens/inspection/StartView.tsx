@@ -391,11 +391,11 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
             </fieldset>
           </Card>
 
-          {start.isError && (
+          {start.isError && startError?.code !== 'outcome_unknown' && (
             <div ref={revealed} role="alert">
               <WarningBox
                 tone="warn"
-                title={startError?.code === 'outcome_unknown' ? '접수 여부를 확인하지 못했습니다.' : M.startFailed}
+                title={M.startFailed}
                 body={
                   kind === 'folder' && startError?.code === 'not_found'
                     ? M.folderNotFound
@@ -420,6 +420,11 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
           <div className="footbar sticky start-bar">
             <div>
               {start.checking && <p role="status">{start.checking}</p>}
+              {startError?.code === 'outcome_unknown' && (
+                <p role="alert" className="small warn-text">
+                  {startError.message}
+                </p>
+              )}
               <InputFolderAnswer folder={source} />
               {kind === 'upload' && !reading && !files.length && !gatePending && !forbidden && (
                 <p className="small" role="status">

@@ -185,6 +185,7 @@ export function AdvancedScreen() {
           />
         </>
       )}
+      {start.checking && <p role="status">{start.checking}</p>}
       {!progressError && (
         <Routes>
           <Route index element={<Navigate to={`${base}/settings`} replace />} />

@@ -40,6 +40,15 @@ from .label_preview import (
 )
 from .tool_help import AREAS, HELP, PROVIDER_NAMES, ROUTE_NAMES, TOOL_AREA, provider_schema
 
+RECEIPT_TOOLS = {
+    "create_project", "inspect_uploaded", "inspect_folder", "start_watch", "reevaluate",
+    "start_training", "search_models", "start_prelabel", "create_reader", "fine_tune",
+    "paired_training", "create_snapshot", "create_evaluation_sheet", "create_model_report",
+    "create_inspection_report", "create_evaluation_sheet_report", "compare_models",
+    "compare_field", "compare_unseen", "start_acceleration_check",
+    "copy_inspection", "add_defect_reference", "measure_model_timing",
+}
+RECEIPT_UNKNOWN = "응답을 받지 못해 접수 여부를 확인하지 못했습니다. 작업 기록을 확인하십시오."
 NORMAL_LABEL_MISSING = "양품 이름표를 찾을 수 없습니다. 사진과 이름표에서 등록된 이름표를 확인한 뒤 다시 요청하십시오."
 DESTINATION_CHANGED = "도우미 연결이 바뀌었습니다. 처리한 단계와 요청을 보낼 곳을 확인한 뒤 다시 요청하십시오."
 SAME_SETTINGS = "현재 설정과 같습니다. 바꿀 값이 없어 저장하지 않았습니다."
@@ -1121,13 +1130,7 @@ class Runtime:
                     if reviewed is None:
                         reject(412, approval_values.CHANGED)
                     reviewed.check(name, payload, r.get("pending_event"))
-                    if name in {
-                        "create_project", "inspect_uploaded", "inspect_folder", "start_watch", "reevaluate",
-                        "start_training", "search_models", "start_prelabel", "create_reader", "fine_tune",
-                        "paired_training", "create_snapshot", "create_evaluation_sheet", "create_model_report",
-                        "create_inspection_report", "create_evaluation_sheet_report", "compare_models",
-                        "compare_field", "compare_unseen", "start_acceleration_check",
-                    } and (card := (r.get("pending_event") or {}).get("requestId")):
+                    if name in RECEIPT_TOOLS and (card := (r.get("pending_event") or {}).get("requestId")):
                         kw.setdefault("headers", {})["Idempotency-Key"] = card
                     if name == "undo_inspection":
                         # The word of the card, whatever the model wrote or left out: the server records that or nothing.
@@ -1151,8 +1154,17 @@ class Runtime:
                     if name == "cancel_job":
                         reject(422, job_preview.UNKNOWN)
                     if "Idempotency-Key" in kw.get("headers", {}):
-                        reject(502, "응답을 받지 못해 접수 여부를 확인하지 못했습니다. 작업 기록을 확인하십시오.")
+                        reject(502, RECEIPT_UNKNOWN)
                     raise
+            if "Idempotency-Key" in kw.get("headers", {}):
+                # Only an explicit refusal settles the card. Never redispatch it on a gateway error.
+                if response.status_code in (502, 503, 504) or response.is_success:
+                    try:
+                        answer = response.json()
+                    except ValueError:
+                        reject(502, RECEIPT_UNKNOWN)
+                    if not response.is_success and not (isinstance(answer, dict) and answer.get("code")):
+                        reject(502, RECEIPT_UNKNOWN)
             # A status read can also need storage. Forget stale progress, retry only a GET
             # within the original run deadline and leave the original submission alone.
             if (response.status_code == 507 and op["method"] == "GET"
@@ -2314,7 +2326,7 @@ class Runtime:
                 "result",
                 job_preview.UNKNOWN if unknown else
                 exc.detail if isinstance(exc, HTTPException) and exc.status_code == 502 and
-                str(exc.detail).startswith("응답을 받지 못해 접수 여부") else
+                exc.detail == RECEIPT_UNKNOWN else
                 self.entries[name]["title"] + " 작업을 마치지 못했습니다.",
                 operationId=self.entries[name]["id"],
                 **({"reason": job_preview.ERRORS[job_preview.UNKNOWN]} if unknown else {}),

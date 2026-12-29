@@ -51,7 +51,8 @@ export function httpLabelDrafts(http: Http): LabelDraftsApi {
     similar: (p, b) => http.create('초안 만들기가', base(p) + '/label-drafts/similar', b),
     convert: (p, b) => http.create('초안 만들기가', base(p) + '/label-drafts/convert', b),
     examples: (p) => http.get(base(p) + '/label-drafts/examples'),
-    startExamples: (p, photoIds) => http.create('초안 만들기가', base(p) + '/label-drafts/examples', { photoIds }),
+    startExamples: (p, photoIds) =>
+      http.create('초안 만들기가', base(p) + '/label-drafts/examples', { photoIds }),
     job: (p, j) => http.get(base(p) + '/label-draft-jobs/' + encodeURIComponent(j)),
     cancel: (p, j) => http.post(base(p) + '/label-draft-jobs/' + encodeURIComponent(j) + '/cancel'),
     decide: (p, b) => http.post(base(p) + '/label-drafts/decide', b),

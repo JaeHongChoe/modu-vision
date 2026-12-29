@@ -14,6 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.background import BackgroundTask
 
@@ -77,7 +78,7 @@ class ReaderCalibration(BaseModel):
     enabled: bool
 
 
-class ReaderResponse(BaseModel):
+class ReaderResponse(Receipt):
     model_config = ConfigDict(extra="allow")
     modelId: str
     policyVersion: int

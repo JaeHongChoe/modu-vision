@@ -50,7 +50,10 @@ export function createHttpLine(
         },
       ),
     async startWatch(projectId, options, expected, act) {
-      const modelId = act?.retry && expected?.modelId ? expected.modelId : await resolveModel(projectId, expected);
+      const modelId =
+        act?.retry && expected?.modelId
+          ? expected.modelId
+          : await resolveModel(projectId, expected);
       const headers: Record<string, string> = {};
       if (expected?.revision) headers['If-Match'] = expected.revision;
       if (act) headers['Idempotency-Key'] = act.key;
