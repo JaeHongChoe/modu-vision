@@ -302,3 +302,12 @@ def test_an_open_inspection_stops_keeping_its_session_when_the_proof_is_withdraw
     assert session_reuse.withdrawn(project, model_id, digest)
     # One session served the first two photos, each later photo got its own.
     assert [count - before[0] for count in before] == [0, 0, 1, 2]
+
+
+def test_a_missing_file_names_the_whole_copy_needed_before_redesignation(operating):
+    project, model_id, root = operating
+    model_binding.load(project, model_id)
+    (root / "classifier.onnx").unlink()
+    with pytest.raises(model_binding.Changed) as stopped:
+        model_binding.load(project, model_id)
+    assert "운영 모델 파일이 없거나 바뀌었습니다. 확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오." in stopped.value.message

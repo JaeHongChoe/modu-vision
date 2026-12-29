@@ -43,7 +43,7 @@ HELD_REASONS = {
     "overdue_audit": "확인 기한을 넘긴 무작위 표본이 남아 있습니다.",
     "model_evidence_unavailable": "이 모델의 저장된 평가를 읽을 수 없습니다.",
     "unverifiable_inputs": "학습과 기준 설정에 사용한 사진의 해시를 확인할 수 없습니다.",
-    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 대조가 끝날 때까지 합격 후보를 재검으로 보냅니다.",
+    "evidence_check_running": "서버를 다시 켠 뒤 표본 집계를 판정 기록과 대조하고 있습니다. 합격 후보는 재검으로 보냅니다.",
     "stored_evaluation_required": "저장 평가의 자동 합격 기준을 충족하지 못했습니다.",
     "drift_hold": "최근 사진이 평가 사진과 달라져 변화 감지가 자동 합격을 보류했습니다.",
     "drift_no_reference": "운영 모델에 변화 감지의 비교 기준이 없습니다.",

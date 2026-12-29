@@ -37,6 +37,10 @@ const LISTENERS: [file: string, event: string, phase: 'bubble' | 'capture', pane
   ['components/ZoomStage.tsx', 'keyup', 'bubble', 'hears'],
   ['components/ZoomStage.tsx', 'keydown', 'bubble', 'stopped'],
   ['screens/inspection/ReviewMode.tsx', 'keydown', 'bubble', 'stopped'],
+  // 찾은 영역을 표시하고 답하는 N·B·U 키.
+  ['screens/inspection/CarryPanel.tsx', 'keydown', 'bubble', 'stopped'],
+  // 보기 전용 화면의 앞뒤 사진. 기록하는 키는 없다.
+  ['screens/access/ProjectRoute.tsx', 'keydown', 'bubble', 'stopped'],
   ['screens/inspection/LineReview.tsx', 'keydown', 'bubble', 'stopped'],
   ['screens/access/SecondInspectionCheck.tsx', 'keydown', 'bubble', 'stopped'],
   // 종류를 고르는 숫자 키와 윤곽을 숨기는 O 키.

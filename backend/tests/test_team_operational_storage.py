@@ -464,11 +464,14 @@ def test_schedule_warning_tracks_changes_while_prediction_continues(server, monk
     _designate(api, pid, model).raise_for_status()
     project_url = f"/api/v2/projects/{pid}"
     monkeypatch.setattr(app.state, "team_accounts", object(), raising=False)
-    for enabled in (False, False, True, False):
+    from backend import backup_schedule
+    for enabled, scheduled in ((False, "unknown"), (False, "inactive"), (True, "active"), (False, "missing")):
         monkeypatch.setattr(lifecycle, "backup_timer_enabled", lambda: enabled)
+        monkeypatch.setattr(backup_schedule, "recent", lambda root: backup_schedule.Schedule(scheduled))
         view = api.get(project_url + "/operations-status")
         view.raise_for_status()
         assert view.json()["backupScheduleRequired"] is (not enabled)
+        assert view.json()["backupScheduleOff"] is (not enabled and scheduled in ("inactive", "missing"))
         prediction = api.post(f"{project_url}/models/{model}/predict", files={"file": ("sample.png", png())})
         prediction.raise_for_status()
         assert prediction.json()["prediction"]

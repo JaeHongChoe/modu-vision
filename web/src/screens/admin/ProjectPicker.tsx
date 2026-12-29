@@ -1,15 +1,23 @@
 import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useProjects } from '../../api';
+import { useLastInspected } from '../../api/homeHooks';
 import { withProject } from './recordsAddress';
 
-/** 처음 열 때만 첫 프로젝트를 주소에 적는다. 사라진 프로젝트를 다른 것으로 바꾸지 않는다. */
+/** 처음 열 때 고르는 프로젝트: 마지막으로 검사한 것, 없으면 목록의 첫째. 정해지기 전에는 undefined */
+export function useFirstProject(projects: { id: string }[], wanted: boolean) {
+  const last = useLastInspected(wanted);
+  if (!wanted || last === undefined) return undefined;
+  return projects.find((p) => p.id === last)?.id ?? projects[0]?.id;
+}
+
+/** 처음 열 때만 그 프로젝트를 주소에 적는다. 사라진 프로젝트를 다른 것으로 바꾸지 않는다. */
 export function useProjectPick() {
   const query = useProjects();
   const [params, setParams] = useSearchParams();
   const projects = query.isSuccess ? query.data : [];
   const requested = params.get('project');
-  const first = projects[0]?.id;
+  const first = useFirstProject(projects, requested === null);
   useEffect(() => {
     if (requested === null && first) setParams(withProject(params, first), { replace: true });
   }, [requested, first, params, setParams]);

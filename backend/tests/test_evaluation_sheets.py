@@ -975,6 +975,20 @@ def test_a_reviewer_who_still_owes_a_second_opinion_reads_the_same_figures(item,
     assert shown["load"]["waiting"] == 1  # the reject is no 확인 대기 any more
 
 
+def test_the_photos_waiting_for_a_person_say_how_many_the_product_rejected(item):
+    """사람 확인 전 is larger than 확인 대기 by the automatic rejects. The server counts them, so both numbers add up."""
+    from types import SimpleNamespace
+
+    from backend.api.v2 import report_evaluation
+    item.add(None)
+    item.add(None, verdict="불합격", initialVerdict="불합격", modelVerdict="NG", reasons=[])
+    sheet = item.preview()
+    assert (sheet["waitingPhotos"], sheet["load"]["waiting"], sheet["waitingRejected"]) == (2, 1, 1)
+    paper = SimpleNamespace(photos=SimpleNamespace(total=2), selection=SimpleNamespace(records=2), load=SimpleNamespace(waiting=1),
+                            waitingRejected=1)
+    assert report_evaluation.waiting_text(paper).startswith("자동 불합격 1장 포함 · ")
+
+
 def test_unproven_line_capture_cannot_add_a_good_photo(item):
     item.add("OK", capture="unproven")
     sheet = item.preview()

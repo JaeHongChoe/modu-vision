@@ -889,7 +889,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                 if body.normalLabel is None:
                     missed_evidence.require_all_read(project, current)
                 else:
-                    label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed)
+                    label_requests.refuse_good_class(project, current, _existing_label(current, body.normalLabel), confirmed, keep=False)
                     # Not after the new name is written: the act may start again.
                     store.set_normal_label(current, _existing_label(current, body.normalLabel))
                     missed_evidence.require_read(project, current)
@@ -921,6 +921,7 @@ def _patch_project(request: Request, project: dict, body: "ProjectPatchBody", re
                     missed_evidence.require_read(project, state)
                     if body.normalLabel is None:
                         missed_evidence.require_all_read(project, state)
+                        label_requests.keep_all_found_misses(project, state)
                         store.set_normal_label(state, None, actor=_actor(request))
                         if not state.get("normalRevision"):
                             state["normalLabelCleared"] = True
@@ -1663,6 +1664,11 @@ def list_photos(project_id: str, request: Request, cursor: Optional[str] = None,
         where = (("""p.label IS NULL AND json_extract(p.body,'$.labelSource')='field'
                      AND json_extract(p.body,'$.pendingLabel') IS NOT NULL
                      AND NOT coalesce(json_extract(p.body,'$.reviewed'),0)""", ()),)
+        from .field_learning import out_of_force
+
+        state, _ = store.metadata(project)
+        if held := out_of_force(project, state):
+            where += (("p.digest NOT IN (SELECT value FROM json_each(?))", (json.dumps(sorted(held)),)),)
     if photoId is not None:
         if not store.PHOTO_ID.fullmatch(photoId):
             raise ApiV2Error(422, "invalid_request", "사진 번호가 올바르지 않습니다.")
@@ -2080,6 +2086,10 @@ def _rename_label(request: Request, project: dict, label: str, name: str) -> dic
         if project["task"] == "classification" and label_requests.is_good(project, state, dict(label=new)):
             # A project without a recorded good label reads the role from the name.
             label_requests.refuse_good_class(project, state, old)
+        elif project["task"] == "classification" and (
+                store.leaves_good_role_behind(state, old)
+                or store.normal_label(state) != old and label_requests.is_good(project, state, dict(label=old))):
+            label_requests.keep_all_found_misses(project, state)   # The role stays with the name, not with the label.
         waiting = label_requests.standing(state)
         if store.normal_label(state) == old:  # Its earlier names stay good, so the good label has one name more.
             # Preview all labels after the move. A photo still at its old path must not make the old name
@@ -2159,6 +2169,9 @@ def _delete_label(request: Request, project: dict, label: str) -> dict:
             raise ApiV2Error(409, "label_in_record", "모델이 놓친 불량의 기록이나 확인을 기다리는 요청에서 쓰는 이름표입니다. "
                              "두 사람이 해당 사진을 확정한 뒤 지울 수 있습니다. 이름은 바꿀 수 있습니다.")
         _refuse_while_busy(request, project, "이름표를 지울")
+        from . import label_requests
+        if was_normal or project["task"] == "classification" and label_requests.is_good(project, state, dict(label=name)):
+            label_requests.keep_all_found_misses(project, state)
         # In the spelling of the label, as long as it is there; a label that only looks like it ends the role as well.
         state["labels"] = [n for n in state.get("labels", []) if n != name]
         if was_normal:

@@ -29,7 +29,7 @@ test('변화 감지: 기간마다 상태 한 줄, 추세, 허용 범위와 비�
   );
   // 날짜 경계에 쓰는 서버의 시간대와 기준 시각을 밝힌다.
   const zone = 'Asia/Seoul'; // 시연 자료의 현장
-  await expect(main).toContainText(`현장 시간대 ${zone} · 매일 0시 기준`);
+  await expect(main).toContainText(`현장 시간대 ${zone}의 0시를 기준으로`);
   await expect(main).not.toContainText('이 컴퓨터 시각');
   await expect(main.locator('select')).toHaveCount(0);
   // 알림: 새 날짜부터, 근거 사진과 보관하지 않은 사진 표시
@@ -55,15 +55,29 @@ test.describe('변화 감지 · 하루 시작', () => {
     page,
   }) => {
     await page.goto(drift());
-    await expect(page.locator('.drift-grid')).toContainText(
-      /현장 시간대 Asia\/Seoul · \d{4}-\d\d-\d\d부터 매일 0시 기준으로 집계합니다. 마지막 날은 현재까지입니다./,
-    );
+    await page.locator('summary', { hasText: '세는 방법' }).click();
+    await expect(
+      page.getByText(
+        /현장 시간대 Asia\/Seoul의 0시를 기준으로 \d{4}-\d\d-\d\d부터 날마다 셉니다. 마지막 날은 현재까지입니다./,
+      ),
+    ).toBeVisible();
     await page.locator('summary', { hasText: '허용 범위' }).click();
     await page.getByLabel('재검률', { exact: true }).fill('20.01');
     await page.getByRole('button', { name: '허용 범위 저장' }).click();
     await expect(page.getByRole('row', { name: /^재검률/ })).toContainText('20.01% 이하');
     await expect(page.locator('summary', { hasText: '허용 범위' })).toContainText('재검률 20.01%');
   });
+});
+
+test('변화 감지: 운영 모델을 바꾸기 전의 날은 비지 않고 이전 모델로 표시한다', async ({ page }) => {
+  await page.goto(drift('switched'));
+  await expect(page.locator('.page-head .lead')).toContainText(
+    /현재 운영 모델이 판정한 사진만 셉니다\(\d+월 \d+일부터\)\./,
+  );
+  await expect(page.locator('.drift-facts li').filter({ hasText: '이전 모델' })).toContainText(
+    '108장',
+  );
+  await expect(page.locator('.trend-bars [data-series="other"]')).toHaveCount(3);
 });
 
 test('변화 감지: 허용 범위를 바꾸면 상태 줄과 판단이 바로 바뀐다', async ({ page }) => {

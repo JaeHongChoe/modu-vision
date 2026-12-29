@@ -56,6 +56,11 @@ def test_whole_class(size, errors, wrong):
     use = answer(counts(size + 1, 6, 1, rejected=errors), confusion=matrix)
     assert use["wrongClasses"] == wrong
     assert ("다시 학습" in use["action"]) == bool(wrong)
+    # The rows of the confusion table and the table of the answer are two things.
+    passed = size + 1 - errors
+    assert use["cells"] == dict(defectPassed=1, defectReview=0, defectRejected=5, goodPassed=passed, goodReview=0,
+                                goodRejected=errors)
+    assert answer(counts(size + 1, 6, 1, rejected=errors))["cells"] == use["cells"]
 
 
 def test_pretraining_and_partial_counts():
@@ -91,3 +96,49 @@ def test_clean_validation_cannot_erase_test_misses_at_the_current_threshold():
     assert use["missed"] == use["defects"] == 7
     assert use["code"] == "not_usable"
     assert "검증 사진" not in use["sentence"]
+
+
+def test_the_table_holds_every_compared_photo_once():
+    use = answer(dict(total=17, good=8, defects=9, missed=4, rejected=1, reviewGood=2, review=5))
+    assert use["cells"] == dict(defectPassed=4, defectReview=3, defectRejected=2, goodPassed=5, goodReview=2, goodRejected=1)
+    assert sum(use["cells"].values()) == 17
+    assert answer(counts(6, 0))["cells"]["goodPassed"] == 6
+    # A part that is unknown or does not fit leaves no table, never one that does not add up.
+    for change in (dict(review=None), dict(rejected=None), dict(total=18), dict(review=1), dict(review=8), dict(missed=10)):
+        got = answer(dict(dict(total=17, good=8, defects=9, missed=4, rejected=1, reviewGood=2, review=5), **change))
+        assert got["cells"] is None, change
+
+
+def test_the_bound_is_one_number_with_and_without_misses():
+    clean = answer(counts(defects=9))
+    assert clean["missUpper95"] == 28.4 and "28.4%" in clean["bound"]
+    parts = answer(counts(defects=9), units=6)
+    assert parts["missUpper95"] == 39.4 and "39.4%" in parts["bound"]
+    missed = answer(counts(good=8, defects=9, missed=4))
+    assert missed["bound"] is None and missed["missUpper95"] == 74.9
+    # A missed photo is not assigned to a part.
+    assert answer(counts(good=8, defects=9, missed=4), units=6)["missUpper95"] is None
+    assert answer(counts(good=8, defects=9, missed=4), units=9)["missUpper95"] == 74.9
+    assert answer(counts(6, 0))["missUpper95"] is None and answer({})["missUpper95"] is None
+
+
+@pytest.mark.parametrize("use,step,short", [
+    (answer(counts(3, 6)), "photos", ["good"]),
+    (answer(counts(3, 3)), "photos", ["defect", "good"]),
+    (answer(counts(3, 3), sample=True), "inspect", ["defect", "good"]),
+    (answer(counts(6, 6, 1)), "misses", []),
+    (answer(counts(6, 6, 6)), "advanced", []),
+    (answer(counts(6, 6)), "inspect", []),
+    (answer({}), "records", []),
+])
+def test_the_step_and_the_short_class_come_with_the_sentence(use, step, short):
+    assert (use["step"], use["short"], use["shortLabel"]) == (step, short, None)
+
+
+def test_the_next_step_of_a_good_model_names_a_way_to_automatic_pass_only_where_there_is_one(monkeypatch):
+    from backend import release_gate
+
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    assert answer(counts(6, 6))["action"] == "검사에서 합격 후보를 확인하십시오."
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
+    assert answer(counts(6, 6))["action"] == "자동 합격 조건을 확인하십시오."

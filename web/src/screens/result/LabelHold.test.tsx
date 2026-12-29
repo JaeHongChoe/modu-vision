@@ -25,9 +25,13 @@ function result(reason: string, label?: string) {
     <MemoryRouter>
       <ApiProvider api={{ capabilities: {}, site: {} } as unknown as Api}>
         <QueryClientProvider client={client}>
-          <DecisionStrip project={project} verdict="held" missed={null} />
+          <DecisionStrip
+            project={project}
+            verdict="held"
+            missed={null}
+            actions={<ApplyBar projectId="p" missed={0} />}
+          />
           <ThresholdPreviewCard project={project} decided={{}} />
-          <ApplyBar projectId="p" missed={0} />
         </QueryClientProvider>
       </ApiProvider>
     </MemoryRouter>,
@@ -41,17 +45,15 @@ it('양품 이름표가 없는 프로젝트에는 지정할 곳을 알린다', (
 it('모델에 현재 양품 이름표가 없으면 첫 카드와 점수 분포 모두 다시 학습하도록 안내한다', () => {
   const html = result('normal_label_changed', '새 양품');
   expect(html.split('판정 기준과 점수 분포')[0]).toContain('다시 학습하십시오');
-  expect(html.split('판정 기준과 점수 분포')[1]?.split('운영 준비')[0]).toContain(
-    '다시 학습하십시오',
-  );
+  expect(html.split('판정 기준과 점수 분포')[1]).toContain('다시 학습하십시오');
   expect(html).not.toContain('근거가 아직 모자랍니다');
 });
 
-it('운영 준비에서 지정할 수 있어도 모든 사진을 사람이 확인하는 까닭을 알린다', () => {
+it('첫 카드에서 지정할 수 있어도 모든 사진을 사람이 확인하는 까닭을 알린다', () => {
   const readiness = result('normal_label_changed', '새 양품').split(
     'id="operating-preparation"',
   )[1];
-  expect(readiness).toContain('운영 모델로 지정할 수 있습니다');
+  expect(readiness).toContain('운영 모델로 지정…');
   expect(readiness).toContain('현재 양품 이름표가 없어 모든 사진을 사람이 확인합니다');
 });
 

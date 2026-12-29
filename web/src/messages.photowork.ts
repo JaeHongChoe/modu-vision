@@ -70,7 +70,6 @@ export const photoWork = {
       assignee: (name: string) => `맡은 사람 ${name}`,
       unassigned: '맡은 사람 없음',
     },
-    idle: '이름, 이름표 상태, 태그, LOT, 카메라, 촬영일로 사진을 찾을 수 있습니다. 가져온 날짜와 사람은 조건 더 보기에 있습니다.',
   },
 
   bulk: {

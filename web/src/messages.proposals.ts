@@ -60,7 +60,7 @@ export const proposalMaking = {
   truncated: (n: number) => `사전 박스 수가 상한에 걸린 사진 ${num(n)}장`,
   kept: '이미 만든 사전 박스는 남아 있습니다.',
   stopped: (calibrating: boolean, done: number, total: number) => {
-    const action = calibrating ? '사전 박스 기준 계산을' : '사전 박스 만들기를';
+    const action = calibrating ? '초안 정확도 맞추기를' : '사전 박스 만들기를';
     const count = total > 0 ? ` 사진 ${num(total)}장 중 ${num(done)}장을 처리했습니다.` : '';
     const kept = !calibrating && done > 0 ? ` ${proposalMaking.kept}` : '';
     return `${action} 중지했습니다.${count}${kept}`;

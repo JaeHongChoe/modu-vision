@@ -53,6 +53,22 @@ export async function newestCopy<T extends { at: number }>(store: RecoveryStore<
   return copies.filter((copy) => copy !== null).sort((a, b) => b.at - a.at)[0] ?? null;
 }
 
+/** 브라우저 저장소가 답하지 않으면 이만큼만 기다리고 복구본 없이 편집을 연다. */
+export const LOOKUP_LIMIT_MS = 2000;
+
+/** 사진을 열 때의 첫 찾기. 늦게 온 복구본은 지우지 않으므로 사진을 다시 열면 다시 묻는다. */
+export async function openingCopy<T extends { at: number }>(store: RecoveryStore<T>, base: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), LOOKUP_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([newestCopy(store, base), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const DB = 'mv-mask-recovery';
 const STORE = 'strokes';
 

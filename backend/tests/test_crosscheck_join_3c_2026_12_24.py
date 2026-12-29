@@ -291,7 +291,6 @@ def test_differences_kept_beside_the_inspection(plant, trial, again):  # noqa: F
 
 
 @pytest.mark.parametrize("trial", [False, True])
-@finding("C1 인접 · 공개본 분류 검사에서 두 번째 사람이 남긴 이견을 찾지 못합니다")
 def test_a_difference_about_a_class_in_the_published_version(trial):
     """The published queue kept sorting on a class decision, and trial as well on a trial run."""
     from backend.api.v2 import opinions

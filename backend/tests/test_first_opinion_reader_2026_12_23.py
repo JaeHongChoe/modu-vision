@@ -208,3 +208,28 @@ def test_a_stored_answer_that_cannot_be_read_keeps_no_other_photos_statement_bac
         photo = dict(decision="OK", reviewer="member", reviewedAt=AFTER)
         assert decision_records.photo_part_checks(db, {1: photo, 2: photo}) == {
             2: dict(by="member", at=AFTER, note="부품을 확인했습니다.")}
+
+
+def test_the_details_of_a_record_say_the_first_answer_except_to_whoever_may_not_know_of_a_person(first_opinion):
+    """Why it went to a person is told beside what the person said. For a reader who is told of nobody, a first answer beside
+    the verdict would tell them that somebody decided."""
+    _, api, base, _, by, give, _ = first_opinion
+    listed = lambda: api.get(base + "/decisions").raise_for_status().json()["items"]  # noqa: E731
+    assert not any(row.get("firstAnswer") for row in listed())
+    give()
+    row, = [row for row in listed() if row["overrideHistory"]]
+    assert row["firstAnswer"]["verdict"] in ("NG", "REVIEW") and row["firstAnswer"]["reasonDetails"]
+    by("member")
+    assert not any(row.get("firstAnswer") for row in listed())
+
+
+def test_the_list_of_differing_opinions_names_both_verdicts_and_the_inspection(first_opinion):
+    """The page links the photo and the inspection and shows both verdicts: they come with the list (S191)."""
+    _, api, base, run, by, give, summary = first_opinion
+    give()
+    by("member")
+    decide(api, run, summary, 1, "NG", 1).raise_for_status()
+    by("admin")
+    item, = api.get(base + "/review/disagreements").raise_for_status().json()["items"]
+    assert (item["firstOpinion"], item["laterOpinion"]) == ("OK", "NG")
+    assert item["run"] == run.rsplit("/", 1)[1] and item["runDisplayName"]

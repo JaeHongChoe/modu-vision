@@ -59,12 +59,12 @@ describe('fewestPhotos', () => {
 
 describe('classificationWarnings', () => {
   it('문제가 없으면 "준비 완료" 하나만 낸다', () => {
-    const w = classificationWarnings(datasetWithCounts({ 양품: 20, 불량: 25 }));
+    const w = classificationWarnings(datasetWithCounts({ 양품: 40, 불량: 45 }));
     expect(w.map((x) => x.id)).toEqual(['ok']);
     expect(w[0]?.tone).toBe('ok');
   });
 
-  it('20장 미만이면 경고, 5장 미만이면 만들 수 없다는 말을 덧붙인다', () => {
+  it('40장 미만이면 경고, 5장 미만이면 만들 수 없다는 말을 덧붙인다', () => {
     const w = classificationWarnings(datasetWithCounts({ 양품: 8, 불량: 3 }));
     expect(w).toHaveLength(2);
     expect(w[0]?.title).toBe("'양품' 사진 8장");
@@ -82,7 +82,7 @@ describe('classificationWarnings', () => {
     expect(w[0]?.action).toEqual({ kind: 'addMore', label: "'불량' 사진 추가", labelId: 'L1' });
     // 양품 이름표를 모르면 불량이라고 단정하지 않는다
     expect(classificationWarnings(ds)[0]?.body).toContain("'불량'을 놓치기 쉬운 모델");
-    // 적은 이름표의 "20장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
+    // 적은 이름표의 "40장 미만" 경고는 같은 단추를 겹쳐 달지 않는다
     expect(classificationWarnings(datasetWithCounts({ 양품: 60, 불량: 10 }))[1]?.action).toBe(
       undefined,
     );
@@ -94,7 +94,7 @@ describe('classificationWarnings', () => {
   });
 
   it('중복 쌍과 이름표 없는 사진을 알린다', () => {
-    const ds = datasetWithCounts({ 양품: 25, 불량: 25 });
+    const ds = datasetWithCounts({ 양품: 45, 불량: 45 });
     ds.photos['0-1'] = photo('0-1', { duplicateOf: '0-0' });
     ds.photos['u'] = photo('u');
     ds.unlabeled = ['u'];

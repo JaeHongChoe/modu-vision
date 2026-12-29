@@ -195,9 +195,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   // 결과를 보고 운영으로 나간 창이 다른 창의 영역 변경 뒤 돌아오는 경우도 확인한다.
   const revisit = await page.context().newPage();
   await revisit.goto(`/p/${id}/result`);
-  await expect(
-    revisit.getByTestId('decision-strip').locator('[data-figure="review"]'),
-  ).toContainText('1,000장 중');
+  await expect(revisit.locator('[data-figure="review"]')).toContainText('1,000장 중');
   await expect(revisit.getByTestId('threshold-preview')).toBeAttached();
   await revisit.getByRole('button', { name: '운영', exact: true }).click();
   await expect(revisit).toHaveURL(/\/operate/);
@@ -319,16 +317,14 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
     await expect(revisit.getByTestId('result-region')).toContainText(
       '검사 영역을 확인하고 있습니다.',
     );
-    await expect(revisit.locator('[data-figure="miss"] .decision-num')).toHaveCount(0);
+    await expect(revisit.getByTestId('decision-strip')).not.toContainText('놓친');
     await expect(revisit.getByTestId('threshold-preview')).not.toBeVisible();
     await expect(revisit.getByTestId('threshold-fold')).toHaveCount(0);
     await expect(exported.getByTestId('result-region')).toContainText(
       '검사 영역을 확인하고 있습니다.',
     );
     await expect(exported.locator('.score .cap').first()).toContainText('학습 당시 검사 영역');
-    await expect(exported.locator('[data-figure="miss"] .decision-num')).toHaveCount(0);
-    await expect(exported.getByTestId('readiness-region')).toContainText('검사 영역 확인 중');
-    await expect(exported.getByTestId('readiness-region')).not.toContainText('놓친 불량 0장');
+    await expect(exported.getByTestId('decision-strip')).not.toContainText('놓친');
     await expect(evidence).toBeVisible();
     scoreTop = (await trainingScore.boundingBox())!.y;
     waitingTop = (await evidence.boundingBox())!.y;
@@ -339,7 +335,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(revisit.getByTestId('previous-region-preview')).toBeVisible();
   await revisit.close();
   await exported.unrouteAll({ behavior: 'wait' });
-  const estimate = exported.getByTestId('decision-strip').locator('[data-figure="review"]');
+  const estimate = exported.locator('[data-figure="review"]');
   await expect(exported.getByTestId('result-region')).toContainText('이전 검사 영역');
   expect(Math.abs((await evidence.boundingBox())!.y - waitingTop)).toBeLessThan(8);
   expect(Math.abs((await trainingScore.boundingBox())!.y - scoreTop)).toBeLessThan(8);
@@ -497,7 +493,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   const revised = await page.context().newPage();
   await revised.goto(`/p/${id}/result`);
   const decisions = revised.getByTestId('decision-strip');
-  await expect(decisions.locator('[data-figure="review"]')).toContainText(
+  await expect(revised.locator('[data-figure="review"]')).toContainText(
     '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   );
   await expect(decisions).not.toContainText(
@@ -520,7 +516,7 @@ test('검사 영역: 그려 저장하면 서버가 판을 올리고 운영 모�
   await expect(decisions.locator('[data-figure="use"]')).toContainText(
     '검사 영역을 평가한 뒤 양품 이름표를 변경했습니다.',
   );
-  await expect(decisions.locator('[data-figure="review"]')).toContainText(
+  await expect(revised.locator('[data-figure="review"]')).toContainText(
     '양품 이름표가 바뀌어 이전 평가로는 재검량을 예측할 수 없습니다.',
   );
   await expect(revised.locator('.pass-evidence .evidence-lead')).toContainText(
@@ -871,7 +867,7 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
   const defects = record.metrics!.photos!.filter(
     (row) => labels.get(row.photoId) === '불량',
   ).length;
-  await expect(decision.locator('[data-figure="miss"]')).toContainText(`시험 불량 ${defects}장 중`);
+  await expect(decision.locator('[data-figure="miss"]')).toContainText(`불량 ${defects}장 중`);
   await expect(page.getByTestId('result-region')).toContainText(
     `놓친 불량 ${missed.length}장(시험 불량 ${defects}장 중)`,
   );
@@ -882,8 +878,8 @@ test('검사 영역과 결과에서 재평가가 놓친 정확한 사진을 열�
   await api(`${base}/photos/${selected.id}`, { label: '긁힘', revision: live.revision }, 'PATCH');
   await api(path + '/evaluations', {});
   await page.reload();
-  const bar = page.locator('.usebar');
-  await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  const bar = page.locator('.model-record');
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   const history = bar.locator('details.record-history');
   await history.locator('summary').click();
   await expect(history.locator('tbody tr')).toHaveCount(3);

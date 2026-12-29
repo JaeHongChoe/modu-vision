@@ -102,7 +102,7 @@ for (const screen of SCREENS) {
     };
 
     // 재검 이유가 한 줄이든 네 줄이든 같은 자리다
-    const reason = page.locator('.review-opinion dd').last();
+    const reason = page.locator('.review-why');
     const words = await reason.innerText();
     const heights: number[] = [];
     for (const lines of [1, 4]) {
@@ -270,7 +270,7 @@ for (const screen of SCREENS) {
       for (const answer of ['불량 확인', '해제'])
         await wholly(page.getByRole('button', { name: `영역 ${area} ${answer}`, exact: true }));
     // 이 사진의 옆 칸이 가장 붐빈다: 그래도 파일 이름, 자동 판정, 재검 이유는 스크롤하지 않고 읽는다
-    const told = page.locator('.review-info > *');
+    const told = page.locator('.review-top > .name, .review-top > .review-why, .review-verdict');
     const lowest = screen[1] - 100 < 500;
     for (let i = 0; i < (lowest ? 2 : 3); i++) await wholly(told.nth(i));
     // 브라우저의 막대가 없는 높이에서도 같다
@@ -324,11 +324,11 @@ for (const screen of SCREENS) {
     await wholly(settle.getByLabel('정리 사유'));
     await wholly(settle.getByRole('button', { name: '이견 정리 기록' }));
     await wholly(settle.getByRole('radio', { name: '합격', exact: true }));
-    // 마감한 사진의 이견이어서 마감 칸도 함께 있다. 브라우저의 막대가 없는 높이에서도 두 칸이 다 보인다
+    // 답하는 곳은 정리 칸 하나다: 마감한 사진의 이견이어도 마감 칸을 따로 두지 않는다
     await page.setViewportSize({ width: screen[0], height: screen[1] });
     await wholly(settle.getByRole('button', { name: '이견 정리 기록' }));
     await wholly(settle.getByRole('radio', { name: '합격', exact: true }));
-    await wholly(page.getByRole('button', { name: '불합격으로 마감' }));
+    await expect(page.getByRole('button', { name: '불합격으로 마감' })).toHaveCount(0);
     await wholly(parts(page).photo);
     await size(page, screen);
     await settle.getByRole('radio', { name: '합격', exact: true }).check();
@@ -429,9 +429,7 @@ async function spots(page: Page): Promise<Spots> {
         same = now === last ? same + 1 : 0;
         last = now;
       }
-      const found = document.querySelectorAll<HTMLButtonElement>(
-        '.review-side button, .review-done button',
-      );
+      const found = document.querySelectorAll<HTMLButtonElement>('.review-side button');
       return [...found].flatMap((button) => {
         const b = button.getBoundingClientRect();
         let [left, top, right, bottom] = [b.left, b.top, b.right, b.bottom];

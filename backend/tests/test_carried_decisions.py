@@ -84,7 +84,9 @@ def test_reversal_returns_every_copy_and_corrects_records_counts_and_yield(serve
     assert (before["passed"], before["failed"], before["pending"]) == (1, 0, 2), before
     assert decide(api, first, summary, 1, "NG", 1, override=True).status_code == 200
     after = trends(api, base)
-    assert (after["passed"], after["failed"], after["pending"], after["yieldRate"]) == (0, 1, 2, 0.0)
+    assert (after["passed"], after["failed"], after["pending"]) == (0, 1, 2)
+    # Two pass candidates wait: one reject alone is no yield of 0 %.
+    assert (after["candidates"], after["yieldRate"]) == (2, None)
     records = ledger(api, base)
     for run in copies:
         status = api.get(run).json()

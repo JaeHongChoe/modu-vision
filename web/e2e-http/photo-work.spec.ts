@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { openFind } from '../e2e/label-page';
 import { api, detectionImage, upload } from './site-helpers';
 import { grayTiff, png, twoPageTiff } from './images';
 
@@ -325,6 +326,7 @@ for (const task of ['classification', 'anomaly']) {
     await page.goto(`/p/${id}/data`);
     for (const filter of ['', 'center']) {
       if (filter) {
+        await openFind(page);
         await page.getByLabel('사진 이름 검색').fill(filter);
         await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 2장');
       }
@@ -795,6 +797,7 @@ test('이름표 상태 조건, 고른 사진 제외와 되돌리기, 제외한 �
 
   await page.goto(`/p/${id}/data`);
   await expect(thumbs(page)).toHaveCount(4);
+  await openFind(page);
   await pick(page, '이름표 상태').selectOption({ label: '이름표 없음 (1)' });
   await expect(status(page)).toHaveText('조건에 맞는 사진 1장 · 전체 4장');
   await bar(page).getByRole('button', { name: '조건 지우기' }).click();

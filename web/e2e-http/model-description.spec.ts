@@ -24,7 +24,7 @@ test('모델 이름과 메모는 편집한 칸만 저장하고 같은 칸을 고
     (await api<ModelList>('/projects/' + id + '/models')).items.find((m) => m.id === modelId);
   const edit = async (p: Page) => {
     await p.goto('/p/' + id + '/operate/model');
-    await p.getByRole('button', { name: '기록된 설정 보기' }).click();
+    await p.getByRole('button', { name: '평가·설정 보기' }).click();
     const form = p.locator('.recorded form');
     return {
       name: form.getByLabel('이름', { exact: true }),

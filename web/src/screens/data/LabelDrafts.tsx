@@ -59,6 +59,8 @@ export interface DraftHost {
   notify: (message: string) => void;
   /** 다른 편집 키(보조 도구, 사전 박스 검수)가 쓰는 중이면 초안 키를 쉰다 */
   keysPaused: boolean;
+  /** 회전 박스를 쓰는 프로젝트. 똑바로 선 초안은 부품을 자르므로 사람이 켜야만 만든다. */
+  turned?: boolean;
 }
 
 const draftMarks = (drafts: LabelDraft[]) =>
@@ -67,11 +69,13 @@ const draftMarks = (drafts: LabelDraft[]) =>
     : '';
 
 const AUTO_KEY = (p: string) => `mv.drafts.auto.${p}`;
-function readAuto(p: string) {
+/** 이 브라우저에서 고른 값. 고른 적이 없으면 null */
+function readAuto(p: string): boolean | null {
   try {
-    return window.localStorage.getItem(AUTO_KEY(p)) !== 'off';
+    const value = window.localStorage.getItem(AUTO_KEY(p));
+    return value === null ? null : value !== 'off';
   } catch {
-    return true;
+    return null;
   }
 }
 function writeAuto(p: string, on: boolean) {
@@ -132,7 +136,8 @@ export function useLabelDrafts(host: DraftHost) {
   const [scope, setScope] = useState<'photo' | 'next'>('photo');
   const [sensitivity, setSensitivity] = useState<Sensitivity>('normal');
   const [turns, setTurns] = useState(false);
-  const [auto, setAutoState] = useState(() => readAuto(projectId));
+  const [chosenAuto, setAutoState] = useState(() => readAuto(projectId));
+  const auto = chosenAuto ?? !host.turned;
   const asked = useRef(new Set<string>());
   const panel = useRef<HTMLElement>(null);
 
@@ -515,10 +520,36 @@ export function useDraftCount(projectId: string, photoId: string | undefined): n
   return known.data?.drafts.length ?? 0;
 }
 
-/** 작은 화면에서는 초안 검토가 도구 아래로 밀린다. 초안이 있는 사진에서만 입구를 보여 준다. */
-export function DraftShortcut({ state }: { state: DraftsState }) {
+/** 이 사진의 초안을 모두 채택하거나 제외하는 단추 */
+function DraftDecisions({ state, host }: { state: DraftsState; host: DraftHost }) {
+  const { drafts } = state;
+  const disabled = state.busy || host.blocked || state.currentError;
+  if (!drafts.length) return null;
+  return (
+    <>
+      <Button size="sm" disabled={disabled} onClick={() => void state.decide(drafts, [])}>
+        {M.acceptAll} {!host.keysPaused && <kbd>Shift+A</kbd>}
+      </Button>
+      <Button size="sm" disabled={disabled} onClick={() => void state.decide([], drafts)}>
+        {M.rejectAll}
+      </Button>
+    </>
+  );
+}
+
+/** 초안이 있는 사진에서만 옆 칸 맨 위에 두는 줄: 아래 목록으로 가는 입구와 모두 채택·모두 제외 */
+export function DraftShortcut({ state, host }: { state: DraftsState; host: DraftHost }) {
   const error = state.listError || state.currentError;
   if (!state.enabled || (!state.drafts.length && !error)) return null;
+  return (
+    <div className="row">
+      <DraftJump state={state} error={error} />
+      <DraftDecisions state={state} host={host} />
+    </div>
+  );
+}
+
+function DraftJump({ state, error }: { state: DraftsState; error: boolean }) {
   return (
     <Button
       size="sm"
@@ -593,7 +624,16 @@ export function DraftOverlay({
 }
 
 /** 사진 아래의 초안 막대: 이 사진의 초안 목록과 채택·제외, 비슷한 곳·박스→영역, 확인한 사진으로 만든 초안 */
-export function DraftBar({ state, host }: { state: DraftsState; host: DraftHost }) {
+export function DraftBar({
+  state,
+  host,
+  decisions = false,
+}: {
+  state: DraftsState;
+  host: DraftHost;
+  /** 옆 칸 맨 위에 결정 단추가 없는 자리(별도 초안 보기)에서는 이 막대가 단추를 가진다 */
+  decisions?: boolean;
+}) {
   const [reviewOpen, setReviewOpen] = useState(false);
   if (!state.enabled) return null;
   const { drafts } = state;
@@ -656,17 +696,7 @@ export function DraftBar({ state, host }: { state: DraftsState; host: DraftHost 
             {M.retryCurrent}
           </Button>
         )}
-        {drafts.length > 0 && (
-          <>
-            <Button size="sm" disabled={disabled} onClick={() => void state.decide(drafts, [])}>
-              {M.acceptAll} {!host.keysPaused && <kbd>Shift+A</kbd>}
-            </Button>
-            <Button size="sm" disabled={disabled} onClick={() => void state.decide([], drafts)}>
-              {M.rejectAll}
-            </Button>
-            <span className="draft-sep" aria-hidden="true" />
-          </>
-        )}
+        {decisions && <DraftDecisions state={state} host={host} />}
         <Button
           size="sm"
           aria-pressed={state.pick === 'similar'}

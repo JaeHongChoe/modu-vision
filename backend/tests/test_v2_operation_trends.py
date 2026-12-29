@@ -216,7 +216,8 @@ def test_uncertain_history_counts_each_decision_once_until_repaired(server):
         ledger.save(db, line("other", "재검"))
     complete = api.get(url).json()
     assert complete["uncertainRecords"] == 0 and complete["openLineReviews"] == 1
-    assert complete["totals"]["yieldRate"] == 0.5 and complete["totals"]["total"] == 3
+    assert complete["totals"]["total"] == 3 and complete["totals"]["candidates"] == 1
+    assert complete["totals"]["yieldRate"] is None   # a pass candidate waits
 
 
 @pytest.mark.parametrize("source", ["run", "watch", "api"])
@@ -303,7 +304,7 @@ def test_trends_days_pareto_and_hold(server, monkeypatch):
     assert (today["total"], today["passed"], today["failed"], today["routed"]) == (3, 2, 1, 0)
     assert today["yieldRate"] == pytest.approx(2 / 3) and today["reviewRate"] == 0
     assert (yesterday["total"], yesterday["routed"]) == (3, 2)
-    assert (before["total"], before["pending"], before["yieldRate"]) == (2, 1, 1)
+    assert (before["total"], before["pending"], before["candidates"], before["yieldRate"]) == (2, 1, 1, None)
     assert report["totals"]["total"] == 8
     assert report["pareto"] == [{"type": "scratch", "count": 2}, {"type": "dent", "count": 1}, {"type": None, "count": 1}]
     assert report["failedPhotos"] == 3
@@ -1039,3 +1040,39 @@ def test_an_unclear_answer_still_holds_the_pass_in_trends_and_deleted_inspection
         assert not list(trends._waiting_passes(db, {}, "1", ()))
         assert [held["id"] for held in trends._waiting_passes(db, state, "1", ())] == ["run-1"]
         assert trends._deleted_reviews(db, {"run"}, "2000", "2100", "active", state)[:2] == (1, 1)
+
+
+def test_the_change_watch_names_what_another_model_judged_and_adds_up_with_the_trends(server):
+    """The walk of 2026-12-29: 194 photos on one page and 302 on the other, and three days that looked empty."""
+    from backend.api.v2 import store
+
+    app, api = server
+    pid, project, directory, ledger = seed(app, api)
+    with store.transaction(project) as state:
+        state["designationHistory"] = [dict(modelId="before", at=at(20)), dict(modelId="active", at=at(1))]
+    with ledger.connection(directory) as db:
+        for item in (line("new-1", "불합격", model_verdict="NG", when=at(0)), line("new-2", "재검", when=at(1)),
+                     line("old-1", "불합격", model_verdict="NG", model="before", when=at(1)),
+                     line("old-2", "불합격", model_verdict="NG", model="before", when=at(3)),
+                     line("trial", "불합격", model_verdict="NG", model="before", when=at(3), trial=True)):
+            ledger.save(db, item)
+    base = f"/api/v2/projects/{pid}"
+    trends_days = api.get(base + "/operation-trends?days=7").raise_for_status().json()["days"]
+    report = api.get(base + "/drift?days=7").raise_for_status().json()
+    assert report["since"] == trends_days[-2]["day"]
+    assert [(day["volume"], day["otherModels"]) for day in report["days"][-4:]] == [(0, 1), (0, 0), (1, 1), (1, 0)]
+    assert [day["volume"] + day["otherModels"] for day in report["days"]] == [day["total"] for day in trends_days]
+
+
+def test_the_misses_say_on_how_many_photos_people_disagree(server):
+    app, api = server
+    pid, _, directory, ledger = seed(app, api)
+    agreed = decided(line("agreed", "불합격", human="NG"))
+    split = decided(line("split", "불합격", human="NG"))
+    split["overrideHistory"].append(dict(split["overrideHistory"][0], actor="other", revision=2, decision="OK", previous="NG"))
+    split.update(verdict="합격", humanVerdict="OK")
+    with ledger.connection(directory) as db:
+        for item in (agreed, split):
+            ledger.save(db, item)
+        assert db.execute("select count(*) from mes.trend_facts where miss=1").fetchone()[0] == 2
+    assert api.get(f"/api/v2/projects/{pid}/operations-status").raise_for_status().json()["disputedMissCount"] == 1

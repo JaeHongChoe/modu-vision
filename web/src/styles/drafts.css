@@ -77,12 +77,6 @@
   font-size: var(--fs-sm);
   min-width: 14ch;
 }
-.draft-sep {
-  width: 1px;
-  align-self: stretch;
-  background: var(--line);
-  margin: 2px var(--s-1);
-}
 .draft-spacer {
   flex: 1;
 }

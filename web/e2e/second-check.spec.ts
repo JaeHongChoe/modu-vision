@@ -71,14 +71,10 @@ async function expectReturned(page: Page, run: string) {
   await page.getByRole('radio', { name: /^전체/ }).check({ force: true });
   const back = page
     .locator('table.run-table tbody tr')
-    .filter({ hasText: '두 사람 확인에서 의견이 갈려 재검 대기' });
+    .filter({ hasText: '의견이 갈려 재검 대기' });
   await expect(back).toHaveCount(2);
   await back.first().locator('.row-open').click();
-  await expect(
-    page
-      .getByRole('note')
-      .filter({ hasText: '두 사람 확인에서 의견이 갈렸습니다. 사진을 다시 확인하십시오.' }),
-  ).toBeVisible();
+  await expect(page.locator('.review-why')).toContainText('사람들의 의견이 갈린 사진입니다.');
   await expect(page.getByRole('button', { name: '불합격으로 확정' })).toBeEnabled();
 }
 
@@ -140,7 +136,9 @@ test('두 사람 확인: 첫 확인자의 이름과 의견을 보이지 않고 �
   const third = await heading.innerText();
   await passTwice(page, 'p', '합격');
   await expect(
-    page.getByText('두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다.'),
+    page.getByText(
+      '두 사람 확인을 모두 마쳤습니다. 이번에 3장을 확인했습니다. 첫 판정과 다른 답은 2장입니다.',
+    ),
   ).toBeVisible();
   // 마지막 답도 보이고 되돌릴 수 있다
   await expect(line).toContainText(`${third} · 합격으로 기록했습니다`);

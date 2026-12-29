@@ -24,3 +24,10 @@ export const designatedModel = {
   earlier: (r: { models: number; held: number; confirmedFail: number }) =>
     `이전 운영 모델${r.models > 1 ? ` ${num(r.models)}개` : ''}의 보류 기간 대조: 합격으로 판단한 사진 ${num(r.held)}장 중 ${num(r.confirmedFail)}장을 사람이 불합격으로 확정했습니다.`,
 } as const;
+
+export const modelFiles = {
+  missingOrChanged: '운영 모델 파일이 없거나 바뀌었습니다.',
+  restore: '확인된 전체 사본을 되돌려 놓은 뒤 운영 모델을 다시 지정하십시오.',
+  effect: '자동 판정을 멈췄습니다. 들어오는 사진은 모두 재검으로 보냅니다.',
+};
+export const modelFilesNotice = `${modelFiles.missingOrChanged} ${modelFiles.restore} ${modelFiles.effect}`;

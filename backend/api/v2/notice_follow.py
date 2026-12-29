@@ -62,6 +62,9 @@ _seen = {}   # ledger -> the settings read last, and when the slow round went on
 
 
 def schema(db):
+    # The last notice in the queue before a change was compared. ``sure``: it is known to be from before the change itself, too.
+    db.execute("""create table if not exists mes.notice_start(
+        change text primary key, after integer not null, sure integer not null) without rowid""")
     if db.execute("select 1 from mes.sqlite_master where name='notice_told'").fetchone():
         if not db.execute("select 1 from pragma_table_info('notice_changes','mes') where name='notices'").fetchone():
             db.execute("alter table mes.notice_changes add column notices integer")
@@ -388,14 +391,46 @@ def _place(directory, db):
     place = dict(mark=row[0], after=row[1], change=row[2], changed=False) if row else dict(
         mark=None, after="", change=None, changed=True)
     mark = settings_mark(directory, db)
-    if mark != place["mark"]:
+    seen = _seen.setdefault(str(directory), {})
+    if mark == place["mark"]:
+        if not place["change"]:
+            seen["quiet"] = _last_notice(db), 1
+    else:
         at = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
         # Which two-person check the records were compared with before: with it the records that change can be counted
         # that nobody was told of (``_changed``). An earlier version kept none.
         before = "-" + place["mark"].partition("/")[0] if "/" in (place["mark"] or "") else ""
         # A change on top of one that is not done yet is told with it.
         place.update(mark=mark, after="", changed=True, change=(row[2] if row else None) or f"{SETTING}-{at}{before}")
+        # A server that has just started did not see when the settings became others: what was queued until now can belong
+        # to the change or not (``_told_of``).
+        place["start"] = seen.setdefault("quiet", (_last_notice(db), 0))
     return place
+
+
+def _last_notice(db):
+    row = db.execute("select seq from mes.sqlite_sequence where name='outbox'").fetchone()
+    return row[0] if row else 0
+
+
+def _told_of(db, change):
+    """R66. Of how many records of this change was a notice queued since it began, by whichever round: the comparison of the
+    change, the one of a picture somebody spoke about, the slow one, or the record's own change? None: that cannot be said,
+    because the notice of one of them can be from before or after."""
+    start = db.execute("select after,sure from mes.notice_start where change=?", (change,)).fetchone()
+    if start is None:   # an earlier version began the comparison
+        return None
+    told = 0
+    for verdict, now, queued, waits in db.execute("""
+            select t.verdict,i.verdict,t.queued,exists(select 1 from mes.outbox o where o.id=t.queued)
+            from mes.notice_change_items i join mes.notice_told t using(id) where i.change=?""", (change,)):
+        if not waits and (verdict in PASS) != (now in PASS):
+            continue   # the receiver was not told of this
+        if queued is not None and queued > start[0]:
+            told += 1
+        elif not start[1]:
+            return None
+    return told
 
 
 def _changed(directory, change):
@@ -437,6 +472,8 @@ def settings_mark(directory, db):
 
 
 def _keep(db, place):
+    if place["change"] and place.get("start"):
+        db.execute("insert or ignore into mes.notice_start values(?,?,?)", (place["change"], *place["start"]))
     db.execute("insert or replace into mes.notice_place values(1,?,?,?)", (place["mark"], place["after"], place["change"]))
 
 
@@ -595,13 +632,17 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
                 known = (unread_notices.read(bodies[identifier]) or {}).get("decisionId") == identifier
                 decision_records.queue_notice(db, identifier, bodies[identifier] if known else gone(directory, identifier),
                                               follow=True)
-                if place["change"] and identifier in page and passes != (before[identifier] in PASS):
-                    db.execute("insert or replace into mes.notice_change_items values(?,?,?,?)",
-                               (place["change"], identifier, before[identifier], "합격" if passes else "재검"))
+                if place["change"] and passes != (before[identifier] in PASS) and (
+                        identifier in page or _ahead(place, identifier)):
+                    _changes(db, place["change"], identifier, before[identifier], passes)
+            for identifier, passes in (_on_their_way(directory, db, place, [row for row in rows if row[0] in page - set(differs)])
+                                       if place["change"] else {}).items():
+                _changes(db, place["change"], identifier, before[identifier], passes)
             noted = {row[5] for row in rows if row[0] in waits}   # looked at again when the drift watch answers
             db.executemany("delete from mes.notice_look where pixels=?", ((pixels,) for pixels in looked if pixels not in noted))
             if place["change"] and place.get("done"):
                 _tell_people(directory, db, place["change"], place["every"], lost=place["mark"].startswith(UNREAD))
+                _seen.setdefault(str(directory), {})["quiet"] = _last_notice(db), 1
                 place = dict(place, change=None)
             _keep(db, place)
         return True
@@ -612,6 +653,33 @@ def _queue(directory, looked, identifiers, page, place, *, only=None):
 
 
 # ---------------------------------------------------------------- one number and one list for many records
+
+def _changes(db, change, identifier, before, passes):
+    db.execute("insert or replace into mes.notice_change_items values(?,?,?,?)",
+               (change, identifier, before, "합격" if passes else "재검"))
+
+
+def _derived(change):
+    """Can every record of this change be derived when it was compared (``_changed``)? Else it has those the rounds find."""
+    return change.removeprefix(SETTING + "-").partition("-")[2].isdigit()
+
+
+def _ahead(place, identifier):
+    """The comparison of the change has not come to this record, whose picture somebody spoke about: it is compared with the
+    settings of now for the first time here, and the comparison itself finds its notice in the queue and goes on."""
+    return not _derived(place["change"]) and not place.get("done") and identifier > place["after"]
+
+
+def _on_their_way(directory, db, place, rows):
+    """Those of these records about which another round queued a notice since the change began that has not left yet: the
+    comparison of the change goes past them (``_differing``)."""
+    start = place.get("start") or db.execute("select after from mes.notice_start where change=?", (place["change"],)).fetchone()
+    if start is None or _derived(place["change"]):
+        return {}
+    waiting = {oid for oid, in db.execute("select id from mes.outbox where follow=1 and id>?", (start[0],))}
+    return _differing(directory, db, [(identifier, verdict, 1, None, body)
+                                      for identifier, verdict, _, oid, body, _ in rows if oid in waiting])[0] or {}
+
 
 def _open(db, change):
     """Which records have to be compared with what the new version makes of them: those the receiver was told of, and for
@@ -701,22 +769,23 @@ def first_start(directory, change):
 
 def _tell_people(directory, db, change, every, *, lost=False):
     """The end of a change of a setting: the receiver got its notices, the people of the project get one message. ``every``:
-    all records that the change made begin or end being a pass (``_changed``); the notices are a part of them."""
+    all records that the change made begin or end being a pass (``_changed``); the notices are a part of them (``_told_of``)."""
     db.execute("insert or replace into mes.notice_changes(change,kind,at,done) values(?,?,?,0)",
                (change, SETTING, datetime.now(timezone.utc).isoformat()))
     if every is not None:
-        told, = db.execute("select count(*) from mes.notice_change_items where change=?", (change,)).fetchone()
-        db.execute("update mes.notice_changes set notices=? where change=?", (told, change))
         db.executemany("insert or ignore into mes.notice_change_items values(?,?,?,?)", (
             (change, identifier, "재검" if passes else "합격", "합격" if passes else "재검")
             for identifier, passes in sorted(every.items())))
-    _finish(directory, db, change, to_receiver=False, cause=(
+        db.execute("update mes.notice_changes set notices=? where change=?", (_told_of(db, change), change))
+    db.execute("delete from mes.notice_start where change=?", (change,))
+    _finish(directory, db, change, to_receiver=False, whole=every is not None, cause=(
         "프로젝트 설정을 읽을 수 없습니다." if lost else
         "프로젝트 설정을 다시 읽었습니다." if change.endswith("-" + UNREAD) else "프로젝트 설정이 바뀌었습니다."))
 
 
-def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준으로 이전 판정을 다시 대조했습니다."):
-    """Count, close and announce a change, in the transaction that ends it."""
+def _finish(directory, db, change, *, to_receiver, whole=True, cause="새 버전의 기준으로 이전 판정을 다시 대조했습니다."):
+    """Count, close and announce a change, in the transaction that ends it. ``whole``: every record of it is known, not only
+    those the receiver had been told of."""
     from . import alert_mail
 
     counts = dict(db.execute("select verdict,count(*) from mes.notice_change_items where change=? group by verdict", (change,)))
@@ -737,7 +806,7 @@ def _finish(directory, db, change, *, to_receiver, cause="새 버전의 기준�
         return
     project = _project_id(directory)
     # A change of another setting is known only where a notice said something else before: that is what is counted then.
-    was = "으로 통보한" if kind == SETTING and notices is None else "이던"
+    was = "이던" if whole else "으로 통보한"
 
     def message(ended, standing):
         return " ".join(filter(None, (

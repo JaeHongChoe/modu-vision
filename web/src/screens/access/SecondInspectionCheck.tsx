@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api';
 import { settleDecision } from '../../api/hooks';
+import { usePrefetchReviewPhoto } from '../../api/photoViewHooks';
 import { ApiError } from '../../api/types';
 import type { QueueItem } from '../../api/projectAccess';
 import { Button, LinkButton } from '../../components/Button';
@@ -13,7 +14,9 @@ import { claim as C } from '../../messages.access';
 import { secondCheck as M } from '../../messages.inspect';
 import { lowWindow as LW } from '../../messages.lowwindow';
 import { useAccount, usePersonName } from '../TeamSession';
-import { dropUnsaved, keepUnsaved } from './unsavedAnswers';
+import { allAnswered, onWay, sendAnswer, useAnswerState } from './answersOnWay';
+import { UnsavedAnswers } from '../inspection/UnsavedNotice';
+import { dropUnsaved, keepUnsaved, useUnsavedAnswers } from './unsavedAnswers';
 import { firstDecision, target } from './TodayQueue';
 import { reviewSteps as ST } from '../../messages.steps';
 import type { UndoneAnswer } from '../inspection/EarlierVerdict';
@@ -37,8 +40,8 @@ type Choice = 'agree' | 'disagree' | 'OK' | 'NG';
 
 /** 이 화면이 다음 사진으로 넘기는 상태 */
 interface Passed {
-  /** 이번에 이어서 확인한 장수 */
-  checked?: number;
+  /** 이번에 이어서 답한 사진(검사와 번호)과, 그 답이 첫 판정과 달랐는지 */
+  given?: Readonly<Record<string, boolean>>;
   /** 방금 기록한 답: 다음 사진이 열린 동안 한 줄로 보이고 Z로 되돌린다 */
   last?: Answer;
   /** 남은 확인이 없어 마지막 사진에 머문다 */
@@ -61,6 +64,13 @@ interface Answer {
 /** 합격을 기록하는 답인가: 직접 고른 합격과, 표시된 첫 합격에 대한 동의 */
 export const recordsPass = (item: Pick<QueueItem, 'decision' | 'sorting'>, choice: Choice) =>
   choice === 'OK' || (choice === 'agree' && item.decision === 'OK' && !item.sorting);
+
+/**
+ * 첫 판정과 다른 답인가. 첫 의견을 표시하지 않는 확인에서도 어느 목록의 사진인지로 안다: 불합격의 확인은 따로 모으고, 나머지는
+ * 한 사람이 합격으로 판정해 기다리는 사진이다. 마친 뒤에 몇 장이었는지만 말하고 어느 사진인지는 말하지 않는다 (S206).
+ */
+export const differs = (item: Pick<QueueItem, 'confirmsReject'>, choice: Choice) =>
+  choice === 'disagree' || choice === (item.confirmsReject ? 'OK' : 'NG');
 
 /** 선 불합격을 그대로 두는 답 */
 const confirmsReject = (choice: Choice) => choice === 'agree' || choice === 'NG';
@@ -145,22 +155,41 @@ export function SecondInspectionCheck({
   const noteId = useId();
   const [note, setNote] = useState('');
   const passed = (useLocation().state as Passed | null) ?? {};
-  const checked = passed.checked ?? 0;
+  const account = useAccount();
+  const answered = passed.given ?? {};
+  // 다음 사진을 연 뒤에 거절된 답은 확인한 것으로 세지 않는다.
+  const unsaved = useUnsavedAnswers(account?.username ?? '')
+    .filter((one) => one.projectId === projectId)
+    .map((one) => `${one.run}-${one.photo}`);
+  const counted = Object.entries(answered).filter(([photo]) => !unsaved.includes(photo));
+  const checked = counted.length;
   const finished = passed.finished === true;
   /** 합격 답을 한 번 더 기다린다 */
   const [armed, setArmed] = useState(false);
   const pendingPass = usePendingPass(armed ? 1 : null);
   // 오늘의 '불합격 두 번째 확인'에서 시작했으면 그 목록만 이어 간다.
   const rejects = item.confirmsReject === true;
-  const key = ['review-queue', projectId, rejects ? 'rejects' : 'second'];
-  const loadChecks = async (): Promise<{ items: QueueItem[] }> => {
-    if (!rejects)
-      return access!.queue(projectId, { kind: 'second', source: 'inspection', summary: true });
-    const list = (await access!.today([projectId])).groups[projectId];
-    if (!list) throw new Error(M.stale);
-    return { items: list.filter((one) => one.confirmsReject) };
+  const trial = !!item.trial;
+  const key = useMemo(
+    () => ['review-queue', projectId, 'check', rejects, trial],
+    [projectId, rejects, trial],
+  );
+  /** 저장 중인 답의 사진을 뺀, 이 목록에 남은 확인. 비운영 검사는 오늘처럼 따로 이어 간다. */
+  const loadChecks = async (
+    without: readonly string[] = onWay(),
+  ): Promise<{ items: QueueItem[] }> => {
+    const { items } = await access!.queue(projectId, {
+      kind: 'second',
+      source: 'inspection',
+      summary: true,
+      rejects,
+      without,
+    });
+    return { items: items.filter((one) => !one.trial === !item.trial) };
   };
   const sending = useRef(false);
+  /** 답하는 사이에 첫 판정이 바뀌어 이 사진의 확인이 없어졌다 */
+  const withdrawn = useRef(false);
   // 한 장씩 확인 화면의 확정 보호를 함께 쓴다: 사진이 다 그려져 0.4초 보인 뒤, 키를 뗀 뒤의 누름만 받는다.
   const guard = useConfirmGuard();
   const photo = guard?.photo ?? null;
@@ -172,7 +201,7 @@ export function SecondInspectionCheck({
   }, [open, refused, photo]);
   const queue = useQuery({
     queryKey: key,
-    queryFn: loadChecks,
+    queryFn: () => loadChecks(),
     enabled: Boolean(access),
     staleTime: 30_000,
     refetchInterval: 30_000,
@@ -183,13 +212,30 @@ export function SecondInspectionCheck({
     onSuccess: () => navigate('/'),
     onSettled: () => void cache.invalidateQueries({ queryKey: ['review-queue', projectId] }),
   });
+  /** 이 사진을 뺀 목록. 불합격의 확인은 사진을 보는 동안 미리 읽어, 답한 뒤에는 다음 사진을 맡기만 한다 (S167). */
+  const others = () => loadChecks([...new Set([...onWay(), item.id])]);
+  const ahead = { queryKey: [...key, 'ahead', item.id], queryFn: others, staleTime: 30_000 };
+  const upcoming = useQuery({ ...ahead, enabled: Boolean(access) && rejects && !finished });
+  const following = upcoming.data && nextCheck(upcoming.data.items, item.id);
+  const nextPhoto = following && photoOf(projectId, following);
+  const prefetch = usePrefetchReviewPhoto(projectId);
+  const [nextRun, nextId] = [nextPhoto?.run, nextPhoto?.id];
+  useEffect(() => {
+    if (nextRun && nextId) void prefetch(nextRun, nextId);
+  }, [nextRun, nextId, prefetch]);
   // 현재 사진의 저장과 다음 사진 맡기를 분리합니다. 저장한 뒤 연결이 끊겨도 다시 쓰지 않습니다.
   // 기록한 답은 인자로 받는다: 서버가 바로 답하면 화면을 다시 그리기 전에 이어지므로 save의 값은 아직 비어 있다.
   const advance = useMutation({
     mutationFn: async (choice: Choice) => {
       // 처음 읽은 목록을 다 써도 그사이 새 확정이나 재확정이 들어올 수 있습니다.
-      let list = await loadChecks();
+      let list = await (rejects ? cache.fetchQuery(ahead).catch(others) : others());
       let next = nextCheck(list.items, item.id);
+      if (!next && rejects) {
+        // 마쳤다고 하기 전에 보낸 답을 모두 기다린다. 거절된 답의 사진은 목록에 남아 있어 다시 열린다.
+        await allAnswered();
+        list = await loadChecks();
+        next = nextCheck(list.items, '');
+      }
       if (next && !next.claimedBy) {
         try {
           await access!.act(projectId, { item: next.id, action: 'claim' });
@@ -199,7 +245,7 @@ export function SecondInspectionCheck({
             !['claimed', 'not_found', 'invalid_review'].includes(error.code)
           )
             throw error;
-          list = await loadChecks();
+          list = await others();
           next = nextCheck(list.items, item.id);
           if (next && !next.claimedBy)
             await access!.act(projectId, { item: next.id, action: 'claim' });
@@ -210,11 +256,21 @@ export function SecondInspectionCheck({
       return { next, choice };
     },
     onSuccess: ({ next, choice }) => {
+      if (next?.id === item.id) return; // 마지막 사진의 답이 거절되었다: 그 사유와 함께 이 사진에 머문다
       const to = next ? target(projectId, next) : null;
-      const done = { checked: checked + 1, last: { item, choice } };
+      const key = at ? `${at.run}-${at.id}` : item.id;
+      const done = {
+        given: { ...answered, [key]: differs(item, choice) },
+        last: { item, choice },
+      };
       if (next && to) {
         setNote('');
         navigate(to.path, { replace: true, state: { ...to.state, ...done } });
+      } else if (withdrawn.current && checked === 0) {
+        // 확인한 사진이 한 장도 없다: 마쳤다고 하지 않고 까닭을 말한다.
+        void cache.invalidateQueries({ queryKey: ['review-queue'] });
+        toast(M.stale);
+        navigate('/', { replace: true });
       } else {
         // 마지막 사진에 머문다: 기록한 답이 보이고, 잘못 눌렀으면 되돌릴 수 있다.
         void cache.invalidateQueries({ queryKey: ['review-queue'] });
@@ -228,7 +284,6 @@ export function SecondInspectionCheck({
   });
   // 첫 확인자의 이름과 의견을 표시하지 않는 확인: 서버가 보내지 않고, 두 번째 사람이 고른 판정과 비교해 기록한다.
   const blind = item.blind === true;
-  const account = useAccount();
   const at = photoOf(projectId, item);
   const place = at && {
     who: account?.username ?? '',
@@ -239,11 +294,14 @@ export function SecondInspectionCheck({
   const save = useMutation({
     mutationFn: ({ choice, visibleMs, seen }: Given) => {
       const answer = { item: item.id, note, visibleMs, seen };
-      return access!.act(
-        projectId,
-        choice === 'OK' || choice === 'NG'
-          ? { ...answer, action: 'decide', verdict: choice }
-          : { ...answer, action: choice },
+      return sendAnswer(
+        item.id,
+        access!.act(
+          projectId,
+          choice === 'OK' || choice === 'NG'
+            ? { ...answer, action: 'decide', verdict: choice }
+            : { ...answer, action: choice },
+        ),
       );
     },
     onSuccess: () => {
@@ -256,9 +314,12 @@ export function SecondInspectionCheck({
       const closed =
         error instanceof ApiError &&
         ['not_found', 'invalid_review', 'claimed'].includes(error.code);
+      withdrawn.current = closed;
       // 오늘로 돌아가도 어느 사진의 답이 저장되지 않았는지 남긴다.
       if (place) keepUnsaved({ ...place, item, closed });
-      if (!closed) return;
+      // 다음 사진이 이미 열렸으면 그 화면을 두고, 저장하지 못한 사진은 이름으로 알린다.
+      if (rejects) void cache.invalidateQueries({ queryKey: ['review-queue'] });
+      if (!closed || rejects) return;
       void cache.invalidateQueries({ queryKey: ['review-queue'] });
       toast(M.stale);
       navigate('/', { replace: true });
@@ -266,16 +327,29 @@ export function SecondInspectionCheck({
   });
   /** 되돌릴 수 있는 답: 방금 이 사진에 기록했거나(다음 사진을 아직 열지 못했다) 바로 앞 사진에 기록했다 */
   const given = save.isSuccess && !finished ? save.variables.choice : undefined;
-  const last = useMemo<Answer | undefined>(
+  const latest = useMemo<Answer | undefined>(
     () => (given ? { item, choice: given } : passed.last),
     [given, item, passed.last],
   );
+  const lastState = useAnswerState(latest?.item.id);
+  // 거절된 답과, 화면을 새로 고쳐 저장되었는지 모르는 답은 기록했다고 하지 않는다.
+  const last =
+    lastState === 'refused' || (rejects && !given && lastState === undefined) ? undefined : latest;
   const lastPhoto = last ? photoOf(projectId, last.item) : null;
   /**
-   * 이때까지 답을 받지 않는다. 되돌리기를 누른 순간부터 끝날 때까지, 그리고 거절당하면 0.4초 더: 되돌린 사진이 열릴 줄
-   * 알고 바로 누른 키가 열려 있는 다른 사진에 기록되지 않게 한다.
+   * 그동안 답을 받지 않는다. 되돌리기를 누른 순간부터 끝날 때까지, 그리고 거절당하면 0.4초 더: 되돌린 사진이 열릴 줄
+   * 알고 바로 누른 키가 열려 있는 다른 사진에 기록되지 않게 한다. 그동안 단추도 꺼지고, 누른 키에는 안내로 답한다 (S509).
    */
-  const closedUntil = useRef(0);
+  const heldBack = useRef(false);
+  const [waiting, setWaiting] = useState(false);
+  const [pressedEarly, setPressedEarly] = useState(false);
+  const hold = useCallback((on: boolean) => {
+    heldBack.current = on;
+    setWaiting(on);
+    if (on) setPressedEarly(false);
+  }, []);
+  const reopening = useRef(0);
+  useEffect(() => () => window.clearTimeout(reopening.current), []);
   const undo = useMutation({
     mutationFn: async (answer: Answer) => {
       const at = photoOf(projectId, answer.item)!;
@@ -319,7 +393,9 @@ export function SecondInspectionCheck({
         replace: true,
         state: {
           ...to.state,
-          checked: Math.max(0, finished || !save.isSuccess ? checked - 1 : checked),
+          given: Object.fromEntries(
+            Object.entries(answered).filter(([key]) => key !== `${at.run}-${at.id}`),
+          ),
           undone: { photo: at.id, text },
           ownAnswer: true,
         },
@@ -328,13 +404,18 @@ export function SecondInspectionCheck({
       await cache.resetQueries({
         queryKey: ['inspectionRows', projectId, at.run, 'claimed', at.id],
       });
-      closedUntil.current = 0;
+      hold(false);
     },
     onError: () => {
-      closedUntil.current = performance.now() + MIN_DWELL_MS;
+      reopening.current = window.setTimeout(() => hold(false), MIN_DWELL_MS);
       void cache.invalidateQueries({ queryKey: ['review-queue'] });
     },
   });
+  // 다음 사진을 열지 못한 채 거절된 답은 이 사진에서 다시 답한다.
+  const stays = rejects && save.isError && !advance.isPending;
+  useEffect(() => {
+    if (stays) sending.current = false;
+  }, [stays]);
   const disarm = useCallback(() => setArmed(false), []);
   /** 물은 합격에 Enter를 눌렀다 */
   const confirmArmed = useRef<(e: KeyboardEvent) => void>(() => undefined);
@@ -351,15 +432,17 @@ export function SecondInspectionCheck({
   );
   const passReady = pendingPass && noticeRead;
   const undoLast = useCallback(() => {
-    if (save.isPending) return void toast(ST.storing);
+    if (save.isPending || lastState === 'sending') return void toast(ST.storing);
     if (!last || undo.isPending || advance.isPending || release.isPending) return;
-    closedUntil.current = Infinity;
+    window.clearTimeout(reopening.current);
+    hold(true);
     acted('undo');
     undo.mutate(last);
-  }, [last, undo, advance.isPending, save.isPending, release.isPending, toast]);
+  }, [last, lastState, undo, advance.isPending, save.isPending, release.isPending, toast, hold]);
   const act = useCallback(
     (choice: Choice, token: ConfirmToken) => {
-      if (performance.now() < closedUntil.current) return;
+      if (heldBack.current) return setPressedEarly(true);
+      setPressedEarly(false);
       if (finished || (!blind && !item.decision) || sending.current) return;
       if (release.isPending || undo.isPending) return;
       const pass = recordsPass(item, choice);
@@ -370,19 +453,30 @@ export function SecondInspectionCheck({
       setArmed(false);
       sending.current = true;
       acted(answerAct(item, choice));
+      // 다른 사진을 보는 동안 읽은 목록에는 지금 답한 사진이 남아 있을 수 있다 (되돌린 뒤). 그 사진을 다시 열지 않는다.
+      cache.removeQueries({
+        queryKey: [...key, 'ahead'],
+        predicate: (one) => one.queryKey.at(-1) !== item.id,
+      });
       save.mutate(
         { choice, visibleMs: shownFor(token.visibleMs), seen: pressed.seen },
         {
-          onSuccess: () => advance.mutate(choice),
+          onSuccess: () => {
+            if (!rejects) advance.mutate(choice);
+          },
           onError: () => {
-            sending.current = false;
+            if (!rejects) sending.current = false;
           },
         },
       );
+      // 불합격의 확인은 합격을 내보내지 않으므로 저장을 기다리는 동안 다음 사진을 맡아 연다 (S167).
+      if (rejects) advance.mutate(choice);
     },
     [
       blind,
+      cache,
       item,
+      key,
       save,
       release.isPending,
       advance,
@@ -391,6 +485,7 @@ export function SecondInspectionCheck({
       passAsks,
       passReady,
       pressPass,
+      rejects,
     ],
   );
   confirmArmed.current = (e) => {
@@ -431,10 +526,22 @@ export function SecondInspectionCheck({
   if (!access) return null;
   const line = last && lastPhoto && (
     <div className="review-last check-last small" role="status">
-      <span>{undo.isPending ? M.undoing : M.recorded(I.rowNo(lastPhoto.id), last.choice)}</span>
+      <span>
+        {undo.isPending
+          ? M.undoing
+          : lastState === 'sending'
+            ? M.storing(I.rowNo(lastPhoto.id))
+            : M.recorded(I.rowNo(lastPhoto.id), last.choice)}
+      </span>
       <Button
         size="sm"
-        disabled={undo.isPending || advance.isPending || save.isPending || release.isPending}
+        disabled={
+          undo.isPending ||
+          advance.isPending ||
+          save.isPending ||
+          release.isPending ||
+          lastState === 'sending'
+        }
         onClick={() => guard?.takes('undo') && undoLast()}
       >
         {M.undo} <kbd aria-hidden="true">Z</kbd>
@@ -446,7 +553,8 @@ export function SecondInspectionCheck({
     return (
       <div className="stack">
         <strong>{M.heading}</strong>
-        <p role="status">{M.done(checked)}</p>
+        <p role="status">{M.done(checked, counted.filter(([, other]) => other).length)}</p>
+        <UnsavedAnswers projects={[]} />
         {line}
         <PlaceNote by={refused} />
         <div>
@@ -519,6 +627,7 @@ export function SecondInspectionCheck({
                   save.isPending ||
                   release.isPending ||
                   undo.isPending ||
+                  waiting ||
                   !(reject ? guard?.rejectOpen : guard?.open) ||
                   (recordsPass(item, choice) && !passReady)
                 }
@@ -548,6 +657,8 @@ export function SecondInspectionCheck({
             <span>{M.saving}</span>
           ) : guard?.covered ? (
             <span>{LW.notInView}</span>
+          ) : pressedEarly ? (
+            <span>{M.afterUndo}</span>
           ) : guard?.early ? (
             <span>{M.tooEarly}</span>
           ) : null}
@@ -555,6 +666,7 @@ export function SecondInspectionCheck({
         {release.error && <FormError>{release.error.message}</FormError>}
         {save.error && <FormError>{save.error.message}</FormError>}
         {line}
+        <UnsavedAnswers projects={[]} />
       </div>
       <div className="stack">
         <div className="field">

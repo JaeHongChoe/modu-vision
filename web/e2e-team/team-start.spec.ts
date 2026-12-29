@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openNewUser } from './users';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -58,6 +59,7 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   expect(created.status).toBeLessThan(300);
   const id = created.value.id as string;
   await page.reload();
+  await openNewUser(page);
 
   await page.getByLabel('로그인 아이디').fill(username);
   await page.getByLabel('표시 이름', { exact: true }).fill(display);

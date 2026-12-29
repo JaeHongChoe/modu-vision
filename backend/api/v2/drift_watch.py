@@ -82,7 +82,7 @@ _ENDED = threading.Event()   # the loop that places holds ended although the ser
 WORKERS = 64                 # projects that can be slow at the same time before another one waits for them
 LOCK_WAIT = .5               # a busy project is left after this long and looked at again on the next round
 # The reason a held model's pass criterion shows (designation.pass_criterion), on screens and on each held photo.
-CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인하고 해제할 때까지 합격 후보는 사람이 확인합니다."
+CRITERION_REASON = "변화 감지로 자동 합격을 보류했습니다. 관리 담당자가 원인을 확인해야 합니다. 합격 후보는 사람이 확인합니다."
 
 
 def now_iso():
@@ -1086,8 +1086,8 @@ def _unreadable(project, model):
     return dict(hold=dict(level=2, measures=[], photos=None, inputs=[], cause="number"),
                 notice=dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="held",
                             level=2, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 확인하고 "
-                                    "해제할 때까지 합격 후보는 사람이 확인합니다."))
+                            message="변화 감지의 보류 번호를 읽을 수 없어 자동 합격을 보류했습니다. 관리 담당자가 원인을 "
+                                    "확인해야 합니다. 합격 후보는 사람이 확인합니다."))
 
 
 def _start_again(directory, project, model, lost):
@@ -1239,7 +1239,7 @@ def _told(directory, project, model):
     logger.warning("Drift watch cannot reach project %s; its automatic passes are held", project["id"])
     notice = dict(eventId=uuid.uuid4().hex, type="drift_watch", project=project["id"], modelId=model, state="unwatched",
                   level=None, time=now_iso(), photos=0, input=None, inputName=None, measure=None, inputSource=None,
-                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 다시 감시할 때까지 합격 후보는 사람이 확인합니다.")
+                  message="변화 감지가 이 프로젝트를 감시하지 못하고 있습니다. 합격 후보는 사람이 확인합니다.")
 
     def send():
         for _ in range(120):   # the ledger answers within a minute, or the notice is given up

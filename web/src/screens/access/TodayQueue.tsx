@@ -33,7 +33,7 @@ import { evidencePath, isHeld } from '../result/PassEvidence';
 import { limitedHome as LH } from '../../messages.team';
 
 type Kind = QueueItem['kind'];
-/** 먼저 할 일부터: 두 사람 확인 → 이름표 변경 확인 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
+/** 먼저 할 일부터: 두 사람 확인 → 이름표 확인 요청 → 전문가 확인 → 재검 → 다시 확인 → 이름표 확인 → 제안 확인 */
 const ORDER: Kind[] = [
   'second',
   'correction',
@@ -52,6 +52,8 @@ interface Group {
   kind: Kind;
   /** 사진을 보관하지 않은 라인 기록의 묶음 */
   noPhoto: boolean;
+  /** 사람들의 의견이 갈린 사진의 묶음 */
+  disputed: boolean;
   items: QueueItem[];
   mine: QueueItem[];
 }
@@ -62,14 +64,32 @@ const rowCount = (rows: QueueRows['rows']) => rows.reduce((n, r) => n + itemCoun
 const groupCount = (g: Group) => g.items[0]?.group?.total ?? g.items.length;
 const mineCount = (g: Group) => g.items[0]?.group?.mine ?? g.mine.length;
 
+/** 의견이 갈린 사진은 그 프로젝트의 다른 재검보다 먼저 둔다. */
+const place = (g: Group) =>
+  g.disputed ? ORDER.indexOf('inspection') - 0.5 : ORDER.indexOf(g.kind);
+
 /** 프로젝트와 할 일 종류로 묶는다. 한 줄이 "어느 프로젝트에서 무엇을 몇 건"이다. */
-function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
+export function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[] {
   const map = new Map<string, Group>();
   for (const { project, item } of rows) {
     const noPhoto = item.kind === 'line' && item.photoAvailable === false;
+    const disputed = item.disputed === true;
     const key =
-      project.id + '/' + item.kind + (item.trial ? '/trial' : '') + (noPhoto ? '/no-photo' : '');
-    const g = map.get(key) ?? { key, project, kind: item.kind, noPhoto, items: [], mine: [] };
+      project.id +
+      '/' +
+      item.kind +
+      (item.trial ? '/trial' : '') +
+      (noPhoto ? '/no-photo' : '') +
+      (disputed ? '/disputed' : '');
+    const g = map.get(key) ?? {
+      key,
+      project,
+      kind: item.kind,
+      noPhoto,
+      disputed,
+      items: [],
+      mine: [],
+    };
     g.items.push(item);
     if (item.claimedBy) g.mine.push(item);
     map.set(key, g);
@@ -80,7 +100,7 @@ function groupRows(rows: { project: ProjectSummary; item: QueueItem }[]): Group[
     (a, b) =>
       Number(!!a.items[0]?.trial) - Number(!!b.items[0]?.trial) ||
       Number(!a.mine.length) - Number(!b.mine.length) ||
-      ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) ||
+      place(a) - place(b) ||
       Number(a.noPhoto) - Number(b.noPhoto) ||
       groupCount(b) - groupCount(a),
   );
@@ -138,7 +158,11 @@ export function blockedReason(first: QueueItem, count: number): string {
   return count === 1 || first.group?.sameReason ? first.reasonText : M.firstPhoto(first.reasonText);
 }
 
-function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonName>): string {
+export function detail(
+  g: Group,
+  first: QueueItem,
+  person: ReturnType<typeof usePersonName>,
+): string {
   const opening = (text: string) => (groupCount(g) > 1 ? M.firstPhoto(text) : text);
   if (g.kind === 'second' && first.firstReviewer) {
     // 이전 서버의 응답에 첫 이름표가 있어도 독립 표시를 내기 전에는 가린다.
@@ -148,6 +172,11 @@ function detail(g: Group, first: QueueItem, person: ReturnType<typeof usePersonN
   }
   if ((g.kind === 'expert' || g.kind === 'correction') && first.reason)
     return opening(M.because(first.reason));
+  // 여는 사진이 어느 것인지 말한다. 까닭은 줄의 이름이 말한다.
+  if (g.disputed) {
+    const opens = M.opens(first.photoId ?? null, first.photoName ?? null);
+    return first.nobodyElse ? `${opens} · ${first.reasonText}` : opens;
+  }
   if (g.kind === 'blocked') return blockedReason(first, groupCount(g));
   if (g.noPhoto) return M.lineNoPhotoWhy;
   const rejected = g.items.filter((i) => i.rejection);
@@ -314,7 +343,7 @@ export function HeldLine({
   const line = (rows: readonly ProjectSummary[], known: boolean) => {
     if (!rows.length) return null;
     const label = known ? (
-      <Pill tone="warn">{E.state.held}</Pill>
+      <Pill tone="warn">{E.flag.held}</Pill>
     ) : (
       <span className="pass-flag unknown">{H.passUnknown}</span>
     );
@@ -601,7 +630,7 @@ function QueueBlock({
           <ul className="queue-list">
             {shown.map((g, index) => {
               const trial = g.items[0]?.trial;
-              const label = g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
+              const label = g.disputed ? M.disputed : g.noPhoto ? M.lineNoPhoto : M.kinds[g.kind];
               const name = trial ? `${label} · ${O.trial.tag}` : label;
               const start = (shared && g.mine[0]) || g.items[0]!;
               const extra = detail(g, start, person);

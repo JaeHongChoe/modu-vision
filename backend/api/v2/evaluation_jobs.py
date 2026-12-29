@@ -386,8 +386,8 @@ class PageRequests:
                 return await self.app(scope, receive, send)
             token = _page.set(_Page())
             try:
-                with record_wait.reading(scope):
-                    await self.app(scope, receive, send)
+                with record_wait.reading(scope) as page:
+                    await page.answer(self.app, scope, receive, send)
             finally:
                 _page.reset(token)
 

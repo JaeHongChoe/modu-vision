@@ -20,7 +20,7 @@ def steps(defects):
 VALIDATION_ONLY = "모델 선택에 쓴 검증 사진으로 측정한 결과는 자동 합격 근거로 인정하지 않습니다. " + steps(0)
 COUNTED_AGAIN = "저장 평가를 같은 시험 사진으로 현재 판정 기준에서 다시 계산했습니다."
 REEVALUATED = ("이름표를 고친 뒤 다시 평가한 결과는 자동 합격의 저장 평가 근거로 쓰지 않습니다. "
-               "새로 학습하면 다시 판단합니다.")
+               "저장 평가 근거는 새로 학습할 때 만듭니다.")
 STATE = dict(activeModelId="m", photos={}, photoLabels=[])
 
 

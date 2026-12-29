@@ -2185,6 +2185,8 @@ WAYS_OUT = {
     "evaluation_records.read_records": (evaluation_sheet,),
     "sheet_changes.Snapshot": (evaluation_sheet,),  # the same holds again at the count and at the save
     "runtime.Runtime": (assistant_photos, assistant_records),
+    # Every sum, filter and list of photos: the same question once for all the photos that came in alike.
+    "held_now._Watch": (search, search_filter),
     "decision_preview._from_inspection": (approval_card,),
     "decision_preview._from_line": (line_card,),
     # It hands nothing out: would a change of the settings bring a pass of the line back? The assistant asks before a card.

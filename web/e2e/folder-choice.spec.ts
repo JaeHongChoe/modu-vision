@@ -37,7 +37,7 @@ async function inspect(page: Page, folder: string) {
   await input(page).selectOption(folder);
   await page.getByRole('button', { name: '검사 시작', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: /검사를 마쳤|다시 판정할/ }).waitFor();
-  await page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' }).click();
+  await page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' }).click();
 }
 
 test('폴더 검사: 폴더 두 개 중 아무것도 고르지 않고 시작을 막으며, 고른 폴더를 검사한다', async ({
@@ -156,7 +156,7 @@ test('판정별 복사: 다른 라인의 대상만 있으면 고르지 않고 �
   await expect(page.locator('#main')).toContainText("서버 폴더 '3라인 입고'");
   await expect(target(page)).toHaveValue('');
   if (!(await target(page).isVisible()))
-    await page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' }).click();
+    await page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' }).click();
   await expect(copy(page)).toBeDisabled();
 
   await target(page).selectOption('2라인 입고');
@@ -297,6 +297,7 @@ test('실시간 검사: 이미 있는 사진도 검사한다고 시작 전에 �
   await input(page).selectOption('1라인 입고');
   await expect(start).toBeEnabled();
   // 완료 표시 방식은 완료 표시가 있는 사진만 검사한다
+  await page.locator('summary', { hasText: '고급 설정' }).click();
   await page.locator('input[name="arrival"][value="marker"]').check({ force: true });
   await expect(answer(page)).toContainText('이 가운데 완료 표시가 있는 사진도 검사합니다.');
 });
@@ -396,6 +397,7 @@ for (const { width, height, panel } of [
     await expect(settings(page)).toHaveText(
       '사진이 들어오는 방식: 기본, 5초 동안 바뀌지 않으면 판정 · 판정한 사진을 복사할 폴더: 복사하지 않음',
     );
+    await page.locator('summary', { hasText: '고급 설정' }).click();
     await pick('rename');
     await page.getByLabel('안정화 대기 시간(초)').fill('7');
     await copyTo.selectOption(LONG);

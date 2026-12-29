@@ -63,7 +63,7 @@ it('모두 미확정, 확정 중 합격 0장, 기간 내 검사 없음의 의미
     reviewRate: 1,
   };
   const open = show({ ...base, totals });
-  expect(open.spoken).toContain('수율을 계산할 수 없습니다.');
+  expect(open.spoken).toContain('확인 대기 사진을 확정하면 표시합니다.');
   expect(open.spoken).not.toContain('확정분 수율 0.0%');
   const zero = show({ ...base, totals: { ...totals, pending: 0, failed: 1, yieldRate: 0 } });
   expect(zero.spoken).toContain('확정분 수율 0.0%');

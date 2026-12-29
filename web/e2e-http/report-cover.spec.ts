@@ -98,8 +98,6 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
 
   // 모델 결과 보고서
   await page.goto(`/p/${id}/result`);
-  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await page.locator('details.other-actions > summary').click();
   await page.getByRole('button', { name: /모델 결과 보고서/ }).click();
   const modelCard = page.locator('.report-box').first();
   await expect(modelCard.getByText('보고서를 만들었습니다.')).toBeVisible({ timeout: 120_000 });
@@ -191,7 +189,7 @@ test('모델·현장 검사 보고서의 첫 쪽이 서버 기록과 맞고 A4�
       .querySelectorAll('details.run-fold')
       .forEach((d) => ((d as HTMLDetailsElement).open = true)),
   );
-  const card = page.getByRole('heading', { name: '검사 보관' }).locator('..');
+  const card = page.getByRole('group', { name: '보고서와 CSV' });
   await expect(card.getByRole('button', { name: '현장 검사 보고서', exact: true })).toBeVisible();
   await downloadInspectionReport(card, false);
   const runPopup = await openPrint(context, card);

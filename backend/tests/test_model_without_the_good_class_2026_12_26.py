@@ -376,7 +376,7 @@ def test_naming_the_good_label_that_was_in_force_anyway_changes_nothing(site, mo
         assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("OK"), CRACK: everywhere("NG")}
     else:
         assert (after["rule"], after["facts"], after["certification"]["reason"]) == ("held", None, "other_criterion")
-        assert after["certification"]["notice"] == "평가한 뒤 양품 이름표가 바뀌었습니다. 자동 합격을 위해 다시 학습하십시오."
+        assert after["certification"]["notice"] == "평가한 뒤 양품 이름표가 바뀌었습니다. 다시 학습하십시오."
         assert answers(place, monkeypatch, "good", CRACK) == {"good": everywhere("NG"), CRACK: everywhere(*ASKED)}
 
 

@@ -67,6 +67,7 @@ const FROM_SERVER: Record<string, string> = {
   '학습 분할의 사진만 선택하십시오.': 'backend/api/v2/synthetic_previews.py',
   '등록 폴더의 이름표 적용': 'backend/assistant/label_preview.py',
   '놓친 불량 정정': 'backend/api/v2/report_cover.py',
+  '모델 판단과 다르게 합격': 'backend/api/v2/report_cover.py',
   '평가 사진의 재검': 'backend/api/v2/report_tables.py',
   '독립 시험 불량은 29장이며 최소 30장이 필요합니다.': 'backend/api/v2/designation.py',
   '독립 시험 불량은 30장이며 같은 부품을 한 번씩 세면 1건입니다. 최소 30건이 필요합니다.':
@@ -81,7 +82,7 @@ const FROM_SERVER: Record<string, string> = {
   '편집 거리': 'backend/api/v2/report_cover.py',
   '재설정 필요': 'backend/team_restore.py',
   '이 데이터 폴더를 쓰는 서버가 이미 실행 중입니다': 'backend/server_lock.py',
-  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는 것을 확인할 때까지 자동 합격을 보류합니다':
+  '변화 감지가 이 입력의 사진 200장이 평가 사진과 같은 범위에 있는지 확인하는 중이어서 자동 합격을 보류합니다':
     'backend/api/v2/decision_reasons.py',
   '데이터 디스크의 여유 공간이 부족합니다.': 'backend/api/v2/lifecycle.py',
   '저장된 평가를 읽지 못해 놓친 불량을 확인하지 못했습니다': 'backend/api/v2/missed_evidence.py',

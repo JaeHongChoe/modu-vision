@@ -104,6 +104,7 @@ export function OperationalNotices({
   const legacy = current?.legacyHistoryHeld;
   const loss = current?.ledgerLoss;
   const reentry = current?.receiverReentry;
+  const failures = current?.backgroundFailures ?? [];
   const restored = current?.restoredPasses;
   const heldNotices = status.data?.heldNotices;
   const inspect = operatePath(project.id, 'inspect');
@@ -339,9 +340,9 @@ export function OperationalNotices({
       current?.backupScheduleRequired &&
       warning(
         'backup',
-        M.backupSchedule.title,
+        current.backupScheduleOff ? M.backupSchedule.off : M.backupSchedule.title,
         1,
-        M.backupSchedule.admin,
+        current.backupScheduleOff ? M.backupSchedule.offAdmin : M.backupSchedule.admin,
         <Link className="link" to="/admin/storage#backup-title">
           {M.backupSchedule.link}
         </Link>,
@@ -360,6 +361,21 @@ export function OperationalNotices({
             {M.receiverReentry.link}
           </Link>
         ),
+      ),
+    failures.length > 0 &&
+      warning(
+        'backgroundFailures',
+        M.backgroundFailures.title,
+        failures.length,
+        M.backgroundFailures.retry,
+        <ul>
+          {failures.map(({ step, since, cause }) => (
+            <li key={step}>
+              <strong>{step}</strong> · {M.backgroundFailures.since(formatDateTime(since) ?? since)}{' '}
+              · {cause}
+            </li>
+          ))}
+        </ul>,
       ),
     restored && {
       key: 'restored',

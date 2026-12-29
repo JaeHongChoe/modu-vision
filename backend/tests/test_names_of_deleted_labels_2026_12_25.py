@@ -75,7 +75,7 @@ class Site:
         found = designation.operating_criterion(self.project, store.read_state(self.project), MODEL)
         assert (found["rule"], found["facts"]) == ("held", None)
         assert found["certification"]["reason"] == "other_criterion"
-        assert found["certification"]["notice"] == notice + " 자동 합격을 위해 다시 학습하십시오."
+        assert found["certification"]["notice"] == notice + " 다시 학습하십시오."
 
     def counted_good(self, *classes):
         return verdict.project_normal_classes(classes, store.read_state(self.project))

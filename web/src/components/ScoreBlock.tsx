@@ -1,5 +1,4 @@
 import { classReview } from '../messages.routing';
-import type { ModelUse } from '../api/generated';
 import type { Results } from '../api/types';
 import { result as M } from '../messages';
 import { shape as SH } from '../messages.review';
@@ -13,13 +12,11 @@ import { evalCharts as EC } from '../messages.evalcharts';
  */
 export function ScoreBlock({
   results: R,
-  modelUse,
   scope,
   onCell,
   openable,
 }: {
   results: Results;
-  modelUse?: ModelUse | null;
   scope?: string;
   onCell?: (truth: number, predicted: number) => void;
   openable?: (truth: number, predicted: number) => boolean;
@@ -27,11 +24,9 @@ export function ScoreBlock({
   const { score, tally, confusion, outcome: o } = R;
   if (!o && !tally && !confusion) return null;
   const errors = o?.errors;
-  const bound = o && o.missed === 0 && o.defects === modelUse?.defects && modelUse.bound;
   const second = o
     ? [
         errors ? classReview.criterion + ' ' + o.missed + '장' : null,
-        errors && bound,
         o.goods > 0 && o.overcalls !== null && M.outcome.overcalls(o.goods, o.overcalls),
         tally && M.outcome.correct(tally.correct, tally.total),
         score !== null && M.outcome.accuracy(score),
@@ -46,12 +41,11 @@ export function ScoreBlock({
       <span className="num">
         {o
           ? o.defects > 0
-            ? `${errors || o.missed} / ${o.defects}`
+            ? `${errors ? M.outcome.wrong : M.outcome.lost} ${errors || o.missed} / ${o.defects}`
             : M.outcome.unmeasured
           : tally
-            ? `${tally.correct} / ${tally.total}`
+            ? `${M.outcome.right} ${tally.correct} / ${tally.total}`
             : '–'}
-        {!errors && bound && <span className="score-bound"> · {bound}</span>}
       </span>
       <span className="cap">
         {scope && <>{scope} · </>}

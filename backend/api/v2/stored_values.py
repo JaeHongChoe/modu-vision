@@ -6,7 +6,7 @@ different kind is not permission. Never use these projections for a write.
 from functools import lru_cache
 import json
 
-from . import pass_invariant
+from . import pass_invariant, record_wait
 
 UNREADABLE = "stored_unreadable"
 MESSAGE = "저장한 기록의 일부를 읽을 수 없습니다. 부품을 다시 검사하거나 서버 관리자에게 백업 복원을 요청하십시오."
@@ -250,7 +250,7 @@ def recipe(raw):
 
 
 def run_spec(db):
-    return recipe(json.loads(db.execute("select spec from run").fetchone()[0]))
+    return recipe(json.loads(record_wait.first(db, "select spec from run").fetchone()[0]))
 
 
 def record(raw):
@@ -262,7 +262,7 @@ def record(raw):
     item.fields(("approximatePart", "sorting", "trial", "modelWouldPass", "fieldScoreValid", "wouldPass"), _boolean)
     item.fields(("score", "defectScore", "receivedAt"), _number)
     item.fields(("normalRevision", "passRuleRevision", "regionRevision"), _count)
-    item.fields(("prediction", "modelReason", "modelId", "modelVersion", "modelDisplayName", "policyVersion",
+    item.fields(("prediction", "modelReason", "reasonBefore", "modelId", "modelVersion", "modelDisplayName", "policyVersion",
                  "photoHash", "runId", "partId", "publication", "discovery", "decisionSourceRun"), _text)
     item.fields(("regions", "regionDecisions"), _objects, [])
     for key in ("regions", "regionDecisions"):

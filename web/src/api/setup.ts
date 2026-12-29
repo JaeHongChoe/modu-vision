@@ -1,5 +1,6 @@
 import type {
   AdminSummary,
+  HeldWork,
   BackupControls,
   BackupOverview,
   BackupRecord,
@@ -23,6 +24,7 @@ import type {
  */
 export type {
   AdminSummary,
+  HeldWork,
   BackupControls,
   BackupOverview,
   BackupRecord,
@@ -68,6 +70,8 @@ export interface SetupApi {
   /** 관리자 전용. 설치 폴더에 직접 복사한 파일을 전체 해시로 확인하고 승인 기록을 남긴다. */
   approveInstalledPretrained(recipe: string, licenceNote: string): Promise<PretrainedFiles>;
   getAdminSummary(alertOffset?: number): Promise<AdminSummary>;
+  /** 관리자 전용. 그 사람이 지금 맡고 있는 확인의 수와 모두 풀리는 시각. */
+  getHeldWork(person: string): Promise<HeldWork>;
   getBackups(): Promise<BackupOverview>;
   /** 관리자 전용. 업그레이드 전후 판정 대조 보고서, 대조에 쓸 기준 자료, 되돌리기용 사본. */
   getUpgradeComparisons(): Promise<UpgradeComparisons>;

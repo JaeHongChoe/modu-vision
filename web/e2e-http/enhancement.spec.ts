@@ -110,13 +110,14 @@ test('일반 검출 학습에서 따로 둔 시험 사진도 모델 비교와 �
   await expect(run).toBeFocused();
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`/p/${id}/operate/model`);
-  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toHaveCount(2);
   const numbers = page.locator('.model-table .model-fact').filter({ hasText: /번호 \w{6}/ });
   await expect(numbers).toHaveCount(2);
+  await page.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(page.getByText('별도 시험 사진 8장 · 시험 기록 없음')).toBeVisible();
   const counts = page
     .locator('.model-table .metric-part')
     .filter({ hasText: '별도 시험 사진 8장' });
-  await expect(counts).toHaveCount(2);
+  await expect(counts).toHaveCount(1);
   for (const fact of await numbers.or(counts).all()) {
     expect(
       await fact.evaluate((el) => {
@@ -231,7 +232,7 @@ test('화질 개선에서 후보를 고르거나 취소하면 시험 사진을 �
     `${base}/models/${candidateId}/evaluation-charts`,
   );
   const criterion = preview!.sweep.find((step) => step.threshold === preview!.currentThreshold)!;
-  expect(candidate.metrics.val.missed).toBe(criterion.opened.missed);
+  expect(candidate.metrics.val.missed).toBe(criterion.passCandidateDefects);
   expect(misclassified).toBeGreaterThanOrEqual(candidate.metrics.val.missed);
   const firstRow = firstTable.locator('tbody tr').first();
   await expect(firstRow).toContainText('양품으로 본 불량');

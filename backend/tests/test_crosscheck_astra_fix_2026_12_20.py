@@ -207,7 +207,7 @@ def test_refusal_names_the_changed_setting(session):
     error = finish(client, rid, card)["events"][-1]
     assert error["status"] == 412
     assert client.get(base).json()["secondCheckPercent"] == 100
-    check("두 사람 확인 비율" in error["text"], error["text"])
+    check("두 사람 확인" in error["text"], error["text"])
 
 
 def test_refused_removal_does_not_install_a_counter(session):

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { manage, openNewUser } from './users';
 import { randomBytes } from 'node:crypto';
 import { OPENED } from '../e2e-http/opened';
 
@@ -18,6 +19,7 @@ test('사용자 목록과 새 계정의 공간 부족을 구별하고 입력을 
     return route.fulfill({ status: 507, json: { code: 'disk_nearly_full' } });
   });
   await page.goto('/admin/users');
+  await openNewUser(page);
   const alert = page.locator('.team-user-update').getByRole('alert');
   const form = page.locator('form.team-add');
   const add = form.getByRole('button', { name: '사용자 추가' });
@@ -84,6 +86,7 @@ test('사용자 목록과 새 계정의 공간 부족을 구별하고 입력을 
   const original = await header.innerText();
   const lines = await header.locator('.team-user-line').allTextContents();
   expect(lines.length).toBeGreaterThan(0);
+  await manage(first);
   const field = first.locator('input[name="display_name"]');
   await field.fill('저장 전 이름');
   await first.getByRole('button', { name: '이름 저장' }).click();
@@ -115,6 +118,7 @@ test('사용자 추가 응답을 확인하지 못하면 입력과 역할을 유�
   try {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto('/admin/users');
+    await openNewUser(page);
     const form = page.locator('.team-add');
     const update = page.locator('.team-user-update');
     const id = form.locator('#new-user');
@@ -125,6 +129,7 @@ test('사용자 추가 응답을 확인하지 못하면 입력과 역할을 유�
     const edit = list.getByRole('button', { name: '이름 저장' }).first();
     const reload = page.getByRole('button', { name: '목록 새로 고침' });
     const target = list.getByRole('row').filter({ hasText: username });
+    await manage(list.locator('tbody tr').first());
     await id.fill(username);
     await pass.fill('T1!' + randomBytes(15).toString('hex'));
     await form.locator('summary').click();
@@ -212,7 +217,9 @@ test('사용자 변경은 응답한 계정과 결과가 일치할 때만 저장�
   expect(created.status).toBe(200);
   const user = created.value;
   await page.goto('/admin/users');
+  await openNewUser(page);
   const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: username });
+  await manage(row);
   const update = page.locator('.team-user-update');
   const reload = page.getByRole('button', { name: '목록 새로 고침' });
   const suspend = row.getByRole('button', { name: '사용 중지', exact: true });
@@ -330,6 +337,7 @@ test('사용자 관리에서 끝자리만 다른 긴 로그인 아이디와 사�
   );
   for (const [i, name] of names.entries()) {
     const row = rows.filter({ has: page.getByRole('rowheader').getByText(name, { exact: true }) });
+    await manage(row);
     await expect(row.getByRole('button', { name: '비밀번호 재설정' })).toBeVisible();
     await expect(row.getByRole('button', { name: '사용 중지', exact: true })).toBeVisible();
     if (i < 2) await expect(row.locator('.sso-identity')).toContainText('사내 ' + name);
@@ -369,6 +377,7 @@ test('계정을 추가하거나 이름을 고칠 때 붙여 넣은 끝자리를 
   await login(page, 'admin', process.env.MV_TEAM_TEST_PASSWORD!);
   await expect(page.getByRole('heading', { name: '오늘' })).toBeVisible();
   await page.goto('/admin/users');
+  await openNewUser(page);
   const form = page.locator('form.team-add');
   const add = form.getByRole('button', { name: '사용자 추가' });
   const id = form.locator('#new-user');
@@ -376,6 +385,7 @@ test('계정을 추가하거나 이름을 고칠 때 붙여 넣은 끝자리를 
   const username = randomBytes(40).toString('hex');
   const validName = '가'.repeat(79) + '🔍';
   const row = page.locator('fieldset.team-user-list tbody tr').first();
+  await manage(row);
   const edit = row.locator('input[name=display_name]');
   const save = row.getByRole('button', { name: '이름 저장' });
   let writes = 0;
@@ -498,8 +508,8 @@ test('관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같
   await expect(tiles.and(page.getByLabel('사전 학습 파일', { exact: true }))).toContainText(
     '불량 위치 검출과 영역 분할',
   );
-  // 실행 중인 서버 버전은 팀 설치의 요약에 있다
-  await expect(page.getByText(/실행 중인 서버 버전/)).toBeVisible();
+  // 실행 중인 버전은 팀 설치의 요약에 있다
+  await expect(page.getByText(/실행 중인 버전/)).toBeVisible();
   if (!summary.alerts.projectsChecked && !summary.alerts.storageIssues.length) {
     await expect(tiles.and(page.getByLabel('알림', { exact: true }))).not.toContainText('정상');
   }
@@ -512,7 +522,7 @@ test('관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같
 
   // 저장 공간의 백업: 서버가 준 기록 수와 같은 줄을 보인다
   const backups = (await send(page, '/api/v2/server/backups')).value;
-  await page.goto('/admin/storage');
+  await page.goto('/admin/storage#backup-title');
   const region = page.getByRole('region', { name: '백업' });
   const [guide] = await Promise.all([
     page.waitForEvent('popup'),
@@ -654,6 +664,7 @@ test(
       await expect(person.getByLabel(/계정 메뉴/)).toHaveAccessibleName(new RegExp(first));
       await page.goto('/admin/users');
       const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: first });
+      await manage(row);
       await expect(row).toContainText('사용 중');
       await person.goto('/admin/line-keys?project=' + id);
       const issue = person.getByRole('button', { name: '키 발급', exact: true });
@@ -771,6 +782,7 @@ test('관리자 본인의 재설정은 확인 전에는 저장하지 않고 완�
         sent++;
     });
     const row = admin.locator('.team-user-list tbody tr').filter({ hasText: username });
+    await manage(row);
     const field = row.locator('input[type="password"]');
     const confirm = admin.getByRole('alertdialog');
     const cancel = confirm.getByRole('button', { name: '취소' });
@@ -904,6 +916,7 @@ test('사용자 목록의 끝까지 읽고 저장 뒤 조회만 실패하면 저
     return route.continue();
   });
   await page.goto('/admin/users');
+  await openNewUser(page);
   const rows = page.getByRole('table', { name: '사용자 목록' }).locator('tbody tr');
   await expect(rows).toHaveCount(101);
   const listPanel = page.getByRole('group', { name: '사용자 목록' });
@@ -914,6 +927,7 @@ test('사용자 목록의 끝까지 읽고 저장 뒤 조회만 실패하면 저
   await field.fill('');
   await expect(rows).toHaveCount(101);
   const row = rows.filter({ hasText: username });
+  await manage(row);
   await row.getByRole('textbox').first().fill('검사 확인');
   await row.getByRole('button', { name: '이름 저장' }).click();
   await expect(page.getByText('변경 사항을 저장했습니다.')).toBeVisible();
@@ -939,6 +953,7 @@ test('프로젝트 역할을 확인할 수 없으면 계정을 만들기 전에 
   const pattern = /\/api\/v2\/projects(?:\?.*)?$/;
   await page.route(pattern, (route) => route.abort('connectionreset'));
   await page.goto('/admin/users');
+  await openNewUser(page);
   const form = page.locator('.team-add');
   const add = form.getByRole('button', { name: '사용자 추가', exact: true });
   await expect(form.getByRole('alert')).toContainText('프로젝트 목록을 불러오지 못했습니다');
@@ -1013,6 +1028,7 @@ test('이미 선택한 프로젝트가 사라지면 기존 역할과 입력을 �
   try {
     await page.goto('/admin/users', { waitUntil: 'domcontentloaded' });
     await expect(directory.getByRole('row').nth(1)).toBeVisible();
+    await openNewUser(page);
     await expect(form.getByRole('status')).toBeVisible();
     await expect(form.getByRole('button', { name: '사용자 추가' })).toBeDisabled();
     await form.getByLabel('로그인 아이디').fill(username);
@@ -1083,6 +1099,7 @@ test('새 계정에 적용할 역할은 동명 프로젝트도 구별하고 변�
     (await send(page, path(other), 'PUT', { mode: 'assigned', losingAccess: limit })).status,
   ).toBe(200);
   await page.goto('/admin/users');
+  await openNewUser(page);
   const form = page.locator('.team-add');
   const guideLink = form.getByRole('link', { name: '역할별 권한 보기 (새 탭)' });
   const opening = page.waitForEvent('popup');
@@ -1293,6 +1310,7 @@ test('다른 창에서 표시 이름을 바꾸면 최신 이름과 작성 중인
   expect(created.status).toBe(200);
   await page.goto('/admin/users');
   const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: username });
+  await manage(row);
   const input = row.locator('input[name=display_name]');
   await input.fill('검사 담당');
   const other = await page.context().newPage();
@@ -1327,6 +1345,7 @@ test('입력 전에는 새로 읽은 표시 이름을 따르고 입력 중에는
   expect(created.status).toBe(200);
   await page.goto('/admin/users');
   const row = page.locator('.team-user-list').getByRole('row').filter({ hasText: username });
+  await manage(row);
   const input = row.locator('input[name=display_name]');
   await expect(input).toHaveValue(username);
   const other = await page.context().newPage();

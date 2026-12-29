@@ -723,7 +723,7 @@ def test_the_design_never_advises_to_confirm_folder_defects_for_automatic_pass()
     assert "폴더 검사와 실시간 검사의" not in text
 
 
-def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch):
+def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch, tmp_path):
     applied = {"automaticPassSuspended": True}
     monkeypatch.setattr(report_tables, "model_rows", lambda *_: ({}, {}, None, applied, [], False))
     monkeypatch.setattr(store, "read_state", lambda *_: {})
@@ -732,7 +732,9 @@ def test_the_forecast_shows_no_field_evidence_without_a_pass_line(monkeypatch):
     monkeypatch.setattr(routing_forecast, "field_batch", lambda *_: None)
     monkeypatch.setattr(routes, "_validation_policy", lambda *_: no_pass_line())
     monkeypatch.setattr(routing_forecast, "field_gate", lambda project, model, state: routes._field_policy(project, model, None, state))
-    assert routing_forecast.forecast(None, {"task": "classification"}, "m").get("field") is None
+    from backend.tests.evaluation_record import project_with_model
+    project = project_with_model(tmp_path, "m", "classification")
+    assert routing_forecast.forecast(None, project, "m").get("field") is None
 
 
 @pytest.mark.xfail(strict=True, reason="report_cover.field_bar draws the validation defects of a model without a pass line "

@@ -1,33 +1,30 @@
-/* 검토를 열 때의 안내와 도구 막대의 표시 (screens/inspection/ReviewSight.tsx) */
-.sight-note {
+/* 지금 크기에서 가장 작은 불량이 보이는지 (screens/inspection/ReviewSight.tsx). 사진의 도구 막대 안의 한 줄이고, 자리가
+   모자라면 글을 줄여 막대의 줄 수를 지킨다: 줄이 늘면 보던 사진이 내려앉는다. */
+.zs-toolbar .sight-note {
+  flex: 4 1 15em;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-1) var(--s-3);
-  width: 100%;
-  padding: var(--s-1) var(--s-3);
-  border-left: 3px solid var(--review);
-  background: var(--review-bg);
-  color: var(--text);
+  justify-content: flex-end;
+  gap: var(--s-1) var(--s-2);
+  color: var(--review);
+  white-space: nowrap;
 }
-.sight-note p {
-  flex: 1 1 24em;
-  margin: 0;
+.zs-toolbar .sight-note > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
 }
-/* 낮은 창에서는 안내가 옆 칸의 글에 있다 (ReviewSight.tsx의 LOW). 가장 낮은 창에서도 여는 때 보이도록 파일 이름과 판정
-   바로 아래에 둔다. 영역이 표시된 사진은 자리가 더 좁아 재검 이유를 먼저 둔다. */
-.review-side:not(:has(> .carry-panel))
-  > .review-info:has(> .sight-note)
-  > :is(.name, .review-verdict) {
-  order: -2;
+.zs-toolbar .sight-note > :not(span) {
+  flex: none;
 }
-.review-side:not(:has(> .carry-panel)) > .review-info > .sight-note {
-  order: -1;
+.zs-toolbar[data-tight] .sight-note > a {
+  display: none;
 }
 .zs-toolbar .btn.sight-mark {
   color: var(--review);
   font-weight: 600;
-  white-space: nowrap;
 }
 #smallest-defect {
   scroll-margin-top: calc(var(--header-h) + var(--s-4));
@@ -49,13 +46,25 @@
   z-index: 11;
 }
 
-/* 긴 합격 안내가 떠도 사진 이름을 볼 수 있도록 단축키 설명과 영역 목록의 자리를 줄인다. */
-.review .review-side:has(> .carry-panel):has(.decide-armed) > .review-key-help {
-  display: none;
-}
+/* 긴 합격 안내가 떠도 단추와 사유가 함께 보이도록 영역 목록의 자리를 줄인다. */
 .review .review-side:has(> .review-decide:not(.review-check) .decide-armed) > .carry-panel {
   max-height: 26%;
 }
 .zs-paint {
   pointer-events: none;
+}
+/* 영역 확인의 줄과 같은 번호 */
+.zs-region-no {
+  position: absolute;
+  transform: translateY(-100%);
+  padding: 0 var(--s-1);
+  background: var(--stage);
+  color: var(--stage-text);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.zs-region-no[data-highlighted] {
+  background: var(--mark-blue);
 }

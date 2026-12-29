@@ -891,6 +891,7 @@ describe('사이트 기능', () => {
       'cancelPretrainedUpload',
       'approveInstalledPretrained',
       'getAdminSummary',
+      'getHeldWork',
       'getInspectionRegion',
       'setInspectionRegion',
       'regionPreviewUrl',

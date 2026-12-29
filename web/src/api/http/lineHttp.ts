@@ -40,13 +40,13 @@ export function createHttpLine(
   const run = (projectId: string, id: string) =>
     http.get<InspectionRun>(`${base(projectId)}/inspections/${enc(id)}`);
   return {
-    reviewRegion: (projectId, runId, rowId, index, decision, evidenceHash) =>
+    reviewRegion: (projectId, runId, rowId, index, decision, evidenceHash, shown) =>
       http.json<InspectionRow>(
         `${base(projectId)}/inspections/${enc(runId)}/photos/${rowId}/regions/${index}/decision`,
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ decision, evidenceHash }),
+          body: JSON.stringify({ decision, evidenceHash, expectedDecision: shown }),
         },
       ),
     async startWatch(projectId, options, expected, act) {

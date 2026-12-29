@@ -207,7 +207,7 @@ def test_both_kinds_in_one_inspection_are_two_sentences_with_two_numbers(reviewe
     assert not any("3장" in note for note in tables.cover.notes if TAKEN_BACK in note or SENT_BACK in note)
     assert [rows[n][pass_stops.RECORDED_HEADING] for n in (4, 5)] == ["합격", "합격"]
     reasons = {n: rows[n][pass_stops.HEADING] for n in (1, 4, 5)}
-    assert reasons[4] == reason_message("decision_undone") and reasons[5] == report_first_page.DISPUTED_HERE, reasons
+    assert reasons[4] == reason_message("decision_undone") and reasons[5] == reason_message("opinions_differ"), reasons
     assert reasons[1] and "합격" not in reasons[1], reasons
     page, cells = written(tables, tmp_path)
     for sentence in (taken, sent):
@@ -519,7 +519,7 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
             if held is not None:
                 patched.setattr(inspection_region, "pass_context", lambda *a, **k: dict(held))
             page, cells, _ = model_report(server, pid, model, tmp_path)
-        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
+        line, = [cell for cell in cells if "현재 기준으로 다시 평가했습니다. 이 평가는 자동 합격의 근거로 쓰지 않습니다." in cell]
         day = line.split("에 현재", 1)[0]
         assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "정답과 같게 분류한 사진", "놓친 불량", "재검")} == {
             "시험 사진": f"{len(tested)}장 ({day})",

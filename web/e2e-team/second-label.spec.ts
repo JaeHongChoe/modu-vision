@@ -277,7 +277,7 @@ for (const size of SIZES) {
           reason: '조명 반사로 보임',
         });
         expect(asked.status, JSON.stringify(asked.value)).toBeLessThan(300);
-        await claim(second, plate.name, /^이름표 변경 확인/);
+        await claim(second, plate.name, /^이름표 확인 요청/);
         const confirm = bar.getByRole('button', { name: '변경 확정', exact: true });
         await expect(confirm).toBeEnabled();
         await expect(bar).toContainText('윤곽 안의 불량 표시를 지우는 요청입니다.');

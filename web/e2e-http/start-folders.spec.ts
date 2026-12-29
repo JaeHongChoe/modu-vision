@@ -149,9 +149,8 @@ test('시작 전에 고른 폴더의 상태를 말하고, 읽은 폴더에 딸�
     await page
       .getByRole('heading', { level: 1, name: /검사를 마쳤|다시 판정할/ })
       .waitFor({ timeout: 60_000 });
-    await page.locator('.run-summary').getByRole('button', { name: '보고서·파일' }).click();
-    const summary = page.locator('summary', { hasText: '보고서 · 결과 파일 저장 · 보관' });
-    await expect(summary).toBeFocused();
+    const summary = page.locator('summary', { hasText: '판정별 폴더로 복사 · 보관' });
+    await summary.click();
     await expect(summary).toBeInViewport({ ratio: 1 });
     await expect(page.getByLabel('판정별 복사 폴더', { exact: true })).toHaveValue(
       '1라인 입고 (오전 근무)',

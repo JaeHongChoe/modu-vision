@@ -347,13 +347,15 @@ export async function answerNormal(page: Page, label: string) {
  */
 export async function pickStrength(page: Page, name: '빠르게' | '보통' | '꼼꼼하게') {
   await expect(page.locator('.recap')).toBeVisible();
-  if (await page.getByTestId('scratch-note').isVisible()) {
-    await expect(page.getByText('학습 방식')).toHaveCount(0);
+  // 세 줄이 다 찬 뒤에 접힌 안내를 읽는다
+  await expect(page.locator('.recap')).not.toContainText('확인하는 중');
+  if (await page.getByTestId('scratch-note').count()) {
+    await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toHaveCount(0);
     return false;
   }
   // 다른 후보만 처음부터 시작하게 되는 서버에서도 모델은 하나다 (R283). 여기서는 문장 하나가 까닭을 말한다.
-  if (await page.getByText(sbStart.defaultStrength('보통')).isVisible()) {
-    await expect(page.getByText('학습 방식')).toHaveCount(0);
+  if (await page.getByText(sbStart.defaultStrength('보통')).count()) {
+    await expect(page.getByRole('radiogroup', { name: '학습 강도' })).toHaveCount(0);
     return false;
   }
   const radio = page.getByRole('radio', { name });

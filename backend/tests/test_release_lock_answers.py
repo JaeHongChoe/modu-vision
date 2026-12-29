@@ -229,9 +229,10 @@ def test_every_number_with_such_a_name_is_emptied_or_is_about_something_else():
 # ---------------------------------------------------------------- by word: no sentence of the server promises it
 
 PROMISE = re.compile(r"자동 합격[이을은]? ?(?:열립니다|열려면|열 수 있|다시 허용|시작됩니다)|다시 허용합니다|이후 버전|다음 버전|자동 합격을 (?:허용한 뒤|사용하려면)"
-                     r"|근거가 모일 때까지|목표 이내가 될 때까지")
-# The first is said only where the value is open (``release_answers.said``); the other is about restoring a backup.
-LOOKED_AT = {"api/v2/pass_line.py": 1, "team_restore.py": 1}
+                     r"|근거가 모일 때까지|목표 이내가 될 때까지|때까지 (?:자동 합격|합격 후보)|그때까지 자동 합격|전까지 자동 합격|자동 합격을 위해"
+                     r"|자동 합격에는|자동 합격 조건을 확인")
+# The first two are said only where the value is open (``release_answers.said``); the last is about restoring a backup.
+LOOKED_AT = {"api/v2/pass_line.py": 1, "api/v2/model_use.py": 1, "team_restore.py": 1}
 
 
 def test_no_sentence_of_the_server_says_that_it_will_open():

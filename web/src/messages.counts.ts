@@ -78,6 +78,15 @@ export const progress = {
       '학습한 복원 모델을 거친 사진은 자동 합격할 수 없습니다. 합격 후보를 모두 사람이 확인합니다.',
     pretrained_required:
       '승인된 사전 학습 파일로 학습한 모델이 아닙니다. 승인된 파일로 다시 학습하십시오.',
+    trained_from_nothing:
+      '사전 학습 파일 없이 만든 모델이라 합격 기준이 없습니다. 양품으로 본 사진을 모두 사람이 확인합니다.',
+    model_without_pass_cutoff:
+      '합격 기준을 정하지 않는 종류의 모델입니다. 양품으로 본 사진을 모두 사람이 확인합니다.',
+    more_than_two_labels:
+      '이전 버전에서 이름표 3개 이상으로 학습해 합격 기준이 없습니다. 양품으로 본 사진을 모두 사람이 확인합니다.',
+    no_training_pass_cutoff:
+      '학습할 때 합격 기준을 정하지 못했습니다. 양품으로 본 사진을 모두 사람이 확인합니다.',
+    stored_evaluation_required: '저장 평가가 자동 합격 기준을 충족하지 않습니다.',
     no_field_gate:
       '이 모델에는 현장 근거를 셀 판정 기준이 없습니다. 다시 학습한 모델로 확인하십시오.',
     stored_missed: '놓친 불량이 있으면 충족할 수 없습니다. 불량 사진을 보강해 다시 학습하십시오.',
@@ -123,6 +132,9 @@ export const progress = {
   },
 
   opened: {
+    /** 양품 평가 사진이 적은 모델: 어림값과 범위를 함께 적는다 */
+    ranged: (per: number, range: string) =>
+      `허용 후 1,000장 중 사람이 확인할 양(예상): 약 ${num(per)}장 · ${range}`,
     title: '자동 합격을 허용한 뒤 사람이 확인할 양',
     /** 95% 범위는 지금 확인할 양의 줄(messages.calibration의 dailyRange) 한 곳에만 적는다. */
     short: (now: number | null, after: number) =>
