@@ -348,15 +348,31 @@ class Plant:
 
     def exports(self):
         base = self.projects[0]
-        receipt = self.call("report", base + "/models/" + self.models[0] + "/reports", "POST")
-        report = self.job(base, receipt, report=True)
-        for kind, url in report["downloadUrls"].items():
-            if url and not self.call("report-" + kind, url, raw=True):
-                self.errors["empty report"] += 1
-        preview = self.call("preview", base + "/evaluation-sheet-preview")
-        self.call("sheet", base + "/evaluation-sheets", "POST", json=dict(expected=preview["inputs"]))
-        self.call("results", self.runs[0] + "/results.csv", raw=True)
-        self.call("decisions", base + "/decisions?format=csv&limit=1000", raw=True)
+
+        def report():
+            receipt = self.call("report", base + "/models/" + self.models[0] + "/reports", "POST")
+            urls = self.job(base, receipt, report=True)["downloadUrls"]
+            if not any(urls.values()):
+                self.errors["no report"] += 1
+            for kind, url in urls.items():
+                if url and not self.call("report-" + kind, url, raw=True, timeout=180):
+                    self.errors["empty report"] += 1
+
+        def sheet():
+            preview = self.call("preview", base + "/evaluation-sheet-preview", timeout=180)
+            self.call("sheet", base + "/evaluation-sheets", "POST", json=dict(expected=preview["inputs"]), timeout=180)
+
+        # A rejected sheet must not prevent either CSV request for this hour.
+        for name, run in (
+            ("report", report), ("sheet", sheet),
+            ("results", lambda: self.call("results", self.runs[0] + "/results.csv", raw=True, timeout=180)),
+            ("decisions", lambda: self.call("decisions", base + "/decisions?format=csv&limit=1000", raw=True, timeout=180)),
+        ):
+            try:
+                if run() == b"":
+                    self.errors["empty " + name] += 1
+            except Exception as exc:
+                self.errors[f"export {name} {type(exc).__name__} {str(exc)[:80]}"] += 1
 
     def operations(self):
         base = self.projects[0]
@@ -377,7 +393,7 @@ class Plant:
             (3, "folders", lambda n: [self.feed(i, n) for i in range(2)]),
             (10, "verdict", self.decide),
             (5, "health", lambda n: self.call("health", "/health")),
-            (15, "home", lambda n: self.call("home", "/api/v2/home?limit=500")),
+            (15, "home", lambda n: self.call("home", "/api/v2/home")),
             (30, "review", lambda n: self.call("review", base + "/review?summary=true&includeOtherProjects=true")),
             (30, "answers", lambda n: self.call("answers", base + "/review/questions/answers")),
             (1, "watch1", lambda n: self.call("watch1", self.runs[0], user=1)),
@@ -578,7 +594,7 @@ class Plant:
             early, late = rows[10:25], rows[-15:]
             for field, margin in (("rss", 128*1024**2), ("fds", 12), ("threads", 6)):
                 def typical(window):
-                    return statistics.median(r['processes'][0][field] for r in window)
+                    return statistics.median(sum(p[field] for p in r['processes']) for r in window)
                 if typical(late) > typical(early) + margin:
                     self.errors['growth ' + field] += 1
             for key in {k for row in rows for k in row['requests']}:
@@ -617,8 +633,8 @@ class Plant:
             after = ""
             while True:
                 params = dict(after=after, limit=1000)
-                page = self.call("records", base + "/decisions", params=params)
-                sheet = self.call("record-csv", base + "/decisions", raw=True, params=dict(params, format="csv"))
+                page = self.call("records", base + "/decisions", params=params, timeout=180)
+                sheet = self.call("record-csv", base + "/decisions", raw=True, params=dict(params, format="csv"), timeout=180)
                 for row, export in zip(page["items"], csv_rows(sheet), strict=True):
                     key = row["decisionId"]
                     check(key == export["판정 번호"] and row["verdict"] == export["판정"], "decision csv")
@@ -652,7 +668,7 @@ class Plant:
                 check(all(value is None or line.get(key) == value for key, value in self.lines.items()), "line ids")
                 check(sum(len(r["overrideHistory"]) for r in records.values()) ==
                       len(self.verdicts) + sum(self.verdicts.values()), "unmatched actions")
-            results = self.call("results", run + "/results.csv", raw=True)
+            results = self.call("results", run + "/results.csv", raw=True, timeout=180)
             result_ids = set()
             for row in csv_rows(results):
                 key = jid + "-" + row["번호"]
