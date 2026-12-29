@@ -3,14 +3,17 @@ import { inspectionTask } from '../../domain/tasks';
 import { Link } from 'react-router-dom';
 import { useInspectionRegion } from '../../api/regionHooks';
 import { Card } from '../../components/Card';
+import { useRelease } from '../../api/release';
 import { formatShortId } from '../../domain/format';
 import { region as M } from '../../messages.region';
+import { release } from '../../messages.release';
 
 /** 프로젝트 설정의 검사 영역 카드: 지금 판과 운영 모델의 평가 상태를 보이고 검사 영역 화면을 연다. */
 export function RegionCard({ projectId }: { projectId: string }) {
   const project = useProject(projectId);
   const sorting = project.data && inspectionTask(project.data) === 'kinds';
   const state = useInspectionRegion(projectId);
+  const { automaticPass } = useRelease();
   const data = state.data;
   if (!data?.supported) return null;
   const r = data.region;
@@ -29,7 +32,15 @@ export function RegionCard({ projectId }: { projectId: string }) {
       </p>
       {hidden ? (
         <p className="small" role="status">
-          <b>{M.status.hiddenTitle}.</b> {M.status.hold.inspection_region_hidden}
+          {automaticPass ? (
+            <>
+              <b>{M.status.hiddenTitle}.</b> {M.status.hold.inspection_region_hidden}
+            </>
+          ) : (
+            <>
+              <b>{M.status.maskedTitle}.</b> {M.status.masked} {release.automaticPass}
+            </>
+          )}
         </p>
       ) : sorting && model ? (
         <p className="small" role="status">

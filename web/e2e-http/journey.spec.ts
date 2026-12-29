@@ -1,6 +1,7 @@
 import { resultInspection } from '../e2e/result-actions';
 import type { ModelResultsResponse, ModelsResponse, RoutingForecast } from '../src/api/generated';
 import type { SearchJob } from '../src/api/training';
+import type { TrainingCurves } from '../src/api/trainingInsight';
 import type { AnomalyResults } from '../src/api/anomaly';
 import { spawnSync } from 'node:child_process';
 import {
@@ -65,6 +66,15 @@ const shot = async (page: Page, name: string, fullPage = true) => {
 };
 
 const bin = (page: Page, label: string) => page.locator(`[id="bin-l:${label}"]`);
+/** 오늘 화면의 이어하기 줄. 운영 중인 프로젝트가 먼저이므로 다른 시험이 만든 것이 많으면 목록을 모두 편다. */
+const resumeRow = async (page: Page, name: string) => {
+  const row = page.locator('.recent-row', { hasText: name });
+  const all = page.getByRole('button', { name: /^프로젝트 모두 보기/ });
+  await expect(row.or(all).first()).toBeVisible();
+  if (!(await row.isVisible())) await all.click();
+  await expect(row).toBeVisible();
+  return row;
+};
 /** 사진 묶음 업로드 요청 (작업 번호를 쿼리로 붙인다) */
 const isImport = (url: URL) => /\/api\/v2\/projects\/[^/]+\/imports$/.test(url.pathname);
 
@@ -291,7 +301,7 @@ test('양품/불량 분류: 폴더를 올려 모델을 학습하고 결과를 �
   await page.reload();
   await expect(h1).toContainText(headline);
   await page.goto('/');
-  const recent = page.locator('.recent-open', { hasText: 'e2e 나사 분류' });
+  const recent = (await resumeRow(page, 'e2e 나사 분류')).locator('.recent-open');
   await expect(recent).toContainText('모델 완성');
   await shot(page, '1-start-with-recent');
   await recent.click();
@@ -365,9 +375,19 @@ test('만들기를 멈추면 서버가 확인할 때까지 "학습을 중지하�
     timeout: 60_000,
   });
   // 진행 중 마지막으로 받아 둔 후보의 '대기'나 '학습 중'을 종료 기록으로 재사용하지 않는다.
-  const curves = page.getByTestId('training-curves');
-  await expect(curves).toBeVisible();
-  await expect(curves).not.toContainText(/아직 학습을 시작하지|학습 중에는|기록을 기다리는 중/);
+  // 그릴 회차가 없으면 빈 곡선 칸을 두지 않는다.
+  const { series } = await api<TrainingCurves>(
+    `/projects/${projectId}/trainings/${search.id}/curves`,
+  );
+  const panel = page.locator('.curves-panel').first();
+  if (series.some((s) => s.points.length > 0 || s.method === 'single_fit')) {
+    await expect(panel).toBeVisible();
+    if (!series.some((s) => s.points.length > 0)) await panel.locator('summary').first().click();
+    const curves = page.getByTestId('training-curves');
+    await expect(curves).toBeVisible();
+    await expect(curves).not.toContainText(/아직 학습을 시작하지|학습 중에는|기록을 기다리는 중/);
+  } else await expect(panel).toHaveCount(0);
+  await expect(page.locator('#main')).not.toContainText(/아직 학습을 시작하지|기록을 기다리는 중/);
   await shot(page, '3-train-stopped');
 
   const response = await cancelled;
@@ -483,9 +503,16 @@ test('종류 분류: 이름표 셋으로 학습하고, 판정은 예측한 이�
   await select.selectOption({ label: '나사' });
   await page.getByRole('button', { name: '양품 이름표 변경', exact: true }).click();
   await expect(select).toHaveValue('나사');
+  await expect(page.locator('#main .eyebrow').first()).toHaveText('양품/불량 분류');
+  // 결과 화면은 유형을 따로 적지 않는다. 이제 불량을 놓쳤는지로 판단하고, 종류만 고른다는 안내가 없다.
   await page.goto(`/p/${projectId}/result`);
-  await expect(page.locator('.result-page .eyebrow').first()).toContainText('양품/불량 분류');
-  await expect(page.getByTestId('decision-strip')).toContainText(/놓쳤습니다|놓친 사진이 없습니다/);
+  await expect(page.getByTestId('decision-strip')).toContainText(
+    /놓쳤습니다|놓친 사진이 없습니다|사진이 적어 판단할 수 없습니다/,
+  );
+  // 판정 기준은 접혀 있다
+  await page.locator('[data-testid="threshold-fold"] > summary').click();
+  await expect(preview).toBeVisible();
+  await expect(preview).not.toContainText('합격과 불합격은 판정하지 않습니다.');
   expect(errors).toEqual([]);
 });
 
@@ -511,7 +538,7 @@ test('좋음/나쁨 폴더 이름: 학습·판정이 되고, 판정은 합격/�
     classificationMode: 'sorting',
   });
   await page.goto('/');
-  const recent = page.locator('.recent-open', { hasText: 'e2e 좋음나쁨 폴더' });
+  const recent = (await resumeRow(page, 'e2e 좋음나쁨 폴더')).locator('.recent-open');
   await expect(recent).toContainText('종류 분류');
   await expect(recent).not.toContainText('양품/불량 분류');
   await page.goto(`/p/${projectId}/data`);
@@ -687,7 +714,9 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   await answerNormal(page, '정상');
   await expect(select).toHaveValue('정상');
   await expect.poll(normalOf).toBe('정상');
-  await expect(page.getByText('‘정상’이 양품 이름표입니다.', { exact: true })).toBeVisible();
+  // 답한 뒤에는 묻는 말과 제안이 없어지고 이름표를 바꾸는 한 줄만 남는다
+  await expect(page.locator('.normalbox.answered').getByLabel('양품 이름표')).toHaveValue('정상');
+  await expect(page.getByText(/이름으로 보아|어느 이름표가 양품입니까/)).toHaveCount(0);
   await openFind(page);
   await expect(page.getByLabel('사진 이름 검색')).toHaveAttribute('placeholder', '사진 이름 일부');
   // 양품 이름표가 있으니 이름표에 의미 색이 적용된다
@@ -698,7 +727,7 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   // 다른 이름표로 바꾼다
   await select.selectOption('불량');
   await expect.poll(normalOf).toBe('불량');
-  await expect(page.getByText('‘불량’이 양품 이름표입니다.', { exact: true })).toBeVisible();
+  await expect(select).toHaveValue('불량');
   await expect(bin(page, '불량').locator('.tag.ok')).toBeVisible();
   await expect(bin(page, '정상').locator('.tag.bad')).toBeVisible();
 
@@ -751,8 +780,7 @@ test('프로젝트 이름 바꾸기와 삭제: 삭제는 영구 삭제를 분명
   await pickFolder(page, writeFolder(join(work, 'delete'), 6));
   await expect(page.getByText(/사진 12장을 가져왔습니다/)).toBeVisible({ timeout: 60_000 });
   await page.goto('/');
-  const row = page.locator('.recent-row', { hasText: 'e2e 지울 프로젝트' });
-  await expect(row).toBeVisible();
+  const row = await resumeRow(page, 'e2e 지울 프로젝트');
 
   // 이름 바꾸기
   await row.getByRole('button', { name: "'e2e 지울 프로젝트' 더보기" }).click();

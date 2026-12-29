@@ -542,21 +542,25 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   const area = page.locator('.rg-ex');
   await expect(area).not.toContainText('자동 합격이 없습니다');
   await area.getByRole('radio', { name: /가리고 검사하지 않음/ }).check();
-  await expect(area.getByRole('status')).toHaveText(
-    '가린 곳이 있으면 자동 합격이 없습니다. 합격 후보도 모두 재검으로 보내 사람이 확인합니다.',
-  );
+  await expect(area).toContainText('이곳의 불량은 검사하지 않으므로 사유를 남겨야 합니다.');
   await area.getByLabel('가리는 사유').fill('고정 지그 자리');
-  await expect(page.locator('.rg-save')).toContainText('가린 곳이 있는 동안 자동 합격이 없습니다.');
+  await expect(page.locator('.rg-save')).toContainText(
+    '바꾼 뒤에는 새 영역으로 다시 평가하십시오.',
+  );
+  // 이번 버전은 자동 합격을 열지 않으므로, 가림 때문에 없는 것처럼 말하지 않는다
+  await expect(page.locator('main')).not.toContainText('자동 합격이 없습니다');
   await shot(page, '1-drawn');
   await page.getByRole('button', { name: '검사 영역 저장' }).click();
   const confirm = page.getByRole('alertdialog');
-  await expect(confirm).toContainText('자동 합격 없이 합격 후보를 모두 재검으로 보냅니다.');
+  await expect(confirm).toContainText('합격 후보는 사람이 확인합니다.');
   await shot(page, '2-confirm');
   await confirm.getByRole('button', { name: '가린 채로 저장' }).click();
   await expect(page.getByText('검사 영역 판 1을 저장했습니다.')).toBeVisible();
   const status = page.locator('.rg-side');
-  await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
-  await expect(status).toContainText('합격 후보도 모두 사람이 확인합니다.');
+  const maskedNow =
+    '가린 곳의 불량은 모델이 볼 수 없습니다. 이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다.';
+  await expect(status).toContainText('가린 곳이 있습니다');
+  await expect(status).toContainText(maskedNow);
   await shot(page, '3-saved');
 
   // 모델이 보는 사진은 서버가 회색으로 칠한 입력이다
@@ -567,7 +571,7 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   // 다시 평가해도 열리지 않는다
   await page.getByRole('button', { name: '운영 모델 다시 평가' }).click();
   await expect(status).toContainText('현재 영역에서 다시 평가한 시험 사진', { timeout: 600_000 });
-  await expect(status).toContainText('자동 합격 없음 · 가린 곳이 있습니다');
+  await expect(status).toContainText(maskedNow);
   const after = await api<RegionState>(`/projects/${id}/inspection-region`);
   expect(after.activeModel).toMatchObject({
     evaluated: true,
@@ -576,9 +580,7 @@ test('가린 곳이 있는 프로젝트에는 자동 합격이 없다: 그릴 �
   await shot(page, '4-reevaluated');
 
   await page.goto(`/p/${id}/settings`);
-  await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(
-    '가린 곳이 있어 자동 합격이 없습니다.',
-  );
+  await expect(page.locator('[aria-labelledby="region-card-title"]')).toContainText(maskedNow);
   await page.goto(`/p/${id}/result`);
   await expect(page.getByTestId('decision-strip')).toContainText(
     '가린 곳이 있어 자동 합격이 없습니다.',

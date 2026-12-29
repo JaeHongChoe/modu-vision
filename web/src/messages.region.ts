@@ -152,6 +152,9 @@ export const region = {
           ? '시험 사진의 불량 이름표를 확인하십시오. 시험에 불량 사진이 없으면 불량 사진을 포함해 다시 학습하십시오.'
           : '원본 사진과 모델 저장 상태를 확인한 뒤 다시 평가하십시오.',
     hiddenTitle: '자동 합격 없음 · 가린 곳이 있습니다',
+    /** 자동 합격을 열지 않는 버전: 가림 때문에 자동 합격이 없는 것처럼 말하지 않는다. 다음 줄에 버전의 문장이 온다. */
+    maskedTitle: '가린 곳이 있습니다',
+    masked: '가린 곳의 불량은 모델이 볼 수 없습니다.',
     heldTitle: '자동 합격 보류 중 · 운영 모델을 다시 평가하십시오',
     /** 판 0은 영역을 정하기 전의 안쪽 번호라 적지 않는다 */
     evaluated: (model: string, revision: number) =>
@@ -272,6 +275,9 @@ export const region = {
   confirmMaskTitle: '가린 곳의 불량은 검사하지 않습니다',
   confirmMaskBody: (count: number) =>
     `가리는 곳이 ${n(count)}곳 있습니다. 그곳의 불량은 모델이 볼 수 없으므로 자동 합격 없이 합격 후보를 모두 재검으로 보냅니다. 사유를 확인하고 저장하십시오.`,
+  /** 자동 합격을 열지 않는 버전 */
+  confirmMasked: (count: number) =>
+    `가리는 곳이 ${n(count)}곳 있습니다. 그곳의 불량은 모델이 볼 수 없습니다. 합격 후보는 사람이 확인합니다. 사유를 확인하고 저장하십시오.`,
   confirmMaskSorting: (count: number) =>
     `가리는 곳이 ${n(count)}곳 있습니다. 모델은 그곳을 보지 않고 종류를 정합니다. 사유를 확인하고 저장하십시오.`,
   confirmMaskOk: '가린 채로 저장',

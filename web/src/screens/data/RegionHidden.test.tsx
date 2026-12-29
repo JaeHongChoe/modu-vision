@@ -5,11 +5,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { ApiProvider, type Project } from '../../api';
 import { createFakeApi } from '../../api/fake';
+import { ReleaseValue } from '../../api/release';
 import type { InspectionRegionState } from '../../api/region';
 import { regionKey } from '../../api/regionHooks';
 import { contractOf } from '../../domain/zip';
 import { copyResult } from '../../messages.inspect';
 import { region as M, regionHold, regionReasons } from '../../messages.region';
+import { release } from '../../messages.release';
 import { StartingRegion } from '../inspection/InspectionRegionNotice';
 import { Ready } from '../result/PackageScreen';
 import { RegionCard } from './RegionCard';
@@ -56,6 +58,11 @@ function state(handling: 'mask' | 'review', evaluated = true): InspectionRegionS
   };
 }
 
+/** 자동 합격을 여는 버전. 나가는 값(열지 않음)은 감싸지 않고 그린다. */
+const opened = (node: ReactNode) => (
+  <ReleaseValue value={{ line: true, automaticPass: true }}>{node}</ReleaseValue>
+);
+
 function html(node: ReactNode, region?: InspectionRegionState) {
   const client = new QueryClient();
   if (region) client.setQueryData(regionKey('p'), region);
@@ -70,36 +77,48 @@ function html(node: ReactNode, region?: InspectionRegionState) {
 
 describe('가린 곳이 있으면 자동 합격이 없다', () => {
   it('가림을 고르는 순간 말하고, 재검과 종류 분류에서는 말하지 않는다', () => {
+    const node = (value: 'mask' | 'review', sorting = false) => (
+      <HandlingChoice
+        value={value}
+        sorting={sorting}
+        classification={false}
+        onChange={() => undefined}
+      />
+    );
     const choice = (value: 'mask' | 'review', sorting = false) =>
-      html(
-        <HandlingChoice
-          value={value}
-          sorting={sorting}
-          classification={false}
-          onChange={() => undefined}
-        />,
-      );
+      html(opened(node(value, sorting)));
     expect(choice('mask')).toContain(M.hiddenNoPassTitle);
     expect(choice('mask')).toContain(M.hiddenNoPass);
     expect(choice('review')).not.toContain(M.hiddenNoPassTitle);
     expect(choice('mask', true)).not.toContain(M.hiddenNoPassTitle);
+    // 자동 합격을 열지 않는 버전: 가림 때문에 없는 것처럼 말하지 않는다
+    expect(html(node('mask'))).toContain(M.handlingHelp.mask);
+    expect(html(node('mask'))).not.toContain('자동 합격');
   });
 
   it.each([true, false])(
     '설정 카드는 다시 평가했는지와 관계없이 같은 말을 한다 (%s)',
     (evaluated) => {
-      const card = html(<RegionCard projectId="p" />, state('mask', evaluated));
+      const card = html(opened(<RegionCard projectId="p" />), state('mask', evaluated));
       expect(card).toContain(M.status.hiddenTitle);
       expect(card).not.toContain(M.status.heldTitle);
-      expect(html(<RegionCard projectId="p" />, state('review', evaluated))).not.toContain(
+      expect(html(opened(<RegionCard projectId="p" />), state('review', evaluated))).not.toContain(
         M.status.hiddenTitle,
       );
+      // 자동 합격을 열지 않는 버전: 가린 곳의 뜻을 먼저, 버전의 문장을 다음에 말한다
+      const closed = html(<RegionCard projectId="p" />, state('mask', evaluated));
+      expect(closed).toContain(
+        `<b>${M.status.maskedTitle}.</b> ${M.status.masked} ${release.automaticPass}`,
+      );
+      expect(closed).not.toContain('자동 합격 없음');
+      expect(closed).not.toContain('자동 합격이 없습니다');
     },
   );
 
   it('운영 모델이 없어도 설정 카드에 나온다', () => {
-    const card = html(<RegionCard projectId="p" />, { ...state('mask'), activeModel: null });
-    expect(card).toContain(M.status.hiddenTitle);
+    const none = { ...state('mask'), activeModel: null };
+    expect(html(opened(<RegionCard projectId="p" />), none)).toContain(M.status.hiddenTitle);
+    expect(html(<RegionCard projectId="p" />, none)).toContain(M.status.maskedTitle);
   });
 
   it('새 검사를 시작하는 곳에서 말한다', () => {
@@ -154,6 +173,8 @@ describe('가린 곳이 있으면 자동 합격이 없다', () => {
   it('저장 확인 창은 가린 곳의 불량이 합격될 수 있다고 말하지 않는다', () => {
     expect(M.confirmMaskBody(2)).toContain('모두 재검');
     expect(M.confirmMaskBody(2)).not.toContain('합격으로 판정될 수 있습니다');
+    expect(M.confirmMasked(2)).toContain('합격 후보는 사람이 확인합니다');
+    expect(M.confirmMasked(2)).not.toContain('자동 합격');
     expect(M.confirmMaskSorting(1)).not.toContain('합격');
   });
 
