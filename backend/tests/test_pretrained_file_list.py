@@ -174,3 +174,28 @@ def test_rotated_approval_reads_only_the_configured_file(server, tmp_path, monke
     assert states(api)[recipe] == "approved" and training_recipes.rotated_weight_state() == "verified"
     path.write_bytes(b"replacement")
     assert states(api)[recipe] == "invalid"
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_local_anomaly_file_is_verified_before_replacing_the_installed_one(server, monkeypatch, tmp_path, wide):
+    from backend.engine.dense_backbones import BACKBONES, WIDE_RESNET
+    _, cache = server
+    _, filename, published = WIDE_RESNET if wide else BACKBONES["patch_resnet18"]
+    assert team_pretrained.ANOMALY[published] == (filename, 275835296 if wide else 46807446)
+    target = tmp_path / "anomaly" / filename
+    target.parent.mkdir()
+    target.write_bytes(b"previous")
+    monkeypatch.setenv("MODU_ANOMALY_WEIGHTS", str(target.with_name(BACKBONES["patch_resnet18"][1])))
+    source = tmp_path / "model.safetensors"
+    digest = hashlib.sha256(b"accepted").hexdigest()
+    monkeypatch.setitem(team_pretrained.ANOMALY, digest, (filename, 8))
+    monkeypatch.setattr(sys, "argv", ["register-pretrained", digest, "--source", str(source), "--licence-note", NOTE])
+    receipt = cache / f"{digest}.approval.json"
+    for bad in (b"short", b"replaced"):
+        source.write_bytes(bad)
+        with pytest.raises(SystemExit):
+            team_pretrained.main()
+        assert target.read_bytes() == b"previous" and not receipt.exists()
+    source.write_bytes(b"accepted")
+    team_pretrained.main()
+    assert target.read_bytes() == b"accepted" and receipt.is_file()

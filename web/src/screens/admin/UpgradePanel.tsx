@@ -1,3 +1,5 @@
+import { upgradeFindings } from '../../domain/upgradeFindings';
+import { num } from '../../domain/num';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../../api';
 import { useUpgradeCheck, useUpgradeReadiness } from '../../api/setupHooks';
@@ -154,8 +156,20 @@ function Check({ v }: { v: UpgradeReadiness }) {
             </p>
             {lines.length > 0 && (
               <ul className="care-findings small">
-                {lines.map((line, index) => (
-                  <li key={index}>{line.split(' | ').join(' · ')}</li>
+                {upgradeFindings(lines).map(({ title, paths }, index) => (
+                  <li key={index}>
+                    {title}
+                    {paths.length > 0 && (
+                      <details>
+                        <summary>폴더 {num(paths.length)}개 · 경로 보기</summary>
+                        <ul>
+                          {paths.map((path, i) => (
+                            <li key={i}>{path}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </li>
                 ))}
               </ul>
             )}

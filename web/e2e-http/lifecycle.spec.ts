@@ -271,7 +271,7 @@ test('모델 삭제의 거절 이유, 검사 보관·삭제, 보고서와 저장
     }
     await page.reload();
     await expect(receipt.getByText(stamp, { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: '← 검사 목록', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: '검사 목록', exact: true })).toBeVisible();
   } finally {
     await other.close();
   }

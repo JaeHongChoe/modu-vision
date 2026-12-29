@@ -1,3 +1,4 @@
+import { periodicRead, useRefreshAtMidnight } from '../../api/siteRefresh';
 import { retainedProject } from '../../api/projectFile';
 import { PassSettings } from '../operation/PassSettings';
 import { ProjectLineKeys } from '../admin/LineKeysPanel';
@@ -58,8 +59,8 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
-import { LoadingBlock, ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { PageHead } from '../../components/PageHeading';
+import { LoadingBlock, PageState, ErrorBlock, RetryNotice } from '../../components/StateMessage';
 import { lineReview as LR } from '../../messages.review';
 import { formatDateTime, formatTimeOfDay, formatShortId } from '../../domain/format';
 import {
@@ -141,27 +142,29 @@ export function ProjectSettings() {
   const ownResult = own.id === id && own.message && <OwnRoleResult message={own.message} />;
 
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={backTo ?? '/'}>
-        {backTo ? M.backToResult : M.back}
-      </Link>
-      <p className="eyebrow">{project.data?.name}</p>
-      <PageHeading>{M.title}</PageHeading>
-      {manage && <p className="lead">{team ? M.teamLead : M.singleLead}</p>}
-    </div>
+    <PageHead
+      back={{ to: backTo ?? '/', label: backTo ? M.backToResult : M.back }}
+      above={project.data?.name}
+      title={M.title}
+      lead={manage && (team ? M.teamLead : M.singleLead)}
+    />
   );
-  if (project.isPending) return <LoadingBlock />;
+  if (project.isPending) return <PageState title={M.title} />;
   if (project.error && !retainedProject(project))
     return (
       <>
         {ownResult}
-        <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />
+        <PageState
+          title={M.title}
+          error={project.error.message}
+          onRetry={() => void project.refetch()}
+        />
       </>
     );
-  if (!project.data) return <LoadingBlock />;
+  if (!project.data) return <PageState title={M.title} />;
   if (!manage)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         {ownResult}
         <Card pad className="notice" role="alert">
@@ -179,7 +182,7 @@ export function ProjectSettings() {
       </section>
     );
   return (
-    <section className="screen page-md">
+    <section className="screen">
       {head}
       {/* 종류 분류의 설정 바로가기는 저장한 기준부터 보여 준다. */}
       {project.data &&
@@ -571,7 +574,7 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
               type="number"
               inputMode="decimal"
               min="0.1"
-              max="50"
+              max="5"
               step={Number.isInteger(missValue * 10) ? '0.1' : 'any'}
               required
               value={miss}
@@ -1806,6 +1809,7 @@ function ReviewPace({
   const [days, setDays] = useState<(typeof PACE_DAYS)[number]>(7);
   const pace = useQuery({
     queryKey: ['access', id, 'review-pace', days],
+    ...periodicRead,
     queryFn: () => {
       const end = new Date();
       const start = new Date(end.getTime() - days * 86_400_000);
@@ -1813,6 +1817,7 @@ function ReviewPace({
       return read(id, start.toISOString(), new Date(end.getTime() + 60_000).toISOString());
     },
   });
+  useRefreshAtMidnight(pace.refetch);
   return (
     <section className="stack" aria-labelledby={field + '-title'}>
       <h3 className="h4" id={field + '-title'}>

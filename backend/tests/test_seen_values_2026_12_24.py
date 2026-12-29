@@ -181,3 +181,28 @@ def test_a_recovered_record_keeps_the_values(reviewers):  # noqa: F811
 def test_original_still_arriving():
     data = dict(SEEN, originalNotSeen="loading", reasons=["original"])
     assert seen_values.Seen.model_validate(data).model_dump() == data
+
+
+def test_daily_and_report_count_only_the_current_pass_of_each_photo(reviewers):  # noqa: F811
+    from backend.tests.test_api_v2_reports import files
+
+    api, _, base, _ = reviewers
+    run = upload(api, base, ["a.png", "b.png", "c.png", "d.png", "e.png"])
+    small = dict(SEEN, passWithoutEnlargement=True, shareSeenAtNeededScale=0, scale=.19, largestScale=.19)
+    for pid, seen in enumerate((small, dict(neededScale=None), None, SEEN, small), 1):
+        press(api, run, "OK", seen, pid).raise_for_status()
+    press(api, run, "NG", small, 5, photo(api, run, 5)["decisionRevision"]).raise_for_status()
+    seen = [history(api, base, run, pid)[-1].get("seen") or {} for pid in range(1, 6)
+            if photo(api, run, pid)["decision"] == "OK"]
+    assert len(seen) == 4
+    assert sum(item.get("passWithoutEnlargement") is True for item in seen) == 1
+    assert sum(item.get("neededScale") is None for item in seen) == 2
+    day = api.get(base + "/operation-day").json()
+    summary = api.get(base + "/decision-summary", params={k: day[k] for k in ("start", "end")}).raise_for_status().json()
+    assert summary["humanPasses"] == dict(withoutEnlargement=1, unknownScale=2)
+    html, _, sheets = files(api, api.post(run + "/reports"))
+    for text in (html, sheets):
+        assert text.count("사람이 준 합격") == 1
+        assert "확대 없이 합격 1장 · 필요한 배율을 알 수 없음 2장" in text
+    assert seen_values.PassViews().lines() == []
+    assert seen_values.PassViews(unknownScale=1).lines() == ["필요한 배율을 알 수 없음 1장"]

@@ -96,6 +96,7 @@ function Exchange({
   const preview = usePreviewLabels(projectId);
   const importer = useImportLabels(projectId);
   const cancel = useCancelLabelImport(projectId);
+  const [omitWorkerNames, omit] = useState(false);
   const exporter = useExportLabels(projectId);
 
   const [format, setFormat] = useState<LabelFormat>(initial?.format ?? formats[0] ?? 'coco');
@@ -956,18 +957,34 @@ function Exchange({
             }
           </p>
           {task === 'location' && <p className="small muted">{M.rotatedExportNote}</p>}
-          <p className="small muted">{O.exportPeople}</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={omitWorkerNames}
+              disabled={exporter.isPending}
+              onChange={(e) => omit(e.target.checked)}
+            />{' '}
+            작업자 이름 제외
+          </label>
+          <p className="small muted">
+            {omitWorkerNames
+              ? '제외한 작업자 이름은 이 파일을 다시 가져와도 복원되지 않습니다.'
+              : O.exportPeople}
+          </p>
           <div className="row">
             {exportFormatsFor(task).map((f) => (
               <Button
                 key={f}
                 disabled={exporter.isPending}
                 onClick={() =>
-                  exporter.mutate(f, {
-                    onSuccess: ({ blob, filename }) => {
-                      saveBlob(blob, filename);
+                  exporter.mutate(
+                    { format: f, omitWorkerNames },
+                    {
+                      onSuccess: ({ blob, filename }) => {
+                        saveBlob(blob, filename);
+                      },
                     },
-                  })
+                  )
                 }
               >
                 {M.exportLabel[f]}

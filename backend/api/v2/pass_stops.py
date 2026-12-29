@@ -118,6 +118,9 @@ SINCE = {
     field_evidence.DRIFT_HOLD: "사진이 들어온 뒤 변화 감지로 자동 합격을 보류했습니다.",
     model_binding.REASON: "판정한 뒤 운영 모델의 파일이 바뀌었습니다.",
     verdicts.CONFLICT: "같은 사진에 합격이 아니라는 사람의 판정이 있습니다.",
+    # Nobody can decide the photo while the two differ, and the comparison that ends it is made by itself (``carried``).
+    record_recovery.BEHIND: "검사 파일과 결정 기록이 서로 달라 합격으로 두지 않습니다. 서버가 두 기록을 다시 대조해 맞추므로 지금 할 일은 "
+                            "없습니다. 잠시 뒤 다시 열어도 그대로이면 서버 관리자에게 알리십시오.",
 }
 
 
@@ -482,7 +485,7 @@ class Stops:
                 raise ValueError("Invalid inspection reference")
             if not store.run_file(path.parent):
                 return None, None, None
-            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+            db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0)
             try:
                 db.row_factory = sqlite3.Row
                 db.execute("begin")
@@ -618,10 +621,12 @@ def _actions_read(stops, given):
 
 def _answered(stops, photo):
     """The ledger's record of an inspected photo, or None, and what in it or in a kept answer of a second person holds its pass."""
-    from . import decision_records
+    from . import carried, decision_records
 
     row = stops.ledger.execute("select body from mes.decisions where id=?", ("{}-{}".format(*photo),)).fetchone()
     record = record_recovery.readable(row[0]) if row else None
+    if row and record is None:
+        carried.unreadable_row(stops.project, row[0])
     if record and decision_records.unmatched(record, stops.state):
         return record, record_recovery.UNMATCHED   # asked first: a value of its history that nobody can read is this too
     if record and stored_values.marks(stored_values.record(record)):

@@ -72,12 +72,15 @@ def fit(path):
     (path.parent / "validation-groups.json").write_text(json.dumps(release_groups), encoding="utf-8")
     splits = min(3, *(len(set(train_groups[y==c])) for c in np.unique(y)))
     partitions = []
+    # The labels that leave no cross-fitted scores, and therefore no pass line: too few different photos.
+    short = [name for c, name in enumerate(classes) if len(set(train_groups[y==c])) < 2]
     if splits >= 2:
         if len(unique_train) == len(y):
             partitions = list(StratifiedKFold(splits, shuffle=True, random_state=42).split(features, y))
         else:
             partitions = list(StratifiedGroupKFold(splits, shuffle=True, random_state=42).split(features, y, train_groups))
-        if any(len(np.unique(y[t])) < len(classes) for t,_ in partitions):
+        short = [name for c, name in enumerate(classes) if any(c not in y[t] for t,_ in partitions)]
+        if short:
             splits = 0
     normal = recipe.get("normal_classes", [])
     gate = dict(cutoff=None, normalClass=learned_good(normal))
@@ -95,13 +98,17 @@ def fit(path):
         # Bounded minimization stops within xatol (default 1e-5), just inside the interval.
         at_bound = bool(abs(optimum) >= 3 - 1e-5)
         temperature = float(np.exp(optimum))
-        if len(classes) == 2 and gate["normalClass"] in classes:
+        # One good label against every kind of defect together. The line lies at 0.60 or above, so the good label is
+        # also the top one of every photo that reaches it.
+        if gate["normalClass"] in classes:
             idx = classes.index(gate["normalClass"])
             scaled = logits / temperature
             scores = np.round(np.exp(scaled[:, idx] - logsumexp(scaled, axis=1)), 4)
             from pass_cutoff import training_cutoff
             gate.update(training_cutoff(scores, y == idx, train_groups,
                                         recipe.get("targetReviewShare", .10), recipe.get("missRateTarget", .05)))
+    elif gate["normalClass"] in classes:
+        gate["shortLabels"] = short
     w, bias = coefficients(features, y)
     linear = torch.nn.Linear(w.shape[1], len(classes))
     with torch.no_grad():

@@ -504,20 +504,20 @@ test('운영 알림과 관리 정보 조회가 끊기면 내용을 구별해 알
     const retry = page
       .getByRole('button', { name: '다시 시도' })
       .or(page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true }));
-    await expect(
-      page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true }),
-    ).toHaveCount(endpoints.includes('operations-status') ? 1 : 0);
-    await expect(retry).toHaveCount(messages.length);
+    const together = endpoints.includes('operations-status');
+    const sentences = page.getByRole(together ? 'status' : 'alert');
     for (const message of messages)
-      await expect(page.getByRole('alert').filter({ hasText: message }).first()).toBeVisible();
+      await expect(sentences.filter({ hasText: message }).first()).toBeVisible();
+    const buttons = together ? 1 : messages.length;
+    await expect(retry).toHaveCount(buttons);
     await page.unroute(pattern);
-    for (let n = messages.length; n > 0; n--) {
+    for (let n = buttons; n > 0; n--) {
       await retry.first().click();
       await expect(retry).toHaveCount(n - 1);
     }
     // 저장 공간에는 앞선 시험이 남긴 복사 폴더의 안내가 그대로 있을 수 있다. 여기서 끊은 조회의 안내만 본다.
     for (const message of messages)
-      await expect(page.getByRole('alert').filter({ hasText: message })).toHaveCount(0);
+      await expect(sentences.filter({ hasText: message })).toHaveCount(0);
   }
   await page.route('**/server/admin-summary', async (route) => {
     const response = await route.fetch();
@@ -642,14 +642,13 @@ test('운영 모델 목록이 끊겨도 중지와 전송 상태를 독립적으�
     release();
   }
   const reload = page.getByRole('button', { name: '운영 상태 다시 불러오기', exact: true });
-  await expect(reload).toHaveCount(1);
+  const mail = page.getByText('메일 통보 전송 실패 여부를 확인하지 못했습니다.');
+  await expect(mail.first()).toBeVisible();
   const retry = page.getByRole('button', { name: '다시 시도', exact: true }).or(reload);
-  await expect(retry).toHaveCount(4);
+  await expect(retry).toHaveCount(1);
   await page.unrouteAll({ behavior: 'wait' });
-  for (let n = 4; n > 0; n--) {
-    await retry.first().click();
-    await expect(retry).toHaveCount(n - 1);
-  }
+  await retry.click();
+  await expect(retry).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByRole('link', { name: '운영 추이 보기' }).click();
   await expect(page).toHaveURL(path + '/trends');

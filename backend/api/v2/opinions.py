@@ -172,7 +172,10 @@ def kept(record):
 
 def own_words(record):
     """Did anybody answer this very record, its photo or one of its regions? (Whatever they said, also when it was taken
-    back.) Otherwise the record says at most what an earlier record's decision says."""
+    back.) Otherwise the record says at most what an earlier record's decision says. Answers in a form that no version
+    wrote are somebody's all the same: whether they leave a miss is for the reading of the record to say."""
+    if not isinstance(record.get("regionHistory"), list) and not isinstance(record.get("regionDecisions") or [], list):
+        return True
     return bool(record.get("overrideHistory") or _region_answers(record))
 
 
@@ -198,6 +201,13 @@ def goods(said):
     """The identified people whose own stated good stands on the record now, one each (a ``Reading``). A dispute, an
     undo, an agreement without a verdict of its own and an entry that names nobody or no time are no good of anybody's."""
     return {o.person for o in said.opinions if o.opinion == GOOD and o.stated and o.identified and history_entries.timed(o.at)}
+
+
+def goods_against_agreed(said):
+    """Whose good counts already toward ending the reject that a second person agreed with (``agreed_reject_counts``): only a
+    good that came after it does (``Reading.counting``). Whoever said good before it can say it again, and that one counts."""
+    held = [place for place, opinion in enumerate(said.opinions) if opinion.act == AGREE and opinion in said.counting]
+    return goods(said) & {opinion.person for opinion in said.opinions[max(held, default=-1) + 1:]}
 
 
 def settled(events):

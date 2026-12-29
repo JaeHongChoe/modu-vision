@@ -98,7 +98,7 @@ def _turned(project, state):
     return found
 
 
-def archive(state, task, format, *, left_out=()):
+def archive(state, task, format, *, left_out=(), omit_names=False):
     labels = store.all_labels(state)
     files = []
     for pid, photo in state["photos"].items():
@@ -117,7 +117,7 @@ def archive(state, task, format, *, left_out=()):
             record = dict(id=i, photoId=pid, file_name=path, originalName=photo["file"],
                           width=photo["width"], height=photo["height"], reviewed=photo.get("reviewed"),
                           source=photo.get("labelSource"), split=photo.get("split"),
-                          **label_pairing.exported(photo, task))
+                          **label_pairing.exported(photo, task, omit_names=omit_names))
             if task == "detection" and any(b.get("rotated") for b in photo.get("boxes", [])):
                 record["boxDirections"] = [b.get("rotated",{}).get("direction") if b.get("rotated") else None
                                            for b in photo["boxes"]]
@@ -164,13 +164,14 @@ def archive(state, task, format, *, left_out=()):
 
 @router.get("/label-exports/{format}", response_class=Response, openapi_extra=policy("read"),
             responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
-def export_labels(project_id: str, format: Literal["coco","yolo","yolo_obb","dota","labelme"], request: Request):
+def export_labels(project_id: str, format: Literal["coco","yolo","yolo_obb","dota","labelme"], request: Request,
+                  omitWorkerNames: bool = False):
     project = routes._project(request)
     # Unconfirmed marks and changed labels of a recorded miss are not handed on as truth.
     from .missed_evidence import overlay
     state = overlay(project, store.read_state(project))
     # A label of a whole photo has no position, so only positions need one frame.
     left_out = _turned(project, state) if project["task"] in ("detection", "segmentation") else ()
-    return Response(archive(state, project["task"], format, left_out=left_out), media_type="application/zip",
+    return Response(archive(state, project["task"], format, left_out=left_out, omit_names=omitWorkerNames), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="labels-{format}.zip"',
                              **({"X-Photos-Left-Out": str(len(left_out))} if left_out else {})})

@@ -95,6 +95,11 @@ def no_text(directory):
     return True
 
 
+def forget_text(directory):
+    """The comparison replaced rows: what is met from now on is asked about again."""
+    _no_text.pop(str(directory), None)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 

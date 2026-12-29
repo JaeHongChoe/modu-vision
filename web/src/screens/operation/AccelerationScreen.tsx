@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { BeforeDesignation } from './BeforeDesignation';
 import { ApiError, useApi, type Project } from '../../api';
 import type { AccelerationView, CheckReport } from '../../api/acceleration';
@@ -13,7 +12,7 @@ import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { Fold } from '../../components/Fold';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ProgressBar } from '../../components/ProgressBar';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { VerdictBadge } from '../../components/VerdictBadge';
@@ -99,15 +98,14 @@ export function AccelerationScreen({ project }: { project: Project }) {
 
   return (
     <section className="screen">
-      <div className="page-head">
-        <Link className="link" to={operatePath(project.id, 'model')}>
-          {X.back}
-        </Link>
-        <p className="eyebrow field-control">{A.eyebrow(project.name)}</p>
-        <PageHeading>{X.title}</PageHeading>
-        {modelId && <p className="lead">{sorting ? X.sorting.lead : X.lead}</p>}
+      <PageHead
+        back={{ to: operatePath(project.id, 'model'), label: X.back }}
+        above={A.eyebrow(project.name)}
+        title={X.title}
+        lead={modelId && (sorting ? X.sorting.lead : X.lead)}
+      >
         {!canCheck && <p className="small muted">{X.readOnly}</p>}
-      </div>
+      </PageHead>
       {body}
     </section>
   );
@@ -217,7 +215,10 @@ function Body({
                   {X.runtimes.name.reference}
                   <span className="accel-sub">{X.runtimes.kind.reference}</span>
                 </th>
-                <td>{X.device(view.referenceDevice)}</td>
+                <td>
+                  {view.inspection?.since && '시작 설정 · '}
+                  {X.device(view.referenceDevice)}
+                </td>
                 <td>
                   <span className="pill quiet">{X.runtimes.referenceState}</span>
                 </td>
@@ -346,7 +347,7 @@ function Current({
 }) {
   // 다른 화면과 같은 이름으로 사람을 적는다 (단일 사용자 구성의 내부 계정 이름을 그대로 보이지 않는다)
   const person = usePersonName();
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<AccelerationView['earlierApproval']>(null);
   const release = useReleaseAcceleration(projectId, modelId);
   const earlier = view.earlierApproval;
   return (
@@ -359,7 +360,10 @@ function Current({
       </div>
       <p>
         <b>{X.runtimes.name.reference}</b>
-        <span className="muted"> · {X.device(view.referenceDevice)}</span>
+        <span className="muted">
+          {' · '}
+          {view.inspection?.since ? 'CPU' : X.device(view.referenceDevice)}
+        </span>
         <br />
         {X.current.referenceBody}
       </p>
@@ -388,7 +392,7 @@ function Current({
       )}
       {earlier && canManage && (
         <div>
-          <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(true)}>
+          <Button size="sm" disabled={release.isPending} onClick={() => setConfirm(earlier)}>
             {X.current.release}
           </Button>
         </div>
@@ -399,13 +403,15 @@ function Current({
         </p>
       )}
       <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
+        open={!!confirm}
+        onOpenChange={(open) => !open && setConfirm(null)}
         title={X.current.releaseTitle}
         body={X.current.releaseBody}
         keepLabel={X.current.keep}
         confirmLabel={X.current.releaseConfirm}
-        onConfirm={() => release.mutate(undefined)}
+        onConfirm={() => {
+          if (confirm) release.mutate(confirm);
+        }}
       />
     </Card>
   );

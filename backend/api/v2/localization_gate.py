@@ -300,6 +300,48 @@ def with_refusal(project, config):
     return config
 
 
+class InspectionGate:
+    """Reuse only the localization finding within one inspection. Field controls still change on every photo."""
+
+    def __init__(self):
+        self.last = self.refusal = None
+
+    def check(self, project, config, stamp):
+        basis = json.loads(config["key"])
+        if basis[3:4] != ["spatial-v2"]:
+            return config
+        model, cutoff = basis[:2]
+        # The runtime stamp includes the primary evaluation. Older installations can store
+        # an alternate evaluation beside it, in the catalogue, or in the evaluation ledger.
+        key = self._key(project, model, cutoff, stamp)
+        if key is None or key != self.last:
+            checked = with_refusal(project, config)
+            self.last = key
+            self.refusal = checked["baseReason"] if checked is not config else None
+        return dict(config, baseReason=self.refusal) if self.refusal else config
+
+    @staticmethod
+    def _key(project, model, cutoff, stamp):
+        if stamp is None:
+            return None
+        catalogue = store.catalogue_mark(project)
+        if not catalogue:
+            return None
+        marks = []
+        if project["task"] == "detection":
+            folder = Path(project["models_dir"]) / model
+            for path in (folder / stored_results.DETECTION_FILES[1], store.v2_dir(project) / "evaluation-jobs.sqlite"):
+                try:
+                    st = path.stat()
+                except FileNotFoundError:
+                    marks.append(None)
+                except OSError:
+                    return None
+                else:
+                    marks.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+        return model, cutoff, stamp, catalogue, tuple(marks)
+
+
 def policy(project, model_id, state, evaluation):
     """The gate of a spatial model. ``evaluation``: the one at the threshold in force, as ``inspection_refusal`` takes it.
 

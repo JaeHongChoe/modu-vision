@@ -1,7 +1,7 @@
 import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ApiError, useAnomalyChange, useProject, type Project } from '../../api';
+import { ApiError, useAnomalyChange, type Project } from '../../api';
 import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
 import { Button } from '../../components/Button';
@@ -25,7 +25,6 @@ import {
   type EvidenceState,
 } from '../../domain/passEvidence';
 import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
-import { home } from '../../messages.home';
 import { overview } from '../../messages.operation';
 import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
@@ -644,40 +643,6 @@ export function HeldNote({
       </Link>
     </p>
   );
-}
-
-/** 프로젝트 번호만 있는 곳(오늘의 목록)에서 쓰는 같은 한 줄 */
-export function ProjectHeldNote({
-  projectId,
-  held,
-  className,
-}: {
-  projectId: string;
-  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. null이면 아직 모른다. */
-  held?: boolean | null;
-  className?: string;
-}) {
-  if (held === null)
-    return (
-      <span className={[className, 'pass-flag unknown'].filter(Boolean).join(' ')}>
-        {home.passUnknown}
-      </span>
-    );
-  if (held !== undefined)
-    return <HeldNote project={{ id: projectId }} held={held} className={className} />;
-  return <ProjectHeldFromDetail projectId={projectId} className={className} />;
-}
-
-/** 요약에 보류 여부가 없는 이전 서버·가짜 어댑터: 프로젝트 상세의 근거로 정한다 */
-function ProjectHeldFromDetail({
-  projectId,
-  className,
-}: {
-  projectId: string;
-  className?: string;
-}) {
-  const project = useProject(projectId).data;
-  return project ? <HeldNote project={project} className={className} /> : null;
 }
 
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */

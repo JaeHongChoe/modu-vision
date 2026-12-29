@@ -22,7 +22,7 @@ export function createHttpTrainingInsight(http: Http): TrainingInsightApi {
       http.get<TrainingCurves>(`${base(p)}/trainings/${enc(rawRun(p, run))}/curves`),
     getModelTiming: (p, m) => http.get<ModelTimingStatus>(`${base(p)}/models/${enc(m)}/timing`),
     measureModelTiming: (p, m) =>
-      http.post<ModelTimingStatus>(`${base(p)}/models/${enc(m)}/timing`),
+      http.create<ModelTimingStatus>('처리 시간 측정이', `${base(p)}/models/${enc(m)}/timing`),
     getMeasuredTimes: async (p) =>
       (
         await http.get<{ measuredTimes?: MeasuredTimes | null }>(

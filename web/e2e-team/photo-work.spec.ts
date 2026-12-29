@@ -331,6 +331,7 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
         selection: { ids: [one] },
         person,
       });
+    await expect(assigning).toContainText('다른 사람이 맡은 사진 0장');
     expect((await assignOne(username)).status).toBe(200);
     await assigning.getByRole('button', { name: '맡기기' }).click();
     await expect(assigning).toHaveCount(0);
@@ -342,7 +343,9 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
     await expect(thumbs(page)).toHaveCount(8);
 
     // 알림을 누르기 전에 한 장만 다시 맡겼다면 세 장 모두 현 상태로 남긴다.
-    const openAssignment = async () => {
+    const change = (person: string | null, ids: string[]) =>
+      send(page, `/projects/${id}/photo-organize/assign`, 'POST', { selection: { ids }, person });
+    const openAssignment = async (changedId?: string) => {
       await thumbs(page).nth(0).click();
       await thumbs(page)
         .nth(2)
@@ -352,6 +355,13 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
         .click();
       const dialog = page.getByRole('dialog');
       await dialog.getByLabel('맡을 사람').selectOption(username);
+      await expect(dialog).toContainText('다른 사람이 맡은 사진 0장');
+      if (changedId) {
+        expect((await change('admin', [changedId])).status).toBe(200);
+        await dialog.getByRole('button', { name: '맡기기' }).click();
+        await expect(dialog).toContainText('다른 사람이 맡은 사진 1장');
+        expect(await assigned()).toHaveLength(0);
+      }
       await dialog.getByRole('button', { name: '맡기기' }).click();
       await expect(page.locator('.toast')).toContainText(`사진 3장을 ${username}에게 맡겼습니다.`);
     };
@@ -364,15 +374,22 @@ test('관리자가 사진을 라벨러에게 맡기고, 라벨러는 맡은 사�
         })
       ).value.ids as string[];
     await openAssignment();
+    const unchanged = (await assigned())[0]!;
+    expect(
+      (
+        await send(page, `/projects/${id}/photo-organize/assign`, 'POST', {
+          selection: { ids: [unchanged] },
+          person: username,
+        })
+      ).status,
+    ).toBe(200);
     await page.locator('.toast').getByRole('button', { name: '되돌리기' }).click();
     await expect(page.locator('.toast')).toContainText('맡김을 이전으로 되돌렸습니다.');
     expect(await assigned()).toHaveLength(0);
     await page.reload();
-    await openAssignment();
+    await openAssignment(unchanged);
     const firstThree = await assigned();
     expect(firstThree).toHaveLength(3);
-    const change = (person: string | null, ids: string[]) =>
-      send(page, `/projects/${id}/photo-organize/assign`, 'POST', { selection: { ids }, person });
     expect((await change('admin', firstThree.slice(1, 2))).status).toBe(200);
     await page.locator('.toast').getByRole('button', { name: '되돌리기' }).click();
     await expect(page.locator('.toast')).toContainText('맡김이 달라져 되돌리지 않았습니다.');

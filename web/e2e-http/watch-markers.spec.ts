@@ -151,7 +151,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     await expect(page.locator('.inspect-start')).toContainText('확인.png');
     expect((await api<{ items: InspectionRun[] }>(base + '/inspections')).items).toHaveLength(0);
     await button('검사 시작').click();
-    await expect(button('← 검사 목록')).toBeVisible();
+    await expect(button('검사 목록')).toBeVisible();
     const { items } = await api<{ items: InspectionRun[] }>(base + '/inspections');
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ modelId: second, total: 1, trial: false });
@@ -246,7 +246,7 @@ test('검사 시작 직전 운영 모델이 바뀌면 사진과 감시 설정을
     await expect(page.getByText(/구간 4 · .* · 접수 없음/)).toBeVisible();
     await expect(row(1).locator('.inspection-period')).toHaveCSS('white-space', 'nowrap');
     const watchingPath = page.url();
-    await button('← 검사 목록').click();
+    await button('검사 목록').click();
     const running = page.locator('.warn.info').filter({ hasText: '감시 모델 전환' });
     await expect(running).toContainText('실시간 검사');
     await expect(running).toContainText('검사 번호 ' + run.split('/').at(-1)!.slice(0, 6));
@@ -315,7 +315,7 @@ test('서버 폴더를 다 읽지 못하면 합계 대신 원인과 새 검사 �
     await start();
     await expect(page.getByRole('button', { name: '확인 시작' })).toBeEnabled();
     await expect(page.getByText('점수 없음').first()).toBeVisible();
-    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    await page.getByRole('button', { name: '검사 목록', exact: true }).click();
     const sub = join(input, 'nested');
     mkdirSync(sub);
     for (let i = 0; i < 5000; i += 1) writeFileSync(join(sub, i + '.png'), '');

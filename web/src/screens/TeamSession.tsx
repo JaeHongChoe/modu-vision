@@ -98,22 +98,33 @@ export const useAccount = (): User | null => useContext(Context);
 const People = createContext<Record<string, string> | undefined>(undefined);
 const peopleKey = ['session-people'];
 
-/** 기록에 남은 사용자 이름을 화면에 보일 이름으로. 표시 이름이 있으면 "표시 이름 (아이디)" */
+/**
+ * 기록에 남은 사용자 이름을 화면에 보일 이름으로. 표시 이름만 보이고, 같은 이름을 쓰는 사람이 또 있을 때와
+ * `withId`(사용자 관리와 기록)에서만 로그인 아이디를 괄호로 붙인다.
+ */
 export function personLabel(
   username: string | null | undefined,
   people: Record<string, string> | undefined,
+  withId = false,
 ): string {
   // 로그인 없는 단일 사용자 구성은 서버가 'process-token'으로 기록한다. 내부 이름 대신 화면 용어로 보인다.
   // 서버가 스스로 한 일은 'server'로 남는다. 이전 버전에서 같은 아이디로 만든 계정이 있으면 그 사람의 이름을 보인다.
   if (username === 'server' && !(people && Object.hasOwn(people, username))) return U.serverAction;
   if (username === 'process-token') return operation.history.localOperator;
   const display = username && people && Object.hasOwn(people, username) ? people[username] : null;
-  return display && display !== username ? `${display} (${username})` : (username ?? '');
+  if (!display || display === username) return username ?? '';
+  const shared =
+    withId ||
+    Object.entries(people!).some(
+      ([id, name]) => id !== username && (name.trim() || id) === display.trim(),
+    );
+  return shared ? `${display} (${username})` : display;
 }
 
-export function usePersonName() {
+/** `withId`: 누구였는지 나중에 따지는 기록에서는 로그인 아이디를 늘 함께 보인다. */
+export function usePersonName(withId = false) {
   const people = useContext(People);
-  return (username: string | null | undefined) => personLabel(username, people);
+  return (username: string | null | undefined) => personLabel(username, people, withId);
 }
 
 function PeopleProvider({ children }: { children: ReactNode }) {
@@ -710,6 +721,7 @@ const nameOf = (user: User) =>
   personLabel(
     user.username,
     user.display_name ? { [user.username]: user.display_name } : undefined,
+    true,
   );
 
 export function UsersScreen() {

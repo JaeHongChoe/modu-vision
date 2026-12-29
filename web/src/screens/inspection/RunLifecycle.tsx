@@ -15,7 +15,7 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock } from '../../components/StateMessage';
 import { formatDateTime, formatShortId } from '../../domain/format';
 import { inspection } from '../../messages';
@@ -33,15 +33,11 @@ export function DeletedRun({ project, archive }: { project: Project; archive: In
   usePageTitle(M.deletedTitle, project.name);
   return (
     <section className="screen">
-      <Link className="link" to={`/p/${project.id}/operate/inspect`}>
-        {inspection.backToRuns}
-      </Link>
-      <div>
-        <p className="eyebrow">
-          {project.name} · {runStart.runIdTitle(formatShortId(archive.id))}
-        </p>
-        <PageHeading>{M.deletedTitle}</PageHeading>
-      </div>
+      <PageHead
+        back={{ to: `/p/${project.id}/operate/inspect`, label: inspection.backToRuns }}
+        above={`${project.name} · ${runStart.runIdTitle(formatShortId(archive.id))}`}
+        title={M.deletedTitle}
+      />
       <Card pad className="stack run-lifecycle" aria-labelledby="run-lifecycle-title">
         <h2 id="run-lifecycle-title" className="h3">
           {inspection.archiveFilter.deleted}

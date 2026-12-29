@@ -1,6 +1,9 @@
-name: Windows unsigned packaged CPU qualification
+# Manual checks for the retired desktop application only.
+name: Legacy - Windows unsigned packaged CPU qualification
+
 "on":
   workflow_dispatch:
+
 permissions:
   contents: read
 concurrency:
@@ -74,7 +77,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           path: |
-            packaged-evidence
+            packaged-evidence/*.json
             release/*.exe
             release/win-unpacked/release-package-diagnostics.json
             dist-backend/vision_ai_backend/backend-release.json

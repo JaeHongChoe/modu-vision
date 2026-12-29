@@ -103,9 +103,6 @@
   color: var(--text-2);
   list-style: none;
 }
-.draft-options > summary::after {
-  content: ' ▾';
-}
 .draft-options[open] > summary {
   background: var(--surface-2);
 }

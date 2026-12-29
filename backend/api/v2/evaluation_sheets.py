@@ -55,6 +55,7 @@ from statistics import median
 from typing import Literal, NamedTuple
 
 from fastapi import APIRouter, Query, Request
+from .one_press import Receipt
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.assistant.catalogue import policy
@@ -304,7 +305,7 @@ Outdated = Literal["rules", "restore"] | None
 """Why a stored sheet is not a conclusion about today: it was counted by earlier rules, or made before a restore."""
 
 
-class EvaluationSheet(SheetFigures):
+class EvaluationSheet(SheetFigures, Receipt):
     id: str
     number: str
     createdAt: str
@@ -1216,8 +1217,20 @@ def require_unchanged(current, expected):
 @router.post("/evaluation-sheets", status_code=201, openapi_extra=policy("write", SheetRequest))
 def create_evaluation_sheet(project_id: str, request: Request, body: SheetRequest) -> EvaluationSheet:
     """Freeze the preview unless a later answer or setting speaks against it."""
+    from . import one_press
+    fields = one_press.stamp(request, "sheet", body.model_dump(mode="json"))
+    with one_press.admission(fields.get("requestDigest")):
+        project, state = _open(project_id, request)
+        if fields:
+            for entry in state.get(INDEX) or ():
+                if entry.get("requestDigest") == fields["requestDigest"]:
+                    one_press.check(entry["inputDigest"], fields["inputDigest"])
+                    return load(project, state, entry["id"])[0].model_copy(update={"idempotentReplay": True})
+        return _new_sheet(project, request, body, state, fields)
+
+
+def _new_sheet(project, request, body, state, fields):
     from . import lifecycle
-    project, state = _open(project_id, request)
     lifecycle.check_space(project["project_dir"])
     model, criterion = current_basis(project, state)
     if (model, version_of(criterion)) != (body.expected.modelId, body.expected.criterion):
@@ -1225,10 +1238,10 @@ def create_evaluation_sheet(project_id: str, request: Request, body: SheetReques
                           body.expected)
     key = str(store.v2_dir(project)), body.firstDay, body.lastDay
     with _saving(body.expected.previewId, key) as preview:
-        return _save_preview(project, request, state, body, model, criterion, preview)
+        return _save_preview(project, request, state, body, model, criterion, preview, **fields)
 
 
-def _save_preview(project, request, state, body, model, criterion, preview):
+def _save_preview(project, request, state, body, model, criterion, preview, **fields):
     from . import inspection
     result, output, guard = preview.result, preview.output, preview.guard
 
@@ -1257,7 +1270,7 @@ def _save_preview(project, request, state, body, model, criterion, preview):
         with store.transaction(project) as current:
             check(current, current_basis(project, current))
             current.setdefault(INDEX, []).append(dict(_entry(sheet), sha256=digest, rules=RULES,
-                                                      restore=result.inputs.restoreId))
+                                                      restore=result.inputs.restoreId, **fields))
             access.audit(current, request, "evaluation_sheet_created", sheetId=identifier, sha256=digest,
                          modelId=sheet.basis.modelId, conclusion=sheet.conclusion,
                          unnumberedParts=result.statement.model_dump() if result.statement else None)

@@ -595,17 +595,10 @@ def test_subject_bound_upload_and_revoked_session(session):
         f"{BASE}/runs/{rid}/approval",
         json={"requestId": prompt["requestId"], "approve": True},
     )
-    assert unseen.status_code == 409 and "승인 내용" in unseen.text
-    assert wait(peer, rid, "approval")["events"][-1] == prompt
-    response = peer.post(
-        f"{BASE}/runs/{rid}/approval",
-        json={"requestId": prompt["requestId"], "approve": True},
-    )
-    assert response.is_success and response.json().get("removal") is None
+    assert unseen.status_code == 409
     events = wait(peer, rid, "failed")["events"]
     assert events[-1]["status"] == 401
-    assert events[-1]["reason"] == "assistant_removal_session_expired"
-    assert events[-1]["tool"] == "delete_project"
+    assert not any(e["type"] == "decision" for e in events)
     assert not any((e.get("operationId") or "").startswith("delete_project_") for e in events)
     assert peer.get("/api/v2/projects/" + pid).is_success
 

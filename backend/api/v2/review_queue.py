@@ -20,7 +20,7 @@ from backend.assistant.catalogue import policy
 from . import field_reviews, field_settings as policy_controls
 from .field_settings import FieldSettings, FieldSettingsChange
 from . import access, carried, decision_records, display_names, held_now, history_entries, inspection, label_quality, label_requests, line_inference, line_originals, line_stops, moves, opinions, pass_stops, photo_pages, prelabel, review_claims, routes, shown, store, verdicts
-from . import live_copies, pass_releases, second_check_raise, seen_values, stored_values, unstarted, waiting_records
+from . import live_copies, pass_releases, second_check_raise, seen_values, stored_values, unstarted, waiting_records, who_can_end
 from .decision_reasons import LINE_SAMPLE_UNREADABLE, SAMPLE_UNREADABLE, reason_message
 from .errors import ApiV2Error
 from .inspection_contract import SettlementState
@@ -523,6 +523,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
     run_names, specs = {}, {}
     mine = {}   # the photos that somebody passed and that the person asking can end, or has to see to: with the reason of the hold
     models = held_now.Held()
+    ending = who_can_end.Ending(project, state, request)
 
     def spec_of(run):
         """What an inspection was started with: None where it has no file any more, whose photos are shown all the same, and
@@ -555,8 +556,11 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                 return
             nonlocal models
             models = held_now.read(project, state, ledger=db)
-            # Only its author takes a reject back whose inspection is gone. Of every other hold the manager is told as well.
-            own_rejects = {did: hold for did, hold in models.persons.items() if actor in hold.people
+            # Only its author takes a reject back whose inspection is gone: the manager is told of it when the author cannot any
+            # more (``who_can_end``). Of every other hold the manager is told as well.
+            left_behind = {did: ending.gone_reject(db, did, hold.people) for did, hold in models.persons.items()
+                           if hold.reason == verdicts.DELETED_REJECT}
+            own_rejects = {did: hold for did, hold in models.persons.items() if actor in hold.people or left_behind.get(did)
                            or role in ("admin", "manager") and hold.reason != verdicts.DELETED_REJECT}
             unread = _unread_passes(db, models, state)
             _inspection_snapshot(db, state, own_rejects=own_rejects)
@@ -621,7 +625,7 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     record = dict(d, runId=run, rowId=int(pid), **{decision_records.history_entries.LAST_ONLY: True})
                 if did in own_rejects and d["verdict"] != "재검" and (
                         own_rejects[did].reason == verdicts.DELETED_REJECT or not decision_records.awaits_second(record, state)):
-                    mine[run, pid] = did, fields, own_rejects[did].reason
+                    mine[run, pid] = did, fields, own_rejects[did].reason, left_behind.get(did)
                 if decision_records.unmatched(record, state):
                     # Nobody's second word can end this pass: it waits for a decision of its own, by anybody who may
                     # decide the photo (its first person too), and the reason says why.
@@ -631,19 +635,22 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
                     continue
                 if whole and not percent and d["verdict"] != "재검":
                     # A second person's answer holds this pass (``held_by_answer``): it waits for them, or for one more good.
-                    # Not of somebody whose good counts toward that already.
+                    # Not of somebody whose good counts toward that already, unless nobody else can give one.
                     reason, read = decision_records.held_by_answer(record, state), dict(record, decisionId=did)
-                    if reason and actor not in (opinions.goods(opinions.reading(read, state)) if reason == verdicts.CONFLICT
-                                                else opinions.good_since_unclear(read, state)):
+                    if reason and (actor not in (said := who_can_end.said(read, state, reason)) or ending.nobody_else(said)):
                         yield row("inspection", did, **fields, reason=reason,
-                                  reasonText=reason_message(reason, judged=record))
+                                  reasonText=ending.explained(reason_message(reason, judged=record), said))
                     continue
                 if d["verdict"] != "재검" and whole:
                     # J5: a settled pass that fewer than two people stand behind waits for a person's own decision;
-                    # not of one whose good already stands on it.
-                    if (decision_records.settled_check(record, state) in review_claims.UNCONFIRMED
-                            and actor not in decision_records.settled_goods(record, state)):
-                        yield row("inspection", did, **fields)
+                    # not of one whose good already stands on it, unless nobody else can give one.
+                    if decision_records.settled_check(record, state) in review_claims.UNCONFIRMED:
+                        said = decision_records.settled_goods(record, state)
+                        if actor not in said:
+                            yield row("inspection", did, **fields)
+                        elif ending.nobody_else(said):
+                            yield row("inspection", did, **fields, reason=pass_stops.SECOND_PERSON,
+                                      reasonText=ending.explained(reason_message(pass_stops.SECOND_PERSON), said))
                     if decision_records.settled_check(record, state) is not None:
                         continue
                 if d["verdict"] == "재검":
@@ -711,8 +718,8 @@ def entries(project, state, request, *, photos=None, catalog=None, only_line=Fal
         for item in inspections():
             mine.pop((item.get("run"), item.get("photoId")), None)   # it is asked of them already, as its second person
             yield item
-        for did, fields, reason in mine.values():
-            yield row("inspection", did, **fields, reason=reason, reasonText=reason_message(reason) if reason == verdicts.DELETED_REJECT
+        for did, fields, reason, unended in mine.values():
+            yield row("inspection", did, **fields, reason=reason, reasonText=unended or reason_message(reason) if reason == verdicts.DELETED_REJECT
                       else pass_stops.shown(reason)["message"])
         if held is not None:
             yield from model_passes()

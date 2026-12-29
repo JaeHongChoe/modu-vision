@@ -57,11 +57,31 @@ if [[ $mode == upgrade || $mode == return ]]; then
     fi
 fi
 
+# The server can write in the data folder: no name of this tool there is followed as a link (the function of deploy/data-names).
+refuse_foreign() {  # data folder, names below it: every folder on the way is a folder, the last one a file or a folder
+    local data=${1%/} name path part why parts; shift
+    for name; do
+        path=$data why=
+        IFS=/ read -ra parts <<< "$name"
+        for part in "${parts[@]}"; do
+            path+=/$part
+            if [[ -L $path ]]; then why="바로 가기라서"
+            elif [[ -e $path && $path != "$data/$name" && ! -d $path ]]; then why="폴더가 아니라서"
+            elif [[ -e $path && ! -f $path && ! -d $path ]]; then why="일반 파일이 아니라서"; fi
+            if [[ -n $why ]]; then
+                echo "데이터 폴더 안의 항목이 $why 중단했습니다: $path" >&2
+                echo "  가리키는 곳이나 만든 사람을 확인하고 그 항목을 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
+                return 1
+            fi
+        done
+    done
+}
+refuse_foreign "$data" backups/upgrade.lock backups/upgrades/records .before-upgrade/return.json
 mkdir -p "$data/backups"
 stage=$(mktemp -d)  # not in the data folder: the service can write there, and tools run from here
 tools="$stage/tools"
 mkdir "$tools"
-tool_files=(site_time.py service_environment.py kept_line_photos.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
+tool_files=(site_time.py service_environment.py kept_line_photos.py data_names.py upgrade_comparison.py upgrade_changes.py restore_notices.py upgrade_return.py)
 kept="$data/.before-upgrade"
 way="$checkout/.team-previous"  # the tools of a return: the server cannot write there
 
@@ -124,7 +144,7 @@ if [[ $mode == approve ]]; then
     exit
 fi
 
-exec 9>"$data/backups/upgrade.lock"
+exec 9<>"$data/backups/upgrade.lock"
 if ! flock -n 9; then
     rm -rf -- "$stage"
     echo "Another team upgrade is in progress." >&2
@@ -133,12 +153,11 @@ fi
 
 lost_records() {  # writes the list, prints it, and leaves the digest in $digest
     local text list
-    mkdir -p "$data/backups/upgrades/records"
     list="$data/backups/upgrades/records/$(date -u +%Y%m%dT%H%M%SZ).json"
     text=$(tool upgrade_return.py losses "$data" --list "$list") || return 1
     digest=$(sed -n 's/^digest //p' <<< "$text")
     sed '/^digest /d' <<< "$text"
-    if [[ -n $digest ]]; then echo "전체 목록: $list"; else rm -f -- "$list"; fi
+    if [[ -n $digest ]]; then echo "전체 목록: $list"; fi
 }
 
 # What the last line of every end after the stop says: which version runs, and what the line does when none does.
@@ -155,7 +174,7 @@ run_next() {  # the new version again, after a return that exchanged nothing
         now_runs="새 버전의 시작을 요청했습니다: $next"
     fi
 }
-nothing_exchanged() { grep -Eqs '"phase": "(starting|opened)"' "$kept/return.json"; }  # and the new version may start
+nothing_exchanged() { [[ -f $kept/return.json ]] && grep -Eqs '"phase": "(starting|opened)"' "$kept/return.json"; }  # and the new version may start
 go_on_with() {  # a return that was cut short: the kept tool, since the one of the checkout may be of the previous release by now
     local with=$self
     if [[ -x $way/tools/upgrade ]]; then with=$way/tools/upgrade; fi

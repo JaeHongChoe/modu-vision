@@ -62,8 +62,8 @@ test.describe('검사: 기준·감사 기록·오래된 저장', () => {
     expect(await thumbs.count()).toBeGreaterThan(3);
     // 시작 화면의 검사 기록에도 출처와 시각이 있다
     await page
-      .getByRole('link', { name: '← 검사 목록' })
-      .or(page.getByRole('button', { name: '← 검사 목록' }))
+      .getByRole('link', { name: '검사 목록', exact: true })
+      .or(page.getByRole('button', { name: '검사 목록', exact: true }))
       .click();
     await expect(page.getByText(/서버 폴더 '2라인 입고'/).first()).toBeVisible();
   });

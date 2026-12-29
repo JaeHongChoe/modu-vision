@@ -231,7 +231,7 @@ export const reviewFlow = {
   doneBack: '검사 결과로 돌아가기',
   keys: (overlay: boolean) =>
     `← → 또는 [ ] 이전·다음 · F 불합격으로 확정 · P 합격으로 확정 (모델이 양품으로 본 사진은 한 번, 모델이 불량으로 봤거나 판정하지 못한 사진, 색 표시를 켰거나 일부만 보았거나 원본을 보지 못한 사진 등은 안내가 뜬 뒤 Enter로 한 번 더 확인) · 확정은 사진이 나온 지 0.4초 뒤부터, 키를 뗐다가 다시 누를 때만 받습니다 · Z 방금 확정 되돌리기${overlay ? ' · O 모델 표시 숨기기·복원' : ''} · Esc 닫기`,
-  machine: (word: string) => `기계 판정 ${word}`,
+  machine: (word: string) => `자동 판정 ${word}`,
   /** 처리하지 못한 사진(열 수 없거나 판정하지 못한 사진)을 사유와 함께 불합격으로 닫기 */
   closure: {
     label: '처리 불가 마감',
@@ -354,7 +354,7 @@ export const mistake = {
 /** 문자 읽기·사진 복원의 결과 첫 블록 */
 export const heroes = {
   reading: {
-    eyebrow: (name: string) => `결과 확인 · ${name}`,
+    eyebrow: (name: string) => `${name} · 결과 확인`,
     sentence: (crops: number, exact: number) =>
       `시험 영역 ${num(crops)}개 중 ${num(exact)}개를 한 글자도 틀리지 않고 읽었습니다`,
     sentenceNone: '이 리더가 얼마나 정확히 읽는지 잰 기록이 아직 없습니다',
@@ -368,7 +368,7 @@ export const heroes = {
     next: '틀리게 읽은 사진은 아래 전사에서 고쳐 확정하십시오. 확정한 전사는 추가 학습에 쓸 수 있습니다.',
   },
   restoration: {
-    eyebrow: (name: string) => `결과 확인 · ${name}`,
+    eyebrow: (name: string) => `${name} · 결과 확인`,
     /** 제목은 사람의 말로 먼저 쓴다. PSNR 값은 아래 수치 줄(factPsnr)에 보조로 둔다. 검사 정확도와는 다른 수치다. */
     better: (split: string) => `${split} 사진에서 복원 후 기준 사진과의 차이가 줄었습니다`,
     worse: (split: string) => `${split} 사진에서 복원 후 기준 사진과의 차이가 커졌습니다`,

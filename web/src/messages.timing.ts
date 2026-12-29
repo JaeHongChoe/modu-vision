@@ -84,7 +84,7 @@ export const timing = {
   loadFailed: '처리 시간 기록을 불러오지 못했습니다.',
   packageLead: '이 패키지를 만든 모델을 이 서버에서 잰 값입니다.',
   /** 학습 설정 화면의 모델 목록: 생성한 사진으로 잰 값 */
-  catalogue: (msPerPhoto: number, mb: string) => `참고 속도 ${msPerPhoto}ms/장 · 크기 ${mb}`,
+  catalogue: (msPerPhoto: number, mb: string) => `참고 속도 ${ms(msPerPhoto)}/장 · 크기 ${mb}`,
   /** 학습한 모델의 실제 처리 시간과 구분할 수 있도록 참고 속도 옆에 표시한다. */
   catalogueBasis: (inputSize: number, device: string, photo: [number, number]) =>
     `${device} · 생성 사진 ${ko(photo[0])}×${ko(photo[1])} · 입력 ${ko(inputSize)}픽셀`,

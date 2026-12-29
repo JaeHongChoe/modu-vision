@@ -52,7 +52,7 @@ import {
 import { synthesisEntry } from '../../domain/checks';
 import { synthesisSpec } from '../../domain/synthesis';
 import { synthetic as SY } from '../../messages.synthetic';
-import { training as M } from '../../messages';
+import { onePress, training as M } from '../../messages';
 import {
   SynthesisTraining,
   synthesisBody,
@@ -531,8 +531,14 @@ export function SettingsView({
               <div role="alert">
                 <WarningBox
                   tone="warn"
-                  title={M.refusedTitle}
-                  body={`${refusal.message} ${M.refusedNote}`}
+                  title={
+                    refusal.code === 'outcome_unknown' ? onePress.unknownTitle : M.refusedTitle
+                  }
+                  body={
+                    refusal.code === 'outcome_unknown'
+                      ? refusal.message
+                      : `${refusal.message} ${M.refusedNote}`
+                  }
                 />
               </div>
             )}

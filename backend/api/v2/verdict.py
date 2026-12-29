@@ -142,6 +142,18 @@ def validation_counts(rows, normal, threshold, defect_threshold=None, review_all
                 reviewGood=review_good, reviewDefect=review_defect)
 
 
+def called_good_counts(rows, normal, threshold, defect_threshold=None):
+    """What a model without a pass line says at its ordinary decision (``threshold``: the review threshold in force).
+
+    A line of 1 stands in for the missing one where a photo is judged, and nothing reaches it. Counted at that line no
+    good photo passes and no defect is missed, which says nothing about the model. Here every defect that it called good
+    is missed, however sure it was: sending the photo to a person is no finding of the defect."""
+    found = [row for row in rows if row[0] in normal or row[1] not in normal]
+    counts = validation_counts(found, normal, threshold, defect_threshold)
+    missed = len(rows) - len(found)
+    return dict(counts, total=len(rows), defects=counts["defects"] + missed, missed=missed)
+
+
 def validation_policy(rows, normal, override, review_share=None, *, own=True):
     """Choose the smallest stricter cutoff that sends observed false passes to review. ``own``: ``own_good_class``."""
     default = DEFAULT_REVIEW_THRESHOLD

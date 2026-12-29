@@ -42,13 +42,16 @@ def has_marks(photo, task):
     return bool(photo.get("label"))
 
 
-def exported(photo, task):
+def exported(photo, task, *, omit_names=False):
     """The part of a photo's export record that lets a later import read it back as it was."""
     from .access import LOCAL_OPERATOR_ID
 
     record = dict(sha256=photo.get("sha256"))
     if task in ("detection", "segmentation") and photo.get("reviewed") and not has_marks(photo, task):
         record["confirmedEmpty"] = True
+    if omit_names:
+        record["workerNamesOmitted"] = True
+        return record
     # The account of a single-user installation names nobody.
     if photo.get("reviewedBy") not in (None, LOCAL_OPERATOR_ID) and photo.get("reviewedAt"):
         record.update(reviewedBy=photo["reviewedBy"], reviewedAt=photo["reviewedAt"])
