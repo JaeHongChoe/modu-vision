@@ -239,3 +239,82 @@ def test_sequence(project, seed):
             db.execute("delete from mes.decisions where id=?", (row["decisionId"],))
         for days in (1, 7, 30):
             project.report(days)
+
+
+def test_removed_legacy_sorting_file(project):
+    project.write(dict(photo(), modelVerdict=None, verdict="재검", prediction="OK", reasons=["no_verdict"]))
+    folder = project.directory / "inspections" / "r"
+    folder.mkdir(parents=True)
+    path = folder / "run.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("create table run(spec text)")
+        db.execute("insert into run values(?)", (json.dumps(dict(mode="sorting")),))
+        db.commit()
+    assert project.report(1)["sortingCount"] == 1
+    path.unlink()
+    assert project.report(1)["sortingCount"] == 0
+
+
+@pytest.mark.parametrize("setting,value", [("normalLabel", "other"), ("passRuleRevision", 42)])
+def test_changed_rule_does_not_rejudge_the_original_prediction(project, setting, value):
+    project.write(photo())
+    before = project.report(1)
+    project.state[setting] = value
+    assert project.report(1) == before
+    project.write(dict(photo(), verdict="재검", modelVerdict="REVIEW", **{setting: value}))
+    assert project.report(1) != before
+
+
+def test_only_dirty_record_needs_a_body(project, monkeypatch):
+    for n in range(1, 10):
+        project.write(photo(n))
+    project.write(dict(photo(3), verdict="재검"), outside=True)
+    seen = []
+    original = drift.day_rows
+
+    def track(*args, **kwargs):
+        seen.append(kwargs.get("identifier"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(drift, "day_rows", track)
+    assert project.report(30)["volume"] == 9
+    assert seen == ["r-3"]
+    assert drift_days.fill(project.db)
+    project.report(30)
+    assert seen == ["r-3"]
+
+
+def test_queue_reads_without_a_write_lock_and_retries_a_changed_day(project, monkeypatch):
+    directory = project.directory
+    directory.mkdir()
+    (directory.parent / "project.json").write_text(json.dumps(project.project))
+    monkeypatch.setattr(drift_watch, "tick", lambda *_: None)
+
+    def add(n):
+        with ledger.connection(directory) as db:
+            db.execute("pragma busy_timeout=0")
+            db.execute("begin immediate")
+            if n == 1:
+                db.execute("insert into mes.mail_route(id,recipients) values(1,'[]')")
+            ledger.save(db, dict(photo(n), verdict="재검", modelVerdict="REVIEW"))
+
+    add(1)
+    read = drift_days.Days.read
+
+    def concurrent(self, *args):
+        result = read(self, *args)
+        add(2)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(drift_days.Days, "read", concurrent)
+        drift.queue_alerts(directory)
+    with ledger.connection(directory) as db:
+        assert db.execute("select count(*) from mes.drift_dirty").fetchone() == (1,)
+        assert not db.execute("select 1 from mes.drift_sent").fetchone()
+    drift.queue_alerts(directory)
+    with ledger.connection(directory) as db:
+        body, = db.execute("select body from mes.mail_outbox").fetchone()
+        notice = json.loads(body)
+        assert notice["day"] == NOW.date().isoformat() and notice["metric"] == "reviewRate" and notice["value"] == 1
+        assert [row["decisionId"] for row in notice["evidence"]] == ["r-1", "r-2"]

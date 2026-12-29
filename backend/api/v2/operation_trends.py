@@ -643,7 +643,10 @@ def prepare(db, budget=None, *, directory=None):
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                     item = None
                 _reconcile(db, identifier, item)
-            last = rows[-1][0] if rows else last
+            if rows:
+                from . import drift_days
+                drift_days.during_trend_fill(db, last, rows[-1][0])
+                last = rows[-1][0]
             finished = len(rows) < size
             if finished:
                 break

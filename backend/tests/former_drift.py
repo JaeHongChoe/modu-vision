@@ -4,8 +4,9 @@ from datetime import timedelta
 import json
 from statistics import fmean, median
 
+from backend.api.v2 import field_evidence
 from backend.api.v2.drift import (
-    FEATURES, decision_records, evidence, field_evidence, logger, midnight_utc, record_recovery,
+    FEATURES, decision_records, evidence, logger, midnight_utc, record_recovery,
     stored_values, verdicts,
 )
 

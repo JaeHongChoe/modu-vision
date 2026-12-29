@@ -19,12 +19,12 @@ from datetime import timedelta
 import json
 from statistics import fmean, median
 
-from . import decision_records, field_evidence, held_now, record_recovery, stored_values, verdicts, waiting_records
+from . import decision_records, field_evidence, held_now, record_recovery, review_claims, stored_values, verdicts, waiting_records
 from .operation_time import midnight_utc
 
 REVISION = 1
-SORTING, SORTED, REVIEWED, DIFFERENT, PASS, MISS, SAVED, REVIEW, UNKNOWN, AUTOMATIC, ALONE, CANDIDATE = (
-    1 << i for i in range(12))
+SORTING, SORTED, REVIEWED, DIFFERENT, PASS, MISS, SAVED, REVIEW, UNKNOWN, AUTOMATIC, ALONE, CANDIDATE, PERSON = (
+    1 << i for i in range(13))
 LIVE = -1
 
 
@@ -115,19 +115,19 @@ def _derive(identifier, at, body, model):
         return skip
     try:
         row = stored_values.record(json.loads(body))
-        run = None
+        run, person = None, False
         if row.get("source") in ("run", "watch"):
-            if row.get("humanVerdict"):
-                return live
+            person = bool(row.get("humanVerdict"))
             if not row.get("sorting") and "humanVerdict" in row and "modelVerdict" in row:
                 run = row.get("runId") or row["decisionId"].rsplit("-", 1)[0]
         if not drift._shown(row, None, {}, {}, None):
-            return skip
+            return live
         if not isinstance(row.get("time"), str) or not row["time"].strip():
             return skip
         basis = (waiting_records.arrival(row.get("modelId"), isinstance(row.get("passBasis"), dict), row.get("intake"))
                  if held_now._models_own(row) else None)
-        values = (identifier, at, model, *fact(row), row["time"][:10], basis, run)
+        bits, *fields = fact(row)
+        values = (identifier, at, model, bits | PERSON if person else bits, *fields, row["time"][:10], basis, run)
         for value in values:
             if isinstance(value, str):
                 value.encode()
@@ -143,6 +143,16 @@ def record(db, identifier):
     source = db.execute(f"select {SOURCE} from mes.decisions where id=?", (identifier,)).fetchone()
     if source:
         db.execute(WRITE, _derive(*source))
+
+
+def during_trend_fill(db, lower, upper):
+    """An older writer inserted rows into an already indexed ledger. If the
+    trend fill visits them anyway, do the dirty work in that same turn."""
+    if db.execute("select 1 from mes.drift_facts where flags is null limit 1").fetchone():
+        rows = db.execute(f"""select {SOURCE} from mes.decisions where rowid>? and rowid<=?
+                              and exists(select 1 from mes.drift_facts f where f.id=decisions.id and f.flags is null)""",
+                          (lower, upper)).fetchall()
+        db.executemany(WRITE, (_derive(*row) for row in rows))
 
 
 def fill(db):
@@ -162,16 +172,22 @@ def fill(db):
         where = "" if last is None else "where rowid>?"
         rows = db.execute(f"select {SOURCE},rowid from mes.decisions {where} order by rowid limit ?",
                           (size,) if last is None else (last, size)).fetchall()
-    values = [_derive(*row[:4]) for row in rows if row[0] is not None]
+    values = [_derive(*row[:4]) if row[0] is not None else None for row in rows]
     db.execute("begin immediate")
     if db.execute("pragma mes.data_version").fetchone() != version:
         db.rollback()
         return False
-    db.executemany(WRITE, values)
+    written = 0
+    for step in trends._steps():
+        batch = values[written:written+step]
+        db.executemany(WRITE, (value for value in batch if value is not None))
+        written += len(batch)
+        if written == len(rows):
+            break
     if not done:
-        done = len(rows) < size
+        done = written == len(rows) < size
         db.execute("update mes.drift_fill set last=?,done=? where revision=?",
-                   (rows[-1][-1] if rows else last, done, REVISION))
+                   (rows[written-1][-1] if written else last, done, REVISION))
     db.commit()
     return done and not db.execute(dirty + " limit 1").fetchone()
 
@@ -231,6 +247,10 @@ class Days:
         self.db, self.directory, self.model, self.state = db, directory, model, state
         self.held, self.zone, self.baseline, self.limits = held, zone, baseline, limits
         self.checks = held.settings(state)
+        # What an inspection decision says on its own is enough only while no
+        # person is asked and no answer or hold from elsewhere can speak about it.
+        self.ask_people = (review_claims.checking(self.checks) or "reviewResults" in self.checks
+                           or bool(self.checks.get(review_claims.HELD_PASSES)))
         self.modes, self.closed = {}, {}
         self.ready = (db.execute("select 1 from mes.sqlite_master where name='drift_fill'").fetchone()
                       and db.execute("select done from mes.drift_fill where revision=?", (REVISION,)).fetchone() == (1,)
@@ -262,12 +282,15 @@ class Days:
         lower, upper = (decision_records._ledger_bound(midnight_utc(d, self.zone))
                         for d in (day, day + timedelta(days=1)))
         facts, found = [], not utc
-        for row in self.db.execute("""select flags,verdict,score,brightness,sharpness,pixels,witness,digest,url,utc,basis,run,id
+        for row in self.db.execute("""select flags,verdict,score,brightness,sharpness,pixels,witness,digest,url,
+                                      case when ? then utc end,basis,run,
+                                      case when flags is null or flags=-1 or run is not null or flags & ? then id end
                                       from mes.drift_facts where at>=? and at<? and (model=? or model is null)
-                                      order by at,id""", (lower, upper, self.model)):
+                                      order by at,id""", (bool(utc), PERSON, lower, upper, self.model)):
             bits, verdict = row[:2]
             stamp, basis, run, identifier = row[9:]
-            if bits is None or bits == LIVE or run and self._sorting(run):
+            if (bits is None or bits == LIVE or self.ask_people and bits & PERSON
+                    or run and self._sorting(run)):
                 current = drift._dated(drift.day_rows(self.db, day, self.model, self.directory, self.modes,
                                                        self.zone, self.checks, self.held, identifier=identifier))
                 if not current:
