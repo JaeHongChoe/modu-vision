@@ -57,7 +57,7 @@ export function EnhancementTrain({ project, embedded }: { project: Project; embe
   );
 
   const recipe = useEnhancementRecipe(project.id, inspection && tab === 'recipe');
-  const setRecipe = useSetEnhancementRecipe(project.id);
+  const setRecipe = useSetEnhancementRecipe(project.id, recipe.data ?? null);
   const manage = live.access?.actions.includes('manage') ?? true;
 
   // 쌍을 고르는 목록은 이름순(장면02 다음 장면10)으로 둔다. 서버 순서는 넣은 순서와 다를 수 있다.

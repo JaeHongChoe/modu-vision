@@ -1,0 +1,70 @@
+/* 지금 크기에서 가장 작은 불량이 보이는지 (screens/inspection/ReviewSight.tsx). 사진의 도구 막대 안의 한 줄이고, 자리가
+   모자라면 글을 줄여 막대의 줄 수를 지킨다: 줄이 늘면 보던 사진이 내려앉는다. */
+.zs-toolbar .sight-note {
+  flex: 4 1 15em;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-1) var(--s-2);
+  color: var(--review);
+  white-space: nowrap;
+}
+.zs-toolbar .sight-note > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.zs-toolbar .sight-note > :not(span) {
+  flex: none;
+}
+.zs-toolbar[data-tight] .sight-note > a {
+  display: none;
+}
+.zs-toolbar .btn.sight-mark {
+  color: var(--review);
+  font-weight: 600;
+}
+#smallest-defect {
+  scroll-margin-top: calc(var(--header-h) + var(--s-4));
+}
+.smallest-defect .input {
+  width: 8em;
+}
+
+/* 지도 설명은 켜고 끄는 칸 바로 아래에 둔다. */
+.review-info .heatmap-controls > .muted {
+  flex-basis: 100%;
+}
+.review-info .heatmap-controls .range-field {
+  order: 1;
+}
+
+/* 원본 조각은 단계에 따라 10까지 쓴다. 테두리는 그 위에 그린다. */
+.review-image .zs-overlay {
+  z-index: 11;
+}
+
+/* 긴 합격 안내가 떠도 단추와 사유가 함께 보이도록 영역 목록의 자리를 줄인다. */
+.review .review-side:has(> .review-decide:not(.review-check) .decide-armed) > .carry-panel {
+  max-height: 26%;
+}
+.zs-paint {
+  pointer-events: none;
+}
+/* 영역 확인의 줄과 같은 번호 */
+.zs-region-no {
+  position: absolute;
+  transform: translateY(-100%);
+  padding: 0 var(--s-1);
+  background: var(--stage);
+  color: var(--stage-text);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 1.4;
+  pointer-events: none;
+}
+.zs-region-no[data-highlighted] {
+  background: var(--mark-blue);
+}

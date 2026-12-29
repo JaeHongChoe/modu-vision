@@ -1,0 +1,475 @@
+"""Which stored passes of inspected photos are a re-check now because of something outside their own inspection.
+
+``pass_stops.Stops`` says it of one photo, wherever that photo is shown. A sum, a filter and a work list cannot ask it of every
+photo of a project, so they ask here, of the ledger alone, and ALL OF THEM HERE: the summary of an inspection and its filter,
+the overview, 오늘, the work list, the search and the trends. The four conditions, in the order in which ``CONDITIONS`` names them:
+
+- a reject that nobody can link to its photo (``mes.unlinked_words``): it holds every pass of the project;
+- the watch over changes (``pass_stops._change_watch``): it holds the passes the model gave, by what their photos' arrival
+  kept (``drift_watch.intake``). A record that kept nothing of it is no pass;
+- what people say of the same picture elsewhere (``carried.standing``): a reject, a dispute, a reject in an inspection that was
+  deleted. It holds the model's passes and a person's own, also one given after that reject;
+- this release (``release_gate.automatic_pass``): while it opens no automatic pass, every pass that an earlier one gave by the
+  model alone waits for a person (docs/rebuild/design-release-locks-2026-12-23.md, 3.3).
+
+The other stops of a model's pass (another operating model, a changed criterion, region or good label, other files) end the
+passes of a whole period at once and are no work for a person: such a photo is in no list, and its own page says who can pass it.
+
+The passes the model gave are named by ``trend_waiting`` (``PASSED``). While that table is being filled after an update they are
+counted as before; the photos themselves say re-check all the same."""
+from collections import Counter, defaultdict
+from contextlib import nullcontext
+from functools import cached_property
+import json
+import os
+import time
+from typing import NamedTuple
+
+from backend import release_gate
+from . import carried, decision_reasons, decision_records, inspection, opinions, pass_stops, record_recovery, review_claims, store, verdicts, waiting_records
+
+MODEL = f"w.kind={waiting_records.PASSED} and w.id not in (select id from mes.trend_lookup where dirty=1)"
+
+
+UNINDEXED = 2000   # so many records that were written past the index are read by one question
+
+
+class Hold(NamedTuple):
+    reason: str
+    # Who can end it. None: whoever may decide the photo, because the model gave the pass.
+    people: frozenset | None = None
+
+
+class Held:
+    """The answer at one moment. ``persons`` and ``rejected``: ``{record: Hold}`` of the passes people gave, and of the model's
+    passes on a picture somebody rejected. The model's passes that are held together are asked for (``model``)."""
+
+    def __init__(self, project=None, state=None, db=None):
+        self.project, self.persons, self.rejected = project, {}, {}
+        self.watch, self.closed, self.unlinked, self.exempt, self.ready = None, {}, False, "", False
+        self.release = None   # the reason of this release, which holds what nothing else does
+        if db is None or not db.execute("select 1 from mes.sqlite_master where name='photo_decisions'").fetchone():
+            return
+        state = state or {}
+        self.ready = waiting_records.ready(db)
+        self.deleted = inspection.deleted_run_ids(state)
+        if db.execute("select 1 from mes.sqlite_master where name='unlinked_words'").fetchone():
+            photos = {f"{run}-{pid}" for run, pid in pass_stops.unlinked_holds(db, self.deleted)}
+            self.unlinked = bool(photos)
+            self.exempt = photos.pop() if len(photos) == 1 else ""   # it says nothing against itself
+        self.watch = _Watch(project, state)
+        self.release = None if release_gate.automatic_pass() else release_gate.AUTOMATIC_PASS_CODE
+        if self.ready:
+            self.closed = self.watch.keys(db)
+        self._by_picture(db, state)
+        if self.unlinked:
+            self.persons.update((identifier, Hold(record_recovery.UNLINKED, frozenset())) for identifier, in db.execute(
+                """select p.run||'-'||p.pid from mes.photo_decisions p join mes.trend_facts f on f.id=p.run||'-'||p.pid
+                   where p.decision='OK' and p.trial=0 and p.sorting=0 and f.final='P' and f.human='OK'""")
+                if identifier != self.exempt and identifier.rpartition("-")[0] not in self.deleted)
+
+    def _by_picture(self, db, state):
+        """The passes whose picture somebody spoke about elsewhere: few, and each is asked as its own page asks."""
+        weighs = review_claims.checking(state) or bool(state.get("reviewResults"))
+        said = """select pixels from mes.line_words where word is not null
+                  union select pixels from mes.photo_decisions p where sorting=0 and pixels is not null and (decision='NG'
+                    or exists(select 1 from mes.photo_disputes d where d.run=p.run and d.pid=p.pid))"""
+        if db.execute("select 1 from mes.sqlite_master where name='deleted_words'").fetchone():
+            said += " union select pixels from mes.deleted_words where opinion='NG'"
+        # A pass that waits for its second person, or that one of them answered about, weighs as well.
+        twice = " union select pixels from mes.photo_decisions where sorting=0 and pixels is not null group by pixels having count(*)>1"
+        every = " union select pixels from mes.photo_decisions where sorting=0 and pixels is not null"
+        known, people, words = {}, {}, {}
+
+        def against(pixels, photo, person):
+            """The reason and the word that stand against passing this picture, or None (``pass_stops._rejected``)."""
+            word = carried.standing(db, pixels, None, trial=False, sorting=False, exclude=photo, state=None if person else state,
+                                    catalogue=state, deleted=self.deleted, known=known)
+            return (word.get("reason") or verdicts.CONFLICT, word) if verdicts.against_pass(word) else None
+
+        def spoken(identifier):
+            if identifier not in people:
+                people[identifier] = _spoken(db, identifier, state)
+            return people[identifier]
+
+        for run, pid, pixels in db.execute(
+                f"""select p.run,p.pid,p.pixels from ({said + (twice if weighs else "")}) s cross join mes.photo_decisions p on p.pixels=s.pixels
+                    where p.decision='OK' and p.trial=0 and p.sorting=0""").fetchall():
+            if run in self.deleted or (found := against(pixels, (run, pid), True)) is None:
+                continue
+            identifier, (reason, word) = f"{run}-{pid}", found
+            own = spoken(identifier)
+            if own is None:
+                continue   # no pass any more: it was sent back when the reject came
+            if reason == verdicts.DELETED_REJECT:
+                able = frozenset(carried.rejecters(db, pixels, self.deleted, state))
+            else:
+                row = word["row"] or {}
+                there = spoken(row.get("line") or f"{row.get('run')}-{row.get('pid')}") or {}
+                able = frozenset(name for name, opinion in {**there, **own}.items() if name)
+            self.persons[identifier] = Hold(reason, able)
+        if not self.ready:
+            return
+        # The model's passes: the answer is the same for every photo of a picture, none of which a person has decided.
+        for pixels, identifier in db.execute(
+                f"""select s.pixels,w.id from ({said + (every if weighs else "")}) s cross join mes.trend_waiting w
+                    on w.digest=substr(s.pixels,1,{waiting_records.PICTURE}) where {MODEL}""").fetchall():
+            run, _, pid = identifier.rpartition("-")
+            if run in self.deleted:
+                continue
+            if pixels not in words:
+                words[pixels] = against(pixels, (run, int(pid)), False)
+            if words[pixels]:
+                self.rejected[identifier] = Hold(words[pixels][0])
+        # A record that was written past the index says it itself, until the background has read it again.
+        for identifier, body in db.execute("""select d.id,d.body from mes.trend_lookup l cross join mes.decisions d on d.id=l.id
+                                              where l.dirty=1 limit ?""", (UNINDEXED,)).fetchall():
+            row, (run, _, pid) = record_recovery.readable(body), identifier.rpartition("-")
+            if row is None or row.get("trial") or run in self.deleted or not pid.isdecimal() or not _models_own(row):
+                continue
+            reason = self._outside(identifier, *_arrival(row)) or row.get("pixels") and (
+                against(row["pixels"], (run, int(pid)), False) or [None])[0] or self.release
+            if reason:
+                self.rejected[identifier] = Hold(reason)
+
+    def model(self, where="1", args=(), *, few=False):
+        """``(query, arguments)`` for the model's passes that are held together: ``id`` and ``reason``. ``where``: about ``w``, the
+        rows of ``trend_waiting``. ``few``: it names few of them, so they are found by their identifiers."""
+        if not self.together:
+            return "select null as id,null as reason where 0", ()
+        column = "+w.basis" if few or self.unlinked else "w.basis"
+        whose, said = f"{column} in ({','.join('?' * len(self.closed))})", list(self.closed)
+        last = f"'{self.release}'" if self.release else "null"
+        reason = f"case w.basis{' when ? then ?' * len(self.closed)} else {last} end" if self.closed else last
+        named = [value for pair in self.closed.items() for value in pair]
+        if self.release:
+            whose, said = "1", []
+        if self.unlinked:   # it holds every pass but the one it may be about
+            if not self.release:
+                whose, said = f"(w.id is not ? or {whose})", [self.exempt, *said]
+            reason, named = f"case when w.id is not ? then '{record_recovery.UNLINKED}' else {reason} end", [self.exempt, *named]
+        return f"select w.id,{reason} as reason from mes.trend_waiting w where {MODEL} and {whose} and {where}", (*named, *said, *args)
+
+    def table(self, db):
+        """All the passes of the model that are held, in ``temp.held_models`` of this connection, for a query over many records."""
+        db.execute("drop table if exists temp.held_models")
+        db.execute("create temp table held_models(id text primary key) without rowid")
+        query, args = self.model()
+        db.execute(f"insert or ignore into temp.held_models select id from ({query})", args)
+        db.executemany("insert or ignore into temp.held_models values(?)", ((identifier,) for identifier in self.rejected))
+
+    @property
+    def together(self):
+        """Is there a hold over many of the model's passes at once?"""
+        return self.ready and bool(self.unlinked or self.closed or self.release)
+
+    def photo(self, identifier, model, known, intake):
+        """The reason for this pass of the model, whose record is at hand (``known``: it keeps what it was judged by). None:
+        nothing here holds it."""
+        rejected = self.rejected[identifier].reason if identifier in self.rejected else None
+        return self._outside(identifier, model, known, intake) or rejected or self.release
+
+    def _outside(self, identifier, model, known, intake):
+        if self.unlinked and identifier != self.exempt:
+            return record_recovery.UNLINKED
+        return self.watch.reason(model, known, intake) if self.watch else None
+
+    def first(self, identifier, reason):
+        """``reason``: of the passes that are held together. What was said of the picture goes before that of the release."""
+        return self.rejected[identifier].reason if reason == self.release and identifier in self.rejected else reason
+
+    def record(self, row):
+        """``photo`` for a stored record that says pass: only a pass the model gave alone is asked about."""
+        return None if not _models_own(row) else self.photo(row.get("decisionId"), *_arrival(row))
+
+    def of(self, run, *, ledger=None):
+        """``{photo: Hold}`` of one inspection."""
+        found = dict(self._runs.get(run, {}))
+        if self.together:
+            query, args = self.model("w.id>=? and w.id<?", record_recovery.keys(run), few=True)
+            with opened(self.project, ledger) as db:
+                found.update((int(identifier.rpartition("-")[2]), Hold(self.first(identifier, reason))) for identifier, reason in db.execute(query, args))
+        return found
+
+    def number(self, run, db):
+        """How many passes of this inspection are held, without naming them."""
+        named = self._runs.get(run, {})
+        query, args = self.model("w.id>=? and w.id<? and w.id not in (select value from json_each(?))",
+                                 (*record_recovery.keys(run), json.dumps([f"{run}-{pid}" for pid in named])), few=True)
+        return len(named) + db.execute(f"select count(id) from ({query})", args).fetchone()[0]
+
+    def deleted_run(self, run, entry):
+        """The summary that was stored when an inspection was deleted (``entry``: of ``archivedInspections``). A deletion before
+        this release counted what the model alone had passed as passed; the records of the photos stay, so those are counted as
+        waiting here. A deletion under this release has done so itself and says it (``passesHeld``)."""
+        summary = entry["summary"]
+        passes = (summary.get("counts") or {}).get("OK")
+        if not (passes and self.release and self.ready) or entry.get("passesHeld") == self.release or summary.get("mode") == "sorting":
+            return summary
+        with opened(self.project) as db:
+            number = min(passes, self.number(run, db))
+        counts = {**summary["counts"], "OK": passes - number, "REVIEW": summary["counts"].get("REVIEW", 0) + number}
+        return dict(summary, counts={key: n for key, n in counts.items() if n}, reviewCount=summary["reviewCount"] + number)
+
+    @cached_property
+    def _runs(self):
+        found = defaultdict(dict)
+        for identifier, hold in (*self.rejected.items(), *self.persons.items()):
+            run, _, pid = identifier.rpartition("-")
+            found[run][int(pid)] = hold
+        return found
+
+    def settings(self, state):
+        """``state`` for a sum that asks ``decision_records.held_by_answer`` of the passes people gave."""
+        return store.copied(state, **{review_claims.HELD_PASSES: {key: hold.reason for key, hold in self.persons.items()}}) if self.persons else state
+
+
+def _arrival(row):
+    """Of a stored record, what the watch over changes is asked with (``Held.photo``)."""
+    return row.get("modelId"), isinstance(row.get("passBasis"), dict), row.get("intake")
+
+
+def _models_own(row):
+    """Of a record that is no trial: does the pass rest on the model alone (``waiting_records.MODELS_OWN``)?"""
+    return (row.get("verdict") in ("합격", "OK") and row.get("source") in ("run", "watch") and not row.get("sorting")
+            and all(row.get(key) is None for key in ("humanVerdict", "decisionSourceRun", "carriedDecision")))
+
+
+class _Watch:
+    """The watch over changes, asked once for all the passes whose photos came in alike (``waiting_records.arrival``)."""
+
+    def __init__(self, project, state):
+        # Without a connection of the caller: a record can be asked about after it is closed.
+        self.stops, self.said = pass_stops.Stops(project, state, None), {}
+
+    def reason(self, model, known, intake):
+        text = waiting_records.arrival(model, known, intake)
+        if text not in self.said:
+            model, intake = json.loads(text)
+            self.said[text] = self.stops._asked(pass_stops._change_watch, self.stops,
+                                                pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN, model, intake=intake))
+        return self.said[text]
+
+    def keys(self, db):
+        """``{basis: reason}`` of the rows of ``trend_waiting`` that it holds. One record says for all of a basis what was read
+        when its photo came in: the index leads from one basis to the next, whatever the number of the records."""
+        found = {}
+        for basis, example in _bases(db):
+            if reason := self.reason(*waiting_records.arrived(example)):
+                found[basis] = reason
+        return found
+
+
+def _bases(db):
+    """``(basis, what was read when the photo came in)`` of the model's passes, one example for all that came in alike."""
+    last = ""
+    while row := db.execute(f"""select basis from mes.trend_waiting where kind={waiting_records.PASSED} and basis>?
+                                order by basis limit 1""", (last,)).fetchone():
+        last, = row
+        example = db.execute(f"""select {waiting_records.ARRIVAL} from mes.trend_waiting w cross join mes.decisions d on d.id=w.id
+                                 where w.basis=? and {MODEL} limit 1""", (last,)).fetchone()
+        if example:
+            yield last, example[0]
+
+
+def bases(db, model):
+    """The ``basis`` of every row of ``trend_waiting`` that is a pass of this model."""
+    return [basis for basis, example in _bases(db) if waiting_records.arrived(example)[0] == model]
+
+
+def name_words(db, project, jid, items, blind, *, ledger=None):
+    """Say on each photo that a word about the same picture elsewhere holds which photo that word is on (``rejectElsewhere``).
+    ``items``: with their verdict of now. ``blind``: the person asking, when they decide without being told of a first opinion;
+    they learn nothing here while this photo or the other one waits for their own (``decision_records.hidden_review``), nor that
+    the decision of an earlier inspection waits (``decision_reasons.before_the_source``)."""
+    if blind:
+        decision_reasons.neutral_rows(items)
+    asked = [item for item in items if verdicts.CONFLICT in (item.get("returnedFor") if item.get("needsReview") else None,
+                                                             item.get("reasonCode"))]
+    if not asked:
+        return
+    from . import inspection_evidence
+
+    state = store.metadata(project)[0]
+    deleted, known, names = inspection.deleted_run_ids(state), {}, {}
+    with opened(project, ledger) as book:
+        def record(identifier):
+            row = book.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+            return record_recovery.readable(row[0]) if row else None
+
+        for item in asked:
+            own = record(f"{jid}-{item['id']}")
+            pixels = (inspection_evidence.read(db, item["id"]) or {}).get("pixels")
+            if own is None or not pixels:
+                continue
+            given = item.get("decision") or item.get("needsReview")   # a person's pass, also one that came back
+            row = carried.standing(book, pixels, None, trial=False, sorting=False, exclude=(jid, item["id"]), deleted=deleted,
+                                   state=None if given else state, catalogue=state, known=known)["row"]
+            there = row and (row.get("line") or row.get("run") and f"{row['run']}-{row['pid']}")
+            word = record(there) if there else None
+            if word is None or blind and (decision_records.hidden_review(own, state, blind)
+                                          or decision_records.hidden_review(word, state, blind)):
+                continue
+            run = None if row.get("line") else row["run"]
+            if run and run not in names:
+                names[run] = _run_name(project, run)
+            name = word.get("name")
+            item["rejectElsewhere"] = dict(
+                run=run, runDisplayName=names.get(run), photoId=row["pid"] if run else None, lineDecisionId=row.get("line"),
+                photoName=name if isinstance(name, str) else None, disputed=bool(row.get("disputed") or not row.get("reject")))
+
+
+def _run_name(project, run):
+    from . import display_names, stored_values
+
+    root = inspection.home(project) / run
+    try:
+        if root.is_symlink() or not store.run_file(root):
+            return None
+        with inspection.connection(root) as other:
+            spec = stored_values.run_spec(other)
+        return spec.get("displayName") or display_names.run_name(spec)
+    except Exception:   # the link is worth more than the name
+        return None
+
+
+TAIL = 200   # so many of them are read at a time
+
+
+def waiting_models(project, held, *, grouped=False, only=None, without=()):
+    """The model's passes that wait because of this, for the work list: ``(record, reason, number)``. ``grouped``: one of each
+    inspection, with the number of its photos that can be opened (``_photos``), for a list that shows sums; else every one, in
+    the order of the records and read in parts. While this release holds them all, the oldest come first: their parts may have
+    left long ago. ``only``: of these records. ``without``: not these. The ledger is let go of before a row is given."""
+    if not held.rejected and not held.together:
+        return
+    asked = held.rejected.keys() if only is None else only
+    with opened(project) as db:
+        query, args = held.model("w.id in (select value from json_each(?))", (json.dumps(list(asked)),), few=True)
+        among = dict(db.execute(query, args).fetchall())   # of these, the ones that are held together with all the others
+    if only is not None:
+        for identifier in only:
+            if identifier in among or identifier in held.rejected:
+                yield identifier, held.first(identifier, among.get(identifier) or held.rejected[identifier].reason), 1
+        return
+    alone = sorted(identifier for identifier in held.rejected if identifier not in among and identifier not in without)
+    if grouped:
+        runs, rejected = {}, defaultdict(list)
+        for identifier in among:
+            rejected[identifier.rpartition("-")[0]].append(identifier)
+        with opened(project) as db:
+            # From one inspection to the next: sorting all the rows by their inspection would take most of the time.
+            after = ""
+            while held.together and (found := db.execute(
+                    f"select id from mes.trend_waiting where kind={waiting_records.PASSED} and id>? order by id limit 1", (after,)).fetchone()):
+                run = found[0].rpartition("-")[0]
+                first, after = record_recovery.keys(run)
+                where, args = "w.id>=? and w.id<? and w.id not in (select value from json_each(?))", (first, after, json.dumps(list(without)))
+                query, given = held.model(where, args, few=True)
+                photo = f"cast(substr({{}},{len(first) + 1}) as integer)"
+                number, top = db.execute(f"select count(*),max({photo.format('id')}) from ({query})", given).fetchone()
+                if number and (folder := _photos(project, run, top)) and (folder.gone or top > folder.last):
+                    query, given = held.model(f"{where} and {photo.format('w.id')}<=? and {photo.format('w.id')} not in (select value from json_each(?))",
+                                              (*args, folder.last, json.dumps(sorted(folder.gone))), few=True)
+                    number, = db.execute(f"select count(*) from ({query})", given).fetchone()
+                if number:
+                    order = "w.at,w.id" if held.release else "w.id"
+                    # A picture somebody rejected elsewhere stands for the others: what was said of it is never covered.
+                    shown, reason = db.execute(f"{query} order by w.id in (select value from json_each(?)) desc,{order} limit 1",
+                                               (*given, json.dumps(rejected[run]))).fetchone()
+                    runs[run] = [shown, held.first(shown, reason), number]
+        tops = Counter()
+        for identifier in alone:
+            run, _, pid = identifier.rpartition("-")
+            tops[run] = max(tops[run], int(pid))
+        for identifier in alone:
+            run, _, pid = identifier.rpartition("-")
+            if not (folder := _photos(project, run, tops[run])) or int(pid) <= folder.last and int(pid) not in folder.gone:
+                runs.setdefault(run, [identifier, held.rejected[identifier].reason, 0])[2] += 1
+        found = [row for _, row in sorted(runs.items())]
+        if held.release:
+            with opened(project) as db:
+                times = dict(db.execute("select id,at from mes.trend_waiting where id in (select value from json_each(?))",
+                                        (json.dumps([identifier for identifier, *_ in found]),)))
+            found.sort(key=lambda row: times.get(row[0]) or "")
+        yield from map(tuple, found)
+        return
+    yield from ((identifier, held.rejected[identifier].reason, 1) for identifier in alone)
+    last, moment = "", ""
+    while held.together:
+        with opened(project) as db:
+            where, order = ("(w.at,w.id)>(?,?)", "w.at,w.id") if held.release else ("w.id>?", "w.id")
+            query, args = held.model(where, (moment, last) if held.release else (last,))
+            rows = db.execute(f"{query} order by {order} limit {TAIL}", args).fetchall()
+            if held.release and rows:
+                moment, = db.execute("select at from mes.trend_waiting where id=?", (rows[-1][0],)).fetchone()
+        yield from ((identifier, held.first(identifier, reason), 1) for identifier, reason in rows if identifier not in without)
+        if len(rows) < TAIL:
+            break
+        last = rows[-1][0]
+    if held.release and held.together:   # a record without a time has no place in that order
+        with opened(project) as db:
+            rows = db.execute(*held.model("w.at is null")).fetchall()
+        yield from ((identifier, held.first(identifier, reason), 1) for identifier, reason in rows if identifier not in without)
+
+
+class _Folder(NamedTuple):
+    state: tuple
+    asked: int         # the numbers up to this one were looked for
+    last: int          # the highest number of a photo that is there
+    gone: frozenset    # the lower numbers that are not
+
+
+_folders = {}   # folder of an inspection -> ``_Folder``
+KEPT, SETTLED = 4096, 2 * 10**9   # so many of them; so long (ns) after its last change the state of a folder names one content
+
+
+def _photos(project, run, top):
+    """Which photos of an inspection up to number ``top`` can be opened: those whose file is there. The folder is listed once for all of them, and
+    again when it changed. None: it cannot be read, which whoever asks says of the inspection itself."""
+    root = inspection.home(project) / run
+    try:
+        found = root.stat()
+        state = found.st_dev, found.st_ino, found.st_mtime_ns
+        if (kept := _folders.get(str(root))) and kept.state == state and kept.asked >= top:
+            return kept
+        there = {int(name) for name in os.listdir(root) if name.isascii() and name.isdecimal() and int(name) <= top}
+    except FileNotFoundError:
+        return _Folder((), top, 0, frozenset())
+    except OSError:
+        return None
+    last = max(there, default=0)
+    folder = _Folder(state, top, last, frozenset(range(1, last + 1)) - there if len(there) < last else frozenset())
+    if time.time_ns() - found.st_mtime_ns > SETTLED:
+        while len(_folders) >= KEPT:
+            _folders.pop(next(iter(_folders)), None)
+        _folders[str(root)] = folder
+    return folder
+
+
+def _spoken(db, identifier, state):
+    """``{person: what they say}`` of a record: whose good stands on it, and whose defect opinion counts. None: the record is
+    a person's pass no more, or cannot be read."""
+    row = db.execute("select body from mes.decisions where id=?", (identifier,)).fetchone()
+    record = record_recovery.readable(row[0]) if row else None
+    if record is None:
+        return None
+    if record.get("humanVerdict") == "OK" and record.get("verdict") != verdicts.LABEL["OK"]:
+        return None
+    try:
+        return {person: opinion for person, opinion, _ in carried._people(opinions.reading(dict(record, decisionId=identifier), state))}
+    except decision_records.ODD:
+        return {}
+
+
+def opened(project, ledger=None):
+    """``ledger``, or a connection of its own that waits for nobody who writes."""
+    return nullcontext(ledger) if ledger else decision_records.preview_connection(store.v2_dir(project))
+
+
+def read(project, state, *, ledger=None):
+    """``ledger``: a connection that has the decision ledger attached."""
+    if ledger is None and not (store.v2_dir(project) / decision_records.FILE).is_file():
+        return Held()
+    with opened(project, ledger) as db:
+        return Held(project, state, db)
