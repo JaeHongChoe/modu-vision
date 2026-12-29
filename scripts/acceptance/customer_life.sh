@@ -394,6 +394,8 @@ if [[ $THROUGH == 6 ]]; then exit; fi
 step="continue"
 api again
 backup continued
+step=after-backup
+api passes
 return_old
 if [[ $THROUGH == 8 ]]; then exit; fi
 restore 1

@@ -454,6 +454,11 @@ def verify_passes(copies=None):
     rows = get(run + "/photos")["items"]
     result(f"decision revisions={[r['decisionRevision'] for r in rows]} "
            f"effective={dict(Counter(r['decision'] or r['verdict'] for r in rows))}")
+    if step in ("compare", "continue", "after-backup"):
+        base = (root / "base").read_text()
+        issues = get(base + "/operations-status/pass-copies") or {}
+        result(f"operations unlisted={issues.get('unlisted', 0)} waiting={issues.get('waiting', 0)} "
+               f"unconfirmed={issues.get('unconfirmed', 0)} inPassFolder={issues.get('inPassFolder', 0)}")
     assert len(copies) == len(rows) == 6
     passes = 0
     for path, digest in copies.items():
@@ -465,8 +470,14 @@ def verify_passes(copies=None):
             passes += 1
             if row["needsReview"] or (row["decision"] or row["verdict"]) != "OK":
                 fail(f"copy {row['id']} in pass without a page pass")
+                if step in ("continue", "after-backup"):
+                    result("docs/manual/administrator.md:501 이전 버전이 복사한 위치를 기록하지 않았으면 "
+                           "업데이트할 때도, 그 뒤 판정이 바뀔 때도 옮기지 않으므로, 그 폴더는 복사한 때의 판정을 그대로 보여 줍니다.")
+                    if not issues.get("unlisted"):
+                        fail("operations page does not warn about the old pass folder")
     result(f"copies={len(rows)} passes={passes}")
-    assert passes
+    if step not in ("continue", "after-backup"):
+        assert passes
 
 
 def records(save):
@@ -529,6 +540,6 @@ if __name__ == "__main__":
         attempt(action, lambda: {
             "small": small, "check-small": check_small, "work": work, "again": lambda: work(True), "admin": admin, "login": lambda: result("administrator signed in"),
             "save": lambda: snapshot(args[0], True), "compare": lambda: snapshot(args[0], False),
-            "freeze": lambda: records(True), "records": lambda: records(False),
+            "passes": verify_passes, "freeze": lambda: records(True), "records": lambda: records(False),
             "hook": lambda: hook((root / "base").read_text()),
         }[action]())
