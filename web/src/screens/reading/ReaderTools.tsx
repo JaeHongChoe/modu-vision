@@ -147,21 +147,24 @@ function Tune({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.data?.state]);
   const error = start.error instanceof ApiError ? start.error : null;
-  const loading = catalogue.isPending || reader.isPending;
   const failed = catalogue.isError || reader.isError;
   const source = reader.data;
   const unsupported =
     source && (source.automatic || source.recognizer === 'server' || source.parent);
   const available = catalogue.data?.models.some((model) => model.trainable);
-  const problem = loading
-    ? M.train.engineChecking
-    : failed
-      ? M.train.engineUnknown
-      : unsupported
-        ? TU.unsupported
-        : available
-          ? ''
-          : TU.missing;
+  const problem = reader.isError
+    ? R.unknown
+    : reader.isPending
+      ? R.checking
+      : catalogue.isError
+        ? M.train.engineUnknown
+        : catalogue.isPending
+          ? M.train.engineChecking
+          : unsupported
+            ? TU.unsupported
+            : available
+              ? ''
+              : TU.missing;
   return (
     <Card pad className="stack" role="region" aria-labelledby="tune-title">
       <h2 id="tune-title" className="h3">

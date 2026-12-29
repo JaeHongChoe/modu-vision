@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from './context';
 import { useSiteApi } from './siteHooks';
@@ -126,12 +127,17 @@ export function useTranscriptActions(
   // 프로젝트 안에서 화면을 떠나도 로그인 세션의 조회 저장소에 남긴다.
   const mutationKey = ['transcriptEdit', owner, projectId, modelId, photoId];
   const busy = useIsMutating({ mutationKey }) > 0;
-  const { data: edit } = useQuery<Edit | null>({
+  useQuery<Edit | null>({
+    subscribed: false,
     queryKey: mutationKey,
     enabled: false,
     initialData: null,
     gcTime: Infinity,
   });
+  // 일반 조회 알림은 다음 작업까지 묶인다. 입력 칸은 키를 누른 그 순간의 값을 읽어야 한다.
+  const subscribe = useCallback((notify: () => void) => qc.getQueryCache().subscribe(notify), [qc]);
+  const currentEdit = () => qc.getQueryData<Edit | null>(mutationKey) ?? null;
+  const edit = useSyncExternalStore(subscribe, currentEdit, currentEdit);
   const setEdit = (next: Edit | null) => qc.setQueryData(mutationKey, next);
   const set = (t: Transcript) => {
     void qc.cancelQueries({ queryKey: key });

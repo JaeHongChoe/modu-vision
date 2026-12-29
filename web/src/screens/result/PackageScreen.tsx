@@ -419,7 +419,11 @@ export function Ready({
             {pkg.licence ? (
               <>
                 <p className="small muted">{M.licenceLead}</p>
-                <pre className="licence" tabIndex={0} aria-label={reading ? M.readingLicence : M.licenceTitle}>
+                <pre
+                  className="licence"
+                  tabIndex={0}
+                  aria-label={reading ? M.readingLicence : M.licenceTitle}
+                >
                   {pkg.licence}
                 </pre>
               </>

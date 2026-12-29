@@ -208,7 +208,8 @@ export function pairProblems(mode: PairMode, pairs: readonly PairDraft[]): strin
   const out: string[] = [];
   if (pairs.length > MAX_PAIRS) out.push(`쌍은 ${MAX_PAIRS}개까지 쓸 수 있습니다.`);
   const long = pairs.findIndex((p) => Array.from(sceneName(p.scene)).length > 128);
-  if (long >= 0) out.push(`${long + 1}번째 장면 이름이 너무 깁니다. 표에서 128자 이하로 고치십시오.`);
+  if (long >= 0)
+    out.push(`${long + 1}번째 장면 이름이 너무 깁니다. 표에서 128자 이하로 고치십시오.`);
   if (pairs.some((p) => !sceneName(p.scene))) out.push('장면 이름이 비어 있는 쌍이 있습니다.');
   if (mode === 'real') {
     if (pairs.some((p) => !p.lowPhotoId)) out.push('모든 쌍에 복원할 사진이 필요합니다.');
