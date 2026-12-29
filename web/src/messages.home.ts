@@ -1,5 +1,5 @@
 /**
- * 로그인 뒤 첫 화면(오늘)의 문구. 남은 재검 → 이어하기 → 새 검사 순서로 읽힌다.
+ * 로그인 뒤 첫 화면(오늘)의 문구. 확인 대기 → 이어하기 → 새 검사 순서로 읽힌다.
  * 검사 유형의 제목은 messages.ts의 `tasks`를 그대로 쓰고, 첫 화면 카드의 한 줄 설명만 여기에 둔다.
  */
 import type { TaskKind } from './api/types';
@@ -7,9 +7,23 @@ import { num } from './domain/num';
 
 export const home = {
   title: '오늘',
-  summaryFailed:
-    '오늘의 검사 현황을 불러오지 못했습니다. 이어하기에는 프로젝트의 진행 상태만 반영합니다.',
-  retrySummary: '오늘 요약 다시 불러오기',
+  summaryFailed: '오늘의 검사 현황을 불러오지 못했습니다.',
+  summaryUnreachable: '서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하십시오.',
+  summaryCaution:
+    '이어하기에는 프로젝트의 진행 상태만 반영합니다. 자동 합격 표시가 없으면 합격 허용으로 판단하지 마십시오.',
+  uncounted:
+    '두 사람 확인 설정이나 기록이 바뀌는 중이라 남은 확인 장수와 자동 합격 상태를 읽지 못했습니다. 자동으로 다시 확인합니다.',
+  heldLocations: (n: number) => `위치를 찾지 못한 불량 사진 ${num(n)}장`,
+  heldMinimum: (n: number, minimum: number) =>
+    `저장 평가의 불량 사진 ${num(n)}장 · 기준 ${num(minimum)}장 이상`,
+  passUnknown: '자동 합격 상태 미확인',
+  retrySummary: '다시 읽기',
+  readFailed: '오늘 화면의 일부 내용을 불러오지 못했습니다.',
+  recent: {
+    title: '최근 프로젝트 열기',
+    checking: '전체 목록과 다음 할 일을 확인하고 있습니다.',
+    ready: '아래에서 다음 할 일을 확인하십시오.',
+  },
   /** 서버가 샘플로 표시한 프로젝트의 꼬리표 */
   sampleTag: '샘플',
   sampleTagTitle: '샘플 사진으로 만든 연습용 프로젝트입니다. 지워도 실제 검사에는 영향이 없습니다.',
@@ -21,7 +35,7 @@ export const home = {
     runAt: (when: string) => `${when} 검사`,
     runUnknown: '시각 기록이 없는 검사',
     latestRun: (shortId: string, count: number, trial: boolean) =>
-      `재검이 남은 최근 ${trial ? '시험 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
+      `재검이 남은 최근 ${trial ? '비운영 검사' : '운영 검사'} ${num(count)}장부터 확인 (번호 ${shortId})`,
     openingRun: (shortId: string, count: number) =>
       `이 중 ${num(count)}장이 있는 검사부터 확인 (번호 ${shortId})`,
     otherRuns: (n: number) => `다른 검사 ${num(n)}건에도 재검이 남아 있습니다.`,
@@ -32,20 +46,24 @@ export const home = {
 
   resume: {
     title: '이어하기',
+    startInspection: '다음: 검사 시작',
+    retrainModel: '다음: 다시 학습',
+    lastResult: '최근 검사 결과 보기',
+    openProject: '프로젝트 열기',
     find: '프로젝트 찾기',
     projectName: '이름으로 찾기',
     keyword: '이름의 일부를 입력하십시오',
     matches: (count: number, total: number) => `전체 ${num(total)}개 중 ${num(count)}개`,
     noMatch: '일치하는 프로젝트가 없습니다. 다른 이름으로 검색하십시오.',
-    empty: '진행 중인 프로젝트가 없습니다. 아래에서 새 검사를 시작하십시오.',
+    empty: '진행 중인 프로젝트가 없습니다. 아래에서 새 프로젝트를 만드십시오.',
     failed: '프로젝트 목록을 불러오지 못했습니다.',
     stale: '프로젝트 목록을 갱신하지 못했습니다. 이름과 역할이 바뀌었을 수 있습니다.',
-    retry: '프로젝트 목록 다시 불러오기',
     showAll: (n: number) => `프로젝트 모두 보기 (${num(n)}개)`,
     showFewer: '프로젝트 목록 접기',
     /** 프로젝트가 지금 어디까지 왔는지에 따라 다음 할 일 */
     next: {
       view: '다음: 사진과 이름표 보기',
+      normal: '다음: 양품 이름표 확인',
       data: '다음: 사진과 이름표 정리',
       train: '다음: 학습 시작',
       training: '다음: 학습 진행 확인',
@@ -57,9 +75,10 @@ export const home = {
       label_photos: '다음: 이름표 정리',
       train_model: '다음: 학습 시작',
       start_inspection: '다음: 결과 확인 후 검사 시작',
+      review_model: '다음: 새 모델 결과 확인',
       retrain_model: '다음: 결과 확인 후 다시 학습',
       open_inspection: '다음: 최근 검사 결과 보기',
-      review_inspection: '다음: 남은 재검 확인',
+      review_inspection: '다음: 확인 대기 사진 확인',
     },
     openAria: (name: string, next: string) => `'${name}' 열기. ${next}`,
     manage: '더보기',
@@ -68,16 +87,17 @@ export const home = {
     allListed: '진행 중인 프로젝트는 모두 위 목록에 있습니다.',
   },
 
-  /** 담당자 첫 화면 맨 위: 프로젝트별 자동 합격 한 줄과 다음 행동 하나 */
+  /** 담당자의 자동 합격 목록 */
   pass: {
     title: '자동 합격',
+    holds: (n: number) => `자동 합격 보류 · 프로젝트 ${num(n)}개`,
     result: '근거 보기',
     resultAria: (name: string) => `'${name}' 자동 합격 근거 보기`,
   },
 
   create: {
-    title: '새 검사',
-    jump: '새 검사 만들기',
+    title: '새 프로젝트',
+    jump: '새 프로젝트',
     lead: '검사 유형을 고르면 바로 아래에서 이름을 정하고 시작합니다.',
     group: '검사 유형',
     more: '실험용 검사 유형',
@@ -131,7 +151,7 @@ export const home = {
     running: '샘플은 사진이 적어 이 서버에서 30초에서 몇 분 안에 끝납니다.',
     photos: '사진 먼저 보기',
     result:
-      '샘플 결과입니다. 내 사진으로 하려면 오늘 화면에서 새 검사를 시작하십시오. 샘플 프로젝트는 지워도 다시 만들 수 있습니다.',
+      '샘플 결과입니다. 내 사진으로 하려면 오늘 화면에서 새 프로젝트를 만드십시오. 샘플 프로젝트는 지워도 다시 만들 수 있습니다.',
     home: '오늘로',
   },
 } as const;

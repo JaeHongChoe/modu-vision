@@ -28,11 +28,22 @@ def distance(a, b):
     return costs[-1]
 
 
+def options(item):
+    """The line's own reading options for the policy version and the rule this crop belongs to."""
+    return runtime.reading_options(item.get("policyVersion"), item.get("rule") or {})
+
+
+def variants(crop, item):
+    """The enhanced pictures the line also reads for this crop."""
+    sparse = options(item)["sparse"]
+    return [runtime.enhance(crop, embossed, sparse=sparse) for embossed in (False, True)]
+
+
 def evaluate(items, session, alphabet, enhanced):
     stats = {}
     for item in items:
         crop = cv2.imread(str(item["path"]))
-        text, _ = runtime.read_crop(crop, session, alphabet, enhanced)
+        text, _ = runtime.read_crop(crop, session, alphabet, enhanced, **options(item))
         for key in {"all", item.get("style", "all")}:
             row = stats.setdefault(key, dict(crops=0, characters=0, edits=0, exact=0))
             row["crops"] += 1
@@ -86,11 +97,8 @@ def train(root, assets, enhanced, epochs):
     dataset = []
     for r in train_rows:
         crop = cv2.imread(str(r["path"]))
-        variants = [crop]
-        if enhanced:
-            variants.extend(runtime.enhance(crop, mode) for mode in (False, True))
         target = torch.tensor([remap[index[c]] for c in r["text"]])
-        for variant in variants:
+        for variant in [crop, *(variants(crop, r) if enhanced else ())]:
             f = torch.from_numpy(
                 features.run([matmul.input[0]], {"x": runtime.input_tensor(variant)})[
                     0

@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import { hasComparison } from '../../domain/training';
 import {
   sameInspectionChoice,
@@ -24,6 +25,9 @@ export function matchesResultModel(
   );
 }
 
+export const NamedModel = createContext<string | null>(null);
+export const useNamedModel = () => useContext(NamedModel);
+
 /** 결과 제목, 비교와 보고서에서 같은 모델을 고른다. 새 학습이 끝나도 운영 모델은 바뀌지 않는다. */
 export function useResultModel(project: Project, enabled = true) {
   const models = useModels(project.id, enabled);
@@ -33,7 +37,9 @@ export function useResultModel(project: Project, enabled = true) {
     ? (models.data.activeModelId ?? null)
     : (project.activeModelId ?? null);
   // 최신 모델을 명시적으로 비운 프로젝트에서는 목록의 검증 전용 후보를 대신 쓰지 않는다.
+  const pinned = useNamedModel();
   const usedId =
+    pinned ??
     activeId ??
     (project.latestModelId === undefined
       ? (items.find((m) => !m.validationOnly && !m.searchId)?.id ?? null)
@@ -41,5 +47,5 @@ export function useResultModel(project: Project, enabled = true) {
   const canCompare =
     (project.access?.actions.includes('operate') ?? true) && hasComparison(items, usedId);
   const choice = { modelId: usedId, trial: !activeId, revision: project.settingsRevision };
-  return { models, items, activeId, usedId, canCompare, choice };
+  return { models, items, activeId, usedId, canCompare, choice, pinned };
 }

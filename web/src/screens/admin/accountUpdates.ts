@@ -81,7 +81,10 @@ export function changeProblem(action: Action, username: string, error?: unknown)
   ) {
     return {
       ok: false,
-      text: error.code === 'sso_not_linked' ? U.alreadyDetached : accountError(error),
+      text:
+        U.target(username) +
+        ' ' +
+        (error.code === 'sso_not_linked' ? U.alreadyDetached : accountError(error)),
     };
   }
   const message = storage ? U.changeSpace : U.unknown;
