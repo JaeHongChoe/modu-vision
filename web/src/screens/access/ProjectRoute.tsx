@@ -7,7 +7,7 @@ import { TrainingTimeNote } from './TrainingTimeNote';
 import { region } from '../../messages.region';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { permission } from '../../messages.access';
-import { ResultReports } from '../result/ReportButton';
+import { ReportButton, ResultReports } from '../result/ReportButton';
 import { usePersonName } from '../TeamSession';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReviewAssignment } from './ReviewAssignment';
@@ -371,7 +371,7 @@ function StoredEvaluation({ project, data }: { project: Project; data: Results }
         holdReason={data.passEvidence?.reason}
       />
     );
-  if (data.anomaly) return <ReadOnlyAnomaly project={project} facts={data.anomaly} />;
+  if (data.anomaly) return <ReadOnlyAnomaly facts={data.anomaly} />;
   return (
     <>
       <TrainingTimeNote project={project} />

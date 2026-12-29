@@ -95,7 +95,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   // 결과 화면: 운영 모델이 없다고 말하고, 지정 단추(확인 창)와 이동 링크는 다른 이름이다
   await page.getByRole('button', { name: '결과 화면으로' }).click();
   const title = page.locator('.result-title');
-  const records = page.locator('details', { has: page.locator('.model-record') }).last();
+  const recordFold = page.locator('details', { has: page.locator('.model-record') }).last();
   await expect(title).toContainText('운영 모델 아님');
   await expect(main).toContainText(`종류 분류 · ${projectName}`);
   // 긴 사진의 양쪽 끝도 판독 대상이다. 축소한 전체와 100% 원본을 같은 위치에서 확인한다.
@@ -176,7 +176,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await expect(judged.getByRole('alert')).toContainText('8비트');
   await expect(judged).not.toContainText('흠집.tif');
   await expect(judged.getByRole('img')).toHaveCount(0);
-  await note.getByRole('button', { name: '운영 모델로 지정…' }).click();
+  await main.getByRole('button', { name: '운영 모델로 지정…' }).click();
 
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByRole('heading', { name: '운영 모델 지정' })).toBeVisible();
@@ -258,7 +258,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
     judged.getByRole('link', { name: '기록을 남기려면 폴더 검사를 시작하십시오.' }),
   ).toHaveAttribute('href', `/p/${id}/operate/inspect`);
   // 지정 이력: 표 한 줄에 누가·언제·무엇을·왜·경고가 남는다
-  await records.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  await recordFold.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
   await page.getByText('지정 이력 보기').click();
   const history = page.getByRole('table', { name: /운영 모델 지정 이력/ });
   const row = history.locator('tbody tr');
@@ -281,7 +281,7 @@ test('운영 모델: 지정하지 않으면 실시간 검사가 막히고, 경�
   await csv.click();
   expect((await downloading).suggestedFilename()).toMatch(/\.csv$/i);
   await expect(report).toContainText('CSV 파일 내려받기를 시작했습니다.');
-  await note.getByRole('button', { name: '검사 영향 확인' }).click();
+  await recordFold.getByRole('button', { name: '검사 영향 확인' }).click();
   await expect(
     page.getByText(/보정 전후의 불량 오분류와 과검출을 비교할 수 없습니다/),
   ).toBeVisible();

@@ -45,7 +45,6 @@ import {
   type ThresholdRange,
 } from '../../domain/anomaly';
 import { heldReason } from '../../domain/heldReason';
-import { TASKS } from '../../domain/tasks';
 import { formatUnix } from '../../domain/format';
 import { evidenceState, folderPassHeld } from '../../domain/passEvidence';
 import { anomaly as M, app, common, result as R } from '../../messages';
@@ -70,7 +69,6 @@ export function AnomalyReview({
   facts,
   partial = false,
 }: {
-  project: Project;
   facts: AnomalyResults;
   /** 저장된 평가의 일부를 읽지 못했다. 수치는 읽은 사진만 센 것이다. */
   partial?: boolean;
@@ -141,7 +139,6 @@ export function AnomalyReview({
       <StoredEvidenceNotice project={project} />
       <Fold summary={M.detailFold}>
         <AnomalySummary
-          project={project}
           facts={facts}
           threshold={fmt(facts.threshold)}
           partial={partial}
@@ -199,13 +196,12 @@ function useAnomalyScore(facts: AnomalyResults) {
   return { digits, fmt: (n: number) => formatScore(n, digits) };
 }
 
-export function ReadOnlyAnomaly({ project, facts }: { project: Project; facts: AnomalyResults }) {
+export function ReadOnlyAnomaly({ facts }: { facts: AnomalyResults }) {
   const { fmt } = useAnomalyScore(facts);
-  return <AnomalySummary project={project} facts={facts} threshold={fmt(facts.threshold)} />;
+  return <AnomalySummary facts={facts} threshold={fmt(facts.threshold)} />;
 }
 
 function AnomalySummary({
-  project,
   facts,
   threshold,
   partial = false,

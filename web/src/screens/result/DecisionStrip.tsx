@@ -28,8 +28,8 @@ const D = M.decision;
 export interface Missed {
   missed?: number | undefined;
   defects?: number | null | undefined;
-  /** 옛 검출·분할 결과만 위치 수(곳)를 센다 */
-  unit?: '장' | '곳';
+  /** 옛 검출·분할 결과만 위치 수(곳, 개)를 센다 */
+  unit?: '장' | '곳' | '개';
   /** 위치를 찾지 못한 불량 사진: 놓친 불량과 다른 수 */
   locations?: number | null | undefined;
 }
@@ -346,9 +346,9 @@ function MissBound({ project, use }: { project: Project; use: ModelUse }) {
   const sheets = Boolean(useApi().evaluationSheets);
   // 이전에 저장한 답에는 수가 없다: 그때는 서버의 문장을 그대로 쓴다.
   if (use.missUpper95 == null)
-    return use.bound ? <span className="use-bound">{use.bound}</span> : null;
+    return use.bound ? <span>{use.bound}</span> : null;
   return (
-    <span className="use-bound" data-testid="miss-bound">
+    <span data-testid="miss-bound">
       <b>{D.bound(use.missUpper95.toLocaleString('ko-KR'))}</b> ({D.boundBasis}){' '}
       {sheets && (
         <Link className="link" to={operatePath(project.id, 'model/evaluation')}>

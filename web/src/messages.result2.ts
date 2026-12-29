@@ -15,12 +15,13 @@ export const result2 = {
     missed: (
       defects: number | null | undefined,
       missed: number,
-      unit: '장' | '곳' = '장',
+      unit: '장' | '곳' | '개' = '장',
       called = false,
     ) => {
       const all = defects == null ? '불량' : `불량 ${n(defects)}${unit} 중`;
+      if (!missed && unit !== '장') return `불량 ${n(defects ?? 0)}${josa(unit, '을/를')} 모두 찾았습니다.`;
       if (!missed) return `${all} ${called ? '양품으로 본' : '놓친'} 사진이 없습니다.`;
-      return `${all} ${n(missed)}${unit}을 ${called ? '양품으로 보았습니다' : '놓쳤습니다'}.`;
+      return `${all} ${n(missed)}${josa(unit, '을/를')} ${called ? '양품으로 보았습니다' : '놓쳤습니다'}.`;
     },
     tooFew: '사진이 적어 판단할 수 없습니다.',
     unknown: '판단할 수 없습니다.',
