@@ -105,6 +105,11 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   await expect(entrance).toHaveAttribute('aria-current', 'page');
   // 다른 시험이 만든 사람이 많으면 목록이 10명씩 나뉘므로 이름으로 찾는다
   await expect(page.locator('.people-table tbody tr').first()).toBeVisible();
+  const copies = page.locator('details').filter({ hasText: '합격 사본 확인 이력' });
+  await expect(copies).not.toHaveAttribute('open');
+  await copies.locator('summary').click();
+  await expect(copies).toContainText('보관된 이력에 합격 사본을 확인한 기록이 없습니다.');
+  await copies.locator('summary').click();
   const find = page.getByLabel('이름으로 찾기');
   if (await find.count()) await find.fill(username);
   await expect(page.getByLabel(`${display} (${username}) 역할`)).toHaveValue('inspector');
@@ -140,7 +145,7 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
     // 목록 조회가 실패한 계정을 프로젝트가 없는 신규 계정으로 간주하면 안 된다.
     await person.route(/\/api\/v2\/projects(?:\?.*)?$/, (route) => route.abort());
     await person.reload();
-    const retry = person.getByRole('button', { name: '프로젝트 목록 다시 불러오기' });
+    const retry = person.getByRole('button', { name: '다시 읽기' });
     await expect(retry).toBeVisible();
     await expect(person.getByRole('button', { name: '샘플로 시작' })).toHaveCount(0);
     await expect(person.getByText(limitedHome.noCreate)).toHaveCount(0);
@@ -152,7 +157,7 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
 
     // 검사자는 새 검사를 만들지 않는다: 유형 카드와 샘플 대신 한 줄 안내
     await expect(person.getByText(limitedHome.noCreate)).toBeVisible();
-    await expect(person.getByRole('heading', { name: '새 검사' })).toHaveCount(0);
+    await expect(person.getByRole('heading', { name: '새 프로젝트' })).toHaveCount(0);
     await expect(person.getByRole('button', { name: '샘플로 시작' })).toHaveCount(0);
     await expect(person.getByText(project)).toBeVisible();
     const resume = person.locator('.recent-open').filter({ hasText: project });

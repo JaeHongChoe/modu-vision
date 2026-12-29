@@ -100,7 +100,8 @@ export interface AnomalyPrediction extends AnomalyThresholds {
   score: number | null;
   verdict: AnomalyVerdict;
   threshold: number | null;
-  reason: SuspensionReason | 'model_evidence_unavailable' | null;
+  /** 재검의 이유 코드. 검사 결과와 같다 */
+  reason: string | null;
   autoOkOverride: AutoOkOverride | null;
   heatmapUrl: string | null;
   width?: number;
