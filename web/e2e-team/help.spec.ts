@@ -69,7 +69,8 @@ test('팀 서버의 보안 정책 아래에서도 도움말과 설명서 그림�
   await expect(manual.getByRole('heading', { level: 1, name: '처음 10분' })).toBeVisible();
   await manual.goto('/help/reports');
   const figures = manual.locator('.help-doc img');
-  await expect(figures).toHaveCount(2);
+  // 그림 수는 설명서를 고칠 때마다 달라진다. 여기서는 있는 그림이 모두 열리는지 본다.
+  await expect(figures).not.toHaveCount(0);
   for (const img of await figures.all()) {
     await img.scrollIntoViewIfNeeded();
     await expect

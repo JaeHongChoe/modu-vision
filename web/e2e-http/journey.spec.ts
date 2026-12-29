@@ -682,7 +682,7 @@ test('양품 이름표: 이름은 제안만 하고, 확인하면 저장하며, �
   // 폴더 이름 '정상'을 제안하지만 확인하기 전에는 저장하지 않는다
   const select = page.getByLabel('양품 이름표', { exact: true });
   await expect(page.getByText(/이름으로 보아 ‘정상’을 제안합니다/)).toBeVisible();
-  await expect(select).toHaveValue('');
+  await expect(select).toHaveCount(0);
   expect(await normalOf()).toBeNull();
   await answerNormal(page, '정상');
   await expect(select).toHaveValue('정상');

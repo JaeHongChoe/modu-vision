@@ -173,6 +173,14 @@ test('양품 이름표는 화면에 보인 이름표의 번호와 함께 저장�
 test('양품과 불량을 선택하고 첫 폴더를 추가하면 지정할 이름표를 안내한다', async ({ page }) => {
   await page.goto('/?fake=fast');
   await chooseTask(page, '양품/불량 분류');
+  // 묶음의 이름과 그 내용의 왼쪽 끝이 맞는다
+  const starts = await page.locator('.classify-choice').evaluate((group) => {
+    const legend = group.querySelector('legend')!;
+    const left = (e: Element) =>
+      e.getBoundingClientRect().left + parseFloat(getComputedStyle(e).paddingLeft);
+    return [left(legend), left(group.querySelector('.radio-line')!)];
+  });
+  expect(Math.abs(starts[0]! - starts[1]!)).toBeLessThan(1);
   await page.getByLabel('프로젝트 이름').fill('양품 지정 안내');
   await page.getByRole('button', { name: '프로젝트 만들기', exact: true }).click();
   await page.getByRole('button', { name: '폴더 선택' }).first().click();

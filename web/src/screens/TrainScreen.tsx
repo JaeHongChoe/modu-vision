@@ -564,7 +564,7 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     </div>
   );
   // 끝난 학습(실패·중지 포함)의 회차별 곡선. 서버가 보관하므로 다시 시작한 뒤에도 남는다.
-  const curvesSection = <TrainingCurvesSection projectId={projectId} />;
+  const curvesSection = <TrainingCurvesSection key={projectId} projectId={projectId} />;
 
   const split = plan.data?.anomaly;
   // 불량 사진이 없을 때의 한계와 다음 행동은 사진 수 바로 아래에서 한 번만 안내한다.

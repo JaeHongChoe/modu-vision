@@ -267,12 +267,14 @@ test('A4 두 탭의 복구본을 최신순으로 제안하고 옛 형식도 읽�
       open.onsuccess = () => {
         const tx = open.result.transaction('strokes', 'readwrite');
         const store = tx.objectStore('strokes');
-        const keys = store.getAllKeys();
-        keys.onsuccess = () => {
-          const key = String(keys.result[0]);
-          const first = store.get(key);
-          first.onsuccess = () =>
-            store.put({ ...first.result, at: 1 }, key.split('/').slice(0, -2).join('/'));
+        // 탭의 번호는 무작위라 키의 차례는 실행마다 다르다. 첫 탭의 획 1개를 옛 형식으로 옮겨 적는다.
+        const cursor = store.openCursor();
+        cursor.onsuccess = () => {
+          const found = cursor.result;
+          if (!found) return;
+          if (found.value.strokes.length !== 1) return found.continue();
+          const old = String(found.key).split('/').slice(0, -2).join('/');
+          store.put({ ...found.value, at: 1 }, old);
         };
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error);

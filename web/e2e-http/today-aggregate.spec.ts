@@ -152,6 +152,12 @@ test('담당자에게 확인할 사진, 이어하기, 자동 합격 순으로 �
   await page.reload();
   await expect(page.locator('.queue-row')).toHaveCount(2);
   await expect(page.locator('.queue-row .primary')).toHaveCount(1);
+  // 채운 단추와 보통 단추의 왼쪽 끝이 맞는다
+  const edges = await page
+    .locator('.queue-row .acts > .btn')
+    .evaluateAll((all) => all.map((button) => Math.round(button.getBoundingClientRect().left)));
+  expect(edges).toHaveLength(2);
+  expect(new Set(edges).size).toBe(1);
   await expect(page.locator('.recent-row .primary, .pass-line .primary')).toHaveCount(0);
   await expect(page.locator('.pass-line.is-open')).toContainText(projects[3]!.name);
   await expect(page.locator('.pass-line:visible')).toHaveCount(2);

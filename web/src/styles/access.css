@@ -273,6 +273,10 @@ details.adv summary .muted {
   align-items: center;
   flex: none;
 }
+/* 채운 단추의 안쪽 여백이 더 넓어도 줄마다 같은 단추의 왼쪽 끝이 맞는다. */
+.queue-row .acts .btn {
+  min-width: 8.75rem;
+}
 .queue-missing {
   min-width: 0;
   max-width: 100%;

@@ -18,6 +18,7 @@ RECORDS = "기록을 읽지 못해 세지 못함 | {}"
 ONE_RECORD = ("업그레이드 시 읽을 수 없는 결정 기록 확인 예정 | {} | 1건 | 이 안내의 다른 건수에는 포함하지 않았습니다. "
               "업그레이드 뒤 처음 시작할 때 원문을 따로 보관하고, 검사 기록으로 다시 만들 수 없으면 재검으로 둡니다.")
 SETTINGS = "프로젝트 설정을 읽지 못해 확인하지 못함 | {}"
+NOTICE = "업그레이드 뒤 달라지는 점:"
 
 
 @pytest.fixture
@@ -41,7 +42,8 @@ def said(data):
     script = opened_precheck.script()
     result = subprocess.run([sys.executable, "-I", "-", str(data)], input=script, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
-    return result.stderr.splitlines()
+    # What changes with this release is said ahead of everything else; test_release_lock_upgrade has that line.
+    return [line for line in result.stderr.splitlines() if not line.startswith(NOTICE)]
 
 
 GOOD = json.dumps(dict(source="api", verdict="불합격"))

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [code, looks, shots, e2e]
+        part: [code, e2e]
     defaults:
       run:
         shell: bash
@@ -45,12 +45,6 @@ jobs:
           [ "$a$b$c$d" = 0000 ]
       - if: matrix.part != 'code'
         run: npx playwright install --with-deps chromium && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Pages
-        if: matrix.part == 'looks'
-        run: npx playwright test e2e/help-report.spec.ts e2e/manual-looks.spec.ts --reporter=line 2>&1 | tee out/looks.log; exit ${PIPESTATUS[0]}
-      - name: Pictures of the manual
-        if: matrix.part == 'shots'
-        run: MV_SHOTS=1 MV_MANUAL_OUT=out/shots npx playwright test e2e/manual-capture --reporter=line 2>&1 | tee out/shots.log; r=${PIPESTATUS[0]}; cp -r test-results out/results || true; exit $r
       - name: Cases that quote the words
         if: matrix.part == 'e2e'
         run: npx playwright test e2e/field.spec.ts e2e/drift-watch.spec.ts e2e/project-access.spec.ts e2e/contracts3.spec.ts e2e/evidence.spec.ts e2e/operation.spec.ts e2e/review-steady.spec.ts e2e/sb-start.spec.ts e2e/alert-mail.spec.ts --reporter=line 2>&1 | tee out/e2e.log; exit ${PIPESTATUS[0]}
@@ -58,7 +52,10 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: pictures-${{ matrix.part }}
-          path: web/out
+          path: |
+            web/out/*.log
+            web/out/*.txt
+            web/out/*.patch
           retention-days: 3
 
   servers:
@@ -70,20 +67,23 @@ jobs:
       matrix:
         include:
           - group: e2e-http
-            files: evaluation-charts evaluation-sheet line-example operations-retry setting-criteria sf-admin training-facts
+            files: evaluation-charts evaluation-sheet
+          - group: e2e-http
+            files: line-example operations-retry
+          - group: e2e-http
+            files: setting-criteria sf-admin
+          - group: e2e-http
+            files: training-facts report-cover
           - group: e2e-team
-            files: manual-capture roles
+            files: roles help
           - group: e2e-assistant
             files: journey
-    env:
-      MV_SHOTS: '1'
-      MV_MANUAL_OUT: ${{ github.workspace }}/web/out/shots
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: |
-          mkdir -p web/out/shots
+          mkdir -p web/out
           for f in ${{ matrix.files }}; do
             test -f "web/${{ matrix.group }}/$f.spec.ts" || exit 1
             echo "web/${{ matrix.group }}/$f.spec.ts"
@@ -95,14 +95,25 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: pictures-${{ matrix.group }}
-          path: web/out
+          name: pictures-${{ matrix.group }}-${{ strategy.job-index }}
+          path: |
+            web/out/*.log
+            web/out/*.txt
+            web/out/*.patch
           retention-days: 3
 
   backend:
     if: contains(github.event.head_commit.message, 'a workflow of a work branch')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        files:
+          - backend/tests/test_api_v2_reports.py backend/tests/test_pass_line_2026_12_23.py backend/tests/test_after_live_walk_2026_12_25.py backend/tests/test_release_lock_answers.py backend/tests/test_stored_values_2026_12_26.py
+          - backend/tests/test_api_v2_report_cover.py backend/tests/test_v2_training_options.py backend/tests/test_assistant_comparison_preview.py backend/tests/test_release_lock_pass.py backend/tests/test_papers_first_page_2026_12_24.py
+          - backend/tests/test_division_2026_12_29.py backend/tests/test_evidence_outlook.py backend/tests/test_training_from_nothing.py backend/tests/test_release_lock_exits.py
+          - backend/tests/test_pass_line_for_several_kinds_2026_12_29.py backend/tests/test_review_security_fixes_2026_12_17.py backend/tests/test_upgrade_changes_2026_12_23.py backend/tests/test_assistant_cards_name_things_2026_12_29.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,4 +130,4 @@ jobs:
           ln -sf "$(python -c 'import sys; print(sys.executable)')" .team-backend/bin/python
           mkdir -p "$RUNNER_TEMP/t" && echo "TMPDIR=$RUNNER_TEMP/t" >> "$GITHUB_ENV"
       - name: Files that quote the changed sentences
-        run: python -m pytest -q -rf backend/tests/test_api_v2_reports.py backend/tests/test_api_v2_report_cover.py backend/tests/test_division_2026_12_29.py backend/tests/test_pass_line_for_several_kinds_2026_12_29.py backend/tests/test_pass_line_2026_12_23.py backend/tests/test_v2_training_options.py backend/tests/test_evidence_outlook.py backend/tests/test_review_security_fixes_2026_12_17.py backend/tests/test_after_live_walk_2026_12_25.py backend/tests/test_assistant_comparison_preview.py backend/tests/test_training_from_nothing.py backend/tests/test_upgrade_changes_2026_12_23.py backend/tests/test_release_lock_answers.py backend/tests/test_release_lock_pass.py backend/tests/test_release_lock_exits.py backend/tests/test_assistant_cards_name_things_2026_12_29.py backend/tests/test_stored_values_2026_12_26.py backend/tests/test_papers_first_page_2026_12_24.py
+        run: python -m pytest -q -rf --durations=5 ${{ matrix.files }}

@@ -1107,6 +1107,9 @@ export function ClassificationBoard({
     readiness.ready &&
     asksNormalLabel(project, labelNames, { declined });
   const askHere = asksNormal && manage;
+  /** 아래 띠가 양품을 묻는 동안 오른쪽 칸은 같은 물음을 두지 않는다. 링크로 이 칸을 찾아온 사람과 저장 전의 확인은 남긴다. */
+  const askedBelow =
+    asksNormal && !legacy && !requestedRole && !(setNormal.error instanceof GoodLabelWaiting);
   const refused = setNormal.isError
     ? !(setNormal.error instanceof ApiError)
       ? M.normalFailed
@@ -1121,7 +1124,9 @@ export function ClassificationBoard({
       {work?.progress ? (
         <b>{work.progress}</b>
       ) : setNormal.isPending ? (
-        <span role="status">{M.normalSaving}</span>
+        <span role="status">
+          {askedBelow && readingEvaluations ? M.normalReading : M.normalSaving}
+        </span>
       ) : asksNormal ? (
         manage ? (
           <b>{M.normalAsk}</b>
@@ -1469,94 +1474,107 @@ export function ClassificationBoard({
         </div>
 
         <aside className="side" aria-label={M.checks}>
-          {showNormal && (
-            // 정한 뒤에는 한 줄만 남긴다. 이 이름표를 다시 바꾸는 곳도 여기이다.
-            <div className={answered ? 'normalbox answered' : 'warn info normalbox stack-sm'}>
-              <b>
-                <label htmlFor="normal-label">{M.normalTitle}</label>
-              </b>
-              {!answered && (
-                <p>
-                  {legacy
-                    ? M.normalLegacyHint
-                    : !full.labels.length
-                      ? M.normalNeedsLabels
-                      : M.normalBody}
-                </p>
+          {askedBelow
+            ? askHere && (
+                // 물음은 아래 띠에 한 번만 있다. 답 대신 종류 분류로 바꾸는 길만 여기에 둔다.
+                <div>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setPendingRole({ value: '', seen: revision })}
+                  >
+                    {M.normalAskKinds}
+                  </Button>
+                </div>
+              )
+            : showNormal && (
+                // 정한 뒤에는 한 줄만 남긴다. 이 이름표를 다시 바꾸는 곳도 여기이다.
+                <div className={answered ? 'normalbox answered' : 'warn info normalbox stack-sm'}>
+                  <b>
+                    <label htmlFor="normal-label">{M.normalTitle}</label>
+                  </b>
+                  {!answered && (
+                    <p>
+                      {legacy
+                        ? M.normalLegacyHint
+                        : !full.labels.length
+                          ? M.normalNeedsLabels
+                          : M.normalBody}
+                    </p>
+                  )}
+                  {!manage && <p className="small muted">{permission.manage}</p>}
+                  <select
+                    ref={normalControl}
+                    id="normal-label"
+                    className="select"
+                    value={project.normalLabel ?? ''}
+                    disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
+                    onChange={(e) => {
+                      const value = e.currentTarget.value;
+                      if (legacy || trained || project.task === 'kinds')
+                        setPendingRole({ value, seen: revision });
+                      else saveNormal(value);
+                    }}
+                  >
+                    <option value="">{legacy ? M.normalLegacy : M.normalNone}</option>
+                    {full.labels.map((l) => (
+                      <option key={l.id} value={l.name} title={l.name} disabled={ambiguous}>
+                        {shortLabel(l.name, labelNames)}
+                      </option>
+                    ))}
+                  </select>
+                  {setNormal.isPending && readingEvaluations && (
+                    <p className="small" role="status">
+                      {M.normalReading}
+                    </p>
+                  )}
+                  {!answered && (
+                    <p className="small muted">
+                      {legacy
+                        ? legacy.length
+                          ? M.normalLegacyNames(legacy)
+                          : M.normalLegacyEmpty
+                        : project.normalLabelRequired
+                          ? M.normalRequired
+                          : M.normalUnset}
+                    </p>
+                  )}
+                  {askHere && (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setPendingRole({ value: '', seen: revision })}
+                    >
+                      {M.normalAskKinds}
+                    </Button>
+                  )}
+                  {legacy && operate && manage && (
+                    <Button
+                      size="sm"
+                      disabled={setNormal.isPending}
+                      onClick={() => setPendingRole({ value: '', seen: revision })}
+                    >
+                      {M.normalLegacyStop}
+                    </Button>
+                  )}
+                  {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
+                    <GoodLabelWaitingNote
+                      waiting={setNormal.error}
+                      label={wantedNormal}
+                      onConfirm={(misses) =>
+                        saveNormal(wantedNormal, setNormal.variables?.revision, misses)
+                      }
+                    />
+                  ) : (
+                    refused &&
+                    !askHere && (
+                      <p className="small" role="alert">
+                        {refused}
+                      </p>
+                    )
+                  )}
+                </div>
               )}
-              {!manage && <p className="small muted">{permission.manage}</p>}
-              <select
-                ref={normalControl}
-                id="normal-label"
-                className="select"
-                value={project.normalLabel ?? ''}
-                disabled={!operate || !manage || setNormal.isPending || !full.labels.length}
-                onChange={(e) => {
-                  const value = e.currentTarget.value;
-                  if (legacy || trained || project.task === 'kinds')
-                    setPendingRole({ value, seen: revision });
-                  else saveNormal(value);
-                }}
-              >
-                <option value="">{legacy ? M.normalLegacy : M.normalNone}</option>
-                {full.labels.map((l) => (
-                  <option key={l.id} value={l.name} title={l.name} disabled={ambiguous}>
-                    {shortLabel(l.name, labelNames)}
-                  </option>
-                ))}
-              </select>
-              {setNormal.isPending && readingEvaluations && (
-                <p className="small" role="status">
-                  {M.normalReading}
-                </p>
-              )}
-              {!answered && (
-                <p className="small muted">
-                  {legacy
-                    ? legacy.length
-                      ? M.normalLegacyNames(legacy)
-                      : M.normalLegacyEmpty
-                    : project.normalLabelRequired
-                      ? M.normalRequired
-                      : M.normalUnset}
-                </p>
-              )}
-              {askHere && (
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setPendingRole({ value: '', seen: revision })}
-                >
-                  {M.normalAskKinds}
-                </Button>
-              )}
-              {legacy && operate && manage && (
-                <Button
-                  size="sm"
-                  disabled={setNormal.isPending}
-                  onClick={() => setPendingRole({ value: '', seen: revision })}
-                >
-                  {M.normalLegacyStop}
-                </Button>
-              )}
-              {setNormal.error instanceof GoodLabelWaiting && wantedNormal ? (
-                <GoodLabelWaitingNote
-                  waiting={setNormal.error}
-                  label={wantedNormal}
-                  onConfirm={(misses) =>
-                    saveNormal(wantedNormal, setNormal.variables?.revision, misses)
-                  }
-                />
-              ) : (
-                refused &&
-                !askHere && (
-                  <p className="small" role="alert">
-                    {refused}
-                  </p>
-                )
-              )}
-            </div>
-          )}
           <h2>{M.checks}</h2>
           <div className="warns" aria-live="polite">
             {!busy && !warnings.length && !full.anomaly?.warnings.length && (

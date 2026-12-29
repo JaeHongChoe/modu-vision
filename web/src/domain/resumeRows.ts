@@ -15,6 +15,19 @@ export function resumeRows<T extends { id: string }>(
   return everything.filter((p) => !listed.has(p.id)).slice(0, limit);
 }
 
+/**
+ * 위 확인 목록에 이름이 실제로 나온 프로젝트. 서버 요약에 재검이 있어도 확인할 권한이 없는 사람(보기 전용)의 화면에는
+ * 그 목록이 없으므로, 요약만 보고 빼면 운영 중인 프로젝트가 '모두 보기' 뒤로 숨는다.
+ */
+export function shownAbove(
+  /** 확인 목록을 서버에서 따로 읽는다 (권한이 있는 프로젝트만 온다) */
+  hasQueue: boolean,
+  queue: readonly { project: { id: string } }[],
+  summary: readonly { project: { id: string } }[],
+): ReadonlySet<string> {
+  return new Set((hasQueue ? queue : summary).map((row) => row.project.id));
+}
+
 /** 오늘 화면의 어느 목록에 표시했는지와 관계없이, 읽을 수 있는 프로젝트 전체에서 찾는다. */
 export function matchingProjects<T extends { name: string }>(
   everything: readonly T[],

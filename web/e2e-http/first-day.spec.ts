@@ -305,6 +305,8 @@ test('학습 전에 어느 이름표가 양품인지 한 번 묻고, 답한 이�
   await expect(next).toHaveCount(0);
   await expect(bar).toContainText('나머지 이름표는 모두 불량으로 봅니다.');
   await expect(bar).not.toContainText('제안합니다');
+  // 같은 물음을 오른쪽 칸에서 되풀이하지 않는다. 답한 뒤에 그 칸이 나온다
+  await expect(normal).toHaveCount(0);
   // 위쪽의 학습 단계로도 물음을 건너뛰지 않는다
   await expect(
     page.locator('header').getByRole('button', { name: '학습', exact: true }),

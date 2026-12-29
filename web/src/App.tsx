@@ -86,12 +86,10 @@ function Shell() {
   const [dataReady, setDataReady] = useState(true);
   const currentTrainingLink = current === 'data' ? trainingLink : null;
   const running = project?.status === 'training';
-  // 프로젝트 설정에서는 단계를 선택하지 않고 돌아갈 길만 보인다.
+  // 프로젝트 설정, 검사 영역, 이름표 품질에서는 단계를 선택하지 않고 돌아갈 길만 보인다.
   // 고급 학습의 /train/advanced/settings는 학습 단계 안이므로 막대를 그린다.
   const projectSettings = /^\/p\/[^/]+\/(?:settings(?:\/region)?|label-quality)\/?$/.test(pathname);
-  const outsideJourney =
-    /\/label-quality\/?$/.test(pathname) ||
-    /^\/(admin|users|assistant|account|help)(\/|$)/.test(pathname);
+  const outsideJourney = /^\/(admin|users|assistant|account|help)(\/|$)/.test(pathname);
   // 처음에는 공급자를 연결한 뒤에만 도우미를 연다. 연결 전에는 관리의 도우미 설정에서 연결한다.
   const assistantStatus = useQuery({
     queryKey: ['assistant', 'status'],

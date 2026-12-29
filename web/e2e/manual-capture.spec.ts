@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { confirmKey } from './confirm';
+import { cleanHeight, insideShot } from './manual-crop';
 
 /**
  * 사용 설명서(docs/manual)의 화면 그림을 가짜 어댑터의 합성 값으로 다시 찍는다.
@@ -41,11 +42,11 @@ async function shot(page: Page, name: string, target?: Locator) {
     await bars('');
   } else {
     // 머리글을 포함한 쪽 전체 (너무 길면 1100px까지). 아래에 붙은 막대가 있으면 막대가 가운데에 끼지 않게 한 화면만 찍는다.
-    const height = await page.evaluate(() =>
-      document.querySelector('.footdock, .footbar, [data-bottom-bar]')
-        ? window.innerHeight
-        : document.documentElement.scrollHeight,
+    // 너무 길면 글줄이나 표의 줄 사이에서 자른다.
+    const docked = await page.evaluate(() =>
+      document.querySelector('.footdock, .footbar, [data-bottom-bar]') ? window.innerHeight : 0,
     );
+    const height = docked || (await cleanHeight(page, 1100));
     await page.screenshot({
       path: file,
       fullPage: true,
@@ -61,7 +62,9 @@ async function openTool(page: Page, tool: string) {
 }
 
 async function pickYolo(page: Page) {
-  const dir = mkdtempSync(join(tmpdir(), 'mv-manual-'));
+  // 화면에 고른 폴더의 이름이 나온다
+  const dir = join(mkdtempSync(join(tmpdir(), 'mv-manual-')), '이름표 자료');
+  mkdirSync(dir);
   for (let i = 0; i < 8; i++) writeFileSync(join(dir, `f${i}.txt`), '0 0.5 0.5 0.2 0.2');
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '폴더 고르기' }).click();
@@ -95,7 +98,18 @@ test('검출: 박스 편집과 이름표 가져오기', async ({ page }) => {
   await page.getByRole('button', { name: '미리보기', exact: true }).click();
   const drawer = page.getByRole('dialog');
   await expect(drawer.getByRole('group', { name: '미리보기 결과' })).toBeVisible();
+  // 창 안에서 넘기는 내용이 다 들어가는 높이
+  const more = await drawer.evaluate((el) =>
+    Math.max(
+      0,
+      ...[el, ...el.querySelectorAll('*')].map((e) =>
+        /auto|scroll/.test(getComputedStyle(e).overflowY) ? e.scrollHeight - e.clientHeight : 0,
+      ),
+    ),
+  );
+  await page.setViewportSize({ width: 1280, height: 900 + more });
   await shot(page, 'import', drawer);
+  await page.setViewportSize({ width: 1280, height: 900 });
   await drawer.getByRole('button', { name: '가져오기', exact: true }).click();
   await expect(drawer.getByRole('status', { name: '가져오기를 마쳤습니다' })).toBeVisible();
   await shot(page, 'import-done', drawer);
@@ -111,7 +125,16 @@ test('사진 보기: 400%로 키우고 밝기·대비를 연 박스 편집기', 
   await expect(stage.locator('.zs-viewport')).toHaveAttribute('data-zoom', '4.0000');
   await stage.getByRole('button', { name: '밝기·대비' }).click();
   await stage.getByRole('slider', { name: /^밝기/ }).fill('130');
+  // 가운데 단추로 끌어 사진 아래쪽의 긁힘을 화면 가운데로 옮긴다
   const box = (await stage.locator('.zs-viewport').boundingBox())!;
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.8);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(box.x + box.width * 0.55 - 44, box.y + box.height * 0.8 - 274, {
+      steps: 8,
+    });
+    await page.mouse.up({ button: 'middle' });
+  }
   await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.5);
   await stage.scrollIntoViewIfNeeded();
   await shot(page, 'viewer', stage);
@@ -233,6 +256,8 @@ test('실시간 검사와 재검토 필요', async ({ page }) => {
   }
   await page.getByRole('button', { name: /^9번 / }).click();
   await expect(page.getByText('재검토가 필요한 사진입니다', { exact: true })).toBeVisible();
+  // 옆 칸의 안내가 확정 단추 위에서 잘리지 않는 높이
+  await page.setViewportSize({ width: 1280, height: 1040 });
   await shot(page, 'review-needed');
 });
 
@@ -330,7 +355,7 @@ test('사전 학습 파일이 없는 검출 학습, 낮은 검출 결과, 자동
   await page.goto('/p/sample-detection/result?fake=fast&record=dense-poor');
   await expect(page.getByTestId('decision-strip')).toContainText('놓쳤습니다');
   await shot(page, 'result-weak');
-  await page.goto('/p/recent-screw/operate?fake=fast&record=pilot-readiness');
+  await page.goto('/p/recent-screw/operate?fake=fast&record=today');
   await h1(page, '운영 현황');
   await expect(page.getByRole('heading', { name: '자동 합격 기준' })).toBeVisible();
   await shot(page, 'operate');
@@ -350,7 +375,8 @@ test('검출 오판정 사진 격자와 운영 모델 지정 창', async ({ page
     .click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.getByTestId('designation-daily')).toBeVisible();
-  await shot(page, 'designate', dialog);
+  await page.waitForTimeout(400);
+  await insideShot(page, dialog, join(OUT, 'designate.png'));
 });
 
 test('운영 추이', async ({ page }) => {
@@ -434,8 +460,8 @@ test('관리 화면', async ({ page }) => {
     ['line', '/admin/line-keys?fake=fast', '통보 설정'],
     ['decisions', '/admin/decisions?fake=fast', /결정 기록/],
   ] as const) {
-    // 결정 기록의 표는 1280 폭에서 시각과 판정이 잘린다
-    await page.setViewportSize({ width: name === 'decisions' ? 1440 : 1280, height: 900 });
+    // 결정 기록의 표는 좁은 창에서 시각과 판정이 잘린다
+    await page.setViewportSize({ width: name === 'decisions' ? 1920 : 1280, height: 900 });
     await page.goto(path);
     await h1(page, heading);
     if (name === 'folders') {
