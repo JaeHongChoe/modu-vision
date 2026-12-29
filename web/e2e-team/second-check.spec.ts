@@ -904,7 +904,7 @@ test('두 사람 확인: 검사 사진을 단축키로 한 장씩 이어서 확�
       });
       expect(changed.status).toBe(200);
       await second.goto(`/p/${id}/operate/model/calibration`);
-      await expect(second.locator('.calibration .page-head')).toContainText(
+      await expect(second.locator('#main .page-head')).toContainText(
         '번호 ' + modelId.replace(/^job_/, '').slice(0, 6),
       );
       const hasPassGate = await checkCalibration('inspector');

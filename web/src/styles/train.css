@@ -1,10 +1,4 @@
 /* ===== S3 ===== */
-.s3 {
-  max-width: 760px;
-  /* 다른 단계와 본문 왼쪽 끝을 맞춘다 (가운데로 모으면 단계를 넘길 때 왼쪽 끝이 튄다) */
-  margin: 0;
-  width: 100%;
-}
 .recap {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

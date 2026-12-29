@@ -171,9 +171,9 @@ export function ReadFailure({
   standalone?: boolean;
   projectId?: string;
 }) {
-  if (notOffered(error)) return <NotOffered error={error} />;
   const warning = storageWarning(error);
   const shared = useContext(SharedReadCode);
+  if (notOffered(error)) return <NotOffered error={error} />;
   if (shared && shared(error))
     return (
       <p className="small muted" role="status">

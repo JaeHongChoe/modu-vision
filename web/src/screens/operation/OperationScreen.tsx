@@ -12,12 +12,13 @@ import {
   type Project,
 } from '../../api';
 import { MovedTo } from '../../components/MovedTo';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { hasTrainedModel, modelInputBlocked } from '../../domain/tasks';
 import { NoInspectionModel } from './BeforeDesignation';
 import { lastDeletedModel } from '../result/DeletedModel';
 import { ModelInputHold } from '../result/ModelInputHold';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { OperationState } from './OperationState';
+import { OperationTabs, tabOf } from './OperationTabs';
 import { area as A, operatingModel as OM, records as R } from '../../messages.operation';
 import { usePageTitle } from '../../usePageTitle';
 import { DecisionRecords } from '../admin/DecisionsPanel';
@@ -42,34 +43,6 @@ import { LineResponseScreen } from './LineResponseScreen';
 import { judgesQuality, supportsCalibration } from '../../domain/tasks';
 import { operatePath } from './paths';
 
-type Tab = 'overview' | 'inspect' | 'model' | 'records';
-const TABS: Tab[] = ['overview', 'inspect', 'model', 'records'];
-const PART: Record<Tab, string> = {
-  overview: '',
-  inspect: 'inspect',
-  model: 'model',
-  records: 'records',
-};
-
-/** 주소 → 묶음. 변화 감지는 현황, 현장에서 배운 것·모델 패키지는 모델에 속한다. */
-function tabOf(sub: string): Tab | null {
-  if (sub === '' || sub === 'drift' || sub === 'trends' || sub === 'line-response')
-    return 'overview';
-  if (sub === 'inspect' || sub.startsWith('inspect/')) return 'inspect';
-  if (
-    sub === 'model' ||
-    sub === 'model/field' ||
-    sub === 'model/package' ||
-    sub === 'model/acceleration' ||
-    sub === 'model/calibration' ||
-    sub === 'model/evaluation' ||
-    sub.startsWith('model/evaluation/')
-  )
-    return 'model';
-  if (sub === 'records') return 'records';
-  return null;
-}
-
 /**
  * 5. 운영 — 지정한 운영 모델로 날마다 검사하고 사람이 확인하는 곳. 만드는 단계가 아니라 머무는 곳이다.
  * 네 묶음: 현황(첫 화면, 할 일 먼저) · 검사(폴더 검사·실시간 검사·검사 기록) · 모델(운영 모델·후보 비교·지정 이력·
@@ -89,12 +62,14 @@ export function OperationScreen() {
     !(keptRun && project.data && keepsPage(project.error))
   )
     return (
-      <ErrorBlock
-        message={project.error.message}
+      <OperationState
+        projectId={projectId}
+        sub={sub}
+        error={project.error.message}
         onRetry={missingRun(project.error) ? undefined : () => void project.refetch()}
       />
     );
-  if (!project.data) return <LoadingBlock />;
+  if (!project.data) return <OperationState projectId={projectId} sub={sub} />;
   const p = project.data;
   const operate = p.access?.actions.includes('operate') ?? true;
   if (!tab) return <MovedTo to={operatePath(projectId)} />;
@@ -142,17 +117,7 @@ export function OperationScreen() {
     );
   return (
     <div className="op-area">
-      <nav className="subnav op-tabs" aria-label={A.tabsLabel}>
-        {TABS.map((t) => (
-          <Link
-            key={t}
-            to={operatePath(projectId, PART[t])}
-            aria-current={t === tab ? 'page' : undefined}
-          >
-            {A.tabs[t]}
-          </Link>
-        ))}
-      </nav>
+      <OperationTabs projectId={projectId} tab={tab} />
       <InspectionHistoryWarning project={p} />
       {body}
     </div>
@@ -162,11 +127,8 @@ export function OperationScreen() {
 function WatchRefused({ project }: { project: Project }) {
   usePageTitle(sbStart.watch, project.name);
   return (
-    <section className="screen page-md">
-      <div className="page-head">
-        <p className="eyebrow">{A.eyebrow(project.name)}</p>
-        <PageHeading>{sbStart.watch}</PageHeading>
-      </div>
+    <section className="screen">
+      <PageHead above={A.eyebrow(project.name)} title={sbStart.watch} />
       <Card pad className="notice" role="alert">
         <h2 className="h3">{sbStart.watchDenied}</h2>
         <p>{permission.manage}</p>
@@ -202,12 +164,13 @@ function ModelView({ project, operate }: { project: Project; operate: boolean })
   const hasModel = hasTrainedModel(project) || !!models.data?.items.length;
   return (
     <section className="screen s3 adv-screen">
-      <div className="page-head">
-        <p className="eyebrow">{A.eyebrow(project.name)}</p>
-        <PageHeading>{OM.title}</PageHeading>
-        {!held && !lastDeletedModel(project) && <p className="lead">{lead}</p>}
+      <PageHead
+        above={A.eyebrow(project.name)}
+        title={OM.title}
+        lead={!held && !lastDeletedModel(project) && lead}
+      >
         {!canDesignate && <p className="small muted">{OM.readOnly}</p>}
-      </div>
+      </PageHead>
       {operate ? (
         <>
           <FilesChangedNotice project={project} />
@@ -274,12 +237,9 @@ function RecordsView({ project }: { project: Project }) {
   const site = useApi().site;
   return (
     <section className="screen">
-      <div className="page-head">
-        <p className="eyebrow">{A.eyebrow(project.name)}</p>
-        <PageHeading>{R.title}</PageHeading>
-        <p className="lead">{R.lead}</p>
+      <PageHead above={A.eyebrow(project.name)} title={R.title} lead={R.lead}>
         {project.access?.role === 'admin' && <p className="small muted">{R.adminNote}</p>}
-      </div>
+      </PageHead>
       {site ? (
         <div className="stack">
           <DecisionRecords projectId={project.id} />

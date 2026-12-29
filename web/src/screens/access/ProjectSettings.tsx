@@ -59,8 +59,8 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ConfirmDialog } from '../../components/Dialogs';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
-import { LoadingBlock, ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { PageHead } from '../../components/PageHeading';
+import { LoadingBlock, PageState, ErrorBlock, RetryNotice } from '../../components/StateMessage';
 import { lineReview as LR } from '../../messages.review';
 import { formatDateTime, formatTimeOfDay, formatShortId } from '../../domain/format';
 import {
@@ -142,27 +142,29 @@ export function ProjectSettings() {
   const ownResult = own.id === id && own.message && <OwnRoleResult message={own.message} />;
 
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={backTo ?? '/'}>
-        {backTo ? M.backToResult : M.back}
-      </Link>
-      <p className="eyebrow">{project.data?.name}</p>
-      <PageHeading>{M.title}</PageHeading>
-      {manage && <p className="lead">{team ? M.teamLead : M.singleLead}</p>}
-    </div>
+    <PageHead
+      back={{ to: backTo ?? '/', label: backTo ? M.backToResult : M.back }}
+      above={project.data?.name}
+      title={M.title}
+      lead={manage && (team ? M.teamLead : M.singleLead)}
+    />
   );
-  if (project.isPending) return <LoadingBlock />;
+  if (project.isPending) return <PageState title={M.title} />;
   if (project.error && !retainedProject(project))
     return (
       <>
         {ownResult}
-        <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />
+        <PageState
+          title={M.title}
+          error={project.error.message}
+          onRetry={() => void project.refetch()}
+        />
       </>
     );
-  if (!project.data) return <LoadingBlock />;
+  if (!project.data) return <PageState title={M.title} />;
   if (!manage)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         {ownResult}
         <Card pad className="notice" role="alert">
@@ -180,7 +182,7 @@ export function ProjectSettings() {
       </section>
     );
   return (
-    <section className="screen page-md">
+    <section className="screen">
       {head}
       {/* 종류 분류의 설정 바로가기는 저장한 기준부터 보여 준다. */}
       {project.data &&

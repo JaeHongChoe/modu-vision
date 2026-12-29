@@ -355,11 +355,11 @@ export const operation = {
 /** 운영 영역: 지정한 운영 모델로 날마다 검사하고 사람이 확인하는 곳. 네 묶음은 현황 · 검사 · 모델 · 기록. */
 export const area = {
   title: '운영',
-  eyebrow: (name: string) => `운영 · ${name}`,
+  eyebrow: (name: string) => `${name} · 운영`,
   tabsLabel: '운영 묶음',
   tabs: { overview: '현황', inspect: '검사', model: '모델', records: '기록' },
-  back: '← 운영 현황',
-  backModel: '← 운영 모델',
+  back: '운영 현황',
+  backModel: '운영 모델',
 } as const;
 
 const ko = (n: number) => n.toLocaleString('ko-KR');

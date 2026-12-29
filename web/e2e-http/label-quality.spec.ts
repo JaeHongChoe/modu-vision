@@ -162,7 +162,7 @@ test('불량 정의서: 정의와 기준 사진은 서버에 판으로 남고, �
   );
   const me = stats.people[0]!;
   expect(me).toMatchObject({ confirmed: 6, labels: 3 });
-  await expect(page.locator('.lq-page tbody tr').first()).toContainText('6');
+  await expect(page.locator('#main tbody tr').first()).toContainText('6');
   expect(errors).toEqual([]);
 });
 

@@ -28,7 +28,9 @@
  *     평가 사진의 재검  저장한 평가 사진에 판정 기준을 적용한 수. 검증·시험 중 어느 사진인지, 전체 장수,
  *                    `보류 적용`인지 `자동 합격 허용 가정`인지 적는다. 비율은 `평가 재검률` (운영 기록의 재검률과 다르다)
  *   사람이 확인할 양  ← 재검 예상량. 재검 + 표본 확인. 예상값이므로 `약`과 근거가 된 사진을 함께 쓴다
- *   자동 판정 / 현재 판정 ← 합격·불합격 장수의 두 기준. 사람이 확정하기 전의 모델 판정 / 확정을 반영한 지금의 판정
+ *   자동 판정       ← 기계 판정. 제품이 낸 판정(합격, 불합격, 재검). 사람이 확정하기 전의 값이다
+ *   현재 판정       ← 사람의 확정까지 반영한 지금의 판정. 합격·불합격 장수에는 두 기준 중 무엇인지 적는다
+ *   모델 판단       ← 제품이 보류하기 전 모델만의 의견(합격 후보 등). 자동 판정과 바꾸어 쓰지 않는다
  *   미처리          ← 판정 결과가 없는 사진. 확인 대기에 넣지 않는다
  *   따로 확인한 불량 ← 독립 불량, 독립 검증 (학습과 따로 둔 검증의 불량)
  *   오늘           ← 처음 화면, 시작 화면 (첫 화면의 이름)
@@ -103,7 +105,10 @@ export const common = {
   buttonSoon: (label: string) => `${label} · 준비 중`,
   serverUnreachable: '서버에 연결하지 못했습니다. 잠시 후 다시 시도하십시오.',
   serverFailed: '서버가 요청을 처리하지 못했습니다.',
+  /** 서버가 까닭 없이 보내는 문장. 실패 화면에서는 보이지 않는다 */
+  requestFailed: '요청을 처리하지 못했습니다.',
   loadFailedTitle: '불러오지 못했습니다',
+  loadFailedAdvice: '다시 시도하십시오. 계속되면 관리자에게 알리십시오.',
   projectLoadFailed: '프로젝트를 불러오지 못했습니다.',
   projectNotFound: '프로젝트를 찾을 수 없습니다.',
   jobNotFound: '학습 작업을 찾을 수 없습니다.',
@@ -308,7 +313,6 @@ export const app = {
   themeLabel: { auto: '시스템 설정', light: '밝게', dark: '어둡게' },
   themeButton: (label: string) => `화면 밝기: ${label}. 누르면 바뀝니다.`,
   notFoundTitle: '화면을 찾을 수 없습니다',
-  notFoundCode: '404',
   notFoundLead:
     '주소가 잘못되었거나 삭제된 프로젝트입니다. 오늘 화면의 이어하기에서 다시 여십시오.',
   crashTitle: '화면을 표시하지 못했습니다',
@@ -2744,9 +2748,9 @@ export const apply = {
 
 /** 폴더 검사 */
 export const inspection = {
-  back: '← 운영 현황',
-  backToRuns: '← 검사 목록',
-  eyebrow: (name: string) => `운영 · ${name}`,
+  back: '운영 현황',
+  backToRuns: '검사 목록',
+  eyebrow: (name: string) => `${name} · 운영`,
   title: '폴더 검사',
   lead: '학습을 마친 모델로 사진을 한꺼번에 판정합니다. 모델의 판독 기준은 결과 확인에서, 현재 자동 합격 기준은 운영 현황에서 확인하십시오.',
   loadFailed: '검사 화면을 불러오지 못했습니다.',
@@ -3087,7 +3091,8 @@ export const inspection = {
     normal_label_required: '양품 이름표가 정해지지 않아 재검으로 보냈습니다.',
     normal_label_changed:
       '양품 이름표가 바뀌어 자동 합격을 보류합니다. 사람이 판정을 확인하십시오.',
-    no_training_pass_cutoff: '학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.',
+    no_training_pass_cutoff:
+      '학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.',
     trained_from_nothing:
       '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
     model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',
@@ -3375,7 +3380,7 @@ export const patch = {
     `사진 점수 ${score}${threshold ? ` · 기준 ${threshold} 이상이면 불합격` : ''}`,
   noHeatmap: '점수 분포 사진이 없어 후보 박스만 보입니다.',
   /* 결과 화면 */
-  eyebrow: (task: string, name: string) => `${task} · ${name}`,
+  eyebrow: (task: string, name: string) => `${name} · ${task}`,
   title: '실험용 모델의 결과입니다',
   headline: (defects: number, flagged: number) =>
     `불량 ${num(defects)}장 중 ${num(flagged)}장을 불합격으로 판정했습니다`,
@@ -3416,9 +3421,9 @@ export const patch = {
 
 /** 모델 패키지 */
 export const modelPackage = {
-  back: '← 운영 모델',
-  backResult: '← 결과 확인',
-  eyebrow: (name: string) => `운영 · ${name}`,
+  back: '운영 모델',
+  backResult: '결과 확인',
+  eyebrow: (name: string) => `${name} · 운영 · 모델`,
   title: '모델 패키지',
   lead: '학습을 마친 모델을 모델 파일과 실행 예제가 든 zip 하나로 내려받아, 이 서버 밖의 Python 환경에서 사진을 판정할 수 있습니다. 학습 사진은 포함하지 않습니다.',
   sortingLead:

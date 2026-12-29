@@ -1039,7 +1039,7 @@ for (const viewport of [
     );
     await expect(page.getByRole('button', { name: '검사 중지' })).toHaveCount(0);
     // 끝난 뒤에 연 검사에는 진행 카드를 두지 않는다.
-    await page.getByRole('button', { name: '← 검사 목록' }).click();
+    await page.getByRole('button', { name: '검사 목록', exact: true }).click();
     // 주소가 먼저 바뀐다. 목록이 그려져 검사 화면이 닫힌 뒤에 돌아온다.
     await expect(page.getByRole('button', { name: '검사 시작', exact: true })).toBeVisible();
     await page.goBack();

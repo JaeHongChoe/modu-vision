@@ -2499,7 +2499,7 @@ export type InspectionPhoto = {
   reasonCode?: string | null;
   reasonMessage?: string | null;
   rejectSample?: { [key: string]: unknown } | null;
-  passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | null;
+  passHoldReason?: "trained_from_nothing" | "model_without_pass_cutoff" | "more_than_two_labels" | "no_training_pass_cutoff" | null;
   processingError?: string | null;
   closureReason?: string | null;
   partCheck?: PartStatement | null;

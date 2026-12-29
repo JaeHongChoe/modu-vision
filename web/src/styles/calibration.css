@@ -1,7 +1,4 @@
 /* 운영 → 모델 → 첫날 기준 맞춤 (screens/operation/CalibrationPanel.tsx) */
-.calibration .calibration-body {
-  max-width: 980px;
-}
 .calibration-progress {
   margin: 0;
   font-variant-numeric: tabular-nums;

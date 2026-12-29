@@ -147,8 +147,7 @@ export function useSheetPreview(projectId: string, period: SheetPeriod | null, e
     retry: false,
   });
   const error =
-    question.error ??
-    (pending && !question.isFetching && !gaveWay(job.error) ? job.error : null);
+    question.error ?? (pending && !question.isFetching && !gaveWay(job.error) ? job.error : null);
   const data =
     question.isFetching || error
       ? undefined

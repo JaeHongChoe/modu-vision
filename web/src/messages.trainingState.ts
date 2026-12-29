@@ -190,6 +190,7 @@ export const trainingState = {
   home: {
     title: '확인이 필요한 학습',
     readOnly: (count: number) => `학습 실패·중지 기록 ${num(count)}건`,
+    past: (count: number) => `하루 지난 학습 실패·중지 ${num(count)}건`,
     readOnlyLead: '사진과 이름표는 유지됩니다. 다시 학습하려면 프로젝트 담당자에게 요청하십시오.',
     failedRow: (at: string) => (at ? `학습 실패 · ${at}` : '학습 실패'),
     stoppedRow: (at: string) => (at ? `학습 중지 · ${at}` : '학습 중지'),

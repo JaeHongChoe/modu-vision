@@ -891,7 +891,7 @@ describe('이 검사가 쓴 판정 기준과 출처', () => {
 });
 
 describe('이어받은 판정과 재검토 필요', () => {
-  it('재검토가 필요한 사진은 기계 판정이 합격이어도 대기이고 검사는 끝난 것이 아니다', () => {
+  it('재검토가 필요한 사진은 자동 판정이 합격이어도 대기이고 검사는 끝난 것이 아니다', () => {
     const blocked = row(1, { needsReview: true, decisionSourceRun: null });
     expect(isPending(blocked)).toBe(true);
     expect(isCarried(blocked)).toBe(false);

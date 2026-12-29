@@ -66,12 +66,7 @@ div.shortcut-sheet {
 .keyhelp-line .btn kbd {
   margin-left: var(--s-1);
 }
-/* 머리글이 넘치지 않게: 본문 폭이 그대로인 화면(결과의 크게 보기 등)과 1366px보다 좁은 화면에서는
-   키보드 모양만 보인다 (이름은 aria-label과 title로 남는다) */
-:root:not(:has(main .data-screen .det, main .data-screen.has-board, main .inspection .review-grid))
-  .shortcut-btn-text {
-  display: none;
-}
+/* 머리글이 넘치지 않게 1366px보다 좁은 화면에서는 키보드 모양만 보인다 (이름은 aria-label과 title로 남는다) */
 @media (max-width: 1365px) {
   .shortcut-btn-text {
     display: none;
@@ -133,44 +128,6 @@ div.shortcut-sheet {
   }
   .thumb-size-label {
     display: none;
-  }
-}
-
-/* ----- 넓은 작업 화면 -----
-   사진 화면(사진 판·편집기)과 한 장씩 확인은 본문 폭 1,180px 제한을 풀고 화면 폭을 쓴다.
-   다른 화면(시작, 학습, 결과, 관리)은 읽기 좋은 폭을 그대로 둔다. */
-main:has(> .data-screen.has-board),
-main:has(> .data-screen .det),
-main:has(.inspection .review-grid) {
-  max-width: 2400px;
-}
-:root:has(main > .data-screen.has-board) .top-in,
-:root:has(main > .data-screen .det) .top-in,
-:root:has(main .inspection .review-grid) .top-in {
-  max-width: 2400px;
-}
-
-/* 운영의 모델 화면은 표(모델 목록·비교·지정 이력)가 중심이라 학습 단계의 읽기 폭(760px)을 쓰지 않는다.
-   학습 고급 화면도 모델 비교를 펼친 동안에는 본문 폭을 다 쓴다 (비교 표의 오른쪽 칸이 잘리지 않게). */
-.op-area .s3,
-.s3:has(.comparison) {
-  max-width: none;
-}
-
-/* ----- 현황 화면 -----
-   운영(현황·검사·모델·기록)과 관리 화면은 표와 카드가 많아 1,180px에서는 1920 폭 화면의 절반 남짓만 쓴다.
-   넓은 화면(1600px 이상)에서만 본문을 1,480px까지 넓힌다. 1366 폭에서는 그대로다. */
-@media (min-width: 1600px) {
-  main:has(.op-area),
-  main:has(.admin-layout) {
-    max-width: 1480px;
-  }
-  /* 본문과 달리 머리글은 화면을 옮겨도 같은 자리에서 시작한다. */
-  :root .top > .top-in:has(.top-tools) {
-    max-width: 2400px;
-  }
-  .op-area .page-lg {
-    max-width: none;
   }
 }
 

@@ -1,6 +1,5 @@
 import type { binaryEvaluation } from './binaryEvaluation';
 import { pretrainingBlocks } from '../../domain/denseReading';
-import { evidence } from '../../messages.evidence';
 import { inspectionNeedsPretrained } from '../../messages.weak';
 import type {
   AdvancedOptions,

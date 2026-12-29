@@ -9,10 +9,10 @@ import type { LabelQualityView, RejectReason } from '../../api/labelQuality';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { Pill } from '../../components/Tag';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { ErrorBlock, LoadingBlock, PageState } from '../../components/StateMessage';
 import { formatDateTime } from '../../domain/format';
 import { scoreText, wholeImageLabel } from '../../domain/labelAgreement';
 import { page as M, reasons as REASONS, stats as S } from '../../messages.labelQuality';
@@ -60,19 +60,25 @@ export function LabelQualityScreen() {
     ...(manage ? (['agreement', 'people'] as const) : []),
   ];
   const view: View = views.find((v) => v === asked) ?? 'book';
-  if (project.isPending) return <LoadingBlock />;
+  if (project.isPending) return <PageState title={M.title} />;
   if (project.error && !retainedProject(project))
-    return <ErrorBlock message={project.error.message} onRetry={() => void project.refetch()} />;
+    return (
+      <PageState
+        title={M.title}
+        error={project.error.message}
+        onRetry={() => void project.refetch()}
+      />
+    );
   return (
-    <section className="screen lq-page">
-      <div className="page-head">
-        <Link className="crumb" to={manage ? '/p/' + id + '/settings' : '/'}>
-          {manage ? M.back : M.backHome}
-        </Link>
-        <p className="eyebrow">{project.data?.name}</p>
-        <PageHeading>{M.title}</PageHeading>
-        <p className="lead">{team ? M.lead : M.singleLead}</p>
-      </div>
+    <section className="screen">
+      <PageHead
+        back={
+          manage ? { to: '/p/' + id + '/settings', label: M.back } : { to: '/', label: M.backHome }
+        }
+        above={project.data?.name}
+        title={M.title}
+        lead={team ? M.lead : M.singleLead}
+      />
       {!api ? (
         <Card pad className="notice">
           <p>{M.unavailable}</p>

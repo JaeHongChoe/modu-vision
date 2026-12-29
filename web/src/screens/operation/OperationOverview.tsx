@@ -60,7 +60,7 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { operationStamp } from '../../domain/operationTime';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { LoadingBlock, RetryNotice } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { WarningBox } from '../../components/Warning';
@@ -265,9 +265,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
   const daily = status.data?.dailyRejections;
   const head = (
     <>
-      <div className="page-head">
-        <p className="eyebrow">{A.eyebrow(project.name)}</p>
-        <PageHeading>{M.title}</PageHeading>
+      <PageHead above={A.eyebrow(project.name)} title={M.title}>
         {daily ? (
           <p className="lead warn" role="alert">
             {daily}
@@ -275,7 +273,7 @@ function Overview({ project, outage }: { project: Project; outage: React.ReactNo
         ) : (
           <p className="lead">{project.task === 'enhancement' ? M.restoration.lead : M.lead}</p>
         )}
-      </div>
+      </PageHead>
       {outage}
       {storageNotice}
       {(status.data?.normalLabelRequired || project.normalLabelRequired) && (

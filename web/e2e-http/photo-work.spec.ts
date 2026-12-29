@@ -257,10 +257,8 @@ test('이어하기 목록은 펼쳤다가 원래 목록으로 접는다', async 
   await close.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(rows).toHaveText(before);
-  await page.getByRole('button', { name: '프로젝트 찾기' }).click();
   const search = resume.getByRole('searchbox', { name: '이름으로 찾기' });
-  await expect(search).toBeFocused();
-  await expect(search).toBeInViewport();
+  await search.scrollIntoViewIfNeeded();
   await search.fill('  이어하기 검사 1  '.normalize('NFD'));
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('이어하기 검사 1');

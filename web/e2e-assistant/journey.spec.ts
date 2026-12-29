@@ -602,7 +602,9 @@ test('한 문장으로 모델을 만들고 사진을 판정하기까지, 승인�
           await expect.poll(() => new URL(member.url()).pathname).toBe(path);
           await expect(member.getByRole('heading', { name: /검사|묶음/ }).first()).toBeVisible();
           await expect(member.getByText('올린 사진 2장', { exact: true })).toBeVisible();
-          await expect(member.getByRole('button', { name: '← 검사 목록' })).toBeVisible();
+          await expect(
+            member.getByRole('button', { name: '검사 목록', exact: true }),
+          ).toBeVisible();
           if (row.reviewCount > 0)
             await expect(
               member.getByRole('button', { name: '확인 시작', exact: true }),

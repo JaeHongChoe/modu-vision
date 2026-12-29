@@ -35,7 +35,7 @@ import { Button, LinkButton } from '../components/Button';
 import { ConfirmDialog } from '../components/Dialogs';
 import { PageHeading } from '../components/PageHeading';
 import { Segmented } from '../components/Segmented';
-import { ErrorBlock, LoadingBlock } from '../components/StateMessage';
+import { ErrorBlock, PageState } from '../components/StateMessage';
 import { storageWarning } from '../api/errors';
 import { StepList } from '../components/StepList';
 import { Card } from '../components/Card';
@@ -290,10 +290,17 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
     return (
       <TrainingPage
         projectId={projectId}
-        fallback={<ErrorBlock message={M.loadFailed} onRetry={() => void project.refetch()} />}
+        fallback={
+          <PageState
+            title={app.steps.train}
+            error={project.error.message}
+            onRetry={() => void project.refetch()}
+          />
+        }
       />
     );
-  if (!project.data) return <TrainingPage projectId={projectId} fallback={<LoadingBlock />} />;
+  if (!project.data)
+    return <TrainingPage projectId={projectId} fallback={<PageState title={app.steps.train} />} />;
   const task = trainingTask(project.data);
   const info =
     TASKS[

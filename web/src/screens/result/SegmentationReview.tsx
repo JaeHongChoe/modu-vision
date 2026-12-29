@@ -388,7 +388,7 @@ export function SegmentationSummary({
           <>
             {' '}
             <p className="eyebrow">
-              {TASKS.segmentation.title} · {project.name} · {M.eyebrowDone}
+              {project.name} · {TASKS.segmentation.title} · {M.eyebrowDone}
             </p>
             <PageHeading>
               {partial && result.readableOnly}

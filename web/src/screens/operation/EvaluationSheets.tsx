@@ -19,7 +19,8 @@ import {
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { operatingModel as OM } from '../../messages.operation';
+import { PageHead } from '../../components/PageHeading';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { capacityInput } from '../../domain/reviewCapacity';
 import { formatDateTime, formatStampSeconds, parseDay } from '../../domain/format';
@@ -45,16 +46,16 @@ export function EvaluationSheets({ project, sheetId }: { project: Project; sheet
   const available = Boolean(useApi().evaluationSheets);
   return (
     <section className="screen sheet-screen">
-      <div className="page-head">
-        <p className="eyebrow">{M.eyebrow(project.name)}</p>
-        {sheetId && (
-          <Link className="crumb" to={operatePath(project.id, HOME)}>
-            {M.back}
-          </Link>
-        )}
-        <PageHeading>{M.title}</PageHeading>
-        {!sheetId && <p className="lead">{M.lead}</p>}
-      </div>
+      <PageHead
+        back={
+          sheetId
+            ? { to: operatePath(project.id, HOME), label: M.back }
+            : { to: operatePath(project.id, 'model'), label: OM.title }
+        }
+        above={project.name}
+        title={M.title}
+        lead={!sheetId && M.lead}
+      />
       {!available ? (
         <p className="muted">{M.noServer}</p>
       ) : sheetId ? (
@@ -68,7 +69,7 @@ export function EvaluationSheets({ project, sheetId }: { project: Project; sheet
 
 function Stored({ project, sheetId }: { project: Project; sheetId: string }) {
   const query = useEvaluationSheet(project.id, sheetId);
-  const person = usePersonName();
+  const person = usePersonName(true);
   if (query.isLoading) return <LoadingBlock text={M.loading} />;
   // 다시 읽기를 거절당했으면 앞서 받은 결론을 남겨 두지 않는다 (프로젝트를 볼 권한이 없어진 경우).
   if (query.isError || !query.data)
@@ -100,7 +101,7 @@ function Stored({ project, sheetId }: { project: Project; sheetId: string }) {
 function Current({ project }: { project: Project }) {
   const list = useEvaluationSheets(project.id);
   const [period, setPeriod] = useState<SheetPeriod | null>(null);
-  const person = usePersonName();
+  const person = usePersonName(true);
   // 저장한 값으로 입력이 다시 그려진 뒤에도 결과 문장을 남긴다.
   const [limitNotice, setLimitNotice] = useState<Notice | null>(null);
   const why = list.data?.unavailable;
@@ -381,7 +382,7 @@ function Restored({
   restore: Restore;
   canManage: boolean;
 }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const save = useConfirmRestore(project.id);
   const [agreed, setAgreed] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -438,7 +439,7 @@ function Unnumbered({
   canManage: boolean;
 }) {
   const id = useId();
-  const person = usePersonName();
+  const person = usePersonName(true);
   const save = useSetUnnumberedParts(project.id);
   const [agreed, setAgreed] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -501,7 +502,7 @@ function Unnumbered({
 }
 
 function Made({ project, list }: { project: Project; list: EvaluationSheetList }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   return (
     <section className="stack" aria-labelledby="sheet-list">
       <h2 id="sheet-list" className="h3">

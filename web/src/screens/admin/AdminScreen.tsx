@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useCanAdminister } from '../../api';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { admin as M } from '../../messages.admin';
 import { usePageTitle } from '../../usePageTitle';
 import { StorageReadNotice } from '../StorageReadNotice';
@@ -67,11 +67,7 @@ export function Forbidden() {
   usePageTitle(M.forbiddenTitle);
   return (
     <section className="screen notfound">
-      <div>
-        <p className="eyebrow">{M.eyebrow}</p>
-        <PageHeading>{M.forbiddenTitle}</PageHeading>
-        <p className="lead">{M.forbidden}</p>
-      </div>
+      <PageHead title={M.forbiddenTitle} lead={M.forbidden} />
       <div>
         <Link className="btn primary" to="/">
           {M.home}
@@ -85,10 +81,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   usePageTitle(title, M.title);
   return (
     <div className="stack admin-page">
-      <div>
-        <p className="eyebrow">{M.title}</p>
-        <PageHeading>{title}</PageHeading>
-      </div>
+      <PageHead above={M.title} title={title} />
       {title !== L.nav.decisions && <StorageReadNotice />}
       {children}
     </div>

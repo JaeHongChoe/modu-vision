@@ -17,7 +17,7 @@ import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { WarningBox } from '../../components/Warning';
 import { VerdictBadge } from '../../components/VerdictBadge';
 import { formatShortId, formatUnix } from '../../domain/format';
@@ -47,17 +47,15 @@ export function FieldScreen({ id }: { id: string }) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const q = useQuery({ queryKey: ['field', id], queryFn: () => service.summary(id) });
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={`/p/${id}/operate/model`}>
-        {M.back}
-      </Link>
-      <PageHeading>{M.title}</PageHeading>
-      <p className="lead">{M.lead}</p>
-    </div>
+    <PageHead
+      back={{ to: `/p/${id}/operate/model`, label: M.back }}
+      title={M.title}
+      lead={M.lead}
+    />
   );
   if (q.error)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
         {q.data &&
@@ -69,7 +67,7 @@ export function FieldScreen({ id }: { id: string }) {
     );
   if (!q.data)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <LoadingBlock />
       </section>
@@ -77,7 +75,7 @@ export function FieldScreen({ id }: { id: string }) {
   const s = q.data;
   const since = formatUnix(s.since);
   return (
-    <section className="screen page-md">
+    <section className="screen">
       {head}
       <Card pad className="stack" aria-labelledby="field-summary">
         <div className="card-head">

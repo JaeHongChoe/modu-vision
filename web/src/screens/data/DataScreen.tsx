@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
-import { ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { ErrorBlock, PageState, RetryNotice } from '../../components/StateMessage';
 import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageToast } from '../../components/Toast';
@@ -232,7 +232,13 @@ function GenericDataScreen() {
       (project.isError && !retainedProject(project) && !isUnknownOutcome(project.error)) ||
       (dataset.isError && !isUnknownOutcome(dataset.error)))
   )
-    return <ErrorBlock message={common.projectLoadFailed} onRetry={retry} />;
+    return (
+      <PageState
+        title={M.title}
+        error={project.error?.message ?? dataset.error?.message ?? common.projectLoadFailed}
+        onRetry={retry}
+      />
+    );
   if (
     !project.data ||
     !dataset.data ||
@@ -247,11 +253,11 @@ function GenericDataScreen() {
     return dataset.isFetching ? (
       <DataSkeleton />
     ) : (
-      <ErrorBlock message={M.linkedMissing} onRetry={() => void dataset.refetch()}>
+      <PageState title={M.title} error={M.linkedMissing} onRetry={() => void dataset.refetch()}>
         <Link className="btn" to={`/p/${projectId}/data`}>
           {M.allPhotos}
         </Link>
-      </ErrorBlock>
+      </PageState>
     );
   const { task } = project.data;
   const ds = dataset.data;

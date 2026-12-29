@@ -199,7 +199,7 @@ export function ReviewView({ project, results: R }: ReviewProps) {
       <div className={['verdict-hero', R.weak && 'is-weak'].filter(Boolean).join(' ')}>
         <div>
           <p className="eyebrow">
-            {sorting ? operation.sorting.title : info.title} · {project.name} ·{' '}
+            {project.name} · {sorting ? operation.sorting.title : info.title} ·{' '}
             {model && showHistory && !regionChanged ? (
               <a className="link" href="#result-history-note">
                 {original} · {record.historyLink}

@@ -13,7 +13,7 @@ import { ApiError } from '../../api/types';
 import { Button, LinkButton } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { FormError } from '../../components/FormError';
-import { PageHeading } from '../../components/PageHeading';
+import { PageHead } from '../../components/PageHeading';
 import { Segmented } from '../../components/Segmented';
 import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { TrendChart, TrendSwatch, type TrendSeries } from '../../components/TrendChart';
@@ -76,11 +76,14 @@ export function DriftScreen({ id }: { id: string }) {
       q.error.code,
     );
   const head = (
-    <div className="page-head">
-      <Link className="crumb" to={operate ? `/p/${id}/operate/model/field` : `/p/${id}/operate`}>
-        {operate ? M.back : M.backResult}
-      </Link>
-      <PageHeading>{M.title}</PageHeading>
+    <PageHead
+      back={
+        operate
+          ? { to: `/p/${id}/operate/model/field`, label: M.back }
+          : { to: `/p/${id}/operate`, label: M.backResult }
+      }
+      title={M.title}
+    >
       <p className="lead">
         {M.lead}{' '}
         <Link className="link" to={`/p/${id}/operate/trends`}>
@@ -94,18 +97,18 @@ export function DriftScreen({ id }: { id: string }) {
           {q.error && M.settings.stale}
         </p>
       )}
-    </div>
+    </PageHead>
   );
   if (q.error && (!q.data || denied))
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <ErrorBlock message={q.error.message} onRetry={() => void q.refetch()} />
       </section>
     );
   if (!q.data)
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <LoadingBlock />
       </section>
@@ -127,7 +130,7 @@ export function DriftScreen({ id }: { id: string }) {
   if (!report.activeModelId || !report.days.some((d) => d.volume > 0)) {
     const empty = report.activeModelId ? M.empty.noRecords : M.empty.noModel;
     return (
-      <section className="screen page-md">
+      <section className="screen">
         {head}
         <Card pad className="notice" aria-labelledby="drift-empty">
           <h2 id="drift-empty" className="h3">
@@ -153,7 +156,7 @@ export function DriftScreen({ id }: { id: string }) {
     );
   }
   return (
-    <section className="screen page-md">
+    <section className="screen">
       <div className="drift-head">
         {head}
         <div className="seg-fit">

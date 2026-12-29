@@ -1,5 +1,6 @@
 """How long the sums, filters and lists of a great many of the model's own passes take with nothing in their way, with one
-reject of the same picture elsewhere, with a hold of the change watch and with a reject nobody can link to its photo.
+reject of the same picture elsewhere, with a hold of the change watch, with a reject nobody can link to its photo and with
+a release that opens no automatic pass.
 
     MV_BENCH_PASSES=1000000 python -m pytest -s -p no:cacheprovider backend/tests/bench_held_passes_2026_12_29.py
 
@@ -12,6 +13,7 @@ from statistics import median
 from datetime import datetime, timedelta, timezone
 from time import perf_counter as clock
 
+from backend import release_gate
 from backend.api.v2 import decision_records, drift_watch, held_now, operation_trends, store
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
@@ -24,7 +26,7 @@ TOTAL, PER_RUN = int(os.environ.get("MV_BENCH_PASSES", 100_000)), 5000
 INPUTS, DAYS = 40, 30
 
 
-def test_measure(reviewers, monkeypatch):  # noqa: F811
+def test_measure(reviewers, monkeypatch, opened_release):  # noqa: F811
     case = Case(reviewers, monkeypatch).automatic()
     folder = store.v2_dir(case.project)
     with decision_records.connection(folder) as db:
@@ -82,6 +84,9 @@ def test_measure(reviewers, monkeypatch):  # noqa: F811
               f"together {held.together}", flush=True)
 
     times("nothing")
+    with monkeypatch.context() as now_closed:
+        now_closed.setattr(release_gate, "AUTOMATIC_PASS", False)
+        times("this release")
     rejected_elsewhere(case)
     times("one reject elsewhere")
     with store.transaction(case.project) as state:

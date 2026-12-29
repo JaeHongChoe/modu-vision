@@ -34,7 +34,7 @@ export function useDesignationHistory({ projectId, canDesignate, headingLevel = 
   const history = useDesignations(projectId);
   const task = useProject(projectId).data?.task;
   const classification = task === 'goodbad' || task === 'kinds';
-  const displayName = usePersonName();
+  const displayName = usePersonName(true);
   const person = (actor: string | null | undefined) =>
     actor === 'process-token' ? M.history.localOperator : displayName(actor);
   const [rollback, setRollback] = useState<string | null>(null);

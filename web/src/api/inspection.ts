@@ -246,7 +246,7 @@ export interface InspectionRow extends AnomalyThresholds {
   passCriterion?: PassCriterion;
   id: number;
   name: string;
-  /** 기계 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
+  /** 자동 판정. 종류 분류에서는 비어 있을 수 있다 (예측한 종류가 곧 답) */
   verdict: InspectionVerdict | null;
   prediction?: string;
   confidence?: number | null;

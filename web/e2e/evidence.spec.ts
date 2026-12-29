@@ -202,12 +202,12 @@ test('보류 중에는 폴더 검사도 합격 후보를 재검으로 보내고,
   await expect(page.locator('.run-counts')).toHaveCount(0);
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
   await expect(page.locator('#home-review')).toHaveText('재검 확인');
-  await expect(page.locator('.queue-row .held-note').first()).toContainText('자동 합격 보류 중');
-  await page
-    .locator('.queue-row .held-note')
-    .first()
-    .getByRole('link', { name: '근거 보기' })
-    .click();
+  // 보류는 줄마다 되풀이하지 않고 목록 위에 한 번 적는다
+  await expect(page.locator('.queue-row', { hasText: '자동 합격 보류' })).toHaveCount(0);
+  const held = page.locator('.queue-held');
+  await expect(held).toHaveCount(1);
+  await expect(held).toContainText('자동 합격 보류');
+  await held.getByRole('link', { name: /근거 보기/ }).click();
   await expect(evidence(page).getByRole('button', { name: /근거 보기/ })).toHaveAttribute(
     'aria-expanded',
     'true',

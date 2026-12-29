@@ -573,7 +573,7 @@ export function RecordedPhoto({ d }: { d: Decision }) {
 }
 
 function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const { decisions: M } = L;
   const edited = d.overrideHistory.length > 0;
   return (
@@ -657,7 +657,7 @@ function ChangeHistory({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }
 }
 
 function DecisionRow({ d, timeZone, zoneLabel }: RecordClock & { d: Decision }) {
-  const person = usePersonName();
+  const person = usePersonName(true);
   const [open, setOpen] = useState(false);
   const editors = [
     ...new Set(d.overrideHistory.map((event) => by(event, person(editor(event)))).filter(Boolean)),

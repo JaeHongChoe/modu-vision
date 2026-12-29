@@ -910,7 +910,7 @@ test('사진 복원 프로젝트: 시작에서 만들고 기준 사진과 합성
   const file = page.waitForEvent('download');
   await page.getByRole('link', { name: 'zip 내려받기' }).click();
   expect((await file).suggestedFilename()).toBe(`model-${number}.zip`);
-  await page.getByRole('button', { name: '← 결과 확인' }).click();
+  await page.locator('#main').getByRole('button', { name: '결과 확인', exact: true }).click();
   await expect(select).toHaveValue(model.id);
   expect(errors).toEqual([]);
 });

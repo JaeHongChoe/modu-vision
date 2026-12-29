@@ -16,8 +16,8 @@ import { useGoneKeeps } from './data/useGoneKeeps';
 import { showsCreateBlock } from '../domain/teamStart';
 import { limitedHome as LH } from '../messages.team';
 import { ExpertAnswers, useExpertAnswers } from './access/ExpertAnswers';
-import { LeftOutNote, TodayQueue, useQueueRows } from './access/TodayQueue';
-import { ProjectHeldNote, evidencePath } from './result/PassEvidence';
+import { HeldLine, LeftOutNote, TodayQueue, heldNamed, useQueueRows } from './access/TodayQueue';
+import { evidencePath } from './result/PassEvidence';
 import { evidence as E } from '../messages.evidence';
 import type { FieldNotice } from '../domain/fieldNotice';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -35,7 +35,6 @@ import {
   useHome,
   useSampleInfo,
   type ProjectSummary,
-  passHold,
   type HomeState,
   type PassHolds,
   type ReviewEntry,
@@ -54,14 +53,21 @@ import { TaskIcon } from '../components/TaskIcon';
 import { Pill } from '../components/Tag';
 import { Fold } from '../components/Fold';
 import { failureReason } from '../domain/trainingFailure';
-import { canTrain, nextStep, opensTrial, orderTrainingAlerts } from '../domain/resumeStep';
+import {
+  canTrain,
+  nextStep,
+  opensTrial,
+  orderTrainingAlerts,
+  resumeStep,
+  splitByAge,
+} from '../domain/resumeStep';
 import { startJoin } from '../messages.sfStart';
 import { seesNoProject } from '../domain/startJoin';
 import { onePress, common, inspection, start as M } from '../messages';
 import { operation as O, overview } from '../messages.operation';
 import { home as H } from '../messages.home';
 import { TASKS, defaultProjectName } from '../domain/tasks';
-import { matchingProjects, resumeRows } from '../domain/resumeRows';
+import { matchingProjects, operatingFirst, resumeRows } from '../domain/resumeRows';
 import { formatDateTime, formatShortId } from '../domain/format';
 import { trainingState as TS } from '../messages.trainingState';
 import { synthetic as SY } from '../messages.synthetic';
@@ -121,13 +127,20 @@ export function StartScreen() {
   if (createAt === null && projects.isSuccess && (!hasProjects || !pending)) {
     setCreateAt('end');
   }
-  // 관리하는 프로젝트에서 확인한 보류만 묶는다.
-  const passRows = passLineProjects(projects.data ?? [], queue.held);
   // 위 확인 목록에 이미 나온 프로젝트는 이어하기에서 접어 둔다 (모두 보기를 누르면 보인다).
   const listed = new Set([
     ...reviewQueue.rows.map((r) => r.project.id),
     ...queue.entries.map((e) => e.project.id),
   ]);
+  // 재검 목록 위에 이미 적은 보류는 아래 자동 합격 줄에서 되풀이하지 않는다.
+  const named = heldNamed(
+    access ? reviewQueue.rows : queue.entries.map(({ project }) => ({ project })),
+    queue.held,
+  );
+  const passRows = passLineProjects(projects.data ?? [], queue.held).filter(
+    (p) => !named.has(p.id),
+  );
+  const [drafting, setDrafting] = useState(false);
 
   return (
     <section className="screen home" aria-labelledby="h1">
@@ -135,24 +148,12 @@ export function StartScreen() {
         <div className="row between">
           <PageHeading id="h1">{H.title}</PageHeading>
           <div className="row">
-            {(projects.data?.length ?? 0) > RECENT_SHOWN && (
-              <Button
-                size="sm"
-                disabled={pending}
-                onClick={() => {
-                  const input = document.getElementById('home-project-search');
-                  input?.scrollIntoView({ block: 'start' });
-                  input?.focus({ preventScroll: true });
-                }}
-              >
-                {H.resume.find}
-              </Button>
-            )}
             {(createEarly || (hasProjects && canCreate)) && (
               <Button
                 size="sm"
                 onClick={() => {
-                  if (createAt === null) setCreateAt('top');
+                  // 바로 제목 아래에 연다. 아래에서 이미 유형을 고른 양식은 옮기지 않고 그곳을 보인다.
+                  if (createAt !== 'top' && !drafting) setCreateAt('top');
                   else focusCreateHeading(document.getElementById('home-create'));
                 }}
               >
@@ -229,7 +230,6 @@ export function StartScreen() {
           {queue.storageWarning.message}
         </div>
       )}
-      <TrainingAlerts projects={projects.data ?? []} />
       <UnsavedAnswers projects={projects.data ?? []} />
       {access
         ? !combined && (
@@ -250,7 +250,7 @@ export function StartScreen() {
             />
           )}
       <ExpertAnswers answers={answers} />
-      <TrainingAlerts projects={projects.data ?? []} readOnly />
+      <TrainingAlerts projects={projects.data ?? []} />
       {projects.isPending && !firstPage && (
         <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
           <div className="home-head">
@@ -275,7 +275,7 @@ export function StartScreen() {
           passReasons={queue.passReasons}
           waiting={queue.waiting}
           listed={listed}
-          passShown={new Set(passRows.map((p) => p.id))}
+          passShown={new Set([...named, ...passRows.map((p) => p.id)])}
         />
       )}
       {passRows.length > 0 && (
@@ -289,10 +289,11 @@ export function StartScreen() {
       {/* 목록을 받은 뒤에 그린다. 먼저 그리면 이어하기가 들어오며 카드가 아래로 밀린다. */}
       {projects.data &&
         (canCreate ? (
-          createAt === 'end' && <CreateBlock first={!hasProjects} />
+          createAt === 'end' && <CreateBlock first={!hasProjects} onDraft={setDrafting} />
         ) : (
           <p className="small muted home-no-create">{LH.noCreate}</p>
         ))}
+      <TrainingAlerts projects={projects.data ?? []} past />
     </section>
   );
 }
@@ -332,25 +333,40 @@ function FirstProjects({ projects, pending }: { projects: ProjectSummary[]; pend
 
 /* ---------- 실패·중지한 학습 ---------- */
 /**
- * 마지막 학습이 실패했거나 중지된 프로젝트. 이어하기 줄의 "모델 완성"이 새 실패를 가리지 않도록 위에 따로 적는다.
+ * 마지막 학습이 실패했거나 중지된 프로젝트. 하루가 지나지 않은 것은 확인할 일 바로 아래에,
+ * 지난 것과 다시 학습할 수 없는 사람의 것은 화면 끝에 접어 둔다 (past).
  * 실패를 먼저, 그다음 중지를 보인다. 다시 학습은 학습 화면에서 한다 (속도와 설정을 그 화면이 정한다).
  */
 function TrainingAlerts({
   projects,
-  readOnly = false,
+  past = false,
 }: {
   projects: ProjectSummary[];
+  past?: boolean;
+}) {
+  const [now] = useState(Date.now);
+  const alerts = projects.filter((p) => unfinished(p.lastTraining));
+  const { fresh, old } = splitByAge(alerts.filter(canTrain), now);
+  if (!past) return <TrainingList rows={fresh} />;
+  return (
+    <>
+      <TrainingList rows={old} folded />
+      <TrainingList rows={alerts.filter((p) => !canTrain(p))} folded readOnly />
+    </>
+  );
+}
+
+function TrainingList({
+  rows: found,
+  folded = false,
+  readOnly = false,
+}: {
+  rows: ProjectSummary[];
+  folded?: boolean;
   readOnly?: boolean;
 }) {
   const navigate = useNavigate();
-  const {
-    ordered,
-    rest,
-    failed: otherFailures,
-    stopped,
-  } = orderTrainingAlerts(
-    projects.filter((p) => unfinished(p.lastTraining) && canTrain(p) !== readOnly),
-  );
+  const { ordered, rest, failed: otherFailures, stopped } = orderTrainingAlerts(found);
   if (!ordered.length) return null;
   const list = (rows: ProjectSummary[]) => (
     <ul className="training-rows">
@@ -394,7 +410,12 @@ function TrainingAlerts({
       })}
     </ul>
   );
-  if (readOnly) return <Fold summary={TS.home.readOnly(ordered.length)}>{list(ordered)}</Fold>;
+  if (folded)
+    return (
+      <Fold summary={(readOnly ? TS.home.readOnly : TS.home.past)(ordered.length)}>
+        {list(ordered)}
+      </Fold>
+    );
   return (
     <section className="home-block" aria-labelledby="home-training">
       <div className="home-head">
@@ -557,6 +578,10 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
     <section className="home-block" aria-labelledby="home-review">
       <div className="home-head">
         <h2 id="home-review">{H.review.title}</h2>
+        <HeldLine
+          projects={entries.map((e) => e.project)}
+          {...(held !== undefined ? { held } : {})}
+        />
       </div>
       <ul className="review-queue">
         {entries.map((e, index) => {
@@ -576,11 +601,6 @@ function ReviewBlock({ entries, held }: { entries: ReviewEntry[]; held?: PassHol
                       ? ` · ${H.review.otherRuns(e.runs - 1)}`
                       : ''}
                 </span>
-                <ProjectHeldNote
-                  projectId={e.project.id}
-                  held={held && passHold(held, e.project.id)}
-                  className="queue-held"
-                />
               </span>
               <Button
                 variant={index === 0 ? 'primary' : 'default'}
@@ -663,6 +683,7 @@ function ResumeBlock({
   const remove = useDeleteProject();
   const toast = useToast();
   const [all, setAll] = useState(false);
+  const [order, setOrder] = useState<{ ids: string; rows: string[] }>();
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; name: string; before?: string } | null>(
     null,
@@ -726,7 +747,9 @@ function ResumeBlock({
     (p.activeModelId || p.resumeAt === 'result') &&
     p.task !== 'reading' &&
     p.task !== 'enhancement';
-  const action = (p: ProjectSummary) => (unread(p) ? H.resume.openProject : nextStep(p, next).text);
+  // 위 확인 목록이 권한 검사를 여기서 다른 검사로 한 번 더 권하지 않는다.
+  const step = (p: ProjectSummary) => resumeStep(p, next, listed.has(p.id));
+  const action = (p: ProjectSummary) => (unread(p) ? H.resume.openProject : step(p).text);
   const previous = (p: ProjectSummary) => {
     const entry = next.get(p.id);
     if (
@@ -749,9 +772,18 @@ function ResumeBlock({
     [H.resume.action.train_model, H.resume.next.train].some((text) => action(p) === text)
       ? `사진이 ${p.photoCount}장뿐입니다. 학습 후 평가할 사진이 부족할 수 있습니다.`
       : null;
+  // 운영 중인 프로젝트, 최근 검사 순. 보고 있는 동안에는 새 검사가 끝나도 줄의 자리를 바꾸지 않는다.
+  const ids = everything.map((p) => p.id).join();
+  if (order?.ids !== ids)
+    setOrder({
+      ids,
+      rows: operatingFirst(everything, (p) => next.get(p.id)?.latestRunAt).map((p) => p.id),
+    });
+  const place = new Map(order?.rows.map((id, index) => [id, index]));
+  const sorted = [...everything].sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0));
   const shown = searching
-    ? matchingProjects(everything, query)
-    : resumeRows(everything, listed, all, RECENT_SHOWN);
+    ? matchingProjects(sorted, query)
+    : resumeRows(sorted, listed, all, RECENT_SHOWN);
 
   return (
     <section className="home-block" aria-labelledby="home-resume" aria-busy={pending}>
@@ -794,6 +826,11 @@ function ResumeBlock({
                     e.preventDefault();
                     const name = renaming.name.trim();
                     if (!name) return;
+                    if (name === (renaming.before ?? r.name)) {
+                      setFocus({ id: r.id });
+                      setRenaming(null);
+                      return;
+                    }
                     rename.mutate(
                       { id: r.id, name, expectedName: renaming.before ?? r.name },
                       {
@@ -858,7 +895,7 @@ function ResumeBlock({
                         .filter(Boolean)
                         .join('. '),
                     )}
-                    onClick={() => navigate(nextStep(r, next).path)}
+                    onClick={() => navigate(step(r).path)}
                   >
                     <span className="mini">
                       {r.cover && <RowPicture key={r.cover.url} url={r.cover.url} />}
@@ -886,7 +923,9 @@ function ResumeBlock({
                             authority={passAuthority.get(r.id)}
                             listed
                           >
-                            {passReasons.has(r.id) && ` · ${passReasons.get(r.id)}`}
+                            {!held.get(r.id) &&
+                              passReasons.has(r.id) &&
+                              ` · ${passReasons.get(r.id)}`}
                           </PassFlag>
                         )}
                       </span>
@@ -908,9 +947,11 @@ function ResumeBlock({
                       {!summaryFailed && waiting.has(r.id) && (
                         <Pill tone="warn">{inspection.waitingState}</Pill>
                       )}
-                      {!summaryFailed && opensTrial(r, next) && (
-                        <Pill tone="warn">{O.trial.tag}</Pill>
-                      )}
+                      {!summaryFailed &&
+                        opensTrial(r, next) &&
+                        step(r).path === nextStep(r, next).path && (
+                          <Pill tone="warn">{O.trial.tag}</Pill>
+                        )}
                       {action(r)}
                     </span>
                   </button>
@@ -1030,10 +1071,13 @@ function CreateBlock({
   first,
   focusOnMount,
   wanted,
+  onDraft,
 }: {
   first: boolean;
   focusOnMount?: boolean;
   wanted?: TaskKind;
+  /** 유형을 골라 작성을 시작했다 */
+  onDraft?: (drafting: boolean) => void;
 }) {
   const navigate = useNavigate();
   const caps = useCapabilities();
@@ -1178,7 +1222,10 @@ function CreateBlock({
                 (k === 'reading' || k === 'enhancement' || k === 'anomaly'))
             }
             checked={card === k && !unavailable?.[k]}
-            onChange={() => setCard(k)}
+            onChange={() => {
+              setCard(k);
+              onDraft?.(true);
+            }}
           />
           <span className="check" aria-hidden="true">
             <CheckIcon size={14} />
@@ -1278,7 +1325,10 @@ function CreateBlock({
               const open = e.currentTarget.open;
               setMoreOpen(open);
               // 접으면 그 안에서 고른 유형도 놓는다 (보이지 않는 선택으로 시작하지 않게).
-              if (!open && card !== null && more.includes(card)) setCard(null);
+              if (!open && card !== null && more.includes(card)) {
+                setCard(null);
+                onDraft?.(false);
+              }
             }}
           >
             <summary>

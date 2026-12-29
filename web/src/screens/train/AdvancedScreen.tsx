@@ -22,10 +22,10 @@ import {
   type AdvancedOptions,
   type Speed,
 } from '../../api';
-import { Button, LinkButton } from '../../components/Button';
+import { Button } from '../../components/Button';
 import { DeviceProblemNote } from '../../components/TrainingNotices';
-import { PageHeading } from '../../components/PageHeading';
-import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
+import { PageHead } from '../../components/PageHeading';
+import { ErrorBlock, PageState } from '../../components/StateMessage';
 import { trainingEstimateSeconds } from '../../domain/training';
 import { PendingLabelChecks } from './PendingLabelChecks';
 import { TASKS, trainingTask } from '../../domain/tasks';
@@ -80,12 +80,13 @@ export function AdvancedScreen() {
 
   if (project.isError && !retainedProject(project))
     return (
-      <ErrorBlock
-        message={storageWarning(project.error) ?? TR.loadFailed}
+      <PageState
+        title={M.advancedTitle}
+        error={storageWarning(project.error) ?? TR.loadFailed}
         onRetry={() => void project.refetch()}
       />
     );
-  if (!project.data) return <LoadingBlock />;
+  if (!project.data) return <PageState title={M.advancedTitle} />;
   const p = project.data;
   const info = TASKS[trainingTask(p)];
   const base = `/p/${projectId}/train/advanced`;
@@ -113,12 +114,12 @@ export function AdvancedScreen() {
 
   return (
     <section className="screen s3 adv-screen">
-      <div>
-        <p className="eyebrow">{info.title}</p>
-        <PageHeading>{M.advancedTitle}</PageHeading>
-        <p className="lead">{M.advancedLead}</p>
-        <LinkButton onClick={() => navigate(`/p/${projectId}/train`)}>← {M.backToTrain}</LinkButton>
-      </div>
+      <PageHead
+        back={{ to: `/p/${projectId}/train`, label: M.backToTrain }}
+        above={info.title}
+        title={M.advancedTitle}
+        lead={M.advancedLead}
+      />
       <nav className="subnav" aria-label={M.tabsLabel}>
         {TABS.map((t) => (
           // React Router 7은 `*` 경로 안의 상대 주소를 지금 주소 뒤에 붙인다: 구역 주소는 절대 경로로 쓴다.

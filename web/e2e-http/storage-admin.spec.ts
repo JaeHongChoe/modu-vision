@@ -469,7 +469,9 @@ test('허용한 경로 밖에 있는 검사 사본의 안내에서 서버 폴더
   await expect(page).toHaveURL(/\/admin\/folders$/);
 });
 
-test('열어 둔 저장 공간은 매분 파일을 훑지 않고 현장 자정에 두 표를 다시 읽는다', async ({ page }) => {
+test('열어 둔 저장 공간은 매분 파일을 훑지 않고 현장 자정에 두 표를 다시 읽는다', async ({
+  page,
+}) => {
   const { id } = await api<{ id: string }>('/projects', {
     name: '자정의 저장 공간',
     task: 'classification',

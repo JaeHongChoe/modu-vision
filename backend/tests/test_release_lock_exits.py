@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import decision_records, designation, pass_stops, store
+from backend.api.v2 import decision_records, designation, held_now, pass_stops, store, verdicts
 from backend.assistant import runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -68,6 +68,25 @@ def _passed_by_the_model(reviewers, monkeypatch, earlier):  # noqa: F811
     case = earlier(exits.Case.automatic, exits.Case(reviewers, monkeypatch))
     case.expected, case.state = (REVIEW, REVIEW, CODE), "the model's pass"
     return case
+
+
+@pytest.mark.parametrize("happen,reason", [(None, CODE), (exits.rejected_elsewhere, verdicts.CONFLICT)], ids=["nothing else", "a reject elsewhere"])
+def test_every_count_filter_and_work_list_counts_it_as_a_recheck(happen, reason, reviewers, monkeypatch, earlier):  # noqa: F811
+    """The counts and lists do not ask each photo (``held_now``). What a person said of the same picture is named first."""
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    case.happened = happen
+    if happen is not None:
+        happen(case)
+    assert {count.__name__: count(case) for count in exits.COUNTS} == {count.__name__: REVIEW for count in exits.COUNTS}
+    asked = [item for item in case.api.get(case.base + "/review").raise_for_status().json()["items"] if item["id"].endswith(case.id)]
+    assert [item["reason"] for item in asked] == [reason]
+    state, held = store.metadata(case.project)[0], None
+    with decision_records.preview_connection(store.v2_dir(case.project)) as db:
+        held = held_now.read(case.project, state, ledger=db)
+    pid = int(case.id.rpartition("-")[2])
+    assert held.of(exits.run_id(case.run))[pid].reason == reason
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
+    assert (held_now.read(case.project, state).of(exits.run_id(case.run)) == {}) is (happen is None)
 
 
 def test_the_reason_is_the_sentence_of_the_release_and_the_stored_word_is_not_rewritten(reviewers, monkeypatch, earlier):  # noqa: F811
