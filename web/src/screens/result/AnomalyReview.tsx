@@ -1,3 +1,4 @@
+import { useResultBasis } from './useResultBasis';
 import { ruleLimit } from '../../domain/thresholdText';
 import { modelPackage } from '../../messages';
 import { StoredEvidenceNotice } from './StoredEvidenceNotice';
@@ -95,18 +96,27 @@ export function AnomalyReview({
     facts.evaluationFacts === undefined
       ? facts.independent.defects
       : facts.evaluationFacts?.defects;
-  const split = facts.evaluationFacts?.split ?? (facts.photos.some(p=>p.split==='test') ? 'test' : 'val');
-  const total = facts.evaluationFacts?.total ?? facts.photos.filter(p=>p.split===split).length;
+  const measured = scoredAnomalyCounts(facts.independent, facts.photos);
+  const total = measured.defects + measured.good;
+  const basis = useResultBasis(
+    project,
+    total > 0
+      ? { split: 'test', total }
+      : {
+          split: 'val',
+          total: facts.calibration.defects + facts.calibration.good,
+        },
+  );
   return (
     <section className="screen anomaly-review">
       <AnomalySummary
+        basis={basis}
         project={project}
         facts={facts}
         threshold={fmt(facts.threshold)}
         partial={partial}
       />
       <DecisionStrip
-        basis={{split,total}}
         project={project}
         verdict={decisionVerdict({
           forbidden: false,
@@ -214,12 +224,14 @@ export function ReadOnlyAnomaly({ project, facts }: { project: Project; facts: A
 }
 
 function AnomalySummary({
+  basis,
   project,
   facts,
   threshold,
   embedded = false,
   partial = false,
 }: {
+  basis?: string | null;
   project: Project;
   facts: AnomalyResults;
   threshold: string;
@@ -258,6 +270,7 @@ function AnomalySummary({
               {TASKS.anomaly.title} · {project.name} · {M.eyebrowDone}
             </p>
             <PageHeading>{headline}</PageHeading>
+            {basis && <p className="small muted">{basis}</p>}
           </>
         )}
         {facts.failThreshold !== undefined && <p className="small muted">{M.assessmentLead}</p>}

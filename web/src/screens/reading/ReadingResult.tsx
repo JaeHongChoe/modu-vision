@@ -184,8 +184,10 @@ function ReadingHero({ project, rec }: { project: Project; rec: ReaderRecord }) 
       ]}
       advice={
         <p>
-          {m && rec.regions.length > 0 && m.crops % rec.regions.length === 0 &&
-            `시험 사진 ${(m.crops / rec.regions.length).toLocaleString('ko-KR')}장에서 잰 문자 인식률은 자동 합격 근거로 쓰지 않습니다. `}
+          {m &&
+            rec.regions.length > 0 &&
+            m.crops % rec.regions.length === 0 &&
+            `시험 사진 ${(m.crops / rec.regions.length).toLocaleString('ko-KR')}장으로 잰 문자 인식률은 자동 합격 근거로 쓰지 않습니다. `}
           {R.lead} {HR.next}
         </p>
       }

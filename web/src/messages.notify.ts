@@ -42,8 +42,9 @@ export function coverageLines(value: MailAttempt['coverage']): string[] {
 }
 
 // 서버의 운영 알림이 추가되면 통보 이력의 번역도 있어야 한다.
-const alertNames: Record<NonNullable<RetryingAlert['type']>,string> = overview.deliveryFailures.types;
-const {line_pass_withdrawn: lineAlert,...projectAlerts} = alertNames;
+const alertNames: Record<NonNullable<RetryingAlert['type']>, string> = overview.deliveryFailures
+  .types;
+const { line_pass_withdrawn: lineAlert, ...projectAlerts } = alertNames;
 export const lineMail = `라인에 합격으로 답한 뒤에는 ‘${lineAlert}’도 메일로 알립니다.`;
 
 export const mail = {
@@ -127,7 +128,7 @@ export const mail = {
   attemptNo: '전송',
   attemptResult: '결과',
   attemptLabel: (id: number, n: number) => `#${id} · ${n}번째 시도`,
-  types: {...alertNames, test:'시험 메일'} as Record<string,string>,
+  types: { ...alertNames, test: '시험 메일' } as Record<string, string>,
   coverage: (value: MailAttempt['coverage']) => coverageLines(value).join(' · '),
   reviewRefused: (n: number) => `거절한 주소 ${num(n)}개 보기`,
   routeChanged: '주소 설정이 바뀌었습니다.',

@@ -389,12 +389,16 @@ export interface PhotoProgress {
   fresh: number;
   /** 번호로 먼저 받은 사진의 전체 목록 번호 (1부터). */
   ahead?: Record<string, number>;
+  /** 사진 수가 바뀌어 다시 찾을 사진의 마지막 번호. 수신 장수에는 넣지 않는다. */
+  previous?: Record<string, number>;
 }
 
 export type Dataset = ClassificationDataset | DetectionDataset | SegmentationDataset;
 
 /** 검출·분할 사진 한 쪽과 그다음 쪽의 커서 (마지막 쪽이면 null) */
 export interface DatasetPage {
+  /** 이어 받던 기준 사진이 삭제되어 서버 첫 쪽부터 다시 읽었다. */
+  restarted?: boolean;
   total?: number;
   dataset: DetectionDataset | SegmentationDataset;
   next: string | null;
@@ -1136,7 +1140,7 @@ export interface Api {
   /**
    * 검출·분할 사진의 다음 쪽 (getDataset이 more를 준 경우에만). 돌려준 dataset에는 그 쪽의 사진만 있다.
    */
-  getDatasetMore?(projectId: string, cursor: string): Promise<DatasetPage>;
+  getDatasetMore?(projectId: string, cursor: string, limit?: number): Promise<DatasetPage>;
   /** 실패하면 ApiError('import-failed', …, details) */
   importPhotos(projectId: string, input: ImportInput): Promise<ImportResult>;
   /**

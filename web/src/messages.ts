@@ -3354,9 +3354,9 @@ export const patch = {
   headline: (defects: number, flagged: number) =>
     `불량 ${num(defects)}장 중 ${num(flagged)}장을 불합격으로 판정했습니다`,
   basisVal: (n: number) =>
-    `검증 사진 ${num(n)}장은 모델을 고르는 데 썼으며, 이 결과는 자동 합격 근거로 쓰지 않습니다.`,
+    `검증 사진 ${num(n)}장 기준입니다. 이 사진은 모델을 고르는 데 쓰였으므로 실제 성능보다 좋게 보일 수 있습니다.`,
   basisTest: (n: number) =>
-    `시험 사진 ${num(n)}장에서 잰 실험 결과는 자동 합격 근거로 쓰지 않습니다.`,
+    `시험 사진 ${num(n)}장 기준입니다. 학습 중에 모델을 고르는 데 쓰지 않은 사진입니다.`,
   staleNote:
     '학습한 뒤에 사진이 바뀌었습니다. 숫자는 학습 때의 사진 기준이며, 다시 학습하면 새 사진 기준으로 바뀝니다.',
   defectLine: (defects: number, flagged: number, review: number) =>

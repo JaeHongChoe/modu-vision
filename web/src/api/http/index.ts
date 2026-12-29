@@ -785,9 +785,21 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
       return { dataset, total: counts.total };
     },
 
-    async getDatasetMore(projectId, cursor) {
-      const page = await fetchPhotoPage(projectId, cursor);
+    async getDatasetMore(projectId, cursor, limit) {
+      let restarted = false;
+      const page = await fetchPhotoPage(projectId, cursor, limit).catch((error: unknown) => {
+        if (!(
+          error instanceof ApiError &&
+          error.code === 'invalid_request' &&
+          cursor.startsWith('name:')
+        ))
+          throw error;
+        // 편집기와 검색은 파일 이름순이다. 이어 받기 기준 사진이 삭제되면 첫 쪽부터 다시 센다.
+        restarted = true;
+        return fetchPhotoPage(projectId, null);
+      });
       return {
+        ...(restarted ? { restarted } : {}),
         dataset: pagedDataset(page.items, page.counts),
         next: page.nextCursor,
         total: page.counts.total,

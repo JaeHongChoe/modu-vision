@@ -1,4 +1,3 @@
-import { resultBasis, type ResultBasis } from '../../domain/resultBasis';
 import { LaterMisses } from './ModelUse';
 import { decisionVerdict } from '../../domain/resultDecision';
 import type { PretrainedState } from '../../domain/denseReading';
@@ -60,7 +59,6 @@ export function DecisionStrip({
   pretraining,
   boxLimit,
   trialOnly,
-  basis,
 }: {
   project: Project;
   verdict: DecisionVerdict;
@@ -73,7 +71,6 @@ export function DecisionStrip({
   pretraining?: PretrainedState | null;
   boxLimit?: boolean;
   trialOnly?: boolean;
-  basis?: ResultBasis;
   /** 하루 예측이 없을 때 쓸 문장 (검출: 검증 사진 중 재검·불합격 비율) */
   reviewFallback?: string | null;
 }) {
@@ -151,10 +148,6 @@ export function DecisionStrip({
     verdict === 'caution' && project.activeModelId
       ? '평가에서 놓친 불량이 있습니다.'
       : D.verdictWhy[verdict];
-  const stored = forecast?.stored;
-  const source = basis && resultBasis(basis,
-    stored && stored.split === basis.split && !pinned && !orientation && !changed
-      ? stored.certification?.met ?? stored.met : undefined);
   const tone = stopped
     ? 'bad'
     : trialOnly || unsure || (hasErrors && verdict === 'ready')
@@ -166,7 +159,6 @@ export function DecisionStrip({
           : 'warn';
   return (
     <section className="decision" aria-label={D.label} data-testid="decision-strip">
-      {source && <p className="small muted">{source}</p>}
       <div className={classification ? 'decision-cards has-classification' : 'decision-cards'}>
         <div className={`decision-card is-${tone}`} data-figure="use">
           <div className="row decision-q">

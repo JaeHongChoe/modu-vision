@@ -121,9 +121,9 @@ test('소수점 기준은 그대로 읽고 표본만 바꾸면 기존 목표를 
   await page.goto(path);
   await expect(card).toContainText('현장 목표 확인');
   await expect(miss).toHaveValue('1.234');
-  await expect(miss).toHaveAttribute('max','5');
+  await expect(miss).toHaveAttribute('max', '5');
   await miss.fill('5.1');
-  await expect(miss).toHaveAttribute('aria-invalid','true');
+  await expect(miss).toHaveAttribute('aria-invalid', 'true');
   await expect(submit).toBeDisabled();
   await miss.fill('1.234');
   await expect(card).toContainText('지금 목표 1.234%');

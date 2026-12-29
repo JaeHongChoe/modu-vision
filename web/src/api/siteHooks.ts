@@ -74,6 +74,12 @@ export function useCancelLabelImport(projectId: string) {
 export function useExportLabels(projectId: string) {
   const site = useSiteApi();
   return useMutation({
-    mutationFn: ({format, omitWorkerNames}: {format: LabelExportFormat; omitWorkerNames: boolean}) => site.exportLabels(projectId, format, omitWorkerNames),
+    mutationFn: ({
+      format,
+      omitWorkerNames,
+    }: {
+      format: LabelExportFormat;
+      omitWorkerNames: boolean;
+    }) => site.exportLabels(projectId, format, omitWorkerNames),
   });
 }

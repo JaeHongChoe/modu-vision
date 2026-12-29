@@ -86,5 +86,9 @@ export interface ExchangeApi {
     signal?: AbortSignal,
   ): Promise<LabelImportResult>;
   cancelLabelImport(projectId: string, jobId: string): Promise<void>;
-  exportLabels(projectId: string, format: LabelExportFormat, omitWorkerNames?: boolean): Promise<LabelExportFile>;
+  exportLabels(
+    projectId: string,
+    format: LabelExportFormat,
+    omitWorkerNames?: boolean,
+  ): Promise<LabelExportFile>;
 }

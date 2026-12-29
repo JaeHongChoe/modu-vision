@@ -52,7 +52,7 @@ it('학습하는 사람의 막대는 다섯 칸 그대로다', () => {
   ]);
 });
 
-it('운영으로 바로 들어온 빈 프로젝트는 사진 칸이 완료가 아니다',()=>{
- expect(bar('operate',['start','data'],false,0)[1]).toEqual(['사진과 이름표','']);
- expect(bar('operate',['start','data'],false,1)[1]).toEqual(['사진과 이름표','done']);
+it('운영으로 바로 들어온 빈 프로젝트는 사진 칸이 완료가 아니다', () => {
+  expect(bar('operate', ['start', 'data'], false, 0)[1]).toEqual(['사진과 이름표', '']);
+  expect(bar('operate', ['start', 'data'], false, 1)[1]).toEqual(['사진과 이름표', 'done']);
 });

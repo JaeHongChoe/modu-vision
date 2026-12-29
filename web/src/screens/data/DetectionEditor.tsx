@@ -1183,7 +1183,9 @@ export function DetectionEditor({
                             .join(' ')}
                           data-key={`bx-${b.id}`}
                           data-box-id={b.id}
-                          onPointerEnter={() => { if (!gesture.current) setHover(b.id); }}
+                          onPointerEnter={() => {
+                            if (!gesture.current) setHover(b.id);
+                          }}
                           onPointerLeave={() => setHover(null)}
                           title={b.cls}
                           disabled={editingProposal || !image.ready}

@@ -69,6 +69,11 @@
   transform-origin: 0 0;
   pointer-events: none;
 }
+.box[data-box-id]:is(.sel, :hover) .bl {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .box.draft {
   border-style: dashed;
 }

@@ -180,7 +180,8 @@ export function createHttpExchange(http: Http): ExchangeApi {
     },
     async exportLabels(projectId, format, omitWorkerNames) {
       const { blob, headers } = await http.blobWithHeaders(
-        `${base(projectId)}/label-exports/${format}` + (omitWorkerNames ? '?omitWorkerNames=true' : ''),
+        `${base(projectId)}/label-exports/${format}` +
+          (omitWorkerNames ? '?omitWorkerNames=true' : ''),
       );
       const leftOut = Number(headers.get('X-Photos-Left-Out') ?? 0);
       return { blob, filename: `labels-${format}.zip`, ...(leftOut > 0 ? { leftOut } : {}) };

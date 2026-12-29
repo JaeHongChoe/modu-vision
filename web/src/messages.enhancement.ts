@@ -234,7 +234,7 @@ export const enhancement = {
   ssimNote: '1에 가까울수록 구조가 같습니다.',
   sharpnessNote: '잡음이 늘어도 커집니다. 선명해졌다는 뜻으로 읽지 마십시오.',
   metricsLimit:
-    '목표 사진과 얼마나 가까운지 잰 값이며 검사 정확도를 뜻하지 않습니다. 자동 합격 근거로 쓰지 않습니다.',
+    '이 수치는 이 프로젝트의 검증·시험 사진에서 목표 사진과 얼마나 가까운지를 잰 것이며, 검사 정확도를 뜻하지 않습니다.',
   degradationTrained: '합성 열화로 학습했습니다',
   realTrained: '실제 입력 사진으로 학습했습니다',
   trainedOnlyHere:

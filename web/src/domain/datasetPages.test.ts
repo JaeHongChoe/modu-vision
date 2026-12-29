@@ -97,3 +97,33 @@ it('앞에서 지우거나 뒤에 넣어 장수가 바뀌면 커서를 다시 �
     0,
   );
 });
+
+it('박스를 저장한 뒤에 도착한 쪽이 저장 전 박스를 되살리지 않는다', () => {
+  const first = det(range(0, 3), { cursor: 'c1', total: 6, fresh: 3 });
+  const page = { dataset: det(range(3, 6)), next: null };
+  const d = insertWindow(first, 3, page) as DetectionDataset;
+  d.annotations.p4 = { reviewed: true, revision: 2, boxes: [] };
+  expect(appendPage(d, 'c1', page).annotations.p4?.revision).toBe(2);
+});
+
+it('한 장을 더하고 한 장을 지워도 겹치는 쪽에서 바뀐 순번을 알아낸다', () => {
+  const first = det(range(0, 3), { cursor: 'c1', total: 6, fresh: 3 });
+  const page = { dataset: det(range(3, 7)), next: null, total: 6 };
+  const d = insertWindow(first, 2, page) as DetectionDataset;
+  expect(atNumber(d, 3)?.id).toBe('p3');
+  expect(d.more?.cursor).toBe('0');
+});
+
+it('이어 받기의 기준 사진이 삭제되면 다시 받은 앞쪽부터 센다', () => {
+  const first = det(range(0, 3), { cursor: 'name:p2', total: 8, fresh: 3 });
+  const page = {
+    dataset: det([photo(0), photo(1), photo(3)]),
+    next: 'name:p3',
+    total: 7,
+    restarted: true,
+  };
+  const d = appendPage(first, 'name:p2', page);
+  expect(atNumber(d, 3)?.id).toBe('p3');
+  expect(receivedCount(d)).toBe(3);
+  expect(d.photos.some((p) => p.id === 'p2')).toBe(false);
+});

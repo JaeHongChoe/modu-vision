@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '../../api/context';
 import type { Dataset, DetectionDataset, SegmentationDataset } from '../../api/types';
 import { atNumber, insertWindow, positionOf, totalPhotos } from '../../domain/datasetPages';
+import { photoRenditions } from '../../domain/photoRenditions';
 import { strip } from '../../messages.editor';
 
 type Paged = DetectionDataset | SegmentationDataset;
@@ -30,6 +31,33 @@ export function usePhotoJump(
     [projectId, current, filtered],
   );
 
+  // 앞에서 지운 사진만큼 번호가 당겨졌을 수 있다. 보고 있던 사진은 번호 대신 ID로 찾는다.
+  const prior =
+    current && dataset.more && index >= dataset.more.fresh && !dataset.more.ahead?.[current]
+      ? dataset.more.previous?.[current]
+      : undefined;
+  const total = totalPhotos(dataset);
+  useEffect(() => {
+    if (!prior || !current || !api.getDatasetMore) return;
+    let cancelled = false;
+    const offset = Math.max(0, Math.min(total, prior) - 250);
+    void api
+      .getDatasetMore(projectId, String(offset))
+      .then((page) => {
+        if (cancelled || !page.dataset.photos.some((p) => p.id === current)) return;
+        qc.setQueryData<Dataset>(
+          ['dataset', projectId],
+          (old) => old && insertWindow(old, offset, page),
+        );
+      })
+      .catch(() => {
+        /* 배경 이어 받기도 같은 사진을 확인한다. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [prior, current, total, api, projectId, qc]);
+
   // 번호 입력은 전체 목록 기준이다. 앞뒤 이동과 확인 뒤 이동은 필터를 유지한다.
   async function seek(n: number, direction = 0, skipIssues = false) {
     const request = ++token.current;
@@ -38,8 +66,8 @@ export function usePhotoJump(
       while (n >= 1 && n <= totalPhotos(d)) {
         let p = atNumber(d, n);
         if (!p) {
-          const offset = Math.max(0, n - (direction < 0 ? 500 : direction ? 1 : 250));
-          const page = await api.getDatasetMore!(projectId, String(offset));
+          const offset = Math.max(0, n - (direction < 0 ? 500 : direction ? 1 : 25));
+          const page = await api.getDatasetMore!(projectId, String(offset), direction ? 500 : 51);
           if (request !== token.current) return;
           const merged = qc.setQueryData<Dataset>(
             ['dataset', projectId],
@@ -53,6 +81,15 @@ export function usePhotoJump(
         const reviewed =
           d.kind === 'detection' ? d.annotations[p.id]?.reviewed : d.masks[p.id]?.reviewed;
         if (!direction || ((!skipIssues || !p.inputIssue) && (!filtered || !reviewed))) {
+          // 사진이 바뀌면 프로젝트·초안도 다시 읽는다. 같은 프로젝트 잠금을 기다리기 전에
+          // 편집기가 곧 쓸 그림부터 요청한다. 오류 처리는 편집기가 맡는다.
+          if (!direction && dataset.more && !p.inputIssue) {
+            const image = new Image();
+            image.fetchPriority = 'high';
+            image.src = photoRenditions(p).base;
+            await new Promise(requestAnimationFrame);
+            if (request !== token.current) return;
+          }
           if (!direction) clearFilter();
           if (skipIssues && afterSave) afterSave(p.id);
           else latest.current(p.id);

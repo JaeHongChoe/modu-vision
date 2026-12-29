@@ -63,7 +63,10 @@ export function JourneyHeader({
           const state =
             i === idx
               ? 'cur'
-              : !area && visited && (key !== 'data' || (dataReady && photoCount !== 0)) && (i < idx || key !== 'train')
+              : !area &&
+                  visited &&
+                  (key !== 'data' || (dataReady && photoCount !== 0)) &&
+                  (i < idx || key !== 'train')
                 ? 'done'
                 : '';
           const can =
