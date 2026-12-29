@@ -320,7 +320,7 @@ function useRefreshPhotos(projectId: string) {
 }
 
 export function useExcludePhotos(projectId: string) {
-  const write=usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   const onError = useSelectionError(projectId);
@@ -332,20 +332,21 @@ export function useExcludePhotos(projectId: string) {
     },
     mutationKey: photoWorkKey(projectId, 'exclude'),
     mutationFn: (v: { selection: PhotoSelection; count: number }) =>
-      write(()=>need(organize).exclude(projectId,v.selection)),
+      write(() => need(organize).exclude(projectId, v.selection)),
     onSuccess: () => refresh(),
   });
 }
 
 export function useRestorePhotos(projectId: string) {
-  const write=usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefreshPhotos(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'restore'),
     mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
-      write(()=>need(organize).restore(projectId, ids, revisions)),
-    onError: (err) => err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
+      write(() => need(organize).restore(projectId, ids, revisions)),
+    onError: (err) =>
+      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
     onSuccess: () => refresh(),
   });
 }
@@ -362,14 +363,15 @@ export function useExcludedPhotos(projectId: string, enabled: boolean) {
 }
 
 export function usePurgeExcluded(projectId: string) {
-  const write=usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId);
   const organize = useApi().organize;
   const refresh = useRefresh(projectId);
   return useSaveMutation({
     mutationKey: photoWorkKey(projectId, 'purge'),
     mutationFn: ({ ids, revisions }: { ids: string[]; revisions: Record<string, number> }) =>
-      write(()=>need(organize).purgeExcluded(projectId, ids, revisions)),
-    onError: (err) => err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
+      write(() => need(organize).purgeExcluded(projectId, ids, revisions)),
+    onError: (err) =>
+      err instanceof ApiError && err.code === 'photo_list_refreshed' ? undefined : refresh(),
     onSuccess: refresh,
   });
 }

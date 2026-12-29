@@ -78,7 +78,7 @@ export function useBoxEdits({
   const api = useApi();
   const qc = useQueryClient();
   const owner = useAccount()?.id;
-  const {record:recover,restored} = useBoxRecovery(projectId,owner);
+  const { record: recover, restored } = useBoxRecovery(projectId, owner);
   const save = useSaveAnnotation(projectId);
   const reread = useReloadEditedPhoto(projectId);
   const [edits, setEdits] = useState<Record<string, BoxEdit>>({});
@@ -165,9 +165,11 @@ export function useBoxEdits({
         next[photoId] = edit;
         const base = bases.current.get(photoId)!;
         recover(photoId, {
-          boxes:edit.boxes, reviewed:edit.confirming ?? edit.reviewed,
-          stored:base.boxes,revision:base.revision ?? null,
-          sent:unanswered.current.get(photoId)?.sent,
+          boxes: edit.boxes,
+          reviewed: edit.confirming ?? edit.reviewed,
+          stored: base.boxes,
+          revision: base.revision ?? null,
+          sent: unanswered.current.get(photoId)?.sent,
         });
         // 남긴 박스는 이 변경 전의 것이다. 다시 남길 때까지 떠나기 전에 묻는다.
         kept.current.delete(photoId);
@@ -184,7 +186,7 @@ export function useBoxEdits({
       editsRef.current = next;
       setEdits(next);
     },
-    [stored, keep, projectId, owner,recover],
+    [stored, keep, projectId, owner, recover],
   );
 
   /** 화면의 박스와 되돌리기 이력에서 종류의 이름을 바꾼다. 바꾼 박스 수를 돌려준다. */
@@ -274,13 +276,16 @@ export function useBoxEdits({
     [setLocal],
   );
 
-  const acknowledge = useCallback((id:string, edit:BoxEdit, saved:Annotation) => {
-    unanswered.current.delete(id);
-    if (editsRef.current[id] === edit) setLocal(id, undefined);
-    else if (editsRef.current[id]) bases.current.set(id, saved);
-    historyRevisions.current.set(id, saved.revision);
-    setStatus(id, { kind:'saved', at:new Date(), revision:saved.revision });
-  }, [setLocal,setStatus]);
+  const acknowledge = useCallback(
+    (id: string, edit: BoxEdit, saved: Annotation) => {
+      unanswered.current.delete(id);
+      if (editsRef.current[id] === edit) setLocal(id, undefined);
+      else if (editsRef.current[id]) bases.current.set(id, saved);
+      historyRevisions.current.set(id, saved.revision);
+      setStatus(id, { kind: 'saved', at: new Date(), revision: saved.revision });
+    },
+    [setLocal, setStatus],
+  );
 
   // 다른 사진의 충돌로 목록까지 새로 읽었다면 실패한 초안으로 새 박스를 가리지 않는다.
   const lastRead = useRef(dataset);
@@ -346,9 +351,10 @@ export function useBoxEdits({
       const askKind = (now: BoxEdit, classes: readonly string[]): boolean => {
         const gone = goneKinds(now.boxes, classes);
         if (!gone.length) return false;
-        if (keep(photoId, { boxes: now.boxes, reviewed: now.confirming ?? now.reviewed }))
-          { kept.current.add(photoId); recover(photoId); }
-        else kept.current.delete(photoId);
+        if (keep(photoId, { boxes: now.boxes, reviewed: now.confirming ?? now.reviewed })) {
+          kept.current.add(photoId);
+          recover(photoId);
+        } else kept.current.delete(photoId);
         setStatus(photoId, {
           kind: 'error',
           photoId,
@@ -362,15 +368,24 @@ export function useBoxEdits({
       setStatus(photoId, { kind: 'saving' });
       const sent = {
         ...annotation,
-        reviewed: reviewedToSend(reviewed, Boolean(qc.getQueryData<PhotoPrelabel>(prelabelKeys.photo(projectId, photoId))?.batch)),
+        reviewed: reviewedToSend(
+          reviewed,
+          Boolean(qc.getQueryData<PhotoPrelabel>(prelabelKeys.photo(projectId, photoId))?.batch),
+        ),
         boxes: stripRef.current ? boxes.map(withoutDirection) : boxes,
       };
       const prior = unanswered.current.get(photoId);
-      unanswered.current.set(photoId,{edit,sent});
-      recover(photoId,{boxes,reviewed:edit.confirming ?? reviewed,stored:annotation?.boxes ?? [],revision:annotation?.revision ?? null,sent});
+      unanswered.current.set(photoId, { edit, sent });
+      recover(photoId, {
+        boxes,
+        reviewed: sent.reviewed,
+        stored: annotation?.boxes ?? [],
+        revision: annotation?.revision ?? null,
+        sent,
+      });
       try {
-        const { annotation: saved } = await mutateRef.current({photo,annotation:sent});
-        acknowledge(photoId,edit,saved);
+        const { annotation: saved } = await mutateRef.current({ photo, annotation: sent });
+        acknowledge(photoId, edit, saved);
         return true;
       } catch (e) {
         let code = e instanceof ApiError ? e.code : null;
@@ -378,15 +393,15 @@ export function useBoxEdits({
         const unknown = isUnknownOutcome(e);
         if (!unknown && code !== 'annotation_reload_failed') unanswered.current.delete(photoId);
         if (unknown || code === 'revision_conflict') {
-          const found = !unknown || await rereadRef.current(photoId).catch(() => false);
+          const found = !unknown || (await rereadRef.current(photoId).catch(() => false));
           if (found) {
             const fresh = stored(photoId);
             if ((fresh.revision ?? 0) > (annotation?.revision ?? 0)) {
               const after = qc.getQueryData<Dataset>(keys.dataset(projectId));
-              if (after?.kind === 'detection') learnKinds(data,after);
-              for (const attempt of [{edit,sent}, prior]) {
-                if (attempt && sameDrawing(attempt.sent,fresh,photo.original,renames.current)) {
-                  acknowledge(photoId,attempt.edit,fresh);
+              if (after?.kind === 'detection') learnKinds(data, after);
+              for (const attempt of [{ edit, sent }, prior]) {
+                if (attempt && sameDrawing(attempt.sent, fresh, photo.original, renames.current)) {
+                  acknowledge(photoId, attempt.edit, fresh);
                   return true;
                 }
               }
@@ -432,7 +447,21 @@ export function useBoxEdits({
         return false;
       }
     },
-    [recover, acknowledge, stored, setStatus, setLocal, keep, projectId, qc, forget, renewed, learnKinds, rebase, carryOver],
+    [
+      recover,
+      acknowledge,
+      stored,
+      setStatus,
+      setLocal,
+      keep,
+      projectId,
+      qc,
+      forget,
+      renewed,
+      learnKinds,
+      rebase,
+      carryOver,
+    ],
   );
 
   /** 이 사진의 변경을 지금 보낸다. 남은 변경이 없으면(또는 모두 저장되면) true. */
@@ -609,10 +638,10 @@ export function useBoxEdits({
   }, [flush, hasUnsaved]);
 
   return {
-    restore: (photoId:string,boxes:Box[],copy:BoxCopy) => {
-      restored.current.set(photoId,copy);
-      remember(photoId,current(photoId));
-      setLocal(photoId,{boxes,reviewed:false});
+    restore: (photoId: string, boxes: Box[], copy: BoxCopy) => {
+      restored.current.set(photoId, copy);
+      remember(photoId, current(photoId));
+      setLocal(photoId, { boxes, reviewed: false });
       void flush(photoId);
     },
     recordAccepted: (photoId: string, before: PhotoState, revision: number) => {

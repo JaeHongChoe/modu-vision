@@ -6,7 +6,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { InputIssues } from '../../api/generated';
 import { useApi, useCapabilities, useDataset, useMarkStep, useProject } from '../../api';
 import { pickFiles } from '../../components/files';
-import { ErrorBlock } from '../../components/StateMessage';
+import { ErrorBlock, RetryNotice } from '../../components/StateMessage';
+import { isUnknownOutcome } from '../../api/unknownOutcome';
 import { PageHeading } from '../../components/PageHeading';
 import { usePageToast } from '../../components/Toast';
 import { isEmptyDataset } from '../../domain/dataset';
@@ -174,7 +175,7 @@ function GenericDataScreen() {
   const [clipped, setClipped] = useState(0);
   /** 자료 정리: 조건(주소), 맞는 사진, 태그·촬영 정보 편집 창 */
   const org = useOrganize(projectId, project.data, dataset.data);
-  usePhotoRefresh(projectId,org.editorHeld || uploader.busy);
+  usePhotoRefresh(projectId, org.editorHeld || uploader.busy);
   const [infoTarget, setInfoTarget] = useState<InfoTarget | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [fileSlot, setFileSlot] = useState<HTMLDivElement | null>(null);
@@ -219,16 +220,19 @@ function GenericDataScreen() {
       dismiss();
   }, [state, toast, dismiss]);
 
-  if ((project.isError && !retainedProject(project)) || dataset.isError)
-    return (
-      <ErrorBlock
-        message={common.projectLoadFailed}
-        onRetry={() => {
-          void project.refetch();
-          void dataset.refetch();
-        }}
-      />
-    );
+  const failed = (project.isError && !retainedProject(project)) || dataset.isError;
+  const retry = () => {
+    void project.refetch();
+    void dataset.refetch();
+  };
+  if (
+    failed &&
+    (!project.data ||
+      !dataset.data ||
+      (project.isError && !retainedProject(project) && !isUnknownOutcome(project.error)) ||
+      (dataset.isError && !isUnknownOutcome(dataset.error)))
+  )
+    return <ErrorBlock message={common.projectLoadFailed} onRetry={retry} />;
   if (
     !project.data ||
     !dataset.data ||
@@ -479,6 +483,7 @@ function GenericDataScreen() {
   return (
     <section className={showBoard ? 'screen data-screen has-board' : 'screen data-screen'}>
       <div>
+        {failed && <RetryNotice message={common.projectLoadFailed} onRetry={retry} />}
         {/* 프로젝트 이름은 상단에 있다. 본문 머리에는 검사 유형만 둔다. */}
         {!showBoard && (
           <p className="eyebrow">{normal.setNormal.isPending ? M.normalPending : info.title}</p>

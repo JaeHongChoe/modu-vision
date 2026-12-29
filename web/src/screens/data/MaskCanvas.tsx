@@ -455,7 +455,10 @@ export const MaskCanvas = forwardRef<MaskCanvasHandle, Props>(function MaskCanva
     ref,
     () => ({
       strokes: () => strokesNow.current,
-      snapshot: () => work.current ? {raster:cloneRaster(work.current),classes:paletteRef.current} : undefined,
+      snapshot: () =>
+        work.current
+          ? { raster: cloneRaster(work.current), classes: paletteRef.current }
+          : undefined,
       areas: () => (work.current ? countAreas(work.current) : 0),
       drawing: () => brush.current !== null || draft.length > 0,
       undo,

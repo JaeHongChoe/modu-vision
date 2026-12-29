@@ -370,7 +370,11 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     const { data, headers } = await http.getWithHeaders<ServerCountsOnly>(
       `/projects/${projectId}/photos/counts`,
     );
-    return { ...data, photoRevision: headers.get('x-mv-photo-revision'), settingsRevision: headers.get('x-mv-settings-revision') };
+    return {
+      ...data,
+      photoRevision: headers.get('x-mv-photo-revision'),
+      settingsRevision: headers.get('x-mv-settings-revision'),
+    };
   };
 
   /** 조건에 맞는 사진을 want장까지 쪽을 이어 받는다. */
@@ -408,9 +412,14 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     all = false,
     target?: string,
   ): Promise<{ dataset: Dataset }> {
-    const { counts, duplicateCount, inputIssues, settingsRevision, photoRevision } = await fetchCounts(projectId);
+    const { counts, duplicateCount, inputIssues, settingsRevision, photoRevision } =
+      await fetchCounts(projectId);
     const loaded = (dataset: Dataset) => ({
-      dataset: { ...dataset, ...(inputIssues ? {inputIssues} : {}), ...(photoRevision ? {photoRevision} : {}) },
+      dataset: {
+        ...dataset,
+        ...(inputIssues ? { inputIssues } : {}),
+        ...(photoRevision ? { photoRevision } : {}),
+      },
     });
     // 직접 연 사진을 앞에 둔다. 첫 쪽에 없으면 한 장만 더 받고,
     // 칸을 늘려 같은 사진에 도달해도 처음 위치를 유지하며 한 번만 센다.
@@ -765,7 +774,10 @@ export function createHttpApi(options: HttpApiOptions = {}): Api {
     },
 
     async getPhotoRevision(projectId) {
-      const {headers} = await http.blobWithHeaders(`/projects/${projectId}/photos/counts`, {cache:'no-store',headers:{ Prefer:'return=minimal' }});
+      const { headers } = await http.blobWithHeaders(`/projects/${projectId}/photos/counts`, {
+        cache: 'no-store',
+        headers: { Prefer: 'return=minimal' },
+      });
       return headers.get('x-mv-photo-revision');
     },
     async getDataset(projectId, targetPhoto) {

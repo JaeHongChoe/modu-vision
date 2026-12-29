@@ -169,10 +169,10 @@ export const emptyDetection = {
 } as const;
 
 export const boxRecovery = {
-  title:'이 브라우저에 저장을 확인하지 못한 박스 편집 내용이 있습니다.',
-  changed:'사진이 바뀌었습니다. 최신 박스에 새로 그린 박스만 더할 수 있습니다.',
-  preview:'복원한 박스를 확인한 뒤 저장하십시오.',
-  restore:'그리던 박스 복원',
-  save:'복원한 박스 저장',
-  discard:'복구본 버리기',
+  title: '이 브라우저에 저장을 확인하지 못한 박스 편집 내용이 있습니다.',
+  changed: '사진이 바뀌었습니다. 최신 박스에 새로 그린 박스만 더할 수 있습니다.',
+  preview: '복원한 박스를 확인한 뒤 저장하십시오.',
+  restore: '그리던 박스 복원',
+  save: '복원한 박스 저장',
+  discard: '복구본 버리기',
 };

@@ -383,7 +383,9 @@ export interface SegmentationDataset {
   more?: { cursor: string; total: number; fresh: number };
 }
 
-export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDataset) & { photoRevision?: string };
+export type Dataset = (ClassificationDataset | DetectionDataset | SegmentationDataset) & {
+  photoRevision?: string;
+};
 
 /** 검출·분할 사진 한 쪽과 그다음 쪽의 커서 (마지막 쪽이면 null) */
 export interface DatasetPage {
@@ -1116,7 +1118,7 @@ export interface Api {
   /** 검출: 회전 박스의 머리 방향 지정(방향 있음)을 켜거나 끈다. 끄면 이미 지정한 방향은 서버가 보관한다. */
   setDirectionEnabled(id: string, enabled: boolean): Promise<Project>;
 
-  getPhotoRevision?(projectId:string):Promise<string|null>;
+  getPhotoRevision?(projectId: string): Promise<string | null>;
   getDataset(projectId: string, targetPhoto?: string): Promise<Dataset>;
   /** 읽기 전용 목록과 검사 영역에서는 사진 전체를 등록 순서로 넘긴다. */
   getPhotoPage?(

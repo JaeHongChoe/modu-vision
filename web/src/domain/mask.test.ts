@@ -244,19 +244,19 @@ it('종류 순서만 바뀐 영역은 같고 같은 넓이도 위치나 종류�
 });
 
 it('서로 다른 색인 번호의 4,000 × 3,000 마스크를 100ms 안에 대조한다', () => {
-  const a = emptyRaster(4000,3000);
-  const b = emptyRaster(4000,3000);
+  const a = emptyRaster(4000, 3000);
+  const b = emptyRaster(4000, 3000);
   a.data.fill(1);
   b.data.fill(2);
-  const sent = { raster:a, classes:['흠'] };
-  const edit = { reviewed:false, strokes:[] };
-  const saved = { raster:b, classes:['점','흠'], reviewed:false };
+  const sent = { raster: a, classes: ['흠'] };
+  const edit = { reviewed: false, strokes: [] };
+  const saved = { raster: b, classes: ['점', '흠'], reviewed: false };
   const start = performance.now();
-  const same = sameMask(sent,edit,saved);
-  const elapsed = performance.now()-start;
+  const same = sameMask(sent, edit, saved);
+  const elapsed = performance.now() - start;
   expect(same).toBe(true);
   expect(elapsed).toBeLessThan(100);
-  expect(sameMask(sent,{...edit,reviewed:true},saved)).toBe(false);
-  b.data[b.data.length-1]=1;
-  expect(sameMask(sent,edit,saved)).toBe(false);
+  expect(sameMask(sent, { ...edit, reviewed: true }, saved)).toBe(false);
+  b.data[b.data.length - 1] = 1;
+  expect(sameMask(sent, edit, saved)).toBe(false);
 });

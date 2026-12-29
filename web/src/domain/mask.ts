@@ -296,5 +296,7 @@ export function sameMask(
 ) {
   // An eraser clearing the final area also clears the confirmation on the server.
   const reviewed = edit.reviewed && (!edit.strokes.length || sent.raster.data.some(Boolean));
-  return reviewed === saved.reviewed && sameAreas(sent.raster,sent.classes,saved.raster,saved.classes);
+  return (
+    reviewed === saved.reviewed && sameAreas(sent.raster, sent.classes, saved.raster, saved.classes)
+  );
 }

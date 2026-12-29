@@ -32,8 +32,8 @@ export function toServer(d: ReadingDraft): RegionDraftBody {
   return {
     referencePhotoId: d.referencePhotoId,
     regions: d.regions.map((r) => ({ id: r.id, box: r.box, rule: cleanRule(r.rule) })),
-    answerRegionIds: d.answerRegionIds,
-    checkAnswers: d.checkAnswers,
+    answerRegionIds: d.answerRegionIds ?? null,
+    checkAnswers: d.checkAnswers ?? false,
     calibration: d.calibration.filter((c) => c.texts.length > 0),
     detector: d.detector,
     recognizer: d.recognizer,

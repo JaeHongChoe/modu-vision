@@ -483,18 +483,25 @@ export function useEditorDataset(projectId: string, targetPhoto?: string, enable
 }
 
 /** Report a reread only after the visible queries really received a new answer. */
-export function usePhotoWrite(projectId:string) {
+export function usePhotoWrite(projectId: string) {
   const qc = useQueryClient();
-  return async <T>(write:()=>Promise<T>) => {
+  return async <T>(write: () => Promise<T>) => {
     try {
       return await write();
-    } catch(error) {
+    } catch (error) {
       if (!isUnknownOutcome(error)) throw error;
-      const dataset=keys.dataset(projectId);
-      await Promise.all([dataset, ['organize',projectId], keys.project(projectId), ['plan',projectId]].map(queryKey=>qc.invalidateQueries({queryKey})));
-      if (qc.getQueryState(dataset)?.status !== 'success' || qc.getQueryState(dataset)?.isInvalidated)
+      const dataset = keys.dataset(projectId);
+      await Promise.all(
+        [dataset, ['organize', projectId], keys.project(projectId), ['plan', projectId]].map(
+          (queryKey) => qc.invalidateQueries({ queryKey }),
+        ),
+      );
+      if (
+        qc.getQueryState(dataset)?.status !== 'success' ||
+        qc.getQueryState(dataset)?.isInvalidated
+      )
         throw error;
-      throw new ApiError('photo_list_refreshed',board.refreshed);
+      throw new ApiError('photo_list_refreshed', board.refreshed);
     }
   };
 }
@@ -553,7 +560,10 @@ export function useMovePhotos(projectId: string) {
       onProgress?: (done: number, total: number) => void;
       revisions?: Record<string, number>;
       expectedNormal?: boolean;
-    }) => write(()=>api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.expectedNormal)),
+    }) =>
+      write(() =>
+        api.movePhotos(projectId, v.ids, v.target, v.onProgress, v.revisions, v.expectedNormal),
+      ),
     onSuccess: (d) => {
       qc.setQueryData(keys.dataset(projectId), d);
       void qc.invalidateQueries({ queryKey: keys.labelClaim(projectId) });
@@ -578,10 +588,10 @@ export function useMovePhotos(projectId: string) {
 }
 
 export function useRemovePhotos(projectId: string) {
-  const write=usePhotoWrite(projectId);
+  const write = usePhotoWrite(projectId);
   const api = useApi();
   return useDatasetMutation(projectId, (revisions: Record<string, number>) =>
-    write(()=>api.removePhotos(projectId, Object.keys(revisions), revisions)),
+    write(() => api.removePhotos(projectId, Object.keys(revisions), revisions)),
   );
 }
 
@@ -995,7 +1005,7 @@ export function useSaveMask(projectId: string) {
       await qc.cancelQueries({ queryKey: key });
       const previous = unanswered.current;
       const write = async (body: MaskEdit) => {
-        const result = await api.saveMask(projectId,photoId,body);
+        const result = await api.saveMask(projectId, photoId, body);
         unanswered.current = undefined;
         return result;
       };
@@ -1004,37 +1014,49 @@ export function useSaveMask(projectId: string) {
       } catch (error) {
         const conflict = isRevisionConflict(error);
         if (!conflict && !isUnknownOutcome(error)) throw error;
-        const unknown = new ApiError('mask_unknown',segmentation.unknown);
-        const failed = conflict ? new ApiError('mask_reload_failed',segmentation.reloadFailed) : unknown;
+        const unknown = new ApiError('mask_unknown', segmentation.unknown);
+        const failed = conflict
+          ? new ApiError('mask_reload_failed', segmentation.reloadFailed)
+          : unknown;
         if (!conflict) unanswered.current = attempt;
         // Do not publish a new revision to the canvas until we've compared its pixels.
-        const latest = await api.getDataset(projectId,photoId).catch(() => null);
+        const latest = await api.getDataset(projectId, photoId).catch(() => null);
         if (latest?.kind !== 'segmentation') throw failed;
         const mask = latest.masks[photoId];
         if (!mask || mask.revision <= edit.revision) throw failed;
-        const raster = await decodeMask(maskSource(mask),mask.width,mask.height).catch(() => null);
+        const raster = await decodeMask(maskSource(mask), mask.width, mask.height).catch(
+          () => null,
+        );
         if (!raster) throw failed;
-        const saved = { raster, classes:mask.classes, reviewed:mask.reviewed };
-        if (drawing && sameMask(drawing,edit,saved)) {
+        const saved = { raster, classes: mask.classes, reviewed: mask.reviewed };
+        if (drawing && sameMask(drawing, edit, saved)) {
           unanswered.current = undefined;
-          return {mask, readiness:latest.readiness};
+          return { mask, readiness: latest.readiness };
         }
-        if (previous?.photoId === photoId && previous.edit.revision === edit.revision &&
-          previous.drawing && sameMask(previous.drawing,previous.edit,saved)) {
+        if (
+          previous?.photoId === photoId &&
+          previous.edit.revision === edit.revision &&
+          previous.drawing &&
+          sameMask(previous.drawing, previous.edit, saved)
+        ) {
           // The earlier save won. Only append strokes that still follow that exact prefix.
           unanswered.current = previous;
-          if (!previous.edit.strokes.every((s,i) => edit.strokes[i] === s)) throw unknown;
+          if (!previous.edit.strokes.every((s, i) => edit.strokes[i] === s)) throw unknown;
           try {
-            return await write({...edit,revision:mask.revision,strokes:edit.strokes.slice(previous.edit.strokes.length)});
+            return await write({
+              ...edit,
+              revision: mask.revision,
+              strokes: edit.strokes.slice(previous.edit.strokes.length),
+            });
           } catch (e) {
             if (isUnknownOutcome(e) || isRevisionConflict(e)) throw unknown;
             throw e;
           }
         }
         unanswered.current = undefined;
-        qc.setQueryData(key,latest);
-        void refreshDraftExamples(qc,projectId);
-        throw new ApiError('revision_conflict',segmentation.conflict);
+        qc.setQueryData(key, latest);
+        void refreshDraftExamples(qc, projectId);
+        throw new ApiError('revision_conflict', segmentation.conflict);
       }
     },
     onSuccess: async ({ mask, readiness }, { photoId }) => {

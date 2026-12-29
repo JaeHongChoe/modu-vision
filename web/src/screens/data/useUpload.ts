@@ -8,9 +8,10 @@ import { newIdempotencyKey } from '../../domain/idempotency';
 
 export function sameDrop(a: File[], b: File[]) {
   if (a.length !== b.length) return false;
-  const keys = (files:File[]) => files.map(f=>JSON.stringify([f.name,f.size,f.lastModified])).sort();
+  const keys = (files: File[]) =>
+    files.map((f) => JSON.stringify([f.name, f.size, f.lastModified])).sort();
   const old = keys(a);
-  return keys(b).every((v,i)=>v===old[i]);
+  return keys(b).every((v, i) => v === old[i]);
 }
 
 export type UploadState =
@@ -126,27 +127,30 @@ export function useUpload(
       false,
     );
   }, [run, state, retry]);
-  const resumeDrop = useCallback((files:File[]) => {
-    if (!original.current) return false;
-    const pending = state.phase === 'finished' && state.result.failed?.length && state.result.interrupted;
-    if (!pending && !(state.phase === 'error' && isUnknownOutcome(state.error))) return false;
-    if (!sameDrop(original.current,files)) {
-      toast(M.finishFirst);
+  const resumeDrop = useCallback(
+    (files: File[]) => {
+      if (!original.current) return false;
+      const pending = state.phase === 'finished' && state.result.failed?.length;
+      if (!pending && !(state.phase === 'error' && isUnknownOutcome(state.error))) return false;
+      if (!sameDrop(original.current, files)) {
+        toast(M.finishFirst);
+        return true;
+      }
+      toast(M.continuing);
+      if (pending) retryFailed();
+      else retry();
       return true;
-    }
-    toast(M.continuing);
-    if (pending) retryFailed();
-    else retry();
-    return true;
-  },[state,retry,retryFailed,toast]);
+    },
+    [state, retry, retryFailed, toast],
+  );
   const start = useCallback(
     (files: File[] | undefined, labelId?: string, unlabeledPaths?: ReadonlySet<string>) => {
       if (abort.current || (files && resumeDrop(files))) return;
-      original.current=files;
-      originalOptions.current=opts.current;
-      run(files,labelId,newIdempotencyKey(),true,unlabeledPaths);
+      original.current = files;
+      originalOptions.current = opts.current;
+      run(files, labelId, newIdempotencyKey(), true, unlabeledPaths);
     },
-    [run,resumeDrop],
+    [run, resumeDrop],
   );
   const cancel = useCallback(() => {
     if (!abort.current) return;
@@ -154,13 +158,22 @@ export function useUpload(
     abort.current.abort();
   }, []);
   const dismiss = useCallback(() => {
-    original.current=lastFiles.current=undefined;
-    lastUnlabeled.current=undefined;
+    original.current = lastFiles.current = undefined;
+    lastUnlabeled.current = undefined;
     setState({ phase: 'idle' });
   }, []);
 
   return useMemo(
-    () => ({ state, busy: state.phase === 'running', resumeDrop, start, retry, retryFailed, cancel, dismiss }),
+    () => ({
+      state,
+      busy: state.phase === 'running',
+      resumeDrop,
+      start,
+      retry,
+      retryFailed,
+      cancel,
+      dismiss,
+    }),
     [state, resumeDrop, start, retry, retryFailed, cancel, dismiss],
   );
 }

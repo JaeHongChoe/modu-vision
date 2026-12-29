@@ -196,7 +196,7 @@ export function SegmentationEditor({
       ? lastCanvas
       : idle;
   const dirty = canvasState.count > 0;
-  useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy);
+
   useClaimedPhoto(photo?.id, {
     shown: canvasState.ready,
     unsaved: dirty || canvasState.drawing || busySaving,
@@ -212,6 +212,7 @@ export function SegmentationEditor({
     read: () => canvas.current?.strokes() ?? [],
   });
 
+  useHoldEditor(dirty || canvasState.drawing || busySaving || assistBusy || !!recovery.offer);
   const waiting = !canvasState.ready || recovery.checking;
   /** 사진이나 마스크를 아직 받는 중이다. 받지 못했으면 그 이유와 다시 불러오는 단추가 사진 자리에 있다. */
   const loading =
@@ -394,27 +395,28 @@ export function SegmentationEditor({
     const changes = strokes.length > 0;
     const id = photo.id;
     const from = info.revision;
-    void Promise.all([changes ? history.capture() : null, changes ? recovery.keep() : null]).then(([before]) =>
-      save.mutate(
-        {
-          photoId: id,
-          drawing: drawingSent,
-          // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
-          edit: { revision: from, reviewed, base: 'current', strokes },
-        },
-        {
-          onSuccess: (result) => {
-            history.saved(id, before, from, result.mask.revision);
-            recovery.saved(id);
-            setLastSave({ id, revision: result.mask.revision, at: new Date() });
-            done(result.mask);
+    void Promise.all([changes ? history.capture() : null, changes ? recovery.keep() : null]).then(
+      ([before]) =>
+        save.mutate(
+          {
+            photoId: id,
+            drawing: drawingSent,
+            // 불량 없음은 빈 마스크를 확인하는 동작이다. 서버의 기존 마스크를 지우지 않는다.
+            edit: { revision: from, reviewed, base: 'current', strokes },
           },
-          onSettled: () => {
-            saving.current = false;
-            setSubmitting(false);
+          {
+            onSuccess: (result) => {
+              history.saved(id, before, from, result.mask.revision);
+              recovery.saved(id);
+              setLastSave({ id, revision: result.mask.revision, at: new Date() });
+              done(result.mask);
+            },
+            onSettled: () => {
+              saving.current = false;
+              setSubmitting(false);
+            },
           },
-        },
-      ),
+        ),
     );
   };
 
@@ -572,7 +574,10 @@ export function SegmentationEditor({
     save.isError && !busySaving && (reloadFailed || save.variables?.photoId === photo.id) ? (
       <div className="save-line error" role="alert">
         <span>
-          {!reloadFailed && !(save.error instanceof ApiError && save.error.code === 'mask_unknown') && M.saveFailed} {save.error.message}
+          {!reloadFailed &&
+            !(save.error instanceof ApiError && save.error.code === 'mask_unknown') &&
+            M.saveFailed}{' '}
+          {save.error.message}
         </span>
         {reloadFailed && (
           <Button
