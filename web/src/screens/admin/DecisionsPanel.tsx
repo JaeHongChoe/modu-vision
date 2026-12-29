@@ -96,13 +96,7 @@ export function DecisionsPanel() {
  */
 const leaving = { control: '', top: 0 };
 
-export function DecisionRecords({
-  projectId,
-  picker,
-}: {
-  projectId: string;
-  picker?: ReactNode;
-}) {
+export function DecisionRecords({ projectId, picker }: { projectId: string; picker?: ReactNode }) {
   const day = useOperationDay(projectId);
   if (day.isError)
     return (
@@ -570,7 +564,10 @@ export function RecordedPhoto({ d }: { d: Decision }) {
         <p className="small">{I.photoLoadFailed}</p>
       ) : (
         <img
-          src={api.inspectionImageUrl(d.project, photo.runId, Number(photo.photoId), false, 1024) + content}
+          src={
+            api.inspectionImageUrl(d.project, photo.runId, Number(photo.photoId), false, 1024) +
+            content
+          }
           alt={d.name}
           onError={() => setFailed(true)}
         />

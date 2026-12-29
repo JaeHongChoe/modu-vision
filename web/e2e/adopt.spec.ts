@@ -277,9 +277,7 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     await page.getByRole('link', { name: '모델 목록과 비교' }).click();
     const table = page.getByRole('table', { name: '완료한 모델' });
     await expect(table.getByText('후보', { exact: true })).toHaveCount(2);
-    await expect(
-      table.getByText(/^(검증|시험) 사진 \d+장으로 평가$/).first(),
-    ).toBeVisible();
+    await expect(table.getByText(/^(검증|시험) 사진 \d+장으로 평가$/).first()).toBeVisible();
     // 놓친 불량, 과검출, 재검은 분모와 함께 숫자 칸에 있다
     await expect(table.locator('tr.in-use, tbody tr').first().locator('td.num')).toHaveText([
       /^\d+ \/ \d+장$/,
@@ -292,7 +290,10 @@ test.describe('모델 목록: 기록·후보 표시·이름', () => {
     // 후보 숨기기
     const hide = page.getByRole('checkbox', { name: '다른 후보 숨기기', exact: true });
     await expect(hide).toHaveAccessibleDescription(/운영 모델과 자동 학습에서 선택한 모델/);
-    const made = table.locator('.model-stamp, .model-fact').filter({ hasText: /^\d{4}-/ }).first();
+    const made = table
+      .locator('.model-stamp, .model-fact')
+      .filter({ hasText: /^\d{4}-/ })
+      .first();
     await expect(made).toHaveText(/^\d{4}-\d\d-\d\d \d\d:\d\d$/);
     expect(
       await made.evaluate((el) => {

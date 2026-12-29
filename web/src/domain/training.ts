@@ -672,7 +672,8 @@ export function metricLine(split: 'val' | 'test', m: MetricSummary | null): stri
  * 많은 쪽을 보인다. 분모는 서버의 판단(modelUse)이 같은 평가를 말할 때만 불량·양품 장수이고, 아니면 전체 장수다.
  */
 export function listedFigures(item: ModelListItem) {
-  if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable') return null;
+  if (item.filesUnreadable || item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return null;
   const { val, test } = item.metrics;
   const again = item.currentEvaluation;
   const split = again || (test?.missed ?? -1) >= (val?.missed ?? -1) ? 'test' : 'val';

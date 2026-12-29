@@ -592,11 +592,11 @@ function NameCell({
         <span className="model-fact">{M.modelNumber(modelNumber(item.id))}</span>
         {!title.endsWith(when ?? '') && <span className="model-fact">{when}</span>}
         <span className="model-fact">{group ? M.splitGroup(group) : M.splitUnknown}</span>
-        {figures && <span className="model-fact">{M.evaluatedOn(figures.split, figures.total)}</span>}
-        {previous && !designated && <span className="model-fact">{M.previousOperating}</span>}
-        {latest && (
-          <span className="model-fact">{item.searchId ? O.autoSelected : M.latest}</span>
+        {figures && (
+          <span className="model-fact">{M.evaluatedOn(figures.split, figures.total)}</span>
         )}
+        {previous && !designated && <span className="model-fact">{M.previousOperating}</span>}
+        {latest && <span className="model-fact">{item.searchId ? O.autoSelected : M.latest}</span>}
         {item.searchId !== null && !designated && (
           <span className="model-fact" title={M.candidateTagNote}>
             {M.candidateTag}
@@ -612,7 +612,11 @@ function NameCell({
 }
 
 /** 한 모델의 상태는 하나만 보인다. 가장 무거운 것이 이기고, 이유와 할 일은 펼친 칸에 둔다. */
-function ModelState({ item, designated, stopped }: Pick<RowProps, 'item' | 'designated' | 'stopped'>) {
+function ModelState({
+  item,
+  designated,
+  stopped,
+}: Pick<RowProps, 'item' | 'designated' | 'stopped'>) {
   if (item.inputFormatBlocked)
     return (
       <Pill tone="warn" title={result.inputHold.reason}>
@@ -931,10 +935,7 @@ function Recorded({
     <div className="stack recorded">
       <h3>{M.evaluationTitle}</h3>
       {item.modelUse && !item.filesUnreadable && (
-        <p
-          className={blocked ? 'small warn-text' : 'small'}
-          data-model-use={item.modelUse.code}
-        >
+        <p className={blocked ? 'small warn-text' : 'small'} data-model-use={item.modelUse.code}>
           <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
         </p>
       )}

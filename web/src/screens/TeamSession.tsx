@@ -1017,128 +1017,132 @@ export function UsersScreen() {
                 {rows.map((u) => {
                   const open = managed.has(u.id);
                   return (
-                  <tr key={u.id} onInput={() => clearRow(u.id)}>
-                    <th scope="row" className="team-user-name">
-                      <div className="team-user-line" title={u.display_name ?? u.username}>
-                        {u.display_name ?? u.username}
-                      </div>
-                      {u.display_name && u.display_name !== u.username && (
-                        <div className="small muted team-user-line" title={u.username}>
-                          {u.username}
+                    <tr key={u.id} onInput={() => clearRow(u.id)}>
+                      <th scope="row" className="team-user-name">
+                        <div className="team-user-line" title={u.display_name ?? u.username}>
+                          {u.display_name ?? u.username}
                         </div>
-                      )}
-                    </th>
-                    <td className="cell-fit">{u.administrator ? M.roleAdmin : M.roleMember}</td>
-                    {showMethods && (
-                      <td className="cell-fit">
-                        <div
-                          className="team-user-line"
-                          title={signInMethod(u, ssoName ?? SA.title)}
-                        >
-                          {signInMethod(u, ssoName ?? SA.title)}
-                        </div>
-                        {u.sso_linked && (
-                          <div
-                            className="small muted sso-identity team-user-line"
-                            title={u.sso_identity ?? undefined}
-                          >
-                            {u.sso_identity ? SA.identity(u.sso_identity) : SA.identityUnknown}
+                        {u.display_name && u.display_name !== u.username && (
+                          <div className="small muted team-user-line" title={u.username}>
+                            {u.username}
                           </div>
                         )}
-                      </td>
-                    )}
-                    <td className={u.disabled ? 'team-user-state muted' : 'team-user-state'}>
-                      {u.sso_pending && !u.disabled ? (
-                        <>
-                          <div>{SA.enabled}</div>
-                          <div className="small warn">{SA.pending}</div>
-                          {u.password_change_required && (
-                            <div className="small">{M.stateTemporary}</div>
+                      </th>
+                      <td className="cell-fit">{u.administrator ? M.roleAdmin : M.roleMember}</td>
+                      {showMethods && (
+                        <td className="cell-fit">
+                          <div
+                            className="team-user-line"
+                            title={signInMethod(u, ssoName ?? SA.title)}
+                          >
+                            {signInMethod(u, ssoName ?? SA.title)}
+                          </div>
+                          {u.sso_linked && (
+                            <div
+                              className="small muted sso-identity team-user-line"
+                              title={u.sso_identity ?? undefined}
+                            >
+                              {u.sso_identity ? SA.identity(u.sso_identity) : SA.identityUnknown}
+                            </div>
                           )}
-                        </>
-                      ) : u.sso_pending ? (
-                        S.statePending
-                      ) : u.disabled ? (
-                        M.stateDisabled
-                      ) : u.password_login === false && !u.sso_linked ? (
-                        SA.resetRequired
-                      ) : u.password_change_required ? (
-                        M.stateTemporary
-                      ) : (
-                        M.stateActive
+                        </td>
                       )}
-                    </td>
-                    <td>
-                      {errors[u.id] && (
-                        <p className="form-error" role="alert">
-                          {errors[u.id]}
-                        </p>
-                      )}
-                      {reviewRow === u && <div className="team-user-update">{result}</div>}
-                      <div className="row">
-                        <Button
-                          size="sm"
-                          aria-expanded={open}
-                          aria-label={UF.manageFor(nameOf(u))}
-                          onClick={() =>
-                            setManaged((previous) => {
-                              const next = new Set(previous);
-                              if (!next.delete(u.id)) next.add(u.id);
-                              return next;
-                            })
-                          }
-                        >
-                          {M.colActions}
-                        </Button>
-                        {u.id !== actor.id && u.sso_pending && (
+                      <td className={u.disabled ? 'team-user-state muted' : 'team-user-state'}>
+                        {u.sso_pending && !u.disabled ? (
+                          <>
+                            <div>{SA.enabled}</div>
+                            <div className="small warn">{SA.pending}</div>
+                            {u.password_change_required && (
+                              <div className="small">{M.stateTemporary}</div>
+                            )}
+                          </>
+                        ) : u.sso_pending ? (
+                          S.statePending
+                        ) : u.disabled ? (
+                          M.stateDisabled
+                        ) : u.password_login === false && !u.sso_linked ? (
+                          SA.resetRequired
+                        ) : u.password_change_required ? (
+                          M.stateTemporary
+                        ) : (
+                          M.stateActive
+                        )}
+                      </td>
+                      <td>
+                        {errors[u.id] && (
+                          <p className="form-error" role="alert">
+                            {errors[u.id]}
+                          </p>
+                        )}
+                        {reviewRow === u && <div className="team-user-update">{result}</div>}
+                        <div className="row">
                           <Button
                             size="sm"
-                            disabled={blocked}
-                            onClick={() => void save(u, { kind: 'access', disabled: false })}
+                            aria-expanded={open}
+                            aria-label={UF.manageFor(nameOf(u))}
+                            onClick={() =>
+                              setManaged((previous) => {
+                                const next = new Set(previous);
+                                if (!next.delete(u.id)) next.add(u.id);
+                                return next;
+                              })
+                            }
                           >
-                            {S.approve}
+                            {M.colActions}
                           </Button>
+                          {u.id !== actor.id && u.sso_pending && (
+                            <Button
+                              size="sm"
+                              disabled={blocked}
+                              onClick={() => void save(u, { kind: 'access', disabled: false })}
+                            >
+                              {S.approve}
+                            </Button>
+                          )}
+                        </div>
+                        {open && (
+                          <>
+                            <fieldset className="row user-actions" disabled={blocked}>
+                              <DisplayNameForm
+                                user={u}
+                                onSave={(seen, display_name, onChanged) =>
+                                  save(seen, { kind: 'rename', display_name }, onChanged)
+                                }
+                              />
+                              <ResetPassword
+                                blocked={blocked}
+                                user={u}
+                                own={u.id === actor.id}
+                                onSave={(password) => save(u, { kind: 'reset', password })}
+                              />
+                            </fieldset>
+                            <fieldset
+                              className="row user-actions account-access"
+                              disabled={blocked}
+                            >
+                              {u.id !== actor.id && (!u.sso_pending || !u.disabled) && (
+                                <Button
+                                  size="sm"
+                                  variant={u.disabled ? 'default' : 'danger'}
+                                  onClick={() => {
+                                    if (u.disabled)
+                                      void save(u, { kind: 'access', disabled: false });
+                                    else setStopping(u);
+                                  }}
+                                >
+                                  {u.disabled ? M.enable : M.disable}
+                                </Button>
+                              )}
+                              {ssoName && u.sso_linked && (
+                                <Button size="sm" variant="ghost" onClick={() => setUnlinking(u)}>
+                                  {S.unlink(ssoName)}
+                                </Button>
+                              )}
+                            </fieldset>
+                          </>
                         )}
-                      </div>
-                      {open && (
-                        <>
-                      <fieldset className="row user-actions" disabled={blocked}>
-                        <DisplayNameForm
-                          user={u}
-                          onSave={(seen, display_name, onChanged) =>
-                            save(seen, { kind: 'rename', display_name }, onChanged)
-                          }
-                        />
-                        <ResetPassword
-                          blocked={blocked}
-                          user={u}
-                          own={u.id === actor.id}
-                          onSave={(password) => save(u, { kind: 'reset', password })}
-                        />
-                      </fieldset>
-                      <fieldset className="row user-actions account-access" disabled={blocked}>
-                        {u.id !== actor.id && (!u.sso_pending || !u.disabled) && (
-                          <Button
-                            size="sm"
-                            variant={u.disabled ? 'default' : 'danger'}
-                            onClick={() => {
-                              if (u.disabled) void save(u, { kind: 'access', disabled: false });
-                              else setStopping(u);
-                            }}
-                          >
-                            {u.disabled ? M.enable : M.disable}
-                          </Button>
-                        )}
-                        {ssoName && u.sso_linked && (
-                          <Button size="sm" variant="ghost" onClick={() => setUnlinking(u)}>
-                            {S.unlink(ssoName)}
-                          </Button>
-                        )}
-                      </fieldset>
-                        </>
-                      )}
-                    </td>
-                  </tr>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>

@@ -2061,6 +2061,7 @@ export type FieldSettingsChange = {
   fieldAuditPercent: number;
   goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
   expected?: FieldSettings | null;
+  reason?: string | null;
 };
 
 export type FieldSummary = {
@@ -2227,7 +2228,7 @@ export type HeldProject = {
 export type HeldWork = {
   count: number;
   freeAt?: string | null;
-  projects?: HeldProject[];
+  projects?: Array<HeldProject>;
   unread?: number;
 };
 
@@ -7438,6 +7439,7 @@ export interface Operations {
           fieldAuditPercent: number;
           goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
         } | null;
+        reason?: string | null;
       } | null;
     };
     responses: {
@@ -10965,6 +10967,15 @@ export interface Operations {
     body: GPUSettings;
     responses: {
       "200": GPUSettingsView;
+      "422": HTTPValidationError;
+    };
+  };
+  "GET /api/v2/server/held-work": {
+    query: {
+      person: string;
+    };
+    responses: {
+      "200": HeldWork;
       "422": HTTPValidationError;
     };
   };

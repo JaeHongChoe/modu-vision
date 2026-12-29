@@ -505,7 +505,8 @@ export const evidence = {
       '표본에서 놓친 불량이 확인되면 즉시 알리고 자동 합격 허용 여부를 다시 계산합니다. 다만 모델이 조금씩 나빠지는 것은 아주 많은 사진을 검사한 뒤에야 드러납니다.',
     auditRange: '1~100 사이의 정수로 입력하십시오.',
     /** 표본을 줄이면 놓친 불량을 찾을 사진이 줄어든다. 사유를 적고 한 번 더 누른다. */
-    lowerTitle: (from: number, to: number) => `표본 확인 비율을 ${from}%에서 ${to}%로 낮추시겠습니까?`,
+    lowerTitle: (from: number, to: number) =>
+      `표본 확인 비율을 ${from}%에서 ${to}%로 낮추시겠습니까?`,
     lowerEffect: '사람이 확인하는 표본이 줄어 놓친 불량을 늦게 찾을 수 있습니다.',
     lowerReason: '낮추는 사유 (두 글자 이상)',
     lowerKeep: '취소',

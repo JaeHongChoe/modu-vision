@@ -358,25 +358,25 @@ function Results({
       <Fold
         summary={`${result.places == null ? '판정이' : '찾은 위치나 판정이'} 다른 사진 ${differences.length}장`}
       >
-      {differences.slice(0, limit).map((row, i) => (
-        <div className="row small" key={row.photoId}>
-          <button type="button" className="link" onClick={() => setIndex(i)}>
-            {row.name} 크게 보기
-          </button>
-          {row.defect && Object.values(row.answers).includes('OK') && (
-            <strong className="warn-text">놓친 불량</strong>
-          )}
-          {row.missedPlaces && new Set(Object.values(row.answers)).size === 1 && (
-            <strong className="warn-text">찾은 위치 다름</strong>
-          )}
-          {caption(i)}
-        </div>
-      ))}
-      {limit < differences.length && (
-        <Button size="sm" onClick={() => setLimit(limit + 40)}>
-          사진 더 보기
-        </Button>
-      )}
+        {differences.slice(0, limit).map((row, i) => (
+          <div className="row small" key={row.photoId}>
+            <button type="button" className="link" onClick={() => setIndex(i)}>
+              {row.name} 크게 보기
+            </button>
+            {row.defect && Object.values(row.answers).includes('OK') && (
+              <strong className="warn-text">놓친 불량</strong>
+            )}
+            {row.missedPlaces && new Set(Object.values(row.answers)).size === 1 && (
+              <strong className="warn-text">찾은 위치 다름</strong>
+            )}
+            {caption(i)}
+          </div>
+        ))}
+        {limit < differences.length && (
+          <Button size="sm" onClick={() => setLimit(limit + 40)}>
+            사진 더 보기
+          </Button>
+        )}
       </Fold>
       {index !== null && result.places != null && (
         <UnseenPhoto

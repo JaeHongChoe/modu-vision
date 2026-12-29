@@ -36,6 +36,8 @@ it('놓친 수가 같아도 사람이 볼 양이 다르면 그 차이를 함께 
     ...same,
     counts: { a: { ...same.counts.a, toPerson: 51 }, b: { ...same.counts.b, toPerson: 9 } },
   };
-  expect(conclusion(['a', 'b'], busy, sample)).toMatch(/5장 중 1장으로 같.*모델 번호 b.*9장, 다른 모델 51장/);
+  expect(conclusion(['a', 'b'], busy, sample)).toMatch(
+    /5장 중 1장으로 같.*모델 번호 b.*9장, 다른 모델 51장/,
+  );
   expect(conclusion(['a', 'b'], same, sample)).not.toContain('사람이');
 });

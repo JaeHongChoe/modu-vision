@@ -2217,6 +2217,7 @@ export type FieldSettingsChange = {
   fieldAuditPercent: number;
   goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
   expected?: FieldSettings | null;
+  reason?: string | null;
 };
 
 export type FieldSummary = {
@@ -2517,6 +2518,19 @@ export type HeldOutReplay = {
   reason: "missing_photo" | "missing_confidence" | "duplicate_photo" | "incomplete_record" | "confusion_mismatch" | "fixed_results_mismatch" | "manifest_mismatch" | "used_for_selection";
   rows: number;
   unmatched: number;
+};
+
+export type HeldProject = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+export type HeldWork = {
+  count: number;
+  freeAt?: string | null;
+  projects?: Array<HeldProject>;
+  unread?: number;
 };
 
 export type HoldComparison = {
@@ -5985,6 +5999,7 @@ export type TrainingRun = {
   failure?: TrainingFailure | null;
   candidates?: number | null;
   failedCandidates?: number | null;
+  speed?: string | null;
 };
 
 export type TrainingStartRequest = {
@@ -6863,6 +6878,7 @@ export interface ApiRequestBody {
         fieldAuditPercent: number;
         goodOnlyStartingMode: "pass_while_unverified" | "hold_until_verified";
       } | null;
+      reason?: string | null;
     } | null;
   };
   "PUT /api/v2/projects/{project_id}/access": AccessChange;
@@ -7448,6 +7464,7 @@ export interface ApiResponseBody {
   "GET /api/v2/server/gpus": GPUInventory;
   "GET /api/v2/server/gpus/settings": GPUSettingsView;
   "PUT /api/v2/server/gpus/settings": GPUSettingsView;
+  "GET /api/v2/server/held-work": HeldWork;
   "GET /api/v2/server/inspection-folders": FolderRegistry;
   "POST /api/v2/server/inspection-folders": RegisteredFolder;
   "POST /api/v2/server/inspection-folders/roots": AllowedFolder;

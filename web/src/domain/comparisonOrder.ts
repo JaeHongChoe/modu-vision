@@ -126,7 +126,14 @@ export function comparisonConclusion(
         ];
   if (!sorting && usable.length > 1) {
     const work = least((m) => m.review);
-    if (work.model) parts.push(M.conclusionWork(work.model, work.n, usable.map((m) => m.review)));
+    if (work.model)
+      parts.push(
+        M.conclusionWork(
+          work.model,
+          work.n,
+          usable.map((m) => m.review),
+        ),
+      );
     else if (usable.every((m) => m.review === work.n)) parts.push(M.conclusionSameWork(work.n));
   }
   return parts.join(' ');

@@ -370,7 +370,10 @@ export function AskLabelDialog({
                   <Pill tone="bad">{M.missed}</Pill> {M.proposal}: {batch.label}
                 </p>
                 {batch.pictures && batch.pictures.length > 0 && (
-                  <ul className="ask-pictures" data-alone={batch.pictures.length === 1 || undefined}>
+                  <ul
+                    className="ask-pictures"
+                    data-alone={batch.pictures.length === 1 || undefined}
+                  >
                     {batch.pictures.slice(0, ASK_PICTURES).map((p) => (
                       <li key={p.id}>
                         <img src={p.url} alt={p.file} />

@@ -4109,7 +4109,8 @@ export const training = {
   compareNotes: '비교 기준과 세는 방법',
   /** 비교의 결론 한 문장. 장수는 모두 서버가 센 값이다. */
   conclusionNone: '같은 정답으로 비교할 수 없어 어느 모델이 나은지 판단할 수 없습니다.',
-  conclusionNoneUsable: '모든 모델이 양품을 모두 불량으로 보았습니다. 검사에 쓸 수 있는 모델이 없습니다.',
+  conclusionNoneUsable:
+    '모든 모델이 양품을 모두 불량으로 보았습니다. 검사에 쓸 수 있는 모델이 없습니다.',
   conclusionOnly: (name: string) =>
     `‘${name}’만 양품을 구분합니다. 나머지 모델은 양품을 모두 불량으로 보았습니다.`,
   conclusionLeast: (name: string, n: number, defects: number | null, sorting: boolean) =>

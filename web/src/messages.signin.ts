@@ -20,7 +20,8 @@ export const stopUser = {
     const missing = work.unread
       ? ` 프로젝트 ${ko(work.unread)}개의 맡은 확인은 읽지 못했습니다.`
       : '';
-    if (!work.count) return (work.unread ? '읽은 프로젝트에는' : '지금') + ' 맡은 확인이 없습니다.' + missing;
+    if (!work.count)
+      return (work.unread ? '읽은 프로젝트에는' : '지금') + ' 맡은 확인이 없습니다.' + missing;
     const where = (work.projects ?? [])
       .slice(0, 3)
       .map((p) => `${p.name} ${ko(p.count)}건`)

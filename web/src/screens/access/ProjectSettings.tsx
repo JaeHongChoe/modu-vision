@@ -456,7 +456,8 @@ function PassTargets({ project, backTo }: { project: Project; backTo: string | n
   };
 
   // 합격을 쉽게 하는 변경은 사유를 적고 한 번 더 누른다. 엄격하게 하는 변경은 바로 저장한다.
-  const lowered = field !== undefined && changed.includes('audit') && auditValue < field.fieldAuditPercent;
+  const lowered =
+    field !== undefined && changed.includes('audit') && auditValue < field.fieldAuditPercent;
   const [asking, setAsking] = useState(false);
   const [why, setWhy] = useState('');
   const submit = async (reason?: string) => {

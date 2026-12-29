@@ -165,9 +165,7 @@ export function ComparisonView({
               {showInspection && (
                 <th scope="col" className="num">
                   {classification ? M.compareClassificationHead : M.colMissed}
-                  {defects && (
-                    <div>{M.compareDefects(defects, c.usedForSelection)}</div>
-                  )}
+                  {defects && <div>{M.compareDefects(defects, c.usedForSelection)}</div>}
                 </th>
               )}
               {showInspection && (
