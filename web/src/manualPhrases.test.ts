@@ -50,6 +50,8 @@ const FROM_SERVER: Record<string, string> = {
   '응답 시간(ms)': 'backend/api/v2/line_response.py',
   '빠졌을 수 있는 구간': 'backend/api/v2/line_response.py',
   '부품 직접 확인': 'backend/api/v2/decision_records.py',
+  '부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 합격으로 내보내지 않습니다.':
+    'backend/api/v2/decision_reasons.py',
   '첫 확인자의 이름과 의견 표시 여부': 'backend/api/v2/decision_records.py',
   '표시하지 않음': 'backend/api/v2/review_claims.py',
   '표시했거나 확인할 수 없음': 'backend/api/v2/review_claims.py',

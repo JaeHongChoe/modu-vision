@@ -116,8 +116,7 @@ SAMPLE_UNREADABLE = ("판정 기록에서 이 사진의 현장 확인 대상 구
 # is stored and never becomes a pass (R88, ``waiting_records.GOOD_WITHOUT_SAMPLE``).
 LINE_SAMPLE_UNREADABLE = ("라인에 합격으로 답했지만 판정 기록의 일부를 읽을 수 없어 재검으로 둡니다. "
                           "사진이나 부품을 확인하고 다시 판정하십시오.")
-GOOD_WITHOUT_SAMPLE = ("부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 "
-                       "합격으로 내보내지 않습니다.")
+GOOD_WITHOUT_SAMPLE = "부품을 확인한 의견(양품)을 저장했습니다. 판정 기록의 일부를 읽을 수 없어 합격으로 내보내지 않습니다."
 
 
 # A photo the model called good, by a model that never derives a pass cutoff (verdict.NO_CUTOFF_FAMILY). The code of the
