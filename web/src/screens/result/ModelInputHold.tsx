@@ -13,9 +13,11 @@ export function ModelInputHold({
   project,
   list = true,
   retirement,
+  hideTitle = false,
 }: {
   project: Project;
   list?: boolean;
+  hideTitle?: boolean;
   retirement?: string | null;
 }) {
   const operate = canTrain(project);
@@ -23,7 +25,7 @@ export function ModelInputHold({
     <div role="status">
       <WarningBox
         tone="warn"
-        title={M.title}
+        title={hideTitle ? '' : M.title}
         body={
           retirement && operate ? retirement : `${M.reason} ${operate ? M.remedy : M.restricted}`
         }

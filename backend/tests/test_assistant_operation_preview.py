@@ -19,7 +19,8 @@ REGISTRY = "/api/v2/server/inspection-folders"
 
 
 @pytest.fixture
-def pair(session, tmp_path, monkeypatch):
+def pair(session, tmp_path_factory, monkeypatch):
+    tmp_path = tmp_path_factory.mktemp("share")
     _, client = session
     monkeypatch.setenv("MODU_INSPECTION_ROOTS", str(tmp_path))
     src, dest = tmp_path / "incoming", tmp_path / "sorted"
@@ -144,7 +145,8 @@ def test_copy_never_reaches_a_replacement_folder(session, pair, inspection_proje
     end = wait(client, rid, "failed", "done")["events"][-1]
     assert end["type"] == "error" and end["status"] == 412, end
     assert end["reason"] == "assistant_operation_changed" and end["tool"] == tool
-    assert not list(dest.iterdir()) and not list(dest.with_name("old").glob("*"))
+    # A registration puts its mark into the folder. Nothing else came in.
+    assert not [path for folder in (dest, dest.with_name("old")) for path in folder.glob("*") if path.name != inspection_folders.MARK]
     assert provider.calls == [tool]
 
 
@@ -161,6 +163,9 @@ def test_unavailable_action_is_refused_before_approval(session, inspection_proje
     assert view["state"] == "failed" and not any(e["type"] == "approval" for e in view["events"])
     end = view["events"][-1]
     expected = "assistant_folder_unavailable" if name == "copy_inspection" else "assistant_operation_unavailable"
+    if name == "delete_inspection":
+        expected = "assistant_archive_first"
+        assert "먼저 보관" in end["text"]
     assert end["reason"] == expected and end["tool"] == name
     assert provider.calls == [name]
 
@@ -333,3 +338,37 @@ def test_do_not_retire_an_inspection_after_a_late_decision(session, inspection_p
         assert photo["regionDecisions"][0]["decision"] == "confirm"
     else:
         assert photo["decision"] == "NG"
+
+
+def test_refused_operating_inspection_tells_the_reason(session, pair, inspection_project):
+    from backend.api.v2 import localization_gate, store
+    from backend.tests.model_fixture import write_model
+    from backend.tests.test_may_inspect_2026_12_25 import MEASURED, detection
+    from backend.tests.test_operating_model import _project, mark_designated
+    app, client = session
+    pid = inspection_project[0]["project_id"]
+    model = "job_bcad1234"
+    project = _project(app.state.core, pid)
+    root = Path(project["models_dir"]) / model
+    write_model(root, "detection")
+    result = detection(*MEASURED)
+    (root / "detection_evaluation.json").write_text(json.dumps(result))
+    with store.transaction(project) as state:
+        store.add_job(state, model, "training", last_state="done", frozenResults=dict(result, modelId=model))
+    mark_designated(app.state.core.state.project_dir, pid, model)
+    args = dict(project_id=pid, model_id=model, body=dict(folder=pair[0]["name"]))
+    rid, _, event = pending(session, "inspect_folder", args)
+    respond(client, rid, "approval", event, approve=True)
+    end = wait(client, rid, "done", "failed")["events"][-1]
+    assert end["reason"] == "model_may_not_inspect" and end["text"] == localization_gate.FEW_FOUND
+
+
+def test_inspection_deleted_while_approval_waits_is_named(session, inspection_project):
+    _, client = session
+    args, path, _ = inspection_project
+    rid, _, card = pending(session, "review_inspection", dict(args, body=dict(decision="NG")))
+    client.post(path + "/archive").raise_for_status()
+    client.delete(path, params=dict(expectedReviewCount=1)).raise_for_status()
+    respond(client, rid, "approval", card, approve=True)
+    end = wait(client, rid, "failed", "done")["events"][-1]
+    assert end["reason"] == "assistant_inspection_deleted" and "삭제" in end["text"]

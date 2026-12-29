@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { useCanAdminister } from '../api';
 import { usePretrainedFiles } from '../api/setupHooks';
 import { pretrainedPath as M } from '../messages.adminSetup';
+import { pretrainedOnServer as S } from '../messages.smallrows';
 
 // 파일 상태를 뒤늦게 받은 경우에는 사용자가 아직 유형을 고르는 중일 때만 경고를 보인다.
 function revealWarning(node: HTMLDivElement | null) {
@@ -20,7 +21,7 @@ export function PretrainedCreateWarning({ task }: { task: 'detection' | 'segment
   const files = usePretrainedFiles();
   const admin = useCanAdminister();
   const item = files.data?.items.find((i) => i.task === task);
-  if (!files.data || !item || (item.state === 'approved' && files.data.enabled)) return null;
+  if (!files.isSuccess) return null;
   if (!files.data.enabled)
     return (
       <div
@@ -34,11 +35,14 @@ export function PretrainedCreateWarning({ task }: { task: 'detection' | 'segment
         <p>{admin ? M.disabledActionAdmin : M.disabledAction}</p>
       </div>
     );
+  if (!item || item.state === 'approved') return null;
   return (
     <div ref={revealWarning} className="warn" role="status" data-testid="pretrained-create-warning">
-      <b>{M.title}</b>
+      <b>{M.title(item.state)}</b>
       <p>{M.create(task)}</p>
-      <p>{admin ? M.admin : M.member}</p>
+      <p>
+        {M.action[item.state][admin ? 0 : 1]} {M.ready}
+      </p>
       {admin && (
         <div className="acts">
           <Link className="btn sm" to="/admin/pretrained">
@@ -46,6 +50,25 @@ export function PretrainedCreateWarning({ task }: { task: 'detection' | 'segment
           </Link>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 이 유형의 운영 검사에 필요한 파일의 상태. 아직 읽지 못했거나 조회에 실패하면 null이고, 있다고도 없다고도 하지 않는다. */
+export function usePretrainedOnServer(task: 'detection' | 'segmentation') {
+  const files = usePretrainedFiles();
+  if (!files.isSuccess) return null;
+  if (!files.data.enabled) return 'disabled' as const;
+  return files.data.items.find((i) => i.task === task)?.state ?? null;
+}
+
+/** 영역 분할의 학습 시작 화면: 파일이 필요하다는 것과 이 서버에 있는지 */
+export function SegmentationPretrainedNotice() {
+  const state = usePretrainedOnServer('segmentation');
+  return (
+    <div className="warn info" role="note" data-testid="segmentation-pretrained">
+      <b>{S.title}</b>
+      {state && <p>{S.line(S.state[state])}</p>}
     </div>
   );
 }

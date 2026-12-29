@@ -124,11 +124,9 @@ def _model(project: dict[str, Any], source: Path, task: Task, job_id: str) -> di
     metadata = job_dir / "model_meta.json"
     if metadata.is_symlink() or not metadata.is_file():
         return None
-    try:
-        meta = json.loads(metadata.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(meta, dict) or meta.get("task") != task:
+    from backend.api.v2 import model_description
+    meta = model_description.optional(metadata)
+    if meta.get("task") != task:
         return None
     score_spec = None
     if task == 'anomaly':

@@ -9,7 +9,7 @@ import type {
 } from '../generated';
 import { ApiError, type Photo } from '../types';
 import { UNLABELED } from '../../domain/dataset';
-import type { Http } from './client';
+import { filenameOf, type Http } from './client';
 import { labelNameOf, photoFromServer } from './mapping';
 import type { ServerPhoto } from './serverTypes';
 
@@ -22,20 +22,6 @@ function photoOf(raw: Record<string, unknown>): Photo {
   return photoFromServer(p, p.thumbnailUrl);
 }
 
-/** 파일 이름: Content-Disposition의 filename*를 먼저 읽는다 */
-function filenameOf(headers: Headers, fallback: string): string {
-  const value = headers.get('content-disposition') ?? '';
-  const star = /filename\*=UTF-8''([^;]+)/i.exec(value);
-  if (star?.[1]) {
-    try {
-      return decodeURIComponent(star[1]);
-    } catch {
-      /* 그대로 둔다 */
-    }
-  }
-  return /filename="([^"]+)"/i.exec(value)?.[1] ?? fallback;
-}
-
 /** 화면의 칸 열쇠 → 서버의 칸 (이름표 이름, 양품 기준은 good·defect, 이름표 없음은 '') */
 const serverBin = (bin: string) => (bin === UNLABELED ? '' : labelNameOf(bin));
 
@@ -44,7 +30,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
     http.json<PhotoSearchPage>(`${base(projectId)}/photo-search`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, order: 'name' }),
       ...(signal ? { signal } : {}),
     });
   return {
@@ -59,6 +45,7 @@ export function createHttpOrganize(http: Http): OrganizeApi {
             filter,
             cursor,
             limit: withPhotos ? PAGE : 0,
+            order: 'name',
             withIds: first,
           }),
           ...(signal ? { signal } : {}),
@@ -125,10 +112,13 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     applyInfo: (projectId, change) => http.post(`${base(projectId)}/photo-organize/apply`, change),
 
-    importInfoCsv(projectId, file, apply) {
+    importInfoCsv(projectId, file, apply, previewToken) {
       const form = new FormData();
       form.append('file', file, file.name);
-      return http.postForm(`${base(projectId)}/photo-organize/csv?apply=${apply}`, form);
+      return http.postForm(
+        `${base(projectId)}/photo-organize/csv?apply=${apply}${previewToken ? '&previewToken=' + encodeURIComponent(previewToken) : ''}`,
+        form,
+      );
     },
 
     async listSnapshots(projectId) {
@@ -171,14 +161,15 @@ export function createHttpOrganize(http: Http): OrganizeApi {
 
     exclude: (projectId, selection) => http.post(`${base(projectId)}/photos/exclude`, selection),
 
-    restore: (projectId, ids) => http.post(`${base(projectId)}/photos/restore`, { ids }),
+    restore: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/restore`, { ids, revisions }),
 
     listExcluded: (projectId, cursor) =>
       http.get(
         `${base(projectId)}/photos/excluded?limit=60${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
       ),
 
-    purgeExcluded: (projectId, ids) =>
-      http.post(`${base(projectId)}/photos/excluded/delete`, { ids }),
+    purgeExcluded: (projectId, ids, revisions) =>
+      http.post(`${base(projectId)}/photos/excluded/delete`, { ids, revisions }),
   };
 }

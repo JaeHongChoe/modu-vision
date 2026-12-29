@@ -178,8 +178,8 @@ def test_exif_capture_on_import_and_file_names_stay_names(server):
     assert search(api, pid, takenFrom="2026-01-01", takenTo="2026-01-01")["matched"] == 0
 
 
-def csv_upload(api, pid, text, apply_=False, encoding="utf-8-sig"):
-    response = api.post(base(pid) + "/photo-organize/csv", params={"apply": apply_},
+def csv_upload(api, pid, text, apply_=False, encoding="utf-8-sig", token=None):
+    response = api.post(base(pid) + "/photo-organize/csv", params={"apply": apply_, "previewToken": token or ""},
                         files=[("file", ("info.csv", text.encode(encoding), "text/csv"))])
     return response
 
@@ -201,12 +201,14 @@ def test_csv_preview_then_apply(server, project):
         ("missing.png", "not_found"), ("NG-3.png", "invalid_value")}
     assert search(api, project, missing="lot")["matched"] == 16  # a preview writes nothing
 
-    done = csv_upload(api, project, text, apply_=True).json()
+    done = csv_upload(api, project, text, apply_=True, token=body["previewToken"]).json()
     assert done["applied"] is True and done["matched"] == 2
     assert search(api, project, lot="시험로트-01", tags=["야간"], camera="시험 카메라 a")["matched"] == 1
     assert search(api, project, lot="시험로트-02", takenFrom="2026-04-06")["matched"] == 1
 
-    korean_excel = csv_upload(api, project, "파일;LOT\nOK-4.png;시험로트-04\n", apply_=True, encoding="cp949")
+    excel = "파일;LOT\nOK-4.png;시험로트-04\n"
+    token = csv_upload(api, project, excel, encoding="cp949").json()["previewToken"]
+    korean_excel = csv_upload(api, project, excel, apply_=True, encoding="cp949", token=token)
     assert korean_excel.json()["matched"] == 1, korean_excel.text
     assert csv_upload(api, project, "LOT\n시험로트-09\n").json()["code"] == "csv_header"
     assert csv_upload(api, project, "파일\nOK-1.png\n").json()["code"] == "csv_header"
@@ -306,12 +308,21 @@ def test_today_reads_pending_work_without_initializing_unused_stores(server):
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1}
     assert summary["items"][0]["id"] == "photo/pending"
+    # The first request of a project compares its records with its inspections. Where there is nothing to store, the
+    # ledger is not made for it; the pre-label tables stay unused.
     assert stores() == (False, [])
 
-    # A later inspection must be visible on the next read, even after an empty first read.
+    # A later inspection must be visible on the next read, even after an empty first read. Its kept photo is
+    # stored with it: a record whose kept photo cannot be read is counted with the records without a photo.
+    from hashlib import sha256
+    from backend.tests.test_api_v2 import png
+    kept = png()
     with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("create table if not exists mes.field_images(digest text primary key, data blob not null)")
+        db.execute("insert into mes.field_images values(?,?)", (sha256(kept).hexdigest(), kept))
         decision_records.save(db, dict(decisionId="pending", source="api", name="part.png", verdict="재검",
-                                       fieldImageAvailable=True, time="2026-01-01T00:00:00Z", reasons=[]))
+                                       modelVerdict="REVIEW", fieldImageAvailable=True, photoHash=sha256(kept).hexdigest(),
+                                       time="2026-01-01T00:00:00Z", reasons=[]))
     summary = api.get(base(pid) + "/review?summary=true").json()
     assert summary["counts"] == {"photo": 1, "line": 1}
     assert [item["id"] for item in summary["items"]] == ["line/pending", "photo/pending"]
@@ -400,3 +411,47 @@ def test_backup_restore_can_rewrite_the_organised_catalogue(server, project):
     catalogue, = Path(scoped(app, project)["project_dir"]).rglob("catalog.sqlite")
     rebind_db(catalogue, "/old-root", "/new-root")
     assert search(api, project, tags=["복원 확인"])["matched"] == 16
+
+
+def test_today_queue_includes_projects_beyond_the_first_page_and_isolates_errors(server, monkeypatch):
+    from backend.api.v2 import review_queue
+    from backend.api.v2.errors import ApiV2Error
+
+    _, api = server
+    # The module shares a server. Every earlier project visible to this single
+    # user must also be present, even when this test runs after the large catalogue.
+    existing = set()
+    while True:
+        page = api.get("/api/v2/projects", params={"offset": len(existing), "limit": 500})
+        rows = page.raise_for_status().json()["items"]
+        ids = {row["id"] for row in rows}
+        assert len(ids) == len(rows) and existing.isdisjoint(ids)
+        existing.update(ids)
+        if len(rows) < 500:
+            break
+    first, broken, missing, *empty, latest = [create(api, name=f"확인 {i}") for i in range(103)]
+    job = api.post(base(first) + "/imports", files=[
+        ("files", (f"part_{i}.png", png(dot=i))) for i in range(5)
+    ]).raise_for_status().json()
+    assert wait(api, first, job["id"])["state"] == "done"
+    individual = api.get(base(first) + "/review?summary=true").json()
+    original = review_queue.entries
+
+    def entries(project, *args, **kwargs):
+        if project["id"] == broken:
+            raise OSError("private storage path")
+        if project["id"] == missing:
+            raise ApiV2Error(409, "review_origin_missing", "unlinked")
+        yield from original(project, *args, **kwargs)
+
+    monkeypatch.setattr(review_queue, "entries", entries)
+    today = "/review?summary=true&includeOtherProjects=true"
+    for anchor in (latest, broken):
+        response = api.get(base(anchor) + today)
+        assert response.status_code == 200 and "private storage path" not in response.text
+        data = response.json()
+        assert data["unavailable"] == {broken: "unavailable", missing: "review_origin_missing"}
+        assert data["otherProjects"][first] == individual["items"]
+        assert data["otherProjects"][first][0]["group"]["total"] == 5
+        assert set(data["otherProjects"]) == {*existing, first, *empty, latest} - {anchor}
+        assert all(data["otherProjects"][pid] == [] for pid in empty)
