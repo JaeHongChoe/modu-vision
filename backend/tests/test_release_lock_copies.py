@@ -6,7 +6,10 @@ The earlier version is the time in which the value was open. Real folders and re
 ``test_copy_folders_follow_2026_12_23``."""
 from __future__ import annotations
 
+from functools import partial
 import io
+import sqlite3
+import threading
 import time
 from types import SimpleNamespace
 
@@ -14,7 +17,7 @@ from PIL import Image
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import decision_records, live_copies, notice_follow, store
+from backend.api.v2 import copy_records, decision_records, live_copies, notice_follow, store
 from backend.tests import test_notice_follow_2026_12_23 as notices
 from backend.tests.test_carried_decisions import run_id
 from backend.tests.test_copy_folders_follow_2026_12_23 import (  # noqa: F401  (fixtures)
@@ -193,3 +196,55 @@ def test_a_ledger_that_counted_the_other_two_already_counts_the_lock_once(review
     notices.drain(case)
     assert [(n["change"], n["ended"]) for n in notices.numbers(case)] == [(LOCK, 1)]
     assert notices.told(case, 1) == []
+
+
+def _renamed_at_once(tmp_path, monkeypatch, count):
+    """The records of ``count`` copies that left a pass folder in a moment, while the writer was busy. Returns the store, the
+    changes of the output and how many times the store was opened for writing."""
+    output, places = str(tmp_path / "out"), [(f"set/합격/{n}.png", f"set/재검/{n}.png") for n in range(count)]
+    with copy_records.connection(tmp_path) as db, db:
+        db.executemany("insert into copies values('folder',?,?,1,1,?,'',7,0,null,1)",
+                       [(output, before, n) for n, (before, _) in enumerate(places)])
+    opened, connection, free = [], copy_records.connection, threading.Event()
+    monkeypatch.setattr(copy_records, "connection", lambda data: opened.append(1) or connection(data))
+    copy_records._writer.submit(free.wait, 30)
+    changes = copy_records._Changes()
+    # The third is no copy of the server, and the last moves once more: the order counts.
+    for before, after in (*places[:2], ("set/합격/other.png", "set/재검/other.png"), *places[2:], (places[-1][1], places[-1][0])):
+        changes.append(copy_records._Entry(partial(copy_records.moved, tmp_path, output, before, after, "folder", 7), move=True))
+    return changes, opened, free, lambda: [row[0] for row in _read(connection, tmp_path)]
+
+
+def _read(connection, data):
+    with connection(data) as db:
+        return db.execute("select path from copies order by ino").fetchall()
+
+
+def test_the_records_of_a_whole_folder_are_written_in_a_few_steps(tmp_path, monkeypatch):
+    """With a transaction for each file the store stayed locked for minutes after the first start: the status page answered
+    with an error, and the next folder waited to leave."""
+    changes, opened, free, paths = _renamed_at_once(tmp_path, monkeypatch, 1200)
+    free.set()
+    copy_records._writer.submit(lambda: None).result(30)
+    assert len(opened) == 3
+    assert paths() == [f"set/재검/{n}.png" for n in range(1199)] + ["set/합격/1199.png"]
+    assert not changes.queue and changes.pending_moves == 0
+    assert changes.revision == 1201   # not the one that has no record
+
+
+def test_records_that_cannot_be_written_together_are_written_one_by_one(tmp_path, monkeypatch):
+    changes, opened, free, paths = _renamed_at_once(tmp_path, monkeypatch, 5)
+    move, asked = copy_records._move, []
+
+    def broken_once(db, output, before, *args, **kwargs):
+        asked.append(before)
+        if len(asked) == 4:
+            raise sqlite3.OperationalError("disk full")
+        return move(db, output, before, *args, **kwargs)
+
+    monkeypatch.setattr(copy_records, "_move", broken_once)
+    free.set()
+    copy_records._writer.submit(lambda: None).result(30)
+    assert len(opened) == 1 + 7 and len(asked) == 4 + 7   # nothing of the first step stayed
+    assert paths() == [f"set/재검/{n}.png" for n in range(4)] + ["set/합격/4.png"]
+    assert not changes.queue and changes.pending_moves == 0 and changes.revision == 6
