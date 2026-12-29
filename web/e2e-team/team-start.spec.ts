@@ -93,9 +93,10 @@ test('사용자를 추가하면서 프로젝트 역할을 정하고, 그 검사�
   }[];
   const userId = users.find((u) => u.username === username)!.id;
   const access = await userPages(page, `/api/v2/projects/${id}/access`);
-  expect(access.users.find((row: { userId: string }) => row.userId === userId)).toMatchObject(
-    { role: 'inspector', usesDefault: false },
-  );
+  expect(access.users.find((row: { userId: string }) => row.userId === userId)).toMatchObject({
+    role: 'inspector',
+    usesDefault: false,
+  });
 
   // 관리자는 프로젝트 머리글에서 바로 설정으로 간다. 설정에도 같은 역할이 보인다
   await page.goto(`/p/${id}/data`);
@@ -286,11 +287,12 @@ test('오늘을 열어 둔 동안 다른 사람이 추가한 프로젝트와 바
     await expect(person.getByRole('heading', { name: '오늘' })).toBeVisible();
     await projects;
     const refresh = async () => {
-      const response = person.waitForResponse(
-        (r) => new URL(r.url()).pathname === '/api/v2/home' && r.ok(),
-      );
+      // 앞서 보낸 요청에 뒤늦게 도착한 응답은 이번 변경을 확인한 조회가 아니다.
+      const sent = person.waitForRequest((r) => new URL(r.url()).pathname === '/api/v2/home');
       await person.clock.fastForward(16000);
-      await (await response).finished();
+      const response = await (await sent).response();
+      expect(response?.ok()).toBe(true);
+      await response!.finished();
     };
     await refresh();
     const name = '위치 확인 ' + tag;
