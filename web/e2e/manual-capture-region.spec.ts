@@ -61,8 +61,4 @@ test('검사 영역: 검사 영역, 재검 제외 영역, 가린 제외 영역�
   await options.evaluate((e) => e.scrollTo(0, 0));
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(OUT, 'region.png') });
-  await page.setViewportSize({ width: 1040, height: 1000 });
-  await page.waitForTimeout(800);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: join(OUT, 'region-narrow.png'), fullPage: true });
 });
