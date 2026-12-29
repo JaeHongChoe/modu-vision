@@ -35,6 +35,7 @@ import { ConfirmDialog } from '../../components/Dialogs';
 import { fieldCandidateStatus, unreportedTestCount } from '../../domain/training';
 import type { FieldCounts, FieldHoldout } from '../../api/generated';
 import { usePageTitle } from '../../usePageTitle';
+import { NotOffered, notOffered } from '../StorageReadNotice';
 
 const TONE: Record<string, Verdict> = { OK: 'ok', NG: 'bad', REVIEW: 'recheck' };
 
@@ -426,7 +427,9 @@ function SendSection({
             {M.compare.frozen(holdout.count)} · {M.send.fixed}
           </p>
         )}
-        {records.error ? (
+        {notOffered(records.error) ? (
+          <NotOffered error={records.error} />
+        ) : records.error ? (
           <ErrorBlock message={records.error.message} onRetry={() => void records.refetch()} />
         ) : !records.data || records.isPlaceholderData ? (
           <p className="muted small" role="status">

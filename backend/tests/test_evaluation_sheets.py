@@ -141,6 +141,7 @@ def ready(item, defects=97, **changes):
 
 # ---------------------------------------------------------------- conclusion
 
+@pytest.mark.usefixtures("opened_release")
 def test_expandable_needs_every_condition_and_states_its_denominators(item):
     ready(item)
     sheet = item.preview()
@@ -156,6 +157,7 @@ def test_expandable_needs_every_condition_and_states_its_denominators(item):
     assert sheet["load"]["peakShift"] == 48
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_one_part_short_of_the_evidence_rule_holds(item):
     ready(item, defects=96)
     sheet = item.preview()
@@ -163,6 +165,7 @@ def test_one_part_short_of_the_evidence_rule_holds(item):
     assert sheet["holds"] == [dict(code="insufficient_defects", count=1)]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_five_defects_without_a_miss_are_not_proof(item):
     ready(item, defects=5, step=timedelta(minutes=30))
     sheet = item.preview()
@@ -171,6 +174,7 @@ def test_five_defects_without_a_miss_are_not_proof(item):
     assert sheet["evidence"]["additionalParts"] == 92
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_one_miss_holds_however_many_defects_were_caught(item):
     ready(item, defects=1500, step=timedelta(minutes=1))
     item.add("NG", candidate=True)
@@ -190,6 +194,7 @@ def test_no_inspected_photo_holds_and_measures_nothing(item):
 
 # ---------------------------------------------------------------- photos nobody has judged
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("record", [
     dict(),  # sent to a person who has not decided
     dict(modelVerdict="NG", modelWouldPass=False, initialVerdict="불합격", verdict="불합격", reasons=["NG"]),
@@ -205,6 +210,7 @@ def test_a_photo_without_a_person_is_neither_good_nor_defective_and_holds(item, 
     assert sheet["misses"] == before["misses"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_verdict_waiting_for_the_second_person_is_not_complete_and_its_miss_counts_at_once(item):
     ready(item)
     item.add("OK", lineSecondCheck=dict(state="pending", decision="OK", first="inspector"))
@@ -214,6 +220,7 @@ def test_a_verdict_waiting_for_the_second_person_is_not_complete_and_its_miss_co
     assert codes(sheet) == ["missed_elsewhere", "unconfirmed"] and sheet["photos"]["unconfirmed"] == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("decision,group", [("NG", "defect"), ("OK", "good")])
 def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     ready(item)
@@ -234,6 +241,7 @@ def test_run_verdicts_wait_for_the_required_second_check(item, decision, group):
     assert trends["deletedPending"] == sheet["load"]["waiting"]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source", ["api", "run"])
 def test_one_function_says_whether_a_second_person_is_missing(item, monkeypatch, source):
     """``decision_records.needs_second_check``: the sheet keeps no rule of its own beside it."""
@@ -250,6 +258,7 @@ def test_one_function_says_whether_a_second_person_is_missing(item, monkeypatch,
     assert (sheet["photos"]["good"], sheet["photos"]["unconfirmed"], codes(sheet)) == (good, 1, ["unconfirmed"])
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_two_people_who_disagree_on_the_same_photo_hold(item):
     ready(item)
     first, = item.add("OK")
@@ -260,6 +269,7 @@ def test_two_people_who_disagree_on_the_same_photo_hold(item):
 
 # ---------------------------------------------------------------- new parts, from stored records
 
+@pytest.mark.usefixtures("opened_release")
 def test_trained_photos_are_left_out_but_their_miss_still_holds(item):
     ready(item)
     item.add("NG", photoHash=TRAINED)
@@ -272,6 +282,7 @@ def test_trained_photos_are_left_out_but_their_miss_still_holds(item):
     assert sheet["misses"]["missedParts"] == 0
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_unreadable_model_manifest_cannot_prove_new_photos(item, monkeypatch):
     ready(item)
     monkeypatch.setattr(model_manifests, "model_state", lambda *_: {"photos": {"t": {"sha256": None}}})
@@ -279,6 +290,7 @@ def test_an_unreadable_model_manifest_cannot_prove_new_photos(item, monkeypatch)
     assert codes(sheet) == ["inputs_unverified"] and sheet["inputsVerified"] is False
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_record_without_a_photo_digest_cannot_be_proved_new(item):
     ready(item)
     item.add("NG", photoHash=None)
@@ -345,6 +357,7 @@ def test_a_miss_under_another_region_holds_until_the_same_photo_is_caught_now(it
     assert item.preview()["conclusion"] == "expandable"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_without_a_designation_record_nothing_proves_which_photos_came_later(item):
     ready(item)
     with store.transaction(item.project) as state:
@@ -361,6 +374,7 @@ def test_a_record_with_a_clock_ahead_is_not_left_out(item):
     assert codes(item.preview()) == ["unconfirmed"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_defects_without_a_part_number_are_shown_and_are_no_evidence(item):
     ready(item, defects=96)
     item.add("NG", count=4, partId=None)
@@ -385,6 +399,7 @@ def test_a_bundle_names_a_part_only_where_the_gate_says_so(item, approximate, pa
     assert misses["numberedParts"] == parts and misses["unnumberedPhotos"] == (0 if parts else 2)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_project_statement_counts_each_unnumbered_photo_once_and_is_printed_with_its_author(item):
     ready(item, defects=90)
     item.add("NG", count=7, partId=None)
@@ -455,6 +470,7 @@ def test_only_a_complete_statement_stands(tmp_path):
         assert unnumbered_parts.standing(project, state) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("stated", [False, True])
 def test_a_missed_photo_without_a_part_number_always_holds(item, stated):
     ready(item, defects=1500, step=timedelta(minutes=1))
@@ -487,6 +503,7 @@ def test_a_new_view_of_a_trained_part_is_not_a_new_part(item, monkeypatch):
     assert sheet["photos"]["linked"] == 1 and sheet["misses"]["defectiveParts"] == 97
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_trials_and_repeated_verdicts_are_not_evidence(item):
     ready(item, defects=96)
     carried = dict(sourceRun="r", decision="NG", reviewer="inspector", reviewedAt=None)
@@ -499,6 +516,7 @@ def test_trials_and_repeated_verdicts_are_not_evidence(item):
     assert "missed_elsewhere" in codes(item.preview())
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_photo_the_model_could_not_judge_is_not_a_defect_it_caught(item):
     ready(item, defects=96)
     item.add("NG", modelVerdict=None, modelWouldPass=False, score=None, policy=None, reasons=["deadline_exceeded"])
@@ -541,6 +559,7 @@ def trained_on(item, monkeypatch, data, **photo):
     return photo
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_training_photo_saved_again_is_not_new(item, monkeypatch):
     trained_on(item, monkeypatch, saved(90))
     ready(item, defects=96)
@@ -574,6 +593,7 @@ def test_a_training_photo_without_stored_pixels_is_counted_as_not_comparable(ite
     assert item.preview()["photos"]["training"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_one_picture_in_two_files_is_one_photo(item):
     item.add("NG", count=1)
     keep(item, saved(80), "NG", partId=None)
@@ -676,6 +696,7 @@ def test_review_time_is_the_measured_part_and_never_zero_when_unmeasured(item):
     assert item.preview()["reviewTime"] == dict(reviewed=4, measured=2, seconds=12., medianSeconds=6.)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_recheck_counts_are_the_ones_of_the_operation_trends(item, monkeypatch):
     """처음 재검, 확인 대기 and 재검률 have one definition (review_counts); the sheet must not grow its own."""
     from backend.api.v2 import review_counts
@@ -695,6 +716,7 @@ def test_the_recheck_counts_are_the_ones_of_the_operation_trends(item, monkeypat
 
 # ---------------------------------------------------------------- safety stops
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_standing_stop_of_the_model_holds(item):
     from backend.api.v2 import drift_watch
     ready(item)
@@ -705,6 +727,7 @@ def test_a_standing_stop_of_the_model_holds(item):
 
 # ---------------------------------------------------------------- the stored record
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stored_sheet_keeps_its_figures_when_verdicts_change_later(item):
     ready(item)
     made = item.create()
@@ -969,6 +992,7 @@ def test_a_reject_of_the_same_picture_stops_a_good_even_from_another_model(item)
     assert sheet["photos"]["good"] == 0 and sheet["load"]["waiting"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_ended_good_role_never_offers_a_sheet_on_the_old_basis(item):
     ready(item)
     assert item.preview()["conclusion"] == "expandable"
@@ -980,6 +1004,7 @@ def test_an_ended_good_role_never_offers_a_sheet_on_the_old_basis(item):
     assert store.read_state(item.project)["criterionEvents"][-1]["kind"] == "normal_label"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("source,when,own", [
     ("line", "before", "OK"), ("inspection", "after", None), ("deleted", "outside", None),
     ("line", "after", "NG"),

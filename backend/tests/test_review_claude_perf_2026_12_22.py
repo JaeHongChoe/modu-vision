@@ -15,6 +15,7 @@ import pytest
 from backend.tests.model_fixture import write_model
 from backend.api.v2 import line_flights, line_inference as line, line_keys, operations_status, routes, store
 from backend.engine import inspection_session as sessions
+from backend.tests.release_values import opening
 from backend.tests.test_api_v2 import create, png, server  # noqa: F401
 from backend.tests.test_operating_model import _project
 
@@ -82,6 +83,7 @@ REJECT = dict(verdict="불합격", modelVerdict="NG", reasons=["NG"], score=.99)
 
 # ------------------------------------------------------------------------------------------- the single worker
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_stuck_worker_is_reported_to_people(station, monkeypatch):
     release = threading.Event()
 
@@ -106,6 +108,7 @@ def test_a_stuck_worker_is_reported_to_people(station, monkeypatch):
     assert not station.stopped()  # the line works again, without anyone clearing the notice
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_ordinary_overlap_is_not_reported_as_a_stopped_line(station, monkeypatch):
     started, release = threading.Event(), threading.Event()
 
@@ -126,6 +129,7 @@ def test_an_ordinary_overlap_is_not_reported_as_a_stopped_line(station, monkeypa
     assert not station.stopped()
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("failure", [RuntimeError, MemoryError, TimeoutError, sqlite3.OperationalError, SystemExit,
                                      routes.ApiV2Error])
 def test_the_slot_is_free_again_after_every_failure(station, monkeypatch, failure):
@@ -144,6 +148,7 @@ def test_the_slot_is_free_again_after_every_failure(station, monkeypatch, failur
         line._slot.release()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_slot_is_free_again_when_the_worker_cannot_start(station, monkeypatch):
     class Closed:
         def submit(self, *_):
@@ -154,6 +159,7 @@ def test_the_slot_is_free_again_when_the_worker_cannot_start(station, monkeypatc
     assert line._slot.acquire(blocking=False)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_slot_is_held_until_a_late_worker_ends(station, monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(line, "evaluate", lambda *_: release.wait(30) and dict(REJECT))
@@ -166,6 +172,7 @@ def test_the_slot_is_held_until_a_late_worker_ends(station, monkeypatch):
     assert [row["reasons"] for row in station.ledger()] == [["timeout"]]  # the late reject is not recorded
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("failures", [1, 99], ids=["once", "always"])
 def test_a_judged_part_keeps_its_verdict_and_reason_when_the_key_store_fails(station, monkeypatch, failures):
     """The verdict is known before the line status is written to another store."""
@@ -248,6 +255,7 @@ def replaced(monkeypatch):
     return install
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_photo_judged_by_a_graph_replaced_meanwhile_is_not_passed(station, replaced, monkeypatch):
     from backend.api.v2 import inspection
     notes = replaced(Path(station.project["models_dir"]) / "m", before=True)
@@ -328,6 +336,7 @@ def test_drawn_maps_do_not_slow_the_model_check_of_each_photo(tmp_path, monkeypa
 
 # ------------------------------------------------------------------------------------------- line keys
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_revocation_is_durable_while_the_store_cannot_use_the_log(tmp_path, monkeypatch):
     """Before the switch to the write-ahead log a commit is the removal of the journal file. FULL does not sync the
     folder after that removal, so the journal can come back after a power cut and undo the revocation; EXTRA does."""
@@ -349,6 +358,7 @@ def test_a_revocation_is_durable_while_the_store_cannot_use_the_log(tmp_path, mo
     expect(seen[0][1] == 3, f"synchronous={seen[0][1]}")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_kept_connection_does_not_stop_the_log_from_being_reused(tmp_path):
     """A read left open on the kept connection would make the log grow with every photo."""
     folder = tmp_path / "projects"
@@ -360,6 +370,7 @@ def test_the_kept_connection_does_not_stop_the_log_from_being_reused(tmp_path):
         assert db.execute("select last_photo from key_input").fetchone() == (2499.,)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_revoked_key_stays_revoked_after_a_kill_and_a_file_copy(tmp_path):
     """The stopped-service backup copies the store with its log beside it."""
     import shutil
@@ -377,7 +388,7 @@ os.kill(os.getpid(), 9)
 """
     source = tmp_path / "source"
     source.mkdir()
-    done = subprocess.run([sys.executable, "-c", code, str(source / "projects")], capture_output=True, text=True,
+    done = subprocess.run([sys.executable, "-c", opening() + code, str(source / "projects")], capture_output=True, text=True,
                           encoding="utf-8", timeout=60)
     assert done.returncode == -9
     assert (source / "line-keys.sqlite-wal").stat().st_size  # the revocation is still only in the log

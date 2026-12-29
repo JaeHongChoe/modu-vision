@@ -23,6 +23,8 @@ from backend.tests.test_line_answers_2026_12_22 import receiver, sender  # noqa:
 from backend.tests.test_line_prerequisites_2026_12_22 import check, must, own_pass, recorded  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 NOTE = "부품을 꺼내 치수와 표면을 확인했습니다."
 
 

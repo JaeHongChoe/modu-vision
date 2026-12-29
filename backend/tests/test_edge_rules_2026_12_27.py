@@ -13,6 +13,8 @@ from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, review
 from backend.tests.test_line_prerequisites_2026_12_22 import infer, line_key, own_pass  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 @pytest.mark.parametrize("where", ["lock", "both", "body", "load", "trial", "record", "resend"])
 def test_receipt_deadline(reviewers, own_pass, monkeypatch, where):

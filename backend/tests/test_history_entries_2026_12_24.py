@@ -670,6 +670,7 @@ def test_a_return_of_the_afternoon_that_did_not_keep_its_reason(plant):  # noqa:
     assert ledger(plant.manager, plant.base)[key(run)]["verdict"] == "합격"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_no_path_of_a_line_record_leaves_a_gap_in_its_numbers(plant, line):  # noqa: F811
     """The same for the record of a line, its recovery among the paths."""
     from backend.tests import test_history_entries_line_2026_12_24 as lines

@@ -75,6 +75,7 @@ def test_single_photo_preview_matches_the_upload_and_model_kind(server, monkeypa
     assert api.get(url).status_code == 410
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("foreign", ["restoration", "ocr"])
 def test_inspection_routes_reject_other_models(server, monkeypatch, tmp_path, foreign):
     api, project, base, models = seeded(server, "detection")
@@ -164,6 +165,7 @@ def test_inspection_cannot_resolve_restoration_from_wrong_record(server):
     assert caught.value.code == "unsupported_model"
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("marker,code", [("modu.enhanced", "derived_image"), ("modu.synthetic", "synthetic")])
 def test_marked_image_cannot_enter_label_exchange_or_inspection(server, monkeypatch, marker, code):
     api, _, base, models = seeded(server, "classification")

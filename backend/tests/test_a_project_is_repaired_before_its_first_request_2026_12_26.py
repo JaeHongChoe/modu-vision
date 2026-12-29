@@ -20,6 +20,8 @@ from backend.tests.test_earlier_good_name_by_a_photo_2026_12_26 import (  # noqa
 )
 from backend.tests.test_team_server import ORIGIN
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 ASKED = ("REVIEW", "normal_label_changed")
 
 

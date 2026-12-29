@@ -141,6 +141,8 @@ def conditions(project, model_id, state, applied, gate, held, facts=UNREAD):
 
     if facts is UNREAD:
         facts = designation.stored_pass_facts(project, state, model_id)
+    if getattr(getattr(facts, "files", None), "origin", None) == "upgrade":
+        facts = None   # an upgrade noted the files; nobody measured them (``designation.model_criterion``)
     if facts is not None:
         facts = stored_values.evaluation(facts)
         if stored_values.marks(facts):

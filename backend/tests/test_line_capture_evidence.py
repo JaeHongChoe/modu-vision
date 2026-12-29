@@ -134,6 +134,7 @@ def body_of(line, item):
         return json.loads(db.execute("select body from mes.decisions where id=?", (item["decisionId"],)).fetchone()[0])
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("verdict", ["불합격", "재검"])
 def test_an_unproven_photo_is_no_learning_candidate(line, verdict):
     """Named before anything else is looked at: the original of a line photo is kept, and the sound record beside it is
@@ -163,6 +164,7 @@ def taken_back(line, item):
         line_answers.withdraw(db, line.project, body_of(line, item), "capture_unproven", key="-")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("path", ["candidates", "holdout"])
 @pytest.mark.parametrize("truth", ["OK", "NG"])
 def test_a_photo_found_unproven_while_it_is_sent_is_refused_under_the_lock(line, monkeypatch, path, truth):
@@ -184,6 +186,7 @@ def test_a_photo_found_unproven_while_it_is_sent_is_refused_under_the_lock(line,
     assert not state["photos"] and not state.get("fieldCandidates") and not state.get("fieldHoldout")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_list_names_why_an_unproven_photo_cannot_be_sent(line):
     """Its original is kept and would open: without its own reason the page would offer it."""
     unproven, sound = line.confirmed(png(74), partId="one"), line.confirmed(png(75), partId="two")
@@ -229,6 +232,7 @@ def test_the_line_pc_and_the_server_use_the_same_code_word():
     assert verdicts.capture_unproven({"source": "api", "capture": constant("gateway/gateway.py", "UNPROVEN")})
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_frozen_defect_without_capture_proof_holds_the_comparison(line):
     item = line.confirmed(png(76), "NG", partId="one")
     freeze(line, item).raise_for_status()

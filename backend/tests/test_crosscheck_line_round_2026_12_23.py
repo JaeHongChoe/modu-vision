@@ -8,6 +8,8 @@ from backend.tests.photo_shown import look_line
 from backend.tests.test_crosscheck_line_server_2026_12_22 import good, ledger, line_site, team  # noqa: F401
 from backend.tests.test_team_server import login
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 class Finding(AssertionError):
     pass

@@ -174,8 +174,9 @@ START_SECONDS = 5      # the same when a project is first used after a start
 MOVE_SECONDS = 20      # a folder that takes longer than this is not answering; the move is tried again later
 LOCKED_SECONDS = 3     # the same for the one rename into the pass folder, which holds the locks
 LEFT_SECONDS = 120     # a publication that is open for longer was left by a stop and could not be compared since
-# In ``live_copy_returns.upgrade``: the first start found the file by its receipt. If it was taken long ago the status
-# says so once with all the others; nobody gets a message for every such file.
+# In ``live_copy_returns.upgrade``: the first start found the file by its receipt, or this release opens no pass of the
+# model alone and an earlier one did. If it was taken long ago the status says so once with all the others; nobody gets a
+# message for every such file.
 LISTED = 2
 LISTED_AT_ONCE = 500   # how many files are put into the list in one step, which holds the locks
 ROUNDS = 5             # how often a file is moved on at once when its verdict changes while it is moved
@@ -1661,6 +1662,7 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
     """``compare`` with the settings that were read. None: it is to be made again, because they cannot be read now, or
     because a record raised (what could be compared is queued then).
     ``listed``: the files this start has just put into the list."""
+    from backend import release_gate
     from . import pass_stops
 
     directory = store.v2_dir(project)
@@ -1724,7 +1726,11 @@ def _compare(project, state, where, values=(), *, again=False, listed=(), actor=
             copy, now = current[0], _asked_again(project, db, current[0])
         if now is None:
             return _settled(db, copy, FOUND)
-        return _queue(db, copy, now, now.why or "decision_changed", actor, again=again, compared=True, listed=_key(copy) in listed)
+        # Only an earlier version put the file of such a pass into the pass folder. The receiver has the number of these
+        # passes (``notice_follow.CHANGES``), and a file that was taken since is no message of its own.
+        by_release = now.why == release_gate.AUTOMATIC_PASS_CODE
+        return _queue(db, copy, now, now.why or "decision_changed", actor, again=again, compared=True,
+                      listed=by_release or _key(copy) in listed)
 
     # A stop between two parts leaves a shorter queue; nothing was moved for it, and the next start compares everything.
     queued = _in_parts(directory, [*((copy, None) for copy in passes), *found], store_one)

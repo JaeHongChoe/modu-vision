@@ -9,8 +9,25 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import release_gate
 from backend.api.v2.access import ALLOWED, ROUTES
 from backend.tests.test_team_server import ORIGIN, login, team  # noqa: F401
+
+# What this release refuses before the sign-in, whoever asks (backend/tests/test_release_lock_line.py walks the routes).
+OF_THE_LINE = {"decided_line_photos", "line_review_photo", "line_original_status", "line_original", "line_response",
+               "create_inference_key", "resume_inference_key", "configure_inference_key", "line_answer_not_delivered",
+               "line_commissioning_window", "infer", "confirm_line", "settle_line", "line_original_settings"}
+
+
+@pytest.fixture(params=("as shipped", "line opened"))
+def release(request):
+    if request.param == "line opened":
+        request.getfixturevalue("opened_release")
+
+
+def closed(name):
+    return name in OF_THE_LINE and not release_gate.line()
+
 
 def mounted(app):
     """(method, path, operation name) for every HTTP route the listener actually serves."""
@@ -61,13 +78,16 @@ def test_policy_table_matches_the_role_sets():
     assert not unknown
 
 
-def test_anonymous_is_refused_before_any_handler(team):
-    """No login: every v2 route and every account route answers 401, including websockets."""
+def test_anonymous_is_refused_before_any_handler(release, team):
+    """No login: every v2 route and every account route answers 401, including websockets. What this release does not
+    offer answers that instead, to everybody."""
     app, client = team
     checked = 0
-    for method, path, _ in served(app):
+    for method, path, name in served(app):
         if path.startswith("/api/v2/"):
-            assert client.request(method, fill(path)).status_code == 401, (method, path)
+            answer = client.request(method, fill(path))
+            assert answer.status_code == (403 if closed(name) else 401), (method, path)
+            assert (answer.json().get("code") == release_gate.LINE_CODE) == closed(name), (method, path)
             checked += 1
     assert checked >= 200, checked
     for method, path in (("GET", "/api/session/me"), ("POST", "/api/session/logout"),
@@ -96,6 +116,7 @@ def test_the_cores_other_routes_are_not_served_by_the_team_listener(team):
     assert not reached, reached
 
 
+@pytest.mark.usefixtures("opened_release")   # a key can be issued
 def test_a_line_key_reaches_only_its_own_infer(team):
     """A line key is one project's inference call. Every other route, and another project's key, is refused."""
     app, client = team
@@ -137,7 +158,7 @@ def test_a_line_key_reaches_only_its_own_infer(team):
     assert undelivered.status_code == 401
 
 
-def test_every_role_is_refused_where_the_policy_excludes_it(team):
+def test_every_role_is_refused_where_the_policy_excludes_it(release, team):
     """Each role calls every write route with an empty body.
 
     The policy check runs before the body is read, so a role the route excludes always gets 403,
@@ -186,6 +207,10 @@ def test_every_role_is_refused_where_the_policy_excludes_it(team):
             action = ROUTES[name]
             concrete = fill(template).replace("12345678", created["id"], 1)
             status = client.request(method, concrete, headers=headers, json={}).status_code
+            if closed(name):
+                if status != 403:
+                    wrong.append((role, method, template, "not offered", status))
+                continue
             if method == "POST" and (template.endswith("/models/{model_id}/infer")
                                      or template.endswith(("/line-commissioning", "/line-answers/not-delivered"))):
                 # On the team listener these routes take only a line key: a signed-in session is no credential there.

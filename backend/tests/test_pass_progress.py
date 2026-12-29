@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,14 @@ def test_unmeasured_is_never_zero(monkeypatch):
         assert rows["stored_missed"]["state"] == "unmeasured" and rows["stored_missed"].get("has") is None
     assert rows["stored_defects"] == dict(key="stored_defects", state="unmet", unit="photo", required=30, has=0,
                                           remaining=30, reason=None)
+
+
+def test_an_evaluation_whose_files_an_upgrade_noted_meets_no_condition(monkeypatch):
+    state = {"photoLabels": [], "activeModelId": "m"}
+    facts = designation.PassFacts(MET)
+    for origin, shown in (("evaluation", "met"), ("upgrade", "unmet")):
+        facts.files = SimpleNamespace(same=True, origin=origin)
+        assert by_key(listed(monkeypatch, state, gate_of(config(state)), facts=facts)[0])["stored_defects"]["state"] == shown
 
 
 def test_conditions_that_more_photos_cannot_meet_are_blocked(monkeypatch):

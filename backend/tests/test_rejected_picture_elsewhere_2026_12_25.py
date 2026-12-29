@@ -138,6 +138,7 @@ def test_a_pass_that_only_waits_for_its_second_person_holds_nothing_more(people,
     assert verdict(people, y) == (PASS, None)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_model_pass_from_before_is_held_and_given_back(people):
     """The pass was there first. It follows X at every step, and is one again when a third person settles X."""
     model_passes(people)
@@ -179,6 +180,7 @@ def test_a_deleted_inspection_says_what_it_said(people):
     assert verdict(people, y) == (REVIEW, carried.DELETED_REJECT)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_record_of_the_same_picture(people):
     """From an inspection to the line. (The other way there is nothing: a second person's word on a line record is an entry
     of its own history, and no answer beside it.)"""
@@ -366,6 +368,7 @@ def damage(people, run, how):
         assert db.execute("delete from mes.decisions where id=?", (identifier,)).rowcount == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("how", UNREAD)
 def test_x_with_a_record_nobody_can_read_holds_the_picture(people, how):
     """The model's pass of the picture from before and a person's from after it, before and after the next start."""
@@ -428,6 +431,7 @@ REJECT_OF = {
 }
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("check", (0, 100))
 @pytest.mark.parametrize("how", REJECT_OF)
 def test_x_with_an_answer_that_nobody_can_match_holds_the_picture_once_somebody_passed_it(people, how, check):
@@ -482,6 +486,7 @@ def ordinary(people):
     return x
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("held_between", (False, True))
 @pytest.mark.parametrize("rejected", (agreed_and_passed_again, ordinary))
 def test_the_rule_by_name_asks_the_question_of_the_picture(people, rejected, held_between):
@@ -563,6 +568,7 @@ def told_by_the_first_versions(people, word, again, answered=True):
     return x
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word, again", ((OK, False), (OK, True), (NG, False)), ids=("a pass", "a pass, given again", "a reject"))
 @pytest.mark.parametrize("told", (told_by_this_version, told_by_the_first_versions))
 def test_a_different_opinion_holds_the_picture_whoever_wrote_it(people, told, word, again):
@@ -585,6 +591,7 @@ def test_a_different_opinion_holds_the_picture_whoever_wrote_it(people, told, wo
         assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", (OK, NG), ids=("a pass", "a reject"))
 def test_a_dispute_of_the_first_versions_without_its_answer_holds_the_picture(people, word):
     """R300: nothing says any more what the undo of the other person was, and nothing is entered. The photo that waits since then
@@ -610,6 +617,7 @@ def test_a_dispute_of_the_first_versions_without_its_answer_holds_the_picture(pe
     assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("check", (0, 100))
 def test_an_agreed_reject_that_the_first_person_took_back_holds_the_picture(people, check):
     """R301: nobody passed X. The first person took their reject back, the photo is at its model's re-check, and the reject of
@@ -639,6 +647,7 @@ def test_an_agreed_reject_that_the_first_person_took_back_holds_the_picture(peop
         assert [every_exit(people, run)[0] for run in (x, y, by_model)] == [PASS] * 3
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("index", ("the index knows it", "the index lost it too"))
 @pytest.mark.parametrize("check", (0, 100))
 def test_an_agreed_reject_taken_back_holds_the_picture_without_its_inspection(people, check, index):

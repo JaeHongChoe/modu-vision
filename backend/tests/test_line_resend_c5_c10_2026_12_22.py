@@ -102,6 +102,7 @@ def refused_and_not_rewritten(station, replay):
     require(kept["passStopped"]["reason"] == inspection_region.CHANGED_REASON, str(kept.get("passStopped")))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_status_write_does_not_prevent_replay(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: dict(REJECT))
     first = station.send("a", key="retry")
@@ -126,6 +127,7 @@ def test_status_write_does_not_prevent_replay(station, monkeypatch):
     require(station.reported() is None, "still reported after the activity was written again")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_on_activity_update_error(station, monkeypatch):
     monkeypatch.setattr(line, "evaluate", lambda *_: dict(REJECT))
     first = station.send("a", key="retry")
@@ -146,6 +148,7 @@ def test_replay_on_activity_update_error(station, monkeypatch):
             db.execute("drop trigger no_refresh")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_region_changed_after_pass(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("a", key="original")["verdict"] == "합격"
@@ -154,6 +157,7 @@ def test_region_changed_after_pass(station, monkeypatch):
     refused_and_not_rewritten(station, station.send("a", key="original"))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_replay_after_excluding_part_of_photo(station, monkeypatch):
     allow_initial_pass(monkeypatch)
     assert station.send("a", key="original")["verdict"] == "합격"

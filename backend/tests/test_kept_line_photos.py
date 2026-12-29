@@ -203,6 +203,7 @@ def test_a_copy_of_the_one_file_reads_photos_without_the_product(kept, tmp_path_
 
 # ------------------------------------------------------------------ who asks, on a real line
 
+@pytest.mark.usefixtures("opened_release")
 def test_every_reader_of_this_product_finds_a_photo_that_is_a_file(line):  # noqa: F811
     review, passed, reject = line.send(png(1)), line.passed(png(2)), outcome(line, png(3), "reject")
     assert file_of(line.project, sha(png(1))).parent.name == "line-originals"
@@ -223,6 +224,7 @@ def test_every_reader_of_this_product_finds_a_photo_that_is_a_file(line):  # noq
     assert sorted(seen) == sorted(items) and counts["unavailable"] == 0
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_queue_reads_a_replaced_photo_of_the_same_length_again(line):  # noqa: F811
     item = line.send(png(4))
     path = file_of(line.project, sha(png(4)))
@@ -233,6 +235,7 @@ def test_the_queue_reads_a_replaced_photo_of_the_same_length_again(line):  # noq
     assert line.photo(item).status_code == 409
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("sent_again", [True, False])
 def test_a_pass_taken_back_can_be_decided_on_its_photo(line, monkeypatch, sent_again):  # noqa: F811
     """Whether the photo came again with the request or is only the file that was kept when it first came."""
@@ -249,6 +252,7 @@ def test_a_pass_taken_back_can_be_decided_on_its_photo(line, monkeypatch, sent_a
         assert [entry["reviewable"] for entry in carried.waiting(line.project)[1]["items"]] == [False]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_states_of_a_photo_of_the_line(line, monkeypatch):  # noqa: F811
     def state(data):
         with decision_records.connection(store.v2_dir(line.project)) as db:
@@ -281,6 +285,7 @@ def test_the_states_of_a_photo_of_the_line(line, monkeypatch):  # noqa: F811
         assert state(png(13)) == "kept" and kept_photo(db, sha(png(13))) is None
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_restore_brings_both_histories_back_with_the_photos(line, tmp_path_factory):  # noqa: F811
     """The change of the keeping of line photos is in ``artifactAudit``, with a retention and an offset of its own, and
     the change of the share of second checks in ``accessHistory``."""

@@ -212,6 +212,7 @@ def refused(reply):
     assert (reply.status_code, reply.json()["code"]) == (409, "label_name_used"), reply.text
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_same_model_without_a_miss_passes_at_every_door(site):
     """What the other cases would show if the stored answers for the twin counted as good ones."""
     place = site(NFC, NFD, missed=0)
@@ -219,6 +220,7 @@ def test_the_same_model_without_a_miss_passes_at_every_door(site):
     assert place.rule() == ("stored_evaluation", 0) and place.doors() == PASSES
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("way", [["x"], ["x", "y"]], ids=["by one name", "by two names"])
 @pytest.mark.parametrize("good, twin", PAIRS)
 def test_the_name_of_a_deleted_twin_is_not_free_by_way_of_its_last_one(site, good, twin, way):
@@ -240,6 +242,7 @@ def test_the_name_of_a_deleted_twin_is_not_free_by_way_of_its_last_one(site, goo
     assert place.doors() == HELD
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("good, twin", PAIRS)
 def test_the_last_name_of_a_deleted_twin_is_its_own_where_an_evaluation_knows_it(site, good, twin):
     place = site(good, twin, renamed="x")
@@ -253,6 +256,7 @@ def test_the_last_name_of_a_deleted_twin_is_its_own_where_an_evaluation_knows_it
     assert place.doors() == HELD
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("chosen", ["twin", "crack"])
 def test_another_good_label_makes_no_good_answer_of_an_old_one(site, chosen):
     """The good label can be changed after an evaluation (``PATCH /projects/{id}``), once no two labels look the same. An

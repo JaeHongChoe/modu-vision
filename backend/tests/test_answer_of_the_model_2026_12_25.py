@@ -158,6 +158,7 @@ def test_a_confirmed_reject_of_the_model_is_a_catch_only_for_files_that_are_prov
     assert after(plant, run, "NG", override=True) == gives(caught=int(change == SAME))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", CHANGES)
 def test_a_pass_that_the_files_took_back_is_a_miss_of_that_pass(plant, monkeypatch, change):   # noqa: F811
     """Automatic pass is open: the photo would have passed without anybody looking. A reject says what a reject of a pass that
@@ -230,6 +231,7 @@ def test_a_learned_enhancement_keeps_the_answer_of_the_model(plant, monkeypatch,
     assert field_evidence.model_answer(result, dict(task="classification", policy={})) is good
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_hold_after_the_draw_leaves_the_miss_of_the_pass(plant, monkeypatch):   # noqa: F811
     """Automatic pass is open and a part of the picture is hidden from the model: the pass it gave is held afterwards."""
     open_rule(plant)
@@ -273,6 +275,7 @@ def test_the_same_in_a_live_inspection(plant, monkeypatch, tmp_path_factory, cha
 
 # ---------------------------------------------------------------- the line
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", ["NG", "OK"])
 @pytest.mark.parametrize("change", CHANGES)
 def test_the_same_on_the_line(sender, monkeypatch, change, word):   # noqa: F811
@@ -327,6 +330,7 @@ def is_observed(project, identifier, reject):
     assert {name: now[name] - before[name] for name in COUNTS} == gives(observedPassMiss=1)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_on_the_line(sender, monkeypatch):   # noqa: F811
     api, base, project, infer, _ = sender
     answer = repeats_a_reject(api, base, project, monkeypatch,
@@ -335,6 +339,7 @@ def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_on_the_lin
         base + f"/line-decisions/{answer['decisionId']}/confirmation", json=dict(revision=0, verdict="NG")))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_an_answer_that_repeats_a_persons_reject_is_a_pass_taken_back_in_a_folder(plant, monkeypatch):   # noqa: F811
     api = plant.manager
     open_rule(plant)

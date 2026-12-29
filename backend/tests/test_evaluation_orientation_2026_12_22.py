@@ -336,6 +336,7 @@ def no_samples(project):
         state.update(fieldAuditPercent=0, secondCheckPercent=0)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("affected", [False, True])
 def test_no_photo_is_passed_without_a_person_on_an_affected_evaluation(prepared, verified, monkeypatch, affected):
     api, project, base = prepared
@@ -355,6 +356,7 @@ def test_no_photo_is_passed_without_a_person_on_an_affected_evaluation(prepared,
         assert passed(api, run) == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.usefixtures("line_passes")
 @pytest.mark.parametrize("affected", [False, True])
 def test_no_line_photo_is_passed_without_a_person_on_an_affected_evaluation(team, verified, monkeypatch, affected):  # noqa: F811

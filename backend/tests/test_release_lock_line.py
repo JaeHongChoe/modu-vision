@@ -20,6 +20,17 @@ ROOT = Path(__file__).resolve().parents[2]
 REFUSAL = {"code": "line_not_offered", "message": release_gate.LINE_MESSAGE, "detail": release_gate.LINE_MESSAGE}
 # The keys of an earlier version stay visible and can be revoked.
 STAYS_OPEN = {("GET", "list_inference_keys"), ("DELETE", "revoke_inference_key")}
+# Handlers that also do other work, by name, and what of the line they touch. No folder with line records opens
+# (``test_release_lock_records.py``), so what they read of one is empty.
+SHARED = {
+    "operations_status": "the state of folders, disk and models; its line cards are empty (T5)",
+    "review_queue": "the photos that wait for a person; its rows of line records are a query over an empty table",
+    "review_action": "a person's answer about a photo of an inspection; the queue holds no line record",
+    "label_check": "the second label of a photo; it reads the queue above",
+    "submit_label_check": "the second label of a photo; it reads the queue above",
+    "send_candidate": "a decided photo of an inspection goes to the training photos; a line record is not found",
+    "freeze_holdout": "decided photos of inspections become test photos; a line record is not found",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -46,17 +57,16 @@ def filled(path):
 
 def unlisted(routes):
     """Routes that reach the line, are not closed and stand in no list; and names of a list that reach nothing."""
-    from backend.tests.line_also import ALSO
     wrong, met = [], set()
     for method, path, handler, reached in routes:
         if not reached or method == "HEAD":
             continue
         name = handler.__name__
-        where = [line_keys.refused(method, filled(path)), (method, name) in STAYS_OPEN, name in ALSO]
+        where = [line_keys.refused(method, filled(path)), (method, name) in STAYS_OPEN, name in SHARED]
         met.add(name)
         if where.count(True) != 1:
             wrong.append((method, path, name, reached))
-    return wrong, set(ALSO) - met
+    return wrong, set(SHARED) - met
 
 
 def test_every_registered_route_that_reaches_the_line_is_closed_or_named(team):
@@ -69,6 +79,16 @@ def test_every_registered_route_that_reaches_the_line_is_closed_or_named(team):
         "field/line-photos", "line-response", "line-originals", "settings"}, sorted(closed)
     for method, path in sorted(closed):
         assert refused(client.request(method, filled(path))), (method, path)
+
+
+def test_the_two_functions_that_are_read_here_and_not_followed_are_still_what_was_read():
+    import importlib
+    import inspect
+    for name in line_reach.COMMON:
+        module, _, function = name.rpartition(".")
+        text = inspect.getsource(getattr(importlib.import_module(module), function))
+        assert "authorize" not in text and "line_keys" not in text and "line_inference" not in text, name
+        assert text.count("line_key_id") == (1 if function == "_project" else 0), name
 
 
 def test_a_route_that_somebody_adds_is_found_under_any_name(team):

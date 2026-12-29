@@ -17,6 +17,7 @@ from backend.tests.model_fixture import write_model
 from backend.api.v2 import line_keys, routes, watch
 from backend.engine import inspection_session as sessions
 from backend.engine.getitune_runtime import Classifier
+from backend.tests.release_values import opening
 from backend.tests.test_api_v2 import png, server  # noqa: F401
 
 
@@ -286,6 +287,7 @@ def test_same_name_republication_judges_every_photo(intake, mode, initial):
         assert broken["processingError"] and broken["processingError"] not in watch.WITHOUT_PHOTO
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("event", ["200", "401", "429", "switch", "error"])
 def test_line_event_requires_durable_commit(tmp_path, monkeypatch, event):
     directory = tmp_path / "projects"
@@ -327,6 +329,7 @@ def test_line_event_requires_durable_commit(tmp_path, monkeypatch, event):
     same(all(level >= 2 for level in levels), True)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_revoke_and_issue_survive_process_exit(tmp_path):
     # Exit without closing the keeper. This checks crash recovery, not a power cut.
     import subprocess
@@ -345,10 +348,11 @@ with keys.connect(directory) as db:
 os._exit(0)
 """
     directory = tmp_path / "projects"
-    subprocess.run([sys.executable, "-c", code, str(directory)], check=True, timeout=60)
+    subprocess.run([sys.executable, "-c", opening() + code, str(directory)], check=True, timeout=60)
     assert {r["name"]: r["revoked"] for r in line_keys.list_keys(directory, "p")} == {"A": True, "B": False}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("changed", [True, False])
 def test_overlapping_line_photo_retains_busy_hold(server, monkeypatch, changed):
     from fastapi import Request, UploadFile
@@ -425,6 +429,7 @@ def bench(monkeypatch):
     return measure_inspection_throughput
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_resume_cannot_hide_inflight_failure(server, monkeypatch):
     from fastapi import Request
     from backend.api.v2 import line_flights, line_inference as line, store
@@ -593,6 +598,7 @@ def test_watch_latency_starts_at_publication(bench, tmp_path, monkeypatch):
     same(output["latencyFromWrite"]["median"], 1.)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_revoke_forces_sync_on_normal_default_wal_build(tmp_path, monkeypatch):
     directory = tmp_path / "projects"
     key = line_keys.issue(directory, "p", "admin", "검사")
@@ -621,6 +627,7 @@ def test_revoke_forces_sync_on_normal_default_wal_build(tmp_path, monkeypatch):
     same(all(level >= 2 for level in levels), True)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("failure", [None, "api", "exception"])
 def test_commissioning_does_not_clear_production_error(server, monkeypatch, failure):
     from fastapi import Request, UploadFile
@@ -713,6 +720,7 @@ def test_timer_records_successful_transactions_once(bench):
         assert sum(name.startswith("commit@") for name, *_ in events) == 2
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_resume_waits_for_error_persistence(server, monkeypatch):
     from fastapi import Request, UploadFile
     from backend.api.v2 import line_inference as line, store

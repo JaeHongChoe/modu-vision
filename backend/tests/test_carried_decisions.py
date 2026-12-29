@@ -381,6 +381,7 @@ def test_order_of_decisions_is_their_sequence_and_a_tie_is_a_reject(tmp_path):
         assert carried.standing(db, "d", "w.png", fingerprint="f-d", deleted={"old2"}, **use)["kind"] == "carry"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_line_replay_of_a_carried_pass_is_refused_after_the_reversal(team, monkeypatch):  # noqa: F811
     app, api = team
     api.headers.update(login(api, "admin"))

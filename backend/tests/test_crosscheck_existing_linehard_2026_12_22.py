@@ -33,6 +33,7 @@ def automatic(reviewers, line, monkeypatch):
     return api, other, base, project, send
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", ["read_error", "criterion", "region"])
 def test_first_reply_after_commit(automatic, monkeypatch, change):
     _, other, base, project, send = automatic
@@ -72,6 +73,7 @@ def test_first_reply_after_commit(automatic, monkeypatch, change):
           (change, replay["verdict"], fresh["verdict"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unscored_request_is_not_confirmable(automatic, monkeypatch):
     api, _, base, project, send = automatic
 
@@ -86,6 +88,7 @@ def test_unscored_request_is_not_confirmable(automatic, monkeypatch):
                                   note="실물을 확인했습니다.")).status_code == 404
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unreadable_after_scoring_requires_statement(automatic, monkeypatch):
     api, _, base, project, send = automatic
     monkeypatch.setattr(inspection_region, "held", lambda *_: True)
@@ -101,6 +104,7 @@ def test_unreadable_after_scoring_requires_statement(automatic, monkeypatch):
     assert event["partChecked"] and event["photoUnreadable"] and event["note"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_failed_repair_of_unanswered_pass(automatic, monkeypatch):
     api, _, base, project, _ = automatic
     token = api.post(base + "/inference-keys", json={"name": "재전송"}).raise_for_status().json()["key"]
@@ -140,6 +144,7 @@ def test_failed_repair_of_unanswered_pass(automatic, monkeypatch):
     check("합격" not in (stored["verdict"], replay["verdict"]), (stored["verdict"], replay["verdict"]))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_commissioning_window_is_per_project(tmp_path):
     """The stated limit (line-connection manual): one commissioning run per project at a time, for every line."""
     from backend.api.v2 import line_commissioning as windows
@@ -156,6 +161,7 @@ def test_commissioning_window_is_per_project(tmp_path):
         assert windows.change(db, "b", None, "2" * 16, 30, now=130)["open"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unscored_record_with_inconsistent_photo_flag(automatic, monkeypatch):
     api, _, base, project, send = automatic
 
@@ -176,6 +182,7 @@ def test_unscored_record_with_inconsistent_photo_flag(automatic, monkeypatch):
     check(response.status_code != 200 or response.json()["verdict"] != "합격", "processing_failed")
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_listing_and_export_after_criterion_hold(automatic, monkeypatch):
     import csv
     import io

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from backend.team_server import link_first, make_app, own_address
 from backend.tests.oidc_provider import OidcProvider
+from backend.tests.test_acceptance_route_matrix import release  # noqa: F401  (fixture)
 from backend.tests.test_installer_first_day import certificate_text, free_port, run, site  # noqa: F401
 from backend.tests.test_team_server import PASSWORD
 
@@ -424,8 +425,9 @@ def test_precheck_reports_all_three_before_refusing_upgrade(tmp_path, monkeypatc
     assert '자체 서명 인증서 교체 예정' in reply.stderr
 
 
-def test_every_changing_route_rejects_a_page_outside_the_list(build):
-    from backend.tests.test_acceptance_route_matrix import fill, served
+def test_every_changing_route_rejects_a_page_outside_the_list(build, release):  # noqa: F811
+    from backend import release_gate
+    from backend.tests.test_acceptance_route_matrix import closed, fill, served
 
     app = build(link_first(GIVEN, NUMBER))
     assert app.state.core.state.public_origin == NUMBER
@@ -434,17 +436,19 @@ def test_every_changing_route_rejects_a_page_outside_the_list(build):
     csrf = sign_in(client, NAME).json()['csrf_token']
     headers = {'Origin': STRANGERS[0], 'X-CSRF-Token': csrf}
     visited = set()
-    for method, template, _ in served(app):
+    for method, template, name in served(app):
         if method in ('GET', 'HEAD', 'OPTIONS') or not template.startswith(('/api/session/', '/api/v2/')):
             continue
         path = fill(template)
         reply = client.request(method, path, headers=headers, json=WHO if path.endswith('/login') else {})
-        assert (reply.status_code, reply.json().get('code')) == (403, 'address_not_allowed'), (method, path)
+        code = release_gate.LINE_CODE if closed(name) else 'address_not_allowed'
+        assert (reply.status_code, reply.json().get('code')) == (403, code), (method, path)
         visited.add(template)
     assert {'/api/session/logout', '/api/session/login', '/api/v2/projects'} <= visited
     assert any(path.startswith('/api/v2/assistant/') for path in visited)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_process_or_line_key_does_not_add_a_browser_address(build):
     app = build()
     client = TestClient(app, base_url=NAME)

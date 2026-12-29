@@ -214,6 +214,7 @@ def _model_changed(project, *, first_with_cutoff, last_photo):
         db.execute("update run set spec=?", (json.dumps(after),))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("first_with_cutoff", [True, False], ids=["to a model without a cutoff", "to a model with one"])
 def test_a_photo_keeps_the_reason_of_the_model_that_judged_it(inspected, first_with_cutoff):
     api, project, _, run, _ = inspected
@@ -228,6 +229,7 @@ def test_a_photo_keeps_the_reason_of_the_model_that_judged_it(inspected, first_w
     assert {name: row["사유"] for name, row in _file(api, run).items()} == expected
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("first_with_cutoff", [True, False], ids=["to a model without a cutoff", "to a model with one"])
 def test_a_hidden_opinion_shows_the_reason_of_the_model_that_judged_the_photo(team, monkeypatch, first_with_cutoff):  # noqa: F811
     app, api = team
@@ -253,6 +255,7 @@ def test_a_hidden_opinion_shows_the_reason_of_the_model_that_judged_the_photo(te
         other.close()
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_photo_that_was_not_kept_waits_with_the_reason_of_its_record(team, monkeypatch):  # noqa: F811
     from backend.api.v2 import inspection, line_inference
     from backend.tests.test_operating_model import judged_by

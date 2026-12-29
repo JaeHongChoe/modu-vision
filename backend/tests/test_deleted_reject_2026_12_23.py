@@ -183,6 +183,7 @@ def asked_with_its_picture(monkeypatch, before=lambda: None):
     monkeypatch.setattr(line_inference, "record_line", recorded)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("rejected", (True, False))
 def test_a_new_line_pass_of_the_same_picture_is_held(reviewers, monkeypatch, line_passes, rejected):
     api, other, base, project = reviewers
@@ -197,6 +198,7 @@ def test_a_new_line_pass_of_the_same_picture_is_held(reviewers, monkeypatch, lin
     assert ledger(api, base)["line-pass"]["verdict"] == (REVIEW if rejected else PASS)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_sent_again_is_held(reviewers, monkeypatch, line_passes):
     api, _, base, project = reviewers
     asked_with_its_picture(monkeypatch)
@@ -211,6 +213,7 @@ def test_a_line_pass_sent_again_is_held(reviewers, monkeypatch, line_passes):
     assert send("one", name="part.png")["verdict"] == REVIEW
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_pass_is_not_stored_in_a_ledger_that_was_just_exchanged(reviewers, monkeypatch, line_passes):
     """J2-11 on the line: the other ledger does not know the reject that an inspection holds."""
     api, other, base, project = reviewers

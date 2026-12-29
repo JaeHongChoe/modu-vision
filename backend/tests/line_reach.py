@@ -12,6 +12,12 @@ LINE_MODULES = frozenset({*(PACKAGE + name for name in (
     "line_keys", "line_inference", "line_answers", "line_commissioning", "line_originals", "line_response")),
     "backend.line_timing"})
 MARK = "line_key_id"
+# What nearly every handler goes through, and why nothing of it answers a line. These two are read here and not followed.
+COMMON = {
+    "backend.api.v2.routes._project": "asks for the mark of a line request to say its own sentence while a start is not finished: "
+                                      "only an authorized line request carries the mark, and none is authorized",
+    "backend.api.v2.decision_records._schema": "makes the empty tables of every ledger, also those of the line",
+}
 
 
 def codes(code):
@@ -60,7 +66,7 @@ def reaches(*starts):
         inner = inspect.unwrap(function)
         if inner is not function:
             waiting.append(inner)
-        if not isinstance(function, FunctionType):
+        if not isinstance(function, FunctionType) or f"{function.__module__}.{function.__qualname__}" in COMMON:
             continue
         if function.__module__ in LINE_MODULES:
             found.add(function.__module__.rpartition(".")[2])

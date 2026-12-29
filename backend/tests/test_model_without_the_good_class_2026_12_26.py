@@ -85,6 +85,7 @@ CHANGES = [pytest.param(name_taken, OLD, id="name taken"), pytest.param(name_tak
            pytest.param(never_learned, None, id="label never learned")]
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change, name", CHANGES)
 def test_every_photo_goes_to_a_person_at_every_door(site, monkeypatch, change, name):  # noqa: F811
     place = site(OLD)
@@ -312,6 +313,7 @@ def test_the_pages_and_the_reports_of_such_a_project_answer(site, monkeypatch): 
 
 # ---------------------------------------------------------------- the line
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("change", [lambda place, monkeypatch: never_learned(place, monkeypatch, None), lambda place, monkeypatch: two_names(place)],
                          ids=["no good class", "two good classes"])
 def test_the_line_refuses_such_a_model(site, monkeypatch, change):  # noqa: F811
@@ -348,6 +350,7 @@ def test_a_project_for_which_sorting_was_chosen_sorts(site, monkeypatch):  # noq
     assert {place.api.get(run).json()["mode"] for run in place.runs} == {"sorting"}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("good", ["good", OLD])
 def test_a_project_without_a_role_policy_keeps_its_fallback(site, monkeypatch, good):  # noqa: F811
     place = site(good)
@@ -360,6 +363,7 @@ def test_a_project_without_a_role_policy_keeps_its_fallback(site, monkeypatch, g
     assert found == {good: everywhere("OK" if known else None), CRACK: everywhere("NG" if known else None)}
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_model_that_knows_a_standing_earlier_name_passes(site, monkeypatch):  # noqa: F811
     place = site(OLD)
     place.train()

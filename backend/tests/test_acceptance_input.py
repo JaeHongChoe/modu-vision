@@ -79,8 +79,8 @@ def team(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def trained(team):
-    """A project with a designated model and a line key (the smoke recipe on the CPU)."""
+def designated(team):
+    """A project with a designated model (the smoke recipe on the CPU)."""
     client, headers, root = team
     project = h.create_project(client, headers, "입력 시험 운영")
     h.import_photos(client, headers, project, {"OK": 6, "NG": 6})
@@ -90,8 +90,15 @@ def trained(team):
     model = started.json()["id"]
     assert h.wait_job(client, headers, project, model)["state"] == "done"
     assert client.put(f"{base}/models/{model}/active", headers=headers, json={"reason": "입력 시험"}).status_code == 200
-    key = client.post(f"{base}/inference-keys", headers=headers, json={"name": "라인 1"}).json()["key"]
-    return project, model, key
+    return project, model
+
+
+@pytest.fixture
+def trained(team, designated, opened_release):
+    """The same with a key of a line."""
+    client, headers, _ = team
+    key = client.post(f"/api/v2/projects/{designated[0]}/inference-keys", headers=headers, json={"name": "라인 1"}).json()["key"]
+    return *designated, key
 
 
 def upload(client, headers, project, named, label="OK"):

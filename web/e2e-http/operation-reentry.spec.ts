@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { partImage } from './images';
+import { OPENED } from './opened';
 import {
   api,
   call,
@@ -13,7 +14,11 @@ import {
   uploadGoodAndBad,
 } from './site-helpers';
 
-test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확인 조건을 표시한다', async ({ page }) => {
+for (const line of [false, true]) {
+const title =
+  '운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확인 조건을 표시한다' +
+  (line ? ' (라인 연동을 연 서버)' : '');
+test(title, { tag: line ? OPENED : [] }, async ({ page }) => {
   test.setTimeout(300_000);
   const { id } = await api<{ id: string }>('/projects', {
     name: '운영 모델 재지정',
@@ -32,7 +37,7 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
   expect(last).not.toEqual(first);
   await designate(last);
   // 키 이름과 번호로 상태 영역의 설명 너비가 좁아져도 링크를 두 줄로 나누지 않는다.
-  await api(path + '/inference-keys', { name: '수신 대조', monitor: false });
+  if (line) await api(path + '/inference-keys', { name: '수신 대조', monitor: false });
   const status = page.getByRole('region', { name: '상태', exact: true });
   const number = (m: string) => '모델 ' + m.replace(/^job_/, '').slice(0, 6);
   const overview = '/p/' + id + '/operate';
@@ -209,3 +214,4 @@ test('운영 현황에 지정한 모델 번호와 재지정 이후의 독립 확
   }
   await page.unrouteAll({ behavior: 'wait' });
 });
+}

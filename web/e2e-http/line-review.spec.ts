@@ -1,13 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { execFile } from 'node:child_process';
-import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-import { api, call } from './site-helpers';
+import { api, call, fixture } from './site-helpers';
 
 // 진짜 백엔드의 라인 재검 화면: 모델 판단을 보이지 않는 사진을 합격으로 확정하려면 같은 판정 번호에서 두 번 눌러야 하고,
 // 첫 누름은 서버에 아무것도 기록하지 않는다. 불합격은 한 번에 기록된다. 라인 사진은 line_review_fixture가 기록한다.
 
-// 비동기로 실행한다: 동기 실행이 이벤트 루프를 막는 동안 서버가 닫은 유휴 연결을 다음 요청이 다시 쓰지 않게 한다.
 const seedLine = async (
   project: string,
   count: number,
@@ -16,22 +12,11 @@ const seedLine = async (
   unproven = 0,
 ) =>
   JSON.parse(
-    (
-      await promisify(execFile)(
-        (process.env.MV_E2E_PYTHON ?? process.env.VISION_AI_PYTHON)!,
-        [
-          '-m',
-          'web.e2e-http.line_review_fixture',
-          join(process.env.MV_E2E_TMP!, 'projects'),
-          project,
-          String(count),
-          String(withoutPhoto),
-          String(damaged),
-          String(unproven),
-        ],
-        { cwd: resolve('..'), encoding: 'utf8' },
-      )
-    ).stdout,
+    await fixture(
+      'line_review_fixture',
+      project,
+      ...[count, withoutPhoto, damaged, unproven].map(String),
+    ),
   ) as [string, string];
 
 type Queue = { items: { id: string }[] };

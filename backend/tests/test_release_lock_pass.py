@@ -79,6 +79,8 @@ def _with_field_evidence(monkeypatch, project):
     monkeypatch.setattr(field_evidence, "excluded_inputs", lambda *_: (set(), set(), True))
     monkeypatch.setattr(localization_gate, "current", lambda *_: dict(
         threshold=.5, reviewAllNormal=False, reason=None, fieldConfig=field_evidence.configuration(paths.MODEL, facts, state)))
+    # Its own evaluation found enough of the defects as well (``test_weak_model_no_pass_2026_12_25.py`` is about one that did not).
+    monkeypatch.setattr(localization_gate, "with_refusal", lambda project, config: config)
 
 
 def _notices(project, monkeypatch):
@@ -176,16 +178,21 @@ def test_a_photo_that_was_a_recheck_keeps_its_own_reason(server, monkeypatch, va
     ("anomaly", dict(score=.1, regions=[], verdict="OK", reason=None), HELD),
     ("text_reading", dict(readings=[], verdict="OK", reason=None), HELD),
     ("detection", dict(boxes=[], verdict="REVIEW", reason="unverified_empty_detection"), "unverified_empty_detection"),
-    ("classification", dict(prediction="OK", confidence=.4, verdict="REVIEW", heldModelGood=False), None),
+    ("classification", dict(prediction="OK", confidence=.4, verdict="REVIEW", heldModelGood=False), "low_confidence"),
     ("text_reading", dict(readings=[], verdict="REVIEW", reason="ocr_engine_error", processingError="ocr_engine_error"),
      "ocr_engine_error"),
 ])
 def test_a_single_photo_is_no_pass_and_a_held_candidate_says_why(server, tmp_path, monkeypatch, task, answer, reason):  # noqa: F811
-    _, api = server
+    app, api = server
     for name in ocr_runtime.files("mobile", "mobile"):   # the reader counts as installed
         (tmp_path / name).touch()
     monkeypatch.setenv("MODU_OCR_WEIGHTS", str(tmp_path))
-    base = "/api/v2/projects/" + create(api, "한 장 " + task, task)
+    pid = create(api, "한 장 " + task, task)
+    project = paths._project(app, pid)
+    with store.transaction(project) as state:
+        store.add_job(state, "m", "training", last_state="done")
+    paths.stand_in_weights(project, "m")
+    base = "/api/v2/projects/" + pid
     monkeypatch.setattr(inspection.routes, "_predict", lambda *_, **kw: dict(modelId="m", name="part.png", **answer))
     said = api.post(base + "/models/m/predict", files={"file": ("part.png", png())}).raise_for_status().json()
     assert (said["verdict"], said.get("reason")) == ("REVIEW", reason)
@@ -417,7 +424,9 @@ def _both(tmp_path, monkeypatch, values, *, seed, seeded_open):
 
 
 def _misses(kept):
-    return kept.field["missed"] + kept.field["unsampledDefects"]
+    """Every miss a person confirmed. One outside the sample is counted among them and again as ``unsampledDefects``,
+    where the rule was open: a held one draws no sample."""
+    return kept.field["missed"]
 
 
 NEEDED = field_evidence.needed(0, 0, config()["target"])

@@ -253,6 +253,7 @@ class Doors:
         return answer.raise_for_status().json()["verdict"], answer.json().get("reason")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", DENSE)
 def test_a_model_too_weak_for_the_raised_threshold_passes_nothing_by_itself(product, task):
     doors = product(task, WEAK)
@@ -276,6 +277,7 @@ def test_a_model_too_weak_for_the_raised_threshold_passes_nothing_by_itself(prod
     assert verdict == "REVIEW" and reason in ("unverified_empty_detection", "pass_candidate_held")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", DENSE)
 def test_a_model_that_is_good_at_the_raised_threshold_still_passes(product, task):
     doors = product(task, GOOD)
@@ -295,6 +297,7 @@ def settings_of(doors, run):
         return json.loads(db.execute("select spec from run").fetchone()[0])
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("task", DENSE)
 def test_a_live_inspection_of_an_earlier_version_goes_on_without_a_pass(product, monkeypatch, task):
     """Its settings were kept when the gate still asked for one defect in ten."""
@@ -327,6 +330,7 @@ def test_without_a_kept_evaluation_at_the_threshold_it_is_made_first(product):
         assert store.metadata(doors.project)[0][model_binding.KEY]["thresholdEvaluation"]["photosWithMatchedDefect"] == 16
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_without_an_evaluation_that_can_be_made_nothing_passes(product):
     """No new reason: nothing measured is held by the same one, and the pages of the project open."""
     doors = product("detection", GOOD)

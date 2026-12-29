@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { OPENED } from '../e2e-http/opened';
 
 // 팀 서버의 관리 요약, 백업 기록, 사전 학습 파일 화면과 구성원의 읽기 전용 경계.
 
@@ -602,7 +603,7 @@ test('관리자: 요약은 서버의 계정·백업·사전 학습 상태와 같
   }
 });
 
-test('앞선 관리자의 라인 키 발급 거절은 공용 기기의 다음 로그인을 끊거나 발급을 되풀이하지 않는다', async ({
+test('앞선 관리자의 라인 키 발급 거절은 공용 기기의 다음 로그인을 끊거나 발급을 되풀이하지 않는다', { tag: OPENED }, async ({
   page,
   browser,
 }) => {

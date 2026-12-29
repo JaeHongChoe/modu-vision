@@ -2,3 +2,5 @@
 public/third-party/radix-popover/LICENSES.txt -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 # git archive writes the commit and its time here: an offline bundle has no git folder to ask.
 deploy/RELEASE export-subst
+# A server with the locks of the release open is for the browser tests only: no delivery carries it.
+web/e2e-line export-ignore

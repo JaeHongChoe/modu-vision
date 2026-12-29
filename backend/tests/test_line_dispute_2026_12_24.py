@@ -15,6 +15,8 @@ from backend.tests.test_record_recovery_2026_12_23 import book, key, stored
 from backend.tests.test_settled_agreement_2026_12_23 import inspected, plant, says  # noqa: F401
 from backend.tests.test_team_server import team  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 class Line:
     """One line record of the picture that the inspected photo shows, and what people say on it."""

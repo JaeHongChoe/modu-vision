@@ -5,6 +5,8 @@ import pytest
 from backend.api.v2 import line_keys, line_inference as line, store
 from backend.tests.test_api_v2 import create, server
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def test_keys_revoked_and_scoped(tmp_path):
     folder = tmp_path / "projects"

@@ -170,6 +170,7 @@ def test_the_gate_reads_the_defects_and_the_misses_of_the_same_count(tmp_path):
         assert gate() == (2, 1, "unmeasured_pass_miss")
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("word", [None, "NG", "OK"])
 def test_the_kept_photo_of_a_line_is_no_part_of_the_count(sender, known_inputs, monkeypatch, word):  # noqa: F811
     """There, damaged and lost: the record is counted again and nothing changes. The model passed the part, and the line was

@@ -38,6 +38,8 @@ from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 from backend.tests.test_verdict_enumeration import STATED
 from backend.tests.test_waiting_pass_outputs_2026_12_22 import Receiver
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 
 def test_the_more_specific_reason_is_named_first():
     names = [condition.name for condition in pass_stops.CONDITIONS]

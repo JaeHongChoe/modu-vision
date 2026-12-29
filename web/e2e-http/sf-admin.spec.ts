@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { partImage } from './images';
+import { OPENED } from './opened';
 import {
   api,
   call,
@@ -272,7 +273,7 @@ test('관리 요약의 할 일은 그 일을 하는 화면의 칸을 바로 연�
     );
 });
 
-test('라인 연동의 예제는 접혀 있고 적은 만큼 높아지는 칸에는 안쪽 스크롤이 없다', async ({
+test('라인 연동의 예제는 접혀 있고 적은 만큼 높아지는 칸에는 안쪽 스크롤이 없다', { tag: OPENED }, async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1366, height: 768 });

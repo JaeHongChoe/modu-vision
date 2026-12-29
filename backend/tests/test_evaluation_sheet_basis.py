@@ -178,6 +178,7 @@ def test_late_pixels_and_waiting_photos_are_dropped_at_shutdown(item, monkeypatc
     assert evaluation_newness.stored(item.project) == {}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.usefixtures("reading_pixels")
 def test_a_line_answer_does_not_wait_for_the_pixels(item, monkeypatch):
     """The reader is held for the whole answer; the answer is there all the same, and the pixels follow it."""
@@ -240,6 +241,7 @@ def test_the_line_reader_waits_for_a_busy_pixel_store(item, monkeypatch):
     assert evaluation_newness.stored(item.project)[hashlib.sha256(data).hexdigest()] == evaluation_newness.identities(data)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_caught_defects_whose_photos_cannot_be_compared_do_not_carry_the_conclusion(item):
     """An installation upgraded with records whose photos were not kept: shown as before, and the sheet holds."""
     ready(item, pixels=False)
@@ -262,6 +264,7 @@ def test_a_miss_without_pixels_still_holds(item):
     assert codes(item.preview())[0] == "missed_defects"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_sheet_holds_until_the_kept_originals_were_read(item, monkeypatch):
     ready(item)
     keep(item, saved(70), "NG")
@@ -308,6 +311,7 @@ OPENED = [said("first", "OK", 1, act=dict(kind="decide", verdict="OK", pending=T
 MISSED, WAITS, CLEAR = ("hold", 1), ("hold", 0), ("expandable", 0)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("history,expected", [
     ([said("a", "NG", 1), said("b", "OK", 2)], MISSED),
     ([*OPENED, said("third", "NG", 3)], MISSED),
@@ -355,6 +359,7 @@ def test_one_person_cannot_settle_a_missed_defect_as_good(item, history, expecte
 SETTLED = said("lead", "NG", 3, event="settlement", act=dict(kind="settle", verdict="NG"))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("history,initial,group,holds", [
     ([said("a", "OK", 1), said("b", "NG", 2)], "재검", "conflicting", ["conflicting"]),
     ([said("a", "OK", 1), said("b", "NG", 2), SETTLED], "재검", "opposed", []),
@@ -397,6 +402,7 @@ def test_missed_photos_and_missed_records_are_two_figures(item):
     assert all("놓친 불량 사진 2장(판정 기록 3건) · 찾아낸 불량 부품 97개" in text for text in (html, xml))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_line_photo_of_an_uncertain_part_speaks_only_against_the_model(item):
     """``capture``: the line computer could not prove which part the photo shows."""
     ready(item, defects=96)
@@ -437,6 +443,7 @@ def test_a_cut_off_taken_back_restarts_the_evidence_and_keeps_the_miss(item):
     assert dict(code="missed_elsewhere", count=1) in sheet["holds"]
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_defect_the_figures_cannot_answer_is_no_catch_and_is_named(item):
     """Judged under another region: its figures say nothing about the region in force."""
     policy = json.loads(json.dumps(item.policy))
@@ -469,6 +476,7 @@ def confirm(item, restore):
     return item.api.put(item.base + "/restored-state", json=dict(restoreId=restore))
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_nothing_said_before_a_restore_is_carried_over(item):
     ready(item, defects=96)
     item.add("NG", partId=None)
@@ -517,6 +525,7 @@ def test_nothing_said_before_a_restore_is_carried_over(item):
     assert {r["id"] for r in sheet["restores"]} == {receipt["finishedAt"], later["finishedAt"]}
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("text", ["{", "[]", '{"finishedAt": "yesterday"}'])
 def test_an_unreadable_receipt_counts_as_a_restore(item, text):
     ready(item)
@@ -534,6 +543,7 @@ def test_an_unreadable_receipt_counts_as_a_restore(item, text):
 
 # ---------------------------------------------------------------- sheets of the earlier rules
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_sheet_of_the_earlier_rules_opens_and_is_no_present_conclusion(item):
     """As 026944c94 stored it: without the fields added since."""
     ready(item)
@@ -694,6 +704,7 @@ def rewrite(item, record, body):
         assert db.execute("update mes.decisions set body=? where id=?", (body, record["decisionId"])).rowcount == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", [
     lambda record: json.dumps(record)[:-1] + ",}",                               # no JSON, but SQLite can index it
     lambda record: "[1]",                                                        # no record
@@ -725,6 +736,7 @@ def test_a_record_that_cannot_be_read_holds_the_sheet_by_name_and_everything_els
     assert row["name"] in ("odd.png", record["decisionId"]) and row["name"] in html and row["name"] in xml
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("truth", ["OK", "NG"])
 @pytest.mark.parametrize("odd", [
     "line", [], {}, dict(config="line", wouldPass=True), dict(config={}, key="model", excluded=True),
@@ -758,6 +770,7 @@ def test_a_sample_assignment_nobody_can_interpret_is_not_a_missing_one(item, odd
     assert again["photos"] == counted["photos"] and again["conclusion"] == "expandable"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_sample_assignment_of_the_usual_form_is_read(item):
     ready(item)
     before = item.preview()["photos"]
@@ -772,6 +785,7 @@ def test_a_sample_assignment_of_the_usual_form_is_read(item):
     assert codes(sheet) == ["missed_defects"] and sheet["photos"]["total"] == before["total"] + 1
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_damaged_record_that_was_decided_again_is_no_evidence_and_not_passed_over(item):
     """Nobody knows what the model had said: a reject is named as one that cannot be judged again."""
     ready(item)
@@ -782,6 +796,7 @@ def test_a_damaged_record_that_was_decided_again_is_no_evidence_and_not_passed_o
     assert (sheet["misses"]["unanswered"], sheet["misses"]["defectiveParts"]) == (1, 97)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_number_that_json_does_not_know_is_no_damage(item):
     ready(item)
     record, = item.add("NG", candidate=True, name="odd.png")
@@ -790,6 +805,7 @@ def test_a_number_that_json_does_not_know_is_no_damage(item):
     assert codes(sheet) == ["missed_defects"] and sheet["misses"]["missedParts"] == 1
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("truth,group", [("NG", "conflicting"), ("OK", "unconfirmed")])
 def test_a_history_with_an_entry_nobody_can_read_is_no_favourable_evidence(item, truth, group):
     """The entry could have been anything: ``opinions`` reads it as a dispute that never ends, and the pass is none at
@@ -831,6 +847,7 @@ def test_an_inspection_that_cannot_be_opened_does_not_stop_the_reading_of_the_ot
     assert evaluation_newness.unopened(item.project) == {"a" * 64}  # looked for again, never stored as read
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("damage", [
     lambda file: file.write_bytes(b"no database"), lambda file: file.unlink()], ids=["damaged", "gone"])
 def test_an_earlier_photo_whose_inspection_cannot_be_opened_holds_until_it_was_read(item, damage):
@@ -881,6 +898,7 @@ def test_an_earlier_photo_whose_inspection_cannot_be_opened_holds_until_it_was_r
     assert item.api.get(f"{item.base}/evaluation-sheets/{made['id']}").json()["conclusion"] == "hold"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_later_photo_whose_inspection_cannot_be_opened_is_only_not_compared(item):
     """Nothing new rests on it, so it holds nothing; it is still looked for again."""
     ready(item)
@@ -893,6 +911,7 @@ def test_a_later_photo_whose_inspection_cannot_be_opened_is_only_not_compared(it
     assert hashlib.sha256(data).hexdigest() not in evaluation_newness.stored(item.project)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_unreadable_links_of_another_model_hold_the_sheet_by_name(item):
     ready(item)
     record, = item.add("NG", modelId="earlier", name="link.png")
@@ -927,6 +946,7 @@ def test_the_pixel_store_can_skip_a_photo_without_stopping_inspection(item, monk
     assert not evaluation_newness.stored(item.project)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_restore_reopens_the_stored_sheet_with_the_same_digest_and_pixel_evidence(item, tmp_path):
     from backend.api.routes_project import _load_project_unfenced
 

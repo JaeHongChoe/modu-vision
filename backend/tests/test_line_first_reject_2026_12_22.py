@@ -20,6 +20,8 @@ from backend.tests.test_line_prerequisites_2026_12_22 import (  # noqa: F401
 )
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("opened_release")
+
 @pytest.mark.usefixtures("line_passes")
 @pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 @pytest.mark.parametrize("capture", [None, "unproven"], ids=["plain", "capture"])

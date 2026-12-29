@@ -7,11 +7,12 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 
 from backend import release_gate
-from backend.api.v2 import decision_records, pass_stops, store
+from backend.api.v2 import decision_records, designation, pass_stops, store
 from backend.assistant import runtime
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_one_verdict_at_every_exit as exits
@@ -156,3 +157,32 @@ def test_the_signed_report_the_home_screen_and_the_assistant_name_no_automatic_p
     assert home["passAuthority"] is None and home["automaticPassHeld"] is not False and home["awaitingReviewCount"] == 1
     told = object.__new__(runtime.Runtime).compact(dict(labels={}), case.api.get(case.run).raise_for_status().json())
     assert told["counts"] == {"REVIEW": 1}
+
+
+# ---------------------------------------------------------------- with the lock open: an evaluation whose files nobody measured
+
+def _files_noted(monkeypatch, origin):
+    """The stored evaluation meets the condition; ``origin`` says how the files it measured are known."""
+    real = designation.pass_criterion
+    facts = designation.PassFacts(split="test", defects=60, missed=0, total=120)
+    facts.files = SimpleNamespace(same=True, origin=origin)
+    monkeypatch.setattr(designation, "stored_pass_facts", lambda project, state, model_id: facts)
+    monkeypatch.setattr(designation, "pass_criterion", lambda state, model_id, given, **known: dict(
+        real(state, model_id, None, **known), **(dict(rule="stored_evaluation") if given else {})))
+
+
+def test_an_evaluation_that_an_upgrade_noted_opens_no_pass_until_the_model_is_trained_again(reviewers, monkeypatch, opened_release):  # noqa: F811
+    _files_noted(monkeypatch, "evaluation")
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)   # also where ``opened_release`` opens nothing
+    case = exits.Case(reviewers, monkeypatch).automatic()
+    stand._STORED_EVALUATION_PASSES["on"] = False
+    case.expected, case.state = (PASS, PASS, None), "measured by the evaluation"
+    assert exits.decision_list(case) == (PASS, None) and exits.notice(case) == exits.sorted_folder(case) == PASS
+    _files_noted(monkeypatch, "upgrade")
+    case.expected, case.state = (REVIEW, REVIEW, "pass_candidate_held"), "noted by an upgrade"
+    assert exits.decision_list(case) == exits.photo_list(case) == (REVIEW, "pass_candidate_held")
+    assert exits.notice(case) == exits.sorted_folder(case) == REVIEW
+    later = exits.Case(reviewers, monkeypatch)   # a photo judged now
+    run = stand.upload(later.api, later.base, ["another.png", "part-2.png"])
+    stand.terminal(later.api, run)
+    assert "OK" not in {row[0] for row in stand.rows(later.api, run).values()}

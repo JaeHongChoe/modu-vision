@@ -1,4 +1,5 @@
 import { test as base, type BrowserContext, type Page } from 'playwright/test';
+import { OPENED_ENV, OPENED_PREFIX } from './opened';
 
 // e2e-http, e2e-team과 e2e-assistant의 모든 시험이 '@playwright/test'로 가져오는 모듈이다. 세 설정 파일의 tsconfig 항목이
 // (tsconfig.browser-specs.json) 그 이름을 이 파일로 잇는다. 시험 파일은 고치지 않아도 되고 새 시험도 저절로 따른다.
@@ -59,7 +60,18 @@ function endRoutesBeforeClosing(context: BrowserContext) {
   };
 }
 
-export const test = base.extend<object, object>({
+export const test = base.extend<object, { openedServer: void }>({
+  // 이름이 opened로 시작하는 묶음의 시험은 라인 연동과 자동 합격을 연 시험용 서버의 주소와 폴더를 쓴다 (opened.ts).
+  // 묶음마다 작업 프로세스가 따로여서 다른 묶음의 환경은 바뀌지 않는다.
+  openedServer: [
+    async ({}, use, { project }) => {
+      if (project.name.startsWith(OPENED_PREFIX))
+        for (const [name, value] of Object.entries(process.env))
+          if (name.startsWith(OPENED_ENV)) process.env[name.slice(OPENED_ENV.length)] = value;
+      await use();
+    },
+    { scope: 'worker', auto: true },
+  ],
   browser: [
     async ({ browser }, use) => {
       // page 준비 과정, browser.newContext()와 browser.newPage()가 모두 이 함수로 창을 만든다.

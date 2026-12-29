@@ -46,7 +46,7 @@ KEPT = 20            # changes whose lists are kept
 # What a new version itself changes in the records it finds. A version that ships a condition (a lock that is shut, or
 # opens) adds the name of that change here, and nothing else: ``first_start`` then compares every record once at the
 # first start of that version and tells each receiver and the managers one number with one list.
-CHANGES = ("carried-passes-end-2026-12", "model-files-2026-12")
+CHANGES = ("carried-passes-end-2026-12", "model-files-2026-12", "models-own-pass-closed-2026-12")
 UPGRADE, SETTING = "upgrade", "setting"
 ALERT = "passes_changed"
 # What people do in the project all the time and no pass depends on: a change of it alone compares nothing again. A

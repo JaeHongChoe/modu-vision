@@ -271,6 +271,7 @@ def test_existing_partial_facts_are_reconciled_without_reclassifying_valid_decis
         assert db.execute("select body from mes.damaged_decisions where id='damaged'").fetchone()[0] == "{"
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_trends_days_pareto_and_hold(server, monkeypatch):
     monkeypatch.setenv("TZ", "UTC")
     app, api = server

@@ -59,7 +59,7 @@ NOT_DATA = {
     "in the installation checkout, what deploy/upgrade keeps for a return": """.team-previous .upgrade-returns tools seal.json
         web-dist new copies.jsonl""",
     "a project that is being deleted at this moment": ".deleted-*-*",
-    "a temporary folder": "data files file certificate sample record.json image.png mask.png preview.png project-*",
+    "a temporary folder": "data files file certificate sample record.json image.png mask.png preview.png project project-*",
     "a package or export that is handed to a person": "metadata.json",
     "the installation: its code, web files and licences": """assets index.html favicon.svg web renderer native-helper build
         node_modules main compiler.tsbuildinfo third_party common_passwords.txt sample_photos dense_patch.py
