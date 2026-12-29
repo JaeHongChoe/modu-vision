@@ -945,6 +945,7 @@ def test_a_reviewer_who_still_owes_a_second_opinion_reads_the_same_figures(item,
     answers = [item.api.get(path) for path in paths]
     assert [answer.status_code for answer in answers] == [200] * 3 and asked == paths
     for answer in (everybody[2], shown := answers[2].json()):
+        answer.pop("countedAt")
         answer["selection"].pop("end")  # the moment of the request
     assert [answers[0].json(), answers[1].json(), shown] == everybody
     assert "unconfirmed" in codes(shown) and shown["waitingPhotos"] == 2

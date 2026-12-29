@@ -95,7 +95,10 @@ def test_no_page_compares_photos_itself(trainings, monkeypatch, compared, task):
             wait_for_model_timings()
             ended()
             assert answer.status_code < 500 or answer.status_code == 501, (path, answer.text)   # 501: another task
-            assert set(compared) <= {("model-evaluation", False)}, path
+            workers = {("model-evaluation", False)}
+            if path.endswith("/evaluation-sheet-preview"):
+                workers.add(("evaluation-sheet", False))
+            assert set(compared) <= workers, path
             if compared:
                 meet.add(path)
         shown = {name: address.format(base="/api/v2/projects/{project_id}", model="{model_id}").replace(

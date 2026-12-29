@@ -355,12 +355,14 @@ def test_waiting_line_pass_reads_like_a_record_nobody_judged(item):
     for _ in range(2):
         figures, rows, outside = sheets.figures(item.project, store.read_state(item.project))
         body = figures.model_dump(mode="json")
+        body.pop("countedAt")
         body["selection"].pop("end")  # the moment of the request
         made = item.create()
         path = store.v2_dir(item.project) / sheets.FOLDER / f"{made['id']}.json"
         stored = json.loads(path.read_bytes())  # both files are written from this and nothing else
         for key in ("id", "number", "createdAt"):
             stored["sheet"].pop(key)
+        stored["sheet"].pop("countedAt")
         stored["sheet"]["selection"].pop("end")
         stored["sheet"]["inputs"].pop("previewId")  # unique to each request, like the end time
         listed = item.api.get(item.base + "/evaluation-sheets").json()["items"][0]

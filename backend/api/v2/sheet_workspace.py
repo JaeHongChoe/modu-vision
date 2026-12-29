@@ -160,23 +160,30 @@ def pixels_for_sheet(work, project, state, model, hashes, seen, first, rest, not
         earlierPhotos=earlier, earlierWithPixels=earlier_with)
 
 
-def project_records(work, db, project, state, model, criterion, first, last, now, hashes, groups, progress, note_pixels):
+def prepare(item, task, criterion, regions):
+    from . import evaluation_records as records
+    item["pass"] = (records.passes_now(task, item, criterion, regions)
+                    if item["found"] or item["fell"] else records.recorded_pass(item))
+    if item["pass"] is None:
+        item["wasCandidate"] = records.recorded_pass(item) is True
+    if assignment := item.get("fieldAssignment"):
+        item["fieldAssignment"] = {k: v for k, v in assignment.items() if k not in ("config", "key")}
+
+
+def project_records(work, db, project, state, model, criterion, first, last, now, hashes, groups, progress,
+                    note_pixels, projection=None, snapshot=None):
     """Spool once, then replay without keeping a project connection busy."""
     from . import evaluation_records as records, evaluation_sheets as sheets
-    raw, links, unread = work.rows(), work.rows(), work.rows()
+    if projection is None:
+        raw, links, unread = work.rows(), work.rows(), work.rows()
 
-    def keep(item, regions):
-        item["pass"] = (records.passes_now(project["task"], item, criterion, regions)
-                        if item["found"] or item["fell"] else records.recorded_pass(item))
-        if item["pass"] is None:
-            item["wasCandidate"] = records.recorded_pass(item) is True
-        # The assignment's configuration can be larger than the rest of the
-        # record. The remaining questions need only its part and verdict fields.
-        if assignment := item.get("fieldAssignment"):
-            item["fieldAssignment"] = {k: v for k, v in assignment.items() if k not in ("config", "key")}
-        raw.append(packed(item))
+        def keep(item, regions):
+            prepare(item, project["task"], criterion, regions)
+            raw.append(packed(item))
 
-    records.read_records(db, project, state, model, links, unread, criterion, keep, progress)
+        records.read_records(db, project, state, model, links, unread, criterion, keep, progress)
+    else:
+        raw, links, unread = projection
     fixed, why, designated = sheets.fixed_at(state, model, criterion, (unpack(i) for i in raw), now)
     start, end, zone = sheets._bounds(first, last, fixed, now)
     seen, priority, rest = work.rows(), [], work.rows()
@@ -225,11 +232,14 @@ def project_records(work, db, project, state, model, criterion, first, last, now
     missed_records = 0
     for item in raw:
         records.mark_one(item, picture, caught)
+        if (snapshot and item["pass"] is None and (item["found"] or item["fell"])
+                and picture(item) in caught):
+            snapshot.suppressed(item["decisionId"])
         missed_records += item["miss"]
         if item["miss"] or item["risk"] or item["unanswered"]:
             risks.append(item)
         known.append({key: item[key] for key in ("photoHash", "decisionId", "partId", "fieldAssignment", "miss")})
     rows, tally = sheets.classify(chosen, seen, hashes, groups, copies, same, Together(known, links),
-                                  mapping=work.mapping)
+                                  mapping=work.mapping, snapshot=snapshot)
     return (fixed, why, designated, start, end, zone, chosen, skipped, outside, waiting,
             copies, compared, newness, picture, rows, tally, risks, missed_records, unread)

@@ -95,7 +95,7 @@ def test_a_slow_sheet_returns_a_receipt_between_pages(item, monkeypatch, during)
             release.set()
         done = finished(item, job)
         if during == "write":
-            assert done["state"] == "failed" and done["code"] == "evaluation_sheet_changed"
+            assert done["state"] == "done" and done["result"]["selection"]["records"] == 5
             fresh = later.result(5)
             assert fresh.json().get("id") != job["id"]
             assert fresh.json()["selection"]["records"] == 5
@@ -180,3 +180,164 @@ def test_a_locked_ledger_still_answers_with_a_receipt(item):
             assert response.status_code == 202
         done = finished(item, response.json())
         assert done["state"] == "done" and done["result"]["selection"]["records"] == 1
+
+
+def test_random_writes_during_pages_match_a_quiet_count(item, monkeypatch):
+    import random
+    from datetime import datetime
+    from backend.tests.test_crosscheck_evalsheet_2026_12_22 import action
+
+    pages = records._pages
+    monkeypatch.setattr(records, "PAGE", 3)
+    item.add("OK", count=8)
+    for seed in range(12):
+        rng = random.Random(seed)
+        run = f"{seed + 1:032x}"
+        item.add("OK", source="run", runId=run, rowId=1, decisionId=run + "-1")
+        a, b = item.add(None, count=2, candidate=True)
+        action(item.project, a, "first", "NG")
+        begun = threading.Event()
+        release = threading.Event()
+
+        def write():
+            assert begun.wait(8)
+            changes = [lambda: item.add(None), lambda: action(item.project, a, "first", None),
+                       lambda: action(item.project, b, "first", "NG"), lambda: item.add("OK"),
+                       lambda: item.add("OK", photoHash=b["photoHash"], modelId="older"),
+                       lambda: item.deleted_run(run),
+                       lambda: item.add("NG", time=(item.clock - timedelta(days=1)).isoformat())]
+            rng.shuffle(changes)
+            for change in changes:
+                change()
+            release.set()
+
+        def racing(*args):
+            # Ensure that at least the undo and the inspection deletion
+            # affect already-read rows, even when they were on the last page.
+            pending = {a["decisionId"], run + "-1"}
+            for row in pages(*args):
+                yield row
+                pending.discard(row[1])
+                if not pending and not begun.is_set():
+                    begun.set()
+                    assert release.wait(8)
+
+        with ThreadPoolExecutor(1) as pool, monkeypatch.context() as patch:
+            patch.setattr(records, "_pages", racing)
+            patch.setattr(sheets, "IN_MEMORY", 5 if seed % 2 else 4096)
+            writer = pool.submit(write)
+            previewed = sheets.computed(item.project)
+            writer.result()
+        saved = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=previewed.inputs.model_dump()))
+        assert saved.status_code == 201, (seed, saved.text)
+        state = store.read_state(item.project)
+        _, rows, outside = sheets.load(item.project, state, saved.json()["id"])
+        quiet, expected, rest = sheets.figures(item.project, state, now=datetime.fromisoformat(previewed.countedAt))
+        previewed = previewed.model_copy(deep=True)
+        previewed.inputs.previewId = None
+        assert (previewed, rows, outside) == (quiet, expected, rest), seed
+
+
+def test_a_continuous_line_does_not_starve_a_count_or_save(item, monkeypatch):
+    item.add(None, count=30)
+    stop, started, received = threading.Event(), threading.Event(), threading.Event()
+    pages = records._pages
+    monkeypatch.setattr(records, "PAGE", 3)
+
+    def slow(*args):
+        for n, value in enumerate(pages(*args)):
+            if n == 3:
+                started.set()
+                assert received.wait(5)
+            yield value
+
+    def line():
+        assert started.wait(8)
+        n = 0
+        while not stop.is_set():
+            item.add(None, step=timedelta(seconds=1))
+            n += 1
+            received.set()
+        return n
+
+    monkeypatch.setattr(records, "_pages", slow)
+    with ThreadPoolExecutor(2) as pool:
+        writer = pool.submit(line)
+        try:
+            sheet = pool.submit(sheets.computed, item.project).result(12)
+            assert sheet.selection.records > 30 and sheet.countedAt
+            saved = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=sheet.inputs.model_dump()))
+            assert saved.status_code == 201, saved.text
+            assert saved.json()["countedAt"] == sheet.countedAt
+        finally:
+            stop.set()
+        assert writer.result() + 30 > sheet.selection.records
+
+
+def test_unrelated_updates_allow_save_but_a_changed_answer_names_why(item):
+    from backend.tests.test_crosscheck_evalsheet_2026_12_22 import action
+    row, = item.add(None)
+    before = item.preview()
+    with store.transaction(item.project) as state:
+        state.setdefault("accessHistory", []).append({"event": "unrelated"})
+    item.add("OK")
+    saved = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=before["inputs"]))
+    assert saved.status_code == 201
+    assert {k: saved.json()[k] for k in before} == before
+    next_sheet = item.preview()
+    action(item.project, row, "first", "NG")
+    stale = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=next_sheet["inputs"]))
+    assert stale.status_code == 409 and "판정" in stale.json()["message"]
+
+
+def test_previews_expire_and_leave_only_eight(item, monkeypatch):
+    item.add("OK")
+    first = item.preview()
+    for _ in range(8):
+        item.add("OK")
+        last = item.preview()
+    assert item.api.post(item.base + "/evaluation-sheets", json=dict(expected=first["inputs"])).status_code == 409
+    assert len(sheets._previews) <= 8
+    tick = time.monotonic()
+    monkeypatch.setattr(sheets, "_now", lambda: tick + 3601, raising=False)
+    assert item.api.post(item.base + "/evaluation-sheets", json=dict(expected=last["inputs"])).status_code == 409
+
+
+@pytest.mark.parametrize("change,reason", [
+    ("miss", "놓친 불량"), ("risk", "불량 의견"), ("unknown", "다시 판정"),
+    ("unread", "읽을 수 없는"), ("picture", "사진"), ("part", "부품"),
+])
+def test_a_later_adverse_answer_names_the_reason(item, change, reason):
+    from backend.api.v2 import decision_records, evaluation_newness
+    from backend.tests.test_crosscheck_evalsheet_2026_12_22 import action
+    row, = item.add("OK", partId="shared")
+    before = item.preview()
+    if change == "miss":
+        item.add("NG", candidate=True)
+    elif change == "risk":
+        late, = item.add(None, candidate=True)
+        action(item.project, late, "first", "NG")
+        action(item.project, late, "first", None)
+    elif change == "unknown":
+        item.add("NG", policy=dict(item.policy, inspectionRegion=dict(digest="another")))
+    elif change == "unread":
+        late, = item.add(None)
+        with decision_records.connection(store.v2_dir(item.project)) as db:
+            db.execute("update mes.decisions set body='[1]' where id=?", (late["decisionId"],))
+    elif change == "picture":
+        late, = item.add("NG", pixels=False)
+        evaluation_newness.put(item.project, {late["photoHash"]: ("another", row["pixels"])})
+    else:
+        item.add("NG", partId="shared")
+    result = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=before["inputs"]))
+    assert result.status_code == 409 and reason in result.json()["message"], result.text
+
+
+def test_a_late_reject_already_caught_outside_the_sheet_allows_save(item):
+    caught, = item.add("NG", trial=True)
+    item.add("OK")
+    before = item.preview()
+    item.add("NG", candidate=True, photoHash=caught["photoHash"],
+             policy=dict(item.policy, inspectionRegion=dict(digest="another")))
+    result = item.api.post(item.base + "/evaluation-sheets", json=dict(expected=before["inputs"]))
+    assert result.status_code == 201, result.text

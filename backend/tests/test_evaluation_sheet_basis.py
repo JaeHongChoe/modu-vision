@@ -636,8 +636,9 @@ def test_requests_share_one_computation_until_something_changes(item, monkeypatc
     assert len(runs) == before
 
 
-def test_waiters_are_all_refused_when_the_ledger_changes_during_the_read(item, monkeypatch):
+def test_waiters_share_the_final_moment_when_the_ledger_changes_during_the_read(item, monkeypatch):
     ready(item, defects=3)
+    original_count = item.n
     begun, release, runs, original = threading.Event(), threading.Event(), [], sheets.figures
 
     def counted(*args, **kw):
@@ -654,10 +655,9 @@ def test_waiters_are_all_refused_when_the_ledger_changes_during_the_read(item, m
         asked += [pool.submit(sheets.computed, item.project) for _ in range(4)]
         time.sleep(.3)
         release.set()
-        for one in asked:
-            with pytest.raises(sheets.ApiV2Error) as error:
-                one.result(60)
-            assert error.value.code == "evaluation_sheet_changed"
+        results = [one.result(60) for one in asked]
+        assert all(result == results[0] for result in results)
+        assert results[0].selection.records == original_count + 1
     assert len(runs) == 1
 
 

@@ -47,7 +47,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from itertools import chain
@@ -60,7 +60,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.assistant.catalogue import policy
 from backend.assistant.route_policy import EXCLUSIONS
 from . import (access, decision_records, evaluation_jobs, field_evidence, inspection_region, restored_state, review_counts,
-               routes, sheet_workspace, store, unnumbered_parts)
+               routes, sheet_changes, sheet_workspace, store, unnumbered_parts)
 from .errors import ApiV2Error, not_found
 from .evaluation_records import (OPEN, REVIEW, criterion_of, instant, judged, mark_risks, numbered, read_records,
                                  recorded_pass, regions_of, group_of, unit_lookup, sheet_revision)
@@ -279,6 +279,7 @@ class SheetInputs(BaseModel):
 
 
 class SheetFigures(BaseModel):
+    countedAt: str | None = None
     basis: SheetBasis
     selection: SheetSelection
     inputsVerified: bool
@@ -568,19 +569,19 @@ def _refuse_size(count):
 IN_MEMORY = 4096
 
 
-def figures(project, state, first=None, last=None, *, now=None, progress=None, output=None, note_pixels=None):
+def figures(project, state, first=None, last=None, *, now=None, progress=None, output=None, note_pixels=None, snapshot=None):
     with sheet_workspace.workspace() as work:
-        return _figures(project, state, first, last, now, progress, output, work, note_pixels)
+        return _figures(project, state, first, last, now, progress, output, work, note_pixels, snapshot)
 
 
-def _figures(project, state, first, last, now, progress, output, work, note_pixels):
+def _figures(project, state, first, last, now, progress, output, work, note_pixels, snapshot):
     """The sheet as the stored records support it now, one row per photo of the selection, and one row per photo outside
     its counts that holds it (a miss, an open risk, a record nobody can read, an earlier photo whose inspection cannot be
     opened) or that could not be judged again."""
     from . import display_names, drift_watch, evaluation_newness
     from .operation_time import zone_name
     now = now or datetime.now(timezone.utc)
-    model, criterion = current_basis(project, state)
+    model, criterion = (snapshot.model, snapshot.criterion) if snapshot else current_basis(project, state)
     hashes, groups, known = field_evidence.excluded_inputs(project, model)
     hashes = hashes | set(state.get("fieldHoldout") or {})
     directory = store.v2_dir(project)
@@ -588,12 +589,15 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
     with decision_records.connection(directory) as db:
         if _too_many(db, state, model, criterion, first, last, now):
             _refuse_size(MAX_RECORDS + 1)
-        large = db.execute("select 1 from mes.decisions limit 1 offset ?", (IN_MEMORY,)).fetchone()
+        projection = None
+        if snapshot is not None:
+            now, projection = snapshot.scan(work, db, state, progress)
+        large = projection is not None or db.execute("select 1 from mes.decisions limit 1 offset ?", (IN_MEMORY,)).fetchone()
         if large:
             (fixed, fixed_by, designated, start, end, zone, chosen, skipped_count, outside_count, outside_waiting,
              copies, compared, newness, picture, rows, tally, records, missed_records, unread) = (
                 sheet_workspace.project_records(work, db, project, state, model, criterion, first, last, now,
-                                                hashes, groups, progress, note_pixels))
+                                                hashes, groups, progress, note_pixels, projection, snapshot))
         else:
             links, unread = [], []
             records = read_records(db, project, state, model, links, unread, criterion, None, progress)
@@ -623,6 +627,8 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
         skipped_count, outside_count = len(skipped), len(outside)
         outside_waiting = sum(i["state"] in OPEN for i in outside)
         missed_records = sum(i["miss"] for i in records)
+    if snapshot is not None:
+        require_unchanged(inputs_of(project, state, *current_basis(project, state), *snapshot.fixed), snapshot.expected)
     known = known and designated
     for row in rows:
         row["compared"] = all(digest in compared for digest in row.pop("files"))
@@ -682,7 +688,8 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
                 peakStart=datetime.fromtimestamp(peak_at, timezone.utc).isoformat() if peak_at else None,
                 observedHours=round(observed, 2) if observed is not None else None)
 
-    stop = field_evidence.model_stop(project, model, state) or drift_watch.held(state, model)
+    field_stop = snapshot.shared[sheet_changes.STOP] if snapshot else field_evidence.model_stop(project, model, state)
+    stop = field_stop or drift_watch.held(state, model)
     waiting = sum(row["waiting"] for row in rows)
     restore = restored_state.last(project, state)
     holds = []
@@ -719,6 +726,7 @@ def _figures(project, state, first, last, now, progress, output, work, note_pixe
     chosen_ids = sorted((i["decisionId"], i.get("photoHash") or "") for i in chosen)
     region = state.get(inspection_region.KEY)
     sheet = dict(
+        countedAt=now.isoformat(),
         basis=dict(modelId=model, modelName=display_names.model_reference(project, model, entry=entry, zone=zone),
                    modelNumber=display_names.model_number(model), modelCreatedAt=criterion["modelCreatedAt"],
                    criterion=dict({k: criterion[k] for k in ("passThreshold", "rejectThreshold", "normalLabel")},
@@ -777,7 +785,7 @@ def good_in_deleted_runs(rows, chosen, picture, state):
     return sum(row["category"] == "good" and row["key"] not in kept for row in rows)
 
 
-def classify(chosen, before, hashes, groups, copies=None, same=None, known=None, *, mapping=dict):
+def classify(chosen, before, hashes, groups, copies=None, same=None, known=None, *, mapping=dict, snapshot=None):
     """Put every distinct photo of the selection in one group. Returns (rows, counts per group). ``copies`` and
     ``same`` name the photos that are another file of a known photo or of each other (evaluation_newness.compare).
     ``known`` is every record that may link two of them to one part, inside the selection or not."""
@@ -802,11 +810,28 @@ def classify(chosen, before, hashes, groups, copies=None, same=None, known=None,
 
     excluded = (lambda item: bool((item.get("fieldAssignment") or {}).get("excluded")))
     part_of = unit_lookup(known, picture, looks=False, mapping=mapping)
+    # Keep the exact groups that decide the sheet, including transitive
+    # links through a picture outside the selected period.
+    selected = {unit_of(i) for i in chosen} if snapshot else set()
+
+    related = []
     for i in known:
-        if trained(i) or excluded(i):
-            tainted[unit_of(i)] = True
+        ineligible = trained(i) or excluded(i)
+        if ineligible or selected:
+            unit = unit_of(i)
+            if ineligible:
+                tainted[unit] = True
+            if unit in selected:
+                related.append(i)
+                if len(related) == 500:
+                    snapshot.remember(related)
+                    related.clear()
         if is_miss(i):
             missed_parts[part_of(i)] = True
+    if snapshot:
+        snapshot.remember(related)
+        snapshot.index.commit()
+        snapshot.saving = True
     photos = {}
     for item in chosen:
         photos.setdefault(picture(item), []).append(item)
@@ -948,9 +973,52 @@ def _stamp(project, *, quick=False):
     return _Stamp(str(zone), datetime.now(zone).date(), ledger, *files), newest + TICK < time.time()
 
 
-def _changed():
-    raise ApiV2Error(409, "evaluation_sheet_changed",
-                     "평가표를 확인하는 동안 기록이 바뀌었습니다. 미리 보기를 다시 요청하십시오.")
+_now = time.monotonic
+LIFETIME = 3600
+
+
+class _Preview:
+    def __init__(self, key, result, output, snapshot):
+        self.key, self.result, self.output, self.snapshot = key, result, output, snapshot
+        self.users, self.guard = 0, threading.RLock()
+        self.expires = _now() + LIFETIME
+        self.timer = threading.Timer(LIFETIME, _expire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def close(self):
+        self.timer.cancel()
+        self.output.close()
+        self.snapshot.index.close()
+
+
+def _trim(reserve=0):
+    for identifier, entry in list(_previews.items()):
+        if not entry.users and (_now() >= entry.expires or len(_previews) + reserve > SHARED):
+            del _previews[identifier]
+            entry.close()
+
+
+def _expire():
+    with _guard:
+        _trim()
+
+
+@contextmanager
+def _saving(identifier, key):
+    with _guard:
+        _trim()
+        entry = _previews.get(identifier)
+        if not entry or entry.key != key or _now() >= entry.expires:
+            sheet_changes.changed("이 미리 보기는 더 이상 저장할 수 없습니다.")
+        entry.users += 1
+    try:
+        with entry.guard:
+            yield entry
+    finally:
+        with _guard:
+            entry.users -= 1
+            _trim()
 
 
 def computed(project, first=None, last=None, *, wait=None):
@@ -968,46 +1036,32 @@ def computed(project, first=None, last=None, *, wait=None):
     def make(identifier, progress):
         if found := recent():
             return found.model_dump(mode="json")
-        # A previous comparison can complete in the meantime. No pixels
-        # have been read yet. Pin those just before the first pixel lookup.
-        opened = _stamp(project)[0]
-        if opened != stamp._replace(pixels=opened.pixels, ledger=stamp.ledger or opened.ledger):
-            _changed()
-        state = store.read_state(project)
-        # The existing stop reader can bring an older field cache up to date.
-        # Finish that preparation before pinning the start of the ledger scan.
-        if model := state.get("activeModelId"):
-            field_evidence.model_stop(project, model, state)
-        start = _stamp(project)[0]
-        if start != opened._replace(ledger=start.ledger, pixels=start.pixels):
-            _changed()
-        pixels = start.pixels
-
-        def note_pixels():
-            nonlocal pixels
-            from .evaluation_newness import FILE as PIXELS
-            pixels = _file_stamp(store.v2_dir(project) / PIXELS)
-
+        state = store.snapshot_state(project)
+        model, criterion = current_basis(project, state)
+        snapshot = sheet_changes.Snapshot(project, state, model, criterion)
+        snapshot.fixed = datetime.now(timezone.utc), "unknown"
+        snapshot.expected = inputs_of(project, state, model, criterion, *snapshot.fixed)
         output = tempfile.TemporaryFile()
         try:
-            result, _, _ = figures(project, state, first, last, progress=progress, output=output,
-                                   note_pixels=note_pixels)
-            after = _stamp(project)[0]
-            if after != start._replace(pixels=pixels):
-                _changed()
+            result, _, _ = figures(project, state, first, last, progress=progress, output=output, snapshot=snapshot)
+            after = _stamp(project, quick=True)[0]
             result.inputs.previewId = identifier
+            revision = store.metadata(project)[0].get("stateRevision")
             with _guard:
-                _previews[identifier] = key, after, result, output, threading.Lock()
-                if not any(hold.code == "comparing" for hold in result.holds):
+                _trim(reserve=1)
+                if len(_previews) >= SHARED:
+                    sheet_changes.changed("다른 평가표를 저장하고 있습니다.")
+                _previews[identifier] = _Preview(key, result, output, snapshot)
+                if (after.ledger and after.ledger[-1] == snapshot.seq and not any(hold.code == "comparing" for hold in result.holds)
+                        and state.get("stateRevision") == revision):
                     _shared[key] = after, time.monotonic(), result
                     _shared.move_to_end(key)
                 while len(_shared) > SHARED:
                     _shared.popitem(last=False)
-                while len(_previews) > SHARED * 8:
-                    _previews.popitem(last=False)
             return result.model_dump(mode="json")
         except BaseException:
             output.close()
+            snapshot.index.close()
             raise
 
     if found := recent():
@@ -1152,33 +1206,34 @@ def require_unchanged(current, expected):
 
 @router.post("/evaluation-sheets", status_code=201, openapi_extra=policy("write", SheetRequest))
 def create_evaluation_sheet(project_id: str, request: Request, body: SheetRequest) -> EvaluationSheet:
-    """Freeze the sheet. Everything it depends on must still be what the person was looking at."""
-    from . import inspection, lifecycle
+    """Freeze the preview unless a later answer or setting speaks against it."""
+    from . import lifecycle
     project, state = _open(project_id, request)
     lifecycle.check_space(project["project_dir"])
     model, criterion = current_basis(project, state)
     if (model, version_of(criterion)) != (body.expected.modelId, body.expected.criterion):
         require_unchanged(body.expected.model_copy(update=dict(modelId=model, criterion=version_of(criterion))),
                           body.expected)
-    with _guard:
-        preview = _previews.get(body.expected.previewId)
-    if not preview or preview[0] != (str(store.v2_dir(project)), body.firstDay, body.lastDay):
-        raise ApiV2Error(409, "evaluation_sheet_changed",
-                         "이 미리 보기는 더 이상 저장할 수 없습니다. 평가표를 다시 확인하십시오.")
-    _, stamp, result, output, guard = preview
+    key = str(store.v2_dir(project)), body.firstDay, body.lastDay
+    with _saving(body.expected.previewId, key) as preview:
+        return _save_preview(project, request, state, body, model, criterion, preview)
+
+
+def _save_preview(project, request, state, body, model, criterion, preview):
+    from . import inspection
+    result, output, guard = preview.result, preview.output, preview.guard
+
+    checkpoint = None
 
     def check(current, basis):
+        nonlocal checkpoint
         events = max(criterion_events(current, model), default=None)
         fixed = instant(result.basis.fixedAt), result.basis.fixedBy
         if events and events[0] > fixed[0]:
             fixed = events
         require_unchanged(inputs_of(project, current, *basis, *fixed), body.expected)
         require_unchanged(result.inputs, body.expected)
-        # A previous comparison can complete in the meantime. No pixels
-        # have been read yet. Pin those just before the first pixel lookup.
-        opened = _stamp(project)[0]
-        if opened != stamp._replace(pixels=opened.pixels, ledger=stamp.ledger or opened.ledger):
-            _changed()
+        checkpoint = preview.snapshot.check_save(current, checkpoint)
 
     check(state, (model, criterion))
     identifier, actor = uuid.uuid4().hex, inspection.actor(request)

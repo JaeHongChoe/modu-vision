@@ -1780,6 +1780,7 @@ export type EvaluationRequired = {
 };
 
 export type EvaluationSheet = {
+  countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
   inputsVerified: boolean;
@@ -5380,6 +5381,7 @@ export type SheetEvidence = {
 };
 
 export type SheetFigures = {
+  countedAt?: string | null;
   basis: SheetBasis;
   selection: SheetSelection;
   inputsVerified: boolean;

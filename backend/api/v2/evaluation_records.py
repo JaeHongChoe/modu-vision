@@ -20,24 +20,48 @@ PAGE = 500
 """Records read by one statement. A longer read would keep the line from writing its next answer meanwhile."""
 
 
+CHANGE_LIMIT = 500_000
+"""Bounded journal. Each insert retires at most one old key, never a bulk purge."""
+
+
 def track_sheet_inputs(db):
-    """The same file also holds the delivery cursor, outbox and lookup indexes.
-    Neither their progress nor a checkpoint changes a verdict. Track the inputs
-    in the transaction that changed them, including direct repairs and deletes.
+    """A record, a picture/name that can change a different answer, or an entire inspection.
+    A null key marks a shared question (for instance the model stop), compared by answer.
+    Delivery receipts and derived lookup indexes are deliberately absent.
     """
-    db.execute("create table if not exists mes.sheet_revision(id integer primary key, revision integer not null)")
-    for table in ("decisions", "photo_decisions", "photo_disputes", "line_words", "deleted_words",
-                  "line_copies", "photo_copies", "carry_pending", "unread_runs", "unlinked_words",
-                  "damaged_decisions", "field_summary", "field_checks", "restored_records"):
-        for event in ("insert", "update", "delete"):
-            db.execute(f"""create trigger if not exists mes.sheet_revision_{table}_{event} after {event} on {table}
-                begin
-                    insert into sheet_revision values(1,1) on conflict(id) do update set revision=revision+1;
-                end""")
+    keys = {
+        "decisions": "{r}.id,null,null,null",
+        "photo_decisions": "{r}.run||'-'||{r}.pid,{r}.pixels,{r}.name,null",
+        "photo_disputes": "{r}.run||'-'||{r}.pid,null,null,null",
+        "photo_copies": "{r}.run||'-'||{r}.pid,{r}.pixels,null,null",
+        "line_words": "{r}.id,{r}.pixels,null,null",
+        "line_copies": "{r}.id,{r}.pixels,null,null",
+        "deleted_words": "{r}.run||'-'||{r}.pid,{r}.pixels,null,null",
+        "carry_pending": "{r}.run||'-'||{r}.pid,null,null,null",
+        "unread_runs": "null,null,null,{r}.run",
+        "unlinked_words": "{r}.id,null,null,null",
+        "damaged_decisions": "{r}.id,null,null,null",
+        "field_summary": "null,null,null,null",
+        "field_checks": "{r}.check_id,null,null,null",
+        "restored_records": "{r}.id,null,null,null",
+    }
+    db.execute("create table if not exists mes.sheet_changes(seq integer primary key, id text, pixels text, name text, run text)")
+    old = db.execute("select 1 from mes.sqlite_master where name='sheet_revision'").fetchone()
+    for table, fields in keys.items():
+        for event, images in (("insert", ("new",)), ("update", ("old", "new")), ("delete", ("old",))):
+            if old:
+                db.execute(f"drop trigger if exists mes.sheet_revision_{table}_{event}")
+            steps = "".join(f"""
+                insert into sheet_changes(id,pixels,name,run) values({fields.format(r=image)});
+                delete from sheet_changes where seq=last_insert_rowid()-{CHANGE_LIMIT};""" for image in images)
+            db.execute(f"""create trigger if not exists mes.sheet_changed_{table}_{event} after {event} on {table}
+                begin {steps} end""")
+    if old:
+        db.execute("drop table mes.sheet_revision")
 
 
 def sheet_revision(db):
-    return db.execute("select revision from mes.sheet_revision where id=1").fetchone()
+    return db.execute("select coalesce(max(seq),0) from mes.sheet_changes").fetchone()[0]
 
 
 def criterion_of(facts, model_created=None):
@@ -63,7 +87,7 @@ KEPT = ("decisionId", "source", "trial", "runId", "rowId", "photoHash", "name", 
         "reasons", "initialReasons", "modelVerdict", "modelWouldPass", "wouldPass", "capture", "score", "prediction",
         "fieldAssignment", "fieldScoreValid", "normalRevision")
 """What a sheet keeps of a record, as it is stored. ``verdict`` is the stored word; the current one is ``now``."""
-LINKS = ("decisionId", "photoHash", "partId", "fieldAssignment", "name", "runId")
+LINKS = ("decisionId", "photoHash", "partId", "fieldAssignment", "name", "runId", "pixels", "photoPixels", "humanVerdict", "verdict")
 LARGE = "'$.regions','$.inputStats','$.alignment','$.upright'"
 """Not read with a record: they say nothing about its verdict, and there can be thousands of areas on a photo."""
 
@@ -74,15 +98,15 @@ ODD = (*decision_records.ODD, ArithmeticError, OSError, RecursionError)
 """What a record of another form raises while it is read."""
 _told = set()   # the records named in the log already
 
-_READ = f"""select at, id, case when {record_recovery.UNREADABLE} then null
+_READ = f"""select at, id, case when at is null or {record_recovery.UNREADABLE} then null
         when {stored_values.NO_MODEL} then null
         else json_extract(body,'$.modelId') in (:model,'{NAMELESS}') end,
-    case when {record_recovery.UNREADABLE} then body
+    case when at is null or {record_recovery.UNREADABLE} then body
          when {stored_values.NO_MODEL} or json_extract(body,'$.modelId') in (:model,'{NAMELESS}') then json_remove(body,{LARGE},'$.policy')
          else json_extract(body,{",".join(f"'$.{name}'" for name in LINKS)}) end,
     case when json_valid(body) then case when json_extract(body,'$.modelId') in (:model,'{NAMELESS}')
          then json_quote(json_extract(body,'$.policy')) end end
-    from mes.decisions where (at,id)>(:at,:id) order by at, id limit :size"""
+    from mes.decisions where (at,id)>(:at,:id) and (at,id)<=(:end,:top) order by at, id limit :size"""
 
 
 def _pages(db, model):
@@ -97,16 +121,22 @@ def _pages(db, model):
         if len(rows) < PAGE:
             break
         cursor = rows[-1][1]
+    # A busy line can append faster than a page is processed. The change
+    # journal covers everything beyond this fixed end, including backfills.
+    last = db.execute("select at,id from mes.decisions where at is not null order by at desc,id desc limit 1").fetchone()
+    if not last:
+        return
     at = did = ""
     while True:
-        rows = db.execute(_READ, dict(model=model, at=at, id=did, size=PAGE)).fetchall()
+        rows = db.execute(_READ, dict(model=model, at=at, id=did, size=PAGE, end=last[0], top=last[1])).fetchall()
         yield from rows
         if len(rows) < PAGE:
             return
         at, did = rows[-1][:2]
 
 
-def read_records(db, project, state, model, links=None, unread=None, criterion=None, sink=None, progress=None):
+def read_records(db, project, state, model, links=None, unread=None, criterion=None, sink=None, progress=None,
+                 capture=None, identifiers=None):
     """Every ledger record of the model, without pictures, areas or input statistics, in arrival order. ``links``
     receives what joins the records of other models to a part or a picture. Those are no evidence; they only join.
     ``unread`` receives the records nobody can read as one, by name: each could be a missed defect of this model.
@@ -120,24 +150,27 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
     many = sink is not None and any(
         db.execute(f"select 1 from mes.{table} limit 1 offset 4096").fetchone()
         for table in ("line_words", "photo_decisions", "deleted_words"))
-    possible = None if many else carried.objection_candidates(db, state)
+    possible = None if many or identifiers is not None else carried.objection_candidates(db, state)
     regions = regions_of(db)
     stops, modes, directory, rows = pass_stops.Stops(project, state, db), {}, store.v2_dir(project), []
     policy = stored_values.repeated_policies()
-    version = sheet_revision(db) if progress else None
-
-    def report(count):
-        if sheet_revision(db) != version:
-            from .evaluation_sheets import _changed
-            _changed()
-        progress(count)
+    if identifiers is None:
+        source = _pages(db, model)
+    else:
+        select = _READ.partition("where (at,id)")[0] + "where id in (select value from json_each(:ids))"
+        source = db.execute(select, dict(model=model, ids=json.dumps(identifiers))).fetchall()
 
     count = 0
-    for at, did, own, raw, policy_text in _pages(db, model):
+    for at, did, own, raw, policy_text in source:
         count += 1
         if count % PAGE == 0 and progress:
-            report(count)
-        if sink is not None and (count - 1) % PAGE == 0:
+            progress(count)
+        if capture is not None:
+            if (count - 1) % PAGE == 0:
+                stops, modes = capture.page(state, db), {}
+            stops.pictures.clear()
+            stops.names.clear()
+        elif sink is not None and (count - 1) % PAGE == 0:
             stops, modes = pass_stops.Stops(project, state, db), {}
 
         record = None
@@ -152,7 +185,9 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
                 record = record if record is not None else dict(zip(LINKS, json.loads(raw), strict=True))
                 item = _link(did, record)
                 _usable(item)
-                if links is not None:
+                if capture is not None:
+                    capture.put(at, did, "link", item, record, stops, regions)
+                elif links is not None:
                     links.append(item)
                 continue
             if record is None:
@@ -167,20 +202,26 @@ def read_records(db, project, state, model, links=None, unread=None, criterion=N
                     item["fell"] = stops.rejected(record, picture_only=True)
             _usable(item)
         except ODD:
-            if unread is None:
+            if unread is None and capture is None:
                 raise
             if did not in _told and len(_told) < decision_records.NAMED:
                 _told.add(did)
                 logging.warning("The decision record %s cannot be read; every evaluation sheet of the project holds", did,
                                 exc_info=True)
-            unread.append(_named(did, at, record))
+            entry = _named(did, at, record)
+            if capture is not None:
+                capture.put(at, did, "unread", entry, {}, stops, regions)
+            else:
+                unread.append(entry)
             continue
-        if sink is None:
+        if capture is not None:
+            capture.put(at, did, "row", item, record, stops, regions)
+        elif sink is None:
             rows.append(item)
         else:
             sink(item, regions)
     if progress:
-        report(count)
+        progress(count)
     return rows
 
 

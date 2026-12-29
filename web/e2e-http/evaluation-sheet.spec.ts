@@ -84,6 +84,7 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
     '재검률 100.0% · 판정한 검사 기록 160건 중',
   );
   await expect(page.locator('[data-tile="time"]')).toContainText('12분 0초');
+  await expect(conclusion(page)).toContainText('기록을 읽은 때');
   await shot(page, 'limit-unset');
 
   await setLimit(page, '4', '');
@@ -121,6 +122,8 @@ test('재검 한도를 정한 뒤에만 확대 가능이 되고, 만든 평가�
   await expect(groups.getByRole('row', { name: /^합계/ })).toContainText('160장');
   const report = await signedReport(page, 'report');
   expect(report).toContain('확대 가능');
+  expect(report).toContain('기록을 읽은 때');
+  await expect(conclusion(page)).toContainText('기록을 읽은 때');
   expect(report).toContain('불량 부품 100개 중 합격 후보');
   await shot(page, 'stored');
   const url = page.url();

@@ -1,6 +1,6 @@
 """CPU only. python -m backend.tests.bench_scale_2026_12_28 ROOT 1 2
 ROOT must be a new directory. Use separate invocations for independent fixtures.
-8  --records 1000000   project GETs (optional --filter, --after, --exclude, --repeats)
+8  --records 1000000   project GETs (optional --filter, --after, --exclude, --repeats, --sheet-traffic, --sheet-write-cost)
 9  --records 10000 --count 200 or 2000   kept review pictures
 10 --records 100000 or 1000000   startup, index, alerts, copies (--filter start, ordinary or index)
 11 model list    12 home    13 --count 200 or 2000   proof before evaluation
@@ -438,6 +438,64 @@ def sweep_fixture(mp):
     mp.setattr(field_evidence, "DEFAULT_AUDIT_PERCENT", percent)
 
 
+def sheet_write_cost():
+    """Same stored line decision, on the benchmark copy. Include all ledger.save
+    work. Exclude commit and undo. Drop triggers only inside a rolled-back test."""
+    from backend.api.v2 import decision_records
+    with decision_records.connection(folder) as db:
+        row = json.loads(db.execute("select body from mes.decisions where id='d000000060'").fetchone()[0])
+        for enabled in (True, False):
+            db.execute("savepoint cost")
+            try:
+                if not enabled:
+                    names = db.execute("""select name from mes.sqlite_master where type='trigger'
+                                          and name glob 'sheet_changed_*'""").fetchall()
+                    assert names
+                    for name, in names:
+                        db.execute(f"drop trigger mes.{name}")
+                samples = []
+                for i in range(32):
+                    db.execute("savepoint one")
+                    sample = dict(row, decisionId=f"write-cost-{i}", time=datetime.now(timezone.utc).isoformat())
+                    samples.append(timed(lambda: decision_records.save(db, sample))[0])
+                    db.execute("rollback to one")
+                    db.execute("release one")
+                show(f"line-save-journal-{enabled}", samples)
+            finally:
+                db.execute("rollback to cost")
+                db.execute("release cost")
+
+
+@contextmanager
+def sheet_traffic():
+    """One real line request a second, and confirmation of every other photo."""
+    from backend.tests.test_line_originals import Line
+    line.photo = lambda item: Line.photo(line, item)
+    done = threading.Event()
+
+    def run():
+        start = clock()
+        lines, decisions = [], []
+        while not done.wait(max(0, start + len(lines) - clock())):
+            elapsed, item = timed(lambda: send(20000 + len(lines)))
+            lines.append(elapsed)
+            if len(lines) % 2 == 0:
+                elapsed, result = timed(lambda: Line.decide(line, item, "OK"))
+                result.raise_for_status()
+                decisions.append(elapsed)
+        show("sheet-line", lines)
+        if decisions:
+            show("sheet-person", decisions)
+
+    with ThreadPoolExecutor(1) as pool:
+        writer = pool.submit(run)
+        try:
+            yield
+        finally:
+            done.set()
+            writer.result()
+
+
 def get_sweep(mp):
     from backend.tests.test_crosscheck_verdict import upload, terminal
     from backend.tests.model_fixture import write_model
@@ -518,30 +576,33 @@ def get_sweep(mp):
             print("GET", path, flush=True)
             samples = []
             for _ in range(1 if SMOKE or TRACE or attempt or REPEATS else 6):
-                with profile() if attempt == 1 and over else nullcontext():
-                    elapsed, result = timed(lambda: line.api.get(url))
-                if path.startswith("evaluation-sheet-preview") and result.status_code == 202:
-                    print("receipt", elapsed, "load", LOAD, os.getloadavg()[0], flush=True)
-                    receipt = line.base + "/jobs/" + result.json()["id"]
-                    began = clock()
-                    while clock() - began < 1200:
-                        job = line.api.get(receipt).raise_for_status().json()
-                        if job["state"] != "running":
-                            break
-                        sleep(.2)
-                    assert job["state"] == "done", job.get("error")
-                    preview = job["result"]
-                    print("finished", elapsed + clock() - began, "load", os.getloadavg()[0], flush=True)
-                    if ONCE:
-                        selected = {k: preview["selection"][k] for k in ("firstDay", "lastDay")}
-                        took, saved = timed(lambda: line.api.post(line.base + "/evaluation-sheets",
-                                                                 json=dict(selected, expected=preview["inputs"])))
-                        assert saved.status_code == 201, saved.text[:160]
-                        frozen = saved.json()
-                        assert preview == {name: frozen[name] for name in preview}
-                        print("saved", took, "load", os.getloadavg()[0], flush=True)
-                else:
-                    preview = result.json() if period_sheet else None
+                if period_sheet and SHEET_COST:
+                    sheet_write_cost()
+                with sheet_traffic() if period_sheet and SHEET_TRAFFIC else nullcontext():
+                    with profile() if attempt == 1 and over else nullcontext():
+                        elapsed, result = timed(lambda: line.api.get(url))
+                    if path.startswith("evaluation-sheet-preview") and result.status_code == 202:
+                        print("receipt", elapsed, "load", LOAD, os.getloadavg()[0], flush=True)
+                        receipt = line.base + "/jobs/" + result.json()["id"]
+                        began = clock()
+                        while clock() - began < 1200:
+                            job = line.api.get(receipt).raise_for_status().json()
+                            if job["state"] != "running":
+                                break
+                            sleep(.2)
+                        assert job["state"] == "done", job.get("error")
+                        preview = job["result"]
+                        print("finished", elapsed + clock() - began, "load", os.getloadavg()[0], flush=True)
+                        if ONCE:
+                            selected = {k: preview["selection"][k] for k in ("firstDay", "lastDay")}
+                            took, saved = timed(lambda: line.api.post(line.base + "/evaluation-sheets",
+                                                                     json=dict(selected, expected=preview["inputs"])))
+                            assert saved.status_code == 201, saved.text[:160]
+                            frozen = saved.json()
+                            assert preview == {name: frozen[name] for name in preview}
+                            print("saved", took, "load", os.getloadavg()[0], flush=True)
+                    else:
+                        preview = result.json() if period_sheet else None
                 if period_sheet:
                     assert result.is_success and preview["selection"]["records"] == 1000
                 if elapsed > 1 or not result.is_success:
@@ -1167,12 +1228,16 @@ def main():
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--filter", default="")
     parser.add_argument("--source", type=Path, help="a benchmark project left by an interrupted sweep")
+    parser.add_argument("--sheet-traffic", action="store_true")
+    parser.add_argument("--sheet-write-cost", action="store_true")
     parser.add_argument("--once", action="store_true", help="part 8: one call per route")
     parser.add_argument("--repeats", action="store_true", help="three repeat calls only")
     parser.add_argument("--exclude", default="", help="comma-separated route substrings to measure separately")
     parser.add_argument("--after", default="", help="start sweep after this route prefix")
     args = parser.parse_args()
     COUNT = 20 if args.smoke else args.count
+    global SHEET_TRAFFIC, SHEET_COST
+    SHEET_TRAFFIC, SHEET_COST = args.sheet_traffic, args.sheet_write_cost
     ONCE = args.once
     REPEATS = args.repeats
     FILTER, SOURCE, AFTER, EXCLUDE = args.filter, args.source, args.after, args.exclude
