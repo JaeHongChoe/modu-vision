@@ -73,6 +73,7 @@ def fetch(api, url):
 
 # ---------------------------------------------------------------- nobody waits for the check
 
+@pytest.mark.usefixtures("opened_release")
 def test_a_start_and_an_opening_answer_while_the_photos_are_still_read(tmp_path, slow, verified, finished,  # noqa: F811
                                                                        monkeypatch):
     folder = str(tmp_path / "projects")

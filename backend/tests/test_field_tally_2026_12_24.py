@@ -406,7 +406,8 @@ NOT_JUDGED = frozenset((
 COUNTED = frozenset((
     "evidence_check_running",
     "confirmed_pass_miss", "unmeasured_pass_miss", "overdue_audit", "drift_hold", "unverifiable_inputs",
-    "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "inherited_review", "reject_suspended",
+    "redesignation_confirmation_required", "field_confirmation", "pass_candidate_held", "automatic_pass_not_offered",
+    "inherited_review", "reject_suspended",
     "reject_sample", "audit_sample", "trial_run", "normal_label_required", "normal_label_changed", "label_added_after_training",
     "pass_rule_changed",
     "model_not_designated", "model_files_changed", "model_files_unconfirmed", "anomaly_review_band", "anomaly_no_reject",

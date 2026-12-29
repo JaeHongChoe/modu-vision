@@ -88,6 +88,7 @@ def says(monkeypatch, name):
     monkeypatch.setattr(Classifier, "predict", lambda self, image: (name, .99))
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("missed", [0, 2])
 @pytest.mark.parametrize("way, first", [("renamed", "FINE"), ("new label", "FINE"), ("renamed", None)],
                          ids=["renamed", "new label", "no first name"])
@@ -111,6 +112,7 @@ def test_the_name_is_refused_once_the_good_label_is_chosen(named):
     assert place.counted_good(GOOD, "FINE", SCRATCH) == {GOOD, "FINE"}  # Its own earlier name stays good.
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("after", ["stays", "is renamed", "is deleted"])
 def test_a_project_that_an_earlier_version_left_like_that(named, monkeypatch, after):
     """The list of the good label has the name already, and its results were read as if Fine were good."""

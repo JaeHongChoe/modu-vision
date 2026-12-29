@@ -96,6 +96,7 @@ def disputed_and_rejected(api, other, base):
 # ------------------------------------------------------------------------------------------------ S333
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_photos_an_earlier_inspection_sends_back_are_no_passes_taken_back(reviewers, monkeypatch, tmp_path):  # noqa: F811
     api, other, base, project = reviewers
     disputed_and_rejected(api, other, base)
@@ -815,6 +816,7 @@ def test_a_duration_is_rounded_half_up():
 # ------------------------------------------------------------------------------------------------ S341
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_the_evaluation_sheet_says_how_many_good_photos_are_of_a_deleted_inspection(item):  # noqa: F811
     run = "c" * 32
     for number in (1, 2):
