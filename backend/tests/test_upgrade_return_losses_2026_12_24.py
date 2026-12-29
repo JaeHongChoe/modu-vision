@@ -378,3 +378,16 @@ def test_a_backup_prepared_earlier_gets_the_time_of_the_exchange(site):  # noqa:
     exchanged = datetime.fromisoformat(restored["finishedAt"])
     assert before <= exchanged <= datetime.now(timezone.utc)
     assert any(exchanged.astimezone().strftime("이 서버의 시각은 %Y-%m-%d %H:%M:%S") in line for line in notes)
+
+
+@pytest.mark.parametrize("before,after", [(None, "part-1"), ("part-1", None), ("part-1", "part-2")])
+def test_a_part_key_that_a_return_loses_is_named_with_its_photo(site, before, after):  # noqa: F811
+    data, _ = site
+    for root, part in ((data / upgrade_return.KEPT / "data", before), (data, after)):
+        body = json.dumps({"name": "전면.png", **({"groupKey": part} if part else {})})
+        sql(root / CATALOG, ("insert into photos(id,label,body) values('p9','ok',?)", (body,)))
+    rows = upgrade_return.losses(data)
+    assert [(row["kind"], row["id"], row["name"]) for row in rows] == [("part_key", "p9", "전면.png")]
+    text = "\n".join(upgrade_return.loss_text(rows))
+    assert "부품 키를 바꾼 사진 1건" in text and "같은 부품 키를 다시 입력하십시오" in text
+    assert "부품 키를 바꾼 사진 · " in upgrade_return.again_text(rows) and "전면.png" in upgrade_return.again_text(rows)

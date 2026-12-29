@@ -9,7 +9,7 @@ name: Windows browser against the Linux server
 "on":
   workflow_dispatch:
   push:
-    branches: ['ci/gate-*', 'ci/w-ft-winclient-1']
+    branches: ['ci/gate-*', 'ci/w-xg-winbrowser-1']
 
 permissions:
   contents: read

@@ -32,7 +32,7 @@ from backend.tests.test_earlier_records_2026_12_24 import FILES, corpus, inspect
 from backend.tests.test_history_entries_2026_12_24 import key as plant_key, settles
 from backend.tests.test_record_recovery_2026_12_23 import stored
 from backend.tests.test_rejected_picture_elsewhere_2026_12_25 import after_a_start
-from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, kept_actions, listed, set_action, undo_photo, written_again
+from backend.tests.test_secondcheck_undo_2026_12_24 import UNMATCHED, Unread, at_once, kept_actions, listed, set_action, undo_photo, written_again
 from backend.tests.test_settled_agreement_2026_12_23 import plant, says  # noqa: F401  (fixture)
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
 
@@ -54,6 +54,11 @@ def said_against(case, word, damaged=True):
     assert listed(case.api, case.run)[1]["decision"] is None
     if damaged:
         set_action(case.project, case.run, 1, 2, "{")
+
+
+def shown_word(row):
+    """What a listed photo says, before the background wrote it as a re-check (``carried.unreadable_action``) and after."""
+    return row["decision"] or row["verdict"]
 
 
 def another(case, name):
@@ -174,12 +179,15 @@ def refused_and_unchanged(case, *answers):
     """Every answer is refused with the one reason; the history, the agreements, the record and the notice stay."""
     stored = lambda: (kept_actions(case.project, case.run, 1), store.metadata(case.project)[0].get("reviewResults"),  # noqa: E731
                       ledger(case.api, case.base)[case.id]["verdict"], exits.notice(case))
-    before = stored()
-    assert before[2:] == (REVIEW, REVIEW)
-    for ask in answers:
-        answer = ask()
-        assert (answer.status_code, answer.json()["code"]) == (409, UNMATCHED), answer.text
-        assert stored() == before
+    assert carried.idle(30)
+    with case.monkeypatch.context() as patch:
+        at_once(patch)
+        before = stored()
+        assert before[2:] == (REVIEW, REVIEW)
+        for ask in answers:
+            answer = ask()
+            assert (answer.status_code, answer.json()["code"]) == (409, UNMATCHED), answer.text
+            assert stored() == before
 
 
 def rejected_by_the_second(case):
@@ -193,6 +201,7 @@ def rejected_by_the_second(case):
 def test_a_second_person_who_is_shown_the_first_opinion_stores_only_a_reject(reviewers, monkeypatch, taken):
     """Whether they took the photo before its action was damaged or after it."""
     case = exits.Case(reviewers, monkeypatch).by_person()
+    at_once(monkeypatch)
     act = second_check(case)
     if taken == "before":
         act("claim").raise_for_status()
@@ -201,6 +210,10 @@ def test_a_second_person_who_is_shown_the_first_opinion_stores_only_a_reject(rev
         act("claim").raise_for_status()
     refused_and_unchanged(case, lambda: act("agree", visibleMs=600), lambda: act("decide", verdict="OK", visibleMs=600),
                           lambda: act("disagree", note="긁힘이 보입니다.", visibleMs=600))
+    exits.compared_again(case)   # the photo waits for a decision now, and no longer for a second person
+    kept = kept_actions(case.project, case.run, 1)
+    late = act("agree", visibleMs=600)
+    assert (late.status_code, late.json()["code"]) == (404, "not_found") and kept_actions(case.project, case.run, 1) == kept, late.text
     rejected_by_the_second(case)
 
 
@@ -282,7 +295,7 @@ def test_the_list_and_the_ledger_agree_on_what_cannot_be_read(reviewers, monkeyp
     with inspection.connection(case.root) as db:
         assert photo_history.unreadable(db) == photo_history.unreadable(db, [1]) == {1}
         assert [said for _, revision, said in photo_history.read_actions(db) if revision] == [None]
-    assert listed(case.api, case.run)[1]["decision"] == "REVIEW" and exits.summary_count(case) == REVIEW
+    assert shown_word(listed(case.api, case.run)[1]) == "REVIEW" and exits.summary_count(case) == REVIEW
     exits.compared_again(case)
     row = listed(case.api, case.run)[1]
     assert (row["verdict"], row["decision"], row["returnedFor"]) == ("REVIEW", None, UNMATCHED), row
@@ -585,7 +598,7 @@ def test_no_content_of_an_action_keeps_the_inspection_from_being_indexed(reviewe
         decide(api, run, summary, pid, "OK", 0, visibleMs=600).raise_for_status()
     for pid, said in enumerate(contents.values(), 1):
         set_action(project, run, pid, 1, json.dumps(said))
-    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and row["decision"] == "REVIEW"} == {*unread}   # at once
+    assert {[*contents][pid - 1] for pid, row in listed(api, run).items() if pid < whole and shown_word(row) == "REVIEW"} == {*unread}   # at once
     case = exits.Case(reviewers, monkeypatch)
     case.run = run
     exits.compared_again(case)
@@ -635,10 +648,12 @@ def stays_a_re_check(case):
             exits.summary_count, exits.pass_filter, exits.notice, exits.followed_copy)
     for started in (False, True):
         found = {}
-        for exit in here:
-            case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED if exit is exits.report and not started else None)
-            word = exit(case)
-            found[exit.__name__] = word[0] if isinstance(word, tuple) else word
+        with case.monkeypatch.context() as patch:
+            at_once(patch)
+            for exit in here:
+                case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED if exit is exits.report and not started else None)
+                word = exit(case)
+                found[exit.__name__] = word[0] if isinstance(word, tuple) else word
         assert found == dict.fromkeys(found, exits.REVIEW), started
         exits.compared_again(case)
     assert ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
@@ -1158,13 +1173,16 @@ def restored(case, folder, monkeypatch):
 @pytest.mark.parametrize("body", ["{", json.dumps(CONTENT["decide without a verdict"])], ids=["no JSON", "no form"])
 def test_a_damaged_file_is_found_when_the_inspection_is_read_again_in_full(reviewers, monkeypatch, tmp_path_factory, body, read_again):
     """The limit that the manual names (``limits.md``): damage of the file moves no mark, so an ordinary start leaves the
-    record as it is. An action nobody can read is a re-check in its inspection at once all the same."""
+    record as it is. An action nobody can read is a re-check in its inspection and in the list of decisions all the same."""
     # Where an installation keeps its jobs: in the folder that is backed up.
     monkeypatch.setenv("VISION_AI_STUDIO_USER_DATA_DIR", str(store.v2_dir(reviewers[3]).parents[2] / "state"))
     case = exits.Case(reviewers, monkeypatch).by_person()
     set_action(case.project, case.run, 1, 1, body)
-    assert started_again(case) == [] and ledger(case.api, case.base)[case.id]["verdict"] == exits.PASS
-    assert listed(case.api, case.run)[1]["decision"] == "REVIEW"
+    assert started_again(case) == [] and stored(case.project, case.id)["verdict"] == exits.PASS
+    with monkeypatch.context() as patch:   # nobody but the reading in full
+        patch.setattr(carried, "unreadable_action", lambda *given: None)
+        assert ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
+        assert listed(case.api, case.run)[1]["decision"] == "REVIEW"
     case = read_again(case, tmp_path_factory.mktemp("elsewhere"), monkeypatch)
     assert listed(case.api, case.run)[1]["decision"] is None and ledger(case.api, case.base)[case.id]["verdict"] == REVIEW
 
@@ -1290,12 +1308,112 @@ def evidence_confirmed(case):
         return field_evidence.summarize(field_evidence.assignments(db, key))["confirmedGood"]
 
 
-R187 = pytest.mark.xfail(strict=True, raises=AssertionError, reason="R187")
+def met(case, by=None):
+    """Somebody meets the photo at one exit, and the background compares it. The project goes on answering meanwhile."""
+    (by or (lambda case: listed(case.api, case.run)))(case)
+    assert carried.ready(case.project) and carried.idle(30) and carried.ready(case.project)
 
 
 @pytest.mark.parametrize("confirmed", [trends_confirmed, calibration_confirmed, evidence_confirmed])
-@pytest.mark.parametrize("damaged", [False, pytest.param(True, marks=R187)])
+@pytest.mark.parametrize("damaged", [False, True])
 def test_a_pass_nobody_can_read_is_confirmed_by_nobody_in_what_the_ledger_counts(reviewers, monkeypatch, damaged, confirmed):
-    """As the other marks of R187: the record in the ledger is whole until a start and says what people decided."""
+    """R187. A sum opens no inspection. It follows the ledger, which is right from the comparison on that the first reader
+    of the photo asks for (before that the sum can count the pass it was: the limit in ``pass_stops``)."""
     case = Unread(reviewers, monkeypatch).made("newest", "off") if damaged else exits.Case(reviewers, monkeypatch).by_person()
+    met(case)
     assert confirmed(case) == (0 if damaged else 1)
+
+
+def results_file(case):
+    """The file alone: the background can have written the photo before its row is."""
+    assert case.api.get(case.run + "/results.csv").raise_for_status()
+
+
+def owed(case):
+    return (case.root / carried.OWED).exists()
+
+
+@pytest.mark.parametrize("exit", [exits.photo_list, exits.decision_list, exits.decision_file, exits.notice, exits.followed_copy,
+                                  results_file, exits.report])
+def test_whoever_meets_the_photo_first_names_its_inspection_once(reviewers, monkeypatch, exit):
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    assert not owed(case) and stored(case.project, case.id)["verdict"] == exits.PASS
+    asked, name = [], carried._name
+    monkeypatch.setattr(carried, "_name", lambda *given: asked.append(given[1]) or name(*given))
+    case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
+    met(case, exit)
+    record = stored(case.project, case.id)
+    assert (record["verdict"], record["humanVerdict"]) == (REVIEW, None) and UNMATCHED in record["reasons"], record
+    assert not owed(case) and asked == [run_id(case.run)]
+    met(case)
+    assert asked == [run_id(case.run)] and trends_confirmed(case) == 0
+
+
+def another_process(case):
+    for name in ("_built", "_named", "_put_off", "_found", "_behind", "_inspection_only"):
+        getattr(carried, name).clear()
+
+
+def test_a_restart_forgets_no_finding_that_was_not_compared_yet(reviewers, monkeypatch):
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    with monkeypatch.context() as stopped, inspection.connection(case.root) as db:
+        stopped.setattr(carried, "_name", lambda *given: None)   # the server stops before the background gets to it
+        assert photo_history.unreadable(db, [1]) == {1}
+    assert owed(case) and stored(case.project, case.id)["verdict"] == exits.PASS
+    another_process(case)
+    assert started_again(case) == [run_id(case.run)]
+    assert not owed(case) and stored(case.project, case.id)["verdict"] == REVIEW
+    assert started_again(case) == []
+
+
+def test_a_finding_stays_owed_while_the_inspection_cannot_be_read_again(reviewers, monkeypatch):
+    """And it is not asked for again in every request meanwhile."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+
+    def fails(*given):
+        raise ValueError("this file cannot be written")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(carried, "_as_it_reads", fails)
+        met(case)
+        assert owed(case)
+        asked = []
+        patch.setattr(carried, "_name", lambda *given: asked.append(given))
+        case.expected = (exits.REVIEW, exits.REVIEW, UNMATCHED)
+        listed(case.api, case.run)
+        assert asked == [] and exits.decision_list(case)[0] == exits.REVIEW
+    another_process(case)
+    assert started_again(case) == [run_id(case.run)] and not owed(case)
+
+
+def test_a_reject_and_a_class_name_no_inspection(reviewers, monkeypatch):
+    """Nothing is wrong in the sums there: a reject stays one, and a class is no pass."""
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    met(case)
+    row = listed(case.api, case.run)[1]
+    decide(case.api, case.run, case.summary, 1, "NG", row["decisionRevision"]).raise_for_status()
+    listed(case.api, case.run)
+    assert not owed(case) and not carried._named
+
+
+def test_a_file_in_use_is_compared_later(reviewers, monkeypatch):
+    import sqlite3
+
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    with monkeypatch.context() as patch:
+        def busy(*given):
+            raise sqlite3.OperationalError("database is locked")
+        patch.setattr(carried, "_as_it_reads", busy)
+        met(case)
+    key = carried._key(case.project)
+    assert owed(case) and carried._put_off[key] == {run_id(case.run): {1}}
+    for run, pids in carried._put_off.pop(key).items():   # as a round of the loop does (``carried.follow_up``)
+        carried._name(key, run, pids)
+    assert carried.idle(30) and not owed(case) and stored(case.project, case.id)["verdict"] == REVIEW
+
+
+def test_a_sum_opens_no_inspection_for_the_question(reviewers, monkeypatch):
+    case = Unread(reviewers, monkeypatch).made("newest", "off")
+    monkeypatch.setattr(photo_history, "unreadable", lambda *given: pytest.fail("a sum read the history of a photo"))
+    monkeypatch.setattr(photo_history, "damaged", lambda *given: pytest.fail("a sum read the history of a photo"))
+    assert trends_confirmed(case) == 1   # THE LIMIT: nobody has met the photo yet

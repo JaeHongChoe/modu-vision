@@ -521,7 +521,8 @@ def test_the_first_page_of_a_model_report_says_that_its_figures_are_of_the_train
         line, = [cell for cell in cells if "현재 이름표로 다시 평가했습니다. 자동 합격을 위해서는 다시 학습하십시오." in cell]
         day = line.split("에 현재", 1)[0]
         assert {name: cells[cells.index(name) + 1] for name in ("시험 사진", "정답과 같게 분류한 사진", "놓친 불량", "재검")} == {
-            "시험 사진": f"{len(tested)}장 ({day})", "정답과 같게 분류한 사진": f"{known('correct')} ({day})",
+            "시험 사진": f"{len(tested)}장 ({day})",
+            "정답과 같게 분류한 사진": f"{report_['evaluated'] - scores['wrong']}장 ({day})",
             "놓친 불량": f"{known('missed')} ({day})", "재검": f"{known('review')} ({day})"}
         assert line in page and sentence in cells
         for text in (reason, never, again_needed, "학습 당시 이름표"):

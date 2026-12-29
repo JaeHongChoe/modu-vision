@@ -43,8 +43,13 @@ function heldReason(item: HomeProject) {
   if (!facts) return overview.passCriterion.unmeasured;
   if (facts.missed) return overview.passCriterion.measured(facts.defects, facts.missed);
   if (facts.missedLocations) return home.heldLocations(facts.missedLocations);
-  if (facts.defects < rule.minimumDefects && Number.isSafeInteger(rule.minimumDefects))
-    return home.heldMinimum(facts.defects, rule.minimumDefects);
+  if (
+    (facts.units ?? facts.defects) < rule.minimumDefects &&
+    Number.isSafeInteger(rule.minimumDefects)
+  )
+    return facts.units == null
+      ? home.heldMinimum(facts.defects, rule.minimumDefects)
+      : home.heldUnits(facts.units, rule.minimumDefects);
   return null;
 }
 

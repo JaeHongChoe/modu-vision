@@ -146,6 +146,7 @@
 | `POST /api/v2/projects/{project_id}/line-answers/not-delivered` | 직접 사용 | direct | — | 구성원 | operate | 생산 장비가 전용 키로 합격 답을 제어기에 전달하지 못했다고 알립니다. |
 | `POST /api/v2/projects/{project_id}/line-commissioning` | 직접 사용 | direct | — | 구성원 | operate | 라인 PC의 시운전 도구가 생산 장비의 전용 키로 시운전 기간을 엽니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/confirmation` | `confirm_line` | verdict | 필수 | 구성원 | inspect | — |
+| `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/pass-basis` | 직접 사용 | read | — | 구성원 | read | 합격에 부품 직접 확인이 필요한지는 생산 라인 검토 화면이 직접 읽습니다. |
 | `GET /api/v2/projects/{project_id}/line-decisions/{decision_id}/photo` | 직접 사용 | read | — | 구성원 | read | 작업자가 생산 라인 검토 화면에서 원본 크기의 사진을 확인합니다. |
 | `PUT /api/v2/projects/{project_id}/line-decisions/{decision_id}/settlement` | 직접 사용 | write | — | 구성원 | manage | 이견 정리는 담당자가 두 판정을 화면에서 보고 사유를 직접 입력해 기록합니다. |
 | `GET /api/v2/projects/{project_id}/line-originals` | 직접 사용 | read | — | 구성원 | read | 라인 사진 보관 현황은 저장 공간과 운영 현황 화면에서 확인합니다. |
@@ -346,5 +347,5 @@
 | `GET /api/v2/server/upgrade-readiness` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 준비 상태와 명령은 관리 화면에서 확인합니다. |
 | `POST /api/v2/server/upgrade-readiness/check` | 직접 사용 | direct | — | 관리자 | admin | 업그레이드 사전 점검은 관리자가 화면에서 직접 실행합니다. |
 
-전체 341개 중 도구 182개.
+전체 342개 중 도구 182개.
 프로젝트에 대한 실제 접근과 작업 권한은 제품 경로가 세션을 기준으로 확인합니다.

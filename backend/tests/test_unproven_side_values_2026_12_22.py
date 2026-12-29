@@ -14,7 +14,7 @@ import pytest
 
 from backend.api.v2 import calibration, carried, decision_records, field_evidence, store
 from backend.tests import line_photos
-from backend.tests.photo_shown import look_line
+from backend.tests.photo_shown import look_line, settled_line
 from backend.tests.test_api_v2 import png
 from backend.tests.test_crosscheck_verdict import stand_in
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
@@ -213,8 +213,7 @@ def settled(api, base, answer, reviewers):  # noqa: F811
     """Nobody's good opinion stands before it: one person rejects, another disagrees, and a manager settles it as good."""
     word(reviewers[1], base, answer, "NG")
     word(api, base, answer, "OK", 1)
-    api.put(f"{base}/line-decisions/{answer['decisionId']}/settlement",
-            json=dict(revision=2, verdict="OK", reason="두 사람이 부품을 다시 확인했습니다.")).raise_for_status()
+    settled_line(api, f"{base}/line-decisions/{answer['decisionId']}", 2).raise_for_status()
 
 
 ORDERS = {"a good opinion": good, "good, reject, withdrawal": good_reject_withdrawn, "a manager's settlement": settled}

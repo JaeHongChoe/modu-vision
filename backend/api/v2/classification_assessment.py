@@ -111,7 +111,9 @@ class Assessment:
         counts = self.policy["counts" if split == "val" else "testCounts"]
         if not counts["defects"]:
             return None
-        return dict(split=split, total=counts["total"], defects=counts["defects"], missed=counts["missed"],
+        # What the validation photos missed at the criterion in use closes the pass here as for the other tasks.
+        chosen = self.policy["counts"]["missed"] if split == "test" else 0
+        return dict(split=split, **(dict(selectionMissed=chosen) if chosen else {}), total=counts["total"], defects=counts["defects"], missed=counts["missed"],
                     overcalls=counts["rejected"] if counts["good"] else None, missedLocations=None,
                     misclassifiedDefects=sum(t not in self.normal and p in self.normal for t, p, _ in rows))
 

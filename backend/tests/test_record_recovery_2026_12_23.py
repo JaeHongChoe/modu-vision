@@ -16,6 +16,7 @@ import pytest
 
 from backend.api.v2 import carried, decision_records, field_evidence, inspection, operation_trends, record_recovery, store
 from backend.api.v2.decision_reasons import MESSAGES
+from backend.tests.photo_shown import settled_line
 from backend.tests.test_carried_decisions import ledger, photo, run_id, trends
 from backend.tests.test_crosscheck_verdict import decide, terminal, upload
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import first_pass, percent
@@ -904,8 +905,7 @@ def test_r468_a_disagreement_about_a_damaged_record_is_settled_like_any_other(re
     api.put(url, json=dict(revision=1, verdict="OK", **STATED)).raise_for_status()
     assert stored(project, "line-pass")["reasons"] == ["conflicting_decisions"]
     _restart(project)
-    api.put(url.replace("/confirmation", "/settlement"),
-            json=dict(revision=2, verdict=settled, reason="부품을 다시 확인함")).raise_for_status()
+    settled_line(api, url, 2, settled).raise_for_status()
     for _ in range(2):
         assert counted(project)[0] is (settled == "NG")
         _restart(project)

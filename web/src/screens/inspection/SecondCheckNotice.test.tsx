@@ -25,8 +25,12 @@ it('판정한 줄은 사람이 한 일과 지금 상태를 차례로 말하고, 
     reviewFlow.decidedLine(waits ? '재검' : '합격', '이민수', '14:05', waits);
   expect(said('pending')).toBe('합격 의견을 냈습니다 · 두 번째 확인을 기다립니다 · 이민수 · 14:05');
   expect(said('disagreed')).toBe('합격 의견을 냈습니다 · 의견이 갈려 재검입니다 · 이민수 · 14:05');
-  for (const waits of ['agreed', 'unmatched', 'other'] as const)
-    expect(said(waits)).toMatch(/^합격 의견을 냈습니다 · .*재검입니다 · 이민수 · 14:05$/);
+  expect(said('unmatched')).toMatch(/^합격 의견을 냈습니다 · .*재검입니다 · 이민수 · 14:05$/);
+  // 두 사람 확인이 아닌 사유는 서버가 준 것을 말하고, 없으면 기록에 없다고 한다 (returnedPass.test.ts).
+  for (const waits of ['agreed', 'other'] as const)
+    expect(said(waits)).toBe(
+      '합격 의견을 냈습니다 · 재검이 된 사유가 기록에 없습니다 · 이민수 · 14:05',
+    );
   // 두 사람 확인을 쓰지 않거나 확인이 끝난 확정은 전과 같다.
   expect(said(null)).toBe('확정함: 합격 · 이민수 · 14:05');
 });

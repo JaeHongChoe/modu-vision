@@ -30,8 +30,9 @@ def count(value):
     return value if type(value) is int and value >= 0 else None
 
 
-def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False):
-    """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class."""
+def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=False, units=None):
+    """Take validation_counts, never heldCounts. An absent denominator is distinct from an empty class.
+    ``units``: the independent parts behind the defects, when that is another number (``evidence_units``)."""
     from .calibration import upper95
 
     good, defects, missed, review, rejected, deferred, total = (
@@ -50,8 +51,12 @@ def answer(counts, *, sample=False, confusion=None, pretrained=False, blocked=Fa
                 wrong.append(label)
     bound = None
     if defects and missed == 0:
-        pct = math.ceil(upper95(0, defects) * 1000) / 10
-        bound = f"불량 {defects:,}장 중 합격으로 본 사진은 없습니다. 놓치는 비율은 최대 {pct:g}%일 수 있습니다(95% 신뢰)."
+        bound = f"불량 {defects:,}장 중 합격으로 본 사진은 없습니다."
+        counted = defects if units is None else min(units, defects)
+        if counted:
+            pct = math.ceil(upper95(0, counted) * 1000) / 10
+            basis = "" if counted == defects else f"독립 불량 {counted:,}건으로 계산하면 "
+            bound += f" {basis}놓치는 비율은 최대 {pct:g}%일 수 있습니다(95% 신뢰)."
 
     def show(code, name, sentence, action):
         return ModelUse(code=code, name=name, sentence=sentence, action=action, good=good, goodPassed=passed,
@@ -161,7 +166,8 @@ def from_evaluation(project, result, policy, rows, known, *, sample=False):
         if selection:
             selection = measured_counts(selection)
     use = answer(counts, sample=sample, confusion=result.get("confusion") if task == "classification" else None,
-                 pretrained=pretrained, blocked=blocked)
+                 pretrained=pretrained, blocked=blocked,
+                 units=facts.get("units") if count(counts.get("defects")) == facts.get("defects") else None)
     # A clean test cannot erase validation misses. Name the cohort and never pool its counts with the test.
     if selection and selection.get("missed") and use["code"] != "not_usable":
         other = answer(selection, sample=sample)

@@ -142,6 +142,13 @@ def objects(name):
     return happen
 
 
+def an_action_nobody_can_read(case):
+    """Damage of the file, which moves no mark."""
+    from backend.tests.test_secondcheck_undo_2026_12_24 import set_action
+
+    set_action(case.project, case.run, 1, 1, "{")
+
+
 def a_defect_was_missed(case):
     """``line`` lets the stored evaluation allow every pass; now it says that the model missed a defect."""
     case.monkeypatch.setattr(designation, "stored_pass_facts", lambda *_: dict(defects=30, missed=1))
@@ -177,6 +184,7 @@ TABLE = {
     # A notice is made from the record of the ledger, which agrees with itself: the facts are the subject of
     # ``test_record_recovery_2026_12_23``.
     "ledger_agrees": [("the ledger says something else", OWN, objects("ledger_agrees"), False)],
+    "actions_read": [("an action in its history that nobody can read", PERSON, an_action_nobody_can_read, False)],
     "unlinked_reject": [
         ("a reject nobody can link to its photo", OWN, unlinked_reject, False),
         ("a reject nobody can link to its photo, a line answer", line_pass, unlinked_reject, False)],

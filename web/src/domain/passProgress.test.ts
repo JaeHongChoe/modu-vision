@@ -42,6 +42,17 @@ describe('자동 합격까지 남은 조건', () => {
     });
     expect(line(forecast())).toContain('자동 합격 조건 4개 중 3개 충족');
     expect(details(forecast())).toContain('현장에서 확정한 불량 부품 97개 이상 20개 77개');
+    const parts = row({
+      ...conditions[1]!,
+      state: 'unmet',
+      unit: 'part',
+      required: 30,
+      has: 5,
+      remaining: 25,
+    });
+    const shown = details(forecast({ conditions: [parts] }));
+    expect(shown).toContain('저장 평가의 독립 불량 부품');
+    expect(shown).toContain('30개 이상 5개 25개');
   });
 
   it('재지 않은 값을 0으로 쓰지 않고, 채울 수 없는 조건을 남은 수로 쓰지 않는다', () => {

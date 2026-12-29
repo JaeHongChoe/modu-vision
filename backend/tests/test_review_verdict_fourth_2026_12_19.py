@@ -156,11 +156,14 @@ def test_rv4_3_an_unstated_confirmation_of_a_line_pass_does_not_answer_pass_over
     run = upload(api, base, ["part.png"])  # png(dot=0): the same pixels as the line photo
     summary = terminal(api, run)
     must(decide(api, run, summary, 1, "NG", 0).status_code == 200)
-    # Another person confirms the line pass. No photo was kept, nobody states that the part was checked, and no
-    # second person is asked: the route accepts it because the stored record still says pass.
+    # Another person confirms the line pass. No photo was kept. Without the statement that the part was checked it is
+    # refused, since the pass is held now (R15), and with it no second person is asked.
     with monkeypatch.context() as acting:
         acting.setattr(inspection, "actor", lambda request: "bob")
         confirmed = api.put(base + "/line-decisions/line-pass/confirmation", json=dict(revision=0, verdict="OK"))
+        assert (confirmed.status_code, confirmed.json().get("code")) == (422, "part_check_required"), confirmed.text
+        confirmed = api.put(base + "/line-decisions/line-pass/confirmation", json=dict(
+            revision=0, verdict="OK", partChecked=True, note="부품을 직접 확인했습니다."))
     must(confirmed.status_code == 200, confirmed.text)
     key = api.post(base + "/inference-keys", json={"name": "검사 라인"}).json()["key"]
     sent_by_the_only_line(project)

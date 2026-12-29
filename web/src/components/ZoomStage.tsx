@@ -18,6 +18,7 @@ import '../styles/zoom.css';
 import * as Z from '../domain/zoom';
 import * as V from '../domain/stageView';
 import { MoveCount } from '../domain/moveCount';
+import { keyName } from '../domain/reviewKeys';
 import {
   blockOf,
   cachedBlock,
@@ -154,14 +155,6 @@ const SLIDER_KEYS = new Set([
   ...['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'],
   ...['Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'],
 ]);
-
-/** 글자 키. 한글 입력 상태에서는 글자 대신 키의 자리로 안다. */
-const letterOf = (e: KeyboardEvent) =>
-  /^[a-z]$/i.test(e.key)
-    ? e.key.toLowerCase()
-    : /^[ㄱ-ㅎㅏ-ㅣ]$|^Process$/.test(e.key)
-      ? e.code.replace(/^Key/, '').toLowerCase()
-      : '';
 
 const pixelRatio = () => window.devicePixelRatio || 1;
 /** 장치 픽셀 비. 브라우저 확대가 바뀌면 창 크기도 바뀐 것으로 알린다. */
@@ -693,7 +686,7 @@ export function ZoomStage({
         if (!e.repeat) setSpace(true);
         return;
       } else {
-        const letter = letters && !e.shiftKey ? letterOf(e) : '';
+        const letter = letters && !e.shiftKey ? keyName(e) : '';
         const want = neededRef.current;
         // 누르고 있으면 보지 않은 부분을 지나치므로 반복 입력은 받지 않는다
         if (letter === 'n') {

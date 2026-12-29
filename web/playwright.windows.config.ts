@@ -48,6 +48,8 @@ const measured = (name: string, channel: string): PlaywrightTestProject[] =>
 
 export default defineConfig({
   testDir: 'e2e-windows',
+  // 팀 시험이 요청을 가로채는 동안 Linux와 같은 공통 준비를 쓴다.
+  tsconfig: './tsconfig.browser-specs.json',
   timeout: 300_000,
   workers: 1,
   use: { baseURL: process.env.MV_TEAM_URL, locale: 'ko-KR' },

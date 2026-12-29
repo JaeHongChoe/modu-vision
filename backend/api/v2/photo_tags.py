@@ -209,6 +209,8 @@ class PhotoFilter(OrganizeModel):
     checker: Optional[str] = Field(default=None, max_length=200)
     assignee: Optional[str] = Field(default=None, max_length=200)
     unassigned: bool = False
+    # A model: its defective test photos that are no independent evidence (``evidence_units``).
+    leftOut: Optional[str] = Field(default=None, max_length=128)
 
 
 WHOLE_PHOTO = ("classification", "anomaly")
@@ -268,6 +270,11 @@ def where(db, f: PhotoFilter, task: Optional[str] = None) -> list[tuple[str, tup
             clauses.append(("EXISTS (SELECT 1 FROM photo_assign w WHERE w.id=p.id AND w.person=?)", (f.assignee,)))
         if f.unassigned:
             clauses.append(("NOT EXISTS (SELECT 1 FROM photo_assign w WHERE w.id=p.id)", ()))
+    if f.leftOut:
+        from . import evidence_units
+        job = db.execute("SELECT body FROM jobs WHERE id=?", (f.leftOut,)).fetchone()
+        ids = evidence_units.left_out(photo_pages.metadata(db)[0], json.loads(job[0])) if job else []
+        clauses.append(("p.id IN (SELECT value FROM json_each(?))", (json.dumps(ids),)))
     if f.q and f.q.strip():
         name = store.search_text(f.q.strip().casefold())
         column = "p.filename" if name.isascii() else "search_nfc(p.filename)"

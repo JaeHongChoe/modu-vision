@@ -81,6 +81,8 @@ def as_text(db, directory):
     db.text_factory = read
     db.create_function("is_text", 1, lambda raw: raw is None or not read(raw).startswith(NO_TEXT), deterministic=True)
     history_entries.register(db)
+    from . import waiting_records
+    waiting_records.register(db)
 
 
 def no_text(directory):

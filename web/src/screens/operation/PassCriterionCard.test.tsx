@@ -1,6 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { OverviewPassCriterion as PassCriterion } from '../../api/generated';
+import { MemoryRouter } from 'react-router-dom';
+import { testDefectsMissing } from '../../api/fake/routingForecast';
+import { LeftOutPhotos } from '../../components/LeftOutPhotos';
 import { SavedCriterion } from './PassCriterionCard';
 
 const view = (
@@ -134,6 +137,37 @@ describe('운영 현황의 저장 평가', () => {
     expect(held).toContain(notice);
     expect(held).not.toContain('저장 평가 기준 충족');
     expect(held).not.toContain('대조할 수 없습니다.');
+  });
+  it('같은 부품을 한 번씩 센 수가 모자라면 사진이 많아도 충족으로 보이지 않는다', () => {
+    const facts = { split: 'test' as const, defects: 40, missed: 0, missedLocations: 0 };
+    const notice = testDefectsMissing(40, 5);
+    const held = view({
+      facts: { ...facts, units: 5 },
+      certification: { met: false, cohort: 'test', reason: 'too_few', notice },
+    });
+    expect(held).toContain(
+      '독립 시험 불량은 40장이며 같은 부품을 한 번씩 세면 5건입니다. 최소 30건이 필요합니다.',
+    );
+    expect(held).not.toContain('저장 평가 기준 충족');
+    expect(held).not.toContain('대조할 수 없습니다.');
+    for (const units of [5, 41])
+      expect(view({ rule: 'stored_evaluation', facts: { ...facts, units } })).toContain(
+        '대조할 수 없습니다.',
+      );
+    expect(view({ rule: 'stored_evaluation', facts: { ...facts, units: 30 } })).toContain(
+      '저장 평가 기준 충족',
+    );
+  });
+  it('세지 않은 시험 사진은 사진 목록으로 연다', () => {
+    const link = (count: number | null) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <LeftOutPhotos projectId="p" modelId="job_1" count={count} />
+        </MemoryRouter>,
+      );
+    expect(link(null)).toBe('');
+    expect(link(2)).toContain('href="/p/p/data?left-out=job_1"');
+    expect(link(2)).toContain('세지 않은 시험 사진 2장 보기');
   });
   it('이름표를 고친 뒤 다시 평가한 모델은 근거로 쓰지 않는 까닭을 적는다', () => {
     const notice =

@@ -8,7 +8,7 @@ import sqlite3
 import pytest
 
 from backend import restore_notices, team_restore, upgrade_changes, upgrade_return
-from backend.api.v2 import decision_records, evaluation_orientation as orientation, ledger_mark, live_copies, record_recovery, store
+from backend.api.v2 import decision_records, evaluation_orientation as orientation, ledger_mark, live_copies, record_recovery, store, watch
 from backend.engine.segmentation_runtime import assessment
 from backend.tests import test_crosscheck_verdict as stand
 from backend.tests import test_evaluation_orientation_2026_12_22 as earlier
@@ -402,6 +402,28 @@ def test_the_next_skip_number_lies_above_the_highest_of_its_own_inspection(tmp_p
             db.execute("insert into mes.decisions(id,at,body) values(?,?,?)", (record_recovery.skip_key(run, number), "x", "{}"))
         assert record_recovery.free_skip(db, "run", 7) == 1_770_000_000_001
         assert record_recovery.free_skip(db, "run", 8) == 8
+
+
+def test_a_photo_skipped_after_a_restore_gets_the_highest_number_and_the_true_count(tmp_path):
+    """The inspection file came back older than the record, which knows three skipped photos: the numbers go on above the
+    highest (as text the one with 12 digits is), and the count is theirs."""
+    first, root = 1_770_000_000_000, tmp_path / "run"
+    with decision_records.connection(tmp_path) as db:
+        db.execute("create table snapshots(pid integer primary key, digest text, receivedAt real)")
+        watch._ensure_frames(db)
+        watch._ensure_publications(db)
+        db.execute("insert into snapshots values(1,'same',1)")
+        db.execute("insert into mes.restored_runs values('run',?)", (first,))
+
+        def record(number, *_):
+            db.execute("insert into mes.decisions(id,at,body) values(?,?,?)", (record_recovery.skip_key("run", number), "x", "{}"))
+
+        for number in (900_000_000_000, first, first + 1):
+            record(number)
+        for ahead in (2, 3):
+            assert watch._frame(root, db, "again.png", "same", 1.0, 2.0, record)
+            assert db.execute("select max(id) from watch_skips").fetchone() == (first + ahead,)
+            assert watch.duplicate_frames(db)["skipped"] == ahead + 2
 
 
 # ---------------------------------------------------------------- the databases that a return would change
