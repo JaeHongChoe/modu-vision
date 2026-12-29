@@ -45,7 +45,9 @@ export function DecisionsPanel() {
         <RetryNotice message={L.keys.failed} onRetry={() => void query.refetch()} />
       )}
       {missing && <p role="alert">{L.keys.missing}</p>}
-      {query.isSuccess && !missing && projects.length === 0 && <p className="muted">{L.decisions.noProjects}</p>}
+      {query.isSuccess && !missing && projects.length === 0 && (
+        <p className="muted">{L.decisions.noProjects}</p>
+      )}
       {projects.length > 0 && (
         <ProjectPicker
           label={L.decisions.projectPick}
@@ -68,8 +70,17 @@ const leaving = { control: '', top: 0 };
 export function DecisionRecords({ projectId }: { projectId: string }) {
   const day = useOperationDay(projectId);
   if (day.isError)
-    return <RetryNotice message={day.error instanceof ApiError && ['forbidden', 'not_found', 'http-403', 'http-404'].includes(day.error.code)
-        ? L.decisions.projectUnavailable : L.decisions.dayFailed} onRetry={() => void day.refetch()} />;
+    return (
+      <RetryNotice
+        message={
+          day.error instanceof ApiError &&
+          ['forbidden', 'not_found', 'http-403', 'http-404'].includes(day.error.code)
+            ? L.decisions.projectUnavailable
+            : L.decisions.dayFailed
+        }
+        onRetry={() => void day.refetch()}
+      />
+    );
   if (!day.data) return <LoadingBlock />;
   const { timeZone, legacy } = day.data;
   return (

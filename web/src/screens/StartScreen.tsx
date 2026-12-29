@@ -251,7 +251,9 @@ export function StartScreen() {
       {projects.isPending && !firstPage && (
         <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
           <div className="home-head">
-            <h2 id="home-resume" tabIndex={-1}>{H.resume.title}</h2>
+            <h2 id="home-resume" tabIndex={-1}>
+              {H.resume.title}
+            </h2>
           </div>
           <p className="muted small" role="status">
             {common.loading}
@@ -669,8 +671,10 @@ function ResumeBlock({
     if (focus.removed && everything.some((p) => p.id === focus.removed)) return;
     const rows = [...recent.current.querySelectorAll<HTMLElement>('.recent-row')];
     const row = rows.find((r) => r.dataset.project === focus.id);
-    const target = row?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ??
-      row?.querySelector<HTMLElement>('.recent-open') ?? document.getElementById('home-project-search') ??
+    const target =
+      row?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ??
+      row?.querySelector<HTMLElement>('.recent-open') ??
+      document.getElementById('home-project-search') ??
       document.getElementById('home-resume');
     target?.focus();
     setFocus(undefined);
@@ -693,7 +697,9 @@ function ResumeBlock({
     return (
       <section className="home-block" aria-labelledby="home-resume" aria-busy="true">
         <div className="home-head">
-          <h2 id="home-resume" tabIndex={-1}>{H.resume.title}</h2>
+          <h2 id="home-resume" tabIndex={-1}>
+            {H.resume.title}
+          </h2>
         </div>
         <p className="muted small" role="status">
           {H.resume.loading}
@@ -738,7 +744,9 @@ function ResumeBlock({
   return (
     <section className="home-block" aria-labelledby="home-resume" aria-busy={pending}>
       <div className="home-head row between">
-        <h2 id="home-resume" tabIndex={-1}>{H.resume.title}</h2>
+        <h2 id="home-resume" tabIndex={-1}>
+          {H.resume.title}
+        </h2>
         {(everything.length > RECENT_SHOWN || query !== '') && (
           <div className="row home-find">
             {searching && shown.length > 0 && (
@@ -800,7 +808,14 @@ function ResumeBlock({
                   <Button size="sm" type="submit" disabled={rename.isPending}>
                     {M.save}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => { setFocus({ id: r.id }); setRenaming(null); }}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setFocus({ id: r.id });
+                      setRenaming(null);
+                    }}
+                  >
                     {common.cancel}
                   </Button>
                 </form>

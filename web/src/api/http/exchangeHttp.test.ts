@@ -141,10 +141,12 @@ describe('이름표 가져오기: 올려 둔 자료로 적용', () => {
     const s = server();
     const api = createHttpApi({ fetch: s.fetchImpl }).site;
     if (!api) throw new Error('site');
-    const source = { kind: 'folder' as const, folder: 'labels' };
+    const source = { kind: 'folder' as const, folder: 'labels', folderMark: 'input' };
     await api.previewLabels('p1', source, options);
     await api.importLabels('p1', source, options, 'tok1', () => undefined);
-    expect(s.calls.filter((c) => c.url.endsWith('/label-imports/folder'))).toHaveLength(2);
+    const reads = s.calls.filter((c) => c.url.endsWith('/label-imports/folder'));
+    expect(reads).toHaveLength(2);
+    for (const read of reads) expect(read.body).toMatchObject({ folderMark: 'input' });
     expect(s.calls.some((c) => c.url.endsWith('/label-imports/apply'))).toBe(false);
   });
 });

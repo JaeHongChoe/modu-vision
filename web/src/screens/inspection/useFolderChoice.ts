@@ -28,7 +28,11 @@ export function folderChoice(
  * offerOwn: 연 검사의 입력 폴더에 딸린 복사 폴더를 미리 고른다. 이름은 다른 폴더에 다시 쓸 수 있으므로 서버가
  * 등록 번호로 찾은 답(ownOutput)만 쓴다. 시작 화면에서는 고를 것이 없다.
  */
-export function useFolderChoice(options: readonly string[], offerOwn = true, marks?: Record<string, string>) {
+export function useFolderChoice(
+  options: readonly string[],
+  offerOwn = true,
+  marks?: Record<string, string>,
+) {
   const { projectId, runId } = useContext(InspectionPlace);
   // 검사 화면은 검사를 읽은 뒤에 폴더 목록을 그리고, 검사의 입력 폴더는 바뀌지 않는다. 그래서 다시 요청하지 않는다.
   const run = useQueryClient().getQueryData<InspectionRun>(

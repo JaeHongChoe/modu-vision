@@ -42,7 +42,8 @@ export function useInputFolder(
   onChanged: (message: string) => void,
 ) {
   const asked = useFolderPhotos(projectId, chosen, own(folders?.inputMarks, chosen));
-  const changed = asked.error instanceof ApiError && asked.error.code === 'folder_changed' ? asked.error : null;
+  const changed =
+    asked.error instanceof ApiError && asked.error.code === 'folder_changed' ? asked.error : null;
   useEffect(() => {
     if (changed) onChanged(changed.message);
   }, [changed, onChanged]);

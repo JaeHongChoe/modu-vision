@@ -1134,7 +1134,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     onChange={(e) => setImageSize(e.target.value)}
                   >
                     {M.imageSizeOptions.map((o) => (
-                      <option key={o} value={o}>{o}</option>
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1147,7 +1149,9 @@ function GenericTrainScreen({ onDataReady }: TrainProps) {
                     onChange={(e) => setDevice(e.target.value)}
                   >
                     {M.deviceOptions.map((o) => (
-                      <option key={o} value={o}>{o}</option>
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
                     ))}
                   </select>
                 </div>

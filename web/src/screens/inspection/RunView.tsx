@@ -1298,7 +1298,12 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
   const folders = useInspectionFolders(project.id);
   const copy = useCopyInspection(project.id, run.id);
   const outputs = folders.data?.output ?? [];
-  const { chosen: target, mark, select: setDest, missing } = useFolderChoice(outputs, true, folders.data?.outputMarks);
+  const {
+    chosen: target,
+    mark,
+    select: setDest,
+    missing,
+  } = useFolderChoice(outputs, true, folders.data?.outputMarks);
   const active = isOpenRun(run);
   const blocked = run.needsReviewCount ?? 0;
   const copyError = copy.error instanceof ApiError ? copy.error : null;
@@ -1368,14 +1373,19 @@ function CopyResult({ project, run }: { project: Project; run: InspectionRun }) 
               folders.isError ||
               copyError?.code === 'not_found'
             }
-            onClick={() => copy.mutate({ folder: target, mark }, {
-              onError: (error) => {
-                if (error instanceof ApiError && error.code === 'folder_changed') {
-                  setDest('');
-                  void folders.refetch();
-                }
-              },
-            })}
+            onClick={() =>
+              copy.mutate(
+                { folder: target, mark },
+                {
+                  onError: (error) => {
+                    if (error instanceof ApiError && error.code === 'folder_changed') {
+                      setDest('');
+                      void folders.refetch();
+                    }
+                  },
+                },
+              )
+            }
           >
             {copy.isPending ? M.copying : M.copyAction}
           </Button>

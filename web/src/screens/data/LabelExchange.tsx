@@ -119,6 +119,7 @@ function Exchange({
   const limits = useMemo(() => labelUploadLimits(files), [files]);
   const [folder, setFolder] = useState('');
   const [folderMark, setFolderMark] = useState<string>();
+  const [folderError, setFolderError] = useState('');
   const [rows, setRows] = useState<MappingRows>({});
   const [report, setReport] = useState<{
     preview: LabelPreview;
@@ -212,6 +213,7 @@ function Exchange({
     }
     clearPreview();
     setFiles(picked);
+    setFolderError('');
     setFolder(serverFolder);
     setFolderMark(own(folders.data?.inputMarks, serverFolder));
     setEmptyFolder(empty);
@@ -219,11 +221,8 @@ function Exchange({
 
   const onError = (error: unknown) => {
     if (error instanceof ApiError && error.code === 'folder_changed') {
-      setFolder('');
-      setFolderMark(undefined);
-      setReport(null);
-      setRows({});
-      baseline.current = null;
+      chooseSource([]);
+      setFolderError(error.message);
       void folders.refetch();
     }
   };
@@ -452,6 +451,7 @@ function Exchange({
               {byFolder && format === 'folders' && inputFolders.length > 0 && (
                 <p className="small muted">{O.folderHint}</p>
               )}
+              {folderError && <p role="alert">{folderError}</p>}
               {emptyFolder && <p role="alert">{upload.emptyFolder}</p>}
               {files.length > 0 && (
                 <div className="small row">

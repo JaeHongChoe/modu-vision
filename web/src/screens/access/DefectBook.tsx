@@ -192,7 +192,11 @@ function ClassCard({
   const done = (next: DefectBookView) => cache.setQueryData(bookKey(projectId), next);
   const save = useMutation({
     mutationFn: () =>
-      api.editClass(projectId, entry.cls, { definition, criteria, expectedVersion: compared ?? base }),
+      api.editClass(projectId, entry.cls, {
+        definition,
+        criteria,
+        expectedVersion: compared ?? base,
+      }),
     onSuccess: (next) => {
       done(next);
       if (cache.getQueryData(draftKey) === draft) write(null);
@@ -293,7 +297,9 @@ function ClassCard({
           {(book.version !== (compared ?? base) ||
             (save.error as { code?: string } | null)?.code === 'defect_book_changed') && (
             <div className="db-current" role="status">
-              <p className="small">{book.version !== (compared ?? base) ? M.changedWhileEditing : M.savedNow}</p>
+              <p className="small">
+                {book.version !== (compared ?? base) ? M.changedWhileEditing : M.savedNow}
+              </p>
               <dl className="db-text">
                 <dt>{M.definition}</dt>
                 <dd>{entry.definition || M.noDefinition}</dd>
@@ -313,7 +319,9 @@ function ClassCard({
             <Button type="submit" variant="primary" disabled={save.isPending}>
               {M.save}
             </Button>
-            <Button disabled={save.isPending} onClick={() => write(null)}>{M.cancel}</Button>
+            <Button disabled={save.isPending} onClick={() => write(null)}>
+              {M.cancel}
+            </Button>
           </div>
         </form>
       ) : (

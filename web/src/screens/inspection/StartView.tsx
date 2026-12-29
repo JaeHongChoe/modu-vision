@@ -83,7 +83,12 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
   const choices = folders.data?.input ?? [];
   const kind: SourceKind = picked ?? 'upload';
   const admin = useCanAdminister();
-  const { chosen, mark, select: setFolder, missing: removed } = useFolderChoice(choices, false, folders.data?.inputMarks);
+  const {
+    chosen,
+    mark,
+    select: setFolder,
+    missing: removed,
+  } = useFolderChoice(choices, false, folders.data?.inputMarks);
   const [countError, setCountError] = useState('');
   const changed = () => {
     setFolder('');
@@ -93,7 +98,13 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
     setCountError(message);
     changed();
   };
-  const source = useInputFolder(project.id, folders.data, kind === 'folder' ? chosen : '', false, countChanged);
+  const source = useInputFolder(
+    project.id,
+    folders.data,
+    kind === 'folder' ? chosen : '',
+    false,
+    countChanged,
+  );
   const listingStorage = recordWarning(listing.error);
   // 모델이 없으면 시작 단계도 없으므로 조회 실패는 기록 아래에 표시한다.
   const storage = hasModel ? (recordWarning(runs.error) ?? listingStorage) : null;
@@ -119,12 +130,15 @@ export function StartView({ project, onBack }: { project: Project; onBack: () =>
 
   const begin = () => {
     if (!canStart) return;
-    start.mutate(kind === 'folder' ? { kind, folder: chosen, folderMark: mark } : { kind: 'upload', files }, {
-      onError: (error) => {
-        if (error instanceof ApiError && error.code === 'folder_changed') changed();
+    start.mutate(
+      kind === 'folder' ? { kind, folder: chosen, folderMark: mark } : { kind: 'upload', files },
+      {
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === 'folder_changed') changed();
+        },
+        onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
       },
-      onSuccess: (run) => navigate(`/p/${project.id}/operate/inspect/${run.id}`),
-    });
+    );
   };
 
   const clear = () => {

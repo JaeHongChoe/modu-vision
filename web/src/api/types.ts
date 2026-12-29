@@ -1406,7 +1406,12 @@ export interface Api {
   /** 결과 CSV의 내용. 서버가 거절하면 이유를 담은 ApiError */
   downloadInspectionCsv(projectId: string, runId: string): Promise<DownloadedFile>;
   /** 완료·중지된 검사를 판정별 폴더로 복사한다. */
-  copyInspection(projectId: string, runId: string, folder: string, folderMark?: string): Promise<InspectionCopy>;
+  copyInspection(
+    projectId: string,
+    runId: string,
+    folder: string,
+    folderMark?: string,
+  ): Promise<InspectionCopy>;
 
   /** 학습이 끝난 모델의 독립 실행 ONNX 패키지(zip)를 서버에서 만들어 받는다. */
   buildModelPackage(

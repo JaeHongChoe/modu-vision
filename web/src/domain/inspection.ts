@@ -726,7 +726,12 @@ export function sortingCounts(run: InspectionRun): [string, number][] {
   return Object.entries(run.counts)
     .map(([name, amount]): [string, number] => [
       name,
-      amount - (name === 'NG' ? (run.closedFailureCount ?? 0) : name === 'REVIEW' ? (run.handledCount ?? 0) : 0),
+      amount -
+        (name === 'NG'
+          ? (run.closedFailureCount ?? 0)
+          : name === 'REVIEW'
+            ? (run.handledCount ?? 0)
+            : 0),
     ])
     .filter(([, amount]) => amount > 0);
 }

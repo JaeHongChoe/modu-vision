@@ -103,7 +103,12 @@ describe('운영 현황', () => {
   });
 
   it('일부를 읽지 못한 라인 불합격은 결정 번호로 찾습니다', () => {
-    const html = render({ active: 'm1', inspected: 1, unreadable: ['line-7'], unreadableLines: ['line-7'] });
+    const html = render({
+      active: 'm1',
+      inspected: 1,
+      unreadable: ['line-7'],
+      unreadableLines: ['line-7'],
+    });
     expect(html).toContain('불합격 판정은 불합격으로 셌습니다');
     expect(html).toContain('href="/p/p1/operate/records?field=decision&amp;q=line-7"');
     expect(html).not.toContain('inspect/line');

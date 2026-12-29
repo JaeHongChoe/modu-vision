@@ -1579,9 +1579,13 @@ function TodayFigures({
                   {c.unreadableFailed?.includes(id) && <strong>{M.today.keptReject} </strong>}
                   <Link
                     className="link"
-                    to={line
-                      ? operatePath(projectId, 'records') + '?field=decision&q=' + encodeURIComponent(id)
-                      : operatePath(projectId, `inspect/${encodeURIComponent(run)}`)}
+                    to={
+                      line
+                        ? operatePath(projectId, 'records') +
+                          '?field=decision&q=' +
+                          encodeURIComponent(id)
+                        : operatePath(projectId, `inspect/${encodeURIComponent(run)}`)
+                    }
                   >
                     {line ? M.today.records : M.passCopy.link}
                   </Link>

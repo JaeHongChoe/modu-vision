@@ -15,7 +15,9 @@ export function useProjectPick() {
   }, [requested, first, params, setParams]);
   const projectId = projects.find((p) => p.id === requested)?.id ?? '';
   return {
-    query, projects, projectId,
+    query,
+    projects,
+    projectId,
     missing: query.isSuccess && requested !== null && !projectId,
     setProjectId: (id: string) => {
       if (id) setParams(withProject(params, id), { replace: true });

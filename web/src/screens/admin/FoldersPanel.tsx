@@ -252,7 +252,11 @@ export function FoldersPanel() {
     );
     rowFocus.current = null;
     if (!receipt || checked?.matches)
-      reveal(row?.querySelector<HTMLButtonElement>('[data-rename]') ?? search.current ?? registration.current);
+      reveal(
+        row?.querySelector<HTMLButtonElement>('[data-rename]') ??
+          search.current ??
+          registration.current,
+      );
   }, [edit, locked, receipt, checked]);
   const readProblem =
     list.error instanceof ApiError && list.error.code === 'folder_list_changed'

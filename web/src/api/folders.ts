@@ -6,7 +6,11 @@ export type { InspectionInput, InspectionInputPhotos };
 
 /** 서버 폴더 하나에 지금 있는 사진 수. 서버 계약: GET /projects/{id}/inspection-folders/photos?folder= */
 export interface FolderApi {
-  countFolderPhotos(projectId: string, folder: string, mark?: string): Promise<InspectionInputPhotos>;
+  countFolderPhotos(
+    projectId: string,
+    folder: string,
+    mark?: string,
+  ): Promise<InspectionInputPhotos>;
 }
 
 /**

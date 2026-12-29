@@ -201,7 +201,8 @@ export function sameInspectionChoice(expected: InspectionChoice, current: Inspec
 }
 
 export type InspectionSource =
-  { kind: 'folder'; folder: string; folderMark?: string | undefined } | { kind: 'upload'; files: File[] };
+  | { kind: 'folder'; folder: string; folderMark?: string | undefined }
+  | { kind: 'upload'; files: File[] };
 
 /** 패치 모델이 찾은 검사 후보 (원본 사진 픽셀 좌표). 후보 안에 정상 배경이 들어갈 수 있다. */
 export interface PatchCandidate {

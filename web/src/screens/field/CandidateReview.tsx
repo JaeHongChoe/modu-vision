@@ -145,7 +145,9 @@ function Proposal({
             >
               <option value="">{M.pick}</option>
               {labels.map((n) => (
-                <option key={n} value={n}>{n}</option>
+                <option key={n} value={n}>
+                  {n}
+                </option>
               ))}
             </select>
           </div>

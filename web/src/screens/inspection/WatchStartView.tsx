@@ -73,7 +73,12 @@ export function WatchStartView({ project }: { project: Project }) {
   const forbidden = gateForbids(gate);
   const inputs = folders.data?.input ?? [];
   const outputs = folders.data?.output ?? [];
-  const { chosen, mark, select: setFolder, missing: missingInput } = useFolderChoice(inputs, false, folders.data?.inputMarks);
+  const {
+    chosen,
+    mark,
+    select: setFolder,
+    missing: missingInput,
+  } = useFolderChoice(inputs, false, folders.data?.inputMarks);
   const {
     chosen: sorted,
     mark: copyMark,
@@ -204,7 +209,7 @@ export function WatchStartView({ project }: { project: Project }) {
                 <span className="step-no">1</span> {L.watch.stepFolder}
               </h2>
               {countError && <p role="alert">{countError}</p>}
-                  {folders.isLoading && <LoadingBlock />}
+              {folders.isLoading && <LoadingBlock />}
               {folders.isError && (
                 <ErrorBlock
                   message={recordWarning(folders.error) ?? I.loadFailed}
@@ -233,7 +238,11 @@ export function WatchStartView({ project }: { project: Project }) {
                     id="watch-folder"
                     className="select"
                     value={chosen}
-                    onChange={(e) => { setCountError(''); start.reset(); setFolder(e.target.value); }}
+                    onChange={(e) => {
+                      setCountError('');
+                      start.reset();
+                      setFolder(e.target.value);
+                    }}
                   >
                     {!chosen && (
                       <option disabled value="">
@@ -415,11 +424,9 @@ export function WatchStartView({ project }: { project: Project }) {
               {folders.isSuccess && missingOutput && (
                 <div className="row small" role="alert">
                   <span className="form-error">{I.outputRemoved(missingOutput)}</span>
-                  {!outputs.length && (
-                    <Button size="sm" onClick={() => setCopyTo('')}>
-                      {I.outputReset}
-                    </Button>
-                  )}
+                  <Button size="sm" onClick={() => setCopyTo('')}>
+                    {I.outputReset}
+                  </Button>
                 </div>
               )}
               {usable && (

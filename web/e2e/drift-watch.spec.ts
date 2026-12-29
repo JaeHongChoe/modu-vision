@@ -60,6 +60,10 @@ test('자동 합격 보류: 담당자가 확인한 내용을 적어 해제하고
   await expect(c.getByRole('group', { name: '다음 할 일' })).toContainText('다시 학습하고');
   await c.getByRole('button', { name: '확인하고 보류 해제…' }).click();
   const form = c.getByRole('form', { name: '변화 감지의 자동 합격 보류 해제' });
+  await form.getByRole('button', { name: '취소' }).click();
+  const trigger = c.getByRole('button', { name: '확인하고 보류 해제…' });
+  await expect(trigger).toBeFocused();
+  await trigger.click();
   await expect(form).toContainText('다른 이유의 자동 합격 보류는 그대로 남습니다.');
   const confirm = form.getByRole('button', { name: '보류 해제' });
   await expect(confirm).toBeDisabled();
@@ -67,7 +71,7 @@ test('자동 합격 보류: 담당자가 확인한 내용을 적어 해제하고
   await confirm.click();
   await expect(c.locator('.drift-watch-state')).toContainText('판단 전');
   await expect(c).toContainText('판단에 필요한 사진 100장 중 37장을 받았습니다.');
-  await expect(c.getByRole('status').filter({ hasText: '보류를 해제했습니다' })).toBeVisible();
+  await expect(c.getByRole('status').filter({ hasText: '보류를 해제했습니다' })).toBeFocused();
   await c.getByText('자세히').click();
   await expect(c).toContainText('admin 계정이 해제: 조명을 교체하고 같은 조건으로 다시 촬영함');
 });
