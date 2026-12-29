@@ -1,7 +1,77 @@
 import { describe, expect, it } from 'vitest';
 import { progress } from '../messages.progress';
 import { trainingState } from '../messages.trainingState';
-import { automaticFraction, automaticStage, paceLine, paceText, remainingText } from './progress';
+import {
+  automaticFraction,
+  automaticStage,
+  candidateTime,
+  paceLine,
+  paceText,
+  remainingText,
+  roundFraction,
+  searchTime,
+  trainingTime,
+} from './progress';
+
+describe('학습 회차와 최종 검증을 구분한 시간 표시', () => {
+  const progressRow = {
+    state: 'running',
+    stage: 'training',
+    epoch: 4,
+    epochs: 5,
+    step: 1,
+    steps: 7,
+    device: null,
+    elapsedSeconds: 41,
+    timeEstimate: { basis: 'pace' as const, remainingSeconds: 6 },
+  };
+
+  it('마지막 회차에도 처리한 묶음까지만 진행하고 두 줄에 같은 시간을 반복하지 않는다', () => {
+    expect(roundFraction(progressRow)).toBeCloseTo(29 / 35);
+    expect(roundFraction({ ...progressRow, epoch: 0 })).toBeCloseTo(1 / 35);
+    expect(roundFraction({ ...progressRow, epoch: 5, step: 0 })).toBe(1);
+    expect(candidateTime(progressRow, progressRow.timeEstimate)).toBe('이번 회차 1 / 7묶음 처리');
+    expect(candidateTime(progressRow)).toBe(
+      '이번 회차 1 / 7묶음 처리 · 1분 미만 남음 (지금까지의 진행 속도 기준) · 최종 검증·저장 시간 제외',
+    );
+    expect(candidateTime({ ...progressRow, step: 0, timeEstimate: null })).toBe('');
+  });
+
+  it('진행 기록이 늦거나 예측을 넘기면 무엇을 기다리는지 설명한다', () => {
+    const calculating = { basis: 'estimating' as const, remainingSeconds: null };
+    expect(trainingTime(calculating, 10)).toBe('남은 시간 계산 중');
+    expect(trainingTime(calculating, 79, 'preparing')).toBe(
+      '남은 시간 미정 · 첫 학습 기록을 기다립니다.',
+    );
+    expect(trainingTime(calculating, 79)).toBe(
+      '남은 시간 미정 · 회차별 진행 기록이 더 필요합니다.',
+    );
+    expect(trainingTime({ basis: 'pace', seconds: 0 }, 90)).toBe(
+      '예상 시간 경과 · 다음 진행 기록을 기다립니다.',
+    );
+    expect(trainingTime({ basis: 'history', seconds: 180 }, 100)).toBe(
+      '약 3분 남음 (같은 조건의 지난 학습 기준)',
+    );
+    expect(trainingTime({ basis: 'finishing' }, 150)).toBe('모델 검증·저장 중 · 남은 시간 미정');
+    expect(trainingTime({ basis: 'done' }, 200)).toBe('');
+  });
+
+  it('아직 시작하지 않은 후보와 마지막 검증에 현재 후보의 남은 시간을 적용하지 않는다', () => {
+    const now = { options: {}, jobId: 'first', state: 'training' as const, progress: progressRow };
+    const queued = { options: {}, jobId: null, state: 'queued' as const };
+    const job = {
+      elapsedSeconds: 70,
+      timeEstimate: { basis: 'estimating' as const },
+      candidates: [now, queued],
+    };
+    expect(searchTime(job)).toBe(
+      '전체 남은 시간 미정 · 다음 후보의 소요 시간을 아직 알 수 없습니다.',
+    );
+    expect(
+      searchTime({ ...job, candidates: [{ ...now, progress: { ...progressRow, state: 'done' } }] }),
+    ).toBe('후보 검증 결과 확인 중 · 남은 시간 미정');
+  });
+});
 
 describe('남은 시간 문장', () => {
   it('근거가 없으면 숫자를 만들지 않고 계산 중이라고 말한다', () => {

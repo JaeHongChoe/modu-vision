@@ -40,8 +40,8 @@ export function coverageLines(value: MailAttempt['coverage']): string[] {
 }
 
 export const mail = {
-  title: '메일 알림',
-  lead: '자동 불합격 중지, 검사 입력 중지, 예약 백업 실패·기한 초과, 저장 공간 부족, 운영 모델 지정 해제, 현장 판정 변화 감지를 메일로 보냅니다. 판정 결과는 메일로 보내지 않습니다.',
+  title: '통보(메일)',
+  lead: '자동 불합격 중지, 검사 입력 중지, 카메라 멈춤 의심, 예약 백업 실패·기한 초과, 저장 공간 부족, 운영 모델 지정 해제, 현장 판정 변화 감지를 메일로 보냅니다. 판정 결과는 메일로 보내지 않습니다.',
   serverTitle: '메일 중계 서버',
   serverNote: '메일 중계 서버는 설치 관리자가 서비스 환경에서 정합니다.',
   serverMissing:
@@ -66,8 +66,8 @@ export const mail = {
   recipientsPlaceholder: '예: 품질팀 공용 주소',
   save: '받을 주소 저장',
   saving: '저장하는 중…',
-  off: '메일 알림 끄기',
-  confirmOff: '메일 알림을 끄시겠습니까?',
+  off: '메일 통보 끄기',
+  confirmOff: '메일 통보를 끄시겠습니까?',
   confirmChange: '보내지 못한 알림을 새 주소로 보내시겠습니까?',
   confirmRecipients: (name: string, n: number, failed: number, recipients: string[]) =>
     `프로젝트 ‘${name}’의 전송 대기 ${count(n)}, 운영 알림 전송 실패 ${count(failed)}입니다. 대기 중이거나 전에 실패한 운영 알림은 새 주소로 전송될 수 있습니다. 같은 전송 번호로 이미 수락한 주소는 제외합니다. 이전 주소로 보낸 시험 메일은 다시 보내지 않습니다. 받을 주소 · ${recipients.join(', ')}`,
@@ -77,20 +77,20 @@ export const mail = {
   stale: '받을 주소가 바뀌었습니다. 현재 주소를 불러와 확인하십시오. 입력 중인 내용은 사라집니다.',
   reload: '현재 주소 불러오기',
   saved: (n: number) => `받을 주소 ${num(n)}개를 저장했습니다.`,
-  savedOff: '메일 알림을 껐습니다.',
+  savedOff: '메일 통보를 껐습니다.',
   invalid: (value: string) => `메일 주소 형식이 아닙니다: ${value}`,
   tooMany: '받을 주소는 20개까지 입력할 수 있습니다.',
   failed: '저장하지 못했습니다.',
   statusTitle: '메일 전송 상태',
   statusLoading: '메일 전송 상태를 읽는 중입니다.',
   statusFailed: '메일 전송 상태를 읽지 못했습니다.',
-  stateLabel: '메일 알림 설정',
+  stateLabel: '메일 통보 설정',
   stateOn: '켜짐',
   stateOff: '꺼짐',
   unavailable: '켜짐 · 전송 불가',
   relayRequired: '중계 서버 설정을 복구한 뒤 받을 주소를 확인하고 시험 메일을 보내십시오.',
   retained:
-    '저장된 받을 주소는 그대로입니다. 메일 알림을 끄면 저장된 주소와 전송 대기열을 지웁니다.',
+    '저장된 받을 주소는 그대로입니다. 메일 통보를 끄면 저장된 주소와 전송 대기열을 지웁니다.',
   addressDraft: '입력한 주소는 아직 저장되지 않았습니다.',
   savedAddresses: (n: number) => `저장된 받을 주소 ${num(n)}개 보기`,
   changedBy: (who: string, when: string) => `${who} · ${when}`,
@@ -121,12 +121,24 @@ export const mail = {
   attemptLabel: (id: number, n: number) => `#${id} · ${n}번째 시도`,
   types: {
     input_stopped: '검사 입력 중지',
+    frozen_camera: '카메라 멈춤 의심',
     backup_failed: '예약 백업 실패',
     backup_overdue: '백업 기한 초과',
     low_disk_space: '저장 공간 부족',
+    daily_rejections: '오늘 검사 불합격 비율 높음',
+    inspection_on_cpu: '검사 판정 장치 변경',
+    certificate_ending: '서버 인증서 만료',
     designation_removed: '운영 모델 지정 해제',
+    model_files_changed: '운영 모델 파일 변경',
     drift_alert: '현장 판정 변화 감지',
+    drift_watch: '사진 변화 감지',
     reject_suspended: '자동 불합격 중지',
+    pass_copy_missing: '거둔 합격의 사본 없음',
+    line_pass_withdrawn: '라인 합격의 근거 판정 변경',
+    passes_changed: '여러 기록의 합격 변경',
+    copies_confirm: '검사 사본 정리 확인 필요',
+    copies_not_written: '검사 사본 저장 대기',
+    backups_unreadable: '최근 백업을 읽을 수 없음',
     test: '시험 메일',
   } as Record<string, string>,
   coverage: (value: MailAttempt['coverage']) => coverageLines(value).join(' · '),
@@ -153,6 +165,10 @@ export const mail = {
       recipients_refused: '중계 서버가 이번에 보낸 주소를 모두 거절했습니다',
       rejected: '중계 서버가 메일을 거절했습니다',
       not_configured: '메일 중계 서버가 설정되지 않았습니다',
+      recipients_unreadable:
+        '저장된 받을 주소를 읽을 수 없습니다. 메일 알림에서 주소를 다시 저장하십시오',
+      notice_unreadable:
+        '저장된 메일을 읽을 수 없어 대기열에서 뺐습니다. 운영 현황에서 확인하십시오',
       route_changed: '받을 주소가 바뀌어 시험 메일을 보내지 않았습니다. 현재 주소를 확인하십시오',
     };
     return `실패: ${reason[error ?? ''] ?? '보내지 못했습니다'}${code}`;
@@ -211,6 +227,8 @@ export const sso = {
     sso_unconfigured: '사내 계정 로그인이 설정되지 않았습니다.',
     sso_failed: '사내 계정의 신원을 확인하지 못했습니다. 다시 시도하거나 관리자에게 문의하십시오.',
   } as Record<string, string>,
+  linkElsewhere: (address: string) =>
+    `이 주소에서는 사내 계정을 연결할 수 없습니다. ${address} 주소로 로그인한 뒤 연결하십시오.`,
   checkResult: '사내 계정 로그인 또는 연결 결과를 확인하지 못했습니다.',
   linked: '사내 계정을 연결했습니다. 다음부터 사내 계정으로 로그인할 수 있습니다.',
   dismiss: '닫기',
