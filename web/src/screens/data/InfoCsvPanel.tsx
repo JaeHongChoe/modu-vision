@@ -34,7 +34,8 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
         onError: (e) => {
           if (request !== generation.current) return;
           setPreview(null);
-          if (apply && e instanceof ApiError && e.code === 'csv_preview_changed') return run(false, e.message);
+          if (apply && e instanceof ApiError && e.code === 'csv_preview_changed')
+            return run(false, e.message);
           setError(e instanceof ApiError ? e.message : M.csv.failed);
         },
       },
@@ -85,7 +86,8 @@ export function InfoCsvPanel({ projectId, onDone }: { projectId: string; onDone:
       {preview && (
         <div className="organize-group" role="status">
           <p>
-            <b>{M.csv.summary(preview.rows, preview.matched)}</b>{' '}{M.csv.photos(preview.matchedPhotos)}
+            <b>{M.csv.summary(preview.rows, preview.matched)}</b>{' '}
+            {M.csv.photos(preview.matchedPhotos)}
           </p>
           <p className="small muted">
             {M.csv.columnsFound(preview.columns.map((c) => M.csv.columnName[c] ?? c))}

@@ -93,7 +93,15 @@ export function useAnomalyGroup(projectId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useSaveMutation({
-    mutationFn: ({ photoId, groupKey, expectedGroupKey }: { photoId: string; groupKey: string | null; expectedGroupKey: string | null }) => {
+    mutationFn: ({
+      photoId,
+      groupKey,
+      expectedGroupKey,
+    }: {
+      photoId: string;
+      groupKey: string | null;
+      expectedGroupKey: string | null;
+    }) => {
       if (!api.setAnomalyGroup) throw new ApiError('not-available', common.soon);
       return api.setAnomalyGroup(projectId, photoId, groupKey, expectedGroupKey);
     },

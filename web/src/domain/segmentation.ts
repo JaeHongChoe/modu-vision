@@ -249,7 +249,7 @@ export function countedAt(facts: SegmentationResults, threshold: number): Segmen
   const split = photos.some((p) => p.split === 'test') ? 'test' : 'val';
   const shown = photos.filter((p) => p.split === split);
   const total = (cls: string, key: 'found' | 'missed') =>
-    shown.reduce((n, p) => n + (own(p.perClass,cls)?.[key] ?? 0), 0);
+    shown.reduce((n, p) => n + (own(p.perClass, cls)?.[key] ?? 0), 0);
   return {
     ...facts,
     threshold,

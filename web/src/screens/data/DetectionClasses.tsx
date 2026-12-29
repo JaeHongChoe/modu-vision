@@ -77,7 +77,11 @@ export function DetectionClasses({
               disabled={busy}
             />
           </label>
-          <Button type="submit" size="sm" disabled={busy || !name.trim() || Boolean(reserved) || labelTooLong(name)}>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={busy || !name.trim() || Boolean(reserved) || labelTooLong(name)}
+          >
             {M.saveClass}
           </Button>
           <Button

@@ -1263,7 +1263,12 @@ export interface Api {
    */
   alignedCrop(projectId: string, input: JudgeInput): Promise<AlignedCrop>;
 
-  setAnomalyGroup?(projectId: string, photoId: string, groupKey: string | null, expectedGroupKey: string | null): Promise<Dataset>;
+  setAnomalyGroup?(
+    projectId: string,
+    photoId: string,
+    groupKey: string | null,
+    expectedGroupKey: string | null,
+  ): Promise<Dataset>;
   setAnomalyThreshold?(
     projectId: string,
     threshold: number | null,

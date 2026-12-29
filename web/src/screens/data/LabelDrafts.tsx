@@ -82,7 +82,6 @@ function writeAuto(p: string, on: boolean) {
   }
 }
 
-
 /** 사진 한 장의 초안과 그 위의 동작: 채택·제외, 비슷한 곳 찾기, 박스를 영역으로, 확인한 사진으로 만든 초안 */
 export function useLabelDrafts(host: DraftHost) {
   const api = useApi().drafts;

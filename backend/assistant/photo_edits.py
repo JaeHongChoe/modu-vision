@@ -116,9 +116,8 @@ def checked_labels(history, name, photo_id, body):
     invalid = "사진과 변경할 이름표를 다시 확인하십시오."
     if not isinstance(body, dict):
         raise HTTPException(422, invalid)
-    if name == "patch_photo" and "groupKey" in body and set(body) <= {"groupKey", "revision"}:
-        # Only the anomaly route accepts a revision alongside a standalone grouping edit.
-        if set(body) == {"groupKey"}:
+    if name == "patch_photo" and "groupKey" in body and set(body) <= {"groupKey", "expectedGroupKey", "revision"}:
+        if "revision" not in body:
             return body
     # Only an explicit null clears a label. Adding a revision to an empty patch must never clear it.
     elif "label" not in body:

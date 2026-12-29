@@ -459,9 +459,10 @@ def paired(path, images, *, voc_name=None):
     if len(matches) > 1:
         raise ValueError("ambiguous image")
     by_file = matches[0] if matches else None
-    if not by_file and isinstance(images, Images):
-        by_file = images.unique("by_stem", lambda p: p.stem.casefold(), stem.name.casefold())
     named = match_image(path, voc_name, images) if voc_name else None
+    # An unresolved inner name must not attach this XML to a remote folder by stem alone.
+    if not by_file and (not voc_name or named) and isinstance(images, Images):
+        by_file = images.unique("by_stem", lambda p: p.stem.casefold(), stem.name.casefold())
     if by_file and named and by_file != named:
         raise name_conflict(path, f"파일 이름은 ‘{by_file}’, XML 내용은 ‘{named}’ 사진을 가리킵니다.")
     return by_file or named

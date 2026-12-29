@@ -296,7 +296,7 @@ function Exchange({
   const p = applied ? undefined : report?.preview;
   // 같게 보이는 철자 중 미리보기 때 매핑하지 않은 것. 사람이 정하기 전에는 가져오지 않는다 (서버도 거절한다).
   const lookalikes = Object.entries(p?.classCollisions ?? {}).filter(
-    ([s, e]) => s !== e && !(Object.hasOwn(report?.options.mapping ?? {},s)),
+    ([s, e]) => s !== e && !Object.hasOwn(report?.options.mapping ?? {}, s),
   );
   const unknownNames = p?.newLabels ?? [];
   const faulty = (p?.faultyTotal ?? 0) > 0 && !report?.options.leaveOutFaulty;
@@ -616,8 +616,8 @@ function Exchange({
                         <th scope="row">{visibleSpelling(name)}</th>
                         <td>
                           {M.mapCount(
-                            own(baseline.current?.sourceLabelsPerClass,name) ??
-                              own(baseline.current?.labelsPerClass,name) ??
+                            own(baseline.current?.sourceLabelsPerClass, name) ??
+                              own(baseline.current?.labelsPerClass, name) ??
                               0,
                           )}
                         </td>
@@ -709,7 +709,7 @@ function Exchange({
               )}
               {!mappingChanged &&
                 Object.entries(p.classCollisions)
-                  .filter(([s, e]) => s === e || Object.hasOwn(report?.options.mapping ?? {},s))
+                  .filter(([s, e]) => s === e || Object.hasOwn(report?.options.mapping ?? {}, s))
                   .map(([s, e]) => (
                     <p key={s} className="small">
                       {M.collision(s === e ? e : visibleSpelling(s), e)}

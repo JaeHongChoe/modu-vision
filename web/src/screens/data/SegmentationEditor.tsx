@@ -107,7 +107,7 @@ const hasAreas = (mask: MaskInfo | undefined): boolean =>
     : Boolean(mask?.classes.length);
 
 const paintedKinds = (mask: MaskInfo): string[] =>
-  mask.classes.filter((c) => !mask.defectPixels || (own(mask.defectPixels,c) ?? 0) > 0);
+  mask.classes.filter((c) => !mask.defectPixels || (own(mask.defectPixels, c) ?? 0) > 0);
 
 /** 영역 분할: 사진 목록 + 큰 사진 위에서 결함 영역 칠하기 (마우스·터치·키보드). */
 export function SegmentationEditor({
@@ -248,7 +248,11 @@ export function SegmentationEditor({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target;
-      if (e.defaultPrevented || editorKeysBlocked(t) || (t instanceof Element && t.closest('.maskedit')))
+      if (
+        e.defaultPrevented ||
+        editorKeysBlocked(t) ||
+        (t instanceof Element && t.closest('.maskedit'))
+      )
         return;
       pageKey.current(e);
     };
@@ -525,7 +529,9 @@ export function SegmentationEditor({
     }
   };
 
-  const done = dataset.more ? readiness.reviewed : dataset.photos.filter(p => reviewed(p.id)).length;
+  const done = dataset.more
+    ? readiness.reviewed
+    : dataset.photos.filter((p) => reviewed(p.id)).length;
   const warnings = readiness.warnings.map(({ cls, count }) => ({
     id: cls,
     title: cls,
@@ -868,7 +874,8 @@ export function SegmentationEditor({
                         type="button"
                         className="chip class-chip"
                         aria-pressed={activeClass === c}
-                        aria-label={M.classKey(i + 1, c)} title={c}
+                        aria-label={M.classKey(i + 1, c)}
+                        title={c}
                         disabled={locked}
                         onClick={() => setPickedClass(c)}
                       >
@@ -1015,7 +1022,7 @@ export function SegmentationEditor({
                   ? trySynthesis
                     ? SY.onlyGood
                     : SY.needClass
-                  : (readiness.reason ?? M.ready(done))}
+                  : (readiness.reason ?? M.ready(readiness.reviewed))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}

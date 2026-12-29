@@ -214,7 +214,8 @@ export function segmentationReading(facts: SegmentationResults, holdReason?: str
   const cohort = (split: 'val' | 'test') => {
     const photos = facts.photos.filter((p) => p.split === split);
     const defects = photos.filter((p) => p.defective);
-    const perClass: Record<string, { found: number; missed: number; false: number }> = Object.create(null);
+    const perClass: Record<string, { found: number; missed: number; false: number }> =
+      Object.create(null);
     for (const photo of photos)
       for (const [cls, c] of Object.entries(photo.perClass)) {
         const sum = (perClass[cls] ??= { found: 0, missed: 0, false: 0 });

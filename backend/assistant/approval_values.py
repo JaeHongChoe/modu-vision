@@ -65,7 +65,7 @@ _PRECONDITIONS = {
     "drift_thresholds": {"body.revision"},
     "review_action": {"body.expectedClaim"},
     "delete_photos": {"body.duplicateChecks"},
-    "patch_photo": {"body.revision"},
+    "patch_photo": {"body.revision", "body.expectedGroupKey"},
     "bulk_move": {"body.revisions"},
     "put_annotation": {"body.revision"},
     "anomaly_auto_ok": {"body.expectedRegionRevision"},

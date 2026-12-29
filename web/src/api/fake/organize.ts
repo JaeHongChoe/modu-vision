@@ -459,7 +459,7 @@ export function createFakeOrganize(
         byName.set(k, [...(byName.get(k) ?? []), c.photo.id]);
       }
       const problems: PhotoInfoCsvResult['problems'] = [];
-      const selected = new Map<string,Set<string>>();
+      const selected = new Map<string, Set<string>>();
       const planned: { id: string; cells: string[] }[] = [];
       let rows = 0;
       lines.slice(1).forEach((line, i) => {
@@ -478,21 +478,24 @@ export function createFakeOrganize(
           return;
         }
         const id = ids[0]!;
-        const combined = new Set(selected.get(id) ?? tagsOf(s,id).map(fold));
+        const combined = new Set(selected.get(id) ?? tagsOf(s, id).map(fold));
         if (columns.tags !== undefined) {
           for (const tag of (cells[columns.tags] ?? '').split(/[;|]/))
             if (tag.trim()) combined.add(cleanTag(tag)[1]);
         }
         if (combined.size > 50) {
-          problems.push({line:i+2,name,reason:'too_many_tags'});
+          problems.push({ line: i + 2, name, reason: 'too_many_tags' });
           return;
         }
-        selected.set(id,combined);
+        selected.set(id, combined);
         planned.push({ id, cells });
       });
-      const token = JSON.stringify([projectId,columns,planned]);
+      const token = JSON.stringify([projectId, columns, planned]);
       if (apply && previewToken !== token)
-        throw new ApiError('csv_preview_changed','적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.');
+        throw new ApiError(
+          'csv_preview_changed',
+          '적용할 사진이나 값이 바뀌었습니다. 새 미리보기를 확인하십시오.',
+        );
       if (apply)
         for (const { id, cells } of planned) {
           const cell = (k: string) =>
@@ -514,7 +517,9 @@ export function createFakeOrganize(
       return {
         applied: apply,
         rows,
-        matched: planned.length, matchedPhotos:selected.size, previewToken:token,
+        matched: planned.length,
+        matchedPhotos: selected.size,
+        previewToken: token,
         columns: Object.keys(columns).sort((a, b) => (columns[a] ?? 0) - (columns[b] ?? 0)),
         problems: problems.slice(0, 50),
         problemCount: problems.length,

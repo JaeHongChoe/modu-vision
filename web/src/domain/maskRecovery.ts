@@ -44,11 +44,13 @@ export function recoveryWriter(): string {
 }
 
 export async function newestCopy(store: RecoveryStore, base: string) {
-  const copies = await Promise.all((await store.keys(base)).map(async key => {
-    const copy = await store.get(key);
-    return copy && { ...copy, key, base };
-  }));
-  return copies.filter(copy => copy !== null).sort((a,b) => b.at - a.at)[0] ?? null;
+  const copies = await Promise.all(
+    (await store.keys(base)).map(async (key) => {
+      const copy = await store.get(key);
+      return copy && { ...copy, key, base };
+    }),
+  );
+  return copies.filter((copy) => copy !== null).sort((a, b) => b.at - a.at)[0] ?? null;
 }
 
 const DB = 'mv-mask-recovery';
@@ -88,7 +90,9 @@ export async function recoveryPhotos(project: string, owner?: string): Promise<S
     const keys = await run('readonly', (s) =>
       s.getAllKeys(IDBKeyRange.bound(prefix, prefix + '\uffff')),
     );
-    return new Set(keys.flatMap((k) => (typeof k === 'string' ? [k.slice(prefix.length).split('/')[0]!] : [])));
+    return new Set(
+      keys.flatMap((k) => (typeof k === 'string' ? [k.slice(prefix.length).split('/')[0]!] : [])),
+    );
   } catch {
     return new Set();
   }
@@ -125,8 +129,12 @@ export const browserRecovery: RecoveryStore = {
   },
   async keys(base) {
     try {
-      const keys = await run('readonly', s => s.getAllKeys(IDBKeyRange.bound(base, base + '/\uffff')));
-      return keys.filter((k): k is string => typeof k === 'string' && (k === base || k.startsWith(base + '/')));
+      const keys = await run('readonly', (s) =>
+        s.getAllKeys(IDBKeyRange.bound(base, base + '/\uffff')),
+      );
+      return keys.filter(
+        (k): k is string => typeof k === 'string' && (k === base || k.startsWith(base + '/')),
+      );
     } catch {
       return [];
     }
@@ -138,9 +146,13 @@ export const browserRecovery: RecoveryStore = {
         const req = s.get(key);
         req.onsuccess = () => {
           // A writer in another tab may have added strokes since this offer.
-          if (!expected || (req.result?.at === expected.at &&
+          if (
+            !expected ||
+            (req.result?.at === expected.at &&
               req.result.revision === expected.revision &&
-              JSON.stringify(req.result.strokes) === JSON.stringify(expected.strokes))) s.delete(key);
+              JSON.stringify(req.result.strokes) === JSON.stringify(expected.strokes))
+          )
+            s.delete(key);
         };
         return req;
       });
@@ -158,7 +170,7 @@ export function memoryRecovery(): RecoveryStore & { data: Map<string, MaskRecove
     data,
     get: async (k) => data.get(k) ?? null,
     put: async (k, v) => void data.set(k, v),
-    keys: async base => [...data.keys()].filter(k => k === base || k.startsWith(base + '/')),
+    keys: async (base) => [...data.keys()].filter((k) => k === base || k.startsWith(base + '/')),
     delete: async (k, expected) => {
       if (!expected || data.get(k)?.at === expected.at) data.delete(k);
     },

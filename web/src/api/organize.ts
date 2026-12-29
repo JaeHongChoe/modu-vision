@@ -82,7 +82,12 @@ export interface OrganizeApi {
   summary(projectId: string, selection: PhotoSelection): Promise<PhotoSelectionSummary>;
   applyInfo(projectId: string, change: PhotoInfoChange): Promise<PhotoInfoChanged>;
   /** apply가 거짓이면 미리 보기만 한다. */
-  importInfoCsv(projectId: string, file: File, apply: boolean, previewToken?: string): Promise<PhotoInfoCsvResult>;
+  importInfoCsv(
+    projectId: string,
+    file: File,
+    apply: boolean,
+    previewToken?: string,
+  ): Promise<PhotoInfoCsvResult>;
   listSnapshots(projectId: string): Promise<DataSnapshot[]>;
   /** 지금 사진과의 차이(diff)를 함께 준다 */
   snapshot(projectId: string, snapshotId: string): Promise<DataSnapshot>;

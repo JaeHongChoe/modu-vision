@@ -57,12 +57,13 @@ export const siteErrors: Record<string, SiteError> = {
   preview_changed:
     '사진, 이름표 또는 프로젝트가 미리보기 뒤에 바뀌었습니다. 미리보기를 다시 실행하십시오.',
   invalid_labels: (_server, details) =>
-    details?.reason === 'name_conflict' ? _server :
-    details?.reason === 'unsupported_format'
-      ? exchange.unsupportedLabel
-      : details?.reason === 'file_too_large'
-        ? `사진과 이름표 파일은 각각 50 MiB까지 가져올 수 있습니다.${typeof details.relativePath === 'string' ? ` 한도를 넘는 파일은 ‘${details.relativePath}’입니다.` : ''}`
-        : `이름표의 형식 또는 사진 크기를 확인하십시오.${typeof details?.relativePath === 'string' ? ` 문제가 있는 파일: ${details.relativePath}` : ''}`,
+    details?.reason === 'name_conflict'
+      ? _server
+      : details?.reason === 'unsupported_format'
+        ? exchange.unsupportedLabel
+        : details?.reason === 'file_too_large'
+          ? `사진과 이름표 파일은 각각 50 MiB까지 가져올 수 있습니다.${typeof details.relativePath === 'string' ? ` 한도를 넘는 파일은 ‘${details.relativePath}’입니다.` : ''}`
+          : `이름표의 형식 또는 사진 크기를 확인하십시오.${typeof details?.relativePath === 'string' ? ` 문제가 있는 파일: ${details.relativePath}` : ''}`,
   multiple_image_labels:
     '분류 사진 한 장에는 이름표가 하나만 있어야 합니다. 이름을 하나로 합치거나 건너뛰십시오.',
   invalid_mask_class: '마스크에 사용할 불량 종류가 너무 많습니다.',

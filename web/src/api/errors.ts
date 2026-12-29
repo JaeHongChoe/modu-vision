@@ -53,7 +53,7 @@ export function friendlyMessage(
   details?: Record<string, unknown>,
 ): string {
   if (code === 'forbidden') return formal(serverMessage);
-  const known = own(M.byCode,code) ?? own(siteErrors,code);
+  const known = own(M.byCode, code) ?? own(siteErrors, code);
   if (typeof known === 'string') return known;
   if (typeof known === 'function') return known(serverMessage, details);
   return formal(serverMessage);
@@ -70,11 +70,11 @@ export function readinessReason(
   reason: string | null,
 ): string | null {
   if (reason === null) return null;
-  const known = code ? own(M.readiness,code) : undefined;
+  const known = code ? own(M.readiness, code) : undefined;
   return known ?? formal(reason);
 }
 
 /** 서버가 code 없이 보내는 안내 문장 중 화면 용어와 다른 것. code가 있으면 code로 고른다. */
 export function serverNotice(text: string, code?: string | null): string {
-  return (code ? own(M.warningCodes,code) : undefined) ?? own(M.notices,text) ?? formal(text);
+  return (code ? own(M.warningCodes, code) : undefined) ?? own(M.notices, text) ?? formal(text);
 }

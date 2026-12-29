@@ -264,8 +264,9 @@ def test_assistant_reports_storage_pressure_without_calling_the_save_again(sessi
     assert "저장 공간" in view["events"][-1]["text"]
 
 
+@pytest.mark.parametrize("guarded", [False, True])
 @pytest.mark.parametrize("task", ["anomaly", "classification"])
-def test_changing_only_a_group_key_preserves_labels(session, installed_optional_task_engines, task):  # noqa: F811
+def test_changing_only_a_group_key_preserves_labels(session, installed_optional_task_engines, task, guarded):  # noqa: F811
     _, client = session
     project = client.post(API, json={"name": "묶음", "task": task}).json()["id"]
     client.post(f"{API}/{project}/imports", files=[("files", ("sample.png", png()))]).raise_for_status()
@@ -274,6 +275,8 @@ def test_changing_only_a_group_key_preserves_labels(session, installed_optional_
     photo_url = f"{API}/{project}/photos/{pid}"
     client.patch(photo_url, json={"label": label, "revision": 0}).raise_for_status()
     body = {"groupKey": "묶음"}
+    if guarded:
+        body["expectedGroupKey"] = None
     if task == "anomaly":
         body["revision"] = 1
     rid, _ = start_journey(session, "사진의 부품 키를 바꾸십시오.", [

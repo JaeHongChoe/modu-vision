@@ -80,7 +80,6 @@ const proposalMarks = (rows: Proposal[]) =>
     ? JSON.stringify(rows.map(({ cls, x, y, w, h, rotated }) => [cls, x, y, w, h, rotated]))
     : '';
 
-
 /**
  * 사진 한 장의 사전 박스 검수: 제안 고르기, 채택·수정 후 채택·제외·사진 확인, 키보드, 활성 시간.
  * 서버가 409(오래됨)로 거절하면 최신 상태를 다시 읽고 이유를 알린다.

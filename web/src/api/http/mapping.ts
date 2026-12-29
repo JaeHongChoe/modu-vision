@@ -308,7 +308,7 @@ export function datasetFromServer(
     id: labelId(name),
     name,
     photoIds,
-    count: Math.max(own(counts.labels,name) ?? 0, photoIds.length),
+    count: Math.max(own(counts.labels, name) ?? 0, photoIds.length),
   }));
   return {
     kind: 'classification',

@@ -3,7 +3,9 @@ import { useAccount } from '../TeamSession';
 import type { MaskStroke } from '../../api/segmentation';
 import {
   browserRecovery,
-  recoveryKey, newestCopy, recoveryWriter,
+  recoveryKey,
+  newestCopy,
+  recoveryWriter,
   type MaskRecovery,
   type RecoveryStore,
 } from '../../domain/maskRecovery';
@@ -67,20 +69,26 @@ export function useMaskRecovery({
   }, [base, store, pass]);
 
   const pendingOffer = offer !== null && offer.base === base;
-  const write = useCallback(async (written: string, snapshot: MaskRecovery) => {
-    const copy = restored.current;
-    await store.put(written, snapshot);
-    if (copy && (await store.get(written))?.at === snapshot.at) {
-      await store.delete(copy.key, copy);
-    }
-  }, [store]);
-  const remove = useCallback(async (written: string) => {
-    const copy = restored.current;
-    restored.current = null;
-    await store.delete(written);
-    if (copy) await store.delete(copy.key, copy);
-    if (copy) recheck(n => n + 1);
-  }, [store]);
+  const write = useCallback(
+    async (written: string, snapshot: MaskRecovery) => {
+      const copy = restored.current;
+      await store.put(written, snapshot);
+      if (copy && (await store.get(written))?.at === snapshot.at) {
+        await store.delete(copy.key, copy);
+      }
+    },
+    [store],
+  );
+  const remove = useCallback(
+    async (written: string) => {
+      const copy = restored.current;
+      restored.current = null;
+      await store.delete(written);
+      if (copy) await store.delete(copy.key, copy);
+      if (copy) recheck((n) => n + 1);
+    },
+    [store],
+  );
   const scheduled = useRef<ReturnType<typeof setTimeout> | undefined>();
   const previous = useRef({ key, count: 0 });
   useEffect(() => {
@@ -106,7 +114,7 @@ export function useMaskRecovery({
     try {
       // 완료 표시 직후 새로 고쳐도 같은 획이 다시 나오지 않도록 트랜잭션을 기다린다.
       await store.delete(offer.key, offer);
-      recheck(n => n + 1);
+      recheck((n) => n + 1);
       if (await store.get(offer.key)) return false;
       return true;
     } finally {

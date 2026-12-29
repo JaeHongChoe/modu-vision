@@ -865,7 +865,8 @@ export function ClassificationBoard({
     if (!name || labelTooLong(name)) return;
     addLabel.mutate(name, {
       onSuccess: (result) => {
-        const stored = result.kind === 'classification' && result.labels.find(l => l.name === name);
+        const stored =
+          result.kind === 'classification' && result.labels.find((l) => l.name === name);
         if (!stored) return toast(M.labelCreateFailed);
         setNewLabel(false);
         setLabelName('');
@@ -952,6 +953,7 @@ export function ClassificationBoard({
       return {
         key: l.id,
         label: LB.moveTo(l.name),
+        brief: LB.moveTo(shortLabel(l.name, labelNames)),
         shortcut,
         disabled: same || !free,
         onAction: (by: PressedBy) => pressLabel(p, l, by),
@@ -1049,7 +1051,10 @@ export function ClassificationBoard({
           onChange={(e) => setLabelName(e.target.value)}
         />
         {labelTooLong(labelName) && <span role="alert">{labelLimit}</span>}
-        <Button type="submit" disabled={addLabel.isPending || !labelName.trim() || labelTooLong(labelName)}>
+        <Button
+          type="submit"
+          disabled={addLabel.isPending || !labelName.trim() || labelTooLong(labelName)}
+        >
           {M.add}
         </Button>
         <Button variant="ghost" onClick={() => setNewLabel(false)}>
@@ -1198,8 +1203,9 @@ export function ClassificationBoard({
           </span>
           {bins.map((b) =>
             b.key === UNLABELED && b.total === 0 ? null : (
-              <a key={b.key} href={`#bin-${b.key}`} className="summary-item">
-                {b.label?.name ?? M.unlabeled} <b>{b.total.toLocaleString('ko-KR')}</b>
+              <a key={b.key} href={`#bin-${b.key}`} className="summary-item" title={b.label?.name}>
+                {b.label ? shortLabel(b.label.name, labelNames) : M.unlabeled}{' '}
+                <b>{b.total.toLocaleString('ko-KR')}</b>
               </a>
             ),
           )}
@@ -1277,7 +1283,11 @@ export function ClassificationBoard({
                         onChange={(e) => setRenaming({ id: key, name: e.target.value })}
                       />
                       {labelTooLong(renaming.name) && <span role="alert">{labelLimit}</span>}
-                      <Button size="sm" type="submit" disabled={renameLabel.isPending || labelTooLong(renaming.name)}>
+                      <Button
+                        size="sm"
+                        type="submit"
+                        disabled={renameLabel.isPending || labelTooLong(renaming.name)}
+                      >
                         {M.save}
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setRenaming(null)}>
@@ -1286,11 +1296,15 @@ export function ClassificationBoard({
                     </form>
                   ) : (
                     <Tag tone={label?.tone ?? (unl || !label ? undefined : toneOf(label.name))}>
-                      {fixedRoles && label
-                        ? label.id === 'good'
-                          ? A.goodRequired
-                          : A.defectOptional
-                        : <span title={name}>{shortLabel(name, labelNames)}</span>}
+                      {fixedRoles && label ? (
+                        label.id === 'good' ? (
+                          A.goodRequired
+                        ) : (
+                          A.defectOptional
+                        )
+                      ) : (
+                        <span title={name}>{shortLabel(name, labelNames)}</span>
+                      )}
                     </Tag>
                   )}
                   <span className="count">
@@ -1453,7 +1467,7 @@ export function ClassificationBoard({
                 <option value="">{legacy ? M.normalLegacy : M.normalNone}</option>
                 {full.labels.map((l) => (
                   <option key={l.id} value={l.name} title={l.name} disabled={ambiguous}>
-                    {shortLabel(l.name,labelNames)}
+                    {shortLabel(l.name, labelNames)}
                   </option>
                 ))}
               </select>
@@ -1610,11 +1624,13 @@ export function ClassificationBoard({
                         <Button
                           key={l.id}
                           size="sm"
-                          className="to" title={l.name} aria-label={M.moveTo(l.name)}
+                          className="to"
+                          title={l.name}
+                          aria-label={M.moveTo(l.name)}
                           disabled={busy || [...selected].every((id) => binOf.get(id) === l.id)}
                           onClick={() => moveTo([...selected], l.id, l)}
                         >
-                          {M.moveTo(shortLabel(l.name,labelNames))}
+                          {M.moveTo(shortLabel(l.name, labelNames))}
                         </Button>
                       ))}
                   </>
@@ -1876,7 +1892,7 @@ export function ClassificationBoard({
             return (
               <span className="vs">
                 <Tag small tone={l?.tone ?? (l ? toneOf(l.name) : undefined)}>
-                  {l ? <span title={l.name}>{shortLabel(l.name,labelNames)}</span> : M.unlabeled}
+                  {l ? <span title={l.name}>{shortLabel(l.name, labelNames)}</span> : M.unlabeled}
                 </Tag>
                 {p.importedLabel && !l && <b className="small">{K.imported(p.importedLabel)}</b>}
                 {setNormal.isPending && (
@@ -1893,7 +1909,7 @@ export function ClassificationBoard({
               <PhotoClaimSlot photoId={p.id} ready={ready} />
               {fixedRoles ? (
                 <form
-                  key={JSON.stringify([p.id,p.groupKey])}
+                  key={JSON.stringify([p.id, p.groupKey])}
                   className="inline-form"
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1901,7 +1917,11 @@ export function ClassificationBoard({
                     const value = new FormData(e.currentTarget).get('groupKey');
                     if (typeof value === 'string')
                       group.mutate(
-                        { photoId: p.id, groupKey: value.trim() || null, expectedGroupKey: p.groupKey ?? null },
+                        {
+                          photoId: p.id,
+                          groupKey: value.trim() || null,
+                          expectedGroupKey: p.groupKey ?? null,
+                        },
                         {
                           onSuccess: () => notifyPhoto(p.id, A.saved),
                           onError: (err) =>

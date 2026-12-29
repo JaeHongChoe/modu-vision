@@ -117,7 +117,6 @@ interface EditorProps {
   fileSlot: HTMLDivElement | null;
 }
 
-
 /**
  * 위치 찾기: 사진 띠 + 큰 사진 위에서 박스 그리기 (마우스·터치·키보드).
  * 편집은 화면 상태에 바로 반영하고 저장은 묶어서 보낸다(useBoxEdits). 키는 모든 사진 편집 화면과 같다(KeyHelp).
@@ -893,7 +892,9 @@ export function DetectionEditor({
   if (!photo) return null;
 
   const server = dataset.readiness;
-  const doneN = dataset.more ? (server?.reviewed ?? reviewedCount(dataset)) : dataset.photos.filter(p => reviewed(p.id)).length;
+  const doneN = dataset.more
+    ? (server?.reviewed ?? reviewedCount(dataset))
+    : dataset.photos.filter((p) => reviewed(p.id)).length;
   const total = totalPhotos(dataset);
   const readiness = dataset.inputIssues
     ? { ready: false, reason: W.format.blocked(dataset.inputIssues.total) }
@@ -924,7 +925,8 @@ export function DetectionEditor({
           type="button"
           className="chip class-chip"
           aria-pressed={cls === c}
-          title={`${c} (${i + 1})`} aria-label={c}
+          title={`${c} (${i + 1})`}
+          aria-label={c}
           disabled={Boolean(locked)}
           onClick={() => pickClass(c)}
         >
@@ -1159,6 +1161,7 @@ export function DetectionEditor({
                             .join(' ')}
                           data-key={`bx-${b.id}`}
                           data-box-id={b.id}
+                          title={b.cls}
                           disabled={editingProposal || !image.ready}
                           data-angle={shown.rotated?.angle}
                           style={{ ...boxCss(shown, pixelSize), ...boxColorStyle(classes, b.cls) }}
@@ -1183,6 +1186,7 @@ export function DetectionEditor({
                           <BoxCaption
                             box={shown}
                             name={b.cls}
+                            brief={shortLabel(b.cls, classes)}
                             selected={selected}
                             stage={stageSize.size}
                             size={pixelSize}
@@ -1464,7 +1468,7 @@ export function DetectionEditor({
                 : S.retryBeforeTrain
               : readiness.ready && training.readyNote
                 ? training.readyNote
-                : (readiness.reason ?? M.ready(doneN))}
+                : (readiness.reason ?? M.ready(server?.reviewed ?? reviewedCount(dataset)))}
           {readiness.ready && training.operate && !training.active && (
             <PhotoEvaluationNote brief projectId={projectId} dataset={dataset} />
           )}

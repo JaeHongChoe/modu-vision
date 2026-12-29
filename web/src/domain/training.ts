@@ -287,12 +287,12 @@ export function weightNames(ds: Dataset | undefined, synthetic?: string | null):
     const active = ds.classes.filter(
       (name) =>
         name !== 'background' &&
-        (name === synthetic || (own(ds.readiness.photosPerClass,name) ?? 0) > 0),
+        (name === synthetic || (own(ds.readiness.photosPerClass, name) ?? 0) > 0),
     );
     return ['background', ...active];
   }
   const totals = ds.readiness?.reviewedBoxesPerClass;
-  if (totals) return ds.classes.filter((name) => (own(totals,name) ?? 0) > 0);
+  if (totals) return ds.classes.filter((name) => (own(totals, name) ?? 0) > 0);
   if (!ds.more) {
     const active = new Set(
       Object.values(ds.annotations).flatMap((a) => (a.reviewed ? a.boxes.map((b) => b.cls) : [])),

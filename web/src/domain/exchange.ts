@@ -213,13 +213,18 @@ export const labelTooLong = (name: string) => Array.from(name.trim()).length > 1
 export const labelLimit = '이름표는 100자까지 입력할 수 있습니다. 이름을 줄이십시오.';
 
 /** 같은 앞뒤가 겹칠 때도 서로 다른 종류를 구분한다. 저장과 접근성 이름은 원문을 쓴다. */
-export function shortLabel(name: string, names: string[]) {
+export function shortLabel(name: string, names: string[], compact = false) {
   const shorten = (value: string) => {
     const chars = Array.from(value);
+    if (compact)
+      return chars.length <= 5
+        ? value
+        : chars.slice(0, 2).join('') + '…' + chars.slice(-2).join('');
     return chars.length <= 14 ? value : chars.slice(0, 8).join('') + '…' + chars.slice(-5).join('');
   };
   const brief = shorten(name);
   if (brief === name) return name;
-  return names.some(other => other !== name && shorten(other) === brief)
-    ? brief + ' (' + (names.indexOf(name) + 1) + ')' : brief;
+  return names.some((other) => other !== name && shorten(other) === brief)
+    ? '(' + (names.indexOf(name) + 1) + ') ' + brief
+    : brief;
 }
