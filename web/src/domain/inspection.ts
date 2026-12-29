@@ -379,9 +379,15 @@ export function reviewReason({
 export const saysHold = (reason: string | null | undefined): boolean =>
   !!reason?.includes(release.automaticPass);
 
-/** 그 문장은 한 화면에 한 번만 온전히 쓴다. 표의 행과 이미 말한 화면에서는 짧은 표시로 바꾼다. */
-export const shortHold = (reason: string): string =>
-  reason.replaceAll(release.automaticPass, `${evidence.flag.held}.`);
+/**
+ * 그 문장은 한 화면에 한 번만 온전히 쓴다. 표의 행과 이미 말한 화면에서는 짧은 표시로 바꾼다.
+ * 남는 사유가 자동 합격을 보류한다고 이미 말하면 짧은 표시도 덧붙이지 않는다.
+ */
+export function shortHold(reason: string): string {
+  if (!saysHold(reason)) return reason;
+  const rest = reason.replaceAll(release.automaticPass, '').trim();
+  return /자동 합격을 보류/.test(rest) ? rest : `${rest} ${evidence.flag.held}.`.trim();
+}
 
 /**
  * 확인 대기 사진에 가장 많은 사유. 두 장 이상 같을 때만 표 위에 한 번 쓰고 행에서는 뺀다.

@@ -879,10 +879,7 @@ main:has(.inspection .review-grid) {
   }
   .review
     .review-side:has(> .review-info)
-    > .review-decide:not(
-      .review-check,
-      :has(> .decide-buttons, > .review-done, > form)
-    )::before {
+    > .review-decide:not(.review-check, :has(> .decide-buttons, > .review-done, > form))::before {
     order: -6;
   }
   .review .review-side:has(> .review-info) > .review-top {

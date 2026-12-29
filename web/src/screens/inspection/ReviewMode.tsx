@@ -1040,7 +1040,11 @@ export function ReviewMode({
         : reviewReason(row);
   /** 사진 위의 보류 안내가 이번 버전의 문장을 이미 말하는 때에는 짧은 표시로 쓴다 */
   const shownReason =
-    modelReason && !sorting && !check && !period?.label && (run.automaticPassHeld ?? isHeld(project))
+    modelReason &&
+    !sorting &&
+    !check &&
+    !period?.label &&
+    (run.automaticPassHeld ?? isHeld(project))
       ? shortHold(modelReason)
       : modelReason;
   /** 합격으로 판정했지만 지금은 재검인 사진: 무엇을 기다리는지가 지금의 이유다 */

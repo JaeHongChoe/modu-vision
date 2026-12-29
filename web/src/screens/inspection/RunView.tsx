@@ -1057,9 +1057,7 @@ function Results({
         {!noted && !saysHold(usual) && pageRows.some((r) => saysHold(reviewReason(r))) && (
           <PassNote />
         )}
-        {usual && (
-          <p className="small">{RS.commonReason(noted ? shortHold(usual) : usual)}</p>
-        )}
+        {usual && <p className="small">{RS.commonReason(noted ? shortHold(usual) : usual)}</p>}
         {shownRows.length > 0 && (
           <div className="table-scroll">
             <table className="data-table run-table">
