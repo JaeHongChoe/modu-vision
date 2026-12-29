@@ -34,7 +34,9 @@ test('N1 세 모델의 비교 결론은 견준 두 모델의 수만 말하고 �
   await expect(boxes).toHaveCount(3);
   for (let i = 0; i < 3; i++) await boxes.nth(i).check();
   const answer = page.waitForResponse((r) => r.url().endsWith('/models/compare'));
-  await page.getByRole('button', { name: '선택한 모델 비교' }).click();
+  const compare = page.getByRole('button', { name: '선택한 모델 비교' });
+  await expect(compare).toBeEnabled();
+  await compare.click();
   // 시험 사진을 비교에 쓰기 전에 묻는 창은 기록에 따라 뜬다.
   const ask = page.getByRole('button', { name: '시험 사진을 사용해 비교' });
   const table = page.locator('.comparison-summary');
@@ -185,6 +187,8 @@ test('N2 멈춘 입력은 검사 목록이 실행 중으로 남아 있어도 받
     } catch {
       /* 멈추기 전에 실패했다 */
     }
+    // 멈춘 입력도 폴더를 쥐고 있다. 중지한 뒤에 등록을 지운다.
+    if (run) await api(run + '/cancel', {});
     await releaseFolder(folder, run);
   }
 });

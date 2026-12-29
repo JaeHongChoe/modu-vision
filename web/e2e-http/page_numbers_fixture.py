@@ -13,9 +13,10 @@ from backend.api.v2 import model_manifests, store, task_availability, training_o
 from backend.main import create_app
 from backend.tests.model_fixture import write_model
 from backend.tests.stored_result_models import DEFECTS, pictures
-from .evaluation_fixture import MODEL, record_files, save_scores
+from .evaluation_fixture import MODEL, PEER, SECOND, record_files, save_scores
 
-COMPARED = ("job_a1a1a1a1", "job_b2b2b2b2", "job_c3c3c3c3")
+# The names that the browser's server accepts without a trained engine (evaluation_fixture.allow_saved_model).
+COMPARED = (MODEL, PEER, SECOND)
 
 
 def new(directory, name, task, variant=None):
