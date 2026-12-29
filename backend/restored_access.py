@@ -149,8 +149,9 @@ def told(access):
         yield f"{listed} · 없음"
     for key in keys or ():
         issued = local_timestamp(key["issuedAt"], seconds=True) or "확인 불가"
-        yield (f"{listed} · {_plain(key['name'] or '이름 없음')} · 프로젝트 {_plain(key['project'])} · "
-               f"발급 {issued} · 키 번호 {_plain(key['id'])}")
+        what = (f"{_plain(key['name'] or '이름 없음')} · 프로젝트 {_plain(key['project'])} · 발급 {issued} · "
+                f"키 번호 {_plain(key['id'])}")
+        yield f"사용할 수 있는 라인 키 · {what}" if opened else f"회수하지 않은 라인 키 · {what}"   # whole: the manual quotes them
     if accounts is None:
         yield "재확인 필요 · 계정 저장소를 읽지 못해 계정과 역할을 나열하지 못했습니다."
     for person in accounts or ():

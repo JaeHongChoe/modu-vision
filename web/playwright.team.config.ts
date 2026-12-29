@@ -15,6 +15,11 @@ export default defineConfig({
     { name: 'team', testIgnore: OPENED_TEAM, grepInvert: new RegExp(OPENED) },
     // 이번 버전이 닫아 두는 라인 연동을 연 시험용 서버 (scripts/team-e2e.sh가 띄운다)
     { name: OPENED_PREFIX, testMatch: OPENED_TEAM, use: opened },
-    { name: OPENED_PREFIX + '-part', testIgnore: OPENED_TEAM, grep: new RegExp(OPENED), use: opened },
+    {
+      name: OPENED_PREFIX + '-part',
+      testIgnore: OPENED_TEAM,
+      grep: new RegExp(OPENED),
+      use: opened,
+    },
   ],
 });

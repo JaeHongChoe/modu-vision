@@ -34,6 +34,11 @@ export default defineConfig({
     { name: 'chromium', testIgnore: OPENED_HTTP, grepInvert: new RegExp(OPENED), use: chrome },
     // 이번 버전이 닫아 두는 기능을 연 시험용 서버 (e2e-http/opened.ts)
     { name: OPENED_PREFIX, testMatch: OPENED_HTTP, use: opened },
-    { name: OPENED_PREFIX + '-part', testIgnore: OPENED_HTTP, grep: new RegExp(OPENED), use: opened },
+    {
+      name: OPENED_PREFIX + '-part',
+      testIgnore: OPENED_HTTP,
+      grep: new RegExp(OPENED),
+      use: opened,
+    },
   ],
 });

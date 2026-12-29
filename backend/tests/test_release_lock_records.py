@@ -1,5 +1,6 @@
-"""T6 of docs/rebuild/design-release-locks-2026-12-23.md: this release opens no data folder that holds line records, or of
-which nobody can say whether it does, and refuses before anything of the folder is changed (section 2)."""
+"""T6 of docs/rebuild/design-release-locks-2026-12-23.md: this release opens no data folder that holds line records or data of
+a newer release, and refuses before anything of the folder is changed (section 2). What nobody can answer refuses an update
+and stops no start."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -112,43 +113,6 @@ def found(root):
 
 # ---------------------------------------------------------------- the rule
 
-COUNTED = {
-    "a decision of the line": decision(source="api"),
-    "a decision without a source": decision(verdict="합격"),
-    "a decision whose source is null": decision(source=None),
-    "a source nobody knows": decision(source="other"),
-    "a source that is no text": decision(source=3),
-    "a request that never ended": row("line_requests", key="k"),
-    "a request with its decision": row("line_requests", key="k", decision_id=LINE),
-    "only a finding": row("line_findings", decision=LINE),
-    "a copy": row("line_copies", id=LINE),
-    "a word about a picture": row("line_words", id=LINE),
-    "a pass by one person": row("line_single_passes", id=LINE),
-    "what an upgrade moved": row("carry_lines", id=1),
-    "held from an earlier version": row("legacy_held", id=LINE, kind="line"),
-    "a review of the line": row("trend_line_reviews", id=LINE, unreadable=0),
-    "a fact of the trend": row("trend_facts", id=LINE),
-    "a revision": row("decision_revisions", id=LINE),
-    "a check in the field": row("field_checks", check_id=LINE),
-    "a damaged record kept aside": row("damaged_decisions", id=LINE),
-    "what a receiver was told": row("notice_told", id=LINE),
-    "an item of a notice of changes": row("notice_change_items", id=LINE),
-    "a record told after a restore": row("restored_records", id=LINE),
-    **{f"a waiting notice in {table}": queued(table, source="api", decisionId=LINE) for table in precheck.NOTICE_TABLES},
-    **{f"a correction in {table}": queued(table, type="line_pass_withdrawn") for table in precheck.NOTICE_TABLES},
-    "a photo of the line": original("uses", id=LINE, digest="d", at=1.0, **{"class": "reject"}),
-    "a photo named by a record": original("named", id=LINE, digest="d"),
-}
-NEWER = {
-    "a newer form": raw("insert or replace into carry_index(id,version,next) values(1,?,0)", carried.VERSION + 1),
-    "a form that is no number": raw("insert or replace into carry_index(id,version,next) values(1,'later',0)"),
-    "a record of the line contract": decision(PHOTO, source="run", recordFormat=1),
-    **{f"rows in {table}": (lambda table: lambda root: (write(root, f"create table {table}(id text)"),
-                                                        write(root, f"insert into {table} values('x')")))(table)
-       for table in precheck.NEWER_TABLES},
-}
-
-
 def without_project_file(root):
     next(root.glob("projects/*/project.json")).unlink()
 
@@ -176,19 +140,73 @@ def damaged_schema(root):
         db.execute("update sqlite_master set sql='create table decisions(' where name='decisions'")
 
 
+def both(*changes):
+    def put(root):
+        for change in changes:
+            change(root)
+    return put
+
+
+LINKS = {
+    "the folder of the projects": lambda root: root / "projects",
+    "a project": lambda root: ledger(root).parents[1],
+    "its store folder": lambda root: ledger(root).parent,
+    "the ledger": ledger,
+}
+BROKEN = {"that is no JSON": "{", "that is a list": "[]", "that is missing": None}
+
+
+def body(identifier, text):
+    return row("decisions", id=identifier, at=AT, body=text)
+
+
+COUNTED = {
+    "a decision of the line": decision(source="api"),
+    "a decision without a source": decision(verdict="합격"),
+    "a decision whose source is null": decision(source=None),
+    "a source nobody knows": decision(source="other"),
+    "a source that is no text": decision(source=3),
+    "a request that never ended": row("line_requests", key="k"),
+    "a request with its decision": row("line_requests", key="k", decision_id=LINE),
+    "only a finding": row("line_findings", decision=LINE),
+    "a copy": row("line_copies", id=LINE),
+    "a word about a picture": row("line_words", id=LINE),
+    "a pass by one person": row("line_single_passes", id=LINE),
+    "what an upgrade moved": row("carry_lines", id=1),
+    "held from an earlier version": row("legacy_held", id=LINE, kind="line"),
+    "a review of the line": row("trend_line_reviews", id=LINE, unreadable=0),
+    "a fact of the trend": row("trend_facts", id=LINE),
+    "a revision": row("decision_revisions", id=LINE),
+    "a check in the field": row("field_checks", check_id=LINE),
+    "a damaged record kept aside": row("damaged_decisions", id=LINE),
+    "what a receiver was told": row("notice_told", id=LINE),
+    "an item of a notice of changes": row("notice_change_items", id=LINE),
+    "a record told after a restore": row("restored_records", id=LINE),
+    **{f"a waiting notice in {table}": queued(table, source="api", decisionId=LINE) for table in precheck.NOTICE_TABLES},
+    **{f"a correction in {table}": queued(table, type="line_pass_withdrawn") for table in precheck.NOTICE_TABLES},
+    **{f"a body {name}, under the number of a line's record": body(LINE, text) for name, text in BROKEN.items()},
+    "no project file": both(without_project_file, decision(source="api")),
+    "a damaged project file": both(decision(source="api"), damaged_project_file),
+    **{f"{name} is a link": both(decision(source="api"), linked(place)) for name, place in LINKS.items()},
+    "beside a body that nobody can place": both(decision(source="api"), body("x", "{")),
+    "a photo of the line": original("uses", id=LINE, digest="d", at=1.0, **{"class": "reject"}),
+    "a photo named by a record": original("named", id=LINE, digest="d"),
+}
+NEWER = {
+    "a newer form": raw("insert or replace into carry_index(id,version,next) values(1,?,0)", carried.VERSION + 1),
+    "a form that is no number": raw("insert or replace into carry_index(id,version,next) values(1,'later',0)"),
+    "a record of the line contract": decision(PHOTO, source="run", recordFormat=1),
+    **{f"rows in {table}": (lambda table: lambda root: (write(root, f"create table {table}(id text)"),
+                                                        write(root, f"insert into {table} values('x')")))(table)
+       for table in precheck.NEWER_TABLES},
+}
+
+
 UNKNOWN = {
     "no database": cut,
     "a damaged schema": damaged_schema,
-    "a body that is no JSON": row("decisions", id=LINE, at=AT, body="{"),
-    "a body that is a list": row("decisions", id=LINE, at=AT, body="[]"),
-    "no body": row("decisions", id=LINE, at=AT, body=None),
-    "a notice that is no JSON": row("outbox", id=1, body="{"),
-    "no project file": without_project_file,
-    "a damaged project file": damaged_project_file,
-    "the folder of the projects is a link": linked(lambda root: root / "projects"),
-    "a project is a link": linked(lambda root: ledger(root).parents[1]),
-    "its store folder is a link": linked(lambda root: ledger(root).parent),
-    "the ledger is a link": linked(ledger),
+    **{f"a body {name}, under a number of neither form": body("x", text) for name, text in BROKEN.items()},
+    "a link that leads nowhere": both(linked(ledger), lambda root: (root.parent / "elsewhere").unlink()),
     "photos of a line without their index": lambda root: (
         (ledger(root).parent / "line-originals").mkdir(), (ledger(root).parent / "line-originals" / "a.png").write_bytes(b"x")),
 }
@@ -196,7 +214,11 @@ OPENS = {
     "every table empty": lambda root: None,
     "a folder inspection": decision(PHOTO, source="run"),
     "a live inspection": decision(PHOTO, source="watch"),
-    "a photo's record that cannot be read": row("decisions", id=PHOTO, at=AT, body="{"),
+    **{f"a body {name}, under the number of a photo": body(PHOTO, text) for name, text in BROKEN.items()},
+    **{f"a damaged notice in {table}": row(table, id=1, body="{") for table in precheck.NOTICE_TABLES},
+    "no project file": without_project_file,
+    "a damaged project file": damaged_project_file,
+    **{f"{name} is a link": both(decision(PHOTO, source="run"), linked(place)) for name, place in LINKS.items()},
     "a photo's facts": lambda root: [row(table, **{column: PHOTO})(root) for table, column in precheck.MIXED_TABLES],
     "a photo held": row("legacy_held", id=PHOTO, kind="run"),
     "a review that could not be read": row("trend_line_reviews", id=PHOTO, unreadable=1),
@@ -226,6 +248,8 @@ def test_a_line_record_is_counted_and_nothing_is_written(data, case):
     COUNTED[case](data)
     before = files(data)
     assert found(data) == [1]
+    with pytest.raises(line_records.CannotOpen, match="라인 기록 1건"):
+        line_records.refuse(data)
     assert files(data) == before
 
 
@@ -233,12 +257,33 @@ def test_a_line_record_is_counted_and_nothing_is_written(data, case):
 def test_a_form_this_release_does_not_know(data, case):
     NEWER[case](data)
     assert found(data) == [precheck.NEWER]
+    with pytest.raises(line_records.CannotOpen, match="더 새로운 버전"):
+        line_records.refuse(data)
 
 
 @pytest.mark.parametrize("case", UNKNOWN)
-def test_what_cannot_be_read_is_not_taken_for_empty(data, case):
+def test_what_nobody_can_answer_refuses_an_update_and_stops_no_start(data, case):
     UNKNOWN[case](data)
+    before = files(data)
     assert found(data) == [precheck.UNKNOWN]
+    done = checked(data)
+    assert done.returncode == 3 and "| part-12345678 | 판정 기록을 읽을 수 없어" in done.stderr
+    line_records.refuse(data)
+    line_records.remember(data / "projects")
+    assert files(data) == before   # and no mark says that it was answered
+
+
+def test_a_table_that_cannot_be_read_hides_no_line_record_of_another(data):
+    decision(source="api")(data)
+    write(data, "drop table line_findings")
+    write(data, "create table line_findings(decision text)")
+    with closing(sqlite3.connect(ledger(data))) as db, db:
+        page, = db.execute("select rootpage from sqlite_master where name='line_findings'").fetchone()
+        size, = db.execute("pragma page_size").fetchone()
+    with ledger(data).open("r+b") as stream:
+        stream.seek((page - 1) * size)
+        stream.write(b"\xff" * size)
+    assert found(data) == [1]
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="this account may read every folder")
@@ -248,6 +293,8 @@ def test_a_folder_that_cannot_be_listed(data, place):
     folder.chmod(0)
     try:
         assert found(data) == [precheck.UNKNOWN]
+        line_records.refuse(data)
+        line_records.remember(data / "projects")
     finally:
         folder.chmod(0o700)
 
@@ -405,7 +452,7 @@ def test_a_connection_that_knows_nothing_of_this_version_takes_the_mark_away(dat
         else:
             db.execute("update decisions set body=? where id=?", (body, f"{LINE}-1"))
     assert not marked(data)
-    assert found(data) != [] or body in ("", "{", None) and way != "a new record"   # the number says that it is a photo's
+    assert found(data) != [] or body in ("", "{", "[1]", None) and way != "a new record"   # the number says that it is a photo's
 
 
 @pytest.mark.parametrize("name", precheck.QUESTION_TRIGGERS)
@@ -469,6 +516,16 @@ def test_a_ledger_that_is_being_written_keeps_no_start_waiting(data, caplog):
         line_records.remember(data / "projects")
         other.execute("rollback")
     assert not marked(data) and "reads every record" in caplog.text
+
+
+def test_behind_a_link_another_file_can_change(data):
+    photos_of(data)
+    linked(ledger)(data)
+    long_ago(data.parent)
+    line_records.refuse(data)
+    decision(source="api")(data)
+    with pytest.raises(line_records.CannotOpen):
+        line_records.refuse(data)
 
 
 def test_the_newest_form_is_the_one_of_the_ledger():
@@ -609,10 +666,12 @@ def test_the_backup_of_one_project_is_asked_before_it_is_unpacked(data, tmp_path
     assert files(tmp_path) == before
 
 
-def test_photos_of_a_line_in_the_backup_of_one_project(tmp_path):
+@pytest.mark.parametrize("member", [("project/v2/line-originals/photos/a.png", b"x"),
+                                    ("project/v2/line-decisions.sqlite", b"no database at all " * 400)], ids=["photos", "ledger"])
+def test_a_backup_of_one_project_that_nobody_can_answer_for_is_restored(tmp_path, member):
     from zipfile import ZipFile
-    archive = zipped(tmp_path, ("project/project.json", "{}"), ("project/v2/line-originals/photos/a.png", b"x"))
-    with ZipFile(archive) as source, pytest.raises(line_records.CannotOpen, match="확인하지 못했습니다"):
+    archive = zipped(tmp_path, ("project/project.json", "{}"), member)
+    with ZipFile(archive) as source:
         line_records.refuse_archive(source, archive.name)
 
 

@@ -330,7 +330,9 @@ for (const [role, line] of [
             .click();
           await expect(keys).toContainText('없음');
         } else {
-          await expect(person.getByText('이번 버전은 라인 연동을 제공하지 않습니다.')).toBeVisible();
+          await expect(
+            person.getByText('이번 버전은 라인 연동을 제공하지 않습니다.'),
+          ).toBeVisible();
           await expect(keys).toContainText('없음');
         }
         await person.goto(`/p/${id}/settings#alert-mail-title`);

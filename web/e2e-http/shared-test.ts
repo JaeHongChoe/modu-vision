@@ -64,6 +64,7 @@ export const test = base.extend<object, { openedServer: void }>({
   // 이름이 opened로 시작하는 묶음의 시험은 라인 연동과 자동 합격을 연 시험용 서버의 주소와 폴더를 쓴다 (opened.ts).
   // 묶음마다 작업 프로세스가 따로여서 다른 묶음의 환경은 바뀌지 않는다.
   openedServer: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright는 첫 인수를 구조 분해로만 받는다.
     async ({}, use, { project }) => {
       if (project.name.startsWith(OPENED_PREFIX))
         for (const [name, value] of Object.entries(process.env))

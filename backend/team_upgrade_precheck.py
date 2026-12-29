@@ -368,10 +368,13 @@ def single_person_line_passes(project_dir, unread=None):
 
 # ------------------------------------------------------------------ what this release does not open
 
-# This release answers no line, so it opens no installation that holds records of one, or of which nobody can say whether
-# it does (docs/rebuild/design-release-locks-2026-12-23.md, section 2). ``refusals`` only reads.
+# This release answers no line, so it opens no installation that holds records of one, or data of a newer release
+# (docs/rebuild/design-release-locks-2026-12-23.md, section 2). ``refusals`` only reads. ``UNKNOWN`` is what nobody can
+# answer: this check before an update refuses it too. A start, a return and a restore do not (``line_records.refuse``): one
+# damaged project never stops the others.
 LEDGER_VERSION = 9   # the newest form of the ledger's index this release knows: ``carried.VERSION``
 UNKNOWN, NEWER = "unknown", "newer"
+LINE_NUMBER = re.compile(r"[0-9a-f]{32}")
 LINE_ID = "length({0})=32 and {0} not glob '*[^0-9a-f]*'"      # a photo's record is named <inspection>-<photo>
 PHOTO_ID = re.compile(r"[0-9a-f]{32}-(?:[1-9][0-9]{0,17}|skip-[0-9]{12,})")
 # Every row of these is about a line record: the table and the column that holds the record's number (None: it has none).
@@ -395,17 +398,18 @@ QUESTION_TRIGGERS = {f"{QUESTION_TABLE}_{event.split()[0]}": (
 
 
 def _store(path):
-    """A connection that reads the store and writes nothing beside it."""
+    """A connection that reads the store and writes nothing beside it. SQLite follows a link to a store, not one to its log."""
     logs = [path.with_name(path.name + end) for end in ("-wal", "-journal")]
     if any(log.is_symlink() for log in logs):
         raise OSError("a link stands in the place of a log")
     whole = not any(log.exists() and log.stat().st_size for log in logs)   # nothing is waiting beside the file
-    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro" + ("&immutable=1" if whole else ""), uri=True)
+    return sqlite3.connect(f"{path.as_uri()}?mode=ro" + ("&immutable=1" if whole else ""), uri=True)
 
 
 def _read(path, ask):
     """``ask`` of the store. Again when it cannot be read: the running service may have written meanwhile. A store with an
     unfinished change in its journal cannot be read in place without finishing it: a copy elsewhere is asked."""
+    path = path.resolve()   # the logs lie beside the store itself
     for last in (False, True):
         db = _store(path)
         try:
@@ -444,57 +448,56 @@ def asked_before(db):
             and db.execute(f"select 1 from {QUESTION_TABLE} where version=?", (QUESTION,)).fetchone() is not None)
 
 
-def _line_records(db):
-    """The numbers of the line records a ledger holds, and a word that no number can be when it is unreadable or newer."""
-    tables, found, unnumbered = _tables(db), set(), False
+def _line_records(db, found=None):
+    """``(NEWER, UNKNOWN or None, the numbers of the line records the ledger holds)``. A table that cannot be read hides
+    nothing of the others: ``found`` has theirs when the error is raised."""
+    tables, found, unread, errors = _tables(db), set() if found is None else found, False, []
 
-    def ids(table, column, where="1"):
-        return [row[0] for row in db.execute(f"select {column} from {table} where {where}")]
+    def rows(statement):
+        try:
+            yield from db.execute(statement)
+        except sqlite3.Error as error:
+            errors.append(error)
 
-    if any(db.execute(f"select 1 from {name} limit 1").fetchone() for name in NEWER_TABLES if name in tables):
-        return NEWER, set()
+    if any(True for name in NEWER_TABLES if name in tables for _ in rows(f"select 1 from {name} limit 1")):
+        return NEWER, found
     if "carry_index" in tables:
-        row = db.execute("select version from carry_index where id=1").fetchone()
-        if row and (type(row[0]) is not int or row[0] > LEDGER_VERSION):
-            return NEWER, set()
+        for version, in rows("select version from carry_index where id=1"):
+            if type(version) is not int or version > LEDGER_VERSION:
+                return NEWER, found
     if "decisions" in tables and not asked_before(db):
-        unread = False
-        for identifier, readable, form in db.execute("""
+        for identifier, readable, form in rows("""
                 select id, json is not null, json_extract(json,'$.recordFormat') is not null from (
                     select id, case when json_valid(body) then case when json_type(body)='object' then body end end as json
                     from decisions)
                 where json is null or coalesce(json_extract(json,'$.source'),'') not in ('run','watch')
                    or json_extract(json,'$.recordFormat') is not null"""):
+            number = identifier if isinstance(identifier, str) else ""
             if form:
-                return NEWER, set()
-            if readable:
+                return NEWER, found
+            if readable or LINE_NUMBER.fullmatch(number):
                 found.add(identifier)
-            elif not (isinstance(identifier, str) and PHOTO_ID.fullmatch(identifier)):
-                unread = True   # the number does not say that it is a photo's record either
-        if unread:
-            return UNKNOWN, set()
+            elif not PHOTO_ID.fullmatch(number):
+                unread = True   # neither the body nor the number says what it is
     for table, column in LINE_TABLES:
         if table in tables:
-            named = ids(table, column if column in tables[table] else "null")
-            found.update(filter(None, named))
-            unnumbered |= None in named
+            found.update(name or None for name, in rows(f"select {column if column in tables[table] else 'null'} from {table}"))
     if "legacy_held" in tables:
-        found.update(ids("legacy_held", "id", "kind='line'"))
+        found.update(name for name, in rows("select id from legacy_held where kind='line'"))
     if "trend_line_reviews" in tables:
-        found.update(ids("trend_line_reviews", "id", "unreadable=0" if "unreadable" in tables["trend_line_reviews"] else "1"))
+        known = "unreadable=0" if "unreadable" in tables["trend_line_reviews"] else "1"
+        found.update(name for name, in rows(f"select id from trend_line_reviews where {known}"))
     for table, column in MIXED_TABLES:
         if table in tables:
-            found.update(ids(table, column, LINE_ID.format(column)))
+            found.update(name for name, in rows(f"select {column} from {table} where {LINE_ID.format(column)}"))
     for table in NOTICE_TABLES:
-        if table not in tables:
-            continue
-        if db.execute(f"select 1 from {table} where not coalesce(json_valid(body),0) limit 1").fetchone():
-            return UNKNOWN, set()
-        for identifier, in db.execute(f"""select json_extract(body,'$.decisionId') from {table}
-                where json_extract(body,'$.source')='api' or json_extract(body,'$.type')='line_pass_withdrawn'"""):
-            found.add(identifier) if identifier else None
-            unnumbered |= not identifier
-    return None, found | ({None} if unnumbered else set())
+        if table in tables:   # one that cannot be read is no evidence of its own: the records were asked above
+            found.update(name or None for name, in rows(f"""select json_extract(body,'$.decisionId') from (
+                    select case when json_valid(body) then body end as body from {table})
+                where json_extract(body,'$.source')='api' or json_extract(body,'$.type')='line_pass_withdrawn'"""))
+    if errors:
+        raise errors[0]
+    return (UNKNOWN if unread else None), found
 
 
 def _line_photos(db):
@@ -502,35 +505,50 @@ def _line_photos(db):
     return {row[0] for table in ("uses", "named") if table in tables for row in db.execute(f"select id from {table}")}
 
 
-def _plain(path):
-    """Is it there? A link is neither: it can lead to anything."""
-    if path.is_symlink():
-        raise OSError("a link stands in the place of the data")
-    return path.exists()
+def _there(path):
+    """Links are followed, as the product follows them. What may not be looked at, or a link that leads nowhere, raises."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        if os.path.islink(path):
+            raise
+        return False
+    return True
 
 
 def project_refusal(folder):
-    """Why this release does not open the project: ``UNKNOWN``, ``NEWER``, the number of its line records, or None."""
+    """What this release says of the project: ``NEWER``, the number of its line records, ``UNKNOWN`` or None. The files of
+    its records are asked. That its ``project.json`` is damaged says nothing about a line."""
+    found, unknown, home = set(), False, folder / "v2"
+
+    def ledger(path):
+        why, _ = _read(path, lambda db: _line_records(db, found))
+        return why
+
+    def photos(path):
+        if _there(path / "index.sqlite"):
+            found.update(_read(path / "index.sqlite", _line_photos))
+        elif any(files for *_, files in os.walk(path, onerror=_raise)):
+            return UNKNOWN   # photos of a line, and nothing that says of which records
+        return None
+
     try:
-        home = folder / "v2"
-        if not _plain(folder) or not folder.is_dir() or not _plain(home):
+        if not _there(folder) or not _there(home):
             return None
         os.listdir(home)
-        if not isinstance(json.loads((folder / "project.json").read_text(encoding="utf-8")), dict):
-            return UNKNOWN
-        found, ledger = set(), home / "line-decisions.sqlite"
-        if _plain(ledger):
-            why, found = _read(ledger, _line_records)
-            if why:
-                return why
-        photos = home / "line-originals"
-        if _plain(photos) and _plain(photos / "index.sqlite"):
-            found |= _read(photos / "index.sqlite", _line_photos)
-        elif photos.exists() and any(files for *_, files in os.walk(photos, onerror=_raise)):
-            return UNKNOWN   # photos of a line, and nothing that says of which records
-    except DAMAGED:
+    except OSError:
         return UNKNOWN
-    return max(1, len(found - {None})) if found else None
+    for name, ask in (("line-decisions.sqlite", ledger), ("line-originals", photos)):
+        try:
+            why = ask(home / name) if _there(home / name) else None
+        except DAMAGED:
+            why = UNKNOWN
+        if why == NEWER:
+            return NEWER
+        unknown |= why == UNKNOWN
+    if found:
+        return max(1, len(found - {None}))
+    return UNKNOWN if unknown else None
 
 
 def _raise(error):
@@ -538,11 +556,11 @@ def _raise(error):
 
 
 def refusals(data, *, projects=None, ask=project_refusal):
-    """``(name of the project's folder, UNKNOWN, NEWER or the number of its line records)``, for each that this release does
-    not open. Read it to the end before the first change of the data."""
+    """``(name of the project's folder, UNKNOWN, NEWER or the number of its line records)``, for each of which there is
+    something to say. Read it to the end before the first change of the data."""
     projects = Path(data) / "projects" if projects is None else Path(projects)
     try:
-        if not _plain(projects):
+        if not _there(projects):
             return
         folders = sorted(projects.iterdir())
     except OSError:

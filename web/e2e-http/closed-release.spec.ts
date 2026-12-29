@@ -16,7 +16,9 @@ for (const [width, height] of [
   [1366, 768],
   [1920, 1080],
 ] as const) {
-  test(`제공하지 않는 라인 연동은 오류가 아니라 한 문장으로 보인다 (${width})`, async ({ page }) => {
+  test(`제공하지 않는 라인 연동은 오류가 아니라 한 문장으로 보인다 (${width})`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width, height });
     const { id } = await api<{ id: string }>('/projects', {
       name: '라인 없는 공정',

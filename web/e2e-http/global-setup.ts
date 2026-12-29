@@ -194,9 +194,7 @@ async function start(opened: boolean, outDir: string) {
       process.env.MODU_ENHANCEMENT_PYTHON ??
       enginePython(),
     // 문자 읽기 실제 엔진 시험: PP-OCR 가중치 폴더(읽기만 한다). 없으면 엔진이 없는 서버로 돈다.
-    ...(process.env.MV_E2E_OCR_WEIGHTS
-      ? { MODU_OCR_WEIGHTS: process.env.MV_E2E_OCR_WEIGHTS }
-      : {}),
+    ...(process.env.MV_E2E_OCR_WEIGHTS ? { MODU_OCR_WEIGHTS: process.env.MV_E2E_OCR_WEIGHTS } : {}),
     CUDA_VISIBLE_DEVICES: '',
     OMP_NUM_THREADS: '1',
     OPENBLAS_NUM_THREADS: '1',

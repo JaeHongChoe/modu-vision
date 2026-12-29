@@ -433,7 +433,6 @@ def test_a_deep_part_of_the_data_folder_is_recognised_wherever_it_is_mounted(tmp
     deep = tmp_path / "data" / "projects" / "one" / "v2" / "inspections" / "run"
     deep.mkdir(parents=True)
     (deep / "1.png").write_bytes(shade(15))
-    (deep.parents[2] / "project.json").write_text("{}")   # a project without one is not opened
     alias = tmp_path / "share" / "a b" / "alias"
     alias.mkdir(parents=True)
     result = subprocess.run(["unshare", "-Urm", "bash", "-c", 'mount --bind "$1" "$2" && exec "$3" -c "$4" "$5"', "bash",
