@@ -628,11 +628,13 @@ def test_fast_selection_only_picks_full_lane_references_and_specs(tmp_path):
     assert 'backend/tests/test_flow_package_outcome_diagnostic.py' in references
     always = set(related.ALWAYS_PYTEST)
     assert always <= set(references)
-    assert always <= set(related.select_pytest([])) <= set(references)
+    selected = related.select_pytest([])
+    assert always <= set(selected)
+    assert {item.split('::', 1)[0] for item in selected} <= set(references)
     # A changed module selects the full-lane tests that read it, by dotted import or by `from package import module`.
     chosen = related.select_pytest(['backend/engine/local_training_worker.py'])
     assert 'backend/tests/test_service_s1_09.py' in chosen
-    assert set(chosen) <= set(references) and len(chosen) < len(references)
+    assert {item.split('::', 1)[0] for item in chosen} <= set(references) and len(chosen) < len(references)
     with pytest.raises(SystemExit):
         related.select_pytest([], extra=['backend/tests/not_in_the_full_lane.py'])
     assert related.select_specs(['scripts/e2e/comparison-task-center.spec.ts', 'src/renderer/App.tsx'], legacy=True) == ['scripts/e2e/comparison-task-center.spec.ts']

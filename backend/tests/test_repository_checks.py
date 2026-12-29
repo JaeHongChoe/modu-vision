@@ -84,6 +84,26 @@ def test_changed_server_source_and_page_specs_select_current_product(tmp_path):
     assert related.select_specs(['scripts/e2e/old.spec.ts'], tmp_path) == []
 
 
+def test_line_tests_follow_shared_inputs_and_backend_imports(tmp_path):
+    files = ['integrations/tests/test_client.py', 'integrations/tests/test_server.py']
+    folder = tmp_path / 'integrations/tests'
+    folder.mkdir(parents=True)
+    (tmp_path / files[0]).touch()
+    (tmp_path / files[1]).write_text('from backend.api.v2 import (\n    line_answers,\n    line_inference,\n)')
+    assert related.select_line(['integrations/gateway/gateway.py'], tmp_path) == files
+    assert related.select_line([files[0]], tmp_path) == files[:1]
+    assert related.select_line(['backend/api/v2/line_inference.py'], tmp_path) == files[1:]
+    assert not related.select_line(['web/src/example.ts'], tmp_path)
+
+
+def test_guard_in_a_long_journey_runs_once_and_expands_on_a_related_change():
+    for path, node in related.GUARD_ONLY.items():
+        guard = f'{path}::{node}'
+        assert f'def {node}(' in (ROOT / path).read_text(encoding='utf-8')
+        assert [p for p in related.select_pytest([]) if p.startswith(path)] == [guard]
+        assert [p for p in related.select_pytest([path]) if p.startswith(path)] == [path]
+
+
 def test_product_workflows_are_read_only_and_never_publish_test_data():
     full = workflow('ci.yml')
     fast = workflow('ci-fast.yml')

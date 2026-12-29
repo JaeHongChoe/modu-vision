@@ -19,32 +19,6 @@ env:
   HF_DATASETS_OFFLINE: '1'
 
 jobs:
-  web:
-    name: web typecheck, lint, unit tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: npm run lint
-      - name: Unit tests
-        if: ${{ !cancelled() }}
-        run: npm test
-
   root-static:
     name: root typecheck, renderer tests
     runs-on: ubuntu-24.04
@@ -62,11 +36,10 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - run: node --test scripts/tests/release-readiness.test.cjs scripts/tests/release-candidate.test.cjs
       - name: Renderer tests
         if: ${{ !cancelled() }}
         run: npm run test:renderer
-      - name: Desktop workflow contracts
-        run: node --test scripts/tests/release-readiness.test.cjs scripts/tests/release-candidate.test.cjs
 
   backend:
     name: related backend ${{ matrix.shard }}/4
@@ -123,35 +96,12 @@ jobs:
           python scripts/ci/related_checks.py select --kind pytest --base "$BASE" > "$RUNNER_TEMP/files"
           python -m scripts.ci.suite backend --selection "$RUNNER_TEMP/files" --part ${{ matrix.shard }}/4 --processes 3
 
-  pages:
-    name: related browser specs (${{ matrix.group }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+  integrations:
+    name: related line checks on Linux (${{ matrix.shard }}/4)
     strategy:
       fail-fast: false
       matrix:
-        group: [e2e]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select page specs
-        id: select
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || 'HEAD' }}
-          GROUP: ${{ matrix.group }}
-        run: |
-          python3 scripts/ci/related_checks.py select --kind specs --base "$BASE" --group "$GROUP" --extra web/e2e/acceleration.spec.ts > "$RUNNER_TEMP/specs"
-          if test -s "$RUNNER_TEMP/specs"; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
-      - if: steps.select.outputs.needed == 'true'
-        uses: ./.github/actions/pages
-        with:
-          group: ${{ matrix.group }}
-          selection: ${{ runner.temp }}/specs
-
-  integrations:
-    name: line integrations on Linux
+        shard: [1]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -164,7 +114,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'HEAD' }}
         run: |
-          git diff --name-only "$BASE...HEAD" -- integrations > "$RUNNER_TEMP/line"
+          python3 scripts/ci/related_checks.py select --kind line --base "$BASE" --shard ${{ matrix.shard }}/4 > "$RUNNER_TEMP/line"
+          echo integrations/tests/test_client.py >> "$RUNNER_TEMP/line"
           if test -s "$RUNNER_TEMP/line"; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
       - if: steps.select.outputs.needed == 'true'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -181,38 +132,6 @@ jobs:
         if: steps.select.outputs.needed == 'true'
         env:
           PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
-        run: python -m pytest -q -rs integrations/tests
-  anomaly:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    env:
-      CUDA_VISIBLE_DEVICES: ''
-      OMP_NUM_THREADS: '1'
-      MKL_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.13'
-          cache: pip
-          cache-dependency-path: build/ci/requirements-ubuntu-py313-cpu.lock
-      - name: Install locked CPU environment
         run: |
-          bash scripts/ci/install-backend.sh
-      - run: bash scripts/ci/install-engine.sh training
-      - run: bash scripts/ci/install-engine.sh anomaly
-      # The two-candidate search needs both ResNets. Explanation tests also use DINOv2-S.
-      - run: >-
-          bash scripts/ci/feature-weights.sh resnet18.a1.safetensors resnet34.a1.safetensors
-          vit_small_patch14_reg4_dinov2.lvd142m.safetensors
-      - name: Anomaly and feature models
-        env:
-          MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
-          TORCH_HOME: ${{ runner.temp }}/empty-cache
-          MODU_GETITUNE_PRETRAINED: '0'
-          MODU_ANOMALY_PYTHON: ${{ github.workspace }}/.team-anomaly/bin/python
-          MODU_ANOMALY_WEIGHTS: ${{ runner.temp }}/weights/resnet18.a1.safetensors
-        run: python -m pytest -q -rfEs --tb=short backend/tests/test_v2_training_options.py::test_other_models\[anomaly\]
+          mapfile -t files < "$RUNNER_TEMP/line"
+          python -m pytest -q -rfEs "${files[@]}"

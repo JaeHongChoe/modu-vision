@@ -9,13 +9,15 @@ import subprocess
 import sys
 import tempfile
 
-from scripts.ci.related_checks import ROOT, full_pytest_references
+from scripts.ci.related_checks import GUARD_ONLY, ROOT, full_pytest_references
 
 # Hosted seconds from the release snapshot. Keys omit test_ and .py.
 SECONDS = json.loads(Path(__file__).with_name('seconds.json').read_text(encoding='utf-8'))
 
 
 def seconds(path: str, lane: str, root: Path = ROOT) -> int:
+    if '::' in path:
+        return 3
     key = Path(path).stem.removeprefix('test_')
     known = SECONDS.get(key, {}).get(lane)
     if known:
@@ -101,7 +103,8 @@ def main() -> int:
         parser.error(f'no files discovered for {args.lane}')
     if args.selection:
         chosen = set(args.selection.read_text(encoding='utf-8').splitlines())
-        if chosen.difference(paths):
+        allowed = {f'{file}::{node}' for file, node in GUARD_ONLY.items() if file in paths and file not in chosen}
+        if chosen.difference(paths, allowed):
             parser.error('selection contains unknown files')
         paths = sorted(chosen)
     mine = split(paths, count, args.lane)[index - 1]

@@ -54,6 +54,12 @@ def legacy_pytest_references(root: Path = ROOT) -> list[str]:
     return references
 
 
+# This file also runs over half an hour of journeys. When only the source
+# guard is needed, name it explicitly. A related change selects the whole file.
+GUARD_ONLY = {
+    'backend/tests/test_one_verdict_at_every_exit.py': 'test_every_way_out_has_a_row',
+}
+
 PAGE_GROUPS = ('e2e', 'e2e-team', 'e2e-http', 'e2e-assistant')
 
 
@@ -84,7 +90,7 @@ def _module_patterns(path: str) -> list[re.Pattern[str]]:
     dotted, package, name = '.'.join(parts), '.'.join(parts[:-1]), parts[-1]
     patterns = [re.compile(r'\b' + re.escape(dotted) + r'\b'), re.compile(re.escape(path))]
     if package:
-        patterns.append(re.compile(r'from\s+' + re.escape(package) + r'\s+import\s+[^\n]*\b' + re.escape(name) + r'\b'))
+        patterns.append(re.compile(r'from\s+' + re.escape(package) + r'\s+import\s+(?:\([^)]*|[^\n]*)\b' + re.escape(name) + r'\b'))
     return patterns
 
 
@@ -105,11 +111,29 @@ def select_pytest(changed: list[str], root: Path = ROOT, extra: list[str] = (), 
         # Source guards can cover a whole directory without importing the changed module.
         guard = not legacy and ('ast.parse(' in source or 'ast.walk(' in source)
         if (file in changed_set or file in ALWAYS_PYTEST or reference in extra or file in extra
-                or guard or Path(file).name.removeprefix('test_') in changed_names
+                or Path(file).name.removeprefix('test_') in changed_names
                 or any(pattern.search(source) for pattern in patterns)
                 or any(path in source for path in changed if '/' in path)):
             chosen.append(reference)
+        elif guard:
+            chosen.append(f'{file}::{GUARD_ONLY[file]}' if file in GUARD_ONLY else file)
     return chosen
+
+
+def select_line(changed: list[str], root: Path = ROOT) -> list[str]:
+    """The Linux runner puts gateway, collector, python and tests on PYTHONPATH."""
+    files = _files(root, 'integrations/tests', '.py', 'test_')
+    # A shared dependency, service template or gateway interface can affect all protocols.
+    if any(path.startswith('integrations/') and path not in files for path in changed):
+        return files
+    patterns = [pattern for path in changed if path.startswith('backend/') and path.endswith('.py')
+                for pattern in _module_patterns(path)]
+    selected = []
+    for file in files:
+        source = (root / file).read_text(encoding='utf-8')
+        if file in changed or any(pattern.search(source) for pattern in patterns):
+            selected.append(file)
+    return selected
 
 
 def select_specs(changed: list[str], root: Path = ROOT, extra: list[str] = (), *, legacy=False) -> list[str]:
@@ -206,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     select = commands.add_parser('select')
     select.add_argument('--legacy', action='store_true')
     select.add_argument('--group', choices=PAGE_GROUPS)
-    select.add_argument('--kind', choices=('pytest', 'specs'), required=True)
+    select.add_argument('--kind', choices=('pytest', 'specs', 'line'), required=True)
     select.add_argument('--base', default='')
     select.add_argument('--head', default='HEAD')
     select.add_argument('--base-branch', default='main')
@@ -229,11 +253,17 @@ def main(argv: list[str] | None = None) -> int:
         base = _git('merge-base', f'origin/{args.base_branch}', args.head).strip()
     changed = changed_files(base, args.head)
     extra = args.extra.split()
-    values = select_pytest(changed, extra=extra, legacy=args.legacy) if args.kind == 'pytest' else select_specs(changed, extra=extra, legacy=args.legacy)
-    if args.group:
-        values = [value for value in values if value.startswith(f"web/{args.group}/")]
-    index, count = (int(part) for part in args.shard.split('/'))
-    values = shard(values, index, count) if args.kind == 'pytest' else values
+    if args.kind == 'specs':
+        values = select_specs(changed, extra=extra, legacy=args.legacy)
+        if args.group:
+            values = [value for value in values if value.startswith(f"web/{args.group}/")]
+    else:
+        if args.kind == 'line':
+            values = select_line(changed)
+        else:
+            values = select_pytest(changed, extra=extra, legacy=args.legacy)
+        index, count = (int(part) for part in args.shard.split('/'))
+        values = shard(values, index, count)
     print(f'# {args.kind} related to {len(changed)} changed files since {base[:12]}: {len(values)} selected', file=sys.stderr)
     for value in values:
         if '\n' in value or '\r' in value:

@@ -64,8 +64,6 @@ jobs:
       - name: Renderer tests
         if: ${{ !cancelled() }}
         run: npm run test:renderer
-      - name: Desktop workflow contracts
-        run: node --test scripts/tests/release-readiness.test.cjs scripts/tests/release-candidate.test.cjs
 
   backend:
     name: related backend ${{ matrix.shard }}/4
@@ -150,7 +148,11 @@ jobs:
           selection: ${{ runner.temp }}/specs
 
   integrations:
-    name: line integrations on Linux
+    name: related line checks on Linux (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -163,7 +165,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: |
-          git diff --name-only "$BASE...HEAD" -- integrations > "$RUNNER_TEMP/line"
+          python3 scripts/ci/related_checks.py select --kind line --base "$BASE" --shard ${{ matrix.shard }}/4 > "$RUNNER_TEMP/line"
           if test -s "$RUNNER_TEMP/line"; then echo 'needed=true' >> "$GITHUB_OUTPUT"; fi
       - if: steps.select.outputs.needed == 'true'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -180,4 +182,6 @@ jobs:
         if: steps.select.outputs.needed == 'true'
         env:
           PYTHONPATH: integrations/python:integrations/gateway:integrations/collector:integrations/tests
-        run: python -m pytest -q -rs integrations/tests
+        run: |
+          mapfile -t files < "$RUNNER_TEMP/line"
+          python -m pytest -q -rfEs "${files[@]}"

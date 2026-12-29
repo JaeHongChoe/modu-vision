@@ -100,7 +100,23 @@ test('stable reader rejects growth at admitted size, oversized inputs, hard link
 });
 test('stable reader catches descriptor ctime changes even when size and bytes stay identical',()=>{
  const root=fs.mkdtempSync(path.join(temporaryRoot,'stable-ctime-')),file=path.join(root,'bytes');fs.writeFileSync(file,'fixture',{mode:0o644});const originalRead=fs.readSync;let once=false;
- try{fs.readSync=(...args)=>{const n=originalRead(...args);if(!once){once=true;fs.chmodSync(file,0o600);}return n;};assert.throws(()=>gate().fingerprint(file),/changed/);}finally{fs.readSync=originalRead;fs.rmSync(root,{recursive:true,force:true});}
+ // A chmod in the same filesystem clock tick as creation may leave ctime unchanged.
+ const initial=fs.statSync(file,{bigint:true}).ctimeNs;
+ try{
+   fs.readSync=(...args)=>{
+     const n=originalRead(...args);
+     if(!once){
+       once=true;
+       for(let i=0;i<100 && fs.statSync(file,{bigint:true}).ctimeNs===initial;i++){
+         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+         fs.chmodSync(file,i%2 ? 0o644 : 0o600);
+       }
+       assert.notEqual(fs.statSync(file,{bigint:true}).ctimeNs,initial,'fixture needs distinct timestamps');
+     }
+     return n;
+   };
+   assert.throws(()=>gate().fingerprint(file),/changed/);
+ }finally{fs.readSync=originalRead;fs.rmSync(root,{recursive:true,force:true});}
 });
 test('FIFO is rejected without a blocking open or read',()=>{
  const root=fs.mkdtempSync(path.join(temporaryRoot,'stable-fifo-')),file=path.join(root,'fifo');
