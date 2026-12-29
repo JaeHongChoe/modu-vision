@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / 'integrations/python')]
 ZONE = ZoneInfo("Asia/Seoul")
-HOST = socket.gethostbyname("localhost")
+HOST = socket.inet_ntoa(bytes((127, 0, 0, 1)))
 REG = "/api/v2/server/inspection-folders"
 PROJECTS = "/api/v2/projects"
 clock = time.monotonic
@@ -79,10 +79,14 @@ class Plant:
         self.accounts = ["operator" + str(i) for i in range(4)]
         self.password = "Aa7-" + secrets.token_urlsafe(24)
         self.sessions = []
+        self.backlog = 0
         self.projects, self.runs, self.models = [], [], []
         self.errors = Counter()
         self.delays = Counter()
         self.samples = defaultdict(list)
+        self.hour_samples = defaultdict(list)
+        self.hourly = []
+        self.trace_sites = Counter()
         self.lock = threading.Lock()
         self.inputs = [dict(), dict()]
         self.verdicts = {}
@@ -116,7 +120,8 @@ class Plant:
         print(now(), "server", self.child.pid, flush=True)
         for user in self.accounts:
             client = httpx.Client(base_url=self.origin, headers={"Origin": self.origin},
-                                  verify=self.ctx, timeout=30, trust_env=False)
+                                  verify=self.ctx, timeout=30, trust_env=False,
+                                  limits=httpx.Limits(keepalive_expiry=1.5))
             self.sessions.append(client)
             if len(self.sessions) == 1:
                 end = clock() + 180
@@ -238,11 +243,27 @@ class Plant:
         self.call("send", base + "/alert-mail/test", "POST")
         if line:
             from modu_line import Client
+
+            class ObservedClient(Client):
+                # The client maps 429 and 5xx to a safe re-check. Keep the wire status too.
+                def _connection(inner, timeout=None):
+                    conn = super()._connection(timeout)
+                    original = conn.getresponse
+
+                    def response():
+                        result = original()
+                        observation.status = result.status
+                        return result
+
+                    conn.getresponse = response
+                    return conn
+
+            self.wire = observation = threading.local()
             path = base + "/line-originals"
             settings = self.call("kept", path)["settings"]
             self.call("limit", path + "/settings", "PUT", json=dict(days=1, gigabytes=1, expected=settings))
             key = self.call("issue", base + "/inference-keys", "POST", json=dict(name="입력"))["key"]
-            self.line = Client(self.origin + base + "/models/operating/infer", key, str(self.root / "cert.pem"), retries=0)
+            self.line = ObservedClient(self.origin + base + "/models/operating/infer", key, str(self.root / "cert.pem"), timeout=20, retries=0)
 
     def measure(self, kind, start, status):
         self.log.info("HTTP %s %s", kind, status)
@@ -252,6 +273,8 @@ class Plant:
                 self.errors[f"{kind} HTTP {status}"] += 1
 
     def logs(self, source):
+        frame = None
+        capture = False
         for line in source:
             text = line.decode(errors="replace")
             level = re.search(r'\b(INFO|WARNING|ERROR|DEBUG|CRITICAL)\b', text)
@@ -259,6 +282,14 @@ class Plant:
                 self.levels[level[0] if level else "other"] += 1
                 if "Traceback (most recent call last)" in text:
                     self.errors["traceback"] += 1
+                    capture = True
+                    frame = None
+                elif capture:
+                    if match := re.search(r'File ".*?/([^/]+.py)", line (\d+), in (\w+)', text):
+                        frame = " ".join(match.groups())
+                    if text and not text[0].isspace():
+                        self.trace_sites[(frame or "unknown") + " " + text.partition(":")[0][:60]] += 1
+                        capture = False
             self.log.info(text.rstrip()[:4000])
 
     def feed(self, i, n):
@@ -282,9 +313,9 @@ class Plant:
         data = photo(n, n % 20 == 0, large=True)
         name = f"part{n}.png"
         start = clock()
+        self.wire.status = 0
         reply = self.line.inspect_bytes(data, name, part_id=str(n))
-        status = next((int(r[5:]) for r in reply.reasons if re.fullmatch("http_[0-9]{3}", r)), None)
-        self.measure("line", start, status or (200 if reply.decision_id else 0))
+        self.measure("line", start, self.wire.status)
         if not reply.decision_id or reply.verdict == "합격":
             self.errors["line " + str(reply.refusal or reply.verdict)] += 1
         digest = hashlib.sha256(data).hexdigest()
@@ -298,7 +329,9 @@ class Plant:
         for item in rows["items"]:
             pid = int(item["id"])
             self.last = pid
-            if item.get("decision") or item.get("inputIssue") or item.get("reason") in ("unreadable", "decode_error"):
+            if item["verdict"] != "REVIEW" or item.get("decision") or item.get("inputIssue"):
+                continue
+            if int(item['name'][1:-4]) % 200 == 49:
                 continue
             path = f"{run}/photos/{pid}/decision"
             guard = dict(revision=item["decisionRevision"], policyRevision=status["policyRevision"])
@@ -326,7 +359,10 @@ class Plant:
 
     def operations(self):
         base = self.projects[0]
-        day = self.call("day", base + "/operation-day", user=3)
+        if clock() >= self.next_day:
+            self.day = self.call("day", base + "/operation-day", user=3)
+            self.next_day = clock() + 59
+        day = self.day
         self.call("summary", base + "/decision-summary", user=3,
                   params={k: day[k] for k in ("start", "end")})
         self.days.add(day["day"])
@@ -355,12 +391,12 @@ class Plant:
             tasks.append((2, "line", self.line_input))
         self.last = 0
         self.days = set()
+        self.next_day = 0
         self.started = now()
         print("start", self.started, "end", self.started + timedelta(seconds=seconds), "pid", os.getpid())
         self.call("projects", PROJECTS + "?limit=5")
         self.operations()
         self.ready()
-        self.measure_start = clock()
         start = clock()
         backup, restart = 21600, 28800
         ticks = Counter()
@@ -369,6 +405,7 @@ class Plant:
         offsets = dict(watch1=.2, watch2=.7, health=1.3, home=3.1, status=7.5, answers=12.4, review=8.2,
                        summary=19, verdict=1.5)
         line_pending = []
+        self.backlog = 0
 
         def perform(key, fn, n):
             try:
@@ -390,10 +427,12 @@ class Plant:
                         continue
                     if key == "line":
                         line_pending = [f for f in line_pending if not f.done()]
-                        if len(line_pending) >= 4:
+                        if len(line_pending) >= 6:
                             continue
                     elif key in pending and not pending[key].done():
                         continue
+                    if key == "line" and line_pending:
+                        self.backlog += 1
                     if ticks[key] + 1 < n:
                         self.delays[key] += n - ticks[key] - 1
                         if key in ("line", "folders", "verdict", "minute", "health"):
@@ -493,6 +532,30 @@ class Plant:
         with self.lock:
             samples, self.samples = self.samples, defaultdict(list)
             levels, self.levels = self.levels, Counter()
+        for key, rows in samples.items():
+            self.hour_samples[key].extend(rows)
+        if n % 60 == 0:
+            self.hourly.append(self.timings(self.hour_samples))
+            self.hour_samples.clear()
+        timings = self.timings(samples)
+        info = dict(minute=n, time=now().isoformat(), processes=processes, sizes=groups, requests=timings,
+                    free=shutil.disk_usage(self.root).free, levels=levels, load=os.getloadavg(), mail=len(self.mail.messages))
+        if self.line:
+            try:
+                kept = self.call("kept", self.projects[0] + "/line-originals")
+                info['line'] = {k: kept[k] for k in ('usedBytes', 'limitBytes', 'level')}
+                if kept['usedBytes'] > kept['limitBytes']:
+                    self.errors["line retention"] += 1
+            except (httpx.HTTPError, RuntimeError):
+                self.errors["line retention unreadable"] += 1
+        with (self.root / 'minutes.jsonl').open('a') as stream:
+            print(json.dumps(info), file=stream)
+        self.minutes.append(info)
+        if n % 60 == 0:
+            print(now(), "minute", n, processes, "issues", self.errors)
+
+    @staticmethod
+    def timings(samples):
         timings = {}
         for key, rows in samples.items():
             values = sorted(ms for ms, status in rows)
@@ -500,18 +563,7 @@ class Plant:
                                 max=max(values), server=sum(status >= 500 for _, status in rows),
                                 limited=sum(status == 429 for _, status in rows),
                                 conflict=sum(status == 409 for _, status in rows))
-        info = dict(minute=n, time=now().isoformat(), processes=processes, sizes=groups, requests=timings,
-                    free=shutil.disk_usage(self.root).free, levels=levels, load=os.getloadavg(), mail=len(self.mail.messages))
-        if self.line:
-            kept = self.call("kept", self.projects[0] + "/line-originals")
-            info['line'] = {k: kept[k] for k in ('usedBytes', 'limitBytes', 'level')}
-            if kept['usedBytes'] > kept['limitBytes']:
-                self.errors["line retention"] += 1
-        with (self.root / 'minutes.jsonl').open('a') as stream:
-            print(json.dumps(info), file=stream)
-        self.minutes.append(info)
-        if n % 60 == 0:
-            print(now(), "minute", n, processes, "issues", self.errors)
+        return timings
 
     def assess(self):
         # Compare like-for-like steady windows inside each uninterrupted service lifetime.
@@ -534,7 +586,7 @@ class Plant:
                 if a and b and statistics.median(b) > max(2*statistics.median(a), statistics.median(a)+100):
                     self.errors['slower ' + key] += 1
         if self.line and len(self.minutes) >= 720 and not any(
-                r['line']['usedBytes'] >= r['line']['limitBytes'] * .98 for r in self.minutes):
+                r['line']['usedBytes'] >= r['line']['limitBytes'] * .98 for r in self.minutes if 'line' in r):
             self.errors["line limit not exercised"] += 1
         if len(self.minutes) >= 60 and not (self.root / "service.log.1").exists():
             self.errors["log rotation not exercised"] += 1
@@ -592,7 +644,12 @@ class Plant:
                 if kind in ("broken", "bad"):
                     check(row["verdict"] != "합격", "unsafe pass")
             check(seen == Counter(self.inputs[i].keys()), "receipt mismatch")
-            check(line == (self.lines if i == 0 else {}), "line mismatch")
+            check(line.keys() == (self.lines if i == 0 else {}).keys(), "line identities")
+            check(len(line) == sum(r["source"] == "api" for r in records.values()), "line duplicate")
+            if not i:
+                check(all(value is None or line.get(key) == value for key, value in self.lines.items()), "line ids")
+                check(sum(len(r["overrideHistory"]) for r in records.values()) ==
+                      len(self.verdicts) + sum(self.verdicts.values()), "unmatched actions")
             results = self.call("results", run + "/results.csv", raw=True)
             result_ids = set()
             for row in csv_rows(results):
@@ -628,7 +685,7 @@ class Plant:
                 self.errors["undrained"] += 1
                 break
             time.sleep(2)
-        self.before = self.audit()
+        self.before = self.checked_audit()
         self.stop()
         archive = self.backup()
         restored = self.root / "restored"
@@ -637,9 +694,18 @@ class Plant:
         self.archive("restore", restored, archive, digest)
         self.start(restored)
         self.ready_restored()
-        self.after = self.audit(True)
+        self.after = self.checked_audit(True)
         if self.before != self.after:
             self.errors["restore totals"] += 1
+
+    def checked_audit(self, restored=False):
+        for attempt in range(3):
+            try:
+                return self.audit(restored)
+            except (httpx.HTTPError, RuntimeError) as exc:
+                self.errors["audit " + str(exc)[:80]] += 1
+                time.sleep(2)
+        return None
 
     def ready_restored(self):
         end = clock() + 300
@@ -667,6 +733,8 @@ def main():
         parser.error("한 번의 시험은 0시간 초과 20시간 이하입니다.")
     root = args.out.resolve()
     root.mkdir(parents=True, exist_ok=False)
+    if not (ROOT / "web/dist/assets").is_dir():
+        parser.error("팀 웹 화면을 먼저 빌드하십시오.")
     (root / 'tmp').mkdir()
     (root / 'pid').write_text(str(os.getpid()))
     environment(root / "data")
@@ -691,6 +759,8 @@ def main():
             plant.setup()
             plant.install(args.line)
             plant.work(args.hours * 3600)
+            if len(plant.verdicts) != int(args.hours * 360):
+                plant.errors["verdict count"] += 1
             plant.finish()
             plant.stop()
             plant.assess()
@@ -700,9 +770,12 @@ def main():
         finally:
             plant.stop()
             summary = dict(hours=args.hours, line=args.line, minutes=len(plant.minutes), pids=plant.pids,
-                           maintenance=plant.maintenance, delays=plant.delays, mail=len(mail.messages), issues=plant.errors,
-                           counts=getattr(plant, 'before', None), restored=getattr(plant, 'after', None))
+                           maintenance=plant.maintenance, delays=plant.delays, lineOverlap=plant.backlog,
+                           mail=len(mail.messages), issues=plant.errors,
+                           counts=getattr(plant, 'before', None), restored=getattr(plant, 'after', None),
+                           traceSites=plant.trace_sites, days=sorted(getattr(plant, "days", [])))
             print(now(), summary)
+            summary["hourly"] = plant.hourly
             (root / "result.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
         return int(bool(plant.errors))
 
