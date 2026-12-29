@@ -69,6 +69,7 @@ def pytest_runtest_logfinish():
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     """Restore the session stores before fixtures; their per-case monkeypatches still take precedence."""
+    begin_as_shipped()
     for name, value in _SESSION_STORE_ENV.items():
         if value is None:
             os.environ.pop(name, None)
@@ -106,6 +107,19 @@ if str(PROJECT_ROOT) not in sys.path:
 
 
 SHIPPED = '--shipped-release'
+_shipped = {}
+
+
+def begin_as_shipped():
+    """Every test begins on the values of backend/release_gate.py as they ship. A test that opens them (``opened_release``) and
+    closes them itself with ``monkeypatch`` leaves them open: that one is undone last, and puts back what it had found. Each
+    later test of the process would run opened then, and could not fail for the lock."""
+    from backend import release_gate
+
+    if not _shipped:
+        _shipped.update(LINE=release_gate.LINE, AUTOMATIC_PASS=release_gate.AUTOMATIC_PASS)
+    for name, value in _shipped.items():
+        setattr(release_gate, name, value)
 
 
 def pytest_addoption(parser):

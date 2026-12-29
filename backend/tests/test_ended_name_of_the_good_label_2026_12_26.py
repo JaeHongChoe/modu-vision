@@ -60,6 +60,7 @@ def rename_and_choose_again(place, name):
     choose(place)
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("repaired", [False, True], ids=["by the reading alone", "after the repair"])
 @pytest.mark.parametrize("name", [OLD, "FINE"])
 @pytest.mark.parametrize("act", [rename, delete, rename_and_choose_again], ids=lambda act: act.__name__)
@@ -134,6 +135,7 @@ def asked(state):
             [row for row in state.get("passCriterionHistory", []) if UPGRADE in row["reason"]])
 
 
+@pytest.mark.usefixtures("opened_release")
 @pytest.mark.parametrize("listed", [True, False], ids=["listed", "only on photos"])
 @pytest.mark.parametrize("name", [OLD, "FINE"])
 def test_a_start_ends_the_name_in_the_list_and_in_the_log(left, monkeypatch, name, listed):
