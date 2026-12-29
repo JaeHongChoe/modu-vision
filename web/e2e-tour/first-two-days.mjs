@@ -147,12 +147,13 @@ async function review() {
     .first()
     .waitFor();
   await shot('review');
-  await c('확인 단축키 보기');
+  await t('확인 단축키 보기').click();
   await shot('keys');
-  await c('확인 단축키 보기');
+  await t('확인 단축키 보기').click();
   while (seen.size < 20) {
     const text = await body();
     if (await t('검사 결과로 돌아가기').isVisible()) break;
+    if (await t('남은 사진 없음').isVisible()) break;
     const file = text.match(/inspect\d+\.png/)?.[0];
     if (!file || seen.has(file)) throw Error('다음 사진을 확인하십시오.');
     seen.add(file);
@@ -161,7 +162,7 @@ async function review() {
     await c(rx(good ? /^합격으로 확정/ : /^불합격으로 확정/).first());
     await wait(400);
   }
-  await c('검사 결과로 돌아가기');
+  await c((await t('남은 사진 없음').isVisible()) ? '목록으로' : '검사 결과로 돌아가기');
   await wait(600);
   await c(p.getByRole('radio', { name: '전체', exact: true }));
 }

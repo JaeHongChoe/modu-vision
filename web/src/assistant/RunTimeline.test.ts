@@ -2250,7 +2250,7 @@ it('비교할 사진과 시험 사진 사용의 영향이 카드에 없으면 �
 
 it.each([
   ['assistant_validation_only', '검증 성적만 보려면'],
-  ['assistant_not_comparable', '비교 묶음이 같은 모델'],
+  ['assistant_not_comparable', '사진 구성 기호가 같은 모델'],
 ])('비교하지 않은 이유 %s와 모델 목록으로 가는 링크를 안내한다', (reason, message) => {
   const html = render(
     [{ type: 'error', reason, tool: 'compare_models', status: 422, text: '비교하지 않았습니다.' }],

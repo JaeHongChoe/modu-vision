@@ -967,7 +967,10 @@ export function ReviewMode({
     row.prediction &&
     row.confidence != null &&
     (sorting || ((project.task === 'goodbad' || project.task === 'kinds') && normal)) ? (
-      <span className="small muted"> {RF.scoreCaution}</span>
+      <span className="small muted">
+        <br />
+        {RF.scoreCaution}
+      </span>
     ) : null;
   const keyHelp = !check && !locked && (
     <Fold summary={RF.keyHelp}>
