@@ -4,6 +4,8 @@ import type { MaskStroke } from '../../api/segmentation';
 import {
   browserRecovery,
   recoveryKey,
+  newestCopy,
+  recoveryWriter,
   type MaskRecovery,
   type RecoveryStore,
 } from '../../domain/maskRecovery';
@@ -36,56 +38,89 @@ export function useMaskRecovery({
   store?: RecoveryStore;
 }) {
   const owner = useAccount()?.id;
-  const [offer, setOffer] = useState<(MaskRecovery & { key: string }) | null>(null);
-  const [checking, setChecking] = useState(true);
+  type Copy = MaskRecovery & { key: string; base: string };
+  const [offer, setOffer] = useState<Copy | null>(null);
+  const restored = useRef<Copy | null>(null);
+  const [pass, recheck] = useState(0);
+  const [checked, setChecked] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const readRef = useRef(read);
   readRef.current = read;
-  const key = photo ? recoveryKey(project, photo, owner) : null;
+  const base = photo ? recoveryKey(project, photo, owner) : null;
+  // 같은 사진의 복구본을 다시 찾는 동안에는 되돌리기·다시 실행을 계속 받는다.
+  // 다시 찾을 때마다 새 키를 쓰므로 먼저 그린 획의 복구본은 그대로 남는다.
+  const checking = !base || checked !== base;
+  const [key, setKey] = useState<string | null>(null);
 
   useEffect(() => {
     setOffer(null);
-    if (!key || !photo) return;
+    restored.current = null;
+    setChecked((last) => (last === base ? last : null));
+    setKey(null);
+    if (!base) return;
+    // A restored foreign copy must not overwrite an older draft by this tab.
+    setKey(base + '/' + recoveryWriter() + '/' + Date.now());
     let live = true;
-    setChecking(true);
-    void store.get(key).then((v) => {
+    void newestCopy(store, base).then((v) => {
       if (!live) return;
-      setOffer(v ? { ...v, key } : null);
-      setChecking(false);
+      setOffer(v);
+      setChecked(base);
     });
     return () => {
       live = false;
     };
-  }, [key, photo, store]);
+  }, [base, store, pass]);
 
-  const pendingOffer = offer !== null && offer.key === key;
+  const pendingOffer = offer !== null && offer.base === base;
+  const write = useCallback(
+    async (written: string, snapshot: MaskRecovery) => {
+      const copy = restored.current;
+      await store.put(written, snapshot);
+      if (copy && (await store.get(written))?.at === snapshot.at) {
+        await store.delete(copy.key, copy);
+      }
+    },
+    [store],
+  );
+  const remove = useCallback(
+    async (written: string) => {
+      const copy = restored.current;
+      restored.current = null;
+      await store.delete(written);
+      if (copy) await store.delete(copy.key, copy);
+      if (copy) recheck((n) => n + 1);
+    },
+    [store],
+  );
   const scheduled = useRef<ReturnType<typeof setTimeout> | undefined>();
-  const previous = useRef({ key, count: 0 });
+  const previous = useRef({ key, count: 0, revision });
   useEffect(() => {
     const undone = previous.current.key === key && previous.current.count > 0 && count === 0;
-    previous.current = { key, count };
+    const changed = previous.current.revision !== revision;
+    previous.current = { key, count, revision };
     if (!key || checking || pendingOffer || revision === undefined) return;
     // 마지막 획을 취소한 직후 다른 화면을 열어도 이전 복구본을 제안하지 않는다.
+    if (undone && changed) return; // 새 판을 불러온 것은 사람이 획을 지운 동작이 아니다.
     if (undone) {
-      void store.delete(key);
+      void remove(key);
       return;
     }
     if (!count) return;
     scheduled.current = setTimeout(() => {
       const strokes = readRef.current();
-      if (strokes.length > 0) void store.put(key, { strokes, revision, at: Date.now() });
+      if (strokes.length > 0) void write(key, { strokes, revision, at: Date.now() });
     }, RECOVERY_DELAY_MS);
     return () => clearTimeout(scheduled.current);
-  }, [key, checking, pendingOffer, count, revision, store]);
+  }, [key, checking, pendingOffer, count, revision, write, remove]);
 
   const discard = useCallback(async () => {
     if (!key || !offer || discarding) return false;
     setDiscarding(true);
     try {
       // 완료 표시 직후 새로 고쳐도 같은 획이 다시 나오지 않도록 트랜잭션을 기다린다.
-      await store.delete(key);
-      if (await store.get(key)) return false;
-      setOffer((current) => (current === offer ? null : current));
+      await store.delete(offer.key, offer);
+      recheck((n) => n + 1);
+      if (await store.get(offer.key)) return false;
       return true;
     } finally {
       setDiscarding(false);
@@ -100,7 +135,7 @@ export function useMaskRecovery({
       if (!strokes.length) return false;
       clearTimeout(scheduled.current);
       const snapshot = { strokes, revision, at: Date.now() };
-      await store.put(key, snapshot);
+      await write(key, snapshot);
       const recorded = await store.get(key);
       return (
         readRef.current() === strokes &&
@@ -109,6 +144,8 @@ export function useMaskRecovery({
         JSON.stringify(recorded.strokes) === JSON.stringify(strokes)
       );
     },
+    // 충돌 직후 새 획이 이전 복구본을 덮기 전에 다시 묻는다.
+    checkAgain: () => recheck((n) => n + 1),
     /** 이 사진에 남은 복구본 (고르기 전) */
     offer: pendingOffer ? offer : null,
     /** 복구본을 그린 뒤 서버 마스크가 바뀌었는가 */
@@ -116,13 +153,16 @@ export function useMaskRecovery({
     checking,
     discarding,
     /** 편집기에 획을 모두 올린 뒤에만 고르기를 끝낸다. */
-    restored: () => setOffer(null),
+    restored: () => {
+      restored.current = offer;
+      setOffer(null);
+    },
     discard,
     /** 저장이 끝났다: 그 사진의 복구본을 지운다 (고르기 전인 복구본은 남긴다) */
     saved: (id: string) => {
-      if (offer && offer.key === recoveryKey(project, id, owner)) return;
+      if (!key || offer || base !== recoveryKey(project, id, owner)) return;
       clearTimeout(scheduled.current);
-      void store.delete(recoveryKey(project, id, owner));
+      void remove(key);
     },
   };
 }

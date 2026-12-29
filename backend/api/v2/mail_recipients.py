@@ -15,6 +15,15 @@ class MailCoverage(BaseModel):
     refusedPositions: list[int] | None
 
 
+def addresses(text):
+    """The saved list, or None when it cannot be read. (``checked_recipients`` wrote it.)"""
+    try:
+        found = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return found if isinstance(found, list) and all(isinstance(address, str) for address in found) else None
+
+
 def schema(db):
     db.execute("""create table if not exists mes.mail_accepted(
                   outbox_id integer, recipient text, primary key(outbox_id,recipient)) without rowid""")
@@ -66,7 +75,7 @@ class Delivery:
 
 
 def history(db, route, limit):
-    current = route_key(json.loads(route[0]), route[2]) if route else None
+    current = route_key(addresses(route[0]), route[2]) if route else None
     attempts = []
     rows = db.execute("""select a.outbox_id,a.type,a.at,a.attempt,a.result,a.error,a.reply,
                                 c.route,c.total,c.prior,c.refused

@@ -3,11 +3,12 @@ import { ApiError, useProject, useDesignations, type DesignationEntry } from '..
 import { differentNormalRole, type ApprovalBasis } from '../../api/designation';
 import type { TaskKind } from '../../api/types';
 import { thresholdPercent } from '../../domain/thresholdText';
+import { ErrorBlock } from '../../components/StateMessage';
 import { Button } from '../../components/Button';
 import { Pill } from '../../components/Tag';
 import { formatDateTime, formatStampSeconds } from '../../domain/format';
 import { operation as M, overview } from '../../messages.operation';
-import { training as T } from '../../messages';
+import { inspection as I, training as T } from '../../messages';
 import { modelNumber, numberedModelTitle, recordedModelName } from '../../domain/modelNames';
 import { usePersonName } from '../TeamSession';
 import { DesignateDialog } from './DesignateDialog';
@@ -18,15 +19,18 @@ import { calibration as C } from '../../messages.calibration';
  * 운영 모델 지정 이력 표. 프로젝트의 모든 역할(검사자 포함)이 본다.
  * `canDesignate`이면 직전 모델로 되돌리는 단추를 보인다. 되돌리기도 같은 확인 창과 같은 기록을 거친다.
  */
-export function DesignationHistory({
-  projectId,
-  canDesignate,
-  headingLevel = 2,
-}: {
+export function DesignationHistory(props: HistoryProps) {
+  return useDesignationHistory(props).section;
+}
+
+interface HistoryProps {
   projectId: string;
   canDesignate: boolean;
   headingLevel?: 2 | 3;
-}) {
+}
+
+/** 목록과 이력에서 같은 대상을 같은 확인 창으로 연다. */
+export function useDesignationHistory({ projectId, canDesignate, headingLevel = 2 }: HistoryProps) {
   const history = useDesignations(projectId);
   const task = useProject(projectId).data?.task;
   const classification = task === 'goodbad' || task === 'kinds';
@@ -38,7 +42,13 @@ export function DesignationHistory({
   const items = history.data?.items ?? [];
   const previous = history.data?.previousModelId ?? null;
   const previousName = items.find((e) => e.modelId === previous)?.modelDisplayName ?? undefined;
-  return (
+  const back =
+    canDesignate && previous ? (
+      <Button size="sm" onClick={() => setRollback(previous)}>
+        {M.rollback}
+      </Button>
+    ) : null;
+  const section = (
     <section className="stack" aria-labelledby={`designations-${projectId}`}>
       <Heading id={`designations-${projectId}`} className={headingLevel === 3 ? 'h4' : undefined}>
         {M.history.title}
@@ -50,9 +60,10 @@ export function DesignationHistory({
         </p>
       )}
       {history.isError && (
-        <p className="form-error" role="alert">
-          {history.error instanceof ApiError ? history.error.message : M.history.failed}
-        </p>
+        <ErrorBlock
+          message={history.error instanceof ApiError ? history.error.message : M.history.failed}
+          onRetry={() => void history.refetch()}
+        />
       )}
       {history.data && items.length === 0 && <p className="small muted">{M.history.empty}</p>}
       {items.length > 0 && (
@@ -87,7 +98,12 @@ export function DesignationHistory({
             {[...history.data.passCriterionHistory].reverse().map((record) => (
               <li key={record.at}>
                 {formatStampSeconds(record.at)} ·{' '}
-                {record.origin === 'upgrade' ? M.history.upgrade : person(record.actor)} ·{' '}
+                {record.origin === 'upgrade'
+                  ? M.history.upgrade
+                  : record.viaAssistant === true
+                    ? I.viaAssistant(person(record.actor))
+                    : person(record.actor)}{' '}
+                ·{' '}
                 {record.modelId
                   ? numberedModelTitle({
                       id: record.modelId,
@@ -142,11 +158,7 @@ export function DesignationHistory({
       {items.some((e) => e.origin === 'migration') && (
         <p className="small muted">{M.history.migrationNote}</p>
       )}
-      {canDesignate && previous && (
-        <div>
-          <Button onClick={() => setRollback(previous)}>{M.rollback}</Button>
-        </div>
-      )}
+      {back && <div>{back}</div>}
       {canDesignate && (
         <DesignateDialog
           projectId={projectId}
@@ -157,6 +169,13 @@ export function DesignationHistory({
       )}
     </section>
   );
+  return {
+    section,
+    back,
+    previous,
+    active: history.data?.activeModelId,
+    loading: history.isLoading,
+  };
 }
 
 function Basis({ basis, task }: { basis: ApprovalBasis; task?: TaskKind }) {
@@ -191,6 +210,9 @@ function Basis({ basis, task }: { basis: ApprovalBasis; task?: TaskKind }) {
       <br />
       {facts ? (
         <>
+          {facts.misclassifiedDefects != null && (
+            <>{M.dialog.wrongGoodCount(facts.misclassifiedDefects)} · </>
+          )}
           {history.approvedPhotos(facts.split, facts.defects, facts.missed)}
           {facts.missedLocations != null && copy.located(facts.missedLocations)}
         </>
@@ -219,6 +241,7 @@ function Row({
   const roleChanged = differentNormalRole(e.training);
   const trained = e.training?.evaluation;
   const validationMissed = e.training?.validationMissed;
+  const threshold = e.training?.passThreshold;
   const unknownMode = classification && !e.classificationMode && !e.validation;
   const criterion = e.passCriterion && (
     <div>
@@ -234,7 +257,13 @@ function Row({
           {M.history.origin[e.origin]}
         </Pill>
       </td>
-      <td className="small">{e.actor === 'server' ? M.history.server : person(e.actor)}</td>
+      <td className="small">
+        {e.actor === 'server'
+          ? M.history.server
+          : e.viaAssistant === true
+            ? I.viaAssistant(person(e.actor))
+            : person(e.actor)}
+      </td>
       <th scope="row">
         {recordedModelName(e.modelDisplayName, e.modelId)}
         <span className="small muted"> · {T.modelNumber(modelNumber(e.modelId))}</span>
@@ -256,12 +285,21 @@ function Row({
               {M.dialog.roleThen} · {M.dialog.normal(e.training?.normal ?? [])}
             </div>
             <div>
+              {trained?.misclassifiedDefects != null && (
+                <>{M.dialog.wrongGoodCount(trained.misclassifiedDefects)} · </>
+              )}
               {trained ? M.dialog.splitMissed(trained.split, trained.missed) : M.history.noFacts}
             </div>
           </>
         )}
+        {threshold != null && <div>{M.dialog.passCutoff(thresholdPercent(threshold))}</div>}
         {validationMissed != null && trained?.split !== 'val' && (
-          <div>{M.dialog.splitMissed('val', validationMissed)}</div>
+          <div>
+            {e.training?.validationMisclassifiedDefects != null && (
+              <>{M.dialog.wrongGoodCount(e.training.validationMisclassifiedDefects)} · </>
+            )}
+            {M.dialog.splitMissed('val', validationMissed)}
+          </div>
         )}
         {roleChanged && (
           <div>

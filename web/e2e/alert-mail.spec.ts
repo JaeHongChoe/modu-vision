@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { dialogHelp } from './dialog-help';
 
-// 메일 알림: 라인 연동 화면의 통보 주소 다음 카드와 운영 현황의 메일 전송 실패. 가짜 어댑터 위에서 돈다.
+// 메일 통보: 라인 연동 화면의 통보 주소 다음 카드와 운영 현황의 메일 전송 실패. 가짜 어댑터 위에서 돈다.
 // 주소는 저장소에 남기지 않도록 실행할 때 만든다(예약된 시험용 도메인).
 const at = (name: string) => [name, 'plant.test'].join('@');
 
@@ -13,17 +13,17 @@ const noOverflow = async (page: Page, width: number) =>
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(width);
 
-test('메일 알림: 받을 주소를 저장하고 시험 메일을 보낸 뒤 끈다', async ({ page }) => {
+test('메일 통보: 받을 주소를 저장하고 시험 메일을 보낸 뒤 끈다', async ({ page }) => {
   await page.goto('/admin/line-keys?fake=fast');
   const mail = card(page);
-  await expect(mail.getByRole('heading', { name: '메일 알림' })).toBeVisible();
+  await expect(mail.getByRole('heading', { name: '통보(메일)' })).toBeVisible();
   // 중계 서버는 서비스 환경이 정하고 화면은 읽기만 한다. 암호는 어디에도 보이지 않는다.
   const server = mail.getByRole('definition').first();
   await expect(server).toHaveText('mail-relay.plant.test:587');
   await expect(mail).toContainText('STARTTLS (인증서 확인)');
   await expect(mail).toContainText('메일 중계 서버는 설치 관리자가 서비스 환경에서 정합니다.');
   await expect(mail.getByRole('button', { name: '시험 메일 보내기' })).toBeDisabled();
-  await expect(mail.getByRole('button', { name: '메일 알림 끄기' })).toBeDisabled();
+  await expect(mail.getByRole('button', { name: '메일 통보 끄기' })).toBeDisabled();
   await expect(mail.getByRole('button', { name: '받을 주소 저장' })).toBeDisabled();
   await expect(mail.getByText('아직 메일을 보낸 기록이 없습니다.')).toBeVisible();
 
@@ -65,13 +65,13 @@ test('메일 알림: 받을 주소를 저장하고 시험 메일을 보낸 뒤 �
     '실패: 중계 서버에 연결하지 못했습니다',
   );
 
-  await mail.getByRole('button', { name: '메일 알림 끄기' }).click();
+  await mail.getByRole('button', { name: '메일 통보 끄기' }).click();
   const offDialog = page.getByRole('alertdialog');
   await expect(offDialog).toContainText('전송 대기');
   await expect(offDialog.getByRole('button', { name: '유지', exact: true })).toBeFocused();
-  await dialogHelp(page, '유지', '메일-알림');
-  await offDialog.getByRole('button', { name: '메일 알림 끄기', exact: true }).click();
-  await expect(mail.getByText('메일 알림을 껐습니다.')).toBeVisible();
+  await dialogHelp(page, '유지', '통보메일');
+  await offDialog.getByRole('button', { name: '메일 통보 끄기', exact: true }).click();
+  await expect(mail.getByText('메일 통보를 껐습니다.')).toBeVisible();
   await expect(mail.getByRole('definition').filter({ hasText: /^꺼짐$/ })).toBeVisible();
   await expect(field).toHaveValue('');
   await expect(mail.getByRole('button', { name: '시험 메일 보내기' })).toBeDisabled();
@@ -82,7 +82,7 @@ test('메일 알림: 받을 주소를 저장하고 시험 메일을 보낸 뒤 �
 });
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`메일 알림 카드는 넓은 화면에서 넘치지 않는다 (${theme})`, async ({ page }) => {
+  test(`메일 통보 카드는 넓은 화면에서 넘치지 않는다 (${theme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme });
     await page.goto('/admin/line-keys?fake=fast');
     const mail = card(page);
@@ -107,7 +107,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.goto('/p/recent-screw/operate?fake=fast&record=failed-mail&role=inspector');
-    const failures = page.getByRole('region', { name: '메일 알림 전송 실패' });
+    const failures = page.getByRole('region', { name: '메일 통보 전송 실패' });
     await expect(failures).toContainText('검사 입력 중지 · 메일 전송 번호 17');
     await expect(failures).toContainText(/\d\d:\d\d · 10회 시도/);
     await expect(failures.getByRole('button', { name: '메일 다시 보내기' })).toHaveCount(0);
@@ -132,7 +132,7 @@ for (const theme of ['light', 'dark'] as const) {
     await failures.getByRole('button', { name: '메일 다시 보내기' }).click();
     await expect(failures.getByRole('status')).toHaveText('메일을 다시 보내도록 접수했습니다.');
     await expect(failures.getByText(/메일 전송 번호 17/)).toHaveCount(0);
-    await expect(failures.getByRole('heading')).toHaveText('메일 알림 전송 실패 후 재전송');
+    await expect(failures.getByRole('heading')).toHaveText('메일 통보 전송 실패 후 재전송');
     await expect(failures).toContainText('검사 입력 중지 · #17');
     await expect(failures).toContainText('새 전송 결과를 아직 확인하지 못했습니다.');
     await expect(failures.getByRole('link', { name: '메일 설정 확인' })).toBeVisible();
@@ -142,5 +142,5 @@ for (const theme of ['light', 'dark'] as const) {
 test('메일 전송 실패가 없으면 운영 현황에 메일 칸이 없다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate?fake=fast');
   await expect(page.getByRole('heading', { name: '운영 현황' }).first()).toBeVisible();
-  await expect(page.getByRole('region', { name: '메일 알림 전송 실패' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '메일 통보 전송 실패' })).toHaveCount(0);
 });

@@ -1,0 +1,65 @@
+# Sourced by the scripts that write in the data folder (backend/data_names.py does the same for the Python tools).
+#
+# The service may write there and nowhere else; these scripts run outside that isolation. So a name in the data folder
+# is a claim of the service: a link would lead a script to any file of this account, a pipe would let it wait for ever.
+# The data folder itself is what the administrator named: it may be a link or a mounted volume.
+
+# deploy/upgrade runs from a temporary file and holds a copy of this function (test_data_names_2026_12_29.py).
+refuse_foreign() {  # data folder, names below it: every folder on the way is a folder, the last one a file or a folder
+    local data=${1%/} name path part why parts; shift
+    for name; do
+        path=$data why=
+        IFS=/ read -ra parts <<< "$name"
+        for part in "${parts[@]}"; do
+            path+=/$part
+            if [[ -L $path ]]; then why="바로 가기라서"
+            elif [[ -e $path && $path != "$data/$name" && ! -d $path ]]; then why="폴더가 아니라서"
+            elif [[ -e $path && ! -f $path && ! -d $path ]]; then why="일반 파일이 아니라서"; fi
+            if [[ -n $why ]]; then
+                echo "데이터 폴더 안의 항목이 $why 중단했습니다: $path" >&2
+                echo "  가리키는 곳이나 만든 사람을 확인하고 그 항목을 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
+                return 1
+            fi
+        done
+    done
+}
+
+# Runs a command in a folder of the data, made when it is missing. Each step is entered and then compared with where it
+# has to lie: a link that appears meanwhile is refused too, and what the command writes by a bare name stays there.
+in_data() (  # data folder, folder below it, command
+    local folder=$2 here part parts
+    cd -P -- "$1" || exit 1
+    here=$(env pwd -P); here=${here%/}
+    shift 2
+    IFS=/ read -ra parts <<< "$folder"
+    for part in "${parts[@]}"; do
+        [[ -e $part || -L $part ]] || mkdir -m 700 -- "$part" || exit 1
+        here+=/$part
+        if [[ -L $part || ! -d $part ]] || ! cd -P -- "$part" || [[ $(env pwd -P) != "$here" ]]; then
+            echo "데이터 폴더 안의 항목이 바로 가기이거나 폴더가 아니라서 중단했습니다: $here" >&2
+            echo "  가리키는 곳이나 만든 사람을 확인하고 그 항목을 지운 뒤 다시 실행하십시오. 다른 디스크는 그 위치에 마운트해서 쓰십시오." >&2
+            exit 1
+        fi
+    done
+    "$@"
+)
+
+# A file of one line, in the current folder (in_data). It takes the place of whatever lay under the name and never opens
+# it. On a full disk the time of the file still becomes now, which is what its readers need most.
+write_line() {  # name, line
+    local scratch=".$1.$$.$RANDOM$RANDOM$RANDOM.tmp"
+    if [[ -d $1 && ! -L $1 ]]; then
+        echo "데이터 폴더 안의 항목이 일반 파일이 아니라서 쓰지 않았습니다: $PWD/$1" >&2
+        return 1
+    fi
+    (set -C; printf '%s' "${2:+$2$'\n'}" > "$scratch") 2>/dev/null || true
+    if [[ -f $scratch && ! -L $scratch ]] && mv -fT -- "$scratch" "$1" 2>/dev/null; then return 0; fi
+    rm -f -- "$scratch"
+    # No room for a second name. The time of the present file is set, when it is a file of this folder alone.
+    if [[ -f $1 && ! -L $1 && $(stat -c %h -- "$1") == 1 ]]; then
+        touch -c -h -- "$1"
+    else
+        rm -f -- "$1"
+        (set -C; : > "$1")
+    fi
+}

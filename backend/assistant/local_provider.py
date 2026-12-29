@@ -38,6 +38,7 @@ DEFAULT_NETWORKS = (
 )
 MODEL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$"
 MAX_CA_BYTES = 65536
+PROBE_SECONDS = 30
 PROBE_TOOL = "report_status"
 TOOLLESS = (
     " 이 연결에서는 도구를 사용할 수 없습니다. 제품에서 작업을 수행했다고 말하지 말고,"
@@ -53,6 +54,7 @@ MESSAGES = {
     "assistant_local_ca": "인증 기관 인증서를 읽지 못했습니다.",
     "assistant_local_unreachable": "사내 모델 서버에 연결하지 못했습니다.",
     "assistant_local_tls": "사내 모델 서버의 인증서를 확인하지 못했습니다.",
+    "assistant_local_probe_timeout": "사내 모델 서버가 30초 안에 응답하지 않았습니다.",
     "assistant_local_timeout": "사내 모델 서버가 제한 시간 안에 응답하지 않았습니다.",
     "assistant_local_key_confirm": "저장된 키를 새 주소에서도 사용할지 확인하십시오.",
     "assistant_key_format": "키에 앞뒤 공백이나 보낼 수 없는 문자가 있습니다. 발급받은 키를 다시 입력하십시오.",
@@ -329,6 +331,13 @@ class LocalProvider:
         return payload, response
 
     async def probe(self):
+        # One deadline covers address lookup, both chats and the optional model list.
+        try:
+            return await asyncio.wait_for(self._probe_requests(), PROBE_SECONDS)
+        except asyncio.TimeoutError:
+            raise LocalProviderError("assistant_local_probe_timeout") from None
+
+    async def _probe_requests(self):
         """Short tool-free request, then one tool-calling request, then the served model list."""
         payload, response = await self._chat([{"role": "user", "content": "Reply OK."}], 16)
         if not response.is_success:

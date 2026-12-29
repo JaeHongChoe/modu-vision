@@ -54,7 +54,7 @@ test('영역 초안은 다시 불러와도, 이 브라우저의 사본을 지워
   await page.reload();
   await expect(page.getByRole('button', { name: /^영역 1 왼쪽/ })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByLabel('형식', { exact: true })).toHaveValue('KA-######');
-  await page.unroute(/\/ocr\/region-draft$/);
+  await page.unrouteAll({ behavior: 'wait' });
   const kept = await api<{ draft: { regions: unknown[] } | null }>(
     `/projects/${id}/ocr/region-draft`,
   );
