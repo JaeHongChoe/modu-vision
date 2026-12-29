@@ -1612,10 +1612,11 @@ def _bulk_move(request, project, body):
             legacy_inputs.require_readable(photo)
         label = store.canonical_label(state, store.clean_label(body.label)) if body.label else None
         if project["task"] == "classification":
-            check_destination(state, label, body.expectedNormal)
-        if project["task"] == "classification" and label and label not in store.all_labels(state):
-            _refuse_while_busy(request, project, "이름표를 추가")
-            label_names.add(project, state, [label])
+            if label and label not in store.all_labels(state):
+                _refuse_while_busy(request, project, "이름표를 추가")
+                label_names.add(project, state, [label])
+            else:
+                check_destination(state, label, body.expectedNormal)
         if project["task"] == "anomaly" and (label not in ("good","defect",None) or
                 label == "good" and any(state["photos"][pid].get("labelmeShapes") for pid in selected)):
             raise ApiV2Error(422,"invalid_role","위치를 표시한 사진은 불량으로 지정하십시오.")
@@ -1729,7 +1730,6 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
         from .access import check_photo_claim
         check_photo_claim(request, state, photo_id)
         legacy_inputs.require_readable(photo)
-        check_destination(state, label, getattr(part_key, "expectedNormal", None))
         if existing_label_only and label not in store.all_labels(state):
             raise ApiV2Error(409, "revision_conflict", "이름표가 바뀌었습니다. 현재 이름표를 확인하십시오.")
         label = None if label is None else store.canonical_label(state, store.clean_label(label))
@@ -1738,6 +1738,8 @@ def _patch_photo(request: Request, project: dict, photo_id: str, label: Optional
             _refuse_while_busy(request, project, "이름표를 추가")
             if project["task"] == "classification":
                 label_names.add(project, state, [label])
+        elif project["task"] == "classification":
+            check_destination(state, label, getattr(part_key, "expectedNormal", None))
 
         keyed = part_key is not None and "groupKey" in part_key.model_fields_set
         if keyed:
