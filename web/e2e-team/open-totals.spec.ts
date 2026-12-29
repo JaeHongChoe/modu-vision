@@ -129,6 +129,8 @@ test('두 번째 사람을 기다리는 사진이 있어도 운영 화면이 열
       const refused: string[] = [];
       theirs.on('response', async (response) => {
         if (response.status() < 400 || !response.url().includes(base)) return;
+        // 이번 버전은 라인 사진 보관 상태를 답하지 않는다. 화면에는 아무 표시도 나오지 않는다.
+        if (response.status() === 403 && response.url().endsWith('/line-originals')) return;
         refused.push(`${response.status()} ${new URL(response.url()).pathname}`);
       });
       await login(theirs, username, temporary);

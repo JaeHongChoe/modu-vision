@@ -78,6 +78,13 @@ for (const [role, line] of [
           expect(extra.status).toBeLessThan(300);
         }
       }
+      // 보기만 맡은 프로젝트밖에 없는 사람은 새로 만들 수 없다. 연 서버에는 앞선 시험이 그런 프로젝트만 남긴다.
+      if (line)
+        await send(page, '/projects', 'POST', {
+          name: '팀이 함께 쓰는 검사',
+          task: 'classification',
+          teamDefaultRole: 'team',
+        });
       const creator = role === 'owner' ? person : page;
       const created = await send(creator, '/projects', 'POST', {
         name: '역할 확인',
