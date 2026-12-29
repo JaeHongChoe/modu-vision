@@ -3087,7 +3087,8 @@ export const inspection = {
     normal_label_required: '양품 이름표가 정해지지 않아 재검으로 보냈습니다.',
     normal_label_changed:
       '양품 이름표가 바뀌어 자동 합격을 보류합니다. 사람이 판정을 확인하십시오.',
-    no_training_pass_cutoff: '학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.',
+    no_training_pass_cutoff:
+      '학습 사진으로 합격 기준을 정하지 못한 모델이므로 재검으로 보냈습니다.',
     trained_from_nothing:
       '사전 학습 파일 없이 만든 모델은 합격 기준을 정하지 못하므로 재검으로 보냈습니다.',
     model_without_pass_cutoff: '합격 기준을 정하지 않는 종류의 모델이므로 재검으로 보냈습니다.',

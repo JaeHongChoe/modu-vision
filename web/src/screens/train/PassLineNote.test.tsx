@@ -7,7 +7,7 @@ import { PassLineNote } from './StartChecks';
 describe('합격선을 정할 수 없는 모델의 학습 전 안내', () => {
   it('서버가 준 문장을 그대로 적고, 없으면 아무것도 그리지 않는다', () => {
     const text = renderToStaticMarkup(<PassLineNote notice={NO_PASS_LINE} />);
-    expect(text).toContain('자동 합격이 열리지 않으며');
+    expect(text).toContain(NO_PASS_LINE);
     expect(renderToStaticMarkup(<PassLineNote notice={undefined} />)).toBe('');
   });
   it('양품 이름표가 있는 종류 분류에서 학습 계획과 모델 목록이 같은 사실을 알린다', async () => {
