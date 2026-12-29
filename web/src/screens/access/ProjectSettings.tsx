@@ -101,7 +101,14 @@ export function ProjectSettings() {
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from;
   const backTo = from && from.startsWith(`/p/${id}/`) ? from : null;
-  const ready = manage && (location.hash === '#pass-targets' || !!members.data);
+  // 로그인 없이 쓰는 설치의 두 사람 확인은 설정을 읽은 뒤에 연다. 먼저 옮기면 늦게 나온 내용이 단추를 화면 밖으로 민다.
+  const alone = useQuery({
+    queryKey: ['access', id, 'second-check'],
+    queryFn: () => api!.checkSettings!(id),
+    enabled: !team && manage && !!api?.checkSettings && location.hash === '#second-check',
+  });
+  const ready =
+    manage && (location.hash === '#pass-targets' || (team ? !!members.data : !alone.isPending));
   useEffect(() => {
     if (
       !ready ||
@@ -115,6 +122,18 @@ export function ProjectSettings() {
     if (fold) fold.open = true;
     card?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: 'start' });
+    const page = card?.closest('.screen');
+    if (location.hash !== '#second-check' || !card || !page) return;
+    // 위의 칸이 늦게 나와 이 자리를 밀어내면 다시 맞춘다. 사람이 움직이기 시작하면 멈춘다.
+    const watch = new ResizeObserver(() => card.scrollIntoView({ block: 'start' }));
+    const stop = () => watch.disconnect();
+    const acts = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+    watch.observe(page);
+    for (const act of acts) window.addEventListener(act, stop, { once: true, passive: true });
+    return () => {
+      stop();
+      for (const act of acts) window.removeEventListener(act, stop);
+    };
   }, [ready, location.hash, location.key]);
 
   // 자신의 역할을 낮추면 이 화면이 닫힌다. 무엇이 저장됐는지는 닫힌 화면에서도 알린다.
@@ -257,6 +276,10 @@ export function ProjectSettings() {
             />
           </>
         ))}
+      {/* 로그인 없이 쓰는 설치: 켤 수 없는 까닭을 말하고, 이미 켜져 있으면 여기서 끈다. */}
+      {!team && api?.checkSettings && (
+        <SecondCheck key={id} id={id} projectName={project.data.name} api={api} />
+      )}
     </section>
   );
 }
@@ -1416,7 +1439,7 @@ function SecondCheck({
   const disputes = useQuery({
     queryKey: ['access', id, 'disagreements'],
     queryFn: () => api.disagreements(id),
-    enabled: open,
+    enabled: open && !!current.data && !current.data.secondCheckUnavailable,
   });
   const applied = current.isSuccess ? current.data.secondCheckPercent : undefined;
   const stale = draft && applied !== undefined && draft.before !== applied;
@@ -1527,14 +1550,18 @@ function SecondCheck({
       <div className="body stack">
         <p className="eyebrow">{projectName}</p>
         <p className="small muted">{M.second.lead}</p>
-        <p className="small" data-testid="second-samples">
-          {M.second.samples}
-        </p>
-        <LabelChecksWaiting
-          id={id}
-          on={applied === undefined ? undefined : applied !== 0}
-          open={open}
-        />
+        {unavailable === null && (
+          <>
+            <p className="small" data-testid="second-samples">
+              {M.second.samples}
+            </p>
+            <LabelChecksWaiting
+              id={id}
+              on={applied === undefined ? undefined : applied !== 0}
+              open={open}
+            />
+          </>
+        )}
         {!api.checkSettings ? (
           <FormError>{M.second.current}</FormError>
         ) : current.error ? (
@@ -1618,115 +1645,122 @@ function SecondCheck({
             )}
           </div>
         </form>
-        {(
-          [
-            ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
-            ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
-          ] as const
-        ).map(([name, value, label, hint]) => {
-          const saving = saveSwitch.variables?.name === name;
-          const done = switchDone?.name === name ? switchDone.message : '';
-          return (
-            <div className="field" key={name}>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={value ?? true}
-                  disabled={value === undefined || saveSwitch.isPending || save.isPending}
-                  aria-describedby={field + '-' + name}
-                  onChange={(e) => {
-                    if (value === undefined) return;
-                    setSwitchDone(undefined);
-                    saveSwitch.mutate({ name, before: value, on: e.target.checked });
-                  }}
-                />
-                {label}
-              </label>
-              <p className="hint" id={field + '-' + name}>
-                {hint}
+        {unavailable === null && (
+          <>
+            {(
+              [
+                ['secondCheckBlind', blind, M.second.blind, M.second.blindHint],
+                ['partCheckAllowed', partCheck, M.second.part, M.second.partHint],
+              ] as const
+            ).map(([name, value, label, hint]) => {
+              const saving = saveSwitch.variables?.name === name;
+              const done = switchDone?.name === name ? switchDone.message : '';
+              return (
+                <div className="field" key={name}>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={value ?? true}
+                      disabled={value === undefined || saveSwitch.isPending || save.isPending}
+                      aria-describedby={field + '-' + name}
+                      onChange={(e) => {
+                        if (value === undefined) return;
+                        setSwitchDone(undefined);
+                        saveSwitch.mutate({ name, before: value, on: e.target.checked });
+                      }}
+                    />
+                    {label}
+                  </label>
+                  <p className="hint" id={field + '-' + name}>
+                    {hint}
+                  </p>
+                  {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
+                    <SaveLine
+                      pending={saving && saveSwitch.isPending}
+                      error={saving ? saveSwitch.error : null}
+                      done={done}
+                    />
+                  )}
+                </div>
+              );
+            })}
+            {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
+            <h3 className="h4">{M.second.disagreements}</h3>
+            {disputes.error ? (
+              <RetryNotice
+                message={disputes.error.message}
+                onRetry={() => void disputes.refetch()}
+              />
+            ) : !disputes.data ? (
+              <p className="muted small" role="status">
+                {common.loading}
               </p>
-              {((saving && (saveSwitch.isPending || saveSwitch.error)) || done) && (
-                <SaveLine
-                  pending={saving && saveSwitch.isPending}
-                  error={saving ? saveSwitch.error : null}
-                  done={done}
-                />
-              )}
-            </div>
-          );
-        })}
-        {open && api.reviewPace && <ReviewPace id={id} read={api.reviewPace} />}
-        <h3 className="h4">{M.second.disagreements}</h3>
-        {disputes.error ? (
-          <RetryNotice message={disputes.error.message} onRetry={() => void disputes.refetch()} />
-        ) : !disputes.data ? (
-          <p className="muted small" role="status">
-            {common.loading}
-          </p>
-        ) : disputes.data.items.length ? (
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">{M.second.when}</th>
-                  <th scope="col">{M.second.photo}</th>
-                  <th scope="col">{M.second.photoState}</th>
-                  <th scope="col">{M.second.first}</th>
-                  <th scope="col">{M.second.second}</th>
-                  <th scope="col">{M.second.comment}</th>
-                  <th scope="col">{M.second.basis}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {disputes.data.items.map((d, i) => (
-                  <tr key={i}>
-                    <td>{formatDateTime(d.at) ?? ''}</td>
-                    <td>
-                      <DisagreementPhoto id={id} item={d} />
-                    </td>
-                    <td>
-                      {d.source === 'photo' ? (
-                        <span className="muted">{M.second.label}</span>
-                      ) : d.settled ? (
-                        <>
-                          <b>{M.second.settled}</b>
-                          <p className="small">
-                            {M.second.settledWho(
-                              d.settled.rejectedBy.map((name) => person(name)),
-                              d.settled.by && person(d.settled.by),
-                            )}
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <b>{M.second.toSettle}</b>
-                          <p className="small">{M.second.toSettleWho}</p>
-                        </>
-                      )}
-                    </td>
-                    <td>{person(d.firstReviewer)}</td>
-                    <td>{person(d.who)}</td>
-                    <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
-                    <td>
-                      {d.source === 'photo' ? (
-                        <span className="muted">{M.second.basisLabel}</span>
-                      ) : (
-                        I.secondOpinionBasis[
-                          d.firstOpinionHidden === undefined
-                            ? 'unknown'
-                            : d.firstOpinionHidden
-                              ? 'hidden'
-                              : 'readable'
-                        ]
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="muted small">{M.second.empty}</p>
+            ) : disputes.data.items.length ? (
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{M.second.when}</th>
+                      <th scope="col">{M.second.photo}</th>
+                      <th scope="col">{M.second.photoState}</th>
+                      <th scope="col">{M.second.first}</th>
+                      <th scope="col">{M.second.second}</th>
+                      <th scope="col">{M.second.comment}</th>
+                      <th scope="col">{M.second.basis}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {disputes.data.items.map((d, i) => (
+                      <tr key={i}>
+                        <td className="when">{formatDateTime(d.at) ?? ''}</td>
+                        <td>
+                          <DisagreementPhoto id={id} item={d} />
+                        </td>
+                        <td>
+                          {d.source === 'photo' ? (
+                            <span className="muted">{M.second.label}</span>
+                          ) : d.settled ? (
+                            <>
+                              <b>{M.second.settled}</b>
+                              <p className="small">
+                                {M.second.settledWho(
+                                  d.settled.rejectedBy.map((name) => person(name)),
+                                  d.settled.by && person(d.settled.by),
+                                )}
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <b>{M.second.toSettle}</b>
+                              <p className="small">{M.second.toSettleWho}</p>
+                            </>
+                          )}
+                        </td>
+                        <td>{person(d.firstReviewer)}</td>
+                        <td>{person(d.who)}</td>
+                        <td>{d.note || <span className="muted">{M.second.noComment}</span>}</td>
+                        <td>
+                          {d.source === 'photo' ? (
+                            <span className="muted">{M.second.basisLabel}</span>
+                          ) : (
+                            I.secondOpinionBasis[
+                              d.firstOpinionHidden === undefined
+                                ? 'unknown'
+                                : d.firstOpinionHidden
+                                  ? 'hidden'
+                                  : 'readable'
+                            ]
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="muted small">{M.second.empty}</p>
+            )}
+          </>
         )}
       </div>
     </details>

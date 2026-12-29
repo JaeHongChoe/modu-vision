@@ -1019,3 +1019,8 @@ details[open] > summary .drift-closed {
 .label-requests td:first-child {
   white-space: nowrap;
 }
+
+/* 이견이 있는 사진: 날짜와 시각이 글자 중간에서 꺾이지 않게 한다. */
+.data-table td.when {
+  white-space: nowrap;
+}
