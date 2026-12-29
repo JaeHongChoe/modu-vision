@@ -106,6 +106,9 @@ def test_product_workflows_are_read_only_and_never_publish_test_data():
         assert '${{ matrix.' + key + ' }}/' + str(count) in str(job['steps'])
     for lane in ('backend', 'engine', 'anomaly', 'smartlabel'):
         assert f'python -m scripts.ci.suite {lane}' in str(full['jobs'][lane]['steps'])
+    fixtures = str(full['jobs']['anomaly']['steps'])
+    assert all(f'resnet{size}.a1.safetensors' in fixtures for size in (18, 34))
+    assert 'vit_small_patch14_reg4_dinov2.lvd142m.safetensors' in fixtures
     for path in WORKFLOWS.glob('legacy-*.yml'):
         assert set(workflow(path.name)['on']) == {'workflow_dispatch'}
 

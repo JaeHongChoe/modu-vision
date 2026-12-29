@@ -367,7 +367,10 @@ jobs:
           bash scripts/ci/install-backend.sh
       - run: bash scripts/ci/install-engine.sh training
       - run: bash scripts/ci/install-engine.sh anomaly
-      - run: bash scripts/ci/feature-weights.sh resnet18.a1.safetensors vit_small_patch14_reg4_dinov2.lvd142m.safetensors
+      # The two-candidate search needs both ResNets. Explanation tests also use DINOv2-S.
+      - run: >-
+          bash scripts/ci/feature-weights.sh resnet18.a1.safetensors resnet34.a1.safetensors
+          vit_small_patch14_reg4_dinov2.lvd142m.safetensors
       - name: Anomaly and feature models
         env:
           MODU_GETITUNE_PYTHON: ${{ github.workspace }}/.team-engine/bin/python
