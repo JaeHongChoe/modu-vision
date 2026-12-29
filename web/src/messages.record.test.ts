@@ -112,7 +112,9 @@ it('열지 못한 원본만 자동으로 다시 확인하며 학습 방향이 �
   for (const text of [record.orientationTraining(unread), record.trainingHold(unread)]) {
     expect(text).toContain('2장');
     expect(text).toContain('원본을 열지 못한 사진은 서버가 자동으로 다시 확인합니다.');
-    expect(text).toContain('이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.');
+    expect(text).toContain(
+      '이 안내가 계속 남으면 다시 학습하십시오. 그때까지 자동 합격은 보류됩니다.',
+    );
   }
 });
 
@@ -123,5 +125,7 @@ it('평가 방향이 계속 미확인이면 다시 평가할 수 있는지에 �
   expect(record.orientation({ ...unread, canReevaluate: true })).toBe(
     start + '다시 평가하십시오. 자동 합격에는 새 학습이 필요합니다.',
   );
-  expect(record.orientation({ ...unread, canReevaluate: false })).toBe(start + '다시 학습하십시오.');
+  expect(record.orientation({ ...unread, canReevaluate: false })).toBe(
+    start + '다시 학습하십시오.',
+  );
 });

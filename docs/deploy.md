@@ -91,7 +91,7 @@ fi
 | `MV_ENABLE_OCR`, `MV_ENABLE_OCR_SERVER` | PaddlePaddle의 PP-OCRv5 모바일·서버 검출 및 인식 파일 | Apache-2.0 |
 | `MV_ENABLE_RFDETR_OBB` | LibreYOLO의 `LibreRFDETRn-obb.pt` | CC BY 4.0 |
 | `MV_ENABLE_ENHANCEMENT` | Kornia의 `RealESRNet_x4plus.safetensors` | BSD-3-Clause |
-| 별도 명령 `deploy/install-smartlabel` | SAM 2.1 Hiera Tiny의 `sam2.1_hiera_tiny.encoder.onnx`와 `sam2.1_hiera_tiny.decoder.onnx` | Apache-2.0 |
+| 별도 명령 `deploy/install-smartlabel` | akiyamanx가 SAM 2.1 Hiera Tiny를 ONNX로 변환해 공개한 `sam2.1_hiera_tiny.encoder.onnx`와 `sam2.1_hiera_tiny.decoder.onnx` | Apache-2.0 |
 
 [초안용 설치 명령](../deploy/install-smartlabel)은 기본 설치에서 실행하지 않습니다. 별도로 실행하면 지정된 판의 두 파일을 받고 각 파일의 SHA-256을 확인합니다. 나머지 선택 파일의 다운로드 URL과 SHA-256의 전체 목록은 [선택 가중치 명세](../deploy/optional-weights.tsv)에 있습니다. 설치기는 해당 해시와 일치하는 기존 파일을 재사용하고, 다운로드를 검증한 후 원자적으로 게시합니다. RF-DETR과 RealESRNet의 게시 고지를 함께 보관합니다. RealESRNet ONNX는 고정된 Kornia 소스에서 로컬 변환하고 생성한 그래프의 해시를 함께 저장합니다. OCR 사전과 네트워크, PatchCore·패치 및 RF-DETR 가중치는 사용 시에도 런타임에서 해시를 검사합니다.
 
@@ -138,7 +138,7 @@ GPU용 ONNX Runtime이 CUDA를 열지 못해 검사 판정은 CPU에서 실행�
 장치나 드라이버를 바꾼 뒤에는 검사에 투입하기 전에 같은 모델과 사진으로 CPU와 GPU를 대조하십시오. 시작할 때 하는 장치 점검만으로 실제 모델의 판정이 같은지 알 수 없습니다.
 
 1. 검증용 GPU 시험 묶음에서 대상 장치로 모델별 판정을 새로 만들고 `compare`로 CPU 결과와 비교합니다. 이어서 `same-verdicts`로 종류마다 합성 사진 3,000장을 비교합니다. 이 시험 묶음은 설치 도구에 포함되어 있지 않습니다.
-2. 모델마다 판정이 다르거나 합격선의 반대편으로 넘어간 사진이 0장이고 점수 차이도 해당 모델의 허용 범위 안인지 확인하십시오. RF-DETR의 허용 차이 0.002는 두 번째 모델 묶음에서 관찰한 0.00075의 약 2.7배입니다.
+2. 모델마다 판정이 다르거나 합격선의 반대편으로 넘어간 사진이 0장인지 확인하십시오. 점수 차이의 기준은 GPU, 드라이버, 실행 라이브러리가 기준을 잰 환경과 모두 같을 때만 적용합니다.
 3. 한 장이라도 판정이 다르거나 비교를 마치지 못했다면 해당 GPU로 검사하지 마십시오. 합성 사진에서 통과한 경우에도 실제 부품 사진으로 합격선 부근과 놓친 불량을 확인한 뒤 사용하십시오.
 
 `deploy/install-runtime`으로 설치 상태를 보고 바꿀 수 있습니다. 서비스 계정으로 체크아웃에서 실행하고, 바꾼 뒤에는 `deploy/teamctl restart`로 서비스를 다시 시작하십시오.
