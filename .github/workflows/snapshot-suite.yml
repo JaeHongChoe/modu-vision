@@ -204,7 +204,7 @@ jobs:
               print("process %d (exit %d): %s" % (n, job.returncode, rows[-1] if rows else "no output"))
           sys.exit(code)
           PICKPY
-          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_blind_sample_everywhere_2026_12_29.py' 'backend/tests/test_every_shared_reason_ends_in_a_round_2026_12_25.py' 'backend/tests/test_found_miss_needs_two_2026_12_29.py' 'backend/tests/test_good_without_sample_2026_12_29.py' 'backend/tests/test_held_line_sample_2026_12_29.py' 'backend/tests/test_line_confirmation_join_2026_12_24.py' 'backend/tests/test_line_good_rests_2026_12_29.py' 'backend/tests/test_queue_scale_2026_12_29.py' 'backend/tests/test_scale_requests_2026_12_29.py' 'backend/tests/test_unmatched_records_2026_12_23.py'
+          python "$RUNNER_TEMP/pick.py" 'backend/tests/test_blind_sample_everywhere_2026_12_29.py' 'backend/tests/test_found_miss_needs_two_2026_12_29.py' 'backend/tests/test_good_without_sample_2026_12_29.py' 'backend/tests/test_held_line_sample_2026_12_29.py' 'backend/tests/test_decision_summary.py' 'backend/tests/test_v2_operation_trends.py' 'backend/tests/test_unmatched_records_2026_12_23.py' 'backend/tests/test_index_fill_2026_12_27.py' 'backend/tests/test_scale_requests_2026_12_29.py'
       - name: What the user service manager logged (only after a failure)
         if: failure()
         run: journalctl --user --no-pager -n 400 2>/dev/null | grep -E 'run-[a-z0-9]+\.service|modu-' | tail -30 | cut -c1-320 || true

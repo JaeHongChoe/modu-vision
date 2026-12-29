@@ -848,6 +848,9 @@ def _daily_rows(directory, lower, upper, answered):
                     where case when type='object' then json_extract(value, '$.event') end = 'settlement') then json(body) end,
                 -- The history of an inspected photo that cannot be read: the whole record as well (``unmatched``).
                 case when json_extract(body, '$.source') in ('run', 'watch') and """ + ILLEGIBLE + """ then json(body) end,
+                -- What the sample assignment of a line pass says (``line_sample_held``): read once, not asked in parts.
+                case when json_extract(body, '$.source') = 'api' and json_extract(body, '$.verdict') = '합격'
+                    then json_extract(body, '$.fieldAssignment') end,
                 -- A person's pass on a photo that a second person answered about (``held_by_answer``).
                 case when """ + ANSWERED + """ then json(body) end,
                 json_type(body,'$.reasons') is not null, json_type(body,'$.initialReasons') is not null
@@ -908,7 +911,7 @@ def decision_summary(project_id: str, request: Request,
     for at, identifier, payload, raw in rows:
         if not payload:
             raise _summary_unavailable(identifier)
-        fields, has_verdicts, history_valid, standing, settled, odd, answered, reasons_kept, initial = json.loads(payload)
+        fields, has_verdicts, history_valid, standing, settled, odd, assignment, answered, reasons_kept, initial = json.loads(payload)
         latest, capture, stored_id, stamp = fields
         read = judgement(raw, reasons_kept, initial)
         verdict, reasons, run = read["verdict"], read["reasons"], read.get("runId")
@@ -968,6 +971,9 @@ def decision_summary(project_id: str, request: Request,
             counts.waiting += 1   # a pass that waits for its second person is no pass yet
             continue
         if verdict in ("합격", "OK") and isinstance(answered, dict) and held_by_answer(answered, settings):
+            counts.waiting += 1
+            continue
+        if line_sample_held(dict(source=source, verdict=verdict, fieldAssignment=assignment)):
             counts.waiting += 1
             continue
         if verdict == "합격" and verdicts.capture_unproven({"source": source, verdicts.CAPTURE_FIELD: capture}):
@@ -1136,6 +1142,12 @@ def good_without_sample(row):
     act = last.get("act") if isinstance(last, dict) else None
     return (row.get("source") == "api" and row.get("humanVerdict") == "OK" and sample_unreadable(row)
             and isinstance(act, dict) and act.get("sampleUnreadable") is True)
+
+
+def line_sample_held(row):
+    """Is this a line pass that every page shows as a re-check because its sample assignment says nothing? ``pass_stops`` says
+    it where the record is shown; the numbers and the search ask it here (``counts_no_pass``)."""
+    return row.get("source") == "api" and row.get("verdict") == "합격" and sample_unreadable(row)
 
 
 # The same for a query over ``mes.decisions``: the same function for the history, and the twin of ``complete`` for the sample.
@@ -1398,6 +1410,11 @@ def pass_held(row, state):
     if row.get("verdict") in ("합격", "OK") and (read := stored_values.record(row))["verdict"] not in ("합격", "OK"):
         return read["reasons"]
     return next((reasons for condition in PASS_CONDITIONS if (reasons := condition(row, state)) is not None), None)
+
+
+def counts_no_pass(row, state):
+    """``pass_held`` for the numbers and the search, which do not ask ``pass_stops``."""
+    return pass_held(row, state) is not None or line_sample_held(row)
 
 
 def show_verdict(row, state):

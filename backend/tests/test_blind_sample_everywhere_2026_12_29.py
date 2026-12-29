@@ -8,17 +8,17 @@ import pytest
 from backend.api.v2 import decision_records, explanation_access, explanations, inspection, store
 from backend.tests.test_api_v2 import server  # noqa: F401  (fixture)
 from backend.tests.test_crosscheck_explain_2026_12_20 import JOB, saved_result
-from backend.tests.photo_shown import look
 from backend.tests.test_crosscheck_verdict import decide, stand_in, terminal
 from backend.tests.test_crosscheck_verdict_second_2026_12_19 import undo
+from backend.tests.test_field_evidence import config
 from backend.tests.test_review_claude_explain_2026_12_22 import join
-from backend.tests.test_review_pace_2026_12_20 import act, second_item
 from backend.tests.test_team_server import login, team  # noqa: F401  (fixture)
 
 BOX = dict(x=48, y=4, w=20, h=12)   # on the dark quarter of the upright picture: a red line shows there
 MARKS = ("/photos/1/image", "/photos/1/view/base.jpg", "/photos/1/view/0/0/0.jpg")
 SAID = ("prediction", "confidence", "defectScore", "boxes", "regions", "readings", "candidates", "heatmapUrl", "explanationUrl",
         "passHoldReason", "photoScore")
+CONFIG = config(JOB)
 REASON = explanations.REASONS["blind_sample"]
 
 
@@ -26,7 +26,7 @@ def sample(saved, stream="audit"):
     reason = "audit_sample" if stream == "audit" else "low_confidence"
     return dict(prediction=saved, confidence=.98, verdict="REVIEW", reason=reason, boxes=[dict(BOX, cls=saved, confidence=.98)],
                 regions=[dict(BOX, cls=saved)],
-                fieldAssignment=dict(key=json.dumps([JOB, 1]), config=dict(modelId=JOB), bundle="b", group=None, stream=stream,
+                fieldAssignment=dict(key=CONFIG["key"], config=CONFIG, bundle="b", group=None, stream=stream,
                                      excluded=False, wouldPass=True, photoScore=.98, rejected=False, reason=reason))
 
 
@@ -106,10 +106,7 @@ def test_the_first_word_of_two_decides_no_sample(drawn):
     assert not answer.get("prediction")
     for person in (owner, other):
         says_nothing(person, run, evaluation)
-    item = second_item(other, base)
-    act(other, base, item, "claim").raise_for_status()
-    look(other, run, 1)
-    act(other, base, item, "decide", verdict="OK", visibleMs=900, note="사진 전체 확인").raise_for_status()
+    decide(other, run, summary, 1, "OK", 1).raise_for_status()
     says_all(owner, run, evaluation)
 
 

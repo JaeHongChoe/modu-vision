@@ -204,10 +204,12 @@ def keep_found_misses(project, state, ids, into=None):
     label shows goes into the record of misses, so the way back to good still needs two people.
     ``into``: the state that is saved, where ``state`` shows the photo as it was before the save."""
     photos = {pid: state["photos"][pid] for pid in ids}
-    if found := found_misses(project, state, photos):
-        evidence = missed_evidence.load(project, state)
-        missed_evidence.keep_found(project, state if into is None else into, photos,
-                                   {pid: model_id for pid, model_id in found.items() if not evidence.of(pid, photos[pid])})
+    if not any(job.get("evaluations") or job.get("comparisonScores") for job in state["jobs"].values()):
+        return
+    # What the record has already is asked first: it is quick, and few defects are left for the results of every model.
+    evidence = missed_evidence.load(project, state)
+    if found := found_misses(project, state, {pid: photo for pid, photo in photos.items() if not evidence.of(pid, photo)}):
+        missed_evidence.keep_found(project, state if into is None else into, photos, found)
 
 
 def confirmation_required(ids, moved=False):

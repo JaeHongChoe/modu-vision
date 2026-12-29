@@ -66,6 +66,7 @@ def test_the_list_finds_it_by_the_index_and_the_index_of_an_earlier_version_is_m
         db.execute("delete from mes.trend_waiting where id=?", (LINE,))
         db.execute("delete from mes.trend_line_reviews where id=?", (LINE,))
         db.execute("update mes.trend_lookup_fill set id=4")
+    decision_records.forget(store.v2_dir(project))   # the new version opens the ledger for the first time
     assert waiting(api, base)   # until the index is made anew the list reads the ledger
     assert overview(project) == 1
     with decision_records.connection(store.v2_dir(project)) as db:

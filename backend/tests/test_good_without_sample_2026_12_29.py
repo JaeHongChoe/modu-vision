@@ -1,21 +1,33 @@
 """A line record of which the sample assignment cannot be read and no photo was kept comes to an end without a pass (R88): a
 good is stored as that person's word, nobody is asked any more, and it stays a re-check at every exit."""
 import json
+from datetime import datetime, timezone
 
 import pytest
 
-from backend.api.v2 import decision_reasons, decision_records, line_inference, store, waiting_records
+from backend.api.v2 import decision_reasons, decision_records, line_inference, operation_trends, store, waiting_records
 from backend.tests.test_carried_decisions import ledger, trends
 from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (autouse fixture)
 from backend.tests.test_crosscheck_verdict_round5_2026_12_22 import percent
 from backend.tests.test_crosscheck_verdict_round6_2026_12_22 import _restart
-from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line, reviewers  # noqa: F401  (fixtures)
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import line as earlier_line, reviewers  # noqa: F401  (fixtures)
 from backend.tests.test_held_line_sample_2026_12_29 import LINE, overview, waiting
 from backend.tests.test_team_server import team  # noqa: F401  (fixture)
-from backend.tests.test_unmatched_records_2026_12_23 import REJECT, REVIEW, day, line_record, without_its_key
+from backend.tests.test_unmatched_records_2026_12_23 import PASS, REJECT, REVIEW, day, line_record, without_its_key
 
 STATED = dict(partChecked=True, note="부품을 직접 확인했습니다.")
 SAID = decision_reasons.GOOD_WITHOUT_SAMPLE
+
+
+@pytest.fixture
+def line(earlier_line, reviewers):  # noqa: F811
+    """The line record as one of today: the trends and the summary of the day count it."""
+    *_, project = reviewers
+    item = line_record(project) | dict(time=datetime.now(timezone.utc).isoformat())
+    with decision_records.connection(store.v2_dir(project)) as db:
+        db.execute("update mes.decisions set at=?, body=? where id=?", (item["time"], json.dumps(item, ensure_ascii=False), LINE))
+        operation_trends.record(db, item)
+    return earlier_line
 
 
 def damage(project, found):
@@ -33,6 +45,9 @@ def finished(people, base, project, send):
         assert [detail["message"] for detail in row["reasonDetails"]] == [SAID], row
     assert overview(project) == 0
     assert (day(api, base)["passed"], trends(api, base)["passed"]) == (0, 0) and trends(api, base)["pending"] == 1
+    for verdict, number in ((REVIEW, 1), (PASS, 0)):
+        found = api.get(base + "/decision-search", params=dict(verdict=verdict)).raise_for_status().json()["items"]
+        assert [row["decisionId"] for row in found].count(LINE) == number, verdict
     told = send().raise_for_status().json()
     assert told["verdict"] == REVIEW and SAID not in json.dumps(told, ensure_ascii=False)
 
@@ -45,9 +60,11 @@ def test_a_good_ends_the_waiting_and_makes_no_pass(reviewers, line, earlier, che
     percent(api, base, 0)
     if earlier:
         api.put(url, json=dict(revision=0, verdict="OK")).raise_for_status()
+    assert (day(api, base)["passed"], trends(api, base)["passed"]) == (1, 1)
     without_its_key(project)
     percent(api, base, check)
     assert waiting(api, base) and waiting(other, base) and overview(project) == 1
+    assert (day(api, base)["passed"], trends(api, base)["passed"], trends(api, base)["pending"]) == (0, 0, 1)
     revision = int(earlier)
     bare = api.put(url, json=dict(revision=revision, verdict="OK"))
     assert (bare.status_code, bare.json()["code"]) == (422, "part_check_required")
@@ -63,7 +80,7 @@ def test_a_good_ends_the_waiting_and_makes_no_pass(reviewers, line, earlier, che
     assert waiting(other, base) and overview(project) == 1
 
 
-def test_a_reject_stays_possible_and_its_undo_leaves_the_record_as_finished_as_before(reviewers, line):  # noqa: F811
+def test_a_reject_stays_possible_and_after_its_undo_a_person_is_asked_again(reviewers, line):  # noqa: F811
     api, other, base, project = reviewers
     url, send = line
     percent(api, base, 0)
@@ -71,7 +88,9 @@ def test_a_reject_stays_possible_and_its_undo_leaves_the_record_as_finished_as_b
     api.put(url, json=dict(revision=0, verdict="OK", **STATED)).raise_for_status()
     other.put(url, json=dict(revision=1, verdict="NG")).raise_for_status()
     assert ledger(api, base)[LINE]["verdict"] == REJECT and not waiting(api, base) and overview(project) == 0
-    other.put(url, json=dict(revision=2, verdict=None)).raise_for_status()
+    other.put(url, json=dict(revision=2, verdict=None)).raise_for_status()   # an undo brings no good back (``verdicts`` rule 6)
+    assert waiting(api, base) and overview(project) == 1
+    api.put(url, json=dict(revision=3, verdict="OK", **STATED)).raise_for_status()
     finished((api, other), base, project, send)
 
 
@@ -104,3 +123,7 @@ def test_the_query_and_the_program_ask_the_same(reviewers, line):  # noqa: F811
                     assert basis == line_inference.confirmation_basis(item)
                     assert decision_records.good_without_sample(item) is bool(
                         good and decision_records.sample_unreadable(item)), item
+                    for verdict in ("합격", "재검", "불합격"):
+                        body = json.dumps(dict(item, verdict=verdict))
+                        asked, = db.execute(f"select {waiting_records.line_asked()} from (select ? as body)", (body,)).fetchone()
+                        assert waiting_records.asks(db, json.loads(body)) is bool(asked), body

@@ -1,7 +1,7 @@
 """A miss that a person found by correcting a label is taken back by two people, like one that an evaluation stored (R437)."""
 import pytest
 
-from backend.api.v2 import label_requests, later_results, routes, store, training_options
+from backend.api.v2 import label_requests, later_results, photo_pages, routes, store, training_options
 from backend.tests.test_api_v2 import create, seen
 from backend.tests.test_crosscheck_verdict import project_of
 from backend.tests.test_evaluation_orientation_2026_12_22 import model_from_before, started
@@ -105,7 +105,8 @@ def test_a_photo_that_leaves_the_project_leaves_its_miss(found, way):
     owner, other, base, project, pid = found
     owner.post(f"{base}/photos/{way}", json=dict(ids=[pid])).raise_for_status()
     assert pid not in store.read_state(project)["photos"]
-    assert warning(owner, base) == "missed_defects"
+    with photo_pages.connection(project) as db:
+        assert db.execute("select model from missed_defects where kind='missed' and photo=?", (pid,)).fetchall() == [(MODEL,)]
 
 
 def test_the_label_of_the_miss_becomes_the_good_one_only_with_the_number(found):

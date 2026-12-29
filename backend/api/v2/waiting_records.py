@@ -49,7 +49,16 @@ def line_asked():
 
 
 def asks(db, item):
-    """``line_asked`` of one record at hand."""
+    """``line_asked`` of one record at hand. Most have one answer without the query: the filling asks this of every record."""
+    from .field_evidence import complete
+
+    if item.get("humanVerdict") != "OK":
+        if item.get("verdict") == "재검":
+            return True
+        if item.get("verdict") != "합격" or item.get("fieldAssignment") is None or complete(item["fieldAssignment"]):
+            return False
+    elif item.get("verdict") != "합격":
+        return False
     return bool(db.execute(f"select {line_asked()} from (select ? as body)", (json.dumps(item),)).fetchone()[0])
 
 

@@ -1507,12 +1507,6 @@ def store_line(db, project, item, out, *, source=None, alert=True, was_pass=None
         rejected = item.get("humanVerdict") == "NG" or out["standing"]["objections"]
         if not rejected and confirmation_basis(dict(item, fieldAssignment=None)) is not None:
             item["fieldAssignment"] = None
-    elif decision_records.unusable(item) and item.get("humanVerdict") == "OK":
-        # An undo after which a good stands again that was given knowing it: the record is as finished as before (R88).
-        behind = [event["rev"] for event in (out["standing"]["decision"], out["standing"]["agreed"]) if event]
-        entries = [item["overrideHistory"][rev - 1] for rev in behind if 0 < rev <= len(item["overrideHistory"])]
-        if last.get("act") and any((entry.get("act") or {}).get("sampleUnreadable") for entry in entries if isinstance(entry, dict)):
-            last["act"]["sampleUnreadable"] = True
     identifier = item["decisionId"]
     state = out["copyState"]
     row = db.execute("select source_run,source_pid,pixels,decision,state from mes.line_copies where id=?",
