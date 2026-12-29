@@ -1,0 +1,502 @@
+"""T6 of docs/rebuild/design-release-locks-2026-12-23.md: this release opens no data folder that holds line records, or of
+which nobody can say whether it does, and refuses before anything of the folder is changed (section 2)."""
+from __future__ import annotations
+
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+import pytest
+
+from backend import line_records, release_gate, team_upgrade_precheck as precheck
+from backend.api.v2 import carried, decision_records, field_reviews, line_answers, line_originals, notice_follow, record_recovery
+from backend.tests import test_acceptance_rollback_2026_12_22 as rollback
+
+LINE = "0123456789abcdef0123456789abcdef"
+OTHER = "f" * 32
+PHOTO = LINE + "-7"
+AT = "2026-12-01T00:00:00+00:00"
+SOURCE = Path(precheck.__file__)
+
+
+@pytest.fixture(autouse=True)
+def as_shipped(monkeypatch):
+    monkeypatch.setattr(release_gate, "LINE", False)
+
+
+@pytest.fixture
+def data(tmp_path):
+    """An installation with one project whose ledger has every table of this release, all empty."""
+    root = tmp_path / "data"
+    home = root / "projects" / "part-12345678" / "v2"
+    home.mkdir(parents=True)
+    (home.parent / "project.json").write_text(json.dumps(dict(id="12345678", name="검사", task="classification")), encoding="utf-8")
+    with decision_records.connection(home) as db:
+        line_answers._request_table(db)
+        field_reviews.schema(db)
+        carried_held(db)
+        record_recovery.schema(db)
+        notice_follow.schema(db)
+    write(root, "create table restored_records(id text primary key, said text not null)")
+    return root
+
+
+def carried_held(db):
+    db.execute("create table if not exists mes.legacy_held(id text primary key, kind text not null, at text not null)")
+
+
+def ledger(root):
+    return next((root / "projects").glob("*/v2")) / "line-decisions.sqlite"
+
+
+def write(root, statement, *values):
+    with closing(sqlite3.connect(ledger(root))) as db, db:
+        db.execute(statement, values)
+
+
+def row(table, **fields):
+    """One row of a table: the fields named, and something for each other column that must have a value."""
+    def put(root):
+        with closing(sqlite3.connect(ledger(root))) as db, db:
+            columns = db.execute(f"pragma table_info({table})").fetchall()
+            assert columns, table
+            given = dict(fields)
+            for _, name, kind, needed, default, _ in columns:
+                if needed and default is None and name not in given and kind.lower() != "integer primary key":
+                    given[name] = 1 if kind.lower() in ("integer", "real") else "x"
+            db.execute(f"insert into {table}({','.join(given)}) values({','.join('?' * len(given))})", tuple(given.values()))
+    put.table = table
+    return put
+
+
+def decision(identifier=LINE, **body):
+    return row("decisions", id=identifier, at=AT, body=json.dumps(body))
+
+
+def queued(table, **body):
+    return row(table, id=1, body=json.dumps(body))
+
+
+def original(table, **fields):
+    def put(root):
+        home = ledger(root).parent
+        with line_originals._index(home, create=True) as db:
+            db.execute(f"insert into {table}({','.join(fields)}) values({','.join('?' * len(fields))})", tuple(fields.values()))
+    put.table = "line-originals " + table
+    return put
+
+
+def raw(statement, *values):
+    return lambda root: write(root, statement, *values)
+
+
+def found(root):
+    return [why for _, why in precheck.refusals(root)]
+
+
+# ---------------------------------------------------------------- the rule
+
+COUNTED = {
+    "a decision of the line": decision(source="api"),
+    "a decision without a source": decision(verdict="합격"),
+    "a decision whose source is null": decision(source=None),
+    "a source nobody knows": decision(source="other"),
+    "a source that is no text": decision(source=3),
+    "a request that never ended": row("line_requests", key="k"),
+    "a request with its decision": row("line_requests", key="k", decision_id=LINE),
+    "only a finding": row("line_findings", decision=LINE),
+    "a copy": row("line_copies", id=LINE),
+    "a word about a picture": row("line_words", id=LINE),
+    "a pass by one person": row("line_single_passes", id=LINE),
+    "what an upgrade moved": row("carry_lines", id=1),
+    "held from an earlier version": row("legacy_held", id=LINE, kind="line"),
+    "a review of the line": row("trend_line_reviews", id=LINE, unreadable=0),
+    "a fact of the trend": row("trend_facts", id=LINE),
+    "a revision": row("decision_revisions", id=LINE),
+    "a check in the field": row("field_checks", check_id=LINE),
+    "a damaged record kept aside": row("damaged_decisions", id=LINE),
+    "what a receiver was told": row("notice_told", id=LINE),
+    "an item of a notice of changes": row("notice_change_items", id=LINE),
+    "a record told after a restore": row("restored_records", id=LINE),
+    **{f"a waiting notice in {table}": queued(table, source="api", decisionId=LINE) for table in precheck.NOTICE_TABLES},
+    **{f"a correction in {table}": queued(table, type="line_pass_withdrawn") for table in precheck.NOTICE_TABLES},
+    "a photo of the line": original("uses", id=LINE, digest="d", at=1.0, **{"class": "reject"}),
+    "a photo named by a record": original("named", id=LINE, digest="d"),
+}
+NEWER = {
+    "a newer form": raw("insert or replace into carry_index(id,version,next) values(1,?,0)", carried.VERSION + 1),
+    "a form that is no number": raw("insert or replace into carry_index(id,version,next) values(1,'later',0)"),
+    "a record of the line contract": decision(PHOTO, source="run", recordFormat=1),
+    **{f"rows in {table}": (lambda table: lambda root: (write(root, f"create table {table}(id text)"),
+                                                        write(root, f"insert into {table} values('x')")))(table)
+       for table in precheck.NEWER_TABLES},
+}
+
+
+def without_project_file(root):
+    next(root.glob("projects/*/project.json")).unlink()
+
+
+def damaged_project_file(root):
+    next(root.glob("projects/*/project.json")).write_text("{", encoding="utf-8")
+
+
+def linked(place):
+    def put(root):
+        path = place(root)
+        path.rename(root.parent / "elsewhere")
+        path.symlink_to(root.parent / "elsewhere")
+    return put
+
+
+def cut(root):
+    path = ledger(root)
+    path.write_bytes(b"no database at all " * 400)
+
+
+def damaged_schema(root):
+    with closing(sqlite3.connect(ledger(root))) as db, db:
+        db.execute("pragma writable_schema=1")
+        db.execute("update sqlite_master set sql='create table decisions(' where name='decisions'")
+
+
+UNKNOWN = {
+    "no database": cut,
+    "a damaged schema": damaged_schema,
+    "a body that is no JSON": row("decisions", id=LINE, at=AT, body="{"),
+    "a body that is a list": row("decisions", id=LINE, at=AT, body="[]"),
+    "no body": row("decisions", id=LINE, at=AT, body=None),
+    "a notice that is no JSON": row("outbox", id=1, body="{"),
+    "no project file": without_project_file,
+    "a damaged project file": damaged_project_file,
+    "the folder of the projects is a link": linked(lambda root: root / "projects"),
+    "a project is a link": linked(lambda root: ledger(root).parents[1]),
+    "its store folder is a link": linked(lambda root: ledger(root).parent),
+    "the ledger is a link": linked(ledger),
+    "photos of a line without their index": lambda root: (
+        (ledger(root).parent / "line-originals").mkdir(), (ledger(root).parent / "line-originals" / "a.png").write_bytes(b"x")),
+}
+OPENS = {
+    "every table empty": lambda root: None,
+    "a folder inspection": decision(PHOTO, source="run"),
+    "a live inspection": decision(PHOTO, source="watch"),
+    "a photo's record that cannot be read": row("decisions", id=PHOTO, at=AT, body="{"),
+    "a photo's facts": lambda root: [row(table, **{column: PHOTO})(root) for table, column in precheck.MIXED_TABLES],
+    "a photo held": row("legacy_held", id=PHOTO, kind="run"),
+    "a review that could not be read": row("trend_line_reviews", id=PHOTO, unreadable=1),
+    "a notice about a folder": queued("outbox", source="run", decisionId=PHOTO),
+    "a notice about the input of a line": queued("outbox", type="input_stopped", inputType="line"),
+    "a commissioning only": lambda root: (row("commissioning_window", id=1)(root), row("commissioning_decisions", id=LINE, at=AT)(root)),
+    "the mark of a look at line passes": lambda root: write(root, "insert or replace into line_single_checked(id) values(1)"),
+    "the form of this release": raw("insert or replace into carry_index(id,version,next) values(1,?,0)", carried.VERSION),
+    "an earlier form": raw("insert or replace into carry_index(id,version,next) values(1,3,0)"),
+    "an empty folder of line photos": lambda root: (ledger(root).parent / "line-originals").mkdir(),
+    "no ledger": lambda root: ledger(root).unlink(),
+    "an earlier ledger without these tables": lambda root: (ledger(root).unlink(), write(
+        root, "create table decisions(id text primary key, at text, body text)")),
+    "an empty file": lambda root: ledger(root).write_bytes(b""),
+    "a project without a store": lambda root: (root / "projects" / "empty").mkdir(),
+    "a file beside the projects": lambda root: (root / "projects" / "note.txt").write_text("x"),
+}
+
+
+def files(root):
+    return {path.relative_to(root).as_posix(): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+            for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("case", COUNTED)
+def test_a_line_record_is_counted_and_nothing_is_written(data, case):
+    COUNTED[case](data)
+    before = files(data)
+    assert found(data) == [1]
+    assert files(data) == before
+
+
+@pytest.mark.parametrize("case", NEWER)
+def test_a_form_this_release_does_not_know(data, case):
+    NEWER[case](data)
+    assert found(data) == [precheck.NEWER]
+
+
+@pytest.mark.parametrize("case", UNKNOWN)
+def test_what_cannot_be_read_is_not_taken_for_empty(data, case):
+    UNKNOWN[case](data)
+    assert found(data) == [precheck.UNKNOWN]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="this account may read every folder")
+@pytest.mark.parametrize("place", ["projects", "project", "store"])
+def test_a_folder_that_cannot_be_listed(data, place):
+    folder = dict(projects=data / "projects", project=ledger(data).parents[1], store=ledger(data).parent)[place]
+    folder.chmod(0)
+    try:
+        assert found(data) == [precheck.UNKNOWN]
+    finally:
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("case", OPENS)
+def test_what_is_no_line_record_opens(data, case):
+    OPENS[case](data)
+    assert found(data) == []
+    line_records.refuse(data)
+
+
+def test_no_data_folder_is_nothing(tmp_path):
+    assert found(tmp_path / "none") == [] and not (tmp_path / "none").exists()
+
+
+def test_every_table_of_the_rule_is_tried():
+    tried = {getattr(put, "table", None) for put in COUNTED.values()}
+    asked = {table for table, _ in (*precheck.LINE_TABLES, *precheck.MIXED_TABLES)} | {*precheck.NOTICE_TABLES}
+    assert asked | {"decisions", "legacy_held", "trend_line_reviews", "line-originals uses", "line-originals named"} == tried
+
+
+def test_one_decision_in_many_tables_is_one_record(data):
+    for case in ("a decision of the line", "a request with its decision", "only a finding", "a copy", "a revision",
+                 "a waiting notice in outbox", "a photo of the line"):
+        COUNTED[case](data)
+    assert found(data) == [1]
+    decision(OTHER, source="api")(data)
+    assert found(data) == [2]
+
+
+def test_a_row_that_only_the_log_holds_is_seen(data):
+    held = sqlite3.connect(ledger(data))
+    try:
+        held.execute("pragma journal_mode=wal")
+        held.execute("pragma wal_autocheckpoint=0")
+        held.execute("insert into decisions values(?,?,?)", (LINE, AT, json.dumps(dict(source="api"))))
+        held.commit()
+        # As a server that was cut off leaves it: the file and the log, and nobody who has them open.
+        copy = data.parent / "cut off"
+        home = copy / ledger(data).parent.relative_to(data)
+        home.mkdir(parents=True)
+        (home.parent / "project.json").write_text("{}", encoding="utf-8")
+        for end in ("", "-wal"):
+            (home / ("line-decisions.sqlite" + end)).write_bytes(ledger(data).with_name("line-decisions.sqlite" + end).read_bytes())
+        assert found(data) == [1] == found(copy)
+    finally:
+        held.close()
+
+
+def test_the_newest_form_is_the_one_of_the_ledger():
+    assert precheck.LEDGER_VERSION == carried.VERSION
+
+
+def test_the_sentences(data):
+    decision(source="api")(data)
+    name = "part-12345678"
+    with pytest.raises(line_records.CannotOpen) as refused:
+        line_records.refuse(data)
+    assert str(refused.value).splitlines() == [
+        f"이 버전으로 올릴 수 없는 프로젝트 | {name} | 라인 기록 1건",
+        "서버를 시작하지 않았습니다. 이 데이터 폴더를 만든 버전으로 여십시오."]
+    assert list(precheck.refusal_lines([("a\nb", precheck.UNKNOWN), (name, precheck.NEWER), (name, 12345)])) == [
+        "이 버전으로 올릴 수 없는 프로젝트 | 'a\\nb' | 판정 기록을 읽을 수 없어 라인 기록이 있는지 확인하지 못했습니다.",
+        f"이 버전으로 올릴 수 없는 프로젝트 | {name} | 더 새로운 버전이 저장한 자료입니다.",
+        f"이 버전으로 올릴 수 없는 프로젝트 | {name} | 라인 기록 12,345건"]
+
+
+# ---------------------------------------------------------------- the places
+
+def checked(root):
+    return subprocess.run([sys.executable, "-", str(root)], input=SOURCE.read_text(encoding="utf-8"), capture_output=True,
+                          text=True, timeout=120, cwd=root.parent)
+
+
+def test_the_check_before_an_upgrade_ends_with_three_and_says_it_last(data):
+    assert checked(data).returncode == 0
+    decision(source="api")(data)
+    before = files(data)
+    done = checked(data)
+    assert done.returncode == 3 and files(data) == before
+    assert done.stderr.splitlines() == [
+        "이 버전으로 올릴 수 없는 프로젝트 | part-12345678 | 라인 기록 1건",
+        "라인 기록 때문에 업그레이드를 멈췄습니다. 이번 버전은 라인 연동을 제공하지 않으며, 라인 기록이 있는 설치를 열지 않습니다. "
+        "대상 버전으로 전환하거나 자료를 변환하지 않았습니다. 지금 버전을 계속 사용하거나, 새 데이터 폴더에 이 버전을 따로 설치하십시오."]
+
+
+def test_no_application_is_made_over_line_records(data, tmp_path, monkeypatch):
+    from backend import main, team_server
+    decision(source="api")(data)
+    before, made = files(data), []
+    monkeypatch.setattr(main, "_admitted_create_app", lambda *_: made.append(1))
+    with pytest.raises(line_records.CannotOpen):
+        main.create_app(project_dir=str(data / "projects"))
+    with pytest.raises(line_records.CannotOpen):
+        team_server.make_app(data, tmp_path / "dist", "https://localhost")
+    assert made == [] and files(data) == before
+
+
+def test_what_came_in_after_the_application_was_made_stops_its_start(data, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import main
+    app = main.create_app(project_dir=str(data / "projects"))
+    decision(source="api")(data)
+    began = []
+    monkeypatch.setattr(main, "_admitted_lifespan", lambda app: began.append(1))
+    with pytest.raises(line_records.CannotOpen), TestClient(app):
+        pass
+    assert began == []
+
+
+@pytest.mark.parametrize("module,arguments,said", [
+    ("backend.team_server", ["serve", "--data", "{data}", "--port", "9", "--origin", "https://localhost:9"], line_records.START),
+    ("backend.team_restore", ["migrate", "{data}"], line_records.MOVE)])
+def test_a_command_over_line_records_ends_with_one_and_moves_nothing(data, tmp_path, module, arguments, said):
+    decision(source="api")(data)
+    (data / ".team-data-root.json").write_text(json.dumps({"root": "/earlier/place"}), encoding="utf-8")
+    before = files(data)
+    done = subprocess.run([sys.executable, "-m", module, *(text.format(data=data) for text in arguments)], capture_output=True,
+                          text=True, timeout=240, env={**os.environ, "HOME": str(tmp_path / "home"),
+                                                       "VISION_AI_STUDIO_USER_DATA_DIR": str(tmp_path / "state")})
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert done.stderr.strip().splitlines()[-1] == said and "라인 기록 1건" in done.stderr
+    after = files(data)
+    assert {name: after.get(name) for name in before} == before
+
+
+def test_a_restore_ends_before_the_first_move_and_a_return_goes_on(data, monkeypatch):
+    from backend import team_restore
+    decision(source="api")(data)
+    moved = []
+
+    def move(*_, **__):
+        moved.append(1)
+        raise RuntimeError("moved")
+    monkeypatch.setattr(team_restore, "migrate", move)
+    before = files(data)
+    with pytest.raises(line_records.CannotOpen) as refused:
+        team_restore.restore_legacy(data, "0" * 64)
+    assert str(refused.value).splitlines()[-1] == line_records.RESTORE and moved == [] and files(data) == before
+    with pytest.raises(RuntimeError):   # the version that made the data gets it back
+        team_restore.restore_legacy(data, "0" * 64, for_return=True)
+    assert moved == [1]
+
+
+def test_a_backup_with_line_records_is_not_restored_and_stays(data, tmp_path):
+    from backend import team_restore
+    from backend.engine.shared_accounts import AccountStore
+    AccountStore(data / "accounts" / "accounts.sqlite").bootstrap("admin", "Release-lock-2026-line")
+    (data / ".team-data-root.json").write_text(json.dumps({"root": str(data)}), encoding="utf-8")
+    archive, target = tmp_path / "kept.tar.gz", tmp_path / "restored"
+    decision(source="api")(data)
+    team_restore.backup(data, archive)
+    kept = hashlib.sha256(archive.read_bytes()).hexdigest()
+    with pytest.raises(line_records.CannotOpen) as refused:
+        team_restore.restore(target, archive)
+    assert str(refused.value).splitlines()[-1] == line_records.RESTORE
+    assert (target / team_restore.INCOMPLETE).exists()   # no server starts on it
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == kept
+
+
+def zipped(tmp_path, *members):
+    from zipfile import ZipFile
+    path = tmp_path / "project.zip"
+    with ZipFile(path, "w") as out:
+        for name, content in members:
+            out.writestr(name, content)
+    return path
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_the_backup_of_one_project_is_asked_before_it_is_unpacked(data, tmp_path, held):
+    from zipfile import ZipFile
+
+    if held:
+        decision(source="api")(data)
+    archive = zipped(tmp_path, ("project/project.json", "{}"), ("project/v2/line-decisions.sqlite", ledger(data).read_bytes()))
+    before = files(tmp_path)
+    with ZipFile(archive) as source:
+        if held:
+            with pytest.raises(line_records.CannotOpen, match="라인 기록 1건"):
+                line_records.refuse_archive(source, archive.name)
+        else:
+            line_records.refuse_archive(source, archive.name)
+    assert files(tmp_path) == before
+
+
+def test_photos_of_a_line_in_the_backup_of_one_project(tmp_path):
+    from zipfile import ZipFile
+    archive = zipped(tmp_path, ("project/project.json", "{}"), ("project/v2/line-originals/photos/a.png", b"x"))
+    with ZipFile(archive) as source, pytest.raises(line_records.CannotOpen, match="확인하지 못했습니다"):
+        line_records.refuse_archive(source, archive.name)
+
+
+def test_a_refused_restore_of_one_project_leaves_no_folder(data, tmp_path):
+    from backend.engine import project_archive
+    folder = ledger(data).parents[1]
+    archive = project_archive.create_archive(dict(id="12345678", name="검사", task="classification", project_dir=str(folder)),
+                                             tmp_path / "archives")
+    path = Path(archive["archive_path"])
+    target = tmp_path / "copy"
+    decision(source="api")(data)
+    second = project_archive.create_archive(dict(id="12345678", name="검사", task="classification", project_dir=str(folder)),
+                                            tmp_path / "archives" / "second")
+    other = Path(second["archive_path"])
+    with pytest.raises(project_archive.ArchiveError, match="라인 기록 1건"):
+        project_archive.restore_archive(other, target)
+    assert not target.exists() and not list(tmp_path.glob(".copy*"))
+    project_archive.restore_archive(path, target)
+    assert (target / "project.json").is_file()
+
+
+# ---------------------------------------------------------------- the upgrade itself
+
+@pytest.fixture
+def installed(tmp_path):
+    """An earlier version that offers the line runs; the next release is this one."""
+    made = rollback.Site(tmp_path)
+    gate = made.checkout / "backend" / "release_gate.py"
+    shipped = gate.read_text(encoding="utf-8")
+    assert shipped.count("\nLINE = False") == 1
+    gate.write_text(shipped.replace("\nLINE = False", "\nLINE = True"), encoding="utf-8")
+    made.previous = made.commit()
+    made.next = made.release("backend/release_gate.py", shipped)
+    home = made.data / "projects" / "part-12345678" / "v2"
+    home.mkdir(parents=True)
+    (home.parent / "project.json").write_text(json.dumps(dict(id="12345678", name="검사", task="classification")), encoding="utf-8")
+    write_new = "create table decisions(id text primary key, at text, body text)"
+    with closing(sqlite3.connect(home / "line-decisions.sqlite")) as db, db:
+        db.execute(write_new)
+    try:
+        yield made
+    finally:
+        made.run("deploy/teamctl", "stop", check=False)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the upgrade tool runs on the server's system")
+@pytest.mark.parametrize("when", ["before the stop", "between the two checks"])
+def test_an_upgrade_over_line_records_keeps_the_version_that_made_them(installed, tmp_path, when):
+    site = installed
+    site.run("deploy/teamctl", "start")
+    assert site.health() == 200, site.log.with_name("service.log.server").read_text()[-3000:]
+    controller = site.checkout / "deploy" / "teamctl"
+    if when == "before the stop":
+        decision(source="api")(site.data)
+    else:
+        controller, act = tmp_path / "controller", tmp_path / "act.py"
+        act.write_text("import sqlite3, sys\ndb = sqlite3.connect(sys.argv[1], timeout=30)\nwith db:\n"
+                       f"    db.execute('insert or ignore into decisions(id,at,body) values(?,?,?)', ({LINE!r}, {AT!r}, '{{\"source\":\"api\"}}'))\n")
+        rollback.script(controller, f"""#!/usr/bin/env bash
+if [[ $1 == stop ]]; then '{sys.executable}' '{act}' '{ledger(site.data)}'; fi
+exec '{site.checkout}/deploy/teamctl' "$@"
+""")
+    calls = len(site.calls())
+    done = site.run(rollback.REPO / "deploy" / "upgrade", site.checkout, controller, site.next, check=False)
+    assert done.returncode == 3, (done.stdout, done.stderr)
+    assert "라인 기록 1건" in done.stderr and "라인 기록 때문에 업그레이드를 멈췄습니다." in done.stderr
+    assert site.calls()[calls:].count("stop") == (when != "before the stop")
+    # The code was not changed, the data not converted, and the earlier version answers.
+    assert site.head() == site.previous and not list((site.data / "backups").glob("*.tar.gz"))
+    assert site.health() == 200
+    with closing(sqlite3.connect(ledger(site.data))) as db:
+        assert db.execute("select body from decisions").fetchall() == [('{"source": "api"}' if when == "before the stop" else '{"source":"api"}',)]

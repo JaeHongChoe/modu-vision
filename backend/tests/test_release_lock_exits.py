@@ -1,0 +1,158 @@
+"""T10 of docs/rebuild/design-release-locks-2026-12-23.md, on the values this release ships with: a pass that an earlier
+version gave by the model alone is a re-check at every exit, with its reason, and stands as a pass only where the history
+is named. The states and the exits are those of ``test_one_verdict_at_every_exit``; the earlier version is the time in
+which the value was open."""
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import re
+
+import pytest
+
+from backend import release_gate
+from backend.api.v2 import decision_records, pass_stops, store
+from backend.assistant import runtime
+from backend.tests import test_crosscheck_verdict as stand
+from backend.tests import test_one_verdict_at_every_exit as exits
+from backend.tests.test_api_v2_report_cover import cover_part, files
+from backend.tests.test_crosscheck_paths import today
+from backend.tests.test_crosscheck_verdict import stored_evaluation_pass  # noqa: F401  (fixture)
+from backend.tests.test_crosscheck_verdict_second_2026_12_19 import reviewers  # noqa: F401  (fixture)
+from backend.tests.test_team_server import team  # noqa: F401  (fixture)
+
+PASS, REVIEW = "합격", "재검"
+CODE = "automatic_pass_not_offered"
+SENTENCE = "이번 버전은 자동 합격을 열지 않습니다. 합격 후보는 사람이 확인합니다."
+
+
+@pytest.fixture(autouse=True)
+def earlier(monkeypatch):
+    """``earlier(make, case)``: what an earlier version did, then this release as it ships."""
+    def did(make, *args):
+        monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", True)
+        try:
+            return make(*args)
+        finally:
+            monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    monkeypatch.setattr(release_gate, "AUTOMATIC_PASS", False)
+    return did
+
+
+def _expected(make, expected):
+    """The lock is the last reason: it changes only what the model alone still passed."""
+    own = make in (exits.Case.automatic, exits.Case.automatic_with_region)
+    return (REVIEW, REVIEW, CODE) if own and expected == (PASS, PASS, None) else expected
+
+
+@pytest.mark.parametrize("state", exits.STATES)
+def test_a_pass_of_an_earlier_version_reads_the_same_at_every_exit(state, reviewers, monkeypatch, earlier):  # noqa: F811
+    make, happen, before = exits.STATES[state]
+    case = earlier(make, exits.Case(reviewers, monkeypatch))
+    case.expected, case.state = expected, _ = _expected(make, before), state
+    if happen is not None:
+        happen(case)
+    listed, handed, reason = expected
+    said = {exit.__name__: exit(case) for exit in (*exits.SHOWN, *exits.HANDING_OUT)}
+    wanted = {**{exit.__name__: (listed, reason) for exit in exits.SHOWN},
+              **{exit.__name__: handed for exit in exits.HANDING_OUT}}
+    if handed is None:
+        wanted.update({exit.__name__: REVIEW for exit in exits.HANDING_OUT if exit is not exits.notice})
+    assert said == wanted
+
+
+def _passed_by_the_model(reviewers, monkeypatch, earlier):  # noqa: F811
+    case = earlier(exits.Case.automatic, exits.Case(reviewers, monkeypatch))
+    case.expected, case.state = (REVIEW, REVIEW, CODE), "the model's pass"
+    return case
+
+
+def test_the_reason_is_the_sentence_of_the_release_and_the_stored_word_is_not_rewritten(reviewers, monkeypatch, earlier):  # noqa: F811
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    row, = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    assert row["handoutStop"] == dict(code=CODE, message=SENTENCE) and row["recordedVerdict"] == PASS
+    with decision_records.connection(store.v2_dir(case.project)) as db:
+        stored = json.loads(db.execute("select body from mes.decisions where id=?", (case.id,)).fetchone()[0])
+    assert (stored["verdict"], "handoutStop" in stored) == (PASS, False)
+
+
+def test_a_notice_that_was_queued_as_a_pass_leaves_as_a_recheck(reviewers, monkeypatch, earlier):  # noqa: F811
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    decision_records.announce(case.receiver.directory, case.id)
+    case.receiver.deliver(due=True)
+    left = [n for n in case.receiver.sent if n.get("decisionId") == case.id]
+    assert left and {n["verdict"] for n in left} == {REVIEW} and left[-1]["reasons"] == [CODE]
+
+
+def test_a_person_confirms_it_and_an_undo_brings_no_pass_back(reviewers, monkeypatch, earlier):  # noqa: F811
+    case = _passed_by_the_model(reviewers, monkeypatch, earlier)
+    answer = stand.decide(case.api, case.run, case.summary, 1, "OK", 0, visibleMs=600)
+    answer.raise_for_status()
+    assert answer.json()["decision"] == "OK"
+    case.expected, case.state = (PASS, PASS, None), "a person's pass"
+    assert exits.notice(case) == exits.sorted_folder(case) == PASS
+    assert exits.decision_list(case) == exits.photo_list(case) == exits.report(case) == (PASS, None)
+    taken = case.api.delete(case.run + "/photos/1/decision", params=dict(revision=1, policyRevision=case.summary["policyRevision"]))
+    taken.raise_for_status()
+    assert taken.json()["verdict"] != "OK" and taken.json()["decision"] != "OK"
+    case.expected, case.state = (REVIEW, REVIEW, None), "a person's pass, a reject after it taken back"
+    assert exits.notice(case) == exits.sorted_folder(case) == REVIEW
+
+
+def test_the_lock_is_the_last_condition_and_is_about_the_models_own_pass_only():
+    last, line = pass_stops.CONDITIONS[-2:]
+    assert line.name == "line_offered"   # the lock of the line (``test_release_lock_line.py``)
+    assert (last.name, last.asked_of) == ("release", frozenset((source, pass_stops.OWN) for source in (pass_stops.LINE, pass_stops.PHOTO)))
+    assert [condition.name for condition in pass_stops.CONDITIONS].count("release") == 1
+    given = pass_stops.Pass(pass_stops.PHOTO, pass_stops.OWN)
+    assert last.ask(None, given) == CODE == last.ask(None, replace(given, source=pass_stops.LINE))
+
+
+# ---------------------------------------------------------------- a photo inspected by this release: the places a pass
+# that no person confirmed was seen at in the product (docs/rebuild/design-release-locks-2026-12-23.md, 10.4)
+
+def _new(reviewers, monkeypatch):  # noqa: F811
+    case = exits.Case(reviewers, monkeypatch).automatic()
+    case.expected, case.state = (REVIEW, REVIEW, None), "held by the lock from the start"
+    return case
+
+
+def test_a_photo_that_only_the_model_passes_is_a_recheck_at_every_exit_count_and_filter(reviewers, monkeypatch):  # noqa: F811
+    case = _new(reviewers, monkeypatch)
+    shown = [exit for exit in exits.SHOWN if exit is not exits.inspection_file]   # its column of a stop is empty here
+    said = {exit.__name__: exit(case) for exit in (*shown, *exits.HANDING_OUT, *exits.COUNTS)}
+    assert said == {**{exit.__name__: (REVIEW, None) for exit in shown},
+                    **{exit.__name__: REVIEW for exit in (*exits.HANDING_OUT, *exits.COUNTS)}}
+    assert today(case.api, case.base) == dict(inspected=1, passed=0, failed=0, waiting=1)
+    row, = case.api.get(case.base + "/decisions").raise_for_status().json()["items"]
+    assert row["reasons"] == ["pass_candidate_held"] and [detail["message"] for detail in row["reasonDetails"]] == [SENTENCE]
+    filed = exits._csv(case, case.run + "/results.csv", ("번호", "1"))
+    assert (filed["자동 판정"], filed["현재 판정"], filed["사유"], filed["수정 판정"]) == (REVIEW, REVIEW, SENTENCE, "")
+    assert PASS not in filed.values()
+
+
+@pytest.mark.parametrize("role", ("manager", "inspector", "labeller", "viewer"))
+def test_every_role_reads_the_same_recheck_in_the_list_and_the_cards(role, reviewers, monkeypatch):  # noqa: F811
+    case = _new(reviewers, monkeypatch)
+    users = {user["username"]: user["id"] for user in case.api.app.state.accounts.users()}
+    access = case.base + "/access"
+    losing = case.api.get(access).raise_for_status().json()["losingAccess"]
+    case.api.put(access, json=dict(mode="assigned", losingAccess=losing)).raise_for_status()
+    case.api.put(access + "/assignment", json=dict(userId=users["member"], role=role)).raise_for_status()
+    row, = case.other.get(case.run + "/photos").raise_for_status().json()["items"]
+    assert (row["verdict"], row["decision"]) == ("REVIEW", None)
+    counts = case.other.get(case.run).raise_for_status().json()["counts"]
+    assert (counts.get("OK", 0), counts.get("REVIEW", 0)) == (0, 1)
+    assert case.other.get(case.run + "/photos", params=dict(verdict="OK", current=True)).raise_for_status().json()["items"] == []
+
+
+def test_the_signed_report_the_home_screen_and_the_assistant_name_no_automatic_pass(reviewers, monkeypatch):  # noqa: F811
+    case = _new(reviewers, monkeypatch)
+    html, _, _ = files(case.api, case.api.post(case.run + "/reports"))
+    numbers = dict(re.findall(r'k-label">([^<]+)</p><p class="k-value">([^<]+)</p>', cover_part(html)))
+    assert numbers["확인 없이 자동 합격"] == "0장" and numbers["재검률"] == "100.0%"
+    home, = [item for item in case.api.get("/api/v2/home").raise_for_status().json()["items"]
+             if item["projectId"] == case.base.rsplit("/", 1)[1]]
+    assert home["passAuthority"] is None and home["automaticPassHeld"] is not False and home["awaitingReviewCount"] == 1
+    told = object.__new__(runtime.Runtime).compact(dict(labels={}), case.api.get(case.run).raise_for_status().json())
+    assert told["counts"] == {"REVIEW": 1}
