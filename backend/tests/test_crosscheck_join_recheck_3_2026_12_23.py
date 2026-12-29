@@ -390,6 +390,7 @@ def test_unknown_location_of_an_old_download(floor, monkeypatch):
     check(seen == [["재검"]] * 3, seen)
 
 
+@pytest.mark.usefixtures("opened_release")
 def test_text_in_place_of_a_boolean(reviewers, monkeypatch):
     from backend.tests.test_crosscheck_verdict import allow_exception, model_pass, stand_in
     from backend.tests.test_unreadable_evidence_2026_12_23 import OTHER, PART, SAME_NAME, inspect, words
