@@ -3795,6 +3795,7 @@ export const training = {
   metricSorting: '학습 당시 종류 분류',
   metricSortingUnknown: '오분류 미측정',
   earlierMetric: '이전 평가',
+  earlierFiles: '평가 당시와 같은 모델 파일인지 확인할 수 없습니다.',
   metricVal: (n: number) => `검증 ${num(n)}장`,
   metricTest: (n: number) => `시험 ${num(n)}장`,
   metricCorrect: (n: number) => `정답 ${num(n)}장`,

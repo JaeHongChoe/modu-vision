@@ -19,11 +19,14 @@ def published(tmp_path_factory):
     root = tmp_path_factory.mktemp("published")
     base = Path(__file__).resolve().parents[2]
     version = (base / "scripts/acceptance/published_version").read_text().strip()
-    if subprocess.run(["git", "cat-file", "-e", version], cwd=base).returncode:
+    if archive := os.environ.get("MV_PUBLISHED_BACKEND_ARCHIVE"):
+        subprocess.run(["tar", "xzf", archive], cwd=root, check=True)
+    elif subprocess.run(["git", "cat-file", "-e", version], cwd=base).returncode:
         pytest.skip("Requires the published version in git history")
-    with (root / "source.tar").open("wb") as stream:
-        subprocess.run(["git", "archive", version, "backend"], cwd=base, stdout=stream, check=True)
-    subprocess.run(["tar", "xf", "source.tar"], cwd=root, check=True)
+    else:
+        with (root / "source.tar").open("wb") as stream:
+            subprocess.run(["git", "archive", version, "backend"], cwd=base, stdout=stream, check=True)
+        subprocess.run(["tar", "xf", "source.tar"], cwd=root, check=True)
 
     def run(script, **inputs):
         env = dict(os.environ, PYTHONPATH=str(root))
@@ -104,6 +107,7 @@ def test_a_published_display_link_is_not_damaged_evidence(two):  # noqa: F811
         state.pop(model_binding.NOTED_ONCE, None)
         job = state["jobs"][HARMED]
         job.pop(model_binding.NOTED)
+        job["evaluation"].pop(model_binding.EVALUATED, None)
         row = job["evaluation"]["predictionRows"][0]
         pid = row["photoId"]
         link = f"{url}/explanations/photos/{pid}"
@@ -130,7 +134,12 @@ def test_a_published_display_link_is_not_damaged_evidence(two):  # noqa: F811
 
 
 def test_check_in_progress_keeps_a_known_loss_separate(two, monkeypatch):  # noqa: F811
-    client, base, _ = two("classification", frozen=False)
+    from backend.api.v2 import model_binding
+    client, base, project = two("classification", frozen=False)
+    with store.transaction(project) as state:
+        job = state["jobs"][HARMED]
+        job["evaluation"].pop(model_binding.EVALUATED, None)
+        job[model_binding.NOTED]["origin"] = "upgrade"
     monkeypatch.setattr(listed_files, "awaited", lambda _: True)
     items = client.get(base + "/models").raise_for_status().json()["items"]
     item = next(i for i in items if i["id"] == HARMED)

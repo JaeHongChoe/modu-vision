@@ -4071,7 +4071,7 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
 
     writer = csv.writer(out)
     header = ["번호", "사진", "모델 분류", "확신도", "점수", "자동 판정", "사유", "수정 판정", "검토자",
-              f"검토 시각({display_names.zone_label(zone)})", "현재 판정", "재검토 사유"]
+              "검토 시각", "현재 판정", "재검토 사유"]
     # One SQLite snapshot for all rows, read in bounded chunks.
     with closing(sqlite3.connect((root/"run.sqlite").resolve().as_uri()+"?mode=ro",
                                  uri=True, check_same_thread=False, timeout=record_wait.seconds(root.parent.parent, 30))) as db, ExitStack() as opened:
@@ -4088,8 +4088,6 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             moment.checks = check_state
         trial = spec.get("trial")
         sorting = spec.get("mode") == "sorting"
-        if not sorting:
-            header.append(pass_stops.RECORDED_HEADING)
         if trial:
             header.append("검사 구분")
         has_criterion = not sorting and db.execute("select 1 from photos where json_type(result, '$.passCriterion')='object' limit 1").fetchone()
@@ -4097,31 +4095,37 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
             header += ["자동 합격 기준", "자동 합격 예외 사유"]
         show_checks = review_claims.checking(check_state)
         if show_checks:
-            header += ["두 사람 확인", "첫 확인자의 이름과 의견 표시 여부"]
+            header.append("두 사람 확인")
         has_actions = table_exists(db, "decision_actions")
         part_checked = has_actions and {row[0] for row in db.execute(
             "select distinct pid from decision_actions where case when json_valid(body) then json_extract(body,'$.partChecked') end")}
         if part_checked and reader and show_checks and not sorting:
             # The column itself would tell that somebody passed the part.
             part_checked -= review_claims.hidden_checks(db, check_state, root.name, reader, list(part_checked))
-        if part_checked:
-            header.append("부품 직접 확인")
         stops = None
         if moment:
             # Every verdict of a row is the one of now; why a pass is none any more is named beside it.
             stops = moment.stops
-            header.append(stops.heading)
         periods = InspectionPeriods(db, spec, zone)
         if periods.ends:
             header.extend(["구간", "모델 번호", "모델 이름"])
         task = task or (project or {}).get("task") or spec.get("task")
         if task in SPATIAL_COLUMNS:
             header.append(SPATIAL_COLUMNS[task])
+        if not sorting:
+            header.append(pass_stops.RECORDED_HEADING)
+        if show_checks:
+            header.append("첫 확인자의 이름과 의견 표시 여부")
+        if part_checked:
+            header.append("부품 직접 확인")
+        if moment:
+            header.append(stops.heading)
         has_region = stops is not None and (stops.state.get(inspection_region.KEY) or db.execute(
             "select 1 from photos where json_type(result, '$.inspectionRegion')='object' limit 1").fetchone())
         if has_region:
             now = "확인 불가" if stops.unread else report_cover.region_label(stops.state.get(inspection_region.KEY))
             header.append(f"판정 당시 검사 영역(현재: {now})")
+        header.append(f"검토 시각({display_names.zone_label(zone)})")
         writer.writerow(header)
         yield out.getvalue().encode("utf-8-sig")
         if table_exists(db, "evidence"):
@@ -4197,8 +4201,6 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                                                     dict(item, policy=recipe_of(row["id"]).get("policy")))
                 item["reviewedAt"] = local_timestamp(item.get("reviewedAt"), zone)
                 cells = [item.get(k) for k in columns] + [current, hold_reason]
-                if not sorting:
-                    cells.append(label(item[pass_stops.RECORDED]) if item.get(pass_stops.RECORDED) else None)
                 if trial:
                     cells.append(display_names.TRIAL_NOTICE)
                 if has_criterion:
@@ -4206,17 +4208,21 @@ def csv_chunks(root, person=lambda value: value, zone=None, check_state=None, *,
                     cells.extend([PASS_RULE_LABELS.get(criterion.get("rule")), criterion.get("reason")])
                 if show_checks:
                     cells.append(None if masked else review_claims.CHECK_LABELS.get(checks.get(row["id"])))
+                if periods.ends:
+                    cells.extend(periods.photo(row["id"]))
+                if task in SPATIAL_COLUMNS:
+                    cells.append(count)
+                if not sorting:
+                    cells.append(label(item[pass_stops.RECORDED]) if item.get(pass_stops.RECORDED) else None)
+                if show_checks:
                     cells.append(review_claims.BASIS_LABELS.get(bases.get(row["id"])))
                 if part_checked:
                     cells.append((statements.get(row["id"]) or {}).get("note"))
                 if stops is not None:
                     cells.append((stopped.get(row["id"]) or {}).get("message"))
-                if periods.ends:
-                    cells.extend(periods.photo(row["id"]))
-                if task in SPATIAL_COLUMNS:
-                    cells.append(count)
                 if has_region:
                     cells.append(report_cover.scored_region_label(item.get("inspectionRegion")))
+                cells.append(item["reviewedAt"])
                 from .report_files import spreadsheet_text
                 writer.writerow([spreadsheet_text(v) for v in cells])
             yield out.getvalue().encode("utf-8")

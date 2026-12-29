@@ -1758,6 +1758,10 @@ def project_models(project_id: str, request: Request, kind: ModelKind | None = N
             checking = listed_files.awaited(folder)
             again = dict(status="files", photos=0, unread=0, checking=checking, evaluatedAt=saved.get("evaluatedAt"),
                          canReevaluate=not checking and model_manifests.can_reevaluate(project, entry), reevaluatedAt=None)
+        if not again and not latest and assessment and assessment.published_split:
+            metric = metrics.get(assessment.published_split)
+            if metric and metric.get("missed"):
+                metric["earlierMissed"] = metric["missed"]
         if again:
             # Never offer earlier figures as today's performance. Keep known misses
             # visible even during the first file or orientation check after an upgrade.

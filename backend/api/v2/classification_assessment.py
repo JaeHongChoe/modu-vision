@@ -89,6 +89,7 @@ class Assessment:
     test: list | None
     held_out_problem: dict | None = None
     classes: list | None = None
+    published_split: str | None = None
 
     def unavailable(self, entry):
         """Why this model's recorded held-out result could not be replayed, or None.
@@ -111,9 +112,13 @@ class Assessment:
         counts = self.policy["counts" if split == "val" else "testCounts"]
         if not counts["defects"]:
             return None
-        return dict(split=split, total=counts["total"], defects=counts["defects"], missed=counts["missed"],
+        errors = sum(t not in self.normal and p in self.normal for t, p, _ in rows)
+        # The published summary counted a good top class on a defect, even when a
+        # later cutoff would send it to review. A replay is not a new measurement.
+        missed = max(errors, counts["missed"]) if self.published_split == split else counts["missed"]
+        return dict(split=split, total=counts["total"], defects=counts["defects"], missed=missed,
                     overcalls=counts["rejected"] if counts["good"] else None, missedLocations=None,
-                    misclassifiedDefects=sum(t not in self.normal and p in self.normal for t, p, _ in rows))
+                    misclassifiedDefects=errors)
 
 
 def read(project, state, model_id, entry, *, recorded_roles=None):
@@ -155,4 +160,7 @@ def read(project, state, model_id, entry, *, recorded_roles=None):
             policy.get("reason") not in verdict.NO_VALID_CUTOFF and not evaluation_orientation.stands(project, model_id, entry)):
         # The recorded figures stay visible. They may not support an automatic pass.
         policy = dict(policy, **routes.MISSING_EVALUATION)
-    return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]))
+    evaluation = entry.get("evaluation") or {}
+    prior = (entry.get(model_binding.NOTED) or {}).get("origin") == "upgrade" and model_binding.EVALUATED not in evaluation
+    return Assessment(policy, normal, rows, held_out, problem, list(model.metadata["classes"]),
+                      evaluation.get("split") if prior else None)

@@ -775,6 +775,8 @@ export type ComparedBox = {
 };
 
 export type ComparedModel = {
+  earlierMissed?: number | null;
+  earlierMissedLocations?: number | null;
   total?: number | null;
   correct?: number | null;
   failed?: number | null;
@@ -3565,6 +3567,8 @@ export type ModelInputSizes = {
 };
 
 export type ModelMetric = {
+  earlierMissed?: number | null;
+  earlierMissedLocations?: number | null;
   total?: number | null;
   correct?: number | null;
   failed?: number | null;

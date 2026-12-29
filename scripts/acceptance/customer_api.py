@@ -353,7 +353,23 @@ TO_DATE = {
     MODEL + "/acceleration": ".inspection.checkedAt .usage.reference-",
 }
 
+# A note made at update cannot certify the files measured in an earlier evaluation.
+# The stored misses must still agree on the other four surfaces. Only the release
+# gate clears facts. It explains the hold and invalidates the old approval.
+POLICY = (".validationPolicy.passCriterion.approvalRevision .validationPolicy.passCriterion.facts "
+          ".validationPolicy.passCriterion.reason .validationPolicy.releaseRevision .validationPolicy.reason")
 UPDATED = {
+    "/api/v2/home": ".items[].passCriterion.facts",
+    "/api/v2/projects": " ".join(".items[]" + field for field in POLICY.split()),
+    PROJECT: POLICY,
+    PROJECT + "/review/settings": POLICY,
+    PROJECT + "/operations-status": (".passCriterion.approvalRevision .passCriterion.exceptionEnabled "
+                                    ".passCriterion.facts .passCriterion.reason .passCriterionRevision"),
+    # Region information belongs to the recorded input. Validation scores are now replayed separately.
+    MODEL + "/designation-preview": (".candidateTraining.validationMissed .passCriterion.approvalRevision "
+                                    ".passCriterion.facts .passCriterion.reason .passCriterion.regionEvaluation- "
+                                    ".passCriterion.regionHold- .passCriterion.regionRevision-"),
+    MODEL + "/routing-forecast": ".defectPhotosToAdd .fastest.length .holdReason",  # recommendations after the hold
     # Earlier acceleration approvals do not activate a runtime. The page reports session reuse instead.
     MODEL + "/acceleration": ".applied- .usage- .lastFallback-",
     # The catalogue now includes additional recipes. A restore uses a different data folder.
@@ -366,7 +382,9 @@ UPDATED = {
     # Old grids are opened on demand. Check the map itself below.
     RUN + "/photos": ".items[].heatmapLabel- .items[].heatmapUrl-",
     RUN + "/rows": ".items[].heatmapLabel- .items[].heatmapUrl-",
-    MODEL + "/results": ".explanationPhotos[].heatmapUrl-",
+    MODEL + "/results": (".explanationPhotos[].heatmapUrl- .operatingEvidence.passCriterion.approvalRevision "
+                         ".operatingEvidence.passCriterion.facts .operatingEvidence.passCriterion.reason "
+                         ".operatingEvidence.reason .validationPolicy.reason"),
     MODEL + "/explanations/photos/*": "HTTP_404->200 bytes",  # JPEG or 404 -> map descriptor with availability
     # Only derived previews use full colour JPEG. The original and lossless tiles must still match.
     **{route: "bytes" for route in (
@@ -466,12 +484,34 @@ def snapshot(name, save):
                 continue
             try:
                 left, right = json.loads(before), response.json()
+                if status == 200 and step == "compare" and group == MODEL + "/results":
+                    result(f"evaluation files {(right.get('evaluationFiles') or {}).get('status')}, "
+                           f"misses {(left.get('evaluationFacts') or {}).get('missed')} -> "
+                           f"{(right.get('evaluationFacts') or {}).get('missed')}")
                 if url.endswith("/decision-webhook") and status == 200:
                     # A new certificate expiry notification may precede all the old attempts.
                     attempts = right.get("attempts", [])
-                    if attempts and attempts[0]["type"] == "certificate_ending" and attempts[1:] == left["attempts"]:
+                    if attempts and attempts[0].get("type") == "certificate_ending" and attempts[1:] == left["attempts"]:
                         result("certificate expiry notification followed by unchanged delivery history")
                         right = dict(right, attempts=attempts[1:])
+                if step == "compare" and group == PROJECT:
+                    for a, b in zip(left.get("inputChanges", []), right.get("inputChanges", [])):
+                        if a["count"] != b["count"]:
+                            import sqlite3
+                            catalog = next(Path(os.environ["MV_DATA"]).glob(f"projects/*-{left['id']}/v2/catalog.sqlite"))
+                            manifest_path = catalog.parent / "manifests" / b["manifestDigest"] / "manifest.json"
+                            frozen = json.loads(manifest_path.read_bytes())["state"]["photos"]
+                            with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as db:
+                                current = {k: json.loads(v) for k, v in db.execute("select id,body from photos")}
+                            for edited in (a["edited"], b["edited"]):
+                                result("input changes " + str(Counter(field for pid in edited for field in
+                                       changes(frozen[pid], current[pid]))))
+                if group == MODEL + "/routing-forecast" and status == 200 and step != "return":
+                    a, b = left.get("stored") or {}, right.get("stored") or {}
+                    if a.get("missed") == 0 and b.get("missed") is None and not a.get("split") and not b.get("split") and (
+                            b.get("certification") or {}).get("reason") == "no_evaluation":
+                        result("no good class or defect cohort: forecast leaves an unmeasured count unknown")
+                        right = dict(right, stored=dict(b, missed=0))
                 fields.update(changes(left, right))
                 if url.endswith("/photos") and "/inspections/" in url and status == 200 and step == "compare":
                     for a, b in zip(left["items"], right["items"]):
