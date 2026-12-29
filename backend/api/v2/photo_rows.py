@@ -160,6 +160,7 @@ class Photos(MutableMapping):
         """Only the rows that changed. The others keep their place, and a photo that came back stands at the end."""
         from . import photo_pages
         self.load(self._gone)
+        counted = None if self._whole or self._counted is None else dict(self.sides())
         draw = self._draw if self._draw and self._draw[0] and self._draw[0] == self._key(self._draw[0][0]) else None
         gone = [pid for pid in self._gone if self._was.get(pid)]
         other = {pid: self._now[pid] for pid in self.changed() if pid in self._now}
@@ -174,7 +175,7 @@ class Photos(MutableMapping):
             if pid not in self._new:
                 self._was[pid] = None
         self._size += len(self._new) - len(gone)
-        self._gone, self._new, self._counted = set(), {}, None
+        self._gone, self._new, self._counted = set(), {}, counted
         self._draw = draw and ((draw[0][0], ()), draw[1])   # the same photos, now without a change
 
     def written(self, revision):
@@ -228,18 +229,23 @@ class Photos(MutableMapping):
                        and photo.get("label") and photo.get("split") not in ("train", "val", "test")]
 
     def files(self):
-        """``(folder, file name, split)`` of every labelled photo that has a side, in the order of the photos."""
+        """``(folder, file name, split)`` of every labelled photo that has a side, in the order of the photos. One at a time:
+        100,000 rows at once make Python look through its whole memory for what can be freed."""
+        return ((folder or label, file, split) for label, split, folder, file in self._files() if label and split in ("train", "val", "test"))
+
+    def _files(self):
+        of = lambda p: (p["label"], p.get("split"), p.get("storageFolder"), p["file"])
         if self._whole:
-            rows = [(p["label"], p.get("split"), p.get("storageFolder"), p["file"]) for p in self.values()]
-        else:
-            now = {pid: photo for pid in self.changed() if (photo := self.get(pid)) is not None}
-            of = lambda p: (p["label"], p.get("split"), p.get("storageFolder"), p["file"])
-            with self.reading() as db:
-                rows = [of(now[pid]) if pid in now else row for pid, *row in db.execute(
-                    "SELECT id,label,split,json_extract(body,'$.storageFolder'),json_extract(body,'$.file') FROM photos")
-                    if pid not in self._gone]
-            rows += [of(photo) for photo in self._new.values()]
-        return [(folder or label, file, split) for label, split, folder, file in rows if label and split in ("train", "val", "test")]
+            yield from map(of, self.values())
+            return
+        now = {pid: photo for pid in self.changed() if (photo := self.get(pid)) is not None}
+        with self.reading() as db:
+            for pid, label, split, folder, file in db.execute(
+                    "SELECT id,label,split,json_extract(body,'$.storageFolder'),json_extract(body,'$.file') FROM photos"):
+                if pid in self._gone:
+                    continue   # one that came back stands at the end
+                yield of(now[pid]) if pid in now else (label, split, folder, file)
+        yield from map(of, self._new.values())
 
     def linked(self, state):
         """The photos that share a file, a picture or a part with another one, and those that this save changed: what

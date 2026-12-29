@@ -25,7 +25,7 @@ from pathlib import Path
 from . import evidence_units, input_index, missed_evidence, model_manifests, store
 from .duplicate_labels import UPRIGHT, picture
 
-FORM = 1
+FORM = 1           # Raised when a kept answer gets another meaning (``test_label_save_form_2026_12_29.py`` watches this).
 CHANGED = 20_000   # Changed photos beyond which everything is compared anew.
 WRONG = 5_000      # Photos of one later evaluation that are kept by name.
 BASE = "base"
@@ -41,6 +41,7 @@ def _trigger(name, event, row, values):
         BEGIN INSERT INTO photo_changes SELECT {values} WHERE NOT EXISTS(SELECT 1 FROM photo_changes WHERE id={row}.id); END"""
 
 
+# A trigger that is made otherwise needs another name as well: a catalogue keeps the one it has under this name.
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS photo_answers(name TEXT PRIMARY KEY, body TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS photo_changes(id TEXT PRIMARY KEY, split TEXT, body TEXT)",
@@ -245,6 +246,10 @@ class _Answers:
                 photos.add(value)
             else:
                 ties.add(("picture", value) if kind == "pixels" and value else ("file", name))
+        # The record knows a photo by its picture as it is read today. One that was read upright since the training has
+        # another picture there, and only its file leads to it.
+        pictures = {value for kind, value in ties if kind == "picture"}
+        ties |= {("file", sha) for sha, pixel in ((self.state.get(UPRIGHT) or {}).get("hashes") or {}).items() if pixel in pictures}
         return photos, ties
 
     def units(self, digests):
@@ -317,10 +322,10 @@ class _Answers:
             self._changed = {*photos, *self.before, *seen, *self.corrected}, [evidence_units.token(*tie) for tie in ties]
         pids, numbers = self._changed
         names = trained.tables["pids"][trained.tables["tested"]] if len(trained.tested) else []
-        return {pid for pid in pids if pid in trained.tested} | {names[row].decode() for row in trained.tied(numbers)}
+        return {*trained.places(pids)} | {names[row].decode() for row in trained.tied(numbers)}
 
     def _otherwise(self, job, item, trained, measured, asked):
-        rows = trained.tested if asked is None else {pid: trained.tested[pid] for pid in sorted(asked, key=trained.tested.get)}
+        rows = trained.tested if asked is None else dict(sorted(trained.places(asked).items(), key=lambda own: own[1]))
         if not rows:
             return set()
         cohort = {pid: trained.identity(trained.tables["tested"][row]) for pid, row in rows.items()}

@@ -1,7 +1,8 @@
-"""Two answers about photos that belong together which no changed photo asks for by itself."""
+"""Answers about photos that belong together which no changed photo asks for by itself."""
+import time
 from collections import Counter
 
-from backend.api.v2 import evidence_units, model_manifests, photo_pages, store
+from backend.api.v2 import evidence_units, missed_evidence, model_manifests, photo_pages, store
 from backend.tests.label_save_sequences import Site, watch
 
 
@@ -20,8 +21,7 @@ def test_a_group_that_hangs_on_a_photo_that_left_is_asked_again_until_its_answer
     site = Site(tmp_path, "classification", 3)
     digest = site.first().name
     photos = alone(model_manifests.read(site.project, digest)["state"]["photos"])
-    defect = next(pid for pid, photo in photos.items() if photo["split"] == "test" and photo["label"] not in (None, "OK"))
-    good = next(pid for pid, photo in photos.items() if photo["split"] == "test" and photo["label"] == "OK")
+    defect, good = [pid for pid, photo in photos.items() if photo["split"] == "test" and photo["label"] == "OK"][:2]
     tie, behind, far = [pid for pid, photo in photos.items() if photo["split"] == "train"][:3]
 
     def save(**changes):
@@ -35,7 +35,7 @@ def test_a_group_that_hangs_on_a_photo_that_left_is_asked_again_until_its_answer
         return entry
 
     one = dict(pixelSha256="f" * 40)
-    entry = save(**{defect: dict(groupKey="one"), tie: dict(one, groupKey="one"), good: dict(one, label="NG"), behind: one})
+    entry = save(**{defect: dict(label="NG", groupKey="one"), tie: dict(one, groupKey="one"), good: dict(one, label="NG"), behind: one})
     assert entry == dict(photos=sorted([defect, good]), out=True, by=sorted([tie, behind]))
     assert save(**{tie: None}) == dict(photos=sorted([defect, good]), out=True, by=[tie, behind])
     assert save(**{good: dict(label="OK")}) == dict(photos=[defect], out=True, by=[tie, behind])
@@ -69,3 +69,32 @@ def test_the_parts_follow_a_picture_that_was_read_upright_and_another_file_name(
         state["photos"][first[0]].update(file="c.png")
     assert parts() == (second[0], second[0])
     assert seen["_replaced"] >= 5
+
+
+def test_a_miss_on_the_upright_picture_of_a_tested_photo_ends_a_later_evaluation(tmp_path, monkeypatch):
+    """The record of misses knows a photo by its picture as it is read today. The training knew another one."""
+    watch(monkeypatch, Counter())
+    site = Site(tmp_path, "classification", 3)
+    photos = alone(model_manifests.read(site.project, site.first().name)["state"]["photos"])
+    tested = next(photo for photo in photos.values() if photo["split"] == "test" and photo["label"] == "OK")
+    photo = next(photo for photo in photos.values() if photo["split"] == "train")
+    far = [pid for pid, own in photos.items() if own["split"] == "train" and own["label"] == "OK"][-1]
+
+    def save(label):
+        with store.transaction(site.project, few=True) as state:
+            state["photos"][far]["label"] = label
+        return store.metadata(site.project)[0]["evaluationInputs"]
+
+    with store.transaction(site.project) as state:
+        state.setdefault("uprightPixels", {}).setdefault("hashes", {})[tested["sha256"]] = photo["pixelSha256"]
+    before = set(save("NG"))
+    assert site.evaluate() is True
+    evaluation, = set(save("OK")) - before
+    assert evaluation in save("NG")
+    with photo_pages.connection(site.project) as db:
+        missed_evidence._create(db)
+        missed_evidence._append(db, dict(
+            kind="missed", sha256="a" * 64, pixels=photo["pixelSha256"], photo="p_" + "a" * 32, model="job_model_0", source="test0",
+            truth=dict(label="NG", file="a.png", name="a.png", sha256="a" * 64, renames=0), at=time.time(),
+            body=dict(cutoff=None, manifestDigest=None, regions=None, good=["OK"], renames=0, truthAt=0)))
+    assert evaluation not in save("OK")

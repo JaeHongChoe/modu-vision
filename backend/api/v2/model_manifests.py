@@ -659,9 +659,9 @@ def measured_otherwise(project, job, item, live, evidence, cohort, measured, mem
 def _fits(item, trained, measured):
     """What does not depend on the photos of today: the evaluation names photos of the training only, each of them once."""
     exclusions = item.get("exclusions")
-    return (isinstance(exclusions, dict) and exclusions.keys() <= trained.tested.keys()
+    return (isinstance(exclusions, dict) and len(trained.places(exclusions)) == len(exclusions)
             and item.get("evaluated") == len(trained.tested) - len(exclusions) > 0
-            and all(pid.decode() in trained.tested for pid in measured.tables["pids"].tolist()))
+            and len(trained.places(pid.decode() for pid in measured.tables["pids"].tolist())) == len(measured))
 
 
 def compare_later(project, state, db, memo, look=None):

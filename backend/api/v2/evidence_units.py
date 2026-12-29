@@ -332,6 +332,14 @@ class Around:
         return {name for tie in ties for name in self._holders[tie]}
 
 
+def _among(numbers, sorted_ones):
+    """Those of ``numbers`` that are in a table of ``packed``."""
+    at = np.searchsorted(sorted_ones, numbers)
+    inside = at < len(sorted_ones)
+    inside[inside] = sorted_ones[at[inside]] == numbers[inside]
+    return numbers[inside]
+
+
 class _Part:
     """A few of the tested photos of a record."""
 
@@ -352,9 +360,10 @@ def _reached(around, trained, entries, names, ties):
         if len(reached) > REACH:
             return None
         around.look(new)
+        places = trained.places(new)
         for name in new:
             open_ties.update(around.ties.get(name) or ())
-            if (row := trained.tested.get(name)) is not None:
+            if (row := places.get(name)) is not None:
                 open_ties.update(trained.ties_of(row, around.ties.get(name) or ()))
         found = {pid for name in new for entry in of.get(name, ()) for pid in entry["photos"]}
         open_ties -= seen
@@ -378,7 +387,7 @@ def follow(project, state, digest, read, before, around, called_defect, changed,
     reached = _reached(around, trained, old, names, ties)
     if reached is None:
         return None
-    rows = [trained.tested[name] for name in reached if name in trained.tested]
+    rows = list(trained.places(reached).values())
     own = [entry for entry in old if not reached.isdisjoint(entry["photos"])]
     stay = [entry for entry in old if reached.isdisjoint(entry["photos"])]
     new = []
@@ -390,11 +399,12 @@ def follow(project, state, digest, read, before, around, called_defect, changed,
         part = _Part(trained, rows)
         numbers = np.unique(np.fromiter((number for own_ties in (*live[1].values(), *(row for row, _ in part.test.values()))
                                          for number in own_ties), np.int64))
-        new = _entries(there, live, called_defect, part, [numbers[np.isin(numbers, tied)] for tied in learned],
+        new = _entries(there, live, called_defect, part, [_among(numbers, tied) for tied in learned],
                        _left(there, own))
     if not own and not new:
         return before
-    groups = sorted([*stay, *new], key=lambda entry: min(trained.tested[pid] for pid in entry["photos"]))
+    places = trained.places({pid for entry in (*stay, *new) for pid in entry["photos"]})
+    groups = sorted([*stay, *new], key=lambda entry: min(places[pid] for pid in entry["photos"]))
     if not any(entry["out"] for entry in (*own, *new)):
         return dict(groups=groups, names=before["names"])
     return dict(groups=groups, names=_named(state, groups))

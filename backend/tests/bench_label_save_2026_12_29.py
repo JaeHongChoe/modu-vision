@@ -157,6 +157,11 @@ def main(root, task, count=100_000, models=12, turns=10):
         say(f"{name} excluded", out)
         say(f"{name} restored", back)
     say("first page of the models", [timed(lambda: api.get(base + "/models")) for _ in range(3)])
+    rounds = []
+    for pid in learned[turns + 1:turns + 4]:   # the division stands: what a start alone costs the next save
+        input_index._checked.clear()
+        rounds.append(edit(pid, True))
+    say("first save after another start", rounds)
     print("RESULT peak memory", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024, "MiB", flush=True)
 
 

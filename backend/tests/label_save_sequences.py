@@ -567,6 +567,15 @@ class Site:
                 assert input_index.has_test(self.project, job["manifestDigest"]) == any(
                     photo.get("split") == "test" for photo in whole_record["photos"].values())
 
+    def listed(self):
+        """The list of the models, once the server has looked at their files in its own time."""
+        for _ in range(300):
+            found = _plain(self.api.get(self.base + "/models").json())
+            if not any((item.get("evaluationRequired") or {}).get("checking") for item in found["items"]):
+                break
+            time.sleep(.1)
+        return found
+
     def previewed(self):
         """The designation preview is the same one after everything was compared anew."""
         model = next((mid for mid, job in reversed(store.read_state(self.project)["jobs"].items())
@@ -577,14 +586,14 @@ class Site:
             with store.transaction(self.project):
                 pass
         first = self.api.get(f"{self.base}/models/{model}/designation-preview")
-        models = self.api.get(self.base + "/models")
+        models = self.listed()
         with photo_pages.connection(self.project) as db:
             input_answers.forget(db)
         with store.transaction(self.project):
             pass
         again = self.api.get(f"{self.base}/models/{model}/designation-preview")
         assert (first.status_code, _plain(first.json())) == (again.status_code, _plain(again.json()))
-        models, anew = _plain(models.json()), _plain(self.api.get(self.base + "/models").json())
+        anew = self.listed()
         assert models == anew, [(one, other) for one, other in zip(models["items"], anew["items"]) if one != other]
 
 

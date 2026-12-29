@@ -393,8 +393,10 @@ def write_metadata(db, project, state, *, first=False):
     counts = _counts(state, project)
     pass_holds.refuse(project, held, state, counts)
     bins = {}
-    for label, split, n in db.execute("SELECT label,split,count(*) FROM photos WHERE label IS NOT NULL AND split IS NOT NULL "
-                                      "GROUP BY label,split"):
+    photos = state["photos"]
+    counted = sorted((*own, n) for own, n in photos.sides().items() if all(own)) if hasattr(photos, "sides") else db.execute(
+        "SELECT label,split,count(*) FROM photos WHERE label IS NOT NULL AND split IS NOT NULL GROUP BY label,split")
+    for label, split, n in counted:
         if label and split:
             bins.setdefault(label, dict(train=0, val=0, test=0))[split] += n
     counts["_label_splits"] = bins

@@ -28,7 +28,7 @@ import numpy as np
 from . import evidence_units, model_manifests, read_form, store
 from .errors import ApiV2Error
 
-FORM = 1
+FORM = 1   # Raised when the file says something else than before (``test_label_save_form_2026_12_29.py`` watches this).
 NAME = f"comparison-{FORM}.bin"
 MAGIC = b"MVINPUT1"
 COMPARED, TEST, CARRIED, DEFECT = 1, 2, 4, 8
@@ -117,6 +117,7 @@ def _made(manifest, data, digest):
     raw = [pid.encode() for pid in photos]
     tables = dict(pids=np.array(raw or [b""], bytes)[:len(raw)], places=np.array(places, np.int64).reshape(-1, 2),
                   flags=np.array(flags, np.uint8), rows=_table(map(_digest, rows), 16))
+    header["ordered"] = _order(tables["pids"]) is None
     tables["state"] = np.frombuffer(encoded({key: value for key, value in frozen.items() if key != "photos"}), np.uint8)
     tables["used"] = np.frombuffer(encoded(sorted(spelled)), np.uint8)
     if inline:
@@ -135,7 +136,8 @@ def _made(manifest, data, digest):
         ties = np.zeros((len(tested), 3), np.int64)
         for row, (own, _) in zip(ties, trained.test.values()):
             row[:len(own)] = own
-        tables.update(tested=np.array(tested, np.int64), ties=ties, learned=trained.learned, earlier=trained.earlier)
+        tables.update(tested=np.array(tested, np.int64), ties=ties, tied=np.argsort(ties.ravel(), kind="stable"),
+                      learned=trained.learned, earlier=trained.earlier)
         carried = [at for at, flag in enumerate(flags) if flag & CARRIED and flag & COMPARED]
         shas = list(photos.values()) if carried else []
         tables["carried"] = np.array([[at, evidence_units.token("file", shas[at]["sha256"]) if shas[at].get("sha256") else 0]
@@ -186,12 +188,13 @@ class _File:
 
     def read(self, at, size):
         parts = []
+        os.lseek(self._file, at, os.SEEK_SET)   # not ``pread``: Windows has none. One loaded record has one reader.
         while size > 0:
-            part = os.pread(self._file, min(size, 1 << 30), at)
+            part = os.read(self._file, min(size, 1 << 30))
             if not part:
                 raise Unusable
             parts.append(part)
-            at, size = at + len(part), size - len(part)
+            size -= len(part)
         return b"".join(parts)
 
     def size(self):
@@ -255,7 +258,7 @@ class Input:
     def __init__(self, header, tables, record):
         self.__dict__.update({name: header.get(name) for name in (
             "twins", "measured", "start", "explicit", "labels", "good", "region", "baseline", "normal_names",
-            "settings", "parent", "upright", "evidence", "signature")})
+            "settings", "parent", "upright", "evidence", "signature", "ordered")})
         self.names = [tuple(name) for name in header["names"]]
         # A record in another form than ``encoded`` gives has its rows in the file beside it.
         self.tables, self._text = tables, None if header["inline"] else record
@@ -266,7 +269,7 @@ class Input:
     @cached_property
     def _order(self):
         """The photos stand in the order of their numbers, but for a record in another form."""
-        return _order(self.tables["pids"])
+        return None if self.ordered else _order(self.tables["pids"])
 
     def find(self, pids, table="pids"):
         """The place of each photo in the record, -1 for one that it does not have."""
@@ -301,10 +304,19 @@ class Input:
     def compared(self):
         return np.flatnonzero(self.tables["flags"] & COMPARED).tolist()
 
-    @cached_property
+    @property
     def tested(self):
-        """{photo: its place among the tested ones}"""
-        return {pid.decode(): row for row, pid in enumerate(self.tables["pids"][self.tables["tested"]].tolist())}
+        """{photo: its place among the tested ones}. Not kept: a record that knows itself would stay in the memory."""
+        return _Tested(self)
+
+    def places(self, pids):
+        """``tested`` for a few photos, asked for at once."""
+        pids, tested = list(pids), self.tables["tested"]
+        if not pids or not len(tested):
+            return {}
+        at = np.array(self.find(pids), np.int64)
+        rows = np.minimum(np.searchsorted(tested, at), len(tested) - 1)
+        return {pids[n]: int(rows[n]) for n in np.flatnonzero((at >= 0) & (tested[rows] == at)).tolist()}
 
     @cached_property
     def test(self):
@@ -341,9 +353,8 @@ class Input:
 
     @cached_property
     def _by_tie(self):
-        ties = self.tables["ties"].ravel()
-        order = np.argsort(ties, kind="stable")
-        return ties[order], order // 3
+        order = self.tables["tied"]
+        return self.tables["ties"].ravel()[order], order // 3
 
     def tied(self, numbers):
         """The places among the tested photos that carry one of these ties."""
@@ -351,6 +362,25 @@ class Input:
         numbers = np.asarray(numbers, np.int64)
         left, right = np.searchsorted(ties, numbers, "left"), np.searchsorted(ties, numbers, "right")
         return sorted({int(row) for a, b in zip(left, right) if b > a for row in rows[a:b]})
+
+
+class _Tested(Mapping):
+    """``{photo: its place among the tested ones}`` without a list of all of them: a save asks for a few."""
+
+    def __init__(self, record):
+        self._record, self._at = record, record.tables["tested"]
+
+    def __len__(self):
+        return len(self._at)
+
+    def __iter__(self):
+        return (pid.decode() for pid in self._record.tables["pids"][self._at].tolist())
+
+    def __getitem__(self, pid):
+        return self._record.places([pid])[pid]
+
+    def items(self):
+        return zip(self, range(len(self)))
 
 
 def _order(names):
