@@ -2,6 +2,8 @@ import { searchText } from '../../domain/searchText';
 import type { DecisionRecord, OperationTrends, ParetoItem, TrendDay } from '../generated';
 import type { DecisionSearchQuery, TrendsApi } from '../trends';
 import { ApiError } from '../types';
+import { operationBound } from '../../domain/operationTime';
+import { siteDay, siteZone } from '../../domain/siteTime';
 import { rng } from './photoArt';
 
 /**
@@ -26,19 +28,13 @@ const YEAR = 366;
 /** 오늘부터 거꾸로 세어 7일마다 쉬는 날의 자리 (3, 10, 17…일 전). 그 전날은 적게 검사한다 */
 const REST_AGE = 3;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-function localDay(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function dayList(n: number): string[] {
-  const today = new Date();
-  return Array.from({ length: n }, (_, i) => {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (n - 1 - i));
-    return localDay(d);
-  });
+/** 현장 시간대의 오늘부터 거꾸로 n일 */
+export function dayList(n: number): string[] {
+  const today = Date.parse(siteDay(new Date()) + 'T00:00:00Z');
+  return Array.from({ length: n }, (_, i) =>
+    new Date(today - (n - 1 - i) * 86_400_000).toISOString().slice(0, 10),
+  );
 }
 
 function seedOf(id: string): number {
@@ -82,12 +78,13 @@ function yearOf(id: string, scene: string): DayFacts[] {
       heldOk: 0,
       heldNg: 0,
       heldOpen: 0,
-      types: {},
+      types: Object.create(null),
     };
     // 첫날: 오늘 하루만 검사했고 재검 대부분이 아직 확인을 기다린다 (확정분 수율이 낮게 보이는 장면)
     if (scene === 'first-day') {
       if (i !== YEAR - 1) return facts;
       Object.assign(facts, { total: 350, failed: 58, pending: 274, passed: 18, routed: 292 });
+      Object.assign(facts, { held: 232, heldOk: 18, heldOpen: 214 });
       facts.types = { '': 58 };
       return facts;
     }
@@ -103,7 +100,8 @@ function yearOf(id: string, scene: string): DayFacts[] {
       age === 0 ? Math.round(routed * 0.3) : age === 1 ? Math.round(routed * 0.05) : 0;
     const held = Math.round(routed * 0.78);
     const heldNg = age === 23 ? 1 : 0;
-    const heldOpen = Math.min(pending, held);
+    // 오늘과 어제의 확인 대기는 모델도 합격으로 보지 못한 사진이다. 합격 후보가 기다리는 장면은 first-day다.
+    const heldOpen = 0;
     facts.total = total;
     facts.failed = failed;
     facts.pending = pending;
@@ -133,7 +131,9 @@ function yearOf(id: string, scene: string): DayFacts[] {
   });
 }
 
-function counts(f: Pick<DayFacts, 'total' | 'passed' | 'failed' | 'pending' | 'routed'>) {
+function counts(
+  f: Pick<DayFacts, 'total' | 'passed' | 'failed' | 'pending' | 'routed' | 'heldOpen'>,
+) {
   const decided = f.passed + f.failed;
   return {
     total: f.total,
@@ -141,7 +141,8 @@ function counts(f: Pick<DayFacts, 'total' | 'passed' | 'failed' | 'pending' | 'r
     failed: f.failed,
     pending: f.pending,
     routed: f.routed,
-    yieldRate: decided ? f.passed / decided : null,
+    candidates: f.heldOpen,
+    yieldRate: decided && !f.heldOpen ? f.passed / decided : null,
     reviewRate: f.total ? f.routed / f.total : null,
   };
 }
@@ -153,8 +154,10 @@ function recordsOf(id: string, model: string, lastMiss: string | null): Decision
   const days = dayList(24);
   days.forEach((day, d) => {
     for (let k = 0; k < 36; k++) {
-      const at = new Date(day + 'T08:00:00');
-      at.setMinutes(at.getMinutes() + k * 13);
+      // 현장의 그날 08:00부터 13분 간격
+      const at = new Date(
+        Date.parse(operationBound(day, false, siteZone())!) + (8 * 60 + k * 13) * 60_000,
+      );
       const roll = r();
       const failed = roll < 0.08;
       const held = !failed && roll < 0.4;
@@ -227,7 +230,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
           for (const [t, n] of Object.entries(f.types)) a.types[t] = (a.types[t] ?? 0) + n;
           return a;
         },
-        { ...blank(''), types: {} as Record<string, number> },
+        { ...blank(''), types: Object.create(null) as Record<string, number> },
       );
       const pareto: ParetoItem[] = Object.entries(sum.types)
         .map(([type, count]) => ({ type: type || null, count }))
@@ -239,7 +242,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
       const urls = deps.photoUrls(id);
       const records = model && !empty ? recordsOf(id, model, lastMiss) : [];
       return {
-        timeZone: zone(),
+        timeZone: siteZone(),
         start: window[0]?.day ?? '',
         end: window.at(-1)?.day ?? '',
         activeModelId: model,
@@ -290,6 +293,7 @@ export function createFakeTrends(deps: FakeTrendsDeps): TrendsApi {
           const name = searchText(d.name);
           const field = query.field ?? 'any';
           const ok =
+            (field === 'decision' && d.decisionId === text) ||
             ((field === 'any' || field === 'part') && part.startsWith(text)) ||
             ((field === 'any' || field === 'name') && name.includes(text));
           if (!ok) return false;
@@ -329,6 +333,6 @@ function blank(day: string): DayFacts {
     heldOk: 0,
     heldNg: 0,
     heldOpen: 0,
-    types: {},
+    types: Object.create(null),
   };
 }

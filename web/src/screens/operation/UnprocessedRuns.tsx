@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../components/Button';
 import { formatShortId, formatStamp } from '../../domain/format';
+import { runStateText } from '../../domain/inspection';
 import { inspection } from '../../messages';
 import { operation, overview } from '../../messages.operation';
 import { runPages } from '../../messages.inspect';
@@ -14,7 +15,7 @@ const PAGE_SIZE = 5;
 function RecordRow({ projectId, item }: { projectId: string; item: IncompleteRun }) {
   const { run, left } = item;
   const number = formatShortId(run.id);
-  const state = Object.hasOwn(inspection.state, run.state) ? inspection.state[run.state] : null;
+  const state = Object.hasOwn(inspection.state, run.state) ? runStateText(run) : null;
   const quantity =
     left === null ? M.leftUnknown : run.watch ? M.leftFiles(left) : inspection.unprocessed(left);
   const time = formatStamp(run.createdAt);

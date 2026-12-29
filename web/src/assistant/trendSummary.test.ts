@@ -43,7 +43,7 @@ it('조회 기간과 두 분모, 보류 중인 모델의 불량 및 미확정 �
   expect(s.link).toBe('/p/demo/operate/trends?days=14');
   expect(s.lines[0]).toBe('2026-02-01 ~ 2026-02-14 · UTC');
   expect(s.lines[1]).toBe('운영 검사 18장 · 불합격 11장 · 확인 대기 1장');
-  expect(s.spoken).toContain('확정분 수율 35.3% · 확정 17장 중 합격 6장');
+  expect(s.spoken).toContain('확정분 수율 35.3% · 판정이 정해진 17장 중 합격 6장');
   expect(s.spoken).toContain('재검률 61.1% · 처음 재검으로 보낸 사진 11장');
   expect(s.spoken).toContain('삭제한 검사의 기록');
   expect(s.spoken).toContain('1장을 불합격으로 확정');
@@ -63,7 +63,7 @@ it('모두 미확정, 확정 중 합격 0장, 기간 내 검사 없음의 의미
     reviewRate: 1,
   };
   const open = show({ ...base, totals });
-  expect(open.spoken).toContain('수율을 계산할 수 없습니다.');
+  expect(open.spoken).toContain('확인 대기 사진을 확정하면 표시합니다.');
   expect(open.spoken).not.toContain('확정분 수율 0.0%');
   const zero = show({ ...base, totals: { ...totals, pending: 0, failed: 1, yieldRate: 0 } });
   expect(zero.spoken).toContain('확정분 수율 0.0%');

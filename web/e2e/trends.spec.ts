@@ -314,7 +314,7 @@ test('운영 추이에서 긴 검색어를 자르지 않고 부품 번호와 사
   await page.getByText('부품 번호·사진 이름 검색', { exact: true }).click();
   const finder = page.getByRole('search', { name: '부품 번호·사진 이름 검색' });
   const input = finder.getByRole('searchbox', { name: '검색어' });
-  const submit = finder.getByRole('button', { name: '검색', exact: true });
+  const submit = finder.getByRole('button', { name: '조회', exact: true });
   const long = 'a'.repeat(128) + '2';
   await input.focus();
   await page.keyboard.insertText(long);
@@ -348,7 +348,7 @@ test('결정 기록을 부품 번호와 사진 이름으로 찾는다', async ({
   // 합성 기록의 0002번 사진에는 부품 번호가 있다 (세 장마다 한 장은 부품 번호가 없다)
   await search.getByRole('searchbox', { name: '검색어' }).fill('_0002');
   await search.getByLabel('찾을 곳').selectOption('name');
-  await search.getByRole('button', { name: '검색', exact: true }).click();
+  await search.getByRole('button', { name: '조회', exact: true }).click();
   await expect(conditions).toContainText('_0002');
   const rows = page.locator('table.decision-table tbody tr');
   await expect(rows).toHaveCount(1);
@@ -360,7 +360,9 @@ test('결정 기록을 부품 번호와 사진 이름으로 찾는다', async ({
   for await (const chunk of await (await downloaded).createReadStream()) chunks.push(chunk);
   const lines = Buffer.concat(chunks).toString().trim().split('\n');
   expect(lines).toHaveLength(1);
-  await expect(page.getByText('decisions.jsonl · 1건', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(/_결정 기록 검색 전체 기간_\d{4}-\d{2}-\d{2}_\d{4}\.jsonl · 1건$/),
+  ).toBeVisible();
   expect(JSON.parse(lines[0] as string).name).toContain('_0002.png');
   // 셋째 칸이 부품 번호다 (첫 칸은 시각)
   const part = (await rows.first().locator('td').nth(2).innerText()).trim();
@@ -369,7 +371,7 @@ test('결정 기록을 부품 번호와 사진 이름으로 찾는다', async ({
   const prefix = part.slice(0, 7);
   await search.getByRole('searchbox', { name: '검색어' }).fill(prefix.toLowerCase());
   await search.getByLabel('찾을 곳').selectOption('part');
-  await search.getByRole('button', { name: '검색', exact: true }).click();
+  await search.getByRole('button', { name: '조회', exact: true }).click();
   await expect(conditions).toContainText(prefix.toLowerCase());
   await expect(rows).toHaveCount(24);
   for (const text of await rows.locator('td:nth-child(3)').allInnerTexts())
@@ -383,34 +385,39 @@ test('검색 결과의 다음 파일은 이어지는 행만 별도 이름으로 
   page,
 }) => {
   // 최근 24일 중 14일을 조회한다. 첫 번째 카메라는 하루 18장으로 252건이다.
-  await page.clock.setFixedTime(new Date(2026, 5, 24, 18));
+  await page.clock.setFixedTime(new Date('2026-06-24T18:00:00+09:00'));
   await page.goto('/p/recent-screw/operate/records?fake=fast&from=2026-06-11&to=2026-06-24');
   await page.getByRole('searchbox', { name: '검색어' }).fill('cam1_');
-  await page.getByRole('button', { name: '검색', exact: true }).click();
+  await page.getByRole('button', { name: '조회', exact: true }).click();
   const start = page.waitForEvent('download');
   await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
-  expect((await start).suggestedFilename()).toBe('decisions.csv');
-  await expect(page.getByText(/decisions.csv · 200건/)).toBeVisible();
+  const stem = /_결정 기록 검색 2026-06-11~2026-06-24_2026-06-24_1800/.source;
+  expect((await start).suggestedFilename()).toMatch(new RegExp(`${stem}\\.csv$`));
+  await expect(page.getByText(new RegExp(`${stem}\\.csv · 200건`))).toBeVisible();
   const end = page.waitForEvent('download');
   const more = page.getByRole('button', { name: '다음 파일 내려받기 (최대 200건)' });
   await more.click();
-  expect((await end).suggestedFilename()).toBe('decisions-2.csv');
-  await expect(page.getByText('decisions-2.csv · 52건', { exact: true })).toBeVisible();
+  expect((await end).suggestedFilename()).toMatch(new RegExp(`${stem}-2\\.csv$`));
+  await expect(page.getByText(new RegExp(`${stem}-2\\.csv · 52건$`))).toBeVisible();
   await expect(more).toHaveCount(0);
 });
 
 test('기간을 제한하지 않은 검색은 24일치 기록을 중복 없이 세 파일에 담는다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate/records?fake=fast');
   await page.getByRole('searchbox', { name: '검색어' }).fill('cam1_');
-  await page.getByRole('button', { name: '검색', exact: true }).click();
+  await page.getByRole('button', { name: '조회', exact: true }).click();
   const more = page.getByRole('button', { name: '다음 파일 내려받기 (최대 200건)' });
   const ids: string[] = [];
   for (const [index, count] of [200, 200, 32].entries()) {
     const download = page.waitForEvent('download');
     await (index ? more : page.getByRole('button', { name: 'CSV로 내려받기' })).click();
     const file = await download;
-    const name = index ? `decisions-${index + 1}.csv` : 'decisions.csv';
-    expect(file.suggestedFilename()).toBe(name);
+    const name = file.suggestedFilename();
+    expect(name).toMatch(
+      new RegExp(
+        `_결정 기록 검색 전체 기간_\\d{4}-\\d{2}-\\d{2}_\\d{4}${index ? `-${index + 1}` : ''}\\.csv$`,
+      ),
+    );
     await expect(page.getByText(`${name} · ${count}건`, { exact: true })).toBeVisible();
     const rows = (await readFile(await file.path(), 'utf8')).trim().split(/\r?\n/).slice(1);
     expect(rows).toHaveLength(count);
@@ -461,7 +468,9 @@ test('1년은 주마다 묶고, 기록이 없거나 서버가 응답하지 않�
   await page.goto('/p/recent-screw/operate/trends?fake=fast&field=empty');
   await expect(page.getByRole('heading', { name: '이 기간에 검사 기록이 없습니다' })).toBeVisible();
   await expect(
-    page.getByText(/자동 합격을 보류한 상태에서 운영 모델이 합격으로 판단한 사진이 없습니다/),
+    page.getByText(
+      /자동 합격을 보류한 상태에서 현재 운영 모델.*이 합격으로 판단한 사진이 없습니다/,
+    ),
   ).toBeVisible();
   await page.goto('/p/recent-screw/operate/trends?fake=fast&field=error');
   await expect(page.getByRole('alert')).toContainText('서버에 연결하지 못했습니다');
@@ -491,26 +500,19 @@ for (const [width, scheme] of [
   });
 }
 
-test('첫날처럼 확인 대기가 많으면 확정분 수율과 함께 확인 대기의 몫과 주의를 보인다', async ({
-  page,
-}) => {
+test('첫날처럼 합격 후보가 기다리면 확정분 수율 대신 확인 대기 장수를 보인다', async ({ page }) => {
   await page.goto('/p/recent-screw/operate?fake=fast&field=first-day');
   const card = page.getByRole('region', { name: '운영 추이' });
   await expect(card.getByText('확정분 수율 (14일)')).toBeVisible();
-  // 18 ÷ (18 + 58) = 23.7%. 확인 대기 274 ÷ 350 = 78.3%
-  await expect(card.locator('.op-stats > div').first()).toContainText('23.7%');
-  await expect(card.locator('.op-stats > div').first()).toContainText('확정 76장 중 합격 18장');
+  await expect(card.locator('.op-stats > div').first()).toContainText('—');
+  await expect(card.locator('.op-stats > div').first()).toContainText('확인 대기 274장');
   await expect(card.locator('.op-stats > div').nth(1)).toContainText('전체 350장 중 292장');
   await expect(card).toContainText('대기 274장');
-  await expect(card).toContainText('나중에 확정한');
-
-  await expect(card.locator('.op-stats > div').first()).toContainText('확인 대기 78.3%');
-  await expect(card.getByTestId('yield-caution')).toContainText(
-    '확인 대기가 검사의 78.3%입니다. 확정분 수율은 확정된 사진만으로 계산하므로',
-  );
+  await expect(card.getByTestId('yield-caution')).toHaveCount(0);
   await card.getByRole('link', { name: '운영 추이 보기' }).click();
   const yieldKpi = page.locator('.trends-kpis > div').nth(1);
   await expect(yieldKpi).toContainText('확정분 수율');
-  await expect(yieldKpi).toContainText('확인 대기 78.3%');
-  await expect(page.getByTestId('yield-caution')).toBeVisible();
+  await expect(yieldKpi).toContainText('—');
+  await expect(yieldKpi).toContainText('확인 대기 274장');
+  await expect(page.getByTestId('yield-caution')).toHaveCount(0);
 });

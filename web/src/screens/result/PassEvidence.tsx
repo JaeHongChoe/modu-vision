@@ -1,14 +1,17 @@
 import { usePersonName } from '../TeamSession';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ApiError, useAnomalyChange, useProject, type Project } from '../../api';
-import type { PassEvidence } from '../../api/passEvidence';
+import { ApiError, useAnomalyChange, type Project } from '../../api';
+import type { CutoffRemedy, PassEvidence } from '../../api/passEvidence';
 import type { SuspensionReason } from '../../api/anomaly';
+import { useRelease } from '../../api/release';
 import { Button } from '../../components/Button';
+import { PassNote } from '../../components/ReleaseNote';
 import { TypedConfirmDialog } from '../../components/Dialogs';
 import { ProgressBar } from '../../components/ProgressBar';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { RoutingForecastBlock } from './RoutingForecast';
+import { PassProgressDetails, PassProgressLine } from './PassProgress';
 import { Pill } from '../../components/Tag';
 import { useToast } from '../../components/Toast';
 import {
@@ -23,9 +26,10 @@ import {
   percentText,
   type EvidenceState,
 } from '../../domain/passEvidence';
-import { evidence as M, evidenceTime } from '../../messages.evidence';
+import { release } from '../../messages.release';
+import { evidence as M, evidenceTime, holdAdvice } from '../../messages.evidence';
 import { overview } from '../../messages.operation';
-import { holdAction, storedFirst } from '../../domain/nextStep';
+import { holdAction, neverOpens, storedFirst } from '../../domain/nextStep';
 import { formatDateTime } from '../../domain/format';
 import { useFieldNotice } from '../../api/homeHooks';
 
@@ -37,8 +41,24 @@ export const TONE: Record<EvidenceState, 'ok' | 'warn'> = {
   unverified: 'warn',
 };
 
-/** 자동 합격 블록의 주 단추: 여는 곳, 이름, 누른 뒤의 일 */
+/** 늘 있는 보류 사유: 근거가 모자라거나 합격 기준이 없다. 까닭은 근거 보기 안에 있다. */
+const ORDINARY = new Set([
+  'miss_bound_exceeded',
+  'no_independent_defect_check',
+  'stored_evaluation_required',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+  'insufficient_localization',
+  'scratch_initialization',
+  'trained_from_nothing',
+  'model_without_pass_cutoff',
+  'more_than_two_labels',
+  'no_training_pass_cutoff',
+]);
+
+/** 자동 합격 블록의 단추: 여는 곳, 이름, 누른 뒤의 일 */
 const ACTION = {
+  miss: { path: 'operate/records', label: M.correctMiss, after: M.correctMiss },
   role: { path: 'data', label: M.checkRole, after: M.checkRoleAfter },
   retrain: { path: 'train', label: M.retrain, after: M.retrainAfter },
   photos: { path: 'data', label: M.addDefects, after: M.addDefectsAfter },
@@ -49,15 +69,30 @@ const ACTION = {
   },
 } as const;
 
+/** 자동 합격을 열지 않는 버전에서도 남는 할 일. 여는 조건을 채우려는 단추는 두지 않는다. */
+const WORK = new Set([
+  'unmeasured_pass_miss',
+  'confirmed_pass_miss',
+  'overdue_audit',
+  'label_added_after_training',
+  'normal_label_changed',
+  'scratch_initialization',
+  'insufficient_localization',
+  'independent_defect_missed',
+  'calibration_defect_missed',
+]);
+
 /** 결과 화면에서 근거 블록이 있는 곳. 일하는 화면의 "근거 보기"가 이곳을 열고 접힘을 펼친다. */
 export const EVIDENCE_ANCHOR = 'pass-evidence';
 export const evidencePath = (projectId: string) => `/p/${projectId}/result#${EVIDENCE_ANCHOR}`;
 
 /** 폴더 검사에서 합격 후보를 사람이 확인하는가 */
 export function isHeld(
-  project: Pick<Project, 'passEvidence' | 'activeModelId'> | undefined | null,
+  project: Pick<Project, 'passEvidence' | 'activeModelId' | 'passState'> | undefined | null,
 ): boolean {
-  return folderPassHeld(project?.passEvidence, project?.activeModelId);
+  return (
+    project?.passState === 'held' || folderPassHeld(project?.passEvidence, project?.activeModelId)
+  );
 }
 
 /** 자동 합격 블록의 첫 문장 (작업자의 말). 운영 현황의 상태 줄도 같은 문장을 쓴다. */
@@ -69,6 +104,7 @@ export function evidenceSummary(
   const state = evidenceState(e);
   const f = evidenceFigures(e);
   if (e.field?.deletedReview && e.reason === 'overdue_audit') return M.field.deletedOverdue;
+  if (e.reason === 'automatic_pass_not_offered') return M.summary.held[e.reason]!;
   if (e.reason && isModelStop(e.reason)) return M.summary.held[e.reason] ?? M.summary.held.other!;
   const again = closedAgain(e);
   const summary = again
@@ -96,6 +132,7 @@ export function evidenceSummary(
   if (
     !e.passCriterion ||
     e.reason === 'normal_label_changed' ||
+    e.reason === 'label_added_after_training' ||
     e.reason?.startsWith('inspection_region_')
   )
     return summary;
@@ -131,7 +168,9 @@ export function PassEvidencePanel({
   const person = usePersonName();
   const titleId = useId();
   const location = useLocation();
-  const state = evidenceState(e);
+  const { automaticPass } = useRelease();
+  // 자동 합격을 열지 않는 버전에서는 이전 버전이 남긴 허용 기록이 있어도 보류다.
+  const state = automaticPass ? evidenceState(e) : 'held';
   const f = evidenceFigures(e);
   const manager = !!project.access?.actions.includes('manage');
   const forecast = useRoutingForecast(project.id, e.modelId);
@@ -146,18 +185,31 @@ export function PassEvidencePanel({
     box.current?.scrollIntoView({ block: 'start' });
   }, [fromAnchor]);
 
+  const noLine = !!forecast.data?.modelUse?.noPassLine || neverOpens(e.reason);
+  // 늘 있는 보류는 표시만 둔다. 중지, 허용, 기준이 바뀐 경우는 펼치지 않아도 문장이 보인다.
+  const plain =
+    state === 'held' && !e.field?.deletedReview && !closedAgain(e) && ORDINARY.has(e.reason ?? '');
+  const full = open || !plain || !automaticPass;
   const trialRelease = state === 'released' && !project.activeModelId;
   const summary = evidenceSummary(e, person, trialRelease);
   // 주 단추는 보류 원인을 따른다: 처음부터 학습·약한 위치는 다시 학습, 사진이 원인일 때만 불량 사진 추가.
   // 현장 근거 계약이 없는 이전 서버의 양품만 모델(goodOnly)은 불량 사진을 넣는 것이 다음 일이다.
-  const stored = state === 'held' && !designationBlocked ? storedFirst(e, forecast.data) : null;
+  const orientationHold =
+    forecast.data?.evaluationOrientation || forecast.data?.trainingOrientation;
+  const stored =
+    state === 'held' && !designationBlocked && !orientationHold
+      ? storedFirst(e, forecast.data)
+      : null;
   // 양품만으로 시작해 불량 사진이 없는 경우에는 검사 결과에서 실제 불량을 먼저 찾는다.
   const collectFirst = e.onlyGood && !forecast.data?.labelledDefects;
-  const act =
-    state === 'goodOnly' || (stored && !collectFirst)
+  const act = !automaticPass
+    ? WORK.has(e.reason ?? '')
+      ? holdAction(e.reason, e.passLine)
+      : 'none'
+    : state === 'goodOnly' || (stored && !collectFirst)
       ? 'photos'
       : state === 'held'
-        ? holdAction(e.reason)
+        ? holdAction(e.reason, e.passLine)
         : 'none';
   const pending =
     act === 'inspections' &&
@@ -169,6 +221,8 @@ export function PassEvidencePanel({
       ? act
       : null;
   const prepare = action === 'inspections' && !project.activeModelId;
+  // 합격선을 정할 수 있는 모델은 학습 설정에서 고른다: 학습 화면의 자동 비교는 다시 다른 종류를 고를 수 있다.
+  const lineRetrain = action === 'retrain' ? e.passLine : undefined;
 
   return (
     <section
@@ -182,7 +236,7 @@ export function PassEvidencePanel({
           {M.title}
         </h2>
         <Pill tone={TONE[state]}>{M.state[state]}</Pill>
-        <p className="evidence-lead">{summary}</p>
+        {full && summary && <p className="evidence-lead">{summary}</p>}
         <button
           type="button"
           className="link evidence-toggle"
@@ -190,58 +244,85 @@ export function PassEvidencePanel({
           aria-controls={`${titleId}-details`}
           onClick={() => setOpen(!open)}
         >
-          {M.details} <span aria-hidden="true">{open ? '▴' : '▾'}</span>
+          {M.details}
         </button>
       </div>
 
+      <PassNote said={summary} />
+      {automaticPass && full && state === 'held' && e.passLine && !summary.includes(e.passLine.advice) && (
+        <p className="small">{e.passLine.advice}</p>
+      )}
       {unavailable && <p className="small evidence-closed">{M.field.deletedReview}</p>}
-      {canOperate && stored && (
+      {automaticPass && open && canOperate && stored && (
         <p className="small">{collectFirst ? M.goodOnlyFirst : M.storedFirst(stored)}</p>
       )}
-      {!unavailable && canOperate && !stored && !pending && f.progress && state === 'held' && (
-        <div className="evidence-progress">
-          <span className="small">
-            {M.progress(
-              f.progress.goal - f.progress.have,
-              forecast.isError ? undefined : forecast.data?.stored?.minimum,
-            )}
-          </span>
-          <ProgressBar
-            value={f.progress.have / f.progress.goal}
-            label={M.progressLabel(f.progress.have, f.progress.goal)}
-          />
-          <span className="small muted num" aria-hidden="true">
-            {M.progressCount(f.progress.have, f.progress.goal)}
-          </span>
-        </div>
-      )}
+      {automaticPass &&
+        open &&
+        !noLine &&
+        !unavailable &&
+        canOperate &&
+        !stored &&
+        !pending &&
+        act !== 'miss' &&
+        !orientationHold &&
+        forecast.data?.modelUse?.code !== 'not_usable' &&
+        f.progress &&
+        state === 'held' && (
+          <div className="evidence-progress">
+            <span className="small">
+              {M.progress(
+                f.progress.goal - f.progress.have,
+                forecast.isError ? undefined : forecast.data?.stored?.minimum,
+              )}
+            </span>
+            <ProgressBar
+              value={f.progress.have / f.progress.goal}
+              label={M.progressLabel(f.progress.have, f.progress.goal)}
+            />
+            <span className="small muted num" aria-hidden="true">
+              {M.progressCount(f.progress.have, f.progress.goal)}
+            </span>
+          </div>
+        )}
 
-      {canOperate && e.reason !== 'normal_label_changed' && (
+      {automaticPass && open && !orientationHold && <PassProgressLine forecast={forecast.data} />}
+      {automaticPass && open && !orientationHold && <PassProgressDetails forecast={forecast.data} />}
+
+      {(open || forecast.isError) && canOperate && e.reason !== 'normal_label_changed' && (
         <RoutingForecastBlock
           projectId={project.id}
           modelId={e.modelId}
-          variant={open ? 'full' : 'summary'}
+          variant="full"
           afterDesignation={trialRelease}
           designationBlocked={designationBlocked}
         />
       )}
 
-      {action && (
+      {full && action && (
         <div className="evidence-acts">
           {prepare ? (
             <>
-              <a className="btn primary sm" href="#operating-preparation">
+              <a className="btn sm" href="#operating-preparation">
                 {M.prepareInspections}
               </a>
               <span className="small">{M.trialExcluded}</span>
             </>
           ) : (
             <Link
-              className="btn primary sm"
-              to={`/p/${project.id}/${ACTION[action].path}`}
-              title={ACTION[action].after}
+              className="btn sm"
+              to={`/p/${project.id}/${lineRetrain ? 'train/advanced/settings' : ACTION[action].path}`}
+              title={
+                e.reason === 'label_added_after_training'
+                  ? holdAdvice(e.reason)
+                  : (lineRetrain?.advice ?? ACTION[action].after)
+              }
             >
               {ACTION[action].label}
+            </Link>
+          )}
+          {action === 'miss' && (
+            <Link className="btn sm" to={`/p/${project.id}/operate/model`}>
+              {M.newModel}
             </Link>
           )}
         </div>
@@ -255,6 +336,7 @@ export function PassEvidencePanel({
             evidence={e}
             state={state}
             manager={manager}
+            noLine={noLine}
             designationBlocked={designationBlocked}
           />
         </div>
@@ -265,6 +347,7 @@ export function PassEvidencePanel({
 
 /** 재지정 조건은 새 부품만 따로 계산한다. 기존 중지를 해제할 수량으로 안내하지 않는다. */
 export function ReentryDetails({ evidence }: { evidence: PassEvidence }) {
+  const { automaticPass } = useRelease();
   const f = evidence.reentry;
   if (!f) return null;
   const held = evidence.reason === 'redesignation_confirmation_required';
@@ -291,12 +374,12 @@ export function ReentryDetails({ evidence }: { evidence: PassEvidence }) {
           {M.reentry.mixed}
         </p>
       )}
-      {f.missed > 0 ? (
+      {!automaticPass ? null : f.missed > 0 ? (
         <p>{M.reentry.missed}</p>
       ) : (
         held && (
           <p>
-            {f.additionalZeroMissDefectsNeeded > 0 &&
+            {!!f.additionalZeroMissDefectsNeeded &&
               M.reentry.needed(f.additionalZeroMissDefectsNeeded)}{' '}
             {f.confirmedGood === 0 && M.reentry.missingGood}
           </p>
@@ -319,6 +402,7 @@ function EvidenceDetails({
   evidence: e,
   state,
   manager,
+  noLine,
   designationBlocked,
 }: {
   designationBlocked?: string;
@@ -326,11 +410,14 @@ function EvidenceDetails({
   evidence: PassEvidence;
   state: EvidenceState;
   manager: boolean;
+  /** 합격 기준이 없는 모델: 놓칠 수 있는 비율은 위 카드의 한 값만 쓴다 */
+  noLine: boolean;
 }) {
+  const { automaticPass } = useRelease();
   const f = evidenceFigures(e);
   const ff = fieldFigures(e);
   const unavailable = e.field?.deletedReview;
-  const needed = !unavailable && totalNeed(e, f.needed);
+  const needed = automaticPass && !unavailable && totalNeed(e, f.needed);
   const waiting = e.field?.waitingForReview;
   const again = closedAgain(e);
   const changed = e.reason === 'normal_label_changed';
@@ -347,9 +434,10 @@ function EvidenceDetails({
         />
       ) : (
         e.reason &&
+        (automaticPass || WORK.has(e.reason)) &&
         !(designationBlocked && e.reason === 'scratch_initialization') &&
         state !== 'open' &&
-        state !== 'unverified' && <p>{M.reason[e.reason] ?? M.reason.other}</p>
+        state !== 'unverified' && <p>{holdAdvice(e.reason, e.remedy)}</p>
       )}
       <ReentryDetails evidence={e} />
       {ff && (
@@ -371,13 +459,13 @@ function EvidenceDetails({
                   : M.field.fieldValue(ff.field.defects, ff.field.caught, ff.field.missed)}
               </dd>
             </div>
-            {e.units && (
+            {automaticPass && e.units && (
               <div>
                 <dt>{M.field.units}</dt>
                 <dd>{M.field.unitsValue(e.units.registered, e.units.opened)}</dd>
               </div>
             )}
-            {(ff.audit || state === 'open' || state === 'unverified' || again) && (
+            {(ff.audit || (automaticPass && (state === 'open' || state === 'unverified' || again))) && (
               <div>
                 <dt>{M.field.audit}</dt>
                 <dd>
@@ -443,17 +531,19 @@ function EvidenceDetails({
                   : M.release.unmeasured}
             </dd>
           </div>
-          <div>
-            <dt>{e.reentry ? M.reentry.allBound : M.fact.bound}</dt>
-            <dd>
-              {f.bound
-                ? f.bound.within
-                  ? M.fact.boundMet(f.bound.upper, f.bound.target)
-                  : M.fact.boundValue(f.bound.upper, f.bound.target)
-                : M.fact.boundNone}
-            </dd>
-          </div>
-          {needed && (
+          {!noLine && (
+            <div>
+              <dt>{e.reentry ? M.reentry.allBound : M.fact.bound}</dt>
+              <dd>
+                {f.bound
+                  ? f.bound.within
+                    ? M.fact.boundMet(f.bound.upper, f.bound.target)
+                    : M.fact.boundValue(f.bound.upper, f.bound.target)
+                  : M.fact.boundNone}
+              </dd>
+            </div>
+          )}
+          {!noLine && needed && (
             <div>
               <dt>{M.fact.needed}</dt>
               <dd>{needed}</dd>
@@ -461,7 +551,7 @@ function EvidenceDetails({
           )}
         </dl>
       )}
-      {!changed && state !== 'goodOnly' && <p className="small muted">{M.boundNote}</p>}
+      {!changed && !noLine && state !== 'goodOnly' && <p className="small muted">{M.boundNote}</p>}
       {!changed && state === 'held' && <ReviewRanking evidence={e} />}
       <p className="small">
         {manager ? (
@@ -597,11 +687,12 @@ export function HeldNote({
   count?: number | null;
   className?: string;
 }) {
+  const { automaticPass } = useRelease();
   if (!held) return null;
   return (
     <p className={['held-note', className].filter(Boolean).join(' ')}>
       <Pill tone="warn">{M.state.held}</Pill>
-      <span>{M.held.line}</span>
+      <span>{automaticPass ? M.held.line : release.automaticPass}</span>
       {count !== null && count > 0 && <span>{M.held.count(count)}</span>}
       <Link className="link" to={evidencePath(project.id)}>
         {M.held.link}
@@ -610,37 +701,15 @@ export function HeldNote({
   );
 }
 
-/** 프로젝트 번호만 있는 곳(오늘의 목록)에서 쓰는 같은 한 줄 */
-export function ProjectHeldNote({
-  projectId,
-  held,
-  className,
-}: {
-  projectId: string;
-  /** 프로젝트 요약의 보류 여부 (automaticPassHeld). 요약이 주면 상세를 읽지 않는다. */
-  held?: boolean | null;
-  className?: string;
-}) {
-  if (typeof held === 'boolean')
-    return <HeldNote project={{ id: projectId }} held={held} className={className} />;
-  return <ProjectHeldFromDetail projectId={projectId} className={className} />;
-}
-
-/** 요약에 보류 여부가 없는 이전 서버·가짜 어댑터: 프로젝트 상세의 근거로 정한다 */
-function ProjectHeldFromDetail({
-  projectId,
-  className,
-}: {
-  projectId: string;
-  className?: string;
-}) {
-  const project = useProject(projectId).data;
-  return project ? <HeldNote project={project} className={className} /> : null;
-}
-
 /** 서버가 받지 않는 사유는 설정 화면에서도 원인과 다음 행동을 함께 설명한다. */
-export function refusalReason(reason: string): string {
+export function refusalReason(
+  reason: string,
+  remedy?: CutoffRemedy,
+  passLine?: PassEvidence['passLine'],
+): string {
+  if (neverOpens(reason)) return `${M.summary.held[reason]} ${holdAdvice(reason, remedy)}`;
   const refusal = M.actions.releaseRefused;
+  if (passLine) return `${passLine.advice} ${refusal.other}`;
   if (Object.hasOwn(refusal, reason)) return refusal[reason as keyof typeof refusal];
   const why = Object.hasOwn(M.reason, reason) ? M.reason[reason] : null;
   if (why && isModelStop(reason)) return why;
@@ -652,6 +721,7 @@ export function refusalReason(reason: string): string {
  * 문구를 그대로 입력해야 한다. 담당자가 허용한 상태면 해제 단추가 있다.
  */
 export function AutoPassRelease({ project }: { project: Project }) {
+  const { automaticPass } = useRelease();
   const person = usePersonName();
   const e = project.passEvidence;
   const change = useAnomalyChange(project.id);
@@ -660,7 +730,7 @@ export function AutoPassRelease({ project }: { project: Project }) {
   const [writtenReason, setWrittenReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  if (!e || project.access?.canDesignate === false) return null;
+  if (!automaticPass || !e || project.access?.canDesignate === false) return null;
   const state = evidenceState(e);
   if (state !== 'held' && state !== 'released') return null;
   const f = evidenceFigures(e);
@@ -669,12 +739,16 @@ export function AutoPassRelease({ project }: { project: Project }) {
   const trial = !project.activeModelId;
   // 서버가 받는 사유는 작업마다 다르다 (routes.py의 자동 합격 승인): 분류는 근거 부족만, 검출·분할은
   // 허용하지 않고, 이상 영역은 근거 부족과 사전 학습 없이 학습한 모델을 받는다. 받지 않는 사유에는 단추 대신 이유를 말한다.
-  const accepted = releaseReasons(project.task);
+  const accepted = releaseReasons();
   const reasonOk = e.reason !== null && accepted.includes(e.reason);
   const releasable =
     state === 'held' && reasonOk && e.modelId !== null && e.threshold !== null && selected;
   const notReleasable =
-    state === 'held' && !reasonOk && e.reason !== null ? refusalReason(e.reason) : null;
+    state === 'held' && !reasonOk && e.reason !== null
+      ? project.task === 'anomaly'
+        ? M.actions.noException
+        : refusalReason(e.reason, e.remedy, e.passLine)
+      : null;
   const revision =
     e.releaseRevision ??
     JSON.stringify([
@@ -861,9 +935,10 @@ export function AutoPassRelease({ project }: { project: Project }) {
   );
 }
 
-/** 먼저 허용을 서버가 받는 보류 사유 (backend/api/v2/routes.py의 자동 합격 승인과 같다) */
-export function releaseReasons(task: Project['task']): string[] {
-  if (task === 'location' || task === 'segmentation') return [];
-  if (task === 'anomaly') return ['miss_bound_exceeded', 'scratch_initialization'];
-  return ['miss_bound_exceeded'];
+/**
+ * 먼저 허용을 서버가 받는 보류 사유. 없다: 이유가 miss_bound_exceeded인 결과는 어떤 유형에서도 담당자의 허용으로
+ * 합격이 되지 않고, 분류·검출·분할의 다른 보류 사유도 허용으로 풀 수 없다 (backend/api/v2/exception_policy.py).
+ */
+export function releaseReasons(): string[] {
+  return [];
 }

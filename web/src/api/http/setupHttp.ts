@@ -1,10 +1,16 @@
 import { ApiError } from '../types';
 import type {
   AdminSummary,
+  HeldWork,
+  BackupControls,
   BackupOverview,
+  CopyReports,
+  CopyRetention,
   PendingUpload,
   PretrainedFiles,
   SetupApi,
+  UpgradeComparisons,
+  UpgradeReadiness,
 } from '../setup';
 import type { Http } from './client';
 import { pretrained as M } from '../../messages.adminSetup';
@@ -173,6 +179,46 @@ export function createHttpSetup(http: Http): SetupApi {
       http.get<AdminSummary>(
         alertOffset ? `/server/admin-summary?alertOffset=${alertOffset}` : '/server/admin-summary',
       ),
+    getHeldWork: (person) => http.get<HeldWork>(`/server/held-work?person=${enc(person)}`),
     getBackups: () => http.get<BackupOverview>('/server/backups'),
+    getUpgradeComparisons: () => http.get<UpgradeComparisons>('/server/upgrade-comparisons'),
+    approveUpgradeComparison: (reportId, reason, password) =>
+      json<UpgradeComparisons>(`/server/upgrade-comparisons/${enc(reportId)}/approval`, 'POST', {
+        reason,
+        password,
+      }),
+    setUpgradeReference: (projectId, runId, expectedRunId) =>
+      json<UpgradeComparisons>(`/projects/${enc(projectId)}/upgrade-reference`, 'PUT', {
+        runId,
+        expectedRunId,
+      }),
+    getBackupControls: () => http.get<BackupControls>('/server/backups/controls'),
+    startBackup: (password, acceptInterruption) =>
+      json<BackupControls>('/server/backups/start', 'POST', { password, acceptInterruption }),
+    setBackupKeep: (password, count, seen) =>
+      json<BackupControls>('/server/backups/keep', 'PUT', {
+        password,
+        count,
+        expectedCount: seen?.value,
+        expectedCountSource: seen?.source,
+      }),
+    startBackupDrill: (password) =>
+      json<BackupControls>('/server/backups/drill', 'POST', { password }),
+    cancelBackupDrill: () => json<BackupControls>('/server/backups/drill', 'DELETE'),
+    getCopyRetention: () => http.get<CopyRetention>('/server/copy-retention'),
+    setCopyRetention: (password, days, earlier, seen) =>
+      json<CopyRetention>('/server/copy-retention', 'PUT', {
+        password,
+        days,
+        ...earlier,
+        expectedDays: seen?.value,
+        expectedDaysSource: seen?.source,
+      }),
+    getUpgradeReadiness: () => http.get<UpgradeReadiness>('/server/upgrade-readiness'),
+    runUpgradeCheck: () =>
+      http.create<UpgradeReadiness>('업그레이드 사전 점검이', '/server/upgrade-readiness/check'),
+    getCopyReports: () => http.get<CopyReports>('/server/copy-reports'),
+    confirmCopyRemoval: (password, name, count) =>
+      json<CopyReports>('/server/copy-reports/confirm', 'POST', { password, name, count }),
   };
 }

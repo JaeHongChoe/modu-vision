@@ -1,3 +1,4 @@
+import { captureLabelPage } from './label-page';
 import { expect, test, type Page } from '@playwright/test';
 import { designate } from './designate';
 
@@ -5,7 +6,8 @@ import { designate } from './designate';
 // 학습 자료 준비와 원본 확인 실패, 기존 원본 옮기기, 맡은 확인과 넘겨받기, 두 사람 확인의 지금 비율,
 // 작은 결함용 타일, 허용량과 통보 주소 거절. 가짜 어댑터 위에서 돈다 (장면은 ?record=).
 
-const usebar = (page: Page) => page.locator('.usebar');
+const records = (page: Page) =>
+  page.locator('details', { has: page.locator('.model-record') }).last();
 
 test('샘플로 시작: 첫 화면이 시간을 말하고, 사진 → 학습 → 결과까지 다음 할 일을 하나씩 안내한다', async ({
   page,
@@ -18,10 +20,8 @@ test('샘플로 시작: 첫 화면이 시간을 말하고, 사진 → 학습 →
   await line.getByRole('button', { name: '샘플로 시작' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('사진과 이름표');
   await expect(page.locator('.quiet-line')).toContainText('샘플 사진입니다.');
-  // 다음 할 일은 머리 안내에서 한 번만 말한다
-  await expect(page.locator('.data-screen p.lead')).toHaveText(
-    '이름표가 틀리면 사진을 선택해 옮기십시오. 크게 보기에서는 숫자 키로 옮길 수 있습니다. 정리가 끝나면 ‘다음: 학습’을 누르십시오.',
-  );
+  // 이름표가 모두 있는 사진 화면에는 제목 아래 설명을 두지 않는다
+  await expect(page.locator('.data-screen p.lead')).toHaveCount(0);
   await expect(page.locator('.quiet-line')).not.toContainText('다음: 학습');
   await expect(page.locator('.quiet-line')).not.toContainText('30초에서 몇 분');
   await page.getByRole('button', { name: /다음: 학습/ }).click();
@@ -69,35 +69,36 @@ test('학습 중에도 사진을 고칠 수 있고, 고친 장수는 다음 학�
   await expect(page.getByText(/변경할 수 없습니다/)).toHaveCount(0);
   // 학습이 끝나면 새 모델의 결과가 그 4장이 아직 반영되지 않았다고 말한다
   // 운영 모델이 있는 프로젝트는 후보 시험이 끝나도 운영 모델이 그대로이므로 학습 화면에 머문다.
-  // 결과 화면에서 새 모델을 운영 모델로 지정하면 그 모델의 결과가 보인다.
+  // 새 모델의 결과를 먼저 보고 지정한 뒤, 운영 기록에서도 확인한다.
   await page.locator('.quiet-line').getByRole('link', { name: '학습 진행 보기' }).click();
   // '학습 시작'으로 돌린 학습은 후보 시험이라 부르지 않는다
-  await expect(page.getByRole('heading', { level: 3, name: '학습을 마쳤습니다' })).toBeVisible({
+  await expect(page.getByRole('heading', { level: 3, name: '이전 학습 · 사진 47장' })).toBeVisible({
     timeout: 30_000,
   });
   await expect(page.getByText('이전에 시작한 후보 시험입니다.')).toHaveCount(0);
-  await page.getByRole('button', { name: '결과 보기' }).click();
-  await expect(page).toHaveURL(/\/result$/);
-  await designate(
-    page,
-    usebar(page).locator('.model-note').getByRole('button', { name: '운영 모델로 지정…' }),
-  );
-  await expect(usebar(page)).toContainText('학습할 때 고정한 사진과 이름표로 낸 값입니다', {
+  await page.getByRole('button', { name: '새 모델 결과 보기' }).click();
+  await expect(page).toHaveURL(/\/result\/model\//);
+  const line = page.locator('.result-title');
+  await expect(line).toContainText('운영 모델이 아닙니다');
+  await designate(page, line.getByRole('button', { name: '운영 모델로 지정…' }));
+  await expect(line).toContainText('운영 중');
+  await line.getByRole('link', { name: '운영 모델 결과 보기' }).click();
+  await expect(records(page)).toContainText('학습할 때 고정한 사진과 이름표로 낸 값입니다', {
     timeout: 30_000,
   });
-  await expect(usebar(page)).toContainText('사진 4장의 이름표나 파일이 바뀌었습니다', {
+  await expect(records(page)).toContainText('사진 4장의 이름표나 파일이 바뀌었습니다', {
     timeout: 30_000,
   });
 });
 
-test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기록과 부분 평가를 보인다', async ({
+test('현재 기준으로 다시 평가: 처음 결과는 그대로 두고 기록과 부분 평가를 보인다', async ({
   page,
 }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=changed,slow-eval');
-  const bar = usebar(page);
+  const bar = records(page);
   await expect(bar).toContainText('그 뒤 사진 3장의 이름표나 파일이 바뀌었습니다');
-  await bar.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
-  await bar.getByRole('button', { name: '현재 이름표로 다시 평가' }).click();
+  await page.getByText('운영 모델과 평가 기록 보기', { exact: true }).click();
+  await bar.getByRole('button', { name: '현재 기준으로 다시 평가' }).click();
   await expect(
     bar.getByRole('status').filter({ hasText: '평가 순서를 기다리는 중' }),
   ).toBeVisible();
@@ -110,25 +111,25 @@ test('현재 이름표로 다시 평가: 처음 결과는 그대로 두고 기�
   await expect(history.getByRole('row').nth(1)).toContainText('6 / 7장');
   await expect(history.getByRole('row').nth(1)).toContainText('뺀 사진: 파일이 바뀜 1');
   // 학습 당시 숫자(제목)는 바뀌지 않는다
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(
-    '시험 사진 40장 중 38장 정답',
+  await expect(page.locator('.result-figures .lead')).toContainText(
+    '시험 불량 7장 중 1장 놓침 · 양품 33장 중 1장 과검출',
   );
 });
 
 test('기록 없는 이전 모델은 그렇다고 말하고 다시 평가 단추가 없다', async ({ page }) => {
   await page.goto('/p/recent-screw/result?fake=fast&record=legacy');
-  await expect(usebar(page)).toContainText('학습 자료 기록이 없는 이전 모델입니다');
-  await expect(usebar(page).getByRole('button', { name: '현재 이름표로 다시 평가' })).toHaveCount(
+  await expect(records(page)).toContainText('학습 자료 기록이 없는 이전 모델입니다');
+  await expect(records(page).getByRole('button', { name: '현재 기준으로 다시 평가' })).toHaveCount(
     0,
   );
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=legacy');
-  await expect(
-    page.getByRole('table', { name: '완료한 모델' }).getByText('자료 기록 없음'),
-  ).toHaveCount(2);
+  const models = page.getByRole('table', { name: '완료한 모델' });
+  await models.getByRole('button', { name: '평가·설정 보기' }).first().click();
+  await expect(models.locator('.recorded').getByText('자료 기록 없음')).toBeVisible();
 });
 
-async function compareTwo(page: Page, scene: string) {
-  await page.goto(`/p/recent-screw/operate/model?fake=fast&record=${scene}`);
+async function compareTwo(page: Page, scene: string, project = 'recent-screw') {
+  await page.goto(`/p/${project}/operate/model?fake=fast&record=${scene}`);
   const boxes = page.getByRole('checkbox', { name: /비교에 넣기/ });
   await boxes.nth(0).check();
   await boxes.nth(1).check();
@@ -137,7 +138,8 @@ async function compareTwo(page: Page, scene: string) {
 }
 
 test('비교의 상태를 한 문장씩 말하고, 정답이 다르면 순위를 매기지 않는다', async ({ page }) => {
-  let view = await compareTwo(page, 'none');
+  // 양품·불량 예시는 두 모델의 놓친 불량 수가 같다. 순위 표시는 차이가 있는 이상 영역 예시로 본다.
+  let view = await compareTwo(page, 'none', 'sample-anomaly');
   await expect(view).toContainText('같은 사진·이름표·설정으로 학습한 모델들입니다.');
   await expect(view.getByText('놓친 불량이 가장 적음')).toHaveCount(1);
   await expect(view.getByText('놓친 불량이 가장 적음')).not.toHaveClass(/\bok\b/);
@@ -149,7 +151,7 @@ test('비교의 상태를 한 문장씩 말하고, 정답이 다르면 순위를
   await expect(view).toContainText('각 모델이 학습할 때의 이름표로 채점했습니다.');
   view = await compareTwo(page, 'labels');
   await expect(view).toContainText('3장의 정답 이름표가 모델마다 달라 순위를 매기지 않습니다.');
-  await expect(view.getByText('놓친 불량이 가장 적음')).toHaveCount(0);
+  await expect(view.getByText(/놓친 불량이 가장 적음|놓친 불량 공동 최소/)).toHaveCount(0);
   await expect(view.getByText(/놓친 불량이 적은 순서/)).toHaveCount(0);
   // 큰 프로젝트는 서버가 작업으로 넘긴다: 기다리는 단계를 말한다
   await page.goto('/p/recent-screw/operate/model?fake=fast&record=slow-eval');
@@ -228,17 +230,18 @@ test('맡은 확인: 누가 언제부터 맡았는지 보고 담당자가 넘겨
   await expect(claims.getByRole('row').nth(1)).toContainText('나');
 
   const second = page.locator('details.adv').filter({ hasText: '두 사람 확인' });
-  await expect(second.locator('summary')).toContainText('지금 0%');
+  await expect(second.locator('summary')).toContainText('지금 꺼짐');
   await second.locator('summary').click();
-  await expect(second.getByLabel('다시 확인할 비율')).toHaveValue('0');
-  // 이 비율이 불합격 표본 비율도 올린다는 것을 설정 화면에서 말한다
+  // 두 사람 확인은 꺼짐 또는 모든 합격이다 (비율 입력 없음)
+  await expect(second.getByRole('radio', { name: '사용 안 함' })).toBeChecked();
+  // 켜면 불합격 표본도 모두 사람이 확인한다는 것을 설정 화면에서 말한다
   await expect(second.getByTestId('second-samples')).toContainText(
-    '사람 확인 없이 불합격으로 확정될 사진도 이 비율만큼 뽑아 재검으로 보냅니다',
+    '사람 확인 없이 불합격으로 확정될 사진도 모두 재검으로 보내 사람이 확인합니다',
   );
-  await second.getByLabel('다시 확인할 비율').fill('30');
-  await second.getByRole('button', { name: '비율 적용' }).click();
-  await expect(second.locator('summary')).toContainText('지금 30%');
-  await expect(second.getByText('지금 적용된 비율은 30%입니다.')).toBeVisible();
+  await second.getByRole('radio', { name: '모든 합격을 두 사람이 확인' }).check();
+  await second.getByRole('button', { name: '설정 적용' }).click();
+  await expect(second.locator('summary')).toContainText('지금 켜짐');
+  await expect(second.getByText('지금은 켜져 있습니다.')).toBeVisible();
 
   // 넘겨받은 항목은 오늘의 내 목록에서 맡은 시각과 함께 보인다 (같은 가짜 서버를 쓰도록 화면 안에서 옮긴다)
   await page.getByRole('link', { name: '모두비전 오늘로' }).click();
@@ -273,9 +276,16 @@ test('작은 결함용 타일은 기본 끔이고, 켜면 정직한 안내와 �
 
 test('허용량에 닿으면 언제 풀리는지 말한다', async ({ page }) => {
   await page.goto('/p/recent-parts/data?fake=fast');
-  await expect(page.locator('.allowance-line')).toContainText(
+  await expect(page.locator('#dropzone .allowance-line')).toHaveCount(0);
+  await expect(page.locator('aside.side .allowance-line')).toContainText(
     '최근 24시간 기준으로 더 올릴 수 있는 파일 760개',
   );
+  await captureLabelPage(page, 'balance', page.locator('aside.side .allowance-line'));
+  await page.goto('/p/recent-bracket/data?fake=fast');
+  const side = page.locator('.detside .allowance-line');
+  await expect(side).toContainText('더 올릴 수 있는 파일');
+  await expect(page.locator('.data-screen > .allowance-line')).toHaveCount(0);
+  await captureLabelPage(page, 'balance-box', side);
   await page.goto('/p/recent-parts/data?fake=fast&record=upload-quota');
   await expect(page.locator('.allowance-line.out')).toContainText('올린 파일 수나 용량');
   await page.getByRole('button', { name: '폴더 선택', exact: true }).first().click();
