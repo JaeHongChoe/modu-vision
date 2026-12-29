@@ -88,7 +88,7 @@ export function WatchStartView({ project }: { project: Project }) {
   const [countError, setCountError] = useState('');
   const changed = () => {
     setFolder('');
-    setCopyTo('');
+    // 새 목록에서 복사 폴더가 바뀌었으면 missingOutput으로 막는다. 복사하지 않음은 사람이 고른다.
     void folders.refetch();
   };
   const countChanged = (message: string) => {

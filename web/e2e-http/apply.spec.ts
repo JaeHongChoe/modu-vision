@@ -821,19 +821,24 @@ test('폴더 검사: 등록 폴더를 검사하고, 처리하지 못한 사진�
     await expect(fullName).toBeVisible();
     await expect(fullName).toContainText(registeredName);
     expect(await fullName.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const start = page.getByRole('button', { name: '검사 시작', exact: true });
+    await expect(start).toBeEnabled();
     expect((await call(registry + '/' + folder.body.id, { method: 'DELETE' })).status).toBeLessThan(
       300,
     );
-    const start = page.getByRole('button', { name: '검사 시작', exact: true });
     await start.click();
-    await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
+    await expect(
+      page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.'),
+    ).toBeVisible();
     await expect(list).toHaveValue('');
     await expect(fullName).toHaveCount(0);
     await expect(start).toBeDisabled();
-    await expect(page.getByRole('alert').filter({ hasText: '사라질 입력' })).toBeVisible();
+    await expect(list.getByRole('option', { name: registeredName })).toHaveCount(0);
     await list.selectOption({ label: '라인 1 입고' });
     await expect(start).toBeEnabled();
-    await expect(page.getByRole('alert').filter({ hasText: '사라질 입력' })).toHaveCount(0);
+    await expect(page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.')).toHaveCount(
+      0,
+    );
     await page.reload();
   });
   // 이 화면에는 판정 기준을 고르는 막대가 없다

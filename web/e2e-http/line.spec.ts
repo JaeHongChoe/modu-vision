@@ -110,16 +110,19 @@ test('실시간 검사를 시작해 사진이 들어오는 대로 판정하고, 
     await source.selectOption('교대');
     await copy.selectOption('교대');
     await page.getByLabel('안정화 대기 시간(초)').fill('7');
-    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
     const start = page.getByRole('button', { name: '실시간 검사 시작', exact: true });
+    await expect(start).toBeEnabled();
+    await api('/server/inspection-folders/' + registered.id, undefined, 'DELETE');
     await start.click();
-    await page.getByRole('button', { name: '폴더 목록 다시 불러오기' }).click();
+    await expect(
+      page.getByText('등록 정보가 바뀌었으므로 폴더를 다시 선택하십시오.'),
+    ).toBeVisible();
     await expect(source).toHaveValue('');
     await expect(page.getByText(/선택한 복사 폴더 ‘교대’/)).toBeVisible();
     await expect(page.getByLabel('안정화 대기 시간(초)')).toHaveValue('7');
     await source.selectOption('라인 1 입고');
     await expect(start).toBeDisabled();
-    await copy.selectOption('');
+    await page.getByRole('button', { name: '복사하지 않음으로 변경' }).click();
     await expect(start).toBeEnabled();
   });
 
