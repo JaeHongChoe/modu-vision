@@ -106,7 +106,7 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
     expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     expect(text).toContain('\r\n');
-    return csvRows(text.slice(1));
+    return csvRows(text);
   };
   try {
     await test.step('신뢰한 인증서: 경고 없이 열리고 안전한 연결이다', async () => {
@@ -193,10 +193,17 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
         'Windows PC에서 지정',
       );
       expect((await ask(page, '/projects/' + id)).value.activeModelId).toBeTruthy();
-      // 판정할 사진이 남도록 모든 사진을 사람이 보게 한다
-      expect((await ask(page, '/projects/' + id, 'PATCH', { reviewThreshold: 1 })).status).toBe(
-        200,
-      );
+      // 합격 기준을 높여도 불합격 후보는 따로 표본을 뽑는다. 여섯 장 모두 사람이 보도록 한다.
+      const settings = `/projects/${id}/review/field-settings`;
+      const before = await ask(page, settings);
+      expect(before.status).toBe(200);
+      const saved = await ask(page, settings, 'PUT', {
+        ...before.value,
+        expected: before.value,
+        fieldAuditPercent: 100,
+      });
+      expect(saved.status).toBe(200);
+      expect(saved.value.fieldAuditPercent).toBe(100);
     });
 
     await test.step('브라우저를 닫았다가 다시 연다: 다시 로그인하지 않고 이어서 저장한다', async () => {
@@ -282,6 +289,9 @@ test('첫 계정부터 보고서까지 Windows의 브라우저에서 이어서 �
       file = page.waitForEvent('download');
       await page.getByRole('button', { name: 'CSV로 내려받기' }).click();
       const records = await csv(file);
+      expect(records.map((row) => row['사진']).sort()).toEqual(
+        results.map((row) => row['사진']).sort(),
+      );
       const record = records.filter((row) => row['사진'] === photo);
       expect(record.map((row) => row['판정'])).toEqual(['불합격']);
       expect(JSON.parse(record[0]!['판정 변경 이력']!).at(-1)).toMatchObject({

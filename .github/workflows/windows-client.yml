@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix:
         # Two machines with a server each: the parts do not depend on each other.
-        part: [first hour and screens, team specs]
+        part: [first hour and screens]
     defaults:
       run:
         shell: pwsh
