@@ -14,6 +14,7 @@ export type LabelFormat =
 export type LabelExportFormat = 'coco' | 'yolo' | 'yolo_obb' | 'dota' | 'labelme';
 
 export interface LabelImportOptions {
+  expectedNormalLabel?: string;
   format: LabelFormat;
   /** 참이면 가져온 이름표를 사람이 확인한 것으로 기록한다. 거짓이면 검토를 기다린다. */
   reviewed: boolean;
@@ -28,6 +29,19 @@ export interface LabelImportOptions {
    * 점 순서만으로 머리를 정하지 않는다. 없으면 방향을 모름으로 가져온다.
    */
   firstCornerAtHead?: boolean;
+  /** 기존 사진에 이미 있는 이름표를 파일의 것으로 바꾼다. 사람이 확인한 이름표는 replaceConfirmed까지 있어야 바꾼다. */
+  replaceExisting?: boolean;
+  replaceConfirmed?: boolean;
+  /** 읽을 수 없는 줄이 있는 이름표 파일과 그 사진을 뺀다. */
+  leaveOutFaulty?: boolean;
+}
+
+/** 등록 폴더 한 곳의 바로 아래: 종류로 쓸 하위 폴더가 몇 개인지. null이면 지금 읽을 수 없다. */
+export interface LabelFolderInfo {
+  name: string;
+  subfolders: number | null;
+  photos?: boolean;
+  more?: boolean;
 }
 
 export type LabelSource =
@@ -42,11 +56,15 @@ export interface LabelImportResult {
   state: 'done' | 'failed' | 'stopped';
   added: number;
   skipped: { name: string; reason: string }[];
+  /** 모델이 놓친 불량으로 기록된 사진과 같아 기록된 이름표나 표시로 받은 수 */
+  recordedDefects?: number;
 }
 
 export interface LabelExportFile {
   blob: Blob;
   filename: string;
+  /** 방향 정보가 있어 뺀 사진 수. 이름은 압축 파일 안의 '제외한 사진.txt'에 있다. */
+  leftOut?: number;
 }
 
 export interface ExchangeApi {
@@ -56,6 +74,8 @@ export interface ExchangeApi {
     options: LabelImportOptions,
     signal?: AbortSignal,
   ): Promise<LabelPreview>;
+  /** 분류에서 등록 폴더를 고르기 전에 하위 폴더가 있는지 알린다. */
+  labelFolders(projectId: string): Promise<LabelFolderInfo[]>;
   /** 미리보기와 같은 자료·옵션으로 저장한다. onJob으로 받은 번호로 cancelLabelImport를 부를 수 있다. */
   importLabels(
     projectId: string,

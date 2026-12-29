@@ -68,7 +68,8 @@ def test_account_capacity_refusal_does_not_replace_other_errors(team, monkeypatc
 
     monkeypatch.setattr(app.state.accounts, "logout", fail)
     error = OSError(errno.ENOSPC, "full")
-    assert api.post(path, headers={"Origin": ORIGIN}).status_code == 403
+    # Signing out everywhere is a change like any other: without the token it is refused before the store is asked.
+    assert api.post(path + "?everywhere=true", headers={"Origin": ORIGIN}).status_code == 403
     refused(api.post(path, headers=headers))
     error = sqlite3.OperationalError("busy")
     error.sqlite_errorcode = sqlite3.SQLITE_BUSY
@@ -91,7 +92,7 @@ def test_capacity_failure_during_request_verification_cannot_authorize_a_write(t
 
     with monkeypatch.context() as patch:
         patch.setattr(app.state.accounts, "cookie_session", check)
-        refused(api.post("/api/session/logout", headers=headers))
+        refused(api.post("/api/session/activity", headers=headers))
     assert api.get("/api/session/me").status_code == 200
     assert api.post("/api/session/logout", headers=headers).status_code == 200
     assert api.get("/api/session/me").status_code == 401

@@ -172,7 +172,7 @@ function ClassCard({
   const [criteria, setCriteria] = useState(entry.criteria);
   const [adding, setAdding] = useState<ReferenceKind | null>(null);
   const [removing, setRemoving] = useState<DefectReferenceView | null>(null);
-  const [removingClass, setRemovingClass] = useState(false);
+  const [removingClass, setRemovingClass] = useState<number | null>(null);
   const { viewer, show } = useRefViewer(book.task);
   const label = wholeImageLabel(book.task);
   const done = (next: DefectBookView) => cache.setQueryData(bookKey(projectId), next);
@@ -200,7 +200,8 @@ function ClassCard({
     },
   });
   const removeClass = useMutation({
-    mutationFn: () => api.removeClass(projectId, entry.cls),
+    mutationFn: (version: number) => api.removeClass(projectId, entry.cls, version),
+    onError: () => cache.invalidateQueries({ queryKey: bookKey(projectId) }),
     onSuccess: done,
   });
   const name = className(book.task, entry.cls);
@@ -231,7 +232,7 @@ function ClassCard({
           </Button>
         )}
         {editable && orphan && (
-          <Button size="sm" variant="danger" onClick={() => setRemovingClass(true)}>
+          <Button size="sm" variant="danger" onClick={() => setRemovingClass(book.version)}>
             {M.removeClass(name)}
           </Button>
         )}
@@ -354,13 +355,13 @@ function ClassCard({
         onConfirm={() => removing && remove.mutate(removing)}
       />
       <ConfirmDialog
-        open={removingClass}
-        onOpenChange={setRemovingClass}
+        open={removingClass !== null}
+        onOpenChange={(open) => !open && setRemovingClass(null)}
         title={M.removeClass(name)}
         body={M.orphansLead}
         keepLabel={M.cancel}
         confirmLabel={M.remove}
-        onConfirm={() => removeClass.mutate()}
+        onConfirm={() => removingClass !== null && removeClass.mutate(removingClass)}
       />
     </article>
   );

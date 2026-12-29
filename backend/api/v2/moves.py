@@ -23,8 +23,13 @@ def recover(project):
         if not path.exists():
             return
         root = store.v2_dir(project)
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        if entries and entries[0][3:] == ["purge"]:
+            _finish_purge(project, entries)
+            path.unlink()
+            return
         state = store.read_state(project)
-        for entry in json.loads(path.read_text(encoding="utf-8")):
+        for entry in entries:
             pid, before, after = entry[:3]
             src, dest = root / before, root / after
             if entry[3:] == ["delete"]:
@@ -84,10 +89,14 @@ def _journal(project, entry):
     if active is None or active[0] is not project:
         raise RuntimeError("photo files change only inside moves.journaled(project)")
     active[1].append(entry)
+    _write(project, active[1])
+
+
+def _write(project, entries):
     path = journal(project)
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf-8") as stream:
-        json.dump(active[1], stream)
+        json.dump(entries, stream)
         stream.flush()
         os.fsync(stream.fileno())
     os.replace(tmp, path)
@@ -189,3 +198,46 @@ def apply(project, state, selected, label, *, keep_old_labels=True):
     except BaseException:
         recover(project)
         raise
+
+
+def check_selected(photos, ids, revisions, *, excluded=False):
+    if revisions is None:
+        return
+    from .errors import ApiV2Error
+    current = {pid: photos[pid].get("revision", 0) if pid in photos else None for pid in ids}
+    changed = {pid: rev for pid, rev in current.items() if rev is None or revisions.get(pid) != rev}
+    if changed:
+        raise ApiV2Error(409, "exclusion_changed" if excluded else "photo_selection_changed",
+                         "제외한 사진이 달라졌으니 제외함을 다시 확인하십시오." if excluded else
+                         "선택한 사진이 달라졌으니 목록을 다시 확인하십시오.", details={"revisions": changed})
+
+
+def _finish_purge(project, entries):
+    """An absent file commits its own deletion. A file still on disk keeps its row."""
+    from . import photo_pages
+    root = store.v2_dir(project)
+    removed = []
+    for pid, before, _, _ in entries:
+        try:
+            (root / before).lstat()
+        except FileNotFoundError:
+            removed.append((pid,))
+    with photo_pages.connection(project) as db:
+        db.executemany("DELETE FROM excluded_photos WHERE id=?", removed)
+
+
+def purge(project, files):
+    """Under the project lock persist every intent before unlinking any excluded file."""
+    from .errors import ApiV2Error
+    root = store.v2_dir(project)
+    entries = [(pid, str(path.relative_to(root)), "", "purge") for pid, path in files.items()]
+    _write(project, entries)
+    try:
+        for path in files.values():
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ApiV2Error(503, "excluded_file_busy",
+                         "지우지 못한 사진은 제외함에 남아 있으니 목록을 확인한 뒤 다시 시도하십시오.") from exc
+    finally:
+        _finish_purge(project, entries)
+        journal(project).unlink(missing_ok=True)

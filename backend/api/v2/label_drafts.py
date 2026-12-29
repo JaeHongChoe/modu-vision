@@ -106,6 +106,7 @@ class DraftEngine(BaseModel):
     engine: Literal["template", "sam", "grabcut"]
     name: str
     licence: str
+    device: Literal["cpu", "cuda"] | None = None  # where the separately installed engine computes
 
 
 class DraftEngines(BaseModel):
@@ -202,7 +203,7 @@ class DecidedPhoto(BaseModel):
 
 class DecisionConflict(BaseModel):
     photoId: str
-    code: Literal["revision_conflict", "photo_missing", "draft_missing"]
+    code: Literal["revision_conflict", "photo_missing", "draft_missing", "label_request_open"]
     message: str
 
 
@@ -362,7 +363,8 @@ def sam_installed():
 
 def engines():
     outline = (
-        dict(engine="sam", name="SAM 2.1 Hiera Tiny", licence="Apache-2.0 (Meta) · 관리자 설치")
+        dict(engine="sam", name="SAM 2.1 Hiera Tiny", licence="Apache-2.0 (Meta) · 관리자 설치",
+             device="cuda" if os.environ.get("MODU_SMARTLABEL_DEVICE") == "cuda" else "cpu")
         if sam_installed()
         else dict(engine="grabcut", name="GrabCut (OpenCV)", licence="Apache-2.0 (OpenCV) · 모델 파일 없음")
     )
@@ -577,7 +579,6 @@ def start_job(project, kind, total, target):
                 started=time.time(),
             )
             _jobs[entry["id"]] = entry
-            store_job(project, entry)
 
             def run():
                 try:
@@ -593,7 +594,17 @@ def start_job(project, kind, total, target):
                 # State and stage change together so a poll never sees a finished state with a running stage.
                 entry.update(state=final, stage="finished")
 
-            threading.Thread(target=wrap(run), daemon=True).start()
+            try:
+                store_job(project, entry)
+                threading.Thread(target=wrap(run), daemon=True).start()
+            except Exception as exc:
+                _jobs.pop(entry["id"], None)
+                message = "초안 작업을 시작하지 못했으니 다시 시도하십시오."
+                try:
+                    entry.update(state="failed", stage="finished", error=message)
+                except (OSError, sqlite3.Error):
+                    pass
+                raise ApiV2Error(503, "draft_start_failed", message) from exc
             return job_view(entry)
 
 
@@ -932,6 +943,7 @@ def paint(photo, drafts, labels):
 
 @router.post("/label-drafts/decide", openapi_extra=policy("direct"))
 def decide_label_drafts(project_id: str, request: Request, body: DraftDecision) -> DraftDecisionResult:
+    from . import label_requests
     project = project_for(request)
     if any(item.accept for item in body.items):
         routes._refuse_while_busy(request, project, "라벨을 수정", photo_edit=True)
@@ -965,19 +977,24 @@ def decide_label_drafts(project_id: str, request: Request, body: DraftDecision) 
                     continue
                 accepted = [by_id[i] for i in item.accept if i not in item.reject]
                 if accepted:
+                    try:
+                        label_requests.refuse_open(state, [item.photoId], label_requests.identity(request))
+                    except ApiV2Error as refused:
+                        conflicts.append(dict(photoId=item.photoId, code=refused.code, message=refused.message))
+                        continue
                     if project["task"] == "detection":
                         boxes = [
                             detection.Box(id=d["id"], cls=d["cls"], x=d["x"], y=d["y"], w=d["w"], h=d["h"])
                             for d in accepted
                         ]
                         detection.validate_boxes(photo, boxes, labels)
-                        photo.setdefault("boxes", []).extend(b.model_dump(exclude_none=True) for b in boxes)
+                        detection.accept_drafts(photo, boxes, now_iso())
                     else:
                         paint(photo, accepted, labels)
+                        trail = photo.setdefault("labelDrafts", {"accepted": 0})
+                        trail.update(accepted=trail.get("accepted", 0) + len(accepted), at=now_iso())
                     photo.update(revision=photo["revision"] + 1, reviewed=False)
                     photo.pop("reviewedBy", None)
-                    trail = photo.setdefault("labelDrafts", {"accepted": 0})
-                    trail.update(accepted=trail.get("accepted", 0) + len(accepted), at=now_iso())
                 removed += list(wanted)
                 decided.append(dict(
                     photoId=item.photoId, revision=photo["revision"], accepted=len(accepted),

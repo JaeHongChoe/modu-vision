@@ -90,21 +90,18 @@ def ensure_index(db, project):
             (type='index' AND name IN ('photo_input_issues','model_input_issues'))
             OR (type='table' AND name='repaired_preview_models')""")}
 
-    if len(indexes()) == 3:
-        return
-    with store.project_lock(project):
-        if len(indexes()) == 3:
-            return
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = indexes()
-            if "photo_input_issues" not in existing:
-                _index_photos(db, project)
-            if "model_input_issues" not in existing:
-                _index_models(db, project)
-            if "repaired_preview_models" not in existing:
-                from .preview_repair import catalogue
-                catalogue(db, project)
+    def make():
+        existing = indexes()
+        if "photo_input_issues" not in existing:
+            _index_photos(db, project)
+        if "model_input_issues" not in existing:
+            _index_models(db, project)
+        if "repaired_preview_models" not in existing:
+            from .preview_repair import catalogue
+            catalogue(db, project)
+
+    from .photo_pages import upgrade
+    upgrade(db, lambda: len(indexes()) == 3, make)
 
 
 def require_usable(entry):
@@ -118,7 +115,7 @@ def summary(db, state, actor):
 
     rows = db.execute("""SELECT id,body FROM photos INDEXED BY photo_input_issues
                          WHERE json_extract(body,'$.inputIssue') IS NOT NULL ORDER BY added,id""")
-    samples, eligible = [], []
+    samples, eligible = [], {}
     total = own = 0
     for pid, raw in rows:
         photo = json.loads(raw)
@@ -128,9 +125,9 @@ def summary(db, state, actor):
         if can_delete_photo(state, actor, photo):
             own += 1
             if len(eligible) < MAX_SELECTED:
-                eligible.append(pid)
+                eligible[pid] = photo.get("revision", 0)
     if total:
-        return dict(inputIssues=dict(total=total, samples=samples, excludableCount=own, excludableIds=eligible))
+        return dict(inputIssues=dict(total=total, samples=samples, excludableCount=own, excludableIds=list(eligible), revisions=eligible))
     return {}
 
 

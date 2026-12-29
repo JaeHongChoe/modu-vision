@@ -99,19 +99,21 @@ export function ModelDelete({
   projectId,
   modelId,
   name,
+  description,
   inUse,
 }: {
   remove: ReturnType<typeof useDeleteModel>;
   projectId: string;
   modelId: string;
   name: string;
+  description: { name: string | null; note: string | null };
   inUse: boolean;
 }) {
   const admin = useProjectManager(projectId);
   const toast = useToast();
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<{ title: string; name: string | null; note: string | null } | null>(null);
   const refusal =
-    remove.variables === modelId && remove.error instanceof ApiError ? remove.error : null;
+    typeof remove.variables === 'object' && remove.variables.id === modelId && remove.error instanceof ApiError ? remove.error : null;
   return (
     <div className="stack model-delete">
       <h3>{M.deleteModel}</h3>
@@ -122,7 +124,7 @@ export function ModelDelete({
           size="sm"
           variant="danger"
           disabled={!admin || remove.isPending}
-          onClick={() => setConfirm(true)}
+          onClick={() => setConfirm({ title: name, ...description })}
         >
           {M.deleteModel}
         </Button>
@@ -137,13 +139,13 @@ export function ModelDelete({
         </div>
       )}
       <ConfirmDialog
-        open={confirm}
-        onOpenChange={setConfirm}
+        open={!!confirm}
+        onOpenChange={(open) => !open && setConfirm(null)}
         title={M.deleteModelTitle}
-        body={M.deleteModelBody(name)}
+        body={M.deleteModelBody(confirm?.title ?? name) + (confirm?.note ? ` 메모는 ‘${confirm.note}’입니다.` : '')}
         keepLabel={M.deleteModelKeep}
         confirmLabel={M.deleteModelConfirm}
-        onConfirm={() => remove.mutate(modelId, { onSuccess: () => toast(M.deleteModelDone) })}
+        onConfirm={() => confirm && remove.mutate({ id: modelId, name: confirm.name, note: confirm.note }, { onSuccess: () => toast(M.deleteModelDone) })}
       />
     </div>
   );

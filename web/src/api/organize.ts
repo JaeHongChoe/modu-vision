@@ -82,7 +82,12 @@ export interface OrganizeApi {
   summary(projectId: string, selection: PhotoSelection): Promise<PhotoSelectionSummary>;
   applyInfo(projectId: string, change: PhotoInfoChange): Promise<PhotoInfoChanged>;
   /** apply가 거짓이면 미리 보기만 한다. */
-  importInfoCsv(projectId: string, file: File, apply: boolean): Promise<PhotoInfoCsvResult>;
+  importInfoCsv(
+    projectId: string,
+    file: File,
+    apply: boolean,
+    previewToken?: string,
+  ): Promise<PhotoInfoCsvResult>;
   listSnapshots(projectId: string): Promise<DataSnapshot[]>;
   /** 지금 사진과의 차이(diff)를 함께 준다 */
   snapshot(projectId: string, snapshotId: string): Promise<DataSnapshot>;
@@ -101,9 +106,9 @@ export interface OrganizeApi {
   /** 다른 담당자가 바꾼 사진이 있으면 전체 되돌리기를 중단한다. */
   undoAssignment(projectId: string, undoRevision: string): Promise<PhotoAssigned>;
   /** 사진을 제외한다 (학습·평가·수에서 빠지고, 되돌릴 수 있다). */
-  exclude(projectId: string, selection: PhotoSelection): Promise<{ excluded: string[] }>;
-  restore(projectId: string, ids: string[]): Promise<PhotosRestored>;
+  exclude(projectId: string, selection: PhotoSelection): Promise<{ excluded: string[]; revisions: Record<string, number> }>;
+  restore(projectId: string, ids: string[], revisions?: Record<string, number>): Promise<PhotosRestored>;
   listExcluded(projectId: string, cursor: string | null): Promise<ExcludedPage>;
   /** 제외한 사진을 영구 삭제한다 (되돌릴 수 없다). */
-  purgeExcluded(projectId: string, ids: string[]): Promise<{ deleted: string[] }>;
+  purgeExcluded(projectId: string, ids: string[], revisions?: Record<string, number>): Promise<{ deleted: string[] }>;
 }

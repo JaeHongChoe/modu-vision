@@ -1,3 +1,4 @@
+import type { RejectHolds } from '../generated';
 import type {
   DeletedModel,
   DiskReport,
@@ -19,8 +20,15 @@ const cleanup = (at?: string) => (at === undefined ? '' : `?cleanupOf=${enc(at)}
 
 export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
   return {
-    deleteModel: (p, m, at) =>
-      http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${cleanup(at)}`),
+    removalSummary: (p) => http.get(`${base(p)}/removal-holds?includeProject=true`),
+    removalHolds: (p, run) =>
+      http.get<RejectHolds | null>(`${base(p)}/removal-holds${run ? `?run=${enc(run)}` : ''}`),
+    deleteModel: (p, m, at, seen) => {
+      const query = seen && !at ? '?' + new URLSearchParams({
+        expectedName: seen.name ?? '', expectedNote: seen.note ?? '',
+      }) : cleanup(at);
+      return http.delete<DeletedModel>(`${base(p)}/models/${enc(m)}${query}`);
+    },
     getInspectionArchive: (p, r) =>
       http.get<InspectionArchive>(`${base(p)}/inspections/${enc(r)}/archive`),
     archiveInspection: (p, r) =>
@@ -52,7 +60,9 @@ export function createHttpLifecycle(http: Http): LifecycleApi & ReportsApi {
       http.post<ReportJob>(
         target.kind === 'model'
           ? `${base(p)}/models/${enc(target.modelId)}/reports`
-          : `${base(p)}/inspections/${enc(target.runId)}/reports`,
+          : target.kind === 'evaluation'
+            ? `${base(p)}/evaluation-sheets/${enc(target.sheetId)}/reports`
+            : `${base(p)}/inspections/${enc(target.runId)}/reports`,
       ),
     getReport: (p, j) => http.get<ReportJob>(`${base(p)}/report-jobs/${enc(j)}`),
     async downloadReport(p, j, format) {

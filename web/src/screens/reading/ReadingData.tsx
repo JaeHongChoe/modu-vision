@@ -1,3 +1,4 @@
+import { editorKeysBlocked } from '../../domain/reviewKeys';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -35,7 +36,6 @@ import { readingDraftSync as RS } from '../../messages.editorFrame';
 import type { DraftSync } from './useDraft';
 import { KeyHelp, regionKeyRows } from '../data/KeyHelp';
 import { clockText } from '../data/useBoxEdits';
-import { isTyping } from '../data/DetectionEditor';
 import { CollapseButton, SideRail, UndoRedo } from '../data/EditorFrame';
 import { useFitHeight } from '../data/useFitHeight';
 import { readingWidths, useEditorPanels } from '../data/useEditorPanels';
@@ -112,7 +112,7 @@ export function ReadingData({ project }: { project: Project }) {
   stepRef.current = stepHistory;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isTyping(e.target) || e.altKey) return;
+      if (e.defaultPrevented || editorKeysBlocked(e.target) || e.altKey) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
       if (key !== 'z' && key !== 'y') return;
