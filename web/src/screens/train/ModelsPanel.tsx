@@ -1,8 +1,10 @@
+import { UnseenComparison } from './UnseenComparison';
+import { ModelReading } from '../result/ModelReading';
 import { pretrainingBlocks, recordedPretraining } from '../../domain/denseReading';
 import { weak as W } from '../../messages.weak';
 import { ModelDelete, PendingModelCleanup } from './ModelDelete';
-import { Fragment, useCallback, useId, useRef, useState, type Ref } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Fragment, useCallback, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import {
   ApiError,
@@ -13,6 +15,7 @@ import {
   type ModelList,
   type ModelListItem,
   type Project,
+  useApi,
   useProject,
 } from '../../api';
 import { Button } from '../../components/Button';
@@ -21,12 +24,20 @@ import { ErrorBlock, LoadingBlock } from '../../components/StateMessage';
 import { Pill } from '../../components/Tag';
 import { SynthesisRecordView } from '../result/SynthesisRecord';
 import { ModelDescriptionForm } from './ModelDescriptionForm';
+import { useFieldLimit } from '../operation/useFieldLimit';
 import { useModelDescriptions, type ModelEditor } from './useModelDescriptions';
-import { modelName, modelNumber, modelTitle, numberedModelTitle } from '../../domain/modelNames';
+import {
+  comparisonIds,
+  modelName,
+  modelNumber,
+  modelTitle,
+  numberedModelTitle,
+} from '../../domain/modelNames';
 import { SupportIds, seesSupportIds } from '../../components/SupportIds';
 import { useNarrow } from '../../useNarrow';
 import {
   comparable,
+  usableModel,
   comparisonGroups,
   hasComparison,
   hasComparisonGroup,
@@ -41,7 +52,9 @@ import {
   comparisonTestCount,
   unreportedTestCount,
 } from '../../domain/training';
+import { useAcceleration } from '../../api/accelerationHooks';
 import { formatUnix } from '../../domain/format';
+import { sessionReuseText } from '../../domain/sessionReuse';
 import { missCounts as MC, result, training as M } from '../../messages';
 import { NoInspectionModel } from '../operation/BeforeDesignation';
 import { ModelInputHold } from '../result/ModelInputHold';
@@ -50,8 +63,11 @@ import { ComparisonView } from './ComparisonView';
 import { ModelRecord, isLegacyModel, stageText } from '../result/ModelRecord';
 import { record as R } from '../../messages.record';
 import { operation as O } from '../../messages.operation';
+import { sfResult } from '../../messages.sfResult';
 import { DesignateDialog } from '../operation/DesignateDialog';
-import { DesignationHistory } from '../operation/DesignationHistory';
+import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
+import { useDesignationHistory } from '../operation/DesignationHistory';
+import { operatePath } from '../operation/paths';
 import { timing as T } from '../../messages.timing';
 import { ModelTimingDetails, TimingCell } from './ModelTimingView';
 import { ModelCurves } from './TrainingCurves';
@@ -67,9 +83,12 @@ export function ModelsPanel({
   catalogue: CatalogueModel[] | undefined;
 }) {
   const [designating, setDesignating] = useState<ModelListItem | null>(null);
-  const [holdout, setHoldout] = useState<
-    { model: ModelListItem } | { ids: string[]; pendingNumbers: string[]; used: boolean } | null
-  >(null);
+  const [holdout, setHoldout] = useState<{
+    ids: string[];
+    pendingNumbers: string[];
+    used: boolean;
+  } | null>(null);
+  const { field, unseen: unseenApi } = useApi();
   const editorFor = useModelDescriptions(project.id);
   const compare = useCompareModels(project.id);
   // 목록을 표와 카드 사이에서 바꿔도 서버 응답과 검사로 가는 링크를 해당 모델에 남깁니다.
@@ -88,46 +107,84 @@ export function ModelsPanel({
       node.scrollIntoView({ block: 'start' });
     });
   }, []);
-  const compareLatest = (useLocation().state as { compareLatest?: boolean } | null)?.compareLatest;
-  const [manualPick, setPicked] = useState<string[] | undefined>();
+  const location = useLocation();
+  const linked = comparisonIds(
+    new URLSearchParams(location.search).get('compare')?.split(',') ?? [],
+  );
+  const compareLatest =
+    !!linked || (location.state as { compareLatest?: boolean } | null)?.compareLatest;
+  // 도우미의 링크는 선택만 복구합니다. 비교를 실행하거나 편집 중인 모델 설명을 지우지 않습니다.
+  const [manual, setManual] = useState<{ key: string; ids: string[] }>();
+  const manualPick = manual?.key === location.key ? manual.ids : undefined;
+  const setPicked = (ids: string[]) => setManual({ key: location.key, ids });
   const [open, setOpen] = useState<string | null>(null);
-  const [hideCandidates, setHideCandidates] = useState(false);
+  const history = useDesignationHistory({
+    projectId: project.id,
+    canDesignate: !project.access || !!project.access.canDesignate,
+  });
+  const key = `mv-hide-candidates:${project.id}`;
+  const [filter, setFilter] = useState<{ key: string; hide: boolean }>();
+  const hideCandidates = filter?.key === key ? filter.hide : savedFilter(key);
+  function setHideCandidates(hide: boolean) {
+    setFilter({ key, hide });
+    try {
+      sessionStorage.setItem(key, hide ? '1' : '0');
+    } catch {
+      // 저장소가 닫혀 있어도 현재 목록에서는 바꿀 수 있다.
+    }
+  }
   const filterHint = useId();
-  const all = models.data?.items ?? [];
   const active = models.data?.activeModelId ?? null;
-  const latest = project.latestModelId;
+  // 이력이 오기 전에 직전 모델을 숨기거나 되돌리기 단추가 뒤늦게 끼어들지 않게 한다.
+  const waitingHistory = !!active && history.loading;
+  const all = waitingHistory ? [] : (models.data?.items ?? []);
+  const limit = useFieldLimit(project, active);
+  // 목록을 연 뒤 다른 사람이 다시 학습하거나 지정해도 비교할 두 모델은 바꾸지 않습니다.
+  const [entry] = useState(() => ({
+    active: project.activeModelId,
+    latest: project.latestModelId,
+  }));
   // 두 모델이 목록에 모두 남아 있을 때만 선택한다. 비교 묶음 점검은 직접 고른 때와 같다.
   const pair =
     compareLatest &&
-    active &&
-    latest &&
-    active !== latest &&
-    all.some((m) => m.id === active && !m.inputFormatBlocked) &&
-    all.some((m) => m.id === latest && !m.inputFormatBlocked)
-      ? [active, latest]
+    entry.active &&
+    entry.latest &&
+    entry.active !== entry.latest &&
+    all.some((m) => m.id === entry.active && usableModel(m)) &&
+    all.some((m) => m.id === entry.latest && usableModel(m))
+      ? [entry.active, entry.latest]
       : [];
   // 삭제하거나 사용이 보류된 모델은 고른 수와 비교 요청 양쪽에서 제외한다.
-  const requested = manualPick ?? pair;
-  const picked = requested.filter((id) => all.some((m) => m.id === id && !m.inputFormatBlocked));
+  const requested = manualPick ?? linked ?? pair;
+  const picked = requested.filter((id) => all.some((m) => m.id === id && usableModel(m)));
   const removedPicks = requested.length - picked.length;
   const selected = project.latestAutoModelId;
   // 운영·자동 학습에서 고른 모델이나 직접 비교에 넣은 모델은 후보를 숨겨도 남긴다.
   const isOtherCandidate = (m: ModelListItem) =>
-    m.searchId !== null && m.id !== active && m.id !== selected;
+    m.searchId !== null &&
+    m.id !== active &&
+    m.id !== selected &&
+    m.id !== history.previous &&
+    m.id !== history.active;
   const filtered = all.filter((m) => !isOtherCandidate(m) || picked.includes(m.id));
-  const candidateCount = all.length - filtered.length;
-  const items = hideCandidates ? filtered : all;
+  const candidateCount = active && active !== history.active ? 0 : all.length - filtered.length;
+  const items = hideCandidates && (!active || active === history.active) ? filtered : all;
   // 같은 분할 기록(digest)에 기호를 붙인다
   const groups = comparisonGroups(all);
   const comparableGroup = hasComparisonGroup(items);
   const hiddenGroup = !comparableGroup && hideCandidates && hasComparisonGroup(all);
-  const multiple = items.filter((item) => !item.inputFormatBlocked).length >= 2;
+  const multiple = items.filter(usableModel).length >= 2;
   const canCompare = comparable(items, picked);
+  const missingRecords = items.filter((item) => usableModel(item) && !item.splitDigest?.trim());
   const mixed = picked.length >= 2 && !canCompare && picked.length <= 5;
   let lead: string = M.modelsLead;
   let hint: string = picked.length < 2 ? M.comparePick : '';
   if (!comparableGroup) {
-    lead = hiddenGroup ? M.showComparisonGroup : M.noComparisonGroup;
+    lead = hiddenGroup
+      ? M.showComparisonGroup
+      : missingRecords.length
+        ? M.compareMissingGroup
+        : M.noComparisonGroup;
     hint = hiddenGroup ? '' : M.prepareComparison;
   }
   if (picked.length === 1 && comparableGroup) {
@@ -135,16 +192,29 @@ export function ModelsPanel({
     else if (hideCandidates && hasComparison(all, picked[0]!)) hint = M.showComparisonGroup;
     else hint = M.compareNoPartner;
   }
-  if (!manualPick && pair.length === 2) lead = M.compareLatest;
-  if (mixed) hint = M.compareDifferent;
+  if (
+    !manualPick &&
+    !linked &&
+    pair.length === 2 &&
+    canCompare &&
+    active === entry.active &&
+    project.latestModelId === entry.latest
+  )
+    lead = M.compareLatest;
+  if (missingRecords.some((item) => picked.includes(item.id))) hint = M.compareMissingRecord;
+  else if (mixed) hint = M.compareDifferent;
+  // 같은 비교 묶음의 상대가 없을 때: 고정한 평가 사진의 비교는 묶음이 달라도 할 수 있다.
+  const fixedPhotos =
+    !!field &&
+    !canCompare &&
+    (mixed || !hasComparisonGroup(all) || (picked.length === 1 && !hasComparison(all, picked[0]!)));
   const latestId = selected ?? all.find((i) => i.searchId === null)?.id ?? null;
   const narrow = useNarrow(960);
   const support = seesSupportIds(project);
   const requestDesignation = (model: ModelListItem) => {
     const activeElement = document.activeElement;
     designationOrigin.current = activeElement instanceof HTMLElement ? activeElement : null;
-    if (unreportedTestCount(model)) setHoldout({ model });
-    else setDesignating(model);
+    setDesignating(model);
   };
   const requestComparison = () => {
     const pending = all.filter((item) => picked.includes(item.id) && comparisonTestCount(item));
@@ -158,6 +228,7 @@ export function ModelsPanel({
   };
   const rowProps = (m: ModelListItem): RowProps => ({
     projectId: project.id,
+    task: project.task,
     item: m,
     editor: editorFor(m),
     remove,
@@ -165,12 +236,15 @@ export function ModelsPanel({
     catalogue,
     support,
     designated: m.id === active,
+    previous: m.id === history.previous,
+    back: m.id === active && active === history.active ? history.back : null,
+    stopped: m.id === active && (operatingStopped(project) || !!m.filesUnreadable),
     latest: m.id === latestId,
     checked: picked.includes(m.id),
     pickRef: m.id === picked[0] ? firstPick : null,
     expanded: open === m.id,
     disabledPick:
-      !!m.inputFormatBlocked || compare.isPending || (!picked.includes(m.id) && picked.length >= 5),
+      !usableModel(m) || compare.isPending || (!picked.includes(m.id) && picked.length >= 5),
     onPick: (on) => {
       compare.reset();
       setPicked(on ? [...picked, m.id] : picked.filter((x) => x !== m.id));
@@ -180,6 +254,27 @@ export function ModelsPanel({
       !project.access || project.access.canDesignate ? () => requestDesignation(m) : undefined,
   });
 
+  if (
+    unseenApi &&
+    picked.length < 2 &&
+    ['goodbad', 'anomaly', 'location', 'segmentation'].includes(project.task)
+  ) {
+    // 학습 입력 기록이 없는 모델은 무엇을 학습했는지 알 수 없어 서버가 이 비교도 하지 않는다.
+    const known = items.filter((m) => usableModel(m) && !isLegacyModel(m));
+    const first = known.find((m) => m.id === picked[0]);
+    if (known.length >= 2 && (first || !picked.length))
+      hint = !first
+        ? '비교 묶음이 달라도 두 모델을 선택하면 학습하지 않은 사진을 확인할 수 있습니다.'
+        : first.splitDigest?.trim()
+          ? '다른 묶음에서 하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.'
+          : '하나 더 선택하면 두 모델이 학습하지 않은 사진으로 비교할 수 있습니다.';
+  }
+  const unseen =
+    picked.length === 2 &&
+    (['location', 'segmentation'].includes(project.task) ||
+      !canCompare ||
+      (compare.error instanceof ApiError && compare.error.code === 'different_split')) &&
+    !!unseenApi;
   const comparison = (
     <>
       {multiple && (
@@ -213,9 +308,24 @@ export function ModelsPanel({
               </Button>
             </>
           )}
-          {hint && <span className="small muted">{hint}</span>}
+          {hint && !unseen && <span className="small muted">{hint}</span>}
+          {fixedPhotos && (
+            <span className="small muted" data-testid="compare-fixed-photos">
+              <Link to={operatePath(project.id, 'model/field') + '#compare'}>
+                {sfResult.fixedPhotos.link}
+              </Link>{' '}
+              {sfResult.fixedPhotos.note}
+            </span>
+          )}
         </div>
       )}
+      {project.task === 'reading' && !unseen && (
+        <p className="small muted">
+          문자 읽기는 정답 문자열로 양품과 불량을 구분할 수 없어 학습하지 않은 사진으로 비교하지
+          않습니다.
+        </p>
+      )}
+      {unseen && <UnseenComparison projectId={project.id} models={picked} view="models" />}
       {compare.isPending && (
         <p ref={focusFeedback} tabIndex={-1} role="status" className="small muted compare-feedback">
           {compare.stage === 'waiting'
@@ -225,7 +335,7 @@ export function ModelsPanel({
               : stageText(null, M.compareSlow)}
         </p>
       )}
-      {compare.isError && (
+      {compare.isError && !unseen && (
         <p ref={focusFeedback} tabIndex={-1} role="alert" className="form-error compare-feedback">
           {compare.error instanceof ApiError ? compare.error.message : M.compareFailed}
         </p>
@@ -253,6 +363,7 @@ export function ModelsPanel({
   return (
     <section aria-labelledby="adv-models" className="stack">
       <h2 id="adv-models">{M.sectionModels}</h2>
+      {limit && !operatingStopped(project) && <p className="small warn-text">{limit}</p>}
       {Object.entries(models.data?.pendingCleanup ?? {}).map(([modelId, deletedAt]) => (
         <PendingModelCleanup
           key={modelId + deletedAt}
@@ -263,20 +374,22 @@ export function ModelsPanel({
       ))}
       {modelInputBlocked(project) && <ModelInputHold project={project} list={false} />}
       {(hiddenGroup || multiple) && <p className="small muted">{lead}</p>}
-      {models.isSuccess && removedPicks > 0 && (
+      {models.isSuccess && !waitingHistory && removedPicks > 0 && (
         <p role="status" className="small warn-text">
           {M.compareRemoved(removedPicks)}
         </p>
       )}
       {compareLatest && comparison}
-      {models.isLoading && <LoadingBlock text={M.modelsLoading} />}
+      {(models.isLoading || waitingHistory) && <LoadingBlock text={M.modelsLoading} />}
       {models.isError && (
         <ErrorBlock
           message={models.error instanceof ApiError ? models.error.message : M.modelsFailed}
           onRetry={() => void models.refetch()}
         />
       )}
-      {models.data && all.length === 0 && <NoInspectionModel project={project} />}
+      {models.data && !waitingHistory && all.length === 0 && (
+        <NoInspectionModel project={project} />
+      )}
       {all.some(isOtherCandidate) && (
         <div className="row small">
           <label className="check">
@@ -337,15 +450,14 @@ export function ModelsPanel({
         <ConfirmDialog
           open
           title={M.holdout.title}
-          body={`${'model' in holdout ? M.holdout.designate(numberedModelTitle(holdout.model, catalogue), unreportedTestCount(holdout.model), !!holdout.model.testPhotoUses?.length) : M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
+          body={`${M.holdout.compare(holdout.pendingNumbers, holdout.used)} ${M.holdout.caution}`}
           keepLabel={M.holdout.cancel}
-          confirmLabel={'model' in holdout ? M.holdout.preview : M.holdout.runCompare}
+          confirmLabel={M.holdout.runCompare}
           onOpenChange={(open) => {
             if (!open) setHoldout(null);
           }}
           onConfirm={() => {
-            if ('model' in holdout) setDesignating(holdout.model);
-            else if (
+            if (
               canCompare &&
               holdout.ids.length === picked.length &&
               holdout.ids.every((id) => picked.includes(id))
@@ -365,24 +477,34 @@ export function ModelsPanel({
           setDesignating(null);
         }}
       />
-      <DesignationHistory
-        projectId={project.id}
-        canDesignate={!project.access || !!project.access.canDesignate}
-      />
+      {history.section}
     </section>
   );
 }
 
+function savedFilter(key: string) {
+  try {
+    return sessionStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface RowProps {
+  previous: boolean;
+  back: ReactNode;
   editor: ModelEditor;
   remove: ReturnType<typeof useDeleteModel>;
   projectId: string;
+  task: Project['task'];
   item: ModelListItem;
   catalogue: CatalogueModel[] | undefined;
   group: string | null;
   /** 관리자: 지원 문의용 식별자 접힘을 본다 */
   support: boolean;
   designated: boolean;
+  /** 지정한 뒤에 파일이 바뀌어 판정을 멈춘 운영 모델 */
+  stopped: boolean;
   latest: boolean;
   checked: boolean;
   pickRef: Ref<HTMLInputElement>;
@@ -404,11 +526,22 @@ function ModelFact({ children }: { children: string }) {
 }
 
 /** 모델 이름 칸: 하나의 표시 이름, 짧은 번호, 표시(후보·이전 모델), 메모와 부가 사실 */
+/** 이어서 판정할 수 없는 운영 모델은 사진마다 새로 준비한다. 모델 이름 옆에 이유를 남긴다. */
+function FreshSessionNote({ projectId, modelId }: { projectId: string; modelId: string }) {
+  const reuse = useAcceleration(projectId, modelId).data?.sessionReuse;
+  if (reuse?.state !== 'differs' && reuse?.state !== 'not_shown') return null;
+  return <span className="small muted">{sessionReuseText(reuse)}</span>;
+}
+
 function NameCell({
+  projectId,
+  task,
   item,
   catalogue,
   designated,
 }: {
+  projectId: string;
+  task: Project['task'];
   item: ModelListItem;
   designated: boolean;
   catalogue: CatalogueModel[] | undefined;
@@ -416,6 +549,7 @@ function NameCell({
   const recipe = modelName(item.model, catalogue).primary;
   const title = modelTitle(item, catalogue);
   const when = formatUnix(item.createdAt);
+  const useStyle = item.modelUse?.code === 'usable' ? 'small' : 'small warn-text';
   return (
     <>
       <span className="model-title">
@@ -429,6 +563,15 @@ function NameCell({
         )}
       </span>
       <ModelFact>{M.modelNumber(modelNumber(item.id))}</ModelFact>
+      {item.speed && M.speedWord[item.speed] && (
+        <ModelFact>{`학습 강도 ${M.speedWord[item.speed]}`}</ModelFact>
+      )}{' '}
+      <Link
+        className="link small model-result-link"
+        to={`/p/${projectId}/result/model/${encodeURIComponent(item.id)}`}
+      >
+        {designated ? '운영 모델 결과 보기' : '이 모델 결과 보기'}
+      </Link>
       {item.name && item.model && <span className="small muted"> · {recipe}</span>}
       {item.searchId !== null && !designated && (
         <>
@@ -444,12 +587,32 @@ function NameCell({
           <Pill title={R.legacyTagNote}>{R.legacyTag}</Pill>
         </>
       )}
+      {!item.filesUnreadable && (
+        <ModelReading projectId={projectId} modelId={item.id} task={task} />
+      )}
+      {item.modelUse && !item.filesUnreadable && (
+        <p className={useStyle} data-model-use={item.modelUse.code}>
+          <strong>{item.modelUse.name}</strong> · {item.modelUse.sentence} {item.modelUse.action}
+        </p>
+      )}
+      {item.filesUnreadable && (
+        <p role="status" className="small warn-text">
+          {result.filesUnreadable}
+        </p>
+      )}
+      {item.learningCheckFailed && (
+        <p role="status" className="small warn-text">
+          {R.learningCheckFailed}
+        </p>
+      )}
       {item.note && <span className="small muted note-line">{item.note}</span>}
-      {item.speed && <ModelFact>{M.speedWord[item.speed] ?? item.speed}</ModelFact>}
       {typeof item.trainingOptions?.trainingSeconds === 'number' && (
         <ModelFact>{M.trainedIn(secondsText(item.trainingOptions.trainingSeconds))}</ModelFact>
       )}
       {item.warmStart && <ModelFact>{M.canContinue}</ModelFact>}
+      {designated && !item.filesUnreadable && (
+        <FreshSessionNote projectId={projectId} modelId={item.id} />
+      )}
     </>
   );
 }
@@ -469,6 +632,20 @@ function MetricLine({ children, warn = false }: { children: string; warn?: boole
 }
 
 function Metrics({ item }: { item: ModelListItem }) {
+  if (item.inspectionRefusal?.reason === 'evaluation_unreadable')
+    return <MetricLine warn>{item.inspectionRefusal.message}</MetricLine>;
+  if (item.filesUnreadable) return <span className="muted">{M.metricUnmeasured}</span>;
+  const uses = !!item.testPhotoUses?.length && (
+    <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
+  );
+  if (item.currentEvaluation)
+    return (
+      <>
+        <MetricLine>{R.currentEvaluation(item.currentEvaluation)}</MetricLine>
+        {uses}
+      </>
+    );
+  const again = item.evaluationRequired;
   const val = metricLine('val', item.metrics.val);
   const test = metricLine('test', item.metrics.test);
   const testFirst = (item.metrics.test?.missed ?? -1) >= (item.metrics.val?.missed ?? -1);
@@ -476,16 +653,17 @@ function Metrics({ item }: { item: ModelListItem }) {
   const measured = item.metrics.val?.missed != null || item.metrics.test?.missed != null;
   return (
     <>
+      {again && (
+        <MetricLine warn>{`${R.reevaluateFirst(again)}: ${R.reevaluateWhy(again)}`}</MetricLine>
+      )}
       {(testFirst ? [test, val] : [val, test]).map((line) =>
         line ? <MetricLine key={line}>{line}</MetricLine> : null,
       )}
       {unreported > 0 && (
         <MetricLine warn>{M.holdout.record(unreported, !!item.testPhotoUses?.length)}</MetricLine>
       )}
-      {!!item.testPhotoUses?.length && (
-        <MetricLine warn>{M.holdout.uses(item.testPhotoUses)}</MetricLine>
-      )}
-      {!measured && (
+      {uses}
+      {!measured && !again && (
         <span className="metric-line muted">
           {recordedSorting(item) ? M.metricSorting : M.metricUnmeasured}
         </span>
@@ -499,13 +677,25 @@ function StateActions({
   item,
   editor,
   designated,
+  previous,
+  back,
+  stopped,
   latest,
   expanded,
   onToggle,
   onActive,
 }: Pick<
   RowProps,
-  'editor' | 'item' | 'designated' | 'latest' | 'expanded' | 'onToggle' | 'onActive'
+  | 'editor'
+  | 'item'
+  | 'designated'
+  | 'previous'
+  | 'back'
+  | 'stopped'
+  | 'latest'
+  | 'expanded'
+  | 'onToggle'
+  | 'onActive'
 >) {
   return (
     <div className="row">
@@ -514,15 +704,17 @@ function StateActions({
           {result.inputHold.tag}
         </Pill>
       ) : (
-        designated && <Pill tone="ok">{O.current}</Pill>
+        designated && <OperatingPill stopped={stopped} />
       )}
+      {previous && !designated && <Pill>{M.previousOperating}</Pill>}
+      {back}
       {latest && <Pill>{item.searchId ? O.autoSelected : M.latest}</Pill>}
-      {!item.inputFormatBlocked && !designated && !onActive && (
+      {usableModel(item) && !designated && !onActive && (
         <span className="small muted">{O.designationLimited}</span>
       )}
-      {!item.inputFormatBlocked && !designated && onActive && (
+      {usableModel(item) && !designated && onActive && (
         <Button size="sm" onClick={onActive}>
-          {pretrainingBlocks(item) ? O.checkRestriction : O.designate}
+          {pretrainingBlocks(item) || item.inspectionRefusal ? O.checkRestriction : O.designate}
         </Button>
       )}
       {!expanded && editor.draft && (
@@ -542,7 +734,13 @@ function ModelCard(props: RowProps) {
   return (
     <li className={designated ? 'model-card in-use' : 'model-card'}>
       <div className="model-card-head">
-        <NameCell item={item} catalogue={catalogue} designated={designated} />
+        <NameCell
+          task={props.task}
+          projectId={props.projectId}
+          item={item}
+          catalogue={catalogue}
+          designated={designated}
+        />
       </div>
       <dl className="facts-list small">
         <dt>{M.colMade}</dt>
@@ -587,6 +785,7 @@ function ModelCard(props: RowProps) {
 
 function ModelRow({
   projectId,
+  task,
   editor,
   remove,
   item,
@@ -594,6 +793,9 @@ function ModelRow({
   group,
   support,
   designated,
+  previous,
+  back,
+  stopped,
   latest,
   checked,
   pickRef,
@@ -618,7 +820,13 @@ function ModelRow({
           />
         </td>
         <th scope="row">
-          <NameCell item={item} catalogue={catalogue} designated={designated} />
+          <NameCell
+            task={task}
+            projectId={projectId}
+            item={item}
+            catalogue={catalogue}
+            designated={designated}
+          />
         </th>
         <td className="small model-created">{formatUnix(item.createdAt)}</td>
         <td>
@@ -639,6 +847,9 @@ function ModelRow({
             editor={editor}
             item={item}
             designated={designated}
+            previous={previous}
+            back={back}
+            stopped={stopped}
             latest={latest}
             expanded={expanded}
             onToggle={onToggle}
@@ -761,8 +972,13 @@ function Recorded({
           ? M.splitCounts(item.splitCounts.train, item.splitCounts.val, item.splitCounts.test)
           : M.splitCountsUnknown}
       </p>
-      <ModelRecord projectId={projectId} model={item} compact />
-      {!item.inputFormatBlocked && (
+      <ModelRecord
+        projectId={projectId}
+        model={item}
+        compact
+        anomaly={project?.task === 'anomaly'}
+      />
+      {usableModel(item) && (
         <ModelTimingDetails project={project ?? { id: projectId }} modelId={item.id} />
       )}
       <ModelCurves projectId={projectId} modelId={item.id} />

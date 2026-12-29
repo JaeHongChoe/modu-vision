@@ -68,6 +68,19 @@ describe('이름표 가져오기: 올려 둔 자료로 적용', () => {
     });
   });
 
+  it('기존 이름표를 바꾸는 선택은 두 가지를 모두 골랐을 때만 확인한 이름표까지 보낸다', async () => {
+    const s = server();
+    const api = createHttpApi({ fetch: s.fetchImpl }).site;
+    if (!api) throw new Error('site');
+    const source = { kind: 'folder' as const, folder: '입고' };
+    await api.previewLabels('p1', source, { ...options, replaceConfirmed: true });
+    const both = { replaceExisting: true, replaceConfirmed: true, leaveOutFaulty: true };
+    await api.previewLabels('p1', source, { ...options, ...both });
+    const [first, second] = s.calls.map((c) => c.body);
+    expect(first).not.toHaveProperty('replaceConfirmed');
+    expect(second).toMatchObject(both);
+  });
+
   it('예약 응답 전에 취소한 작업에는 적용 요청을 보내지 않는다', async () => {
     const s = server();
     const api = createHttpApi({ fetch: s.fetchImpl }).site!;

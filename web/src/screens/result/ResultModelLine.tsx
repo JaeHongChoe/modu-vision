@@ -1,12 +1,15 @@
+import { ModelReading } from './ModelReading';
 import { Link } from 'react-router-dom';
 import { useTrainingCatalogue, type Project } from '../../api';
 import { useResultModel } from './useResultModel';
 import { useRoutingForecast } from '../../api/routingForecast';
 import { region as regionCopy } from '../../messages.region';
+import { OperatingPill, operatingStopped } from '../operation/FilesChangedNotice';
 import { operatePath } from '../operation/paths';
 import { Pill } from '../../components/Tag';
 import { modelNumber, numberedModelTitle } from '../../domain/modelNames';
 import { operation as M } from '../../messages.operation';
+import { record } from '../../messages.record';
 import { training as T } from '../../messages';
 
 /**
@@ -23,6 +26,8 @@ export function ResultModelLine({ project }: { project: Project }) {
       <p className="small muted result-model-line" role="status">
         {shownId && <>{T.modelNumber(modelNumber(shownId))} · </>}
         {models.isLoading ? M.modelLoading : M.modelMissing}
+        {/* 이름을 읽은 뒤에 나오는 입력 크기 한 줄의 자리 */}
+        {models.isLoading && <span className="result-reading" />}
       </p>
     );
   }
@@ -38,7 +43,13 @@ export function ResultModelLine({ project }: { project: Project }) {
     );
   return (
     <p className="small result-model-line" role="note">
-      {activeId ? <Pill tone="ok">{M.label}</Pill> : <Pill tone="warn">{M.notOperating}</Pill>}{' '}
+      {!activeId ? (
+        <Pill tone="warn">{M.notOperating}</Pill>
+      ) : operatingStopped(project) ? (
+        <OperatingPill stopped />
+      ) : (
+        <Pill tone="ok">{M.label}</Pill>
+      )}{' '}
       {activeId
         ? newer
           ? M.resultOf.newer(name)
@@ -61,6 +72,18 @@ export function ResultModelLine({ project }: { project: Project }) {
             {items.length < 2 ? M.compareNeedsTwo : M.compareNeedsSameSplit}
           </span>
         ))}
+      {shown.speed && T.speedWord[shown.speed] && (
+        <span> · 학습 강도 {T.speedWord[shown.speed]}</span>
+      )}
+      <span className="result-reading">
+        <ModelReading projectId={project.id} modelId={shownId} task={project.task} />
+      </span>
+      {shown.learningCheckFailed && (
+        <span className="warn-text">
+          <br />
+          {record.learningCheckFailed}
+        </span>
+      )}
       {!!shown.testPhotoUses?.length && (
         <span className="warn-text">
           <br />
@@ -118,7 +141,13 @@ export function ResultRegion({
         {isError ? copy.areaUnknown : copy.areaLoading}
       </p>
     );
-  if (!data?.regionMismatch && !data?.regionHold) return null;
+  if (!data?.regionMismatch && !data?.regionHold)
+    // 확인을 마친 뒤에도 문장의 자리를 비워 두어 아래의 숫자와 단추가 움직이지 않게 합니다.
+    return compact && data ? (
+      <span className="small result-region-kept" aria-hidden="true">
+        {copy.areaChecking}
+      </span>
+    ) : null;
   return (
     <div
       className={data.regionHold ? 'warn result-region' : 'warn info result-region'}

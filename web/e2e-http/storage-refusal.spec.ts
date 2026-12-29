@@ -38,7 +38,9 @@ test('운영 상태 읽기 중 저장 공간이 차면 진행으로 단정하지
   const disk = alert.getByRole('link', { name: '저장 공간 확인 (새 탭)' });
   await expect(disk).toHaveAttribute('href', '/admin/storage?project=' + id);
   await expect(disk).toHaveAttribute('target', '_blank');
-  await expect(page.getByText(/남은 재검과 실시간 검사 상태를 확인할 수 없습니다/)).toBeVisible();
+  await expect(
+    page.getByText(/확인 대기 장수와 실시간 검사 상태를 확인할 수 없습니다/),
+  ).toBeVisible();
   await expect(page.getByText(/장치 오류|No space/)).toHaveCount(0);
   expect(readBefore.size).toBe(4);
   await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
