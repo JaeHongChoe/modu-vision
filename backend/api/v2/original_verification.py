@@ -41,6 +41,7 @@ def check_original(project, content, checked, *, required):
 
 
 def check_manifests(project, manifests, checked):
+    from .missed_evidence import flag
     # A deleted or relabelled photo can still be the sole input to a retained evaluation.
     for digest in sorted(manifests):
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
@@ -49,7 +50,9 @@ def check_manifests(project, manifests, checked):
         if path.is_symlink() or path.resolve() != path or not path.is_file():
             raise ValueError(f"재확인 필요 · 프로젝트 {project['id']} · 학습 입력 기록 누락 또는 경로 불일치")
         for photo in model_manifests.read(project, digest)["state"]["photos"].values():
-            check_original(project, photo["sha256"], checked, required=True)
+            # A recorded miss whose picture was already lost is stated as such in the evaluation itself.
+            if not flag(photo, "unreadable"):
+                check_original(project, photo["sha256"], checked, required=True)
 
 
 def disk_photos(project):

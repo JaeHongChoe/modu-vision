@@ -1,4 +1,6 @@
-import type { InputChange } from './api/types';
+import type { CurrentEvaluation, EvaluationRequired } from './api/generated';
+import type { EvaluationFilesNotice, InputChange } from './api/types';
+import { formatDateTime } from './domain/format';
 import { num } from './domain/num';
 import type { ReindexCounts } from './domain/reindex';
 /**
@@ -45,10 +47,47 @@ function photoChanges(change: Changes) {
   return `사진 ${n}장이 바뀌었습니다(${breakdown(change)}).`;
 }
 
+type Orientation = {
+  status: 'affected' | 'unknown' | 'inputs' | 'files';
+  change?: EvaluationRequired['change'];
+  photos: number;
+  unread: number;
+  canReevaluate: boolean;
+  /** 서버가 사진을 아직 확인하고 있다. 다시 평가할 일이 아니다. */
+  checking?: boolean;
+};
+type Learned = Omit<Orientation, 'canReevaluate'>;
+
+function inputChange({ change, photos }: Orientation) {
+  switch (change) {
+    case 'labels':
+      return `평가한 뒤 사진 ${num(photos)}장의 이름표가 바뀌었습니다.`;
+    case 'photos':
+      return `평가한 뒤 사진 ${num(photos)}장의 파일이 바뀌었습니다.`;
+    case 'gone':
+      return `평가한 사진 ${num(photos)}장이 현재 목록에 없습니다.`;
+    case 'good':
+      return '평가한 뒤 양품 이름표가 바뀌었습니다.';
+    case 'region':
+      return '평가한 뒤 검사 영역이 바뀌었습니다.';
+    case 'criterion':
+      return '다시 평가한 뒤 판정 기준이 바뀌었습니다.';
+    default:
+      return '평가에 사용한 사진 기록을 확인할 수 없습니다.';
+  }
+}
+
+const CHECKING =
+  '확인은 자동으로 진행되며 끝날 때까지 자동 합격은 보류됩니다. 확인이 끝난 뒤 이 화면을 다시 여십시오.';
+
 export const record = {
+  learningCheckFailed:
+    '학습 성과를 자동으로 확인하지 못했습니다. 검증 사진의 결과를 직접 확인한 뒤 사용하십시오.',
   /* 결과·모델 목록의 기록 한 줄 */
+  trainingFigures: '학습 당시 사진과 이름표로 계산한 수치입니다.',
   frozen: '숫자는 학습할 때 고정한 사진과 이름표로 낸 값입니다.',
-  legacy: '학습 자료 기록이 없는 이전 모델입니다. 숫자는 학습 당시 값이며 다시 평가할 수 없습니다.',
+  legacy:
+    '학습 자료 기록이 없는 이전 모델입니다. 평가한 사진이 학습 때의 사진인지 비교할 수 없었습니다. 숫자는 학습 당시 값이며 다시 평가할 수 없습니다.',
   legacyTag: '자료 기록 없음',
   legacyTagNote:
     '이 모델은 학습할 때의 사진·이름표 기록이 없어 비교하거나 다시 평가할 수 없습니다.',
@@ -63,6 +102,92 @@ export const record = {
   lastReview: '마지막으로 다시 평가한 결과',
   reviewDetails: '다시 평가한 기록 보기',
   testUse: (used: number, total: number) => `시험 사진 ${num(total)}장 중 ${num(used)}장 사용`,
+
+  /* 저장한 평가가 검사와 다른 방향으로 읽은 사진. 다시 평가하면 없어진다. */
+  orientation: ({ status, photos, unread, canReevaluate, checking, change }: Orientation) =>
+    status === 'inputs'
+      ? inputChange({ status, change, photos, unread, canReevaluate }) +
+        ' 이전 평가 수치는 현재 검사 성능을 나타내지 않습니다.'
+      : checking
+        ? `저장된 평가가 사진을 검사와 같은 방향으로 읽었는지 확인하고 있습니다. ${CHECKING}`
+        : (status === 'affected'
+            ? `평가 사진 중 방향 정보가 있는 ${num(photos)}장을 검사와 다른 방향으로 읽어 이 평가의 수치는 검사 성능을 나타내지 않습니다. `
+            : `평가 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 평가의 수치가 검사 성능을 나타내는지 알 수 없습니다. `) +
+          (canReevaluate
+            ? '다시 평가하면 검사가 보는 방향으로 수치를 계산합니다. 자동 합격에는 새 학습이 필요합니다.'
+            : '다시 평가할 시험 사진이 없고 자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.'),
+  /* 학습 사진의 방향 정보를 반영하지 않은 모델. 새로 학습할 때까지 남는다. */
+  orientationTraining: ({ status, photos, unread, checking }: Learned) =>
+    checking
+      ? `이 모델이 검사와 같은 방향의 사진으로 학습되었는지 확인하고 있습니다. ${CHECKING}`
+      : (status === 'affected'
+          ? `이 모델은 학습 사진 중 ${num(photos)}장의 방향 정보가 반영되지 않은 상태로 학습되었습니다. 검사에서는 방향을 바로잡은 사진을 봅니다. `
+          : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못해 이 모델이 검사와 같은 방향의 사진으로 학습되었는지 알 수 없습니다. `) +
+        '자동 합격에는 새 학습이 필요하므로 다시 학습하십시오.',
+  /** 평가 수치는 기준을 충족해도 자동 합격이 열리지 않는 이유. 지정 창과 예상량이 수치 옆에 쓴다. */
+  trainingHold: ({ status, photos, unread, checking }: Learned) =>
+    checking
+      ? '학습 사진의 방향을 확인하고 있어 자동 합격을 보류합니다. 확인은 자동으로 진행됩니다.'
+      : (status === 'affected'
+          ? `학습 사진 ${num(photos)}장을 검사와 다른 방향으로 학습한 모델입니다. `
+          : `학습 사진 ${num(unread)}장의 방향 정보를 확인하지 못한 모델입니다. `) +
+        '평가 수치와 관계없이 새로 학습할 때까지 자동 합격을 보류하고 합격 후보는 사람이 확인합니다.',
+  trainingHeld: '학습 사진의 방향으로 인한 보류 · 합격 후보 재검',
+
+  /** 저장한 평가의 수치를 지금의 성능으로 쓰지 않는 자리마다 같은 말로 쓴다 */
+  reevaluateFirst: (f: Pick<Orientation, 'checking'> & { status?: string }) =>
+    f.checking ? (f.status === 'files' ? '모델 파일 확인 중' : '방향 확인 중') : '다시 평가 필요',
+  currentEvaluation: ({ evaluatedAt, evaluated, metrics: m }: CurrentEvaluation) =>
+    `재평가 · ${formatDateTime(evaluatedAt)} · 시험 사진 ${counted(evaluated)} · ` +
+    // 양품 이름표가 없는 종류 분류에는 놓친 불량이 없다. 정답 수를 말한다.
+    (m.defects == null && m.goods == null && m.wrong != null
+      ? `정답 ${num(evaluated - m.wrong)} / ${counted(evaluated)}`
+      : `놓친 불량 ${counted(m.missed)} · 재검 ${counted(m.review)}`),
+  previousEvaluation: (at?: string | null) =>
+    `이전 평가 기록 · ${at ? formatDateTime(at) : '평가 시각 미기록'} · 현재 검사 성능 아님`,
+  earlierRecord: '이전 평가 기록 · 현재 검사 성능 아님',
+  reevaluateWhy: (
+    f: Orientation & { evaluatedAt?: string | null; reevaluatedAt?: string | null },
+  ) =>
+    f.status === 'files' && f.checking
+      ? '파일 확인이 끝나면 평가 수치를 표시합니다.'
+      : f.status === 'files' || f.status === 'inputs'
+        ? (f.status === 'files'
+            ? '지금의 모델 파일로 평가했는지 확인할 수 없습니다.'
+            : inputChange(f)) +
+          (f.reevaluatedAt
+            ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다.'
+            : f.canReevaluate
+              ? ' 결과 확인에서 다시 평가하십시오.'
+              : ' 다시 학습하십시오.')
+        : f.checking
+          ? `평가 사진의 방향을 확인하고 있어 저장된 수치를 표시하지 않습니다. ${CHECKING}`
+          : (f.status === 'affected'
+              ? `저장된 평가가 방향 정보가 있는 사진 ${num(f.photos)}장을 검사와 다른 방향으로 읽어 수치를 표시하지 않습니다.`
+              : `저장된 평가에서 사진 ${num(f.unread)}장의 방향을 확인하지 못해 수치를 표시하지 않습니다.`) +
+            (f.reevaluatedAt
+              ? ' 다시 평가한 수치는 결과 확인의 평가 기록에 있습니다. 자동 합격은 다시 학습한 뒤에 열 수 있습니다.'
+              : f.canReevaluate
+                ? ' 결과 확인에서 다시 평가하십시오.'
+                : ' 다시 평가할 시험 사진이 없으므로 다시 학습하십시오.'),
+
+  /** 평가는 그 평가가 읽은 모델 파일에만 쓴다. 지금의 파일로 한 평가인지 모를 때 지정 창과 결과 확인이 같은 말을 한다 */
+  evaluationFilesTitle: (f: EvaluationFilesNotice) =>
+    f.status === 'other' ? '다른 모델 파일의 평가입니다' : '모델 파일 기록이 없는 평가입니다',
+  evaluationFiles: (f: EvaluationFilesNotice, onResult = false) => {
+    if (f.status === 'noted')
+      return `표시한 평가가 지금의 모델 파일로 한 것인지는 확인할 수 없습니다. 이 버전을 처음 시작한 ${formatDateTime(f.notedAt)}에 파일을 기록했고, 그 뒤에 바뀌면 알립니다.`;
+    const what =
+      f.status === 'other'
+        ? '표시한 평가는 지금의 모델 파일로 한 것이 아닙니다.'
+        : '표시한 평가를 지금의 모델 파일로 한 것인지 기록이 없습니다.';
+    const next = f.reevaluatedAt
+      ? `지금 파일의 결과는 ${formatDateTime(f.reevaluatedAt)}에 다시 평가한 기록에 있습니다.`
+      : f.canReevaluate
+        ? `지금 파일의 결과를 보려면 ${onResult ? '' : '결과 확인에서 '}다시 평가하십시오.`
+        : '다시 평가할 시험 사진이 없습니다.';
+    return `${what} ${next} 자동 합격의 근거로 쓰려면 다시 학습하십시오.`;
+  },
 
   /* 현재 이름표로 다시 평가 */
   reevaluate: '현재 이름표로 다시 평가',
@@ -110,13 +235,26 @@ export const record = {
   unknown: '평가 결과를 확인할 수 없습니다.',
   noneLeft: '평가할 사진이 남지 않았습니다',
   resultCorrect: (correct: number, total: number) => `정답 ${num(correct)} / ${num(total)}장`,
-  resultInspection: (missed?: number | null, rejects?: number | null, review?: number | null) =>
+  resultInspection: (
+    missed?: number | null,
+    rejects?: number | null,
+    review?: number | null,
+    reason?: 'normal_label_changed' | 'no_defects',
+  ) =>
     `놓친 불량 ${counted(missed)} · 과검출 ${counted(rejects)} · 재검 ${counted(review)}` +
-    (missed == null ? ' · 시험 사진의 불량 이름표를 확인하십시오.' : ''),
+    (reason === 'normal_label_changed'
+      ? ' · 평가 당시의 양품 이름표가 모델의 학습 기록과 일치하지 않습니다. 현재 양품 이름표로 다시 학습하십시오.'
+      : reason === 'no_defects'
+        ? ' · 시험 사진의 불량 이름표를 확인하십시오.'
+        : ''),
 
   /** 판정 기준을 학습 뒤에 바꿨을 때: 결과 표는 학습 때 기준, 새 판정·검사는 지금 기준 */
   thresholdFrozen: (training: string, current: string) =>
     `저장된 평가 결과는 학습 당시 기준 ${training}로 계산했습니다. 현재 기준 ${current}는 새 판정과 검사에 씁니다.`,
+
+  /** 영역 분할: 저장된 평가를 지금 기준에서 다시 센다 */
+  countedAgain: (training: string, current: string) =>
+    `저장된 평가는 학습 당시 기준 ${training}로 계산했습니다. 이 화면의 수치는 현재 기준 ${current}에서 다시 계산한 결과입니다.`,
 
   /* 모델 비교의 상태: 한 문장씩 */
   compare: {

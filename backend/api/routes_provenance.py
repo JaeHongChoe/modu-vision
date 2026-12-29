@@ -76,6 +76,9 @@ def _hash(path: Path) -> str | None:
 def _json(path: Path):
     if path.is_symlink() or not path.is_file():
         return None
+    if path.name == "model_meta.json":
+        from backend.api.v2 import model_description
+        return model_description.optional(path) or None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None

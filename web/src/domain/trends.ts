@@ -1,5 +1,6 @@
 import type { HoldComparison, ParetoItem, TrendDay } from '../api/generated';
 import { parseDay } from './format';
+import { dayText } from './siteTime';
 
 /**
  * 운영 추이: 서버가 날마다 준 합계(TrendDay)를 화면의 점으로 묶는다.
@@ -148,12 +149,9 @@ export function daysWithoutMiss(h: HoldComparison, today: string): number | null
 
 /** "2026-12-02" → "12월 2일 (수)" 또는 짧게 "12. 2." (날짜 그대로, 시간대 변환 없이) */
 export function dayName(day: string, style: 'long' | 'short' | 'full' = 'long'): string {
-  const d = new Date(day + 'T00:00:00Z');
-  if (Number.isNaN(d.getTime())) return day;
   return style === 'short'
-    ? d.toLocaleDateString('ko-KR', { timeZone: 'UTC', month: 'numeric', day: 'numeric' })
-    : d.toLocaleDateString('ko-KR', {
-        timeZone: 'UTC',
+    ? dayText(day, { month: 'numeric', day: 'numeric' })
+    : dayText(day, {
         year: style === 'full' ? 'numeric' : undefined,
         month: 'long',
         day: 'numeric',
@@ -163,14 +161,7 @@ export function dayName(day: string, style: 'long' | 'short' | 'full' = 'long'):
 
 /** 주마다 묶은 그림의 가로축 이름: 해가 바뀌는 기간이므로 연도를 붙인다 ("25. 12. 1.") */
 export function weekTick(day: string): string {
-  const d = new Date(day + 'T00:00:00Z');
-  if (Number.isNaN(d.getTime())) return day;
-  return d.toLocaleDateString('ko-KR', {
-    timeZone: 'UTC',
-    year: '2-digit',
-    month: 'numeric',
-    day: 'numeric',
-  });
+  return dayText(day, { year: '2-digit', month: 'numeric', day: 'numeric' });
 }
 
 /** 주별 표에서는 한 해 전 연말도 보인다. 해를 넘는 주는 양쪽 연도를 적는다. */

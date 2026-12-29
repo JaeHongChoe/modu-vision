@@ -12,7 +12,10 @@ from backend.api.v2.verdict import detection_pass_evidence, detection_verdict
 from backend.engine.segmentation_geometry import components, run_mask
 
 
-def compare(truth, pred, classes, confidence):
+REGION_MATCH_IOU = 0.1
+
+
+def compare(truth, pred, classes, confidence, *, correspondence=None):
     t, targets = components(truth, classes)
     p, regions = components(pred, classes, confidence)
     both = (p > 0) & (t > 0) & (pred == truth)
@@ -26,13 +29,15 @@ def compare(truth, pred, classes, confidence):
         i -= 1
         j -= 1
         iou = n / (targets[i]["area"] + regions[j]["area"] - n)
-        if iou >= 0.1:
+        if iou >= REGION_MATCH_IOU:
             candidates.append((iou, i, j))
-    hits, used = set(), set()
+    hits, used = set(), {}
     for _, i, j in sorted(candidates, reverse=True):
         if i not in hits and j not in used:
             hits.add(i)
-            used.add(j)
+            used[j] = i
+    if correspondence is not None:
+        correspondence.update(targets=targets, regions=regions, matches=used)
     missed = [r for i, r in enumerate(targets) if i not in hits]
     false = [r for j, r in enumerate(regions) if j not in used]
     counts = {}
@@ -55,15 +60,33 @@ def compare(truth, pred, classes, confidence):
 
 
 class Segmenter:
-    def __init__(self, root):
-        import onnxruntime as ort
+    files = None  # model_files.ModelFiles once bound
 
+    def __init__(self, root):
+        from backend.api.v2 import model_description
         self.root = root
-        self.meta = json.loads((root / "model_meta.json").read_text(encoding="utf-8"))
+        self.meta = model_description.file(root / "model_meta.json", required=True)
+
+    @staticmethod
+    def _options():
+        import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
+        return options
+
+    def load_files(self, files):
+        """Judge from these bytes only: the settings and every session are taken from them now."""
+        from backend.api.v2 import model_description
+        from .enhancement_runtime import from_files
+        self.meta = model_description.bound(files)
+        self.files = files
+        self.session = files.session("segmenter.onnx", self._options())
+        self.enhancement = from_files(files, self.meta)
+
+    @cached_property
+    def session(self):
         from .inspection_session import session
-        self.session = session(root / "segmenter.onnx", options)
+        return session(self.root / "segmenter.onnx", self._options())
 
     @cached_property
     def enhancement(self):
@@ -84,27 +107,37 @@ def overlay(mask, classes):
 
 
 def evaluate(root, recipe, cancelled, validation_only=False):
-    from backend.api.v2.image_cache import save_mask
+    from .model_files import measuring
+    target = "validation-only.json" if validation_only else "segmentation-results.json"
+    with measuring(root, target) as written:
+        rows = _rows(root, recipe, cancelled, validation_only)
+        if rows is not None:
+            written(lambda: (root / target).write_text(json.dumps(rows), encoding="utf-8"))
 
+
+def _rows(root, recipe, cancelled, validation_only):
+    from backend.api.v2.image_cache import save_mask
+    from backend.api.v2.model_manifests import prove_inputs
+
+    given = [row for row in recipe["rows"] if row[2] == "val" or row[2] != "train" and not validation_only]
+    prove_inputs(root.name, "segmentation", [(row[0], row[3], row[4]) for row in given])
     runtime = Segmenter(root)
     rows = []
-    for image, maskpath, split, pid, name in recipe["rows"]:
+    for image, maskpath, split, pid, name in given:
         if cancelled.is_set():
             return
-        if split == "train" or validation_only and split != "val":
-            continue
         with Image.open(image) as im, Image.open(maskpath) as mask:
             start = time.monotonic()
             pred, confidence = runtime.run(im)
             elapsed = time.monotonic() - start
             row = compare(np.asarray(mask), pred, recipe["classes"], confidence)
-        project_root = Path(image).parent.parent
+        # The input lies directly in the project's v2 folder, or one level below it when a region is hidden.
+        project_root = next((p for p in Path(image).parents if p.name == "v2"), Path(image).parent.parent)
         key = save_mask(project_root, root.name, overlay(pred, recipe["classes"]))
         rows.append(dict(inferenceSeconds=elapsed, photoId=pid, name=name, split=split, width=pred.shape[1],
                          height=pred.shape[0], maskClasses=recipe["classes"][1:],
                          predictionKey=key, **row))
-    target = "validation-only.json" if validation_only else "segmentation-results.json"
-    (root / target).write_text(json.dumps(rows), encoding="utf-8")
+    return rows
 
 
 def assessment(rows, threshold, *, suspend=None):

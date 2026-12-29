@@ -55,9 +55,6 @@ logger = logging.getLogger("vision_ai_studio.routes_annotation")
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
 
 ANNOTATIONS_DIR = Path("./annotations")
-ANNOTATIONS_DIR.mkdir(parents=True, exist_ok=True)
-MASKS_DIR = Path("./annotations/masks")
-MASKS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _validate_image_id(image_id: str) -> None:
