@@ -13,7 +13,7 @@ name: Customer life
         description: 'Space-separated cases in C, empty for all'
         default: ''
   push:
-    branches: ['ci/gate-*', 'ci/w-xg-installed-1', 'ci/w-fx-installed-1', 'ci/w-fx-return-2']
+    branches: ['ci/gate-*', 'ci/w-xg-installed-1', 'ci/w-fx-installed-1']
 
 permissions:
   contents: read
