@@ -165,7 +165,8 @@ def fill(db):
     dirty = "select id from mes.drift_facts where flags is null"
     if done and not db.execute(dirty + " limit 1").fetchone():
         return True
-    size = trends.FILL_CHUNK
+    # Leave room for the filesystem commit and for the next line request.
+    size = min(1000, trends.FILL_CHUNK)
     if done:
         rows = db.execute(f"select {SOURCE} from mes.decisions where id in ({dirty} limit ?)", (size,)).fetchall()
     else:
